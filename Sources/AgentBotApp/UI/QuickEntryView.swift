@@ -12,8 +12,8 @@ struct QuickEntryView: View {
     let onOpenSettings: () -> Void
     let onRegionScreenshot: () -> Void
 
-    /// 头像栏宽度（头像 32 + 选中描边 + 两侧留白）
-    static let railWidth: CGFloat = 56
+    /// 头像栏宽度：头像居中后左缘与窗口红绿灯左缘对齐
+    static let railWidth: CGFloat = 80
 
     @State private var isDropTargeted = false
     @AppStorage("chatRailVisible") private var isRailVisible = true
@@ -32,6 +32,12 @@ struct QuickEntryView: View {
         }
         // 标题已由左上角 Bot 信息展示
         .toolbar(removing: .title)
+        // 整个窗口为 Liquid Glass 材质（窗口本身透明，见 FloatingPanel）
+        .background {
+            Color.clear
+                .glassEffect(.regular, in: .rect)
+                .ignoresSafeArea()
+        }
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -65,6 +71,7 @@ struct QuickEntryView: View {
 
     @ToolbarContentBuilder
     private func detailToolbar(_ bot: Bot) -> some ToolbarContent {
+        // 居左：折叠头像栏
         ToolbarItem(placement: .navigation) {
             Button(isRailVisible ? "隐藏 Bot 列表" : "显示 Bot 列表", systemImage: "sidebar.left") {
                 withAnimation(.snappy(duration: 0.25)) { isRailVisible.toggle() }
@@ -72,12 +79,14 @@ struct QuickEntryView: View {
             .keyboardShortcut("s", modifiers: [.control, .command])
             .help(isRailVisible ? "隐藏 Bot 列表（⌃⌘S）" : "显示 Bot 列表（⌃⌘S）")
         }
-        ToolbarItem(placement: .navigation) {
+        // 居中：当前 Bot（头像 + 名称 + 状态徽标）
+        ToolbarItem(placement: .principal) {
             Button { onOpenBotSettings(bot) } label: {
                 BotSessionHeader(bot: bot, status: state.status(of: bot), agentName: state.agent(for: bot)?.name)
             }
             .help("Bot 信息")
         }
+        // 居右：授权提醒与更多
         ToolbarItemGroup(placement: .primaryAction) {
             if !state.missingPermissions.isEmpty {
                 Button("需要授权", systemImage: "exclamationmark.triangle", action: onShowPermissions)
@@ -116,7 +125,7 @@ struct QuickEntryView: View {
 
 // MARK: - 顶部 Bot 信息
 
-/// 工具栏左侧的 Bot 信息：头像 + 名称 + herdr 会话状态（处理中显示进度，等待处理时提示）
+/// 工具栏左侧的 Bot 信息：头像（右下角状态徽标）+ 名称；状态文字只在悬停提示与辅助功能中提供
 struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
@@ -126,33 +135,20 @@ struct BotSessionHeader: View {
     private static let avatarSize: CGFloat = 24
     /// 名称字号（工具栏标题）
     private static let nameFontSize: CGFloat = 13
-    /// 状态字号（工具栏副标题）
-    private static let statusFontSize: CGFloat = 11
 
     var body: some View {
         HStack(spacing: 8) {
             BotAvatar(bot: bot, size: Self.avatarSize)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(bot.name)
-                    .font(.system(size: Self.nameFontSize, weight: .semibold))
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    if status.state == .working || status.state == .running {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Circle().fill(status.state.color).frame(width: 6, height: 6)
-                    }
-                    Text(statusText)
-                        .font(.system(size: Self.statusFontSize))
-                        .foregroundStyle(status.state == .blocked ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                        .lineLimit(1)
+                .overlay(alignment: .bottomTrailing) {
+                    BotStatusBadge(state: status.state, avatarSize: Self.avatarSize)
                 }
-            }
-            .frame(maxWidth: 220, alignment: .leading)
+            Text(bot.name)
+                .font(.system(size: Self.nameFontSize, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
         }
-        .fixedSize(horizontal: false, vertical: true)
         .padding(.trailing, 4)
-        .help([agentName, status.message].compactMap { $0 }.joined(separator: " · "))
+        .help([agentName, statusText].compactMap { $0 }.joined(separator: " · "))
     }
 
     private var statusText: String {
@@ -174,11 +170,11 @@ private struct BotRail: View {
     let onOpenBotSettings: (Bot) -> Void
 
     /// 头像直径
-    static let avatarSize: CGFloat = 32
+    static let avatarSize: CGFloat = 40
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 ForEach(state.bots) { bot in
                     Button { state.selectBot(bot) } label: {
                         SidebarBotItem(bot: bot, state: state.status(of: bot).state, isSelected: bot.id == state.selectedBot?.id)
@@ -194,7 +190,7 @@ private struct BotRail: View {
                     NewBotAgentItems(agents: state.agents) { state.createBot(agent: $0) }
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: Self.avatarSize, height: Self.avatarSize)
                         .background(.fill.secondary, in: Circle())

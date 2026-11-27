@@ -30,7 +30,8 @@ struct ChatTranscriptView: View {
             emptyState
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                // 不用 LazyVStack：按估算高度先布局再修正会让首次显示时内容整体跳动（历史条数有上限）
+                VStack(alignment: .leading, spacing: 0) {
                     // 预先配好前一条：ForEach 复用旧下标时再回查 tasks 会越界
                     ForEach(rows, id: \.task.id) { row in
                         let task = row.task
@@ -272,7 +273,8 @@ private struct ReplyActionBar: View {
     }
 }
 
-/// 等待回复：按 herdr 会话状态展示进度；需要用户处理时展示处理卡片
+/// 等待回复：与「信息」一致的输入中气泡；Agent 上报了当前动作时在旁边轻量显示；需要用户处理时展示处理卡片。
+/// 停止在输入框的发送按钮位置
 private struct PendingReplyView: View {
     @Bindable var state: AppState
     let bot: Bot
@@ -280,37 +282,31 @@ private struct PendingReplyView: View {
 
     var body: some View {
         let status = state.status(of: bot)
-        VStack(alignment: .leading, spacing: 10) {
-            if status.state == .blocked {
-                BlockedPromptCard(state: state, bot: bot, prompt: status.blocked)
-            }
-            HStack(spacing: 10) {
-                if status.state != .blocked {
-                    TypingIndicator(isAnimating: status.state != .idle)
-                }
-                TimelineView(.periodic(from: task.createdAt, by: 1)) { context in
-                    Text("\(label(for: status)) · \(Duration.seconds(max(0, context.date.timeIntervalSince(task.createdAt))).formatted(.time(pattern: .minuteSecond)))")
+        if status.state == .blocked {
+            BlockedPromptCard(state: state, bot: bot, prompt: status.blocked)
+        } else {
+            HStack(spacing: 8) {
+                TypingIndicator()
+                if let activity = activity(for: status) {
+                    Text(activity)
                         .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
                         .lineLimit(1)
+                        .transition(.opacity)
                 }
-                Button("停止等待", systemImage: "stop.circle") { state.cancelTask(task) }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .help("停止等待结果")
             }
+            .animation(.default, value: activity(for: status))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(bot.name) 正在回复")
         }
     }
 
-    private func label(for status: BotRuntimeStatus) -> String {
+    /// 只展示 Agent 自己上报的动作，或启动中这类有信息量的阶段
+    private func activity(for status: BotRuntimeStatus) -> String? {
         switch status.state {
-        case .working: return status.message ?? "正在处理"
-        case .running: return "运行中"
-        case .blocked: return "等待你处理"
-        case .idle: return "本轮已结束，等待回传结果"
+        case .working: return status.message
         case .offline: return "正在启动 \(state.agent(for: bot)?.name ?? "Agent")"
+        case .running, .idle, .blocked: return nil
         }
     }
 }
@@ -540,32 +536,37 @@ struct QuestionCard: View {
     }
 }
 
+/// 「信息」风格的输入中气泡：三个圆点依次明暗，连续循环
 private struct TypingIndicator: View {
-    var isAnimating = true
-
     /// 三个圆点的直径
     private static let dotSize: CGFloat = 7
-    /// 静止时圆点的不透明度
-    private static let restingOpacity = 0.35
+    /// 圆点最暗时的不透明度
+    private static let restingOpacity = 0.3
+    /// 一轮动画时长（秒）
+    private static let cycle: Double = 1.2
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<3, id: \.self) { index in
-                if isAnimating {
-                    PhaseAnimator([Self.restingOpacity, 1.0, Self.restingOpacity]) { opacity in
-                        dot.opacity(opacity)
-                    } animation: { _ in
-                        .easeInOut(duration: 0.45).delay(Double(index) * 0.15)
-                    }
-                } else {
-                    dot.opacity(Self.restingOpacity)
+        TimelineView(.animation) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.cycle) / Self.cycle
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(.secondary)
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                        .opacity(opacity(phase: phase, index: index))
                 }
             }
         }
         .padding(.horizontal, 12)
         .frame(height: 32)
-        .background(.fill.secondary, in: RoundedRectangle(cornerRadius: UserMessageView.bubbleRadius, style: .continuous))
-        .accessibilityLabel("正在处理")
+        .background(.fill.secondary, in: Capsule())
+    }
+
+    /// 每个圆点错开 1/6 轮，按正弦明暗
+    private func opacity(phase: Double, index: Int) -> Double {
+        let shifted = (phase - Double(index) / 6).truncatingRemainder(dividingBy: 1)
+        let wave = (sin(shifted * 2 * .pi) + 1) / 2
+        return Self.restingOpacity + (1 - Self.restingOpacity) * wave
     }
 
     private var dot: some View {

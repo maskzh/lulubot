@@ -346,6 +346,56 @@ struct AgentIntegrationTests {
         #expect(await runtime.queryStatus(for: bot).state == .idle)
     }
 
+    @Test("herdr 报错展示给用户时只保留可读信息，不暴露完整命令")
+    func readableRuntimeErrors() {
+        let finished = RuntimeExecutionError.commandFailed("/x/herdr-core send bot-a [agentbot-inbox task=1] 很长的消息", 11,
+                                                           #"{"error":{"hint":"hc read t1b","kind":"finished","message":"t1b has finished"}}"#)
+        #expect(finished.errorDescription == "Agent 已退出，请重试")
+        let other = RuntimeExecutionError.commandFailed("/A/Herdr Core.app/Contents/MacOS/herdr-core run --bg --name bot-a", 6,
+                                                        #"{"error":{"kind":"invalid_params","message":"bad name"}}"#)
+        #expect(other.errorDescription == "herdr run 失败：bad name")
+        let plain = RuntimeExecutionError.commandFailed("/x/herdr-core get bot-a", 1, "no such terminal\n")
+        #expect(plain.errorDescription == "herdr get 失败：no such terminal")
+    }
+
+    @Test("恢复会话失败（会话记录已不存在，Agent 立即退出）时改为全新启动并投递")
+    func resumeFailureFallsBackToFreshStart() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = root.appendingPathComponent("hc.log")
+        let hc = root.appendingPathComponent("fake-hc")
+        // 带 --resume 启动的终端立即结束，其余正常
+        let script = """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> '\(log.path)'
+        case "$1" in
+          run) case "$*" in *--resume*) echo finished > '\(root.path)/state' ;; *) echo live > '\(root.path)/state' ;; esac ;;
+          get)
+            [ -f '\(root.path)/state' ] || { echo 'no such terminal' >&2; exit 1; }
+            if [ "$(cat '\(root.path)/state')" = live ]; then echo '{"state":"live","status":{"state":"idle","app":"x"}}'; else echo '{"state":"finished"}'; fi ;;
+          send) [ "$(cat '\(root.path)/state')" = live ] || { echo '{"error":{"kind":"finished"}}' >&2; exit 11; } ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        let agent = ExternalAgent(id: "fake", name: "Fake", command: ["/bin/echo", "--session-id", "{bot_id}"],
+                                  resumeCommand: ["/bin/echo", "--resume", "{bot_id}"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [agent])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+        var bot = try dispatcher.createBot(name: "R", summary: nil, agentId: "fake", instructions: nil)
+        bot.hasConversation = true
+        try store.upsertBot(bot)
+        let task = try store.writeInboxBundle(for: bot, prompt: "hi", context: ContextEnvelope())
+
+        try await dispatcher.deliver(task: task, to: bot)
+        let runs = logLines(log).filter { $0.hasPrefix("run ") }
+        #expect(runs.count == 2)
+        #expect(runs.last?.contains("--session-id") == true)
+        #expect(logLines(log).contains { $0.hasPrefix("send ") })
+    }
+
     @Test("终端仍在启动（输出未稳定）时投递会等待重试，而不是直接失败")
     func dispatchRetriesWhileStarting() async throws {
         let root = try makeTempDir()

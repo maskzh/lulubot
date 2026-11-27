@@ -46,6 +46,16 @@ public struct BotDispatcher: Sendable {
             command: agent.launchCommand(for: bot, helpers: helpers),
             trustPrompt: agent.startupTrustPrompt
         )
+        if bot.hasConversation, await runtime.queryStatus(for: bot).state == .offline {
+            // 恢复失败（如会话记录已不存在，Agent 立即退出）：改为全新启动
+            var fresh = bot
+            fresh.hasConversation = false
+            try await runtime.ensureSession(
+                for: fresh,
+                command: agent.launchCommand(for: fresh, helpers: helpers),
+                trustPrompt: agent.startupTrustPrompt
+            )
+        }
         try await runtime.dispatch(to: bot, message: WorkspaceProvisioner.formatDispatchMessage(for: task))
         if !bot.hasConversation, var latest = store.loadBots().first(where: { $0.id == bot.id }) {
             latest.hasConversation = true

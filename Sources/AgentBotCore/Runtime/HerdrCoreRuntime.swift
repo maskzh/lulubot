@@ -11,8 +11,14 @@ public enum RuntimeExecutionError: Error, LocalizedError {
         switch self {
         case .binaryNotFound(let name):
             return "未找到可执行文件 `\(name)`，请先安装或在 PATH 中配置"
-        case .commandFailed(let cmd, let code, let stderr):
-            return "命令 `\(cmd)` 执行失败 (exit=\(code))：\(stderr)"
+        case .commandFailed(let cmd, _, let stderr):
+            // 只给出子命令与 herdr 的可读信息，完整命令（含投递内容）不展示给用户
+            let error = (try? JSONSerialization.jsonObject(with: Data(stderr.utf8)) as? [String: Any])?["error"] as? [String: Any]
+            if error?["kind"] as? String == "finished" { return "Agent 已退出，请重试" }
+            // 可执行文件路径可能含空格（Herdr Core.app），按程序名定位子命令
+            let subcommand = cmd.range(of: "herdr-core ").flatMap { cmd[$0.upperBound...].split(separator: " ").first }.map { " \($0)" } ?? ""
+            let message = (error?["message"] as? String) ?? stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "herdr\(subcommand) 失败：\(message)"
         case .timedOut(let cmd, let seconds):
             return "命令 `\(cmd)` 超过 \(Int(seconds)) 秒未完成，已终止"
         case .sessionBlocked(let botName):
