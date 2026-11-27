@@ -114,7 +114,10 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 | `codex` | 骨架预留 | `<ws>/.botdock/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
 | `hermes` | 骨架预留 | `<ws>/.botdock/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
 
-### 4.4 不抢焦点的系统体验
+### 4.4 对话式创建 Bot
+创建 Bot 只选择 Agent（目前仅 agy）。BotDock 生成草稿 Bot 并投递 `[botdock-onboarding]` 消息，由 agent 主导对话确定名字、职责与偏好，确认后写入工作区 `AGENTS.md` 与 `.botdock/profile.json`；BotDock 读取 profile 完成创建。
+
+### 4.5 不抢焦点的系统体验
 - 浮窗采用 `NSPanel` + `.nonactivatingPanel` + `.floating` + `.canJoinAllSpaces`。
 - `ContextCaptureService` 持续追踪「上一个非 BotDock 前台应用」，避免点击菜单栏或呼出浮窗时丢失采集目标。
 
@@ -122,7 +125,7 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 
 ## 6. 当前 MVP 状态（已完成）
 
-- [x] SwiftPM 纯原生 macOS App（macOS 14+，Swift 6 严格并发模式，零第三方依赖）
+- [x] SwiftPM 纯原生 macOS App（macOS 26+，Swift 6 严格并发模式，零第三方依赖；UI 遵循系统标准控件与 Liquid Glass）
 - [x] `BotDockCore` 核心库与单元测试（5/5 passed）：`BotStore`、`ContextSelection`、`writeInboxBundle`、`ClaudeCodeAdapter`、`AgyAdapter`、`JSONRPCRequest`
 - [x] `HerdrSocketClient`（POSIX Unix Domain Socket JSON-RPC 2.0）+ `HerdrCoreRuntime` + `LocalFallbackRuntime`
 - [x] L1/L2/L3 系统界面上下文采集（`AccessibilityCapturer` + `ScreenCapturer` + `ContextCaptureService`）

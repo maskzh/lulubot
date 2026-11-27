@@ -302,4 +302,49 @@ struct BotDockCoreTests {
         }
         #expect(Date().timeIntervalSince(start) < 3)
     }
+
+    @Test("旧版 bots.json（无 onboarding 字段）仍可解码")
+    func botDecodesLegacyJSON() throws {
+        let legacy = #"[{"id":"a1","name":"Assistant","engine":"agy","workspacePath":"/tmp/a","herdrSessionName":"bot-assistant","memoryNamespace":"bot-assistant","enabledMCPs":[],"enabledSkills":["botdock-inbox"],"createdAt":"2026-11-20T00:00:00Z"}]"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let bots = try decoder.decode([Bot].self, from: Data(legacy.utf8))
+        #expect(bots.first?.isOnboarding == false)
+        #expect(bots.first?.summary == nil)
+    }
+
+    @Test("对话式创建：只选引擎生成草稿 Bot，agent 写回 profile.json 后完成创建")
+    func conversationalBotOnboarding() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+
+        let draft = store.makeDraftBot(engine: .agy)
+        #expect(draft.isOnboarding)
+        #expect(draft.engine == .agy)
+        #expect(draft.workspacePath.hasPrefix(store.botsDataDirURL.path))
+        try store.upsertBot(draft)
+
+        // 尚未写回 profile 时不变
+        #expect(try store.applyOnboardingProfile(botId: draft.id) == nil)
+
+        let task = try store.writeInboxBundle(for: draft, prompt: "引导创建", context: ContextEnvelope())
+        let message = AgyAdapter().formatOnboardingMessage(for: task, bot: draft)
+        #expect(message.hasPrefix("[botdock-onboarding]"))
+        #expect(message.contains(task.resultFilePath))
+        #expect(message.contains(BotStore.onboardingProfilePath(for: draft).path))
+
+        let profileURL = BotStore.onboardingProfilePath(for: draft)
+        try FileManager.default.createDirectory(at: profileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"name":"阅读助理","summary":"帮我读论文并做摘要"}"#.utf8).write(to: profileURL)
+
+        let applied = try #require(try store.applyOnboardingProfile(botId: draft.id))
+        #expect(applied.name == "阅读助理")
+        #expect(applied.summary == "帮我读论文并做摘要")
+        #expect(!applied.isOnboarding)
+        // 会话名不变，避免与已启动的 herdr 终端失联
+        #expect(applied.herdrSessionName == draft.herdrSessionName)
+        #expect(store.loadBots().first(where: { $0.id == draft.id }) == applied)
+    }
 }

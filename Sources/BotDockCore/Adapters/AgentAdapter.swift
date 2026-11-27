@@ -25,6 +25,12 @@ public extension AgentAdapter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return "[botdock-inbox] 请读取 \(task.inboxDirPath)/context.json（如有 ax_tree.md、screenshot.png、ocr.txt 或 attachments 一并参考）处理请求，并将最终简明结论写入 \(task.resultFilePath)。用户指令：\(cleanedPrompt)"
     }
+
+    /// 对话引导创建 Bot 的首条消息：由 agent 主导提问，确认后写回 profile.json
+    func formatOnboardingMessage(for task: DispatchTask, bot: Bot) -> String {
+        let profilePath = BotStore.onboardingProfilePath(for: bot).path
+        return "[botdock-onboarding] 你是用户刚在 BotDock 中创建的新 Bot，工作目录 \(bot.workspacePath)。请用简短友好的对话引导用户确定：你的名字、你主要帮用户做什么、需要注意的偏好。每轮只问一个问题，把要对用户说的话写入当轮指定的 result.md（本轮是 \(task.resultFilePath)），用户回复会以 [botdock-inbox] 消息到达。确认完毕后：1) 把角色设定写入工作目录 AGENTS.md（不要改动 <!-- botdock:begin --> 与 <!-- botdock:end --> 之间的内容）；2) 写入 \(profilePath)，格式 {\"name\": \"名字\", \"summary\": \"一句话职责\"}；3) 在当轮 result.md 告诉用户创建完成。"
+    }
 }
 
 /// 统一获取引擎适配器

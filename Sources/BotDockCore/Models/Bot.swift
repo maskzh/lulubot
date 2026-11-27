@@ -18,6 +18,14 @@ public enum AgentEngine: String, Codable, CaseIterable, Sendable, Identifiable {
         }
     }
 
+    /// 引擎 CLI 可执行文件名
+    public var executableName: String {
+        switch self {
+        case .claudeCode: return "claude"
+        case .agy, .codex, .hermes: return rawValue
+        }
+    }
+
     /// MVP 第一阶段是否已完成完整适配
     public var isFullAdapterReady: Bool {
         switch self {
@@ -74,6 +82,10 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     /// 启用的共享 Skill 名称列表
     public var enabledSkills: [String]
     public var createdAt: Date
+    /// 一句话职责描述（对话引导创建时由 agent 写回）
+    public var summary: String?
+    /// 是否仍处于对话引导创建阶段
+    public var isOnboarding: Bool
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -84,7 +96,9 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         memoryNamespace: String? = nil,
         enabledMCPs: [String] = ["ai-memory"],
         enabledSkills: [String] = ["botdock-inbox"],
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        summary: String? = nil,
+        isOnboarding: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -100,5 +114,23 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.enabledMCPs = enabledMCPs
         self.enabledSkills = enabledSkills
         self.createdAt = createdAt
+        self.summary = summary
+        self.isOnboarding = isOnboarding
+    }
+
+    /// 兼容旧版 bots.json：新增字段缺省时取默认值
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        engine = try c.decode(AgentEngine.self, forKey: .engine)
+        workspacePath = try c.decode(String.self, forKey: .workspacePath)
+        herdrSessionName = try c.decode(String.self, forKey: .herdrSessionName)
+        memoryNamespace = try c.decode(String.self, forKey: .memoryNamespace)
+        enabledMCPs = try c.decode([String].self, forKey: .enabledMCPs)
+        enabledSkills = try c.decode([String].self, forKey: .enabledSkills)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        isOnboarding = try c.decodeIfPresent(Bool.self, forKey: .isOnboarding) ?? false
     }
 }

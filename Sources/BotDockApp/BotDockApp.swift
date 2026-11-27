@@ -2,7 +2,7 @@ import AppKit
 import BotDockCore
 import SwiftUI
 
-/// BotDock 原生 macOS 应用入口（Menu Bar + 全局快捷键浮窗 + 右键 Services + 轻量结果弹窗）
+/// BotDock 原生 macOS 应用入口（菜单栏 + 全局快捷键浮层 + 右键 Services + 结果浮层）
 @main
 struct BotDockApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -12,29 +12,28 @@ struct BotDockApp: App {
             MenuBarView(
                 state: delegate.appState,
                 onOpenQuickEntry: { delegate.toggleQuickEntry(forceShow: true) },
-                onOpenNewBot: { delegate.showNewBotWindow() },
-                onOpenSettings: { delegate.showSettingsWindow() },
-                onOpenResult: { delegate.showResultWindow(for: $0) }
+                onOpenResult: { delegate.showResultPanel(for: $0) }
             )
         } label: {
-            Label {
-                Text(delegate.appState.activeTaskCount > 0 ? "\(delegate.appState.activeTaskCount)" : "BotDock")
-            } icon: {
-                Image(systemName: delegate.appState.activeTaskCount > 0 ? "paperplane.fill" : "paperplane")
-            }
+            Image(systemName: delegate.appState.activeTaskCount > 0 ? "paperplane.fill" : "paperplane")
         }
-        .menuBarExtraStyle(.window)
+        .menuBarExtraStyle(.menu)
+
+        Settings {
+            SettingsView(state: delegate.appState)
+        }
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// 浮层上屏后等待一帧再采集上下文，保证首帧先渲染出来
+    private static let captureDelayAfterShow: TimeInterval = 0.016
+
     let appState = AppState()
     private let hotKeyManager = HotKeyManager()
-    private var quickEntryPanel: QuickEntryPanel?
-    private var resultWindow: NSWindow?
-    private var newBotWindow: NSWindow?
-    private var settingsWindow: NSWindow?
+    private var quickEntryPanel: FloatingPanel?
+    private var resultPanel: FloatingPanel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 作为常驻菜单栏工具运行，不在 Dock 占位
@@ -44,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
 
         appState.onPresentResult = { [weak self] task in
-            self?.showResultWindow(for: task)
+            self?.showResultPanel(for: task)
         }
 
         hotKeyManager.registerDefaultHotKey { [weak self] in
@@ -65,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) {
         let text = pboard.string(forType: .string)
         appState.prepareContextFromService(selectedText: text, filePaths: [])
-        presentQuickEntryPanel()
+        presentQuickEntry(captureContext: false)
     }
 
     @objc func sendFilesToBotDock(
@@ -75,127 +74,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) {
         let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         appState.prepareContextFromService(selectedText: nil, filePaths: urls.map(\.path))
-        presentQuickEntryPanel()
+        presentQuickEntry(captureContext: false)
     }
 
-    // MARK: - 窗口调度
+    // MARK: - 快速输入浮层
 
     func toggleQuickEntry(forceShow: Bool) {
         if let panel = quickEntryPanel, panel.isVisible, !forceShow {
             panel.orderOut(nil)
             return
         }
-        appState.prepareQuickEntryContext()
-        presentQuickEntryPanel()
+        appState.beginQuickEntry()
+        presentQuickEntry(captureContext: true)
     }
 
-    private func presentQuickEntryPanel() {
-        if quickEntryPanel == nil {
-            let panel = QuickEntryPanel(
-                contentView: QuickEntryView(
-                    state: appState,
-                    onDismiss: { [weak self] in
-                        self?.quickEntryPanel?.orderOut(nil)
-                    },
-                    onRegionScreenshot: { [weak self] in
-                        self?.appState.captureRegionScreenshot(
-                            hidePanel: { [weak self] in self?.quickEntryPanel?.orderOut(nil) },
-                            showPanel: { [weak self] in self?.quickEntryPanel?.showCenteredOnActiveScreen() }
-                        )
-                    },
-                    onOpenSettings: { [weak self] in
-                        self?.quickEntryPanel?.orderOut(nil)
-                        self?.showSettingsWindow()
-                    }
-                )
-            )
-            panel.onEscape = { [weak panel] in
-                panel?.orderOut(nil)
-            }
-            quickEntryPanel = panel
-        }
-        quickEntryPanel?.showCenteredOnActiveScreen()
-    }
-
-    func showResultWindow(for task: DispatchTask) {
-        resultWindow?.close()
-        // 不激活 BotDock、不抢当前输入焦点；用户点击面板（如追问输入框）时才成为 key window
-        let window = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 500, height: 360),
-            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel, .utilityWindow],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "BotDock 结果 · \(task.botName)"
-        window.level = .floating
-        window.isFloatingPanel = true
-        window.becomesKeyOnlyIfNeeded = true
-        window.hidesOnDeactivate = false
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(
-            rootView: ResultPanelView(task: task, state: appState) { [weak window] in
-                window?.close()
-            }
-        )
-        positionAtTopRight(window)
-        window.orderFrontRegardless()
-        resultWindow = window
-    }
-
-    /// 结果面板贴靠鼠标所在屏幕的右上角（类似系统通知位置）
-    private func positionAtTopRight(_ window: NSWindow) {
-        /// 结果面板距屏幕可见区域边缘的间距
-        let margin: CGFloat = 16
-        let mouseLoc = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouseLoc, $0.frame, false) } ?? NSScreen.main
-        guard let visible = screen?.visibleFrame else {
-            window.center()
+    /// 先上屏（不取 key，目标 App 保持键盘焦点），下一帧采集上下文（含 ⌘C 回退），最后再取得 key
+    private func presentQuickEntry(captureContext: Bool) {
+        let panel = quickEntryPanel ?? makeQuickEntryPanel()
+        quickEntryPanel = panel
+        panel.orderFrontCentered()
+        guard captureContext else {
+            panel.makeKey()
             return
         }
-        let size = window.frame.size
-        window.setFrameOrigin(NSPoint(x: visible.maxX - size.width - margin, y: visible.maxY - size.height - margin))
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureDelayAfterShow) { [weak self, weak panel] in
+            self?.appState.prepareQuickEntryContext()
+            panel?.makeKey()
+        }
     }
 
-    func showNewBotWindow() {
-        newBotWindow?.close()
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 340),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "新建 Bot"
-        window.isReleasedWhenClosed = false
-        window.center()
-        window.contentView = NSHostingView(
-            rootView: NewBotSheet(state: appState) { [weak window] in
-                window?.close()
+    private func makeQuickEntryPanel() -> FloatingPanel {
+        let panel = FloatingPanel(rootView: QuickEntryView(
+            state: appState,
+            onDismiss: { [weak self] in self?.quickEntryPanel?.orderOut(nil) },
+            onRegionScreenshot: { [weak self] in
+                guard let self else { return }
+                self.appState.captureRegionScreenshot(
+                    hidePanel: { [weak self] in self?.quickEntryPanel?.orderOut(nil) },
+                    showPanel: { [weak self] in
+                        self?.quickEntryPanel?.orderFrontCentered()
+                        self?.quickEntryPanel?.makeKey()
+                    }
+                )
             }
-        )
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        newBotWindow = window
+        ))
+        panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
+        // 点击浮层外部即收起（框选截图期间浮层已隐藏，不受影响）
+        panel.onResignKey = { [weak panel] in panel?.orderOut(nil) }
+        return panel
     }
 
-    func showSettingsWindow() {
-        settingsWindow?.close()
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 640),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "BotDock 功能开关与设置"
-        window.isReleasedWhenClosed = false
-        window.center()
-        window.contentView = NSHostingView(
-            rootView: SettingsView(state: appState) { [weak window] in
-                window?.close()
-            }
-        )
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        settingsWindow = window
+    // MARK: - 结果浮层
+
+    func showResultPanel(for task: DispatchTask) {
+        resultPanel?.close()
+        let panel = FloatingPanel(rootView: ResultPanelView(task: task, state: appState) { [weak self] in
+            self?.resultPanel?.close()
+        })
+        panel.onEscape = { [weak panel] in panel?.close() }
+        panel.orderFrontTopRight()
+        resultPanel = panel
     }
 }

@@ -119,6 +119,51 @@ public final class BotStore: @unchecked Sendable {
         try saveBots(bots)
     }
 
+    /// 对话引导创建：只确定引擎，名称与职责由 agent 与用户对话后写回 profile.json
+    public func makeDraftBot(engine: AgentEngine) -> Bot {
+        let id = UUID().uuidString.lowercased()
+        let slug = "bot-\(id.prefix(6))"
+        return Bot(
+            id: id,
+            name: "新 Bot",
+            engine: engine,
+            workspacePath: botsDataDirURL.appendingPathComponent(slug, isDirectory: true).path,
+            herdrSessionName: slug,
+            memoryNamespace: slug,
+            isOnboarding: true
+        )
+    }
+
+    /// agent 在对话引导结束时写回的 Bot 档案路径
+    public static func onboardingProfilePath(for bot: Bot) -> URL {
+        URL(fileURLWithPath: bot.workspacePath, isDirectory: true)
+            .appendingPathComponent(".botdock/profile.json")
+    }
+
+    /// 若 agent 已写回 profile.json，则据此完成 Bot 创建并返回更新后的 Bot；会话名保持不变
+    public func applyOnboardingProfile(botId: String) throws -> Bot? {
+        guard var bot = loadBots().first(where: { $0.id == botId }), bot.isOnboarding,
+              let data = try? Data(contentsOf: Self.onboardingProfilePath(for: bot)) else {
+            return nil
+        }
+        struct Profile: Decodable {
+            var name: String
+            var summary: String?
+            var memoryNamespace: String?
+        }
+        let profile = try JSONDecoder().decode(Profile.self, from: data)
+        let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        bot.name = name
+        bot.summary = profile.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ns = profile.memoryNamespace?.trimmingCharacters(in: .whitespacesAndNewlines), !ns.isEmpty {
+            bot.memoryNamespace = ns
+        }
+        bot.isOnboarding = false
+        try upsertBot(bot)
+        return bot
+    }
+
     /// 为新 Bot 生成默认工作区路径
     public func defaultWorkspaceURL(forBotName name: String) -> URL {
         let slug = name

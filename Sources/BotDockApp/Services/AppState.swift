@@ -25,6 +25,8 @@ final class AppState {
     var currentContext: ContextEnvelope = ContextEnvelope()
     var contextSelection: ContextSelection = ContextSelection()
     var draftPrompt: String = ""
+    /// 浮窗已显示、L1 上下文仍在采集中
+    var isCapturingContext: Bool = false
     var isCapturingAX: Bool = false
     var isCapturingScreenshot: Bool = false
     var isRecordingVoice: Bool = false
@@ -156,6 +158,44 @@ final class AppState {
         selectedBotId = bot.id
     }
 
+    /// 当前开放对话式创建的引擎（目前只聚焦 agy）
+    static let creatableEngines: Set<AgentEngine> = [.agy]
+
+    /// 对话式创建 Bot：只确定引擎，随后由 agent 主导对话完成命名与职责设定
+    @discardableResult
+    func startConversationalBotCreation(engine: AgentEngine) -> DispatchTask? {
+        let draft = store.makeDraftBot(engine: engine)
+        do {
+            try createBot(draft)
+            let task = try store.writeInboxBundle(for: draft, prompt: "对话引导创建 Bot", context: ContextEnvelope())
+            let message = AgentAdapterRegistry.adapter(for: engine).formatOnboardingMessage(for: task, bot: draft)
+            deliver(task: task, to: draft, message: message)
+            // 立即弹出结果浮层的等待态，agent 的第一个问题写回后自动刷新
+            let running = tasks.first { $0.id == task.id } ?? task
+            onPresentResult?(running)
+            return running
+        } catch {
+            statusBanner = "创建失败：\(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// 本机是否能找到该引擎的 CLI（GUI 进程 PATH 很短，按常见安装位置探测）
+    func isAgentCLIInstalled(_ engine: AgentEngine) -> Bool {
+        let name = engine.executableName
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let dirs = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.local/share/mise/shims"]
+            + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        return dirs.contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(name)") }
+    }
+
+    /// 内置 herdr-core 的版本号（未内置时为 nil）
+    var bundledHerdrCoreVersion: String? {
+        let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Herdr Core.app/Contents/Info.plist")
+        guard let dict = NSDictionary(contentsOf: plist) else { return nil }
+        return dict["CFBundleShortVersionString"] as? String
+    }
+
     func deleteBot(_ bot: Bot) {
         try? store.deleteBot(id: bot.id)
         reloadFromStore()
@@ -170,8 +210,18 @@ final class AppState {
 
     // MARK: - 上下文采集
 
-    /// 浮窗呼出时按当前已生效的功能开关瞬时采集 L1 上下文
+    /// 浮窗上屏前的占位状态：先显示目标 App 名，采集完成后再补全
+    func beginQuickEntry() {
+        statusBanner = nil
+        let target = captureService.resolveTargetApp()
+        currentContext = ContextEnvelope(appName: target?.localizedName, bundleIdentifier: target?.bundleIdentifier)
+        contextSelection = ContextSelection(includeAppMetadata: target != nil)
+        isCapturingContext = true
+    }
+
+    /// 浮窗呼出时按当前已生效的功能开关采集 L1 上下文（需在浮窗取得 key 之前调用，⌘C 回退才会落在目标 App）
     func prepareQuickEntryContext() {
+        defer { isCapturingContext = false }
         statusBanner = nil
         refreshPermissions()
         let features = effectiveFeatures
@@ -401,30 +451,19 @@ final class AppState {
         }
     }
 
-    /// 在结果卡片中直接追问同一个 Bot
+    /// 在结果浮层中直接回复同一个 Bot（不影响快速输入浮层的草稿与上下文）
     func sendFollowUp(for previousTask: DispatchTask, prompt: String) {
         let cleaned = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty,
               let bot = bots.first(where: { $0.id == previousTask.botId }) else {
             return
         }
-        selectedBotId = bot.id
-        currentContext = ContextEnvelope(
-            capturedAt: Date(),
-            appName: "BotDock Follow-up",
-            windowTitle: "追问上一轮任务：\(previousTask.id)"
-        )
-        contextSelection = ContextSelection(
-            includeAppMetadata: true,
-            includeSelectedText: false,
-            includeBrowserURL: false,
-            includeSelectedFiles: false,
-            includeAXTree: false,
-            includeScreenshot: false,
-            includeAttachments: false
-        )
-        draftPrompt = cleaned
-        dispatchDraft {}
+        do {
+            let task = try store.writeInboxBundle(for: bot, prompt: cleaned, context: ContextEnvelope())
+            deliver(task: task, to: bot, message: AgentAdapterRegistry.adapter(for: bot.engine).formatDispatchMessage(for: task))
+        } catch {
+            statusBanner = "投递失败：\(error.localizedDescription)"
+        }
     }
 
     // MARK: - 投递与结果处理
@@ -453,39 +492,52 @@ final class AppState {
                 sharedSkillsDir: store.sharedSkillsDirURL,
                 fileManager: .default
             )
-            var task = try store.writeInboxBundle(for: bot, prompt: effectivePrompt, context: filteredContext)
-            task.status = .running
-            try store.upsertTask(task)
-            reloadFromStore()
-            resultWatcher.watch(task)
-
-            let message = adapter.formatDispatchMessage(for: task)
-            let launchCmd = adapter.interactiveLaunchCommand(for: bot)
-            let oneShotCmd = adapter.oneShotCommand(for: bot, message: message)
-            let runtime = activeRuntime
-
+            let task = try store.writeInboxBundle(for: bot, prompt: effectivePrompt, context: filteredContext)
             draftPrompt = ""
             isDispatching = false
             // 立刻收起浮窗，后台异步投递，不阻塞用户当前工作流
             onAccepted()
-
-            Task.detached { [weak self] in
-                do {
-                    try await runtime.ensureSession(for: bot, launchCommand: launchCmd)
-                    try await runtime.dispatch(task: task, to: bot, message: message, oneShotCommand: oneShotCmd)
-                } catch {
-                    await MainActor.run {
-                        self?.handleTaskFailure(task: task, error: error)
-                    }
-                }
-            }
+            deliver(task: task, to: bot, message: adapter.formatDispatchMessage(for: task))
         } catch {
             isDispatching = false
             statusBanner = "投递失败：\(error.localizedDescription)"
         }
     }
 
+    /// 标记任务运行中并在后台把消息投递到 Bot 会话
+    private func deliver(task: DispatchTask, to bot: Bot, message: String) {
+        var running = task
+        running.status = .running
+        try? store.upsertTask(running)
+        reloadFromStore()
+        resultWatcher.watch(running)
+
+        let adapter = AgentAdapterRegistry.adapter(for: bot.engine)
+        let launchCmd = adapter.interactiveLaunchCommand(for: bot)
+        let oneShotCmd = adapter.oneShotCommand(for: bot, message: message)
+        let runtime = activeRuntime
+        Task.detached { [weak self] in
+            do {
+                try await runtime.ensureSession(for: bot, launchCommand: launchCmd)
+                try await runtime.dispatch(task: running, to: bot, message: message, oneShotCommand: oneShotCmd)
+            } catch {
+                await MainActor.run {
+                    self?.handleTaskFailure(task: running, error: error)
+                }
+            }
+        }
+    }
+
     private func handleTaskResult(task: DispatchTask, resultText: String) {
+        // 对话引导创建中的 Bot：agent 写回 profile.json 后完成创建并刷新指令文件
+        if let applied = try? store.applyOnboardingProfile(botId: task.botId) {
+            try? AgentAdapterRegistry.adapter(for: applied.engine).prepareWorkspace(
+                for: applied,
+                sharedMCPs: store.loadSharedMCPs(),
+                sharedSkillsDir: store.sharedSkillsDirURL,
+                fileManager: .default
+            )
+        }
         var updated = task
         updated.status = .completed
         updated.completedAt = Date()
