@@ -11,7 +11,7 @@ final class ContextCaptureService {
 
     init() {
         let current = NSWorkspace.shared.frontmostApplication
-        if current?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+        if let current, Self.isCaptureCandidate(current) {
             self.lastExternalApp = current
         }
         self.observer = NSWorkspace.shared.notificationCenter.addObserver(
@@ -23,7 +23,7 @@ final class ContextCaptureService {
                 return
             }
             Task { @MainActor [weak self] in
-                if app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                if Self.isCaptureCandidate(app) {
                     self?.lastExternalApp = app
                 }
             }
@@ -38,12 +38,16 @@ final class ContextCaptureService {
 
     /// 获取采集目标应用（优先当前前台非 BotDock 应用，否则回退到最近一次外部应用）
     func resolveTargetApp() -> NSRunningApplication? {
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+        if let front = NSWorkspace.shared.frontmostApplication, Self.isCaptureCandidate(front) {
             lastExternalApp = front
             return front
         }
         return lastExternalApp
+    }
+
+    /// 只把普通前台 App 作为采集目标（排除 BotDock 自身与 loginwindow 等系统/后台进程）
+    private nonisolated static func isCaptureCandidate(_ app: NSRunningApplication) -> Bool {
+        app.processIdentifier != ProcessInfo.processInfo.processIdentifier && app.activationPolicy == .regular
     }
 
     /// 按已开启的功能开关瞬时采集 L1 上下文

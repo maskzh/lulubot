@@ -29,8 +29,9 @@ final class PermissionCenter {
     ]
 
     private(set) var states: [SystemPermission: PermissionState] = [:]
-    /// 用户点过「授权屏幕录制」，之后检测到已勾选则提示重启
-    private var requestedScreenRecording = false
+    /// 本次运行中用户点过「授权」的权限（用于识别「已勾选但未生效」并提供重置）
+    private(set) var requested: Set<SystemPermission> = []
+    private var requestedScreenRecording: Bool { requested.contains(.screenRecording) }
     private var timer: Timer?
     private var monitorCount = 0
     /// 某项权限从未授权变为已授权时回调（用于把引导窗口带回前台）
@@ -110,6 +111,7 @@ final class PermissionCenter {
 
     /// 申请权限：能弹系统授权框的直接弹，否则把 App 注册进列表并跳转到系统设置对应页面
     func request(_ permission: SystemPermission) {
+        requested.insert(permission)
         switch permission {
         case .accessibility:
             // 带 prompt 调用会把 BotDock 注册进辅助功能列表，并弹出系统引导框
@@ -117,7 +119,6 @@ final class PermissionCenter {
             _ = AXIsProcessTrustedWithOptions(options)
             openSystemSettings(for: .accessibility)
         case .screenRecording:
-            requestedScreenRecording = true
             _ = CGRequestScreenCaptureAccess()
             openSystemSettings(for: .screenRecording)
         case .microphone:
@@ -163,6 +164,25 @@ final class PermissionCenter {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    /// 清除系统中该权限的旧授权记录后重新申请
+    /// ad-hoc 签名重新构建后，系统设置里的旧开关对应旧签名，打开也不生效，需要先重置
+    func resetAndRequest(_ permission: SystemPermission) {
+        guard let bundleId = Bundle.main.bundleIdentifier else { return }
+        let service: String
+        switch permission {
+        case .accessibility: service = "Accessibility"
+        case .screenRecording: service = "ScreenCapture"
+        case .automation: service = "AppleEvents"
+        case .microphone: service = "Microphone"
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        process.arguments = ["reset", service, bundleId]
+        try? process.run()
+        process.waitUntilExit()
+        request(permission)
     }
 
     /// 重启 BotDock（屏幕录制授权需重启生效）

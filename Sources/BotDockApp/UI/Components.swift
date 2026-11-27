@@ -38,6 +38,15 @@ struct BotAvatar: View {
 }
 
 extension BotRuntimeState {
+    var title: String {
+        switch self {
+        case .idle: return "空闲"
+        case .working: return "工作中"
+        case .blocked: return "等待确认"
+        case .offline: return "未启动"
+        }
+    }
+
     var color: Color {
         switch self {
         case .idle: return .green

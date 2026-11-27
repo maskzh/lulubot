@@ -35,11 +35,17 @@ final class FloatingPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
 
-        let controller = NSHostingController(rootView: rootView)
-        controller.sizingOptions = [.preferredContentSize]
-        controller.view.wantsLayer = true
-        controller.view.layer?.backgroundColor = .clear
-        contentViewController = controller
+        // 内容按理想尺寸布局、与窗口尺寸解耦，再异步调整窗口大小，避免约束更新死循环导致 AppKit 抛异常退出
+        let hosting = NSHostingView(rootView: AnyView(EmptyView()))
+        hosting.sizingOptions = []
+        hosting.rootView = AnyView(
+            rootView
+                .fixedSize()
+                .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
+                    DispatchQueue.main.async { self?.resizeKeepingTop(to: size) }
+                }
+        )
+        contentView = hosting
     }
 
     override var canBecomeKey: Bool { true }
@@ -54,19 +60,17 @@ final class FloatingPanel: NSPanel {
         if isVisible { onResignKey?() }
     }
 
-    /// 内容尺寸变化时保持顶边不动
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
-        var rect = frameRect
-        if isVisible, frame.height > 0, rect.height != frame.height, rect.origin.y == frame.origin.y {
-            rect.origin.y = frame.maxY - rect.height
-        }
-        super.setFrame(rect, display: flag)
+    /// 内容尺寸变化时调整窗口大小，保持顶边不动
+    private func resizeKeepingTop(to size: CGSize) {
+        guard size.width > 0, size.height > 0, size != frame.size else { return }
+        setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
     }
 
     /// 在鼠标所在屏幕水平居中、靠上显示（只上屏不取 key，由调用方决定何时 makeKey）
     func orderFrontCentered() {
         guard let visible = Self.activeScreen()?.visibleFrame else { return }
-        let size = frame.size
+        let size = contentView?.fittingSize ?? frame.size
+        setContentSize(size)
         let top = visible.maxY - visible.height * Self.topOffsetRatio
         setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: top - size.height))
         orderFrontRegardless()
@@ -75,7 +79,8 @@ final class FloatingPanel: NSPanel {
     /// 贴靠鼠标所在屏幕右上角显示（类似系统通知）
     func orderFrontTopRight() {
         guard let visible = Self.activeScreen()?.visibleFrame else { return }
-        let size = frame.size
+        let size = contentView?.fittingSize ?? frame.size
+        setContentSize(size)
         setFrameOrigin(NSPoint(
             x: visible.maxX - size.width - Self.edgeMargin,
             y: visible.maxY - size.height - Self.edgeMargin

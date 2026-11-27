@@ -28,6 +28,10 @@ cp "${HC_DIR}/LICENSE" "${HC_DIR}/THIRD-PARTY-NOTICES" "${APP_BUNDLE}/Contents/R
 # ad-hoc 签名每次构建 cdhash 都会变化，系统会让辅助功能/屏幕录制授权失效。
 # 不使用 --deep，避免覆盖内置 Herdr Core.app 的官方签名。
 SIGN_IDENTITY="${BOTDOCK_SIGN_IDENTITY:-BotDock Local Signing}"
+if ! security find-certificate -c "${SIGN_IDENTITY}" >/dev/null 2>&1 && [ -t 0 ]; then
+  echo "未找到固定签名证书，正在创建（会弹出一次钥匙串密码确认）..."
+  "${ROOT_DIR}/scripts/create-signing-cert.sh" || true
+fi
 if security find-certificate -c "${SIGN_IDENTITY}" >/dev/null 2>&1; then
   codesign --force --sign "${SIGN_IDENTITY}" --identifier com.maskzh.BotDock "${APP_BUNDLE}"
   echo "Signed with: ${SIGN_IDENTITY}"

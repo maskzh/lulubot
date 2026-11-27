@@ -62,17 +62,27 @@ struct PermissionRow: View {
                 Button("重新启动") { permissions.relaunch() }
                     .buttonStyle(.borderedProminent)
             case .notGranted:
-                if permission.isEssential {
-                    Button("授权") { permissions.request(permission) }
-                        .buttonStyle(.borderedProminent)
-                } else {
-                    Button("授权") { permissions.request(permission) }
+                HStack {
+                    if permissions.requested.contains(permission) {
+                        Button("重置") { permissions.resetAndRequest(permission) }
+                            .help("系统设置里已打开但仍未生效时，清除旧授权记录后重新授权")
+                    }
+                    if permission.isEssential {
+                        Button("授权") { permissions.request(permission) }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("授权") { permissions.request(permission) }
+                    }
                 }
             }
         } label: {
             Label {
                 Text(permission.title)
-                Text(permission.isEssential ? permission.purpose : "\(permission.purpose) · 可选")
+                if permissions.requested.contains(permission), permissions.state(permission) == .notGranted {
+                    Text("已在系统设置中打开却未生效？点「重置」后重新打开开关")
+                } else {
+                    Text(permission.isEssential ? permission.purpose : "\(permission.purpose) · 可选")
+                }
             } icon: {
                 Image(systemName: permission.systemImage)
             }

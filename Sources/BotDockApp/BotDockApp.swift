@@ -13,16 +13,13 @@ struct BotDockApp: App {
                 state: delegate.appState,
                 onOpenQuickEntry: { delegate.toggleQuickEntry(forceShow: true) },
                 onOpenResult: { delegate.showResultPanel(for: $0) },
-                onShowPermissions: { delegate.showPermissionGuide() }
+                onShowPermissions: { delegate.showPermissionGuide() },
+                onOpenSettings: { delegate.showSettings() }
             )
         } label: {
             Image(systemName: delegate.appState.activeTaskCount > 0 ? "paperplane.fill" : "paperplane")
         }
         .menuBarExtraStyle(.menu)
-
-        Settings {
-            SettingsView(state: delegate.appState)
-        }
     }
 }
 
@@ -36,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quickEntryPanel: FloatingPanel?
     private var resultPanel: FloatingPanel?
     private var permissionWindow: NSWindow?
+    private let settingsWindow = SettingsWindowController()
     /// 是否已展示过首次启动权限引导
     private static let didShowPermissionGuideKey = "didShowPermissionGuide"
 
@@ -54,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.toggleQuickEntry(forceShow: false)
         }
 
+        installDebugSnapshotIfNeeded()
+
         // 用户在系统设置中打开开关后，把引导窗口带回前台
         appState.permissions.onGranted = { [weak self] _ in
             guard let window = self?.permissionWindow, window.isVisible else { return }
@@ -64,6 +64,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !defaults.bool(forKey: Self.didShowPermissionGuideKey) || !appState.permissions.isGranted(.accessibility) {
             defaults.set(true, forKey: Self.didShowPermissionGuideKey)
             showPermissionGuide()
+        }
+    }
+
+    func showSettings() {
+        quickEntryPanel?.orderOut(nil)
+        settingsWindow.show(state: appState)
+    }
+
+    // MARK: - 调试截图（仅设置 BOTDOCK_SNAPSHOT_DIR 时启用，用于开发验收界面）
+
+    /// 触发调试截图的分布式通知名
+    private static let debugSnapshotNotification = Notification.Name("com.maskzh.BotDock.debugSnapshot")
+
+    private func installDebugSnapshotIfNeeded() {
+        guard let dir = ProcessInfo.processInfo.environment["BOTDOCK_SNAPSHOT_DIR"] else { return }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Self.debugSnapshotNotification,
+            object: nil,
+            queue: .main
+        ) { note in
+            let tag = note.object as? String ?? "snap"
+            Task { @MainActor in
+                // tag 形如 settings-<页签序号> 时先打开设置并切换页签，quick 时先打开快速输入
+                if tag.hasPrefix("settings-"), let index = Int(tag.dropFirst("settings-".count)) {
+                    self.showSettings()
+                    self.settingsWindow.selectTab(index)
+                    try? await Task.sleep(for: .milliseconds(500))
+                } else if tag == "quick" {
+                    self.toggleQuickEntry(forceShow: true)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                for (index, window) in NSApp.windows.enumerated() where window.isVisible {
+                    // 渲染包含标题栏/工具栏的整个窗口视图层级（自身窗口无需屏幕录制权限）
+                    guard let view = window.contentView?.superview ?? window.contentView,
+                          let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    let url = URL(fileURLWithPath: dir).appendingPathComponent("\(tag)-\(index).png")
+                    try? rep.representation(using: .png, properties: [:])?.write(to: url)
+                }
+            }
         }
     }
 
@@ -145,6 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             state: appState,
             onDismiss: { [weak self] in self?.quickEntryPanel?.orderOut(nil) },
             onShowPermissions: { [weak self] in self?.showPermissionGuide() },
+            onOpenSettings: { [weak self] in self?.showSettings() },
             onRegionScreenshot: { [weak self] in
                 guard let self else { return }
                 self.appState.captureRegionScreenshot(

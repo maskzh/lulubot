@@ -7,13 +7,14 @@ struct QuickEntryView: View {
     @Bindable var state: AppState
     let onDismiss: () -> Void
     let onShowPermissions: () -> Void
+    let onOpenSettings: () -> Void
     let onRegionScreenshot: () -> Void
     @FocusState private var isPromptFocused: Bool
     @State private var isDropTargeted: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 botPicker
                 TextField(placeholder, text: $state.draftPrompt, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -47,23 +48,14 @@ struct QuickEntryView: View {
     }
 
     private var botPicker: some View {
-        Menu {
-            Picker("Bot", selection: $state.selectedBotId) {
-                ForEach(state.bots) { bot in
-                    Text(bot.name).tag(Optional(bot.id))
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            if let bot = state.selectedBot {
-                BotAvatar(bot: bot, size: 24)
-            } else {
-                Image(systemName: "person.crop.circle")
+        Picker("Bot", selection: $state.selectedBotId) {
+            ForEach(state.bots) { bot in
+                Text(bot.name).tag(Optional(bot.id))
             }
         }
-        .menuStyle(.button)
+        .pickerStyle(.menu)
+        .labelsHidden()
         .buttonStyle(.borderless)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("切换 Bot")
     }
@@ -181,10 +173,8 @@ struct QuickEntryView: View {
                 .font(.system(size: 6))
                 .foregroundStyle(state.isHerdrAvailable ? .green : .orange)
                 .help(state.isHerdrAvailable ? "herdr-core 持久会话" : "本地单次执行（未找到 herdr-core）")
-            SettingsLink {
-                Label("设置", systemImage: "gearshape")
-            }
-            .help("设置")
+            Button("设置", systemImage: "gearshape", action: onOpenSettings)
+                .help("设置")
             Button("发送", systemImage: "arrow.up.circle.fill", action: submit)
                 .disabled(state.selectedBot == nil || state.isDispatching)
                 .help("发送 (↵)")

@@ -7,6 +7,7 @@ struct MenuBarView: View {
     let onOpenQuickEntry: () -> Void
     let onOpenResult: (DispatchTask) -> Void
     let onShowPermissions: () -> Void
+    let onOpenSettings: () -> Void
 
     /// 菜单中展示的最近任务条数
     private static let recentTaskLimit = 5
@@ -50,10 +51,8 @@ struct MenuBarView: View {
         if !state.permissions.isGranted(.accessibility) || !state.effectiveFeatures.missingPermissions.isEmpty {
             Button("授权系统权限…", systemImage: "lock.shield", action: onShowPermissions)
         }
-        SettingsLink {
-            Label("设置…", systemImage: "gearshape")
-        }
-        .keyboardShortcut(",")
+        Button("设置…", systemImage: "gearshape", action: onOpenSettings)
+            .keyboardShortcut(",")
         Button("退出 BotDock", systemImage: "power") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }

@@ -1,23 +1,52 @@
+import AppKit
 import BotDockCore
 import SwiftUI
 
-/// 设置窗口：系统标准 Settings 页签 + 分组表单；缺少前提的能力自动保持关闭
-struct SettingsView: View {
-    @Bindable var state: AppState
+/// 设置窗口：AppKit 标准偏好设置样式（NSTabViewController 工具栏页签）+ SwiftUI 分组表单
+/// 菜单栏应用中 SwiftUI Settings 场景的窗口不会被带到前台，因此由 AppKit 自行管理
+@MainActor
+final class SettingsWindowController {
+    /// 设置页内容尺寸
+    private static let pageSize = CGSize(width: 640, height: 480)
 
-    var body: some View {
-        TabView {
-            Tab("通用", systemImage: "gearshape") { GeneralTab(state: state) }
-            Tab("能力", systemImage: "square.grid.2x2") { FeaturesTab(state: state) }
-            Tab("Bots", systemImage: "person.2") { BotsTab(state: state) }
-            Tab("服务", systemImage: "key") { ServicesTab(state: state) }
+    private var window: NSWindow?
+    private var tabs: NSTabViewController?
+
+    func show(state: AppState) {
+        if window == nil {
+            let tabs = NSTabViewController()
+            tabs.tabStyle = .toolbar
+            addPage(to: tabs, title: "通用", symbol: "gearshape", view: GeneralTab(state: state))
+            addPage(to: tabs, title: "能力", symbol: "square.grid.2x2", view: FeaturesTab(state: state))
+            addPage(to: tabs, title: "Bots", symbol: "person.2", view: BotsTab(state: state))
+            addPage(to: tabs, title: "服务", symbol: "key", view: ServicesTab(state: state))
+            self.tabs = tabs
+            let window = NSWindow(contentViewController: tabs)
+            window.styleMask = [.titled, .closable]
+            window.toolbarStyle = .preference
+            window.isReleasedWhenClosed = false
+            window.center()
+            self.window = window
         }
-        .frame(width: 640, height: 520)
-        .onAppear {
-            state.refreshPermissions()
-            // 菜单栏应用需主动激活，设置窗口才会出现在最前
-            NSApp.activate()
-        }
+        state.refreshPermissions()
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 切换到指定页签（调试验收用）
+    func selectTab(_ index: Int) {
+        guard let tabs, tabs.tabViewItems.indices.contains(index) else { return }
+        tabs.selectedTabViewItemIndex = index
+    }
+
+    private func addPage<V: View>(to tabs: NSTabViewController, title: String, symbol: String, view: V) {
+        let controller = NSHostingController(rootView: view.frame(width: Self.pageSize.width, height: Self.pageSize.height))
+        controller.sizingOptions = [.preferredContentSize]
+        controller.title = title
+        let item = NSTabViewItem(viewController: controller)
+        item.label = title
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        tabs.addTabViewItem(item)
     }
 }
 
@@ -83,19 +112,29 @@ private struct FeaturesTab: View {
 
     var body: some View {
         let f = state.effectiveFeatures
-        let ax: () -> Void = { state.permissions.request(.accessibility) }
         Form {
+            let missing = SystemPermission.allCases.filter { $0 != .automation && $0 != .microphone && !state.permissions.isGranted($0) }
+            if !missing.isEmpty {
+                Section {
+                    ForEach(missing) { permission in
+                        LabeledContent {
+                            Button("授权") { state.permissions.request(permission) }
+                        } label: {
+                            Label("未授予「\(permission.title)」", systemImage: "exclamationmark.triangle.fill")
+                            Text("依赖它的能力已自动关闭，授权后自动恢复")
+                        }
+                    }
+                }
+            }
             Section("界面上下文") {
-                row("选中文本", "呼出时自动带上当前 App 中选中的文本", \.enableSelectionCapture, f.selectionCapture, fix: ax)
-                row("⌘C 选区回退", "Electron / WebView 不暴露选区时用无感复制兜底，并立即还原剪贴板", \.enableClipboardFallback, f.clipboardFallback, fix: ax)
-                row("窗口界面结构", "按需提取前台窗口的无障碍语义树", \.enableAXTree, f.axTree, fix: ax)
+                row("选中文本", "呼出时自动带上当前 App 中选中的文本", \.enableSelectionCapture, f.selectionCapture)
+                row("⌘C 选区回退", "Electron / WebView 不暴露选区时用无感复制兜底，并立即还原剪贴板", \.enableClipboardFallback, f.clipboardFallback)
+                row("窗口界面结构", "按需提取前台窗口的无障碍语义树", \.enableAXTree, f.axTree)
                 row("浏览器 URL", "Safari / Chrome / Arc / Edge / Brave 当前标签页", \.enableBrowserURL, f.browserURL)
                 row("Finder 选中文件", "附带 Finder 当前选中的文件路径", \.enableFinderFiles, f.finderFiles)
             }
             Section("视觉与附件") {
-                row("截图", "整窗截图与交互式框选截图", \.enableScreenshot, f.screenshot) {
-                    state.permissions.request(.screenRecording)
-                }
+                row("截图", "整窗截图与交互式框选截图", \.enableScreenshot, f.screenshot)
                 row("粘贴与拖拽附件", "拖入或 ⇧⌘V 粘贴文件、图片、链接", \.enableAttachments, f.attachments)
                 row("本地 OCR", "Apple Vision 离线识别截图文字", \.enableLocalVisionOCR, f.localVisionOCR)
                 row("DeepSeek OCR", "调用 /v1/tools/ocr 获得更准确的识别", \.enableDeepSeekOCR, f.deepSeekOCR)
@@ -112,8 +151,7 @@ private struct FeaturesTab: View {
         _ title: String,
         _ detail: String,
         _ keyPath: WritableKeyPath<FeatureSettings, Bool>,
-        _ status: FeatureStatus,
-        fix: (() -> Void)? = nil
+        _ status: FeatureStatus
     ) -> some View {
         Toggle(isOn: Binding(
             get: { status.isAvailable && state.featureSettings[keyPath: keyPath] },
@@ -131,9 +169,6 @@ private struct FeaturesTab: View {
             }
         }
         .disabled(!status.isAvailable)
-        if !status.isAvailable, let fix {
-            Button("授权", action: fix)
-        }
     }
 }
 
@@ -145,29 +180,48 @@ private struct BotsTab: View {
     @State private var pendingDelete: Bot?
 
     var body: some View {
-        NavigationSplitView {
-            List(state.bots, selection: $selectedId) { bot in
-                Label {
-                    Text(bot.name)
-                } icon: {
-                    BotAvatar(bot: bot, size: 18)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                List(state.bots, selection: $selectedId) { bot in
+                    Label {
+                        Text(bot.name)
+                    } icon: {
+                        BotAvatar(bot: bot, size: 18)
+                    }
+                    .tag(bot.id)
                 }
-                .tag(bot.id)
-            }
-            .navigationSplitViewColumnWidth(180)
-            .toolbar {
-                Menu("新建 Bot", systemImage: "plus") {
-                    NewBotMenuItems(state: state)
+                .listStyle(.sidebar)
+                Divider()
+                HStack {
+                    Menu {
+                        NewBotMenuItems(state: state)
+                    } label: {
+                        Label("新建 Bot", systemImage: "plus")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.borderless)
+                    .labelStyle(.iconOnly)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("新建 Bot")
+                    Spacer()
                 }
+                .padding(8)
             }
-        } detail: {
+            .frame(width: 200)
+
+            Divider()
+
             if let bot = state.bots.first(where: { $0.id == selectedId }) ?? state.bots.first {
                 detail(bot)
             } else {
-                ContentUnavailableView("还没有 Bot", systemImage: "person.2", description: Text("点击 + 选择一个 Agent，Bot 会通过对话完成创建"))
+                ContentUnavailableView("还没有 Bot", systemImage: "person.2", description: Text("点击左下角 + 选择一个 Agent，Bot 会通过对话完成创建"))
             }
         }
-        .task { await state.refreshBotStates() }
+        .task {
+            if selectedId == nil { selectedId = state.bots.first?.id }
+            await state.refreshBotStates()
+        }
         .confirmationDialog(
             "删除 Bot「\(pendingDelete?.name ?? "")」？",
             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
@@ -204,7 +258,7 @@ private struct BotsTab: View {
             }
             Section {
                 LabeledContent("Agent", value: bot.engine.displayName)
-                LabeledContent("状态", value: (state.botStates[bot.id] ?? .offline).rawValue)
+                LabeledContent("状态", value: (state.botStates[bot.id] ?? .offline).title)
                 LabeledContent("工作目录", value: bot.workspacePath)
                 LabeledContent("记忆空间", value: bot.memoryNamespace)
                 LabeledContent("会话", value: bot.herdrSessionName)
