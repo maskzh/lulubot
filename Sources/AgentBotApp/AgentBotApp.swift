@@ -239,11 +239,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await self?.appState.prepareQuickEntryContextAsync()
                 if activateKeyboard {
                     self?.appState.panelFocusRevision += 1
+                    // 选中内容已采集完，激活窗口（工具栏、红绿灯呈激活态）
+                    NSApp.activate()
                     panel?.makeKey()
                 }
             }
         } else if activateKeyboard {
             appState.panelFocusRevision += 1
+            NSApp.activate()
             panel.makeKey()
         }
     }

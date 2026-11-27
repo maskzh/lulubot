@@ -16,9 +16,12 @@ enum WindowChrome {
         window.isReleasedWhenClosed = false
         window.minSize = minSize
 
-        let toolbar = NSToolbar(identifier: toolbarIdentifier)
-        toolbar.displayMode = .iconOnly
-        window.toolbar = toolbar
+        // SwiftUI 已装好自己的工具栏时不能覆盖，否则工具栏项要等到下次刷新才出现
+        if window.toolbar == nil {
+            let toolbar = NSToolbar(identifier: toolbarIdentifier)
+            toolbar.displayMode = .iconOnly
+            window.toolbar = toolbar
+        }
         window.toolbarStyle = .unified
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -108,7 +111,7 @@ final class FloatingPanel: NSPanel {
             defer: false
         )
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        // 窗口透明，由 SwiftUI 内容铺一层玻璃（见 QuickEntryView）
+        // 窗口透明，由 SwiftUI 内容铺一层磨砂材质（见 QuickEntryView）
         isOpaque = false
         backgroundColor = .clear
         isMovableByWindowBackground = true
