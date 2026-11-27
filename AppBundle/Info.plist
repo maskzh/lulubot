@@ -27,11 +27,9 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>BotDock 需要通过 AppleEvents 获取浏览器当前页面 URL 与 Finder 选中文件路径。</string>
+    <string>BotDock 需要控制「终端」以打开并接管 Bot 交互会话。</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>BotDock 需要屏幕录制权限以截取当前窗口或框选区域作为 Bot 上下文。</string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>BotDock 需要麦克风权限以支持语音输入指令。</string>
+    <string>BotDock 需要屏幕录制权限以框选截取屏幕区域并进行 OCR 识别。</string>
     <key>NSServices</key>
     <array>
         <dict>

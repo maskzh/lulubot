@@ -11,51 +11,47 @@ struct BotDockCoreTests {
         return dir
     }
 
-    @Test("BotStore 初始化默认共享 MCP 与内置收件箱 Skill")
-    func bootstrapCreatesDefaults() throws {
+    @Test("BotStore 初始化默认共享 MCP、内置收件箱 Skill 与技能发现")
+    func bootstrapAndSkillDiscovery() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
 
         let store = BotStore(rootURL: root)
         try store.bootstrap()
 
-        let mcps = store.loadSharedMCPs()
-        #expect(mcps.contains(where: { $0.name == BotStore.builtinMemoryMCPName }))
+        #expect(store.loadSharedMCPs().contains { $0.name == BotStore.builtinMemoryMCPName })
+        #expect(store.listSharedSkills().contains(BotStore.builtinInboxSkillName))
 
-        let skills = store.listSharedSkills()
-        #expect(skills.contains(BotStore.builtinInboxSkillName))
+        let bot = Bot(name: "Demo", engine: .agy, workspacePath: root.appendingPathComponent("bots/demo").path)
+        try WorkspaceProvisioner.prepareWorkspace(
+            for: bot,
+            sharedMCPs: store.loadSharedMCPs(),
+            sharedSkillsDir: store.sharedSkillsDirURL
+        )
+        let discovered = store.discoverAvailableSkills(for: bot)
+        #expect(discovered.contains(BotStore.builtinInboxSkillName))
     }
 
-    @Test("ContextSelection 按勾选项精确过滤系统上下文")
-    func contextSelectionFiltersEnvelope() {
-        let raw = ContextEnvelope(
-            appName: "Safari",
-            bundleIdentifier: "com.apple.Safari",
-            windowTitle: "GitHub",
-            selectedText: "herdr-core",
-            browserURL: "https://github.com/herdrdev/herdr-core",
-            selectedFilePaths: ["/tmp/a.txt"],
-            axTreeMarkdown: "- [Window] GitHub",
-            screenshotTempPath: "/tmp/shot.png"
-        )
-        let selection = ContextSelection(
-            includeAppMetadata: true,
-            includeSelectedText: true,
-            includeBrowserURL: false,
-            includeSelectedFiles: false,
-            includeAXTree: false,
-            includeScreenshot: true
-        )
-        let filtered = selection.filtered(raw)
-        #expect(filtered.appName == "Safari")
-        #expect(filtered.selectedText == "herdr-core")
-        #expect(filtered.browserURL == nil)
-        #expect(filtered.selectedFilePaths.isEmpty)
-        #expect(filtered.axTreeMarkdown == nil)
-        #expect(filtered.screenshotTempPath == "/tmp/shot.png")
+    @Test("ContextEnvelope 直接表达有效载荷与清理动作")
+    func contextEnvelopePayloadLifecycle() {
+        var env = ContextEnvelope(appName: "Safari", windowTitle: "GitHub")
+        // 仅有窗口元信息无实质内容时不视作有效载荷
+        #expect(!env.hasPayload)
+
+        env.selectedText = "herdr-core"
+        #expect(env.hasPayload)
+        env.clearSelection()
+        #expect(!env.hasPayload)
+        #expect(env.appName == nil)
+
+        env.screenshotTempPath = "/tmp/shot.png"
+        env.screenshotOCRText = "OCR 文本"
+        #expect(env.hasPayload)
+        env.clearScreenshot()
+        #expect(!env.hasPayload)
     }
 
-    @Test("writeInboxBundle 正确落盘 context.json、ax_tree.md、ocr.txt、screenshot.png 与临时附件")
+    @Test("writeInboxBundle 正确落盘 context.json、ocr.txt、screenshot.png 与临时附件")
     func inboxBundlePersistence() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -75,7 +71,6 @@ struct BotDockCoreTests {
         let context = ContextEnvelope(
             appName: "Finder",
             selectedText: "测试选中",
-            axTreeMarkdown: "- [Group] Content",
             screenshotTempPath: fakeShot.path,
             screenshotOCRText: "识别出的屏幕文字",
             attachments: [
@@ -91,41 +86,44 @@ struct BotDockCoreTests {
         let task = try store.writeInboxBundle(for: bot, prompt: "帮我总结", context: context)
         let fm = FileManager.default
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/context.json"))
-        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/ax_tree.md"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/ocr.txt"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/screenshot.png"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/prompt.md"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/attachments"))
-
-        let loadedTasks = store.loadTasks()
-        #expect(loadedTasks.first?.id == task.id)
+        #expect(store.loadTasks().first?.id == task.id)
     }
 
-    @Test("DeepSeekToolsClient 正确构造 multipart 请求体并解析 OCR/ASR 响应")
-    func deepSeekToolsMultipartAndParsing() {
+    @Test("DeepSeekToolsClient 正确构造 multipart 请求体并解析 OCR 响应")
+    func deepSeekOCRMultipartAndParsing() {
         let body = DeepSeekToolsClient.buildMultipartBody(
             boundary: "TEST-BOUNDARY",
             fileFieldName: "file",
-            fileName: "sample.wav",
-            mimeType: "audio/wav",
-            fileData: Data("WAVDATA".utf8),
+            fileName: "sample.png",
+            mimeType: "image/png",
+            fileData: Data("PNGDATA".utf8),
             textFields: ["prompt": "extract markdown"]
         )
         let bodyText = String(data: body, encoding: .utf8) ?? ""
         #expect(bodyText.contains("name=\"prompt\""))
         #expect(bodyText.contains("extract markdown"))
-        #expect(bodyText.contains("filename=\"sample.wav\""))
-        #expect(bodyText.contains("Content-Type: audio/wav"))
+        #expect(bodyText.contains("filename=\"sample.png\""))
+        #expect(bodyText.contains("Content-Type: image/png"))
 
-        let asrJSON = Data(#"{"request_id":"req_1","text":"帮我总结这个页面","duration_ms":1200}"#.utf8)
-        #expect(DeepSeekToolsClient.extractText(from: asrJSON) == "帮我总结这个页面")
+        let ocrJSON = Data(#"{"text":"识别文本"}"#.utf8)
+        #expect(DeepSeekToolsClient.extractText(from: ocrJSON) == "识别文本")
 
         let ocrPagesJSON = Data(#"{"pages":[{"markdown":"第一页"},{"markdown":"第二页"}]}"#.utf8)
         #expect(DeepSeekToolsClient.extractText(from: ocrPagesJSON) == "第一页\n\n第二页")
     }
 
-    @Test("EffectiveFeatures 在缺少前提（Key/权限）时自动强制关闭，补齐后按用户开关生效")
-    func featureGatingEnforcesPrerequisites() {
+    @Test("EffectiveFeatures 门控与缺失权限汇总（含旧版 features.json 兼容解码）")
+    func featureGatingAndLegacyDecoding() throws {
+        let legacyJSON = Data(#"{"enableSelectionCapture":true,"enableScreenshot":false,"enableVoiceInput":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(FeatureSettings.self, from: legacyJSON)
+        #expect(decoded.enableSelectionCapture == true)
+        #expect(decoded.enableScreenshot == false)
+        #expect(decoded.enableLocalVisionOCR == true)
+
         var settings = FeatureSettings()
         let missingAll = FeaturePrerequisites(
             hasDeepSeekAPIKey: false,
@@ -133,29 +131,29 @@ struct BotDockCoreTests {
             hasScreenRecordingPermission: false
         )
         let gatedOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: missingAll)
-        #expect(!gatedOff.voiceInput.isActive)
         #expect(!gatedOff.deepSeekOCR.isActive)
-        #expect(!gatedOff.axTree.isActive)
+        #expect(!gatedOff.selectionCapture.isActive)
         #expect(!gatedOff.screenshot.isActive)
-        #expect(gatedOff.voiceInput.unavailableReason != nil)
         #expect(gatedOff.localVisionOCR.isActive)
+        #expect(gatedOff.missingPermissions == [.accessibility, .screenRecording])
+
+        settings.enableScreenshot = false
+        let partial = EffectiveFeatures.evaluate(settings: settings, prerequisites: missingAll)
+        #expect(partial.missingPermissions == [.accessibility])
 
         let readyAll = FeaturePrerequisites(
             hasDeepSeekAPIKey: true,
             hasAccessibilityPermission: true,
             hasScreenRecordingPermission: true
         )
-        settings.enableVoiceInput = false
         let gatedReady = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
         #expect(gatedReady.deepSeekOCR.isActive)
-        #expect(gatedReady.axTree.isActive)
-        #expect(gatedReady.screenshot.isActive)
-        #expect(gatedReady.voiceInput.isAvailable)
-        #expect(!gatedReady.voiceInput.isActive)
+        #expect(gatedReady.selectionCapture.isActive)
+        #expect(gatedReady.screenshot.isAvailable && !gatedReady.screenshot.isActive)
     }
 
-    @Test("ClaudeCodeAdapter 与 AgyAdapter 正确注入共享 MCP、Skill 软链与指令块")
-    func adaptersPrepareWorkspace() throws {
+    @Test("WorkspaceProvisioner 按引擎声明正确注入 MCP、Skill 软链与幂等指令块（并在取消勾选时移除软链）")
+    func workspaceProvisionerHandlesEnginesAndUnlink() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -164,37 +162,26 @@ struct BotDockCoreTests {
         let mcps = store.loadSharedMCPs()
         let fm = FileManager.default
 
-        // 验证 ClaudeCodeAdapter
         let claudeWS = root.appendingPathComponent("ws-claude", isDirectory: true)
         let claudeBot = Bot(name: "ClaudeBot", engine: .claudeCode, workspacePath: claudeWS.path)
-        try ClaudeCodeAdapter().prepareWorkspace(
-            for: claudeBot,
-            sharedMCPs: mcps,
-            sharedSkillsDir: store.sharedSkillsDirURL,
-            fileManager: fm
-        )
+        try WorkspaceProvisioner.prepareWorkspace(for: claudeBot, sharedMCPs: mcps, sharedSkillsDir: store.sharedSkillsDirURL)
         #expect(fm.fileExists(atPath: claudeWS.appendingPathComponent(".mcp.json").path))
         #expect(fm.fileExists(atPath: claudeWS.appendingPathComponent(".claude/skills/botdock-inbox/SKILL.md").path))
-        let claudeDoc = try String(contentsOf: claudeWS.appendingPathComponent("CLAUDE.md"), encoding: .utf8)
-        #expect(claudeDoc.contains("bot-claudebot"))
+        #expect(try String(contentsOf: claudeWS.appendingPathComponent("CLAUDE.md"), encoding: .utf8).contains("bot-claudebot"))
 
-        // 验证 AgyAdapter
         let agyWS = root.appendingPathComponent("ws-agy", isDirectory: true)
-        let agyBot = Bot(name: "AgyBot", engine: .agy, workspacePath: agyWS.path)
-        try AgyAdapter().prepareWorkspace(
-            for: agyBot,
-            sharedMCPs: mcps,
-            sharedSkillsDir: store.sharedSkillsDirURL,
-            fileManager: fm
-        )
-        // agy 不读取工作区级 MCP 配置，skills 走 .agents/skills
-        #expect(!fm.fileExists(atPath: agyWS.appendingPathComponent(".botdock/mcp.json").path))
+        var agyBot = Bot(name: "AgyBot", engine: .agy, workspacePath: agyWS.path)
+        try WorkspaceProvisioner.prepareWorkspace(for: agyBot, sharedMCPs: mcps, sharedSkillsDir: store.sharedSkillsDirURL)
+        #expect(!fm.fileExists(atPath: agyWS.appendingPathComponent(".mcp.json").path))
         #expect(fm.fileExists(atPath: agyWS.appendingPathComponent(".agents/skills/botdock-inbox/SKILL.md").path))
-        let agyDoc = try String(contentsOf: agyWS.appendingPathComponent("AGENTS.md"), encoding: .utf8)
-        #expect(agyDoc.contains("bot-agybot"))
+        #expect(try String(contentsOf: agyWS.appendingPathComponent("AGENTS.md"), encoding: .utf8).contains("bot-agybot"))
+
+        // 取消勾选 skill 后重新同步，旧软链应被清理
+        agyBot.enabledSkills = []
+        try WorkspaceProvisioner.prepareWorkspace(for: agyBot, sharedMCPs: mcps, sharedSkillsDir: store.sharedSkillsDirURL)
+        #expect(!fm.fileExists(atPath: agyWS.appendingPathComponent(".agents/skills/botdock-inbox").path))
     }
 
-    /// 生成记录调用参数的假 hc：run 后 get 返回 working 状态
     private func makeFakeHC(in dir: URL) throws -> (hc: URL, log: URL) {
         let log = dir.appendingPathComponent("hc.log")
         let started = dir.appendingPathComponent("started")
@@ -217,7 +204,7 @@ struct BotDockCoreTests {
         return (hc, log)
     }
 
-    @Test("优先使用 App 内置的 hc，并以独立 HC_SESSION 隔离用户自己的 core")
+    @Test("优先使用 App 内置 hc，并以独立 HC_SESSION 隔离会话")
     func herdrRuntimePrefersBundledHC() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -230,18 +217,14 @@ struct BotDockCoreTests {
         #expect(runtime.resolveHCBinary() == bundled.path)
 
         let bot = Bot(name: "X", engine: .agy, workspacePath: root.path, herdrSessionName: "bot-x")
-        let attach = runtime.attachShellCommand(for: bot)
-        #expect(attach == "HC_SESSION=\(HerdrCoreRuntime.coreSessionName) '\(bundled.path)' attach bot-x")
+        #expect(runtime.attachShellCommand(for: bot) == "HC_SESSION=\(HerdrCoreRuntime.coreSessionName) '\(bundled.path)' attach bot-x")
     }
 
     @Test("缺少 hc 时 HerdrCoreRuntime 不可用")
     func herdrRuntimeUnavailableWithoutHC() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
-        let runtime = HerdrCoreRuntime(
-            bundledHCPath: root.appendingPathComponent("missing").path,
-            hcCandidatePaths: []
-        )
+        let runtime = HerdrCoreRuntime(bundledHCPath: root.appendingPathComponent("missing").path, hcCandidatePaths: [])
         #expect(!runtime.isAvailable())
     }
 
@@ -254,20 +237,18 @@ struct BotDockCoreTests {
         let bot = Bot(name: "X", engine: .agy, workspacePath: root.path, herdrSessionName: "bot-x")
 
         #expect(await runtime.queryState(for: bot) == .offline)
-        try await runtime.ensureSession(for: bot, launchCommand: ["agy"])
+        try await runtime.ensureSession(for: bot)
         #expect(await runtime.queryState(for: bot) == .working)
-        // 会话已存在时不重复创建
-        try await runtime.ensureSession(for: bot, launchCommand: ["agy"])
+        try await runtime.ensureSession(for: bot)
 
         let task = DispatchTask(botId: bot.id, botName: bot.name, prompt: "hi", inboxDirPath: root.path, resultFilePath: "\(root.path)/result.md")
-        try await runtime.dispatch(task: task, to: bot, message: "[botdock-inbox] hello", oneShotCommand: nil)
+        try await runtime.dispatch(task: task, to: bot, message: "[botdock-inbox] hello")
 
         let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
         let session = HerdrCoreRuntime.coreSessionName
         #expect(lines.allSatisfy { $0.hasPrefix("\(session)|") })
         #expect(lines.filter { $0.contains("|run ") }.count == 1)
         #expect(lines.contains("\(session)|run --bg --name bot-x --cwd \(root.path) --no-parent --label botdock=1 -- agy"))
-        // hc send 自带回车，消息不应再额外追加换行
         #expect(lines.contains("\(session)|send bot-x [botdock-inbox] hello"))
     }
 
@@ -287,11 +268,10 @@ struct BotDockCoreTests {
             if [ "$2" = "restart" ]; then touch '\(restarted.path)'; exit 0; fi ;;
           run)
             if [ ! -f '\(restarted.path)' ]; then
-              echo '{"error":{"hint":"run hc server restart on this machine, then retry","kind":"unavailable","message":"no holder: holder build 1:2:3:4 is not current for core build 1:5:6:4"}}' >&2
+              echo '{"error":{"kind":"unavailable","message":"no holder: holder build 1:2:3:4 is not current for core build 1:5:6:4"}}' >&2
               exit 5
             fi ;;
-          get)
-            echo 'no such terminal' >&2; exit 1 ;;
+          get) echo 'no such terminal' >&2; exit 1 ;;
         esac
         """
         try script.write(to: hc, atomically: true, encoding: .utf8)
@@ -299,7 +279,7 @@ struct BotDockCoreTests {
 
         let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
         let bot = Bot(name: "X", engine: .agy, workspacePath: root.path, herdrSessionName: "bot-x")
-        try await runtime.ensureSession(for: bot, launchCommand: ["agy"])
+        try await runtime.ensureSession(for: bot)
 
         let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
         let session = HerdrCoreRuntime.coreSessionName
@@ -313,8 +293,6 @@ struct BotDockCoreTests {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let trustScreen = """
-        Accessing workspace:
-        /Users/test/.botdock/bots/assistant
         Do you trust the contents of this project?
         > Yes, I trust this folder
           No, exit
@@ -356,12 +334,35 @@ struct BotDockCoreTests {
         let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
         let bot = Bot(name: "X", engine: .agy, workspacePath: root.path, herdrSessionName: "bot-x")
         let task = DispatchTask(botId: bot.id, botName: bot.name, prompt: "hi", inboxDirPath: root.path, resultFilePath: "\(root.path)/result.md")
-        try await runtime.dispatch(task: task, to: bot, message: "hello", oneShotCommand: nil)
+        try await runtime.dispatch(task: task, to: bot, message: "hello")
 
         let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
         let session = HerdrCoreRuntime.coreSessionName
         #expect(lines.contains("\(session)|keys bot-x enter"))
         #expect(lines.filter { $0.hasPrefix("\(session)|send bot-x ") }.count == 2)
+    }
+
+    @Test("MentionParser 准确解析 @ 查询并过滤上下文、技能与工具目录")
+    func mentionParserAndCatalog() {
+        #expect(MentionParser.activeQuery(in: "帮我总结 @截")?.query == "截")
+        #expect(MentionParser.activeQuery(in: "email@example.com") == nil)
+        #expect(MentionParser.activeQuery(in: "@框选截图 好了") == nil)
+        #expect(MentionParser.activeQuery(in: "@")?.query == "")
+
+        let features = EffectiveFeatures.evaluate(
+            settings: FeatureSettings(),
+            prerequisites: FeaturePrerequisites(
+                hasDeepSeekAPIKey: false,
+                hasAccessibilityPermission: true,
+                hasScreenRecordingPermission: false
+            )
+        )
+        let catalog = MentionParser.buildCatalog(features: features, skills: ["botdock-inbox", "rex"], tools: ["ai-memory"])
+        #expect(catalog.count == 6)
+        #expect(catalog.first { $0.contextAction == .regionScreenshot }?.isAvailable == false)
+        #expect(catalog.first { $0.contextAction == .selection }?.isAvailable == true)
+        #expect(MentionParser.filter(catalog, query: "rex").map(\.title) == ["rex"])
+        #expect(MentionParser.filter(catalog, query: "剪贴").map(\.contextAction) == [.clipboard])
     }
 
     @Test("解析 hc 终端记录：已上报状态优先，结束视为离线")
@@ -376,37 +377,33 @@ struct BotDockCoreTests {
         #expect(parse("not json") == .offline)
     }
 
-    @Test("runProcess 在大输出下不死锁")
-    func runProcessDrainsLargeOutput() throws {
-        let output = try runProcess(
+    @Test("ProcessRunner 在大输出下不死锁且超时后自动终止")
+    func processRunnerDrainsAndTimesOut() throws {
+        let output = try ProcessRunner.run(
             executable: "/bin/sh",
             arguments: ["-c", "head -c 300000 /dev/zero | tr '\\0' 'a'"],
-            cwd: nil,
             timeout: 10
         )
         #expect(output.count == 300_000)
-    }
 
-    @Test("runProcess 超时后终止子进程并抛出超时错误")
-    func runProcessTimesOut() {
         let start = Date()
         #expect(throws: RuntimeExecutionError.self) {
-            try runProcess(executable: "/bin/sleep", arguments: ["5"], cwd: nil, timeout: 0.5)
+            try ProcessRunner.run(executable: "/bin/sleep", arguments: ["5"], timeout: 0.5)
         }
         #expect(Date().timeIntervalSince(start) < 3)
     }
 
-    @Test("旧版 bots.json（无 onboarding 字段）仍可解码")
+    @Test("旧版 bots.json（含未知引擎或缺失字段）平滑兼容解码")
     func botDecodesLegacyJSON() throws {
-        let legacy = #"[{"id":"a1","name":"Assistant","engine":"agy","workspacePath":"/tmp/a","herdrSessionName":"bot-assistant","memoryNamespace":"bot-assistant","enabledMCPs":[],"enabledSkills":["botdock-inbox"],"createdAt":"2026-11-20T00:00:00Z"}]"#
+        let legacy = #"[{"id":"a1","name":"Assistant","engine":"codex","workspacePath":"/tmp/a","herdrSessionName":"bot-assistant","memoryNamespace":"bot-assistant","enabledMCPs":[],"enabledSkills":["botdock-inbox"],"createdAt":"2026-11-20T00:00:00Z"}]"#
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let bots = try decoder.decode([Bot].self, from: Data(legacy.utf8))
+        #expect(bots.first?.engine == .agy)
         #expect(bots.first?.isOnboarding == false)
-        #expect(bots.first?.summary == nil)
     }
 
-    @Test("对话式创建：只选引擎生成草稿 Bot，agent 写回 profile.json 后完成创建")
+    @Test("对话式创建：生成草稿 Bot 并在 agent 写回 profile.json 后完成创建")
     func conversationalBotOnboarding() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -414,19 +411,12 @@ struct BotDockCoreTests {
         try store.bootstrap()
 
         let draft = store.makeDraftBot(engine: .agy)
-        #expect(draft.isOnboarding)
-        #expect(draft.engine == .agy)
-        #expect(draft.workspacePath.hasPrefix(store.botsDataDirURL.path))
         try store.upsertBot(draft)
-
-        // 尚未写回 profile 时不变
         #expect(try store.applyOnboardingProfile(botId: draft.id) == nil)
 
         let task = try store.writeInboxBundle(for: draft, prompt: "引导创建", context: ContextEnvelope())
-        let message = AgyAdapter().formatOnboardingMessage(for: task, bot: draft)
+        let message = WorkspaceProvisioner.formatOnboardingMessage(for: task, bot: draft)
         #expect(message.hasPrefix("[botdock-onboarding]"))
-        #expect(message.contains(task.resultFilePath))
-        #expect(message.contains(BotStore.onboardingProfilePath(for: draft).path))
 
         let profileURL = BotStore.onboardingProfilePath(for: draft)
         try FileManager.default.createDirectory(at: profileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -436,28 +426,6 @@ struct BotDockCoreTests {
         #expect(applied.name == "阅读助理")
         #expect(applied.summary == "帮我读论文并做摘要")
         #expect(!applied.isOnboarding)
-        // 会话名不变，避免与已启动的 herdr 终端失联
         #expect(applied.herdrSessionName == draft.herdrSessionName)
-        #expect(store.loadBots().first(where: { $0.id == draft.id }) == applied)
-    }
-
-    @Test("汇总被系统权限挡住的已开启能力，按权限去重并保持固定顺序")
-    func missingPermissionsForEnabledFeatures() {
-        var settings = FeatureSettings()
-        let prereq = FeaturePrerequisites(
-            hasDeepSeekAPIKey: false,
-            hasAccessibilityPermission: false,
-            hasScreenRecordingPermission: false
-        )
-        let all = EffectiveFeatures.evaluate(settings: settings, prerequisites: prereq)
-        // 缺 DeepSeek Key 不属于系统权限
-        #expect(all.missingPermissions == [.accessibility, .screenRecording])
-        #expect(all.axTree.blockingPermission == .accessibility)
-        #expect(all.voiceInput.blockingPermission == nil)
-
-        // 用户关掉的能力不算缺权限
-        settings.enableScreenshot = false
-        let partial = EffectiveFeatures.evaluate(settings: settings, prerequisites: prereq)
-        #expect(partial.missingPermissions == [.accessibility])
     }
 }

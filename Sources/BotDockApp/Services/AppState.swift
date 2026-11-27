@@ -3,86 +3,81 @@ import BotDockCore
 import Foundation
 import Observation
 
-/// 全局应用状态中心：串联 Bot 管理、上下文采集、任务投递与结果回显
+/// 全局状态协调器：只持有视图所需状态并编排 BotStore、ContextCaptureService 与 SessionRuntime
 @MainActor
 @Observable
 final class AppState {
+    static let creatableEngines: Set<AgentEngine> = [.agy]
+
     let store: BotStore
     let captureService: ContextCaptureService
+    let permissions = PermissionCenter()
+
     private let herdrRuntime: HerdrCoreRuntime
     private let fallbackRuntime: LocalFallbackRuntime
-    private let resultWatcher: ResultWatcher
-    private let audioRecorder = AudioRecorder()
+    private let resultWatcher = ResultWatcher()
 
     var bots: [Bot] = []
     var selectedBotId: String?
     var botStates: [String: BotRuntimeState] = [:]
     var tasks: [DispatchTask] = []
-    var sharedMCPs: [SharedMCPServer] = []
     var sharedSkills: [String] = []
 
-    /// 当前浮窗采集到的系统上下文与用户勾选项
-    var currentContext: ContextEnvelope = ContextEnvelope()
-    var contextSelection: ContextSelection = ContextSelection()
+    var currentContext = ContextEnvelope()
+    var attachedMentions: [MentionItem] = []
     var draftPrompt: String = ""
-    /// 当前采集目标是浏览器但尚未获得自动化授权时，记录其 bundle id（浮层显示授权入口）
-    var automationPendingBundleId: String?
-    /// 浮窗已显示、L1 上下文仍在采集中
     var isCapturingContext: Bool = false
-    var isCapturingAX: Bool = false
     var isCapturingScreenshot: Bool = false
-    var isRecordingVoice: Bool = false
-    var isTranscribingVoice: Bool = false
     var isDispatching: Bool = false
     var statusBanner: String?
 
-    /// 用户功能开关与外部工具配置
-    var featureSettings: FeatureSettings = FeatureSettings()
-    var deepSeekConfig: DeepSeekToolsConfig = DeepSeekToolsConfig()
-    /// 系统权限状态中心（引导与设置页共用，状态变化自动驱动功能门控）
-    let permissions = PermissionCenter()
+    var featureSettings = FeatureSettings()
+    var deepSeekConfig = DeepSeekToolsConfig()
+    var onPresentResult: ((DispatchTask) -> Void)?
+    var panelFocusRevision: Int = 0
 
-    var prerequisites: FeaturePrerequisites {
-        FeaturePrerequisites(
-            hasDeepSeekAPIKey: deepSeekConfig.isConfigured,
-            hasAccessibilityPermission: permissions.isGranted(.accessibility),
-            hasScreenRecordingPermission: permissions.isGranted(.screenRecording)
+    // MARK: - 派生状态
+
+    var effectiveFeatures: EffectiveFeatures {
+        EffectiveFeatures.evaluate(
+            settings: featureSettings,
+            prerequisites: FeaturePrerequisites(
+                hasDeepSeekAPIKey: deepSeekConfig.isConfigured,
+                hasAccessibilityPermission: permissions.isGranted(.accessibility),
+                hasScreenRecordingPermission: permissions.isGranted(.screenRecording)
+            )
         )
     }
 
-    var effectiveFeatures: EffectiveFeatures {
-        EffectiveFeatures.evaluate(settings: featureSettings, prerequisites: prerequisites)
+    var missingPermissions: [SystemPermission] {
+        effectiveFeatures.missingPermissions
     }
 
-    /// 当前弹窗展示的最新结果任务
-    var activeResultTask: DispatchTask?
-    var onPresentResult: ((DispatchTask) -> Void)?
-    /// 统一聊天浮层是否展开展示当前 Bot 的消息记录
-    var isShowingThread: Bool = false
-    /// 聊天浮层每次唤起时递增，驱动输入框聚焦
-    var panelFocusRevision: Int = 0
+    var selectedBot: Bot? {
+        bots.first { $0.id == selectedBotId } ?? bots.first
+    }
 
-    /// 当前选中 Bot 最近的对话任务（按时间正序，便于气泡列表从上到下渲染）
     var currentBotTasks: [DispatchTask] {
         guard let botId = selectedBot?.id else { return [] }
-        return Array(tasks.filter { $0.botId == botId }.prefix(8).reversed())
+        return Array(tasks.filter { $0.botId == botId }.prefix(15).reversed())
     }
 
     var activeRuntime: any SessionRuntime {
         herdrRuntime.isAvailable() ? herdrRuntime : fallbackRuntime
     }
 
-    var isHerdrAvailable: Bool {
-        herdrRuntime.isAvailable()
-    }
+    var isHerdrAvailable: Bool { herdrRuntime.isAvailable() }
 
     var activeTaskCount: Int {
         tasks.filter { $0.status == .running || $0.status == .queued }.count
     }
 
-    var selectedBot: Bot? {
-        bots.first { $0.id == selectedBotId } ?? bots.first
+    var bundledHerdrCoreVersion: String? {
+        let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Herdr Core.app/Contents/Info.plist")
+        return (NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"]) as? String
     }
+
+    // MARK: - 初始化
 
     init(
         store: BotStore = BotStore(),
@@ -94,47 +89,35 @@ final class AppState {
         self.captureService = captureService
         self.herdrRuntime = herdrRuntime
         self.fallbackRuntime = fallbackRuntime
-        self.resultWatcher = ResultWatcher()
 
-        bootstrapData()
-        resultWatcher.start(
-            onResultReady: { [weak self] task, resultText in
-                self?.handleTaskResult(task: task, resultText: resultText)
-            },
-            onTimeout: { [weak self] task in
-                self?.handleTaskFailure(task: task, error: TaskTimeoutError())
-            }
-        )
-        // 重启后继续监听上次未完成的任务（herdr 会话可能仍在执行）
-        for task in tasks where task.status == .running || task.status == .queued {
-            resultWatcher.watch(task)
-        }
-    }
-
-    private func bootstrapData() {
         try? store.bootstrap()
         reloadFromStore()
-        // 首次启动时创建一个默认 agy 助理 Bot，开箱即用
         if bots.isEmpty {
-            let defaultPath = store.defaultWorkspaceURL(forBotName: "assistant").path
             let starter = Bot(
                 name: "Assistant",
                 engine: .agy,
-                workspacePath: defaultPath,
+                workspacePath: store.defaultWorkspaceURL(forBotName: "assistant").path,
                 memoryNamespace: "bot-assistant"
             )
             try? createBot(starter)
         }
         selectedBotId = bots.first?.id
+
+        resultWatcher.start(
+            onResultReady: { [weak self] task, text in self?.completeTask(task, resultText: text) },
+            onTimeout: { [weak self] task in self?.failTask(task, error: TaskTimeoutError()) }
+        )
+        for task in tasks where task.status == .running || task.status == .queued {
+            resultWatcher.watch(task)
+        }
     }
 
     func reloadFromStore() {
         bots = store.loadBots()
         tasks = store.loadTasks()
-        sharedMCPs = store.loadSharedMCPs()
         sharedSkills = store.listSharedSkills()
         featureSettings = store.loadFeatureSettings()
-        deepSeekConfig = DeepSeekToolsConfig.load(from: store.rootURL)
+        deepSeekConfig = store.loadDeepSeekConfig()
         if selectedBotId == nil || !bots.contains(where: { $0.id == selectedBotId }) {
             selectedBotId = bots.first?.id
         }
@@ -150,51 +133,41 @@ final class AppState {
         try? store.saveDeepSeekConfig(config)
     }
 
-    func refreshPermissions() {
-        permissions.refresh()
-    }
-
-    // MARK: - Bot 管理
+    // MARK: - Bot 生命周期
 
     func createBot(_ bot: Bot) throws {
-        let adapter = AgentAdapterRegistry.adapter(for: bot.engine)
-        try adapter.prepareWorkspace(
+        try WorkspaceProvisioner.prepareWorkspace(
             for: bot,
             sharedMCPs: store.loadSharedMCPs(),
-            sharedSkillsDir: store.sharedSkillsDirURL,
-            fileManager: .default
+            sharedSkillsDir: store.sharedSkillsDirURL
         )
         try store.upsertBot(bot)
         reloadFromStore()
         selectedBotId = bot.id
     }
 
-    /// 更新 Bot 名称、简介或共享技能开关，并同步刷新工作区配置
     func updateBot(_ bot: Bot) {
-        let adapter = AgentAdapterRegistry.adapter(for: bot.engine)
-        try? adapter.prepareWorkspace(
+        try? WorkspaceProvisioner.prepareWorkspace(
             for: bot,
             sharedMCPs: store.loadSharedMCPs(),
-            sharedSkillsDir: store.sharedSkillsDirURL,
-            fileManager: .default
+            sharedSkillsDir: store.sharedSkillsDirURL
         )
         try? store.upsertBot(bot)
         reloadFromStore()
     }
 
-    /// 当前开放对话式创建的引擎（目前只聚焦 agy）
-    static let creatableEngines: Set<AgentEngine> = [.agy]
+    func deleteBot(_ bot: Bot) {
+        try? store.deleteBot(id: bot.id)
+        reloadFromStore()
+    }
 
-    /// 对话式创建 Bot：只确定引擎，随后由 agent 主导对话完成命名与职责设定
     @discardableResult
     func startConversationalBotCreation(engine: AgentEngine) -> DispatchTask? {
         let draft = store.makeDraftBot(engine: engine)
         do {
             try createBot(draft)
             let task = try store.writeInboxBundle(for: draft, prompt: "对话引导创建 Bot", context: ContextEnvelope())
-            let message = AgentAdapterRegistry.adapter(for: engine).formatOnboardingMessage(for: task, bot: draft)
-            deliver(task: task, to: draft, message: message)
-            // 立即弹出结果浮层的等待态，agent 的第一个问题写回后自动刷新
+            deliver(task: task, to: draft, message: WorkspaceProvisioner.formatOnboardingMessage(for: task, bot: draft))
             let running = tasks.first { $0.id == task.id } ?? task
             onPresentResult?(running)
             return running
@@ -204,27 +177,6 @@ final class AppState {
         }
     }
 
-    /// 本机是否能找到该引擎的 CLI（GUI 进程 PATH 很短，按常见安装位置探测）
-    func isAgentCLIInstalled(_ engine: AgentEngine) -> Bool {
-        let name = engine.executableName
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let dirs = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.local/share/mise/shims"]
-            + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        return dirs.contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(name)") }
-    }
-
-    /// 内置 herdr-core 的版本号（未内置时为 nil）
-    var bundledHerdrCoreVersion: String? {
-        let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Herdr Core.app/Contents/Info.plist")
-        guard let dict = NSDictionary(contentsOf: plist) else { return nil }
-        return dict["CFBundleShortVersionString"] as? String
-    }
-
-    func deleteBot(_ bot: Bot) {
-        try? store.deleteBot(id: bot.id)
-        reloadFromStore()
-    }
-
     func refreshBotStates() async {
         let runtime = activeRuntime
         for bot in bots {
@@ -232,333 +184,187 @@ final class AppState {
         }
     }
 
-    // MARK: - 上下文采集
-
-    /// 浮窗上屏前的占位状态：先显示目标 App 名，采集完成后再补全
-    func beginQuickEntry() {
-        statusBanner = nil
-        let target = captureService.resolveTargetApp()
-        currentContext = ContextEnvelope(appName: target?.localizedName, bundleIdentifier: target?.bundleIdentifier)
-        contextSelection = ContextSelection(includeAppMetadata: target != nil)
-        isCapturingContext = true
-    }
-
-    /// 聚焦到指定 Bot 的对话视图（用于结果到达、菜单栏「最近」或设置页发起对话）
-    func focusConversation(for botId: String, task: DispatchTask? = nil) {
+    func focusConversation(for botId: String) {
         selectedBotId = botId
-        if let task { activeResultTask = task }
-        isShowingThread = true
         statusBanner = nil
     }
 
-    /// 浮窗呼出时按当前已生效的功能开关采集 L1 上下文（需在浮窗取得 key 之前调用，⌘C 回退才会落在目标 App）
-    func prepareQuickEntryContext() {
-        defer { isCapturingContext = false }
-        statusBanner = nil
-        refreshPermissions()
-        let features = effectiveFeatures
-        currentContext = captureService.captureImmediateL1(features: features)
-        if features.browserURL.isActive,
-           let bundleId = currentContext.bundleIdentifier,
-           PermissionCenter.browserBundleIds.contains(bundleId),
-           !PermissionCenter.canAutomate(bundleId: bundleId) {
-            automationPendingBundleId = bundleId
-        } else {
-            automationPendingBundleId = nil
-        }
-        contextSelection = ContextSelection(
-            includeAppMetadata: currentContext.appName != nil,
-            includeSelectedText: features.selectionCapture.isActive && !(currentContext.selectedText?.isEmpty ?? true),
-            includeBrowserURL: features.browserURL.isActive && currentContext.browserURL != nil,
-            includeSelectedFiles: features.finderFiles.isActive && !currentContext.selectedFilePaths.isEmpty,
-            includeAXTree: false,
-            includeScreenshot: false,
-            includeAttachments: features.attachments.isActive
+    // MARK: - `@` 能力与上下文操作
+
+    func buildMentionCatalog() -> [MentionItem] {
+        MentionParser.buildCatalog(
+            features: effectiveFeatures,
+            skills: store.discoverAvailableSkills(for: selectedBot),
+            tools: selectedBot?.enabledMCPs ?? []
         )
     }
 
-    func toggleAXTree() {
-        if contextSelection.includeAXTree {
-            contextSelection.includeAXTree = false
-            return
-        }
-        if currentContext.axTreeMarkdown != nil {
-            contextSelection.includeAXTree = true
-            return
-        }
-        isCapturingAX = true
-        let tree = captureService.captureAXTreeForCurrentTarget()
-        isCapturingAX = false
-        if let tree, !tree.isEmpty {
-            currentContext.axTreeMarkdown = tree
-            contextSelection.includeAXTree = true
-        } else {
-            statusBanner = "未读取到窗口结构，请确认已授予「辅助功能」权限"
+    func attachMentionReference(_ item: MentionItem) {
+        if !attachedMentions.contains(where: { $0.id == item.id }) {
+            attachedMentions.append(item)
         }
     }
 
-    func toggleScreenshot() {
-        if contextSelection.includeScreenshot {
-            contextSelection.includeScreenshot = false
+    func removeMentionReference(id: String) {
+        attachedMentions.removeAll { $0.id == id }
+    }
+
+    func beginQuickEntry() {
+        statusBanner = nil
+        isCapturingContext = effectiveFeatures.selectionCapture.isActive
+    }
+
+    func prepareQuickEntryContextAsync() async {
+        defer { isCapturingContext = false }
+        permissions.refresh()
+        let captured = await captureService.captureSelection(features: effectiveFeatures)
+        applyCapturedSelection(captured)
+    }
+
+    func captureSelectionManually() {
+        guard effectiveFeatures.selectionCapture.isActive else {
+            permissions.request(.accessibility)
             return
         }
-        if currentContext.screenshotTempPath != nil {
-            contextSelection.includeScreenshot = true
-            return
-        }
-        isCapturingScreenshot = true
-        let dsConfig = deepSeekConfig
+        isCapturingContext = true
+        statusBanner = nil
         let features = effectiveFeatures
         Task {
-            let captured = await captureService.captureScreenshotForCurrentTarget(
-                deepSeekConfig: dsConfig,
-                features: features
-            )
-            isCapturingScreenshot = false
-            if let captured {
-                currentContext.screenshotTempPath = captured.path
-                currentContext.screenshotOCRText = captured.ocrText
-                contextSelection.includeScreenshot = true
-            } else {
-                statusBanner = "窗口截图失败，请确认已授予「屏幕录制」权限"
+            let captured = await captureService.captureSelection(features: features)
+            isCapturingContext = false
+            if !applyCapturedSelection(captured) {
+                statusBanner = "未检测到当前选中文字（请先在其他 App 选中文字后再试）"
             }
         }
     }
 
-    /// 交互式框选截图（先收起浮窗避免遮挡，截完自动 OCR 并重新弹出浮窗）
+    @discardableResult
+    private func applyCapturedSelection(_ captured: ContextEnvelope) -> Bool {
+        guard let text = captured.selectedText, !text.isEmpty else { return false }
+        currentContext.appName = captured.appName
+        currentContext.bundleIdentifier = captured.bundleIdentifier
+        currentContext.windowTitle = captured.windowTitle
+        currentContext.selectedText = text
+        return true
+    }
+
     func captureRegionScreenshot(hidePanel: @escaping () -> Void, showPanel: @escaping () -> Void) {
-        guard effectiveFeatures.screenshot.isActive else { return }
+        guard effectiveFeatures.screenshot.isActive else {
+            permissions.request(.screenRecording)
+            return
+        }
         isCapturingScreenshot = true
         statusBanner = nil
         let dsConfig = deepSeekConfig
         let features = effectiveFeatures
         hidePanel()
         Task {
-            // 留出短暂动画时间确保浮窗完全隐藏
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            let captured = await captureService.captureInteractiveRegionWithOCR(
+            try? await Task.sleep(for: .milliseconds(120))
+            if let result = await captureService.captureInteractiveRegionWithOCR(
                 deepSeekConfig: dsConfig,
                 features: features
-            )
-            isCapturingScreenshot = false
-            if let captured {
-                currentContext.screenshotTempPath = captured.path
-                currentContext.screenshotOCRText = captured.ocrText
-                contextSelection.includeScreenshot = true
+            ) {
+                currentContext.screenshotTempPath = result.path
+                currentContext.screenshotOCRText = result.ocrText
             }
+            isCapturingScreenshot = false
             showPanel()
         }
     }
 
-    /// 切换语音输入：点击开始录音，再次点击停止并调用 DeepSeek /v1/tools/asr 转写填入输入框
-    func toggleVoiceRecording() {
-        statusBanner = nil
-        if isRecordingVoice {
-            isRecordingVoice = false
-            guard let wavURL = audioRecorder.stopRecording() else { return }
-            let config = deepSeekConfig
-            guard config.isConfigured else {
-                statusBanner = "未配置 DeepSeek API Key，请在环境变量 DEEPSEEK_API_KEY 或 ~/.botdock/deepseek.json 中设置"
-                return
-            }
-            isTranscribingVoice = true
-            Task {
-                do {
-                    let client = DeepSeekToolsClient(config: config)
-                    let text = try await client.transcribeAudio(fileURL: wavURL)
-                    isTranscribingVoice = false
-                    if draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        draftPrompt = text
-                    } else {
-                        draftPrompt += " " + text
-                    }
-                } catch {
-                    isTranscribingVoice = false
-                    statusBanner = "语音转写失败：\(error.localizedDescription)"
-                }
-            }
-        } else {
-            do {
-                try audioRecorder.startRecording()
-                isRecordingVoice = true
-            } catch {
-                statusBanner = error.localizedDescription
-            }
-        }
-    }
-
-    /// 从系统剪贴板导入图片/文件/URL 为附件（图片自动落盘并执行本地 OCR）
     @discardableResult
-    func attachFromClipboard() -> Bool {
-        let pasteboard = NSPasteboard.general
-
-        // 1. 优先识别剪贴板中的文件 URL
-        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           !urls.isEmpty {
-            addDroppedURLs(urls)
-            return true
-        }
-
-        // 2. 识别剪贴板中的图片（如系统截图 ⌃⇧⌘4 或复制的图片）
-        if let image = NSImage(pasteboard: pasteboard),
-           let tiff = image.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff),
-           let pngData = rep.representation(using: .png, properties: [:]) {
-            let fileName = "clipboard-\(UUID().uuidString.prefix(6)).png"
-            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
-            do {
-                try pngData.write(to: tempURL, options: .atomic)
-                let attachment = ContextAttachment(
-                    kind: .image,
-                    displayName: "剪贴板图片",
-                    pathOrURL: tempURL.path,
-                    isTemporary: true
-                )
-                currentContext.attachments.append(attachment)
-                contextSelection.includeAttachments = true
-                // 如果尚未有主截图，同时跑一次 OCR 供纯文本模型参考
-                if currentContext.screenshotOCRText == nil {
-                    let dsConfig = deepSeekConfig
-                    let features = effectiveFeatures
-                    Task {
-                        if let ocr = await captureService.recognizeOCRWithFallback(
-                            imagePath: tempURL.path,
-                            deepSeekConfig: dsConfig,
-                            features: features
-                        ) {
-                            currentContext.screenshotOCRText = ocr
-                        }
+    func attachFromClipboard(includePlainText: Bool = true) -> Bool {
+        statusBanner = nil
+        switch captureService.readClipboard(includePlainText: includePlainText) {
+        case .items(let items, let ocrImagePath):
+            appendAttachments(items)
+            if let ocrImagePath, currentContext.screenshotOCRText == nil {
+                let dsConfig = deepSeekConfig
+                let features = effectiveFeatures
+                Task {
+                    if let ocr = await captureService.recognizeOCR(
+                        imagePath: ocrImagePath,
+                        deepSeekConfig: dsConfig,
+                        features: features
+                    ) {
+                        currentContext.screenshotOCRText = ocr
                     }
                 }
-                return true
-            } catch {
-                statusBanner = "保存剪贴板图片失败：\(error.localizedDescription)"
-                return false
             }
+            return true
+        case .empty:
+            statusBanner = "剪贴板为空"
+            return false
+        case .failure(let message):
+            statusBanner = message
+            return false
         }
-
-        statusBanner = "剪贴板中没有可附加的图片或文件"
-        return false
     }
 
-    /// 处理拖入浮窗的文件/图片/网页链接
     func addDroppedURLs(_ urls: [URL]) {
-        let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff"]
-        for url in urls {
-            if url.isFileURL {
-                let ext = url.pathExtension.lowercased()
-                let kind: ContextAttachment.Kind = imageExts.contains(ext) ? .image : .file
-                let item = ContextAttachment(
-                    kind: kind,
-                    displayName: url.lastPathComponent,
-                    pathOrURL: url.path,
-                    isTemporary: false
-                )
-                if !currentContext.attachments.contains(where: { $0.pathOrURL == item.pathOrURL }) {
-                    currentContext.attachments.append(item)
-                }
-            } else {
-                let item = ContextAttachment(
-                    kind: .url,
-                    displayName: url.host ?? url.absoluteString,
-                    pathOrURL: url.absoluteString,
-                    isTemporary: false
-                )
-                if !currentContext.attachments.contains(where: { $0.pathOrURL == item.pathOrURL }) {
-                    currentContext.attachments.append(item)
-                }
-            }
-        }
-        if !currentContext.attachments.isEmpty {
-            contextSelection.includeAttachments = true
+        appendAttachments(captureService.attachments(from: urls))
+    }
+
+    private func appendAttachments(_ items: [ContextAttachment]) {
+        for item in items where !currentContext.attachments.contains(where: { $0.pathOrURL == item.pathOrURL }) {
+            currentContext.attachments.append(item)
         }
     }
 
-    func removeAttachment(id: String) {
-        currentContext.attachments.removeAll { $0.id == id }
-    }
-
-    /// 承接 macOS 右键 Services 菜单传入的文本或文件
     func prepareContextFromService(selectedText: String?, filePaths: [String]) {
-        prepareQuickEntryContext()
-        if let selectedText, !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            currentContext.selectedText = selectedText
-            contextSelection.includeSelectedText = true
+        statusBanner = nil
+        if let text = selectedText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            currentContext.selectedText = text
         }
         if !filePaths.isEmpty {
-            let urls = filePaths.map { URL(fileURLWithPath: $0) }
-            addDroppedURLs(urls)
+            addDroppedURLs(filePaths.map { URL(fileURLWithPath: $0) })
         }
     }
 
-    /// 在结果浮层中直接回复同一个 Bot（不影响快速输入浮层的草稿与上下文）
-    func sendFollowUp(for previousTask: DispatchTask, prompt: String) {
-        let cleaned = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty,
-              let bot = bots.first(where: { $0.id == previousTask.botId }) else {
-            return
-        }
-        do {
-            let task = try store.writeInboxBundle(for: bot, prompt: cleaned, context: ContextEnvelope())
-            deliver(task: task, to: bot, message: AgentAdapterRegistry.adapter(for: bot.engine).formatDispatchMessage(for: task))
-        } catch {
-            statusBanner = "投递失败：\(error.localizedDescription)"
-        }
-    }
+    // MARK: - 任务投递与回写
 
-    // MARK: - 投递与结果处理
-
-    func dispatchDraft(dismissAfterAccept: Bool = true, onAccepted: @escaping () -> Void) {
+    func dispatchDraft() {
         guard let bot = selectedBot else {
             statusBanner = "请先创建一个 Bot"
             return
         }
         let prompt = draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filteredContext = contextSelection.filtered(currentContext)
-        guard !prompt.isEmpty || !filteredContext.isEmpty else {
-            statusBanner = "请输入指令或至少勾选一项上下文"
+        guard !prompt.isEmpty || currentContext.hasPayload || !attachedMentions.isEmpty else {
+            statusBanner = "请输入指令或附加内容"
             return
         }
 
-        let effectivePrompt = prompt.isEmpty ? "请分析当前界面上下文并给出简明结论。" : prompt
+        let prefixes = attachedMentions.compactMap { item -> String? in
+            guard let ref = item.referenceName else { return nil }
+            switch item.category {
+            case .skill: return "使用技能 \(ref)"
+            case .tool: return "使用工具 \(ref)"
+            case .context: return nil
+            }
+        }
+        let basePrompt = prompt.isEmpty ? "请分析附带的上下文内容并给出简明结论。" : prompt
+        let effectivePrompt = prefixes.isEmpty ? basePrompt : "[\(prefixes.joined(separator: "、"))] \(basePrompt)"
+
         isDispatching = true
         statusBanner = nil
-
         do {
-            let adapter = AgentAdapterRegistry.adapter(for: bot.engine)
-            try adapter.prepareWorkspace(
+            try WorkspaceProvisioner.prepareWorkspace(
                 for: bot,
                 sharedMCPs: store.loadSharedMCPs(),
-                sharedSkillsDir: store.sharedSkillsDirURL,
-                fileManager: .default
+                sharedSkillsDir: store.sharedSkillsDirURL
             )
-            let task = try store.writeInboxBundle(for: bot, prompt: effectivePrompt, context: filteredContext)
+            let task = try store.writeInboxBundle(for: bot, prompt: effectivePrompt, context: currentContext)
             draftPrompt = ""
-            // 已投递的附件/截图/选区清空，避免在同一对话浮层继续追问时重复携带上一轮上下文
+            attachedMentions = []
             currentContext = ContextEnvelope()
-            contextSelection = ContextSelection(
-                includeAppMetadata: false,
-                includeSelectedText: false,
-                includeBrowserURL: false,
-                includeSelectedFiles: false,
-                includeAXTree: false,
-                includeScreenshot: false,
-                includeAttachments: false
-            )
             isDispatching = false
-            if dismissAfterAccept {
-                onAccepted()
-            } else {
-                isShowingThread = true
-            }
-            deliver(task: task, to: bot, message: adapter.formatDispatchMessage(for: task))
+            deliver(task: task, to: bot, message: WorkspaceProvisioner.formatDispatchMessage(for: task))
         } catch {
             isDispatching = false
             statusBanner = "投递失败：\(error.localizedDescription)"
         }
     }
 
-    /// 标记任务运行中并在后台把消息投递到 Bot 会话
     private func deliver(task: DispatchTask, to bot: Bot, message: String) {
         var running = task
         running.status = .running
@@ -566,30 +372,23 @@ final class AppState {
         reloadFromStore()
         resultWatcher.watch(running)
 
-        let adapter = AgentAdapterRegistry.adapter(for: bot.engine)
-        let launchCmd = adapter.interactiveLaunchCommand(for: bot)
-        let oneShotCmd = adapter.oneShotCommand(for: bot, message: message)
         let runtime = activeRuntime
         Task.detached { [weak self] in
             do {
-                try await runtime.ensureSession(for: bot, launchCommand: launchCmd)
-                try await runtime.dispatch(task: running, to: bot, message: message, oneShotCommand: oneShotCmd)
+                try await runtime.ensureSession(for: bot)
+                try await runtime.dispatch(task: running, to: bot, message: message)
             } catch {
-                await MainActor.run {
-                    self?.handleTaskFailure(task: running, error: error)
-                }
+                await MainActor.run { self?.failTask(running, error: error) }
             }
         }
     }
 
-    private func handleTaskResult(task: DispatchTask, resultText: String) {
-        // 对话引导创建中的 Bot：agent 写回 profile.json 后完成创建并刷新指令文件
+    private func completeTask(_ task: DispatchTask, resultText: String) {
         if let applied = try? store.applyOnboardingProfile(botId: task.botId) {
-            try? AgentAdapterRegistry.adapter(for: applied.engine).prepareWorkspace(
+            try? WorkspaceProvisioner.prepareWorkspace(
                 for: applied,
                 sharedMCPs: store.loadSharedMCPs(),
-                sharedSkillsDir: store.sharedSkillsDirURL,
-                fileManager: .default
+                sharedSkillsDir: store.sharedSkillsDirURL
             )
         }
         var updated = task
@@ -598,11 +397,10 @@ final class AppState {
         updated.resultSummary = resultText
         try? store.upsertTask(updated)
         reloadFromStore()
-        activeResultTask = updated
         onPresentResult?(updated)
     }
 
-    private func handleTaskFailure(task: DispatchTask, error: Error) {
+    private func failTask(_ task: DispatchTask, error: Error) {
         resultWatcher.stopWatching(taskId: task.id)
         var updated = task
         updated.status = .failed
@@ -610,52 +408,24 @@ final class AppState {
         updated.errorMessage = error.localizedDescription
         try? store.upsertTask(updated)
         reloadFromStore()
-        activeResultTask = updated
         onPresentResult?(updated)
     }
 
-    // MARK: - 快捷结果操作
+    // MARK: - 快捷输出动作
 
     func copyText(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        captureService.copyText(text)
     }
 
-    /// 将结果写入剪贴板并切回上一个外部 App 粘贴
     func pasteBackToLastApp(_ text: String) {
-        copyText(text)
-        guard let target = captureService.lastExternalApp else { return }
-        target.activate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            let src = CGEventSource(stateID: .hidSystemState)
-            let keyDown = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: true) // 'v'
-            keyDown?.flags = .maskCommand
-            let keyUp = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: false)
-            keyUp?.flags = .maskCommand
-            keyDown?.post(tap: .cghidEventTap)
-            keyUp?.post(tap: .cghidEventTap)
-        }
+        captureService.pasteBackToLastApp(text)
     }
 
-    /// 在系统 Terminal.app 中 attach 到该 Bot 对应的会话
     func openAttachInTerminal(for bot: Bot) {
-        let cmd = activeRuntime.attachShellCommand(for: bot)
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let script = """
-        tell application "Terminal"
-            activate
-            do script "\(cmd)"
-        end tell
-        """
-        if let appleScript = NSAppleScript(source: script) {
-            var err: NSDictionary?
-            appleScript.executeAndReturnError(&err)
-        }
+        captureService.openTerminal(running: activeRuntime.attachShellCommand(for: bot))
     }
 }
 
-/// 任务等待结果超时
 private struct TaskTimeoutError: LocalizedError {
     var errorDescription: String? {
         "等待结果超过 \(Int(ResultWatcher.resultTimeoutSeconds / 60)) 分钟，任务已标记为失败（可打开终端查看会话）"

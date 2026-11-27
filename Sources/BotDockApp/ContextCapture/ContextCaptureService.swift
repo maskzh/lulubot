@@ -1,27 +1,32 @@
 import AppKit
 import BotDockCore
 import Foundation
+import Vision
 
-/// 统一编排 L1/L2/L3 系统上下文采集，并追踪“上一个非 BotDock 前台应用”
+/// 统一负责桌面上下文输入与回写：
+/// 1. 选区采集（AX + 无感 ⌘C 回退）
+/// 2. 交互式框选截图 + OCR（DeepSeek 优先，Apple Vision 本地兜底）
+/// 3. 剪贴板与拖放文件解析
+/// 4. 结果粘贴回原窗口 & 打开终端接管会话
 @MainActor
 final class ContextCaptureService {
+    private static let recognitionLanguages = ["zh-Hans", "en-US"]
+    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff"]
+
     private let axCapturer = AccessibilityCapturer()
     private(set) var lastExternalApp: NSRunningApplication?
     private nonisolated(unsafe) var observer: NSObjectProtocol?
 
     init() {
-        let current = NSWorkspace.shared.frontmostApplication
-        if let current, Self.isCaptureCandidate(current) {
+        if let current = NSWorkspace.shared.frontmostApplication, Self.isCaptureCandidate(current) {
             self.lastExternalApp = current
         }
         self.observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
-        ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                return
-            }
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             Task { @MainActor [weak self] in
                 if Self.isCaptureCandidate(app) {
                     self?.lastExternalApp = app
@@ -36,7 +41,10 @@ final class ContextCaptureService {
         }
     }
 
-    /// 获取采集目标应用（优先当前前台非 BotDock 应用，否则回退到最近一次外部应用）
+    private nonisolated static func isCaptureCandidate(_ app: NSRunningApplication) -> Bool {
+        app.processIdentifier != ProcessInfo.processInfo.processIdentifier && app.activationPolicy == .regular
+    }
+
     func resolveTargetApp() -> NSRunningApplication? {
         if let front = NSWorkspace.shared.frontmostApplication, Self.isCaptureCandidate(front) {
             lastExternalApp = front
@@ -45,65 +53,41 @@ final class ContextCaptureService {
         return lastExternalApp
     }
 
-    /// 只把普通前台 App 作为采集目标（排除 BotDock 自身与 loginwindow 等系统/后台进程）
-    private nonisolated static func isCaptureCandidate(_ app: NSRunningApplication) -> Bool {
-        app.processIdentifier != ProcessInfo.processInfo.processIdentifier && app.activationPolicy == .regular
-    }
+    // MARK: - 1. 选中文字
 
-    /// 按已开启的功能开关瞬时采集 L1 上下文
-    func captureImmediateL1(features: EffectiveFeatures) -> ContextEnvelope {
-        guard let target = resolveTargetApp() else {
+    func captureSelection(features: EffectiveFeatures) async -> ContextEnvelope {
+        guard let target = resolveTargetApp(), features.selectionCapture.isActive else {
             return ContextEnvelope()
         }
-        var envelope = axCapturer.captureL1(
+        return await axCapturer.captureSelection(
             for: target,
             allowClipboardFallback: features.clipboardFallback.isActive
         )
-        if !features.selectionCapture.isActive {
-            envelope.selectedText = nil
-        }
-        if !features.browserURL.isActive {
-            envelope.browserURL = nil
-        }
-        if !features.finderFiles.isActive {
-            envelope.selectedFilePaths = []
-        }
-        return envelope
     }
 
-    /// 按需补充 L2 AX 语义树
-    func captureAXTreeForCurrentTarget() -> String? {
-        guard let target = resolveTargetApp() else { return nil }
-        return axCapturer.captureAXTree(for: target)
-    }
+    // MARK: - 2. 框选截图 + OCR
 
-    /// 按需补充 L3 窗口截图并执行 OCR（按功能开关决定 DeepSeek OCR / Apple Vision）
-    func captureScreenshotForCurrentTarget(
-        deepSeekConfig: DeepSeekToolsConfig,
-        features: EffectiveFeatures
-    ) async -> (path: String, ocrText: String?)? {
-        guard let target = resolveTargetApp(),
-              let path = await ScreenCapturer.captureWindowPNG(for: target.processIdentifier) else {
-            return nil
-        }
-        let ocr = await recognizeOCRWithFallback(imagePath: path, deepSeekConfig: deepSeekConfig, features: features)
-        return (path, ocr)
-    }
-
-    /// 交互式框选截图并执行 OCR（按功能开关决定 DeepSeek OCR / Apple Vision）
     func captureInteractiveRegionWithOCR(
         deepSeekConfig: DeepSeekToolsConfig,
         features: EffectiveFeatures
     ) async -> (path: String, ocrText: String?)? {
-        guard let path = await ScreenCapturer.captureInteractiveRegionPNG() else {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("botdock-region-\(UUID().uuidString.prefix(8)).png")
+        do {
+            try await ProcessRunner.runAsync(
+                executable: "/usr/sbin/screencapture",
+                arguments: ["-i", "-x", tempURL.path],
+                timeout: 120
+            )
+        } catch {
             return nil
         }
-        let ocr = await recognizeOCRWithFallback(imagePath: path, deepSeekConfig: deepSeekConfig, features: features)
-        return (path, ocr)
+        guard FileManager.default.fileExists(atPath: tempURL.path) else { return nil }
+        let ocr = await recognizeOCR(imagePath: tempURL.path, deepSeekConfig: deepSeekConfig, features: features)
+        return (tempURL.path, ocr)
     }
 
-    /// 优先调用 DeepSeek /v1/tools/ocr，未启用或失败时按开关回退 Apple Vision 本地离线 OCR
-    func recognizeOCRWithFallback(
+    func recognizeOCR(
         imagePath: String,
         deepSeekConfig: DeepSeekToolsConfig,
         features: EffectiveFeatures
@@ -116,6 +100,122 @@ final class ContextCaptureService {
             }
         }
         guard features.localVisionOCR.isActive else { return nil }
-        return await VisionOCR.recognizeText(fromImageAt: imagePath)
+        let imageURL = URL(fileURLWithPath: imagePath)
+        let langs = Self.recognitionLanguages
+        return await Task.detached(priority: .userInitiated) {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.recognitionLanguages = langs
+            request.usesLanguageCorrection = true
+            let handler = VNImageRequestHandler(url: imageURL, options: [:])
+            try? handler.perform([request])
+            let joined = (request.results ?? [])
+                .compactMap { $0.topCandidates(1).first?.string }
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return joined.isEmpty ? nil : joined
+        }.value
+    }
+
+    // MARK: - 3. 剪贴板与拖放文件解析
+
+    enum ClipboardReadResult {
+        case items([ContextAttachment], imagePathForOCR: String?)
+        case empty
+        case failure(String)
+    }
+
+    func readClipboard(includePlainText: Bool) -> ClipboardReadResult {
+        let pb = NSPasteboard.general
+
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            return .items(attachments(from: urls), imagePathForOCR: nil)
+        }
+
+        if let image = NSImage(pasteboard: pb),
+           let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let pngData = rep.representation(using: .png, properties: [:]) {
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("clipboard-\(UUID().uuidString.prefix(6)).png")
+            do {
+                try pngData.write(to: tempURL, options: .atomic)
+                let item = ContextAttachment(
+                    kind: .image,
+                    displayName: "剪贴板图片",
+                    pathOrURL: tempURL.path,
+                    isTemporary: true
+                )
+                return .items([item], imagePathForOCR: tempURL.path)
+            } catch {
+                return .failure("保存剪贴板图片失败：\(error.localizedDescription)")
+            }
+        }
+
+        if includePlainText,
+           let raw = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("clipboard-\(UUID().uuidString.prefix(6)).txt")
+            do {
+                try raw.write(to: tempURL, atomically: true, encoding: .utf8)
+                let item = ContextAttachment(
+                    kind: .file,
+                    displayName: "剪贴板文字 (\(raw.count)字)",
+                    pathOrURL: tempURL.path,
+                    isTemporary: true
+                )
+                return .items([item], imagePathForOCR: nil)
+            } catch {
+                return .failure("读取剪贴板文字失败：\(error.localizedDescription)")
+            }
+        }
+
+        return .empty
+    }
+
+    func attachments(from urls: [URL]) -> [ContextAttachment] {
+        urls.map { url in
+            if url.isFileURL {
+                let kind: ContextAttachment.Kind = Self.imageExtensions.contains(url.pathExtension.lowercased()) ? .image : .file
+                return ContextAttachment(kind: kind, displayName: url.lastPathComponent, pathOrURL: url.path)
+            }
+            return ContextAttachment(kind: .url, displayName: url.host ?? url.absoluteString, pathOrURL: url.absoluteString)
+        }
+    }
+
+    // MARK: - 4. 系统输出动作（复制 / 粘贴回原窗口 / 打开终端）
+
+    func copyText(_ text: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+    }
+
+    func pasteBackToLastApp(_ text: String) {
+        copyText(text)
+        guard let target = lastExternalApp else { return }
+        target.activate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            let src = CGEventSource(stateID: .hidSystemState)
+            for isDown in [true, false] {
+                let evt = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: isDown) // 'v'
+                evt?.flags = .maskCommand
+                evt?.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
+    func openTerminal(running command: String) {
+        let escaped = command.replacingOccurrences(of: "\"", with: "\\\"")
+        let script = """
+        tell application "Terminal"
+            activate
+            do script "\(escaped)"
+        end tell
+        """
+        var err: NSDictionary?
+        NSAppleScript(source: script)?.executeAndReturnError(&err)
     }
 }
