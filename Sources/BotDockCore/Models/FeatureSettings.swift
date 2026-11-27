@@ -1,54 +1,85 @@
 import Foundation
 
-/// 用户可手动控制的功能开关配置（参考 Raycast，持久化于 ~/.botdock/features.json）
+/// 用户功能开关（仅保留真实在用的核心能力，兼容旧版 features.json 解码）
 public struct FeatureSettings: Codable, Equatable, Sendable {
     public var enableSelectionCapture: Bool
     public var enableClipboardFallback: Bool
-    public var enableBrowserURL: Bool
-    public var enableFinderFiles: Bool
-    public var enableAXTree: Bool
     public var enableScreenshot: Bool
     public var enableAttachments: Bool
-    public var enableDeepSeekOCR: Bool
-    public var enableVoiceInput: Bool
     public var enableLocalVisionOCR: Bool
+    public var enableDeepSeekOCR: Bool
 
     public init(
         enableSelectionCapture: Bool = true,
         enableClipboardFallback: Bool = true,
-        enableBrowserURL: Bool = true,
-        enableFinderFiles: Bool = true,
-        enableAXTree: Bool = true,
         enableScreenshot: Bool = true,
         enableAttachments: Bool = true,
-        enableDeepSeekOCR: Bool = true,
-        enableVoiceInput: Bool = true,
-        enableLocalVisionOCR: Bool = true
+        enableLocalVisionOCR: Bool = true,
+        enableDeepSeekOCR: Bool = true
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableClipboardFallback = enableClipboardFallback
-        self.enableBrowserURL = enableBrowserURL
-        self.enableFinderFiles = enableFinderFiles
-        self.enableAXTree = enableAXTree
         self.enableScreenshot = enableScreenshot
         self.enableAttachments = enableAttachments
-        self.enableDeepSeekOCR = enableDeepSeekOCR
-        self.enableVoiceInput = enableVoiceInput
         self.enableLocalVisionOCR = enableLocalVisionOCR
+        self.enableDeepSeekOCR = enableDeepSeekOCR
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enableSelectionCapture = try c.decodeIfPresent(Bool.self, forKey: .enableSelectionCapture) ?? true
+        enableClipboardFallback = try c.decodeIfPresent(Bool.self, forKey: .enableClipboardFallback) ?? true
+        enableScreenshot = try c.decodeIfPresent(Bool.self, forKey: .enableScreenshot) ?? true
+        enableAttachments = try c.decodeIfPresent(Bool.self, forKey: .enableAttachments) ?? true
+        enableLocalVisionOCR = try c.decodeIfPresent(Bool.self, forKey: .enableLocalVisionOCR) ?? true
+        enableDeepSeekOCR = try c.decodeIfPresent(Bool.self, forKey: .enableDeepSeekOCR) ?? true
     }
 }
 
-/// BotDock 用到的 macOS 系统权限
+/// BotDock 仅依赖的两项系统权限
 public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
     case accessibility
     case screenRecording
-    case automation
-    case microphone
 
     public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .accessibility: return "辅助功能"
+        case .screenRecording: return "屏幕录制"
+        }
+    }
+
+    public var purpose: String {
+        switch self {
+        case .accessibility: return "读取当前前台 App 选中的文字"
+        case .screenRecording: return "框选屏幕截图并进行 OCR 识别"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .accessibility: return "accessibility"
+        case .screenRecording: return "rectangle.dashed.badge.record"
+        }
+    }
+
+    public var tccServiceName: String {
+        switch self {
+        case .accessibility: return "Accessibility"
+        case .screenRecording: return "ScreenCapture"
+        }
+    }
+
+    public var settingsAnchor: String {
+        switch self {
+        case .accessibility: return "Privacy_Accessibility"
+        case .screenRecording: return "Privacy_ScreenCapture"
+        }
+    }
 }
 
-/// 各项功能生效所需的前提条件快照（配置项 / 系统权限）
+/// 功能生效前提条件快照
 public struct FeaturePrerequisites: Equatable, Sendable {
     public var hasDeepSeekAPIKey: Bool
     public var hasAccessibilityPermission: Bool
@@ -65,12 +96,11 @@ public struct FeaturePrerequisites: Equatable, Sendable {
     }
 }
 
-/// 单项功能的最终门控状态
+/// 单项功能的门控计算结果
 public struct FeatureStatus: Equatable, Sendable {
     public let isAvailable: Bool
     public let isActive: Bool
     public let unavailableReason: String?
-    /// 用户已开启、但被该系统权限挡住（缺 API Key 等非权限原因时为 nil）
     public let blockingPermission: SystemPermission?
 
     public init(
@@ -86,18 +116,14 @@ public struct FeatureStatus: Equatable, Sendable {
     }
 }
 
-/// 结合「用户开关 + 前提条件」计算出的最终生效能力集合：前提未提供时一律关闭
+/// 结合「用户开关 + 系统前提」得出的最终生效能力集合
 public struct EffectiveFeatures: Equatable, Sendable {
     public let selectionCapture: FeatureStatus
     public let clipboardFallback: FeatureStatus
-    public let browserURL: FeatureStatus
-    public let finderFiles: FeatureStatus
-    public let axTree: FeatureStatus
     public let screenshot: FeatureStatus
     public let attachments: FeatureStatus
-    public let deepSeekOCR: FeatureStatus
-    public let voiceInput: FeatureStatus
     public let localVisionOCR: FeatureStatus
+    public let deepSeekOCR: FeatureStatus
 
     public static func evaluate(
         settings: FeatureSettings,
@@ -112,7 +138,7 @@ public struct EffectiveFeatures: Equatable, Sendable {
                     blockingPermission: toggle ? permission : nil
                 )
             }
-            return FeatureStatus(isAvailable: true, isActive: toggle, unavailableReason: nil)
+            return FeatureStatus(isAvailable: true, isActive: toggle)
         }
 
         let axReason = "未授予「辅助功能」权限"
@@ -122,21 +148,16 @@ public struct EffectiveFeatures: Equatable, Sendable {
         return EffectiveFeatures(
             selectionCapture: gate(settings.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             clipboardFallback: gate(settings.enableSelectionCapture && settings.enableClipboardFallback, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
-            browserURL: FeatureStatus(isAvailable: true, isActive: settings.enableBrowserURL),
-            finderFiles: FeatureStatus(isAvailable: true, isActive: settings.enableFinderFiles),
-            axTree: gate(settings.enableAXTree, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             screenshot: gate(settings.enableScreenshot, ready: prerequisites.hasScreenRecordingPermission, reason: screenReason, permission: .screenRecording),
             attachments: FeatureStatus(isAvailable: true, isActive: settings.enableAttachments),
-            deepSeekOCR: gate(settings.enableDeepSeekOCR, ready: prerequisites.hasDeepSeekAPIKey, reason: deepSeekReason),
-            voiceInput: gate(settings.enableVoiceInput, ready: prerequisites.hasDeepSeekAPIKey, reason: deepSeekReason),
-            localVisionOCR: FeatureStatus(isAvailable: true, isActive: settings.enableLocalVisionOCR)
+            localVisionOCR: FeatureStatus(isAvailable: true, isActive: settings.enableLocalVisionOCR),
+            deepSeekOCR: gate(settings.enableDeepSeekOCR, ready: prerequisites.hasDeepSeekAPIKey, reason: deepSeekReason)
         )
     }
 
-    /// 已开启但被系统权限挡住的权限列表（去重，按 SystemPermission 声明顺序）
+    /// 用户已开启但被系统权限挡住的权限列表（去重且保序）
     public var missingPermissions: [SystemPermission] {
-        let blocked = Set([selectionCapture, clipboardFallback, browserURL, finderFiles, axTree, screenshot,
-                           attachments, deepSeekOCR, voiceInput, localVisionOCR].compactMap(\.blockingPermission))
+        let blocked = Set([selectionCapture, clipboardFallback, screenshot].compactMap(\.blockingPermission))
         return SystemPermission.allCases.filter(blocked.contains)
     }
 }

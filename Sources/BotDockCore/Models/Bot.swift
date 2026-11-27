@@ -1,37 +1,75 @@
 import Foundation
 
-/// 支持的底层 Agent 引擎类型
+public extension String {
+    /// 生成安全的文件目录 / 会话名 slug
+    func botDockSlug(fallback: String) -> String {
+        let slug = lowercased()
+            .replacingOccurrences(of: " ", with: "-")
+            .filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return slug.isEmpty ? fallback : slug
+    }
+}
+
+/// 支持的底层 Agent 引擎（声明式描述 CLI 与工作区结构差异，新增引擎只需扩充枚举属性）
 public enum AgentEngine: String, Codable, CaseIterable, Sendable, Identifiable {
-    case claudeCode = "claude-code"
     case agy = "agy"
-    case codex = "codex"
-    case hermes = "hermes"
+    case claudeCode = "claude-code"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .claudeCode: return "Claude Code"
         case .agy: return "Antigravity (agy)"
-        case .codex: return "Codex"
-        case .hermes: return "Hermes"
+        case .claudeCode: return "Claude Code"
         }
     }
 
-    /// 引擎 CLI 可执行文件名
     public var executableName: String {
         switch self {
+        case .agy: return "agy"
         case .claudeCode: return "claude"
-        case .agy, .codex, .hermes: return rawValue
         }
     }
 
-    /// MVP 第一阶段是否已完成完整适配
-    public var isFullAdapterReady: Bool {
+    /// 工作区指令文件名
+    public var instructionsFileName: String {
         switch self {
-        case .claudeCode, .agy: return true
-        case .codex, .hermes: return false
+        case .agy: return "AGENTS.md"
+        case .claudeCode: return "CLAUDE.md"
         }
+    }
+
+    /// 工作区共享 Skills 软链目标子目录
+    public var skillsRelativePath: String {
+        switch self {
+        case .agy: return ".agents/skills"
+        case .claudeCode: return ".claude/skills"
+        }
+    }
+
+    /// 工作区级 MCP 配置文件相对路径（nil 表示该引擎不读取工作区根 MCP 文件）
+    public var mcpConfigRelativePath: String? {
+        switch self {
+        case .agy: return nil
+        case .claudeCode: return ".mcp.json"
+        }
+    }
+
+    /// 交互式驻留启动命令
+    public var interactiveLaunchCommand: [String] {
+        [executableName]
+    }
+
+    /// 无 herdr-core 时的单次兜底执行命令
+    public func oneShotCommand(message: String) -> [String] {
+        switch self {
+        case .agy: return ["agy", "-p", message, "--continue"]
+        case .claudeCode: return ["claude", "-p", message]
+        }
+    }
+
+    public var isInstalled: Bool {
+        ProcessRunner.findExecutable(executableName) != nil
     }
 }
 
@@ -41,6 +79,15 @@ public enum BotRuntimeState: String, Codable, Sendable {
     case working
     case blocked
     case offline
+
+    public var title: String {
+        switch self {
+        case .idle: return "空闲"
+        case .working: return "工作中"
+        case .blocked: return "等待确认"
+        case .offline: return "未启动"
+        }
+    }
 }
 
 /// 共享 MCP 服务配置项
@@ -67,24 +114,18 @@ public struct SharedMCPServer: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// 对外暴露的 Bot 模型：一个 Bot 对应一个持久化 Agent 会话与独立工作目录
+/// 一个 Bot 对应一个持久化 Agent 会话与独立工作目录
 public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public var name: String
     public var engine: AgentEngine
     public var workspacePath: String
-    /// 对应 herdr-core 中的会话名称
     public var herdrSessionName: String
-    /// 挂载的共享记忆 MCP 命名空间（为空则使用全局命名空间）
     public var memoryNamespace: String
-    /// 启用的共享 MCP 名称列表
     public var enabledMCPs: [String]
-    /// 启用的共享 Skill 名称列表
     public var enabledSkills: [String]
     public var createdAt: Date
-    /// 一句话职责描述（对话引导创建时由 agent 写回）
     public var summary: String?
-    /// 是否仍处于对话引导创建阶段
     public var isOnboarding: Bool
 
     public init(
@@ -94,8 +135,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         workspacePath: String,
         herdrSessionName: String? = nil,
         memoryNamespace: String? = nil,
-        enabledMCPs: [String] = ["ai-memory"],
-        enabledSkills: [String] = ["botdock-inbox"],
+        enabledMCPs: [String] = [BotStore.builtinMemoryMCPName],
+        enabledSkills: [String] = [BotStore.builtinInboxSkillName],
         createdAt: Date = Date(),
         summary: String? = nil,
         isOnboarding: Bool = false
@@ -104,11 +145,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.name = name
         self.engine = engine
         self.workspacePath = workspacePath
-        let slug = name
-            .lowercased()
-            .replacingOccurrences(of: " ", with: "-")
-            .filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
-        let safeSlug = slug.isEmpty ? String(id.prefix(8)) : slug
+        let safeSlug = name.botDockSlug(fallback: String(id.prefix(8)))
         self.herdrSessionName = herdrSessionName ?? "bot-\(safeSlug)"
         self.memoryNamespace = memoryNamespace ?? "bot-\(safeSlug)"
         self.enabledMCPs = enabledMCPs
@@ -118,18 +155,23 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.isOnboarding = isOnboarding
     }
 
-    /// 兼容旧版 bots.json：新增字段缺省时取默认值
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
-        engine = try c.decode(AgentEngine.self, forKey: .engine)
+        // 旧配置若残留未实现的引擎标识，平滑回退到 .agy
+        if let rawEngine = try? c.decode(String.self, forKey: .engine),
+           let parsed = AgentEngine(rawValue: rawEngine) {
+            engine = parsed
+        } else {
+            engine = .agy
+        }
         workspacePath = try c.decode(String.self, forKey: .workspacePath)
         herdrSessionName = try c.decode(String.self, forKey: .herdrSessionName)
         memoryNamespace = try c.decode(String.self, forKey: .memoryNamespace)
-        enabledMCPs = try c.decode([String].self, forKey: .enabledMCPs)
-        enabledSkills = try c.decode([String].self, forKey: .enabledSkills)
-        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        enabledMCPs = (try? c.decode([String].self, forKey: .enabledMCPs)) ?? []
+        enabledSkills = (try? c.decode([String].self, forKey: .enabledSkills)) ?? [BotStore.builtinInboxSkillName]
+        createdAt = (try? c.decode(Date.self, forKey: .createdAt)) ?? Date()
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
         isOnboarding = try c.decodeIfPresent(Bool.self, forKey: .isOnboarding) ?? false
     }

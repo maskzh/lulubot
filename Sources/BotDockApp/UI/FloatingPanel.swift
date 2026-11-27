@@ -1,48 +1,124 @@
 import AppKit
 import SwiftUI
 
-/// 不激活 BotDock、不抢其他应用焦点的无边框浮层（快速输入、结果、Agent 选择共用）
-/// 高度随 SwiftUI 内容自适应，并保持顶边位置不变（向下生长，类似 Raycast）
-final class FloatingPanel: NSPanel {
-    /// 统一聊天浮层默认与最小尺寸（支持拖动任意边缘缩放，记住用户位置与大小）
-    static let chatWidth: CGFloat = 560
-    static let chatHeight: CGFloat = 500
-    private static let minChatWidth: CGFloat = 420
-    private static let minChatHeight: CGFloat = 360
-    /// 浮层顶边位于屏幕可见区域高度的比例位置（自顶向下）
-    private static let topOffsetRatio: CGFloat = 0.18
-    /// 贴靠屏幕边缘时的间距
-    private static let edgeMargin: CGFloat = 16
+/// 统一管理所有窗口的 macOS 27 原生工具栏与浮动层级配置（一处定义，彻底杜绝红绿灯位置与顶栏高度不一致）
+enum WindowChrome {
+    @MainActor
+    static func apply(
+        to window: NSWindow,
+        toolbarIdentifier: String,
+        hideTitle: Bool,
+        minSize: NSSize,
+        initialSize: NSSize
+    ) {
+        window.level = .floating
+        window.styleMask.insert(.fullSizeContentView)
+        window.isReleasedWhenClosed = false
+        window.minSize = minSize
 
-    /// 用户按下 Esc
+        let toolbar = NSToolbar(identifier: toolbarIdentifier)
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.titleVisibility = hideTitle ? .hidden : .visible
+        window.setContentSize(initialSize)
+    }
+}
+
+/// 通用单实例 SwiftUI 浮动窗口宿主（复用于「应用设置」与「Bot 信息」，消除重复的 WindowController 类）
+@MainActor
+final class ManagedWindow<Content: View> {
+    private let toolbarIdentifier: String
+    private let styleMask: NSWindow.StyleMask
+    private let hideTitle: Bool
+    private let minSize: NSSize
+    private let initialSize: NSSize
+
+    private(set) var window: NSWindow?
+    private var hosting: NSHostingController<Content>?
+
+    init(
+        toolbarIdentifier: String,
+        styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        hideTitle: Bool = false,
+        minSize: NSSize,
+        initialSize: NSSize
+    ) {
+        self.toolbarIdentifier = toolbarIdentifier
+        self.styleMask = styleMask
+        self.hideTitle = hideTitle
+        self.minSize = minSize
+        self.initialSize = initialSize
+    }
+
+    func show(title: String, rootView: Content) {
+        if let window, let hosting {
+            hosting.rootView = rootView
+            window.title = title
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let controller = NSHostingController(rootView: rootView)
+        controller.sizingOptions = []
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = styleMask
+        window.title = title
+        WindowChrome.apply(
+            to: window,
+            toolbarIdentifier: toolbarIdentifier,
+            hideTitle: hideTitle,
+            minSize: minSize,
+            initialSize: initialSize
+        )
+        window.center()
+        self.hosting = controller
+        self.window = window
+
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        window?.close()
+    }
+}
+
+/// 不抢夺外部应用焦点的原生浮动聊天窗口（保障 ⌥Space 唤起时可采集前台 App 选中文字）
+final class FloatingPanel: NSPanel {
+    static let defaultSize = NSSize(width: 720, height: 560)
+    private static let minPanelSize = NSSize(width: 520, height: 400)
+    private static let topOffsetRatio: CGFloat = 0.16
+
     var onEscape: (() -> Void)?
-    /// 失去 key 状态（点击浮层外部）时回调；为 nil 表示不自动收起
     var onResignKey: (() -> Void)?
-    private var hasPositioned: Bool = false
+    private var hasPositioned = false
 
     init<Content: View>(rootView: Content) {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: Self.chatWidth, height: Self.chatHeight),
-            styleMask: [.borderless, .nonactivatingPanel, .resizable],
+            contentRect: NSRect(origin: .zero, size: Self.defaultSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-        isFloatingPanel = true
-        level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isMovableByWindowBackground = true
-        backgroundColor = .clear
-        isOpaque = false
         hasShadow = true
         hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        minSize = NSSize(width: Self.minChatWidth, height: Self.minChatHeight)
 
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.sizingOptions = []
-        hosting.autoresizingMask = [.width, .height]
-        hosting.frame = NSRect(x: 0, y: 0, width: Self.chatWidth, height: Self.chatHeight)
-        contentView = hosting
+        let controller = NSHostingController(rootView: rootView)
+        controller.sizingOptions = []
+        contentViewController = controller
+        WindowChrome.apply(
+            to: self,
+            toolbarIdentifier: "BotDockChatToolbar",
+            hideTitle: true,
+            minSize: Self.minPanelSize,
+            initialSize: Self.defaultSize
+        )
     }
 
     override var canBecomeKey: Bool { true }
@@ -57,27 +133,15 @@ final class FloatingPanel: NSPanel {
         if isVisible { onResignKey?() }
     }
 
-    /// 在鼠标所在屏幕水平居中、靠上显示（已拖动或缩放过则保持用户位置与大小）
     func orderFrontCentered() {
         if !hasPositioned, let visible = Self.activeScreen()?.visibleFrame {
-            let size = NSSize(width: Self.chatWidth, height: Self.chatHeight)
-            setContentSize(size)
+            let w = min(Self.defaultSize.width, visible.width - 40)
+            let h = min(Self.defaultSize.height, visible.height - 80)
             let top = visible.maxY - visible.height * Self.topOffsetRatio
-            setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: top - size.height))
+            let origin = NSPoint(x: visible.midX - w / 2, y: max(visible.minY + 24, top - h))
+            setFrame(NSRect(origin: origin, size: NSSize(width: w, height: h)), display: true)
             hasPositioned = true
         }
-        orderFrontRegardless()
-    }
-
-    /// 贴靠鼠标所在屏幕右上角显示（类似系统通知）
-    func orderFrontTopRight() {
-        guard let visible = Self.activeScreen()?.visibleFrame else { return }
-        let size = contentView?.fittingSize ?? frame.size
-        setContentSize(size)
-        setFrameOrigin(NSPoint(
-            x: visible.maxX - size.width - Self.edgeMargin,
-            y: visible.maxY - size.height - Self.edgeMargin
-        ))
         orderFrontRegardless()
     }
 
