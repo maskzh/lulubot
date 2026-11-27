@@ -20,6 +20,7 @@ cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/AgentBotApp"
 # 注入给各 Agent 的 AgentBot MCP（协作工具与 memory 包装）
 cp "${BIN_DIR}/agentbot-mcp" "${APP_BUNDLE}/Contents/MacOS/agentbot-mcp"
 cp "${ROOT_DIR}/AppBundle/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
+cp "${ROOT_DIR}/AppBundle/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
 
 # 内置 herdr-core：保留 Herdr 官方签名，许可证随包附带
 HC_DIR="$("${ROOT_DIR}/scripts/fetch-herdr-core.sh")"
