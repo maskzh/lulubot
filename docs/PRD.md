@@ -76,8 +76,8 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 │    通过 AgentAdapter 幂等注入各引擎配置/软链               │
 ├─────────────────────────────────────────────────────────┤
 │ 4. 运行时层 (herdr-core + 本地兜底)                       │
-│    Unix Socket (JSON-RPC 2.0) + hc CLI 持久化会话         │
-│    无 hc 时自动回退到 local-fallback 单次执行模式          │
+│    内置 Herdr Core.app（hc CLI，独立 HC_SESSION=botdock）  │
+│    除 Agent 外全部内置；无 hc 时回退 local-fallback       │
 └─────────────────────────────────────────────────────────┘
 ```
 

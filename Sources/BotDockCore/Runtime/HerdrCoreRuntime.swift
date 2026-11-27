@@ -21,59 +21,62 @@ public enum RuntimeExecutionError: Error, LocalizedError {
     }
 }
 
-/// 基于 herdr-core（Unix Socket + hc CLI）的主运行时实现
+/// 基于 herdr-core（hc CLI）的主运行时：优先使用 App 内置的 Herdr Core.app，并以独立 core 会话隔离用户自己的 hc
 public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
+    /// BotDock 专属的 herdr-core 会话名（HC_SESSION），与用户默认 core 的终端与状态互不干扰
+    public static let coreSessionName = "botdock"
+    /// 内置 Herdr Core.app 在 BotDock.app 中的相对路径
+    static let bundledHCRelativePath = "Contents/Helpers/Herdr Core.app/Contents/MacOS/herdr-core"
     /// 默认读取终端尾部输出行数
     private static let defaultTailLines = 80
-    /// hc 控制类命令（run/send/ls/read）的超时时间（秒）
+    /// hc 控制类命令（run/send/get/read）的超时时间（秒）
     private static let controlCommandTimeout: TimeInterval = 15
+    /// BotDock 创建的终端统一打上的标签，便于筛选与清理
+    private static let terminalLabel = "botdock=1"
 
-    private let socketClient: HerdrSocketClient
-    private let hcBinaryPath: String?
+    private let bundledHCPath: String?
     private let hcCandidatePaths: [String]?
 
     public var runtimeName: String { "herdr-core" }
 
-    public init(
-        socketClient: HerdrSocketClient = HerdrSocketClient(),
-        hcBinaryPath: String? = nil,
-        hcCandidatePaths: [String]? = nil
-    ) {
-        self.socketClient = socketClient
-        self.hcBinaryPath = hcBinaryPath
+    /// - Parameters:
+    ///   - bundledHCPath: 内置 hc 路径，默认取当前 App Bundle 内的 Herdr Core.app
+    ///   - hcCandidatePaths: 内置缺失时（如 swift run 开发模式）回退查找的用户安装路径
+    public init(bundledHCPath: String? = HerdrCoreRuntime.defaultBundledHCPath(), hcCandidatePaths: [String]? = nil) {
+        self.bundledHCPath = bundledHCPath
         self.hcCandidatePaths = hcCandidatePaths
     }
 
+    /// 当前进程运行在 .app 中时，返回内置 hc 的路径
+    public static func defaultBundledHCPath(bundleURL: URL = Bundle.main.bundleURL) -> String? {
+        guard bundleURL.pathExtension == "app" else { return nil }
+        return bundleURL.appendingPathComponent(bundledHCRelativePath).path
+    }
+
     public func resolveHCBinary(fileManager: FileManager = .default) -> String? {
-        if let explicit = hcBinaryPath, fileManager.isExecutableFile(atPath: explicit) {
-            return explicit
+        if let bundledHCPath, fileManager.isExecutableFile(atPath: bundledHCPath) {
+            return bundledHCPath
         }
         let home = fileManager.homeDirectoryForCurrentUser.path
         let candidates = hcCandidatePaths ?? [
             "\(home)/.local/bin/hc",
             "/opt/homebrew/bin/hc",
-            "/usr/local/bin/hc",
-            "\(home)/.cargo/bin/hc"
+            "/usr/local/bin/hc"
         ]
         return candidates.first { fileManager.isExecutableFile(atPath: $0) }
     }
 
-    /// 会话创建与投递都依赖 hc，仅有 socket 不足以工作
     public func isAvailable() -> Bool {
         resolveHCBinary() != nil
     }
 
     public func ensureSession(for bot: Bot, launchCommand: [String]) async throws {
-        guard let hc = resolveHCBinary() else {
-            throw RuntimeExecutionError.binaryNotFound("hc")
-        }
-        let existing = await queryState(for: bot)
-        if existing != .offline {
+        if await queryState(for: bot) != .offline {
             return
         }
-        var args = ["run", "--bg", "--name", bot.herdrSessionName]
-        args.append(contentsOf: launchCommand)
-        _ = try runProcess(executable: hc, arguments: args, cwd: bot.workspacePath, timeout: Self.controlCommandTimeout)
+        let args = ["run", "--bg", "--name", bot.herdrSessionName, "--cwd", bot.workspacePath,
+                    "--no-parent", "--label", Self.terminalLabel, "--"] + launchCommand
+        try runHC(args, cwd: bot.workspacePath)
     }
 
     public func dispatch(
@@ -82,80 +85,55 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
         message: String,
         oneShotCommand: [String]?
     ) async throws {
-        guard let hc = resolveHCBinary() else {
-            throw RuntimeExecutionError.binaryNotFound("hc")
-        }
-        _ = try runProcess(
-            executable: hc,
-            arguments: ["send", bot.herdrSessionName, message + "\n"],
-            cwd: bot.workspacePath,
-            timeout: Self.controlCommandTimeout
-        )
+        // hc send 会粘贴文本并自动回车
+        try runHC(["send", bot.herdrSessionName, message], cwd: bot.workspacePath)
     }
 
     public func queryState(for bot: Bot) async -> BotRuntimeState {
-        // 优先走 Unix Socket JSON-RPC 查询
-        if let response = try? socketClient.call(method: "terminal.list"),
-           let state = Self.parseSessionState(fromJSON: response, sessionName: bot.herdrSessionName) {
-            return state
-        }
-
-        // 回退到 hc ls
-        guard let hc = resolveHCBinary(),
-              let output = try? runProcess(executable: hc, arguments: ["ls"], cwd: nil, timeout: Self.controlCommandTimeout) else {
+        guard let output = try? runHC(["get", bot.herdrSessionName, "--json"], cwd: nil) else {
             return .offline
         }
-        return Self.parseSessionState(fromLsOutput: output, sessionName: bot.herdrSessionName) ?? .offline
+        return Self.parseTerminalRecord(Data(output.utf8))
     }
 
-    /// 在 JSON-RPC 返回中定位名称精确匹配的会话对象，只解析它自身的状态字段；未找到返回 nil
-    static func parseSessionState(fromJSON object: Any, sessionName: String) -> BotRuntimeState? {
-        if let dict = object as? [String: Any] {
-            let nameKeys = ["name", "session", "id", "title"]
-            if nameKeys.contains(where: { dict[$0] as? String == sessionName }) {
-                let raw = ["state", "status", "agent_state"].lazy.compactMap { dict[$0] as? String }.first ?? ""
-                return mapState(raw)
-            }
-            for value in dict.values {
-                if let found = parseSessionState(fromJSON: value, sessionName: sessionName) { return found }
-            }
-        } else if let array = object as? [Any] {
-            for value in array {
-                if let found = parseSessionState(fromJSON: value, sessionName: sessionName) { return found }
-            }
+    /// 解析 `hc get --json` 的终端记录：已结束视为离线；status 为程序经 OSC 7501 上报的状态，可能为空
+    static func parseTerminalRecord(_ data: Data) -> BotRuntimeState {
+        guard let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              record["state"] as? String != "finished" else {
+            return .offline
         }
-        return nil
-    }
-
-    /// 解析 `hc ls` 文本输出：只匹配首列名称完全相等的行
-    static func parseSessionState(fromLsOutput output: String, sessionName: String) -> BotRuntimeState? {
-        for line in output.components(separatedBy: .newlines) {
-            let columns = line.split(whereSeparator: \.isWhitespace).map(String.init)
-            guard columns.first == sessionName else { continue }
-            return mapState(columns.dropFirst().joined(separator: " "))
+        let status = (record["status"] as? String)
+            ?? ((record["status"] as? [String: Any])?["state"] as? String)
+            ?? ""
+        switch status.lowercased() {
+        case "working": return .working
+        case "blocked": return .blocked
+        default: return .idle
         }
-        return nil
-    }
-
-    private static func mapState(_ raw: String) -> BotRuntimeState {
-        if raw.localizedCaseInsensitiveContains("working") { return .working }
-        if raw.localizedCaseInsensitiveContains("blocked") { return .blocked }
-        return .idle
     }
 
     public func readTailOutput(for bot: Bot, lines: Int = 80) async -> String? {
-        guard let hc = resolveHCBinary() else { return nil }
         let lineCount = lines > 0 ? lines : Self.defaultTailLines
-        return try? runProcess(
-            executable: hc,
-            arguments: ["read", bot.herdrSessionName, "--lines", "\(lineCount)"],
-            cwd: nil,
-            timeout: Self.controlCommandTimeout
-        )
+        return try? runHC(["read", bot.herdrSessionName, "--lines", "\(lineCount)"], cwd: nil)
     }
 
     public func attachShellCommand(for bot: Bot) -> String {
-        "hc attach \(bot.herdrSessionName)"
+        let hc = resolveHCBinary() ?? "hc"
+        return "HC_SESSION=\(Self.coreSessionName) '\(hc)' attach \(bot.herdrSessionName)"
+    }
+
+    @discardableResult
+    private func runHC(_ arguments: [String], cwd: String?) throws -> String {
+        guard let hc = resolveHCBinary() else {
+            throw RuntimeExecutionError.binaryNotFound("hc")
+        }
+        return try runProcess(
+            executable: hc,
+            arguments: arguments,
+            cwd: cwd,
+            timeout: Self.controlCommandTimeout,
+            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+        )
     }
 }
 
@@ -213,7 +191,13 @@ public final class LocalFallbackRuntime: SessionRuntime, @unchecked Sendable {
 
 /// 同步执行子进程并捕获输出：并发读取 stdout/stderr 防止管道写满死锁，超时则终止子进程
 @discardableResult
-func runProcess(executable: String, arguments: [String], cwd: String?, timeout: TimeInterval) throws -> String {
+func runProcess(
+    executable: String,
+    arguments: [String],
+    cwd: String?,
+    timeout: TimeInterval,
+    extraEnvironment: [String: String] = [:]
+) throws -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
@@ -233,6 +217,7 @@ func runProcess(executable: String, arguments: [String], cwd: String?, timeout: 
     ]
     let currentPath = env["PATH"] ?? ""
     env["PATH"] = (extraPaths + [currentPath]).filter { !$0.isEmpty }.joined(separator: ":")
+    env.merge(extraEnvironment) { _, new in new }
     process.environment = env
 
     let stdoutPipe = Pipe()

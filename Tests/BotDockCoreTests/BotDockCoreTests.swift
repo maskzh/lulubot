@@ -194,49 +194,93 @@ struct BotDockCoreTests {
         #expect(agyDoc.contains("bot-agybot"))
     }
 
-    @Test("JSONRPCRequest 编码符合 JSON-RPC 2.0 规范")
-    func jsonRPCEncoding() throws {
-        let req = JSONRPCRequest(id: 7, method: "terminal.list", params: ["scope": "all"])
-        let data = try JSONEncoder().encode(req)
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        #expect(json?["jsonrpc"] as? String == "2.0")
-        #expect(json?["id"] as? Int == 7)
-        #expect(json?["method"] as? String == "terminal.list")
+    /// 生成记录调用参数的假 hc：run 后 get 返回 working 状态
+    private func makeFakeHC(in dir: URL) throws -> (hc: URL, log: URL) {
+        let log = dir.appendingPathComponent("hc.log")
+        let started = dir.appendingPathComponent("started")
+        let hc = dir.appendingPathComponent("fake-hc")
+        let script = """
+        #!/bin/sh
+        printf '%s|%s\\n' "$HC_SESSION" "$*" >> '\(log.path)'
+        case "$1" in
+          run) touch '\(started.path)' ;;
+          get)
+            if [ -f '\(started.path)' ]; then
+              echo '{"name":"bot-x","state":"live","status":"working"}'
+            else
+              echo 'no such terminal' >&2; exit 1
+            fi ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+        return (hc, log)
     }
 
-    @Test("仅存在 herdr.sock 而缺少 hc 可执行文件时，HerdrCoreRuntime 不应判定为可用")
-    func herdrRuntimeRequiresHCBinary() throws {
+    @Test("优先使用 App 内置的 hc，并以独立 HC_SESSION 隔离用户自己的 core")
+    func herdrRuntimePrefersBundledHC() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
-        let sock = root.appendingPathComponent("herdr.sock")
-        try Data().write(to: sock)
+        let (bundled, _) = try makeFakeHC(in: root)
+        let userHC = root.appendingPathComponent("user-hc")
+        try FileManager.default.copyItem(at: bundled, to: userHC)
 
+        let runtime = HerdrCoreRuntime(bundledHCPath: bundled.path, hcCandidatePaths: [userHC.path])
+        #expect(runtime.isAvailable())
+        #expect(runtime.resolveHCBinary() == bundled.path)
+
+        let bot = Bot(name: "X", engine: .agy, workspacePath: root.path, herdrSessionName: "bot-x")
+        let attach = runtime.attachShellCommand(for: bot)
+        #expect(attach == "HC_SESSION=\(HerdrCoreRuntime.coreSessionName) '\(bundled.path)' attach bot-x")
+    }
+
+    @Test("缺少 hc 时 HerdrCoreRuntime 不可用")
+    func herdrRuntimeUnavailableWithoutHC() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
         let runtime = HerdrCoreRuntime(
-            socketClient: HerdrSocketClient(socketPath: sock.path),
-            hcCandidatePaths: [root.appendingPathComponent("missing-hc").path]
+            bundledHCPath: root.appendingPathComponent("missing").path,
+            hcCandidatePaths: []
         )
         #expect(!runtime.isAvailable())
     }
 
-    @Test("会话状态只取目标会话自身的状态，不受其他会话影响")
-    func herdrSessionStateIsScopedPerSession() {
-        let listing: [String: Any] = [
-            "result": [
-                ["name": "botdock-other", "state": "working"],
-                ["name": "botdock-mine", "state": "idle"]
-            ]
-        ]
-        #expect(HerdrCoreRuntime.parseSessionState(fromJSON: listing, sessionName: "botdock-mine") == .idle)
-        #expect(HerdrCoreRuntime.parseSessionState(fromJSON: listing, sessionName: "botdock-other") == .working)
-        #expect(HerdrCoreRuntime.parseSessionState(fromJSON: listing, sessionName: "botdock-absent") == nil)
+    @Test("通过 hc 创建会话、投递消息并按 get --json 查询状态")
+    func herdrRuntimeDrivesHCCommands() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
+        let bot = Bot(name: "X", engine: .agy, workspacePath: root.path, herdrSessionName: "bot-x")
 
-        let lsOutput = """
-        NAME            STATE
-        botdock-other   working
-        botdock-mine    blocked
-        """
-        #expect(HerdrCoreRuntime.parseSessionState(fromLsOutput: lsOutput, sessionName: "botdock-mine") == .blocked)
-        #expect(HerdrCoreRuntime.parseSessionState(fromLsOutput: lsOutput, sessionName: "botdock-absent") == nil)
+        #expect(await runtime.queryState(for: bot) == .offline)
+        try await runtime.ensureSession(for: bot, launchCommand: ["agy"])
+        #expect(await runtime.queryState(for: bot) == .working)
+        // 会话已存在时不重复创建
+        try await runtime.ensureSession(for: bot, launchCommand: ["agy"])
+
+        let task = DispatchTask(botId: bot.id, botName: bot.name, prompt: "hi", inboxDirPath: root.path, resultFilePath: "\(root.path)/result.md")
+        try await runtime.dispatch(task: task, to: bot, message: "[botdock-inbox] hello", oneShotCommand: nil)
+
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
+        let session = HerdrCoreRuntime.coreSessionName
+        #expect(lines.allSatisfy { $0.hasPrefix("\(session)|") })
+        #expect(lines.filter { $0.contains("|run ") }.count == 1)
+        #expect(lines.contains("\(session)|run --bg --name bot-x --cwd \(root.path) --no-parent --label botdock=1 -- agy"))
+        // hc send 自带回车，消息不应再额外追加换行
+        #expect(lines.contains("\(session)|send bot-x [botdock-inbox] hello"))
+    }
+
+    @Test("解析 hc 终端记录：已上报状态优先，结束视为离线")
+    func herdrTerminalRecordParsing() {
+        func parse(_ json: String) -> BotRuntimeState {
+            HerdrCoreRuntime.parseTerminalRecord(Data(json.utf8))
+        }
+        #expect(parse(#"{"name":"a","state":"live","status":"working"}"#) == .working)
+        #expect(parse(#"{"name":"a","state":"live","status":{"state":"blocked"}}"#) == .blocked)
+        #expect(parse(#"{"name":"a","state":"live","status":null}"#) == .idle)
+        #expect(parse(#"{"name":"a","state":"finished","status":null}"#) == .offline)
+        #expect(parse("not json") == .offline)
     }
 
     @Test("runProcess 在大输出下不死锁")
