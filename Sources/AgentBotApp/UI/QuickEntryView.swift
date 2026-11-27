@@ -32,10 +32,9 @@ struct QuickEntryView: View {
         }
         // 标题已由左上角 Bot 信息展示
         .toolbar(removing: .title)
-        // 整个窗口为 Liquid Glass 材质（窗口本身透明，见 FloatingPanel）
+        // 整个窗口为磨砂材质（窗口本身透明，见 FloatingPanel）
         .background {
-            Color.clear
-                .glassEffect(.regular, in: .rect)
+            FrostedWindowBackground()
                 .ignoresSafeArea()
         }
         .overlay {
@@ -121,6 +120,19 @@ struct QuickEntryView: View {
         }
         return handled
     }
+}
+
+/// 窗口背后的磨砂模糊：文字清晰，随浅色 / 深色模式变化，窗口失去焦点时仍保持磨砂
+private struct FrostedWindowBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .underWindowBackground
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 // MARK: - 顶部 Bot 信息
