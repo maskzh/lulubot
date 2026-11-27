@@ -25,7 +25,7 @@ struct AgentBotCoreTests {
         let bot = Bot(name: "Demo", agentId: ExternalAgent.agy.id, workspacePath: root.appendingPathComponent("bots/demo").path)
         try WorkspaceProvisioner.prepareWorkspace(
             for: bot,
-            agent: ExternalAgent(id: "plain", name: "Plain", command: ["true"], integration: .generic),
+            agent: ExternalAgent(id: "plain", name: "Plain", command: ["true"], integration: .codex),
             helpers: AgentBotHelpers(mcpPath: "/x/agentbot-mcp", memoryPath: nil),
             sharedMCPs: store.loadSharedMCPs(),
             sharedSkillsDir: store.sharedSkillsDirURL
@@ -47,13 +47,12 @@ struct AgentBotCoreTests {
         #expect(env.appName == nil)
 
         env.screenshotTempPath = "/tmp/shot.png"
-        env.screenshotOCRText = "OCR 文本"
         #expect(env.hasPayload)
         env.clearScreenshot()
         #expect(!env.hasPayload)
     }
 
-    @Test("writeInboxBundle 正确落盘 context.json、ocr.txt、screenshot.png 与临时附件")
+    @Test("writeInboxBundle 正确落盘 context.json、screenshot.png 与临时附件")
     func inboxBundlePersistence() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -74,7 +73,6 @@ struct AgentBotCoreTests {
             appName: "Finder",
             selectedText: "测试选中",
             screenshotTempPath: fakeShot.path,
-            screenshotOCRText: "识别出的屏幕文字",
             attachments: [
                 ContextAttachment(
                     kind: .image,
@@ -94,55 +92,28 @@ struct AgentBotCoreTests {
         #expect(reloaded.screenshotTempPath == "\(task.inboxDirPath)/screenshot.png")
         let fm = FileManager.default
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/context.json"))
-        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/ocr.txt"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/screenshot.png"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/prompt.md"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/attachments"))
         #expect(store.loadTasks().first?.id == task.id)
     }
 
-    @Test("DeepSeekToolsClient 正确构造 multipart 请求体并解析 OCR 响应")
-    func deepSeekOCRMultipartAndParsing() {
-        let body = DeepSeekToolsClient.buildMultipartBody(
-            boundary: "TEST-BOUNDARY",
-            fileFieldName: "file",
-            fileName: "sample.png",
-            mimeType: "image/png",
-            fileData: Data("PNGDATA".utf8),
-            textFields: ["prompt": "extract markdown"]
-        )
-        let bodyText = String(data: body, encoding: .utf8) ?? ""
-        #expect(bodyText.contains("name=\"prompt\""))
-        #expect(bodyText.contains("extract markdown"))
-        #expect(bodyText.contains("filename=\"sample.png\""))
-        #expect(bodyText.contains("Content-Type: image/png"))
-
-        let ocrJSON = Data(#"{"text":"识别文本"}"#.utf8)
-        #expect(DeepSeekToolsClient.extractText(from: ocrJSON) == "识别文本")
-
-        let ocrPagesJSON = Data(#"{"pages":[{"markdown":"第一页"},{"markdown":"第二页"}]}"#.utf8)
-        #expect(DeepSeekToolsClient.extractText(from: ocrPagesJSON) == "第一页\n\n第二页")
-    }
-
-    @Test("EffectiveFeatures 门控与缺失权限汇总（含旧版 features.json 兼容解码）")
+    @Test("EffectiveFeatures 门控与缺失权限汇总（缺失字段取默认值）")
     func featureGatingAndLegacyDecoding() throws {
         let legacyJSON = Data(#"{"enableSelectionCapture":true,"enableScreenshot":false,"enableVoiceInput":true}"#.utf8)
         let decoded = try JSONDecoder().decode(FeatureSettings.self, from: legacyJSON)
         #expect(decoded.enableSelectionCapture == true)
         #expect(decoded.enableScreenshot == false)
-        #expect(decoded.enableLocalVisionOCR == true)
+        #expect(decoded.quickEntryHotKey == nil)
 
         var settings = FeatureSettings()
         let missingAll = FeaturePrerequisites(
-            hasDeepSeekAPIKey: false,
             hasAccessibilityPermission: false,
             hasScreenRecordingPermission: false
         )
         let gatedOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: missingAll)
-        #expect(!gatedOff.deepSeekOCR.isActive)
         #expect(!gatedOff.selectionCapture.isActive)
         #expect(!gatedOff.screenshot.isActive)
-        #expect(gatedOff.localVisionOCR.isActive)
         #expect(gatedOff.missingPermissions == [.accessibility, .screenRecording])
 
         settings.enableScreenshot = false
@@ -150,12 +121,10 @@ struct AgentBotCoreTests {
         #expect(partial.missingPermissions == [.accessibility])
 
         let readyAll = FeaturePrerequisites(
-            hasDeepSeekAPIKey: true,
             hasAccessibilityPermission: true,
             hasScreenRecordingPermission: true
         )
         let gatedReady = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
-        #expect(gatedReady.deepSeekOCR.isActive)
         #expect(gatedReady.selectionCapture.isActive)
         #expect(gatedReady.screenshot.isAvailable && !gatedReady.screenshot.isActive)
     }
@@ -170,8 +139,7 @@ struct AgentBotCoreTests {
         let features = EffectiveFeatures.evaluate(
             settings: FeatureSettings(),
             prerequisites: FeaturePrerequisites(
-                hasDeepSeekAPIKey: false,
-                hasAccessibilityPermission: true,
+                    hasAccessibilityPermission: true,
                 hasScreenRecordingPermission: false
             )
         )

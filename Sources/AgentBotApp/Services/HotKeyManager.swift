@@ -1,64 +1,86 @@
+import AgentBotCore
 import Carbon
 import Foundation
 
-/// 全局快捷键管理器（默认注册 Option + Space 唤起快速投递浮窗）
+/// 全局快捷键管理器：整体替换式注册（唤起浮窗 + 各 Bot 的专属快捷键）
 @MainActor
 final class HotKeyManager {
-    /// Carbon HotKey 签名（"BTDK"）
-    private static let hotKeySignature: OSType = 0x4254444B
-    /// 默认全局快捷键 ID
-    private static let quickEntryHotKeyId: UInt32 = 1
+    /// Carbon HotKey 签名（"AGBT"）
+    private static let hotKeySignature: OSType = 0x4147_4254
 
-    private var hotKeyRef: EventHotKeyRef?
+    /// 默认唤起浮窗的快捷键 ⌥Space
+    static let quickEntry = HotKeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), display: "⌥Space")
+
     private var eventHandlerRef: EventHandlerRef?
-    private var onTrigger: (@MainActor () -> Void)?
+    private var hotKeyRefs: [EventHotKeyRef] = []
+    private var actions: [UInt32: @MainActor () -> Void] = [:]
 
-    /// 注册默认快捷键 Option + Space
-    func registerDefaultHotKey(onTrigger: @escaping @MainActor () -> Void) {
-        self.onTrigger = onTrigger
-        var eventType = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+    /// 用新的一组快捷键替换当前全部注册；返回被系统或其他 App 占用而注册失败的快捷键
+    @discardableResult
+    func replaceAll(_ bindings: [(combo: HotKeyCombo, action: @MainActor () -> Void)]) -> [HotKeyCombo] {
+        installHandlerIfNeeded()
+        hotKeyRefs.forEach { UnregisterEventHotKey($0) }
+        hotKeyRefs = []
+        actions = [:]
 
-        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        let callback: EventHandlerUPP = { _, _, userData in
-            guard let userData else { return noErr }
-            let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
-            Task { @MainActor in
-                manager.onTrigger?()
+        var failed: [HotKeyCombo] = []
+        for (index, binding) in bindings.enumerated() {
+            let id = UInt32(index + 1)
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                binding.combo.keyCode,
+                binding.combo.modifiers,
+                EventHotKeyID(signature: Self.hotKeySignature, id: id),
+                GetApplicationEventTarget(),
+                0,
+                &ref
+            )
+            if status == noErr, let ref {
+                hotKeyRefs.append(ref)
+                actions[id] = binding.action
+            } else {
+                failed.append(binding.combo)
             }
+        }
+        return failed
+    }
+
+    func unregister() {
+        replaceAll([])
+        if let eventHandlerRef {
+            RemoveEventHandler(eventHandlerRef)
+            self.eventHandlerRef = nil
+        }
+    }
+
+    private func installHandlerIfNeeded() {
+        guard eventHandlerRef == nil else { return }
+        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let callback: EventHandlerUPP = { _, event, userData in
+            guard let event, let userData else { return noErr }
+            var hotKeyID = EventHotKeyID()
+            let status = GetEventParameter(
+                event,
+                EventParamName(kEventParamDirectObject),
+                EventParamType(typeEventHotKeyID),
+                nil,
+                MemoryLayout<EventHotKeyID>.size,
+                nil,
+                &hotKeyID
+            )
+            guard status == noErr else { return noErr }
+            let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
+            let id = hotKeyID.id
+            Task { @MainActor in manager.actions[id]?() }
             return noErr
         }
-
         InstallEventHandler(
             GetApplicationEventTarget(),
             callback,
             1,
             &eventType,
-            selfPtr,
+            Unmanaged.passUnretained(self).toOpaque(),
             &eventHandlerRef
         )
-
-        let hotKeyID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.quickEntryHotKeyId)
-        RegisterEventHotKey(
-            UInt32(kVK_Space),
-            UInt32(optionKey),
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &hotKeyRef
-        )
-    }
-
-    func unregister() {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-            self.hotKeyRef = nil
-        }
-        if let eventHandlerRef {
-            RemoveEventHandler(eventHandlerRef)
-            self.eventHandlerRef = nil
-        }
     }
 }

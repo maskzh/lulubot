@@ -22,13 +22,32 @@ struct AgentIntegrationTests {
         printf '%s|%s\\n' "$HC_SESSION" "$*" >> '\(log.path)'
         case "$1" in
           run) touch '\(started.path)' ;;
+          keys)
+            if [ -s '\(dir.path)/starting' ]; then
+              n=$(cat '\(dir.path)/starting'); echo $((n - 1)) > '\(dir.path)/starting'
+              if [ "$n" -gt 0 ]; then
+                echo '{"error":{"kind":"unavailable","message":"t1 is still starting: its output has not settled"}}' >&2; exit 5
+              fi
+            fi
+            touch '\(dir.path)/keyed' ;;
           get)
-            if [ -f '\(started.path)' ]; then
+            if [ -f '\(started.path)' ] && [ -s '\(dir.path)/unreported' ] && [ "$(cat '\(dir.path)/unreported')" -gt 0 ]; then
+              n=$(cat '\(dir.path)/unreported'); echo $((n - 1)) > '\(dir.path)/unreported'
+              echo '{"name":"t","state":"live","status":null}'
+            elif [ -f '\(started.path)' ] && [ -f '\(dir.path)/trust' ] && [ ! -f '\(dir.path)/keyed' ]; then
+              echo '{"name":"t","state":"live","status":{"state":"blocked","kind":"permission","msg":"trust this folder","app":"claude-code"}}'
+            elif [ -f '\(started.path)' ]; then
               echo '{"name":"t","state":"live","status":{"state":"idle","app":"x"}}'
             else
               echo 'no such terminal' >&2; exit 1
             fi ;;
           send)
+            if [ -s '\(dir.path)/starting' ]; then
+              n=$(cat '\(dir.path)/starting'); echo $((n - 1)) > '\(dir.path)/starting'
+              if [ "$n" -gt 0 ]; then
+                echo '{"error":{"kind":"unavailable","message":"t1 is still starting: its output has not settled"}}' >&2; exit 5
+              fi
+            fi
             if [ -f '\(blocked.path)' ] && [ "$2" != "--force" ]; then
               echo '{"error":{"kind":"blocked","message":"t1 is blocked (question)"}}' >&2; exit 9
             fi ;;
@@ -52,30 +71,40 @@ struct AgentIntegrationTests {
         var bot = Bot(id: "b1", name: "A", agentId: "codex", workspacePath: "/ws/a")
         let codex = ExternalAgent(id: "codex", name: "Codex", command: ["/bin/codex", "--approve-for-me"],
                                   resumeCommand: ["/bin/codex", "resume", "--last"], integration: .codex)
-        let codexArgs = codex.launchCommand(for: bot, helpers: helpers)
-        #expect(Array(codexArgs.prefix(4)) == ["/bin/codex", "--approve-for-me", "-c", "projects.\"/ws/a\".trust_level=\"trusted\""])
+        let codexArgs = codex.launchCommand(for: bot, helpers: helpers, environment: [:])
+        // 配置目录始终显式指定：未配置时清除继承的环境变量，Agent 与 AgentBot 看到的配置位置一致
+        #expect(Array(codexArgs.prefix(7)) == ["/usr/bin/env", "-u", "CODEX_HOME", "/bin/codex", "--approve-for-me", "-c", "projects.\"/ws/a\".trust_level=\"trusted\""])
         // Codex 不读工作区 MCP 配置：agentbot 与 memory 通过 -c 传入，并带上 Bot 身份
         #expect(codexArgs.contains("mcp_servers.agentbot.command=\"\(helpers.mcpPath)\""))
         #expect(codexArgs.contains("mcp_servers.memory.args=[\"memory\"]"))
         #expect(codexArgs.contains("mcp_servers.agentbot.env={AGENTBOT_BOT_ID=\"b1\"}"))
+        #expect(codexArgs.contains("mcp_servers.agentbot.tool_timeout_sec=1800"))
         bot.hasConversation = true
-        #expect(Array(codex.launchCommand(for: bot, helpers: helpers).prefix(3)) == ["/bin/codex", "resume", "--last"])
+        #expect(Array(codex.launchCommand(for: bot, helpers: helpers, environment: [:]).prefix(6)) == ["/usr/bin/env", "-u", "CODEX_HOME", "/bin/codex", "resume", "--last"])
 
         let claude = ExternalAgent(id: "c", name: "C", command: ["/bin/claude", "--session-id", "{bot_id}"],
                                    resumeCommand: ["/bin/claude", "--resume", "{bot_id}"], integration: .claudeCode)
-        #expect(claude.launchCommand(for: bot, helpers: helpers) == ["/bin/claude", "--resume", "b1"])
+        // AgentBot 自己的 MCP 工具预先放行，reply 不会停在确认弹窗
+        // 提问统一走 ask_user：禁用自带提问工具，并放宽 MCP 调用超时
+        let claudeAllow = ["--allowedTools", "mcp__agentbot", "mcp__memory", "--disallowedTools", "AskUserQuestion"]
+        let claudeTimeout = "MCP_TOOL_TIMEOUT=1800000"
+        #expect(claude.launchCommand(for: bot, helpers: helpers, environment: [:]) == ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR", claudeTimeout, "/bin/claude", "--resume", "b1"] + claudeAllow)
         bot.hasConversation = false
-        #expect(claude.launchCommand(for: bot, helpers: helpers) == ["/bin/claude", "--session-id", "b1"])
+        #expect(claude.launchCommand(for: bot, helpers: helpers, environment: [:]) == ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR", claudeTimeout, "/bin/claude", "--session-id", "b1"] + claudeAllow)
 
-        // 覆盖配置目录：通过 Agent 自己的环境变量传入
+        // App 自身环境里的配置目录（如用户在 shell 中设置 CLAUDE_CONFIG_DIR）同样显式传入
+        let fromEnv = claude.launchCommand(for: bot, helpers: helpers, environment: ["CLAUDE_CONFIG_DIR": "/env/claude"])
+        #expect(fromEnv.prefix(2) == ["/usr/bin/env", "CLAUDE_CONFIG_DIR=/env/claude"])
+
+        // 设置中覆盖的配置目录优先
         var custom = claude
         custom.configDir = "/cfg/claude"
-        #expect(custom.launchCommand(for: bot, helpers: helpers) == ["/usr/bin/env", "CLAUDE_CONFIG_DIR=/cfg/claude", "/bin/claude", "--session-id", "b1"])
+        #expect(custom.launchCommand(for: bot, helpers: helpers, environment: ["CLAUDE_CONFIG_DIR": "/env/claude"]) == ["/usr/bin/env", "CLAUDE_CONFIG_DIR=/cfg/claude", claudeTimeout, "/bin/claude", "--session-id", "b1"] + claudeAllow)
 
         let agy = ExternalAgent(id: "agy", name: "agy", command: ["/bin/agy", "--mode", "auto"], integration: .agy)
-        let args = agy.launchCommand(for: bot, helpers: helpers)
+        let args = agy.launchCommand(for: bot, helpers: helpers, environment: [:])
         #expect(args[args.count - 2] == "--settings")
-        #expect(args.last == #"{"trustedWorkspaces":["/ws/a"]}"#)
+        #expect(args.last == #"{"permissions":{"allow":["mcp(agentbot_agentbot/*)","mcp(agentbot_memory/*)"]},"trustedWorkspaces":["/ws/a"]}"#)
     }
 
     @Test("内置 Agent 默认使用 auto 权限模式，入口命令可被用户配置覆盖")
@@ -102,7 +131,7 @@ struct AgentIntegrationTests {
 
     // MARK: - MCP 与信任注入
 
-    @Test("Claude Code 接入：工作区 .mcp.json、启用项目 MCP、在配置目录的 .claude.json 中信任工作目录")
+    @Test("Claude Code 接入：MCP 与启用设置都写在 Bot 工作区，不改动 Agent 自己的配置")
     func claudeInjection() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -110,9 +139,10 @@ struct AgentIntegrationTests {
         let bot = Bot(name: "C", agentId: "c", workspacePath: ws.path)
         var agent = ExternalAgent.claudeCode
         agent.configDir = root.appendingPathComponent("claude-cfg").path
-        // 已有的用户配置不能丢
+        let userState = URL(fileURLWithPath: agent.configDir!).appendingPathComponent(".claude.json")
         try FileManager.default.createDirectory(atPath: agent.configDir!, withIntermediateDirectories: true)
-        try Data(#"{"theme":"dark","projects":{"/other":{"x":1}}}"#.utf8).write(to: URL(fileURLWithPath: agent.configDir!).appendingPathComponent(".claude.json"))
+        let original = Data(#"{"theme":"dark","projects":{"/other":{"x":1}}}"#.utf8)
+        try original.write(to: userState)
 
         try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
 
@@ -122,16 +152,17 @@ struct AgentIntegrationTests {
         #expect((servers?["memory"]?["env"] as? [String: String])?["AGENTBOT_BOT_ID"] == bot.id)
         let local = try JSONSerialization.jsonObject(with: Data(contentsOf: ws.appendingPathComponent(".claude/settings.local.json"))) as? [String: Any]
         #expect(local?["enableAllProjectMcpServers"] as? Bool == true)
-
-        let state = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: agent.configDir!).appendingPathComponent(".claude.json"))) as? [String: Any]
-        let projects = state?["projects"] as? [String: [String: Any]]
-        #expect(projects?[ws.path]?["hasTrustDialogAccepted"] as? Bool == true)
-        #expect(projects?["/other"] != nil)
-        #expect(state?["theme"] as? String == "dark")
         #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent("CLAUDE.md").path))
+        // 用户的 Claude 配置原样不动
+        #expect(try Data(contentsOf: userState) == original)
+
+        // 临时目录位于 /var → /private/var 符号链接下，Agent 按真实路径判断信任
+        let realPath = "/private" + ws.path
+        #expect(ws.path.hasPrefix("/var/"))
+        #expect(ExternalAgent.codex.trustArguments(workspace: ws.path).contains("projects.\"\(realPath)\".trust_level=\"trusted\""))
     }
 
-    @Test("agy 接入：在配置目录安装全局插件，身份不写死（由工作目录识别）")
+    @Test("agy 接入：插件安装在 Bot 工作区（.agents/plugins），带上 Bot 身份，不改动 agy 配置目录")
     func agyInjection() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -140,19 +171,20 @@ struct AgentIntegrationTests {
         let bot = Bot(name: "G", agentId: "agy", workspacePath: root.appendingPathComponent("ws").path)
         try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
 
-        let plugin = root.appendingPathComponent("gemini/config/plugins/agentbot")
+        let plugin = root.appendingPathComponent("ws/.agents/plugins/agentbot")
         #expect(FileManager.default.fileExists(atPath: plugin.appendingPathComponent("plugin.json").path))
         let config = try JSONSerialization.jsonObject(with: Data(contentsOf: plugin.appendingPathComponent("mcp_config.json"))) as? [String: Any]
         let servers = config?["mcpServers"] as? [String: [String: Any]]
         #expect(servers?["agentbot"]?["args"] as? [String] == ["serve"])
-        #expect(servers?["agentbot"]?["env"] == nil)
+        #expect((servers?["agentbot"]?["env"] as? [String: String])?["AGENTBOT_BOT_ID"] == bot.id)
+        #expect(!FileManager.default.fileExists(atPath: agent.configDir!))
     }
 
     @Test("指令块：只有 lead 带管理说明，并写明 memory namespace")
     func instructionsBlock() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
-        let plain = ExternalAgent(id: "p", name: "P", command: ["true"], integration: .generic)
+        let plain = ExternalAgent(id: "p", name: "P", command: ["true"], integration: .codex)
         let lead = Bot(name: "Lead", agentId: "p", workspacePath: root.appendingPathComponent("lead").path, isLead: true)
         let member = Bot(name: "Member", agentId: "p", workspacePath: root.appendingPathComponent("m").path)
         for bot in [lead, member] {
@@ -262,7 +294,7 @@ struct AgentIntegrationTests {
         let (hc, log) = try makeFakeHC(in: root)
         let store = BotStore(rootURL: root.appendingPathComponent("home"))
         try store.bootstrap()
-        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .generic)
+        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .codex)
         try store.saveAgents(store.loadAgents() + [plain])
         let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
 
@@ -296,12 +328,100 @@ struct AgentIntegrationTests {
         #expect(try String(contentsOfFile: task.resultFilePath, encoding: .utf8) == "已润色")
     }
 
+    @Test("Claude 启动时上报「信任此目录」：运行时代为确认（不改用户配置），确认后继续等待就绪")
+    func autoAcceptsStartupTrustPrompt() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        FileManager.default.createFile(atPath: root.appendingPathComponent("trust").path, contents: nil)
+        // 提示刚出现时终端输出尚未稳定，herdr 会拒绝按键
+        try "5".write(to: root.appendingPathComponent("starting"), atomically: true, encoding: .utf8)
+        // 启动后先有几次尚未上报状态
+        try "3".write(to: root.appendingPathComponent("unreported"), atomically: true, encoding: .utf8)
+        let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
+        let bot = Bot(name: "C", agentId: "claude-code", workspacePath: root.path)
+
+        try await runtime.ensureSession(for: bot, command: ["/bin/claude"], trustPrompt: ExternalAgent.claudeCode.startupTrustPrompt)
+        #expect(logLines(log).contains { $0.hasSuffix("|keys bot-c down enter") })
+        #expect(await runtime.queryStatus(for: bot).state == .idle)
+    }
+
+    @Test("终端仍在启动（输出未稳定）时投递会等待重试，而不是直接失败")
+    func dispatchRetriesWhileStarting() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        try "2".write(to: root.appendingPathComponent("starting"), atomically: true, encoding: .utf8)
+        let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
+        let bot = Bot(name: "C", agentId: "codex", workspacePath: root.path)
+
+        try await runtime.dispatch(to: bot, message: "hi")
+        #expect(logLines(log).filter { $0.contains("|send ") }.count == 3)
+    }
+
+    @Test("中文或超长名字的 Bot 也生成 herdr 合法的终端名（a-z 0-9 - _ .，≤32）")
+    func herdrSafeSessionNames() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
+        let names = ["新 Bot", "新 Bot 2", "数据分析助手", "🤖", "A very long bot name that exceeds herdr limits", "新 Bot"]
+        var sessions: [String] = []
+        for (index, name) in names.enumerated() {
+            let bot = try dispatcher.createBot(name: index == names.count - 1 ? "新 Bot" : name, summary: nil, agentId: "codex", instructions: nil)
+            sessions.append(bot.herdrSessionName)
+        }
+        let valid = try Regex("^[a-z0-9][a-z0-9._-]{0,31}$")
+        for session in sessions {
+            #expect(session.wholeMatch(of: valid) != nil, "\(session)")
+        }
+        #expect(sessions[0] == "bot-xin-bot")
+        #expect(Set(sessions).count == sessions.count)
+    }
+
+    @Test("ask_user：问卷写入 AgentBot，用户在界面作答后返回给 Agent；用户忽略时告知 Agent")
+    func askUserRoundTrip() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "Writer", summary: nil, agentId: "codex", instructions: nil)
+        let tools = BotCollaboration(dispatcher: dispatcher, caller: bot)
+        let items = [
+            BotQuestion.Item(question: "发到哪个频道？", header: "频道", options: [.init(label: "#release"), .init(label: "#general")], multiSelect: false),
+            BotQuestion.Item(question: "要抄送谁？", header: nil, options: [.init(label: "PM"), .init(label: "QA")], multiSelect: true)
+        ]
+
+        async let reply = tools.askUser(items: items, pollInterval: .milliseconds(20), timeout: .seconds(5))
+        var pending: BotQuestion?
+        for _ in 0..<100 where pending == nil {
+            try await Task.sleep(for: .milliseconds(20))
+            pending = store.loadQuestions().first { $0.botId == bot.id }
+        }
+        let question = try #require(pending)
+        #expect(question.items.count == 2)
+        try store.answerQuestion(id: question.id, answers: [["#release"], ["PM", "QA"]])
+        let text = try await reply
+        #expect(text.contains("发到哪个频道？") && text.contains("#release"))
+        #expect(text.contains("PM、QA"))
+        #expect(store.loadQuestions().isEmpty)
+
+        async let ignored = tools.askUser(items: [items[0]], pollInterval: .milliseconds(20), timeout: .seconds(5))
+        var second: BotQuestion?
+        for _ in 0..<100 where second == nil {
+            try await Task.sleep(for: .milliseconds(20))
+            second = store.loadQuestions().first
+        }
+        try store.removeQuestion(id: try #require(second).id)
+        #expect(try await ignored.contains("用户没有回答"))
+    }
+
     @Test("Bot 可以更新自己的名字、简介与头像（emoji 或图片，图片复制到 AgentBot 目录）")
     func updateOwnProfile() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = BotStore(rootURL: root.appendingPathComponent("home"))
-        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .generic)
+        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .codex)
         try store.saveAgents(store.loadAgents() + [plain])
         let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
         let bot = try dispatcher.createBot(name: "Writer", summary: nil, agentId: "plain", instructions: nil)

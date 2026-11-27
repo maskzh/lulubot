@@ -13,8 +13,8 @@ struct AgentBotApp: App {
                 state: delegate.appState,
                 onOpenChat: { delegate.toggleQuickEntry(forceShow: true) },
                 onOpenBotChat: { delegate.openBotConversation($0) },
-                onNewBot: {
-                    delegate.appState.startBotCreationWithLead()
+                onNewBot: { agent in
+                    delegate.appState.createBot(agent: agent)
                     delegate.toggleQuickEntry(forceShow: true)
                 },
                 onOpenSettings: { delegate.showSettings() }
@@ -52,12 +52,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
 
         appState.onPresentResult = { [weak self] task in
+            // 窗口已打开时不切换对话，避免用户正在输入的消息发给了别的 Bot
+            if self?.chatPanel?.isVisible == true { return }
             self?.appState.focusConversation(for: task.botId)
             self?.presentChatPanel(captureContext: false, dismissOnBlur: false, activateKeyboard: false)
         }
 
-        hotKeyManager.registerDefaultHotKey { [weak self] in
-            self?.toggleQuickEntry(forceShow: false)
+        observeHotKeys()
+        // 无菜单栏的 accessory App 没有「设置…」菜单项，⌘, 需要自行响应
+        // 聊天窗口内 ⌘1…⌘9 按头像栏顺序切换 Bot
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, !self.appState.isRecordingHotKey,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  let key = event.charactersIgnoringModifiers else { return event }
+            if key == "," {
+                self.showSettings()
+                return nil
+            }
+            if let number = Int(key), (1...9).contains(number), event.window === self.chatPanel,
+               self.appState.bots.indices.contains(number - 1) {
+                self.appState.selectBot(self.appState.bots[number - 1])
+                return nil
+            }
+            return event
         }
 
         if ProcessInfo.processInfo.environment["AGENTBOT_DEBUG_UI"] == "1" {
@@ -78,12 +95,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         if let bot = self.appState.selectedBot { self.showBotSettings(for: bot) }
                     case "settings-general": self.showSettings(section: .general)
                     case "settings-capabilities": self.showSettings(section: .capabilities)
-                    case "settings-ocr": self.showSettings(section: .ocr)
                     case "settings-agents": self.showSettings(section: .agents)
                     case let r where r.hasPrefix("select-"):
                         self.appState.selectedBotId = self.appState.bots.first { $0.name == r.dropFirst(7) }?.id
                     case let r where r.hasPrefix("draft-"):
                         self.appState.draftPrompt = String(r.dropFirst(6))
+                    case "send": self.appState.dispatchDraft()
+                    case let r where r.hasPrefix("new-"):
+                        if let agent = self.appState.agents.first(where: { $0.id == r.dropFirst(4) }) {
+                            self.appState.createBot(agent: agent)
+                        }
                     case let r where r.hasPrefix("resize-"):
                         let parts = r.dropFirst(7).split(separator: "x").compactMap { Double($0) }
                         if parts.count == 2, let panel = self.chatPanel {
@@ -164,6 +185,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         appState.beginQuickEntry()
         presentChatPanel(captureContext: true, dismissOnBlur: true, activateKeyboard: true)
+    }
+
+    // MARK: - 全局快捷键
+
+    /// 当前已注册的唤起快捷键，未变化时不重复注册
+    private var registeredHotKey: HotKeyCombo?
+
+    /// 注册唤起快捷键；设置变化或录制快捷键时自动重新注册
+    private func observeHotKeys() {
+        withObservationTracking {
+            registerHotKeys()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeHotKeys() }
+        }
+    }
+
+    private func registerHotKeys() {
+        // 录制期间暂停，避免按下当前组合时触发唤起
+        let wanted = appState.isRecordingHotKey ? nil : appState.quickEntryHotKey
+        guard wanted != registeredHotKey else { return }
+        registeredHotKey = wanted
+        let action: @MainActor () -> Void = { [weak self] in self?.toggleQuickEntry(forceShow: false) }
+        let failed = hotKeyManager.replaceAll(wanted.map { [($0, action)] } ?? [])
+        if wanted != nil { appState.isQuickEntryHotKeyUnavailable = !failed.isEmpty }
     }
 
     func openBotConversation(_ bot: Bot) {

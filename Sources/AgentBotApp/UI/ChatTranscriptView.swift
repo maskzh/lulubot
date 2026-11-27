@@ -17,6 +17,11 @@ struct ChatTranscriptView: View {
     @State private var isAwayFromBottom = false
 
     private var tasks: [DispatchTask] { state.currentBotTasks }
+    /// 每条任务与它的前一条（用于时间分隔）
+    private var rows: [(task: DispatchTask, previous: DispatchTask?)] {
+        let tasks = tasks
+        return tasks.indices.map { (tasks[$0], $0 > 0 ? tasks[$0 - 1] : nil) }
+    }
     /// 操作栏常驻在最后一条已完成的回复上
     private var lastCompletedId: String? { tasks.last { $0.status == .completed }?.id }
 
@@ -26,14 +31,15 @@ struct ChatTranscriptView: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
-                        let previous = index > 0 ? tasks[index - 1] : nil
-                        if previous.map({ task.createdAt.timeIntervalSince($0.createdAt) > ChatTimeFormat.separatorGap }) ?? true {
+                    // 预先配好前一条：ForEach 复用旧下标时再回查 tasks 会越界
+                    ForEach(rows, id: \.task.id) { row in
+                        let task = row.task
+                        if row.previous.map({ task.createdAt.timeIntervalSince($0.createdAt) > ChatTimeFormat.separatorGap }) ?? true {
                             Text(ChatTimeFormat.separator(task.createdAt))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
-                                .padding(.top, index == 0 ? 4 : 8)
+                                .padding(.top, row.previous == nil ? 4 : 8)
                                 .padding(.bottom, 12)
                         }
                         ChatTurnView(
@@ -43,6 +49,10 @@ struct ChatTranscriptView: View {
                             onPasteBack: onPasteBack
                         )
                         .padding(.bottom, 20)
+                    }
+                    ForEach(state.pendingQuestions(for: bot)) { question in
+                        QuestionCard(state: state, bot: bot, question: question)
+                            .padding(.bottom, 20)
                     }
                     // 没有进行中的任务时 Bot 也可能在等你处理（如启动时的确认）
                     if !(tasks.last?.status.isPending ?? false), state.status(of: bot).state == .blocked {
@@ -392,6 +402,141 @@ struct BlockedPromptCard: View {
         guard !text.isEmpty else { return }
         state.answerBlocked(bot, text: text)
         answer = ""
+    }
+}
+
+/// ask_user 问卷：每个问题可选选项（单选 / 多选）或自由输入，全部作答后提交
+struct QuestionCard: View {
+    @Bindable var state: AppState
+    let bot: Bot
+    let question: BotQuestion
+
+    @State private var selections: [Int: Set<String>] = [:]
+    @State private var customAnswers: [Int: String] = [:]
+
+    /// 卡片圆角
+    private static let cornerRadius: CGFloat = 12
+    /// 选项行圆角
+    private static let optionCornerRadius: CGFloat = 8
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("\(bot.name) 在问你", systemImage: "questionmark.bubble.fill")
+                .font(.headline)
+                .symbolRenderingMode(.multicolor)
+            ForEach(Array(question.items.enumerated()), id: \.offset) { index, item in
+                itemView(index: index, item: item)
+            }
+            HStack(spacing: 8) {
+                Button("提交", action: submit)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!isComplete)
+                Button("不回答") { state.dismissQuestion(question) }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.4))
+        }
+    }
+
+    private func itemView(index: Int, item: BotQuestion.Item) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                if let header = item.header, !header.isEmpty {
+                    Text(header)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(.fill.secondary, in: Capsule())
+                }
+                if item.multiSelect {
+                    Text("可多选")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            Text(item.question)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(item.options, id: \.label) { option in
+                optionRow(index: index, item: item, option: option)
+            }
+            TextField(item.options.isEmpty ? "输入回答" : "其他（可选）", text: customBinding(index))
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { if isComplete { submit() } }
+        }
+    }
+
+    private func optionRow(index: Int, item: BotQuestion.Item, option: BotQuestion.Option) -> some View {
+        let isSelected = selections[index, default: []].contains(option.label)
+        return Button {
+            toggle(option.label, at: index, multiSelect: item.multiSelect)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: symbol(selected: isSelected, multiSelect: item.multiSelect))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.label)
+                    if let description = option.description, !description.isEmpty {
+                        Text(description)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+            .background(
+                isSelected ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.clear),
+                in: RoundedRectangle(cornerRadius: Self.optionCornerRadius, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func symbol(selected: Bool, multiSelect: Bool) -> String {
+        multiSelect ? (selected ? "checkmark.square.fill" : "square") : (selected ? "largecircle.fill.circle" : "circle")
+    }
+
+    private func toggle(_ label: String, at index: Int, multiSelect: Bool) {
+        var current = selections[index, default: []]
+        if multiSelect {
+            if current.contains(label) { current.remove(label) } else { current.insert(label) }
+        } else {
+            current = current.contains(label) ? [] : [label]
+        }
+        selections[index] = current
+    }
+
+    private func customBinding(_ index: Int) -> Binding<String> {
+        Binding(get: { customAnswers[index, default: ""] }, set: { customAnswers[index] = $0 })
+    }
+
+    /// 按选项原顺序排列，自由输入放最后
+    private func answer(for index: Int) -> [String] {
+        let item = question.items[index]
+        let chosen = item.options.map(\.label).filter { selections[index, default: []].contains($0) }
+        let custom = customAnswers[index, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
+        return chosen + (custom.isEmpty ? [] : [custom])
+    }
+
+    private var isComplete: Bool {
+        question.items.indices.allSatisfy { !answer(for: $0).isEmpty }
+    }
+
+    private func submit() {
+        guard isComplete else { return }
+        state.answerQuestion(question, answers: question.items.indices.map(answer(for:)))
     }
 }
 

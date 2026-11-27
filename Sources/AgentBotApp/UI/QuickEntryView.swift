@@ -3,7 +3,7 @@ import AgentBotCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 聊天主窗口：标准 NavigationSplitView（Bot 头像栏 + 对话）与统一工具栏
+/// 聊天主窗口：紧凑头像栏（可折叠）+ 对话，统一工具栏贯穿整个窗口
 struct QuickEntryView: View {
     @Bindable var state: AppState
     let onDismiss: () -> Void
@@ -12,23 +12,26 @@ struct QuickEntryView: View {
     let onOpenSettings: () -> Void
     let onRegionScreenshot: () -> Void
 
-    /// 头像栏宽度（头像 36 + 两侧留白，并容纳窗口左上角的红绿灯）
-    private static let sidebarWidth: CGFloat = 76
+    /// 头像栏宽度（头像 32 + 选中描边 + 两侧留白）
+    static let railWidth: CGFloat = 56
 
     @State private var isDropTargeted = false
+    @AppStorage("chatRailVisible") private var isRailVisible = true
 
     private var bot: Bot? { state.selectedBot }
 
     var body: some View {
-        NavigationSplitView {
-            BotRail(state: state, onOpenBotSettings: onOpenBotSettings)
-                .navigationSplitViewColumnWidth(Self.sidebarWidth)
-                .toolbar(removing: .sidebarToggle)
-        } detail: {
+        HStack(spacing: 0) {
+            if isRailVisible {
+                BotRail(state: state, onOpenBotSettings: onOpenBotSettings)
+                    .frame(width: Self.railWidth)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                Divider()
+            }
             detail
-                // 标题已由左上角 Bot 信息展示；SwiftUI 切换 Bot 时会重新显示窗口标题
-                .toolbar(removing: .title)
         }
+        // 标题已由左上角 Bot 信息展示
+        .toolbar(removing: .title)
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -63,6 +66,13 @@ struct QuickEntryView: View {
     @ToolbarContentBuilder
     private func detailToolbar(_ bot: Bot) -> some ToolbarContent {
         ToolbarItem(placement: .navigation) {
+            Button(isRailVisible ? "隐藏 Bot 列表" : "显示 Bot 列表", systemImage: "sidebar.left") {
+                withAnimation(.snappy(duration: 0.25)) { isRailVisible.toggle() }
+            }
+            .keyboardShortcut("s", modifiers: [.control, .command])
+            .help(isRailVisible ? "隐藏 Bot 列表（⌃⌘S）" : "显示 Bot 列表（⌃⌘S）")
+        }
+        ToolbarItem(placement: .navigation) {
             Button { onOpenBotSettings(bot) } label: {
                 BotSessionHeader(bot: bot, status: state.status(of: bot), agentName: state.agent(for: bot)?.name)
             }
@@ -70,8 +80,8 @@ struct QuickEntryView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if !state.missingPermissions.isEmpty {
-                Button("需要授权", systemImage: "exclamationmark.triangle.fill", action: onShowPermissions)
-                    .symbolRenderingMode(.multicolor)
+                Button("需要授权", systemImage: "exclamationmark.triangle", action: onShowPermissions)
+                    .foregroundStyle(.orange)
                     .help("部分能力缺少系统权限，点击前往授权")
             }
             Menu("更多", systemImage: "ellipsis") {
@@ -113,14 +123,18 @@ struct BotSessionHeader: View {
     let agentName: String?
 
     /// 头像直径
-    private static let avatarSize: CGFloat = 26
+    private static let avatarSize: CGFloat = 24
+    /// 名称字号（工具栏标题）
+    private static let nameFontSize: CGFloat = 13
+    /// 状态字号（工具栏副标题）
+    private static let statusFontSize: CGFloat = 11
 
     var body: some View {
         HStack(spacing: 8) {
             BotAvatar(bot: bot, size: Self.avatarSize)
             VStack(alignment: .leading, spacing: 0) {
                 Text(bot.name)
-                    .font(.headline)
+                    .font(.system(size: Self.nameFontSize, weight: .semibold))
                     .lineLimit(1)
                 HStack(spacing: 4) {
                     if status.state == .working || status.state == .running {
@@ -129,15 +143,15 @@ struct BotSessionHeader: View {
                         Circle().fill(status.state.color).frame(width: 6, height: 6)
                     }
                     Text(statusText)
-                        .font(.caption)
+                        .font(.system(size: Self.statusFontSize))
                         .foregroundStyle(status.state == .blocked ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 }
             }
             .frame(maxWidth: 220, alignment: .leading)
         }
-        .padding(.leading, 2)
-        .padding(.trailing, 6)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.trailing, 4)
         .help([agentName, status.message].compactMap { $0 }.joined(separator: " · "))
     }
 
@@ -154,51 +168,54 @@ struct BotSessionHeader: View {
 
 // MARK: - 头像栏
 
-/// Bot 头像栏：只显示头像，选中项加强调色描边；末尾是同尺寸的「新建」按钮（交给 lead 对话创建）
+/// Bot 头像栏：只显示头像，选中项加强调色描边；末尾是同尺寸的「新建」按钮（先选 Agent，直接创建）
 private struct BotRail: View {
     @Bindable var state: AppState
     let onOpenBotSettings: (Bot) -> Void
 
     /// 头像直径
-    static let avatarSize: CGFloat = 36
+    static let avatarSize: CGFloat = 32
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: 6) {
                 ForEach(state.bots) { bot in
-                    Button { select(bot) } label: {
+                    Button { state.selectBot(bot) } label: {
                         SidebarBotItem(bot: bot, state: state.status(of: bot).state, isSelected: bot.id == state.selectedBot?.id)
                     }
                     .buttonStyle(.plain)
-                    .help(bot.name)
+                    .help(shortcutHelp(for: bot))
                     .contextMenu {
                         Button("Bot 信息", systemImage: "info.circle") { onOpenBotSettings(bot) }
                         Button("在终端中打开会话", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
                     }
                 }
-                Button { state.startBotCreationWithLead() } label: {
+                Menu {
+                    NewBotAgentItems(agents: state.agents) { state.createBot(agent: $0) }
+                } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: Self.avatarSize, height: Self.avatarSize)
                         .background(.fill.secondary, in: Circle())
                         .contentShape(Circle())
                 }
+                .menuStyle(.button)
                 .buttonStyle(.plain)
-                .disabled(state.leadBot == nil)
-                .help("新建 Bot（由 \(state.leadBot?.name ?? "lead") 通过对话完成）")
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .padding(SidebarBotItem.ringInset)
+                .help("新建 Bot")
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.never)
     }
 
-    private func select(_ bot: Bot) {
-        guard bot.id != state.selectedBotId else { return }
-        state.selectedBotId = bot.id
-        state.statusBanner = nil
-        state.panelFocusRevision += 1
+    private func shortcutHelp(for bot: Bot) -> String {
+        guard let index = state.bots.firstIndex(where: { $0.id == bot.id }), index < 9 else { return bot.name }
+        return "\(bot.name)（⌘\(index + 1)）"
     }
 }
 
@@ -209,9 +226,11 @@ struct SidebarBotItem: View {
     let isSelected: Bool
 
     /// 选中描边宽度
-    private static let ringWidth: CGFloat = 2.5
+    private static let ringWidth: CGFloat = 2
     /// 描边与头像的间隙
-    private static let ringGap: CGFloat = 2.5
+    private static let ringGap: CGFloat = 2
+    /// 头像外圈留给选中描边的空间
+    static let ringInset: CGFloat = ringWidth + ringGap
 
     private var size: CGFloat { BotRail.avatarSize }
 
@@ -220,7 +239,7 @@ struct SidebarBotItem: View {
             .overlay(alignment: .bottomTrailing) {
                 BotStatusBadge(state: state, avatarSize: size)
             }
-            .padding(Self.ringWidth + Self.ringGap)
+            .padding(Self.ringInset)
             .overlay {
                 if isSelected {
                     Circle().strokeBorder(Color.accentColor, lineWidth: Self.ringWidth)

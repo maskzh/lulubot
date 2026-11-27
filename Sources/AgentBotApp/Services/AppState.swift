@@ -22,8 +22,28 @@ final class AppState {
     var bots: [Bot] = []
     var agents: [ExternalAgent] = []
     var selectedBotId: String?
+    /// 正在录制快捷键（期间暂停全局快捷键）
+    var isRecordingHotKey = false
+    /// 唤起快捷键注册失败（被系统或其他 App 占用）
+    var isQuickEntryHotKeyUnavailable = false
+
+    var quickEntryHotKey: HotKeyCombo {
+        featureSettings.quickEntryHotKey ?? HotKeyManager.quickEntry
+    }
+
+    func updateQuickEntryHotKey(_ combo: HotKeyCombo?) {
+        var updated = featureSettings
+        updated.quickEntryHotKey = combo
+        updateFeatureSettings(updated)
+    }
     /// herdr 上报的各 Bot 会话状态
     var botStatuses: [String: BotRuntimeStatus] = [:]
+    /// Bot 通过 ask_user 发起、等待作答的问卷
+    var questions: [BotQuestion] = []
+
+    func pendingQuestions(for bot: Bot) -> [BotQuestion] {
+        questions.filter { $0.botId == bot.id && $0.answers == nil }
+    }
 
     func status(of bot: Bot) -> BotRuntimeStatus {
         botStatuses[bot.id] ?? .offline
@@ -40,7 +60,6 @@ final class AppState {
     var statusBanner: String?
 
     var featureSettings = FeatureSettings()
-    var deepSeekConfig = DeepSeekToolsConfig()
     var onPresentResult: ((DispatchTask) -> Void)?
     var panelFocusRevision: Int = 0
     /// 已投递任务的上下文缓存（读自 inbox/context.json，不参与界面观察）
@@ -52,7 +71,6 @@ final class AppState {
         EffectiveFeatures.evaluate(
             settings: featureSettings,
             prerequisites: FeaturePrerequisites(
-                hasDeepSeekAPIKey: deepSeekConfig.isConfigured,
                 hasAccessibilityPermission: permissions.isGranted(.accessibility),
                 hasScreenRecordingPermission: permissions.isGranted(.screenRecording)
             )
@@ -151,9 +169,9 @@ final class AppState {
         bots = store.loadBots()
         agents = store.loadAgents()
         tasks = store.loadTasks()
+        questions = store.loadQuestions()
         sharedSkills = store.listSharedSkills()
         featureSettings = store.loadFeatureSettings()
-        deepSeekConfig = store.loadDeepSeekConfig()
         if selectedBotId == nil || !bots.contains(where: { $0.id == selectedBotId }) {
             selectedBotId = bots.first?.id
         }
@@ -162,11 +180,6 @@ final class AppState {
     func updateFeatureSettings(_ settings: FeatureSettings) {
         featureSettings = settings
         try? store.saveFeatureSettings(settings)
-    }
-
-    func updateDeepSeekConfig(_ config: DeepSeekToolsConfig) {
-        deepSeekConfig = config
-        try? store.saveDeepSeekConfig(config)
     }
 
     /// 其他进程改动后：刷新数据并开始监听新出现的进行中任务
@@ -201,13 +214,27 @@ final class AppState {
     }
 
     /// 新建 Bot：交给 lead 通过对话完成
-    func startBotCreationWithLead() {
-        guard let lead = leadBot else { return }
-        selectedBotId = lead.id
-        statusBanner = nil
-        if draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            draftPrompt = "帮我新建一个 Bot："
+    /// 新 Bot 的默认名字（重名时追加序号）
+    private static let newBotBaseName = "新 Bot"
+
+    /// 用选中的 Agent 直接创建 Bot 并切换过去；名字、头像、角色之后在对话中由 Bot 自己设置
+    func createBot(agent: ExternalAgent) {
+        let names = Set(bots.map(\.name))
+        let name = ([Self.newBotBaseName] + (2...99).map { "\(Self.newBotBaseName) \($0)" }).first { !names.contains($0) }
+            ?? "\(Self.newBotBaseName) \(bots.count + 1)"
+        do {
+            let bot = try dispatcher.createBot(name: name, summary: nil, agentId: agent.id, instructions: nil)
+            reloadFromStore()
+            selectBot(bot)
+        } catch {
+            statusBanner = "创建失败：\(error.localizedDescription)"
         }
+    }
+
+    func selectBot(_ bot: Bot) {
+        guard bot.id != selectedBotId else { return }
+        selectedBotId = bot.id
+        statusBanner = nil
         panelFocusRevision += 1
     }
 
@@ -238,6 +265,22 @@ final class AppState {
     }
 
     // MARK: - 处理 Bot 的提问与授权
+
+    /// 提交 ask_user 问卷的回答（等待中的 agentbot-mcp 读取后返回给 Agent）
+    func answerQuestion(_ question: BotQuestion, answers: [[String]]) {
+        do {
+            try store.answerQuestion(id: question.id, answers: answers)
+            questions = store.loadQuestions()
+        } catch {
+            statusBanner = "提交失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 不回答，关闭问卷（Agent 会收到「用户没有回答」）
+    func dismissQuestion(_ question: BotQuestion) {
+        try? store.removeQuestion(id: question.id)
+        questions = store.loadQuestions()
+    }
 
     /// 回答 Bot 的提问
     func answerBlocked(_ bot: Bot, text: String) {
@@ -329,17 +372,11 @@ final class AppState {
         }
         isCapturingScreenshot = true
         statusBanner = nil
-        let dsConfig = deepSeekConfig
-        let features = effectiveFeatures
         hidePanel()
         Task {
             try? await Task.sleep(for: .milliseconds(120))
-            if let result = await captureService.captureInteractiveRegionWithOCR(
-                deepSeekConfig: dsConfig,
-                features: features
-            ) {
-                currentContext.screenshotTempPath = result.path
-                currentContext.screenshotOCRText = result.ocrText
+            if let path = await captureService.captureInteractiveRegion() {
+                currentContext.screenshotTempPath = path
             }
             isCapturingScreenshot = false
             showPanel()
@@ -350,21 +387,8 @@ final class AppState {
     func attachFromClipboard(includePlainText: Bool = true) -> Bool {
         statusBanner = nil
         switch captureService.readClipboard(includePlainText: includePlainText) {
-        case .items(let items, let ocrImagePath):
+        case .items(let items):
             appendAttachments(items)
-            if let ocrImagePath, currentContext.screenshotOCRText == nil {
-                let dsConfig = deepSeekConfig
-                let features = effectiveFeatures
-                Task {
-                    if let ocr = await captureService.recognizeOCR(
-                        imagePath: ocrImagePath,
-                        deepSeekConfig: dsConfig,
-                        features: features
-                    ) {
-                        currentContext.screenshotOCRText = ocr
-                    }
-                }
-            }
             return true
         case .empty:
             statusBanner = "剪贴板为空"

@@ -113,9 +113,9 @@ public enum MentionParser {
                 id: "ctx-region-screenshot",
                 category: .context,
                 title: "框选截图",
-                subtitle: "框选屏幕区域并自动 OCR 识别",
+                subtitle: "框选屏幕区域，截图交给 Agent",
                 symbol: "crop",
-                keywords: ["screenshot", "ocr", "capture", "jt", "kx", "截图", "识别"],
+                keywords: ["screenshot", "capture", "jt", "kx", "截图"],
                 contextAction: .regionScreenshot,
                 isAvailable: features.screenshot.isActive,
                 unavailableReason: features.screenshot.unavailableReason

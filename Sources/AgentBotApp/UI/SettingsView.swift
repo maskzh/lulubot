@@ -5,7 +5,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case general
     case agents
     case capabilities
-    case ocr
 
     var id: String { rawValue }
 
@@ -14,7 +13,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "通用"
         case .agents: return "外部 Agent"
         case .capabilities: return "上下文与能力"
-        case .ocr: return "OCR 服务"
         }
     }
 
@@ -23,7 +21,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "gearshape"
         case .agents: return "terminal"
         case .capabilities: return "at"
-        case .ocr: return "text.viewfinder"
         }
     }
 }
@@ -64,8 +61,6 @@ struct SettingsView: View {
                     ExternalAgentsForm(state: state)
                 case .capabilities:
                     capabilitiesForm
-                case .ocr:
-                    ocrForm
                 }
             }
             .navigationTitle(navState.selection.title)
@@ -79,10 +74,9 @@ struct SettingsView: View {
     private var generalForm: some View {
         Form {
             Section("快捷键") {
-                LabeledContent("打开聊天窗口", value: "⌥Space")
-                LabeledContent("发送", value: "↩")
-                LabeledContent("换行", value: "⇧↩")
-                LabeledContent("技能与上下文", value: "@")
+                LabeledContent("打开聊天窗口") {
+                    HotKeyRecorder(state: state)
+                }
             }
 
             Section("运行时") {
@@ -112,15 +106,10 @@ struct SettingsView: View {
         let f = state.effectiveFeatures
         return Form {
             Section("核心上下文") {
-                featureToggle("框选截图 + OCR", "交互式框选屏幕区域并自动识别文字", \.enableScreenshot, f.screenshot)
+                featureToggle("框选截图", "交互式框选屏幕区域，截图直接交给 Agent", \.enableScreenshot, f.screenshot)
                 featureToggle("读取剪贴板", "读取剪贴板文字、图片或文件（支持 ⌘V 与 @剪贴板）", \.enableAttachments, f.attachments)
                 featureToggle("读取选中文字", "唤起时或通过 @选中文本 读取前台 App 选中的文字", \.enableSelectionCapture, f.selectionCapture)
                 featureToggle("无感 ⌘C 选区回退", "Electron / WebView 不暴露选区时用剪贴板快照兜底", \.enableClipboardFallback, f.clipboardFallback)
-            }
-
-            Section("文字识别 (OCR)") {
-                featureToggle("Apple Vision 本地离线 OCR", "零配置离线识别截图与剪贴板图片文字", \.enableLocalVisionOCR, f.localVisionOCR)
-                featureToggle("DeepSeek 云端 OCR", "配置 API Key 后优先使用云端高精度识别", \.enableDeepSeekOCR, f.deepSeekOCR)
             }
         }
         .formStyle(.grouped)
@@ -148,51 +137,6 @@ struct SettingsView: View {
             }
         }
         .disabled(!status.isAvailable)
-    }
-
-    // MARK: - OCR 服务
-
-    private var ocrForm: some View {
-        DeepSeekOCRSectionView(state: state)
-    }
-}
-
-/// DeepSeek OCR 配置：修改即保存，与系统设置一致不设「保存」按钮
-private struct DeepSeekOCRSectionView: View {
-    @Bindable var state: AppState
-    @State private var apiKey = ""
-    @State private var baseURL = DeepSeekToolsConfig.defaultBaseURL
-
-    var body: some View {
-        Form {
-            Section {
-                SecureField("API Key", text: $apiKey, prompt: Text("sk-…"))
-                TextField("Base URL", text: $baseURL, prompt: Text(DeepSeekToolsConfig.defaultBaseURL))
-            } header: {
-                Text("DeepSeek OCR")
-            } footer: {
-                Text(state.deepSeekConfig.isConfigured
-                    ? "已启用。识别失败时自动回退到本机 Apple Vision。"
-                    : "可选。未配置时使用本机 Apple Vision 离线识别，也可通过环境变量 DEEPSEEK_API_KEY 提供。")
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear {
-            apiKey = state.deepSeekConfig.apiKey
-            baseURL = state.deepSeekConfig.baseURL
-        }
-        .onChange(of: apiKey) { save() }
-        .onChange(of: baseURL) { save() }
-    }
-
-    private func save() {
-        let trimmedURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let config = DeepSeekToolsConfig(
-            apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
-            baseURL: trimmedURL.isEmpty ? DeepSeekToolsConfig.defaultBaseURL : trimmedURL
-        )
-        guard config != state.deepSeekConfig else { return }
-        state.updateDeepSeekConfig(config)
     }
 }
 
@@ -237,19 +181,26 @@ private struct ExternalAgentsForm: View {
 
     var body: some View {
         Form {
-            ForEach(state.agents) { agent in
+            ForEach(visibleAgents) { agent in
                 ExternalAgentSection(state: state, agent: agent)
             }
             Section {
                 Button("添加 Agent…") {
                     let id = "agent-\(UUID().uuidString.prefix(6).lowercased())"
-                    state.updateAgent(ExternalAgent(id: id, name: "新 Agent", command: [""], integration: .generic))
+                    state.updateAgent(ExternalAgent(id: id, name: "新 Agent", command: [""], integration: .codex))
                 }
             } footer: {
                 Text("Agent 在 herdr 终端中常驻运行。会话状态（处理中、等待你回答或授权）由 Agent 自己通过 OSC 7501 上报给 herdr；不上报的 Agent 只显示「运行中」。")
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// 未安装的内置 Agent 不显示；自己添加或改过配置的始终显示，便于修正命令
+    private var visibleAgents: [ExternalAgent] {
+        state.agents.filter { agent in
+            agent.isInstalled || !ExternalAgent.builtins.contains(agent)
+        }
     }
 }
 
@@ -323,7 +274,6 @@ private struct ExternalAgentSection: View {
         case .claudeCode: return "~/.claude"
         case .codex: return "~/.codex"
         case .agy: return "~/.gemini"
-        case .generic: return "无"
         }
     }
 

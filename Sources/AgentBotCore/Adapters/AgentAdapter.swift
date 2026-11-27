@@ -4,8 +4,6 @@ import Foundation
 public enum WorkspaceProvisioner {
     private static let managedBlockStart = "<!-- agentbot:begin -->"
     private static let managedBlockEnd = "<!-- agentbot:end -->"
-    /// agy 插件目录名（agy 只读取全局或插件 MCP）
-    static let agyPluginName = "agentbot"
 
     /// 准备 Bot 工作目录：创建目录、写 MCP 与钩子配置、软链共享 Skills、幂等更新指令块
     public static func prepareWorkspace(
@@ -27,20 +25,18 @@ public enum WorkspaceProvisioner {
         switch agent.integration {
         case .claudeCode:
             try writeJSON(["mcpServers": servers.mapValues(\.jsonObject)], to: workspace.appendingPathComponent(".mcp.json"), fileManager: fileManager)
-            // 预先启用项目 MCP、信任工作目录，避免启动时的两个确认弹窗
+            // 预先启用项目 MCP，避免启动时的确认弹窗；目录信任由运行时代为确认（不改用户配置）
             try mergeJSON(["enableAllProjectMcpServers": true], into: workspace.appendingPathComponent(".claude/settings.local.json"), fileManager: fileManager)
-            try trustClaudeWorkspace(bot.workspacePath, agent: agent, fileManager: fileManager)
         case .codex:
             // MCP 通过启动参数传入，见 ExternalAgent.launchCommand
             break
         case .agy:
+            // 工作区插件：只在该 Bot 的工作目录生效，不改 agy 自己的配置目录
             try installAgyPlugin(
-                helpers: helpers,
-                pluginsDir: URL(fileURLWithPath: agent.resolvedConfigDir).appendingPathComponent("config/plugins"),
+                servers: servers,
+                pluginsDir: workspace.appendingPathComponent(".agents/plugins"),
                 fileManager: fileManager
             )
-        case .generic:
-            break
         }
 
         try linkSharedSkills(
@@ -57,20 +53,20 @@ public enum WorkspaceProvisioner {
         )
     }
 
-    /// 安装 agy 插件：提供 agentbot 与 memory 两个 MCP；非 AgentBot 工作目录中启动时它们不暴露任何工具
-    public static func installAgyPlugin(
-        helpers: AgentBotHelpers,
+    /// 安装 agy 工作区插件：提供 agentbot 与 memory 等 MCP
+    static func installAgyPlugin(
+        servers: [String: MCPServerSpec],
         pluginsDir: URL,
         fileManager: FileManager = .default
     ) throws {
-        let dir = pluginsDir.appendingPathComponent(agyPluginName, isDirectory: true)
+        let dir = pluginsDir.appendingPathComponent(AgentBotHelpers.agyPluginName, isDirectory: true)
         try writeJSON(
-            ["name": agyPluginName, "version": "1.0.0", "description": "AgentBot：Bot 协作、回传结果与 memory"],
+            ["name": AgentBotHelpers.agyPluginName, "version": "1.0.0", "description": "AgentBot：Bot 协作、回传结果与 memory"],
             to: dir.appendingPathComponent("plugin.json"),
             fileManager: fileManager
         )
         try writeJSON(
-            ["mcpServers": helpers.mcpServers(botId: nil).mapValues(\.jsonObject)],
+            ["mcpServers": servers.mapValues(\.jsonObject)],
             to: dir.appendingPathComponent("mcp_config.json"),
             fileManager: fileManager
         )
@@ -81,7 +77,7 @@ public enum WorkspaceProvisioner {
         let cleanedPrompt = task.prompt
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return "[agentbot-inbox task=\(task.id)] 上下文见 \(task.inboxDirPath)/context.json（如有 screenshot.png、ocr.txt、attachments 一并参考）。完成后调用 agentbot 的 reply 工具（task_id=\(task.id)）回传给用户的最终结论；没有该工具时写入 \(task.resultFilePath)。用户指令：\(cleanedPrompt)"
+        return "[agentbot-inbox task=\(task.id)] 上下文见 \(task.inboxDirPath)/context.json（如有 screenshot.png、attachments 一并参考）。完成后调用 agentbot 的 reply 工具（task_id=\(task.id)）回传给用户的最终结论。用户指令：\(cleanedPrompt)"
     }
 
     /// 读取指令文件中 AgentBot 托管块之外、由用户或 lead 编写的角色设定
@@ -104,41 +100,24 @@ public enum WorkspaceProvisioner {
         try upsertInstructionsFile(at: url, bot: bot, fileManager: fileManager)
     }
 
+    /// 读取已有 JSON 对象；文件存在但无法解析时报错，绝不覆盖用户配置
+    private static func readJSONObject(at url: URL, fileManager: FileManager) throws -> [String: Any] {
+        guard fileManager.fileExists(atPath: url.path) else { return [:] }
+        guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        return object
+    }
+
     private static func writeJSON(_ object: Any, to url: URL, fileManager: FileManager) throws {
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try data.write(to: url, options: .atomic)
     }
 
-    /// Claude Code 的目录信任记录在 `.claude.json` 的 projects 中：默认 `~/.claude.json`，指定配置目录时在该目录下
-    static func claudeStateFile(for agent: ExternalAgent) -> URL {
-        if agent.configDir?.isEmpty == false {
-            return URL(fileURLWithPath: agent.resolvedConfigDir).appendingPathComponent(".claude.json")
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude.json")
-    }
-
-    private static func trustClaudeWorkspace(_ workspace: String, agent: ExternalAgent, fileManager: FileManager) throws {
-        let url = claudeStateFile(for: agent)
-        var object = (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        var projects = object["projects"] as? [String: Any] ?? [:]
-        let paths = Set([workspace, URL(fileURLWithPath: workspace).resolvingSymlinksInPath().path])
-        var changed = false
-        for path in paths {
-            var entry = projects[path] as? [String: Any] ?? [:]
-            guard entry["hasTrustDialogAccepted"] as? Bool != true else { continue }
-            entry["hasTrustDialogAccepted"] = true
-            projects[path] = entry
-            changed = true
-        }
-        guard changed else { return }
-        object["projects"] = projects
-        try writeJSON(object, to: url, fileManager: fileManager)
-    }
-
     /// 合并写入 JSON 对象（保留文件中已有的其他键）
     private static func mergeJSON(_ values: [String: Any], into url: URL, fileManager: FileManager) throws {
-        var object = (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        var object = try readJSONObject(at: url, fileManager: fileManager)
         guard values.contains(where: { object[$0.key] == nil }) else { return }
         for (key, value) in values where object[key] == nil { object[key] = value }
         try writeJSON(object, to: url, fileManager: fileManager)
@@ -185,9 +164,10 @@ public enum WorkspaceProvisioner {
         # AgentBot 运行约定
 
         - **Bot 名称**：\(bot.name)
-        - **收件箱**：收到 `[agentbot-inbox task=…]` 消息时，先读指定的 `context.json`（及同目录的 `screenshot.png`、`ocr.txt`、`attachments/`），完成后调用 agentbot MCP 的 `reply` 工具回传给用户的最终结论（简明 Markdown，不含过程日志）。
+        - **收件箱**：收到 `[agentbot-inbox task=…]` 消息时，先读指定的 `context.json`（及同目录的 `screenshot.png`、`attachments/`），完成后调用 agentbot MCP 的 `reply` 工具回传给用户的最终结论（简明 Markdown，不含过程日志）。
         - **协作**：`list_bots` 查看其他 Bot，`send_message` 请其他 Bot 帮忙（异步，对方的结论会由 AgentBot 作为新消息转交给你）。其他 Bot 发来的请求同样用 `reply` 回传，AgentBot 会自动转交给对方，不要再用 `send_message` 回复。
-        - **资料**：可以用 `update_profile` 修改自己的名字、简介和头像（emoji 或图片）。
+        - **提问**：需要用户做决定或补充信息时，调用 agentbot 的 `ask_user`（不要用自带的提问工具），它会等用户在 AgentBot 中作答后返回答案。
+        - **资料**：可以用 `update_profile` 修改自己的名字、简介、头像（emoji 或图片）和角色设定。用户新建你之后会在对话里告诉你该做什么，按要求把这些设置好。
         - **记忆**：使用 memory MCP 时，namespace 固定用 `\(bot.memoryNamespace)`。\(leadSection)
         \(managedBlockEnd)
         """
