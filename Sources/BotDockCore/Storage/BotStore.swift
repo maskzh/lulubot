@@ -74,9 +74,9 @@ public final class BotStore: @unchecked Sendable {
             ---
 
             当你收到以 `[botdock-inbox]` 开头的消息时：
-            1. 读取消息中指定的 `context.json` 获取前台 App、窗口标题、选中文本、浏览器 URL 和选中文件路径。
+            1. 读取消息中指定的 `context.json` 获取前台 App、窗口标题、选中文本、浏览器 URL、选中文件路径与附件列表。
             2. 如果同目录存在 `ax_tree.md`，结合窗口界面结构理解用户正在看的内容。
-            3. 如果同目录存在 `screenshot.png`，结合截图理解界面视觉内容。
+            3. 如果同目录存在 `screenshot.png` 或 `ocr.txt`，结合截图与本地 OCR 文本理解界面视觉内容。
             4. 完成处理后，将面向用户的最终简明结论写入消息中指定的 `result.md` 文件（纯 Markdown，不包含多余的过程日志）。
             """
             try skillContent.write(to: builtinSkillFile, atomically: true, encoding: .utf8)
@@ -185,6 +185,36 @@ public final class BotStore: @unchecked Sendable {
             }
             try fileManager.copyItem(at: URL(fileURLWithPath: screenshotPath), to: dest)
             persistedContext.screenshotTempPath = dest.path
+        }
+
+        if let ocrText = context.screenshotOCRText, !ocrText.isEmpty {
+            let ocrFile = inboxDir.appendingPathComponent("ocr.txt")
+            try ocrText.write(to: ocrFile, atomically: true, encoding: .utf8)
+            persistedContext.screenshotOCRText = "ocr.txt"
+        }
+
+        if !context.attachments.isEmpty {
+            let attachmentsDir = inboxDir.appendingPathComponent("attachments", isDirectory: true)
+            var persistedAttachments: [ContextAttachment] = []
+            for item in context.attachments {
+                if item.isTemporary, fileManager.fileExists(atPath: item.pathOrURL) {
+                    try fileManager.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+                    let ext = URL(fileURLWithPath: item.pathOrURL).pathExtension
+                    let fileName = ext.isEmpty ? item.id : "\(item.id).\(ext)"
+                    let dest = attachmentsDir.appendingPathComponent(fileName)
+                    if fileManager.fileExists(atPath: dest.path) {
+                        try fileManager.removeItem(at: dest)
+                    }
+                    try fileManager.copyItem(at: URL(fileURLWithPath: item.pathOrURL), to: dest)
+                    var copied = item
+                    copied.pathOrURL = dest.path
+                    copied.isTemporary = false
+                    persistedAttachments.append(copied)
+                } else {
+                    persistedAttachments.append(item)
+                }
+            }
+            persistedContext.attachments = persistedAttachments
         }
 
         let contextFile = inboxDir.appendingPathComponent("context.json")

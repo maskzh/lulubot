@@ -12,6 +12,7 @@ final class AppState {
     private let herdrRuntime: HerdrCoreRuntime
     private let fallbackRuntime: LocalFallbackRuntime
     private let resultWatcher: ResultWatcher
+    private let audioRecorder = AudioRecorder()
 
     var bots: [Bot] = []
     var selectedBotId: String?
@@ -26,8 +27,14 @@ final class AppState {
     var draftPrompt: String = ""
     var isCapturingAX: Bool = false
     var isCapturingScreenshot: Bool = false
+    var isRecordingVoice: Bool = false
+    var isTranscribingVoice: Bool = false
     var isDispatching: Bool = false
     var statusBanner: String?
+
+    var deepSeekConfig: DeepSeekToolsConfig {
+        DeepSeekToolsConfig.load(from: store.rootURL)
+    }
 
     /// 当前弹窗展示的最新结果任务
     var activeResultTask: DispatchTask?
@@ -70,12 +77,12 @@ final class AppState {
     private func bootstrapData() {
         try? store.bootstrap()
         reloadFromStore()
-        // 首次启动时创建一个默认私人助理 Bot，开箱即用
+        // 首次启动时创建一个默认 agy 助理 Bot，开箱即用
         if bots.isEmpty {
             let defaultPath = store.defaultWorkspaceURL(forBotName: "assistant").path
             let starter = Bot(
                 name: "Assistant",
-                engine: .claudeCode,
+                engine: .agy,
                 workspacePath: defaultPath,
                 memoryNamespace: "bot-assistant"
             )
@@ -167,16 +174,200 @@ final class AppState {
             return
         }
         isCapturingScreenshot = true
+        let dsConfig = deepSeekConfig
         Task {
-            let path = await captureService.captureScreenshotForCurrentTarget()
+            let captured = await captureService.captureScreenshotForCurrentTarget(deepSeekConfig: dsConfig)
             isCapturingScreenshot = false
-            if let path {
-                currentContext.screenshotTempPath = path
+            if let captured {
+                currentContext.screenshotTempPath = captured.path
+                currentContext.screenshotOCRText = captured.ocrText
                 contextSelection.includeScreenshot = true
             } else {
                 statusBanner = "窗口截图失败，请确认已授予「屏幕录制」权限"
             }
         }
+    }
+
+    /// 交互式框选截图（先收起浮窗避免遮挡，截完自动 OCR 并重新弹出浮窗）
+    func captureRegionScreenshot(hidePanel: @escaping () -> Void, showPanel: @escaping () -> Void) {
+        isCapturingScreenshot = true
+        statusBanner = nil
+        let dsConfig = deepSeekConfig
+        hidePanel()
+        Task {
+            // 留出短暂动画时间确保浮窗完全隐藏
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            let captured = await captureService.captureInteractiveRegionWithOCR(deepSeekConfig: dsConfig)
+            isCapturingScreenshot = false
+            if let captured {
+                currentContext.screenshotTempPath = captured.path
+                currentContext.screenshotOCRText = captured.ocrText
+                contextSelection.includeScreenshot = true
+            }
+            showPanel()
+        }
+    }
+
+    /// 切换语音输入：点击开始录音，再次点击停止并调用 DeepSeek /v1/tools/asr 转写填入输入框
+    func toggleVoiceRecording() {
+        statusBanner = nil
+        if isRecordingVoice {
+            isRecordingVoice = false
+            guard let wavURL = audioRecorder.stopRecording() else { return }
+            let config = deepSeekConfig
+            guard config.isConfigured else {
+                statusBanner = "未配置 DeepSeek API Key，请在环境变量 DEEPSEEK_API_KEY 或 ~/.botdock/deepseek.json 中设置"
+                return
+            }
+            isTranscribingVoice = true
+            Task {
+                do {
+                    let client = DeepSeekToolsClient(config: config)
+                    let text = try await client.transcribeAudio(fileURL: wavURL)
+                    isTranscribingVoice = false
+                    if draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        draftPrompt = text
+                    } else {
+                        draftPrompt += " " + text
+                    }
+                } catch {
+                    isTranscribingVoice = false
+                    statusBanner = "语音转写失败：\(error.localizedDescription)"
+                }
+            }
+        } else {
+            do {
+                try audioRecorder.startRecording()
+                isRecordingVoice = true
+            } catch {
+                statusBanner = error.localizedDescription
+            }
+        }
+    }
+
+    /// 从系统剪贴板导入图片/文件/URL 为附件（图片自动落盘并执行本地 OCR）
+    @discardableResult
+    func attachFromClipboard() -> Bool {
+        let pasteboard = NSPasteboard.general
+
+        // 1. 优先识别剪贴板中的文件 URL
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            addDroppedURLs(urls)
+            return true
+        }
+
+        // 2. 识别剪贴板中的图片（如系统截图 ⌃⇧⌘4 或复制的图片）
+        if let image = NSImage(pasteboard: pasteboard),
+           let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let pngData = rep.representation(using: .png, properties: [:]) {
+            let fileName = "clipboard-\(UUID().uuidString.prefix(6)).png"
+            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+            do {
+                try pngData.write(to: tempURL, options: .atomic)
+                let attachment = ContextAttachment(
+                    kind: .image,
+                    displayName: "剪贴板图片",
+                    pathOrURL: tempURL.path,
+                    isTemporary: true
+                )
+                currentContext.attachments.append(attachment)
+                contextSelection.includeAttachments = true
+                // 如果尚未有主截图，同时跑一次 OCR 供纯文本模型参考
+                if currentContext.screenshotOCRText == nil {
+                    let dsConfig = deepSeekConfig
+                    Task {
+                        if let ocr = await captureService.recognizeOCRWithFallback(imagePath: tempURL.path, deepSeekConfig: dsConfig) {
+                            currentContext.screenshotOCRText = ocr
+                        }
+                    }
+                }
+                return true
+            } catch {
+                statusBanner = "保存剪贴板图片失败：\(error.localizedDescription)"
+                return false
+            }
+        }
+
+        statusBanner = "剪贴板中没有可附加的图片或文件"
+        return false
+    }
+
+    /// 处理拖入浮窗的文件/图片/网页链接
+    func addDroppedURLs(_ urls: [URL]) {
+        let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff"]
+        for url in urls {
+            if url.isFileURL {
+                let ext = url.pathExtension.lowercased()
+                let kind: ContextAttachment.Kind = imageExts.contains(ext) ? .image : .file
+                let item = ContextAttachment(
+                    kind: kind,
+                    displayName: url.lastPathComponent,
+                    pathOrURL: url.path,
+                    isTemporary: false
+                )
+                if !currentContext.attachments.contains(where: { $0.pathOrURL == item.pathOrURL }) {
+                    currentContext.attachments.append(item)
+                }
+            } else {
+                let item = ContextAttachment(
+                    kind: .url,
+                    displayName: url.host ?? url.absoluteString,
+                    pathOrURL: url.absoluteString,
+                    isTemporary: false
+                )
+                if !currentContext.attachments.contains(where: { $0.pathOrURL == item.pathOrURL }) {
+                    currentContext.attachments.append(item)
+                }
+            }
+        }
+        if !currentContext.attachments.isEmpty {
+            contextSelection.includeAttachments = true
+        }
+    }
+
+    func removeAttachment(id: String) {
+        currentContext.attachments.removeAll { $0.id == id }
+    }
+
+    /// 承接 macOS 右键 Services 菜单传入的文本或文件
+    func prepareContextFromService(selectedText: String?, filePaths: [String]) {
+        prepareQuickEntryContext()
+        if let selectedText, !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            currentContext.selectedText = selectedText
+            contextSelection.includeSelectedText = true
+        }
+        if !filePaths.isEmpty {
+            let urls = filePaths.map { URL(fileURLWithPath: $0) }
+            addDroppedURLs(urls)
+        }
+    }
+
+    /// 在结果卡片中直接追问同一个 Bot
+    func sendFollowUp(for previousTask: DispatchTask, prompt: String) {
+        let cleaned = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              let bot = bots.first(where: { $0.id == previousTask.botId }) else {
+            return
+        }
+        selectedBotId = bot.id
+        currentContext = ContextEnvelope(
+            capturedAt: Date(),
+            appName: "BotDock Follow-up",
+            windowTitle: "追问上一轮任务：\(previousTask.id)"
+        )
+        contextSelection = ContextSelection(
+            includeAppMetadata: true,
+            includeSelectedText: false,
+            includeBrowserURL: false,
+            includeSelectedFiles: false,
+            includeAXTree: false,
+            includeScreenshot: false,
+            includeAttachments: false
+        )
+        draftPrompt = cleaned
+        dispatchDraft {}
     }
 
     // MARK: - 投递与结果处理

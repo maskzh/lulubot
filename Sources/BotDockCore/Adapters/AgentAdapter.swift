@@ -23,7 +23,7 @@ public extension AgentAdapter {
         let cleanedPrompt = task.prompt
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return "[botdock-inbox] 请读取 \(task.inboxDirPath)/context.json（如有 ax_tree.md 或 screenshot.png 一并参考）处理请求，并将最终简明结论写入 \(task.resultFilePath)。用户指令：\(cleanedPrompt)"
+        return "[botdock-inbox] 请读取 \(task.inboxDirPath)/context.json（如有 ax_tree.md、screenshot.png、ocr.txt 或 attachments 一并参考）处理请求，并将最终简明结论写入 \(task.resultFilePath)。用户指令：\(cleanedPrompt)"
     }
 }
 
@@ -179,7 +179,7 @@ public struct AgyAdapter: AgentAdapter {
     }
 
     public func oneShotCommand(for bot: Bot, message: String) -> [String]? {
-        ["agy", "-p", message]
+        ["agy", "-p", message, "--continue"]
     }
 
     public func prepareWorkspace(

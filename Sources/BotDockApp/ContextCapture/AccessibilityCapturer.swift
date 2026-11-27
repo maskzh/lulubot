@@ -12,6 +12,10 @@ final class AccessibilityCapturer {
     private static let maxAXNodeCount = 240
     /// 单节点文本最大截断长度
     private static let maxNodeTextLength = 200
+    /// 剪贴板回退抓取选区的等待时长（微秒，60ms 兼顾响应速度与 Electron 复制耗时）
+    private static let clipboardFallbackDelayMicros: useconds_t = 60_000
+    /// 模拟复制键虚拟键码（'c'）
+    private static let keyCodeC: CGKeyCode = 8
 
     /// 检查（并可选弹窗引导）系统辅助功能权限
     static func isAccessibilityTrusted(prompt: Bool = false) -> Bool {
@@ -20,8 +24,14 @@ final class AccessibilityCapturer {
         return AXIsProcessTrustedWithOptions(options)
     }
 
+    /// 主动唤醒 Electron / Chromium 应用的无障碍树（解决默认关闭 AX 的问题）
+    private func enableManualAccessibility(for appElement: AXUIElement) {
+        AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    }
+
     /// 采集 L1 轻量上下文（App、窗口标题、选中文本、浏览器 URL、Finder 选中文件）
-    func captureL1(for app: NSRunningApplication) -> ContextEnvelope {
+    func captureL1(for app: NSRunningApplication, allowClipboardFallback: Bool = true) -> ContextEnvelope {
         var envelope = ContextEnvelope(
             capturedAt: Date(),
             appName: app.localizedName,
@@ -30,6 +40,8 @@ final class AccessibilityCapturer {
 
         if Self.isAccessibilityTrusted(prompt: false) {
             let appElement = AXUIElementCreateApplication(app.processIdentifier)
+            enableManualAccessibility(for: appElement)
+
             if let window = copyAXElement(appElement, attribute: kAXFocusedWindowAttribute as CFString) {
                 envelope.windowTitle = copyAXString(window, attribute: kAXTitleAttribute as CFString)
             }
@@ -38,6 +50,13 @@ final class AccessibilityCapturer {
                 if let selected, !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     envelope.selectedText = selected
                 }
+            }
+
+            // 当 Electron / WebView / PDF 不暴露 AXSelectedText 时，采用无感 ⌘C 剪贴板快照回退
+            if envelope.selectedText == nil,
+               allowClipboardFallback,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
+                envelope.selectedText = captureSelectionViaClipboardFallback()
             }
         }
 
@@ -57,6 +76,7 @@ final class AccessibilityCapturer {
     func captureAXTree(for app: NSRunningApplication) -> String? {
         guard Self.isAccessibilityTrusted(prompt: false) else { return nil }
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        enableManualAccessibility(for: appElement)
         guard let window = copyAXElement(appElement, attribute: kAXFocusedWindowAttribute as CFString) else {
             return nil
         }
@@ -66,6 +86,53 @@ final class AccessibilityCapturer {
         collectAXLines(element: window, depth: 0, lines: &lines, visitedCount: &visitedCount)
         guard !lines.isEmpty else { return nil }
         return lines.joined(separator: "\n")
+    }
+
+    /// 无感剪贴板快照回退：保存原剪贴板 → 发送 ⌘C → 读取选区文本 → 立即还原原剪贴板
+    private func captureSelectionViaClipboardFallback() -> String? {
+        let pasteboard = NSPasteboard.general
+        let previousChangeCount = pasteboard.changeCount
+        let savedItems: [[NSPasteboard.PasteboardType: Data]] = (pasteboard.pasteboardItems ?? []).map { item in
+            var dict: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    dict[type] = data
+                }
+            }
+            return dict
+        }
+
+        let src = CGEventSource(stateID: .hidSystemState)
+        let keyDown = CGEvent(keyboardEventSource: src, virtualKey: Self.keyCodeC, keyDown: true)
+        keyDown?.flags = .maskCommand
+        let keyUp = CGEvent(keyboardEventSource: src, virtualKey: Self.keyCodeC, keyDown: false)
+        keyUp?.flags = .maskCommand
+        keyDown?.post(tap: .cghidEventTap)
+        keyUp?.post(tap: .cghidEventTap)
+
+        usleep(Self.clipboardFallbackDelayMicros)
+
+        guard pasteboard.changeCount != previousChangeCount else {
+            return nil
+        }
+        let copiedText = pasteboard.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 立即还原用户原来的剪贴板内容
+        pasteboard.clearContents()
+        if !savedItems.isEmpty {
+            let restoredObjects: [NSPasteboardItem] = savedItems.map { dict in
+                let item = NSPasteboardItem()
+                for (type, data) in dict {
+                    item.setData(data, forType: type)
+                }
+                return item
+            }
+            pasteboard.writeObjects(restoredObjects)
+        }
+
+        guard let copiedText, !copiedText.isEmpty else { return nil }
+        return copiedText
     }
 
     // MARK: - AX 遍历与裁剪

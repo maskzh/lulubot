@@ -45,4 +45,28 @@ enum ScreenCapturer {
             return nil
         }
     }
+
+    /// 启动系统原生交互式框选截图（支持框选区域或按空格切换单窗，取消返回 nil）
+    static func captureInteractiveRegionPNG() async -> String? {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("botdock-region-\(UUID().uuidString.prefix(8)).png")
+
+        return await Task.detached(priority: .userInitiated) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            // -i 交互式框选，-x 静音
+            process.arguments = ["-i", "-x", tempURL.path]
+            do {
+                try process.run()
+                process.waitUntilExit()
+                guard process.terminationStatus == 0,
+                      FileManager.default.fileExists(atPath: tempURL.path) else {
+                    return nil
+                }
+                return tempURL.path
+            } catch {
+                return nil
+            }
+        }.value
+    }
 }

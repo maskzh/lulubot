@@ -7,7 +7,7 @@ struct NewBotSheet: View {
     let onClose: () -> Void
 
     @State private var name: String = ""
-    @State private var engine: AgentEngine = .claudeCode
+    @State private var engine: AgentEngine = .agy
     @State private var workspacePath: String = ""
     @State private var memoryNamespace: String = ""
     @State private var enableMemoryMCP: Bool = true

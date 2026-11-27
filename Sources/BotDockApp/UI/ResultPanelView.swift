@@ -1,11 +1,13 @@
 import BotDockCore
 import SwiftUI
 
-/// 轻量结果展示面板：只呈现最终结论，支持复制、回填原窗口、打开终端接管
+/// 轻量结果展示面板：只呈现最终结论，支持复制、回填原窗口、追问一句、打开终端接管
 struct ResultPanelView: View {
     let task: DispatchTask
     let state: AppState
     let onClose: () -> Void
+
+    @State private var followUpText: String = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -34,7 +36,23 @@ struct ResultPanelView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(minHeight: 120, maxHeight: 320)
+            .frame(minHeight: 120, maxHeight: 300)
+
+            // 轻量追问框（直接续投给同一个 Bot）
+            HStack(spacing: 6) {
+                TextField("继续追问 \(task.botName)…（回车发送）", text: $followUpText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout)
+                    .onSubmit {
+                        sendFollowUp()
+                    }
+                Button("追问") {
+                    sendFollowUp()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(followUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
 
             Divider()
 
@@ -64,7 +82,15 @@ struct ResultPanelView: View {
             }
         }
         .padding(16)
-        .frame(width: 480)
+        .frame(width: 500)
+    }
+
+    private func sendFollowUp() {
+        let prompt = followUpText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        followUpText = ""
+        onClose()
+        state.sendFollowUp(for: task, prompt: prompt)
     }
 
     private var displayBody: String {

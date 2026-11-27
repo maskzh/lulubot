@@ -2,7 +2,7 @@ import AppKit
 import BotDockCore
 import SwiftUI
 
-/// BotDock 原生 macOS 应用入口（Menu Bar + 全局快捷键浮窗 + 轻量结果弹窗）
+/// BotDock 原生 macOS 应用入口（Menu Bar + 全局快捷键浮窗 + 右键 Services + 轻量结果弹窗）
 @main
 struct BotDockApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -37,6 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 作为常驻菜单栏工具运行，不在 Dock 占位
         NSApp.setActivationPolicy(.accessory)
+        // 注册 macOS 右键 Services 提供者
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
 
         appState.onPresentResult = { [weak self] task in
             self?.showResultWindow(for: task)
@@ -51,18 +54,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeyManager.unregister()
     }
 
+    // MARK: - macOS 右键 Services 入口（由 Info.plist NSServices 路由至此）
+
+    @objc func sendTextToBotDock(
+        _ pboard: NSPasteboard,
+        userData: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        let text = pboard.string(forType: .string)
+        appState.prepareContextFromService(selectedText: text, filePaths: [])
+        presentQuickEntryPanel()
+    }
+
+    @objc func sendFilesToBotDock(
+        _ pboard: NSPasteboard,
+        userData: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        appState.prepareContextFromService(selectedText: nil, filePaths: urls.map(\.path))
+        presentQuickEntryPanel()
+    }
+
+    // MARK: - 窗口调度
+
     func toggleQuickEntry(forceShow: Bool) {
         if let panel = quickEntryPanel, panel.isVisible, !forceShow {
             panel.orderOut(nil)
             return
         }
-
         appState.prepareQuickEntryContext()
+        presentQuickEntryPanel()
+    }
+
+    private func presentQuickEntryPanel() {
         if quickEntryPanel == nil {
             let panel = QuickEntryPanel(
-                contentView: QuickEntryView(state: appState) { [weak self] in
-                    self?.quickEntryPanel?.orderOut(nil)
-                }
+                contentView: QuickEntryView(
+                    state: appState,
+                    onDismiss: { [weak self] in
+                        self?.quickEntryPanel?.orderOut(nil)
+                    },
+                    onRegionScreenshot: { [weak self] in
+                        self?.appState.captureRegionScreenshot(
+                            hidePanel: { [weak self] in self?.quickEntryPanel?.orderOut(nil) },
+                            showPanel: { [weak self] in self?.quickEntryPanel?.showCenteredOnActiveScreen() }
+                        )
+                    }
+                )
             )
             panel.onEscape = { [weak panel] in
                 panel?.orderOut(nil)
@@ -75,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showResultWindow(for task: DispatchTask) {
         resultWindow?.close()
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 360),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false

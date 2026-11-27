@@ -55,7 +55,7 @@ struct BotDockCoreTests {
         #expect(filtered.screenshotTempPath == "/tmp/shot.png")
     }
 
-    @Test("writeInboxBundle 正确落盘 context.json、ax_tree.md 与 screenshot.png")
+    @Test("writeInboxBundle 正确落盘 context.json、ax_tree.md、ocr.txt、screenshot.png 与临时附件")
     func inboxBundlePersistence() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -64,27 +64,64 @@ struct BotDockCoreTests {
         try store.bootstrap()
 
         let workspace = root.appendingPathComponent("bots/demo", isDirectory: true)
-        let bot = Bot(name: "Demo", engine: .claudeCode, workspacePath: workspace.path)
+        let bot = Bot(name: "Demo", engine: .agy, workspacePath: workspace.path)
 
         let fakeShot = root.appendingPathComponent("temp-shot.png")
         try Data([0x89, 0x50, 0x4E, 0x47]).write(to: fakeShot)
+
+        let fakePasted = root.appendingPathComponent("pasted.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: fakePasted)
 
         let context = ContextEnvelope(
             appName: "Finder",
             selectedText: "测试选中",
             axTreeMarkdown: "- [Group] Content",
-            screenshotTempPath: fakeShot.path
+            screenshotTempPath: fakeShot.path,
+            screenshotOCRText: "识别出的屏幕文字",
+            attachments: [
+                ContextAttachment(
+                    kind: .image,
+                    displayName: "剪贴板图片",
+                    pathOrURL: fakePasted.path,
+                    isTemporary: true
+                )
+            ]
         )
 
         let task = try store.writeInboxBundle(for: bot, prompt: "帮我总结", context: context)
         let fm = FileManager.default
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/context.json"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/ax_tree.md"))
+        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/ocr.txt"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/screenshot.png"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/prompt.md"))
+        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/attachments"))
 
         let loadedTasks = store.loadTasks()
         #expect(loadedTasks.first?.id == task.id)
+    }
+
+    @Test("DeepSeekToolsClient 正确构造 multipart 请求体并解析 OCR/ASR 响应")
+    func deepSeekToolsMultipartAndParsing() {
+        let body = DeepSeekToolsClient.buildMultipartBody(
+            boundary: "TEST-BOUNDARY",
+            fileFieldName: "file",
+            fileName: "sample.wav",
+            mimeType: "audio/wav",
+            fileData: Data("WAVDATA".utf8),
+            textFields: ["prompt": "extract markdown"]
+        )
+        let bodyText = String(data: body, encoding: .utf8) ?? ""
+        #expect(bodyText.contains("name=\"prompt\""))
+        #expect(bodyText.contains("extract markdown"))
+        #expect(bodyText.contains("filename=\"sample.wav\""))
+        #expect(bodyText.contains("Content-Type: audio/wav"))
+
+        let asrJSON = Data(#"{"request_id":"req_1","text":"帮我总结这个页面","duration_ms":1200}"#.utf8)
+        #expect(DeepSeekToolsClient.extractText(from: asrJSON) == "帮我总结这个页面")
+
+        let ocrPagesJSON = Data(#"{"pages":[{"markdown":"第一页"},{"markdown":"第二页"}]}"#.utf8)
+        #expect(DeepSeekToolsClient.extractText(from: ocrPagesJSON) == "第一页\n\n第二页")
     }
 
     @Test("ClaudeCodeAdapter 与 AgyAdapter 正确注入共享 MCP、Skill 软链与指令块")
