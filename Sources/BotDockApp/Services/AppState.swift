@@ -8,6 +8,8 @@ import Observation
 @Observable
 final class AppState {
     static let creatableEngines: Set<AgentEngine> = [.agy]
+    /// 聊天窗口中每个 Bot 展示的最近消息条数
+    private static let visibleHistoryLimit = 50
 
     let store: BotStore
     let captureService: ContextCaptureService
@@ -35,6 +37,8 @@ final class AppState {
     var deepSeekConfig = DeepSeekToolsConfig()
     var onPresentResult: ((DispatchTask) -> Void)?
     var panelFocusRevision: Int = 0
+    /// 已投递任务的上下文缓存（读自 inbox/context.json，不参与界面观察）
+    @ObservationIgnored private var taskContextCache: [String: ContextEnvelope] = [:]
 
     // MARK: - 派生状态
 
@@ -59,7 +63,20 @@ final class AppState {
 
     var currentBotTasks: [DispatchTask] {
         guard let botId = selectedBot?.id else { return [] }
-        return Array(tasks.filter { $0.botId == botId }.prefix(15).reversed())
+        return Array(tasks.filter { $0.botId == botId }.prefix(Self.visibleHistoryLimit).reversed())
+    }
+
+    /// Bot 最近一条任务（侧边栏预览用）
+    func latestTask(for botId: String) -> DispatchTask? {
+        tasks.first { $0.botId == botId }
+    }
+
+    /// 任务投递时附带的上下文
+    func context(for task: DispatchTask) -> ContextEnvelope? {
+        if let cached = taskContextCache[task.id] { return cached }
+        guard let loaded = task.loadContext() else { return nil }
+        taskContextCache[task.id] = loaded
+        return loaded
     }
 
     var activeRuntime: any SessionRuntime {
@@ -69,7 +86,7 @@ final class AppState {
     var isHerdrAvailable: Bool { herdrRuntime.isAvailable() }
 
     var activeTaskCount: Int {
-        tasks.filter { $0.status == .running || $0.status == .queued }.count
+        tasks.filter { $0.status.isPending }.count
     }
 
     var bundledHerdrCoreVersion: String? {
@@ -107,7 +124,7 @@ final class AppState {
             onResultReady: { [weak self] task, text in self?.completeTask(task, resultText: text) },
             onTimeout: { [weak self] task in self?.failTask(task, error: TaskTimeoutError()) }
         )
-        for task in tasks where task.status == .running || task.status == .queued {
+        for task in tasks where task.status.isPending {
             resultWatcher.watch(task)
         }
     }
@@ -353,7 +370,12 @@ final class AppState {
                 sharedMCPs: store.loadSharedMCPs(),
                 sharedSkillsDir: store.sharedSkillsDirURL
             )
-            let task = try store.writeInboxBundle(for: bot, prompt: effectivePrompt, context: currentContext)
+            let task = try store.writeInboxBundle(
+                for: bot,
+                prompt: effectivePrompt,
+                displayPrompt: prompt,
+                context: currentContext
+            )
             draftPrompt = ""
             attachedMentions = []
             currentContext = ContextEnvelope()
@@ -365,12 +387,35 @@ final class AppState {
         }
     }
 
-    private func deliver(task: DispatchTask, to bot: Bot, message: String) {
+    /// 重新投递失败或已停止的任务（复用原 inbox 与上下文）
+    func retryTask(_ task: DispatchTask) {
+        guard let bot = bots.first(where: { $0.id == task.botId }) else { return }
+        var retried = task
+        retried.errorMessage = nil
+        retried.completedAt = nil
+        let isOnboardingTurn = bot.isOnboarding && tasks.filter { $0.botId == bot.id }.count == 1
+        let message = isOnboardingTurn
+            ? WorkspaceProvisioner.formatOnboardingMessage(for: retried, bot: bot)
+            : WorkspaceProvisioner.formatDispatchMessage(for: retried)
+        deliver(task: retried, to: bot, message: message, watchSince: Date())
+    }
+
+    /// 停止等待结果（agent 会话本身不受影响，可在终端中继续查看）
+    func cancelTask(_ task: DispatchTask) {
+        resultWatcher.stopWatching(taskId: task.id)
+        var updated = task
+        updated.status = .cancelled
+        updated.completedAt = Date()
+        try? store.upsertTask(updated)
+        reloadFromStore()
+    }
+
+    private func deliver(task: DispatchTask, to bot: Bot, message: String, watchSince: Date? = nil) {
         var running = task
         running.status = .running
         try? store.upsertTask(running)
         reloadFromStore()
-        resultWatcher.watch(running)
+        resultWatcher.watch(running, since: watchSince)
 
         let runtime = activeRuntime
         Task.detached { [weak self] in

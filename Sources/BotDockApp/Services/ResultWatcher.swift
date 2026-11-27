@@ -11,6 +11,8 @@ final class ResultWatcher {
 
     private var timer: Timer?
     private var watchedTasks: [String: DispatchTask] = [:]
+    /// 每个任务开始计时的时间（重试时从重试时刻重新计时）
+    private var watchStartedAt: [String: Date] = [:]
     private var onResultReady: ((DispatchTask, String) -> Void)?
     private var onTimeout: ((DispatchTask) -> Void)?
 
@@ -28,12 +30,14 @@ final class ResultWatcher {
         }
     }
 
-    func watch(_ task: DispatchTask) {
+    func watch(_ task: DispatchTask, since start: Date? = nil) {
         watchedTasks[task.id] = task
+        watchStartedAt[task.id] = start ?? task.createdAt
     }
 
     func stopWatching(taskId: String) {
         watchedTasks.removeValue(forKey: taskId)
+        watchStartedAt.removeValue(forKey: taskId)
     }
 
     private func checkResults() {
@@ -44,13 +48,13 @@ final class ResultWatcher {
                let content = try? String(contentsOfFile: task.resultFilePath, encoding: .utf8) {
                 let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
-                    watchedTasks.removeValue(forKey: taskId)
+                    stopWatching(taskId: taskId)
                     onResultReady?(task, trimmed)
                     continue
                 }
             }
-            if now.timeIntervalSince(task.createdAt) > Self.resultTimeoutSeconds {
-                watchedTasks.removeValue(forKey: taskId)
+            if now.timeIntervalSince(watchStartedAt[taskId] ?? task.createdAt) > Self.resultTimeoutSeconds {
+                stopWatching(taskId: taskId)
                 onTimeout?(task)
             }
         }

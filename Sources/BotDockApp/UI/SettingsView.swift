@@ -74,9 +74,10 @@ struct SettingsView: View {
     private var generalForm: some View {
         Form {
             Section("快捷键") {
-                LabeledContent("唤起聊天窗口", value: "⌥ Space")
-                LabeledContent("发送 / 换行", value: "↵ 发送 · ⇧↵ 换行")
-                LabeledContent("呼出能力菜单", value: "输入框键入 @")
+                LabeledContent("打开聊天窗口", value: "⌥Space")
+                LabeledContent("发送", value: "↩")
+                LabeledContent("换行", value: "⇧↩")
+                LabeledContent("技能与上下文", value: "@")
             }
 
             Section("运行时") {
@@ -94,7 +95,7 @@ struct SettingsView: View {
             } header: {
                 Text("系统权限")
             } footer: {
-                Text("若系统设置已打开开关仍显示未授权，点击「重置」清除旧签名记录后重新勾选即可。")
+                Text("如果系统设置中已打开开关但这里仍显示未授权，点按「重置」后重新打开开关。")
             }
         }
         .formStyle(.grouped)
@@ -135,9 +136,11 @@ struct SettingsView: View {
             }
         )) {
             Text(title)
-            Text(status.unavailableReason.map { "已自动关闭：\($0)" } ?? subtitle)
-                .font(.caption)
-                .foregroundStyle(status.unavailableReason == nil ? Color.secondary : Color.orange)
+            if let reason = status.unavailableReason {
+                Text("已自动关闭：\(reason)")
+            } else {
+                Text(subtitle)
+            }
         }
         .disabled(!status.isAvailable)
     }
@@ -149,34 +152,23 @@ struct SettingsView: View {
     }
 }
 
+/// DeepSeek OCR 配置：修改即保存，与系统设置一致不设「保存」按钮
 private struct DeepSeekOCRSectionView: View {
     @Bindable var state: AppState
     @State private var apiKey = ""
     @State private var baseURL = DeepSeekToolsConfig.defaultBaseURL
-    @State private var savedHint: String?
 
     var body: some View {
         Form {
             Section {
                 SecureField("API Key", text: $apiKey, prompt: Text("sk-…"))
-                TextField("Base URL", text: $baseURL)
+                TextField("Base URL", text: $baseURL, prompt: Text(DeepSeekToolsConfig.defaultBaseURL))
             } header: {
-                Text("DeepSeek OCR（可选）")
+                Text("DeepSeek OCR")
             } footer: {
-                HStack {
-                    Text(savedHint ?? "未配置时自动使用 Apple Vision 本地离线 OCR；也可通过环境变量 DEEPSEEK_API_KEY 提供。")
-                    Spacer()
-                    Button("保存") {
-                        let trimmedURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let config = DeepSeekToolsConfig(
-                            apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                            baseURL: trimmedURL.isEmpty ? DeepSeekToolsConfig.defaultBaseURL : trimmedURL
-                        )
-                        state.updateDeepSeekConfig(config)
-                        savedHint = config.isConfigured ? "已保存，DeepSeek OCR 已启用" : "已清空，将使用本地 Vision OCR"
-                    }
-                    .buttonStyle(.glassProminent)
-                }
+                Text(state.deepSeekConfig.isConfigured
+                    ? "已启用。识别失败时自动回退到本机 Apple Vision。"
+                    : "可选。未配置时使用本机 Apple Vision 离线识别，也可通过环境变量 DEEPSEEK_API_KEY 提供。")
             }
         }
         .formStyle(.grouped)
@@ -184,6 +176,18 @@ private struct DeepSeekOCRSectionView: View {
             apiKey = state.deepSeekConfig.apiKey
             baseURL = state.deepSeekConfig.baseURL
         }
+        .onChange(of: apiKey) { save() }
+        .onChange(of: baseURL) { save() }
+    }
+
+    private func save() {
+        let trimmedURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let config = DeepSeekToolsConfig(
+            apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            baseURL: trimmedURL.isEmpty ? DeepSeekToolsConfig.defaultBaseURL : trimmedURL
+        )
+        guard config != state.deepSeekConfig else { return }
+        state.updateDeepSeekConfig(config)
     }
 }
 
@@ -195,28 +199,24 @@ private struct PermissionRow: View {
         LabeledContent {
             switch permissions.state(permission) {
             case .granted:
-                Image(systemName: "checkmark.circle.fill")
+                Label("已授权", systemImage: "checkmark.circle.fill")
+                    .labelStyle(.iconOnly)
                     .foregroundStyle(.green)
-                    .imageScale(.large)
+                    .help("已授权")
             case .needsRelaunch:
                 Button("重新启动") { permissions.relaunch() }
-                    .buttonStyle(.glassProminent)
             case .notGranted:
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     if permission == .accessibility || permissions.requested.contains(permission) {
                         Button("重置") { permissions.resetAndRequest(permission) }
-                            .buttonStyle(.glass)
                     }
-                    Button("授权") { permissions.request(permission) }
-                        .buttonStyle(.glassProminent)
+                    Button("授权…") { permissions.request(permission) }
                 }
             }
         } label: {
             Label {
                 Text(permission.title)
                 Text(permission.purpose)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             } icon: {
                 Image(systemName: permission.systemImage)
             }

@@ -2,7 +2,7 @@ import AppKit
 import BotDockCore
 import SwiftUI
 
-/// 极简原生 Bot 详情与设置页：完全使用标准 Form(.grouped)，无任何自定义顶栏布局算术
+/// Bot 信息：标准分组表单，名称与简介提交即保存
 struct BotSettingsView: View {
     let botId: String
     @Bindable var state: AppState
@@ -11,7 +11,9 @@ struct BotSettingsView: View {
     @State private var nameInput = ""
     @State private var summaryInput = ""
     @State private var showDeleteConfirm = false
-    @State private var savedHint: String?
+
+    /// 顶部头像直径
+    private static let avatarSize: CGFloat = 64
 
     private var bot: Bot? {
         state.bots.first { $0.id == botId }
@@ -20,7 +22,7 @@ struct BotSettingsView: View {
     var body: some View {
         Group {
             if let bot {
-                formContent(for: bot)
+                form(for: bot)
             } else {
                 ContentUnavailableView("Bot 不存在", systemImage: "person.slash")
             }
@@ -29,67 +31,48 @@ struct BotSettingsView: View {
             syncFields()
             await state.refreshBotStates()
         }
+        .onDisappear { saveProfile() }
     }
 
-    private func formContent(for bot: Bot) -> some View {
-        let runtimeState = state.botStates[bot.id] ?? .offline
+    private func form(for bot: Bot) -> some View {
+        let runtime = state.botStates[bot.id] ?? .offline
         return Form {
             Section {
-                HStack(spacing: 12) {
-                    BotAvatar(bot: bot, size: 42)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(bot.name)
-                            .font(.headline)
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(runtimeState.color)
-                                .frame(width: 7, height: 7)
-                            Text("\(bot.engine.executableName) · \(runtimeState.title)")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer()
-                    Button("终端", systemImage: "terminal") {
-                        state.openAttachInTerminal(for: bot)
-                    }
-                    .buttonStyle(.glass)
-                    Button("目录", systemImage: "folder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
-                    }
-                    .buttonStyle(.glass)
+                VStack(spacing: 6) {
+                    BotAvatar(bot: bot, size: Self.avatarSize)
+                    Text(bot.name)
+                        .font(.title3.weight(.semibold))
+                    Text("\(bot.engine.displayName) · \(runtime.title)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 4)
-
-                TextField("名称", text: $nameInput)
-                TextField("职责简介", text: $summaryInput, prompt: Text("一句话说明这个 Bot 擅长做什么"))
-            } header: {
-                Text("基本设定")
-            } footer: {
-                HStack {
-                    if let savedHint {
-                        Text(savedHint)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("保存修改") {
-                        saveProfile(for: bot)
-                    }
-                    .buttonStyle(.glassProminent)
-                    .disabled(nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
             }
 
-            Section("会话与工作区") {
-                LabeledContent("会话名", value: bot.herdrSessionName)
+            Section("资料") {
+                TextField("名称", text: $nameInput)
+                    .onSubmit(saveProfile)
+                TextField("简介", text: $summaryInput, prompt: Text("一句话说明这个 Bot 擅长做什么"))
+                    .onSubmit(saveProfile)
+            }
+
+            Section("会话") {
+                LabeledContent("Agent", value: bot.engine.displayName)
+                LabeledContent("会话名称", value: bot.herdrSessionName)
                 LabeledContent("记忆空间", value: bot.memoryNamespace)
                 LabeledContent("工作目录") {
                     Text(bot.workspacePath)
-                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .textSelection(.enabled)
                         .help(bot.workspacePath)
+                }
+                HStack {
+                    Button("在终端中打开会话") { state.openAttachInTerminal(for: bot) }
+                    Button("在访达中显示") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
+                    }
                 }
             }
 
@@ -102,19 +85,17 @@ struct BotSettingsView: View {
             }
 
             Section {
-                Button("删除此 Bot…", role: .destructive) {
-                    showDeleteConfirm = true
-                }
+                Button("删除 Bot…", role: .destructive) { showDeleteConfirm = true }
             }
         }
         .formStyle(.grouped)
-        .confirmationDialog("删除 Bot「\(bot.name)」？", isPresented: $showDeleteConfirm) {
+        .confirmationDialog("删除「\(bot.name)」？", isPresented: $showDeleteConfirm) {
             Button("删除", role: .destructive) {
                 state.deleteBot(bot)
                 onDeleted()
             }
         } message: {
-            Text("仅移除 BotDock 记录，磁盘上的工作目录仍会保留。")
+            Text("只会移除 BotDock 中的记录，工作目录仍保留在磁盘上。")
         }
     }
 
@@ -122,19 +103,22 @@ struct BotSettingsView: View {
         guard let bot else { return }
         nameInput = bot.name
         summaryInput = bot.summary ?? ""
-        savedHint = nil
     }
 
-    private func saveProfile(for bot: Bot) {
-        let trimmedName = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
-        let trimmedSummary = summaryInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func saveProfile() {
+        guard let bot else { return }
+        let name = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = summaryInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            nameInput = bot.name
+            return
+        }
+        guard name != bot.name || (summary.isEmpty ? nil : summary) != bot.summary else { return }
         var updated = bot
-        updated.name = trimmedName
-        updated.summary = trimmedSummary.isEmpty ? nil : trimmedSummary
+        updated.name = name
+        updated.summary = summary.isEmpty ? nil : summary
         updated.isOnboarding = false
         state.updateBot(updated)
-        savedHint = "已保存"
     }
 
     private func skillBinding(_ skill: String, for bot: Bot) -> Binding<Bool> {
