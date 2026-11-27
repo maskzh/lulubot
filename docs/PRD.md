@@ -13,18 +13,52 @@
 
 ## 2. 产品定位
 
-**BotDock = 基于 `herdr-core` 的 macOS 原生系统级 AI 入口与上下文投递箱**。
+**BotDock = 开放、可插拔 Agent 版的 macOS Siri（系统级 AI 入口与屏幕上下文感知层）**。
 
-- **只解决最核心的「入口与输入」问题**：从 macOS 任意位置随处唤起，自动抓取当前系统界面上下文，一键投递给目标 Bot，回车即走、不打断当前工作。
-- **输出极简（Output-Light）**：不做复杂的流式 IM 聊天窗口，后台交给 `herdr-core` 持久化运行，完成后只回显**最终结果**（支持一键复制、粘贴回原窗口、或打开终端 `attach` 接管）。
-- **对外信息结构是 Bots**：
-  - 创建一个 Bot ≈ 创建一个持久化 Agent 会话 + 独立工作目录。
-  - 底层 Agent 引擎可插拔：`claude-code`、`codex`、`agy`、`Hermes`。
+- **形态接近 Siri**：系统级常驻、随处可呼出（快捷键 / 语音 / 划词 / 右键 / 拖拽），天生具备「看懂你当前屏幕与正在使用的 App」的能力，说完指令立刻回到当前工作，只看最终结果或动作回填。
+- **内核完全开放（区别于封闭 Siri）**：
+  - 背后不是黑盒，而是由 `herdr-core` 持久化托管的任意强 Agent（`claude-code`、`codex`、`agy`、`Hermes`），真正能动手读文件、跑命令、调 MCP 工具。
+  - 对外信息结构是 **Bots**：创建一个 Bot ≈ 创建一个持久化 Agent 会话 + 独立工作目录（如私人助理 Bot、研发 Bot、阅读 Bot）。
   - 内置共享能力层：共享记忆 MCP（如 `ai-memory`，按 Bot 分配 namespace 兼顾隔离与共享）、共享 MCP 池、共享 Skills 库（能力可随使用持续扩展）。
+- **核心优先级：输入第一，输出极简**：
+  - 第一优先级是把「从系统任意位置无感输入 + 精准获取屏幕上下文」做到极致（对标 Raycast / ChatGPT macOS / Gemini）。
+  - 输出不做复杂的流式 IM 聊天窗口，后台持久化执行，完成后只回显**最终结果**（一键复制 / 粘贴回原窗口 / 打开终端 `attach` 接管）。
 
 ---
 
-## 3. 系统分层架构
+## 3. 输入入口矩阵与 4 级上下文采集管线（第一优先级）
+
+### 3.1 全场景输入入口矩阵（对标 Raycast / ChatGPT / Gemini）
+
+| 类别 | 输入入口 | 对标参考 | 状态 |
+| --- | --- | --- | --- |
+| **全局唤起** | 全局快捷键浮窗（不抢焦点 `NSPanel`，默认 `⌥Space`） | ChatGPT `⌥Space` / Raycast | MVP 已完成 |
+| **菜单栏** | Menu Bar 快速唤起 / Bot 管理 / 最近结果 | macOS 原生工具 | MVP 已完成 |
+| **划词直达** | 任意 App 选中文本后一键带着选区呼出 | Raycast Quick AI / PopClip | 规划中 (P1) |
+| **系统右键** | macOS Services（`NSServices`）右键「发送到 BotDock」 | macOS 原生 / Raycast | 规划中 (P1) |
+| **拖拽与粘贴** | 浮窗/菜单栏拖拽文件·图片·链接 + `⌘V` 直接粘贴为附件 | ChatGPT / Gemini | 规划中 (P1) |
+| **截图输入** | 交互式框选截图 + 整窗截图 + 全屏截图 | ChatGPT Take Screenshot | 整窗已完成 / 框选 P1 |
+| **语音输入** | 按住说话（Push-to-Talk）实时转写或音频直传 | Siri / ChatGPT Voice / Gemini | 规划中 (P2) |
+| **App 挂接** | Work with Apps（显式绑定终端 / IDE / 浏览器等运行中 App） | ChatGPT macOS | 规划中 (P2) |
+| **系统分享与外部触发** | Share Extension、URL Scheme (`botdock://`)、CLI、Shortcuts | Raycast Deeplink / Siri | 规划中 (P3) |
+
+### 3.2 4 级上下文自动降级管线（视觉截图 + 本地 OCR 为终极兜底）
+
+优先获取精准、无误差、包含屏幕外信息的**结构化上下文**，覆盖不到或界面偏视觉时自动降级到截图兜底：
+
+```text
+L1 App 专属提取器（最准：Finder 选中文件路径 / 浏览器 URL+正文 / 终端滚屏 / IDE 当前文件）
+      ↓ 覆盖不到时
+L2 选区捕获（AXSelectedText → 失败则无感 ⌘C 剪贴板快照回退，50ms 内还原原剪贴板）
+      ↓ 无选区或需整页信息时
+L3 通用 AX 语义树（采集前对目标 App 设置 AXManualAccessibility=true 唤醒 Electron/Chromium）
+      ↓ 仍拿不到、或界面偏视觉（图表/Canvas/图片/加密 PDF）时
+L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 OCR（同时产出原图与文本）
+```
+
+---
+
+## 4. 系统分层架构
 
 ```text
 ┌─────────────────────────────────────────────────────────┐
@@ -49,7 +83,7 @@
 
 ---
 
-## 4. 关键设计决策
+## 5. 关键设计决策
 
 ### 4.1 上下文投递：Context Bundle 落盘 + 短引用注入
 避免将大段文本/AX 树直接写入 PTY（易引发转义、换行提前提交、终端刷屏问题）。每次发送时，App 将本次勾选的上下文落盘到 Bot 工作区的独立任务目录：
@@ -86,7 +120,7 @@
 
 ---
 
-## 5. 当前 MVP 状态（已完成）
+## 6. 当前 MVP 状态（已完成）
 
 - [x] SwiftPM 纯原生 macOS App（macOS 14+，Swift 6 严格并发模式，零第三方依赖）
 - [x] `BotDockCore` 核心库与单元测试（5/5 passed）：`BotStore`、`ContextSelection`、`writeInboxBundle`、`ClaudeCodeAdapter`、`AgyAdapter`、`JSONRPCRequest`
@@ -96,7 +130,7 @@
 
 ---
 
-## 6. 后续迭代路线（Roadmap）
+## 7. 后续迭代路线（Roadmap）
 
 ### P1：把输入入口与 `herdr-core` 闭环打磨到日常可用
 1. **打包标准 `.app` Bundle**：补 `Info.plist`（配置 `LSUIElement=1`、辅助功能/屏幕录制/AppleEvents 权限文案）与打包脚本，解决 `swift run` 模式下 macOS 权限归属到 Terminal 的问题。
