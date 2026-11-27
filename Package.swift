@@ -2,34 +2,43 @@
 import PackageDescription
 
 let package = Package(
-    name: "BotDock",
+    name: "AgentBot",
     platforms: [
         .macOS(.v26)
     ],
     products: [
         .library(
-            name: "BotDockCore",
-            targets: ["BotDockCore"]
+            name: "AgentBotCore",
+            targets: ["AgentBotCore"]
         ),
         .executable(
-            name: "BotDockApp",
-            targets: ["BotDockApp"]
+            name: "AgentBotApp",
+            targets: ["AgentBotApp"]
+        ),
+        .executable(
+            name: "agentbot-mcp",
+            targets: ["AgentBotMCP"]
         )
     ],
     targets: [
         .target(
-            name: "BotDockCore",
-            path: "Sources/BotDockCore"
+            name: "AgentBotCore",
+            path: "Sources/AgentBotCore"
         ),
         .executableTarget(
-            name: "BotDockApp",
-            dependencies: ["BotDockCore"],
-            path: "Sources/BotDockApp"
+            name: "AgentBotApp",
+            dependencies: ["AgentBotCore"],
+            path: "Sources/AgentBotApp"
+        ),
+        .executableTarget(
+            name: "AgentBotMCP",
+            dependencies: ["AgentBotCore"],
+            path: "Sources/AgentBotMCP"
         ),
         .testTarget(
-            name: "BotDockCoreTests",
-            dependencies: ["BotDockCore"],
-            path: "Tests/BotDockCoreTests"
+            name: "AgentBotCoreTests",
+            dependencies: ["AgentBotCore"],
+            path: "Tests/AgentBotCoreTests"
         )
     ]
 )

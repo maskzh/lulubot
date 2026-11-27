@@ -1,6 +1,6 @@
-# BotDock 需求与架构设计文档
+# AgentBot 需求与架构设计文档
 
-> 本文档沉淀 BotDock 的产品构想、核心设计边界、MVP 现状与后续迭代路线，便于跨设备继续开发。
+> 本文档沉淀 AgentBot 的产品构想、核心设计边界、MVP 现状与后续迭代路线，便于跨设备继续开发。
 
 ---
 
@@ -13,7 +13,7 @@
 
 ## 2. 产品定位
 
-**BotDock = 开放、可插拔 Agent 版的 macOS Siri（系统级 AI 入口与屏幕上下文感知层）**。
+**AgentBot = 开放、可插拔 Agent 版的 macOS Siri（系统级 AI 入口与屏幕上下文感知层）**。
 
 - **形态接近 Siri**：系统级常驻、随处可呼出（快捷键 / 语音 / 划词 / 右键 / 拖拽），天生具备「看懂你当前屏幕与正在使用的 App」的能力，说完指令立刻回到当前工作，只看最终结果或动作回填。
 - **内核完全开放（区别于封闭 Siri）**：
@@ -35,12 +35,12 @@
 | **全局唤起** | 全局快捷键浮窗（不抢焦点 `NSPanel`，默认 `⌥Space`） | ChatGPT `⌥Space` / Raycast | MVP 已完成 |
 | **菜单栏** | Menu Bar 快速唤起 / Bot 管理 / 最近结果 | macOS 原生工具 | MVP 已完成 |
 | **划词直达** | 任意 App 选中文本后一键带着选区呼出 | Raycast Quick AI / PopClip | 规划中 (P1) |
-| **系统右键** | macOS Services（`NSServices`）右键「发送到 BotDock」 | macOS 原生 / Raycast | 规划中 (P1) |
+| **系统右键** | macOS Services（`NSServices`）右键「发送到 AgentBot」 | macOS 原生 / Raycast | 规划中 (P1) |
 | **拖拽与粘贴** | 浮窗/菜单栏拖拽文件·图片·链接 + `⌘V` 直接粘贴为附件 | ChatGPT / Gemini | 规划中 (P1) |
 | **截图输入** | 交互式框选截图 + 整窗截图 + 全屏截图 | ChatGPT Take Screenshot | 整窗已完成 / 框选 P1 |
 | **语音输入** | 按住说话（Push-to-Talk）实时转写或音频直传 | Siri / ChatGPT Voice / Gemini | 规划中 (P2) |
 | **App 挂接** | Work with Apps（显式绑定终端 / IDE / 浏览器等运行中 App） | ChatGPT macOS | 规划中 (P2) |
-| **系统分享与外部触发** | Share Extension、URL Scheme (`botdock://`)、CLI、Shortcuts | Raycast Deeplink / Siri | 规划中 (P3) |
+| **系统分享与外部触发** | Share Extension、URL Scheme (`agentbot://`)、CLI、Shortcuts | Raycast Deeplink / Siri | 规划中 (P3) |
 
 ### 3.2 4 级上下文自动降级管线（视觉截图 + 本地 OCR 为终极兜底）
 
@@ -68,15 +68,15 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 │    L2: AXUIElement 裁剪版界面语义树                      │
 │    L3: ScreenCaptureKit 窗口截图                         │
 ├─────────────────────────────────────────────────────────┤
-│ 2. Bot 抽象与任务调度层 (BotDockCore)                     │
+│ 2. Bot 抽象与任务调度层 (AgentBotCore)                     │
 │    Bot 元数据 · Context Bundle 落盘 · 任务队列与结果监听   │
 ├─────────────────────────────────────────────────────────┤
-│ 3. 共享能力层 (~/.botdock/shared/)                        │
+│ 3. 共享能力层 (~/.agentbot/shared/)                        │
 │    共享记忆 MCP (ai-memory) · 共享 MCP Pool · 共享 Skills │
 │    通过 AgentAdapter 幂等注入各引擎配置/软链               │
 ├─────────────────────────────────────────────────────────┤
 │ 4. 运行时层 (herdr-core + 本地兜底)                       │
-│    内置 Herdr Core.app（hc CLI，独立 HC_SESSION=botdock）  │
+│    内置 Herdr Core.app（hc CLI，独立 HC_SESSION=agentbot）  │
 │    除 Agent 外全部内置；无 hc 时回退 local-fallback       │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -97,10 +97,10 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 └── result.md         # Agent 完成后回写的最终简明结论
 ```
 
-向会话只发送一行极简触发消息：`[botdock-inbox] 请读取 <inboxDir>/context.json ... 并将最终简明结论写入 <resultFilePath>。用户指令：...`。
+向会话只发送一行极简触发消息：`[agentbot-inbox] 请读取 <inboxDir>/context.json ... 并将最终简明结论写入 <resultFilePath>。用户指令：...`。
 
 ### 4.2 轻量结果回显机制
-- 内置共享 Skill `botdock-inbox` 约定所有 Agent 完成任务后将最终结论写入 `result.md`。
+- 内置共享 Skill `agentbot-inbox` 约定所有 Agent 完成任务后将最终结论写入 `result.md`。
 - App 侧通过 `ResultWatcher` 监听 `result.md` 落盘，弹出轻量结果卡片（不依赖脆弱的 PTY ANSI 输出解析）。
 - 在 `local-fallback` 模式下，若 Agent 未主动写入 `result.md`，运行时自动将标准输出兜底写入。
 
@@ -110,23 +110,23 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 | 引擎 | MVP 状态 | MCP 配置注入 | Skills 软链目标 | 指令文件 |
 | --- | --- | --- | --- | --- |
 | `claude-code` | 已完成 | `<ws>/.mcp.json` | `<ws>/.claude/skills/` | `<ws>/CLAUDE.md` |
-| `agy` | 已完成 | 无工作区级 MCP，只认全局 `~/.gemini/config/mcp_config.json` 或插件 `~/.gemini/config/plugins/<name>/mcp_config.json`（BotDockMCP 以插件形式注入） | `<ws>/.agents/skills/` | `<ws>/AGENTS.md` |
-| `codex` | 骨架预留 | `<ws>/.botdock/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
-| `hermes` | 骨架预留 | `<ws>/.botdock/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
+| `agy` | 已完成 | 无工作区级 MCP，只认全局 `~/.gemini/config/mcp_config.json` 或插件 `~/.gemini/config/plugins/<name>/mcp_config.json`（AgentBotMCP 以插件形式注入） | `<ws>/.agents/skills/` | `<ws>/AGENTS.md` |
+| `codex` | 骨架预留 | `<ws>/.agentbot/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
+| `hermes` | 骨架预留 | `<ws>/.agentbot/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
 
 ### 4.4 对话式创建 Bot
-创建 Bot 只选择 Agent（目前仅 agy）。BotDock 生成草稿 Bot 并投递 `[botdock-onboarding]` 消息，由 agent 主导对话确定名字、职责与偏好，确认后写入工作区 `AGENTS.md` 与 `.botdock/profile.json`；BotDock 读取 profile 完成创建。
+创建 Bot 只选择 Agent（目前仅 agy）。AgentBot 生成草稿 Bot 并投递 `[agentbot-onboarding]` 消息，由 agent 主导对话确定名字、职责与偏好，确认后写入工作区 `AGENTS.md` 与 `.agentbot/profile.json`；AgentBot 读取 profile 完成创建。
 
 ### 4.5 不抢焦点的系统体验
 - 浮窗采用 `NSPanel` + `.nonactivatingPanel` + `.floating` + `.canJoinAllSpaces`。
-- `ContextCaptureService` 持续追踪「上一个非 BotDock 前台应用」，避免点击菜单栏或呼出浮窗时丢失采集目标。
+- `ContextCaptureService` 持续追踪「上一个非 AgentBot 前台应用」，避免点击菜单栏或呼出浮窗时丢失采集目标。
 
 ---
 
 ## 6. 当前 MVP 状态（已完成）
 
 - [x] SwiftPM 纯原生 macOS App（macOS 26+，Swift 6 严格并发模式，零第三方依赖；UI 遵循系统标准控件与 Liquid Glass）
-- [x] `BotDockCore` 核心库与单元测试（5/5 passed）：`BotStore`、`ContextSelection`、`writeInboxBundle`、`ClaudeCodeAdapter`、`AgyAdapter`、`JSONRPCRequest`
+- [x] `AgentBotCore` 核心库与单元测试（5/5 passed）：`BotStore`、`ContextSelection`、`writeInboxBundle`、`ClaudeCodeAdapter`、`AgyAdapter`、`JSONRPCRequest`
 - [x] `HerdrSocketClient`（POSIX Unix Domain Socket JSON-RPC 2.0）+ `HerdrCoreRuntime` + `LocalFallbackRuntime`
 - [x] L1/L2/L3 系统界面上下文采集（`AccessibilityCapturer` + `ScreenCapturer` + `ContextCaptureService`）
 - [x] 全局快捷键 `⌥ Space` 唤起浮窗、Context Chips 一键开关、Menu Bar 管理面板、新建 Bot 表单、结果回显卡片（复制 / 粘贴回原窗口 / 打开终端 attach）
@@ -139,7 +139,7 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 1. **打包标准 `.app` Bundle**：补 `Info.plist`（配置 `LSUIElement=1`、辅助功能/屏幕录制/AppleEvents 权限文案）与打包脚本，解决 `swift run` 模式下 macOS 权限归属到 Terminal 的问题。
 2. **接入 `herdr-core` 实时事件流**：在安装 `herdr-core` 的设备上实测 `rpc.discover` / `events.subscribe` / `hc send`，补齐 `working → idle` 状态推送与 `hc read` 尾部输出兜底。
 3. **更多系统入口**：
-   - macOS Services（任意 App 选中文本/文件右键「发送到 BotDock」）。
+   - macOS Services（任意 App 选中文本/文件右键「发送到 AgentBot」）。
    - 拖拽文件/图片/URL 到浮窗或菜单栏图标。
    - 结果卡片支持「直接追问一句」（复用同一个 Bot 会话）。
 
@@ -151,7 +151,7 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 ### P3：共享能力管理 UI、全引擎补齐与远程运行时
 1. **共享 MCP / Skills 可视化管理界面**：在 App 内增删共享 MCP、按 Bot 勾选开关。
 2. **补齐 `codex` 与 `hermes` 完整 Adapter**。
-3. **内置轻量 `botdock-mcp`**：提供 `report_result` 工具替代纯文件写入约定，进一步提升结果回传稳定性。
+3. **内置轻量 `agentbot-mcp`**：提供 `report_result` 工具替代纯文件写入约定，进一步提升结果回传稳定性。
 4. **远程 `herdr-core` Server 支持（远期备忘，优先级低于输入入口）**：
    - 基于 `herdr-core` 原生的 `ssh <host> hc connect`（JSON-RPC 2.0 / framed stream over SSH/Tailscale），新增 `RemoteHerdrRuntime`。
    - Context Bundle 与 `result.md` 通过 `herdr-core` `file.*` RPC 或 SSH 同步到远端，使 Mac 端只做极轻的入口与上下文采集，多台设备共享同一套远程 Bots 与记忆。

@@ -4,7 +4,7 @@
 set -euo pipefail
 
 # 证书通用名称，需与 build-app.sh 中的默认签名身份保持一致
-CERT_NAME="${BOTDOCK_SIGN_IDENTITY:-BotDock Local Signing}"
+CERT_NAME="${AGENTBOT_SIGN_IDENTITY:-AgentBot Local Signing}"
 # 证书有效期（天）
 VALID_DAYS=3650
 KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
@@ -17,7 +17,7 @@ fi
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 # p12 临时导出口令，仅用于本次导入
-P12_PASS="botdock-$$"
+P12_PASS="agentbot-$$"
 
 cat > "${WORK_DIR}/cert.conf" <<CONF
 [req]
@@ -42,4 +42,4 @@ security import "${WORK_DIR}/cert.p12" -k "${KEYCHAIN}" -P "${P12_PASS}" -T /usr
 security add-trusted-cert -p codeSign -k "${KEYCHAIN}" "${WORK_DIR}/cert.pem"
 
 echo "已创建签名证书「${CERT_NAME}」。之后 scripts/build-app.sh 会自动使用它。"
-echo "首次切换签名后，需要在系统设置中重新授予一次 BotDock 的辅助功能与屏幕录制权限。"
+echo "首次切换签名后，需要在系统设置中重新授予一次 AgentBot 的辅助功能与屏幕录制权限。"
