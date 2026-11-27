@@ -1,0 +1,81 @@
+import Foundation
+
+/// 把任务投递给 Bot：准备工作区（MCP 注入、指令）→ 确保 Agent 在 herdr 终端中运行 → 发送消息。
+/// App 与 agentbot-mcp 共用
+public struct BotDispatcher: Sendable {
+    public let store: BotStore
+    public let runtime: HerdrCoreRuntime
+    public let helpers: AgentBotHelpers
+
+    public init(store: BotStore, runtime: HerdrCoreRuntime = HerdrCoreRuntime(), helpers: AgentBotHelpers = .locate()) {
+        self.store = store
+        self.runtime = runtime
+        self.helpers = helpers
+    }
+
+    public enum DispatchError: LocalizedError {
+        case unknownAgent(String)
+        case agentNotInstalled(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .unknownAgent(let id): return "未找到外部 Agent「\(id)」"
+            case .agentNotInstalled(let name): return "本机未安装 \(name)"
+            }
+        }
+    }
+
+    public func prepareWorkspace(for bot: Bot) throws {
+        guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
+        try WorkspaceProvisioner.prepareWorkspace(
+            for: bot,
+            agent: agent,
+            helpers: helpers,
+            sharedMCPs: store.loadSharedMCPs(),
+            sharedSkillsDir: store.sharedSkillsDirURL
+        )
+    }
+
+    /// 投递并标记 Bot 已有对话（之后重启时恢复会话）
+    public func deliver(task: DispatchTask, to bot: Bot) async throws {
+        guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
+        guard agent.isInstalled else { throw DispatchError.agentNotInstalled(agent.name) }
+        try prepareWorkspace(for: bot)
+        try await runtime.ensureSession(for: bot, command: agent.launchCommand(for: bot, helpers: helpers))
+        try await runtime.dispatch(to: bot, message: WorkspaceProvisioner.formatDispatchMessage(for: task))
+        if !bot.hasConversation, var latest = store.loadBots().first(where: { $0.id == bot.id }) {
+            latest.hasConversation = true
+            try store.upsertBot(latest)
+        }
+    }
+
+    /// 创建 Bot：生成不重名的工作目录与会话名，写入角色设定
+    public func createBot(name: String, summary: String?, agentId: String, instructions: String?) throws -> Bot {
+        guard let agent = store.loadAgents().first(where: { $0.id == agentId }) else {
+            throw DispatchError.unknownAgent(agentId)
+        }
+        let existing = store.loadBots()
+        let baseSlug = name.agentBotSlug(fallback: "bot")
+        var slug = baseSlug
+        var suffix = 2
+        while existing.contains(where: { $0.herdrSessionName == "bot-\(slug)" })
+            || FileManager.default.fileExists(atPath: store.botsDataDirURL.appendingPathComponent(slug).path) {
+            slug = "\(baseSlug)-\(suffix)"
+            suffix += 1
+        }
+        let bot = Bot(
+            name: name,
+            agentId: agent.id,
+            workspacePath: store.botsDataDirURL.appendingPathComponent(slug, isDirectory: true).path,
+            herdrSessionName: "bot-\(slug)",
+            memoryNamespace: "bot-\(slug)",
+            summary: summary
+        )
+        try store.upsertBot(bot)
+        try prepareWorkspace(for: bot)
+        if let instructions, !instructions.isEmpty {
+            try WorkspaceProvisioner.writeCustomInstructions(instructions, for: bot, agent: agent)
+        }
+        return bot
+    }
+}
