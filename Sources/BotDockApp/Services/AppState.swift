@@ -32,8 +32,23 @@ final class AppState {
     var isDispatching: Bool = false
     var statusBanner: String?
 
-    var deepSeekConfig: DeepSeekToolsConfig {
-        DeepSeekToolsConfig.load(from: store.rootURL)
+    /// 用户功能开关与外部工具配置
+    var featureSettings: FeatureSettings = FeatureSettings()
+    var deepSeekConfig: DeepSeekToolsConfig = DeepSeekToolsConfig()
+    /// 权限刷新计数器（用户完成系统授权后手动刷新门控状态）
+    var permissionRevision: Int = 0
+
+    var prerequisites: FeaturePrerequisites {
+        _ = permissionRevision
+        return FeaturePrerequisites(
+            hasDeepSeekAPIKey: deepSeekConfig.isConfigured,
+            hasAccessibilityPermission: AccessibilityCapturer.isAccessibilityTrusted(prompt: false),
+            hasScreenRecordingPermission: ScreenCapturer.hasScreenRecordingPermission()
+        )
+    }
+
+    var effectiveFeatures: EffectiveFeatures {
+        EffectiveFeatures.evaluate(settings: featureSettings, prerequisites: prerequisites)
     }
 
     /// 当前弹窗展示的最新结果任务
@@ -96,9 +111,25 @@ final class AppState {
         tasks = store.loadTasks()
         sharedMCPs = store.loadSharedMCPs()
         sharedSkills = store.listSharedSkills()
+        featureSettings = store.loadFeatureSettings()
+        deepSeekConfig = DeepSeekToolsConfig.load(from: store.rootURL)
         if selectedBotId == nil || !bots.contains(where: { $0.id == selectedBotId }) {
             selectedBotId = bots.first?.id
         }
+    }
+
+    func updateFeatureSettings(_ settings: FeatureSettings) {
+        featureSettings = settings
+        try? store.saveFeatureSettings(settings)
+    }
+
+    func updateDeepSeekConfig(_ config: DeepSeekToolsConfig) {
+        deepSeekConfig = config
+        try? store.saveDeepSeekConfig(config)
+    }
+
+    func refreshPermissions() {
+        permissionRevision += 1
     }
 
     // MARK: - Bot 管理
@@ -130,17 +161,20 @@ final class AppState {
 
     // MARK: - 上下文采集
 
-    /// 浮窗呼出时瞬时采集 L1 上下文
+    /// 浮窗呼出时按当前已生效的功能开关瞬时采集 L1 上下文
     func prepareQuickEntryContext() {
         statusBanner = nil
-        currentContext = captureService.captureImmediateL1()
+        refreshPermissions()
+        let features = effectiveFeatures
+        currentContext = captureService.captureImmediateL1(features: features)
         contextSelection = ContextSelection(
             includeAppMetadata: currentContext.appName != nil,
-            includeSelectedText: !(currentContext.selectedText?.isEmpty ?? true),
-            includeBrowserURL: currentContext.browserURL != nil,
-            includeSelectedFiles: !currentContext.selectedFilePaths.isEmpty,
+            includeSelectedText: features.selectionCapture.isActive && !(currentContext.selectedText?.isEmpty ?? true),
+            includeBrowserURL: features.browserURL.isActive && currentContext.browserURL != nil,
+            includeSelectedFiles: features.finderFiles.isActive && !currentContext.selectedFilePaths.isEmpty,
             includeAXTree: false,
-            includeScreenshot: false
+            includeScreenshot: false,
+            includeAttachments: features.attachments.isActive
         )
     }
 
@@ -175,8 +209,12 @@ final class AppState {
         }
         isCapturingScreenshot = true
         let dsConfig = deepSeekConfig
+        let features = effectiveFeatures
         Task {
-            let captured = await captureService.captureScreenshotForCurrentTarget(deepSeekConfig: dsConfig)
+            let captured = await captureService.captureScreenshotForCurrentTarget(
+                deepSeekConfig: dsConfig,
+                features: features
+            )
             isCapturingScreenshot = false
             if let captured {
                 currentContext.screenshotTempPath = captured.path
@@ -190,14 +228,19 @@ final class AppState {
 
     /// 交互式框选截图（先收起浮窗避免遮挡，截完自动 OCR 并重新弹出浮窗）
     func captureRegionScreenshot(hidePanel: @escaping () -> Void, showPanel: @escaping () -> Void) {
+        guard effectiveFeatures.screenshot.isActive else { return }
         isCapturingScreenshot = true
         statusBanner = nil
         let dsConfig = deepSeekConfig
+        let features = effectiveFeatures
         hidePanel()
         Task {
             // 留出短暂动画时间确保浮窗完全隐藏
             try? await Task.sleep(nanoseconds: 120_000_000)
-            let captured = await captureService.captureInteractiveRegionWithOCR(deepSeekConfig: dsConfig)
+            let captured = await captureService.captureInteractiveRegionWithOCR(
+                deepSeekConfig: dsConfig,
+                features: features
+            )
             isCapturingScreenshot = false
             if let captured {
                 currentContext.screenshotTempPath = captured.path
@@ -277,8 +320,13 @@ final class AppState {
                 // 如果尚未有主截图，同时跑一次 OCR 供纯文本模型参考
                 if currentContext.screenshotOCRText == nil {
                     let dsConfig = deepSeekConfig
+                    let features = effectiveFeatures
                     Task {
-                        if let ocr = await captureService.recognizeOCRWithFallback(imagePath: tempURL.path, deepSeekConfig: dsConfig) {
+                        if let ocr = await captureService.recognizeOCRWithFallback(
+                            imagePath: tempURL.path,
+                            deepSeekConfig: dsConfig,
+                            features: features
+                        ) {
                             currentContext.screenshotOCRText = ocr
                         }
                     }

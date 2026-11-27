@@ -7,6 +7,7 @@ struct QuickEntryView: View {
     @Bindable var state: AppState
     let onDismiss: () -> Void
     let onRegionScreenshot: () -> Void
+    let onOpenSettings: () -> Void
     @FocusState private var isPromptFocused: Bool
     @State private var isDropTargeted: Bool = false
 
@@ -72,6 +73,16 @@ struct QuickEntryView: View {
             .background(Color.primary.opacity(0.06), in: Capsule())
 
             Button {
+                onOpenSettings()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("功能开关与配置")
+
+            Button {
                 onDismiss()
             } label: {
                 Image(systemName: "xmark")
@@ -83,10 +94,11 @@ struct QuickEntryView: View {
         }
     }
 
-    // MARK: - 上下文 Chips（所见即所得，一键开关）
+    // MARK: - 上下文 Chips（仅展示已开启且前提就绪的能力）
 
     private var contextChipsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let features = state.effectiveFeatures
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 if let appName = state.currentContext.appName {
                     ContextChip(
@@ -98,7 +110,8 @@ struct QuickEntryView: View {
                     }
                 }
 
-                if let selected = state.currentContext.selectedText, !selected.isEmpty {
+                if features.selectionCapture.isActive,
+                   let selected = state.currentContext.selectedText, !selected.isEmpty {
                     ContextChip(
                         icon: "text.quote",
                         label: "选中文本 (\(selected.count)字)",
@@ -108,7 +121,7 @@ struct QuickEntryView: View {
                     }
                 }
 
-                if state.currentContext.browserURL != nil {
+                if features.browserURL.isActive, state.currentContext.browserURL != nil {
                     ContextChip(
                         icon: "globe",
                         label: "页面 URL",
@@ -118,7 +131,7 @@ struct QuickEntryView: View {
                     }
                 }
 
-                if !state.currentContext.selectedFilePaths.isEmpty {
+                if features.finderFiles.isActive, !state.currentContext.selectedFilePaths.isEmpty {
                     ContextChip(
                         icon: "doc.on.doc",
                         label: "Finder 文件 (\(state.currentContext.selectedFilePaths.count))",
@@ -128,44 +141,52 @@ struct QuickEntryView: View {
                     }
                 }
 
-                ContextChip(
-                    icon: "list.bullet.indent",
-                    label: state.isCapturingAX ? "读取界面中…" : "界面结构(AX)",
-                    isActive: state.contextSelection.includeAXTree
-                ) {
-                    state.toggleAXTree()
+                if features.axTree.isActive {
+                    ContextChip(
+                        icon: "list.bullet.indent",
+                        label: state.isCapturingAX ? "读取界面中…" : "界面结构(AX)",
+                        isActive: state.contextSelection.includeAXTree
+                    ) {
+                        state.toggleAXTree()
+                    }
                 }
 
-                ContextChip(
-                    icon: "camera.viewfinder",
-                    label: screenshotChipLabel,
-                    isActive: state.contextSelection.includeScreenshot
-                ) {
-                    state.toggleScreenshot()
+                if features.screenshot.isActive {
+                    ContextChip(
+                        icon: "camera.viewfinder",
+                        label: screenshotChipLabel,
+                        isActive: state.contextSelection.includeScreenshot
+                    ) {
+                        state.toggleScreenshot()
+                    }
+
+                    ContextChip(
+                        icon: "crop",
+                        label: "框选截图",
+                        isActive: false
+                    ) {
+                        onRegionScreenshot()
+                    }
                 }
 
-                ContextChip(
-                    icon: "crop",
-                    label: "框选截图",
-                    isActive: false
-                ) {
-                    onRegionScreenshot()
+                if features.attachments.isActive {
+                    ContextChip(
+                        icon: "paperclip",
+                        label: "粘贴图/文件",
+                        isActive: false
+                    ) {
+                        state.attachFromClipboard()
+                    }
                 }
 
-                ContextChip(
-                    icon: "paperclip",
-                    label: "粘贴图/文件",
-                    isActive: false
-                ) {
-                    state.attachFromClipboard()
-                }
-
-                ContextChip(
-                    icon: state.isRecordingVoice ? "stop.circle.fill" : "mic.fill",
-                    label: voiceChipLabel,
-                    isActive: state.isRecordingVoice || state.isTranscribingVoice
-                ) {
-                    state.toggleVoiceRecording()
+                if features.voiceInput.isActive {
+                    ContextChip(
+                        icon: state.isRecordingVoice ? "stop.circle.fill" : "mic.fill",
+                        label: voiceChipLabel,
+                        isActive: state.isRecordingVoice || state.isTranscribingVoice
+                    ) {
+                        state.toggleVoiceRecording()
+                    }
                 }
             }
         }

@@ -14,6 +14,8 @@ public final class BotStore: @unchecked Sendable {
     public let rootURL: URL
     public let botsFileURL: URL
     public let tasksFileURL: URL
+    public let featureSettingsFileURL: URL
+    public let deepSeekConfigFileURL: URL
     public let sharedDirURL: URL
     public let sharedMCPsFileURL: URL
     public let sharedSkillsDirURL: URL
@@ -30,6 +32,8 @@ public final class BotStore: @unchecked Sendable {
         self.rootURL = resolvedRoot
         self.botsFileURL = resolvedRoot.appendingPathComponent("bots.json")
         self.tasksFileURL = resolvedRoot.appendingPathComponent("tasks.json")
+        self.featureSettingsFileURL = resolvedRoot.appendingPathComponent("features.json")
+        self.deepSeekConfigFileURL = resolvedRoot.appendingPathComponent("deepseek.json")
         self.sharedDirURL = resolvedRoot.appendingPathComponent("shared", isDirectory: true)
         self.sharedMCPsFileURL = sharedDirURL.appendingPathComponent("mcps.json")
         self.sharedSkillsDirURL = sharedDirURL.appendingPathComponent("skills", isDirectory: true)
@@ -138,6 +142,28 @@ public final class BotStore: @unchecked Sendable {
     public func saveSharedMCPs(_ servers: [SharedMCPServer]) throws {
         let data = try encoder.encode(servers)
         try data.write(to: sharedMCPsFileURL, options: .atomic)
+    }
+
+    // MARK: - 功能开关与外部 API 配置
+
+    public func loadFeatureSettings() -> FeatureSettings {
+        guard let data = try? Data(contentsOf: featureSettingsFileURL),
+              let settings = try? decoder.decode(FeatureSettings.self, from: data) else {
+            return FeatureSettings()
+        }
+        return settings
+    }
+
+    public func saveFeatureSettings(_ settings: FeatureSettings) throws {
+        try bootstrap()
+        let data = try encoder.encode(settings)
+        try data.write(to: featureSettingsFileURL, options: .atomic)
+    }
+
+    public func saveDeepSeekConfig(_ config: DeepSeekToolsConfig) throws {
+        try bootstrap()
+        let data = try encoder.encode(config)
+        try data.write(to: deepSeekConfigFileURL, options: .atomic)
     }
 
     public func listSharedSkills() -> [String] {

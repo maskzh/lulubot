@@ -13,6 +13,7 @@ struct BotDockApp: App {
                 state: delegate.appState,
                 onOpenQuickEntry: { delegate.toggleQuickEntry(forceShow: true) },
                 onOpenNewBot: { delegate.showNewBotWindow() },
+                onOpenSettings: { delegate.showSettingsWindow() },
                 onOpenResult: { delegate.showResultWindow(for: $0) }
             )
         } label: {
@@ -33,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quickEntryPanel: QuickEntryPanel?
     private var resultWindow: NSWindow?
     private var newBotWindow: NSWindow?
+    private var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 作为常驻菜单栏工具运行，不在 Dock 占位
@@ -100,6 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             hidePanel: { [weak self] in self?.quickEntryPanel?.orderOut(nil) },
                             showPanel: { [weak self] in self?.quickEntryPanel?.showCenteredOnActiveScreen() }
                         )
+                    },
+                    onOpenSettings: { [weak self] in
+                        self?.quickEntryPanel?.orderOut(nil)
+                        self?.showSettingsWindow()
                     }
                 )
             )
@@ -152,5 +158,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         newBotWindow = window
+    }
+
+    func showSettingsWindow() {
+        settingsWindow?.close()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 640),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "BotDock 功能开关与设置"
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.contentView = NSHostingView(
+            rootView: SettingsView(state: appState) { [weak window] in
+                window?.close()
+            }
+        )
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow = window
     }
 }

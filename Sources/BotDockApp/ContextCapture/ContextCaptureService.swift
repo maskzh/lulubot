@@ -46,12 +46,25 @@ final class ContextCaptureService {
         return lastExternalApp
     }
 
-    /// 瞬时采集 L1 上下文
-    func captureImmediateL1() -> ContextEnvelope {
+    /// 按已开启的功能开关瞬时采集 L1 上下文
+    func captureImmediateL1(features: EffectiveFeatures) -> ContextEnvelope {
         guard let target = resolveTargetApp() else {
             return ContextEnvelope()
         }
-        return axCapturer.captureL1(for: target)
+        var envelope = axCapturer.captureL1(
+            for: target,
+            allowClipboardFallback: features.clipboardFallback.isActive
+        )
+        if !features.selectionCapture.isActive {
+            envelope.selectedText = nil
+        }
+        if !features.browserURL.isActive {
+            envelope.browserURL = nil
+        }
+        if !features.finderFiles.isActive {
+            envelope.selectedFilePaths = []
+        }
+        return envelope
     }
 
     /// 按需补充 L2 AX 语义树
@@ -60,34 +73,45 @@ final class ContextCaptureService {
         return axCapturer.captureAXTree(for: target)
     }
 
-    /// 按需补充 L3 窗口截图并执行 OCR（优先 DeepSeek OCR，未配置或失败时回退 Apple Vision）
-    func captureScreenshotForCurrentTarget(deepSeekConfig: DeepSeekToolsConfig) async -> (path: String, ocrText: String?)? {
+    /// 按需补充 L3 窗口截图并执行 OCR（按功能开关决定 DeepSeek OCR / Apple Vision）
+    func captureScreenshotForCurrentTarget(
+        deepSeekConfig: DeepSeekToolsConfig,
+        features: EffectiveFeatures
+    ) async -> (path: String, ocrText: String?)? {
         guard let target = resolveTargetApp(),
               let path = await ScreenCapturer.captureWindowPNG(for: target.processIdentifier) else {
             return nil
         }
-        let ocr = await recognizeOCRWithFallback(imagePath: path, deepSeekConfig: deepSeekConfig)
+        let ocr = await recognizeOCRWithFallback(imagePath: path, deepSeekConfig: deepSeekConfig, features: features)
         return (path, ocr)
     }
 
-    /// 交互式框选截图并执行 OCR（优先 DeepSeek OCR，未配置或失败时回退 Apple Vision）
-    func captureInteractiveRegionWithOCR(deepSeekConfig: DeepSeekToolsConfig) async -> (path: String, ocrText: String?)? {
+    /// 交互式框选截图并执行 OCR（按功能开关决定 DeepSeek OCR / Apple Vision）
+    func captureInteractiveRegionWithOCR(
+        deepSeekConfig: DeepSeekToolsConfig,
+        features: EffectiveFeatures
+    ) async -> (path: String, ocrText: String?)? {
         guard let path = await ScreenCapturer.captureInteractiveRegionPNG() else {
             return nil
         }
-        let ocr = await recognizeOCRWithFallback(imagePath: path, deepSeekConfig: deepSeekConfig)
+        let ocr = await recognizeOCRWithFallback(imagePath: path, deepSeekConfig: deepSeekConfig, features: features)
         return (path, ocr)
     }
 
-    /// 优先调用 DeepSeek /v1/tools/ocr，未配置或失败时自动回退 Apple Vision 本地离线 OCR
-    func recognizeOCRWithFallback(imagePath: String, deepSeekConfig: DeepSeekToolsConfig) async -> String? {
-        if deepSeekConfig.isConfigured {
+    /// 优先调用 DeepSeek /v1/tools/ocr，未启用或失败时按开关回退 Apple Vision 本地离线 OCR
+    func recognizeOCRWithFallback(
+        imagePath: String,
+        deepSeekConfig: DeepSeekToolsConfig,
+        features: EffectiveFeatures
+    ) async -> String? {
+        if features.deepSeekOCR.isActive, deepSeekConfig.isConfigured {
             let client = DeepSeekToolsClient(config: deepSeekConfig)
             if let text = try? await client.recognizeOCR(fileURL: URL(fileURLWithPath: imagePath)),
                !text.isEmpty {
                 return text
             }
         }
+        guard features.localVisionOCR.isActive else { return nil }
         return await VisionOCR.recognizeText(fromImageAt: imagePath)
     }
 }

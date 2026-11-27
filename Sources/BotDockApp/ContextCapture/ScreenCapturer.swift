@@ -9,6 +9,16 @@ enum ScreenCapturer {
     /// 截图最大输出高度（像素）
     private static let maxCaptureHeight: Int = 1200
 
+    /// 静默检查是否已授予系统屏幕录制权限（不触发系统弹窗）
+    static func hasScreenRecordingPermission() -> Bool {
+        CGPreflightScreenCaptureAccess()
+    }
+
+    /// 请求系统屏幕录制权限
+    static func requestScreenRecordingPermission() {
+        _ = CGRequestScreenCaptureAccess()
+    }
+
     static func captureWindowPNG(for pid: pid_t) async -> String? {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)

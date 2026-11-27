@@ -6,6 +6,7 @@ struct MenuBarView: View {
     @Bindable var state: AppState
     let onOpenQuickEntry: () -> Void
     let onOpenNewBot: () -> Void
+    let onOpenSettings: () -> Void
     let onOpenResult: (DispatchTask) -> Void
 
     var body: some View {
@@ -121,8 +122,8 @@ struct MenuBarView: View {
             Divider()
 
             HStack {
-                Button("授权辅助功能") {
-                    _ = AccessibilityCapturer.isAccessibilityTrusted(prompt: true)
+                Button("功能开关与设置…") {
+                    onOpenSettings()
                 }
                 .buttonStyle(.borderless)
                 .font(.caption)

@@ -124,6 +124,36 @@ struct BotDockCoreTests {
         #expect(DeepSeekToolsClient.extractText(from: ocrPagesJSON) == "第一页\n\n第二页")
     }
 
+    @Test("EffectiveFeatures 在缺少前提（Key/权限）时自动强制关闭，补齐后按用户开关生效")
+    func featureGatingEnforcesPrerequisites() {
+        var settings = FeatureSettings()
+        let missingAll = FeaturePrerequisites(
+            hasDeepSeekAPIKey: false,
+            hasAccessibilityPermission: false,
+            hasScreenRecordingPermission: false
+        )
+        let gatedOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: missingAll)
+        #expect(!gatedOff.voiceInput.isActive)
+        #expect(!gatedOff.deepSeekOCR.isActive)
+        #expect(!gatedOff.axTree.isActive)
+        #expect(!gatedOff.screenshot.isActive)
+        #expect(gatedOff.voiceInput.unavailableReason != nil)
+        #expect(gatedOff.localVisionOCR.isActive)
+
+        let readyAll = FeaturePrerequisites(
+            hasDeepSeekAPIKey: true,
+            hasAccessibilityPermission: true,
+            hasScreenRecordingPermission: true
+        )
+        settings.enableVoiceInput = false
+        let gatedReady = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
+        #expect(gatedReady.deepSeekOCR.isActive)
+        #expect(gatedReady.axTree.isActive)
+        #expect(gatedReady.screenshot.isActive)
+        #expect(gatedReady.voiceInput.isAvailable)
+        #expect(!gatedReady.voiceInput.isActive)
+    }
+
     @Test("ClaudeCodeAdapter 与 AgyAdapter 正确注入共享 MCP、Skill 软链与指令块")
     func adaptersPrepareWorkspace() throws {
         let root = try makeTempDir()
