@@ -62,10 +62,10 @@ struct PermissionRow: View {
                 Button("重新启动") { permissions.relaunch() }
                     .buttonStyle(.borderedProminent)
             case .notGranted:
-                HStack {
-                    if permissions.requested.contains(permission) {
+                HStack(spacing: 6) {
+                    if permission == .accessibility || permissions.requested.contains(permission) {
                         Button("重置") { permissions.resetAndRequest(permission) }
-                            .help("系统设置里已打开但仍未生效时，清除旧授权记录后重新授权")
+                            .help("系统设置里已打开但仍未生效时，清除旧签名授权记录后重新授权")
                     }
                     if permission.isEssential {
                         Button("授权") { permissions.request(permission) }

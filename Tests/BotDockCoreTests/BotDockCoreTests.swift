@@ -271,6 +271,99 @@ struct BotDockCoreTests {
         #expect(lines.contains("\(session)|send bot-x [botdock-inbox] hello"))
     }
 
+    @Test("herdr-core 二进制更新导致 holder build 不一致时自动执行 server restart 并重试")
+    func herdrRuntimeAutoRestartsOnBuildMismatch() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let log = root.appendingPathComponent("hc.log")
+        let restarted = root.appendingPathComponent("restarted")
+        let hc = root.appendingPathComponent("fake-hc-mismatch")
+        let script = """
+        #!/bin/sh
+        printf '%s|%s\\n' "$HC_SESSION" "$*" >> '\(log.path)'
+        case "$1" in
+          server)
+            if [ "$2" = "restart" ]; then touch '\(restarted.path)'; exit 0; fi ;;
+          run)
+            if [ ! -f '\(restarted.path)' ]; then
+              echo '{"error":{"hint":"run hc server restart on this machine, then retry","kind":"unavailable","message":"no holder: holder build 1:2:3:4 is not current for core build 1:5:6:4"}}' >&2
+              exit 5
+            fi ;;
+          get)
+            echo 'no such terminal' >&2; exit 1 ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+
+        let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
+        let bot = Bot(name: "X", engine: .agy, workspacePath: root.path, herdrSessionName: "bot-x")
+        try await runtime.ensureSession(for: bot, launchCommand: ["agy"])
+
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
+        let session = HerdrCoreRuntime.coreSessionName
+        #expect(lines.contains("\(session)|server restart"))
+        #expect(lines.filter { $0.hasPrefix("\(session)|run ") }.count == 2)
+    }
+
+    @Test("agy 首次进入 Bot 工作区阻塞在信任弹窗时自动确认并重试发送")
+    func herdrRuntimeAutoAcceptsWorkspaceTrustPrompt() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let trustScreen = """
+        Accessing workspace:
+        /Users/zyc/.botdock/bots/assistant
+        Do you trust the contents of this project?
+        > Yes, I trust this folder
+          No, exit
+        """
+        #expect(HerdrCoreRuntime.isWorkspaceTrustPrompt(trustScreen))
+        #expect(!HerdrCoreRuntime.isWorkspaceTrustPrompt("Allow bash command rm -rf? [y/n]"))
+
+        let log = root.appendingPathComponent("hc.log")
+        let trusted = root.appendingPathComponent("trusted")
+        let hc = root.appendingPathComponent("fake-hc-trust")
+        let script = """
+        #!/bin/sh
+        printf '%s|%s\\n' "$HC_SESSION" "$*" >> '\(log.path)'
+        case "$1" in
+          keys)
+            if [ "$3" = "enter" ]; then touch '\(trusted.path)'; exit 0; fi ;;
+          read)
+            if [ ! -f '\(trusted.path)' ]; then
+              printf '%s\\n' "Do you trust the contents of this project?" "> Yes, I trust this folder"
+            else
+              echo "ready>"
+            fi ;;
+          get)
+            if [ ! -f '\(trusted.path)' ]; then
+              echo '{"name":"bot-x","state":"live","status":"blocked"}'
+            else
+              echo '{"name":"bot-x","state":"live","status":"idle"}'
+            fi ;;
+          send)
+            if [ ! -f '\(trusted.path)' ]; then
+              echo '{"error":{"kind":"blocked","message":"t1 is blocked (permission)"}}' >&2
+              exit 9
+            fi ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+
+        let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
+        let bot = Bot(name: "X", engine: .agy, workspacePath: root.path, herdrSessionName: "bot-x")
+        let task = DispatchTask(botId: bot.id, botName: bot.name, prompt: "hi", inboxDirPath: root.path, resultFilePath: "\(root.path)/result.md")
+        try await runtime.dispatch(task: task, to: bot, message: "hello", oneShotCommand: nil)
+
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
+        let session = HerdrCoreRuntime.coreSessionName
+        #expect(lines.contains("\(session)|keys bot-x enter"))
+        #expect(lines.filter { $0.hasPrefix("\(session)|send bot-x ") }.count == 2)
+    }
+
     @Test("解析 hc 终端记录：已上报状态优先，结束视为离线")
     func herdrTerminalRecordParsing() {
         func parse(_ json: String) -> BotRuntimeState {

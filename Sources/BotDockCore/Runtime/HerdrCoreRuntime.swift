@@ -6,6 +6,7 @@ public enum RuntimeExecutionError: Error, LocalizedError {
     case commandFailed(String, Int32, String)
     case unsupportedOneShot(AgentEngine)
     case timedOut(String, TimeInterval)
+    case sessionBlocked(String)
 
     public var errorDescription: String? {
         switch self {
@@ -17,6 +18,8 @@ public enum RuntimeExecutionError: Error, LocalizedError {
             return "\(engine.displayName) 在无 herdr-core 模式下暂不支持单次执行，请先安装 herdr-core (hc)"
         case .timedOut(let cmd, let seconds):
             return "命令 `\(cmd)` 超过 \(Int(seconds)) 秒未完成，已终止"
+        case .sessionBlocked(let botName):
+            return "Bot「\(botName)」正在等待终端权限确认，请点击「打开终端」确认后重试"
         }
     }
 }
@@ -70,13 +73,20 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
         resolveHCBinary() != nil
     }
 
+    /// 新建会话后等待 Agent 初始化或自动确认 Bot 工作区信任的最长等待时间（秒）
+    private static let sessionReadyWaitSeconds: TimeInterval = 8
+    /// 轮询会话就绪状态的间隔（毫秒）
+    private static let sessionReadyPollMillis: UInt64 = 300
+
     public func ensureSession(for bot: Bot, launchCommand: [String]) async throws {
         if await queryState(for: bot) != .offline {
+            await autoAcceptWorkspaceTrustIfNeeded(for: bot)
             return
         }
         let args = ["run", "--bg", "--name", bot.herdrSessionName, "--cwd", bot.workspacePath,
                     "--no-parent", "--label", Self.terminalLabel, "--"] + launchCommand
         try runHC(args, cwd: bot.workspacePath)
+        await waitUntilReadyForInput(for: bot)
     }
 
     public func dispatch(
@@ -85,8 +95,80 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
         message: String,
         oneShotCommand: [String]?
     ) async throws {
-        // hc send 会粘贴文本并自动回车
-        try runHC(["send", bot.herdrSessionName, message], cwd: bot.workspacePath)
+        do {
+            // hc send 会粘贴文本并自动回车
+            try runHC(["send", bot.herdrSessionName, message], cwd: bot.workspacePath)
+        } catch {
+            guard Self.isBlockedPermissionError(error) else { throw error }
+            // 若阻塞在 Bot 自身工作区的首次信任弹窗，自动回车确认并重试一次
+            if await autoAcceptWorkspaceTrustIfNeeded(for: bot) {
+                try runHC(["send", bot.herdrSessionName, message], cwd: bot.workspacePath)
+                return
+            }
+            throw RuntimeExecutionError.sessionBlocked(bot.name)
+        }
+    }
+
+    /// 识别 CLI 首次进入 Bot 工作区时的文件夹信任确认界面（只放行信任目录弹窗，不盲目确认任意工具权限）
+    static func isWorkspaceTrustPrompt(_ screen: String) -> Bool {
+        let hasTrustQuestion = screen.contains("Do you trust the contents of this project?")
+            || screen.contains("Do you trust the files in this folder?")
+            || screen.contains("trust the contents of this folder")
+        let hasTrustOption = screen.contains("Yes, I trust this folder")
+            || screen.contains("Yes, proceed")
+        return hasTrustQuestion && hasTrustOption
+    }
+
+    /// 判断错误是否为 `hc send` 返回的权限阻塞错误
+    static func isBlockedPermissionError(_ error: Error) -> Bool {
+        guard case .commandFailed(_, _, let detail) = error as? RuntimeExecutionError else {
+            return false
+        }
+        return detail.contains("\"kind\":\"blocked\"") || detail.contains("is blocked (permission)")
+    }
+
+    /// 等待新建会话完成启动；如出现 Bot 工作区信任弹窗则自动回车确认
+    private func waitUntilReadyForInput(for bot: Bot) async {
+        let deadline = Date().addingTimeInterval(Self.sessionReadyWaitSeconds)
+        var acceptedTrust = false
+        while Date() < deadline {
+            if let screen = await readTailOutput(for: bot, lines: 40),
+               Self.isWorkspaceTrustPrompt(screen) {
+                _ = try? runHC(["keys", bot.herdrSessionName, "enter"], cwd: bot.workspacePath)
+                acceptedTrust = true
+                try? await Task.sleep(for: .milliseconds(500))
+                continue
+            }
+            let state = await queryState(for: bot)
+            if state == .idle {
+                // 刚启动的 CLI 在进入首次信任弹窗前可能短暂处于 idle；若已确认过信任或超过 1.2s 则就绪
+                if acceptedTrust || deadline.timeIntervalSinceNow < Self.sessionReadyWaitSeconds - 1.2 {
+                    return
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))
+        }
+    }
+
+    /// 检查当前会话是否停在工作区信任弹窗；若是则发送 Enter 并等待脱离 blocked 状态
+    @discardableResult
+    private func autoAcceptWorkspaceTrustIfNeeded(for bot: Bot) async -> Bool {
+        guard let screen = await readTailOutput(for: bot, lines: 40),
+              Self.isWorkspaceTrustPrompt(screen) else {
+            return false
+        }
+        _ = try? runHC(["keys", bot.herdrSessionName, "enter"], cwd: bot.workspacePath)
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))
+            let state = await queryState(for: bot)
+            if state == .idle {
+                if let latest = await readTailOutput(for: bot, lines: 40), !Self.isWorkspaceTrustPrompt(latest) {
+                    return true
+                }
+            }
+        }
+        return true
     }
 
     public func queryState(for bot: Bot) async -> BotRuntimeState {
@@ -122,18 +204,52 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
         return "HC_SESSION=\(Self.coreSessionName) '\(hc)' attach \(bot.herdrSessionName)"
     }
 
+    /// 判断错误是否由 App 升级/重新安装导致内置 herdr-core 二进制与运行中守护进程版本不一致引起
+    static func isBuildMismatchError(_ error: Error) -> Bool {
+        guard case .commandFailed(_, _, let detail) = error as? RuntimeExecutionError else {
+            return false
+        }
+        return detail.contains("is not current for core build")
+            || (detail.contains("no holder") && detail.contains("server restart"))
+    }
+
     @discardableResult
-    private func runHC(_ arguments: [String], cwd: String?) throws -> String {
+    private func runHC(
+        _ arguments: [String],
+        cwd: String?,
+        allowServerRestartRetry: Bool = true
+    ) throws -> String {
         guard let hc = resolveHCBinary() else {
             throw RuntimeExecutionError.binaryNotFound("hc")
         }
-        return try runProcess(
-            executable: hc,
-            arguments: arguments,
-            cwd: cwd,
-            timeout: Self.controlCommandTimeout,
-            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
-        )
+        do {
+            return try runProcess(
+                executable: hc,
+                arguments: arguments,
+                cwd: cwd,
+                timeout: Self.controlCommandTimeout,
+                extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+            )
+        } catch {
+            // App 重新安装后内置 herdr-core 的 inode/mtime 会变化，自动重启隔离的 botdock 会话守护进程后重试一次
+            guard allowServerRestartRetry, Self.isBuildMismatchError(error) else {
+                throw error
+            }
+            _ = try? runProcess(
+                executable: hc,
+                arguments: ["server", "restart"],
+                cwd: nil,
+                timeout: Self.controlCommandTimeout,
+                extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+            )
+            return try runProcess(
+                executable: hc,
+                arguments: arguments,
+                cwd: cwd,
+                timeout: Self.controlCommandTimeout,
+                extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+            )
+        }
     }
 }
 

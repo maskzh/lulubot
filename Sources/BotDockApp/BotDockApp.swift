@@ -2,7 +2,7 @@ import AppKit
 import BotDockCore
 import SwiftUI
 
-/// BotDock 原生 macOS 应用入口（菜单栏 + 全局快捷键浮层 + 右键 Services + 结果浮层）
+/// BotDock 原生 macOS 应用入口（菜单栏 + 统一聊天与快速输入浮层 + 独立 Bot 设置面板 + 应用设置）
 @main
 struct BotDockApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -12,7 +12,9 @@ struct BotDockApp: App {
             MenuBarView(
                 state: delegate.appState,
                 onOpenQuickEntry: { delegate.toggleQuickEntry(forceShow: true) },
-                onOpenResult: { delegate.showResultPanel(for: $0) },
+                onOpenBotChat: { delegate.openBotConversation($0) },
+                onOpenBotSettings: { delegate.showBotSettings(for: $0) },
+                onOpenResult: { delegate.presentTaskInChatPanel($0, activateKeyboard: true) },
                 onShowPermissions: { delegate.showPermissionGuide() },
                 onOpenSettings: { delegate.showSettings() }
             )
@@ -30,10 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let appState = AppState()
     private let hotKeyManager = HotKeyManager()
-    private var quickEntryPanel: FloatingPanel?
-    private var resultPanel: FloatingPanel?
+    /// 聊天与追问合一的唯一浮动面板
+    private var chatPanel: FloatingPanel?
     private var permissionWindow: NSWindow?
     private let settingsWindow = SettingsWindowController()
+    private let botSettingsWindow = BotSettingsWindowController()
     /// 是否已展示过首次启动权限引导
     private static let didShowPermissionGuideKey = "didShowPermissionGuide"
 
@@ -45,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
 
         appState.onPresentResult = { [weak self] task in
-            self?.showResultPanel(for: task)
+            self?.presentTaskInChatPanel(task, activateKeyboard: false)
         }
 
         hotKeyManager.registerDefaultHotKey { [weak self] in
@@ -68,8 +71,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func showSettings() {
-        quickEntryPanel?.orderOut(nil)
         settingsWindow.show(state: appState)
+    }
+
+    func showBotSettings(for bot: Bot) {
+        botSettingsWindow.show(botId: bot.id, state: appState) { [weak self] selected in
+            self?.openBotConversation(selected)
+        }
     }
 
     // MARK: - 调试截图（仅设置 BOTDOCK_SNAPSHOT_DIR 时启用，用于开发验收界面）
@@ -86,17 +94,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { note in
             let tag = note.object as? String ?? "snap"
             Task { @MainActor in
-                // tag 形如 settings-<页签序号> 时先打开设置并切换页签，quick 时先打开快速输入
                 if tag.hasPrefix("settings-"), let index = Int(tag.dropFirst("settings-".count)) {
                     self.showSettings()
                     self.settingsWindow.selectTab(index)
+                    try? await Task.sleep(for: .milliseconds(500))
+                } else if tag == "bot", let first = self.appState.selectedBot {
+                    self.showBotSettings(for: first)
                     try? await Task.sleep(for: .milliseconds(500))
                 } else if tag == "quick" {
                     self.toggleQuickEntry(forceShow: true)
                     try? await Task.sleep(for: .milliseconds(500))
                 }
                 for (index, window) in NSApp.windows.enumerated() where window.isVisible {
-                    // 渲染包含标题栏/工具栏的整个窗口视图层级（自身窗口无需屏幕录制权限）
                     guard let view = window.contentView?.superview ?? window.contentView,
                           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
                     view.cacheDisplay(in: view.bounds, to: rep)
@@ -110,13 +119,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 权限引导
 
     func showPermissionGuide() {
-        quickEntryPanel?.orderOut(nil)
+        appState.refreshPermissions()
         if permissionWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: PermissionGuideView(
                 permissions: appState.permissions,
                 onDone: { [weak self] in self?.permissionWindow?.close() }
             )))
             window.title = "BotDock 权限"
+            window.level = .floating
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
@@ -141,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) {
         let text = pboard.string(forType: .string)
         appState.prepareContextFromService(selectedText: text, filePaths: [])
-        presentQuickEntry(captureContext: false)
+        presentChatPanel(captureContext: false, dismissOnBlur: true, activateKeyboard: true)
     }
 
     @objc func sendFilesToBotDock(
@@ -151,67 +161,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) {
         let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         appState.prepareContextFromService(selectedText: nil, filePaths: urls.map(\.path))
-        presentQuickEntry(captureContext: false)
+        presentChatPanel(captureContext: false, dismissOnBlur: true, activateKeyboard: true)
     }
 
-    // MARK: - 快速输入浮层
+    // MARK: - 统一聊天与快速输入浮层
 
     func toggleQuickEntry(forceShow: Bool) {
-        if let panel = quickEntryPanel, panel.isVisible, !forceShow {
+        if let panel = chatPanel, panel.isVisible, !forceShow {
             panel.orderOut(nil)
             return
         }
         appState.beginQuickEntry()
-        presentQuickEntry(captureContext: true)
+        presentChatPanel(captureContext: true, dismissOnBlur: true, activateKeyboard: true)
     }
 
-    /// 先上屏（不取 key，目标 App 保持键盘焦点），下一帧采集上下文（含 ⌘C 回退），最后再取得 key
-    private func presentQuickEntry(captureContext: Bool) {
-        let panel = quickEntryPanel ?? makeQuickEntryPanel()
-        quickEntryPanel = panel
-        panel.orderFrontCentered()
-        guard captureContext else {
+    func openBotConversation(_ bot: Bot) {
+        appState.focusConversation(for: bot.id)
+        presentChatPanel(captureContext: false, dismissOnBlur: false, activateKeyboard: true)
+    }
+
+    /// 在同一个统一聊天浮层中展示任务结果或创建引导（固定在同一位置，不再跳到角落，底部输入框直接继续对话）
+    func presentTaskInChatPanel(_ task: DispatchTask, activateKeyboard: Bool) {
+        appState.focusConversation(for: task.botId, task: task)
+        presentChatPanel(
+            captureContext: false,
+            dismissOnBlur: false,
+            activateKeyboard: activateKeyboard
+        )
+    }
+
+    private func presentChatPanel(
+        captureContext: Bool,
+        dismissOnBlur: Bool,
+        activateKeyboard: Bool
+    ) {
+        let panel = chatPanel ?? makeChatPanel()
+        chatPanel = panel
+        // 仅当焦点切到外部应用时自动收起；切到 Bot 设置 / 应用设置等 BotDock 自身窗口时保留聊天浮层
+        panel.onResignKey = dismissOnBlur ? { [weak panel] in
+            DispatchQueue.main.async {
+                guard let panel, panel.isVisible else { return }
+                let focusedOwnWindow = NSApp.isActive && NSApp.keyWindow != nil && NSApp.keyWindow !== panel
+                if !focusedOwnWindow {
+                    panel.orderOut(nil)
+                }
+            }
+        } : nil
+
+        if !panel.isVisible {
+            panel.orderFrontCentered()
+        } else {
+            panel.orderFrontRegardless()
+        }
+
+        if captureContext {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureDelayAfterShow) { [weak self, weak panel] in
+                self?.appState.prepareQuickEntryContext()
+                if activateKeyboard {
+                    self?.appState.panelFocusRevision += 1
+                    panel?.makeKey()
+                }
+            }
+        } else if activateKeyboard {
+            appState.panelFocusRevision += 1
             panel.makeKey()
-            return
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureDelayAfterShow) { [weak self, weak panel] in
-            self?.appState.prepareQuickEntryContext()
-            panel?.makeKey()
         }
     }
 
-    private func makeQuickEntryPanel() -> FloatingPanel {
+    private func makeChatPanel() -> FloatingPanel {
         let panel = FloatingPanel(rootView: QuickEntryView(
             state: appState,
-            onDismiss: { [weak self] in self?.quickEntryPanel?.orderOut(nil) },
+            onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
+            onOpenBotSettings: { [weak self] bot in self?.showBotSettings(for: bot) },
             onShowPermissions: { [weak self] in self?.showPermissionGuide() },
             onOpenSettings: { [weak self] in self?.showSettings() },
             onRegionScreenshot: { [weak self] in
                 guard let self else { return }
                 self.appState.captureRegionScreenshot(
-                    hidePanel: { [weak self] in self?.quickEntryPanel?.orderOut(nil) },
+                    hidePanel: { [weak self] in self?.chatPanel?.orderOut(nil) },
                     showPanel: { [weak self] in
-                        self?.quickEntryPanel?.orderFrontCentered()
-                        self?.quickEntryPanel?.makeKey()
+                        self?.chatPanel?.orderFrontCentered()
+                        self?.appState.panelFocusRevision += 1
+                        self?.chatPanel?.makeKey()
                     }
                 )
             }
         ))
         panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
-        // 点击浮层外部即收起（框选截图期间浮层已隐藏，不受影响）
-        panel.onResignKey = { [weak panel] in panel?.orderOut(nil) }
         return panel
-    }
-
-    // MARK: - 结果浮层
-
-    func showResultPanel(for task: DispatchTask) {
-        resultPanel?.close()
-        let panel = FloatingPanel(rootView: ResultPanelView(task: task, state: appState) { [weak self] in
-            self?.resultPanel?.close()
-        })
-        panel.onEscape = { [weak panel] in panel?.close() }
-        panel.orderFrontTopRight()
-        resultPanel = panel
     }
 }

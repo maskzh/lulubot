@@ -1,10 +1,12 @@
 import BotDockCore
 import SwiftUI
 
-/// 菜单栏原生菜单：新对话、Bots、最近结果、新建 Bot、设置
+/// 菜单栏原生菜单：新对话、Bots（可直达独立 Bot 设置）、最近结果、新建 Bot、应用设置
 struct MenuBarView: View {
     @Bindable var state: AppState
     let onOpenQuickEntry: () -> Void
+    let onOpenBotChat: (Bot) -> Void
+    let onOpenBotSettings: (Bot) -> Void
     let onOpenResult: (DispatchTask) -> Void
     let onShowPermissions: () -> Void
     let onOpenSettings: () -> Void
@@ -21,6 +23,9 @@ struct MenuBarView: View {
         Section("Bots") {
             ForEach(state.bots) { bot in
                 Menu {
+                    Button("打开对话", systemImage: "bubble.left") { onOpenBotChat(bot) }
+                    Button("Bot 设置…", systemImage: "person.crop.circle") { onOpenBotSettings(bot) }
+                    Divider()
                     Button("打开终端", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
                     Button("在 Finder 中显示", systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])

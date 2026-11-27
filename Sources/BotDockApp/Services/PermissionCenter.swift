@@ -37,15 +37,34 @@ final class PermissionCenter {
     /// 某项权限从未授权变为已授权时回调（用于把引导窗口带回前台）
     var onGranted: ((SystemPermission) -> Void)?
 
+    /// 辅助功能通知到达后二次复查的延迟（秒），避开 macOS TCC 落盘竞争
+    private static let accessibilityRecheckDelay: TimeInterval = 0.35
+
     init() {
         refresh()
-        // 辅助功能授权变化时系统会发出该分布式通知
+        // 辅助功能授权变化时系统会发出该分布式通知（常略早于 TCC 落盘，补一次短暂延迟复查）
         DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name("com.apple.accessibility.api"),
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in
+                self?.refresh()
+                try? await Task.sleep(for: .seconds(Self.accessibilityRecheckDelay))
+                self?.refresh()
+            }
+        }
+        // 用户从系统设置切回/激活 BotDock 时立即刷新权限状态
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refresh()
+                try? await Task.sleep(for: .seconds(Self.accessibilityRecheckDelay))
+                self?.refresh()
+            }
         }
     }
 
@@ -166,8 +185,8 @@ final class PermissionCenter {
         }
     }
 
-    /// 清除系统中该权限的旧授权记录后重新申请
-    /// ad-hoc 签名重新构建后，系统设置里的旧开关对应旧签名，打开也不生效，需要先重置
+    /// 清除系统中该权限的旧授权记录后重新申请（后台执行，避免阻塞主线程）
+    /// 切换签名身份后，系统设置里的旧开关对应旧签名，打开也不生效，需要先重置
     func resetAndRequest(_ permission: SystemPermission) {
         guard let bundleId = Bundle.main.bundleIdentifier else { return }
         let service: String
@@ -177,12 +196,17 @@ final class PermissionCenter {
         case .automation: service = "AppleEvents"
         case .microphone: service = "Microphone"
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-        process.arguments = ["reset", service, bundleId]
-        try? process.run()
-        process.waitUntilExit()
-        request(permission)
+        Task {
+            await Task.detached(priority: .userInitiated) {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+                process.arguments = ["reset", service, bundleId]
+                try? process.run()
+                process.waitUntilExit()
+            }.value
+            try? await Task.sleep(for: .milliseconds(250))
+            self.request(permission)
+        }
     }
 
     /// 重启 BotDock（屏幕录制授权需重启生效）
