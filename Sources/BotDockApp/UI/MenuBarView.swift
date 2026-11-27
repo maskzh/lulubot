@@ -6,6 +6,7 @@ struct MenuBarView: View {
     @Bindable var state: AppState
     let onOpenQuickEntry: () -> Void
     let onOpenResult: (DispatchTask) -> Void
+    let onShowPermissions: () -> Void
 
     /// 菜单中展示的最近任务条数
     private static let recentTaskLimit = 5
@@ -46,6 +47,9 @@ struct MenuBarView: View {
 
         Divider()
 
+        if !state.permissions.isGranted(.accessibility) || !state.effectiveFeatures.missingPermissions.isEmpty {
+            Button("授权系统权限…", systemImage: "lock.shield", action: onShowPermissions)
+        }
         SettingsLink {
             Label("设置…", systemImage: "gearshape")
         }

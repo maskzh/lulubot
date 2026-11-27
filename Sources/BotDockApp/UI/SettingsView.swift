@@ -1,4 +1,3 @@
-import AVFoundation
 import BotDockCore
 import SwiftUI
 
@@ -59,20 +58,14 @@ private struct GeneralTab: View {
                 LabeledContent("herdr-core", value: runtimeText)
             }
             Section("系统权限") {
-                PermissionRow(title: "辅助功能", detail: "读取选中文本与窗口结构", granted: state.prerequisites.hasAccessibilityPermission) {
-                    _ = AccessibilityCapturer.isAccessibilityTrusted(prompt: true)
-                }
-                PermissionRow(title: "屏幕录制", detail: "窗口与框选截图，授权后需重启 BotDock", granted: state.prerequisites.hasScreenRecordingPermission) {
-                    ScreenCapturer.requestScreenRecordingPermission()
-                }
-                PermissionRow(title: "麦克风", detail: "语音输入", granted: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized) {
-                    AVCaptureDevice.requestAccess(for: .audio) { _ in
-                        Task { @MainActor in state.refreshPermissions() }
-                    }
+                ForEach(SystemPermission.allCases) { permission in
+                    PermissionRow(permission: permission, permissions: state.permissions)
                 }
             }
         }
         .formStyle(.grouped)
+        .onAppear { state.permissions.beginMonitoring() }
+        .onDisappear { state.permissions.endMonitoring() }
     }
 
     private var runtimeText: String {
@@ -83,26 +76,6 @@ private struct GeneralTab: View {
     }
 }
 
-private struct PermissionRow: View {
-    let title: String
-    let detail: String
-    let granted: Bool
-    let request: () -> Void
-
-    var body: some View {
-        LabeledContent {
-            if granted {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            } else {
-                Button("授权", action: request)
-            }
-        } label: {
-            Text(title)
-            Text(detail)
-        }
-    }
-}
-
 // MARK: - 能力
 
 private struct FeaturesTab: View {
@@ -110,7 +83,7 @@ private struct FeaturesTab: View {
 
     var body: some View {
         let f = state.effectiveFeatures
-        let ax: () -> Void = { _ = AccessibilityCapturer.isAccessibilityTrusted(prompt: true) }
+        let ax: () -> Void = { state.permissions.request(.accessibility) }
         Form {
             Section("界面上下文") {
                 row("选中文本", "呼出时自动带上当前 App 中选中的文本", \.enableSelectionCapture, f.selectionCapture, fix: ax)
@@ -121,7 +94,7 @@ private struct FeaturesTab: View {
             }
             Section("视觉与附件") {
                 row("截图", "整窗截图与交互式框选截图", \.enableScreenshot, f.screenshot) {
-                    ScreenCapturer.requestScreenRecordingPermission()
+                    state.permissions.request(.screenRecording)
                 }
                 row("粘贴与拖拽附件", "拖入或 ⇧⌘V 粘贴文件、图片、链接", \.enableAttachments, f.attachments)
                 row("本地 OCR", "Apple Vision 离线识别截图文字", \.enableLocalVisionOCR, f.localVisionOCR)
@@ -158,10 +131,8 @@ private struct FeaturesTab: View {
             }
         }
         .disabled(!status.isAvailable)
-        .contextMenu {
-            if !status.isAvailable, let fix {
-                Button("去授权", action: fix)
-            }
+        if !status.isAvailable, let fix {
+            Button("授权", action: fix)
         }
     }
 }

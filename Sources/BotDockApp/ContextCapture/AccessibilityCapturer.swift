@@ -211,7 +211,10 @@ final class AccessibilityCapturer {
             scriptSource = nil
         }
 
-        guard let source = scriptSource, let script = NSAppleScript(source: source) else {
+        // 未获自动化授权时直接跳过，避免在呼出浮层时弹出系统授权框阻塞界面
+        guard let source = scriptSource,
+              PermissionCenter.canAutomate(bundleId: bundleId),
+              let script = NSAppleScript(source: source) else {
             return nil
         }
         var errorDict: NSDictionary?
@@ -230,7 +233,8 @@ final class AccessibilityCapturer {
             return outPaths
         end tell
         """
-        guard let script = NSAppleScript(source: source) else { return [] }
+        guard PermissionCenter.canAutomate(bundleId: "com.apple.finder"),
+              let script = NSAppleScript(source: source) else { return [] }
         var errorDict: NSDictionary?
         let descriptor = script.executeAndReturnError(&errorDict)
         guard descriptor.numberOfItems > 0 else { return [] }

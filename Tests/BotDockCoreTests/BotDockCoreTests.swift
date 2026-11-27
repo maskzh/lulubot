@@ -347,4 +347,24 @@ struct BotDockCoreTests {
         #expect(applied.herdrSessionName == draft.herdrSessionName)
         #expect(store.loadBots().first(where: { $0.id == draft.id }) == applied)
     }
+
+    @Test("汇总被系统权限挡住的已开启能力，按权限去重并保持固定顺序")
+    func missingPermissionsForEnabledFeatures() {
+        var settings = FeatureSettings()
+        let prereq = FeaturePrerequisites(
+            hasDeepSeekAPIKey: false,
+            hasAccessibilityPermission: false,
+            hasScreenRecordingPermission: false
+        )
+        let all = EffectiveFeatures.evaluate(settings: settings, prerequisites: prereq)
+        // 缺 DeepSeek Key 不属于系统权限
+        #expect(all.missingPermissions == [.accessibility, .screenRecording])
+        #expect(all.axTree.blockingPermission == .accessibility)
+        #expect(all.voiceInput.blockingPermission == nil)
+
+        // 用户关掉的能力不算缺权限
+        settings.enableScreenshot = false
+        let partial = EffectiveFeatures.evaluate(settings: settings, prerequisites: prereq)
+        #expect(partial.missingPermissions == [.accessibility])
+    }
 }

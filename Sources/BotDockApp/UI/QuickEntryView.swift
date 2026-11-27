@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct QuickEntryView: View {
     @Bindable var state: AppState
     let onDismiss: () -> Void
+    let onShowPermissions: () -> Void
     let onRegionScreenshot: () -> Void
     @FocusState private var isPromptFocused: Bool
     @State private var isDropTargeted: Bool = false
@@ -164,6 +165,18 @@ struct QuickEntryView: View {
 
             Spacer()
 
+            if let bundleId = state.automationPendingBundleId {
+                Button("允许读取网址", systemImage: "globe.badge.chevron.backward") {
+                    state.permissions.requestAutomation(bundleIds: [bundleId])
+                    state.automationPendingBundleId = nil
+                }
+                .help("允许 BotDock 读取当前浏览器的网址")
+            }
+            if !features.missingPermissions.isEmpty {
+                Button("授权", systemImage: "lock.shield", action: onShowPermissions)
+                    .foregroundStyle(.orange)
+                    .help("部分已开启的能力缺少系统权限：" + features.missingPermissions.map(\.title).joined(separator: "、"))
+            }
             Image(systemName: "circle.fill")
                 .font(.system(size: 6))
                 .foregroundStyle(state.isHerdrAvailable ? .green : .orange)

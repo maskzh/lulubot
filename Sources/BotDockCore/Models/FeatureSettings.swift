@@ -38,6 +38,16 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// BotDock 用到的 macOS 系统权限
+public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
+    case accessibility
+    case screenRecording
+    case automation
+    case microphone
+
+    public var id: String { rawValue }
+}
+
 /// 各项功能生效所需的前提条件快照（配置项 / 系统权限）
 public struct FeaturePrerequisites: Equatable, Sendable {
     public var hasDeepSeekAPIKey: Bool
@@ -60,11 +70,19 @@ public struct FeatureStatus: Equatable, Sendable {
     public let isAvailable: Bool
     public let isActive: Bool
     public let unavailableReason: String?
+    /// 用户已开启、但被该系统权限挡住（缺 API Key 等非权限原因时为 nil）
+    public let blockingPermission: SystemPermission?
 
-    public init(isAvailable: Bool, isActive: Bool, unavailableReason: String? = nil) {
+    public init(
+        isAvailable: Bool,
+        isActive: Bool,
+        unavailableReason: String? = nil,
+        blockingPermission: SystemPermission? = nil
+    ) {
         self.isAvailable = isAvailable
         self.isActive = isActive
         self.unavailableReason = unavailableReason
+        self.blockingPermission = blockingPermission
     }
 }
 
@@ -85,9 +103,14 @@ public struct EffectiveFeatures: Equatable, Sendable {
         settings: FeatureSettings,
         prerequisites: FeaturePrerequisites
     ) -> EffectiveFeatures {
-        func gate(_ toggle: Bool, ready: Bool, reason: String) -> FeatureStatus {
+        func gate(_ toggle: Bool, ready: Bool, reason: String, permission: SystemPermission? = nil) -> FeatureStatus {
             guard ready else {
-                return FeatureStatus(isAvailable: false, isActive: false, unavailableReason: reason)
+                return FeatureStatus(
+                    isAvailable: false,
+                    isActive: false,
+                    unavailableReason: reason,
+                    blockingPermission: toggle ? permission : nil
+                )
             }
             return FeatureStatus(isAvailable: true, isActive: toggle, unavailableReason: nil)
         }
@@ -97,16 +120,23 @@ public struct EffectiveFeatures: Equatable, Sendable {
         let deepSeekReason = "未配置 DeepSeek API Key"
 
         return EffectiveFeatures(
-            selectionCapture: gate(settings.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason),
-            clipboardFallback: gate(settings.enableSelectionCapture && settings.enableClipboardFallback, ready: prerequisites.hasAccessibilityPermission, reason: axReason),
+            selectionCapture: gate(settings.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
+            clipboardFallback: gate(settings.enableSelectionCapture && settings.enableClipboardFallback, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             browserURL: FeatureStatus(isAvailable: true, isActive: settings.enableBrowserURL),
             finderFiles: FeatureStatus(isAvailable: true, isActive: settings.enableFinderFiles),
-            axTree: gate(settings.enableAXTree, ready: prerequisites.hasAccessibilityPermission, reason: axReason),
-            screenshot: gate(settings.enableScreenshot, ready: prerequisites.hasScreenRecordingPermission, reason: screenReason),
+            axTree: gate(settings.enableAXTree, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
+            screenshot: gate(settings.enableScreenshot, ready: prerequisites.hasScreenRecordingPermission, reason: screenReason, permission: .screenRecording),
             attachments: FeatureStatus(isAvailable: true, isActive: settings.enableAttachments),
             deepSeekOCR: gate(settings.enableDeepSeekOCR, ready: prerequisites.hasDeepSeekAPIKey, reason: deepSeekReason),
             voiceInput: gate(settings.enableVoiceInput, ready: prerequisites.hasDeepSeekAPIKey, reason: deepSeekReason),
             localVisionOCR: FeatureStatus(isAvailable: true, isActive: settings.enableLocalVisionOCR)
         )
+    }
+
+    /// 已开启但被系统权限挡住的权限列表（去重，按 SystemPermission 声明顺序）
+    public var missingPermissions: [SystemPermission] {
+        let blocked = Set([selectionCapture, clipboardFallback, browserURL, finderFiles, axTree, screenshot,
+                           attachments, deepSeekOCR, voiceInput, localVisionOCR].compactMap(\.blockingPermission))
+        return SystemPermission.allCases.filter(blocked.contains)
     }
 }

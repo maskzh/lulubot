@@ -25,6 +25,8 @@ final class AppState {
     var currentContext: ContextEnvelope = ContextEnvelope()
     var contextSelection: ContextSelection = ContextSelection()
     var draftPrompt: String = ""
+    /// 当前采集目标是浏览器但尚未获得自动化授权时，记录其 bundle id（浮层显示授权入口）
+    var automationPendingBundleId: String?
     /// 浮窗已显示、L1 上下文仍在采集中
     var isCapturingContext: Bool = false
     var isCapturingAX: Bool = false
@@ -37,15 +39,14 @@ final class AppState {
     /// 用户功能开关与外部工具配置
     var featureSettings: FeatureSettings = FeatureSettings()
     var deepSeekConfig: DeepSeekToolsConfig = DeepSeekToolsConfig()
-    /// 权限刷新计数器（用户完成系统授权后手动刷新门控状态）
-    var permissionRevision: Int = 0
+    /// 系统权限状态中心（引导与设置页共用，状态变化自动驱动功能门控）
+    let permissions = PermissionCenter()
 
     var prerequisites: FeaturePrerequisites {
-        _ = permissionRevision
-        return FeaturePrerequisites(
+        FeaturePrerequisites(
             hasDeepSeekAPIKey: deepSeekConfig.isConfigured,
-            hasAccessibilityPermission: AccessibilityCapturer.isAccessibilityTrusted(prompt: false),
-            hasScreenRecordingPermission: ScreenCapturer.hasScreenRecordingPermission()
+            hasAccessibilityPermission: permissions.isGranted(.accessibility),
+            hasScreenRecordingPermission: permissions.isGranted(.screenRecording)
         )
     }
 
@@ -140,7 +141,7 @@ final class AppState {
     }
 
     func refreshPermissions() {
-        permissionRevision += 1
+        permissions.refresh()
     }
 
     // MARK: - Bot 管理
@@ -226,6 +227,14 @@ final class AppState {
         refreshPermissions()
         let features = effectiveFeatures
         currentContext = captureService.captureImmediateL1(features: features)
+        if features.browserURL.isActive,
+           let bundleId = currentContext.bundleIdentifier,
+           PermissionCenter.browserBundleIds.contains(bundleId),
+           !PermissionCenter.canAutomate(bundleId: bundleId) {
+            automationPendingBundleId = bundleId
+        } else {
+            automationPendingBundleId = nil
+        }
         contextSelection = ContextSelection(
             includeAppMetadata: currentContext.appName != nil,
             includeSelectedText: features.selectionCapture.isActive && !(currentContext.selectedText?.isEmpty ?? true),

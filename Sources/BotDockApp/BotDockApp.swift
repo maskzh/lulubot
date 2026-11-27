@@ -12,7 +12,8 @@ struct BotDockApp: App {
             MenuBarView(
                 state: delegate.appState,
                 onOpenQuickEntry: { delegate.toggleQuickEntry(forceShow: true) },
-                onOpenResult: { delegate.showResultPanel(for: $0) }
+                onOpenResult: { delegate.showResultPanel(for: $0) },
+                onShowPermissions: { delegate.showPermissionGuide() }
             )
         } label: {
             Image(systemName: delegate.appState.activeTaskCount > 0 ? "paperplane.fill" : "paperplane")
@@ -34,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotKeyManager = HotKeyManager()
     private var quickEntryPanel: FloatingPanel?
     private var resultPanel: FloatingPanel?
+    private var permissionWindow: NSWindow?
+    /// 是否已展示过首次启动权限引导
+    private static let didShowPermissionGuideKey = "didShowPermissionGuide"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 作为常驻菜单栏工具运行，不在 Dock 占位
@@ -49,6 +53,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeyManager.registerDefaultHotKey { [weak self] in
             self?.toggleQuickEntry(forceShow: false)
         }
+
+        // 用户在系统设置中打开开关后，把引导窗口带回前台
+        appState.permissions.onGranted = { [weak self] _ in
+            guard let window = self?.permissionWindow, window.isVisible else { return }
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: Self.didShowPermissionGuideKey) || !appState.permissions.isGranted(.accessibility) {
+            defaults.set(true, forKey: Self.didShowPermissionGuideKey)
+            showPermissionGuide()
+        }
+    }
+
+    // MARK: - 权限引导
+
+    func showPermissionGuide() {
+        quickEntryPanel?.orderOut(nil)
+        if permissionWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: PermissionGuideView(
+                permissions: appState.permissions,
+                onDone: { [weak self] in self?.permissionWindow?.close() }
+            )))
+            window.title = "BotDock 权限"
+            window.styleMask = [.titled, .closable, .fullSizeContentView]
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.isReleasedWhenClosed = false
+            window.center()
+            permissionWindow = window
+        }
+        NSApp.activate()
+        permissionWindow?.makeKeyAndOrderFront(nil)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -107,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = FloatingPanel(rootView: QuickEntryView(
             state: appState,
             onDismiss: { [weak self] in self?.quickEntryPanel?.orderOut(nil) },
+            onShowPermissions: { [weak self] in self?.showPermissionGuide() },
             onRegionScreenshot: { [weak self] in
                 guard let self else { return }
                 self.appState.captureRegionScreenshot(
