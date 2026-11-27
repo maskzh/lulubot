@@ -1,0 +1,117 @@
+# BotDock 需求与架构设计文档
+
+> 本文档沉淀 BotDock 的产品构想、核心设计边界、MVP 现状与后续迭代路线，便于跨设备继续开发。
+
+---
+
+## 1. 背景与核心痛点
+
+当前本地多 Coding Agent（`claude-code`、`codex`、`agy`、`Hermes`）能力很强，但日常使用存在两个明显断点：
+
+1. **入口割裂**：每次想让 Agent 帮手，都需要切回终端/IDE、复制粘贴上下文、说明自己在看哪个页面或哪个文件，打断当前工作流。
+2. **上下文采集成本高**：用户正在浏览的网页、选中的文本、Finder 选中的文件、甚至某个无法复制文本的窗口界面，缺乏系统级的「一键捕获并结构化投递」能力。
+
+## 2. 产品定位
+
+**BotDock = 基于 `herdr-core` 的 macOS 原生系统级 AI 入口与上下文投递箱**。
+
+- **只解决最核心的「入口与输入」问题**：从 macOS 任意位置随处唤起，自动抓取当前系统界面上下文，一键投递给目标 Bot，回车即走、不打断当前工作。
+- **输出极简（Output-Light）**：不做复杂的流式 IM 聊天窗口，后台交给 `herdr-core` 持久化运行，完成后只回显**最终结果**（支持一键复制、粘贴回原窗口、或打开终端 `attach` 接管）。
+- **对外信息结构是 Bots**：
+  - 创建一个 Bot ≈ 创建一个持久化 Agent 会话 + 独立工作目录。
+  - 底层 Agent 引擎可插拔：`claude-code`、`codex`、`agy`、`Hermes`。
+  - 内置共享能力层：共享记忆 MCP（如 `ai-memory`，按 Bot 分配 namespace 兼顾隔离与共享）、共享 MCP 池、共享 Skills 库（能力可随使用持续扩展）。
+
+---
+
+## 3. 系统分层架构
+
+```text
+┌─────────────────────────────────────────────────────────┐
+│ 1. 系统入口与上下文采集层 (macOS Native / Swift)           │
+│    全局浮窗(NSPanel 不抢焦点) · 菜单栏 · (后续: 右键/拖拽)  │
+│    L1: 前台 App/窗口/选区/浏览器 URL/Finder 文件          │
+│    L2: AXUIElement 裁剪版界面语义树                      │
+│    L3: ScreenCaptureKit 窗口截图                         │
+├─────────────────────────────────────────────────────────┤
+│ 2. Bot 抽象与任务调度层 (BotDockCore)                     │
+│    Bot 元数据 · Context Bundle 落盘 · 任务队列与结果监听   │
+├─────────────────────────────────────────────────────────┤
+│ 3. 共享能力层 (~/.botdock/shared/)                        │
+│    共享记忆 MCP (ai-memory) · 共享 MCP Pool · 共享 Skills │
+│    通过 AgentAdapter 幂等注入各引擎配置/软链               │
+├─────────────────────────────────────────────────────────┤
+│ 4. 运行时层 (herdr-core + 本地兜底)                       │
+│    Unix Socket (JSON-RPC 2.0) + hc CLI 持久化会话         │
+│    无 hc 时自动回退到 local-fallback 单次执行模式          │
+└─────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 4. 关键设计决策
+
+### 4.1 上下文投递：Context Bundle 落盘 + 短引用注入
+避免将大段文本/AX 树直接写入 PTY（易引发转义、换行提前提交、终端刷屏问题）。每次发送时，App 将本次勾选的上下文落盘到 Bot 工作区的独立任务目录：
+
+```text
+<bot-workspace>/inbox/<task-id>/
+├── context.json      # app, bundleId, windowTitle, selectedText, browserURL, selectedFilePaths
+├── prompt.md         # 用户原始指令
+├── ax_tree.md        # 可选：L2 裁剪版窗口语义树
+├── screenshot.png    # 可选：L3 ScreenCaptureKit 窗口截图
+└── result.md         # Agent 完成后回写的最终简明结论
+```
+
+向会话只发送一行极简触发消息：`[botdock-inbox] 请读取 <inboxDir>/context.json ... 并将最终简明结论写入 <resultFilePath>。用户指令：...`。
+
+### 4.2 轻量结果回显机制
+- 内置共享 Skill `botdock-inbox` 约定所有 Agent 完成任务后将最终结论写入 `result.md`。
+- App 侧通过 `ResultWatcher` 监听 `result.md` 落盘，弹出轻量结果卡片（不依赖脆弱的 PTY ANSI 输出解析）。
+- 在 `local-fallback` 模式下，若 Agent 未主动写入 `result.md`，运行时自动将标准输出兜底写入。
+
+### 4.3 多 Agent 统一能力注入（`AgentAdapter`）
+不同引擎的 MCP 配置、Skills 路径、指令文件格式不同，由 `AgentAdapter` 在创建 Bot 及每次投递前幂等生成/软链：
+
+| 引擎 | MVP 状态 | MCP 配置注入 | Skills 软链目标 | 指令文件 |
+| --- | --- | --- | --- | --- |
+| `claude-code` | 已完成 | `<ws>/.mcp.json` | `<ws>/.claude/skills/` | `<ws>/CLAUDE.md` |
+| `agy` | 已完成 | `<ws>/.botdock/mcp.json` | `<ws>/.gemini/skills/` | `<ws>/AGENTS.md` |
+| `codex` | 骨架预留 | `<ws>/.botdock/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
+| `hermes` | 骨架预留 | `<ws>/.botdock/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
+
+### 4.4 不抢焦点的系统体验
+- 浮窗采用 `NSPanel` + `.nonactivatingPanel` + `.floating` + `.canJoinAllSpaces`。
+- `ContextCaptureService` 持续追踪「上一个非 BotDock 前台应用」，避免点击菜单栏或呼出浮窗时丢失采集目标。
+
+---
+
+## 5. 当前 MVP 状态（已完成）
+
+- [x] SwiftPM 纯原生 macOS App（macOS 14+，Swift 6 严格并发模式，零第三方依赖）
+- [x] `BotDockCore` 核心库与单元测试（5/5 passed）：`BotStore`、`ContextSelection`、`writeInboxBundle`、`ClaudeCodeAdapter`、`AgyAdapter`、`JSONRPCRequest`
+- [x] `HerdrSocketClient`（POSIX Unix Domain Socket JSON-RPC 2.0）+ `HerdrCoreRuntime` + `LocalFallbackRuntime`
+- [x] L1/L2/L3 系统界面上下文采集（`AccessibilityCapturer` + `ScreenCapturer` + `ContextCaptureService`）
+- [x] 全局快捷键 `⌥ Space` 唤起浮窗、Context Chips 一键开关、Menu Bar 管理面板、新建 Bot 表单、结果回显卡片（复制 / 粘贴回原窗口 / 打开终端 attach）
+
+---
+
+## 6. 后续迭代路线（Roadmap）
+
+### P1：把输入入口与 `herdr-core` 闭环打磨到日常可用
+1. **打包标准 `.app` Bundle**：补 `Info.plist`（配置 `LSUIElement=1`、辅助功能/屏幕录制/AppleEvents 权限文案）与打包脚本，解决 `swift run` 模式下 macOS 权限归属到 Terminal 的问题。
+2. **接入 `herdr-core` 实时事件流**：在安装 `herdr-core` 的设备上实测 `rpc.discover` / `events.subscribe` / `hc send`，补齐 `working → idle` 状态推送与 `hc read` 尾部输出兜底。
+3. **更多系统入口**：
+   - macOS Services（任意 App 选中文本/文件右键「发送到 BotDock」）。
+   - 拖拽文件/图片/URL 到浮窗或菜单栏图标。
+   - 结果卡片支持「直接追问一句」（复用同一个 Bot 会话）。
+
+### P2：深度系统界面上下文增强
+1. **高频 App 专属采集器**：Ego Lite / 飞书 / Slack / VS Code / Cursor / Xcode / 终端（读取当前文档、选中代码行号、聊天上下文）。
+2. **框选区域截图 & 本地 OCR**：支持只截屏幕局部区域（配合 `Vision` 框架做离线 OCR，对不支持图片的模型同样友好）。
+3. **上下文智能推荐 Bot**：根据前台 App / URL 规则自动预选最匹配的 Bot。
+
+### P3：共享能力管理 UI 与全引擎补齐
+1. **共享 MCP / Skills 可视化管理界面**：在 App 内增删共享 MCP、按 Bot 勾选开关。
+2. **补齐 `codex` 与 `hermes` 完整 Adapter**。
+3. **内置轻量 `botdock-mcp`**：提供 `report_result` 工具替代纯文件写入约定，进一步提升结果回传稳定性。

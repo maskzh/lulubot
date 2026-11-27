@@ -1,0 +1,59 @@
+import Foundation
+
+/// 单次投递任务的状态
+public enum DispatchTaskStatus: String, Codable, Sendable {
+    case queued
+    case running
+    case completed
+    case failed
+}
+
+/// 投递给 Bot 的任务记录与最终结果
+public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let botId: String
+    public let botName: String
+    public let prompt: String
+    public let inboxDirPath: String
+    public let resultFilePath: String
+    public let createdAt: Date
+    public var completedAt: Date?
+    public var status: DispatchTaskStatus
+    /// 最终展示给用户的结果摘要（Markdown/纯文本）
+    public var resultSummary: String?
+    public var errorMessage: String?
+
+    public init(
+        id: String = DispatchTask.makeTaskId(),
+        botId: String,
+        botName: String,
+        prompt: String,
+        inboxDirPath: String,
+        resultFilePath: String,
+        createdAt: Date = Date(),
+        completedAt: Date? = nil,
+        status: DispatchTaskStatus = .queued,
+        resultSummary: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.id = id
+        self.botId = botId
+        self.botName = botName
+        self.prompt = prompt
+        self.inboxDirPath = inboxDirPath
+        self.resultFilePath = resultFilePath
+        self.createdAt = createdAt
+        self.completedAt = completedAt
+        self.status = status
+        self.resultSummary = resultSummary
+        self.errorMessage = errorMessage
+    }
+
+    public static func makeTaskId() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let ts = formatter.string(from: Date())
+        let suffix = String(UUID().uuidString.lowercased().prefix(6))
+        return "\(ts)-\(suffix)"
+    }
+}

@@ -1,0 +1,138 @@
+import Foundation
+import Testing
+@testable import BotDockCore
+
+@Suite("BotDockCore 核心能力测试")
+struct BotDockCoreTests {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("botdock-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("BotStore 初始化默认共享 MCP 与内置收件箱 Skill")
+    func bootstrapCreatesDefaults() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+
+        let mcps = store.loadSharedMCPs()
+        #expect(mcps.contains(where: { $0.name == BotStore.builtinMemoryMCPName }))
+
+        let skills = store.listSharedSkills()
+        #expect(skills.contains(BotStore.builtinInboxSkillName))
+    }
+
+    @Test("ContextSelection 按勾选项精确过滤系统上下文")
+    func contextSelectionFiltersEnvelope() {
+        let raw = ContextEnvelope(
+            appName: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            windowTitle: "GitHub",
+            selectedText: "herdr-core",
+            browserURL: "https://github.com/herdrdev/herdr-core",
+            selectedFilePaths: ["/tmp/a.txt"],
+            axTreeMarkdown: "- [Window] GitHub",
+            screenshotTempPath: "/tmp/shot.png"
+        )
+        let selection = ContextSelection(
+            includeAppMetadata: true,
+            includeSelectedText: true,
+            includeBrowserURL: false,
+            includeSelectedFiles: false,
+            includeAXTree: false,
+            includeScreenshot: true
+        )
+        let filtered = selection.filtered(raw)
+        #expect(filtered.appName == "Safari")
+        #expect(filtered.selectedText == "herdr-core")
+        #expect(filtered.browserURL == nil)
+        #expect(filtered.selectedFilePaths.isEmpty)
+        #expect(filtered.axTreeMarkdown == nil)
+        #expect(filtered.screenshotTempPath == "/tmp/shot.png")
+    }
+
+    @Test("writeInboxBundle 正确落盘 context.json、ax_tree.md 与 screenshot.png")
+    func inboxBundlePersistence() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+
+        let workspace = root.appendingPathComponent("bots/demo", isDirectory: true)
+        let bot = Bot(name: "Demo", engine: .claudeCode, workspacePath: workspace.path)
+
+        let fakeShot = root.appendingPathComponent("temp-shot.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: fakeShot)
+
+        let context = ContextEnvelope(
+            appName: "Finder",
+            selectedText: "测试选中",
+            axTreeMarkdown: "- [Group] Content",
+            screenshotTempPath: fakeShot.path
+        )
+
+        let task = try store.writeInboxBundle(for: bot, prompt: "帮我总结", context: context)
+        let fm = FileManager.default
+        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/context.json"))
+        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/ax_tree.md"))
+        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/screenshot.png"))
+        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/prompt.md"))
+
+        let loadedTasks = store.loadTasks()
+        #expect(loadedTasks.first?.id == task.id)
+    }
+
+    @Test("ClaudeCodeAdapter 与 AgyAdapter 正确注入共享 MCP、Skill 软链与指令块")
+    func adaptersPrepareWorkspace() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let mcps = store.loadSharedMCPs()
+        let fm = FileManager.default
+
+        // 验证 ClaudeCodeAdapter
+        let claudeWS = root.appendingPathComponent("ws-claude", isDirectory: true)
+        let claudeBot = Bot(name: "ClaudeBot", engine: .claudeCode, workspacePath: claudeWS.path)
+        try ClaudeCodeAdapter().prepareWorkspace(
+            for: claudeBot,
+            sharedMCPs: mcps,
+            sharedSkillsDir: store.sharedSkillsDirURL,
+            fileManager: fm
+        )
+        #expect(fm.fileExists(atPath: claudeWS.appendingPathComponent(".mcp.json").path))
+        #expect(fm.fileExists(atPath: claudeWS.appendingPathComponent(".claude/skills/botdock-inbox/SKILL.md").path))
+        let claudeDoc = try String(contentsOf: claudeWS.appendingPathComponent("CLAUDE.md"), encoding: .utf8)
+        #expect(claudeDoc.contains("bot-claudebot"))
+
+        // 验证 AgyAdapter
+        let agyWS = root.appendingPathComponent("ws-agy", isDirectory: true)
+        let agyBot = Bot(name: "AgyBot", engine: .agy, workspacePath: agyWS.path)
+        try AgyAdapter().prepareWorkspace(
+            for: agyBot,
+            sharedMCPs: mcps,
+            sharedSkillsDir: store.sharedSkillsDirURL,
+            fileManager: fm
+        )
+        #expect(fm.fileExists(atPath: agyWS.appendingPathComponent(".botdock/mcp.json").path))
+        #expect(fm.fileExists(atPath: agyWS.appendingPathComponent(".gemini/skills/botdock-inbox/SKILL.md").path))
+        let agyDoc = try String(contentsOf: agyWS.appendingPathComponent("AGENTS.md"), encoding: .utf8)
+        #expect(agyDoc.contains("bot-agybot"))
+    }
+
+    @Test("JSONRPCRequest 编码符合 JSON-RPC 2.0 规范")
+    func jsonRPCEncoding() throws {
+        let req = JSONRPCRequest(id: 7, method: "terminal.list", params: ["scope": "all"])
+        let data = try JSONEncoder().encode(req)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(json?["jsonrpc"] as? String == "2.0")
+        #expect(json?["id"] as? Int == 7)
+        #expect(json?["method"] as? String == "terminal.list")
+    }
+}
