@@ -111,7 +111,10 @@
 2. **框选区域截图 & 本地 OCR**：支持只截屏幕局部区域（配合 `Vision` 框架做离线 OCR，对不支持图片的模型同样友好）。
 3. **上下文智能推荐 Bot**：根据前台 App / URL 规则自动预选最匹配的 Bot。
 
-### P3：共享能力管理 UI 与全引擎补齐
+### P3：共享能力管理 UI、全引擎补齐与远程运行时
 1. **共享 MCP / Skills 可视化管理界面**：在 App 内增删共享 MCP、按 Bot 勾选开关。
 2. **补齐 `codex` 与 `hermes` 完整 Adapter**。
 3. **内置轻量 `botdock-mcp`**：提供 `report_result` 工具替代纯文件写入约定，进一步提升结果回传稳定性。
+4. **远程 `herdr-core` Server 支持（远期备忘，优先级低于输入入口）**：
+   - 基于 `herdr-core` 原生的 `ssh <host> hc connect`（JSON-RPC 2.0 / framed stream over SSH/Tailscale），新增 `RemoteHerdrRuntime`。
+   - Context Bundle 与 `result.md` 通过 `herdr-core` `file.*` RPC 或 SSH 同步到远端，使 Mac 端只做极轻的入口与上下文采集，多台设备共享同一套远程 Bots 与记忆。
