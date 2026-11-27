@@ -31,6 +31,12 @@ struct ChatComposerView: View {
         return MentionParser.filter(state.buildMentionCatalog(), query: match.query)
     }
 
+    /// 当前 Bot 正在等待回复的任务
+    private var pendingTask: DispatchTask? {
+        guard let bot else { return nil }
+        return state.tasks.first { $0.botId == bot.id && $0.status.isPending }
+    }
+
     private var canSubmit: Bool {
         guard bot != nil, !state.isDispatching else { return false }
         return !state.draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -127,17 +133,30 @@ struct ChatComposerView: View {
             .padding(.vertical, (Self.fieldHeight - Self.textMinHeight) / 2)
             .padding(.leading, 12)
 
-            Button(action: submit) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: Self.sendButtonSize))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, canSubmit ? Color.accentColor : Color(nsColor: .tertiaryLabelColor))
+            Group {
+                // 等待回复且没有新输入时，发送按钮变为停止
+                if !canSubmit, let pendingTask {
+                    Button { state.cancelTask(pendingTask) } label: {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: Self.sendButtonSize))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.primary)
+                    }
+                    .help("停止等待回复")
+                } else {
+                    Button(action: submit) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: Self.sendButtonSize))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, canSubmit ? Color.accentColor : Color(nsColor: .tertiaryLabelColor))
+                    }
+                    .disabled(!canSubmit)
+                    .help("发送")
+                }
             }
             .buttonStyle(.plain)
-            .disabled(!canSubmit)
             .padding(.trailing, (Self.fieldHeight - Self.sendButtonSize) / 2)
             .padding(.bottom, (Self.fieldHeight - Self.sendButtonSize) / 2)
-            .help("发送")
         }
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.fieldRadius))
     }

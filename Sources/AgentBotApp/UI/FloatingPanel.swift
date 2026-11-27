@@ -108,6 +108,9 @@ final class FloatingPanel: NSPanel {
             defer: false
         )
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // 窗口透明，由 SwiftUI 内容铺一层玻璃（见 QuickEntryView）
+        isOpaque = false
+        backgroundColor = .clear
         isMovableByWindowBackground = true
         hasShadow = true
         hidesOnDeactivate = false
