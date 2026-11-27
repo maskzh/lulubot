@@ -57,6 +57,16 @@ final class AppState {
     /// 当前弹窗展示的最新结果任务
     var activeResultTask: DispatchTask?
     var onPresentResult: ((DispatchTask) -> Void)?
+    /// 统一聊天浮层是否展开展示当前 Bot 的消息记录
+    var isShowingThread: Bool = false
+    /// 聊天浮层每次唤起时递增，驱动输入框聚焦
+    var panelFocusRevision: Int = 0
+
+    /// 当前选中 Bot 最近的对话任务（按时间正序，便于气泡列表从上到下渲染）
+    var currentBotTasks: [DispatchTask] {
+        guard let botId = selectedBot?.id else { return [] }
+        return Array(tasks.filter { $0.botId == botId }.prefix(8).reversed())
+    }
 
     var activeRuntime: any SessionRuntime {
         herdrRuntime.isAvailable() ? herdrRuntime : fallbackRuntime
@@ -159,6 +169,19 @@ final class AppState {
         selectedBotId = bot.id
     }
 
+    /// 更新 Bot 名称、简介或共享技能开关，并同步刷新工作区配置
+    func updateBot(_ bot: Bot) {
+        let adapter = AgentAdapterRegistry.adapter(for: bot.engine)
+        try? adapter.prepareWorkspace(
+            for: bot,
+            sharedMCPs: store.loadSharedMCPs(),
+            sharedSkillsDir: store.sharedSkillsDirURL,
+            fileManager: .default
+        )
+        try? store.upsertBot(bot)
+        reloadFromStore()
+    }
+
     /// 当前开放对话式创建的引擎（目前只聚焦 agy）
     static let creatableEngines: Set<AgentEngine> = [.agy]
 
@@ -218,6 +241,14 @@ final class AppState {
         currentContext = ContextEnvelope(appName: target?.localizedName, bundleIdentifier: target?.bundleIdentifier)
         contextSelection = ContextSelection(includeAppMetadata: target != nil)
         isCapturingContext = true
+    }
+
+    /// 聚焦到指定 Bot 的对话视图（用于结果到达、菜单栏「最近」或设置页发起对话）
+    func focusConversation(for botId: String, task: DispatchTask? = nil) {
+        selectedBotId = botId
+        if let task { activeResultTask = task }
+        isShowingThread = true
+        statusBanner = nil
     }
 
     /// 浮窗呼出时按当前已生效的功能开关采集 L1 上下文（需在浮窗取得 key 之前调用，⌘C 回退才会落在目标 App）
@@ -477,7 +508,7 @@ final class AppState {
 
     // MARK: - 投递与结果处理
 
-    func dispatchDraft(onAccepted: @escaping () -> Void) {
+    func dispatchDraft(dismissAfterAccept: Bool = true, onAccepted: @escaping () -> Void) {
         guard let bot = selectedBot else {
             statusBanner = "请先创建一个 Bot"
             return
@@ -503,9 +534,23 @@ final class AppState {
             )
             let task = try store.writeInboxBundle(for: bot, prompt: effectivePrompt, context: filteredContext)
             draftPrompt = ""
+            // 已投递的附件/截图/选区清空，避免在同一对话浮层继续追问时重复携带上一轮上下文
+            currentContext = ContextEnvelope()
+            contextSelection = ContextSelection(
+                includeAppMetadata: false,
+                includeSelectedText: false,
+                includeBrowserURL: false,
+                includeSelectedFiles: false,
+                includeAXTree: false,
+                includeScreenshot: false,
+                includeAttachments: false
+            )
             isDispatching = false
-            // 立刻收起浮窗，后台异步投递，不阻塞用户当前工作流
-            onAccepted()
+            if dismissAfterAccept {
+                onAccepted()
+            } else {
+                isShowingThread = true
+            }
             deliver(task: task, to: bot, message: adapter.formatDispatchMessage(for: task))
         } catch {
             isDispatching = false

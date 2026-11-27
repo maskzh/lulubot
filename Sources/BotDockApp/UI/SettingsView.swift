@@ -2,29 +2,27 @@ import AppKit
 import BotDockCore
 import SwiftUI
 
-/// 设置窗口：AppKit 标准偏好设置样式（NSTabViewController 工具栏页签）+ SwiftUI 分组表单
-/// 菜单栏应用中 SwiftUI Settings 场景的窗口不会被带到前台，因此由 AppKit 自行管理
+/// 应用设置窗口控制器：遵循 macOS 26/27 系统设置 / Apple Messages 规范
+/// 采用原生 NavigationSplitView + 浮动半透明侧边栏 + 统一工具栏（仅负责应用级设置，Bot 专属设置由 Bot 头像进入独立面板）
 @MainActor
 final class SettingsWindowController {
-    /// 设置页内容尺寸
-    private static let pageSize = CGSize(width: 640, height: 480)
-
     private var window: NSWindow?
-    private var tabs: NSTabViewController?
+    private let navState = SettingsNavigationState()
 
-    func show(state: AppState) {
+    func show(state: AppState, section: SettingsSection? = nil) {
+        if let section {
+            navState.selection = section
+        }
         if window == nil {
-            let tabs = NSTabViewController()
-            tabs.tabStyle = .toolbar
-            addPage(to: tabs, title: "通用", symbol: "gearshape", view: GeneralTab(state: state))
-            addPage(to: tabs, title: "能力", symbol: "square.grid.2x2", view: FeaturesTab(state: state))
-            addPage(to: tabs, title: "Bots", symbol: "person.2", view: BotsTab(state: state))
-            addPage(to: tabs, title: "服务", symbol: "key", view: ServicesTab(state: state))
-            self.tabs = tabs
-            let window = NSWindow(contentViewController: tabs)
-            window.styleMask = [.titled, .closable]
-            window.toolbarStyle = .preference
+            let controller = NSHostingController(rootView: SettingsView(state: state, navState: navState))
+            let window = NSWindow(contentViewController: controller)
+            window.title = "设置"
+            window.level = .floating
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.toolbarStyle = .unified
             window.isReleasedWhenClosed = false
+            window.minSize = NSSize(width: 660, height: 420)
+            window.setContentSize(NSSize(width: 740, height: 500))
             window.center()
             self.window = window
         }
@@ -33,20 +31,92 @@ final class SettingsWindowController {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    /// 切换到指定页签（调试验收用）
+    /// 切换到指定设置分区（调试验收用）
     func selectTab(_ index: Int) {
-        guard let tabs, tabs.tabViewItems.indices.contains(index) else { return }
-        tabs.selectedTabViewItemIndex = index
+        let all = SettingsSection.allCases
+        guard all.indices.contains(index) else { return }
+        navState.selection = all[index]
+    }
+}
+
+enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
+    case general
+    case features
+    case services
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "通用"
+        case .features: return "能力与上下文"
+        case .services: return "外部服务"
+        }
     }
 
-    private func addPage<V: View>(to tabs: NSTabViewController, title: String, symbol: String, view: V) {
-        let controller = NSHostingController(rootView: view.frame(width: Self.pageSize.width, height: Self.pageSize.height))
-        controller.sizingOptions = [.preferredContentSize]
-        controller.title = title
-        let item = NSTabViewItem(viewController: controller)
-        item.label = title
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        tabs.addTabViewItem(item)
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .features: return "sparkles"
+        case .services: return "key.fill"
+        }
+    }
+
+    var badgeColor: Color {
+        switch self {
+        case .general: return .gray
+        case .features: return .blue
+        case .services: return .orange
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class SettingsNavigationState {
+    var selection: SettingsSection = .general
+}
+
+/// 应用级设置主视图（macOS 26/27 NavigationSplitView 侧边栏 + 分组 Form）
+struct SettingsView: View {
+    @Bindable var state: AppState
+    @Bindable var navState: SettingsNavigationState
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: Binding<SettingsSection?>(
+                get: { navState.selection },
+                set: { if let v = $0 { navState.selection = v } }
+            )) {
+                Section("BotDock") {
+                    ForEach(SettingsSection.allCases) { section in
+                        Label {
+                            Text(section.title)
+                        } icon: {
+                            SettingsIconBadge(symbol: section.symbol, color: section.badgeColor)
+                        }
+                        .tag(section)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 185, ideal: 210, max: 240)
+        } detail: {
+            Group {
+                switch navState.selection {
+                case .general:
+                    GeneralTab(state: state)
+                case .features:
+                    FeaturesTab(state: state)
+                case .services:
+                    ServicesTab(state: state)
+                }
+            }
+            .navigationTitle(navState.selection.title)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onAppear { state.permissions.beginMonitoring() }
+        .onDisappear { state.permissions.endMonitoring() }
     }
 }
 
@@ -81,20 +151,23 @@ private struct GeneralTab: View {
     var body: some View {
         Form {
             Section("快捷键") {
-                LabeledContent("唤起输入浮层", value: "⌥ Space")
+                LabeledContent("唤起聊天与快速输入", value: "⌥ Space")
             }
             Section("运行时") {
                 LabeledContent("herdr-core", value: runtimeText)
             }
-            Section("系统权限") {
+            Section {
                 ForEach(SystemPermission.allCases) { permission in
                     PermissionRow(permission: permission, permissions: state.permissions)
                 }
+            } header: {
+                Text("系统权限")
+            } footer: {
+                Text("若已在系统设置中打开「辅助功能」仍显示未授权，点击该行「重置」清除旧签名缓存后重新勾选即可。")
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .onAppear { state.permissions.beginMonitoring() }
-        .onDisappear { state.permissions.endMonitoring() }
     }
 
     private var runtimeText: String {
@@ -105,7 +178,7 @@ private struct GeneralTab: View {
     }
 }
 
-// MARK: - 能力
+// MARK: - 能力与上下文
 
 private struct FeaturesTab: View {
     @Bindable var state: AppState
@@ -113,14 +186,24 @@ private struct FeaturesTab: View {
     var body: some View {
         let f = state.effectiveFeatures
         Form {
-            let missing = SystemPermission.allCases.filter { $0 != .automation && $0 != .microphone && !state.permissions.isGranted($0) }
+            let missing = SystemPermission.allCases.filter {
+                $0 != .automation && $0 != .microphone && !state.permissions.isGranted($0)
+            }
             if !missing.isEmpty {
-                Section {
+                Section("需要系统权限") {
                     ForEach(missing) { permission in
                         LabeledContent {
-                            Button("授权") { state.permissions.request(permission) }
+                            HStack(spacing: 6) {
+                                if permission == .accessibility || state.permissions.requested.contains(permission) {
+                                    Button("重置") { state.permissions.resetAndRequest(permission) }
+                                        .help("系统设置已打开但未生效时，清除旧签名记录后重新授权")
+                                }
+                                Button("授权") { state.permissions.request(permission) }
+                                    .buttonStyle(.borderedProminent)
+                            }
                         } label: {
                             Label("未授予「\(permission.title)」", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
                             Text("依赖它的能力已自动关闭，授权后自动恢复")
                         }
                     }
@@ -172,103 +255,7 @@ private struct FeaturesTab: View {
     }
 }
 
-// MARK: - Bots
-
-private struct BotsTab: View {
-    @Bindable var state: AppState
-    @State private var selectedId: String?
-    @State private var pendingDelete: Bot?
-
-    var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                List(state.bots, selection: $selectedId) { bot in
-                    Label {
-                        Text(bot.name)
-                    } icon: {
-                        BotAvatar(bot: bot, size: 18)
-                    }
-                    .tag(bot.id)
-                }
-                .listStyle(.sidebar)
-                Divider()
-                HStack {
-                    Menu {
-                        NewBotMenuItems(state: state)
-                    } label: {
-                        Label("新建 Bot", systemImage: "plus")
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.borderless)
-                    .labelStyle(.iconOnly)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("新建 Bot")
-                    Spacer()
-                }
-                .padding(8)
-            }
-            .frame(width: 200)
-
-            Divider()
-
-            if let bot = state.bots.first(where: { $0.id == selectedId }) ?? state.bots.first {
-                detail(bot)
-            } else {
-                ContentUnavailableView("还没有 Bot", systemImage: "person.2", description: Text("点击左下角 + 选择一个 Agent，Bot 会通过对话完成创建"))
-            }
-        }
-        .task {
-            if selectedId == nil { selectedId = state.bots.first?.id }
-            await state.refreshBotStates()
-        }
-        .confirmationDialog(
-            "删除 Bot「\(pendingDelete?.name ?? "")」？",
-            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
-        ) {
-            Button("删除", role: .destructive) {
-                if let bot = pendingDelete { state.deleteBot(bot) }
-                pendingDelete = nil
-            }
-        } message: {
-            Text("只移除 BotDock 中的记录，工作目录保留在磁盘上。")
-        }
-    }
-
-    private func detail(_ bot: Bot) -> some View {
-        Form {
-            Section {
-                LabeledContent {
-                    HStack {
-                        Button("打开终端", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                            .help("在终端中接管会话")
-                        Button("在 Finder 中显示", systemImage: "folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
-                        }
-                        .help("在 Finder 中显示工作目录")
-                        Button("删除", systemImage: "trash", role: .destructive) { pendingDelete = bot }
-                            .help("删除")
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                } label: {
-                    Text(bot.name)
-                    Text(bot.summary ?? (bot.isOnboarding ? "正在对话引导创建…" : bot.engine.displayName))
-                }
-            }
-            Section {
-                LabeledContent("Agent", value: bot.engine.displayName)
-                LabeledContent("状态", value: (state.botStates[bot.id] ?? .offline).title)
-                LabeledContent("工作目录", value: bot.workspacePath)
-                LabeledContent("记忆空间", value: bot.memoryNamespace)
-                LabeledContent("会话", value: bot.herdrSessionName)
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-// MARK: - 服务
+// MARK: - 外部服务
 
 private struct ServicesTab: View {
     @Bindable var state: AppState

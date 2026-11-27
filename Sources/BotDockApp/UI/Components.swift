@@ -1,8 +1,8 @@
 import BotDockCore
 import SwiftUI
 
-/// 浮层圆角（与系统 Liquid Glass 浮层一致）
-let floatingCornerRadius: CGFloat = 18
+/// 浮层圆角（遵循 macOS 26/27 Liquid Glass 同心圆角规范）
+let floatingCornerRadius: CGFloat = 24
 
 extension View {
     /// 浮层外观：系统 Liquid Glass
@@ -11,10 +11,24 @@ extension View {
     }
 }
 
+/// macOS 系统设置风格的彩色圆角图标徽章（用于侧边栏）
+struct SettingsIconBadge: View {
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 22, height: 22)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
 /// Bot 头像：按 id 取稳定配色，显示名字首字；引导创建中显示 sparkles
 struct BotAvatar: View {
     let bot: Bot
-    var size: CGFloat = 22
+    var size: CGFloat = 24
 
     /// 头像候选配色
     private static let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .indigo, .green]
@@ -31,7 +45,7 @@ struct BotAvatar: View {
                     Text(String(bot.name.prefix(1)).uppercased())
                 }
             }
-            .font(.system(size: size * 0.5, weight: .semibold))
+            .font(.system(size: size * 0.46, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
     }
@@ -52,7 +66,7 @@ extension BotRuntimeState {
         case .idle: return .green
         case .working: return .blue
         case .blocked: return .orange
-        case .offline: return .gray
+        case .offline: return .secondary
         }
     }
 }
