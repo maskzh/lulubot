@@ -5,6 +5,8 @@ public final class BotStore: @unchecked Sendable {
     private static let defaultRootFolderName = ".agentbot"
     public static let builtinInboxSkillName = "agentbot-inbox"
     private static let maxPersistedTasks = 200
+    /// 自定义数据目录的环境变量
+    public static let homeEnvName = "AGENTBOT_HOME"
     /// 跨进程（App 与 agentbot-mcp）数据变更通知
     public static let changedNotificationName = "com.maskzh.AgentBot.storeChanged"
 
@@ -18,8 +20,9 @@ public final class BotStore: @unchecked Sendable {
     /// Bot 图片头像目录
     public let avatarsDirURL: URL
     public let tasksFileURL: URL
+    /// 待作答的 ask_user 问卷
+    public let questionsFileURL: URL
     public let featureSettingsFileURL: URL
-    public let deepSeekConfigFileURL: URL
     public let sharedDirURL: URL
     public let sharedMCPsFileURL: URL
     public let sharedSkillsDirURL: URL
@@ -32,7 +35,7 @@ public final class BotStore: @unchecked Sendable {
     public init(rootURL: URL? = nil, fileManager: FileManager = .default) {
         self.fileManager = fileManager
         // AGENTBOT_HOME 用于开发验收时隔离真实数据
-        let envRoot = ProcessInfo.processInfo.environment["AGENTBOT_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let envRoot = ProcessInfo.processInfo.environment[Self.homeEnvName].map { URL(fileURLWithPath: $0, isDirectory: true) }
         let resolvedRoot = rootURL
             ?? envRoot
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(Self.defaultRootFolderName, isDirectory: true)
@@ -43,8 +46,8 @@ public final class BotStore: @unchecked Sendable {
         self.memoryDatabaseURL = resolvedRoot.appendingPathComponent("memory.db")
         self.avatarsDirURL = resolvedRoot.appendingPathComponent("avatars", isDirectory: true)
         self.tasksFileURL = resolvedRoot.appendingPathComponent("tasks.json")
+        self.questionsFileURL = resolvedRoot.appendingPathComponent("questions.json")
         self.featureSettingsFileURL = resolvedRoot.appendingPathComponent("features.json")
-        self.deepSeekConfigFileURL = resolvedRoot.appendingPathComponent("deepseek.json")
         self.sharedDirURL = resolvedRoot.appendingPathComponent("shared", isDirectory: true)
         self.sharedMCPsFileURL = sharedDirURL.appendingPathComponent("mcps.json")
         self.sharedSkillsDirURL = sharedDirURL.appendingPathComponent("skills", isDirectory: true)
@@ -110,8 +113,8 @@ public final class BotStore: @unchecked Sendable {
 
             当你收到以 `[agentbot-inbox]` 开头的消息时：
             1. 读取消息中指定的 `context.json` 获取前台 App、窗口标题、选中文本与附件列表。
-            2. 如果同目录存在 `screenshot.png` 或 `ocr.txt`，结合截图与本地 OCR 文本理解界面视觉内容。
-            3. 完成处理后，调用 agentbot MCP 的 `reply` 工具回传面向用户的最终简明结论（纯 Markdown，不包含过程日志）；没有该工具时写入消息中指定的 `result.md`。
+            2. 如果同目录存在 `screenshot.png`，直接查看截图理解界面内容。
+            3. 完成处理后，调用 agentbot MCP 的 `reply` 工具回传面向用户的最终简明结论（纯 Markdown，不包含过程日志）。
             """
             try skillContent.write(to: builtinSkillFile, atomically: true, encoding: .utf8)
         }
@@ -210,20 +213,6 @@ public final class BotStore: @unchecked Sendable {
         try writeJSON(settings, to: featureSettingsFileURL)
     }
 
-    public func loadDeepSeekConfig() -> DeepSeekToolsConfig {
-        if let envKey = ProcessInfo.processInfo.environment[DeepSeekToolsConfig.apiKeyEnvName],
-           !envKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let envBase = ProcessInfo.processInfo.environment["DEEPSEEK_BASE_URL"] ?? DeepSeekToolsConfig.defaultBaseURL
-            return DeepSeekToolsConfig(apiKey: envKey, baseURL: envBase)
-        }
-        return readJSON(DeepSeekToolsConfig.self, from: deepSeekConfigFileURL, default: DeepSeekToolsConfig())
-    }
-
-    public func saveDeepSeekConfig(_ config: DeepSeekToolsConfig) throws {
-        try bootstrap()
-        try writeJSON(config, to: deepSeekConfigFileURL)
-    }
-
     public func listSharedSkills() -> [String] {
         listSubdirectories(in: sharedSkillsDirURL)
     }
@@ -283,11 +272,6 @@ public final class BotStore: @unchecked Sendable {
             persistedContext.screenshotTempPath = dest.path
         }
 
-        if let ocrText = context.screenshotOCRText, !ocrText.isEmpty {
-            try ocrText.write(to: inboxDir.appendingPathComponent("ocr.txt"), atomically: true, encoding: .utf8)
-            persistedContext.screenshotOCRText = "ocr.txt"
-        }
-
         if !context.attachments.isEmpty {
             let attachmentsDir = inboxDir.appendingPathComponent("attachments", isDirectory: true)
             persistedContext.attachments = try context.attachments.map { item in
@@ -327,6 +311,30 @@ public final class BotStore: @unchecked Sendable {
             try fileManager.removeItem(at: destination)
         }
         try fileManager.copyItem(at: source, to: destination)
+    }
+
+    // MARK: - ask_user 问卷
+
+    public func loadQuestions() -> [BotQuestion] {
+        readJSON([BotQuestion].self, from: questionsFileURL, default: [])
+    }
+
+    public func addQuestion(_ question: BotQuestion) throws {
+        try bootstrap()
+        try withLock { try writeJSON(loadQuestions() + [question], to: questionsFileURL) }
+    }
+
+    public func answerQuestion(id: String, answers: [[String]]) throws {
+        try withLock {
+            var questions = loadQuestions()
+            guard let index = questions.firstIndex(where: { $0.id == id }) else { return }
+            questions[index].answers = answers
+            try writeJSON(questions, to: questionsFileURL)
+        }
+    }
+
+    public func removeQuestion(id: String) throws {
+        try withLock { try writeJSON(loadQuestions().filter { $0.id != id }, to: questionsFileURL) }
     }
 
     public func loadTasks() -> [DispatchTask] {

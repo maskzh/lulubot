@@ -1,16 +1,14 @@
 import AppKit
 import AgentBotCore
 import Foundation
-import Vision
 
 /// 统一负责桌面上下文输入与回写：
 /// 1. 选区采集（AX + 无感 ⌘C 回退）
-/// 2. 交互式框选截图 + OCR（DeepSeek 优先，Apple Vision 本地兜底）
+/// 2. 交互式框选截图
 /// 3. 剪贴板与拖放文件解析
 /// 4. 结果粘贴回原窗口 & 打开终端接管会话
 @MainActor
 final class ContextCaptureService {
-    private static let recognitionLanguages = ["zh-Hans", "en-US"]
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff"]
 
     private let axCapturer = AccessibilityCapturer()
@@ -65,12 +63,9 @@ final class ContextCaptureService {
         )
     }
 
-    // MARK: - 2. 框选截图 + OCR
+    // MARK: - 2. 框选截图（图片直接交给 Agent）
 
-    func captureInteractiveRegionWithOCR(
-        deepSeekConfig: DeepSeekToolsConfig,
-        features: EffectiveFeatures
-    ) async -> (path: String, ocrText: String?)? {
+    func captureInteractiveRegion() async -> String? {
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("agentbot-region-\(UUID().uuidString.prefix(8)).png")
         do {
@@ -82,45 +77,13 @@ final class ContextCaptureService {
         } catch {
             return nil
         }
-        guard FileManager.default.fileExists(atPath: tempURL.path) else { return nil }
-        let ocr = await recognizeOCR(imagePath: tempURL.path, deepSeekConfig: deepSeekConfig, features: features)
-        return (tempURL.path, ocr)
-    }
-
-    func recognizeOCR(
-        imagePath: String,
-        deepSeekConfig: DeepSeekToolsConfig,
-        features: EffectiveFeatures
-    ) async -> String? {
-        if features.deepSeekOCR.isActive, deepSeekConfig.isConfigured {
-            let client = DeepSeekToolsClient(config: deepSeekConfig)
-            if let text = try? await client.recognizeOCR(fileURL: URL(fileURLWithPath: imagePath)),
-               !text.isEmpty {
-                return text
-            }
-        }
-        guard features.localVisionOCR.isActive else { return nil }
-        let imageURL = URL(fileURLWithPath: imagePath)
-        let langs = Self.recognitionLanguages
-        return await Task.detached(priority: .userInitiated) {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = langs
-            request.usesLanguageCorrection = true
-            let handler = VNImageRequestHandler(url: imageURL, options: [:])
-            try? handler.perform([request])
-            let joined = (request.results ?? [])
-                .compactMap { $0.topCandidates(1).first?.string }
-                .joined(separator: "\n")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return joined.isEmpty ? nil : joined
-        }.value
+        return FileManager.default.fileExists(atPath: tempURL.path) ? tempURL.path : nil
     }
 
     // MARK: - 3. 剪贴板与拖放文件解析
 
     enum ClipboardReadResult {
-        case items([ContextAttachment], imagePathForOCR: String?)
+        case items([ContextAttachment])
         case empty
         case failure(String)
     }
@@ -130,7 +93,7 @@ final class ContextCaptureService {
 
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
-            return .items(attachments(from: urls), imagePathForOCR: nil)
+            return .items(attachments(from: urls))
         }
 
         if let image = NSImage(pasteboard: pb),
@@ -147,7 +110,7 @@ final class ContextCaptureService {
                     pathOrURL: tempURL.path,
                     isTemporary: true
                 )
-                return .items([item], imagePathForOCR: tempURL.path)
+                return .items([item])
             } catch {
                 return .failure("保存剪贴板图片失败：\(error.localizedDescription)")
             }
@@ -166,7 +129,7 @@ final class ContextCaptureService {
                     pathOrURL: tempURL.path,
                     isTemporary: true
                 )
-                return .items([item], imagePathForOCR: nil)
+                return .items([item])
             } catch {
                 return .failure("读取剪贴板文字失败：\(error.localizedDescription)")
             }

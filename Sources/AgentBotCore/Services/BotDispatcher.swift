@@ -41,7 +41,11 @@ public struct BotDispatcher: Sendable {
         guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
         guard agent.isInstalled else { throw DispatchError.agentNotInstalled(agent.name) }
         try prepareWorkspace(for: bot)
-        try await runtime.ensureSession(for: bot, command: agent.launchCommand(for: bot, helpers: helpers))
+        try await runtime.ensureSession(
+            for: bot,
+            command: agent.launchCommand(for: bot, helpers: helpers),
+            trustPrompt: agent.startupTrustPrompt
+        )
         try await runtime.dispatch(to: bot, message: WorkspaceProvisioner.formatDispatchMessage(for: task))
         if !bot.hasConversation, var latest = store.loadBots().first(where: { $0.id == bot.id }) {
             latest.hasConversation = true

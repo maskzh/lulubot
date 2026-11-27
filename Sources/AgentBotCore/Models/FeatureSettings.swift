@@ -1,28 +1,26 @@
 import Foundation
 
-/// 用户功能开关（仅保留真实在用的核心能力，兼容旧版 features.json 解码）
+/// 用户功能开关与唤起快捷键（features.json；缺失的字段取默认值）
 public struct FeatureSettings: Codable, Equatable, Sendable {
     public var enableSelectionCapture: Bool
     public var enableClipboardFallback: Bool
     public var enableScreenshot: Bool
     public var enableAttachments: Bool
-    public var enableLocalVisionOCR: Bool
-    public var enableDeepSeekOCR: Bool
+    /// 唤起对话浮窗的全局快捷键；为空时使用默认 ⌥Space
+    public var quickEntryHotKey: HotKeyCombo?
 
     public init(
         enableSelectionCapture: Bool = true,
         enableClipboardFallback: Bool = true,
         enableScreenshot: Bool = true,
         enableAttachments: Bool = true,
-        enableLocalVisionOCR: Bool = true,
-        enableDeepSeekOCR: Bool = true
+        quickEntryHotKey: HotKeyCombo? = nil
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableClipboardFallback = enableClipboardFallback
         self.enableScreenshot = enableScreenshot
         self.enableAttachments = enableAttachments
-        self.enableLocalVisionOCR = enableLocalVisionOCR
-        self.enableDeepSeekOCR = enableDeepSeekOCR
+        self.quickEntryHotKey = quickEntryHotKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -31,8 +29,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableClipboardFallback = try c.decodeIfPresent(Bool.self, forKey: .enableClipboardFallback) ?? true
         enableScreenshot = try c.decodeIfPresent(Bool.self, forKey: .enableScreenshot) ?? true
         enableAttachments = try c.decodeIfPresent(Bool.self, forKey: .enableAttachments) ?? true
-        enableLocalVisionOCR = try c.decodeIfPresent(Bool.self, forKey: .enableLocalVisionOCR) ?? true
-        enableDeepSeekOCR = try c.decodeIfPresent(Bool.self, forKey: .enableDeepSeekOCR) ?? true
+        quickEntryHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .quickEntryHotKey)
     }
 }
 
@@ -53,7 +50,7 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
     public var purpose: String {
         switch self {
         case .accessibility: return "读取当前前台 App 选中的文字"
-        case .screenRecording: return "框选屏幕截图并进行 OCR 识别"
+        case .screenRecording: return "框选屏幕截图交给 Agent"
         }
     }
 
@@ -81,16 +78,13 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
 
 /// 功能生效前提条件快照
 public struct FeaturePrerequisites: Equatable, Sendable {
-    public var hasDeepSeekAPIKey: Bool
     public var hasAccessibilityPermission: Bool
     public var hasScreenRecordingPermission: Bool
 
     public init(
-        hasDeepSeekAPIKey: Bool,
         hasAccessibilityPermission: Bool,
         hasScreenRecordingPermission: Bool
     ) {
-        self.hasDeepSeekAPIKey = hasDeepSeekAPIKey
         self.hasAccessibilityPermission = hasAccessibilityPermission
         self.hasScreenRecordingPermission = hasScreenRecordingPermission
     }
@@ -122,8 +116,6 @@ public struct EffectiveFeatures: Equatable, Sendable {
     public let clipboardFallback: FeatureStatus
     public let screenshot: FeatureStatus
     public let attachments: FeatureStatus
-    public let localVisionOCR: FeatureStatus
-    public let deepSeekOCR: FeatureStatus
 
     public static func evaluate(
         settings: FeatureSettings,
@@ -143,15 +135,12 @@ public struct EffectiveFeatures: Equatable, Sendable {
 
         let axReason = "未授予「辅助功能」权限"
         let screenReason = "未授予「屏幕录制」权限"
-        let deepSeekReason = "未配置 DeepSeek API Key"
 
         return EffectiveFeatures(
             selectionCapture: gate(settings.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             clipboardFallback: gate(settings.enableSelectionCapture && settings.enableClipboardFallback, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             screenshot: gate(settings.enableScreenshot, ready: prerequisites.hasScreenRecordingPermission, reason: screenReason, permission: .screenRecording),
-            attachments: FeatureStatus(isAvailable: true, isActive: settings.enableAttachments),
-            localVisionOCR: FeatureStatus(isAvailable: true, isActive: settings.enableLocalVisionOCR),
-            deepSeekOCR: gate(settings.enableDeepSeekOCR, ready: prerequisites.hasDeepSeekAPIKey, reason: deepSeekReason)
+            attachments: FeatureStatus(isAvailable: true, isActive: settings.enableAttachments)
         )
     }
 

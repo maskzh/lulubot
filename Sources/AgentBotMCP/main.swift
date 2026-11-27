@@ -52,10 +52,57 @@ default:
         ),
         MCPTool(
             name: "update_profile",
-            description: "更新你自己的名字、一句话简介或头像。头像可以是一个 emoji，也可以是图片文件的绝对路径（png/jpg，≤2 MB）。只传需要修改的字段。",
-            properties: ["name": string, "summary": string, "avatar": string],
+            description: "更新你自己的名字、一句话简介、头像或角色设定。头像可以是一个 emoji，也可以是图片文件的绝对路径（png/jpg，≤2 MB）；instructions 是你的长期角色设定，会整体替换原设定。只传需要修改的字段。",
+            properties: ["name": string, "summary": string, "avatar": string, "instructions": string],
             required: [],
-            handler: { try collab.updateProfile(name: text($0, "name"), summary: text($0, "summary"), avatar: text($0, "avatar")) }
+            handler: {
+                try collab.updateProfile(
+                    name: text($0, "name"),
+                    summary: text($0, "summary"),
+                    avatar: text($0, "avatar"),
+                    instructions: text($0, "instructions")
+                )
+            }
+        ),
+        MCPTool(
+            name: "ask_user",
+            description: "需要用户做决定或补充信息时向用户提问（替代你自带的提问工具）。问题会显示在 AgentBot 对话中，可提供选项（用户也可以自由输入）；调用会等待用户作答后返回答案。一次可问多个相关问题。",
+            properties: [
+                "questions": [
+                    "type": "array",
+                    "items": [
+                        "type": "object",
+                        "properties": [
+                            "question": ["type": "string", "description": "完整的问题"],
+                            "header": ["type": "string", "description": "很短的标签，如「频道」"],
+                            "options": [
+                                "type": "array",
+                                "description": "2–4 个可选项",
+                                "items": [
+                                    "type": "object",
+                                    "properties": ["label": ["type": "string"], "description": ["type": "string"]],
+                                    "required": ["label"]
+                                ]
+                            ],
+                            "multiSelect": ["type": "boolean", "description": "是否可多选"]
+                        ],
+                        "required": ["question"]
+                    ]
+                ]
+            ],
+            required: ["questions"],
+            handler: { args in
+                let raw = args["questions"] as? [[String: Any]] ?? []
+                let items = raw.compactMap { item -> BotQuestion.Item? in
+                    guard let question = (item["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty else { return nil }
+                    let options = (item["options"] as? [[String: Any]] ?? []).compactMap { option -> BotQuestion.Option? in
+                        guard let label = option["label"] as? String, !label.isEmpty else { return nil }
+                        return BotQuestion.Option(label: label, description: option["description"] as? String)
+                    }
+                    return BotQuestion.Item(question: question, header: item["header"] as? String, options: options, multiSelect: item["multiSelect"] as? Bool ?? false)
+                }
+                return try await collab.askUser(items: items)
+            }
         ),
         MCPTool(
             name: "list_bots",

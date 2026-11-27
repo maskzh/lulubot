@@ -2,12 +2,19 @@ import Foundation
 
 public extension String {
     /// 生成安全的文件目录 / 会话名 slug
+    /// 生成 herdr 终端名、目录名可用的 slug：中文转拼音，只保留 a-z 0-9 -，最长 maxSlugLength
     func agentBotSlug(fallback: String) -> String {
-        let slug = lowercased()
-            .replacingOccurrences(of: " ", with: "-")
-            .filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        let latin = (applyingTransform(.toLatin, reverse: false) ?? self)
+            .applyingTransform(.stripDiacritics, reverse: false) ?? self
+        let words = latin.lowercased()
+            .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        let slug = String(words.joined(separator: "-").prefix(String.maxSlugLength))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         return slug.isEmpty ? fallback : slug
     }
+
+    /// slug 最大长度：herdr 终端名上限 32，预留 "bot-" 前缀与重名序号
+    static let maxSlugLength = 24
 }
 
 /// Bot 运行状态（对齐 herdr-core / OSC 7501 状态语义）
@@ -89,6 +96,24 @@ public struct SharedMCPServer: Codable, Equatable, Sendable, Identifiable {
         self.args = args
         self.env = env
         self.enabledByDefault = enabledByDefault
+    }
+}
+
+/// 全局快捷键：Carbon 虚拟键码 + 修饰键掩码，附录制时生成的显示文本（如「⌃⌥W」）
+public struct HotKeyCombo: Codable, Hashable, Sendable {
+    public var keyCode: UInt32
+    public var modifiers: UInt32
+    public var display: String
+
+    public init(keyCode: UInt32, modifiers: UInt32, display: String) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+        self.display = display
+    }
+
+    /// 是否与另一组按键相同（忽略显示文本）
+    public func conflicts(with other: HotKeyCombo) -> Bool {
+        keyCode == other.keyCode && modifiers == other.modifiers
     }
 }
 

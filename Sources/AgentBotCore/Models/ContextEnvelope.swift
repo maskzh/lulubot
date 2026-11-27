@@ -30,7 +30,7 @@ public struct ContextAttachment: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// 从 macOS 系统采集到的精简结构化上下文信封（聚焦三大核心输入：选中文字、框选截图+OCR、剪贴板/拖放附件）
+/// 从 macOS 系统采集到的精简结构化上下文信封（聚焦三大核心输入：选中文字、框选截图、剪贴板/拖放附件）
 /// 本结构即是待发送状态本身，移除原先冗余易失步的 ContextSelection
 public struct ContextEnvelope: Codable, Equatable, Sendable {
     public var capturedAt: Date
@@ -39,7 +39,6 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
     public var windowTitle: String?
     public var selectedText: String?
     public var screenshotTempPath: String?
-    public var screenshotOCRText: String?
     public var attachments: [ContextAttachment]
 
     public init(
@@ -49,7 +48,6 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
         windowTitle: String? = nil,
         selectedText: String? = nil,
         screenshotTempPath: String? = nil,
-        screenshotOCRText: String? = nil,
         attachments: [ContextAttachment] = []
     ) {
         self.capturedAt = capturedAt
@@ -58,7 +56,6 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
         self.windowTitle = windowTitle
         self.selectedText = selectedText
         self.screenshotTempPath = screenshotTempPath
-        self.screenshotOCRText = screenshotOCRText
         self.attachments = attachments
     }
 
@@ -66,7 +63,6 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
     public var hasPayload: Bool {
         !(selectedText?.isEmpty ?? true)
             || screenshotTempPath != nil
-            || !(screenshotOCRText?.isEmpty ?? true)
             || !attachments.isEmpty
     }
 
@@ -79,6 +75,5 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
 
     public mutating func clearScreenshot() {
         screenshotTempPath = nil
-        screenshotOCRText = nil
     }
 }

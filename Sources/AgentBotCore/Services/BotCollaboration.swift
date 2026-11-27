@@ -73,8 +73,8 @@ public struct BotCollaboration: Sendable {
             || (first.properties.isEmoji && character.unicodeScalars.count > 1)
     }
 
-    /// 更新自己的名字、简介、头像（emoji 或图片文件路径）
-    public func updateProfile(name: String?, summary: String?, avatar: String?) throws -> String {
+    /// 更新自己的名字、简介、头像（emoji 或图片文件路径）与角色设定
+    public func updateProfile(name: String?, summary: String?, avatar: String?, instructions: String? = nil) throws -> String {
         guard var bot = store.loadBots().first(where: { $0.id == caller.id }) else { throw Failure.botNotFound(caller.name) }
         if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             guard !store.loadBots().contains(where: { $0.name == name && $0.id != bot.id }) else {
@@ -90,6 +90,9 @@ public struct BotCollaboration: Sendable {
             bot.avatar = try storeAvatar(avatar, for: bot)
         }
         try store.upsertBot(bot)
+        if let instructions, let agent = store.agent(for: bot) {
+            try WorkspaceProvisioner.writeCustomInstructions(instructions, for: bot, agent: agent)
+        }
         try dispatcher.prepareWorkspace(for: bot)
         BotStore.postChanged()
         return "已更新：\(bot.name)\(bot.summary.map { " — \($0)" } ?? "")"
@@ -113,6 +116,42 @@ public struct BotCollaboration: Sendable {
         let destination = store.avatarsDirURL.appendingPathComponent("\(bot.id)-\(Int(Date().timeIntervalSince1970)).\(ext)")
         try FileManager.default.copyItem(at: source, to: destination)
         return destination.path
+    }
+
+    /// ask_user 等待用户作答的最长时间
+    public static let askUserTimeout: Duration = .seconds(30 * 60)
+    /// ask_user 检查是否已作答的间隔
+    public static let askUserPollInterval: Duration = .milliseconds(500)
+
+    /// 向用户提问并等待作答：问卷显示在 AgentBot 对话中，作答后返回给 Agent
+    public func askUser(
+        items: [BotQuestion.Item],
+        pollInterval: Duration = Self.askUserPollInterval,
+        timeout: Duration = Self.askUserTimeout
+    ) async throws -> String {
+        guard !items.isEmpty, items.allSatisfy({ !$0.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            throw Failure.invalid("至少需要一个问题")
+        }
+        let question = BotQuestion(botId: caller.id, items: items)
+        try store.addQuestion(question)
+        BotStore.postChanged()
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: pollInterval)
+            guard let current = store.loadQuestions().first(where: { $0.id == question.id }) else {
+                return "用户没有回答，关闭了这个问题。请按你的判断继续，或换个方式再问。"
+            }
+            if let answers = current.answers {
+                try? store.removeQuestion(id: question.id)
+                BotStore.postChanged()
+                return zip(items, answers).enumerated().map { index, pair in
+                    "\(index + 1). \(pair.0.question)\n回答：\(pair.1.isEmpty ? "（未选择）" : pair.1.joined(separator: "、"))"
+                }.joined(separator: "\n")
+            }
+        }
+        try? store.removeQuestion(id: question.id)
+        BotStore.postChanged()
+        return "用户没有回答（已超时）。请按你的判断继续。"
     }
 
     /// 回传某个任务的最终结论（写入该任务的 result.md，由 AgentBot 展示给用户）

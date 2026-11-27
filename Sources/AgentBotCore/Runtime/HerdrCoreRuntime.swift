@@ -36,6 +36,12 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     private static let sessionReadyPollMillis: UInt64 = 300
     /// 不上报状态的程序（如 Codex）只能估计启动时间
     private static let unreportedStartupWaitSeconds: TimeInterval = 4
+    /// 代为确认信任提示的最多次数
+    private static let trustPromptMaxAttempts = 3
+    /// 信任提示出现后等待其可接受输入的时间
+    private static let trustPromptSettleMillis: UInt64 = 1200
+    /// 终端仍在启动时投递的最长重试时间
+    private static let startingRetrySeconds: TimeInterval = 30
 
     private let bundledHCPath: String?
     private let hcCandidatePaths: [String]?
@@ -69,8 +75,8 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
 
     // MARK: - 会话
 
-    /// 确保 Bot 的 Agent 在终端中运行（目录信任已由启动参数或配置预先处理）
-    public func ensureSession(for bot: Bot, command: [String]) async throws {
+    /// 确保 Bot 的 Agent 在终端中运行；Agent 启动时上报目录信任确认的，代为确认（见 ExternalAgent.startupTrustPrompt）
+    public func ensureSession(for bot: Bot, command: [String], trustPrompt: StartupTrustPrompt? = nil) async throws {
         if await queryStatus(for: bot).state != .offline { return }
         guard !command.isEmpty else { throw RuntimeExecutionError.binaryNotFound("agent") }
         // 上次结束的同名终端会占用名字，先移除
@@ -80,15 +86,28 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
             "--no-parent", "--label", Self.terminalLabel, "--"
         ] + command
         try runHC(args, cwd: bot.workspacePath)
-        await waitUntilReady(for: bot)
+        await waitUntilReady(for: bot, trustPrompt: trustPrompt)
     }
 
     public func dispatch(to bot: Bot, message: String) async throws {
         do {
-            try runHC(["send", bot.herdrSessionName, message], cwd: bot.workspacePath)
+            try await runHCWhenSettled(["send", bot.herdrSessionName, message], cwd: bot.workspacePath)
         } catch {
             // 正在等待用户处理（提问 / 授权 / 登录），交给界面上的处理卡片
             throw Self.isBlockedError(error) ? RuntimeExecutionError.sessionBlocked(bot.name) : error
+        }
+    }
+
+    /// herdr 在终端输出稳定前拒绝输入（Agent 刚启动时）：稍后重试，超时后抛出原错误
+    private func runHCWhenSettled(_ arguments: [String], cwd: String?) async throws {
+        let deadline = Date().addingTimeInterval(Self.startingRetrySeconds)
+        while true {
+            do {
+                try runHC(arguments, cwd: cwd)
+                return
+            } catch where Self.isStillStartingError(error) && Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))
+            }
         }
     }
 
@@ -196,6 +215,13 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         return detail.contains("\"kind\":\"blocked\"") || detail.contains("is blocked")
     }
 
+    static func isStillStartingError(_ error: Error) -> Bool {
+        guard case .commandFailed(_, _, let detail) = error as? RuntimeExecutionError else {
+            return false
+        }
+        return detail.contains("is still starting")
+    }
+
     static func isBuildMismatchError(_ error: Error) -> Bool {
         guard case .commandFailed(_, _, let detail) = error as? RuntimeExecutionError else {
             return false
@@ -207,15 +233,29 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     // MARK: - 内部
 
     /// 等到 Agent 上报 idle / blocked 或退出；不上报状态的程序等满时限
-    private func waitUntilReady(for bot: Bot) async {
+    private func waitUntilReady(for bot: Bot, trustPrompt: StartupTrustPrompt?) async {
         let deadline = Date().addingTimeInterval(Self.sessionReadyWaitSeconds)
+        var trustAttempts = 0
+        var unreportedSince: Date?
         while Date() < deadline {
-            switch await queryStatus(for: bot).state {
-            case .idle, .blocked, .offline:
+            let status = await queryStatus(for: bot)
+            if status.state != .running { unreportedSince = nil }
+            switch status.state {
+            case .blocked:
+                // 只认 Agent 自己上报的信任提示；提示刚出现时可能还不接受输入，按键被丢弃则稍后重试
+                guard let trustPrompt, trustAttempts < Self.trustPromptMaxAttempts,
+                      status.blocked?.message?.localizedCaseInsensitiveContains(trustPrompt.message) == true else { return }
+                trustAttempts += 1
+                try? await Task.sleep(for: .milliseconds(Self.trustPromptSettleMillis))
+                try? await runHCWhenSettled(["keys", bot.herdrSessionName] + trustPrompt.keys, cwd: nil)
+            case .idle, .offline:
                 return
             case .running:
-                try? await Task.sleep(for: .seconds(Self.unreportedStartupWaitSeconds))
-                return
+                // 刚启动的程序可能稍后才上报；持续不上报（如 Codex）满时限后视为就绪
+                let since = unreportedSince ?? Date()
+                unreportedSince = since
+                if Date().timeIntervalSince(since) >= Self.unreportedStartupWaitSeconds { return }
+                try? await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))
             case .working:
                 try? await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))
             }

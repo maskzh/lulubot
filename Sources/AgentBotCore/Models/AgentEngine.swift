@@ -8,8 +8,6 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
     case codex
     /// 插件 `<配置目录>/config/plugins/agentbot`；信任通过 `--settings` 传入（不落盘）
     case agy
-    /// 不注入 MCP、不处理信任（Bot 无法使用 AgentBot 工具与 memory）
-    case generic
 
     public var id: String { rawValue }
 
@@ -18,7 +16,6 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
         case .claudeCode: return "Claude Code 兼容"
         case .codex: return "Codex 兼容"
         case .agy: return "Antigravity 兼容"
-        case .generic: return "其他（不注入 MCP）"
         }
     }
 
@@ -27,7 +24,7 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
         switch self {
         case .claudeCode: return "CLAUDE_CONFIG_DIR"
         case .codex: return "CODEX_HOME"
-        case .agy, .generic: return nil
+        case .agy: return nil
         }
     }
 
@@ -79,17 +76,25 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
 
     public var isInstalled: Bool { executablePath != nil }
 
-    /// 展开 ~ 后的配置目录；未配置时为该接入方式的默认目录
-    public var resolvedConfigDir: String {
+    /// 实际生效的配置目录：设置中指定 > App 环境变量（如 CLAUDE_CONFIG_DIR）> nil（Agent 默认位置）
+    public func effectiveConfigDir(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
         if let configDir, !configDir.trimmingCharacters(in: .whitespaces).isEmpty {
             return (configDir as NSString).expandingTildeInPath
         }
+        if let name = integration.configDirEnvName, let value = environment[name], !value.isEmpty {
+            return (value as NSString).expandingTildeInPath
+        }
+        return nil
+    }
+
+    /// 展开 ~ 后的配置目录；未配置时为该接入方式的默认目录
+    public var resolvedConfigDir: String {
+        if let dir = effectiveConfigDir() { return dir }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         switch integration {
         case .claudeCode: return "\(home)/.claude"
         case .codex: return "\(home)/.codex"
         case .agy: return "\(home)/.gemini"
-        case .generic: return home
         }
     }
 
@@ -103,7 +108,11 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// 为 Bot 生成启动命令：选择启动/恢复模板 → 解析入口命令 → 追加信任与 MCP 参数 → 必要时用 env 指定配置目录
-    public func launchCommand(for bot: Bot, helpers: AgentBotHelpers) -> [String] {
+    public func launchCommand(
+        for bot: Bot,
+        helpers: AgentBotHelpers,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String] {
         let template = bot.hasConversation ? (resumeCommand ?? command) : command
         var argv = template.map { $0.replacingOccurrences(of: "{bot_id}", with: bot.id) }
         guard !argv.isEmpty else { return [] }
@@ -112,26 +121,51 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         if integration == .codex {
             argv += Self.codexMCPArguments(helpers.mcpServers(botId: bot.id))
         }
-
-        if let envName = integration.configDirEnvName, configDir?.isEmpty == false {
-            return ["/usr/bin/env", "\(envName)=\(resolvedConfigDir)"] + argv
+        // ask_user 会一直等到用户作答，放宽 MCP 工具调用的超时
+        let timeoutSeconds = Int(BotCollaboration.askUserTimeout.components.seconds)
+        var extraEnv: [String] = []
+        switch integration {
+        case .codex: argv += ["-c", "mcp_servers.agentbot.tool_timeout_sec=\(timeoutSeconds)"]
+        case .claudeCode: extraEnv = ["MCP_TOOL_TIMEOUT=\(timeoutSeconds * 1000)"]
+        case .agy: break
         }
-        return argv
+
+        // 显式指定配置目录：herdr 终端会继承启动守护进程者的环境，不指定时 Agent 读到的目录可能与 AgentBot 写入的不同
+        guard let envName = integration.configDirEnvName else { return argv }
+        if let dir = effectiveConfigDir(environment: environment) {
+            return ["/usr/bin/env", "\(envName)=\(dir)"] + extraEnv + argv
+        }
+        return ["/usr/bin/env", "-u", envName] + extraEnv + argv
     }
 
-    /// 默认信任 Bot 工作目录（不弹信任确认）
+    /// 需要信任的路径：原路径与真实路径（/tmp、/var 等位于 /private 下，Agent 按真实路径判断信任）。
+    /// 不用 URL.resolvingSymlinksInPath：它会去掉 /private 前缀
+    static func trustPaths(for workspace: String) -> [String] {
+        var paths = [workspace]
+        if let resolved = realpath(workspace, nil) {
+            paths.append(String(cString: resolved))
+            free(resolved)
+        }
+        return Array(Set(paths)).sorted()
+    }
+
+    /// 默认信任 Bot 工作目录（不弹信任确认），并预先放行 AgentBot 自己的 MCP 工具（reply 等不弹授权确认）
     func trustArguments(workspace: String) -> [String] {
-        // macOS 的 /tmp 等路径会被解析成 /private/...，两种写法都传
-        let paths = Array(Set([workspace, URL(fileURLWithPath: workspace).resolvingSymlinksInPath().path])).sorted()
+        let paths = Self.trustPaths(for: workspace)
         switch integration {
         case .codex:
             return paths.flatMap { ["-c", "projects.\"\($0)\".trust_level=\"trusted\""] }
         case .agy:
-            let json = (try? JSONSerialization.data(withJSONObject: ["trustedWorkspaces": paths], options: [.withoutEscapingSlashes]))
+            // agy 插件中的服务名为「插件名_服务名」；--settings 只对本次会话生效
+            let allow = AgentBotHelpers.mcpServerNames.map { "mcp(\(AgentBotHelpers.agyPluginName)_\($0)/*)" }
+            let settings: [String: Any] = ["trustedWorkspaces": paths, "permissions": ["allow": allow]]
+            let json = (try? JSONSerialization.data(withJSONObject: settings, options: [.withoutEscapingSlashes, .sortedKeys]))
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             return ["--settings", json]
-        case .claudeCode, .generic:
-            return []
+        case .claudeCode:
+            // 提问统一走 agentbot 的 ask_user（在 AgentBot 界面作答）
+            return ["--allowedTools"] + AgentBotHelpers.mcpServerNames.map { "mcp__\($0)" }
+                + ["--disallowedTools", "AskUserQuestion"]
         }
     }
 
@@ -150,6 +184,13 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
             }
             return args
         }
+    }
+
+    /// 启动时的目录信任确认：Agent 通过 OSC 7501 上报的提示文本与代为确认的按键。
+    /// Claude Code 的信任只能记在它自己的配置里，由它在用户确认后自行写入，AgentBot 不改用户配置
+    public var startupTrustPrompt: StartupTrustPrompt? {
+        // 选项顺序为「No, exit」「Yes, I trust this folder」
+        integration == .claudeCode ? StartupTrustPrompt(message: "trust this folder", keys: ["down", "enter"]) : nil
     }
 
     // MARK: - 内置 Agent（auto 权限模式、默认信任；均可在设置中覆盖）
@@ -219,15 +260,28 @@ public struct AgentBotHelpers: Sendable, Equatable {
         )
     }
 
+    /// AgentBot 注入的 MCP 服务名
+    static let mcpServerNames = ["agentbot", "memory"]
+    /// agy 插件目录名（agy 只读取全局或插件 MCP）
+    static let agyPluginName = "agentbot"
+
     /// 注入给 Agent 的 MCP 服务：agentbot（协作与回传）+ memory
-    public func mcpServers(botId: String?) -> [String: MCPServerSpec] {
-        let env = botId.map { ["AGENTBOT_BOT_ID": $0] } ?? [:]
+    public func mcpServers(botId: String?, environment: [String: String] = ProcessInfo.processInfo.environment) -> [String: MCPServerSpec] {
+        var env = botId.map { ["AGENTBOT_BOT_ID": $0] } ?? [:]
+        // 自定义数据目录时一并传给 MCP，否则它会去默认目录找 Bot
+        if let home = environment[BotStore.homeEnvName], !home.isEmpty { env[BotStore.homeEnvName] = home }
         var servers = ["agentbot": MCPServerSpec(command: mcpPath, args: ["serve"], env: env)]
         if memoryPath != nil {
             servers["memory"] = MCPServerSpec(command: mcpPath, args: ["memory"], env: env)
         }
         return servers
     }
+}
+
+/// Agent 启动时上报的目录信任提示，以及代为确认的按键
+public struct StartupTrustPrompt: Sendable, Equatable {
+    public var message: String
+    public var keys: [String]
 }
 
 /// 一个 stdio MCP 服务的启动描述
