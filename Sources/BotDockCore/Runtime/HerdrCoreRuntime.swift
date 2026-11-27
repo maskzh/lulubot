@@ -5,6 +5,7 @@ public enum RuntimeExecutionError: Error, LocalizedError {
     case binaryNotFound(String)
     case commandFailed(String, Int32, String)
     case unsupportedOneShot(AgentEngine)
+    case timedOut(String, TimeInterval)
 
     public var errorDescription: String? {
         switch self {
@@ -14,6 +15,8 @@ public enum RuntimeExecutionError: Error, LocalizedError {
             return "命令 `\(cmd)` 执行失败 (exit=\(code))：\(stderr)"
         case .unsupportedOneShot(let engine):
             return "\(engine.displayName) 在无 herdr-core 模式下暂不支持单次执行，请先安装 herdr-core (hc)"
+        case .timedOut(let cmd, let seconds):
+            return "命令 `\(cmd)` 超过 \(Int(seconds)) 秒未完成，已终止"
         }
     }
 }
@@ -22,15 +25,23 @@ public enum RuntimeExecutionError: Error, LocalizedError {
 public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
     /// 默认读取终端尾部输出行数
     private static let defaultTailLines = 80
+    /// hc 控制类命令（run/send/ls/read）的超时时间（秒）
+    private static let controlCommandTimeout: TimeInterval = 15
 
     private let socketClient: HerdrSocketClient
     private let hcBinaryPath: String?
+    private let hcCandidatePaths: [String]?
 
     public var runtimeName: String { "herdr-core" }
 
-    public init(socketClient: HerdrSocketClient = HerdrSocketClient(), hcBinaryPath: String? = nil) {
+    public init(
+        socketClient: HerdrSocketClient = HerdrSocketClient(),
+        hcBinaryPath: String? = nil,
+        hcCandidatePaths: [String]? = nil
+    ) {
         self.socketClient = socketClient
         self.hcBinaryPath = hcBinaryPath
+        self.hcCandidatePaths = hcCandidatePaths
     }
 
     public func resolveHCBinary(fileManager: FileManager = .default) -> String? {
@@ -38,7 +49,7 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
             return explicit
         }
         let home = fileManager.homeDirectoryForCurrentUser.path
-        let candidates = [
+        let candidates = hcCandidatePaths ?? [
             "\(home)/.local/bin/hc",
             "/opt/homebrew/bin/hc",
             "/usr/local/bin/hc",
@@ -47,8 +58,9 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
         return candidates.first { fileManager.isExecutableFile(atPath: $0) }
     }
 
+    /// 会话创建与投递都依赖 hc，仅有 socket 不足以工作
     public func isAvailable() -> Bool {
-        resolveHCBinary() != nil || socketClient.resolveSocketPath() != nil
+        resolveHCBinary() != nil
     }
 
     public func ensureSession(for bot: Bot, launchCommand: [String]) async throws {
@@ -61,7 +73,7 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
         }
         var args = ["run", "--bg", "--name", bot.herdrSessionName]
         args.append(contentsOf: launchCommand)
-        _ = try runProcess(executable: hc, arguments: args, cwd: bot.workspacePath)
+        _ = try runProcess(executable: hc, arguments: args, cwd: bot.workspacePath, timeout: Self.controlCommandTimeout)
     }
 
     public func dispatch(
@@ -76,32 +88,58 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
         _ = try runProcess(
             executable: hc,
             arguments: ["send", bot.herdrSessionName, message + "\n"],
-            cwd: bot.workspacePath
+            cwd: bot.workspacePath,
+            timeout: Self.controlCommandTimeout
         )
     }
 
     public func queryState(for bot: Bot) async -> BotRuntimeState {
         // 优先走 Unix Socket JSON-RPC 查询
         if let response = try? socketClient.call(method: "terminal.list"),
-           let raw = try? JSONSerialization.data(withJSONObject: response),
-           let text = String(data: raw, encoding: .utf8),
-           text.contains(bot.herdrSessionName) {
-            if text.localizedCaseInsensitiveContains("working") { return .working }
-            if text.localizedCaseInsensitiveContains("blocked") { return .blocked }
-            return .idle
+           let state = Self.parseSessionState(fromJSON: response, sessionName: bot.herdrSessionName) {
+            return state
         }
 
         // 回退到 hc ls
         guard let hc = resolveHCBinary(),
-              let output = try? runProcess(executable: hc, arguments: ["ls"], cwd: nil) else {
+              let output = try? runProcess(executable: hc, arguments: ["ls"], cwd: nil, timeout: Self.controlCommandTimeout) else {
             return .offline
         }
-        let lines = output.components(separatedBy: .newlines)
-        guard let matched = lines.first(where: { $0.contains(bot.herdrSessionName) }) else {
-            return .offline
+        return Self.parseSessionState(fromLsOutput: output, sessionName: bot.herdrSessionName) ?? .offline
+    }
+
+    /// 在 JSON-RPC 返回中定位名称精确匹配的会话对象，只解析它自身的状态字段；未找到返回 nil
+    static func parseSessionState(fromJSON object: Any, sessionName: String) -> BotRuntimeState? {
+        if let dict = object as? [String: Any] {
+            let nameKeys = ["name", "session", "id", "title"]
+            if nameKeys.contains(where: { dict[$0] as? String == sessionName }) {
+                let raw = ["state", "status", "agent_state"].lazy.compactMap { dict[$0] as? String }.first ?? ""
+                return mapState(raw)
+            }
+            for value in dict.values {
+                if let found = parseSessionState(fromJSON: value, sessionName: sessionName) { return found }
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                if let found = parseSessionState(fromJSON: value, sessionName: sessionName) { return found }
+            }
         }
-        if matched.localizedCaseInsensitiveContains("working") { return .working }
-        if matched.localizedCaseInsensitiveContains("blocked") { return .blocked }
+        return nil
+    }
+
+    /// 解析 `hc ls` 文本输出：只匹配首列名称完全相等的行
+    static func parseSessionState(fromLsOutput output: String, sessionName: String) -> BotRuntimeState? {
+        for line in output.components(separatedBy: .newlines) {
+            let columns = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard columns.first == sessionName else { continue }
+            return mapState(columns.dropFirst().joined(separator: " "))
+        }
+        return nil
+    }
+
+    private static func mapState(_ raw: String) -> BotRuntimeState {
+        if raw.localizedCaseInsensitiveContains("working") { return .working }
+        if raw.localizedCaseInsensitiveContains("blocked") { return .blocked }
         return .idle
     }
 
@@ -111,7 +149,8 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
         return try? runProcess(
             executable: hc,
             arguments: ["read", bot.herdrSessionName, "--lines", "\(lineCount)"],
-            cwd: nil
+            cwd: nil,
+            timeout: Self.controlCommandTimeout
         )
     }
 
@@ -122,6 +161,9 @@ public final class HerdrCoreRuntime: SessionRuntime, @unchecked Sendable {
 
 /// 当本机未安装 herdr-core 时的内置兜底运行时（单次 CLI 执行并自动写回 result.md）
 public final class LocalFallbackRuntime: SessionRuntime, @unchecked Sendable {
+    /// 单次执行 Agent 的最长等待时间（秒），超时视为失败，避免任务永远停留在运行中
+    private static let oneShotTimeout: TimeInterval = 15 * 60
+
     public var runtimeName: String { "local-fallback" }
 
     public init() {}
@@ -144,7 +186,8 @@ public final class LocalFallbackRuntime: SessionRuntime, @unchecked Sendable {
         let output = try runProcess(
             executable: "/usr/bin/env",
             arguments: cmd,
-            cwd: bot.workspacePath
+            cwd: bot.workspacePath,
+            timeout: Self.oneShotTimeout
         )
         // 如果 Agent 尚未主动写入 result.md，则将标准输出兜底写入
         let fm = FileManager.default
@@ -168,9 +211,9 @@ public final class LocalFallbackRuntime: SessionRuntime, @unchecked Sendable {
     }
 }
 
-/// 同步执行子进程并捕获输出
+/// 同步执行子进程并捕获输出：并发读取 stdout/stderr 防止管道写满死锁，超时则终止子进程
 @discardableResult
-func runProcess(executable: String, arguments: [String], cwd: String?) throws -> String {
+func runProcess(executable: String, arguments: [String], cwd: String?, timeout: TimeInterval) throws -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
@@ -197,20 +240,50 @@ func runProcess(executable: String, arguments: [String], cwd: String?) throws ->
     process.standardOutput = stdoutPipe
     process.standardError = stderrPipe
 
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
     try process.run()
-    process.waitUntilExit()
 
-    let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-    let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-    let stdout = String(data: outData, encoding: .utf8) ?? ""
-    let stderr = String(data: errData, encoding: .utf8) ?? ""
+    let collector = OutputCollector()
+    let group = DispatchGroup()
+    for (handle, isStdout) in [(stdoutPipe.fileHandleForReading, true), (stderrPipe.fileHandleForReading, false)] {
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = handle.readDataToEndOfFile()
+            collector.set(data, isStdout: isStdout)
+            group.leave()
+        }
+    }
 
+    let commandLine = ([executable] + arguments).joined(separator: " ")
+    if exited.wait(timeout: .now() + timeout) == .timedOut {
+        process.terminate()
+        _ = exited.wait(timeout: .now() + 1)
+        throw RuntimeExecutionError.timedOut(commandLine, timeout)
+    }
+    group.wait()
+
+    let stdout = String(data: collector.stdout, encoding: .utf8) ?? ""
+    let stderr = String(data: collector.stderr, encoding: .utf8) ?? ""
     guard process.terminationStatus == 0 else {
         throw RuntimeExecutionError.commandFailed(
-            ([executable] + arguments).joined(separator: " "),
+            commandLine,
             process.terminationStatus,
             stderr.isEmpty ? stdout : stderr
         )
     }
     return stdout
+}
+
+/// 跨线程收集子进程输出
+private final class OutputCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var stdout = Data()
+    private(set) var stderr = Data()
+
+    func set(_ data: Data, isStdout: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if isStdout { stdout = data } else { stderr = data }
+    }
 }

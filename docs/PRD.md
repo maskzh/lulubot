@@ -110,7 +110,7 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 | 引擎 | MVP 状态 | MCP 配置注入 | Skills 软链目标 | 指令文件 |
 | --- | --- | --- | --- | --- |
 | `claude-code` | 已完成 | `<ws>/.mcp.json` | `<ws>/.claude/skills/` | `<ws>/CLAUDE.md` |
-| `agy` | 已完成 | `<ws>/.botdock/mcp.json` | `<ws>/.gemini/skills/` | `<ws>/AGENTS.md` |
+| `agy` | 已完成 | 无工作区级 MCP，只认全局 `~/.gemini/config/mcp_config.json` 或插件 `~/.gemini/config/plugins/<name>/mcp_config.json`（BotDockMCP 以插件形式注入） | `<ws>/.agents/skills/` | `<ws>/AGENTS.md` |
 | `codex` | 骨架预留 | `<ws>/.botdock/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
 | `hermes` | 骨架预留 | `<ws>/.botdock/mcp.json` | 待按最终规范补齐 | `<ws>/AGENTS.md` |
 

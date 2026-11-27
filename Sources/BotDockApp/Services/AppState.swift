@@ -84,8 +84,17 @@ final class AppState {
         self.resultWatcher = ResultWatcher()
 
         bootstrapData()
-        resultWatcher.start { [weak self] task, resultText in
-            self?.handleTaskResult(task: task, resultText: resultText)
+        resultWatcher.start(
+            onResultReady: { [weak self] task, resultText in
+                self?.handleTaskResult(task: task, resultText: resultText)
+            },
+            onTimeout: { [weak self] task in
+                self?.handleTaskFailure(task: task, error: TaskTimeoutError())
+            }
+        )
+        // 重启后继续监听上次未完成的任务（herdr 会话可能仍在执行）
+        for task in tasks where task.status == .running || task.status == .queued {
+            resultWatcher.watch(task)
         }
     }
 
@@ -537,5 +546,12 @@ final class AppState {
             var err: NSDictionary?
             appleScript.executeAndReturnError(&err)
         }
+    }
+}
+
+/// 任务等待结果超时
+private struct TaskTimeoutError: LocalizedError {
+    var errorDescription: String? {
+        "等待结果超过 \(Int(ResultWatcher.resultTimeoutSeconds / 60)) 分钟，任务已标记为失败（可打开终端查看会话）"
     }
 }

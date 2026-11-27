@@ -6,13 +6,20 @@ import Foundation
 final class ResultWatcher {
     /// 轮询间隔（秒）
     private static let pollIntervalSeconds: TimeInterval = 1.0
+    /// 任务从创建起最长等待结果的时间（秒），超时视为失败
+    nonisolated static let resultTimeoutSeconds: TimeInterval = 30 * 60
 
     private var timer: Timer?
     private var watchedTasks: [String: DispatchTask] = [:]
     private var onResultReady: ((DispatchTask, String) -> Void)?
+    private var onTimeout: ((DispatchTask) -> Void)?
 
-    func start(onResultReady: @escaping (DispatchTask, String) -> Void) {
+    func start(
+        onResultReady: @escaping (DispatchTask, String) -> Void,
+        onTimeout: @escaping (DispatchTask) -> Void
+    ) {
         self.onResultReady = onResultReady
+        self.onTimeout = onTimeout
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Self.pollIntervalSeconds, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -31,15 +38,21 @@ final class ResultWatcher {
 
     private func checkResults() {
         let fm = FileManager.default
+        let now = Date()
         for (taskId, task) in watchedTasks {
-            guard fm.fileExists(atPath: task.resultFilePath),
-                  let content = try? String(contentsOfFile: task.resultFilePath, encoding: .utf8) else {
-                continue
+            if fm.fileExists(atPath: task.resultFilePath),
+               let content = try? String(contentsOfFile: task.resultFilePath, encoding: .utf8) {
+                let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    watchedTasks.removeValue(forKey: taskId)
+                    onResultReady?(task, trimmed)
+                    continue
+                }
             }
-            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            watchedTasks.removeValue(forKey: taskId)
-            onResultReady?(task, trimmed)
+            if now.timeIntervalSince(task.createdAt) > Self.resultTimeoutSeconds {
+                watchedTasks.removeValue(forKey: taskId)
+                onTimeout?(task)
+            }
         }
     }
 }

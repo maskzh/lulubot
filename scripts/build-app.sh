@@ -18,8 +18,16 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/BotDockApp"
 cp "${ROOT_DIR}/AppBundle/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 
-# 使用 ad-hoc 签名以固定 Bundle Identity，避免 macOS 辅助功能/屏幕录制权限失效
-codesign --force --deep --sign - "${APP_BUNDLE}"
+# 优先使用固定签名身份（scripts/create-signing-cert.sh 创建），否则 ad-hoc 签名。
+# ad-hoc 签名每次构建 cdhash 都会变化，系统会让辅助功能/屏幕录制授权失效。
+SIGN_IDENTITY="${BOTDOCK_SIGN_IDENTITY:-BotDock Local Signing}"
+if security find-certificate -c "${SIGN_IDENTITY}" >/dev/null 2>&1; then
+  codesign --force --deep --sign "${SIGN_IDENTITY}" --identifier com.maskzh.BotDock "${APP_BUNDLE}"
+  echo "Signed with: ${SIGN_IDENTITY}"
+else
+  codesign --force --deep --sign - "${APP_BUNDLE}"
+  echo "WARNING: 使用 ad-hoc 签名，重新构建后需重新授权。运行 scripts/create-signing-cert.sh 可固定签名身份。"
+fi
 
 echo "Built bundle: ${APP_BUNDLE}"
 echo "Install with: cp -R \"${APP_BUNDLE}\" /Applications/"

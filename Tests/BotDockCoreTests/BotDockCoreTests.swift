@@ -187,8 +187,9 @@ struct BotDockCoreTests {
             sharedSkillsDir: store.sharedSkillsDirURL,
             fileManager: fm
         )
-        #expect(fm.fileExists(atPath: agyWS.appendingPathComponent(".botdock/mcp.json").path))
-        #expect(fm.fileExists(atPath: agyWS.appendingPathComponent(".gemini/skills/botdock-inbox/SKILL.md").path))
+        // agy 不读取工作区级 MCP 配置，skills 走 .agents/skills
+        #expect(!fm.fileExists(atPath: agyWS.appendingPathComponent(".botdock/mcp.json").path))
+        #expect(fm.fileExists(atPath: agyWS.appendingPathComponent(".agents/skills/botdock-inbox/SKILL.md").path))
         let agyDoc = try String(contentsOf: agyWS.appendingPathComponent("AGENTS.md"), encoding: .utf8)
         #expect(agyDoc.contains("bot-agybot"))
     }
@@ -201,5 +202,60 @@ struct BotDockCoreTests {
         #expect(json?["jsonrpc"] as? String == "2.0")
         #expect(json?["id"] as? Int == 7)
         #expect(json?["method"] as? String == "terminal.list")
+    }
+
+    @Test("仅存在 herdr.sock 而缺少 hc 可执行文件时，HerdrCoreRuntime 不应判定为可用")
+    func herdrRuntimeRequiresHCBinary() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sock = root.appendingPathComponent("herdr.sock")
+        try Data().write(to: sock)
+
+        let runtime = HerdrCoreRuntime(
+            socketClient: HerdrSocketClient(socketPath: sock.path),
+            hcCandidatePaths: [root.appendingPathComponent("missing-hc").path]
+        )
+        #expect(!runtime.isAvailable())
+    }
+
+    @Test("会话状态只取目标会话自身的状态，不受其他会话影响")
+    func herdrSessionStateIsScopedPerSession() {
+        let listing: [String: Any] = [
+            "result": [
+                ["name": "botdock-other", "state": "working"],
+                ["name": "botdock-mine", "state": "idle"]
+            ]
+        ]
+        #expect(HerdrCoreRuntime.parseSessionState(fromJSON: listing, sessionName: "botdock-mine") == .idle)
+        #expect(HerdrCoreRuntime.parseSessionState(fromJSON: listing, sessionName: "botdock-other") == .working)
+        #expect(HerdrCoreRuntime.parseSessionState(fromJSON: listing, sessionName: "botdock-absent") == nil)
+
+        let lsOutput = """
+        NAME            STATE
+        botdock-other   working
+        botdock-mine    blocked
+        """
+        #expect(HerdrCoreRuntime.parseSessionState(fromLsOutput: lsOutput, sessionName: "botdock-mine") == .blocked)
+        #expect(HerdrCoreRuntime.parseSessionState(fromLsOutput: lsOutput, sessionName: "botdock-absent") == nil)
+    }
+
+    @Test("runProcess 在大输出下不死锁")
+    func runProcessDrainsLargeOutput() throws {
+        let output = try runProcess(
+            executable: "/bin/sh",
+            arguments: ["-c", "head -c 300000 /dev/zero | tr '\\0' 'a'"],
+            cwd: nil,
+            timeout: 10
+        )
+        #expect(output.count == 300_000)
+    }
+
+    @Test("runProcess 超时后终止子进程并抛出超时错误")
+    func runProcessTimesOut() {
+        let start = Date()
+        #expect(throws: RuntimeExecutionError.self) {
+            try runProcess(executable: "/bin/sleep", arguments: ["5"], cwd: nil, timeout: 0.5)
+        }
+        #expect(Date().timeIntervalSince(start) < 3)
     }
 }

@@ -188,18 +188,13 @@ public struct AgyAdapter: AgentAdapter {
         sharedSkillsDir: URL,
         fileManager: FileManager
     ) throws {
+        // agy 只读取全局或插件级 mcp_config.json，不支持工作区级 MCP，此处只注入 skills 与指令文件
         let workspace = URL(fileURLWithPath: bot.workspacePath, isDirectory: true)
         try fileManager.createDirectory(at: workspace, withIntermediateDirectories: true)
-        try AgentAdapterRegistry.writeMCPConfig(
-            to: workspace.appendingPathComponent(".botdock/mcp.json"),
-            bot: bot,
-            sharedMCPs: sharedMCPs,
-            fileManager: fileManager
-        )
         try AgentAdapterRegistry.linkSharedSkills(
             bot: bot,
             sharedSkillsDir: sharedSkillsDir,
-            targetSkillsDir: workspace.appendingPathComponent(".gemini/skills", isDirectory: true),
+            targetSkillsDir: workspace.appendingPathComponent(".agents/skills", isDirectory: true),
             fileManager: fileManager
         )
         try AgentAdapterRegistry.upsertInstructionsFile(

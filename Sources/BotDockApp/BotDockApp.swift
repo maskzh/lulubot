@@ -119,24 +119,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func showResultWindow(for task: DispatchTask) {
         resultWindow?.close()
-        let window = NSWindow(
+        // 不激活 BotDock、不抢当前输入焦点；用户点击面板（如追问输入框）时才成为 key window
+        let window = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 500, height: 360),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel, .utilityWindow],
             backing: .buffered,
             defer: false
         )
         window.title = "BotDock 结果 · \(task.botName)"
         window.level = .floating
+        window.isFloatingPanel = true
+        window.becomesKeyOnlyIfNeeded = true
+        window.hidesOnDeactivate = false
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isReleasedWhenClosed = false
-        window.center()
         window.contentView = NSHostingView(
             rootView: ResultPanelView(task: task, state: appState) { [weak window] in
                 window?.close()
             }
         )
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        positionAtTopRight(window)
+        window.orderFrontRegardless()
         resultWindow = window
+    }
+
+    /// 结果面板贴靠鼠标所在屏幕的右上角（类似系统通知位置）
+    private func positionAtTopRight(_ window: NSWindow) {
+        /// 结果面板距屏幕可见区域边缘的间距
+        let margin: CGFloat = 16
+        let mouseLoc = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouseLoc, $0.frame, false) } ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else {
+            window.center()
+            return
+        }
+        let size = window.frame.size
+        window.setFrameOrigin(NSPoint(x: visible.maxX - size.width - margin, y: visible.maxY - size.height - margin))
     }
 
     func showNewBotWindow() {

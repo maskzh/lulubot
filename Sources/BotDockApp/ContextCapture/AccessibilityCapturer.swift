@@ -16,6 +16,8 @@ final class AccessibilityCapturer {
     private static let clipboardFallbackDelayMicros: useconds_t = 60_000
     /// 模拟复制键虚拟键码（'c'）
     private static let keyCodeC: CGKeyCode = 8
+    /// 单次 AX 跨进程调用超时（秒），防止目标 App 无响应时卡住 BotDock 主线程
+    private static let axMessagingTimeout: Float = 0.25
 
     /// 检查（并可选弹窗引导）系统辅助功能权限
     static func isAccessibilityTrusted(prompt: Bool = false) -> Bool {
@@ -24,10 +26,13 @@ final class AccessibilityCapturer {
         return AXIsProcessTrustedWithOptions(options)
     }
 
-    /// 主动唤醒 Electron / Chromium 应用的无障碍树（解决默认关闭 AX 的问题）
-    private func enableManualAccessibility(for appElement: AXUIElement) {
+    /// 创建带调用超时的 App AX 元素，并唤醒 Electron / Chromium 的无障碍树
+    /// 不设置 AXEnhancedUserInterface：它会干扰目标 App 的窗口动画与窗口管理器
+    private func makeAppElement(for app: NSRunningApplication) -> AXUIElement {
+        let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, Self.axMessagingTimeout)
         AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        return appElement
     }
 
     /// 采集 L1 轻量上下文（App、窗口标题、选中文本、浏览器 URL、Finder 选中文件）
@@ -39,8 +44,7 @@ final class AccessibilityCapturer {
         )
 
         if Self.isAccessibilityTrusted(prompt: false) {
-            let appElement = AXUIElementCreateApplication(app.processIdentifier)
-            enableManualAccessibility(for: appElement)
+            let appElement = makeAppElement(for: app)
 
             if let window = copyAXElement(appElement, attribute: kAXFocusedWindowAttribute as CFString) {
                 envelope.windowTitle = copyAXString(window, attribute: kAXTitleAttribute as CFString)
@@ -75,8 +79,7 @@ final class AccessibilityCapturer {
     /// 采集 L2 前台窗口裁剪版 AX 语义树（Markdown 缩进格式）
     func captureAXTree(for app: NSRunningApplication) -> String? {
         guard Self.isAccessibilityTrusted(prompt: false) else { return nil }
-        let appElement = AXUIElementCreateApplication(app.processIdentifier)
-        enableManualAccessibility(for: appElement)
+        let appElement = makeAppElement(for: app)
         guard let window = copyAXElement(appElement, attribute: kAXFocusedWindowAttribute as CFString) else {
             return nil
         }
