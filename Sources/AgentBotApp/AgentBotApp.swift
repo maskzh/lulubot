@@ -20,7 +20,7 @@ struct AgentBotApp: App {
                 onOpenSettings: { delegate.showSettings() }
             )
         } label: {
-            Image(systemName: delegate.appState.activeTaskCount > 0 ? "paperplane.fill" : "paperplane")
+            Image(nsImage: delegate.appState.activeTaskCount > 0 ? MenuBarIcon.active : MenuBarIcon.idle)
         }
         .menuBarExtraStyle(.menu)
     }
