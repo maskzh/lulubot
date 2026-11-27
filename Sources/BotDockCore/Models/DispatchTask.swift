@@ -6,6 +6,11 @@ public enum DispatchTaskStatus: String, Codable, Sendable {
     case running
     case completed
     case failed
+    /// 用户主动停止等待
+    case cancelled
+
+    /// 是否仍在等待结果
+    public var isPending: Bool { self == .queued || self == .running }
 }
 
 /// 投递给 Bot 的任务记录与最终结果
@@ -14,6 +19,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public let botId: String
     public let botName: String
     public let prompt: String
+    /// 用户实际输入的原文（不含能力前缀与默认指令），旧记录为空时回退到 prompt
+    public var displayPrompt: String?
     public let inboxDirPath: String
     public let resultFilePath: String
     public let createdAt: Date
@@ -28,6 +35,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         botId: String,
         botName: String,
         prompt: String,
+        displayPrompt: String? = nil,
         inboxDirPath: String,
         resultFilePath: String,
         createdAt: Date = Date(),
@@ -40,6 +48,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.botId = botId
         self.botName = botName
         self.prompt = prompt
+        self.displayPrompt = displayPrompt
         self.inboxDirPath = inboxDirPath
         self.resultFilePath = resultFilePath
         self.createdAt = createdAt
@@ -47,6 +56,20 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.status = status
         self.resultSummary = resultSummary
         self.errorMessage = errorMessage
+    }
+
+    /// 聊天气泡中展示的用户消息
+    public var userFacingPrompt: String {
+        displayPrompt ?? prompt
+    }
+
+    /// 读取投递时落盘的上下文（选中文字、截图、附件）
+    public func loadContext() -> ContextEnvelope? {
+        let url = URL(fileURLWithPath: inboxDirPath).appendingPathComponent("context.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(ContextEnvelope.self, from: data)
     }
 
     public static func makeTaskId() -> String {

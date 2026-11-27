@@ -83,7 +83,13 @@ struct BotDockCoreTests {
             ]
         )
 
-        let task = try store.writeInboxBundle(for: bot, prompt: "帮我总结", context: context)
+        let task = try store.writeInboxBundle(for: bot, prompt: "[使用技能 x] 帮我总结", displayPrompt: "帮我总结", context: context)
+        #expect(task.userFacingPrompt == "帮我总结")
+        // 气泡回显用的上下文可以从落盘的 context.json 读回
+        let reloaded = try #require(task.loadContext())
+        #expect(reloaded.selectedText == "测试选中")
+        #expect(reloaded.attachments.count == 1)
+        #expect(reloaded.screenshotTempPath == "\(task.inboxDirPath)/screenshot.png")
         let fm = FileManager.default
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/context.json"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/ocr.txt"))
@@ -91,6 +97,17 @@ struct BotDockCoreTests {
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/prompt.md"))
         #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/attachments"))
         #expect(store.loadTasks().first?.id == task.id)
+    }
+
+    @Test("旧版任务记录缺少 displayPrompt 时回退到 prompt")
+    func legacyTaskDecoding() throws {
+        let json = #"{"id":"t1","botId":"b","botName":"B","prompt":"hi","inboxDirPath":"/tmp","resultFilePath":"/tmp/r.md","createdAt":"2026-11-27T00:00:00Z","status":"completed"}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let task = try decoder.decode(DispatchTask.self, from: Data(json.utf8))
+        #expect(task.displayPrompt == nil)
+        #expect(task.userFacingPrompt == "hi")
+        #expect(!task.status.isPending)
     }
 
     @Test("DeepSeekToolsClient 正确构造 multipart 请求体并解析 OCR 响应")

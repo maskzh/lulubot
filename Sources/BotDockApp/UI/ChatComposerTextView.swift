@@ -19,7 +19,9 @@ struct ChatComposerTextView: NSViewRepresentable {
     let onMentionDismiss: () -> Void
     let onPasteMediaFromClipboard: () -> Bool
 
-    private static let minHeight: CGFloat = 22
+    /// 单行文本区高度（13pt 行高 16 + 上下各 4）
+    private static let minHeight: CGFloat = 24
+    /// 最多显示约 7 行，超出后滚动
     private static let maxHeight: CGFloat = 128
 
     func makeCoordinator() -> Coordinator {
@@ -104,7 +106,7 @@ struct ChatComposerTextView: NSViewRepresentable {
                 return
             }
             layoutManager.ensureLayout(for: container)
-            let used = layoutManager.usedRect(for: container).height + textView.textContainerInset.height * 2 + 2
+            let used = layoutManager.usedRect(for: container).height + textView.textContainerInset.height * 2
             let clamped = min(max(used, ChatComposerTextView.minHeight), ChatComposerTextView.maxHeight)
             scrollView?.hasVerticalScroller = used > ChatComposerTextView.maxHeight
             if abs(parent.measuredHeight - clamped) > 0.5 {

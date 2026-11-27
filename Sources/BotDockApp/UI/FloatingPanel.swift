@@ -89,9 +89,12 @@ final class ManagedWindow<Content: View> {
 
 /// 不抢夺外部应用焦点的原生浮动聊天窗口（保障 ⌥Space 唤起时可采集前台 App 选中文字）
 final class FloatingPanel: NSPanel {
-    static let defaultSize = NSSize(width: 720, height: 560)
-    private static let minPanelSize = NSSize(width: 520, height: 400)
-    private static let topOffsetRatio: CGFloat = 0.16
+    /// 首次打开的尺寸（侧边栏 230 + 对话区约 560）
+    static let defaultSize = NSSize(width: 800, height: 600)
+    /// 最小尺寸：侧边栏 200 + 对话区 400
+    private static let minPanelSize = NSSize(width: 600, height: 420)
+    /// 首次打开时窗口顶部距屏幕顶部的比例
+    private static let topOffsetRatio: CGFloat = 0.14
 
     var onEscape: (() -> Void)?
     var onResignKey: (() -> Void)?
@@ -115,7 +118,7 @@ final class FloatingPanel: NSPanel {
         WindowChrome.apply(
             to: self,
             toolbarIdentifier: "BotDockChatToolbar",
-            hideTitle: true,
+            hideTitle: false,
             minSize: Self.minPanelSize,
             initialSize: Self.defaultSize
         )

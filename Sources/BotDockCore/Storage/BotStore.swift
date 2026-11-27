@@ -23,7 +23,10 @@ public final class BotStore: @unchecked Sendable {
 
     public init(rootURL: URL? = nil, fileManager: FileManager = .default) {
         self.fileManager = fileManager
+        // BOTDOCK_HOME 用于开发验收时隔离真实数据
+        let envRoot = ProcessInfo.processInfo.environment["BOTDOCK_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         let resolvedRoot = rootURL
+            ?? envRoot
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(Self.defaultRootFolderName, isDirectory: true)
         self.rootURL = resolvedRoot
         self.botsFileURL = resolvedRoot.appendingPathComponent("bots.json")
@@ -238,6 +241,7 @@ public final class BotStore: @unchecked Sendable {
     public func writeInboxBundle(
         for bot: Bot,
         prompt: String,
+        displayPrompt: String? = nil,
         context: ContextEnvelope
     ) throws -> DispatchTask {
         let taskId = DispatchTask.makeTaskId()
@@ -283,6 +287,7 @@ public final class BotStore: @unchecked Sendable {
             botId: bot.id,
             botName: bot.name,
             prompt: prompt,
+            displayPrompt: displayPrompt,
             inboxDirPath: inboxDir.path,
             resultFilePath: inboxDir.appendingPathComponent("result.md").path,
             status: .queued

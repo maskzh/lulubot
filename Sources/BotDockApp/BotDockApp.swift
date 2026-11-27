@@ -11,6 +11,7 @@ struct BotDockApp: App {
         MenuBarExtra {
             MenuBarView(
                 state: delegate.appState,
+                onOpenChat: { delegate.toggleQuickEntry(forceShow: true) },
                 onOpenBotChat: { delegate.openBotConversation($0) },
                 onOpenSettings: { delegate.showSettings() }
             )
@@ -74,11 +75,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case "settings-general": self.showSettings(section: .general)
                     case "settings-capabilities": self.showSettings(section: .capabilities)
                     case "settings-ocr": self.showSettings(section: .ocr)
+                    case let r where r.hasPrefix("select-"):
+                        self.appState.selectedBotId = self.appState.bots.first { $0.name == r.dropFirst(7) }?.id
+                    case let r where r.hasPrefix("draft-"):
+                        self.appState.draftPrompt = String(r.dropFirst(6))
+                    case let r where r.hasPrefix("resize-"):
+                        let parts = r.dropFirst(7).split(separator: "x").compactMap { Double($0) }
+                        if parts.count == 2, let panel = self.chatPanel {
+                            panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.maxY - parts[1], width: parts[0], height: parts[1]), display: true)
+                        }
+                    case "snapshot-sidebar-rows":
+                        self.snapshotSidebarRows()
+                    case let r where r.hasPrefix("snapshot-"):
+                        Self.snapshotVisibleWindows(tag: String(r.dropFirst(9)))
                     default: break
                     }
                 }
             }
         }
+    }
+
+    /// 调试验收：把本 App 可见窗口离屏渲染为 PNG（锁屏或无屏幕录制权限时也可用；不含 Liquid Glass 效果）
+    private static func snapshotVisibleWindows(tag: String) {
+        guard let dir = ProcessInfo.processInfo.environment["BOTDOCK_SNAPSHOT_DIR"] else { return }
+        for (index, window) in NSApp.windows.enumerated() where window.isVisible {
+            guard let view = window.contentView?.superview ?? window.contentView,
+                  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let url = URL(fileURLWithPath: dir).appendingPathComponent("\(tag)-\(index).png")
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        }
+    }
+
+    /// 调试验收：侧边栏位于 Liquid Glass 容器内无法离屏渲染，单独渲染会话行
+    private func snapshotSidebarRows() {
+        guard let dir = ProcessInfo.processInfo.environment["BOTDOCK_SNAPSHOT_DIR"] else { return }
+        let state = appState
+        let rows = VStack(spacing: 0) {
+            ForEach(state.bots) { bot in
+                ConversationRow(bot: bot, runtime: state.botStates[bot.id] ?? .offline, latest: state.latestTask(for: bot.id))
+                    .padding(.horizontal, 16)
+            }
+        }
+        .frame(width: 230)
+        .background(.background)
+        let host = NSHostingView(rootView: rows)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("sidebar-rows.png"))
     }
 
     func applicationWillTerminate(_ notification: Notification) {
