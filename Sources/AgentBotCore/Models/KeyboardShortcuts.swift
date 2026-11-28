@@ -95,6 +95,7 @@ public enum KeyboardShortcutMatcher {
         public static let ansiR: UInt16 = 15
         public static let ansiT: UInt16 = 17
         public static let ansiRightBracket: UInt16 = 30
+        public static let ansiO: UInt16 = 31
         public static let ansiU: UInt16 = 32
         public static let ansiLeftBracket: UInt16 = 33
         public static let ansiP: UInt16 = 35
@@ -199,13 +200,18 @@ public enum KeyboardShortcutMatcher {
             }
         }
 
-        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⇧⌘N 独立/主窗口、⌥⌘R 在访达中显示目录
+        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 在终端中打开会话、⌥⌘R 在访达中显示目录
         if scope == .mainChat || scope == .standaloneBot {
-            if modifiers == [.command, .shift], lower == "n" || keyCode == KeyCode.ansiN {
-                return .togglePopoutWindow
-            }
-            if modifiers == [.command, .option], lower == "r" || keyCode == KeyCode.ansiR {
-                return .revealWorkspace
+            if modifiers == [.command, .option] {
+                if lower == "o" || keyCode == KeyCode.ansiO {
+                    return .togglePopoutWindow
+                }
+                if lower == "t" || keyCode == KeyCode.ansiT {
+                    return .openInTerminal
+                }
+                if lower == "r" || keyCode == KeyCode.ansiR {
+                    return .revealWorkspace
+                }
             }
         }
 
@@ -225,9 +231,6 @@ public enum KeyboardShortcutMatcher {
         }
         if lower == "u", scope == .mainChat || scope == .standaloneBot {
             return .toggleAddMenu
-        }
-        if (lower == "t" || keyCode == KeyCode.ansiT), scope == .mainChat || scope == .standaloneBot {
-            return .openInTerminal
         }
         if (lower == "/" || lower == "、" || keyCode == KeyCode.ansiSlash),
            scope == .mainChat || scope == .standaloneBot {
@@ -262,7 +265,7 @@ public enum KeyboardShortcutMatcher {
                 id: "window",
                 title: "窗口与全局",
                 items: [
-                    ShortcutReferenceItem(id: "global-open", title: "打开 / 隐藏聊天窗口", shortcuts: [quickEntryDisplay]),
+                    ShortcutReferenceItem(id: "global-open", title: "打开 / 隐藏主窗口", shortcuts: [quickEntryDisplay]),
                     ShortcutReferenceItem(id: "switch-bot", title: "切换 Bot（主窗口）", shortcuts: ["⌘1–9", "⌃Tab"]),
                     ShortcutReferenceItem(id: "more", title: "展开「更多」菜单", shortcuts: ["⌘K"]),
                     ShortcutReferenceItem(id: "shortcuts", title: "快捷键一览", shortcuts: ["⌘/"]),
@@ -274,8 +277,8 @@ public enum KeyboardShortcutMatcher {
                 id: "bot-actions",
                 title: "当前 Bot",
                 items: [
-                    ShortcutReferenceItem(id: "popout", title: "在新窗口 / 主窗口中打开", shortcuts: ["⇧⌘N"]),
-                    ShortcutReferenceItem(id: "terminal", title: "在终端中打开会话", shortcuts: ["⌘T"]),
+                    ShortcutReferenceItem(id: "popout", title: "在新窗口 / 主窗口中打开", shortcuts: ["⌥⌘O"]),
+                    ShortcutReferenceItem(id: "terminal", title: "在终端中打开会话", shortcuts: ["⌥⌘T"]),
                     ShortcutReferenceItem(id: "finder", title: "在访达中显示目录", shortcuts: ["⌥⌘R"])
                 ]
             ),

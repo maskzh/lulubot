@@ -9,26 +9,23 @@ struct ChatComposerView: View {
     let addMenuToggleTrigger: Int
     let onRegionScreenshot: () -> Void
 
-    /// 宽屏下的输入框最大宽度（取 iPad / 对话阅读区宽度 720pt，常规桌面窗口铺满对齐边距）
-    static let maxComposerWidth: CGFloat = 720
-    /// 输入区与顶部按钮共用的窗口水平外边距（左右对齐）
-    static let horizontalEdgeInset: CGFloat = 16
-    /// 输入区与顶部按钮共用的窗口垂直外边距（顶底对齐）
-    static let verticalEdgeInset: CGFloat = 14
-    /// 输入框单行高度（与左侧标准圆形玻璃「+」按钮等高，便于内部发送按钮精确上下居中）
-    static let fieldHeight: CGFloat = 36
+    /// 宽屏下的输入框最大宽度（取统一内容宽度）
+    static var maxComposerWidth: CGFloat { WindowLayout.maxContentWidth }
+    /// 输入框单行高度（与顶部胶囊按钮等高）
+    static var fieldHeight: CGFloat { WindowLayout.controlHeight }
     /// 输入框圆角（单行时为胶囊）
-    private static let fieldRadius: CGFloat = fieldHeight / 2
-    /// 文本区单行最小高度（上下各留 5pt 居中）
-    private static let textMinHeight: CGFloat = 26
+    private static var fieldRadius: CGFloat { fieldHeight / 2 }
+    /// 文本区单行最小高度（与外层 36pt 胶囊动态配平上下内边距，确保中英文与发送按钮严格居中）
+    private static let textMinHeight: CGFloat = 18
 
     @State private var textHeight: CGFloat = textMinHeight
     @State private var isAddMenuPresented = false
     @State private var addMenuSelectedIndex = 0
     @State private var isHoveringAddArea = false
-    @State private var addMenuDismissMonitor: Any?
+    @State private var addMenuMonitor = PopoverEventMonitor()
     @State private var mentionSelectedIndex = 0
     @State private var suppressedMentionKey: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var currentDraft: ComposerDraft {
         state.draft(for: bot?.id)
@@ -60,11 +57,9 @@ struct ChatComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            GlassEffectContainer(spacing: 8) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    addButton
-                    field
-                }
+            HStack(alignment: .bottom, spacing: 8) {
+                addButton
+                field
             }
             .overlay(alignment: .bottom) {
                 if let banner = state.statusBanner {
@@ -96,8 +91,8 @@ struct ChatComposerView: View {
                     .transition(.opacity)
                 }
             }
-            .animation(.snappy(duration: 0.22), value: state.statusBanner)
-            .animation(.snappy(duration: 0.2), value: state.isCapturingContext || state.isCapturingScreenshot)
+            .animation(DS.Motion.resolve(DS.Motion.standard, reduceMotion: reduceMotion), value: state.statusBanner)
+            .animation(DS.Motion.resolve(DS.Motion.quick, reduceMotion: reduceMotion), value: state.isCapturingContext || state.isCapturingScreenshot)
             .overlay(alignment: .bottomLeading) {
                 if isAddMenuPresented {
                     AddContextMenuPopover(
@@ -105,9 +100,9 @@ struct ChatComposerView: View {
                         onHover: { addMenuSelectedIndex = $0 },
                         onSelect: performAddMenuItem
                     )
-                    .padding(.bottom, Self.fieldHeight + 8)
+                    .padding(.bottom, Self.fieldHeight + WindowLayout.popoverSpacing)
                     .onHover { isHoveringAddArea = $0 }
-                    .transition(.scale(scale: 0.92, anchor: .bottomLeading).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .bottomLeading).combined(with: .opacity))
                 }
             }
             .overlay(alignment: .bottomLeading) {
@@ -119,18 +114,18 @@ struct ChatComposerView: View {
                         onHover: { mentionSelectedIndex = $0 },
                         onSelect: applyMention
                     )
-                    .padding(.leading, Self.fieldHeight + 8)
-                    .padding(.bottom, Self.fieldHeight + 8)
-                    .transition(.scale(scale: 0.94, anchor: .bottomLeading).combined(with: .opacity))
+                    .padding(.leading, Self.fieldHeight + WindowLayout.popoverSpacing)
+                    .padding(.bottom, Self.fieldHeight + WindowLayout.popoverSpacing)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .bottomLeading).combined(with: .opacity))
                 }
             }
-            .animation(ComposerPopoverStyle.openAnimation, value: isAddMenuPresented)
-            .animation(ComposerPopoverStyle.openAnimation, value: activeMentionMatch != nil)
+            .animation(DS.Motion.resolve(DS.Motion.popover, reduceMotion: reduceMotion), value: isAddMenuPresented)
+            .animation(DS.Motion.resolve(DS.Motion.popover, reduceMotion: reduceMotion), value: activeMentionMatch != nil)
         }
         .frame(maxWidth: Self.maxComposerWidth)
-        .padding(.horizontal, Self.horizontalEdgeInset)
-        .padding(.top, 6)
-        .padding(.bottom, Self.verticalEdgeInset)
+        .padding(.horizontal, WindowLayout.edgeHorizontalInset)
+        .padding(.top, DS.Spacing.sm)
+        .padding(.bottom, WindowLayout.edgeVerticalInset)
         .frame(maxWidth: .infinity)
         .onChange(of: draftPlainKey) { _, newValue in
             if suppressedMentionKey != newValue { suppressedMentionKey = nil }
@@ -144,12 +139,16 @@ struct ChatComposerView: View {
         }
         .onChange(of: isAddMenuPresented) { _, open in
             if open {
-                installAddMenuDismissMonitor()
+                addMenuMonitor.start(
+                    isHoveringPopover: { isHoveringAddArea },
+                    onNavigate: handleAddMenuNavigation,
+                    onDismiss: closeAddMenu
+                )
             } else {
-                removeAddMenuDismissMonitor()
+                addMenuMonitor.stop()
             }
         }
-        .onDisappear { removeAddMenuDismissMonitor() }
+        .onDisappear { addMenuMonitor.stop() }
     }
 
     /// 圆形 Liquid Glass「+」按钮：纯 SwiftUI 层承载交互玻璃，点击时 `+` 顺滑弹簧旋转变形为 `×`
@@ -162,18 +161,19 @@ struct ChatComposerView: View {
                 .foregroundStyle(.primary)
                 .rotationEffect(.degrees(isAddMenuPresented ? 45 : 0))
                 .scaleEffect(isAddMenuPresented ? 0.92 : 1.0)
-                .animation(ComposerPopoverStyle.buttonMorphAnimation, value: isAddMenuPresented)
+                .animation(DS.Motion.resolve(DS.Motion.morph, reduceMotion: reduceMotion), value: isAddMenuPresented)
                 .frame(width: Self.fieldHeight, height: Self.fieldHeight)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
         .onHover { isHoveringAddArea = $0 }
+        .accessibilityLabel(isAddMenuPresented ? "关闭添加菜单" : "添加内容")
         .help(isAddMenuPresented ? "关闭菜单 (Esc)" : "添加内容 (⌘U)")
     }
 
     private func toggleAddMenu() {
-        withAnimation(ComposerPopoverStyle.buttonMorphAnimation) {
+        withAnimation(DS.Motion.resolve(DS.Motion.morph, reduceMotion: reduceMotion)) {
             isAddMenuPresented.toggle()
             if isAddMenuPresented {
                 addMenuSelectedIndex = 0
@@ -185,7 +185,7 @@ struct ChatComposerView: View {
     }
 
     private func closeAddMenu() {
-        withAnimation(ComposerPopoverStyle.buttonMorphAnimation) {
+        withAnimation(DS.Motion.resolve(DS.Motion.morph, reduceMotion: reduceMotion)) {
             isAddMenuPresented = false
         }
     }
@@ -204,51 +204,34 @@ struct ChatComposerView: View {
         }
     }
 
-    private func installAddMenuDismissMonitor() {
-        removeAddMenuDismissMonitor()
-        addMenuDismissMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { event in
-            if event.type == .keyDown {
-                guard let nav = KeyboardShortcutMatcher.listNavigation(for: event) else {
-                    return event
-                }
-                let items = AddMenuItem.allCases
-                let count = items.count
-                switch nav {
-                case .moveUp:
-                    addMenuSelectedIndex = (addMenuSelectedIndex - 1 + count) % count
-                    return nil
-                case .moveDown:
-                    addMenuSelectedIndex = (addMenuSelectedIndex + 1) % count
-                    return nil
-                case .confirm:
-                    if items.indices.contains(addMenuSelectedIndex) {
-                        performAddMenuItem(items[addMenuSelectedIndex])
-                    }
-                    return nil
-                case .cancel:
-                    closeAddMenu()
-                    return nil
-                case .expand, .collapse:
-                    return event
-                }
+    private func handleAddMenuNavigation(_ nav: ListNavigationAction) -> Bool {
+        let items = AddMenuItem.allCases
+        let count = items.count
+        switch nav {
+        case .moveUp:
+            addMenuSelectedIndex = (addMenuSelectedIndex - 1 + count) % count
+            return true
+        case .moveDown:
+            addMenuSelectedIndex = (addMenuSelectedIndex + 1) % count
+            return true
+        case .confirm:
+            if items.indices.contains(addMenuSelectedIndex) {
+                performAddMenuItem(items[addMenuSelectedIndex])
             }
-            if !isHoveringAddArea {
-                Task { @MainActor in closeAddMenu() }
-            }
-            return event
-        }
-    }
-
-    private func removeAddMenuDismissMonitor() {
-        if let monitor = addMenuDismissMonitor {
-            NSEvent.removeMonitor(monitor)
-            addMenuDismissMonitor = nil
+            return true
+        case .cancel:
+            closeAddMenu()
+            return true
+        case .expand, .collapse:
+            return false
         }
     }
 
     /// 玻璃胶囊输入框 + 内部上下右边距一致（均为 5pt）的标准原生玻璃发送/停止按钮
     private var field: some View {
-        HStack(alignment: .bottom, spacing: 6) {
+        let displayedTextHeight = max(textHeight, Self.textMinHeight)
+        let verticalPadding = max(DS.Control.composerButtonInset, (Self.fieldHeight - displayedTextHeight) / 2)
+        return HStack(alignment: .bottom, spacing: 6) {
             ChatComposerTextView(
                 draft: currentDraft,
                 measuredHeight: $textHeight,
@@ -271,55 +254,55 @@ struct ChatComposerView: View {
                     state.bumpFocus(for: bot?.id)
                 }
             )
-            .frame(height: max(textHeight, Self.textMinHeight))
-            .padding(.vertical, (Self.fieldHeight - Self.textMinHeight) / 2)
+            .frame(height: displayedTextHeight)
+            .padding(.vertical, verticalPadding)
             .padding(.leading, 14)
 
             // 按钮直径 26pt 放入 36pt 胶囊：上 5pt、下 5pt、右 5pt 完全一致且同心圆角对齐
             sendOrStopButton
-                .frame(width: 26, height: 26)
+                .frame(width: DS.Control.composerButtonSize, height: DS.Control.composerButtonSize)
                 .frame(height: Self.fieldHeight)
-                .padding(.trailing, 5)
+                .padding(.trailing, DS.Control.composerButtonInset)
         }
         .frame(minHeight: Self.fieldHeight)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.fieldRadius))
+        .glassEffect(.regular, in: .rect(cornerRadius: Self.fieldRadius))
     }
 
     @ViewBuilder
     private var sendOrStopButton: some View {
+        let size = DS.Control.composerButtonSize
         if !canSubmit, let pendingTask {
             Button { state.cancelTask(pendingTask) } label: {
                 Image(systemName: "stop.fill")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.primary)
-                    .frame(width: 26, height: 26)
+                    .frame(width: size, height: size)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("停止")
             .help("停止 (⌘.)")
         } else if canSubmit {
             Button(action: submit) {
                 Image(systemName: "arrow.up")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
-                    .frame(width: 26, height: 26)
+                    .frame(width: size, height: size)
                     .background(BrandTheme.accent, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("发送")
             .help("发送 (↩)")
         } else {
-            Button(action: submit) {
-                Image(systemName: "arrow.up")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 26, height: 26)
-                    .background(.fill.tertiary, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(true)
-            .help("发送 (↩)")
+            Image(systemName: "arrow.up")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.primary.opacity(0.28))
+                .frame(width: size, height: size)
+                .background(.primary.opacity(0.08), in: Circle())
+                .accessibilityLabel("发送")
+                .help("发送 (↩)")
         }
     }
 
@@ -348,19 +331,6 @@ struct ChatComposerView: View {
     }
 }
 
-/// `+` 菜单与 `@` 菜单共享的浮层视觉规范（圆角、间距、圆形徽标与动画完全统一）
-private enum ComposerPopoverStyle {
-    static let cornerRadius: CGFloat = 16
-    static let containerPadding: CGFloat = 8
-    static let rowCornerRadius: CGFloat = 10
-    static let rowHorizontalPadding: CGFloat = 8
-    static let rowVerticalPadding: CGFloat = 6
-    static let iconSize: CGFloat = 28
-    static let iconTextSpacing: CGFloat = 10
-    static let openAnimation: Animation = .spring(response: 0.28, dampingFraction: 0.8)
-    static let buttonMorphAnimation: Animation = .spring(response: 0.32, dampingFraction: 0.68)
-}
-
 /// 统一的 28pt 圆形彩色图标徽标（`+` 与 `@` 浮层共用）
 private struct ComposerPopoverBadge: View {
     let symbol: String
@@ -370,7 +340,7 @@ private struct ComposerPopoverBadge: View {
         Image(systemName: symbol)
             .font(.callout.weight(.semibold))
             .foregroundStyle(.white)
-            .frame(width: ComposerPopoverStyle.iconSize, height: ComposerPopoverStyle.iconSize)
+            .frame(width: DS.Popover.iconSize, height: DS.Popover.iconSize)
             .background(color.gradient, in: Circle())
     }
 }
@@ -395,17 +365,17 @@ private enum AddMenuItem: Int, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
-        case .screenshot: return .indigo
-        case .chooseFiles: return .teal
-        case .clipboard: return .blue
-        case .selection: return .orange
+        case .screenshot: return DS.SemanticColor.color(for: .screenshot)
+        case .chooseFiles: return DS.SemanticColor.color(for: .file)
+        case .clipboard: return .teal
+        case .selection: return DS.SemanticColor.color(for: .selection)
         }
     }
 
     var title: String {
         switch self {
         case .screenshot: return "框选截图"
-        case .chooseFiles: return "选择文件…"
+        case .chooseFiles: return "选择文件"
         case .clipboard: return "剪贴板"
         case .selection: return "选中的文字"
         }
@@ -419,7 +389,7 @@ private struct AddContextMenuPopover: View {
     let onSelect: (AddMenuItem) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
             ForEach(Array(AddMenuItem.allCases.enumerated()), id: \.element.id) { index, item in
                 AddContextMenuRow(
                     symbol: item.symbol,
@@ -431,9 +401,9 @@ private struct AddContextMenuPopover: View {
                 .onHover { if $0 { onHover(index) } }
             }
         }
-        .padding(ComposerPopoverStyle.containerPadding)
+        .padding(DS.Popover.containerPadding)
         .frame(width: 204)
-        .glassEffect(.regular, in: .rect(cornerRadius: ComposerPopoverStyle.cornerRadius))
+        .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
     }
 }
 
@@ -446,20 +416,14 @@ private struct AddContextMenuRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: ComposerPopoverStyle.iconTextSpacing) {
+            HStack(spacing: DS.Popover.iconTextSpacing) {
                 ComposerPopoverBadge(symbol: symbol, color: color)
                 Text(title)
                     .font(.body)
                     .foregroundStyle(.primary)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, ComposerPopoverStyle.rowHorizontalPadding)
-            .padding(.vertical, ComposerPopoverStyle.rowVerticalPadding)
-            .background(
-                isSelected ? Color.primary.opacity(0.09) : Color.clear,
-                in: RoundedRectangle(cornerRadius: ComposerPopoverStyle.rowCornerRadius, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: ComposerPopoverStyle.rowCornerRadius, style: .continuous))
+            .popoverRowSurface(isSelected: isSelected)
         }
         .buttonStyle(.plain)
     }
@@ -491,7 +455,7 @@ private struct MentionMenuView: View {
     var body: some View {
         Group {
             if items.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Spacing.md) {
                     Image(systemName: "magnifyingglass")
                         .font(.callout)
                         .foregroundStyle(.tertiary)
@@ -505,20 +469,20 @@ private struct MentionMenuView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                 if index == 0 || items[index - 1].category != item.category {
                                     if index > 0 {
                                         Divider()
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 4)
+                                            .padding(.horizontal, DS.Spacing.lg)
+                                            .padding(.vertical, DS.Spacing.xs)
                                     }
                                     Text(item.category.title)
-                                        .font(.caption.weight(.semibold))
+                                        .font(DS.Typography.sectionHeader)
                                         .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 10)
-                                        .padding(.top, index == 0 ? 4 : 2)
-                                        .padding(.bottom, 4)
+                                        .padding(.horizontal, DS.Spacing.lg)
+                                        .padding(.top, index == 0 ? DS.Spacing.xs : DS.Spacing.xxs)
+                                        .padding(.bottom, DS.Spacing.xs)
                                 }
                                 row(item, selected: index == selectedIndex)
                                     .id(index)
@@ -526,7 +490,7 @@ private struct MentionMenuView: View {
                                     .onTapGesture { onSelect(item) }
                             }
                         }
-                        .padding(ComposerPopoverStyle.containerPadding)
+                        .padding(DS.Popover.containerPadding)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredContentHeight = $0 }
                     }
                     .frame(height: resolvedScrollHeight)
@@ -535,15 +499,15 @@ private struct MentionMenuView: View {
             }
         }
         .frame(maxWidth: Self.maxWidth)
-        .glassEffect(.regular, in: .rect(cornerRadius: ComposerPopoverStyle.cornerRadius))
+        .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
     }
 
     private func row(_ item: MentionItem, selected: Bool) -> some View {
-        HStack(spacing: ComposerPopoverStyle.iconTextSpacing) {
+        HStack(spacing: DS.Popover.iconTextSpacing) {
             badge(for: item)
                 .opacity(item.isAvailable ? 1 : 0.5)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(item.title)
                     .font(.body.weight(.medium))
                     .foregroundStyle(item.isAvailable ? .primary : .secondary)
@@ -554,7 +518,7 @@ private struct MentionMenuView: View {
                     .lineLimit(1)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: DS.Spacing.md)
 
             if !item.isAvailable {
                 Image(systemName: "lock.fill")
@@ -562,37 +526,15 @@ private struct MentionMenuView: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, ComposerPopoverStyle.rowHorizontalPadding)
-        .padding(.vertical, ComposerPopoverStyle.rowVerticalPadding)
-        .background(
-            selected ? Color.primary.opacity(0.09) : Color.clear,
-            in: RoundedRectangle(cornerRadius: ComposerPopoverStyle.rowCornerRadius, style: .continuous)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: ComposerPopoverStyle.rowCornerRadius, style: .continuous))
+        .popoverRowSurface(isSelected: selected)
     }
 
     @ViewBuilder
     private func badge(for item: MentionItem) -> some View {
         if item.category == .bot, let matched = bots.first(where: { "bot:\($0.id)" == item.id || $0.name == item.title }) {
-            BotAvatar(bot: matched, size: ComposerPopoverStyle.iconSize)
+            BotAvatar(bot: matched, size: DS.Popover.iconSize)
         } else {
-            ComposerPopoverBadge(symbol: item.symbol, color: badgeColor(for: item))
-        }
-    }
-
-    private func badgeColor(for item: MentionItem) -> Color {
-        switch item.referenceName.lowercased() {
-        case "reminders": return .blue
-        case "calendar": return .red
-        case "notes": return .orange
-        case "shortcuts": return .indigo
-        case "memory": return .purple
-        default:
-            switch item.category {
-            case .tool: return .teal
-            case .skill: return .cyan
-            case .bot: return .blue
-            }
+            ComposerPopoverBadge(symbol: item.symbol, color: DS.SemanticColor.color(for: item))
         }
     }
 }

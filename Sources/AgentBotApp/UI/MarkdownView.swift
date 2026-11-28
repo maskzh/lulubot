@@ -185,7 +185,7 @@ private struct CodeBlockView: View {
     @State private var isHovering = false
 
     /// 代码块圆角
-    private static let cornerRadius: CGFloat = 8
+    private static let cornerRadius: CGFloat = DS.Radius.sm
     /// 「已复制」提示持续时间
     private static let copiedFeedbackDuration: Duration = .seconds(1.5)
 
@@ -243,7 +243,7 @@ private struct TableBlockView: View {
     let rows: [[AttributedString]]
 
     /// 表格圆角
-    private static let cornerRadius: CGFloat = 8
+    private static let cornerRadius: CGFloat = DS.Radius.sm
 
     var body: some View {
         ScrollView(.horizontal) {

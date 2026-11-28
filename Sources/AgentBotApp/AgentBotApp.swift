@@ -31,12 +31,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var botPanels: [String: FloatingPanel] = [:]
     private let settingsNav = SettingsNavigationState()
 
+    private static let mainPanelAutosaveName = "AgentBotMainPanelFrame"
+    private static let settingsWindowAutosaveName = "AgentBotSettingsWindowFrame"
+    private static func standaloneAutosaveName(for botId: String) -> String {
+        "AgentBotStandaloneFrame-\(botId)"
+    }
+
     private let settingsWindow = ManagedWindow<SettingsView>(
         toolbarIdentifier: "AgentBotSettingsToolbar",
+        frameAutosaveName: AppDelegate.settingsWindowAutosaveName,
         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
         hideTitle: true,
-        minSize: NSSize(width: 520, height: 480),
-        initialSize: NSSize(width: 580, height: 580)
+        minSize: WindowLayout.settingsMinSize,
+        initialSize: WindowLayout.settingsDefaultSize
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -44,17 +51,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
 
-        appState.onPresentResult = { [weak self] task in
-            guard let self else { return }
-            // 对应 Bot 的独立窗口或主窗口已打开时不打断用户当前对话
-            if self.botPanels[task.botId]?.isVisible == true { return }
-            if self.chatPanel?.isVisible == true { return }
-            self.appState.focusConversation(for: task.botId)
-            self.presentChatPanel(captureContext: false, activateKeyboard: false)
+        // 焦点感知：用户正在前台查看该 Bot 窗口时抑制重复横幅通知
+        appState.notifications.isBotConversationFocused = { [weak self] botId in
+            guard let self, NSApp.isActive else { return false }
+            if self.botPanels[botId]?.isKeyWindow == true { return true }
+            if self.chatPanel?.isKeyWindow == true && self.appState.selectedBotId == botId { return true }
+            return false
         }
-        appState.systemService.onOpenBotFromNotification = { [weak self] botId in
+        // 点击系统通知：若该 Bot 独立窗口已打开则聚焦独立窗口，否则在主窗口直达该 Bot 对话
+        appState.notifications.onOpenBotFromNotification = { [weak self] botId in
             guard let self else { return }
-            if let bot = self.appState.bots.first(where: { $0.id == botId }) {
+            self.appState.notifications.clearNotifications(for: botId)
+            if self.botPanels[botId]?.isVisible == true,
+               let bot = self.appState.bots.first(where: { $0.id == botId }) {
                 self.openBotWindow(bot)
             } else {
                 self.appState.focusConversation(for: botId)
@@ -332,7 +341,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func closeStandalonePanel(for botId: String) {
-        appState.pinnedBotIds.remove(botId)
+        appState.setBotPinned(false, for: botId)
+        NSWindow.removeFrame(usingName: Self.standaloneAutosaveName(for: botId))
         if let panel = botPanels.removeValue(forKey: botId) {
             panel.orderOut(nil)
         }
@@ -340,11 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func toggleStandalonePin(for botId: String) {
         let shouldPin = !appState.pinnedBotIds.contains(botId)
-        if shouldPin {
-            appState.pinnedBotIds.insert(botId)
-        } else {
-            appState.pinnedBotIds.remove(botId)
-        }
+        appState.setBotPinned(shouldPin, for: botId)
         botPanels[botId]?.isPinned = shouldPin
     }
 
@@ -382,9 +388,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if appState.isRecordingHotKey {
             wanted = []
         } else {
-            var entries: [RegisteredHotKeyEntry] = [
-                RegisteredHotKeyEntry(targetId: "__main__", combo: appState.quickEntryHotKey)
-            ]
+            var entries: [RegisteredHotKeyEntry] = []
+            if let mainCombo = appState.quickEntryHotKey {
+                entries.append(RegisteredHotKeyEntry(targetId: "__main__", combo: mainCombo))
+            }
             for bot in appState.bots {
                 if let combo = bot.hotKey {
                     entries.append(RegisteredHotKeyEntry(targetId: bot.id, combo: combo))
@@ -443,6 +450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             panel.orderFrontRegardless()
         }
+        appState.notifications.clearNotifications(for: botId)
         appState.bumpFocus(for: botId)
         NSApp.activate()
         panel.makeKey()
@@ -461,7 +469,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
                 onTogglePin: { [weak self] in self?.toggleStandalonePin(for: botId) },
-                onOpenSettings: { [weak self] in self?.showSettings() },
                 onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
                 onRegionScreenshot: { [weak self] in
                     guard let self else { return }
@@ -478,9 +485,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             ),
             toolbarIdentifier: "AgentBotStandalone-\(botId)",
+            frameAutosaveName: Self.standaloneAutosaveName(for: botId),
             initialSize: FloatingPanel.standaloneDefaultSize,
             minSize: FloatingPanel.standaloneMinSize
         )
+        panel.isPinned = appState.pinnedBotIds.contains(botId)
         panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
         return panel
     }
@@ -493,6 +502,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.orderFrontCentered()
         } else {
             panel.orderFrontRegardless()
+        }
+        if let activeBotId = appState.selectedBot?.id {
+            appState.notifications.clearNotifications(for: activeBotId)
         }
 
         if captureContext {
@@ -514,27 +526,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeChatPanel() -> FloatingPanel {
-        let panel = FloatingPanel(rootView: QuickEntryView(
-            state: appState,
-            onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
-            onOpenBotWindow: { [weak self] bot in self?.openBotWindow(bot) },
-            onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
-            onOpenSettings: { [weak self] in self?.showSettings() },
-            onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
-            onRegionScreenshot: { [weak self] in
-                guard let self else { return }
-                let botId = self.appState.selectedBot?.id
-                self.appState.captureRegionScreenshot(
-                    for: botId,
-                    hidePanel: { [weak self] in self?.chatPanel?.orderOut(nil) },
-                    showPanel: { [weak self] in
-                        self?.chatPanel?.orderFrontCentered()
-                        self?.appState.bumpFocus(for: botId)
-                        self?.chatPanel?.makeKey()
-                    }
-                )
-            }
-        ))
+        let panel = FloatingPanel(
+            rootView: QuickEntryView(
+                state: appState,
+                onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
+                onOpenBotWindow: { [weak self] bot in self?.openBotWindow(bot) },
+                onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
+                onOpenSettings: { [weak self] in self?.showSettings() },
+                onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
+                onRegionScreenshot: { [weak self] in
+                    guard let self else { return }
+                    let botId = self.appState.selectedBot?.id
+                    self.appState.captureRegionScreenshot(
+                        for: botId,
+                        hidePanel: { [weak self] in self?.chatPanel?.orderOut(nil) },
+                        showPanel: { [weak self] in
+                            self?.chatPanel?.orderFrontCentered()
+                            self?.appState.bumpFocus(for: botId)
+                            self?.chatPanel?.makeKey()
+                        }
+                    )
+                }
+            ),
+            frameAutosaveName: Self.mainPanelAutosaveName
+        )
         panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
         return panel
     }

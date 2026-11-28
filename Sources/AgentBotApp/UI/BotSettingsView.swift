@@ -27,7 +27,7 @@ struct BotInfoPopover: View {
                     .padding(16)
             }
         }
-        .frame(width: 280)
+        .frame(width: 308)
         .task(id: botId) {
             syncFields()
             await state.refreshBotStates()
@@ -36,19 +36,21 @@ struct BotInfoPopover: View {
     }
 
     private func content(for bot: Bot) -> some View {
-        let runtime = state.status(of: bot).state
+        let runtimeStatus = state.status(of: bot)
+        let runtime = runtimeStatus.state
         let agentName = state.agent(for: bot)?.name ?? bot.agentId
+        let turnCount = runtimeStatus.turn ?? 0
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             // 顶部身份区：头像 + 名称 + Agent/状态/Lead 标记
-            HStack(spacing: 10) {
+            HStack(spacing: DS.Spacing.xl) {
                 BotAvatar(bot: bot, size: Self.avatarSize)
                     .overlay(alignment: .bottomTrailing) {
-                        BotStatusBadge(state: runtime, avatarSize: Self.avatarSize)
+                        BotStatusBadge(state: runtime, avatarSize: Self.avatarSize, isLead: bot.isLead)
                             .offset(x: 1, y: 1)
                     }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                    HStack(spacing: DS.Spacing.sm) {
                         Text(bot.name)
                             .font(.headline)
                             .lineLimit(1)
@@ -56,15 +58,26 @@ struct BotInfoPopover: View {
                             Text("Lead")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(BrandTheme.accent)
-                                .padding(.horizontal, 6)
+                                .padding(.horizontal, DS.Spacing.sm)
                                 .padding(.vertical, 1)
-                                .background(BrandTheme.accent.opacity(0.14), in: Capsule())
+                                .background(BrandTheme.subtleTintFill, in: Capsule())
                         }
                     }
-                    Text("\(agentName) · \(runtime.title)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text("\(agentName) · \(runtime.title)")
+                        if turnCount > 0 {
+                            Text("· \(turnCount) 轮")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    if let sessionTitle = runtimeStatus.title {
+                        Text(sessionTitle)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -72,8 +85,8 @@ struct BotInfoPopover: View {
             Divider()
 
             // 精简可编辑资料
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xl) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("名称")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -81,7 +94,7 @@ struct BotInfoPopover: View {
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(saveProfile)
                 }
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("简介")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -89,25 +102,50 @@ struct BotInfoPopover: View {
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(saveProfile)
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Spacing.md) {
                     Text("全局快捷键")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: DS.Spacing.xs)
                     BotHotKeyRecorder(state: state, bot: bot)
                         .controlSize(.small)
                 }
             }
 
-            // 精简基础元信息
-            VStack(alignment: .leading, spacing: 5) {
-                infoRow("会话", value: bot.herdrSessionName)
+            Divider()
+
+            // 精简基础元信息与会话上下文重置
+            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                HStack(spacing: DS.Spacing.md) {
+                    Text("会话")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .leading)
+                    Text(bot.herdrSessionName)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: DS.Spacing.xs)
+                    Button("重置上下文") {
+                        state.resetBotContext(bot)
+                    }
+                    .controlSize(.mini)
+                    .buttonStyle(.bordered)
+                    .help("结束当前 Agent 会话并开启新上下文，保留聊天记录与长期记忆")
+                }
+                if turnCount >= 30 {
+                    Text("当前会话已累计 \(turnCount) 轮，可重置上下文以保持响应轻量。")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
                 infoRow("记忆", value: bot.memoryNamespace)
-                HStack(spacing: 6) {
+                HStack(spacing: DS.Spacing.md) {
                     Text("目录")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 32, alignment: .leading)
+                        .frame(width: 36, alignment: .leading)
                     Text(abbreviatedPath(bot.workspacePath))
                         .font(.caption)
                         .foregroundStyle(.primary)
@@ -115,7 +153,7 @@ struct BotInfoPopover: View {
                         .truncationMode(.middle)
                         .textSelection(.enabled)
                         .help(bot.workspacePath)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: DS.Spacing.xs)
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
                     } label: {
@@ -124,16 +162,62 @@ struct BotInfoPopover: View {
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
+                    .accessibilityLabel("在访达中显示")
                     .help("在访达中显示")
+                }
+            }
+
+            let activeSubagents = state.subagents(for: bot)
+            if !activeSubagents.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    Text("运行中的子 Agent（\(activeSubagents.count)）")
+                        .font(DS.Typography.sectionHeader)
+                        .foregroundStyle(.secondary)
+                    ForEach(activeSubagents) { sub in
+                        HStack(spacing: DS.Spacing.md) {
+                            Circle()
+                                .fill(sub.status.state.color)
+                                .frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(sub.name)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Text("\(sub.agentId) · \(URL(fileURLWithPath: sub.cwd).lastPathComponent)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: DS.Spacing.xs)
+                            Button {
+                                state.openSubagentInTerminal(sub)
+                            } label: {
+                                Image(systemName: "terminal")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("在终端中查看")
+                            Button {
+                                state.stopSubagent(sub)
+                            } label: {
+                                Image(systemName: "stop.circle")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("停止子 Agent")
+                        }
+                    }
                 }
             }
 
             let visibleSharedSkills = state.sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) }
             if !visibleSharedSkills.isEmpty {
                 Divider()
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
                     Text("共享技能")
-                        .font(.caption.weight(.semibold))
+                        .font(DS.Typography.sectionHeader)
                         .foregroundStyle(.secondary)
                     ForEach(visibleSharedSkills, id: \.self) { skill in
                         Toggle(skill, isOn: skillBinding(skill, for: bot))
@@ -143,15 +227,15 @@ struct BotInfoPopover: View {
                 }
             }
         }
-        .padding(14)
+        .padding(18)
     }
 
     private func infoRow(_ label: String, value: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: DS.Spacing.md) {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: 32, alignment: .leading)
+                .frame(width: 36, alignment: .leading)
             Text(value)
                 .font(.caption)
                 .foregroundStyle(.primary)

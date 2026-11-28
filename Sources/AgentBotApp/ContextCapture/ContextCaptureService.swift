@@ -2,11 +2,11 @@ import AppKit
 import AgentBotCore
 import Foundation
 
-/// 统一负责桌面上下文输入与回写：
+/// 统一负责桌面上下文输入与终端接管：
 /// 1. 选区采集（AX + 无感 ⌘C 回退）
 /// 2. 交互式框选截图
 /// 3. 剪贴板与拖放文件解析
-/// 4. 结果粘贴回原窗口 & 打开终端接管会话
+/// 4. 打开系统终端接管 herdr 会话
 @MainActor
 final class ContextCaptureService {
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff"]
@@ -148,27 +148,7 @@ final class ContextCaptureService {
         }
     }
 
-    // MARK: - 4. 系统输出动作（复制 / 粘贴回原窗口 / 打开终端）
-
-    func copyText(_ text: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-    }
-
-    func pasteBackToLastApp(_ text: String) {
-        copyText(text)
-        guard let target = lastExternalApp else { return }
-        target.activate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            let src = CGEventSource(stateID: .hidSystemState)
-            for isDown in [true, false] {
-                let evt = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: isDown) // 'v'
-                evt?.flags = .maskCommand
-                evt?.post(tap: .cghidEventTap)
-            }
-        }
-    }
+    // MARK: - 4. 打开终端接管会话
 
     func openTerminal(running command: String) {
         let escaped = command

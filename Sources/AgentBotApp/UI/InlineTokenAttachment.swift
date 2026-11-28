@@ -26,7 +26,7 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
     private nonisolated static let horizontalOuterGap: CGFloat = 2
     private nonisolated static let horizontalInnerPadding: CGFloat = 6
     private nonisolated static let iconTitleGap: CGFloat = 4
-    private nonisolated static let maxTitleWidth: CGFloat = 156
+    private nonisolated static let maxTitleWidth: CGFloat = 184
 
     init(token: InlineToken) {
         self.token = token
@@ -52,19 +52,7 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
     }
 
     private nonisolated var tintColor: NSColor {
-        switch token.kind {
-        case .screenshot: return .systemIndigo
-        case .image, .file, .url: return .systemBlue
-        case .video: return .systemPink
-        case .audio: return .systemOrange
-        case .selection: return .systemOrange
-        case .reminders: return .systemBlue
-        case .calendar: return .systemRed
-        case .notes: return .systemOrange
-        case .shortcuts: return .systemIndigo
-        case .memory: return .systemPurple
-        case .tool, .skill, .bot: return BrandTheme.nsAccent
-        }
+        DS.SemanticColor.nsColor(for: token.kind)
     }
 
     private nonisolated func symbolImage(for font: NSFont) -> NSImage? {
@@ -102,7 +90,7 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
         path.fill()
 
         tint.withAlphaComponent(0.32).setStroke()
-        path.lineWidth = 0.75
+        path.lineWidth = DS.Stroke.hairline
         path.stroke()
 
         let font = pillFont

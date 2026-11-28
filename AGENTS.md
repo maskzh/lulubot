@@ -1,0 +1,82 @@
+# AgentBot 工程与设计规范（AGENTS.md）
+
+本文档供在本仓库（`/Users/test/Workspaces/BotDock`）中进行研发、重构与自迭代的开发者及编码 Agent（Claude Code / Codex / AGY 等）共同遵守。
+
+---
+
+## 1. 模块与目录职责
+
+| Target | 路径 | 职责 |
+| --- | --- | --- |
+| `AgentBotCore` | `Sources/AgentBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator` / `SystemActionBridge`）、工作区注入（`WorkspaceProvisioner`） |
+| `AgentBotApp` | `Sources/AgentBotApp/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`AgentBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` + `+DraftAndContext` + `+Dispatch`）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ResultWatcher` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
+| `agentbot-mcp` | `Sources/AgentBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server（`serve` 协作/编排/Mac 工具，`memory` 封装内置 `ai-memory`） |
+| `AgentBotCoreTests` | `Tests/AgentBotCoreTests/` | Swift Testing 单元测试套件 |
+
+**单文件规模约定**：单个 `.swift` 文件尽量保持在 ~500 行以内；职责分化时按领域拆文件或 `extension` 文件（如 `AppState+Dispatch.swift`、`SubagentActivityView.swift`），避免重新长出巨石文件。
+
+---
+
+## 2. 设计系统与 macOS 27 HIG 硬性红线
+
+所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/AgentBotApp/UI/DesignSystem.swift`（`BrandTheme` / `WindowLayout` / `DS.*`），新增 UI 禁止散落魔法数字。
+
+1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
+   - `BrandTheme.accent` 仅用于主 CTA、选中外环、Lead 徽标、光标与用户气泡轻底色；**严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件。
+2. **Liquid Glass 控件隔离规范**
+   - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
+   - 输入胶囊 `field` 必须使用**非交互** `.glassEffect(.regular, in: ...)`，避免鼠标悬停或输入框聚焦导致玻璃折射色漂移。
+   - 单行输入胶囊高度固定 `WindowLayout.controlHeight`（`36pt`），圆角 `DS.Radius.bubble`（`18pt`），内部发送按钮 `26pt`、上下右边距 `5pt`（`13 + 5 = 18` 严格同心）；`NSTextView.textContainerInset = .zero` 并动态计算垂直内边距确保单行严格垂直居中。
+3. **浮动菜单统一使用 `PopoverEventMonitor`**
+   - 所有无三角 Liquid Glass 浮动菜单（新建 Bot、`⌘K` 更多、`+` 添加、`@` 提及）统一采用 `DS.Popover.*` 同心圆角（`16pt` 外框 / `6pt` 内边距 / `10pt` 行圆角）与 `.popoverRowSurface(...)`，并通过 `PopoverEventMonitor` 统一管理外部点击收起与 `↑↓ / ⌃P ⌃N / ↩ / Esc` 键盘导航，禁止手写重复的 `NSEvent.addLocalMonitorForEvents`。
+4. **Quick Look 预览与 `NSTextView` 响应链**
+   - 本地文件预览统一走 `QuickLookPresenter.shared.preview(url:)`（macOS 官方 `QLPreviewPanel`）。
+   - `ComposerNSTextView.acceptsPreviewPanelControl(_:)` **必须返回 `false`**，防止输入框劫持 `QLPreviewPanel` 控制权导致预览空白。
+5. **窗口 Space、置顶与滚动位置契约**
+   - 窗口默认 `collectionBehavior` 为 `[.moveToActiveSpace, .managed, .fullScreenAuxiliary]`（不跟所有桌面 Space）；仅当独立 Bot 窗口开启置顶（`isPinned = true`）时切换为 `[.canJoinAllSpaces, .managed, .fullScreenAuxiliary]`。
+   - 窗口 frame 通过 `NSWindow.setFrameAutosaveName` 持久化；独立窗口置顶状态与上次选中 Bot 持久化在 `UserDefaults`。
+   - 对话流使用 `.defaultScrollAnchor(.bottom, for: .initialOffset)`；发送/重试时在 `DispatchQueue.main.async` 后滚底确保思考态完整露在输入框上方；**收到回复时不自动滚底**；主窗口通过 `ZStack` 保活最近 6 个 Bot（LRU）自然保留各自阅读滚动位置。
+6. **文案与图标一致性**
+   - 按钮和菜单项文案**不加省略号 `…`**（仅进行中状态如「正在编码…」与超长摘要截断保留 `…`）。
+   - 系统权限列表使用共享 `PermissionRowLabel`（`24×24` 居中容器、`16pt` 统一字号），保持视觉等大与标题严格左对齐。
+   - 通知属于 AgentBot 应用级原生能力（`AppNotificationService`），权限统一收口在「系统权限」，不向 Bot MCP 暴露 `system_notify`。
+7. **当前 Bot 快捷键家族（固定最大公约数，不开放自定义）**
+   - `⌥⌘O`：在新窗口 / 主窗口中打开；`⌥⌘T`：在终端中打开会话；`⌥⌘R`：在访达中显示目录；`⌘K`：更多菜单；`⌘U`：添加菜单；`⌘/`：快捷键一览；`⌘,`：应用设置；`⌘L`：聚焦输入框；`⌘.`：停止当前回复。
+
+---
+
+## 3. 运行时与架构硬性红线
+
+1. **进程解耦与崩溃恢复（`herdr-core`）**
+   - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=agentbot`）中，`AgentBotApp` 崩溃、强杀或升级重编不中断任何终端。
+   - `AppState` 启动与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()`、`processPendingSystemActions()` 和 `resultWatcher.checkNow()`。
+   - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
+2. **编码子 Agent 零仓库污染**
+   - `ExternalAgent.subagentLaunchCommand(cwd:)` 启动子 Agent 时**严禁**向目标 Git 仓库写入 `.mcp.json`、`CLAUDE.md`、`AGENTS.md` 或 `.agents/`，且必须剥离主 Bot 的 `--session-id` / `--resume` 参数。
+3. **重置上下文与身份隔离**
+   - 外部 Agent 会话使用 `bot.effectiveSessionId`（重置上下文时轮换 `bot.sessionId` 为新 UUID 并将 `hasConversation = false`），而 MCP 身份与记忆命名空间始终绑定 `bot.id` 与 `bot.memoryNamespace`，确保重置上下文不丢长期记忆与聊天记录。
+4. **高性能渲染**
+   - 历史消息轮次通过 `CompletedTurnView` / `CompletedReplyView` / `UserMessageView` 实现 `Equatable` 隔离；Markdown 块、回复附件引用、头像与文件图标/属性均走内存缓存，视图 `body` 热路径（滚动、打字、悬停）禁止磁盘 I/O。
+
+---
+
+## 4. 构建、测试、签名与验收命令
+
+```bash
+# 1. 运行单元测试（全部通过且零 Swift 6 告警）
+swift test
+
+# 2. 构建并签名 Release 版（使用本机固定证书 "AgentBot Local Signing"，避免 TCC 权限失效）
+./scripts/build-app.sh release
+
+# 3. 安装并重启验证（pkill 与 open 之间务必 sleep 0.5 防止 LaunchServices 误激活退出中进程）
+pkill -x AgentBotApp || true
+sleep 0.5
+rm -rf /Applications/AgentBot.app
+cp -R dist/AgentBot.app /Applications/AgentBot.app
+open -a /Applications/AgentBot.app
+sleep 1
+pgrep -l AgentBotApp
+```
+
+> **提示**：在 CommandLineTools 环境下如遇 SDK 路径差异，可前置 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`。修改 UI 后建议结合 `AGENTBOT_DEBUG_UI=1` 触发各界面路由并截图验收。

@@ -1,50 +1,37 @@
-# AgentBot (v0.2)
+# AgentBot
 
-基于 `herdr-core` 的 macOS 原生系统级 AI 入口（开放版 macOS Siri）：默认以 `agy` 为主力 Agent，从系统任意位置一键采集当前界面上下文，投递给目标 Bot，后台执行后只回显最终结果。
+基于 [`herdr-core`](https://github.com/herdr-dev/herdr-core) 的 macOS 原生多 Bot 协作与编码 Agent 调度桌面端：常驻管理多个外部 Agent（Claude Code / Codex / Antigravity 及自定义 CLI），提供系统级上下文采集、多模态内联交互、编码子 Agent 编排与崩溃自愈能力。
 
 ## 核心能力
 
-- **全场景系统入口**：
-  - **不抢焦点全局浮窗（`⌥ Space`）**：通过 `NSPanel (.nonactivatingPanel)` 随处唤起，不破坏当前 App 选区与窗口焦点。
-  - **拖拽 & 粘贴附件**：直接拖入文件/图片/网页链接到浮窗，或按 `⇧⌘V` 从剪贴板导入截图/文件。
-  - **交互式框选截图 + 整窗截图**：自动触发 OCR 识别（优先 DeepSeek `/v1/tools/ocr`，未配置时自动降级 Apple Vision 本地离线 OCR）。
-  - **语音输入**：一键录音（16kHz 16-bit PCM WAV）并调用 DeepSeek `/v1/tools/asr` 转写填入输入框。
-  - **macOS 右键 Services**：打包为 `.app` 后，在任意 App 选中文本或 Finder 文件右键即可「发送到 AgentBot」。
-- **4 级系统上下文采集**：
-  - 前台 App/窗口标题、浏览器 URL（Safari / Chrome / Arc / Edge / Brave）、Finder 选中文件。
-  - `AXSelectedText` 选区捕获 + **无感 `⌘C` 剪贴板快照回退**（大幅提升 Electron / WebView 选区抓取成功率）。
-  - 采集前自动发送 `AXManualAccessibility=true` 唤醒 Electron/Chromium 无障碍树，提取裁剪版 `ax_tree.md`。
-  - 终极兜底：截图（整窗 / 框选）+ DeepSeek OCR / Apple Vision 本地 OCR。
-- **轻量结果回显**：监听 `inbox/<task-id>/result.md`，弹窗只呈现最终结论，支持「复制结果 / 粘贴回原窗口 / 继续追问 / 打开终端 attach」。
+- **多 Bot 常驻会话与独立窗口**：
+  - 主窗口左侧常驻头像栏（双击或 `⌥⌘O` 打开独立窗口，独立窗口支持置顶跨 Space 跟随），每个 Bot 拥有独立草稿、上下文、工作目录、全局快捷键与持久化会话。
+  - **一键重置会话上下文**：结束旧终端并轮换外部会话 ID，保留聊天记录与 `ai-memory` 长期记忆。
+- **基于 `herdr-core` 的编码子 Agent 编排**：
+  - Bot 可通过内置 MCP（`subagent_start` / `list` / `wait` / `read` / `send` / `interrupt` / `stop`）在任意代码仓库启动 Claude Code / Codex / AGY 等编码子 Agent，**零污染目标仓库配置**。
+  - 对话界面实时展示子 Agent 进度、前台子命令（`foreground`）、跨重启准确耗时、可折叠终端输出抽屉、一键终端附着与一键停止。
+- **高可靠崩溃恢复**：
+  - `herdr-core` 独立常驻守护进程与 `AgentBotApp` 完全解耦；应用崩溃、强杀或升级重编期间，所有 Bot 与编码子 Agent 均在后台继续运行，重启后自动同步全部状态、结果与滞留请求。
+- **原生 macOS 体验**：
+  - 统一 `DesignSystem` 与 macOS 27 Liquid Glass 视觉规范；输入框与已发送气泡 1:1 内联微胶囊，点击附件直达官方 Quick Look（`QLPreviewPanel`）。
+  - 系统级选区采集、框选截图、拖拽与剪贴板附件、原生 `ask_user` 问卷与 `blocked` 授权卡片、应用级焦点感知系统通知。
+  - 内置 Mac 系统工具桥接（Apple 提醒事项、日历、备忘录、快捷指令、剪贴板、打开应用/链接）与共享关键词长期记忆（`ai-memory`）。
 
-## 快速运行与打包
+## 快速构建与安装
 
 ```bash
-# 运行单元测试
+# 运行全部单元测试
 swift test
 
-# 开发模式直接运行
-swift run AgentBotApp
-
-# 打包为标准 AgentBot.app（含 Info.plist、NSServices 与 ad-hoc 签名）
+# 打包并签名 Release 版（首次可运行 ./scripts/create-signing-cert.sh 生成固定证书）
 ./scripts/build-app.sh release
-cp -R dist/AgentBot.app /Applications/
+
+# 安装到 /Applications 并启动
+rm -rf /Applications/AgentBot.app
+cp -R dist/AgentBot.app /Applications/AgentBot.app
+open -a /Applications/AgentBot.app
 ```
 
-## DeepSeek OCR / 语音（ASR）配置（可选）
+## 工程规范与自迭代
 
-设置环境变量或在 `~/.agentbot/deepseek.json` 中写入即可启用 DeepSeek `/v1/tools/ocr` 与 `/v1/tools/asr`（未配置时截图 OCR 自动回退 Apple Vision 离线识别）：
-
-```json
-{
-  "apiKey": "sk-...",
-  "baseURL": "https://api.deepseek.com"
-}
-```
-
-## 权限说明
-
-推荐使用 `./scripts/build-app.sh` 打包后的 `AgentBot.app` 运行，以便 macOS 稳定记住权限归属：
-1. **辅助功能（Accessibility）**：读取窗口/选区/AX 树、无感选区回退与「粘贴回原窗口」。
-2. **屏幕录制（Screen Recording）**：整窗截图与框选截图。
-3. **麦克风（Microphone）**：语音输入指令。
+仓库架构、UI/HIG 规范与验收流程详见 [AGENTS.md](./AGENTS.md)（Claude Code 入口见 [CLAUDE.md](./CLAUDE.md)）。

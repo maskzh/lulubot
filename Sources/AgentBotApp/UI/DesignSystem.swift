@@ -1,0 +1,357 @@
+import AgentBotCore
+import AppKit
+import SwiftUI
+
+// MARK: - 品牌主题
+
+/// 全局品牌色定义（克制的深青色）：仅用于主要 CTA、选中指示、品牌徽标、光标与用户消息轻底色，不污染中性玻璃控件
+enum BrandTheme {
+    static let accent = Color(red: 0.08, green: 0.63, blue: 0.64)
+    nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.08, green: 0.63, blue: 0.64, alpha: 1) }
+
+    /// 用户消息气泡轻底色与细描边
+    static let userBubbleFill = accent.opacity(0.14)
+    static let userBubbleBorder = accent.opacity(0.24)
+    /// 轻量品牌底衬（Lead 徽标、选中选项等）
+    static let subtleTintFill = accent.opacity(0.14)
+    /// 问卷/强调卡片细描边
+    static let cardAccentBorder = accent.opacity(0.40)
+}
+
+// MARK: - 窗口与浮层布局规范
+
+/// 全应用统一的窗口尺寸与浮层边距规范（主窗口、Bot 独立窗口、设置窗口共用，杜绝边距不一致）
+enum WindowLayout {
+    /// 顶部浮动栏（Bot 胶囊 / 设置分页 / 右上角按钮）与底部输入框共用的垂直外边距
+    static let edgeVerticalInset: CGFloat = 14
+    /// 顶部右侧按钮与底部输入框共用的水平外边距
+    static let edgeHorizontalInset: CGFloat = 16
+    /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）
+    static let controlHeight: CGFloat = 36
+    /// 顶部柔和渐隐遮罩高度（edgeVerticalInset + controlHeight + 渐隐余量）
+    static let topFadeHeight: CGFloat = edgeVerticalInset + controlHeight + 18
+    /// 浮动菜单相对触发按钮的间距（+ 菜单、@ 菜单、⌘K 更多菜单统一）
+    static let popoverSpacing: CGFloat = 8
+    /// 顶部「更多」菜单距顶边偏移（edgeVerticalInset + controlHeight + popoverSpacing）
+    static let topMenuOffset: CGFloat = edgeVerticalInset + controlHeight + popoverSpacing
+    /// 对话阅读区与输入框统一的最大宽度
+    static let maxContentWidth: CGFloat = 720
+    /// 聊天记录内容区水平内边距
+    static let transcriptHorizontalPadding: CGFloat = 20
+    /// 左侧常驻头像栏宽度（macOS 27 unified 红绿灯左缘 20pt、宽 59pt，20 + 59 + 20 = 99pt 严格左右对称）
+    static let railWidth: CGFloat = 99
+    /// 左侧常驻头像直径（含 4pt 选中圈外径 58pt，左右各留 20.5pt 与红绿灯边距对齐）
+    static let railAvatarSize: CGFloat = 50
+
+    /// 主窗口默认与最小尺寸
+    static let mainDefaultSize = NSSize(width: 720, height: 600)
+    static let mainMinSize = NSSize(width: 520, height: 420)
+    /// Bot 独立窗口默认与最小尺寸
+    static let standaloneDefaultSize = NSSize(width: 620, height: 560)
+    static let standaloneMinSize = NSSize(width: 440, height: 400)
+    /// 设置窗口默认与最小尺寸
+    static let settingsDefaultSize = NSSize(width: 580, height: 580)
+    static let settingsMinSize = NSSize(width: 520, height: 480)
+}
+
+// MARK: - 统一设计系统 Token（对齐 macOS 27 Liquid Glass & 同心圆角规范）
+
+enum DS {
+    /// 连续圆角阶梯（所有圆角均使用 `.continuous` 曲率，满足外圆角 = 内圆角 + 内边距的同心关系）
+    enum Radius {
+        /// 键帽、微标签
+        static let xs: CGFloat = 6
+        /// 代码块、表格、快捷键槽位、问卷选项行
+        static let sm: CGFloat = 8
+        /// 浮动菜单项行（与 popover 16pt - padding 6pt = 10pt 严格同心）
+        static let md: CGFloat = 10
+        /// 卡片、紧凑图片、快捷键分组、拖拽高亮框
+        static let lg: CGFloat = 12
+        /// 单图 / 视频卡片
+        static let xl: CGFloat = 14
+        /// 所有 Liquid Glass 浮动菜单外框（+ / @ / ⌘K）
+        static let popover: CGFloat = 16
+        /// 用户对话气泡（与单行 36pt 输入框胶囊严格同曲率 18pt）
+        static let bubble: CGFloat = WindowLayout.controlHeight / 2
+    }
+
+    /// 统一间距阶梯（4pt 主基准，辅以微调 2pt / 6pt / 10pt）
+    enum Spacing {
+        static let xxs: CGFloat = 2
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 6
+        static let md: CGFloat = 8
+        static let lg: CGFloat = 10
+        static let xl: CGFloat = 12
+        static let xxl: CGFloat = 16
+        static let section: CGFloat = 20
+    }
+
+    /// 细描边与焦点环规范
+    enum Stroke {
+        static let thin: CGFloat = 0.5
+        static let hairline: CGFloat = 0.75
+        static let focus: CGFloat = 1.5
+        static let selectionRing: CGFloat = 2
+        static let dropRing: CGFloat = 3
+
+        static let subtleBorder: Color = .primary.opacity(0.10)
+        static let controlBorder: Color = .primary.opacity(0.12)
+        static let hoverBorder: Color = .primary.opacity(0.22)
+    }
+
+    /// 表面高亮底色（遵循 macOS 27 Liquid Glass 轻半透明中性选态）
+    enum Surface {
+        static let selectionFill: Color = .primary.opacity(0.09)
+        static let destructiveSelectionFill: Color = .red.opacity(0.14)
+        static let tabPillFill: Color = .primary.opacity(0.08)
+    }
+
+    /// 标准动效曲线（搭配 `resolve(_:reduceMotion:)` 完整尊重系统「减弱动态效果」）
+    enum Motion {
+        static let quick: Animation = .snappy(duration: 0.18)
+        static let standard: Animation = .snappy(duration: 0.22)
+        static let popover: Animation = .spring(response: 0.28, dampingFraction: 0.8)
+        static let morph: Animation = .spring(response: 0.32, dampingFraction: 0.68)
+
+        static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation {
+            reduceMotion ? .easeInOut(duration: 0.15) : animation
+        }
+    }
+
+    /// 排版辅助规范（一律基于系统语义字号，自动响应 macOS 字体大小设置）
+    enum Typography {
+        /// 快捷键键帽与菜单快捷键统一使用 SF Pro 等宽数字（避免 SF Mono 拉伸符号）
+        static let shortcut: Font = .system(.caption, design: .default, weight: .medium).monospacedDigit()
+        static let shortcutTracking: CGFloat = 0.35
+        static let sectionHeader: Font = .caption.weight(.semibold)
+    }
+
+    /// 所有浮动菜单（`+`、`@`、`⌘K`、侧栏新建 Bot）共享的同心几何规范
+    enum Popover {
+        static let cornerRadius: CGFloat = Radius.popover
+        /// 外圆角 16pt - 内边距 6pt = 内圆角 10pt，数学严格同心
+        static let containerPadding: CGFloat = Spacing.sm
+        static let rowCornerRadius: CGFloat = Radius.md
+        static let rowHorizontalPadding: CGFloat = Spacing.md
+        static let rowVerticalPadding: CGFloat = Spacing.sm
+        static let iconSize: CGFloat = 28
+        static let iconTextSpacing: CGFloat = Spacing.lg
+    }
+
+    /// 标准控件尺寸规范
+    enum Control {
+        /// 快捷键录制槽位尺寸
+        static let hotKeyMinWidth: CGFloat = 112
+        static let hotKeyMaxWidth: CGFloat = 132
+        static let hotKeyHeight: CGFloat = 26
+        /// 输入框内发送/停止圆形按钮（26pt 置入 36pt 胶囊：上/下/右均为 5pt，13 + 5 = 18 严格同心）
+        static let composerButtonSize: CGFloat = 26
+        static let composerButtonInset: CGFloat = (WindowLayout.controlHeight - composerButtonSize) / 2
+        /// 顶部设置分页胶囊内单个标签尺寸（28pt 置入 36pt 胶囊：上/下/左右均为 4pt，14 + 4 = 18 严格同心）
+        static let tabItemWidth: CGFloat = 40
+        static let tabItemHeight: CGFloat = 28
+        static let tabBarHorizontalPadding: CGFloat = (WindowLayout.controlHeight - tabItemHeight) / 2
+        /// 「回到底部」圆形玻璃按钮直径（比 36pt 输入区按钮小一号，视觉轻盈不抢焦点）
+        static let jumpToBottomSize: CGFloat = 28
+        /// 弹窗标题栏内边距
+        static let sheetHeaderHorizontalPadding: CGFloat = Spacing.xxl
+        static let sheetHeaderVerticalPadding: CGFloat = Spacing.xl
+    }
+
+    /// 跨 SwiftUI 与 AppKit 的统一语义色映射（消除输入框、已发送气泡、@ 菜单三处重复定义）
+    enum SemanticColor {
+        static func color(for kind: InlineToken.Kind) -> Color {
+            switch kind {
+            case .screenshot, .shortcuts: return .indigo
+            case .image, .file, .url, .reminders: return .blue
+            case .video: return .pink
+            case .audio, .selection, .notes: return .orange
+            case .calendar: return .red
+            case .memory: return .purple
+            case .tool, .skill, .bot: return BrandTheme.accent
+            }
+        }
+
+        nonisolated static func nsColor(for kind: InlineToken.Kind) -> NSColor {
+            switch kind {
+            case .screenshot, .shortcuts: return .systemIndigo
+            case .image, .file, .url, .reminders: return .systemBlue
+            case .video: return .systemPink
+            case .audio, .selection, .notes: return .systemOrange
+            case .calendar: return .systemRed
+            case .memory: return .systemPurple
+            case .tool, .skill, .bot: return BrandTheme.nsAccent
+            }
+        }
+
+        static func color(for item: MentionItem) -> Color {
+            switch item.referenceName.lowercased() {
+            case "reminders": return color(for: .reminders)
+            case "calendar": return color(for: .calendar)
+            case "notes": return color(for: .notes)
+            case "shortcuts": return color(for: .shortcuts)
+            case "memory": return color(for: .memory)
+            default:
+                switch item.category {
+                case .tool: return color(for: .tool)
+                case .skill: return color(for: .skill)
+                case .bot: return color(for: .bot)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 共享原生视觉组件
+
+/// 顶部柔和渐隐遮罩（主窗口、独立窗口、设置窗口共用，保证滚动内容在顶部玻璃胶囊下方自然隐去）
+struct TopEdgeFadeOverlay: View {
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.96), location: 0),
+                .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.75), location: 0.55),
+                .init(color: Color(nsColor: .windowBackgroundColor).opacity(0), location: 1)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: WindowLayout.topFadeHeight)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 统一弹窗标题栏（快捷键一览等所有 Sheet 共用）
+struct SheetHeader<Trailing: View>: View {
+    let title: String
+    let onClose: () -> Void
+    @ViewBuilder let trailing: Trailing
+
+    init(title: String, onClose: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.onClose = onClose
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DS.Spacing.lg) {
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                trailing
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("关闭")
+                .help("关闭 (Esc)")
+            }
+            .padding(.horizontal, DS.Control.sheetHeaderHorizontalPadding)
+            .padding(.vertical, DS.Control.sheetHeaderVerticalPadding)
+
+            Divider()
+        }
+    }
+}
+
+extension SheetHeader where Trailing == EmptyView {
+    init(title: String, onClose: @escaping () -> Void) {
+        self.init(title: title, onClose: onClose) { EmptyView() }
+    }
+}
+
+/// 原生 SF Pro 键帽胶囊（快捷键一览等位置复用）
+struct ShortcutKeycap: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(DS.Typography.shortcut)
+            .tracking(DS.Typography.shortcutTracking)
+            .foregroundStyle(.primary.opacity(0.82))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.08), lineWidth: DS.Stroke.thin)
+            }
+    }
+}
+
+extension View {
+    /// 统一浮动菜单项行背景与热区（同心 10pt 圆角 + 轻半透明中性/警示高亮）
+    func popoverRowSurface(isSelected: Bool, isDestructive: Bool = false) -> some View {
+        let fill: Color = isSelected
+            ? (isDestructive ? DS.Surface.destructiveSelectionFill : DS.Surface.selectionFill)
+            : .clear
+        let shape = RoundedRectangle(cornerRadius: DS.Popover.rowCornerRadius, style: .continuous)
+        return self
+            .padding(.horizontal, DS.Popover.rowHorizontalPadding)
+            .padding(.vertical, DS.Popover.rowVerticalPadding)
+            .background(fill, in: shape)
+            .contentShape(shape)
+    }
+
+    /// 统一细描边圆角卡片表面（卡片、媒体容器、快捷键分组等复用）
+    func hairlineBorder(
+        cornerRadius: CGFloat,
+        color: Color = DS.Stroke.subtleBorder,
+        lineWidth: CGFloat = DS.Stroke.hairline
+    ) -> some View {
+        self.overlay {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(color, lineWidth: lineWidth)
+        }
+    }
+}
+
+// MARK: - 统一浮动菜单本地事件监听（消除 4 处重复的 NSEvent 监听与泄漏风险）
+
+/// 浮动菜单打开期间的本地事件监听器：统一处理「点外部自动收起」与「↑↓ / ⌃P ⌃N / ↩ / Esc 列表键盘导航」
+@MainActor
+final class PopoverEventMonitor {
+    private nonisolated(unsafe) var monitor: Any?
+
+    func start(
+        isHoveringPopover: @escaping @MainActor () -> Bool,
+        onNavigate: @escaping @MainActor (ListNavigationAction) -> Bool,
+        onDismiss: @escaping @MainActor () -> Void
+    ) {
+        stop()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { event in
+            if event.type == .keyDown {
+                guard let action = KeyboardShortcutMatcher.listNavigation(for: event) else {
+                    return event
+                }
+                return onNavigate(action) ? nil : event
+            }
+            if !isHoveringPopover() {
+                Task { @MainActor in onDismiss() }
+            }
+            return event
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+}

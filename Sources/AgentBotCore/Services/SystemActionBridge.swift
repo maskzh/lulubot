@@ -1,7 +1,7 @@
 import Foundation
 
 /// agentbot-mcp 与 AgentBot.app 之间的本地 Mac 系统能力桥接协议：
-/// 所有涉及 macOS TCC 权限（日历 / 提醒事项 / 通知 / AppleEvents / 剪贴板 / 打开应用）的操作均路由到
+/// 所有涉及 macOS TCC 权限（日历 / 提醒事项 / AppleEvents / 剪贴板 / 打开应用）的操作均路由到
 /// 已签名的 AgentBot.app 主进程执行，避免子进程 CLI 拿不到 TCC 授权或无法弹窗。
 public struct SystemActionRequest: Codable, Equatable, Sendable, Identifiable {
     public let id: String

@@ -27,6 +27,42 @@ public enum RuntimeExecutionError: Error, LocalizedError {
     }
 }
 
+/// herdr-core 中由 Bot 启动的编码子 Agent 终端快照
+public struct SubagentTerminalInfo: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { name }
+    public var name: String
+    public var address: String?
+    public var agentId: String
+    public var parentSessionName: String?
+    public var cwd: String
+    public var isLive: Bool
+    public var status: BotRuntimeStatus
+    public var reason: String?
+    public var turn: Int?
+
+    public init(
+        name: String,
+        address: String? = nil,
+        agentId: String,
+        parentSessionName: String? = nil,
+        cwd: String,
+        isLive: Bool,
+        status: BotRuntimeStatus,
+        reason: String? = nil,
+        turn: Int? = nil
+    ) {
+        self.name = name
+        self.address = address
+        self.agentId = agentId
+        self.parentSessionName = parentSessionName
+        self.cwd = cwd
+        self.isLive = isLive
+        self.status = status
+        self.reason = reason
+        self.turn = turn
+    }
+}
+
 /// 基于 herdr-core（hc）的 Agent 会话运行时：状态完全来自 herdr（程序上报的 OSC 7501），
 /// 以独立 HC_SESSION 与用户自己的 hc 会话隔离
 public final class HerdrCoreRuntime: @unchecked Sendable {
@@ -34,6 +70,10 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     static let bundledHCRelativePath = "Contents/Helpers/Herdr Core.app/Contents/MacOS/herdr-core"
     /// AgentBot 启动的终端都带此标签，便于订阅事件
     public static let terminalLabel = "agentbot=1"
+    /// 子 Agent 终端标签前缀
+    public static let subagentKindLabel = "agentbot_kind=subagent"
+    public static let parentLabelKey = "agentbot_parent"
+    public static let agentLabelKey = "agentbot_agent"
 
     private static let defaultTailLines = 80
     private static let controlCommandTimeout: TimeInterval = 15
@@ -92,7 +132,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
             "--no-parent", "--label", Self.terminalLabel, "--"
         ] + command
         try runHC(args, cwd: bot.workspacePath)
-        await waitUntilReady(for: bot, trustPrompt: trustPrompt)
+        await waitUntilReady(terminalName: bot.herdrSessionName, trustPrompt: trustPrompt)
     }
 
     public func dispatch(to bot: Bot, message: String) async throws {
@@ -102,6 +142,161 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
             // 正在等待用户处理（提问 / 授权 / 登录），交给界面上的处理卡片
             throw Self.isBlockedError(error) ? RuntimeExecutionError.sessionBlocked(bot.name) : error
         }
+    }
+
+    // MARK: - 编码子 Agent 生命周期（由 Bot 通过 herdr-core 编排）
+
+    /// 生成合法的 herdr 子 Agent 终端名（1–32 位，仅含 a-z 0-9 - _）
+    public static func makeSubagentTerminalName(label: String?, randomSuffix: String? = nil) -> String {
+        let suffix = (randomSuffix ?? String(UUID().uuidString.prefix(4))).lowercased()
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let safeSuffix = suffix.isEmpty ? "0001" : String(suffix.prefix(6))
+        let rawSlug = (label ?? "task").agentBotSlug(fallback: "task")
+            .replacingOccurrences(of: ".", with: "-")
+        let allowed = rawSlug.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+        let cleanSlug = allowed.trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+        let prefix = "sub-"
+        let maxSlugLen = max(1, 32 - prefix.count - 1 - safeSuffix.count)
+        let finalSlug = String((cleanSlug.isEmpty ? "task" : cleanSlug).prefix(maxSlugLen))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+        let body = finalSlug.isEmpty ? "task" : finalSlug
+        return "\(prefix)\(body)-\(safeSuffix)"
+    }
+
+    /// 在目标目录启动编码子 Agent 并等待就绪（自动确认 Claude Code 等目录信任弹窗）
+    public func startSubagent(
+        name: String,
+        cwd: String,
+        parentSessionName: String,
+        agentId: String,
+        command: [String],
+        trustPrompt: StartupTrustPrompt? = nil
+    ) async throws {
+        guard !command.isEmpty else { throw RuntimeExecutionError.binaryNotFound("agent") }
+        _ = try? runHC(["rm", name], cwd: nil)
+        let labels = [
+            "--label", Self.terminalLabel,
+            "--label", Self.subagentKindLabel,
+            "--label", "\(Self.parentLabelKey)=\(parentSessionName)",
+            "--label", "\(Self.agentLabelKey)=\(agentId)"
+        ]
+        let argsWithParent = [
+            "run", "--bg", "--name", name, "--cwd", cwd,
+            "--parent", parentSessionName, "--no-notify"
+        ] + labels + ["--"] + command
+        do {
+            try runHC(argsWithParent, cwd: cwd)
+        } catch {
+            // 父会话未在 herdr 中运行（如单测或独立调用）时退化为 --no-parent，仍保留 agentbot_parent 标签归属
+            let fallbackArgs = [
+                "run", "--bg", "--name", name, "--cwd", cwd,
+                "--no-parent"
+            ] + labels + ["--"] + command
+            try runHC(fallbackArgs, cwd: cwd)
+        }
+        await waitUntilReady(terminalName: name, trustPrompt: trustPrompt)
+    }
+
+    public func dispatchToTerminal(name: String, message: String, cwd: String?, force: Bool = false) async throws {
+        if force {
+            try runHC(["send", "--force", name, message], cwd: cwd)
+        } else {
+            try await runHCWhenSettled(["send", name, message], cwd: cwd)
+        }
+    }
+
+    public func queryTerminalStatus(name: String) async -> BotRuntimeStatus {
+        guard let hc = resolveHCBinary() else { return .offline }
+        guard let output = try? await ProcessRunner.runAsync(
+            executable: hc,
+            arguments: ["get", name, "--json"],
+            timeout: Self.controlCommandTimeout,
+            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+        ) else {
+            return .offline
+        }
+        return Self.parseTerminalRecord(Data(output.utf8))
+    }
+
+    public func getSubagentInfo(name: String) async -> SubagentTerminalInfo? {
+        guard let hc = resolveHCBinary() else { return nil }
+        guard let output = try? await ProcessRunner.runAsync(
+            executable: hc,
+            arguments: ["get", name, "--json"],
+            timeout: Self.controlCommandTimeout,
+            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+        ) else {
+            return nil
+        }
+        return Self.parseSubagentRecord(Data(output.utf8))
+    }
+
+    public func listSubagents(parentSessionName: String? = nil, includeFinished: Bool = true) async -> [SubagentTerminalInfo] {
+        guard let hc = resolveHCBinary() else { return [] }
+        var args = ["ls", "--json", "--label", Self.subagentKindLabel]
+        if includeFinished {
+            args.insert("--all", at: 1)
+        }
+        if let parentSessionName, !parentSessionName.isEmpty {
+            args += ["--label", "\(Self.parentLabelKey)=\(parentSessionName)"]
+        }
+        guard let output = try? await ProcessRunner.runAsync(
+            executable: hc,
+            arguments: args,
+            timeout: Self.controlCommandTimeout,
+            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+        ) else {
+            return []
+        }
+        return Self.parseSubagentList(Data(output.utf8), fallbackParent: parentSessionName)
+    }
+
+    /// 阻塞等待指定终端结束本轮 / 阻塞 / 退出 / 超时（返回 herdr-core wait JSON）
+    public func waitTerminal(name: String, timeoutSeconds: Int = 180) async throws -> String {
+        guard let hc = resolveHCBinary() else { throw RuntimeExecutionError.binaryNotFound("hc") }
+        return try await ProcessRunner.runAsync(
+            executable: hc,
+            arguments: ["wait", name, "--timeout", "\(timeoutSeconds)", "--json"],
+            timeout: TimeInterval(timeoutSeconds + 15),
+            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+        )
+    }
+
+    /// 阻塞等待父终端下的子 Agent（mode: "any" | "all"）
+    public func waitChildren(parentSessionName: String, mode: String = "any", timeoutSeconds: Int = 180) async throws -> String {
+        guard let hc = resolveHCBinary() else { throw RuntimeExecutionError.binaryNotFound("hc") }
+        let resolvedMode = mode == "all" ? "all" : "any"
+        return try await ProcessRunner.runAsync(
+            executable: hc,
+            arguments: ["wait", "--children", resolvedMode, "--timeout", "\(timeoutSeconds)", "--json", parentSessionName],
+            timeout: TimeInterval(timeoutSeconds + 15),
+            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+        )
+    }
+
+    public func readTerminalOutput(name: String, lines: Int = 100) async -> String? {
+        guard let hc = resolveHCBinary() else { return nil }
+        let count = max(0, lines)
+        return try? await ProcessRunner.runAsync(
+            executable: hc,
+            arguments: ["read", name, "--lines", "\(count)"],
+            timeout: Self.controlCommandTimeout,
+            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+        )
+    }
+
+    public func interruptTerminal(name: String, timeoutSeconds: Int = 3) throws {
+        try runHC(["interrupt", "--timeout", "\(timeoutSeconds)", name], cwd: nil)
+    }
+
+    public func stopTerminal(name: String) {
+        _ = try? runHC(["kill", name], cwd: nil)
+        _ = try? runHC(["rm", name], cwd: nil)
+    }
+
+    public func attachShellCommand(forTerminal name: String) -> String {
+        let hc = resolveHCBinary() ?? "hc"
+        return "HC_SESSION=\(Self.coreSessionName) '\(hc)' attach \(name)"
     }
 
     /// herdr 在终端输出稳定前拒绝输入（Agent 刚启动时）：稍后重试，超时后抛出原错误
@@ -127,6 +322,11 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         try runHC(["keys", bot.herdrSessionName] + keys, cwd: bot.workspacePath)
     }
 
+    /// 通过 herdr-core interrupt 向运行中的 Agent 终端发送停止中断键（不杀掉会话，便于继续对话）
+    public func interrupt(bot: Bot, timeoutSeconds: Int = 3) throws {
+        try runHC(["interrupt", "--timeout", "\(timeoutSeconds)", bot.herdrSessionName], cwd: bot.workspacePath)
+    }
+
     /// 结束 Bot 的 Agent 并移除终端
     public func stop(bot: Bot) {
         _ = try? runHC(["kill", bot.herdrSessionName], cwd: nil)
@@ -134,26 +334,16 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     }
 
     public func queryStatus(for bot: Bot) async -> BotRuntimeStatus {
-        guard let hc = resolveHCBinary() else { return .offline }
-        guard let output = try? await ProcessRunner.runAsync(
-            executable: hc,
-            arguments: ["get", bot.herdrSessionName, "--json"],
-            timeout: Self.controlCommandTimeout,
-            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
-        ) else {
-            return .offline
-        }
-        return Self.parseTerminalRecord(Data(output.utf8))
+        await queryTerminalStatus(name: bot.herdrSessionName)
     }
 
     public func readTailOutput(for bot: Bot, lines: Int = 80) async -> String? {
         let count = lines > 0 ? lines : Self.defaultTailLines
-        return try? runHC(["read", bot.herdrSessionName, "--lines", "\(count)"], cwd: nil)
+        return await readTerminalOutput(name: bot.herdrSessionName, lines: count)
     }
 
     public func attachShellCommand(for bot: Bot) -> String {
-        let hc = resolveHCBinary() ?? "hc"
-        return "HC_SESSION=\(Self.coreSessionName) '\(hc)' attach \(bot.herdrSessionName)"
+        attachShellCommand(forTerminal: bot.herdrSessionName)
     }
 
     /// 订阅 AgentBot 终端的状态变化：每有一行事件就回调一次涉及的终端名（无法识别时为 nil）
@@ -205,25 +395,165 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     }
 
     static func parseTerminalRecord(_ data: Data) -> BotRuntimeStatus {
-        guard let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              record["state"] as? String == "live" else {
+        guard let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .offline
+        }
+        return parseTerminalStatus(from: record)
+    }
+
+    private static func parseTerminalStatus(from record: [String: Any]) -> BotRuntimeStatus {
+        let turn = record["turn"] as? Int
+        let rawTitle = (record["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (rawTitle?.isEmpty == false) ? rawTitle : nil
+        let statusSince = parseEpochMillis(record["status_ms"])
+        let createdAt = parseEpochMillis(record["created_ms"])
+        let exitCode = (record["exit_code"] as? NSNumber)?.int32Value
+        let exitReason = (record["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+
+        guard record["state"] as? String == "live" else {
+            return BotRuntimeStatus(
+                state: .offline,
+                turn: turn,
+                title: title,
+                statusSince: statusSince,
+                createdAt: createdAt,
+                exitCode: exitCode,
+                exitReason: exitReason
+            )
         }
         let status = record["status"] as? [String: Any]
         let word = (status?["state"] as? String) ?? (record["status"] as? String)
         let message = (status?["msg"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let rawProgress = (status?["progress"] as? NSNumber)?.intValue
+        let progress = rawProgress.flatMap { (0...100).contains($0) ? $0 : nil }
+        let foreground = record["foreground"] as? [String: Any]
+        let foregroundCwd = (foreground?["cwd"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let foregroundCommand = summarizeForegroundCommand(foreground: foreground)
+
         switch word?.lowercased() {
         case "working":
-            return BotRuntimeStatus(state: .working, message: message)
+            return BotRuntimeStatus(
+                state: .working,
+                message: message,
+                turn: turn,
+                title: title,
+                statusSince: statusSince,
+                createdAt: createdAt,
+                progress: progress,
+                foregroundCommand: foregroundCommand,
+                foregroundCwd: foregroundCwd
+            )
         case "blocked":
             let kind = (status?["kind"] as? String).flatMap(BotBlockedPrompt.Kind.init(rawValue:)) ?? .unknown
-            return BotRuntimeStatus(state: .blocked, blocked: BotBlockedPrompt(kind: kind, message: message), message: message)
+            return BotRuntimeStatus(
+                state: .blocked,
+                blocked: BotBlockedPrompt(kind: kind, message: message),
+                message: message,
+                turn: turn,
+                title: title,
+                statusSince: statusSince,
+                createdAt: createdAt,
+                progress: progress,
+                foregroundCommand: foregroundCommand,
+                foregroundCwd: foregroundCwd
+            )
         case nil:
-            // 程序不上报状态（如 Codex）：herdr 只知道它在运行
-            return BotRuntimeStatus(state: .running)
+            // 程序不上报状态（如 Codex）：herdr 只知道它在运行，靠 foregroundCommand 透视当前子命令
+            return BotRuntimeStatus(
+                state: .running,
+                turn: turn,
+                title: title,
+                statusSince: statusSince,
+                createdAt: createdAt,
+                foregroundCommand: foregroundCommand,
+                foregroundCwd: foregroundCwd
+            )
         default:
-            return BotRuntimeStatus(state: .idle, message: message)
+            return BotRuntimeStatus(
+                state: .idle,
+                message: message,
+                turn: turn,
+                title: title,
+                statusSince: statusSince,
+                createdAt: createdAt,
+                foregroundCommand: foregroundCommand,
+                foregroundCwd: foregroundCwd
+            )
         }
+    }
+
+    private static func parseEpochMillis(_ value: Any?) -> Date? {
+        guard let num = value as? NSNumber else { return nil }
+        let ms = num.doubleValue
+        guard ms > 0 else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000.0)
+    }
+
+    /// 提取有意义的前台子命令（过滤 Agent 自身主进程与空闲 Shell），用于展示 `swift test` / `git diff` 等实时活动
+    static func summarizeForegroundCommand(foreground: [String: Any]?) -> String? {
+        guard let foreground else { return nil }
+        let ignoredBinaries: Set<String> = [
+            "claude", "codex", "agy", "node", "bun", "deno",
+            "sh", "bash", "zsh", "fish", "nu", "env", "login"
+        ]
+        if let argv = foreground["argv"] as? [String], let first = argv.first, !first.isEmpty {
+            let binary = URL(fileURLWithPath: first).lastPathComponent.lowercased()
+            if ignoredBinaries.contains(binary) { return nil }
+            let cleanArgs = argv.dropFirst()
+                .prefix(2)
+                .map { arg -> String in
+                    if arg.count > 24 && arg.contains("/") {
+                        return URL(fileURLWithPath: arg).lastPathComponent
+                    }
+                    return arg
+                }
+            let combined = ([URL(fileURLWithPath: first).lastPathComponent] + cleanArgs).joined(separator: " ")
+            return combined.count > 44 ? String(combined.prefix(44)) + "…" : combined
+        }
+        if let name = (foreground["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty,
+           !ignoredBinaries.contains(name.lowercased()) {
+            return name
+        }
+        return nil
+    }
+
+    static func parseSubagentRecord(_ data: Data, fallbackParent: String? = nil) -> SubagentTerminalInfo? {
+        guard let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return parseSubagentObject(record, fallbackParent: fallbackParent)
+    }
+
+    static func parseSubagentList(_ data: Data, fallbackParent: String? = nil) -> [SubagentTerminalInfo] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let terminals = root["terminals"] as? [[String: Any]] else {
+            return []
+        }
+        return terminals.compactMap { parseSubagentObject($0, fallbackParent: fallbackParent) }
+    }
+
+    private static func parseSubagentObject(_ record: [String: Any], fallbackParent: String?) -> SubagentTerminalInfo? {
+        guard let name = (record["name"] as? String) ?? (record["address"] as? String), !name.isEmpty else {
+            return nil
+        }
+        let labels = record["labels"] as? [String: String] ?? [:]
+        let agentId = labels[Self.agentLabelKey]
+            ?? (record["agent"] as? String)
+            ?? "agent"
+        let parent = labels[Self.parentLabelKey] ?? fallbackParent
+        let foregroundCwd = (record["foreground"] as? [String: Any])?["cwd"] as? String
+        let cwd = foregroundCwd ?? (record["cwd"] as? String) ?? ""
+        let isLive = (record["state"] as? String) == "live"
+        return SubagentTerminalInfo(
+            name: name,
+            address: record["address"] as? String,
+            agentId: agentId,
+            parentSessionName: parent,
+            cwd: cwd,
+            isLive: isLive,
+            status: parseTerminalStatus(from: record),
+            reason: record["reason"] as? String,
+            turn: record["turn"] as? Int
+        )
     }
 
     static func isBlockedError(_ error: Error) -> Bool {
@@ -251,12 +581,12 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     // MARK: - 内部
 
     /// 等到 Agent 上报 idle / blocked 或退出；不上报状态的程序等满时限
-    private func waitUntilReady(for bot: Bot, trustPrompt: StartupTrustPrompt?) async {
+    private func waitUntilReady(terminalName: String, trustPrompt: StartupTrustPrompt?) async {
         let deadline = Date().addingTimeInterval(Self.sessionReadyWaitSeconds)
         var trustAttempts = 0
         var unreportedSince: Date?
         while Date() < deadline {
-            let status = await queryStatus(for: bot)
+            let status = await queryTerminalStatus(name: terminalName)
             if status.state != .running { unreportedSince = nil }
             switch status.state {
             case .blocked:
@@ -265,7 +595,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
                       status.blocked?.message?.localizedCaseInsensitiveContains(trustPrompt.message) == true else { return }
                 trustAttempts += 1
                 try? await Task.sleep(for: .milliseconds(Self.trustPromptSettleMillis))
-                try? await runHCWhenSettled(["keys", bot.herdrSessionName] + trustPrompt.keys, cwd: nil)
+                try? await runHCWhenSettled(["keys", terminalName] + trustPrompt.keys, cwd: nil)
             case .idle, .offline:
                 return
             case .running:

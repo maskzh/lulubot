@@ -32,7 +32,9 @@ default:
         await MCPServer(name: "agentbot", instructions: nil, tools: []).run()
         exit(0)
     }
-    let collab = BotCollaboration(dispatcher: BotDispatcher(store: store, helpers: helpers), caller: caller)
+    let dispatcher = BotDispatcher(store: store, helpers: helpers)
+    let collab = BotCollaboration(dispatcher: dispatcher, caller: caller)
+    let subagents = SubagentCoordinator(store: store, runtime: dispatcher.runtime, caller: caller)
     let systemBridge = SystemActionBridge(store: store)
     func text(_ args: [String: Any], _ key: String) -> String? {
         (args[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -56,9 +58,24 @@ default:
         }
         return result
     }
+    func intArg(_ args: [String: Any], _ key: String) -> Int? {
+        if let i = args[key] as? Int { return i }
+        if let n = args[key] as? NSNumber { return n.intValue }
+        if let s = args[key] as? String { return Int(s) }
+        return nil
+    }
+    func boolArg(_ args: [String: Any], _ key: String) -> Bool? {
+        if let b = args[key] as? Bool { return b }
+        if let s = args[key] as? String {
+            if s.lowercased() == "true" { return true }
+            if s.lowercased() == "false" { return false }
+        }
+        return nil
+    }
     let string = ["type": "string"]
     let boolean = ["type": "boolean"]
     let integer = ["type": "integer"]
+    let allAgentIds = store.loadAgents().map(\.id)
 
     var tools = [
         MCPTool(
@@ -135,6 +152,108 @@ default:
             properties: ["bot": string.merging(["description": "对方 Bot 的名字"]) { $1 }, "message": string],
             required: ["bot", "message"],
             handler: { try await collab.sendMessage(to: try requiredText($0, "bot"), message: try requiredText($0, "message")) }
+        ),
+        // MARK: - 编码子 Agent 编排（herdr-core）
+        MCPTool(
+            name: "subagent_start",
+            description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子 Agent（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 AgentBot 配置文件）。启动后用 subagent_wait 等待其完成。",
+            properties: [
+                "cwd": string.merging(["description": "目标代码仓库或工作目录路径（支持 ~）"]) { $1 },
+                "task": string.merging(["description": "派发给子 Agent 的清晰编码/排查/评审任务说明（包含范围与验收标准）"]) { $1 },
+                "agent": ["type": "string", "enum": allAgentIds, "description": "可选，使用的外部 Agent ID（如 claude-code / codex / agy）；留空默认使用当前 Bot 的 Agent"],
+                "name": string.merging(["description": "可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子 Agent ID"]) { $1 }
+            ],
+            required: ["cwd", "task"],
+            handler: {
+                try await subagents.start(
+                    agentId: text($0, "agent"),
+                    cwd: try requiredText($0, "cwd"),
+                    task: try requiredText($0, "task"),
+                    name: text($0, "name")
+                )
+            }
+        ),
+        MCPTool(
+            name: "subagent_list",
+            description: "列出当前 Bot 启动的所有编码子 Agent（ID、所用 Agent、工作目录与实时状态）及本机可用的外部 Agent 列表。",
+            properties: [
+                "include_finished": boolean.merging(["description": "是否包含已结束的子 Agent，默认 true"]) { $1 }
+            ],
+            required: [],
+            handler: { await subagents.list(includeFinished: boolArg($0, "include_finished") ?? true) }
+        ),
+        MCPTool(
+            name: "subagent_wait",
+            description: "阻塞等待指定子 Agent（或当前 Bot 下的任意/全部子 Agent）完成本轮、进入阻塞或退出，并自动返回最新状态与终端尾部输出。请勿使用 sleep 轮询。",
+            properties: [
+                "id": string.merging(["description": "可选，子 Agent ID（如 sub-fix-a1b2）；留空则等待当前 Bot 的子 Agent"]) { $1 },
+                "mode": ["type": "string", "enum": ["any", "all"], "description": "未传 id 时的等待模式：any（任一子 Agent 有进展即返回，默认）或 all（全部完成）"],
+                "timeout_seconds": integer.merging(["description": "单次等待超时秒数（5–600，默认 180；超时不是失败，可继续等待）"]) { $1 },
+                "tail_lines": integer.merging(["description": "返回附带的终端末尾行数（0–200，默认 60）"]) { $1 }
+            ],
+            required: [],
+            handler: {
+                try await subagents.wait(
+                    id: text($0, "id"),
+                    mode: text($0, "mode") ?? "any",
+                    timeoutSeconds: intArg($0, "timeout_seconds") ?? 180,
+                    tailLines: intArg($0, "tail_lines") ?? 60
+                )
+            }
+        ),
+        MCPTool(
+            name: "subagent_read",
+            description: "读取指定子 Agent 终端屏幕与历史输出，用于检查日志、测试结果或排查阻塞原因。",
+            properties: [
+                "id": string.merging(["description": "子 Agent ID"]) { $1 },
+                "lines": integer.merging(["description": "向上读取的历史行数（0–500，默认 120）"]) { $1 }
+            ],
+            required: ["id"],
+            handler: {
+                try await subagents.read(
+                    id: try requiredText($0, "id"),
+                    lines: intArg($0, "lines") ?? 120
+                )
+            }
+        ),
+        MCPTool(
+            name: "subagent_send",
+            description: "向运行中的子 Agent 发送追问、评审意见、纠偏指令或阻塞回答。",
+            properties: [
+                "id": string.merging(["description": "子 Agent ID"]) { $1 },
+                "message": string.merging(["description": "发送给子 Agent 的文本内容"]) { $1 },
+                "force": boolean.merging(["description": "子 Agent 处于 blocked 提问/授权态时设为 true 强制送入回答，默认 false"]) { $1 }
+            ],
+            required: ["id", "message"],
+            handler: {
+                try await subagents.send(
+                    id: try requiredText($0, "id"),
+                    message: try requiredText($0, "message"),
+                    force: boolArg($0, "force") ?? false
+                )
+            }
+        ),
+        MCPTool(
+            name: "subagent_interrupt",
+            description: "向运行中的子 Agent 发送停止中断信号，终止其当前轮次但不退出进程，便于重定向任务。",
+            properties: [
+                "id": string.merging(["description": "子 Agent ID"]) { $1 }
+            ],
+            required: ["id"],
+            handler: {
+                try await subagents.interrupt(id: try requiredText($0, "id"))
+            }
+        ),
+        MCPTool(
+            name: "subagent_stop",
+            description: "结束并清理指定子 Agent 的 herdr 终端（任务验收闭环后调用，避免遗留后台进程）。",
+            properties: [
+                "id": string.merging(["description": "子 Agent ID"]) { $1 }
+            ],
+            required: ["id"],
+            handler: {
+                try await subagents.stop(id: try requiredText($0, "id"))
+            }
         ),
         // MARK: - Apple 提醒事项与日历（EventKit）
         MCPTool(
@@ -287,24 +406,7 @@ default:
                 )
             }
         ),
-        // MARK: - macOS 系统通知、剪贴板与打开应用/文件
-        MCPTool(
-            name: "system_notify",
-            description: "发送一条 macOS 系统通知提醒用户（点击通知会打开你的对话窗口）。",
-            properties: [
-                "title": string.merging(["description": "通知标题，默认使用你的 Bot 名称"]) { $1 },
-                "subtitle": string.merging(["description": "可选，副标题"]) { $1 },
-                "body": string.merging(["description": "通知正文"]) { $1 }
-            ],
-            required: ["body"],
-            handler: {
-                try await systemBridge.invoke(
-                    action: "system_notify",
-                    arguments: bridgeArgs($0, keys: ["title", "subtitle", "body"]),
-                    bot: caller
-                )
-            }
-        ),
+        // MARK: - macOS 剪贴板与打开应用/文件
         MCPTool(
             name: "clipboard_read",
             description: "读取当前 macOS 系统剪贴板中的纯文本内容。",
@@ -390,7 +492,7 @@ default:
 
     await MCPServer(
         name: "agentbot",
-        instructions: "你是 AgentBot 中的 Bot「\(caller.name)」。用 reply 回传任务结论；用 list_bots / send_message 与其他 Bot 协作。",
+        instructions: "你是 AgentBot 中的 Bot「\(caller.name)」。用 reply 回传任务结论；用 list_bots / send_message 与其他 Bot 协作；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。",
         tools: tools
     ).run()
 }
