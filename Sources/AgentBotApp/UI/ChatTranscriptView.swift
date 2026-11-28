@@ -2,7 +2,7 @@ import AppKit
 import AgentBotCore
 import SwiftUI
 
-/// 对话记录：用户消息为气泡，Bot 回复为全宽 Markdown 文档（参考「信息」与 ChatGPT macOS）
+/// 对话记录：用户消息为气泡，Bot 回复为全宽 Markdown 文档
 struct ChatTranscriptView: View {
     @Bindable var state: AppState
     let bot: Bot
@@ -12,86 +12,109 @@ struct ChatTranscriptView: View {
     static let readableWidth: CGFloat = 720
     /// 距离底部超过该距离时显示「回到底部」按钮
     private static let jumpButtonThreshold: CGFloat = 120
+    private static let bottomAnchorId = "chat-transcript-bottom"
 
-    @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAwayFromBottom = false
+    @State private var hasAppeared = false
 
-    private var tasks: [DispatchTask] { state.currentBotTasks }
-    /// 每条任务与它的前一条（用于时间分隔）
+    private var tasks: [DispatchTask] { state.tasks(for: bot.id) }
     private var rows: [(task: DispatchTask, previous: DispatchTask?)] {
         let tasks = tasks
         return tasks.indices.map { (tasks[$0], $0 > 0 ? tasks[$0 - 1] : nil) }
     }
-    /// 操作栏常驻在最后一条已完成的回复上
     private var lastCompletedId: String? { tasks.last { $0.status == .completed }?.id }
 
     var body: some View {
         if tasks.isEmpty {
             emptyState
         } else {
-            ScrollView {
-                // 不用 LazyVStack：按估算高度先布局再修正会让首次显示时内容整体跳动（历史条数有上限）
-                VStack(alignment: .leading, spacing: 0) {
-                    // 预先配好前一条：ForEach 复用旧下标时再回查 tasks 会越界
-                    ForEach(rows, id: \.task.id) { row in
-                        let task = row.task
-                        if row.previous.map({ task.createdAt.timeIntervalSince($0.createdAt) > ChatTimeFormat.separatorGap }) ?? true {
-                            Text(ChatTimeFormat.separator(task.createdAt))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, row.previous == nil ? 4 : 8)
-                                .padding(.bottom, 12)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    // 不用 LazyVStack：避免按估算高度布局再修正导致的首次渲染跳动
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows, id: \.task.id) { row in
+                            let task = row.task
+                            if row.previous.map({ task.createdAt.timeIntervalSince($0.createdAt) > ChatTimeFormat.separatorGap }) ?? true {
+                                Text(ChatTimeFormat.separator(task.createdAt))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, row.previous == nil ? 4 : 8)
+                                    .padding(.bottom, 12)
+                            }
+                            ChatTurnView(
+                                state: state,
+                                task: task,
+                                context: state.context(for: task),
+                                isLatest: task.id == lastCompletedId,
+                                onPasteBack: onPasteBack
+                            )
+                            .padding(.bottom, 20)
                         }
-                        ChatTurnView(
-                            state: state,
-                            task: task,
-                            isLatest: task.id == lastCompletedId,
-                            onPasteBack: onPasteBack
-                        )
-                        .padding(.bottom, 20)
+                        ForEach(state.pendingQuestions(for: bot)) { question in
+                            QuestionCard(state: state, bot: bot, question: question)
+                                .padding(.bottom, 20)
+                        }
+                        if !(tasks.last?.status.isPending ?? false), state.status(of: bot).state == .blocked {
+                            BlockedPromptCard(state: state, bot: bot, prompt: state.status(of: bot).blocked)
+                                .padding(.bottom, 20)
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .id(Self.bottomAnchorId)
                     }
-                    ForEach(state.pendingQuestions(for: bot)) { question in
-                        QuestionCard(state: state, bot: bot, question: question)
-                            .padding(.bottom, 20)
-                    }
-                    // 没有进行中的任务时 Bot 也可能在等你处理（如启动时的确认）
-                    if !(tasks.last?.status.isPending ?? false), state.status(of: bot).state == .blocked {
-                        BlockedPromptCard(state: state, bot: bot, prompt: state.status(of: bot).blocked)
-                            .padding(.bottom, 20)
+                    .frame(maxWidth: Self.readableWidth)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity)
+                }
+                .defaultScrollAnchor(.bottom)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    let overflow = geometry.contentSize.height - geometry.visibleRect.height
+                    guard overflow > 1 else { return false }
+                    return geometry.contentSize.height - geometry.visibleRect.maxY > Self.jumpButtonThreshold
+                } action: { _, away in
+                    guard hasAppeared, isAwayFromBottom != away else { return }
+                    isAwayFromBottom = away
+                }
+                .onAppear {
+                    proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                    DispatchQueue.main.async { hasAppeared = true }
+                }
+                .onChange(of: bot.id) { _, _ in
+                    isAwayFromBottom = false
+                    proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                }
+                .onChange(of: tasks.last?.id) { _, _ in
+                    guard hasAppeared else { return }
+                    withAnimation(.snappy(duration: 0.22)) {
+                        proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
                     }
                 }
-                .frame(maxWidth: Self.readableWidth)
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollPosition($position)
-            .defaultScrollAnchor(.bottom)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentSize.height - geometry.visibleRect.maxY > Self.jumpButtonThreshold
-            } action: { _, away in
-                isAwayFromBottom = away
-            }
-            .onChange(of: tasks.last?.id) { _, _ in scrollToBottom() }
-            .onChange(of: tasks.last?.status) { _, _ in scrollToBottom() }
-            .overlay(alignment: .bottom) {
-                if isAwayFromBottom {
-                    Button("回到底部", systemImage: "arrow.down", action: scrollToBottom)
+                .onChange(of: tasks.last?.status) { _, _ in
+                    guard hasAppeared, !isAwayFromBottom else { return }
+                    withAnimation(.snappy(duration: 0.22)) {
+                        proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if isAwayFromBottom {
+                        Button("回到底部", systemImage: "arrow.down") {
+                            withAnimation(.snappy(duration: 0.22)) {
+                                proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                            }
+                        }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.glass)
                         .buttonBorderShape(.circle)
                         .controlSize(.large)
                         .padding(.bottom, 8)
                         .transition(.scale.combined(with: .opacity))
+                    }
                 }
+                .animation(.snappy(duration: 0.2), value: isAwayFromBottom)
             }
-            .animation(.snappy(duration: 0.2), value: isAwayFromBottom)
         }
-    }
-
-    private func scrollToBottom() {
-        withAnimation(.snappy(duration: 0.25)) { position.scrollTo(edge: .bottom) }
     }
 
     private var emptyState: some View {
@@ -112,12 +135,19 @@ struct ChatTranscriptView: View {
 private struct ChatTurnView: View {
     @Bindable var state: AppState
     let task: DispatchTask
+    let context: ContextEnvelope?
     let isLatest: Bool
     let onPasteBack: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            UserMessageView(prompt: task.userFacingPrompt, context: state.context(for: task), date: task.createdAt)
+            UserMessageView(
+                prompt: task.userFacingPrompt,
+                context: context,
+                mentionNames: state.knownMentionNames,
+                date: task.createdAt
+            )
+            .equatable()
             AssistantMessageView(state: state, task: task, isLatest: isLatest, onPasteBack: onPasteBack)
         }
     }
@@ -125,15 +155,21 @@ private struct ChatTurnView: View {
 
 // MARK: - 用户消息
 
-private struct UserMessageView: View {
+private struct UserMessageView: View, Equatable {
     let prompt: String
     let context: ContextEnvelope?
+    let mentionNames: [String]
     let date: Date
 
-    /// 气泡圆角（单行时接近胶囊）
     static let bubbleRadius: CGFloat = 16
-    /// 气泡左侧至少保留的空白，避免长消息铺满整行
     private static let leadingInset: CGFloat = 80
+
+    nonisolated static func == (lhs: UserMessageView, rhs: UserMessageView) -> Bool {
+        lhs.prompt == rhs.prompt
+            && lhs.context == rhs.context
+            && lhs.mentionNames == rhs.mentionNames
+            && lhs.date == rhs.date
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -145,7 +181,7 @@ private struct UserMessageView: View {
                 }
             }
             if !prompt.isEmpty {
-                Text(prompt)
+                Text(styledPrompt)
                     .foregroundStyle(.white)
                     .lineSpacing(2)
                     .textSelection(.enabled)
@@ -160,6 +196,19 @@ private struct UserMessageView: View {
         }
         .padding(.leading, Self.leadingInset)
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// 内联高亮已发送消息中的 `@技能` / `@工具` / `@Bot`
+    private var styledPrompt: AttributedString {
+        var attributed = AttributedString(prompt)
+        let ranges = MentionParser.findInlineMentions(in: prompt, knownNames: mentionNames, matchUnknown: true)
+        for range in ranges {
+            guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
+                  let upper = AttributedString.Index(range.upperBound, within: attributed) else { continue }
+            attributed[lower..<upper].font = .body.weight(.semibold)
+            attributed[lower..<upper].backgroundColor = Color.white.opacity(0.22)
+        }
+        return attributed
     }
 }
 
@@ -199,13 +248,15 @@ private struct AssistantMessageView: View {
     let isLatest: Bool
     let onPasteBack: (String) -> Void
 
-    @State private var isHovering = false
-
     var body: some View {
         switch task.status {
         case .queued, .running:
             if let bot = state.bots.first(where: { $0.id == task.botId }) {
-                PendingReplyView(state: state, bot: bot, task: task)
+                AssistantThinkingView(
+                    state: state,
+                    bot: bot,
+                    startedAt: task.createdAt
+                )
             }
         case .failed:
             ReplyNoticeView(
@@ -222,63 +273,96 @@ private struct AssistantMessageView: View {
                 onRetry: { state.retryTask(task) }
             )
         case .completed:
-            VStack(alignment: .leading, spacing: 6) {
-                MarkdownView(task.resultSummary ?? "")
-                ReplyActionBar(
-                    text: task.resultSummary ?? "",
-                    date: task.completedAt ?? task.createdAt,
-                    onPasteBack: onPasteBack
-                )
-                .opacity(isHovering || isLatest ? 1 : 0)
-            }
-            .contentShape(Rectangle())
-            .onHover { isHovering = $0 }
+            CompletedReplyView(
+                text: task.resultSummary ?? "",
+                date: task.completedAt ?? task.createdAt,
+                isLatest: isLatest,
+                onPasteBack: onPasteBack
+            )
+            .equatable()
         }
     }
 }
 
-/// 回复下方的操作栏：拷贝、粘贴回原 App、完成时间
+/// 已完成的回复（Equatable 隔离：状态刷新与打字时不再触发历史 Markdown 重排抖动）
+private struct CompletedReplyView: View, Equatable {
+    let text: String
+    let date: Date
+    let isLatest: Bool
+    let onPasteBack: (String) -> Void
+
+    @State private var isHovering = false
+
+    nonisolated static func == (lhs: CompletedReplyView, rhs: CompletedReplyView) -> Bool {
+        lhs.text == rhs.text && lhs.date == rhs.date && lhs.isLatest == rhs.isLatest
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            MarkdownView(text)
+            ReplyActionBar(text: text, date: date, onPasteBack: onPasteBack)
+                .opacity(isHovering || isLatest ? 1 : 0)
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+    }
+}
+
+/// 回复下方的操作栏：拷贝、粘贴回原 App、完成时间（固定尺寸图标框，切换对勾零抖动）
 private struct ReplyActionBar: View {
     let text: String
     let date: Date
     let onPasteBack: (String) -> Void
 
     @State private var copied = false
-
-    /// 「已拷贝」提示持续时间
     private static let copiedFeedbackDuration: Duration = .seconds(1.5)
+    private static let iconBoxSize: CGFloat = 18
 
     var body: some View {
-        HStack(spacing: 2) {
-            Button(copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc") {
+        HStack(spacing: 4) {
+            Button {
                 copyToPasteboard(text)
                 copied = true
                 Task {
                     try? await Task.sleep(for: Self.copiedFeedbackDuration)
                     copied = false
                 }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.caption.weight(copied ? .semibold : .regular))
+                    .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                    .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
+                    .contentShape(Rectangle())
             }
-            .help("拷贝回复")
-            Button("粘贴到原 App", systemImage: "arrow.turn.down.left") { onPasteBack(text) }
-                .help("粘贴回唤起前的 App")
+            .help(copied ? "已拷贝" : "拷贝回复")
+
+            Button {
+                onPasteBack(text)
+            } label: {
+                Image(systemName: "doc.on.clipboard")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
+                    .contentShape(Rectangle())
+            }
+            .help("粘贴回原 App")
+
             Text(date.formatted(date: .omitted, time: .shortened))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
-                .padding(.leading, 6)
+                .padding(.leading, 4)
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
-        .controlSize(.small)
-        .foregroundStyle(.secondary)
+        .buttonStyle(.plain)
     }
 }
 
-/// 等待回复：与「信息」一致的输入中气泡；Agent 上报了当前动作时在旁边轻量显示；需要用户处理时展示处理卡片。
-/// 停止在输入框的发送按钮位置
-private struct PendingReplyView: View {
+// MARK: - 重构后的思考加载指示器（零 120fps 抖动 + 流光文字 + 阶段反馈 + 轻计时）
+
+/// 现代 AI 助手加载展示：呼吸星标 + 流光状态文案 + 轻量耗时计数（固定 32pt 高度，切换文案不跳动）
+private struct AssistantThinkingView: View {
     @Bindable var state: AppState
     let bot: Bot
-    let task: DispatchTask
+    let startedAt: Date
 
     var body: some View {
         let status = state.status(of: bot)
@@ -286,28 +370,106 @@ private struct PendingReplyView: View {
             BlockedPromptCard(state: state, bot: bot, prompt: status.blocked)
         } else {
             HStack(spacing: 8) {
-                TypingIndicator()
-                if let activity = activity(for: status) {
-                    Text(activity)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .transition(.opacity)
-                }
+                ThinkingOrb()
+                ShimmeringStatusText(text: statusLabel(for: status))
+                    .id(statusLabel(for: status))
+                    .transition(.opacity)
+                ElapsedTimerBadge(since: startedAt)
             }
-            .animation(.default, value: activity(for: status))
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .glassEffect(.regular, in: .capsule)
+            .animation(.easeInOut(duration: 0.2), value: statusLabel(for: status))
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(bot.name) 正在回复")
+            .accessibilityLabel("\(bot.name) \(statusLabel(for: status))")
         }
     }
 
-    /// 只展示 Agent 自己上报的动作，或启动中这类有信息量的阶段
-    private func activity(for status: BotRuntimeStatus) -> String? {
+    private func statusLabel(for status: BotRuntimeStatus) -> String {
         switch status.state {
-        case .working: return status.message
-        case .offline: return "正在启动 \(state.agent(for: bot)?.name ?? "Agent")"
-        case .running, .idle, .blocked: return nil
+        case .working:
+            if let msg = status.message?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
+                return msg
+            }
+            return "正在思考…"
+        case .offline:
+            return "正在启动 \(state.agent(for: bot)?.name ?? "Agent")…"
+        case .running, .idle, .blocked:
+            return "正在思考…"
         }
+    }
+}
+
+/// 呼吸脉冲星标（使用原生 symbolEffect，零主线程定时器开销）
+private struct ThinkingOrb: View {
+    var body: some View {
+        Image(systemName: "sparkles")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Color.accentColor)
+            .symbolEffect(.pulse.byLayer, options: .repeating)
+            .frame(width: 18, height: 18)
+            .background(Color.accentColor.opacity(0.14), in: Circle())
+    }
+}
+
+/// 扫光状态文字（GPU 渐变位移，不触发布局重算）
+private struct ShimmeringStatusText: View {
+    let text: String
+    @State private var sweep = false
+
+    var body: some View {
+        Text(text)
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .overlay {
+                GeometryReader { proxy in
+                    let w = max(proxy.size.width, 40)
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .white.opacity(0.65), location: 0.5),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: w * 0.7)
+                    .offset(x: sweep ? w * 1.15 : -w * 0.85)
+                }
+                .mask {
+                    Text(text)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                }
+            }
+            .onAppear {
+                withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) {
+                    sweep = true
+                }
+            }
+    }
+}
+
+/// 独立 1 秒周期耗时计数（超过 3 秒后淡入，等宽数字零水平抖动）
+private struct ElapsedTimerBadge: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { context in
+            let seconds = max(0, Int(context.date.timeIntervalSince(since)))
+            if seconds >= 3 {
+                Text(formatted(seconds))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .contentTransition(.numericText())
+            }
+        }
+    }
+
+    private func formatted(_ seconds: Int) -> String {
+        if seconds < 60 { return "\(seconds)s" }
+        return "\(seconds / 60)m \(String(format: "%02d", seconds % 60))s"
     }
 }
 
@@ -319,9 +481,7 @@ struct BlockedPromptCard: View {
 
     @State private var answer = ""
 
-    /// 卡片圆角
     private static let cornerRadius: CGFloat = 12
-
     private var kind: BotBlockedPrompt.Kind { prompt?.kind ?? .unknown }
 
     var body: some View {
@@ -410,9 +570,7 @@ struct QuestionCard: View {
     @State private var selections: [Int: Set<String>] = [:]
     @State private var customAnswers: [Int: String] = [:]
 
-    /// 卡片圆角
     private static let cornerRadius: CGFloat = 12
-    /// 选项行圆角
     private static let optionCornerRadius: CGFloat = 8
 
     var body: some View {
@@ -518,7 +676,6 @@ struct QuestionCard: View {
         Binding(get: { customAnswers[index, default: ""] }, set: { customAnswers[index] = $0 })
     }
 
-    /// 按选项原顺序排列，自由输入放最后
     private func answer(for index: Int) -> [String] {
         let item = question.items[index]
         let chosen = item.options.map(\.label).filter { selections[index, default: []].contains($0) }
@@ -533,46 +690,6 @@ struct QuestionCard: View {
     private func submit() {
         guard isComplete else { return }
         state.answerQuestion(question, answers: question.items.indices.map(answer(for:)))
-    }
-}
-
-/// 「信息」风格的输入中气泡：三个圆点依次明暗，连续循环
-private struct TypingIndicator: View {
-    /// 三个圆点的直径
-    private static let dotSize: CGFloat = 7
-    /// 圆点最暗时的不透明度
-    private static let restingOpacity = 0.3
-    /// 一轮动画时长（秒）
-    private static let cycle: Double = 1.2
-
-    var body: some View {
-        TimelineView(.animation) { context in
-            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.cycle) / Self.cycle
-            HStack(spacing: 4) {
-                ForEach(0..<3, id: \.self) { index in
-                    Circle()
-                        .fill(.secondary)
-                        .frame(width: Self.dotSize, height: Self.dotSize)
-                        .opacity(opacity(phase: phase, index: index))
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background(.fill.secondary, in: Capsule())
-    }
-
-    /// 每个圆点错开 1/6 轮，按正弦明暗
-    private func opacity(phase: Double, index: Int) -> Double {
-        let shifted = (phase - Double(index) / 6).truncatingRemainder(dividingBy: 1)
-        let wave = (sin(shifted * 2 * .pi) + 1) / 2
-        return Self.restingOpacity + (1 - Self.restingOpacity) * wave
-    }
-
-    private var dot: some View {
-        Circle()
-            .fill(.secondary)
-            .frame(width: Self.dotSize, height: Self.dotSize)
     }
 }
 
@@ -599,7 +716,6 @@ private struct ReplyNoticeView: View {
 
 // MARK: - 上下文标签
 
-/// 一条上下文在界面上的展示形态
 struct ContextChip: Identifiable {
     let id: String
     let symbol: String

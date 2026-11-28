@@ -33,6 +33,7 @@ default:
         exit(0)
     }
     let collab = BotCollaboration(dispatcher: BotDispatcher(store: store, helpers: helpers), caller: caller)
+    let systemBridge = SystemActionBridge(store: store)
     func text(_ args: [String: Any], _ key: String) -> String? {
         (args[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -40,7 +41,24 @@ default:
         guard let value = text(args, key), !value.isEmpty else { throw ToolError("缺少参数 \(key)") }
         return value
     }
+    func bridgeArgs(_ raw: [String: Any], keys: [String]) -> [String: String] {
+        var result: [String: String] = [:]
+        for key in keys {
+            if let s = raw[key] as? String {
+                result[key] = s
+            } else if let b = raw[key] as? Bool {
+                result[key] = b ? "true" : "false"
+            } else if let i = raw[key] as? Int {
+                result[key] = String(i)
+            } else if let n = raw[key] as? NSNumber {
+                result[key] = n.stringValue
+            }
+        }
+        return result
+    }
     let string = ["type": "string"]
+    let boolean = ["type": "boolean"]
+    let integer = ["type": "integer"]
 
     var tools = [
         MCPTool(
@@ -117,6 +135,210 @@ default:
             properties: ["bot": string.merging(["description": "对方 Bot 的名字"]) { $1 }, "message": string],
             required: ["bot", "message"],
             handler: { try await collab.sendMessage(to: try requiredText($0, "bot"), message: try requiredText($0, "message")) }
+        ),
+        // MARK: - Apple 提醒事项与日历（EventKit）
+        MCPTool(
+            name: "reminders_list",
+            description: "列出 Apple 提醒事项。默认只返回未完成的待办；可按列表名、关键词或是否包含已完成项筛选。",
+            properties: [
+                "list": string.merging(["description": "可选，提醒事项列表名称"]) { $1 },
+                "query": string.merging(["description": "可选，按标题或备注模糊搜索"]) { $1 },
+                "include_completed": boolean.merging(["description": "是否包含已完成的提醒，默认 false"]) { $1 }
+            ],
+            required: [],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "reminders_list",
+                    arguments: bridgeArgs($0, keys: ["list", "query", "include_completed"]),
+                    bot: caller
+                )
+            }
+        ),
+        MCPTool(
+            name: "reminders_create",
+            description: "在 Apple 提醒事项中新建一条待办提醒。",
+            properties: [
+                "title": string.merging(["description": "提醒标题"]) { $1 },
+                "due_date": string.merging(["description": "可选，截止时间（如 2026-11-28 18:00 或 ISO-8601）"]) { $1 },
+                "list": string.merging(["description": "可选，目标列表名；留空使用默认列表"]) { $1 },
+                "notes": string.merging(["description": "可选，备注"]) { $1 },
+                "priority": ["type": "string", "enum": ["low", "medium", "high"], "description": "可选，优先级"]
+            ],
+            required: ["title"],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "reminders_create",
+                    arguments: bridgeArgs($0, keys: ["title", "due_date", "list", "notes", "priority"]),
+                    bot: caller
+                )
+            }
+        ),
+        MCPTool(
+            name: "reminders_complete",
+            description: "将 Apple 提醒事项中的某条待办标记为已完成（可通过 reminders_list 返回的 id 或标题匹配）。",
+            properties: [
+                "id": string.merging(["description": "提醒事项的 id（优先匹配）"]) { $1 },
+                "title": string.merging(["description": "提醒事项标题（未传 id 时按标题匹配）"]) { $1 }
+            ],
+            required: [],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "reminders_complete",
+                    arguments: bridgeArgs($0, keys: ["id", "title"]),
+                    bot: caller
+                )
+            }
+        ),
+        MCPTool(
+            name: "calendar_list_events",
+            description: "查询 Apple 日历中的日程安排。默认返回今天起未来 7 天的日程。",
+            properties: [
+                "start_date": string.merging(["description": "可选，起始时间（如 2026-11-28 或 today）"]) { $1 },
+                "end_date": string.merging(["description": "可选，结束时间（如 2026-12-05 或 tomorrow）"]) { $1 },
+                "calendar": string.merging(["description": "可选，指定日历名称"]) { $1 }
+            ],
+            required: [],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "calendar_list_events",
+                    arguments: bridgeArgs($0, keys: ["start_date", "end_date", "calendar"]),
+                    bot: caller
+                )
+            }
+        ),
+        MCPTool(
+            name: "calendar_create_event",
+            description: "在 Apple 日历中创建一条日程。",
+            properties: [
+                "title": string.merging(["description": "日程标题"]) { $1 },
+                "start_date": string.merging(["description": "开始时间（如 2026-11-28 15:00 或 ISO-8601）"]) { $1 },
+                "end_date": string.merging(["description": "可选，结束时间；未传时默认持续 1 小时"]) { $1 },
+                "all_day": boolean.merging(["description": "是否全天日程，默认 false"]) { $1 },
+                "calendar": string.merging(["description": "可选，目标日历名；留空使用默认日历"]) { $1 },
+                "location": string.merging(["description": "可选，地点"]) { $1 },
+                "notes": string.merging(["description": "可选，备注"]) { $1 }
+            ],
+            required: ["title", "start_date"],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "calendar_create_event",
+                    arguments: bridgeArgs($0, keys: ["title", "start_date", "end_date", "all_day", "calendar", "location", "notes"]),
+                    bot: caller
+                )
+            }
+        ),
+        // MARK: - Apple 备忘录与快捷指令
+        MCPTool(
+            name: "notes_search",
+            description: "列出或按关键词搜索 Apple 备忘录。",
+            properties: [
+                "query": string.merging(["description": "可选，搜索关键词；留空返回最近备忘录"]) { $1 },
+                "folder": string.merging(["description": "可选，指定文件夹名称"]) { $1 },
+                "limit": integer.merging(["description": "最多返回条数，默认 10"]) { $1 }
+            ],
+            required: [],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "notes_search",
+                    arguments: bridgeArgs($0, keys: ["query", "folder", "limit"]),
+                    bot: caller
+                )
+            }
+        ),
+        MCPTool(
+            name: "notes_create",
+            description: "在 Apple 备忘录中新建一条笔记。",
+            properties: [
+                "title": string.merging(["description": "备忘录标题"]) { $1 },
+                "body": string.merging(["description": "正文内容（纯文本，自动分段）"]) { $1 },
+                "folder": string.merging(["description": "可选，目标文件夹名"]) { $1 }
+            ],
+            required: ["title", "body"],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "notes_create",
+                    arguments: bridgeArgs($0, keys: ["title", "body", "folder"]),
+                    bot: caller
+                )
+            }
+        ),
+        MCPTool(
+            name: "shortcuts_list",
+            description: "列出本机所有 Apple 快捷指令名称。",
+            properties: [:],
+            required: [],
+            handler: { _ in
+                try await systemBridge.invoke(action: "shortcuts_list", bot: caller)
+            }
+        ),
+        MCPTool(
+            name: "shortcuts_run",
+            description: "运行指定名称的 Apple 快捷指令，并返回输出结果。",
+            properties: [
+                "name": string.merging(["description": "快捷指令名称（先用 shortcuts_list 查看）"]) { $1 },
+                "input": string.merging(["description": "可选，传给快捷指令的文本输入"]) { $1 }
+            ],
+            required: ["name"],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "shortcuts_run",
+                    arguments: bridgeArgs($0, keys: ["name", "input"]),
+                    bot: caller
+                )
+            }
+        ),
+        // MARK: - macOS 系统通知、剪贴板与打开应用/文件
+        MCPTool(
+            name: "system_notify",
+            description: "发送一条 macOS 系统通知提醒用户（点击通知会打开你的对话窗口）。",
+            properties: [
+                "title": string.merging(["description": "通知标题，默认使用你的 Bot 名称"]) { $1 },
+                "subtitle": string.merging(["description": "可选，副标题"]) { $1 },
+                "body": string.merging(["description": "通知正文"]) { $1 }
+            ],
+            required: ["body"],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "system_notify",
+                    arguments: bridgeArgs($0, keys: ["title", "subtitle", "body"]),
+                    bot: caller
+                )
+            }
+        ),
+        MCPTool(
+            name: "clipboard_read",
+            description: "读取当前 macOS 系统剪贴板中的纯文本内容。",
+            properties: [:],
+            required: [],
+            handler: { _ in
+                try await systemBridge.invoke(action: "clipboard_read", bot: caller)
+            }
+        ),
+        MCPTool(
+            name: "clipboard_write",
+            description: "将文本写入 macOS 系统剪贴板。",
+            properties: ["text": string.merging(["description": "要写入剪贴板的文本"]) { $1 }],
+            required: ["text"],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "clipboard_write",
+                    arguments: bridgeArgs($0, keys: ["text"]),
+                    bot: caller
+                )
+            }
+        ),
+        MCPTool(
+            name: "system_open",
+            description: "在 macOS 上打开指定链接（URL）、文件/目录路径或应用程序（如 Safari、Notes、Calendar、Reminders）。",
+            properties: ["target": string.merging(["description": "URL、文件路径或应用名称"]) { $1 }],
+            required: ["target"],
+            handler: {
+                try await systemBridge.invoke(
+                    action: "system_open",
+                    arguments: bridgeArgs($0, keys: ["target"]),
+                    bot: caller
+                )
+            }
         )
     ]
 

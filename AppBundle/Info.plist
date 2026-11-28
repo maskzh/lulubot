@@ -29,9 +29,24 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>AgentBot 需要控制「终端」以打开并接管 Bot 交互会话。</string>
+    <string>AgentBot 需要与「终端」「备忘录」等系统应用通信，以打开会话并按你的指令读写笔记。</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>AgentBot 需要访问「日历」，以便 Bot 按你的指令查询与创建日程安排。</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>AgentBot 需要访问「提醒事项」，以便 Bot 按你的指令查看、新建与完成待办。</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>AgentBot 需要屏幕录制权限以框选截取屏幕区域并进行 OCR 识别。</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.maskzh.AgentBot</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>agentbot</string>
+            </array>
+        </dict>
+    </array>
     <key>NSServices</key>
     <array>
         <dict>

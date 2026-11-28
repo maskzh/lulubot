@@ -13,6 +13,8 @@ final class AppState {
     let store: BotStore
     let captureService: ContextCaptureService
     let permissions = PermissionCenter()
+    let systemService = MacSystemService()
+    private let systemBridge: SystemActionBridge
 
     let dispatcher: BotDispatcher
     private var runtime: HerdrCoreRuntime { dispatcher.runtime }
@@ -46,14 +48,22 @@ final class AppState {
     }
 
     func status(of bot: Bot) -> BotRuntimeStatus {
-        botStatuses[bot.id] ?? .offline
+        let reported = botStatuses[bot.id] ?? .offline
+        if reported.state == .blocked { return reported }
+        // 只要存在进行中的任务，立即反映为 working（0ms 响应，不等 herdr 轮询回传）
+        if tasks.contains(where: { $0.botId == bot.id && $0.status.isPending }) {
+            let message = reported.state == .offline
+                ? "正在启动 \(agent(for: bot)?.name ?? "Agent")…"
+                : reported.message
+            return BotRuntimeStatus(state: .working, message: message)
+        }
+        return reported
     }
     var tasks: [DispatchTask] = []
     var sharedSkills: [String] = []
 
-    var currentContext = ContextEnvelope()
-    var attachedMentions: [MentionItem] = []
-    var draftPrompt: String = ""
+    var draftsByBot: [String: String] = [:]
+    var contextsByBot: [String: ContextEnvelope] = [:]
     var isCapturingContext: Bool = false
     var isCapturingScreenshot: Bool = false
     var isDispatching: Bool = false
@@ -62,6 +72,67 @@ final class AppState {
     var featureSettings = FeatureSettings()
     var onPresentResult: ((DispatchTask) -> Void)?
     var panelFocusRevision: Int = 0
+    var focusRevisionsByBot: [String: Int] = [:]
+    var moreMenuToggleRevision: Int = 0
+    var moreMenuToggleByBot: [String: Int] = [:]
+    var botInfoToggleRevision: Int = 0
+
+    /// 兼容主窗口/深链访问当前选中 Bot 的草稿与上下文
+    var draftPrompt: String {
+        get {
+            guard let id = selectedBot?.id else { return "" }
+            return draftsByBot[id] ?? ""
+        }
+        set {
+            guard let id = selectedBot?.id else { return }
+            draftsByBot[id] = newValue
+        }
+    }
+
+    var currentContext: ContextEnvelope {
+        get {
+            guard let id = selectedBot?.id else { return ContextEnvelope() }
+            return contextsByBot[id] ?? ContextEnvelope()
+        }
+        set {
+            guard let id = selectedBot?.id else { return }
+            contextsByBot[id] = newValue
+        }
+    }
+
+    func draftText(for botId: String?) -> String {
+        guard let botId else { return "" }
+        return draftsByBot[botId] ?? ""
+    }
+
+    func setDraftText(_ text: String, for botId: String?) {
+        guard let botId else { return }
+        if draftsByBot[botId] != text { draftsByBot[botId] = text }
+    }
+
+    func contextEnvelope(for botId: String?) -> ContextEnvelope {
+        guard let botId else { return ContextEnvelope() }
+        return contextsByBot[botId] ?? ContextEnvelope()
+    }
+
+    func updateContext(for botId: String?, _ mutate: (inout ContextEnvelope) -> Void) {
+        guard let id = botId ?? selectedBot?.id else { return }
+        var env = contextsByBot[id] ?? ContextEnvelope()
+        mutate(&env)
+        contextsByBot[id] = env
+    }
+
+    func focusRevision(for botId: String?) -> Int {
+        panelFocusRevision + (botId.flatMap { focusRevisionsByBot[$0] } ?? 0)
+    }
+
+    func bumpFocus(for botId: String?) {
+        if let botId {
+            focusRevisionsByBot[botId, default: 0] += 1
+        } else {
+            panelFocusRevision += 1
+        }
+    }
     /// 已投递任务的上下文缓存（读自 inbox/context.json，不参与界面观察）
     @ObservationIgnored private var taskContextCache: [String: ContextEnvelope] = [:]
 
@@ -72,7 +143,9 @@ final class AppState {
             settings: featureSettings,
             prerequisites: FeaturePrerequisites(
                 hasAccessibilityPermission: permissions.isGranted(.accessibility),
-                hasScreenRecordingPermission: permissions.isGranted(.screenRecording)
+                hasScreenRecordingPermission: permissions.isGranted(.screenRecording),
+                hasRemindersPermission: permissions.isGranted(.reminders),
+                hasCalendarsPermission: permissions.isGranted(.calendars)
             )
         )
     }
@@ -87,7 +160,12 @@ final class AppState {
 
     var currentBotTasks: [DispatchTask] {
         guard let botId = selectedBot?.id else { return [] }
-        return Array(tasks.filter { $0.botId == botId }.prefix(Self.visibleHistoryLimit).reversed())
+        return tasks(for: botId)
+    }
+
+    /// 指定 Bot 的最近对话记录（供主窗口与独立 Bot 窗口各自独立渲染）
+    func tasks(for botId: String) -> [DispatchTask] {
+        Array(tasks.filter { $0.botId == botId }.prefix(Self.visibleHistoryLimit).reversed())
     }
 
     /// Bot 最近一条任务（侧边栏预览用）
@@ -129,6 +207,7 @@ final class AppState {
         self.store = store
         self.captureService = captureService
         self.dispatcher = BotDispatcher(store: store)
+        self.systemBridge = SystemActionBridge(store: store)
 
         try? store.bootstrap()
         reloadFromStore()
@@ -151,10 +230,14 @@ final class AppState {
         ) { [weak self] _ in
             Task { @MainActor in self?.syncFromStore() }
         }
-        // herdr 中 AgentBot 终端的状态变化
-        eventsProcess = runtime.followEvents { [weak self] name in
-            Task { @MainActor in await self?.refreshBotStates(terminalName: name) }
+        // agentbot-mcp 请求执行 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 通知 / 剪贴板 / 打开应用）
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(SystemActionBridge.requestNotificationName), object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.processPendingSystemActions() }
         }
+        // herdr 中 AgentBot 终端的状态变化（守护进程重启或断开后自动重连）
+        startFollowingEvents()
 
         resultWatcher.start(
             onResultReady: { [weak self] task, text in self?.completeTask(task, resultText: text) },
@@ -166,12 +249,18 @@ final class AppState {
     }
 
     func reloadFromStore() {
-        bots = store.loadBots()
-        agents = store.loadAgents()
-        tasks = store.loadTasks()
-        questions = store.loadQuestions()
-        sharedSkills = store.listSharedSkills()
-        featureSettings = store.loadFeatureSettings()
+        let nextBots = store.loadBots()
+        if bots != nextBots { bots = nextBots }
+        let nextAgents = store.loadAgents()
+        if agents != nextAgents { agents = nextAgents }
+        let nextTasks = store.loadTasks()
+        if tasks != nextTasks { tasks = nextTasks }
+        let nextQuestions = store.loadQuestions()
+        if questions != nextQuestions { questions = nextQuestions }
+        let nextSkills = store.listSharedSkills()
+        if sharedSkills != nextSkills { sharedSkills = nextSkills }
+        let nextSettings = store.loadFeatureSettings()
+        if featureSettings != nextSettings { featureSettings = nextSettings }
         if selectedBotId == nil || !bots.contains(where: { $0.id == selectedBotId }) {
             selectedBotId = bots.first?.id
         }
@@ -255,12 +344,36 @@ final class AppState {
         reloadFromStore()
     }
 
-    /// 刷新 Bot 状态；给定终端名时只刷新对应 Bot
+    private func startFollowingEvents() {
+        eventsProcess?.terminate()
+        eventsProcess = runtime.followEvents(
+            onEvent: { [weak self] name in
+                Task { @MainActor in await self?.refreshBotStates(terminalName: name) }
+            },
+            onTermination: { [weak self] in
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(1))
+                    self?.startFollowingEvents()
+                }
+            }
+        )
+    }
+
+    /// 并发异步刷新 Bot 状态（脱离主线程执行，不卡界面）
     func refreshBotStates(terminalName: String? = nil) async {
-        let targets = terminalName.map { name in bots.filter { $0.herdrSessionName == name } } ?? bots
-        for bot in targets.isEmpty ? bots : targets {
-            let status = await runtime.queryStatus(for: bot)
-            if botStatuses[bot.id] != status { botStatuses[bot.id] = status }
+        let matched = terminalName.map { name in bots.filter { $0.herdrSessionName == name } } ?? bots
+        let targets = matched.isEmpty ? bots : matched
+        let runtime = runtime
+        await withTaskGroup(of: (String, BotRuntimeStatus).self) { group in
+            for bot in targets {
+                group.addTask {
+                    let status = await runtime.queryStatus(for: bot)
+                    return (bot.id, status)
+                }
+            }
+            for await (botId, status) in group {
+                if botStatuses[botId] != status { botStatuses[botId] = status }
+            }
         }
     }
 
@@ -307,38 +420,119 @@ final class AppState {
 
     // MARK: - `@` 能力与上下文操作
 
-    func buildMentionCatalog() -> [MentionItem] {
-        MentionParser.buildCatalog(
+    func buildMentionCatalog(for targetBot: Bot? = nil) -> [MentionItem] {
+        let activeBot = targetBot ?? selectedBot
+        var builtinTools = ["memory"]
+        if featureSettings.enableReminders { builtinTools.append("reminders") }
+        if featureSettings.enableCalendar { builtinTools.append("calendar") }
+        if featureSettings.enableNotes { builtinTools.append("notes") }
+        if featureSettings.enableShortcuts { builtinTools.append("shortcuts") }
+        return MentionParser.buildCatalog(
             features: effectiveFeatures,
-            skills: store.discoverAvailableSkills(for: selectedBot),
-            tools: ["memory"] + (selectedBot?.enabledMCPs ?? []),
-            bots: bots.filter { $0.id != selectedBot?.id }.map { ($0.name, $0.summary) }
+            skills: store.discoverAvailableSkills(for: activeBot),
+            tools: builtinTools + (activeBot?.enabledMCPs ?? []),
+            bots: bots.filter { $0.id != activeBot?.id }.map { ($0.name, $0.summary) }
         )
     }
 
-    func attachMentionReference(_ item: MentionItem) {
-        if !attachedMentions.contains(where: { $0.id == item.id }) {
-            attachedMentions.append(item)
+    /// 所有可高亮的内联 `@名称`（技能、工具、Bot）
+    var knownMentionNames: [String] {
+        let allBots = bots.map(\.name)
+        let catalogNames = buildMentionCatalog().compactMap(\.referenceName)
+        return Array(Set(allBots + catalogNames))
+    }
+
+    /// 并发执行来自 agentbot-mcp 的 Mac 系统能力调用（避免单个权限弹窗阻塞其他工具）
+    func processPendingSystemActions() async {
+        let requests = systemBridge.consumePendingRequests()
+        for request in requests {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let response = await self.systemService.execute(request: request, settings: self.featureSettings)
+                self.systemBridge.writeResponse(response)
+                self.permissions.refresh()
+            }
         }
     }
 
-    func removeMentionReference(id: String) {
-        attachedMentions.removeAll { $0.id == id }
+    /// 手动附加 Apple 提醒事项中未完成的待办作为上下文
+    func attachPendingReminders(for botId: String? = nil) {
+        guard featureSettings.enableReminders else {
+            statusBanner = "已在设置中关闭「提醒事项」"
+            return
+        }
+        statusBanner = nil
+        let resolvedBotId = botId ?? selectedBot?.id
+        Task {
+            do {
+                let text = try await systemService.listReminders(listName: nil, includeCompleted: false, query: nil)
+                permissions.refresh()
+                attachGeneratedContext(title: "待办提醒", filePrefix: "reminders", content: "# Apple 提醒事项（未完成）\n\n\(text)\n", for: resolvedBotId)
+            } catch {
+                permissions.refresh()
+                statusBanner = error.localizedDescription
+            }
+        }
+    }
+
+    /// 手动附加 Apple 日历今明两天的日程作为上下文
+    func attachUpcomingCalendarEvents(for botId: String? = nil) {
+        guard featureSettings.enableCalendar else {
+            statusBanner = "已在设置中关闭「日历」"
+            return
+        }
+        statusBanner = nil
+        let resolvedBotId = botId ?? selectedBot?.id
+        Task {
+            do {
+                let text = try await systemService.listCalendarEvents(startDateString: "today", endDateString: "tomorrow", calendarName: nil)
+                permissions.refresh()
+                attachGeneratedContext(title: "近期日程", filePrefix: "calendar", content: "# Apple 日历（今明两天）\n\n\(text)\n", for: resolvedBotId)
+            } catch {
+                permissions.refresh()
+                statusBanner = error.localizedDescription
+            }
+        }
+    }
+
+    private func attachGeneratedContext(title: String, filePrefix: String, content: String, for botId: String? = nil) {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agentbot-\(filePrefix)-\(UUID().uuidString.prefix(6)).md")
+        do {
+            try content.write(to: tempURL, atomically: true, encoding: .utf8)
+            appendAttachments([
+                ContextAttachment(kind: .file, displayName: title, pathOrURL: tempURL.path, isTemporary: true)
+            ], for: botId)
+        } catch {
+            statusBanner = "附加「\(title)」失败：\(error.localizedDescription)"
+        }
     }
 
     func beginQuickEntry() {
         statusBanner = nil
-        isCapturingContext = effectiveFeatures.selectionCapture.isActive
+        // 不立即显示「正在读取选中的文字…」占位条，避免每次唤起底部高度先涨 32pt 又缩回导致抖动
+        isCapturingContext = false
     }
 
     func prepareQuickEntryContextAsync() async {
-        defer { isCapturingContext = false }
+        // 仅当采集耗时超过 250ms 才展示轻提示，正常 60ms 内完成时不触发底部高度跳动
+        let indicatorTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            if effectiveFeatures.selectionCapture.isActive {
+                isCapturingContext = true
+            }
+        }
+        defer {
+            indicatorTask.cancel()
+            if isCapturingContext { isCapturingContext = false }
+        }
         permissions.refresh()
         let captured = await captureService.captureSelection(features: effectiveFeatures)
         applyCapturedSelection(captured)
     }
 
-    func captureSelectionManually() {
+    func captureSelectionManually(for botId: String? = nil) {
         guard effectiveFeatures.selectionCapture.isActive else {
             permissions.request(.accessibility)
             return
@@ -346,37 +540,41 @@ final class AppState {
         isCapturingContext = true
         statusBanner = nil
         let features = effectiveFeatures
+        let resolvedBotId = botId ?? selectedBot?.id
         Task {
             let captured = await captureService.captureSelection(features: features)
             isCapturingContext = false
-            if !applyCapturedSelection(captured) {
+            if !applyCapturedSelection(captured, for: resolvedBotId) {
                 statusBanner = "未检测到当前选中文字（请先在其他 App 选中文字后再试）"
             }
         }
     }
 
     @discardableResult
-    private func applyCapturedSelection(_ captured: ContextEnvelope) -> Bool {
+    private func applyCapturedSelection(_ captured: ContextEnvelope, for botId: String? = nil) -> Bool {
         guard let text = captured.selectedText, !text.isEmpty else { return false }
-        currentContext.appName = captured.appName
-        currentContext.bundleIdentifier = captured.bundleIdentifier
-        currentContext.windowTitle = captured.windowTitle
-        currentContext.selectedText = text
+        updateContext(for: botId) { env in
+            env.appName = captured.appName
+            env.bundleIdentifier = captured.bundleIdentifier
+            env.windowTitle = captured.windowTitle
+            env.selectedText = text
+        }
         return true
     }
 
-    func captureRegionScreenshot(hidePanel: @escaping () -> Void, showPanel: @escaping () -> Void) {
+    func captureRegionScreenshot(for botId: String? = nil, hidePanel: @escaping () -> Void, showPanel: @escaping () -> Void) {
         guard effectiveFeatures.screenshot.isActive else {
             permissions.request(.screenRecording)
             return
         }
         isCapturingScreenshot = true
         statusBanner = nil
+        let resolvedBotId = botId ?? selectedBot?.id
         hidePanel()
         Task {
             try? await Task.sleep(for: .milliseconds(120))
             if let path = await captureService.captureInteractiveRegion() {
-                currentContext.screenshotTempPath = path
+                updateContext(for: resolvedBotId) { $0.screenshotTempPath = path }
             }
             isCapturingScreenshot = false
             showPanel()
@@ -384,11 +582,11 @@ final class AppState {
     }
 
     @discardableResult
-    func attachFromClipboard(includePlainText: Bool = true) -> Bool {
+    func attachFromClipboard(for botId: String? = nil, includePlainText: Bool = true) -> Bool {
         statusBanner = nil
         switch captureService.readClipboard(includePlainText: includePlainText) {
         case .items(let items):
-            appendAttachments(items)
+            appendAttachments(items, for: botId)
             return true
         case .empty:
             statusBanner = "剪贴板为空"
@@ -399,20 +597,22 @@ final class AppState {
         }
     }
 
-    func addDroppedURLs(_ urls: [URL]) {
-        appendAttachments(captureService.attachments(from: urls))
+    func addDroppedURLs(_ urls: [URL], for botId: String? = nil) {
+        appendAttachments(captureService.attachments(from: urls), for: botId)
     }
 
-    private func appendAttachments(_ items: [ContextAttachment]) {
-        for item in items where !currentContext.attachments.contains(where: { $0.pathOrURL == item.pathOrURL }) {
-            currentContext.attachments.append(item)
+    private func appendAttachments(_ items: [ContextAttachment], for botId: String? = nil) {
+        updateContext(for: botId) { env in
+            for item in items where !env.attachments.contains(where: { $0.pathOrURL == item.pathOrURL }) {
+                env.attachments.append(item)
+            }
         }
     }
 
     func prepareContextFromService(selectedText: String?, filePaths: [String]) {
         statusBanner = nil
         if let text = selectedText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-            currentContext.selectedText = text
+            updateContext(for: nil) { $0.selectedText = text }
         }
         if !filePaths.isEmpty {
             addDroppedURLs(filePaths.map { URL(fileURLWithPath: $0) })
@@ -421,18 +621,21 @@ final class AppState {
 
     // MARK: - 任务投递与回写
 
-    func dispatchDraft() {
-        guard let bot = selectedBot else {
+    func dispatchDraft(for targetBot: Bot? = nil) {
+        guard let bot = targetBot ?? selectedBot else {
             statusBanner = "请先创建一个 Bot"
             return
         }
-        let prompt = draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty || currentContext.hasPayload || !attachedMentions.isEmpty else {
+        let rawDraft = draftText(for: bot.id)
+        let prompt = rawDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let envelope = contextEnvelope(for: bot.id)
+        guard !prompt.isEmpty || envelope.hasPayload else {
             statusBanner = "请输入指令或附加内容"
             return
         }
 
-        let prefixes = attachedMentions.compactMap { item -> String? in
+        let inlineMentions = MentionParser.extractMentions(in: prompt, catalog: buildMentionCatalog(for: bot))
+        let prefixes = inlineMentions.compactMap { item -> String? in
             guard let ref = item.referenceName else { return nil }
             switch item.category {
             case .skill: return "使用技能 \(ref)"
@@ -451,11 +654,10 @@ final class AppState {
                 for: bot,
                 prompt: effectivePrompt,
                 displayPrompt: prompt,
-                context: currentContext
+                context: envelope
             )
-            draftPrompt = ""
-            attachedMentions = []
-            currentContext = ContextEnvelope()
+            draftsByBot[bot.id] = ""
+            contextsByBot[bot.id] = ContextEnvelope()
             isDispatching = false
             deliver(task: task, to: bot)
         } catch {
@@ -481,6 +683,7 @@ final class AppState {
         updated.completedAt = Date()
         try? store.upsertTask(updated)
         reloadFromStore()
+        clearWorkingBadgeIfIdle(botId: task.botId)
     }
 
     private func deliver(task: DispatchTask, to bot: Bot, watchSince: Date? = nil) {
@@ -488,6 +691,10 @@ final class AppState {
         running.status = .running
         try? store.upsertTask(running)
         reloadFromStore()
+        // 投递瞬间立即点亮状态点，避免等待终端启动与 OSC 7501 延迟
+        if botStatuses[bot.id]?.state != .working {
+            botStatuses[bot.id] = BotRuntimeStatus(state: .working)
+        }
         resultWatcher.watch(running, since: watchSince)
 
         let dispatcher = dispatcher
@@ -508,6 +715,7 @@ final class AppState {
         updated.resultSummary = resultText
         try? store.upsertTask(updated)
         reloadFromStore()
+        clearWorkingBadgeIfIdle(botId: task.botId)
         forwardReplyIfNeeded(updated)
         onPresentResult?(updated)
     }
@@ -538,7 +746,19 @@ final class AppState {
         updated.errorMessage = error.localizedDescription
         try? store.upsertTask(updated)
         reloadFromStore()
+        clearWorkingBadgeIfIdle(botId: task.botId)
         onPresentResult?(updated)
+    }
+
+    /// 任务结束或取消后若该 Bot 无其他进行中任务，立即把状态点切回 idle，不等终端延迟上报
+    private func clearWorkingBadgeIfIdle(botId: String) {
+        guard !tasks.contains(where: { $0.botId == botId && $0.status.isPending }) else { return }
+        if botStatuses[botId]?.state == .working {
+            botStatuses[botId] = BotRuntimeStatus(state: .idle)
+        }
+        if let bot = bots.first(where: { $0.id == botId }) {
+            Task { await refreshBotStates(terminalName: bot.herdrSessionName) }
+        }
     }
 
     // MARK: - 快捷输出动作

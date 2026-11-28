@@ -31,19 +31,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let appState = AppState()
     private let hotKeyManager = HotKeyManager()
     private var chatPanel: FloatingPanel?
+    /// 各 Bot 的独立聊天窗口（双击主窗口头像或从菜单栏点击 Bot 时打开，按 botId 复用）
+    private var botPanels: [String: FloatingPanel] = [:]
     private let settingsNav = SettingsNavigationState()
 
     private let settingsWindow = ManagedWindow<SettingsView>(
         toolbarIdentifier: "AgentBotSettingsToolbar",
-        minSize: NSSize(width: 640, height: 480),
-        initialSize: NSSize(width: 680, height: 540)
-    )
-    private let botSettingsWindow = ManagedWindow<BotSettingsView>(
-        toolbarIdentifier: "AgentBotBotSettingsToolbar",
-        styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-        hideTitle: false,
-        minSize: NSSize(width: 400, height: 460),
-        initialSize: NSSize(width: 440, height: 540)
+        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        hideTitle: true,
+        minSize: NSSize(width: 520, height: 480),
+        initialSize: NSSize(width: 580, height: 580)
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -52,10 +49,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
 
         appState.onPresentResult = { [weak self] task in
-            // 窗口已打开时不切换对话，避免用户正在输入的消息发给了别的 Bot
-            if self?.chatPanel?.isVisible == true { return }
-            self?.appState.focusConversation(for: task.botId)
-            self?.presentChatPanel(captureContext: false, dismissOnBlur: false, activateKeyboard: false)
+            guard let self else { return }
+            // 对应 Bot 的独立窗口或主窗口已打开时不打断用户当前对话
+            if self.botPanels[task.botId]?.isVisible == true { return }
+            if self.chatPanel?.isVisible == true { return }
+            self.appState.focusConversation(for: task.botId)
+            self.presentChatPanel(captureContext: false, activateKeyboard: false)
+        }
+        appState.systemService.onOpenBotFromNotification = { [weak self] botId in
+            guard let self else { return }
+            if let bot = self.appState.bots.first(where: { $0.id == botId }) {
+                self.openBotWindow(bot)
+            } else {
+                self.appState.focusConversation(for: botId)
+                self.presentChatPanel(captureContext: false, activateKeyboard: true)
+            }
         }
 
         observeHotKeys()
@@ -68,6 +76,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if key == "," {
                 self.showSettings()
                 return nil
+            }
+            if key.lowercased() == "k" {
+                if event.window === self.chatPanel {
+                    self.appState.moreMenuToggleRevision += 1
+                    return nil
+                }
+                if let botId = self.botPanels.first(where: { $0.value === event.window })?.key {
+                    self.appState.moreMenuToggleByBot[botId, default: 0] += 1
+                    return nil
+                }
             }
             if let number = Int(key), (1...9).contains(number), event.window === self.chatPanel,
                self.appState.bots.indices.contains(number - 1) {
@@ -88,11 +106,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self else { return }
                     switch route {
                     case "chat": self.toggleQuickEntry(forceShow: true)
+                    case "more":
+                        self.toggleQuickEntry(forceShow: true)
+                        self.appState.moreMenuToggleRevision += 1
                     case "mention":
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.draftPrompt = "@"
                     case "bot":
-                        if let bot = self.appState.selectedBot { self.showBotSettings(for: bot) }
+                        self.toggleQuickEntry(forceShow: true)
+                        self.appState.botInfoToggleRevision += 1
                     case "settings-general": self.showSettings(section: .general)
                     case "settings-capabilities": self.showSettings(section: .capabilities)
                     case "settings-agents": self.showSettings(section: .agents)
@@ -110,8 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         if parts.count == 2, let panel = self.chatPanel {
                             panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.maxY - parts[1], width: parts[0], height: parts[1]), display: true)
                         }
-                    case "snapshot-sidebar-rows":
-                        self.snapshotSidebarRows()
+                    case let r where r.hasPrefix("standalone-"):
+                        let name = String(r.dropFirst(11))
+                        if let bot = self.appState.bots.first(where: { $0.name == name }) ?? self.appState.selectedBot {
+                            self.openBotWindow(bot)
+                        }
                     case let r where r.hasPrefix("snapshot-"):
                         Self.snapshotVisibleWindows(tag: String(r.dropFirst(9)))
                     default: break
@@ -133,27 +158,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 调试验收：侧边栏位于 Liquid Glass 容器内无法离屏渲染，单独渲染会话行
-    private func snapshotSidebarRows() {
-        guard let dir = ProcessInfo.processInfo.environment["AGENTBOT_SNAPSHOT_DIR"] else { return }
-        let state = appState
-        let rows = VStack(spacing: 0) {
-            ForEach(state.bots) { bot in
-                SidebarBotItem(bot: bot, state: state.status(of: bot).state, isSelected: false)
-                    .padding(.horizontal, 16)
-            }
-        }
-        .frame(width: 230)
-        .background(.background)
-        let host = NSHostingView(rootView: rows)
-        host.frame = NSRect(origin: .zero, size: host.fittingSize)
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
-        host.cacheDisplay(in: host.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("sidebar-rows.png"))
-    }
-
     func applicationWillTerminate(_ notification: Notification) {
         hotKeyManager.unregister()
+    }
+
+    /// 处理 agentbot:// URL Scheme（如 agentbot://open、agentbot://settings、agentbot://chat?bot=Claude&prompt=...&send=1）
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme?.lowercased() == "agentbot" {
+            handleDeepLink(url)
+        }
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        let host = (url.host ?? "").lowercased()
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let query = Dictionary(
+            (components?.queryItems ?? []).compactMap { item in item.value.map { (item.name.lowercased(), $0) } },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        switch host {
+        case "settings":
+            let section: SettingsSection? = switch query["section"]?.lowercased() {
+            case "agents": .agents
+            case "capabilities": .capabilities
+            case "general": .general
+            default: nil
+            }
+            showSettings(section: section)
+        case "chat", "open", "":
+            if let botName = query["bot"],
+               let target = appState.bots.first(where: { $0.name.localizedCaseInsensitiveCompare(botName) == .orderedSame || $0.id == botName }) {
+                appState.focusConversation(for: target.id)
+            }
+            if let prompt = query["prompt"], !prompt.isEmpty {
+                appState.draftPrompt = prompt
+            }
+            presentChatPanel(captureContext: false, activateKeyboard: true)
+            if query["send"] == "1" || query["send"]?.lowercased() == "true" {
+                appState.dispatchDraft()
+            }
+        default:
+            presentChatPanel(captureContext: false, activateKeyboard: true)
+        }
     }
 
     // MARK: - 窗口路由
@@ -162,29 +208,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let section { settingsNav.selection = section }
         appState.permissions.refresh()
         settingsWindow.show(
-            title: settingsNav.selection.title,
+            title: "设置",
             rootView: SettingsView(state: appState, navState: settingsNav)
         )
     }
 
-    func showBotSettings(for bot: Bot) {
-        botSettingsWindow.show(
-            title: bot.name,
-            rootView: BotSettingsView(
-                botId: bot.id,
-                state: appState,
-                onDeleted: { [weak self] in self?.botSettingsWindow.close() }
-            )
-        )
+    private func closeStandalonePanel(for botId: String) {
+        if let panel = botPanels.removeValue(forKey: botId) {
+            panel.orderOut(nil)
+        }
     }
 
     func toggleQuickEntry(forceShow: Bool) {
-        if let panel = chatPanel, panel.isVisible, !forceShow {
+        if let panel = chatPanel, panel.isVisible, !forceShow, panel.isKeyWindow {
             panel.orderOut(nil)
             return
         }
         appState.beginQuickEntry()
-        presentChatPanel(captureContext: true, dismissOnBlur: true, activateKeyboard: true)
+        presentChatPanel(captureContext: true, activateKeyboard: true)
     }
 
     // MARK: - 全局快捷键
@@ -211,21 +252,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if wanted != nil { appState.isQuickEntryHotKeyUnavailable = !failed.isEmpty }
     }
 
+    /// 菜单栏点击某个 Bot 时直接打开其独立窗口
     func openBotConversation(_ bot: Bot) {
-        appState.focusConversation(for: bot.id)
-        presentChatPanel(captureContext: false, dismissOnBlur: false, activateKeyboard: true)
+        openBotWindow(bot)
     }
 
-    private func presentChatPanel(captureContext: Bool, dismissOnBlur: Bool, activateKeyboard: Bool) {
+    /// 打开或聚焦指定 Bot 的独立聊天窗口（无左侧栏，独立草稿与上下文）
+    func openBotWindow(_ bot: Bot) {
+        let botId = bot.id
+        let panel: FloatingPanel
+        if let existing = botPanels[botId] {
+            panel = existing
+        } else {
+            let created = makeStandaloneBotPanel(for: bot)
+            botPanels[botId] = created
+            panel = created
+        }
+
+        let visibleStandaloneCount = botPanels.values.filter(\.isVisible).count
+        if !panel.isVisible {
+            panel.orderFrontCentered(cascadeIndex: visibleStandaloneCount + 1)
+        } else {
+            panel.orderFrontRegardless()
+        }
+        appState.bumpFocus(for: botId)
+        NSApp.activate()
+        panel.makeKey()
+    }
+
+    private func makeStandaloneBotPanel(for bot: Bot) -> FloatingPanel {
+        let botId = bot.id
+        let panel = FloatingPanel(
+            rootView: BotStandaloneView(
+                botId: botId,
+                state: appState,
+                onDismiss: { [weak self] in self?.botPanels[botId]?.orderOut(nil) },
+                onFocusInMainWindow: { [weak self] target in
+                    self?.appState.focusConversation(for: target.id)
+                    self?.presentChatPanel(captureContext: false, activateKeyboard: true)
+                },
+                onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
+                onOpenSettings: { [weak self] in self?.showSettings() },
+                onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
+                onRegionScreenshot: { [weak self] in
+                    guard let self else { return }
+                    self.appState.captureRegionScreenshot(
+                        for: botId,
+                        hidePanel: { [weak self] in self?.botPanels[botId]?.orderOut(nil) },
+                        showPanel: { [weak self] in
+                            self?.botPanels[botId]?.orderFrontRegardless()
+                            self?.appState.bumpFocus(for: botId)
+                            NSApp.activate()
+                            self?.botPanels[botId]?.makeKey()
+                        }
+                    )
+                }
+            ),
+            toolbarIdentifier: "AgentBotStandalone-\(botId)",
+            initialSize: FloatingPanel.standaloneDefaultSize,
+            minSize: FloatingPanel.standaloneMinSize
+        )
+        panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
+        return panel
+    }
+
+    private func presentChatPanel(captureContext: Bool, activateKeyboard: Bool) {
         let panel = chatPanel ?? makeChatPanel()
         chatPanel = panel
-        panel.onResignKey = dismissOnBlur ? { [weak panel] in
-            DispatchQueue.main.async {
-                guard let panel, panel.isVisible else { return }
-                let focusedOwnWindow = NSApp.isActive && NSApp.keyWindow != nil && NSApp.keyWindow !== panel
-                if !focusedOwnWindow { panel.orderOut(nil) }
-            }
-        } : nil
 
         if !panel.isVisible {
             panel.orderFrontCentered()
@@ -255,16 +348,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = FloatingPanel(rootView: QuickEntryView(
             state: appState,
             onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
-            onOpenBotSettings: { [weak self] bot in self?.showBotSettings(for: bot) },
-            onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
+            onOpenBotWindow: { [weak self] bot in self?.openBotWindow(bot) },
+            onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
             onOpenSettings: { [weak self] in self?.showSettings() },
+            onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
             onRegionScreenshot: { [weak self] in
                 guard let self else { return }
+                let botId = self.appState.selectedBot?.id
                 self.appState.captureRegionScreenshot(
+                    for: botId,
                     hidePanel: { [weak self] in self?.chatPanel?.orderOut(nil) },
                     showPanel: { [weak self] in
                         self?.chatPanel?.orderFrontCentered()
-                        self?.appState.panelFocusRevision += 1
+                        self?.appState.bumpFocus(for: botId)
                         self?.chatPanel?.makeKey()
                     }
                 )
@@ -282,7 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         error: AutoreleasingUnsafeMutablePointer<NSString?>
     ) {
         appState.prepareContextFromService(selectedText: pboard.string(forType: .string), filePaths: [])
-        presentChatPanel(captureContext: false, dismissOnBlur: true, activateKeyboard: true)
+        presentChatPanel(captureContext: false, activateKeyboard: true)
     }
 
     @objc func sendFilesToAgentBot(
@@ -292,6 +388,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) {
         let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         appState.prepareContextFromService(selectedText: nil, filePaths: urls.map(\.path))
-        presentChatPanel(captureContext: false, dismissOnBlur: true, activateKeyboard: true)
+        presentChatPanel(captureContext: false, activateKeyboard: true)
     }
 }

@@ -149,15 +149,53 @@ struct AgentBotCoreTests {
             tools: ["memory"],
             bots: [("Writer", "润色稿件")]
         )
-        #expect(catalog.count == 7)
-        // 分组顺序：上下文 → 工具 → 技能 → Bot
+        #expect(catalog.count == 9)
+        // 分组顺序：上下文（5 项含待办提醒与近期日程）→ 工具 → 技能 → Bot
         let order = catalog.map(\.category)
-        #expect(order == [.context, .context, .context, .tool, .skill, .skill, .bot])
+        #expect(order == [.context, .context, .context, .context, .context, .tool, .skill, .skill, .bot])
         #expect(catalog.last?.referenceName == "Writer")
         #expect(catalog.first { $0.contextAction == .regionScreenshot }?.isAvailable == false)
         #expect(catalog.first { $0.contextAction == .selection }?.isAvailable == true)
         #expect(MentionParser.filter(catalog, query: "rex").map(\.title) == ["rex"])
         #expect(MentionParser.filter(catalog, query: "剪贴").map(\.contextAction) == [.clipboard])
+        #expect(MentionParser.filter(catalog, query: "日程").map(\.contextAction) == [.calendarToday])
+        #expect(MentionParser.filter(catalog, query: "提醒").map(\.contextAction) == [.remindersPending])
+
+        // 内联 @ 引用解析（支持空格名称与去重，忽略邮箱）
+        let extracted = MentionParser.extractMentions(
+            in: "用 @memory 和 @Writer 查一下 test@example.com，再找 @Writer",
+            catalog: catalog
+        )
+        #expect(extracted.map(\.referenceName) == ["memory", "Writer"])
+    }
+
+    @Test("SystemActionBridge 跨进程请求与响应闭环")
+    func systemActionBridgeRoundTrip() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agentbot-bridge-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bridge = SystemActionBridge(bridgeDirURL: dir)
+        let responder = Task {
+            for _ in 0..<40 {
+                let pending = bridge.consumePendingRequests()
+                if let req = pending.first {
+                    #expect(req.action == "reminders_list")
+                    #expect(req.arguments["query"] == "买菜")
+                    bridge.writeResponse(SystemActionResponse(id: req.id, ok: true, output: "- [ ] 买菜"))
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
+
+        let output = try await bridge.invoke(
+            action: "reminders_list",
+            arguments: ["query": "买菜"],
+            timeout: .seconds(3)
+        )
+        await responder.value
+        #expect(output == "- [ ] 买菜")
     }
 
     @Test("ProcessRunner 在大输出下不死锁且超时后自动终止")

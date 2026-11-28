@@ -2,18 +2,15 @@ import AppKit
 import AgentBotCore
 import SwiftUI
 
-/// Bot 信息：标准分组表单，名称与简介提交即保存
-struct BotSettingsView: View {
+/// 精简 Bot 信息向下弹出框：点击顶部当前 Bot 胶囊展开，编辑名称/简介与查看基础信息，操作收纳到「更多」菜单
+struct BotInfoPopover: View {
     let botId: String
     @Bindable var state: AppState
-    let onDeleted: () -> Void
 
     @State private var nameInput = ""
     @State private var summaryInput = ""
-    @State private var showDeleteConfirm = false
 
-    /// 顶部头像直径
-    private static let avatarSize: CGFloat = 64
+    private static let avatarSize: CGFloat = 46
 
     private var bot: Bot? {
         state.bots.first { $0.id == botId }
@@ -22,11 +19,15 @@ struct BotSettingsView: View {
     var body: some View {
         Group {
             if let bot {
-                form(for: bot)
+                content(for: bot)
             } else {
-                ContentUnavailableView("Bot 不存在", systemImage: "person.slash")
+                Text("Bot 不存在")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(16)
             }
         }
+        .frame(width: 280)
         .task(id: botId) {
             syncFields()
             await state.refreshBotStates()
@@ -34,91 +35,130 @@ struct BotSettingsView: View {
         .onDisappear { saveProfile() }
     }
 
-    private func form(for bot: Bot) -> some View {
+    private func content(for bot: Bot) -> some View {
         let runtime = state.status(of: bot).state
         let agentName = state.agent(for: bot)?.name ?? bot.agentId
-        return Form {
-            Section {
-                VStack(spacing: 6) {
-                    BotAvatar(bot: bot, size: Self.avatarSize)
-                    Text(bot.name)
-                        .font(.title3.weight(.semibold))
+
+        return VStack(alignment: .leading, spacing: 12) {
+            // 顶部身份区：头像 + 名称 + Agent/状态/Lead 标记
+            HStack(spacing: 10) {
+                BotAvatar(bot: bot, size: Self.avatarSize)
+                    .overlay(alignment: .bottomTrailing) {
+                        BotStatusBadge(state: runtime, avatarSize: Self.avatarSize)
+                            .offset(x: 1, y: 1)
+                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(bot.name)
+                            .font(.headline)
+                            .lineLimit(1)
+                        if bot.isLead {
+                            Text("Lead")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        }
+                    }
                     Text("\(agentName) · \(runtime.title)")
-                        .font(.subheadline)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                Spacer(minLength: 0)
             }
 
-            Section("资料") {
-                TextField("名称", text: $nameInput)
-                    .onSubmit(saveProfile)
-                TextField("简介", text: $summaryInput, prompt: Text("一句话说明这个 Bot 擅长做什么"))
-                    .onSubmit(saveProfile)
-            }
+            Divider()
 
-            Section {
-                if bot.isLead {
-                    LabeledContent("Lead") {
-                        Label("当前 Bot", systemImage: "checkmark.circle.fill")
-                            .labelStyle(.titleAndIcon)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    LabeledContent("Lead") {
-                        Button("设为 Lead") { state.makeLead(bot) }
-                    }
+            // 精简可编辑资料
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("名称")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Bot 名称", text: $nameInput)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(saveProfile)
                 }
-            } footer: {
-                Text("Lead 是唯一能创建、修改和删除其他 Bot 的 Bot；在头像栏点「+」新建 Bot 时会交给它完成。")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("简介")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("一句话说明擅长做什么", text: $summaryInput)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(saveProfile)
+                }
             }
 
-            Section("会话") {
-                LabeledContent("Agent", value: agentName)
-                LabeledContent("会话名称", value: bot.herdrSessionName)
-                LabeledContent("记忆空间", value: bot.memoryNamespace)
-                LabeledContent("工作目录") {
-                    Text(bot.workspacePath)
+            // 精简基础元信息
+            VStack(alignment: .leading, spacing: 5) {
+                infoRow("会话", value: bot.herdrSessionName)
+                infoRow("记忆", value: bot.memoryNamespace)
+                HStack(spacing: 6) {
+                    Text("目录")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, alignment: .leading)
+                    Text(abbreviatedPath(bot.workspacePath))
+                        .font(.caption)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
                         .help(bot.workspacePath)
-                }
-                HStack {
-                    Button("在终端中打开会话") { state.openAttachInTerminal(for: bot) }
-                    Button("在访达中显示") {
+                    Spacer(minLength: 4)
+                    Button {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
+                    } label: {
+                        Image(systemName: "folder")
+                            .font(.caption)
                     }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("在访达中显示工作目录")
                 }
             }
 
             if !state.sharedSkills.isEmpty {
-                Section("共享技能") {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("共享技能")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                     ForEach(state.sharedSkills, id: \.self) { skill in
                         Toggle(skill, isOn: skillBinding(skill, for: bot))
+                            .toggleStyle(.checkbox)
+                            .font(.callout)
                     }
                 }
             }
+        }
+        .padding(14)
+    }
 
-            Section {
-                Button("删除 Bot…", role: .destructive) { showDeleteConfirm = true }
-                    .disabled(bot.isLead)
-            } footer: {
-                if bot.isLead {
-                    Text("删除前先把 Lead 转交给其他 Bot。")
-                }
-            }
+    private func infoRow(_ label: String, value: String) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 32, alignment: .leading)
+            Text(value)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
         }
-        .formStyle(.grouped)
-        .confirmationDialog("删除「\(bot.name)」？", isPresented: $showDeleteConfirm) {
-            Button("删除", role: .destructive) {
-                state.deleteBot(bot)
-                onDeleted()
-            }
-        } message: {
-            Text("只会移除 AgentBot 中的记录，工作目录仍保留在磁盘上。")
+    }
+
+    private func abbreviatedPath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
         }
+        return path
     }
 
     private func syncFields() {

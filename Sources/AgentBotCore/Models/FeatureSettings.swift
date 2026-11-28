@@ -6,6 +6,16 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var enableClipboardFallback: Bool
     public var enableScreenshot: Bool
     public var enableAttachments: Bool
+    /// Apple 提醒事项（EventKit）
+    public var enableReminders: Bool
+    /// Apple 日历（EventKit）
+    public var enableCalendar: Bool
+    /// Apple 备忘录（Notes）
+    public var enableNotes: Bool
+    /// Apple 快捷指令（Shortcuts）
+    public var enableShortcuts: Bool
+    /// macOS 系统通知、剪贴板读写与打开应用/文件
+    public var enableSystemControl: Bool
     /// 唤起对话浮窗的全局快捷键；为空时使用默认 ⌥Space
     public var quickEntryHotKey: HotKeyCombo?
 
@@ -14,12 +24,22 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableClipboardFallback: Bool = true,
         enableScreenshot: Bool = true,
         enableAttachments: Bool = true,
+        enableReminders: Bool = true,
+        enableCalendar: Bool = true,
+        enableNotes: Bool = true,
+        enableShortcuts: Bool = true,
+        enableSystemControl: Bool = true,
         quickEntryHotKey: HotKeyCombo? = nil
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableClipboardFallback = enableClipboardFallback
         self.enableScreenshot = enableScreenshot
         self.enableAttachments = enableAttachments
+        self.enableReminders = enableReminders
+        self.enableCalendar = enableCalendar
+        self.enableNotes = enableNotes
+        self.enableShortcuts = enableShortcuts
+        self.enableSystemControl = enableSystemControl
         self.quickEntryHotKey = quickEntryHotKey
     }
 
@@ -29,14 +49,21 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableClipboardFallback = try c.decodeIfPresent(Bool.self, forKey: .enableClipboardFallback) ?? true
         enableScreenshot = try c.decodeIfPresent(Bool.self, forKey: .enableScreenshot) ?? true
         enableAttachments = try c.decodeIfPresent(Bool.self, forKey: .enableAttachments) ?? true
+        enableReminders = try c.decodeIfPresent(Bool.self, forKey: .enableReminders) ?? true
+        enableCalendar = try c.decodeIfPresent(Bool.self, forKey: .enableCalendar) ?? true
+        enableNotes = try c.decodeIfPresent(Bool.self, forKey: .enableNotes) ?? true
+        enableShortcuts = try c.decodeIfPresent(Bool.self, forKey: .enableShortcuts) ?? true
+        enableSystemControl = try c.decodeIfPresent(Bool.self, forKey: .enableSystemControl) ?? true
         quickEntryHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .quickEntryHotKey)
     }
 }
 
-/// AgentBot 仅依赖的两项系统权限
+/// AgentBot 依赖的 macOS 系统权限
 public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
     case accessibility
     case screenRecording
+    case reminders
+    case calendars
 
     public var id: String { rawValue }
 
@@ -44,6 +71,8 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .accessibility: return "辅助功能"
         case .screenRecording: return "屏幕录制"
+        case .reminders: return "提醒事项"
+        case .calendars: return "日历"
         }
     }
 
@@ -51,6 +80,8 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .accessibility: return "读取当前前台 App 选中的文字"
         case .screenRecording: return "框选屏幕截图交给 Agent"
+        case .reminders: return "查看、新建与完成 Apple 提醒事项"
+        case .calendars: return "查询与创建 Apple 日历日程"
         }
     }
 
@@ -58,6 +89,8 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .accessibility: return "accessibility"
         case .screenRecording: return "rectangle.dashed.badge.record"
+        case .reminders: return "checklist"
+        case .calendars: return "calendar"
         }
     }
 
@@ -65,6 +98,8 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .accessibility: return "Accessibility"
         case .screenRecording: return "ScreenCapture"
+        case .reminders: return "Reminders"
+        case .calendars: return "Calendar"
         }
     }
 
@@ -72,6 +107,8 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .accessibility: return "Privacy_Accessibility"
         case .screenRecording: return "Privacy_ScreenCapture"
+        case .reminders: return "Privacy_Reminders"
+        case .calendars: return "Privacy_Calendars"
         }
     }
 }
@@ -80,13 +117,19 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
 public struct FeaturePrerequisites: Equatable, Sendable {
     public var hasAccessibilityPermission: Bool
     public var hasScreenRecordingPermission: Bool
+    public var hasRemindersPermission: Bool
+    public var hasCalendarsPermission: Bool
 
     public init(
         hasAccessibilityPermission: Bool,
-        hasScreenRecordingPermission: Bool
+        hasScreenRecordingPermission: Bool,
+        hasRemindersPermission: Bool = true,
+        hasCalendarsPermission: Bool = true
     ) {
         self.hasAccessibilityPermission = hasAccessibilityPermission
         self.hasScreenRecordingPermission = hasScreenRecordingPermission
+        self.hasRemindersPermission = hasRemindersPermission
+        self.hasCalendarsPermission = hasCalendarsPermission
     }
 }
 
@@ -116,6 +159,11 @@ public struct EffectiveFeatures: Equatable, Sendable {
     public let clipboardFallback: FeatureStatus
     public let screenshot: FeatureStatus
     public let attachments: FeatureStatus
+    public let reminders: FeatureStatus
+    public let calendar: FeatureStatus
+    public let notes: FeatureStatus
+    public let shortcuts: FeatureStatus
+    public let systemControl: FeatureStatus
 
     public static func evaluate(
         settings: FeatureSettings,
@@ -135,16 +183,23 @@ public struct EffectiveFeatures: Equatable, Sendable {
 
         let axReason = "未授予「辅助功能」权限"
         let screenReason = "未授予「屏幕录制」权限"
+        let remindersReason = "未授予「提醒事项」权限（首次使用时可按需授权）"
+        let calendarReason = "未授予「日历」权限（首次使用时可按需授权）"
 
         return EffectiveFeatures(
             selectionCapture: gate(settings.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             clipboardFallback: gate(settings.enableSelectionCapture && settings.enableClipboardFallback, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             screenshot: gate(settings.enableScreenshot, ready: prerequisites.hasScreenRecordingPermission, reason: screenReason, permission: .screenRecording),
-            attachments: FeatureStatus(isAvailable: true, isActive: settings.enableAttachments)
+            attachments: FeatureStatus(isAvailable: true, isActive: settings.enableAttachments),
+            reminders: gate(settings.enableReminders, ready: prerequisites.hasRemindersPermission, reason: remindersReason, permission: .reminders),
+            calendar: gate(settings.enableCalendar, ready: prerequisites.hasCalendarsPermission, reason: calendarReason, permission: .calendars),
+            notes: FeatureStatus(isAvailable: true, isActive: settings.enableNotes),
+            shortcuts: FeatureStatus(isAvailable: true, isActive: settings.enableShortcuts),
+            systemControl: FeatureStatus(isAvailable: true, isActive: settings.enableSystemControl)
         )
     }
 
-    /// 用户已开启但被系统权限挡住的权限列表（去重且保序）
+    /// 聊天顶栏强提醒缺失的核心系统权限（日历/提醒事项采用按需授权，不在顶栏常驻橙色告警）
     public var missingPermissions: [SystemPermission] {
         let blocked = Set([selectionCapture, clipboardFallback, screenshot].compactMap(\.blockingPermission))
         return SystemPermission.allCases.filter(blocked.contains)
