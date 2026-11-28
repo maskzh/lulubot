@@ -85,7 +85,7 @@ struct BotInfoPopover: View {
                     Text("简介")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextField("一句话说明擅长做什么", text: $summaryInput)
+                    TextField("添加简介", text: $summaryInput)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(saveProfile)
                 }
@@ -116,7 +116,7 @@ struct BotInfoPopover: View {
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
-                    .help("在访达中显示工作目录")
+                    .help("在访达中显示")
                 }
             }
 

@@ -21,6 +21,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public let prompt: String
     /// 用户实际输入的原文（不含能力前缀与默认指令），旧记录为空时回退到 prompt
     public var displayPrompt: String?
+    /// 结构化消息片段（纯文本 + 内联 @ 标签），用于气泡内一体化渲染与点击预览
+    public var segments: [MessageSegment]?
     /// 由其他 Bot 通过 send_message 发起时的发起方 Bot id（完成后结果转交给它）
     public var fromBotId: String?
     public let inboxDirPath: String
@@ -38,6 +40,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         botName: String,
         prompt: String,
         displayPrompt: String? = nil,
+        segments: [MessageSegment]? = nil,
         fromBotId: String? = nil,
         inboxDirPath: String,
         resultFilePath: String,
@@ -52,6 +55,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.botName = botName
         self.prompt = prompt
         self.displayPrompt = displayPrompt
+        self.segments = segments
         self.fromBotId = fromBotId
         self.inboxDirPath = inboxDirPath
         self.resultFilePath = resultFilePath

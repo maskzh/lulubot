@@ -254,6 +254,7 @@ public final class BotStore: @unchecked Sendable {
         for bot: Bot,
         prompt: String,
         displayPrompt: String? = nil,
+        segments: [MessageSegment]? = nil,
         fromBotId: String? = nil,
         context: ContextEnvelope
     ) throws -> DispatchTask {
@@ -263,18 +264,23 @@ public final class BotStore: @unchecked Sendable {
         try fileManager.createDirectory(at: inboxDir, withIntermediateDirectories: true)
 
         var persistedContext = context
+        var persistedPathsByKey: [String: String] = [:]
 
         if let screenshotPath = context.screenshotTempPath,
            fileManager.fileExists(atPath: screenshotPath) {
             let dest = inboxDir.appendingPathComponent("screenshot.png")
             try replaceItem(at: dest, copyingFrom: URL(fileURLWithPath: screenshotPath))
             persistedContext.screenshotTempPath = dest.path
+            persistedPathsByKey["screenshot"] = dest.path
         }
 
         if !context.attachments.isEmpty {
             let attachmentsDir = inboxDir.appendingPathComponent("attachments", isDirectory: true)
             persistedContext.attachments = try context.attachments.map { item in
-                guard item.isTemporary, fileManager.fileExists(atPath: item.pathOrURL) else { return item }
+                guard item.isTemporary, fileManager.fileExists(atPath: item.pathOrURL) else {
+                    persistedPathsByKey[item.id] = item.pathOrURL
+                    return item
+                }
                 try fileManager.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
                 let ext = URL(fileURLWithPath: item.pathOrURL).pathExtension
                 let fileName = ext.isEmpty ? item.id : "\(item.id).\(ext)"
@@ -283,8 +289,18 @@ public final class BotStore: @unchecked Sendable {
                 var copied = item
                 copied.pathOrURL = dest.path
                 copied.isTemporary = false
+                persistedPathsByKey[item.id] = dest.path
                 return copied
             }
+        }
+
+        // 将临时路径重映射为 inbox 持久路径，确保历史气泡里的标签随时可点击打开
+        let persistedSegments: [MessageSegment]? = segments?.map { segment in
+            guard case .token(var token) = segment else { return segment }
+            if let key = token.contextKey, let permanentPath = persistedPathsByKey[key] {
+                token.openPathOrURL = permanentPath
+            }
+            return .token(token)
         }
 
         try writeJSON(persistedContext, to: inboxDir.appendingPathComponent("context.json"))
@@ -296,6 +312,7 @@ public final class BotStore: @unchecked Sendable {
             botName: bot.name,
             prompt: prompt,
             displayPrompt: displayPrompt,
+            segments: persistedSegments,
             fromBotId: fromBotId,
             inboxDirPath: inboxDir.path,
             resultFilePath: inboxDir.appendingPathComponent("result.md").path,

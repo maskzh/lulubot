@@ -28,19 +28,42 @@ struct MarkdownView: View {
     }
 }
 
-/// 解析结果缓存：悬停等状态变化会频繁重建视图，避免重复解析长回复
+/// 解析结果缓存（同时预渲染行内代码样式，避免每次滚动/悬停重复遍历 AttributedString runs）
 @MainActor
 private enum MarkdownCache {
     /// 最多缓存的文档数
-    private static let capacity = 64
+    private static let capacity = 96
     private static var storage: [String: [MarkdownBlock]] = [:]
 
     static func blocks(for markdown: String) -> [MarkdownBlock] {
         if let cached = storage[markdown] { return cached }
         if storage.count >= capacity { storage.removeAll(keepingCapacity: true) }
-        let parsed = MarkdownDocument.parse(markdown)
+        let parsed = MarkdownDocument.parse(markdown).map(prestyle)
         storage[markdown] = parsed
         return parsed
+    }
+
+    private static func prestyle(_ block: MarkdownBlock) -> MarkdownBlock {
+        switch block {
+        case .paragraph(let text):
+            return .paragraph(styledInline(text))
+        case .heading(let level, let text):
+            return .heading(level: level, styledInline(text))
+        case .blockQuote(let children):
+            return .blockQuote(children.map(prestyle))
+        case .list(let ordered, let start, let items):
+            return .list(ordered: ordered, start: start, items: items.map { item in
+                MarkdownListItem(checkbox: item.checkbox, blocks: item.blocks.map(prestyle))
+            })
+        case .table(let alignments, let header, let rows):
+            return .table(
+                alignments: alignments,
+                header: header.map(styledInline),
+                rows: rows.map { $0.map(styledInline) }
+            )
+        case .codeBlock, .thematicBreak:
+            return block
+        }
     }
 }
 
@@ -53,11 +76,11 @@ private struct MarkdownBlockView: View {
     var body: some View {
         switch block {
         case .paragraph(let text):
-            Text(styledInline(text))
+            Text(text)
                 .lineSpacing(Self.lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let text):
-            Text(styledInline(text))
+            Text(text)
                 .font(Self.headingFont(level))
                 .padding(.top, level <= 2 ? 6 : 2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -251,7 +274,7 @@ private struct TableBlockView: View {
 
     private func cell(_ text: AttributedString, column: Int) -> some View {
         let alignment = alignments.indices.contains(column) ? alignments[column] : .leading
-        return Text(styledInline(text))
+        return Text(text)
             .multilineTextAlignment(alignment.textAlignment)
             .frame(minWidth: 60, maxWidth: 320, alignment: alignment.frameAlignment)
             .fixedSize(horizontal: false, vertical: true)

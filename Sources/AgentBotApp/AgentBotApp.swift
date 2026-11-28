@@ -112,6 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case "mention":
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.draftPrompt = "@"
+                    case "demo-pills":
+                        self.toggleQuickEntry(forceShow: true)
+                        self.appState.setDraftPlainText("帮我看下", for: self.appState.selectedBot?.id)
+                        self.appState.insertInlineToken(InlineToken(kind: .screenshot, title: "框选截图", symbol: "crop", detail: "示例截图"), for: self.appState.selectedBot?.id)
+                        self.appState.insertInlineToken(InlineToken(kind: .calendar, title: "近期日程", symbol: "calendar", detail: "今明两天日程"), for: self.appState.selectedBot?.id)
+                        self.appState.insertInlineToken(InlineToken(kind: .tool, title: "memory", symbol: "wrench.and.screwdriver", detail: "MCP 工具", referenceName: "memory"), for: self.appState.selectedBot?.id)
+                        self.appState.appendTextTrigger("里的重点", for: self.appState.selectedBot?.id)
                     case "bot":
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.botInfoToggleRevision += 1
