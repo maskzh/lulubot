@@ -7,9 +7,14 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         case screenshot
         case file
         case image
+        case video
+        case audio
         case url
         case reminders
         case calendar
+        case notes
+        case shortcuts
+        case memory
         case tool
         case skill
         case bot
@@ -55,39 +60,67 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         return URL(fileURLWithPath: raw)
     }
 
-    /// 从 MentionItem 构造工具 / 技能 / Bot 内联标签
+    /// 从 MentionItem 构造能力 / 技能 / Bot 内联标签
     public static func fromMention(_ item: MentionItem) -> InlineToken {
-        let kind: Kind = switch item.category {
-        case .tool: .tool
-        case .skill: .skill
-        case .bot: .bot
-        case .context: .file
-        }
+        let kind: Kind = {
+            switch item.category {
+            case .skill: return .skill
+            case .bot: return .bot
+            case .tool:
+                switch item.referenceName {
+                case "reminders": return .reminders
+                case "calendar": return .calendar
+                case "notes": return .notes
+                case "shortcuts": return .shortcuts
+                case "memory": return .memory
+                default: return .tool
+                }
+            }
+        }()
         return InlineToken(
             kind: kind,
-            title: item.referenceName ?? item.title,
+            title: item.title,
             symbol: item.symbol,
             detail: item.subtitle,
-            referenceName: item.referenceName ?? item.title
+            referenceName: item.referenceName
         )
     }
 
-    /// 从 ContextAttachment 构造文件 / 图片 / 链接 / 日程 / 提醒内联标签
+    /// 是否为可渲染多模态预览卡片的本地媒体/文件标签（截图、图片、视频、音频、文件）
+    public var isMediaAttachment: Bool {
+        switch kind {
+        case .screenshot, .image, .video, .audio, .file:
+            return openPathOrURL != nil
+        default:
+            return false
+        }
+    }
+
+    /// 转换为统一的多模态媒体预览项
+    public var mediaReference: MediaReference? {
+        guard isMediaAttachment, let url = openURL, url.isFileURL else { return nil }
+        let mediaKind: ContextAttachment.Kind = switch kind {
+        case .screenshot, .image: .image
+        case .video: .video
+        case .audio: .audio
+        case .file: MediaFileClassifier.kind(forPath: url.path)
+        default: .file
+        }
+        return MediaReference(id: id, kind: mediaKind, title: title, url: url)
+    }
+
+    /// 从 ContextAttachment 构造文件 / 图片 / 视频 / 音频 / 链接内联标签
     public static func fromAttachment(_ item: ContextAttachment, kindOverride: Kind? = nil, symbolOverride: String? = nil, detailOverride: String? = nil) -> InlineToken {
         let kind: Kind = kindOverride ?? {
             switch item.kind {
             case .image: return .image
+            case .video: return .video
+            case .audio: return .audio
             case .url: return .url
             case .file: return .file
             }
         }()
-        let symbol: String = symbolOverride ?? {
-            switch item.kind {
-            case .image: return "photo"
-            case .url: return "link"
-            case .file: return "doc"
-            }
-        }()
+        let symbol: String = symbolOverride ?? MediaFileClassifier.symbol(for: item.kind, path: item.pathOrURL)
         return InlineToken(
             kind: kind,
             title: item.displayName,

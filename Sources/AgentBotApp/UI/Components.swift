@@ -2,6 +2,12 @@ import AppKit
 import AgentBotCore
 import SwiftUI
 
+/// 全局品牌色定义（克制的深青色，避免亮荧光青刺眼）：统一供主要 CTA、选中态、光标与气泡轻底色复用
+enum BrandTheme {
+    static let accent = Color(red: 0.08, green: 0.63, blue: 0.64)
+    nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.08, green: 0.63, blue: 0.64, alpha: 1) }
+}
+
 /// 缓存本地头像图片，避免视图刷新时反复读盘解码
 @MainActor
 private enum AvatarImageCache {
@@ -104,10 +110,10 @@ struct AgentBrandIcon: View {
         case .generic:
             ZStack {
                 Circle()
-                    .fill(Color.accentColor.opacity(0.16))
+                    .fill(BrandTheme.accent.opacity(0.16))
                 Image(systemName: "terminal")
                     .font(.system(size: size * 0.46, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(BrandTheme.accent)
             }
             .frame(width: size, height: size)
         }

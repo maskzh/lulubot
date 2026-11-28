@@ -9,7 +9,6 @@ import SwiftUI
 struct ChatTranscriptView: View {
     @Bindable var state: AppState
     let bot: Bot
-    let onPasteBack: (String) -> Void
 
     /// 对话内容的最大阅读宽度
     static let readableWidth: CGFloat = 720
@@ -88,7 +87,6 @@ struct ChatTranscriptView: View {
                                     legacyContext: state.context(for: task),
                                     mentionNames: knownNames,
                                     isLatest: task.id == latestDoneId,
-                                    onPasteBack: onPasteBack,
                                     onRetry: { state.retryTask(task) }
                                 )
                                 .equatable()
@@ -146,16 +144,21 @@ struct ChatTranscriptView: View {
                 }
                 .overlay(alignment: .bottom) {
                     if isAwayFromBottom {
-                        Button("回到底部", systemImage: "arrow.down") {
+                        Button {
                             withAnimation(.snappy(duration: 0.22)) {
                                 proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
                             }
+                        } label: {
+                            Image(systemName: "arrow.down")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Circle())
                         }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
-                        .controlSize(.large)
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
                         .padding(.bottom, 8)
+                        .help("回到底部")
                         .transition(.scale.combined(with: .opacity))
                     }
                 }
@@ -211,7 +214,6 @@ private struct CompletedTurnView: View, Equatable {
     let legacyContext: ContextEnvelope?
     let mentionNames: [String]
     let isLatest: Bool
-    let onPasteBack: (String) -> Void
     let onRetry: () -> Void
 
     nonisolated static func == (lhs: CompletedTurnView, rhs: CompletedTurnView) -> Bool {
@@ -236,8 +238,7 @@ private struct CompletedTurnView: View, Equatable {
                 CompletedReplyView(
                     text: task.resultSummary ?? "",
                     date: task.completedAt ?? task.createdAt,
-                    isLatest: isLatest,
-                    onPasteBack: onPasteBack
+                    isLatest: isLatest
                 )
                 .equatable()
             case .failed:
@@ -263,12 +264,27 @@ private struct CompletedTurnView: View, Equatable {
 
 // MARK: - 用户消息（一体化内联微胶囊 + 点击打开/预览）
 
-/// 标记已发送气泡内同一内联胶囊的连续文本/图标 run，供 GPU `TextRenderer` 绘制统一圆角胶囊
+/// 标记已发送气泡内同一内联胶囊的连续文本/图标 run，供 GPU `TextRenderer` 按语义色绘制圆角胶囊
 private struct SentInlinePillAttribute: TextAttribute {
     let tokenId: String
+    let kind: InlineToken.Kind
 }
 
-/// 原生 SwiftUI GPU `TextRenderer`：为同一 `SentInlinePillAttribute` 分组绘制统一半透明白色圆角微胶囊
+private extension InlineToken.Kind {
+    var pillColor: Color {
+        switch self {
+        case .screenshot, .shortcuts: return .indigo
+        case .image, .file, .url, .reminders: return .blue
+        case .video: return .pink
+        case .audio, .selection, .notes: return .orange
+        case .calendar: return .red
+        case .memory: return .purple
+        case .tool, .skill, .bot: return BrandTheme.accent
+        }
+    }
+}
+
+/// 原生 SwiftUI GPU `TextRenderer`：为同一 `SentInlinePillAttribute` 分组绘制与输入框 1:1 一致的语义彩色微胶囊
 private struct SentInlinePillTextRenderer: TextRenderer {
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         for line in layout {
@@ -282,10 +298,11 @@ private struct SentInlinePillTextRenderer: TextRenderer {
                         rect = rect.union(runs[end].typographicBounds.rect)
                         end += 1
                     }
-                    let pillRect = rect.insetBy(dx: -2, dy: -1.5)
+                    let pillRect = rect.insetBy(dx: -2.5, dy: -1.5)
                     let capsule = Capsule().path(in: pillRect)
-                    ctx.fill(capsule, with: .color(.white.opacity(0.22)))
-                    ctx.stroke(capsule, with: .color(.white.opacity(0.32)), lineWidth: 0.75)
+                    let tint = attr.kind.pillColor
+                    ctx.fill(capsule, with: .color(tint.opacity(0.16)))
+                    ctx.stroke(capsule, with: .color(tint.opacity(0.34)), lineWidth: 0.75)
                     for j in index..<end {
                         ctx.draw(runs[j])
                     }
@@ -323,27 +340,94 @@ private struct UserMessageView: View, Equatable {
         return Dictionary(segments.inlineTokens.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
+    private func mediaItems(from segments: [MessageSegment]) -> [MediaReference] {
+        segments.inlineTokens.compactMap { token in
+            guard let ref = token.mediaReference,
+                  FileManager.default.fileExists(atPath: ref.url.path) else {
+                return nil
+            }
+            return ref
+        }
+    }
+
+    private func bubbleSegments(from segments: [MessageSegment], renderedMediaIds: Set<String>) -> [MessageSegment] {
+        guard !renderedMediaIds.isEmpty else { return segments }
+        // 若媒体标签位于句中（前后都有非空正文），保留句中胶囊让语意连贯；若位于句首/句尾或单独发送，则仅保留上方富媒体卡片避免重复
+        var trimmed = segments
+        while let first = trimmed.first {
+            switch first {
+            case .token(let t) where renderedMediaIds.contains(t.id):
+                trimmed.removeFirst()
+            case .text(let s) where s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                trimmed.removeFirst()
+            default:
+                break
+            }
+            if trimmed.first == first { break }
+        }
+        while let last = trimmed.last {
+            switch last {
+            case .token(let t) where renderedMediaIds.contains(t.id):
+                trimmed.removeLast()
+            case .text(let s) where s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                trimmed.removeLast()
+            default:
+                break
+            }
+            if trimmed.last == last { break }
+        }
+        // 清理前导空白，避免气泡第一行出现多余空格
+        if case .text(let leading) = trimmed.first {
+            let cleaned = leading.drop(while: { $0 == " " })
+            trimmed[0] = .text(String(cleaned))
+        }
+        return trimmed
+    }
+
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             if let segments, segments.hasContent {
-                inlineBubble(for: segments)
+                let media = mediaItems(from: segments)
+                let remaining = bubbleSegments(from: segments, renderedMediaIds: Set(media.map(\.id)))
+                if !media.isEmpty {
+                    MediaAttachmentGallery(items: media, alignment: .trailing)
+                }
+                if remaining.hasContent {
+                    inlineBubble(for: remaining)
+                } else if media.isEmpty {
+                    inlineBubble(for: segments)
+                }
             } else {
                 // 兼容历史旧任务（无 segments 字段）
-                if let legacyContext, !legacyContext.chips.isEmpty {
-                    FlowLayout(alignment: .trailing, spacing: 6) {
-                        ForEach(legacyContext.chips) { chip in
-                            SentContextChip(chip: chip)
+                if let legacyContext {
+                    let legacyMedia = legacyMediaItems(from: legacyContext)
+                    if !legacyMedia.isEmpty {
+                        MediaAttachmentGallery(items: legacyMedia, alignment: .trailing)
+                    }
+                    let nonMediaChips = legacyContext.chips.filter { $0.openURL == nil }
+                    if !nonMediaChips.isEmpty {
+                        FlowLayout(alignment: .trailing, spacing: 6) {
+                            ForEach(nonMediaChips) { chip in
+                                SentContextChip(chip: chip)
+                            }
                         }
                     }
                 }
                 if !prompt.isEmpty {
                     Text(legacyStyledPrompt)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .lineSpacing(2)
                         .textSelection(.enabled)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous))
+                        .padding(.vertical, 8)
+                        .background(
+                            BrandTheme.accent.opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
+                                .strokeBorder(BrandTheme.accent.opacity(0.24), lineWidth: 0.75)
+                        }
                         .help(date.formatted(date: .abbreviated, time: .shortened))
                         .contextMenu {
                             Button("拷贝", systemImage: "doc.on.doc") { copyToPasteboard(prompt) }
@@ -355,39 +439,57 @@ private struct UserMessageView: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
+    @ViewBuilder
     private func inlineBubble(for segments: [MessageSegment]) -> some View {
-        buildSegmentedText(from: segments)
-            .foregroundStyle(.white)
-            .lineSpacing(3)
-            .textRenderer(SentInlinePillTextRenderer())
-            .textSelection(.enabled)
-            .environment(\.openURL, OpenURLAction { url in
-                guard url.scheme == "agentbot-token",
-                      let tokenId = url.host,
-                      let token = tokenMap[tokenId] else {
-                    return .systemAction
-                }
-                handleTokenClick(token)
-                return .handled
-            })
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous))
-            .popover(
-                isPresented: Binding(
-                    get: { previewToken != nil },
-                    set: { if !$0 { previewToken = nil } }
-                ),
-                arrowEdge: .top
-            ) {
-                if let token = previewToken {
-                    InlineTokenPreviewPopover(token: token)
-                }
+        let hasTokens = !segments.inlineTokens.isEmpty
+        Group {
+            if hasTokens {
+                // 含内联胶囊时由 GPU TextRenderer 绘制彩色胶囊（不叠加 .textSelection，避免 AppKit 接管导致 TextRenderer 失效）
+                buildSegmentedText(from: segments)
+                    .foregroundStyle(.primary)
+                    .lineSpacing(6)
+                    .textRenderer(SentInlinePillTextRenderer())
+            } else {
+                Text(segments.plainText)
+                    .foregroundStyle(.primary)
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
             }
-            .help(date.formatted(date: .abbreviated, time: .shortened))
-            .contextMenu {
-                Button("拷贝", systemImage: "doc.on.doc") { copyToPasteboard(segments.plainText) }
+        }
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == "agentbot-token",
+                  let tokenId = url.host,
+                  let token = tokenMap[tokenId] else {
+                return .systemAction
             }
+            handleTokenClick(token)
+            return .handled
+        })
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(
+            BrandTheme.accent.opacity(0.14),
+            in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
+                .strokeBorder(BrandTheme.accent.opacity(0.24), lineWidth: 0.75)
+        }
+        .popover(
+            isPresented: Binding(
+                get: { previewToken != nil },
+                set: { if !$0 { previewToken = nil } }
+            ),
+            arrowEdge: .top
+        ) {
+            if let token = previewToken {
+                InlineTokenPreviewPopover(token: token)
+            }
+        }
+        .help(date.formatted(date: .abbreviated, time: .shortened))
+        .contextMenu {
+            Button("拷贝", systemImage: "doc.on.doc") { copyToPasteboard(segments.plainText) }
+        }
     }
 
     private func buildSegmentedText(from segments: [MessageSegment]) -> Text {
@@ -396,7 +498,8 @@ private struct UserMessageView: View, Equatable {
             case .text(let s):
                 return Text("\(partial)\(s)")
             case .token(let token):
-                let attr = SentInlinePillAttribute(tokenId: token.id)
+                let attr = SentInlinePillAttribute(tokenId: token.id, kind: token.kind)
+                let tint = token.kind.pillColor
                 let linkURL = (token.openURL != nil || token.detail != nil)
                     ? URL(string: "agentbot-token://\(token.id)")
                     : nil
@@ -405,25 +508,38 @@ private struct UserMessageView: View, Equatable {
                 if let linkURL { leadingSpace.link = linkURL }
 
                 var titleStr = AttributedString("\u{00A0}\(token.title)\u{00A0}")
-                titleStr.font = .callout.weight(.medium)
-                titleStr.foregroundColor = .white
+                titleStr.font = .caption.weight(.medium)
+                titleStr.foregroundColor = tint
                 if let linkURL { titleStr.link = linkURL }
 
                 let iconPart = Text(Image(systemName: token.symbol))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(tint)
                     .customAttribute(attr)
                 let padPart = Text(leadingSpace).customAttribute(attr)
                 let titlePart = Text(titleStr).customAttribute(attr)
 
-                return Text("\(partial)\u{2009}\(padPart)\(iconPart)\(titlePart)\u{2009}")
+                return Text("\(partial)\u{2005}\(padPart)\(iconPart)\(titlePart)\u{2005}")
             }
         }
     }
 
+    private func legacyMediaItems(from env: ContextEnvelope) -> [MediaReference] {
+        var result: [MediaReference] = []
+        if let path = env.screenshotTempPath, FileManager.default.fileExists(atPath: path) {
+            result.append(MediaReference(id: "legacy-screenshot", kind: .image, title: "框选截图", url: URL(fileURLWithPath: path)))
+        }
+        for item in env.attachments where item.kind != .url && FileManager.default.fileExists(atPath: item.pathOrURL) {
+            let url = URL(fileURLWithPath: item.pathOrURL)
+            let kind = MediaFileClassifier.kind(forPath: item.pathOrURL)
+            result.append(MediaReference(id: item.id, kind: kind, title: item.displayName, url: url))
+        }
+        return result
+    }
+
     private func handleTokenClick(_ token: InlineToken) {
         switch token.kind {
-        case .screenshot, .image, .file, .url:
+        case .screenshot, .image, .video, .audio, .file, .url:
             if let url = token.openURL {
                 if token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
                     NSWorkspace.shared.open(url)
@@ -431,7 +547,7 @@ private struct UserMessageView: View, Equatable {
                 }
             }
             if token.detail != nil { previewToken = token }
-        case .selection, .reminders, .calendar, .tool, .skill, .bot:
+        case .selection, .reminders, .calendar, .notes, .shortcuts, .memory, .tool, .skill, .bot:
             if token.detail != nil || token.openURL != nil {
                 previewToken = token
             }
@@ -446,7 +562,7 @@ private struct UserMessageView: View, Equatable {
             guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
                   let upper = AttributedString.Index(range.upperBound, within: attributed) else { continue }
             attributed[lower..<upper].font = .body.weight(.semibold)
-            attributed[lower..<upper].backgroundColor = Color.white.opacity(0.22)
+            attributed[lower..<upper].foregroundColor = BrandTheme.accent
         }
         return attributed
     }
@@ -460,7 +576,7 @@ private struct InlineTokenPreviewPopover: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: token.symbol)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(token.kind.pillColor)
                 Text(token.title)
                     .font(.headline)
                     .lineLimit(1)
@@ -527,7 +643,6 @@ private struct CompletedReplyView: View, Equatable {
     let text: String
     let date: Date
     let isLatest: Bool
-    let onPasteBack: (String) -> Void
 
     @State private var isHovering = false
 
@@ -535,10 +650,36 @@ private struct CompletedReplyView: View, Equatable {
         lhs.text == rhs.text && lhs.date == rhs.date && lhs.isLatest == rhs.isLatest
     }
 
+    private var extractedAttachments: [MediaReference] {
+        // 复用 MarkdownCache 零重复解析，排除已在正文中内联展示的独立图片块
+        let blocks = MarkdownCache.blocks(for: text)
+        var inlineImageURLs = Set<URL>()
+        func collectImages(_ list: [MarkdownBlock]) {
+            for b in list {
+                switch b {
+                case .image(_, let url):
+                    inlineImageURLs.insert(url.standardizedFileURL)
+                case .blockQuote(let children):
+                    collectImages(children)
+                case .list(_, _, let items):
+                    for item in items { collectImages(item.blocks) }
+                default:
+                    break
+                }
+            }
+        }
+        collectImages(blocks)
+        return MediaReferenceExtractor.extract(from: text, excludingURLs: inlineImageURLs)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let attachments = extractedAttachments
+        VStack(alignment: .leading, spacing: 8) {
             MarkdownView(text)
-            ReplyActionBar(text: text, date: date, onPasteBack: onPasteBack)
+            if !attachments.isEmpty {
+                MediaAttachmentGallery(items: attachments, alignment: .leading)
+            }
+            ReplyActionBar(text: text, date: date)
                 .opacity(isHovering || isLatest ? 1 : 0)
         }
         .contentShape(Rectangle())
@@ -546,11 +687,10 @@ private struct CompletedReplyView: View, Equatable {
     }
 }
 
-/// 回复下方的操作栏：拷贝、粘贴回原 App、完成时间（固定尺寸图标框，切换对勾零抖动）
+/// 回复下方的操作栏：拷贝与完成时间（固定尺寸图标框，切换对勾零抖动）
 private struct ReplyActionBar: View {
     let text: String
     let date: Date
-    let onPasteBack: (String) -> Void
 
     @State private var copied = false
     private static let copiedFeedbackDuration: Duration = .seconds(1.5)
@@ -574,17 +714,6 @@ private struct ReplyActionBar: View {
             }
             .help(copied ? "已拷贝" : "拷贝")
 
-            Button {
-                onPasteBack(text)
-            } label: {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
-                    .contentShape(Rectangle())
-            }
-            .help("粘贴到原应用")
-
             Text(date.formatted(date: .omitted, time: .shortened))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
@@ -607,8 +736,7 @@ private struct AssistantThinkingView: View {
         if status.state == .blocked {
             BlockedPromptCard(state: state, bot: bot, prompt: status.blocked)
         } else {
-            HStack(spacing: 8) {
-                GrokThinkingMark()
+            HStack(spacing: 6) {
                 ShimmeringStatusText(text: statusLabel(for: status))
                     .id(statusLabel(for: status))
                     .transition(.opacity)
@@ -632,37 +760,6 @@ private struct AssistantThinkingView: View {
             return "正在启动 \(state.agent(for: bot)?.name ?? "Agent")"
         case .running, .idle, .blocked:
             return "思考中"
-        }
-    }
-}
-
-/// 极简单色旋转细环（浅/深色自适应，纯 GPU 旋转动画）
-private struct GrokThinkingMark: View {
-    @State private var spinning = false
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(.primary.opacity(0.14), lineWidth: 1.6)
-            Circle()
-                .trim(from: 0, to: 0.72)
-                .stroke(
-                    AngularGradient(
-                        stops: [
-                            .init(color: .primary.opacity(0.0), location: 0.0),
-                            .init(color: .primary.opacity(0.85), location: 0.72)
-                        ],
-                        center: .center
-                    ),
-                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round)
-                )
-                .rotationEffect(.degrees(spinning ? 360 : 0))
-        }
-        .frame(width: 14, height: 14)
-        .onAppear {
-            withAnimation(.linear(duration: 0.95).repeatForever(autoreverses: false)) {
-                spinning = true
-            }
         }
     }
 }
@@ -851,7 +948,7 @@ struct QuestionCard: View {
         .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.4))
+                .strokeBorder(BrandTheme.accent.opacity(0.4))
         }
     }
 
@@ -1015,11 +1112,7 @@ extension ContextEnvelope {
 
 extension ContextAttachment.Kind {
     var symbol: String {
-        switch self {
-        case .image: return "photo"
-        case .url: return "link"
-        case .file: return "doc"
-        }
+        MediaFileClassifier.symbol(for: self)
     }
 }
 

@@ -3,10 +3,64 @@ import AppKit
 import Carbon
 import SwiftUI
 
-/// 唤起快捷键录制：点按后按下新组合（需含 ⌘ / ⌥ / ⌃），Esc 取消
+/// 主窗口全局唤起快捷键录制（含恢复默认）
 struct HotKeyRecorder: View {
     @Bindable var state: AppState
+
+    var body: some View {
+        HotKeyRecorderControl(
+            state: state,
+            currentCombo: state.quickEntryHotKey,
+            placeholder: HotKeyManager.quickEntry.display,
+            isUnavailable: state.isQuickEntryHotKeyUnavailable,
+            resetSymbol: state.featureSettings.quickEntryHotKey != nil ? "arrow.uturn.backward" : nil,
+            resetHelp: "恢复为 \(HotKeyManager.quickEntry.display)",
+            conflictCheck: { combo in state.hotKeyConflictName(for: combo, excludingMain: true) },
+            onUpdate: { state.updateQuickEntryHotKey($0) },
+            onReset: { state.updateQuickEntryHotKey(nil) }
+        )
+    }
+}
+
+/// 单个 Bot 专属全局快捷键录制（按下直接切换该 Bot 独立窗口，支持清空）
+struct BotHotKeyRecorder: View {
+    @Bindable var state: AppState
+    let bot: Bot
+
+    private var isUnavailable: Bool {
+        guard let combo = bot.hotKey else { return false }
+        return state.unavailableHotKeys.contains(combo)
+    }
+
+    var body: some View {
+        HotKeyRecorderControl(
+            state: state,
+            currentCombo: bot.hotKey,
+            placeholder: "点击录制",
+            isUnavailable: isUnavailable,
+            resetSymbol: bot.hotKey != nil ? "xmark.circle.fill" : nil,
+            resetHelp: "清除快捷键",
+            conflictCheck: { combo in state.hotKeyConflictName(for: combo, excludingBotId: bot.id) },
+            onUpdate: { state.updateBotHotKey($0, for: bot) },
+            onReset: { state.updateBotHotKey(nil, for: bot) }
+        )
+    }
+}
+
+/// 通用全局快捷键录制控件：点按后按下新组合（需含 ⌘ / ⌥ / ⌃），Esc 取消，自动检测应用内冲突
+private struct HotKeyRecorderControl: View {
+    @Bindable var state: AppState
+    let currentCombo: HotKeyCombo?
+    let placeholder: String
+    let isUnavailable: Bool
+    let resetSymbol: String?
+    let resetHelp: String
+    let conflictCheck: (HotKeyCombo) -> String?
+    let onUpdate: (HotKeyCombo) -> Void
+    let onReset: () -> Void
+
     @State private var monitor: Any?
+    @State private var conflictTarget: String?
 
     /// 有专门名称的按键（其余按键使用键盘上的字符）
     private static let keyNames: [Int: String] = [
@@ -19,27 +73,40 @@ struct HotKeyRecorder: View {
     private var isRecording: Bool { monitor != nil }
 
     var body: some View {
-        HStack(spacing: 8) {
-            if state.isQuickEntryHotKeyUnavailable, !isRecording {
-                Text("已被其他 App 占用")
+        HStack(spacing: 6) {
+            if let conflictTarget, !isRecording {
+                Text("与「\(conflictTarget)」冲突")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+            } else if isUnavailable, !isRecording {
+                Text("已被占用")
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-            if state.featureSettings.quickEntryHotKey != nil, !isRecording {
-                Button("恢复默认", systemImage: "arrow.uturn.backward") { state.updateQuickEntryHotKey(nil) }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("恢复为 \(HotKeyManager.quickEntry.display)")
+            if let resetSymbol, !isRecording {
+                Button(resetHelp, systemImage: resetSymbol) {
+                    conflictTarget = nil
+                    onReset()
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(resetHelp)
             }
-            Button(isRecording ? "按下快捷键…" : state.quickEntryHotKey.display) {
+            Button {
                 isRecording ? stop() : start()
+            } label: {
+                Text(isRecording ? "按下快捷键…" : (currentCombo?.display ?? placeholder))
+                    .foregroundStyle(currentCombo == nil && !isRecording ? .secondary : .primary)
             }
-            .help(isRecording ? "按 Esc 取消" : "点按后按下新的快捷键")
+            .help(isRecording ? "按 Esc 取消" : "点按后按下含 ⌘ / ⌥ / ⌃ 的快捷键")
         }
         .onDisappear(perform: stop)
     }
 
     private func start() {
+        conflictTarget = nil
         state.isRecordingHotKey = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if Int(event.keyCode) == kVK_Escape {
@@ -50,7 +117,13 @@ struct HotKeyRecorder: View {
                 NSSound.beep()
                 return nil
             }
-            state.updateQuickEntryHotKey(combo)
+            if let conflict = conflictCheck(combo) {
+                conflictTarget = conflict
+                NSSound.beep()
+                stop()
+                return nil
+            }
+            onUpdate(combo)
             stop()
             return nil
         }

@@ -141,7 +141,7 @@ final class ContextCaptureService {
     func attachments(from urls: [URL]) -> [ContextAttachment] {
         urls.map { url in
             if url.isFileURL {
-                let kind: ContextAttachment.Kind = Self.imageExtensions.contains(url.pathExtension.lowercased()) ? .image : .file
+                let kind = MediaFileClassifier.kind(forPath: url.path)
                 return ContextAttachment(kind: kind, displayName: url.lastPathComponent, pathOrURL: url.path)
             }
             return ContextAttachment(kind: .url, displayName: url.host ?? url.absoluteString, pathOrURL: url.absoluteString)

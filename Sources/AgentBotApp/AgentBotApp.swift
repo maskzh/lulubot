@@ -13,10 +13,6 @@ struct AgentBotApp: App {
                 state: delegate.appState,
                 onOpenChat: { delegate.toggleQuickEntry(forceShow: true) },
                 onOpenBotChat: { delegate.openBotConversation($0) },
-                onNewBot: { agent in
-                    delegate.appState.createBot(agent: agent)
-                    delegate.toggleQuickEntry(forceShow: true)
-                },
                 onOpenSettings: { delegate.showSettings() }
             )
         } label: {
@@ -67,32 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         observeHotKeys()
-        // 无菜单栏的 accessory App 没有「设置…」菜单项，⌘, 需要自行响应
-        // 聊天窗口内 ⌘1…⌘9 按头像栏顺序切换 Bot
+        // 统一管理应用内窗口快捷键（accessory App 无系统主菜单栏，补齐 ⌘, / ⌘W / ⌘Q / ⌘K / ⌘L / ⌘. / ⌘1–9 / ⌃Tab 等）
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, !self.appState.isRecordingHotKey,
-                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                  let key = event.charactersIgnoringModifiers else { return event }
-            if key == "," {
-                self.showSettings()
-                return nil
-            }
-            if key.lowercased() == "k" {
-                if event.window === self.chatPanel {
-                    self.appState.moreMenuToggleRevision += 1
-                    return nil
-                }
-                if let botId = self.botPanels.first(where: { $0.value === event.window })?.key {
-                    self.appState.moreMenuToggleByBot[botId, default: 0] += 1
-                    return nil
-                }
-            }
-            if let number = Int(key), (1...9).contains(number), event.window === self.chatPanel,
-               self.appState.bots.indices.contains(number - 1) {
-                self.appState.selectBot(self.appState.bots[number - 1])
-                return nil
-            }
-            return event
+            guard let self, !self.appState.isRecordingHotKey else { return event }
+            return self.handleAppShortcut(event) ? nil : event
         }
 
         if ProcessInfo.processInfo.environment["AGENTBOT_DEBUG_UI"] == "1" {
@@ -112,12 +86,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case "mention":
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.draftPrompt = "@"
+                    case "add-menu":
+                        self.toggleQuickEntry(forceShow: true)
+                        self.appState.addMenuToggleRevision += 1
+                    case "shortcuts":
+                        self.toggleQuickEntry(forceShow: true)
+                        self.appState.shortcutsToggleRevision += 1
                     case "demo-pills":
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.setDraftPlainText("帮我看下", for: self.appState.selectedBot?.id)
                         self.appState.insertInlineToken(InlineToken(kind: .screenshot, title: "框选截图", symbol: "crop", detail: "示例截图"), for: self.appState.selectedBot?.id)
-                        self.appState.insertInlineToken(InlineToken(kind: .calendar, title: "近期日程", symbol: "calendar", detail: "今明两天日程"), for: self.appState.selectedBot?.id)
-                        self.appState.insertInlineToken(InlineToken(kind: .tool, title: "memory", symbol: "wrench.and.screwdriver", detail: "MCP 工具", referenceName: "memory"), for: self.appState.selectedBot?.id)
+                        self.appState.insertInlineToken(InlineToken(kind: .calendar, title: "日历", symbol: "calendar", detail: "查询、创建或修改日历日程", referenceName: "日历"), for: self.appState.selectedBot?.id)
+                        self.appState.insertInlineToken(InlineToken(kind: .memory, title: "记忆", symbol: "brain", detail: "检索或写入 Bot 长期记忆", referenceName: "记忆"), for: self.appState.selectedBot?.id)
                         self.appState.appendTextTrigger("里的重点", for: self.appState.selectedBot?.id)
                     case "bot":
                         self.toggleQuickEntry(forceShow: true)
@@ -167,6 +147,137 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         hotKeyManager.unregister()
+    }
+
+    /// 集中处理应用内所有窗口级快捷键（由 `KeyboardShortcutMatcher` 统一解析）
+    private func handleAppShortcut(_ event: NSEvent) -> Bool {
+        let window = event.window ?? NSApp.keyWindow
+        let standaloneBotId = botPanels.first(where: { $0.value === window })?.key
+        let scope: AppShortcutScope
+        if window === chatPanel {
+            scope = .mainChat
+        } else if standaloneBotId != nil {
+            scope = .standaloneBot
+        } else if window === settingsWindow.window {
+            scope = .settings
+        } else {
+            scope = .other
+        }
+
+        guard let action = KeyboardShortcutMatcher.appAction(for: event, scope: scope) else {
+            return false
+        }
+
+        switch action {
+        case .openSettings:
+            showSettings()
+            return true
+        case .closeWindow:
+            if window === chatPanel {
+                chatPanel?.orderOut(nil)
+                return true
+            }
+            if let standaloneBotId {
+                botPanels[standaloneBotId]?.orderOut(nil)
+                return true
+            }
+            if window === settingsWindow.window {
+                settingsWindow.close()
+                return true
+            }
+            window?.performClose(nil)
+            return window != nil
+        case .quitApp:
+            NSApp.terminate(nil)
+            return true
+        case .toggleMoreMenu:
+            if scope == .mainChat {
+                appState.moreMenuToggleRevision += 1
+                return true
+            }
+            if let standaloneBotId {
+                appState.moreMenuToggleByBot[standaloneBotId, default: 0] += 1
+                return true
+            }
+            return false
+        case .toggleAddMenu:
+            if scope == .mainChat {
+                appState.addMenuToggleRevision += 1
+                return true
+            }
+            if let standaloneBotId {
+                appState.addMenuToggleByBot[standaloneBotId, default: 0] += 1
+                return true
+            }
+            return false
+        case .showShortcuts:
+            if scope == .mainChat {
+                appState.shortcutsToggleRevision += 1
+                return true
+            }
+            if let standaloneBotId {
+                appState.shortcutsToggleByBot[standaloneBotId, default: 0] += 1
+                return true
+            }
+            return false
+        case .togglePopoutWindow:
+            guard let targetBot = activeBot(for: standaloneBotId) else { return false }
+            if scope == .standaloneBot {
+                appState.focusConversation(for: targetBot.id)
+                presentChatPanel(captureContext: false, activateKeyboard: true)
+            } else {
+                openBotWindow(targetBot)
+            }
+            return true
+        case .openInTerminal:
+            guard let targetBot = activeBot(for: standaloneBotId) else { return false }
+            appState.openAttachInTerminal(for: targetBot)
+            return true
+        case .revealWorkspace:
+            guard let targetBot = activeBot(for: standaloneBotId) else { return false }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: targetBot.workspacePath)])
+            return true
+        case .focusComposer:
+            let targetBotId = standaloneBotId ?? appState.selectedBot?.id
+            appState.bumpFocus(for: targetBotId)
+            return true
+        case .stopRunningTask:
+            guard let targetBotId = standaloneBotId ?? appState.selectedBot?.id,
+                  let pending = appState.tasks(for: targetBotId).last(where: { $0.status.isPending }) else {
+                return false
+            }
+            appState.cancelTask(pending)
+            return true
+        case .selectBotIndex(let index):
+            guard appState.bots.indices.contains(index) else { return false }
+            appState.selectBot(appState.bots[index])
+            return true
+        case .selectPreviousBot:
+            return cycleSelectedBot(delta: -1)
+        case .selectNextBot:
+            return cycleSelectedBot(delta: 1)
+        case .selectSettingsTab(let index):
+            let sections = SettingsSection.allCases
+            guard sections.indices.contains(index) else { return false }
+            settingsNav.selection = sections[index]
+            return true
+        }
+    }
+
+    private func activeBot(for standaloneBotId: String?) -> Bot? {
+        if let standaloneBotId {
+            return appState.bots.first { $0.id == standaloneBotId }
+        }
+        return appState.selectedBot
+    }
+
+    private func cycleSelectedBot(delta: Int) -> Bool {
+        let bots = appState.bots
+        guard bots.count > 1 else { return false }
+        let currentIndex = bots.firstIndex(where: { $0.id == appState.selectedBot?.id }) ?? 0
+        let nextIndex = (currentIndex + delta + bots.count) % bots.count
+        appState.selectBot(bots[nextIndex])
+        return true
     }
 
     /// 处理 agentbot:// URL Scheme（如 agentbot://open、agentbot://settings、agentbot://chat?bot=Claude&prompt=...&send=1）
@@ -221,9 +332,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func closeStandalonePanel(for botId: String) {
+        appState.pinnedBotIds.remove(botId)
         if let panel = botPanels.removeValue(forKey: botId) {
             panel.orderOut(nil)
         }
+    }
+
+    private func toggleStandalonePin(for botId: String) {
+        let shouldPin = !appState.pinnedBotIds.contains(botId)
+        if shouldPin {
+            appState.pinnedBotIds.insert(botId)
+        } else {
+            appState.pinnedBotIds.remove(botId)
+        }
+        botPanels[botId]?.isPinned = shouldPin
     }
 
     func toggleQuickEntry(forceShow: Bool) {
@@ -237,10 +359,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 全局快捷键
 
-    /// 当前已注册的唤起快捷键，未变化时不重复注册
-    private var registeredHotKey: HotKeyCombo?
+    private struct RegisteredHotKeyEntry: Equatable {
+        let targetId: String
+        let combo: HotKeyCombo
+    }
 
-    /// 注册唤起快捷键；设置变化或录制快捷键时自动重新注册
+    /// 当前已注册的全部全局快捷键（主窗口 + 各 Bot 独立窗口），未变化时不重复注册
+    private var registeredHotKeys: [RegisteredHotKeyEntry] = []
+
+    /// 注册全部全局快捷键；设置变化、Bot 快捷键变更或录制快捷键时自动重新注册
     private func observeHotKeys() {
         withObservationTracking {
             registerHotKeys()
@@ -250,13 +377,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func registerHotKeys() {
-        // 录制期间暂停，避免按下当前组合时触发唤起
-        let wanted = appState.isRecordingHotKey ? nil : appState.quickEntryHotKey
-        guard wanted != registeredHotKey else { return }
-        registeredHotKey = wanted
-        let action: @MainActor () -> Void = { [weak self] in self?.toggleQuickEntry(forceShow: false) }
-        let failed = hotKeyManager.replaceAll(wanted.map { [($0, action)] } ?? [])
-        if wanted != nil { appState.isQuickEntryHotKeyUnavailable = !failed.isEmpty }
+        // 录制期间暂停所有全局快捷键，避免按下当前组合时误触发唤起
+        let wanted: [RegisteredHotKeyEntry]
+        if appState.isRecordingHotKey {
+            wanted = []
+        } else {
+            var entries: [RegisteredHotKeyEntry] = [
+                RegisteredHotKeyEntry(targetId: "__main__", combo: appState.quickEntryHotKey)
+            ]
+            for bot in appState.bots {
+                if let combo = bot.hotKey {
+                    entries.append(RegisteredHotKeyEntry(targetId: bot.id, combo: combo))
+                }
+            }
+            wanted = entries
+        }
+
+        guard wanted != registeredHotKeys else { return }
+        registeredHotKeys = wanted
+
+        let bindings: [(combo: HotKeyCombo, action: @MainActor () -> Void)] = wanted.map { entry in
+            if entry.targetId == "__main__" {
+                return (entry.combo, { [weak self] in self?.toggleQuickEntry(forceShow: false) })
+            }
+            let botId = entry.targetId
+            return (entry.combo, { [weak self] in self?.toggleStandaloneBotWindow(for: botId) })
+        }
+
+        let failed = hotKeyManager.replaceAll(bindings)
+        if !appState.isRecordingHotKey {
+            appState.unavailableHotKeys = Set(failed)
+        }
+    }
+
+    /// 按下单个 Bot 专属全局快捷键时：已聚焦则隐藏，否则打开/前置该 Bot 独立窗口
+    func toggleStandaloneBotWindow(for botId: String) {
+        if let panel = botPanels[botId], panel.isVisible, panel.isKeyWindow {
+            panel.orderOut(nil)
+            return
+        }
+        guard let bot = appState.bots.first(where: { $0.id == botId }) else { return }
+        openBotWindow(bot)
     }
 
     /// 菜单栏点击某个 Bot 时直接打开其独立窗口
@@ -299,6 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.presentChatPanel(captureContext: false, activateKeyboard: true)
                 },
                 onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
+                onTogglePin: { [weak self] in self?.toggleStandalonePin(for: botId) },
                 onOpenSettings: { [weak self] in self?.showSettings() },
                 onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
                 onRegionScreenshot: { [weak self] in

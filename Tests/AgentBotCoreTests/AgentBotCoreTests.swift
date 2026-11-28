@@ -129,44 +129,37 @@ struct AgentBotCoreTests {
         #expect(gatedReady.screenshot.isAvailable && !gatedReady.screenshot.isActive)
     }
 
-    @Test("MentionParser 解析 @ 查询并按上下文、工具、技能、Bot 组织候选")
+    @Test("MentionParser 解析 @ 查询并按能力、技能、Bot 组织候选（过滤内部技能）")
     func mentionParserAndCatalog() {
-        #expect(MentionParser.activeQuery(in: "帮我总结 @截")?.query == "截")
+        #expect(MentionParser.activeQuery(in: "帮我查 @日")?.query == "日")
         #expect(MentionParser.activeQuery(in: "email@example.com") == nil)
-        #expect(MentionParser.activeQuery(in: "@框选截图 好了") == nil)
+        #expect(MentionParser.activeQuery(in: "@日历 好了") == nil)
         #expect(MentionParser.activeQuery(in: "@")?.query == "")
 
-        let features = EffectiveFeatures.evaluate(
-            settings: FeatureSettings(),
-            prerequisites: FeaturePrerequisites(
-                    hasAccessibilityPermission: true,
-                hasScreenRecordingPermission: false
-            )
-        )
         let catalog = MentionParser.buildCatalog(
-            features: features,
+            settings: FeatureSettings(),
             skills: ["agentbot-inbox", "rex"],
-            tools: ["memory"],
+            extraTools: ["linear"],
             bots: [("Writer", "润色稿件")]
         )
-        #expect(catalog.count == 9)
-        // 分组顺序：上下文（5 项含待办提醒与近期日程）→ 工具 → 技能 → Bot
+        // 5 项内置能力（提醒事项/日历/备忘录/快捷指令/记忆）+ 1 扩展工具 + 1 用户技能（过滤 agentbot-inbox）+ 1 Bot = 8
+        #expect(catalog.count == 8)
+        #expect(!catalog.contains { $0.title == "agentbot-inbox" })
+        // 分组顺序：能力 → 技能 → Bot
         let order = catalog.map(\.category)
-        #expect(order == [.context, .context, .context, .context, .context, .tool, .skill, .skill, .bot])
+        #expect(order == [.tool, .tool, .tool, .tool, .tool, .tool, .skill, .bot])
         #expect(catalog.last?.referenceName == "Writer")
-        #expect(catalog.first { $0.contextAction == .regionScreenshot }?.isAvailable == false)
-        #expect(catalog.first { $0.contextAction == .selection }?.isAvailable == true)
         #expect(MentionParser.filter(catalog, query: "rex").map(\.title) == ["rex"])
-        #expect(MentionParser.filter(catalog, query: "剪贴").map(\.contextAction) == [.clipboard])
-        #expect(MentionParser.filter(catalog, query: "日程").map(\.contextAction) == [.calendarToday])
-        #expect(MentionParser.filter(catalog, query: "提醒").map(\.contextAction) == [.remindersPending])
+        #expect(MentionParser.filter(catalog, query: "日程").map(\.referenceName) == ["calendar"])
+        #expect(MentionParser.filter(catalog, query: "提醒").map(\.referenceName) == ["reminders"])
+        #expect(MentionParser.filter(catalog, query: "mem").map(\.title) == ["记忆"])
 
-        // 内联 @ 引用解析（支持空格名称与去重，忽略邮箱）
+        // 内联 @ 引用解析（支持中文名称、英文标识与去重，忽略邮箱）
         let extracted = MentionParser.extractMentions(
-            in: "用 @memory 和 @Writer 查一下 test@example.com，再找 @Writer",
+            in: "用 @记忆 和 @日历 查一下 test@example.com，再找 @Writer 和 @Writer",
             catalog: catalog
         )
-        #expect(extracted.map(\.referenceName) == ["memory", "Writer"])
+        #expect(extracted.map(\.referenceName) == ["memory", "calendar", "Writer"])
     }
 
     @Test("SystemActionBridge 跨进程请求与响应闭环")
@@ -265,5 +258,103 @@ struct AgentBotCoreTests {
             try ProcessRunner.run(executable: "/bin/sleep", arguments: ["5"], timeout: 0.5)
         }
         #expect(Date().timeIntervalSince(start) < 3)
+    }
+
+    @Test("KeyboardShortcutMatcher 统一处理 ⌃N/⌃P 导航、⌃J/⌃W/⌃U 编辑、⌘U/⌘K/⌘L/⌘./⌘W 窗口快捷键与中文标点")
+    func keyboardShortcutGovernance() {
+        let K = KeyboardShortcutMatcher.KeyCode.self
+
+        // 列表导航：方向键 + macOS ⌃P / ⌃N / ⌃[ + Return / Tab / ←→
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.upArrow, characters: nil, modifiers: []) == .moveUp)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.downArrow, characters: nil, modifiers: []) == .moveDown)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.ansiP, characters: "p", modifiers: .control) == .moveUp)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.ansiN, characters: "n", modifiers: .control) == .moveDown)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.ansiLeftBracket, characters: "[", modifiers: .control) == .cancel)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.ansiLeftBracket, characters: "【", modifiers: .control) == .cancel)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.tab, characters: "\t", modifiers: [], acceptTab: true) == .confirm)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.tab, characters: "\t", modifiers: [], acceptTab: false) == nil)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.rightArrow, characters: nil, modifiers: [], acceptHorizontal: true) == .expand)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.leftArrow, characters: nil, modifiers: [], acceptHorizontal: true) == .collapse)
+        // 不误触发带其他修饰键的组合
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.ansiN, characters: "n", modifiers: .command) == nil)
+        #expect(KeyboardShortcutMatcher.listNavigation(keyCode: K.ansiP, characters: "p", modifiers: [.control, .shift]) == nil)
+
+        // 输入框标准编辑控制键：⌃J 换行、⌃W 删词、⌃U 删至行首
+        #expect(KeyboardShortcutMatcher.composerEditAction(keyCode: K.ansiJ, characters: "j", modifiers: .control) == .insertNewline)
+        #expect(KeyboardShortcutMatcher.composerEditAction(keyCode: K.ansiW, characters: "w", modifiers: .control) == .deleteWordBackward)
+        #expect(KeyboardShortcutMatcher.composerEditAction(keyCode: K.ansiU, characters: "u", modifiers: .control) == .deleteToBeginningOfLine)
+        #expect(KeyboardShortcutMatcher.composerEditAction(keyCode: K.ansiU, characters: "u", modifiers: .command) == nil)
+
+        // 应用内窗口快捷键（含中文全角标点兼容）
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiU, characters: "u", modifiers: .command, scope: .mainChat) == .toggleAddMenu)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiU, characters: "u", modifiers: .command, scope: .standaloneBot) == .toggleAddMenu)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiU, characters: "u", modifiers: .command, scope: .settings) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiSlash, characters: "/", modifiers: .command, scope: .mainChat) == .showShortcuts)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiSlash, characters: "、", modifiers: .command, scope: .standaloneBot) == .showShortcuts)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .shift], scope: .mainChat) == .togglePopoutWindow)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .shift], scope: .standaloneBot) == .togglePopoutWindow)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: .command, scope: .mainChat) == .openInTerminal)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .standaloneBot) == .revealWorkspace)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .settings) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 40, characters: "k", modifiers: .command, scope: .standaloneBot) == .toggleMoreMenu)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 37, characters: "l", modifiers: .command, scope: .mainChat) == .focusComposer)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiPeriod, characters: "。", modifiers: .command, scope: .mainChat) == .stopRunningTask)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiComma, characters: "，", modifiers: .command, scope: .other) == .openSettings)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiW, characters: "w", modifiers: .command, scope: .settings) == .closeWindow)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 12, characters: "q", modifiers: .command, scope: .mainChat) == .quitApp)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.tab, characters: "\t", modifiers: .control, scope: .mainChat) == .selectNextBot)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.tab, characters: "\t", modifiers: [.control, .shift], scope: .mainChat) == .selectPreviousBot)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiLeftBracket, characters: "【", modifiers: [.command, .shift], scope: .mainChat) == .selectPreviousBot)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiRightBracket, characters: "】", modifiers: [.command, .shift], scope: .mainChat) == .selectNextBot)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 18, characters: "1", modifiers: .command, scope: .mainChat) == .selectBotIndex(0))
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 20, characters: "3", modifiers: .command, scope: .settings) == .selectSettingsTab(2))
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 21, characters: "4", modifiers: .command, scope: .settings) == nil)
+    }
+
+    @Test("多模态文件分类、Markdown 独立图片块解析与本地媒体引用提取")
+    func multimodalMediaClassificationAndExtraction() throws {
+        #expect(MediaFileClassifier.kind(forPath: "/tmp/photo.HEIC") == .image)
+        #expect(MediaFileClassifier.kind(forPath: "/tmp/demo.mp4") == .video)
+        #expect(MediaFileClassifier.kind(forPath: "/tmp/voice.m4a") == .audio)
+        #expect(MediaFileClassifier.kind(forPath: "/tmp/report.pdf") == .file)
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agentbot-media-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let imgURL = dir.appendingPathComponent("chart.png")
+        let videoURL = dir.appendingPathComponent("demo.mp4")
+        let pdfURL = dir.appendingPathComponent("report.pdf")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: imgURL)
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: videoURL)
+        try Data("%PDF-1.4".utf8).write(to: pdfURL)
+
+        let markdown = """
+        这是结果图：
+
+        ![趋势图](\(imgURL.path))
+
+        完整演示见 [演示视频](\(videoURL.path))，报告已导出到 `\(pdfURL.path)`。
+        """
+
+        let blocks = MarkdownDocument.parse(markdown)
+        let imageBlocks = blocks.compactMap { block -> (String, URL)? in
+            if case .image(let alt, let url) = block { return (alt, url) }
+            return nil
+        }
+        #expect(imageBlocks.count == 1)
+        #expect(imageBlocks.first?.0 == "趋势图")
+        #expect(imageBlocks.first?.1.standardizedFileURL == imgURL.standardizedFileURL)
+
+        let extracted = MediaReferenceExtractor.extract(
+            from: markdown,
+            excludingURLs: Set(imageBlocks.map(\.1))
+        )
+        #expect(extracted.count == 2)
+        #expect(extracted.first?.kind == .video)
+        #expect(extracted.first?.title == "演示视频")
+        #expect(extracted.last?.kind == .file)
+        #expect(extracted.last?.title == "report.pdf")
     }
 }

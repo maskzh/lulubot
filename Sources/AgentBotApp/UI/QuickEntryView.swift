@@ -34,7 +34,11 @@ struct QuickEntryView: View {
                 state: state,
                 bot: state.selectedBot,
                 isStandalone: false,
+                isPinned: false,
+                onTogglePin: nil,
                 moreMenuToggleTrigger: state.moreMenuToggleRevision,
+                addMenuToggleTrigger: state.addMenuToggleRevision,
+                shortcutsToggleTrigger: state.shortcutsToggleRevision,
                 botInfoToggleTrigger: state.botInfoToggleRevision,
                 onDismiss: onDismiss,
                 onOpenBotWindow: onOpenBotWindow,
@@ -75,6 +79,7 @@ struct BotStandaloneView: View {
     let onDismiss: () -> Void
     let onFocusInMainWindow: (Bot) -> Void
     let onBotDeleted: (String) -> Void
+    let onTogglePin: () -> Void
     let onOpenSettings: () -> Void
     let onShowPermissions: () -> Void
     let onRegionScreenshot: () -> Void
@@ -88,7 +93,11 @@ struct BotStandaloneView: View {
             state: state,
             bot: bot,
             isStandalone: true,
+            isPinned: state.pinnedBotIds.contains(botId),
+            onTogglePin: onTogglePin,
             moreMenuToggleTrigger: state.moreMenuToggleByBot[botId] ?? 0,
+            addMenuToggleTrigger: state.addMenuToggleByBot[botId] ?? 0,
+            shortcutsToggleTrigger: state.shortcutsToggleByBot[botId] ?? 0,
             botInfoToggleTrigger: 0,
             onDismiss: onDismiss,
             onOpenBotWindow: nil,
@@ -108,7 +117,11 @@ private struct BotChatPanelContent: View {
     @Bindable var state: AppState
     let bot: Bot?
     let isStandalone: Bool
+    let isPinned: Bool
+    let onTogglePin: (() -> Void)?
     let moreMenuToggleTrigger: Int
+    let addMenuToggleTrigger: Int
+    let shortcutsToggleTrigger: Int
     let botInfoToggleTrigger: Int
     let onDismiss: () -> Void
     let onOpenBotWindow: ((Bot) -> Void)?
@@ -121,6 +134,7 @@ private struct BotChatPanelContent: View {
     @State private var isDropTargeted = false
     @State private var isBotInfoPresented = false
     @State private var isMoreMenuPresented = false
+    @State private var isShortcutsPresented = false
     @State private var isHoveringMoreArea = false
     @State private var moreMenuDismissMonitor: Any?
     @State private var pendingDeleteBot: Bot?
@@ -128,11 +142,13 @@ private struct BotChatPanelContent: View {
     var body: some View {
         conversationBody
             .toolbar(removing: .title)
-            .toolbar { unifiedToolbar }
+            .overlay(alignment: .top) {
+                floatingTopBar
+            }
             .overlay {
                 if isDropTargeted {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.accentColor, lineWidth: 3)
+                        .strokeBorder(BrandTheme.accent, lineWidth: 3)
                         .padding(2)
                         .allowsHitTesting(false)
                 }
@@ -157,27 +173,42 @@ private struct BotChatPanelContent: View {
                             isMoreMenuPresented = false
                             pendingDeleteBot = target
                         },
+                        onShowShortcuts: {
+                            isMoreMenuPresented = false
+                            isShortcutsPresented = true
+                        },
                         onOpenSettings: {
                             isMoreMenuPresented = false
                             onOpenSettings()
                         }
                     )
                     .glassEffect(.regular, in: .rect(cornerRadius: 16))
-                    .padding(.top, 6)
-                    .padding(.trailing, 14)
+                    .padding(.top, ChatComposerView.verticalEdgeInset + ChatComposerView.fieldHeight + 8)
+                    .padding(.trailing, ChatComposerView.horizontalEdgeInset)
+                    .ignoresSafeArea(.container, edges: .top)
                     .onHover { isHoveringMoreArea = $0 }
                     .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.18), value: isMoreMenuPresented)
-            .onDrop(of: [.fileURL, .url], isTargeted: $isDropTargeted) { providers in
+            .onDrop(of: [.fileURL, .url, .image], isTargeted: $isDropTargeted) { providers in
                 handleFileDrop(providers: providers, state: state, botId: bot?.id)
             }
             .onChange(of: moreMenuToggleTrigger) { _, _ in
                 isMoreMenuPresented.toggle()
             }
+            .onChange(of: shortcutsToggleTrigger) { _, _ in
+                isMoreMenuPresented = false
+                isShortcutsPresented.toggle()
+            }
             .onChange(of: botInfoToggleTrigger) { _, _ in
                 isBotInfoPresented.toggle()
+            }
+            .sheet(isPresented: $isShortcutsPresented) {
+                ShortcutsReferenceSheet(
+                    quickEntryDisplay: state.quickEntryHotKey.display,
+                    onClose: { isShortcutsPresented = false }
+                )
             }
             .onChange(of: isMoreMenuPresented) { _, open in
                 if open {
@@ -210,10 +241,7 @@ private struct BotChatPanelContent: View {
     @ViewBuilder
     private var conversationBody: some View {
         if let bot {
-            ChatTranscriptView(state: state, bot: bot) { text in
-                onDismiss()
-                state.pasteBackToLastApp(text)
-            }
+            ChatTranscriptView(state: state, bot: bot)
             .scrollEdgeEffectStyle(.soft, for: .all)
             .overlay(alignment: .top) {
                 LinearGradient(
@@ -225,12 +253,17 @@ private struct BotChatPanelContent: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 58)
+                .frame(height: 68)
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                ChatComposerView(state: state, bot: bot, onRegionScreenshot: onRegionScreenshot)
+                ChatComposerView(
+                    state: state,
+                    bot: bot,
+                    addMenuToggleTrigger: addMenuToggleTrigger,
+                    onRegionScreenshot: onRegionScreenshot
+                )
             }
             .navigationTitle(bot.name)
         } else {
@@ -242,17 +275,23 @@ private struct BotChatPanelContent: View {
         }
     }
 
-    @ToolbarContentBuilder
-    private var unifiedToolbar: some ToolbarContent {
-        if let bot {
-            ToolbarItem(placement: .principal) {
+    /// 顶部浮动 Liquid Glass 操作栏：与底部输入框保持完全一致的外边距（顶 14pt、右 16pt、高度 36pt）
+    private var floatingTopBar: some View {
+        ZStack {
+            if let bot {
                 Button { isBotInfoPresented.toggle() } label: {
                     BotSessionHeader(
                         bot: bot,
                         status: state.status(of: bot),
                         agentName: state.agent(for: bot)?.name
                     )
+                    .padding(.leading, 6)
+                    .padding(.trailing, 10)
+                    .frame(height: ChatComposerView.fieldHeight)
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
                 .popover(
                     isPresented: $isBotInfoPresented,
                     attachmentAnchor: .rect(.bounds),
@@ -271,25 +310,73 @@ private struct BotChatPanelContent: View {
                     Button("在访达中显示目录", systemImage: "folder") { revealWorkspace(bot) }
                 }
             }
-        }
 
-        if !state.missingPermissions.isEmpty {
-            ToolbarItem(placement: .primaryAction) {
-                Button("需要授权", systemImage: "exclamationmark.triangle", action: onShowPermissions)
-                    .foregroundStyle(.orange)
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+
+                if !state.missingPermissions.isEmpty {
+                    Button(action: onShowPermissions) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.orange)
+                            .frame(width: ChatComposerView.fieldHeight, height: ChatComposerView.fieldHeight)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
                     .help("缺少系统权限")
-            }
-        }
+                }
 
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                isMoreMenuPresented.toggle()
-            } label: {
-                Image(systemName: "ellipsis")
+                if isStandalone, let onTogglePin {
+                    HStack(spacing: 2) {
+                        Button(action: onTogglePin) {
+                            Image(systemName: isPinned ? "pin.fill" : "pin")
+                                .font(.callout.weight(.medium))
+                                .rotationEffect(.degrees(45))
+                                .foregroundStyle(isPinned ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.primary))
+                                .animation(.snappy(duration: 0.2), value: isPinned)
+                                .frame(width: 34, height: ChatComposerView.fieldHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(isPinned ? "取消置顶" : "置于最前")
+
+                        Button {
+                            isMoreMenuPresented.toggle()
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 34, height: ChatComposerView.fieldHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { isHoveringMoreArea = $0 }
+                        .help("更多 (⌘K)")
+                    }
+                    .padding(.horizontal, 4)
+                    .frame(height: ChatComposerView.fieldHeight)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                } else {
+                    Button {
+                        isMoreMenuPresented.toggle()
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: ChatComposerView.fieldHeight, height: ChatComposerView.fieldHeight)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .onHover { isHoveringMoreArea = $0 }
+                    .help("更多 (⌘K)")
+                }
             }
-            .onHover { isHoveringMoreArea = $0 }
-            .help("更多 (⌘K)")
         }
+        .padding(.top, ChatComposerView.verticalEdgeInset)
+        .padding(.horizontal, ChatComposerView.horizontalEdgeInset)
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     private func installMoreMenuDismissMonitor() {
@@ -317,13 +404,33 @@ private func revealWorkspace(_ bot: Bot) {
 private func handleFileDrop(providers: [NSItemProvider], state: AppState, botId: String?) -> Bool {
     var handled = false
     for provider in providers {
-        let type = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? UTType.fileURL : UTType.url
-        guard provider.hasItemConformingToTypeIdentifier(type.identifier) else { continue }
-        handled = true
-        provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
-            let url = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? item as? URL
-            guard let url else { return }
-            Task { @MainActor in state.addDroppedURLs([url], for: botId) }
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            handled = true
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let url = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? item as? URL
+                guard let url else { return }
+                Task { @MainActor in state.addDroppedURLs([url], for: botId) }
+            }
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            handled = true
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                guard let data,
+                      let img = NSImage(data: data),
+                      let tiff = img.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff),
+                      let png = rep.representation(using: .png, properties: [:]) else { return }
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("dropped-\(UUID().uuidString.prefix(6)).png")
+                guard (try? png.write(to: tempURL, options: .atomic)) != nil else { return }
+                Task { @MainActor in state.addDroppedURLs([tempURL], for: botId) }
+            }
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+            handled = true
+            provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
+                let url = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? item as? URL
+                guard let url else { return }
+                Task { @MainActor in state.addDroppedURLs([url], for: botId) }
+            }
         }
     }
     return handled
@@ -379,11 +486,12 @@ private struct BotRail: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.title3.weight(.medium))
-                            .frame(width: 36, height: 36)
+                            .foregroundStyle(.primary)
+                            .frame(width: Self.avatarSize, height: Self.avatarSize)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
                     .help("新建 Bot")
                     .popover(
                         isPresented: $isNewBotPopoverPresented,
@@ -429,7 +537,7 @@ struct SidebarBotItem: View {
             .padding(Self.ringInset)
             .overlay {
                 if isSelected {
-                    Circle().strokeBorder(Color.accentColor, lineWidth: Self.ringWidth)
+                    Circle().strokeBorder(BrandTheme.accent, lineWidth: Self.ringWidth)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -548,6 +656,7 @@ private struct QuickCommandMenuPopover: View {
     let onOpenBotWindow: (Bot) -> Void
     let onFocusInMainWindow: (Bot) -> Void
     let onRequestDelete: (Bot) -> Void
+    let onShowShortcuts: () -> Void
     let onOpenSettings: () -> Void
 
     @State private var isNewBotExpanded = false
@@ -562,6 +671,7 @@ private struct QuickCommandMenuPopover: View {
         case makeLead(Bot)
         case toggleNewBot
         case createAgent(ExternalAgent)
+        case shortcuts
         case appSettings
         case deleteBot(Bot)
 
@@ -574,6 +684,7 @@ private struct QuickCommandMenuPopover: View {
             case .makeLead(let bot): return "action-lead-\(bot.id)"
             case .toggleNewBot: return "action-new-bot"
             case .createAgent(let agent): return "create-agent-\(agent.id)"
+            case .shortcuts: return "action-shortcuts"
             case .appSettings: return "action-app-settings"
             case .deleteBot(let bot): return "action-delete-\(bot.id)"
             }
@@ -598,6 +709,7 @@ private struct QuickCommandMenuPopover: View {
         if isNewBotExpanded {
             items.append(contentsOf: installedAgents.map { .createAgent($0) })
         }
+        items.append(.shortcuts)
         items.append(.appSettings)
         if let current = targetBot, !current.isLead {
             items.append(.deleteBot(current))
@@ -629,7 +741,7 @@ private struct QuickCommandMenuPopover: View {
             }
         }
         .padding(8)
-        .frame(width: 224)
+        .frame(width: 244)
         .onAppear {
             highlightedIndex = 0
             installKeyMonitor()
@@ -642,7 +754,7 @@ private struct QuickCommandMenuPopover: View {
         let isHighlighted = index == clampedIndex
         let highlightBg: Color = {
             if case .deleteBot = entry { return .red }
-            return .accentColor
+            return BrandTheme.accent
         }()
         Button {
             perform(entry)
@@ -669,16 +781,16 @@ private struct QuickCommandMenuPopover: View {
 
         switch entry {
         case .openStandalone:
-            actionRow(symbol: "macwindow.badge.plus", title: "在新窗口中打开", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "macwindow.badge.plus", title: "在新窗口中打开", shortcut: "⇧⌘N", primary: primaryStyle, secondary: secondaryStyle)
 
         case .focusInMain:
-            actionRow(symbol: "macwindow", title: "在主窗口中打开", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "macwindow", title: "在主窗口中打开", shortcut: "⇧⌘N", primary: primaryStyle, secondary: secondaryStyle)
 
         case .openTerminal:
-            actionRow(symbol: "terminal", title: "在终端中打开会话", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "terminal", title: "在终端中打开会话", shortcut: "⌘T", primary: primaryStyle, secondary: secondaryStyle)
 
         case .revealWorkspace:
-            actionRow(symbol: "folder", title: "在访达中显示目录", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "folder", title: "在访达中显示目录", shortcut: "⌥⌘R", primary: primaryStyle, secondary: secondaryStyle)
 
         case .makeLead:
             actionRow(symbol: "star", title: "设为 Lead", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
@@ -707,6 +819,9 @@ private struct QuickCommandMenuPopover: View {
                     .lineLimit(1)
                 Spacer(minLength: 6)
             }
+
+        case .shortcuts:
+            actionRow(symbol: "keyboard", title: "快捷键", shortcut: "⌘/", primary: primaryStyle, secondary: secondaryStyle)
 
         case .appSettings:
             actionRow(symbol: "gearshape", title: "应用设置…", shortcut: "⌘,", primary: primaryStyle, secondary: secondaryStyle)
@@ -768,6 +883,8 @@ private struct QuickCommandMenuPopover: View {
         case .createAgent(let agent):
             onClose()
             state.createBot(agent: agent)
+        case .shortcuts:
+            onShowShortcuts()
         case .appSettings:
             onOpenSettings()
         case .deleteBot(let bot):
@@ -778,36 +895,40 @@ private struct QuickCommandMenuPopover: View {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
-                Task { @MainActor in onClose() }
-                return nil
+            guard let nav = KeyboardShortcutMatcher.listNavigation(for: event, acceptHorizontal: true) else {
+                return event
             }
-            guard flags.isEmpty else { return event }
-            switch event.keyCode {
-            case 126: // Up
-                let count = allEntries.count
+            let entries = allEntries
+            let count = entries.count
+            switch nav {
+            case .moveUp:
                 if count > 0 {
                     highlightedIndex = (clampedIndex - 1 + count) % count
                 }
                 return nil
-            case 125: // Down
-                let count = allEntries.count
+            case .moveDown:
                 if count > 0 {
                     highlightedIndex = (clampedIndex + 1) % count
                 }
                 return nil
-            case 36, 76: // Return / Enter
-                let entries = allEntries
+            case .confirm:
                 if entries.indices.contains(clampedIndex) {
                     perform(entries[clampedIndex])
                 }
                 return nil
-            case 53: // Esc
+            case .cancel:
                 onClose()
                 return nil
-            default:
-                return event
+            case .expand:
+                if entries.indices.contains(clampedIndex), case .toggleNewBot = entries[clampedIndex], !isNewBotExpanded {
+                    withAnimation(.snappy(duration: 0.18)) { isNewBotExpanded = true }
+                }
+                return nil
+            case .collapse:
+                if isNewBotExpanded {
+                    withAnimation(.snappy(duration: 0.18)) { isNewBotExpanded = false }
+                }
+                return nil
             }
         }
     }
@@ -817,5 +938,104 @@ private struct QuickCommandMenuPopover: View {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
         }
+    }
+}
+
+// MARK: - 快捷键一览纯展示弹窗（更多 → 快捷键 / ⌘/）
+
+private struct ShortcutsReferenceSheet: View {
+    let quickEntryDisplay: String
+    let onClose: () -> Void
+
+    private var sections: [ShortcutReferenceSection] {
+        KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: quickEntryDisplay)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("快捷键")
+                    .font(.headline)
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .help("关闭 (Esc)")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(sections) { section in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(section.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+
+                            VStack(spacing: 0) {
+                                ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
+                                    HStack(spacing: 12) {
+                                        Text(item.title)
+                                            .font(.callout)
+                                            .foregroundStyle(.primary)
+                                        Spacer(minLength: 12)
+                                        HStack(spacing: 5) {
+                                            ForEach(Array(item.shortcuts.enumerated()), id: \.offset) { idx, key in
+                                                if idx > 0 {
+                                                    Text("/")
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.quaternary)
+                                                }
+                                                ShortcutKeycap(text: key)
+                                            }
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+
+                                    if index < section.items.count - 1 {
+                                        Divider()
+                                            .padding(.leading, 12)
+                                    }
+                                }
+                            }
+                            .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                }
+                .padding(20)
+            }
+        }
+        .frame(width: 440, height: 500)
+        .background(.windowBackground)
+    }
+}
+
+/// 原生 SF Pro 键帽胶囊（避免 SF Mono 拉伸空格/符号变形，对齐系统菜单快捷键排版）
+private struct ShortcutKeycap: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(.caption, design: .default, weight: .medium).monospacedDigit())
+            .tracking(0.4)
+            .foregroundStyle(.primary.opacity(0.82))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+            }
     }
 }

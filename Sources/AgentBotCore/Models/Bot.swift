@@ -136,6 +136,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var isLead: Bool
     /// Agent 会话里是否已有对话（决定启动时是否恢复上次会话）
     public var hasConversation: Bool
+    /// 该 Bot 专属的全局唤起快捷键（为空时不绑定，按下直接切换该 Bot 独立窗口）
+    public var hotKey: HotKeyCombo?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -150,7 +152,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         summary: String? = nil,
         avatar: String? = nil,
         isLead: Bool = false,
-        hasConversation: Bool = false
+        hasConversation: Bool = false,
+        hotKey: HotKeyCombo? = nil
     ) {
         self.id = id
         self.name = name
@@ -166,5 +169,6 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.avatar = avatar
         self.isLead = isLead
         self.hasConversation = hasConversation
+        self.hotKey = hotKey
     }
 }

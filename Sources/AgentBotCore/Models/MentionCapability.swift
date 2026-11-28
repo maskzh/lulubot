@@ -1,8 +1,7 @@
 import Foundation
 
-/// 输入框 `@` 分类：上下文、工具、技能、Bot（后续扩展都放在这里）
+/// 输入框 `@` 分类：能力（Apple / 记忆 / MCP 工具）、技能、Bot（与「+」内容/附件入口职责彻底分离）
 public enum MentionCategory: String, CaseIterable, Codable, Sendable, Identifiable {
-    case context
     case tool
     case skill
     case bot
@@ -11,24 +10,14 @@ public enum MentionCategory: String, CaseIterable, Codable, Sendable, Identifiab
 
     public var title: String {
         switch self {
-        case .context: return "上下文"
+        case .tool: return "能力"
         case .skill: return "技能"
-        case .tool: return "工具"
         case .bot: return "Bot"
         }
     }
 }
 
-/// 内置核心上下文动作标识（与 `@` 菜单绑定）
-public enum ContextMentionAction: String, Codable, Sendable {
-    case regionScreenshot
-    case clipboard
-    case selection
-    case calendarToday
-    case remindersPending
-}
-
-/// 输入框 `@` 能力菜单的单条候选项
+/// 输入框 `@` 菜单的单条候选项
 public struct MentionItem: Equatable, Identifiable, Sendable {
     public let id: String
     public let category: MentionCategory
@@ -37,11 +26,11 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
     public let symbol: String
     /// 搜索匹配的关键词列表（支持中英文与拼音首字母）
     public let keywords: [String]
-    /// 上下文动作（仅 `.context` 项有值）
-    public let contextAction: ContextMentionAction?
-    /// 选中后作为结构化能力标签附加的名称（如 skill 名或 tool 名）
-    public let referenceName: String?
-    /// 能力是否当前可用（受权限或开关门控）
+    /// 选中后作为结构化能力引用的规范标识（如 reminders / calendar / notes / shortcuts / memory / 技能名 / Bot 名）
+    public let referenceName: String
+    /// 注入给 Agent 的明确调用提示（为空时按 category + referenceName 生成默认提示）
+    public let agentHint: String?
+    /// 能力是否当前可用
     public let isAvailable: Bool
     public let unavailableReason: String?
 
@@ -52,8 +41,8 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
         subtitle: String,
         symbol: String,
         keywords: [String] = [],
-        contextAction: ContextMentionAction? = nil,
-        referenceName: String? = nil,
+        referenceName: String,
+        agentHint: String? = nil,
         isAvailable: Bool = true,
         unavailableReason: String? = nil
     ) {
@@ -63,8 +52,8 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
         self.subtitle = subtitle
         self.symbol = symbol
         self.keywords = keywords
-        self.contextAction = contextAction
         self.referenceName = referenceName
+        self.agentHint = agentHint
         self.isAvailable = isAvailable
         self.unavailableReason = unavailableReason
     }
@@ -72,6 +61,11 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
 
 /// 解析与过滤输入框 `@` 触发查询的纯逻辑工具
 public enum MentionParser {
+    /// 隐藏给用户看的内部系统技能名（如收件箱协议技能）
+    public static let hiddenInternalSkills: Set<String> = [
+        BotStore.builtinInboxSkillName
+    ]
+
     /// 光标位于文本末尾时，解析正在输入的 `@query`（要求 `@` 在开头或紧跟空白字符）
     /// 返回 `(triggerRange, query)`，未处于 `@` 输入态时返回 nil
     public static func activeQuery(in text: String) -> (range: Range<String.Index>, query: String)? {
@@ -158,16 +152,19 @@ public enum MentionParser {
         return results
     }
 
-    /// 从文本中提取已识别的能力/Bot 引用（按出现顺序去重）
+    /// 从文本中提取已识别的能力/技能/Bot 引用（按出现顺序去重）
     public static func extractMentions(in text: String, catalog: [MentionItem]) -> [MentionItem] {
-        let refItems = catalog.filter { $0.referenceName != nil }
-        let byName = Dictionary(refItems.compactMap { item in item.referenceName.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
-        let ranges = findInlineMentions(in: text, knownNames: Array(byName.keys), matchUnknown: false)
+        var lookup: [String: MentionItem] = [:]
+        for item in catalog {
+            if lookup[item.title] == nil { lookup[item.title] = item }
+            if lookup[item.referenceName] == nil { lookup[item.referenceName] = item }
+        }
+        let ranges = findInlineMentions(in: text, knownNames: Array(lookup.keys), matchUnknown: false)
         var seen = Set<String>()
         var matched: [MentionItem] = []
         for range in ranges {
             let name = String(text[text.index(after: range.lowerBound)..<range.upperBound])
-            if let item = byName[name], seen.insert(item.id).inserted {
+            if let item = lookup[name], seen.insert(item.id).inserted {
                 matched.append(item)
             }
         }
@@ -187,93 +184,107 @@ public enum MentionParser {
         return items.filter { item in
             if item.title.lowercased().contains(q) { return true }
             if item.subtitle.lowercased().contains(q) { return true }
-            if let ref = item.referenceName?.lowercased(), ref.contains(q) { return true }
+            if item.referenceName.lowercased().contains(q) { return true }
             return item.keywords.contains { $0.lowercased().contains(q) }
         }
     }
 
-    /// 构造 `@` 候选：上下文 → 工具 → 技能 → Bot（bots 为可协作的其他 Bot：名字与简介）
+    /// 构造 `@` 候选：能力（Apple 工具 + 记忆 + 扩展 MCP）→ 技能（自动过滤内部协议技能）→ Bot
     public static func buildCatalog(
-        features: EffectiveFeatures,
+        settings: FeatureSettings = FeatureSettings(),
         skills: [String],
-        tools: [String],
+        extraTools: [String] = [],
         bots: [(name: String, summary: String?)] = []
     ) -> [MentionItem] {
-        var items: [MentionItem] = [
-            MentionItem(
-                id: "ctx-region-screenshot",
-                category: .context,
-                title: "框选截图",
-                subtitle: "框选屏幕区域，截图交给 Agent",
-                symbol: "crop",
-                keywords: ["screenshot", "capture", "jt", "kx", "截图"],
-                contextAction: .regionScreenshot,
-                isAvailable: features.screenshot.isActive,
-                unavailableReason: features.screenshot.unavailableReason
-            ),
-            MentionItem(
-                id: "ctx-clipboard",
-                category: .context,
-                title: "剪贴板",
-                subtitle: "读入剪贴板中的文字、图片或文件",
-                symbol: "doc.on.clipboard",
-                keywords: ["clipboard", "paste", "jtb", "粘贴", "图片", "文件", "文字"],
-                contextAction: .clipboard,
-                isAvailable: features.attachments.isActive,
-                unavailableReason: features.attachments.unavailableReason
-            ),
-            MentionItem(
-                id: "ctx-selection",
-                category: .context,
-                title: "选中文本",
-                subtitle: "读取当前前台 App 选中的文字",
-                symbol: "text.quote",
-                keywords: ["selection", "selected", "xz", "划词", "选区", "文字"],
-                contextAction: .selection,
-                isAvailable: features.selectionCapture.isActive,
-                unavailableReason: features.selectionCapture.unavailableReason
-            ),
-            MentionItem(
-                id: "ctx-reminders-pending",
-                category: .context,
-                title: "待办提醒",
-                subtitle: "附上 Apple 提醒事项中未完成的待办",
-                symbol: "checklist",
-                keywords: ["reminders", "todo", "tx", "db", "提醒", "提醒事项", "待办"],
-                contextAction: .remindersPending,
-                isAvailable: features.reminders.isActive || features.reminders.blockingPermission == .reminders,
-                unavailableReason: features.reminders.isActive ? nil : "在设置中已关闭提醒事项"
-            ),
-            MentionItem(
-                id: "ctx-calendar-today",
-                category: .context,
-                title: "近期日程",
-                subtitle: "附上 Apple 日历今明两天的日程安排",
-                symbol: "calendar",
-                keywords: ["calendar", "schedule", "event", "rl", "rc", "日历", "日程", "会议"],
-                contextAction: .calendarToday,
-                isAvailable: features.calendar.isActive || features.calendar.blockingPermission == .calendars,
-                unavailableReason: features.calendar.isActive ? nil : "在设置中已关闭日历"
-            )
-        ]
+        var items: [MentionItem] = []
 
-        var seenTools = Set<String>()
-        for tool in tools where seenTools.insert(tool).inserted {
+        if settings.enableReminders {
+            items.append(
+                MentionItem(
+                    id: "cap-reminders",
+                    category: .tool,
+                    title: "提醒事项",
+                    subtitle: "查看、新建或完成待办",
+                    symbol: "checklist",
+                    keywords: ["reminders", "todo", "tx", "db", "待办", "提醒"],
+                    referenceName: "reminders",
+                    agentHint: "使用 Apple 提醒事项工具（reminders_list / reminders_create / reminders_complete）"
+                )
+            )
+        }
+        if settings.enableCalendar {
+            items.append(
+                MentionItem(
+                    id: "cap-calendar",
+                    category: .tool,
+                    title: "日历",
+                    subtitle: "查询或创建日程安排",
+                    symbol: "calendar",
+                    keywords: ["calendar", "schedule", "event", "rl", "rc", "日程", "会议"],
+                    referenceName: "calendar",
+                    agentHint: "使用 Apple 日历工具（calendar_list_events / calendar_create_event）"
+                )
+            )
+        }
+        if settings.enableNotes {
+            items.append(
+                MentionItem(
+                    id: "cap-notes",
+                    category: .tool,
+                    title: "备忘录",
+                    subtitle: "搜索或新建备忘录",
+                    symbol: "note.text",
+                    keywords: ["notes", "note", "bwl", "笔记"],
+                    referenceName: "notes",
+                    agentHint: "使用 Apple 备忘录工具（notes_search / notes_create）"
+                )
+            )
+        }
+        if settings.enableShortcuts {
+            items.append(
+                MentionItem(
+                    id: "cap-shortcuts",
+                    category: .tool,
+                    title: "快捷指令",
+                    subtitle: "列出并运行本机快捷指令",
+                    symbol: "bolt.horizontal",
+                    keywords: ["shortcuts", "kj", "kjzl", "自动化"],
+                    referenceName: "shortcuts",
+                    agentHint: "使用 Apple 快捷指令工具（shortcuts_list / shortcuts_run）"
+                )
+            )
+        }
+        items.append(
+            MentionItem(
+                id: "cap-memory",
+                category: .tool,
+                title: "记忆",
+                subtitle: "检索或写入长期记忆",
+                symbol: "brain",
+                keywords: ["memory", "jy", "记住", "回忆"],
+                referenceName: "memory",
+                agentHint: "使用 memory 工具"
+            )
+        )
+
+        var seenTools: Set<String> = ["reminders", "calendar", "notes", "shortcuts", "memory"]
+        for tool in extraTools where seenTools.insert(tool).inserted {
             items.append(
                 MentionItem(
                     id: "tool-\(tool)",
                     category: .tool,
                     title: tool,
-                    subtitle: "MCP 工具",
+                    subtitle: "扩展工具",
                     symbol: "wrench.and.screwdriver",
                     keywords: ["tool", "mcp", "工具", tool],
-                    referenceName: tool
+                    referenceName: tool,
+                    agentHint: "使用工具 \(tool)"
                 )
             )
         }
 
         var seenSkills = Set<String>()
-        for skill in skills where seenSkills.insert(skill).inserted {
+        for skill in skills where !hiddenInternalSkills.contains(skill) && seenSkills.insert(skill).inserted {
             items.append(
                 MentionItem(
                     id: "skill-\(skill)",
@@ -282,7 +293,8 @@ public enum MentionParser {
                     subtitle: "技能",
                     symbol: "wand.and.stars",
                     keywords: ["skill", "技能", skill],
-                    referenceName: skill
+                    referenceName: skill,
+                    agentHint: "使用技能 \(skill)"
                 )
             )
         }
@@ -296,7 +308,8 @@ public enum MentionParser {
                     subtitle: bot.summary ?? "请它协作",
                     symbol: "person.crop.circle",
                     keywords: ["bot", "协作", bot.name],
-                    referenceName: bot.name
+                    referenceName: bot.name,
+                    agentHint: "与 Bot「\(bot.name)」协作（send_message）"
                 )
             )
         }

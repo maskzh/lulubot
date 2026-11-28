@@ -51,18 +51,52 @@ final class AccessibilityCapturer {
             }
         }
 
-        // 当 Electron / WebView / PDF 不暴露 AXSelectedText 时，采用异步无感 ⌘C 剪贴板快照回退（不阻塞主线程）
+        // 当 Electron / WebView / PDF / 访达 不暴露 AXSelectedText 时，采用异步无感 ⌘C 剪贴板快照回退（不阻塞主线程）
         if envelope.selectedText == nil,
            allowClipboardFallback,
            NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
-            envelope.selectedText = await captureSelectionViaClipboardFallback()
+            switch await captureSelectionViaClipboardFallback() {
+            case .files(let urls):
+                envelope.attachments = urls.map { url in
+                    let kind = MediaFileClassifier.kind(for: url)
+                    return ContextAttachment(
+                        kind: kind,
+                        displayName: url.lastPathComponent,
+                        pathOrURL: url.path
+                    )
+                }
+            case .image(let pngData):
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("selection-\(UUID().uuidString.prefix(6)).png")
+                if (try? pngData.write(to: tempURL, options: .atomic)) != nil {
+                    envelope.attachments = [
+                        ContextAttachment(
+                            kind: .image,
+                            displayName: "选中的图片",
+                            pathOrURL: tempURL.path,
+                            isTemporary: true
+                        )
+                    ]
+                }
+            case .text(let text):
+                envelope.selectedText = text
+            case .none:
+                break
+            }
         }
 
         return envelope
     }
 
-    /// 异步无感剪贴板快照回退：保存原剪贴板 → 发送 ⌘C → 异步等待 → 读取选区文本 → 立即还原原剪贴板
-    private func captureSelectionViaClipboardFallback() async -> String? {
+    private enum ClipboardFallbackPayload {
+        case files([URL])
+        case image(Data)
+        case text(String)
+        case none
+    }
+
+    /// 异步无感剪贴板快照回退：保存原剪贴板 → 发送 ⌘C → 异步等待 → 优先识别文件/图片再回退纯文本 → 立即还原原剪贴板
+    private func captureSelectionViaClipboardFallback() async -> ClipboardFallbackPayload {
         let pasteboard = NSPasteboard.general
         let previousChangeCount = pasteboard.changeCount
         let savedItems: [[NSPasteboard.PasteboardType: Data]] = (pasteboard.pasteboardItems ?? []).map { item in
@@ -86,10 +120,25 @@ final class AccessibilityCapturer {
         try? await Task.sleep(for: .milliseconds(Self.clipboardFallbackDelayMillis))
 
         guard pasteboard.changeCount != previousChangeCount else {
-            return nil
+            return .none
         }
-        let copiedText = pasteboard.string(forType: .string)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. 优先识别访达等应用选中的本地文件（访达复制文件时会同时写入 fileURL 和文件名 string，绝不能误判为纯文本！）
+        let payload: ClipboardFallbackPayload
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            payload = .files(urls)
+        } else if let text = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty {
+            payload = .text(text)
+        } else if let image = NSImage(pasteboard: pasteboard),
+                  let tiff = image.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let pngData = rep.representation(using: .png, properties: [:]) {
+            payload = .image(pngData)
+        } else {
+            payload = .none
+        }
 
         // 立即还原用户原来的剪贴板内容
         pasteboard.clearContents()
@@ -104,8 +153,7 @@ final class AccessibilityCapturer {
             pasteboard.writeObjects(restoredObjects)
         }
 
-        guard let copiedText, !copiedText.isEmpty else { return nil }
-        return copiedText
+        return payload
     }
 
     private func copyAXElement(_ element: AXUIElement, attribute: CFString) -> AXUIElement? {
