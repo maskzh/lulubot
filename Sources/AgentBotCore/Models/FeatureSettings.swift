@@ -14,10 +14,12 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var enableNotes: Bool
     /// Apple 快捷指令（Shortcuts）
     public var enableShortcuts: Bool
-    /// macOS 系统通知、剪贴板读写与打开应用/文件
+    /// macOS 剪贴板读写与打开应用/文件
     public var enableSystemControl: Bool
-    /// 唤起对话浮窗的全局快捷键；为空时使用默认 ⌥Space
+    /// 唤起对话浮窗的全局快捷键；为空且未禁用时使用默认 ⌥Space
     public var quickEntryHotKey: HotKeyCombo?
+    /// 为 true 时显式取消主窗口全局快捷键（允许用户清空不绑定）
+    public var disableQuickEntryHotKey: Bool
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -29,7 +31,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableNotes: Bool = true,
         enableShortcuts: Bool = true,
         enableSystemControl: Bool = true,
-        quickEntryHotKey: HotKeyCombo? = nil
+        quickEntryHotKey: HotKeyCombo? = nil,
+        disableQuickEntryHotKey: Bool = false
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableClipboardFallback = enableClipboardFallback
@@ -41,6 +44,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.enableShortcuts = enableShortcuts
         self.enableSystemControl = enableSystemControl
         self.quickEntryHotKey = quickEntryHotKey
+        self.disableQuickEntryHotKey = disableQuickEntryHotKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -55,6 +59,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableShortcuts = try c.decodeIfPresent(Bool.self, forKey: .enableShortcuts) ?? true
         enableSystemControl = try c.decodeIfPresent(Bool.self, forKey: .enableSystemControl) ?? true
         quickEntryHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .quickEntryHotKey)
+        disableQuickEntryHotKey = try c.decodeIfPresent(Bool.self, forKey: .disableQuickEntryHotKey) ?? false
     }
 }
 
@@ -88,7 +93,7 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
     public var systemImage: String {
         switch self {
         case .accessibility: return "accessibility"
-        case .screenRecording: return "rectangle.dashed.badge.record"
+        case .screenRecording: return "viewfinder"
         case .reminders: return "checklist"
         case .calendars: return "calendar"
         }

@@ -3,28 +3,17 @@ import AgentBotCore
 import EventKit
 import Foundation
 import ServiceManagement
-import UserNotifications
 
 /// macOS 原生系统能力执行引擎（运行在已签名的 AgentBot.app 主进程内，统一承接 TCC 权限）：
 /// - Apple 提醒事项（EventKit）
 /// - Apple 日历（EventKit）
 /// - Apple 备忘录（AppleScript）
 /// - Apple 快捷指令（/usr/bin/shortcuts）
-/// - 系统通知（UserNotifications）、剪贴板（NSPasteboard）、打开 App/文件/URL（NSWorkspace）
+/// - 剪贴板（NSPasteboard）、打开 App/文件/URL（NSWorkspace）
 /// - 登录时自动启动（SMAppService）
 @MainActor
-final class MacSystemService: NSObject, UNUserNotificationCenterDelegate {
+final class MacSystemService: NSObject {
     private let eventStore = EKEventStore()
-    private var notificationAuthorized = false
-    /// 点击系统通知时回调对应 Bot ID
-    var onOpenBotFromNotification: ((String) -> Void)?
-
-    override init() {
-        super.init()
-        if Bundle.main.bundleURL.pathExtension == "app" {
-            UNUserNotificationCenter.current().delegate = self
-        }
-    }
 
     // MARK: - 登录时自动启动（SMAppService）
 
@@ -126,22 +115,13 @@ final class MacSystemService: NSObject, UNUserNotificationCenterDelegate {
                 input: nonEmpty(args["input"])
             )
 
-        case "system_notify":
-            guard settings.enableSystemControl else { throw ServiceError.disabled("系统通知与控制") }
-            return try await postNotification(
-                title: nonEmpty(args["title"]) ?? request.botName ?? "AgentBot",
-                subtitle: nonEmpty(args["subtitle"]),
-                body: try require(args, "body"),
-                botId: request.botId
-            )
-
         case "clipboard_read":
-            guard settings.enableSystemControl else { throw ServiceError.disabled("系统通知与控制") }
+            guard settings.enableSystemControl else { throw ServiceError.disabled("系统控制") }
             let text = NSPasteboard.general.string(forType: .string) ?? ""
             return text.isEmpty ? "（当前剪贴板无纯文本内容）" : text
 
         case "clipboard_write":
-            guard settings.enableSystemControl else { throw ServiceError.disabled("系统通知与控制") }
+            guard settings.enableSystemControl else { throw ServiceError.disabled("系统控制") }
             let text = try require(args, "text")
             let pb = NSPasteboard.general
             pb.clearContents()
@@ -149,7 +129,7 @@ final class MacSystemService: NSObject, UNUserNotificationCenterDelegate {
             return "已写入剪贴板（\(text.count) 字）"
 
         case "system_open":
-            guard settings.enableSystemControl else { throw ServiceError.disabled("系统通知与控制") }
+            guard settings.enableSystemControl else { throw ServiceError.disabled("系统控制") }
             return try openTarget(try require(args, "target"))
 
         default:
@@ -608,55 +588,7 @@ final class MacSystemService: NSObject, UNUserNotificationCenterDelegate {
         return combined.isEmpty ? "已执行快捷指令「\(name)」" : combined
     }
 
-    // MARK: - 5. 系统通知 & 打开 App/文件/URL
-
-    func postNotification(title: String, subtitle: String?, body: String, botId: String?) async throws -> String {
-        guard Bundle.main.bundleURL.pathExtension == "app" else {
-            return "已记录通知（开发运行模式无系统通知中心）：\(title) - \(body)"
-        }
-        let center = UNUserNotificationCenter.current()
-        if !notificationAuthorized {
-            NSApp.activate()
-            let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
-            notificationAuthorized = granted
-            guard granted else {
-                throw ServiceError.invalid("未授予「通知」权限，请在系统设置 → 通知中开启 AgentBot 通知。")
-            }
-        }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        if let subtitle { content.subtitle = subtitle }
-        content.body = body
-        content.sound = .default
-        if let botId { content.userInfo = ["botId": botId] }
-
-        let req = UNNotificationRequest(
-            identifier: "agentbot-\(UUID().uuidString)",
-            content: content,
-            trigger: nil
-        )
-        try await center.add(req)
-        return "已发送系统通知「\(title)」"
-    }
-
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
-    }
-
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        let botId = response.notification.request.content.userInfo["botId"] as? String
-        await MainActor.run {
-            if let botId {
-                self.onOpenBotFromNotification?(botId)
-            }
-        }
-    }
+    // MARK: - 5. 打开 App/文件/URL
 
     private func openTarget(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

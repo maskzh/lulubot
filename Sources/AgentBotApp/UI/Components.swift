@@ -2,12 +2,6 @@ import AppKit
 import AgentBotCore
 import SwiftUI
 
-/// 全局品牌色定义（克制的深青色，避免亮荧光青刺眼）：统一供主要 CTA、选中态、光标与气泡轻底色复用
-enum BrandTheme {
-    static let accent = Color(red: 0.08, green: 0.63, blue: 0.64)
-    nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.08, green: 0.63, blue: 0.64, alpha: 1) }
-}
-
 /// 缓存本地头像图片，避免视图刷新时反复读盘解码
 @MainActor
 private enum AvatarImageCache {
@@ -77,7 +71,7 @@ struct AgentBrandIcon: View {
                 Circle()
                     .fill(Color(red: 0.14, green: 0.15, blue: 0.17))
                 Circle()
-                    .strokeBorder(.white.opacity(0.16), lineWidth: 0.75)
+                    .strokeBorder(.white.opacity(0.16), lineWidth: DS.Stroke.hairline)
                 OpenAIKnotShape()
                     .stroke(.white, style: StrokeStyle(lineWidth: max(1.15, size * 0.068), lineCap: .round, lineJoin: .round))
                     .padding(size * 0.19)
@@ -89,7 +83,7 @@ struct AgentBrandIcon: View {
                 Circle()
                     .fill(.background)
                 Circle()
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                    .strokeBorder(DS.Stroke.controlBorder, lineWidth: DS.Stroke.hairline)
                 AntigravityMarkShape()
                     .fill(
                         AngularGradient(
@@ -249,17 +243,33 @@ private struct AntigravityMarkShape: Shape {
     }
 }
 
-/// 头像右下角的运行状态圆点（只在处理中 / 等待你处理时显示，空闲与未启动不打扰）
+/// 头像右下角的运行状态 / Lead 徽标：对话状态（处理中 / 等待处理）优先，空闲或未启动时为 Lead Bot 展示五角星
 struct BotStatusBadge: View {
     let state: BotRuntimeState
     let avatarSize: CGFloat
+    var isLead: Bool = false
+
+    private var dotSize: CGFloat { avatarSize * 0.3 }
+    private var starBadgeSize: CGFloat { max(11, avatarSize * 0.34) }
+    private var cutoutWidth: CGFloat { avatarSize >= 40 ? 1.5 : 1.2 }
 
     var body: some View {
         if state == .working || state == .blocked {
             Circle()
                 .fill(state.color)
-                .frame(width: avatarSize * 0.3, height: avatarSize * 0.3)
-                .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
+                .frame(width: dotSize, height: dotSize)
+                .overlay(Circle().strokeBorder(.background, lineWidth: cutoutWidth))
+        } else if isLead {
+            ZStack {
+                Circle()
+                    .fill(Color(red: 0.95, green: 0.66, blue: 0.12).gradient)
+                Image(systemName: "star.fill")
+                    .font(.system(size: starBadgeSize * 0.54, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: starBadgeSize, height: starBadgeSize)
+            .overlay(Circle().strokeBorder(.background, lineWidth: cutoutWidth))
+            .accessibilityLabel("Lead")
         }
     }
 }
@@ -281,21 +291,6 @@ enum ChatTimeFormat {
     /// 两条消息间隔超过该时长时插入时间分隔
     static let separatorGap: TimeInterval = 30 * 60
 
-    /// 侧边栏短格式：今天显示时刻，昨天显示「昨天」，一周内显示星期，更早显示日期
-    static func short(_ date: Date, now: Date = Date()) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) {
-            return date.formatted(date: .omitted, time: .shortened)
-        }
-        if calendar.isDateInYesterday(date) {
-            return "昨天"
-        }
-        if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7 {
-            return date.formatted(.dateTime.weekday(.wide))
-        }
-        return date.formatted(.dateTime.month(.defaultDigits).day())
-    }
-
     /// 对话内时间分隔：「今天 14:32」「昨天 09:10」「11月20日 周四 09:10」
     static func separator(_ date: Date) -> String {
         let calendar = Calendar.current
@@ -306,57 +301,84 @@ enum ChatTimeFormat {
     }
 }
 
-/// 自动换行的流式布局（用于消息附带的上下文标签）
+/// 统一自动换行的流式布局（媒体卡片组与气泡内联微胶囊混排共用；超宽子视图自动按容器宽折行不溢出）
 struct FlowLayout: Layout {
     var alignment: HorizontalAlignment = .leading
-    var spacing: CGFloat = 6
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    init(alignment: HorizontalAlignment = .leading, spacing: CGFloat = 6) {
+        self.alignment = alignment
+        self.horizontalSpacing = spacing
+        self.verticalSpacing = spacing
+    }
+
+    init(alignment: HorizontalAlignment = .leading, horizontalSpacing: CGFloat, verticalSpacing: CGFloat) {
+        self.alignment = alignment
+        self.horizontalSpacing = horizontalSpacing
+        self.verticalSpacing = verticalSpacing
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let maxWidth = proposal.width ?? .infinity
+        let rows = arrange(maxWidth: maxWidth, subviews: subviews)
         let width = rows.map(\.width).max() ?? 0
-        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(rows.count - 1, 0))
-        return CGSize(width: width, height: height)
+        let height = rows.reduce(0) { $0 + $1.height } + verticalSpacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: min(width, maxWidth), height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(maxWidth: bounds.width, subviews: subviews)
         var y = bounds.minY
-        for row in arrange(width: bounds.width, subviews: subviews) {
+        for row in rows {
             var x: CGFloat
             switch alignment {
             case .trailing: x = bounds.maxX - row.width
             case .center: x = bounds.midX - row.width / 2
             default: x = bounds.minX
             }
-            for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: .unspecified)
-                x += size.width + spacing
+            for item in row.items {
+                subviews[item.index].place(
+                    at: CGPoint(x: x, y: y + (row.height - item.size.height) / 2),
+                    proposal: ProposedViewSize(width: item.size.width, height: item.size.height)
+                )
+                x += item.size.width + horizontalSpacing
             }
-            y += row.height + spacing
+            y += row.height + verticalSpacing
         }
     }
 
+    private struct PlacedItem {
+        let index: Int
+        let size: CGSize
+    }
+
     private struct Row {
-        var indices: [Int] = []
+        var items: [PlacedItem] = []
         var width: CGFloat = 0
         var height: CGFloat = 0
     }
 
-    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+    private func arrange(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
         var rows: [Row] = []
         var current = Row()
+        let finiteLimit = maxWidth.isFinite && maxWidth > 0 ? maxWidth : CGFloat.infinity
+
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
-            let needed = current.indices.isEmpty ? size.width : current.width + spacing + size.width
-            if needed > width, !current.indices.isEmpty {
+            let natural = subviews[index].sizeThatFits(.unspecified)
+            let itemSize = natural.width > finiteLimit
+                ? subviews[index].sizeThatFits(ProposedViewSize(width: finiteLimit, height: nil))
+                : natural
+            let needed = current.items.isEmpty ? itemSize.width : current.width + horizontalSpacing + itemSize.width
+            if needed > finiteLimit, !current.items.isEmpty {
                 rows.append(current)
                 current = Row()
             }
-            current.width = current.indices.isEmpty ? size.width : current.width + spacing + size.width
-            current.height = max(current.height, size.height)
-            current.indices.append(index)
+            current.width = current.items.isEmpty ? itemSize.width : current.width + horizontalSpacing + itemSize.width
+            current.height = max(current.height, itemSize.height)
+            current.items.append(PlacedItem(index: index, size: itemSize))
         }
-        if !current.indices.isEmpty { rows.append(current) }
+        if !current.items.isEmpty { rows.append(current) }
         return rows
     }
 }

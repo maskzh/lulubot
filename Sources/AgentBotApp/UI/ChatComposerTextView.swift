@@ -1,5 +1,6 @@
 import AppKit
 import AgentBotCore
+import QuickLookUI
 import SwiftUI
 
 /// 原生 AppKit 富媒体内联输入框（对齐 Apple Messages + Cursor 体验）：
@@ -31,11 +32,11 @@ struct ChatComposerTextView: NSViewRepresentable {
         NSFont.preferredFont(forTextStyle: .body)
     }
 
-    /// 随系统正文字号自适应的单行最小高度（上下各留 5pt）
+    /// 随系统正文字号自适应的单行最小高度（上下留白由外层胶囊统一居中分配，保证单行严格等高 36pt）
     static var preferredMinHeight: CGFloat {
         let font = preferredBodyFont
         let lineHeight = ceil(font.ascender - font.descender + font.leading)
-        return max(26, lineHeight + 10)
+        return max(18, lineHeight)
     }
 
     func makeCoordinator() -> Coordinator {
@@ -65,7 +66,7 @@ struct ChatComposerTextView: NSViewRepresentable {
         textView.insertionPointColor = BrandTheme.nsAccent
         textView.defaultParagraphStyle = Self.defaultParagraphStyle
         textView.typingAttributes = Self.defaultTypingAttributes
-        textView.textContainerInset = NSSize(width: 0, height: 5)
+        textView.textContainerInset = .zero
         textView.textContainer?.lineFragmentPadding = 2
         textView.textContainer?.widthTracksTextView = true
         textView.isHorizontallyResizable = false
@@ -248,13 +249,77 @@ struct ChatComposerTextView: NSViewRepresentable {
     }
 }
 
-/// 自定义 NSTextView：拦截 Enter / ⇧Enter / @ 菜单方向键 / ⌘C 可读文本拷贝 / ⌘V 媒体粘贴，完整尊重 IME 组字态
+/// 自定义 NSTextView：拦截 Enter / ⇧Enter / @ 菜单方向键 / ⌘C 可读文本拷贝 / ⌘V 媒体粘贴 / 点击微胶囊调起官方 Quick Look，完整尊重 IME 组字态
 final class ComposerNSTextView: NSTextView {
     weak var coordinator: ChatComposerTextView.Coordinator?
+    private var pillTrackingArea: NSTrackingArea?
     var placeholderString: String = "" {
         didSet {
             if oldValue != placeholderString { needsDisplay = true }
         }
+    }
+
+    /// 禁用 NSTextView 内置的 Quick Look 接管（其默认只认 fileWrapper，会抢走响应链导致 0 项），统一交由 FloatingPanel -> QuickLookPresenter 处理
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        false
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = pillTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        pillTrackingArea = area
+    }
+
+    private func openableTokenURL(at point: NSPoint) -> URL? {
+        guard let layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else {
+            return nil
+        }
+        layoutManager.ensureLayout(for: container)
+        let origin = textContainerOrigin
+        let containerPoint = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+        let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        guard charIndex < storage.length,
+              let attachment = storage.attribute(.attachment, at: charIndex, effectiveRange: nil) as? InlineTokenAttachment,
+              let url = attachment.token.openURL else {
+            return nil
+        }
+        var rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: container)
+        rect.origin.x += origin.x
+        rect.origin.y += origin.y
+        guard rect.insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        if attachment.token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
+            return url
+        }
+        return nil
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if openableTokenURL(at: point) != nil {
+            NSCursor.pointingHand.set()
+            return
+        }
+        super.mouseMoved(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 1, let url = openableTokenURL(at: point) {
+            QuickLookPresenter.shared.preview(url: url)
+            return
+        }
+        super.mouseDown(with: event)
     }
 
     override func draw(_ dirtyRect: NSRect) {

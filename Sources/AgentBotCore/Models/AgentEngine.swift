@@ -114,7 +114,7 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> [String] {
         let template = bot.hasConversation ? (resumeCommand ?? command) : command
-        var argv = template.map { $0.replacingOccurrences(of: "{bot_id}", with: bot.id) }
+        var argv = template.map { $0.replacingOccurrences(of: "{bot_id}", with: bot.effectiveSessionId) }
         guard !argv.isEmpty else { return [] }
         if let path = executablePath { argv[0] = path }
         argv += trustArguments(workspace: bot.workspacePath)
@@ -136,6 +136,61 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
             return ["/usr/bin/env", "\(envName)=\(dir)"] + extraEnv + argv
         }
         return ["/usr/bin/env", "-u", envName] + extraEnv + argv
+    }
+
+    /// 为编码子 Agent 生成启动命令：不污染目标仓库配置（不写 .mcp.json / CLAUDE.md / 插件），去掉主 Bot 会话绑定参数，仅追加目录信任与配置目录环境变量
+    public func subagentLaunchCommand(
+        cwd: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String] {
+        var argv = Self.stripSessionBindingArguments(from: command)
+        guard !argv.isEmpty else { return [] }
+        if let path = executablePath { argv[0] = path }
+        argv += subagentTrustArguments(workspace: cwd)
+
+        guard let envName = integration.configDirEnvName else { return argv }
+        if let dir = effectiveConfigDir(environment: environment) {
+            return ["/usr/bin/env", "\(envName)=\(dir)"] + argv
+        }
+        return ["/usr/bin/env", "-u", envName] + argv
+    }
+
+    /// 去除命令模板中绑定主 Bot 会话的 `--session-id {bot_id}` / `--resume {bot_id}` 参数，避免子 Agent 与主 Bot 抢占同一会话
+    static func stripSessionBindingArguments(from command: [String]) -> [String] {
+        var result: [String] = []
+        var index = 0
+        while index < command.count {
+            let arg = command[index]
+            if (arg == "--session-id" || arg == "--resume"),
+               index + 1 < command.count,
+               command[index + 1].contains("{bot_id}") {
+                index += 2
+                continue
+            }
+            if arg.contains("{bot_id}") {
+                index += 1
+                continue
+            }
+            result.append(arg)
+            index += 1
+        }
+        return result
+    }
+
+    /// 子 Agent 专用目录信任参数（不注入 AgentBot MCP，保持目标代码仓库干净）
+    func subagentTrustArguments(workspace: String) -> [String] {
+        let paths = Self.trustPaths(for: workspace)
+        switch integration {
+        case .codex:
+            return paths.flatMap { ["-c", "projects.\"\($0)\".trust_level=\"trusted\""] }
+        case .agy:
+            let settings: [String: Any] = ["trustedWorkspaces": paths]
+            let json = (try? JSONSerialization.data(withJSONObject: settings, options: [.withoutEscapingSlashes, .sortedKeys]))
+                .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            return ["--settings", json]
+        case .claudeCode:
+            return []
+        }
     }
 
     /// 需要信任的路径：原路径与真实路径（/tmp、/var 等位于 /private 下，Agent 按真实路径判断信任）。

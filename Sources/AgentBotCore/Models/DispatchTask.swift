@@ -8,6 +8,8 @@ public enum DispatchTaskStatus: String, Codable, Sendable {
     case failed
     /// 用户主动停止等待
     case cancelled
+    /// 会话上下文已重置（仅在对话流中渲染轻量分割线，保留历史记录）
+    case contextReset
 
     /// 是否仍在等待结果
     public var isPending: Bool { self == .queued || self == .running }
@@ -86,5 +88,21 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         let ts = formatter.string(from: Date())
         let suffix = String(UUID().uuidString.lowercased().prefix(6))
         return "\(ts)-\(suffix)"
+    }
+
+    /// 构造一条「已重置会话上下文」分割线记录（不占用 inbox 目录）
+    public static func contextResetMarker(for bot: Bot, at date: Date = Date()) -> DispatchTask {
+        DispatchTask(
+            id: "reset-\(makeTaskId())",
+            botId: bot.id,
+            botName: bot.name,
+            prompt: "已重置会话上下文",
+            displayPrompt: "已重置会话上下文",
+            inboxDirPath: "",
+            resultFilePath: "",
+            createdAt: date,
+            completedAt: date,
+            status: .contextReset
+        )
     }
 }

@@ -1,5 +1,6 @@
 import AgentBotCore
 import SwiftUI
+import UserNotifications
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case general
@@ -23,6 +24,14 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .capabilities: return "at"
         }
     }
+
+    var selectedSymbol: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .agents: return "terminal.fill"
+        case .capabilities: return "at"
+        }
+    }
 }
 
 @MainActor
@@ -31,10 +40,12 @@ final class SettingsNavigationState {
     var selection: SettingsSection = .general
 }
 
-/// 原生顶部纯图标分页模式应用设置：居中 Liquid Glass 图标标签（悬停显示标题）+ 顶部柔和模糊渐隐
+/// 原生顶部纯图标分页模式应用设置：居中 Liquid Glass 图标标签（选中态品牌色图标 + 悬停标题）+ 顶部柔和渐隐
 struct SettingsView: View {
     @Bindable var state: AppState
     @Bindable var navState: SettingsNavigationState
+    @Namespace private var tabNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -49,38 +60,55 @@ struct SettingsView: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
         .overlay(alignment: .top) {
-            LinearGradient(
-                stops: [
-                    .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.96), location: 0),
-                    .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.75), location: 0.55),
-                    .init(color: Color(nsColor: .windowBackgroundColor).opacity(0), location: 1)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 58)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
+            TopEdgeFadeOverlay()
+        }
+        .overlay(alignment: .top) {
+            settingsTabBar
+                .padding(.top, WindowLayout.edgeVerticalInset)
+                .ignoresSafeArea(.container, edges: .top)
         }
         .background(.windowBackground)
         .tint(BrandTheme.accent)
         .toolbar(removing: .title)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("设置分区", selection: $navState.selection) {
-                    ForEach(Array(SettingsSection.allCases.enumerated()), id: \.element.id) { index, section in
-                        Label(section.title, systemImage: section.symbol)
-                            .help("\(section.title) (⌘\(index + 1))")
-                            .tag(section)
+        .onAppear {
+            state.permissions.beginMonitoring()
+            Task { await state.notifications.refreshAuthorizationStatus() }
+        }
+        .onDisappear { state.permissions.endMonitoring() }
+    }
+
+    /// 居中 Liquid Glass 纯图标分段标签：未选中保持中性线框图标，选中态采用品牌色实心图标 + 同心柔和底衬
+    private var settingsTabBar: some View {
+        HStack(spacing: DS.Spacing.xxs) {
+            ForEach(Array(SettingsSection.allCases.enumerated()), id: \.element.id) { index, section in
+                let isSelected = navState.selection == section
+                Button {
+                    withAnimation(DS.Motion.resolve(DS.Motion.standard, reduceMotion: reduceMotion)) {
+                        navState.selection = section
                     }
+                } label: {
+                    Image(systemName: isSelected ? section.selectedSymbol : section.symbol)
+                        .font(.callout.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? BrandTheme.accent : .primary.opacity(0.7))
+                        .frame(width: DS.Control.tabItemWidth, height: DS.Control.tabItemHeight)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(DS.Surface.tabPillFill)
+                                    .matchedGeometryEffect(id: "settings-tab-selection", in: tabNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+                .buttonStyle(.plain)
+                .accessibilityLabel(section.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .help("\(section.title) (⌘\(index + 1))")
             }
         }
-        .onAppear { state.permissions.beginMonitoring() }
-        .onDisappear { state.permissions.endMonitoring() }
+        .padding(.horizontal, DS.Control.tabBarHorizontalPadding)
+        .frame(height: WindowLayout.controlHeight)
+        .glassEffect(.regular.interactive(), in: .capsule)
     }
 
     // MARK: - 通用
@@ -89,15 +117,23 @@ struct SettingsView: View {
         Form {
             Section("启动与快捷键") {
                 LaunchAtLoginRow(systemService: state.systemService)
-                LabeledContent("打开聊天窗口") {
+                LabeledContent {
                     HotKeyRecorder(state: state)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 20, height: 20)
+                        Text("打开主窗口")
+                    }
                 }
                 ForEach(state.bots) { bot in
                     LabeledContent {
                         BotHotKeyRecorder(state: state, bot: bot)
                     } label: {
-                        HStack(spacing: 6) {
-                            BotAvatar(bot: bot, size: 18)
+                        HStack(spacing: 8) {
+                            BotAvatar(bot: bot, size: 20)
                             Text("打开「\(bot.name)」")
                         }
                     }
@@ -116,6 +152,7 @@ struct SettingsView: View {
                 ForEach(SystemPermission.allCases) { permission in
                     PermissionRow(permission: permission, permissions: state.permissions)
                 }
+                NotificationPermissionRow(notifications: state.notifications)
             } header: {
                 Text("系统权限")
             } footer: {
@@ -163,7 +200,7 @@ struct SettingsView: View {
                 )
                 onDemandCapabilityToggle(
                     "系统控制",
-                    subtitle: "系统通知、剪贴板读写与打开应用或链接",
+                    subtitle: "剪贴板读写与打开应用或链接",
                     keyPath: \.enableSystemControl
                 )
             } header: {
@@ -246,6 +283,27 @@ private struct LaunchAtLoginRow: View {
     }
 }
 
+private struct PermissionRowLabel: View {
+    let title: String
+    let subtitle: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: DS.Spacing.md) {
+            Image(systemName: systemImage)
+                .font(.system(size: 16, weight: .regular))
+                .frame(width: 24, height: 24, alignment: .center)
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 private struct PermissionRow: View {
     let permission: SystemPermission
     let permissions: PermissionCenter
@@ -265,16 +323,49 @@ private struct PermissionRow: View {
                     if permission == .accessibility || permissions.requested.contains(permission) {
                         Button("重置") { permissions.resetAndRequest(permission) }
                     }
-                    Button("授权…") { permissions.request(permission) }
+                    Button("授权") { permissions.request(permission) }
                 }
             }
         } label: {
-            Label {
-                Text(permission.title)
-                Text(permission.purpose)
-            } icon: {
-                Image(systemName: permission.systemImage)
+            PermissionRowLabel(
+                title: permission.title,
+                subtitle: permission.purpose,
+                systemImage: permission.systemImage
+            )
+        }
+    }
+}
+
+private struct NotificationPermissionRow: View {
+    let notifications: AppNotificationService
+
+    var body: some View {
+        LabeledContent {
+            switch notifications.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                Label("已授权", systemImage: "checkmark.circle.fill")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.green)
+                    .help("已授权")
+            case .denied:
+                Button("前往设置") {
+                    notifications.openSystemNotificationSettings()
+                }
+            case .notDetermined:
+                Button("授权") {
+                    Task { await notifications.requestAuthorization() }
+                }
+            @unknown default:
+                Button("前往设置") {
+                    notifications.openSystemNotificationSettings()
+                }
             }
+        } label: {
+            PermissionRowLabel(
+                title: "通知",
+                subtitle: "在后台收到 Bot 回复、问卷或阻塞提醒",
+                systemImage: "bell"
+            )
         }
     }
 }
@@ -291,7 +382,7 @@ private struct ExternalAgentsForm: View {
                 ExternalAgentSection(state: state, agent: agent)
             }
             Section {
-                Button("添加 Agent…") {
+                Button("添加 Agent") {
                     let id = "agent-\(UUID().uuidString.prefix(6).lowercased())"
                     state.updateAgent(ExternalAgent(id: id, name: "新 Agent", command: [""], integration: .codex))
                 }
@@ -336,24 +427,28 @@ private struct ExternalAgentSection: View {
                 .onSubmit(save)
             TextField("配置目录", text: $configDir, prompt: Text(defaultConfigDirHint))
                 .onSubmit(save)
-            Picker("接入方式", selection: Binding(
-                get: { agent.integration },
-                set: { newValue in
-                    var updated = agent
-                    updated.integration = newValue
-                    state.updateAgent(updated)
+            if !agent.isBuiltin {
+                Picker("接入方式", selection: Binding(
+                    get: { agent.integration },
+                    set: { newValue in
+                        var updated = agent
+                        updated.integration = newValue
+                        state.updateAgent(updated)
+                    }
+                )) {
+                    ForEach(AgentIntegration.allCases) { Text($0.title).tag($0) }
                 }
-            )) {
-                ForEach(AgentIntegration.allCases) { Text($0.title).tag($0) }
             }
-            .disabled(agent.isBuiltin)
-            HStack {
-                if let builtinDefault, builtinDefault != agent {
-                    Button("恢复默认") { state.updateAgent(builtinDefault) }
-                }
-                if !agent.isBuiltin {
-                    Button("移除", role: .destructive) { state.removeAgent(agent) }
-                        .disabled(state.bots.contains { $0.agentId == agent.id })
+            let canReset = builtinDefault != nil && builtinDefault != agent
+            if canReset || !agent.isBuiltin {
+                HStack {
+                    if let builtinDefault, canReset {
+                        Button("恢复默认") { state.updateAgent(builtinDefault) }
+                    }
+                    if !agent.isBuiltin {
+                        Button("移除", role: .destructive) { state.removeAgent(agent) }
+                            .disabled(state.bots.contains { $0.agentId == agent.id })
+                    }
                 }
             }
         } header: {

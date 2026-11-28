@@ -126,12 +126,10 @@ public final class BotStore: @unchecked Sendable {
     }
 
     public func saveBots(_ bots: [Bot]) throws {
-        try bootstrap()
         try withLock { try writeJSON(bots, to: botsFileURL) }
     }
 
     public func upsertBot(_ bot: Bot) throws {
-        try bootstrap()
         try withLock {
             var bots = loadBots()
             if let idx = bots.firstIndex(where: { $0.id == bot.id }) {
@@ -187,11 +185,6 @@ public final class BotStore: @unchecked Sendable {
         loadAgents().first { $0.id == bot.agentId }
     }
 
-    public func defaultWorkspaceURL(forBotName name: String) -> URL {
-        let folder = name.agentBotSlug(fallback: "bot-\(Int(Date().timeIntervalSince1970))")
-        return botsDataDirURL.appendingPathComponent(folder, isDirectory: true)
-    }
-
     // MARK: - 共享 MCP、Skills 与设置持久化
 
     public func loadSharedMCPs() -> [SharedMCPServer] {
@@ -199,7 +192,6 @@ public final class BotStore: @unchecked Sendable {
     }
 
     public func saveSharedMCPs(_ servers: [SharedMCPServer]) throws {
-        try bootstrap()
         try writeJSON(servers, to: sharedMCPsFileURL)
     }
 
@@ -208,7 +200,6 @@ public final class BotStore: @unchecked Sendable {
     }
 
     public func saveFeatureSettings(_ settings: FeatureSettings) throws {
-        try bootstrap()
         try writeJSON(settings, to: featureSettingsFileURL)
     }
 
@@ -276,16 +267,32 @@ public final class BotStore: @unchecked Sendable {
 
         if !context.attachments.isEmpty {
             let attachmentsDir = inboxDir.appendingPathComponent("attachments", isDirectory: true)
+            let maxArchiveBytes: Int64 = 50 * 1024 * 1024
             persistedContext.attachments = try context.attachments.map { item in
-                guard item.isTemporary, fileManager.fileExists(atPath: item.pathOrURL) else {
+                let shouldArchive: Bool = {
+                    guard item.kind != .url, fileManager.fileExists(atPath: item.pathOrURL) else { return false }
+                    if item.isTemporary { return true }
+                    // 图片（如桌面截屏）同步归档副本到 inbox，避免原文件移走或删除后历史对话无法预览
+                    guard item.kind == .image else { return false }
+                    let size = (try? fileManager.attributesOfItem(atPath: item.pathOrURL)[.size] as? Int64) ?? 0
+                    return size > 0 && size <= maxArchiveBytes
+                }()
+                guard shouldArchive else {
                     persistedPathsByKey[item.id] = item.pathOrURL
                     return item
                 }
                 try fileManager.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
-                let ext = URL(fileURLWithPath: item.pathOrURL).pathExtension
-                let fileName = ext.isEmpty ? item.id : "\(item.id).\(ext)"
-                let dest = attachmentsDir.appendingPathComponent(fileName)
-                try replaceItem(at: dest, copyingFrom: URL(fileURLWithPath: item.pathOrURL))
+                let sourceURL = URL(fileURLWithPath: item.pathOrURL)
+                let originalName = sourceURL.lastPathComponent
+                let fallbackExt = sourceURL.pathExtension
+                let preferredName = originalName.isEmpty
+                    ? (fallbackExt.isEmpty ? item.id : "\(item.id).\(fallbackExt)")
+                    : originalName
+                var dest = attachmentsDir.appendingPathComponent(preferredName)
+                if fileManager.fileExists(atPath: dest.path) {
+                    dest = attachmentsDir.appendingPathComponent("\(item.id)-\(preferredName)")
+                }
+                try replaceItem(at: dest, copyingFrom: sourceURL)
                 var copied = item
                 copied.pathOrURL = dest.path
                 copied.isTemporary = false
@@ -336,7 +343,6 @@ public final class BotStore: @unchecked Sendable {
     }
 
     public func addQuestion(_ question: BotQuestion) throws {
-        try bootstrap()
         try withLock { try writeJSON(loadQuestions() + [question], to: questionsFileURL) }
     }
 
@@ -359,7 +365,6 @@ public final class BotStore: @unchecked Sendable {
     }
 
     public func upsertTask(_ task: DispatchTask) throws {
-        try bootstrap()
         try withLock {
             var tasks = loadTasks()
             if let idx = tasks.firstIndex(where: { $0.id == task.id }) {

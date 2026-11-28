@@ -1,8 +1,64 @@
 import AVFoundation
-import AVKit
 import AgentBotCore
 import AppKit
+import QuickLookUI
 import SwiftUI
+
+// MARK: - macOS 官方快速查看（QLPreviewPanel）
+
+/// 调用 macOS 系统原生 Quick Look 预览面板（带「通过“预览”打开」、标记、旋转、共享、实况文本等全部官方能力）
+@MainActor
+final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    static let shared = QuickLookPresenter()
+
+    private var previewURL: URL?
+
+    private override init() {
+        super.init()
+    }
+
+    /// 本地文件直接弹出系统 Quick Look；网页链接交由默认浏览器打开
+    func preview(url: URL) {
+        guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        previewURL = url
+        guard let panel = QLPreviewPanel.shared() else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        NSApp.activate()
+        panel.dataSource = self
+        panel.delegate = self
+        panel.makeKeyAndOrderFront(nil)
+        panel.dataSource = self
+        panel.delegate = self
+        panel.reloadData()
+    }
+
+    func attach(to panel: QLPreviewPanel) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    func detach(from panel: QLPreviewPanel) {
+        if panel.dataSource === self {
+            panel.dataSource = nil
+        }
+        if panel.delegate === self {
+            panel.delegate = nil
+        }
+    }
+
+    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        MainActor.assumeIsolated { previewURL != nil ? 1 : 0 }
+    }
+
+    nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        MainActor.assumeIsolated { previewURL as NSURL? }
+    }
+}
 
 // MARK: - 异步媒体缩略图与元数据缓存（零主线程 I/O，保障长对话滚动流畅）
 
@@ -12,6 +68,8 @@ final class MediaAssetCache {
 
     private let imageCache = NSCache<NSString, NSImage>()
     private var videoThumbnails: [String: VideoPreviewInfo] = [:]
+    private var fileSubtitleCache: [String: String] = [:]
+    private var fileIconCache: [String: NSImage] = [:]
 
     struct VideoPreviewInfo {
         let thumbnail: NSImage?
@@ -85,27 +143,36 @@ final class MediaAssetCache {
         return String(format: "%d:%02d", mins, secs)
     }
 
-    static func fileSubtitle(for url: URL) -> String {
+    func fileSubtitle(for url: URL) -> String {
+        if let cached = fileSubtitleCache[url.path] { return cached }
         let ext = url.pathExtension.uppercased()
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         let bytes = attrs?[.size] as? Int64
         let sizeText = bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        let result: String
         switch (ext.isEmpty ? nil : ext, sizeText) {
-        case let (e?, s?): return "\(e) · \(s)"
-        case let (e?, nil): return e
-        case let (nil, s?): return s
-        case (nil, nil): return "文件"
+        case let (e?, s?): result = "\(e) · \(s)"
+        case let (e?, nil): result = e
+        case let (nil, s?): result = s
+        case (nil, nil): result = "文件"
         }
+        fileSubtitleCache[url.path] = result
+        return result
+    }
+
+    func fileIcon(for path: String) -> NSImage {
+        if let cached = fileIconCache[path] { return cached }
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        fileIconCache[path] = icon
+        return icon
     }
 }
 
-// MARK: - 统一多模态附件画廊（图片、视频、音频、其他文件；用户消息与 Bot 回复共用）
+// MARK: - 统一多模态附件画廊（Bot 回复附件展示；点击一律调起 macOS 官方 Quick Look 预览）
 
 struct MediaAttachmentGallery: View {
     let items: [MediaReference]
     let alignment: HorizontalAlignment
-
-    @State private var activeLightboxItem: MediaReference?
 
     private var imageItems: [MediaReference] { items.filter { $0.kind == .image } }
     private var videoItems: [MediaReference] { items.filter { $0.kind == .video } }
@@ -113,37 +180,34 @@ struct MediaAttachmentGallery: View {
     private var fileItems: [MediaReference] { items.filter { $0.kind == .file } }
 
     var body: some View {
-        VStack(alignment: alignment, spacing: 8) {
+        VStack(alignment: alignment, spacing: DS.Spacing.md) {
             if !imageItems.isEmpty {
                 imageGrid
             }
             ForEach(videoItems) { item in
-                VideoPreviewCard(item: item) { activeLightboxItem = item }
+                VideoPreviewCard(item: item) { QuickLookPresenter.shared.preview(url: item.url) }
             }
             ForEach(audioItems) { item in
                 AudioPlayerCard(item: item)
             }
             if !fileItems.isEmpty {
-                FlowLayout(alignment: alignment, spacing: 8) {
+                FlowLayout(alignment: alignment, spacing: DS.Spacing.md) {
                     ForEach(fileItems) { item in
                         FileAttachmentCard(item: item)
                     }
                 }
             }
         }
-        .sheet(item: $activeLightboxItem) { item in
-            MediaLightboxSheet(item: item) { activeLightboxItem = nil }
-        }
     }
 
     @ViewBuilder
     private var imageGrid: some View {
         if imageItems.count == 1, let single = imageItems.first {
-            ImageThumbnailCard(item: single, compact: false) { activeLightboxItem = single }
+            ImageThumbnailCard(item: single, compact: false) { QuickLookPresenter.shared.preview(url: single.url) }
         } else {
-            FlowLayout(alignment: alignment, spacing: 6) {
+            FlowLayout(alignment: alignment, spacing: DS.Spacing.sm) {
                 ForEach(imageItems) { item in
-                    ImageThumbnailCard(item: item, compact: true) { activeLightboxItem = item }
+                    ImageThumbnailCard(item: item, compact: true) { QuickLookPresenter.shared.preview(url: item.url) }
                 }
             }
         }
@@ -160,7 +224,7 @@ private struct ImageThumbnailCard: View {
     @State private var image: NSImage?
     @State private var isHovering = false
 
-    private var cornerRadius: CGFloat { compact ? 12 : 14 }
+    private var cornerRadius: CGFloat { compact ? DS.Radius.lg : DS.Radius.xl }
 
     var body: some View {
         Button(action: onTap) {
@@ -190,18 +254,18 @@ private struct ImageThumbnailCard: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(.primary.opacity(isHovering ? 0.22 : 0.10), lineWidth: 0.75)
-            }
+            .hairlineBorder(
+                cornerRadius: cornerRadius,
+                color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
+            )
             .overlay(alignment: .bottomTrailing) {
                 if isHovering {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    Image(systemName: "arrow.up.forward.square")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(6)
                         .background(.black.opacity(0.55), in: Circle())
-                        .padding(8)
+                        .padding(DS.Spacing.md)
                 }
             }
         }
@@ -228,18 +292,17 @@ private struct ImageThumbnailCard: View {
     }
 }
 
-/// Markdown 正文内的独立图片块（支持本地文件与远程 https 图片，点击弹大图预览）
+/// Markdown 正文内的独立图片块（支持本地文件与远程 https 图片，点按交由系统默认应用打开）
 struct InlineMarkdownImageView: View {
     let alt: String
     let url: URL
 
     @State private var localImage: NSImage?
-    @State private var showLightbox = false
     @State private var isHovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { showLightbox = true } label: {
+        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+            Button { QuickLookPresenter.shared.preview(url: url) } label: {
                 Group {
                     if url.isFileURL {
                         if let localImage {
@@ -266,11 +329,11 @@ struct InlineMarkdownImageView: View {
                         }
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(.primary.opacity(isHovering ? 0.22 : 0.10), lineWidth: 0.75)
-                }
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                .hairlineBorder(
+                    cornerRadius: DS.Radius.lg,
+                    color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
+                )
             }
             .buttonStyle(.plain)
             .onHover { isHovering = $0 }
@@ -298,16 +361,10 @@ struct InlineMarkdownImageView: View {
                 localImage = await MediaAssetCache.shared.loadImage(for: url, maxPixelSize: 760)
             }
         }
-        .sheet(isPresented: $showLightbox) {
-            MediaLightboxSheet(
-                item: MediaReference(kind: .image, title: alt.isEmpty ? url.lastPathComponent : alt, url: url),
-                onClose: { showLightbox = false }
-            )
-        }
     }
 
     private var placeholder: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: DS.Spacing.sm) {
             Image(systemName: "photo")
                 .foregroundStyle(.secondary)
             Text(alt.isEmpty ? url.lastPathComponent : alt)
@@ -315,13 +372,13 @@ struct InlineMarkdownImageView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, DS.Spacing.xl)
+        .padding(.vertical, DS.Spacing.lg)
+        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
     }
 }
 
-// MARK: - 视频预览卡片（首帧缩略图 + 磨砂播放按钮 + 时长角标，点击弹出原生 AVKit 播放器）
+// MARK: - 视频预览卡片（首帧缩略图 + Liquid Glass 播放按钮 + 时长角标，点按交由系统默认播放器打开）
 
 private struct VideoPreviewCard: View {
     let item: MediaReference
@@ -329,6 +386,7 @@ private struct VideoPreviewCard: View {
 
     @State private var info: MediaAssetCache.VideoPreviewInfo?
     @State private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: onPlay) {
@@ -340,7 +398,7 @@ private struct VideoPreviewCard: View {
                         .frame(width: 264, height: 156)
                         .clipped()
                 } else {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
                         .fill(.fill.tertiary)
                         .frame(width: 264, height: 156)
                 }
@@ -356,48 +414,44 @@ private struct VideoPreviewCard: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay {
-                        Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.75)
-                    }
-                    .scaleEffect(isHovering ? 1.06 : 1.0)
-                    .animation(.snappy(duration: 0.18), value: isHovering)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .scaleEffect(isHovering && !reduceMotion ? 1.06 : 1.0)
+                    .animation(DS.Motion.resolve(DS.Motion.quick, reduceMotion: reduceMotion), value: isHovering)
 
                 VStack {
                     Spacer()
-                    HStack(spacing: 6) {
+                    HStack(spacing: DS.Spacing.sm) {
                         Image(systemName: "film")
                             .font(.caption2)
                         Text(item.title)
                             .font(.caption.weight(.medium))
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Spacer(minLength: 4)
+                        Spacer(minLength: DS.Spacing.xs)
                         if let duration = info?.durationSeconds {
                             Text(MediaAssetCache.formattedDuration(duration))
                                 .font(.caption2.monospacedDigit().weight(.medium))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
+                                .padding(.horizontal, DS.Spacing.sm)
+                                .padding(.vertical, DS.Spacing.xxs)
                                 .background(.black.opacity(0.55), in: Capsule())
                         }
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, DS.Spacing.lg)
+                    .padding(.bottom, DS.Spacing.md)
                 }
             }
             .frame(width: 264, height: 156)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.primary.opacity(isHovering ? 0.24 : 0.12), lineWidth: 0.75)
-            }
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous))
+            .hairlineBorder(
+                cornerRadius: DS.Radius.xl,
+                color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.controlBorder
+            )
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .contextMenu {
-            Button("播放视频", systemImage: "play.fill", action: onPlay)
-            Button("在默认应用中打开", systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(item.url) }
+            Button("在默认应用中打开", systemImage: "arrow.up.forward.square", action: onPlay)
             if item.url.isFileURL {
                 Button("在访达中显示", systemImage: "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting([item.url])
@@ -478,14 +532,11 @@ private struct AudioPlayerCard: View {
                 .help("在访达中显示")
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, DS.Spacing.xl)
         .padding(.vertical, 9)
         .frame(width: 272)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.primary.opacity(0.10), lineWidth: 0.75)
-        }
+        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+        .hairlineBorder(cornerRadius: DS.Radius.lg)
         .onHover { isHovering = $0 }
         .task(id: item.url) {
             let asset = AVURLAsset(url: item.url)
@@ -546,10 +597,10 @@ private struct FileAttachmentCard: View {
     var body: some View {
         HStack(spacing: 10) {
             Button {
-                NSWorkspace.shared.open(item.url)
+                QuickLookPresenter.shared.preview(url: item.url)
             } label: {
                 HStack(spacing: 10) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                    Image(nsImage: MediaAssetCache.shared.fileIcon(for: item.url.path))
                         .resizable()
                         .scaledToFit()
                         .frame(width: 30, height: 30)
@@ -560,7 +611,7 @@ private struct FileAttachmentCard: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Text(MediaAssetCache.fileSubtitle(for: item.url))
+                        Text(MediaAssetCache.shared.fileSubtitle(for: item.url))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -586,124 +637,25 @@ private struct FileAttachmentCard: View {
                 .help("在访达中显示")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.Spacing.lg)
+        .padding(.vertical, DS.Spacing.md)
         .frame(minWidth: 196, maxWidth: 272)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.primary.opacity(isHovering ? 0.20 : 0.10), lineWidth: 0.75)
-        }
+        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+        .hairlineBorder(
+            cornerRadius: DS.Radius.lg,
+            color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
+        )
         .onHover { isHovering = $0 }
         .help(item.url.path)
         .contextMenu {
-            Button("打开文件", systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(item.url) }
+            Button("快速查看", systemImage: "eye") { QuickLookPresenter.shared.preview(url: item.url) }
+            Button("在默认应用中打开", systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(item.url) }
             if item.url.isFileURL {
                 Button("在访达中显示", systemImage: "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting([item.url])
                 }
             }
             Button("拷贝路径", systemImage: "doc.on.doc") { copyToPasteboard(item.url.path) }
-        }
-    }
-}
-
-// MARK: - 原生大图 / 视频播放器 Lightbox 弹窗
-
-private struct MediaLightboxSheet: View {
-    let item: MediaReference
-    let onClose: () -> Void
-
-    @State private var fullImage: NSImage?
-    @State private var videoPlayer: AVPlayer?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text(item.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                if item.url.isFileURL {
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([item.url])
-                    } label: {
-                        Label("在访达中显示", systemImage: "folder")
-                            .font(.callout)
-                    }
-                    .buttonStyle(.borderless)
-                }
-                Button {
-                    NSWorkspace.shared.open(item.url)
-                } label: {
-                    Label("打开", systemImage: "arrow.up.forward.square")
-                        .font(.callout)
-                }
-                .buttonStyle(.borderless)
-                Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .symbolRenderingMode(.hierarchical)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .help("关闭 (Esc)")
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            ZStack {
-                Color(nsColor: .underPageBackgroundColor)
-                switch item.kind {
-                case .video:
-                    if let videoPlayer {
-                        VideoPlayer(player: videoPlayer)
-                    } else {
-                        ProgressView()
-                    }
-                default:
-                    if item.url.isFileURL {
-                        if let fullImage {
-                            Image(nsImage: fullImage)
-                                .resizable()
-                                .scaledToFit()
-                                .padding(16)
-                        } else {
-                            ProgressView()
-                        }
-                    } else {
-                        AsyncImage(url: item.url) { phase in
-                            switch phase {
-                            case .success(let img):
-                                img.resizable().scaledToFit().padding(16)
-                            case .failure:
-                                ContentUnavailableView("无法加载图片", systemImage: "photo")
-                            default:
-                                ProgressView()
-                            }
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(width: 720, height: 520)
-        .onAppear {
-            if item.kind == .video {
-                let p = AVPlayer(url: item.url)
-                videoPlayer = p
-                p.play()
-            } else if item.url.isFileURL {
-                fullImage = NSImage(contentsOfFile: item.url.path)
-            }
-        }
-        .onDisappear {
-            videoPlayer?.pause()
-            videoPlayer = nil
         }
     }
 }

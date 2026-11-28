@@ -38,8 +38,8 @@ public enum BotRuntimeState: String, Codable, Sendable {
 }
 
 /// Bot 阻塞时需要用户处理的事项（OSC 7501 blocked 的 kind 与 msg）
-public struct BotBlockedPrompt: Equatable, Sendable {
-    public enum Kind: String, Sendable {
+public struct BotBlockedPrompt: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
         /// 需要用户回答问题
         case question
         /// 需要批准某个操作
@@ -59,17 +59,57 @@ public struct BotBlockedPrompt: Equatable, Sendable {
     }
 }
 
-/// 一次状态查询的完整结果
-public struct BotRuntimeStatus: Equatable, Sendable {
+/// 一次状态查询的完整结果（直接映射 herdr-core 终端快照与 OSC 7501 字段）
+public struct BotRuntimeStatus: Codable, Equatable, Sendable {
     public var state: BotRuntimeState
     public var blocked: BotBlockedPrompt?
     /// 程序上报的一句话说明（正在做什么 / 等待什么 / 完成了什么）
     public var message: String?
+    /// 已完成的交互轮次（herdr 每次离开 working 自增）
+    public var turn: Int?
+    /// 终端 OSC 标题（如 Claude Code 自动生成的当前主题摘要）
+    public var title: String?
+    /// 当前状态开始时间（来自 herdr status_ms，跨 App 重启保持准确）
+    public var statusSince: Date?
+    /// 终端启动时间（来自 herdr created_ms）
+    public var createdAt: Date?
+    /// 程序上报的进度百分比（0..100，可选）
+    public var progress: Int?
+    /// 前台正在运行的子命令摘要（如 `swift test`、`git diff`，用于不报 OSC 7501 的 Agent 透视）
+    public var foregroundCommand: String?
+    /// 前台进程实时工作目录
+    public var foregroundCwd: String?
+    /// 终端退出码（仅 finished 状态）
+    public var exitCode: Int32?
+    /// 终端结束原因（exited / killed / holder_lost / stopped_by_restart 等）
+    public var exitReason: String?
 
-    public init(state: BotRuntimeState, blocked: BotBlockedPrompt? = nil, message: String? = nil) {
+    public init(
+        state: BotRuntimeState,
+        blocked: BotBlockedPrompt? = nil,
+        message: String? = nil,
+        turn: Int? = nil,
+        title: String? = nil,
+        statusSince: Date? = nil,
+        createdAt: Date? = nil,
+        progress: Int? = nil,
+        foregroundCommand: String? = nil,
+        foregroundCwd: String? = nil,
+        exitCode: Int32? = nil,
+        exitReason: String? = nil
+    ) {
         self.state = state
         self.blocked = blocked
         self.message = message
+        self.turn = turn
+        self.title = title
+        self.statusSince = statusSince
+        self.createdAt = createdAt
+        self.progress = progress
+        self.foregroundCommand = foregroundCommand
+        self.foregroundCwd = foregroundCwd
+        self.exitCode = exitCode
+        self.exitReason = exitReason
     }
 
     public static let offline = BotRuntimeStatus(state: .offline)
@@ -136,8 +176,15 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var isLead: Bool
     /// Agent 会话里是否已有对话（决定启动时是否恢复上次会话）
     public var hasConversation: Bool
+    /// 当前外部 Agent 会话 ID（重置上下文后轮换为新 UUID，避免 Claude Code `--session-id` 复用旧上下文）
+    public var sessionId: String?
     /// 该 Bot 专属的全局唤起快捷键（为空时不绑定，按下直接切换该 Bot 独立窗口）
     public var hotKey: HotKeyCombo?
+
+    /// 传给外部 Agent 的有效会话 UUID（旧记录未设置时兼容沿用 Bot.id）
+    public var effectiveSessionId: String {
+        sessionId ?? id
+    }
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -153,6 +200,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         avatar: String? = nil,
         isLead: Bool = false,
         hasConversation: Bool = false,
+        sessionId: String? = nil,
         hotKey: HotKeyCombo? = nil
     ) {
         self.id = id
@@ -169,6 +217,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.avatar = avatar
         self.isLead = isLead
         self.hasConversation = hasConversation
+        self.sessionId = sessionId
         self.hotKey = hotKey
     }
 }

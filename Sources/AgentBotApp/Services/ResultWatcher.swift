@@ -15,13 +15,16 @@ final class ResultWatcher {
     private var watchStartedAt: [String: Date] = [:]
     private var onResultReady: ((DispatchTask, String) -> Void)?
     private var onTimeout: ((DispatchTask) -> Void)?
+    private var isStillActive: ((DispatchTask) -> Bool)?
 
     func start(
         onResultReady: @escaping (DispatchTask, String) -> Void,
-        onTimeout: @escaping (DispatchTask) -> Void
+        onTimeout: @escaping (DispatchTask) -> Void,
+        isStillActive: ((DispatchTask) -> Bool)? = nil
     ) {
         self.onResultReady = onResultReady
         self.onTimeout = onTimeout
+        self.isStillActive = isStillActive
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Self.pollIntervalSeconds, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -33,6 +36,11 @@ final class ResultWatcher {
     func watch(_ task: DispatchTask, since start: Date? = nil) {
         watchedTasks[task.id] = task
         watchStartedAt[task.id] = start ?? task.createdAt
+    }
+
+    /// 启动恢复时立刻检查一次磁盘上已落盘的结果（无需等待首个轮询周期）
+    func checkNow() {
+        checkResults()
     }
 
     func stopWatching(taskId: String) {
@@ -54,6 +62,8 @@ final class ResultWatcher {
                 }
             }
             if now.timeIntervalSince(watchStartedAt[taskId] ?? task.createdAt) > Self.resultTimeoutSeconds {
+                // Bot 或其编码子 Agent 仍在活跃工作时继续等待，避免误判长编码任务超时
+                if isStillActive?(task) == true { continue }
                 stopWatching(taskId: taskId)
                 onTimeout?(task)
             }

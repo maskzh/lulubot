@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 import SwiftUI
 
 /// 统一管理所有窗口的 macOS 27 原生工具栏与浮动层级配置（一处定义，彻底杜绝红绿灯位置与顶栏高度不一致）
@@ -35,6 +36,7 @@ enum WindowChrome {
 @MainActor
 final class ManagedWindow<Content: View> {
     private let toolbarIdentifier: String
+    private let frameAutosaveName: String?
     private let styleMask: NSWindow.StyleMask
     private let hideTitle: Bool
     private let minSize: NSSize
@@ -45,12 +47,14 @@ final class ManagedWindow<Content: View> {
 
     init(
         toolbarIdentifier: String,
+        frameAutosaveName: String? = nil,
         styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
         hideTitle: Bool = false,
         minSize: NSSize,
         initialSize: NSSize
     ) {
         self.toolbarIdentifier = toolbarIdentifier
+        self.frameAutosaveName = frameAutosaveName
         self.styleMask = styleMask
         self.hideTitle = hideTitle
         self.minSize = minSize
@@ -78,7 +82,13 @@ final class ManagedWindow<Content: View> {
             minSize: minSize,
             initialSize: initialSize
         )
-        window.center()
+        if let frameAutosaveName {
+            let restored = window.setFrameUsingName(frameAutosaveName)
+            window.setFrameAutosaveName(frameAutosaveName)
+            if !restored { window.center() }
+        } else {
+            window.center()
+        }
         self.hosting = controller
         self.window = window
 
@@ -94,15 +104,19 @@ final class ManagedWindow<Content: View> {
 /// 不抢夺外部应用焦点的原生浮动聊天窗口（复用于主聊天窗口与 Bot 独立窗口）
 final class FloatingPanel: NSPanel {
     /// 主窗口首次打开的尺寸（99pt 头像栏 + 对话区）
-    static let defaultSize = NSSize(width: 720, height: 600)
+    static var defaultSize: NSSize { WindowLayout.mainDefaultSize }
     /// 主窗口最小尺寸
-    static let defaultMinSize = NSSize(width: 520, height: 420)
+    static var defaultMinSize: NSSize { WindowLayout.mainMinSize }
     /// Bot 独立窗口首次打开的尺寸（无左侧栏）
-    static let standaloneDefaultSize = NSSize(width: 620, height: 560)
+    static var standaloneDefaultSize: NSSize { WindowLayout.standaloneDefaultSize }
     /// Bot 独立窗口最小尺寸
-    static let standaloneMinSize = NSSize(width: 440, height: 400)
+    static var standaloneMinSize: NSSize { WindowLayout.standaloneMinSize }
     /// 首次打开时窗口顶部距屏幕顶部的比例
     private static let topOffsetRatio: CGFloat = 0.14
+    /// 普通窗口：留在所在桌面空间，仅在快捷键主动唤起时移至当前 Space
+    private static let normalCollectionBehavior: NSWindow.CollectionBehavior = [.moveToActiveSpace, .managed, .fullScreenAuxiliary]
+    /// 独立窗口置顶态：悬浮置顶并跟随所有 Space
+    private static let pinnedCollectionBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .managed, .fullScreenAuxiliary]
 
     var onEscape: (() -> Void)?
     private var hasPositioned = false
@@ -111,6 +125,7 @@ final class FloatingPanel: NSPanel {
     init<Content: View>(
         rootView: Content,
         toolbarIdentifier: String = "AgentBotChatToolbar",
+        frameAutosaveName: String? = nil,
         initialSize: NSSize = FloatingPanel.defaultSize,
         minSize: NSSize = FloatingPanel.defaultMinSize
     ) {
@@ -121,8 +136,8 @@ final class FloatingPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
-        // 显式指定 .managed 覆盖 NSPanel 默认的 .transient，防止三指上滑进入调度中心（Mission Control）时窗口隐藏
-        collectionBehavior = [.canJoinAllSpaces, .managed, .fullScreenAuxiliary]
+        // 默认不带 .canJoinAllSpaces，避免窗口常驻所有桌面；显式 .managed 保证调度中心正常显示
+        collectionBehavior = Self.normalCollectionBehavior
         // 遵循 macOS 原生窗口表面与系统外观/液态玻璃/降低透明度设置
         isMovableByWindowBackground = true
         hasShadow = true
@@ -138,16 +153,23 @@ final class FloatingPanel: NSPanel {
             minSize: minSize,
             initialSize: initialSize
         )
+        if let frameAutosaveName {
+            if setFrameUsingName(frameAutosaveName) {
+                hasPositioned = true
+            }
+            setFrameAutosaveName(frameAutosaveName)
+        }
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    /// 独立窗口置顶开关：置顶时使用 `.floating` 层级，取消置顶恢复普通 `.normal` 层级
+    /// 独立窗口置顶开关：置顶时使用 `.floating` 层级并跟随所有 Space，取消置顶恢复普通层级与单 Space
     var isPinned: Bool {
         get { level == .floating }
         set {
             level = newValue ? .floating : .normal
+            collectionBehavior = newValue ? Self.pinnedCollectionBehavior : Self.normalCollectionBehavior
             if newValue, isVisible {
                 orderFrontRegardless()
             }
@@ -156,6 +178,22 @@ final class FloatingPanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        true
+    }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            QuickLookPresenter.shared.attach(to: panel)
+        }
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            QuickLookPresenter.shared.detach(from: panel)
+        }
     }
 
     func orderFrontCentered(cascadeIndex: Int = 0) {
