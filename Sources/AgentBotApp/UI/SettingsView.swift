@@ -108,7 +108,7 @@ struct SettingsView: View {
             } header: {
                 Text("系统权限")
             } footer: {
-                Text("如果系统设置中已打开开关但这里仍显示未授权，点按「重置」后重新打开开关。")
+                Text("若系统设置中已开启仍显示未授权，点按「重置」后重新开启。")
             }
         }
         .formStyle(.grouped)
@@ -120,46 +120,46 @@ struct SettingsView: View {
         let f = state.effectiveFeatures
         return Form {
             Section("核心上下文") {
-                featureToggle("框选截图", "交互式框选屏幕区域，截图直接交给 Agent", \.enableScreenshot, f.screenshot)
-                featureToggle("读取剪贴板", "读取剪贴板文字、图片或文件（支持 ⌘V 与 @剪贴板）", \.enableAttachments, f.attachments)
-                featureToggle("读取选中文字", "唤起时或通过 @选中文本 读取前台 App 选中的文字", \.enableSelectionCapture, f.selectionCapture)
-                featureToggle("无感 ⌘C 选区回退", "Electron / WebView 不暴露选区时用剪贴板快照兜底", \.enableClipboardFallback, f.clipboardFallback)
+                featureToggle("框选截图", "框选屏幕区域并交给 Agent", \.enableScreenshot, f.screenshot)
+                featureToggle("读取剪贴板", "读取剪贴板文字、图片或文件", \.enableAttachments, f.attachments)
+                featureToggle("读取选中文字", "自动读取前台应用选中的文字", \.enableSelectionCapture, f.selectionCapture)
+                featureToggle("无感 ⌘C 选区回退", "应用未暴露选区时通过剪贴板快照兜底", \.enableClipboardFallback, f.clipboardFallback)
             }
 
             Section {
                 onDemandCapabilityToggle(
                     "Apple 提醒事项",
                     subtitle: f.reminders.isAvailable
-                        ? "允许 Bot 查看、新建和完成提醒事项，并支持 @待办提醒"
-                        : "未授权，开启后首次调用将按需弹窗请求「提醒事项」权限",
+                        ? "查看、新建与完成提醒事项，支持 @待办提醒"
+                        : "首次使用时将请求「提醒事项」权限",
                     keyPath: \.enableReminders
                 )
                 onDemandCapabilityToggle(
                     "Apple 日历",
                     subtitle: f.calendar.isAvailable
-                        ? "允许 Bot 查询和创建日程安排，并支持 @近期日程"
-                        : "未授权，开启后首次调用将按需弹窗请求「日历」权限",
+                        ? "查询与创建日程安排，支持 @近期日程"
+                        : "首次使用时将请求「日历」权限",
                     keyPath: \.enableCalendar
                 )
                 onDemandCapabilityToggle(
                     "Apple 备忘录",
-                    subtitle: "允许 Bot 搜索和新建 Apple 备忘录（首次调用请求自动化权限）",
+                    subtitle: "搜索与新建备忘录",
                     keyPath: \.enableNotes
                 )
                 onDemandCapabilityToggle(
                     "Apple 快捷指令",
-                    subtitle: "允许 Bot 列出并运行本机「快捷指令」",
+                    subtitle: "列出并运行本机快捷指令",
                     keyPath: \.enableShortcuts
                 )
                 onDemandCapabilityToggle(
                     "系统通知与控制",
-                    subtitle: "允许 Bot 发送 macOS 系统通知、读写剪贴板以及打开应用或链接",
+                    subtitle: "系统通知、剪贴板读写与打开应用或链接",
                     keyPath: \.enableSystemControl
                 )
             } header: {
                 Text("Mac 与 Apple 工具")
             } footer: {
-                Text("所有 Mac 工具通过内置 agentbot MCP 提供给 Bot，也支持通过 URL Scheme（agentbot://）从快捷指令或其他应用唤起。")
+                Text("通过内置 MCP 提供给 Bot，同时支持 agentbot:// 链接唤起。")
             }
         }
         .formStyle(.grouped)
@@ -286,7 +286,7 @@ private struct ExternalAgentsForm: View {
                     state.updateAgent(ExternalAgent(id: id, name: "新 Agent", command: [""], integration: .codex))
                 }
             } footer: {
-                Text("Agent 在 herdr 终端中常驻运行。会话状态（处理中、等待你回答或授权）由 Agent 自己通过 OSC 7501 上报给 herdr；不上报的 Agent 只显示「运行中」。")
+                Text("Agent 在终端中常驻运行，状态通过 OSC 7501 实时同步。")
             }
         }
         .formStyle(.grouped)
@@ -355,7 +355,7 @@ private struct ExternalAgentSection: View {
                     .foregroundStyle(agent.isInstalled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
             }
         } footer: {
-            Text("命令中的 {bot_id} 会替换为 Bot 的 ID。配置目录留空时使用 Agent 的默认位置\(agent.integration == .claudeCode ? "（指定后通过 CLAUDE_CONFIG_DIR 传入）" : agent.integration == .codex ? "（指定后通过 CODEX_HOME 传入）" : "")。")
+            Text("命令中的 {bot_id} 会替换为 Bot ID；配置目录留空则使用默认路径。")
         }
         .onAppear(perform: load)
         .onChange(of: agent) { load() }

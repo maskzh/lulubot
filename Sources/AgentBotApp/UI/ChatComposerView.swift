@@ -2,7 +2,7 @@ import AppKit
 import AgentBotCore
 import SwiftUI
 
-/// 底部输入区：限制最宽宽度并居中，采用标准原生 Liquid Glass「+」（仿 Apple Messages 向上展开菜单）与垂直居中的玻璃发送按钮
+/// 底部输入区：全部 `@` 上下文、附件、工具、技能与 Bot 均以原子化微胶囊直接内联在输入框中，零割裂
 struct ChatComposerView: View {
     @Bindable var state: AppState
     let bot: Bot?
@@ -14,7 +14,7 @@ struct ChatComposerView: View {
     static let fieldHeight: CGFloat = 36
     /// 输入框圆角（单行时为胶囊）
     private static let fieldRadius: CGFloat = fieldHeight / 2
-    /// 文本区单行高度（与 ChatComposerTextView.minHeight 一致，上下各留 5pt 居中）
+    /// 文本区单行最小高度（上下各留 5pt 居中）
     private static let textMinHeight: CGFloat = 26
 
     @State private var textHeight: CGFloat = textMinHeight
@@ -22,26 +22,19 @@ struct ChatComposerView: View {
     @State private var isHoveringAddArea = false
     @State private var addMenuDismissMonitor: Any?
     @State private var mentionSelectedIndex = 0
-    @State private var suppressedMentionText: String?
+    @State private var suppressedMentionKey: String?
 
-    private var draftText: String {
-        state.draftText(for: bot?.id)
+    private var currentDraft: ComposerDraft {
+        state.draft(for: bot?.id)
     }
 
-    private var draftBinding: Binding<String> {
-        Binding(
-            get: { state.draftText(for: bot?.id) },
-            set: { state.setDraftText($0, for: bot?.id) }
-        )
-    }
-
-    private var contextEnvelope: ContextEnvelope {
-        state.contextEnvelope(for: bot?.id)
+    private var draftPlainKey: String {
+        currentDraft.segments.plainText
     }
 
     private var activeMentionMatch: (range: Range<String.Index>, query: String)? {
-        guard suppressedMentionText != draftText else { return nil }
-        return MentionParser.activeQuery(in: draftText)
+        guard suppressedMentionKey != draftPlainKey else { return nil }
+        return currentDraft.activeMentionQuery
     }
 
     private var filteredMentions: [MentionItem] {
@@ -51,13 +44,12 @@ struct ChatComposerView: View {
 
     private var pendingTask: DispatchTask? {
         guard let bot else { return nil }
-        return state.tasks.first { $0.botId == bot.id && $0.status.isPending }
+        return state.tasks(for: bot.id).last(where: { $0.status.isPending })
     }
 
     private var canSubmit: Bool {
         guard bot != nil, !state.isDispatching else { return false }
-        return !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || contextEnvelope.hasPayload
+        return currentDraft.segments.hasContent || state.contextEnvelope(for: bot?.id).hasPayload
     }
 
     var body: some View {
@@ -81,8 +73,17 @@ struct ChatComposerView: View {
                     .glassEffect(.regular, in: .capsule)
             }
 
-            if hasPendingContext {
-                pendingContextRow
+            // 仅异步采集耗时较长时显示轻量提示，所有已采集上下文与工具全部直接内联在输入框中
+            if state.isCapturingContext || state.isCapturingScreenshot {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(state.isCapturingScreenshot ? "正在框选截图…" : "正在读取选中的文字…")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .glassEffect(.regular, in: .capsule)
             }
 
             GlassEffectContainer(spacing: 8) {
@@ -131,8 +132,8 @@ struct ChatComposerView: View {
         .padding(.top, 6)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity)
-        .onChange(of: draftText) { _, newValue in
-            if suppressedMentionText != newValue { suppressedMentionText = nil }
+        .onChange(of: draftPlainKey) { _, newValue in
+            if suppressedMentionKey != newValue { suppressedMentionKey = nil }
             mentionSelectedIndex = 0
         }
         .onChange(of: isAddMenuPresented) { _, open in
@@ -195,19 +196,21 @@ struct ChatComposerView: View {
     private var field: some View {
         HStack(alignment: .bottom, spacing: 6) {
             ChatComposerTextView(
-                text: draftBinding,
+                draft: currentDraft,
                 measuredHeight: $textHeight,
                 placeholder: bot.map { "发消息给 \($0.name)" } ?? "请先新建 Bot",
                 focusRevision: state.focusRevision(for: bot?.id),
                 isMentionMenuOpen: activeMentionMatch != nil,
-                mentionNames: state.knownMentionNames,
+                onSegmentsChanged: { segments in
+                    state.syncDraftFromEditor(segments, for: bot?.id)
+                },
                 onSubmit: submit,
                 onMentionMoveUp: { shiftMention(-1) },
                 onMentionMoveDown: { shiftMention(1) },
                 onMentionConfirm: {
                     if !filteredMentions.isEmpty { applyMention(filteredMentions[clampedMentionIndex]) }
                 },
-                onMentionDismiss: { suppressedMentionText = draftText },
+                onMentionDismiss: { suppressedMentionKey = draftPlainKey },
                 onPasteMediaFromClipboard: { state.attachFromClipboard(for: bot?.id, includePlainText: false) }
             )
             .frame(height: max(textHeight, Self.textMinHeight))
@@ -235,7 +238,7 @@ struct ChatComposerView: View {
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .controlSize(.regular)
-            .help("停止等待回复")
+            .help("停止")
         } else if canSubmit {
             Button(action: submit) {
                 Image(systemName: "arrow.up")
@@ -260,47 +263,6 @@ struct ChatComposerView: View {
         }
     }
 
-    // MARK: - 待发送上下文
-
-    private var hasPendingContext: Bool {
-        contextEnvelope.hasPayload
-            || state.isCapturingContext
-            || state.isCapturingScreenshot
-    }
-
-    private var pendingContextRow: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                if state.isCapturingContext || state.isCapturingScreenshot {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text(state.isCapturingScreenshot ? "正在框选截图…" : "正在读取选中的文字…")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 24)
-                    .glassEffect(.regular, in: .capsule)
-                }
-                ForEach(contextEnvelope.chips) { chip in
-                    PendingContextChip(chip: chip) { remove(chip) }
-                }
-            }
-            .padding(.horizontal, 1)
-        }
-        .scrollIndicators(.hidden)
-    }
-
-    private func remove(_ chip: ContextChip) {
-        state.updateContext(for: bot?.id) { env in
-            switch chip.id {
-            case "selection": env.clearSelection()
-            case "screenshot": env.clearScreenshot()
-            default: env.attachments.removeAll { $0.id == chip.id }
-            }
-        }
-    }
-
     // MARK: - `@` 菜单
 
     private var clampedMentionIndex: Int {
@@ -315,23 +277,15 @@ struct ChatComposerView: View {
     }
 
     private func insertAtTrigger() {
-        var current = draftText
-        let needsSpace = !current.isEmpty && !current.hasSuffix(" ") && !current.hasSuffix("\n")
-        current += needsSpace ? " @" : "@"
-        state.setDraftText(current, for: bot?.id)
-        suppressedMentionText = nil
+        state.appendTextTrigger("@", for: bot?.id)
+        suppressedMentionKey = nil
         state.bumpFocus(for: bot?.id)
     }
 
     private func applyMention(_ item: MentionItem) {
-        let match = activeMentionMatch
         mentionSelectedIndex = 0
-        var current = draftText
         if let action = item.contextAction {
-            if let match {
-                current.removeSubrange(match.range)
-                state.setDraftText(current, for: bot?.id)
-            }
+            state.removeActiveMentionQuery(for: bot?.id)
             switch action {
             case .regionScreenshot: onRegionScreenshot()
             case .clipboard: state.attachFromClipboard(for: bot?.id, includePlainText: true)
@@ -340,14 +294,7 @@ struct ChatComposerView: View {
             case .calendarToday: state.attachUpcomingCalendarEvents(for: bot?.id)
             }
         } else {
-            let token = "@\(item.referenceName ?? item.title) "
-            if let match {
-                current.replaceSubrange(match.range, with: token)
-            } else {
-                let needsSpace = !current.isEmpty && !current.hasSuffix(" ") && !current.hasSuffix("\n")
-                current += (needsSpace ? " " : "") + token
-            }
-            state.setDraftText(current, for: bot?.id)
+            state.insertInlineToken(InlineToken.fromMention(item), replacingActiveQuery: true, for: bot?.id)
         }
         state.bumpFocus(for: bot?.id)
     }
@@ -419,31 +366,6 @@ private struct AddContextMenuRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
-    }
-}
-
-/// 待发送上下文标签（可移除）
-private struct PendingContextChip: View {
-    let chip: ContextChip
-    let onRemove: () -> Void
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Label(chip.title, systemImage: chip.symbol)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 200)
-            Button("移除", systemImage: "xmark.circle.fill", action: onRemove)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
-                .foregroundStyle(.tertiary)
-        }
-        .font(.caption)
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .frame(height: 24)
-        .glassEffect(.regular, in: .capsule)
-        .help(chip.detail ?? chip.title)
     }
 }
 

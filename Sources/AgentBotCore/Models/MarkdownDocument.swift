@@ -11,6 +11,11 @@ public enum MarkdownColumnAlignment: Equatable, Sendable {
 public struct MarkdownListItem: Equatable, Sendable {
     public var checkbox: Bool?
     public var blocks: [MarkdownBlock]
+
+    public init(checkbox: Bool? = nil, blocks: [MarkdownBlock]) {
+        self.checkbox = checkbox
+        self.blocks = blocks
+    }
 }
 
 /// Markdown 块级结构，行内样式（加粗、代码、链接等）保留在 AttributedString 中

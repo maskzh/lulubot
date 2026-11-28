@@ -198,6 +198,59 @@ struct AgentBotCoreTests {
         #expect(output == "- [ ] 买菜")
     }
 
+    @Test("MessageSegment 与 InlineToken 持久化并自动重映射临时附件路径")
+    func inlineTokenPersistenceAndPathRemapping() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agentbot-segments-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = BotStore(rootURL: dir)
+        try store.bootstrap()
+        let bot = Bot(name: "Tester", agentId: "claude-code", workspacePath: dir.appendingPathComponent("bot").path)
+        try store.upsertBot(bot)
+
+        let tempShot = dir.appendingPathComponent("temp-shot.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: tempShot)
+
+        let shotToken = InlineToken(
+            kind: .screenshot,
+            title: "框选截图",
+            symbol: "crop",
+            openPathOrURL: tempShot.path,
+            contextKey: "screenshot"
+        )
+        let toolToken = InlineToken(
+            kind: .tool,
+            title: "memory",
+            symbol: "wrench.and.screwdriver",
+            referenceName: "memory"
+        )
+        let segments: [MessageSegment] = [
+            .text("帮我看看 "),
+            .token(shotToken),
+            .text(" 并用 "),
+            .token(toolToken),
+            .text(" 记录")
+        ]
+        #expect(segments.plainText == "帮我看看 @框选截图 并用 @memory 记录")
+
+        let task = try store.writeInboxBundle(
+            for: bot,
+            prompt: "[使用工具 memory] \(segments.plainText)",
+            displayPrompt: segments.plainText,
+            segments: segments,
+            context: ContextEnvelope(screenshotTempPath: tempShot.path)
+        )
+
+        let reloaded = store.loadTasks().first { $0.id == task.id }
+        let savedTokens = reloaded?.segments?.inlineTokens ?? []
+        #expect(savedTokens.count == 2)
+        // 临时截图路径应已重映射为 inbox 目录下的持久化文件
+        #expect(savedTokens.first?.openPathOrURL?.hasSuffix("/screenshot.png") == true)
+        #expect(savedTokens.first?.openPathOrURL != tempShot.path)
+        #expect(savedTokens.last?.referenceName == "memory")
+    }
+
     @Test("ProcessRunner 在大输出下不死锁且超时后自动终止")
     func processRunnerDrainsAndTimesOut() throws {
         let output = try ProcessRunner.run(

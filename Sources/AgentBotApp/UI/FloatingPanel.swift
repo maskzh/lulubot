@@ -120,7 +120,8 @@ final class FloatingPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // 显式指定 .managed 覆盖 NSPanel 默认的 .transient，防止三指上滑进入调度中心（Mission Control）时窗口隐藏
+        collectionBehavior = [.canJoinAllSpaces, .managed, .fullScreenAuxiliary]
         // 遵循 macOS 原生窗口表面与系统外观/液态玻璃/降低透明度设置
         isMovableByWindowBackground = true
         hasShadow = true

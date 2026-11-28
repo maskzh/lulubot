@@ -2,7 +2,10 @@ import AppKit
 import AgentBotCore
 import SwiftUI
 
-/// 对话记录：用户消息为气泡，Bot 回复为全宽 Markdown 文档
+/// 高性能对话记录：
+/// - 分窗渲染（默认最近 20 轮，顶部按需加载更早消息），兼顾 0px 锚点零抖动与长对话帧率
+/// - 已完成历史轮次通过 `CompletedTurnView` 完全脱离 `AppState` 依赖并实现 `Equatable`，打字/思考时零重排
+/// - 用户气泡内联渲染原子化 `@` 胶囊（原生 `TextRenderer` GPU 绘制），支持点击打开原文件或预览详情
 struct ChatTranscriptView: View {
     @Bindable var state: AppState
     let bot: Bot
@@ -10,52 +13,95 @@ struct ChatTranscriptView: View {
 
     /// 对话内容的最大阅读宽度
     static let readableWidth: CGFloat = 720
+    /// 首次渲染默认展示的最近对话轮数（超出部分通过顶部按钮按需展开）
+    private static let initialVisibleTurnLimit = 20
     /// 距离底部超过该距离时显示「回到底部」按钮
     private static let jumpButtonThreshold: CGFloat = 120
     private static let bottomAnchorId = "chat-transcript-bottom"
 
+    @State private var visibleTurnLimit = initialVisibleTurnLimit
     @State private var isAwayFromBottom = false
     @State private var hasAppeared = false
 
-    private var tasks: [DispatchTask] { state.tasks(for: bot.id) }
-    private var rows: [(task: DispatchTask, previous: DispatchTask?)] {
-        let tasks = tasks
-        return tasks.indices.map { (tasks[$0], $0 > 0 ? tasks[$0 - 1] : nil) }
+    private var allTasks: [DispatchTask] { state.tasks(for: bot.id) }
+    private var visibleTasks: [DispatchTask] {
+        if allTasks.count <= visibleTurnLimit { return allTasks }
+        return Array(allTasks.suffix(visibleTurnLimit))
     }
-    private var lastCompletedId: String? { tasks.last { $0.status == .completed }?.id }
+    private var hiddenCount: Int {
+        max(0, allTasks.count - visibleTasks.count)
+    }
+    private var lastCompletedId: String? {
+        visibleTasks.last { $0.status == .completed }?.id
+    }
 
     var body: some View {
-        if tasks.isEmpty {
+        let displayed = visibleTasks
+        if displayed.isEmpty {
             emptyState
         } else {
+            let latestDoneId = lastCompletedId
+            let knownNames = state.knownMentionNames
             ScrollViewReader { proxy in
                 ScrollView {
-                    // 不用 LazyVStack：避免按估算高度布局再修正导致的首次渲染跳动
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows, id: \.task.id) { row in
-                            let task = row.task
-                            if row.previous.map({ task.createdAt.timeIntervalSince($0.createdAt) > ChatTimeFormat.separatorGap }) ?? true {
+                        if hiddenCount > 0 {
+                            Button {
+                                visibleTurnLimit += Self.initialVisibleTurnLimit
+                            } label: {
+                                Label("加载更早的 \(hiddenCount) 条消息", systemImage: "clock.arrow.circlepath")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 5)
+                                    .background(.fill.tertiary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 14)
+                        }
+
+                        ForEach(displayed.indices, id: \.self) { index in
+                            let task = displayed[index]
+                            let previous = index > 0 ? displayed[index - 1] : nil
+                            if previous.map({ task.createdAt.timeIntervalSince($0.createdAt) > ChatTimeFormat.separatorGap }) ?? true {
                                 Text(ChatTimeFormat.separator(task.createdAt))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity)
-                                    .padding(.top, row.previous == nil ? 4 : 8)
+                                    .padding(.top, previous == nil ? 4 : 8)
                                     .padding(.bottom, 12)
                             }
-                            ChatTurnView(
-                                state: state,
-                                task: task,
-                                context: state.context(for: task),
-                                isLatest: task.id == lastCompletedId,
-                                onPasteBack: onPasteBack
-                            )
-                            .padding(.bottom, 20)
+                            if task.status.isPending {
+                                PendingTurnView(
+                                    state: state,
+                                    bot: bot,
+                                    task: task,
+                                    legacyContext: state.context(for: task),
+                                    mentionNames: knownNames
+                                )
+                                .id(task.id)
+                                .padding(.bottom, 20)
+                            } else {
+                                CompletedTurnView(
+                                    task: task,
+                                    legacyContext: state.context(for: task),
+                                    mentionNames: knownNames,
+                                    isLatest: task.id == latestDoneId,
+                                    onPasteBack: onPasteBack,
+                                    onRetry: { state.retryTask(task) }
+                                )
+                                .equatable()
+                                .id(task.id)
+                                .padding(.bottom, 20)
+                            }
                         }
+
                         ForEach(state.pendingQuestions(for: bot)) { question in
                             QuestionCard(state: state, bot: bot, question: question)
                                 .padding(.bottom, 20)
                         }
-                        if !(tasks.last?.status.isPending ?? false), state.status(of: bot).state == .blocked {
+                        if !(displayed.last?.status.isPending ?? false), state.status(of: bot).state == .blocked {
                             BlockedPromptCard(state: state, bot: bot, prompt: state.status(of: bot).blocked)
                                 .padding(.bottom, 20)
                         }
@@ -82,16 +128,17 @@ struct ChatTranscriptView: View {
                     DispatchQueue.main.async { hasAppeared = true }
                 }
                 .onChange(of: bot.id) { _, _ in
+                    visibleTurnLimit = Self.initialVisibleTurnLimit
                     isAwayFromBottom = false
                     proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
                 }
-                .onChange(of: tasks.last?.id) { _, _ in
+                .onChange(of: displayed.last?.id) { _, _ in
                     guard hasAppeared else { return }
                     withAnimation(.snappy(duration: 0.22)) {
                         proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
                     }
                 }
-                .onChange(of: tasks.last?.status) { _, _ in
+                .onChange(of: displayed.last?.status) { _, _ in
                     guard hasAppeared, !isAwayFromBottom else { return }
                     withAnimation(.snappy(duration: 0.22)) {
                         proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
@@ -125,81 +172,274 @@ struct ChatTranscriptView: View {
                     .font(.title2.weight(.semibold))
             }
         } description: {
-            Text(bot.summary ?? "按 ↩ 发送，⇧↩ 换行。输入 @ 可附上框选截图、剪贴板或选中的文字。")
+            Text(bot.summary ?? "输入消息开始对话，按 @ 可调用工具与上下文")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-/// 一轮对话：用户消息 + Bot 回复
-private struct ChatTurnView: View {
+/// 进行中的对话轮次（仅此轮次观察实时状态）
+private struct PendingTurnView: View {
     @Bindable var state: AppState
+    let bot: Bot
     let task: DispatchTask
-    let context: ContextEnvelope?
-    let isLatest: Bool
-    let onPasteBack: (String) -> Void
+    let legacyContext: ContextEnvelope?
+    let mentionNames: [String]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             UserMessageView(
                 prompt: task.userFacingPrompt,
-                context: context,
-                mentionNames: state.knownMentionNames,
+                segments: task.segments,
+                legacyContext: legacyContext,
+                mentionNames: mentionNames,
                 date: task.createdAt
             )
             .equatable()
-            AssistantMessageView(state: state, task: task, isLatest: isLatest, onPasteBack: onPasteBack)
+            AssistantThinkingView(
+                state: state,
+                bot: bot,
+                startedAt: task.createdAt
+            )
         }
     }
 }
 
-// MARK: - 用户消息
+/// 已完结的历史轮次（完全不持有 AppState，Equatable 隔离实现打字/状态刷新零重排）
+private struct CompletedTurnView: View, Equatable {
+    let task: DispatchTask
+    let legacyContext: ContextEnvelope?
+    let mentionNames: [String]
+    let isLatest: Bool
+    let onPasteBack: (String) -> Void
+    let onRetry: () -> Void
+
+    nonisolated static func == (lhs: CompletedTurnView, rhs: CompletedTurnView) -> Bool {
+        lhs.task == rhs.task
+            && lhs.legacyContext == rhs.legacyContext
+            && lhs.isLatest == rhs.isLatest
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            UserMessageView(
+                prompt: task.userFacingPrompt,
+                segments: task.segments,
+                legacyContext: legacyContext,
+                mentionNames: mentionNames,
+                date: task.createdAt
+            )
+            .equatable()
+
+            switch task.status {
+            case .completed:
+                CompletedReplyView(
+                    text: task.resultSummary ?? "",
+                    date: task.completedAt ?? task.createdAt,
+                    isLatest: isLatest,
+                    onPasteBack: onPasteBack
+                )
+                .equatable()
+            case .failed:
+                ReplyNoticeView(
+                    symbol: "exclamationmark.triangle.fill",
+                    tint: .red,
+                    message: task.errorMessage ?? "投递失败",
+                    onRetry: onRetry
+                )
+            case .cancelled:
+                ReplyNoticeView(
+                    symbol: "stop.circle",
+                    tint: .secondary,
+                    message: "已停止等待，可在终端中继续查看。",
+                    onRetry: onRetry
+                )
+            case .queued, .running:
+                EmptyView()
+            }
+        }
+    }
+}
+
+// MARK: - 用户消息（一体化内联微胶囊 + 点击打开/预览）
+
+/// 标记已发送气泡内同一内联胶囊的连续文本/图标 run，供 GPU `TextRenderer` 绘制统一圆角胶囊
+private struct SentInlinePillAttribute: TextAttribute {
+    let tokenId: String
+}
+
+/// 原生 SwiftUI GPU `TextRenderer`：为同一 `SentInlinePillAttribute` 分组绘制统一半透明白色圆角微胶囊
+private struct SentInlinePillTextRenderer: TextRenderer {
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        for line in layout {
+            let runs = Array(line)
+            var index = 0
+            while index < runs.count {
+                if let attr = runs[index][SentInlinePillAttribute.self] {
+                    var rect = runs[index].typographicBounds.rect
+                    var end = index + 1
+                    while end < runs.count, runs[end][SentInlinePillAttribute.self]?.tokenId == attr.tokenId {
+                        rect = rect.union(runs[end].typographicBounds.rect)
+                        end += 1
+                    }
+                    let pillRect = rect.insetBy(dx: -2, dy: -1.5)
+                    let capsule = Capsule().path(in: pillRect)
+                    ctx.fill(capsule, with: .color(.white.opacity(0.22)))
+                    ctx.stroke(capsule, with: .color(.white.opacity(0.32)), lineWidth: 0.75)
+                    for j in index..<end {
+                        ctx.draw(runs[j])
+                    }
+                    index = end
+                } else {
+                    ctx.draw(runs[index])
+                    index += 1
+                }
+            }
+        }
+    }
+}
 
 private struct UserMessageView: View, Equatable {
     let prompt: String
-    let context: ContextEnvelope?
+    let segments: [MessageSegment]?
+    let legacyContext: ContextEnvelope?
     let mentionNames: [String]
     let date: Date
+
+    @State private var previewToken: InlineToken?
 
     static let bubbleRadius: CGFloat = 16
     private static let leadingInset: CGFloat = 80
 
     nonisolated static func == (lhs: UserMessageView, rhs: UserMessageView) -> Bool {
         lhs.prompt == rhs.prompt
-            && lhs.context == rhs.context
-            && lhs.mentionNames == rhs.mentionNames
+            && lhs.segments == rhs.segments
+            && lhs.legacyContext == rhs.legacyContext
             && lhs.date == rhs.date
+    }
+
+    private var tokenMap: [String: InlineToken] {
+        guard let segments else { return [:] }
+        return Dictionary(segments.inlineTokens.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            if let context, !context.chips.isEmpty {
-                FlowLayout(alignment: .trailing, spacing: 6) {
-                    ForEach(context.chips) { chip in
-                        SentContextChip(chip: chip)
+            if let segments, segments.hasContent {
+                inlineBubble(for: segments)
+            } else {
+                // 兼容历史旧任务（无 segments 字段）
+                if let legacyContext, !legacyContext.chips.isEmpty {
+                    FlowLayout(alignment: .trailing, spacing: 6) {
+                        ForEach(legacyContext.chips) { chip in
+                            SentContextChip(chip: chip)
+                        }
                     }
                 }
-            }
-            if !prompt.isEmpty {
-                Text(styledPrompt)
-                    .foregroundStyle(.white)
-                    .lineSpacing(2)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous))
-                    .help(date.formatted(date: .abbreviated, time: .shortened))
-                    .contextMenu {
-                        Button("拷贝", systemImage: "doc.on.doc") { copyToPasteboard(prompt) }
-                    }
+                if !prompt.isEmpty {
+                    Text(legacyStyledPrompt)
+                        .foregroundStyle(.white)
+                        .lineSpacing(2)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous))
+                        .help(date.formatted(date: .abbreviated, time: .shortened))
+                        .contextMenu {
+                            Button("拷贝", systemImage: "doc.on.doc") { copyToPasteboard(prompt) }
+                        }
+                }
             }
         }
         .padding(.leading, Self.leadingInset)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    /// 内联高亮已发送消息中的 `@技能` / `@工具` / `@Bot`
-    private var styledPrompt: AttributedString {
+    private func inlineBubble(for segments: [MessageSegment]) -> some View {
+        buildSegmentedText(from: segments)
+            .foregroundStyle(.white)
+            .lineSpacing(3)
+            .textRenderer(SentInlinePillTextRenderer())
+            .textSelection(.enabled)
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == "agentbot-token",
+                      let tokenId = url.host,
+                      let token = tokenMap[tokenId] else {
+                    return .systemAction
+                }
+                handleTokenClick(token)
+                return .handled
+            })
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous))
+            .popover(
+                isPresented: Binding(
+                    get: { previewToken != nil },
+                    set: { if !$0 { previewToken = nil } }
+                ),
+                arrowEdge: .top
+            ) {
+                if let token = previewToken {
+                    InlineTokenPreviewPopover(token: token)
+                }
+            }
+            .help(date.formatted(date: .abbreviated, time: .shortened))
+            .contextMenu {
+                Button("拷贝", systemImage: "doc.on.doc") { copyToPasteboard(segments.plainText) }
+            }
+    }
+
+    private func buildSegmentedText(from segments: [MessageSegment]) -> Text {
+        segments.reduce(Text("")) { partial, segment in
+            switch segment {
+            case .text(let s):
+                return Text("\(partial)\(s)")
+            case .token(let token):
+                let attr = SentInlinePillAttribute(tokenId: token.id)
+                let linkURL = (token.openURL != nil || token.detail != nil)
+                    ? URL(string: "agentbot-token://\(token.id)")
+                    : nil
+
+                var leadingSpace = AttributedString("\u{00A0}")
+                if let linkURL { leadingSpace.link = linkURL }
+
+                var titleStr = AttributedString("\u{00A0}\(token.title)\u{00A0}")
+                titleStr.font = .callout.weight(.medium)
+                titleStr.foregroundColor = .white
+                if let linkURL { titleStr.link = linkURL }
+
+                let iconPart = Text(Image(systemName: token.symbol))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .customAttribute(attr)
+                let padPart = Text(leadingSpace).customAttribute(attr)
+                let titlePart = Text(titleStr).customAttribute(attr)
+
+                return Text("\(partial)\u{2009}\(padPart)\(iconPart)\(titlePart)\u{2009}")
+            }
+        }
+    }
+
+    private func handleTokenClick(_ token: InlineToken) {
+        switch token.kind {
+        case .screenshot, .image, .file, .url:
+            if let url = token.openURL {
+                if token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
+                    NSWorkspace.shared.open(url)
+                    return
+                }
+            }
+            if token.detail != nil { previewToken = token }
+        case .selection, .reminders, .calendar, .tool, .skill, .bot:
+            if token.detail != nil || token.openURL != nil {
+                previewToken = token
+            }
+        }
+    }
+
+    /// 兼容旧记录的纯文本 `@` 高亮
+    private var legacyStyledPrompt: AttributedString {
         var attributed = AttributedString(prompt)
         let ranges = MentionParser.findInlineMentions(in: prompt, knownNames: mentionNames, matchUnknown: true)
         for range in ranges {
@@ -212,7 +452,47 @@ private struct UserMessageView: View, Equatable {
     }
 }
 
-/// 已发送消息附带的上下文标签（可点击打开原文件）
+/// 点击已发送气泡内 `@` 标签后展示的轻量内容预览弹框
+private struct InlineTokenPreviewPopover: View {
+    let token: InlineToken
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: token.symbol)
+                    .foregroundStyle(Color.accentColor)
+                Text(token.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let url = token.openURL,
+                   token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
+                    Button("打开") { NSWorkspace.shared.open(url) }
+                        .controlSize(.small)
+                }
+                if let detail = token.detail, !detail.isEmpty {
+                    Button("拷贝") { copyToPasteboard(detail) }
+                        .controlSize(.small)
+                }
+            }
+
+            if let detail = token.detail, !detail.isEmpty {
+                ScrollView {
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+}
+
+/// 兼容历史旧任务附带的上下文标签（可点击打开原文件）
 private struct SentContextChip: View {
     let chip: ContextChip
 
@@ -241,48 +521,6 @@ private struct SentContextChip: View {
 }
 
 // MARK: - Bot 回复
-
-private struct AssistantMessageView: View {
-    @Bindable var state: AppState
-    let task: DispatchTask
-    let isLatest: Bool
-    let onPasteBack: (String) -> Void
-
-    var body: some View {
-        switch task.status {
-        case .queued, .running:
-            if let bot = state.bots.first(where: { $0.id == task.botId }) {
-                AssistantThinkingView(
-                    state: state,
-                    bot: bot,
-                    startedAt: task.createdAt
-                )
-            }
-        case .failed:
-            ReplyNoticeView(
-                symbol: "exclamationmark.triangle.fill",
-                tint: .red,
-                message: task.errorMessage ?? "投递失败",
-                onRetry: { state.retryTask(task) }
-            )
-        case .cancelled:
-            ReplyNoticeView(
-                symbol: "stop.circle",
-                tint: .secondary,
-                message: "已停止等待。Bot 可能仍在处理，可在终端中查看。",
-                onRetry: { state.retryTask(task) }
-            )
-        case .completed:
-            CompletedReplyView(
-                text: task.resultSummary ?? "",
-                date: task.completedAt ?? task.createdAt,
-                isLatest: isLatest,
-                onPasteBack: onPasteBack
-            )
-            .equatable()
-        }
-    }
-}
 
 /// 已完成的回复（Equatable 隔离：状态刷新与打字时不再触发历史 Markdown 重排抖动）
 private struct CompletedReplyView: View, Equatable {
@@ -334,7 +572,7 @@ private struct ReplyActionBar: View {
                     .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
                     .contentShape(Rectangle())
             }
-            .help(copied ? "已拷贝" : "拷贝回复")
+            .help(copied ? "已拷贝" : "拷贝")
 
             Button {
                 onPasteBack(text)
@@ -345,7 +583,7 @@ private struct ReplyActionBar: View {
                     .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
                     .contentShape(Rectangle())
             }
-            .help("粘贴回原 App")
+            .help("粘贴到原应用")
 
             Text(date.formatted(date: .omitted, time: .shortened))
                 .font(.caption)
@@ -356,9 +594,9 @@ private struct ReplyActionBar: View {
     }
 }
 
-// MARK: - 重构后的思考加载指示器（零 120fps 抖动 + 流光文字 + 阶段反馈 + 轻计时）
+// MARK: - Grok 风格极简思考加载指示器（无玻璃框体 + 极简旋转细环 + 纯文字扫光 + 轻计时）
 
-/// 现代 AI 助手加载展示：呼吸星标 + 流光状态文案 + 轻量耗时计数（固定 32pt 高度，切换文案不跳动）
+/// Grok 风格无框思考态：极简单色细环 + 流光状态文字 + 轻量耗时（固定 24pt 高度，零抖动）
 private struct AssistantThinkingView: View {
     @Bindable var state: AppState
     let bot: Bot
@@ -370,15 +608,13 @@ private struct AssistantThinkingView: View {
             BlockedPromptCard(state: state, bot: bot, prompt: status.blocked)
         } else {
             HStack(spacing: 8) {
-                ThinkingOrb()
+                GrokThinkingMark()
                 ShimmeringStatusText(text: statusLabel(for: status))
                     .id(statusLabel(for: status))
                     .transition(.opacity)
                 ElapsedTimerBadge(since: startedAt)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .glassEffect(.regular, in: .capsule)
+            .frame(height: 24, alignment: .leading)
             .animation(.easeInOut(duration: 0.2), value: statusLabel(for: status))
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(bot.name) \(statusLabel(for: status))")
@@ -391,28 +627,47 @@ private struct AssistantThinkingView: View {
             if let msg = status.message?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
                 return msg
             }
-            return "正在思考…"
+            return "思考中"
         case .offline:
-            return "正在启动 \(state.agent(for: bot)?.name ?? "Agent")…"
+            return "正在启动 \(state.agent(for: bot)?.name ?? "Agent")"
         case .running, .idle, .blocked:
-            return "正在思考…"
+            return "思考中"
         }
     }
 }
 
-/// 呼吸脉冲星标（使用原生 symbolEffect，零主线程定时器开销）
-private struct ThinkingOrb: View {
+/// 极简单色旋转细环（浅/深色自适应，纯 GPU 旋转动画）
+private struct GrokThinkingMark: View {
+    @State private var spinning = false
+
     var body: some View {
-        Image(systemName: "sparkles")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Color.accentColor)
-            .symbolEffect(.pulse.byLayer, options: .repeating)
-            .frame(width: 18, height: 18)
-            .background(Color.accentColor.opacity(0.14), in: Circle())
+        ZStack {
+            Circle()
+                .stroke(.primary.opacity(0.14), lineWidth: 1.6)
+            Circle()
+                .trim(from: 0, to: 0.72)
+                .stroke(
+                    AngularGradient(
+                        stops: [
+                            .init(color: .primary.opacity(0.0), location: 0.0),
+                            .init(color: .primary.opacity(0.85), location: 0.72)
+                        ],
+                        center: .center
+                    ),
+                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round)
+                )
+                .rotationEffect(.degrees(spinning ? 360 : 0))
+        }
+        .frame(width: 14, height: 14)
+        .onAppear {
+            withAnimation(.linear(duration: 0.95).repeatForever(autoreverses: false)) {
+                spinning = true
+            }
+        }
     }
 }
 
-/// 扫光状态文字（GPU 渐变位移，不触发布局重算）
+/// 极简扫光状态文字（浅色/深色模式自适应单色高光，纯 GPU 位移不触发布局重算）
 private struct ShimmeringStatusText: View {
     let text: String
     @State private var sweep = false
@@ -428,13 +683,13 @@ private struct ShimmeringStatusText: View {
                     LinearGradient(
                         stops: [
                             .init(color: .clear, location: 0.0),
-                            .init(color: .white.opacity(0.65), location: 0.5),
+                            .init(color: .primary.opacity(0.75), location: 0.5),
                             .init(color: .clear, location: 1.0)
                         ],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
-                    .frame(width: w * 0.7)
+                    .frame(width: w * 0.65)
                     .offset(x: sweep ? w * 1.15 : -w * 0.85)
                 }
                 .mask {
@@ -444,7 +699,7 @@ private struct ShimmeringStatusText: View {
                 }
             }
             .onAppear {
-                withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) {
+                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
                     sweep = true
                 }
             }
@@ -714,7 +969,7 @@ private struct ReplyNoticeView: View {
     }
 }
 
-// MARK: - 上下文标签
+// MARK: - 上下文标签（仅兼容历史旧任务渲染）
 
 struct ContextChip: Identifiable {
     let id: String

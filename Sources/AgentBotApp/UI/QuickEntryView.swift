@@ -61,7 +61,7 @@ struct QuickEntryView: View {
                 pendingRailDeleteBot = nil
             }
         } message: { _ in
-            Text("只会移除 AgentBot 中的记录，工作目录仍保留在磁盘上。")
+            Text("仅移除 Bot 记录，本地工作目录会保留。")
         }
     }
 }
@@ -277,7 +277,7 @@ private struct BotChatPanelContent: View {
             ToolbarItem(placement: .primaryAction) {
                 Button("需要授权", systemImage: "exclamationmark.triangle", action: onShowPermissions)
                     .foregroundStyle(.orange)
-                    .help("部分能力缺少系统权限，点击前往授权")
+                    .help("缺少系统权限")
             }
         }
 
@@ -288,7 +288,7 @@ private struct BotChatPanelContent: View {
                 Image(systemName: "ellipsis")
             }
             .onHover { isHoveringMoreArea = $0 }
-            .help("更多操作 (⌘K)")
+            .help("更多 (⌘K)")
         }
     }
 
@@ -406,9 +406,9 @@ private struct BotRail: View {
 
     private func shortcutHelp(for bot: Bot) -> String {
         if let index = state.bots.firstIndex(where: { $0.id == bot.id }), index < 9 {
-            return "\(bot.name)（⌘\(index + 1) · 双击打开独立窗口）"
+            return "\(bot.name)（⌘\(index + 1)）"
         }
-        return "\(bot.name)（双击打开独立窗口）"
+        return bot.name
     }
 }
 
@@ -451,7 +451,7 @@ private struct NewBotAgentPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("选择 Agent 新建 Bot")
+            Text("新建 Bot")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
@@ -459,7 +459,7 @@ private struct NewBotAgentPopover: View {
                 .padding(.bottom, 4)
 
             if installedAgents.isEmpty {
-                Text("本机未安装可用的 Agent")
+                Text("未检测到可用 Agent")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
@@ -523,7 +523,7 @@ struct BotSessionHeader: View {
                 .fixedSize()
         }
         .padding(.trailing, 4)
-        .help([bot.name, agentName, statusText, "点击查看 Bot 信息"].compactMap { $0 }.joined(separator: " · "))
+        .help([agentName, statusText].compactMap { $0 }.joined(separator: " · "))
     }
 
     private var statusText: String {
@@ -621,7 +621,7 @@ private struct QuickCommandMenuPopover: View {
                 rowView(for: entry, index: index)
             }
             if isNewBotExpanded && installedAgents.isEmpty {
-                Text("本机未安装可用的 Agent")
+                Text("未检测到可用 Agent")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.leading, 34)
