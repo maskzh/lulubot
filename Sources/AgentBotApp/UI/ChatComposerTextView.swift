@@ -20,6 +20,7 @@ struct ChatComposerTextView: NSViewRepresentable {
     let onMentionConfirm: () -> Void
     let onMentionDismiss: () -> Void
     let onPasteMediaFromClipboard: () -> Bool
+    let onDropFileURLs: ([URL]) -> Void
 
     /// 最多显示约 7 行，超出后滚动
     private static let maxHeight: CGFloat = 148
@@ -61,7 +62,8 @@ struct ChatComposerTextView: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.font = Self.preferredBodyFont
         textView.textColor = .labelColor
-        textView.insertionPointColor = .controlAccentColor
+        textView.insertionPointColor = BrandTheme.nsAccent
+        textView.defaultParagraphStyle = Self.defaultParagraphStyle
         textView.typingAttributes = Self.defaultTypingAttributes
         textView.textContainerInset = NSSize(width: 0, height: 5)
         textView.textContainer?.lineFragmentPadding = 2
@@ -70,6 +72,7 @@ struct ChatComposerTextView: NSViewRepresentable {
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
         textView.placeholderString = placeholder
+        textView.registerForDraggedTypes([.fileURL, .URL, .png, .tiff])
 
         scrollView.documentView = textView
         context.coordinator.textView = textView
@@ -90,6 +93,7 @@ struct ChatComposerTextView: NSViewRepresentable {
             context.coordinator.lastDynamicTypeSize = dynamicTypeSize
             context.coordinator.lastFontPointSize = currentBodyFont.pointSize
             textView.font = currentBodyFont
+            textView.defaultParagraphStyle = Self.defaultParagraphStyle
             textView.typingAttributes = Self.defaultTypingAttributes
             context.coordinator.refreshFontAttributes()
             context.coordinator.recalculateHeight()
@@ -108,10 +112,20 @@ struct ChatComposerTextView: NSViewRepresentable {
         }
     }
 
+    /// 锁定最小行高等于正文行高，确保删除胶囊后的空格（行内仅剩附件）时基线与行高完全不抖动
+    static var defaultParagraphStyle: NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        let font = preferredBodyFont
+        let lineHeight = ceil(font.ascender - font.descender + font.leading)
+        style.minimumLineHeight = lineHeight
+        return style
+    }
+
     static var defaultTypingAttributes: [NSAttributedString.Key: Any] {
         [
             .font: preferredBodyFont,
-            .foregroundColor: NSColor.labelColor
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: defaultParagraphStyle
         ]
     }
 
@@ -280,6 +294,64 @@ final class ComposerNSTextView: NSTextView {
         pasteAsPlainText(sender)
     }
 
+    // MARK: - 输入框直接拖入图片、视频、音频与文件
+
+    private func draggedMediaURLs(from pasteboard: NSPasteboard) -> [URL] {
+        if let fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !fileURLs.isEmpty {
+            return fileURLs
+        }
+        if let image = NSImage(pasteboard: pasteboard),
+           let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("dropped-\(UUID().uuidString.prefix(6)).png")
+            if (try? png.write(to: tempURL, options: .atomic)) != nil {
+                return [tempURL]
+            }
+        }
+        return []
+    }
+
+    private func hasSupportedDraggedMedia(_ pasteboard: NSPasteboard) -> Bool {
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            return true
+        }
+        return NSImage(pasteboard: pasteboard) != nil
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if hasSupportedDraggedMedia(sender.draggingPasteboard) {
+            return .copy
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if hasSupportedDraggedMedia(sender.draggingPasteboard) {
+            return .copy
+        }
+        return super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if hasSupportedDraggedMedia(sender.draggingPasteboard) {
+            return true
+        }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = draggedMediaURLs(from: sender.draggingPasteboard)
+        if !urls.isEmpty {
+            coordinator?.parent.onDropFileURLs(urls)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+
     override func keyDown(with event: NSEvent) {
         // 输入法正在组字（如拼音候选框打开）时全部交回系统 IME，绝不抢回车或方向键
         if hasMarkedText() {
@@ -287,38 +359,46 @@ final class ComposerNSTextView: NSTextView {
             return
         }
 
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let modifiers = ShortcutModifiers(event.modifierFlags)
         let isMentionOpen = coordinator?.parent.isMentionMenuOpen ?? false
 
-        if isMentionOpen {
-            switch event.keyCode {
-            case 126: // Up arrow
+        if isMentionOpen, let nav = KeyboardShortcutMatcher.listNavigation(for: event, acceptTab: true) {
+            switch nav {
+            case .moveUp:
                 coordinator?.parent.onMentionMoveUp()
-                return
-            case 125: // Down arrow
+            case .moveDown:
                 coordinator?.parent.onMentionMoveDown()
-                return
-            case 48: // Tab
+            case .confirm:
                 coordinator?.parent.onMentionConfirm()
-                return
-            case 36, 76: // Return / Enter
-                coordinator?.parent.onMentionConfirm()
-                return
-            case 53: // Esc
+            case .cancel:
                 coordinator?.parent.onMentionDismiss()
-                return
-            default:
+            case .expand, .collapse:
                 break
             }
+            return
         }
 
-        // Return / Keypad Enter：单独按发送，Shift+Return 换行
-        if event.keyCode == 36 || event.keyCode == 76 {
-            if flags.contains(.shift) {
+        // 标准终端/Emacs 编辑控制键：⌃J 换行、⌃W 向后删词、⌃U 删至行首
+        if let editAction = KeyboardShortcutMatcher.composerEditAction(for: event) {
+            switch editAction {
+            case .insertNewline:
+                insertNewline(nil)
+            case .deleteWordBackward:
+                deleteWordBackward(nil)
+            case .deleteToBeginningOfLine:
+                deleteToBeginningOfLine(nil)
+            }
+            return
+        }
+
+        // Return / Keypad Enter：单独按或 ⌘↩ 发送，⇧↩ / ⌥↩ 插入换行
+        if event.keyCode == KeyboardShortcutMatcher.KeyCode.returnKey
+            || event.keyCode == KeyboardShortcutMatcher.KeyCode.keypadEnter {
+            if modifiers == .shift || modifiers == .option {
                 insertNewline(nil)
                 return
             }
-            if flags.isEmpty || flags == .command {
+            if modifiers.isEmpty || modifiers == .command {
                 coordinator?.parent.onSubmit()
                 return
             }

@@ -39,8 +39,12 @@ final class AppState {
     var selectedBotId: String?
     /// 正在录制快捷键（期间暂停全局快捷键）
     var isRecordingHotKey = false
-    /// 唤起快捷键注册失败（被系统或其他 App 占用）
-    var isQuickEntryHotKeyUnavailable = false
+    /// 注册失败的全局快捷键集合（被系统或其他 App 占用）
+    var unavailableHotKeys: Set<HotKeyCombo> = []
+
+    var isQuickEntryHotKeyUnavailable: Bool {
+        unavailableHotKeys.contains(quickEntryHotKey)
+    }
 
     var quickEntryHotKey: HotKeyCombo {
         featureSettings.quickEntryHotKey ?? HotKeyManager.quickEntry
@@ -50,6 +54,25 @@ final class AppState {
         var updated = featureSettings
         updated.quickEntryHotKey = combo
         updateFeatureSettings(updated)
+    }
+
+    func updateBotHotKey(_ combo: HotKeyCombo?, for bot: Bot) {
+        var updated = bot
+        updated.hotKey = combo
+        updateBot(updated)
+    }
+
+    /// 检查即将录制的全局快捷键是否与主窗口或其他 Bot 冲突，返回冲突项名称
+    func hotKeyConflictName(for combo: HotKeyCombo, excludingMain: Bool = false, excludingBotId: String? = nil) -> String? {
+        if !excludingMain, quickEntryHotKey.conflicts(with: combo) {
+            return "打开聊天窗口"
+        }
+        for bot in bots where bot.id != excludingBotId {
+            if let existing = bot.hotKey, existing.conflicts(with: combo) {
+                return bot.name
+            }
+        }
+        return nil
     }
     /// herdr 上报的各 Bot 会话状态
     var botStatuses: [String: BotRuntimeStatus] = [:]
@@ -86,7 +109,22 @@ final class AppState {
     var isCapturingContext: Bool = false
     var isCapturingScreenshot: Bool = false
     var isDispatching: Bool = false
-    var statusBanner: String?
+    /// 轻量瞬态提示（Toast）：赋值后自动淡出消失，不常驻界面
+    var statusBanner: String? {
+        didSet { scheduleToastDismissIfNeeded() }
+    }
+    @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
+
+    private func scheduleToastDismissIfNeeded() {
+        toastDismissTask?.cancel()
+        toastDismissTask = nil
+        guard let message = statusBanner else { return }
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.6))
+            guard !Task.isCancelled, self?.statusBanner == message else { return }
+            self?.statusBanner = nil
+        }
+    }
 
     var featureSettings = FeatureSettings()
     var onPresentResult: ((DispatchTask) -> Void)?
@@ -95,6 +133,12 @@ final class AppState {
     var moreMenuToggleRevision: Int = 0
     var moreMenuToggleByBot: [String: Int] = [:]
     var botInfoToggleRevision: Int = 0
+    var addMenuToggleRevision: Int = 0
+    var addMenuToggleByBot: [String: Int] = [:]
+    var shortcutsToggleRevision: Int = 0
+    var shortcutsToggleByBot: [String: Int] = [:]
+    /// 已置顶的独立 Bot 窗口集合（仅作用于独立窗口，主窗口不置顶）
+    var pinnedBotIds: Set<String> = []
 
     /// 兼容主窗口/深链访问当前选中 Bot 的纯文本草稿
     var draftPrompt: String {
@@ -460,13 +504,14 @@ final class AppState {
     private func rebuildMentionCaches() {
         var skillMap: [String: [String]] = [:]
         var allNames = Set<String>(bots.map(\.name))
-        allNames.insert("memory")
-        if featureSettings.enableReminders { allNames.insert("reminders") }
-        if featureSettings.enableCalendar { allNames.insert("calendar") }
-        if featureSettings.enableNotes { allNames.insert("notes") }
-        if featureSettings.enableShortcuts { allNames.insert("shortcuts") }
+        allNames.formUnion(["记忆", "memory"])
+        if featureSettings.enableReminders { allNames.formUnion(["提醒事项", "reminders"]) }
+        if featureSettings.enableCalendar { allNames.formUnion(["日历", "calendar"]) }
+        if featureSettings.enableNotes { allNames.formUnion(["备忘录", "notes"]) }
+        if featureSettings.enableShortcuts { allNames.formUnion(["快捷指令", "shortcuts"]) }
         for bot in bots {
             let skills = store.discoverAvailableSkills(for: bot)
+                .filter { !MentionParser.hiddenInternalSkills.contains($0) }
             skillMap[bot.id] = skills
             allNames.formUnion(skills)
             allNames.formUnion(bot.enabledMCPs)
@@ -633,16 +678,12 @@ final class AppState {
 
     func buildMentionCatalog(for targetBot: Bot? = nil) -> [MentionItem] {
         let activeBot = targetBot ?? selectedBot
-        var builtinTools = ["memory"]
-        if featureSettings.enableReminders { builtinTools.append("reminders") }
-        if featureSettings.enableCalendar { builtinTools.append("calendar") }
-        if featureSettings.enableNotes { builtinTools.append("notes") }
-        if featureSettings.enableShortcuts { builtinTools.append("shortcuts") }
-        let skills = activeBot.flatMap { cachedSkillsByBot[$0.id] } ?? sharedSkills
+        let skills = activeBot.flatMap { cachedSkillsByBot[$0.id] }
+            ?? sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) }
         return MentionParser.buildCatalog(
-            features: effectiveFeatures,
+            settings: featureSettings,
             skills: skills,
-            tools: builtinTools + (activeBot?.enabledMCPs ?? []),
+            extraTools: activeBot?.enabledMCPs ?? [],
             bots: bots.filter { $0.id != activeBot?.id }.map { ($0.name, $0.summary) }
         )
     }
@@ -660,79 +701,20 @@ final class AppState {
         }
     }
 
-    /// 手动附加 Apple 提醒事项中未完成的待办作为内联胶囊
-    func attachPendingReminders(for botId: String? = nil) {
-        guard featureSettings.enableReminders else {
-            statusBanner = "已在设置中关闭「提醒事项」"
-            return
-        }
-        statusBanner = nil
+    /// 通过原生系统文件选择器添加文件、图片或目录到当前对话输入框
+    func chooseFilesToAttach(for botId: String? = nil) {
         let resolvedBotId = botId ?? selectedBot?.id
-        Task {
-            do {
-                let text = try await systemService.listReminders(listName: nil, includeCompleted: false, query: nil)
-                permissions.refresh()
-                attachGeneratedContext(
-                    title: "待办提醒",
-                    filePrefix: "reminders",
-                    content: "# Apple 提醒事项（未完成）\n\n\(text)\n",
-                    previewDetail: text,
-                    tokenKind: .reminders,
-                    symbol: "checklist",
-                    for: resolvedBotId
-                )
-            } catch {
-                permissions.refresh()
-                statusBanner = error.localizedDescription
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "添加"
+        panel.begin { [weak self] response in
+            guard response == .OK, !panel.urls.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                self?.addDroppedURLs(panel.urls, for: resolvedBotId)
+                self?.bumpFocus(for: resolvedBotId)
             }
-        }
-    }
-
-    /// 手动附加 Apple 日历今明两天的日程作为内联胶囊
-    func attachUpcomingCalendarEvents(for botId: String? = nil) {
-        guard featureSettings.enableCalendar else {
-            statusBanner = "已在设置中关闭「日历」"
-            return
-        }
-        statusBanner = nil
-        let resolvedBotId = botId ?? selectedBot?.id
-        Task {
-            do {
-                let text = try await systemService.listCalendarEvents(startDateString: "today", endDateString: "tomorrow", calendarName: nil)
-                permissions.refresh()
-                attachGeneratedContext(
-                    title: "近期日程",
-                    filePrefix: "calendar",
-                    content: "# Apple 日历（今明两天）\n\n\(text)\n",
-                    previewDetail: text,
-                    tokenKind: .calendar,
-                    symbol: "calendar",
-                    for: resolvedBotId
-                )
-            } catch {
-                permissions.refresh()
-                statusBanner = error.localizedDescription
-            }
-        }
-    }
-
-    private func attachGeneratedContext(
-        title: String,
-        filePrefix: String,
-        content: String,
-        previewDetail: String,
-        tokenKind: InlineToken.Kind,
-        symbol: String,
-        for botId: String? = nil
-    ) {
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("agentbot-\(filePrefix)-\(UUID().uuidString.prefix(6)).md")
-        do {
-            try content.write(to: tempURL, atomically: true, encoding: .utf8)
-            let item = ContextAttachment(kind: .file, displayName: title, pathOrURL: tempURL.path, isTemporary: true)
-            appendAttachments([item], kindOverride: tokenKind, symbolOverride: symbol, detailOverride: previewDetail, for: botId)
-        } catch {
-            statusBanner = "附加「\(title)」失败：\(error.localizedDescription)"
         }
     }
 
@@ -773,15 +755,28 @@ final class AppState {
             let captured = await captureService.captureSelection(features: features)
             isCapturingContext = false
             if !applyCapturedSelection(captured, for: resolvedBotId) {
-                statusBanner = "未检测到当前选中文字（请先在其他 App 选中文字后再试）"
+                statusBanner = "未检测到选中内容"
             }
         }
     }
 
     @discardableResult
     private func applyCapturedSelection(_ captured: ContextEnvelope, for botId: String? = nil) -> Bool {
-        guard let text = captured.selectedText, !text.isEmpty else { return false }
         let resolvedBotId = botId ?? selectedBot?.id
+        // 优先处理在访达等应用中选中的图片 / 视频 / 音频 / 文件
+        if !captured.attachments.isEmpty {
+            updateContext(for: resolvedBotId) { env in
+                env.appName = captured.appName
+                env.bundleIdentifier = captured.bundleIdentifier
+                env.windowTitle = captured.windowTitle
+                env.attachments.append(contentsOf: captured.attachments)
+            }
+            for item in captured.attachments {
+                insertInlineToken(InlineToken.fromAttachment(item), for: resolvedBotId)
+            }
+            return true
+        }
+        guard let text = captured.selectedText, !text.isEmpty else { return false }
         updateContext(for: resolvedBotId) { env in
             env.appName = captured.appName
             env.bundleIdentifier = captured.bundleIdentifier
@@ -902,7 +897,9 @@ final class AppState {
 
         let displayPrompt = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // 汇总内联工具/技能/Bot 标签（以及手动敲入的纯文本 @ 引用），生成结构化能力提示
+        // 汇总内联能力/技能/Bot 标签（以及手动敲入的纯文本 @ 引用），生成结构化能力提示
+        let catalog = buildMentionCatalog(for: bot)
+        let hintByRef = Dictionary(catalog.compactMap { item in item.agentHint.map { (item.referenceName, $0) } }, uniquingKeysWith: { first, _ in first })
         var seenHints = Set<String>()
         var prefixes: [String] = []
         func appendHint(_ hint: String) {
@@ -910,21 +907,28 @@ final class AppState {
         }
         for token in trimmed.inlineTokens {
             guard let ref = token.referenceName else { continue }
-            switch token.kind {
-            case .skill: appendHint("使用技能 \(ref)")
-            case .tool: appendHint("使用工具 \(ref)")
-            case .bot: appendHint("与 Bot「\(ref)」协作（send_message）")
-            default: break
+            if let custom = hintByRef[ref] {
+                appendHint(custom)
+            } else {
+                switch token.kind {
+                case .skill: appendHint("使用技能 \(ref)")
+                case .bot: appendHint("与 Bot「\(ref)」协作（send_message）")
+                case .reminders, .calendar, .notes, .shortcuts, .memory, .tool:
+                    appendHint("使用工具 \(ref)")
+                default: break
+                }
             }
         }
-        let plainMentions = MentionParser.extractMentions(in: displayPrompt, catalog: buildMentionCatalog(for: bot))
+        let plainMentions = MentionParser.extractMentions(in: displayPrompt, catalog: catalog)
         for item in plainMentions {
-            guard let ref = item.referenceName else { continue }
-            switch item.category {
-            case .skill: appendHint("使用技能 \(ref)")
-            case .tool: appendHint("使用工具 \(ref)")
-            case .bot: appendHint("与 Bot「\(ref)」协作（send_message）")
-            case .context: break
+            if let custom = item.agentHint {
+                appendHint(custom)
+            } else {
+                switch item.category {
+                case .skill: appendHint("使用技能 \(item.referenceName)")
+                case .tool: appendHint("使用工具 \(item.referenceName)")
+                case .bot: appendHint("与 Bot「\(item.referenceName)」协作（send_message）")
+                }
             }
         }
 

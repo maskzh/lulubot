@@ -1,0 +1,305 @@
+import Foundation
+
+/// 与 AppKit / Carbon 解耦的修饰键集合（自动忽略 CapsLock、Fn、NumericPad 等无关标志，避免 macOS 方向键匹配失效）
+public struct ShortcutModifiers: OptionSet, Hashable, Sendable {
+    public let rawValue: UInt8
+
+    public init(rawValue: UInt8) {
+        self.rawValue = rawValue
+    }
+
+    public static let command = ShortcutModifiers(rawValue: 1 << 0)
+    public static let control = ShortcutModifiers(rawValue: 1 << 1)
+    public static let option = ShortcutModifiers(rawValue: 1 << 2)
+    public static let shift = ShortcutModifiers(rawValue: 1 << 3)
+}
+
+/// 跨浮层/下拉菜单统一的列表键盘导航语义（`@` 菜单、`+` 菜单、`⌘K` 更多菜单共用）
+public enum ListNavigationAction: Equatable, Sendable {
+    case moveUp
+    case moveDown
+    case confirm
+    case cancel
+    case expand
+    case collapse
+}
+
+/// 窗口与全局（应用内）语义快捷键动作
+public enum AppShortcutAction: Equatable, Sendable {
+    case openSettings
+    case closeWindow
+    case quitApp
+    case toggleMoreMenu
+    case toggleAddMenu
+    case showShortcuts
+    case togglePopoutWindow
+    case openInTerminal
+    case revealWorkspace
+    case focusComposer
+    case stopRunningTask
+    case selectBotIndex(Int)
+    case selectPreviousBot
+    case selectNextBot
+    case selectSettingsTab(Int)
+}
+
+/// 输入框标准编辑增强动作（补齐 NSTextView 默认未绑定的终端/Emacs 常用控制键）
+public enum ComposerEditAction: Equatable, Sendable {
+    /// `⌃J` 换行（与 `⇧↩` / `⌥↩` 一致）
+    case insertNewline
+    /// `⌃W` 向后删词
+    case deleteWordBackward
+    /// `⌃U` 删除至行首
+    case deleteToBeginningOfLine
+}
+
+/// 窗口类型上下文，决定同一快捷键（如 `⌘1`–`⌘3`、`⌘K`）在不同窗口的归属
+public enum AppShortcutScope: Equatable, Sendable {
+    case mainChat
+    case standaloneBot
+    case settings
+    case other
+}
+
+/// 设置页/快捷键一览项（单一数据源，每项可包含一个或多个等价快捷键分组）
+public struct ShortcutReferenceItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let shortcuts: [String]
+
+    public init(id: String, title: String, shortcuts: [String]) {
+        self.id = id
+        self.title = title
+        self.shortcuts = shortcuts
+    }
+}
+
+/// 快捷键一览表分组
+public struct ShortcutReferenceSection: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let items: [ShortcutReferenceItem]
+
+    public init(id: String, title: String, items: [ShortcutReferenceItem]) {
+        self.id = id
+        self.title = title
+        self.items = items
+    }
+}
+
+/// 集中式快捷键解析与规范表（纯逻辑，零 AppKit 依赖，可直接单测）
+public enum KeyboardShortcutMatcher {
+    /// 常用 macOS 虚拟键码（与 Carbon HIToolbox kVK_* 保持一致）
+    public enum KeyCode {
+        public static let ansiW: UInt16 = 13
+        public static let ansiR: UInt16 = 15
+        public static let ansiT: UInt16 = 17
+        public static let ansiRightBracket: UInt16 = 30
+        public static let ansiU: UInt16 = 32
+        public static let ansiLeftBracket: UInt16 = 33
+        public static let ansiP: UInt16 = 35
+        public static let returnKey: UInt16 = 36
+        public static let ansiJ: UInt16 = 38
+        public static let ansiComma: UInt16 = 43
+        public static let ansiSlash: UInt16 = 44
+        public static let ansiN: UInt16 = 45
+        public static let ansiPeriod: UInt16 = 47
+        public static let tab: UInt16 = 48
+        public static let escape: UInt16 = 53
+        public static let keypadEnter: UInt16 = 76
+        public static let leftArrow: UInt16 = 123
+        public static let rightArrow: UInt16 = 124
+        public static let downArrow: UInt16 = 125
+        public static let upArrow: UInt16 = 126
+    }
+
+    /// 解析输入框内的标准编辑控制键：`⌃J` 换行、`⌃W` 删词、`⌃U` 删到行首
+    /// （`⌃A`/`⌃E`/`⌃F`/`⌃B`/`⌃P`/`⌃N`/`⌃K`/`⌃D`/`⌃H`/`⌃Y` 由系统 `NSTextView` 原生提供）
+    public static func composerEditAction(
+        keyCode: UInt16,
+        characters: String?,
+        modifiers: ShortcutModifiers
+    ) -> ComposerEditAction? {
+        guard modifiers == .control else { return nil }
+        let lower = characters?.lowercased()
+        if lower == "j" || (lower == nil && keyCode == KeyCode.ansiJ) {
+            return .insertNewline
+        }
+        if lower == "w" || (lower == nil && keyCode == KeyCode.ansiW) {
+            return .deleteWordBackward
+        }
+        if lower == "u" || (lower == nil && keyCode == KeyCode.ansiU) {
+            return .deleteToBeginningOfLine
+        }
+        return nil
+    }
+
+    /// 解析列表/菜单内的导航按键：统一支持方向键与 macOS 经典的 `⌃P` / `⌃N` / `⌃[`（兼容中文输入法）
+    public static func listNavigation(
+        keyCode: UInt16,
+        characters: String?,
+        modifiers: ShortcutModifiers,
+        acceptTab: Bool = false,
+        acceptHorizontal: Bool = false
+    ) -> ListNavigationAction? {
+        let lower = characters?.lowercased()
+
+        // macOS / Emacs 风格控制键导航：⌃P 上移、⌃N 下移、⌃[ 取消
+        if modifiers == .control {
+            if lower == "p" || (lower == nil && keyCode == KeyCode.ansiP) { return .moveUp }
+            if lower == "n" || (lower == nil && keyCode == KeyCode.ansiN) { return .moveDown }
+            if lower == "[" || lower == "【" || keyCode == KeyCode.ansiLeftBracket { return .cancel }
+            return nil
+        }
+
+        // 无修饰键时的方向键、回车、Tab、Esc
+        guard modifiers.isEmpty else { return nil }
+        switch keyCode {
+        case KeyCode.upArrow:
+            return .moveUp
+        case KeyCode.downArrow:
+            return .moveDown
+        case KeyCode.returnKey, KeyCode.keypadEnter:
+            return .confirm
+        case KeyCode.tab where acceptTab:
+            return .confirm
+        case KeyCode.escape:
+            return .cancel
+        case KeyCode.rightArrow where acceptHorizontal:
+            return .expand
+        case KeyCode.leftArrow where acceptHorizontal:
+            return .collapse
+        default:
+            return nil
+        }
+    }
+
+    /// 解析应用内窗口级快捷键（`⌘,`、`⌘W`、`⌘Q`、`⌘K`、`⌘L`、`⌘.`、`⌘1`–`⌘9`、`⌃Tab`/`⌘⇧[`/`⌘⇧]` 等，兼容中文输入法标点）
+    public static func appAction(
+        keyCode: UInt16,
+        characters: String?,
+        modifiers: ShortcutModifiers,
+        scope: AppShortcutScope
+    ) -> AppShortcutAction? {
+        let lower = characters?.lowercased()
+
+        // 主聊天窗口切换上一个 / 下一个 Bot：⌃Tab / ⌃⇧Tab 或 ⌘⇧[ / ⌘⇧]
+        if scope == .mainChat {
+            if keyCode == KeyCode.tab {
+                if modifiers == .control { return .selectNextBot }
+                if modifiers == [.control, .shift] { return .selectPreviousBot }
+            }
+            if modifiers == [.command, .shift] {
+                if lower == "[" || lower == "{" || lower == "【" || keyCode == KeyCode.ansiLeftBracket {
+                    return .selectPreviousBot
+                }
+                if lower == "]" || lower == "}" || lower == "】" || keyCode == KeyCode.ansiRightBracket {
+                    return .selectNextBot
+                }
+            }
+        }
+
+        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⇧⌘N 独立/主窗口、⌥⌘R 在访达中显示目录
+        if scope == .mainChat || scope == .standaloneBot {
+            if modifiers == [.command, .shift], lower == "n" || keyCode == KeyCode.ansiN {
+                return .togglePopoutWindow
+            }
+            if modifiers == [.command, .option], lower == "r" || keyCode == KeyCode.ansiR {
+                return .revealWorkspace
+            }
+        }
+
+        guard modifiers == .command else { return nil }
+
+        if lower == "," || lower == "，" || keyCode == KeyCode.ansiComma {
+            return .openSettings
+        }
+        if lower == "w" {
+            return .closeWindow
+        }
+        if lower == "q" {
+            return .quitApp
+        }
+        if lower == "k", scope == .mainChat || scope == .standaloneBot {
+            return .toggleMoreMenu
+        }
+        if lower == "u", scope == .mainChat || scope == .standaloneBot {
+            return .toggleAddMenu
+        }
+        if (lower == "t" || keyCode == KeyCode.ansiT), scope == .mainChat || scope == .standaloneBot {
+            return .openInTerminal
+        }
+        if (lower == "/" || lower == "、" || keyCode == KeyCode.ansiSlash),
+           scope == .mainChat || scope == .standaloneBot {
+            return .showShortcuts
+        }
+        if lower == "l", scope == .mainChat || scope == .standaloneBot {
+            return .focusComposer
+        }
+        if (lower == "." || lower == "。" || keyCode == KeyCode.ansiPeriod),
+           scope == .mainChat || scope == .standaloneBot {
+            return .stopRunningTask
+        }
+
+        if let lower, let digit = Int(lower), (1...9).contains(digit) {
+            switch scope {
+            case .mainChat:
+                return .selectBotIndex(digit - 1)
+            case .settings where (1...3).contains(digit):
+                return .selectSettingsTab(digit - 1)
+            default:
+                return nil
+            }
+        }
+
+        return nil
+    }
+
+    /// 快捷键一览表分组（供「更多 → 快捷键」纯展示面板使用）
+    public static func referenceSections(quickEntryDisplay: String) -> [ShortcutReferenceSection] {
+        [
+            ShortcutReferenceSection(
+                id: "window",
+                title: "窗口与全局",
+                items: [
+                    ShortcutReferenceItem(id: "global-open", title: "打开 / 隐藏聊天窗口", shortcuts: [quickEntryDisplay]),
+                    ShortcutReferenceItem(id: "switch-bot", title: "切换 Bot（主窗口）", shortcuts: ["⌘1–9", "⌃Tab"]),
+                    ShortcutReferenceItem(id: "more", title: "展开「更多」菜单", shortcuts: ["⌘K"]),
+                    ShortcutReferenceItem(id: "shortcuts", title: "快捷键一览", shortcuts: ["⌘/"]),
+                    ShortcutReferenceItem(id: "settings", title: "应用设置", shortcuts: ["⌘,"]),
+                    ShortcutReferenceItem(id: "close", title: "关闭当前窗口", shortcuts: ["⌘W"])
+                ]
+            ),
+            ShortcutReferenceSection(
+                id: "bot-actions",
+                title: "当前 Bot",
+                items: [
+                    ShortcutReferenceItem(id: "popout", title: "在新窗口 / 主窗口中打开", shortcuts: ["⇧⌘N"]),
+                    ShortcutReferenceItem(id: "terminal", title: "在终端中打开会话", shortcuts: ["⌘T"]),
+                    ShortcutReferenceItem(id: "finder", title: "在访达中显示目录", shortcuts: ["⌥⌘R"])
+                ]
+            ),
+            ShortcutReferenceSection(
+                id: "composer",
+                title: "对话与菜单",
+                items: [
+                    ShortcutReferenceItem(id: "send", title: "发送消息", shortcuts: ["↩", "⌘↩"]),
+                    ShortcutReferenceItem(id: "newline", title: "换行", shortcuts: ["⇧↩", "⌃J"]),
+                    ShortcutReferenceItem(id: "add-menu", title: "添加内容（+ 菜单）", shortcuts: ["⌘U"]),
+                    ShortcutReferenceItem(id: "list-nav", title: "菜单上下选择（@ / + / 更多）", shortcuts: ["↑ ↓", "⌃P ⌃N"]),
+                    ShortcutReferenceItem(id: "focus", title: "聚焦输入框", shortcuts: ["⌘L"]),
+                    ShortcutReferenceItem(id: "stop", title: "停止当前回复", shortcuts: ["⌘."])
+                ]
+            ),
+            ShortcutReferenceSection(
+                id: "editing",
+                title: "输入框文本编辑",
+                items: [
+                    ShortcutReferenceItem(id: "line-bounds", title: "跳至行首 / 行尾", shortcuts: ["⌃A", "⌃E"]),
+                    ShortcutReferenceItem(id: "delete-word", title: "向后删词", shortcuts: ["⌃W", "⌥⌫"]),
+                    ShortcutReferenceItem(id: "delete-line", title: "删至行首 / 行尾", shortcuts: ["⌃U", "⌃K"])
+                ]
+            )
+        ]
+    }
+}

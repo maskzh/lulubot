@@ -5,6 +5,8 @@ public struct ContextAttachment: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
         case file
         case image
+        case video
+        case audio
         case url
     }
 

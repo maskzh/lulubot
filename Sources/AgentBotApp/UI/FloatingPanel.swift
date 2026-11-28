@@ -9,9 +9,10 @@ enum WindowChrome {
         toolbarIdentifier: String,
         hideTitle: Bool,
         minSize: NSSize,
-        initialSize: NSSize
+        initialSize: NSSize,
+        level: NSWindow.Level = .normal
     ) {
-        window.level = .floating
+        window.level = level
         window.styleMask.insert(.fullSizeContentView)
         window.isReleasedWhenClosed = false
         window.minSize = minSize
@@ -141,6 +142,17 @@ final class FloatingPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// 独立窗口置顶开关：置顶时使用 `.floating` 层级，取消置顶恢复普通 `.normal` 层级
+    var isPinned: Bool {
+        get { level == .floating }
+        set {
+            level = newValue ? .floating : .normal
+            if newValue, isVisible {
+                orderFrontRegardless()
+            }
+        }
+    }
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()

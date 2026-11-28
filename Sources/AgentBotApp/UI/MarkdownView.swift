@@ -30,7 +30,7 @@ struct MarkdownView: View {
 
 /// 解析结果缓存（同时预渲染行内代码样式，避免每次滚动/悬停重复遍历 AttributedString runs）
 @MainActor
-private enum MarkdownCache {
+enum MarkdownCache {
     /// 最多缓存的文档数
     private static let capacity = 96
     private static var storage: [String: [MarkdownBlock]] = [:]
@@ -61,7 +61,7 @@ private enum MarkdownCache {
                 header: header.map(styledInline),
                 rows: rows.map { $0.map(styledInline) }
             )
-        case .codeBlock, .thematicBreak:
+        case .codeBlock, .thematicBreak, .image:
             return block
         }
     }
@@ -84,6 +84,8 @@ private struct MarkdownBlockView: View {
                 .font(Self.headingFont(level))
                 .padding(.top, level <= 2 ? 6 : 2)
                 .fixedSize(horizontal: false, vertical: true)
+        case .image(let alt, let url):
+            InlineMarkdownImageView(alt: alt, url: url)
         case .codeBlock(let language, let code):
             CodeBlockView(language: language, code: code)
         case .blockQuote(let children):
@@ -158,7 +160,7 @@ private struct ListBlockView: View {
     private func marker(index: Int, item: MarkdownListItem) -> some View {
         if let checked = item.checkbox {
             Image(systemName: checked ? "checkmark.square.fill" : "square")
-                .foregroundStyle(checked ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .foregroundStyle(checked ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.secondary))
                 .frame(width: Self.bulletMarkerWidth + 4, alignment: .leading)
         } else if ordered {
             Text("\(start + index).")

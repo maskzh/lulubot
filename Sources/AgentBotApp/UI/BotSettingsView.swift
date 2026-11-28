@@ -55,10 +55,10 @@ struct BotInfoPopover: View {
                         if bot.isLead {
                             Text("Lead")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(BrandTheme.accent)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                .background(BrandTheme.accent.opacity(0.14), in: Capsule())
                         }
                     }
                     Text("\(agentName) · \(runtime.title)")
@@ -88,6 +88,14 @@ struct BotInfoPopover: View {
                     TextField("添加简介", text: $summaryInput)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(saveProfile)
+                }
+                HStack(spacing: 8) {
+                    Text("全局快捷键")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    BotHotKeyRecorder(state: state, bot: bot)
+                        .controlSize(.small)
                 }
             }
 
@@ -120,13 +128,14 @@ struct BotInfoPopover: View {
                 }
             }
 
-            if !state.sharedSkills.isEmpty {
+            let visibleSharedSkills = state.sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) }
+            if !visibleSharedSkills.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 6) {
                     Text("共享技能")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    ForEach(state.sharedSkills, id: \.self) { skill in
+                    ForEach(visibleSharedSkills, id: \.self) { skill in
                         Toggle(skill, isOn: skillBinding(skill, for: bot))
                             .toggleStyle(.checkbox)
                             .font(.callout)

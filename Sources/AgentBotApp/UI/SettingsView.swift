@@ -12,7 +12,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: return "通用"
         case .agents: return "外部 Agent"
-        case .capabilities: return "上下文与能力"
+        case .capabilities: return "能力"
         }
     }
 
@@ -63,13 +63,14 @@ struct SettingsView: View {
             .allowsHitTesting(false)
         }
         .background(.windowBackground)
+        .tint(BrandTheme.accent)
         .toolbar(removing: .title)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("设置分区", selection: $navState.selection) {
-                    ForEach(SettingsSection.allCases) { section in
+                    ForEach(Array(SettingsSection.allCases.enumerated()), id: \.element.id) { index, section in
                         Label(section.title, systemImage: section.symbol)
-                            .help(section.title)
+                            .help("\(section.title) (⌘\(index + 1))")
                             .tag(section)
                     }
                 }
@@ -90,6 +91,16 @@ struct SettingsView: View {
                 LaunchAtLoginRow(systemService: state.systemService)
                 LabeledContent("打开聊天窗口") {
                     HotKeyRecorder(state: state)
+                }
+                ForEach(state.bots) { bot in
+                    LabeledContent {
+                        BotHotKeyRecorder(state: state, bot: bot)
+                    } label: {
+                        HStack(spacing: 6) {
+                            BotAvatar(bot: bot, size: 18)
+                            Text("打开「\(bot.name)」")
+                        }
+                    }
                 }
             }
 
@@ -114,52 +125,51 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - 上下文与能力
+    // MARK: - 能力
 
     private var capabilitiesForm: some View {
         let f = state.effectiveFeatures
         return Form {
-            Section("核心上下文") {
-                featureToggle("框选截图", "框选屏幕区域并交给 Agent", \.enableScreenshot, f.screenshot)
-                featureToggle("读取剪贴板", "读取剪贴板文字、图片或文件", \.enableAttachments, f.attachments)
-                featureToggle("读取选中文字", "自动读取前台应用选中的文字", \.enableSelectionCapture, f.selectionCapture)
-                featureToggle("无感 ⌘C 选区回退", "应用未暴露选区时通过剪贴板快照兜底", \.enableClipboardFallback, f.clipboardFallback)
+            Section("屏幕与输入") {
+                featureToggle("框选截图", "框选屏幕区域并附入对话", \.enableScreenshot, f.screenshot)
+                featureToggle("读取剪贴板", "粘贴或通过「+」附入剪贴板内容", \.enableAttachments, f.attachments)
+                featureToggle("读取选中文字", "唤起时自动读取前台应用选中的文字", \.enableSelectionCapture, f.selectionCapture)
             }
 
             Section {
                 onDemandCapabilityToggle(
-                    "Apple 提醒事项",
+                    "提醒事项",
                     subtitle: f.reminders.isAvailable
-                        ? "查看、新建与完成提醒事项，支持 @待办提醒"
+                        ? "查看、新建与完成提醒事项"
                         : "首次使用时将请求「提醒事项」权限",
                     keyPath: \.enableReminders
                 )
                 onDemandCapabilityToggle(
-                    "Apple 日历",
+                    "日历",
                     subtitle: f.calendar.isAvailable
-                        ? "查询与创建日程安排，支持 @近期日程"
+                        ? "查询与创建日程安排"
                         : "首次使用时将请求「日历」权限",
                     keyPath: \.enableCalendar
                 )
                 onDemandCapabilityToggle(
-                    "Apple 备忘录",
+                    "备忘录",
                     subtitle: "搜索与新建备忘录",
                     keyPath: \.enableNotes
                 )
                 onDemandCapabilityToggle(
-                    "Apple 快捷指令",
+                    "快捷指令",
                     subtitle: "列出并运行本机快捷指令",
                     keyPath: \.enableShortcuts
                 )
                 onDemandCapabilityToggle(
-                    "系统通知与控制",
+                    "系统控制",
                     subtitle: "系统通知、剪贴板读写与打开应用或链接",
                     keyPath: \.enableSystemControl
                 )
             } header: {
-                Text("Mac 与 Apple 工具")
+                Text("Apple 与系统工具")
             } footer: {
-                Text("通过内置 MCP 提供给 Bot，同时支持 agentbot:// 链接唤起。")
+                Text("在对话中输入 @ 可直接提及以上能力，也支持通过 agentbot:// 链接唤起。")
             }
         }
         .formStyle(.grouped)

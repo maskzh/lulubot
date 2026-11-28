@@ -24,7 +24,7 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
     let token: InlineToken
 
     private nonisolated static let horizontalOuterGap: CGFloat = 2
-    private nonisolated static let horizontalInnerPadding: CGFloat = 7
+    private nonisolated static let horizontalInnerPadding: CGFloat = 6
     private nonisolated static let iconTitleGap: CGFloat = 4
     private nonisolated static let maxTitleWidth: CGFloat = 156
 
@@ -44,7 +44,7 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
 
     private nonisolated var pillFont: NSFont {
         let base = bodyFont
-        let size = max(11, base.pointSize - 1)
+        let size = max(10.5, base.pointSize - 2)
         let desc = base.fontDescriptor.addingAttributes([
             .traits: [NSFontDescriptor.TraitKey.weight: NSFont.Weight.medium]
         ])
@@ -55,15 +55,20 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
         switch token.kind {
         case .screenshot: return .systemIndigo
         case .image, .file, .url: return .systemBlue
+        case .video: return .systemPink
+        case .audio: return .systemOrange
         case .selection: return .systemOrange
-        case .reminders: return .systemGreen
+        case .reminders: return .systemBlue
         case .calendar: return .systemRed
-        case .tool, .skill, .bot: return .controlAccentColor
+        case .notes: return .systemOrange
+        case .shortcuts: return .systemIndigo
+        case .memory: return .systemPurple
+        case .tool, .skill, .bot: return BrandTheme.nsAccent
         }
     }
 
     private nonisolated func symbolImage(for font: NSFont) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: font.pointSize * 0.88, weight: .semibold)
+        let config = NSImage.SymbolConfiguration(pointSize: font.pointSize * 0.86, weight: .semibold)
         return NSImage(systemSymbolName: token.symbol, accessibilityDescription: token.title)?
             .withSymbolConfiguration(config)
     }
@@ -71,23 +76,24 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
     override func cellSize() -> NSSize {
         let base = bodyFont
         let font = pillFont
-        let lineHeight = ceil(base.ascender - base.descender)
-        let pillHeight = max(18, lineHeight + 1)
+        // 严格不超过正文行高（ascender - descender），确保单行输入框永不被胶囊撑高
+        let pillHeight = max(14, floor(base.ascender - base.descender))
 
         let titleSize = (token.title as NSString).size(withAttributes: [.font: font])
-        let clampedTitleWidth = min(ceil(titleSize.width), Self.maxTitleWidth)
-        let iconWidth = ceil(symbolImage(for: font)?.size.width ?? 12)
+        let clampedTitleWidth = min(ceil(titleSize.width) + 2, Self.maxTitleWidth)
+        let iconWidth = ceil(symbolImage(for: font)?.size.width ?? 11)
         let pillWidth = Self.horizontalInnerPadding * 2 + iconWidth + Self.iconTitleGap + clampedTitleWidth
         return NSSize(width: pillWidth + Self.horizontalOuterGap * 2, height: pillHeight)
     }
 
     override func cellBaselineOffset() -> NSPoint {
         let base = bodyFont
-        return NSPoint(x: 0, y: floor(base.descender) - 1)
+        // 胶囊底部对齐正文 descender，顶部自然落在 ascender 内，行高零膨胀
+        return NSPoint(x: 0, y: base.descender)
     }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        let pillRect = cellFrame.insetBy(dx: Self.horizontalOuterGap, dy: 0.5)
+        let pillRect = cellFrame.insetBy(dx: Self.horizontalOuterGap, dy: 0)
         let radius = pillRect.height / 2
         let path = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
 
@@ -121,22 +127,31 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
             cursorX += ceil(iconSize.width) + Self.iconTitleGap
         }
 
-        // 绘制单行截断标题
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingMiddle
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: tint,
-            .paragraphStyle: paragraph
-        ]
-        let textHeight = ceil(font.ascender - font.descender)
-        let availableWidth = max(0, pillRect.maxX - Self.horizontalInnerPadding - cursorX)
-        let textRect = NSRect(
-            x: cursorX,
-            y: pillRect.midY - textHeight / 2,
-            width: availableWidth,
-            height: textHeight
-        )
-        (token.title as NSString).draw(in: textRect, withAttributes: attrs)
+        // 未超宽时直接 draw(at:) 避免中文 PingFang 字距微差触发误截断成「…」；超宽时再居中省略
+        let titleSize = (token.title as NSString).size(withAttributes: [.font: font])
+        let drawY = floor(pillRect.midY - titleSize.height / 2)
+        if ceil(titleSize.width) <= Self.maxTitleWidth {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: tint
+            ]
+            (token.title as NSString).draw(at: NSPoint(x: floor(cursorX), y: drawY), withAttributes: attrs)
+        } else {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingMiddle
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: tint,
+                .paragraphStyle: paragraph
+            ]
+            let availableWidth = max(0, pillRect.maxX - Self.horizontalInnerPadding - cursorX)
+            let textRect = NSRect(
+                x: floor(cursorX),
+                y: drawY,
+                width: ceil(availableWidth),
+                height: ceil(titleSize.height)
+            )
+            (token.title as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
+        }
     }
 }

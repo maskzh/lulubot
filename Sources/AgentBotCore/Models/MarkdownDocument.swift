@@ -22,6 +22,7 @@ public struct MarkdownListItem: Equatable, Sendable {
 public indirect enum MarkdownBlock: Equatable, Sendable {
     case paragraph(AttributedString)
     case heading(level: Int, AttributedString)
+    case image(alt: String, url: URL)
     case codeBlock(language: String?, code: String)
     case blockQuote([MarkdownBlock])
     case list(ordered: Bool, start: Int, items: [MarkdownListItem])
@@ -92,6 +93,9 @@ private final class Node {
     var block: MarkdownBlock? {
         switch kind {
         case .paragraph, nil:
+            if let img = Self.extractStandaloneImage(from: text) {
+                return .image(alt: img.alt, url: img.url)
+            }
             return .paragraph(text)
         case .header(let level):
             return .heading(level: level, text)
@@ -133,6 +137,34 @@ private final class Node {
             }
         }
         return MarkdownListItem(checkbox: checkbox, blocks: blocks)
+    }
+
+    /// 检测仅包含单个 Markdown 图片（`![alt](urlOrPath)`）的段落并提取为独立图片块
+    private static func extractStandaloneImage(from text: AttributedString) -> (alt: String, url: URL)? {
+        var foundURL: URL?
+        var altText = ""
+        for run in text.runs {
+            let slice = String(text[run.range].characters)
+            if let imageURL = run.imageURL {
+                if foundURL != nil && foundURL != imageURL {
+                    return nil
+                }
+                foundURL = imageURL
+                altText += slice
+            } else if !slice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return nil
+            }
+        }
+        guard let rawURL = foundURL else { return nil }
+        // 本地相对/绝对路径在 Foundation Markdown 中可能不带 scheme，统一规范化为 file:// URL
+        let resolved: URL
+        if rawURL.scheme == nil {
+            let expanded = (rawURL.path as NSString).expandingTildeInPath
+            resolved = URL(fileURLWithPath: expanded)
+        } else {
+            resolved = rawURL
+        }
+        return (altText.trimmingCharacters(in: .whitespacesAndNewlines), resolved)
     }
 
     private func tableBlock(columns: [PresentationIntent.TableColumn]) -> MarkdownBlock {
