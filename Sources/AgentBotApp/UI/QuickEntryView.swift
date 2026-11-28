@@ -3,150 +3,513 @@ import AgentBotCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 聊天主窗口：紧凑头像栏（可折叠）+ 对话，统一工具栏贯穿整个窗口
+/// 聊天主窗口：左侧常驻 Bot 头像栏（双击打开独立窗口）+ 统一对话区组件
 struct QuickEntryView: View {
     @Bindable var state: AppState
     let onDismiss: () -> Void
-    let onOpenBotSettings: (Bot) -> Void
-    let onShowPermissions: () -> Void
+    let onOpenBotWindow: (Bot) -> Void
+    let onBotDeleted: (String) -> Void
     let onOpenSettings: () -> Void
+    let onShowPermissions: () -> Void
     let onRegionScreenshot: () -> Void
 
-    /// 头像栏宽度：头像居中后左缘与窗口红绿灯左缘对齐
-    static let railWidth: CGFloat = 80
+    /// 实测 macOS 27 unified 红绿灯左缘 20pt、三灯总宽 59pt（20..79pt），20 + 59 + 20 = 99pt 严格左右对称
+    static let railWidth: CGFloat = 99
 
-    @State private var isDropTargeted = false
-    @AppStorage("chatRailVisible") private var isRailVisible = true
-
-    private var bot: Bot? { state.selectedBot }
+    @State private var pendingRailDeleteBot: Bot?
 
     var body: some View {
         HStack(spacing: 0) {
-            if isRailVisible {
-                BotRail(state: state, onOpenBotSettings: onOpenBotSettings)
-                    .frame(width: Self.railWidth)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-                Divider()
+            BotRail(
+                state: state,
+                onOpenBotWindow: onOpenBotWindow,
+                onRequestDelete: { pendingRailDeleteBot = $0 }
+            )
+            .frame(width: Self.railWidth)
+
+            Divider()
+                .ignoresSafeArea(.container, edges: .top)
+
+            BotChatPanelContent(
+                state: state,
+                bot: state.selectedBot,
+                isStandalone: false,
+                moreMenuToggleTrigger: state.moreMenuToggleRevision,
+                botInfoToggleTrigger: state.botInfoToggleRevision,
+                onDismiss: onDismiss,
+                onOpenBotWindow: onOpenBotWindow,
+                onFocusInMainWindow: nil,
+                onBotDeleted: onBotDeleted,
+                onOpenSettings: onOpenSettings,
+                onShowPermissions: onShowPermissions,
+                onRegionScreenshot: onRegionScreenshot
+            )
+        }
+        .background(.windowBackground)
+        .confirmationDialog(
+            "删除「\(pendingRailDeleteBot?.name ?? "")」？",
+            isPresented: Binding(
+                get: { pendingRailDeleteBot != nil },
+                set: { if !$0 { pendingRailDeleteBot = nil } }
+            ),
+            presenting: pendingRailDeleteBot
+        ) { target in
+            Button("删除", role: .destructive) {
+                let id = target.id
+                state.deleteBot(target)
+                onBotDeleted(id)
+                pendingRailDeleteBot = nil
             }
-            detail
+        } message: { _ in
+            Text("只会移除 AgentBot 中的记录，工作目录仍保留在磁盘上。")
         }
-        // 标题已由左上角 Bot 信息展示
-        .toolbar(removing: .title)
-        // 整个窗口为磨砂材质（窗口本身透明，见 FloatingPanel）
-        .background {
-            FrostedWindowBackground()
-                .ignoresSafeArea()
-        }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 3)
-                    .padding(2)
-                    .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Bot 独立窗口
+
+/// 单个 Bot 的独立聊天窗口（无左侧栏，与主窗口复用同一套 BotChatPanelContent 工具栏与更多菜单）
+struct BotStandaloneView: View {
+    let botId: String
+    @Bindable var state: AppState
+    let onDismiss: () -> Void
+    let onFocusInMainWindow: (Bot) -> Void
+    let onBotDeleted: (String) -> Void
+    let onOpenSettings: () -> Void
+    let onShowPermissions: () -> Void
+    let onRegionScreenshot: () -> Void
+
+    private var bot: Bot? {
+        state.bots.first { $0.id == botId }
+    }
+
+    var body: some View {
+        BotChatPanelContent(
+            state: state,
+            bot: bot,
+            isStandalone: true,
+            moreMenuToggleTrigger: state.moreMenuToggleByBot[botId] ?? 0,
+            botInfoToggleTrigger: 0,
+            onDismiss: onDismiss,
+            onOpenBotWindow: nil,
+            onFocusInMainWindow: onFocusInMainWindow,
+            onBotDeleted: onBotDeleted,
+            onOpenSettings: onOpenSettings,
+            onShowPermissions: onShowPermissions,
+            onRegionScreenshot: onRegionScreenshot
+        )
+        .background(.windowBackground)
+    }
+}
+
+// MARK: - 主窗口与独立窗口共享的统一对话面板（工具栏、Bot 信息弹出框、右对齐更多菜单 ⌘K、拖拽与删除确认）
+
+private struct BotChatPanelContent: View {
+    @Bindable var state: AppState
+    let bot: Bot?
+    let isStandalone: Bool
+    let moreMenuToggleTrigger: Int
+    let botInfoToggleTrigger: Int
+    let onDismiss: () -> Void
+    let onOpenBotWindow: ((Bot) -> Void)?
+    let onFocusInMainWindow: ((Bot) -> Void)?
+    let onBotDeleted: (String) -> Void
+    let onOpenSettings: () -> Void
+    let onShowPermissions: () -> Void
+    let onRegionScreenshot: () -> Void
+
+    @State private var isDropTargeted = false
+    @State private var isBotInfoPresented = false
+    @State private var isMoreMenuPresented = false
+    @State private var isHoveringMoreArea = false
+    @State private var moreMenuDismissMonitor: Any?
+    @State private var pendingDeleteBot: Bot?
+
+    var body: some View {
+        conversationBody
+            .toolbar(removing: .title)
+            .toolbar { unifiedToolbar }
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 3)
+                        .padding(2)
+                        .allowsHitTesting(false)
+                }
             }
-        }
-        .onDrop(of: [.fileURL, .url], isTargeted: $isDropTargeted, perform: handleDrop)
-        .task { await state.refreshBotStates() }
+            // 主窗口与独立窗口完全一致：向下右对齐的原生 Liquid Glass 更多菜单（⌘K）
+            .overlay(alignment: .topTrailing) {
+                if isMoreMenuPresented {
+                    QuickCommandMenuPopover(
+                        state: state,
+                        targetBot: bot,
+                        isStandalone: isStandalone,
+                        onClose: { isMoreMenuPresented = false },
+                        onOpenBotWindow: { target in
+                            isMoreMenuPresented = false
+                            onOpenBotWindow?(target)
+                        },
+                        onFocusInMainWindow: { target in
+                            isMoreMenuPresented = false
+                            onFocusInMainWindow?(target)
+                        },
+                        onRequestDelete: { target in
+                            isMoreMenuPresented = false
+                            pendingDeleteBot = target
+                        },
+                        onOpenSettings: {
+                            isMoreMenuPresented = false
+                            onOpenSettings()
+                        }
+                    )
+                    .glassEffect(.regular, in: .rect(cornerRadius: 16))
+                    .padding(.top, 6)
+                    .padding(.trailing, 14)
+                    .onHover { isHoveringMoreArea = $0 }
+                    .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.18), value: isMoreMenuPresented)
+            .onDrop(of: [.fileURL, .url], isTargeted: $isDropTargeted) { providers in
+                handleFileDrop(providers: providers, state: state, botId: bot?.id)
+            }
+            .onChange(of: moreMenuToggleTrigger) { _, _ in
+                isMoreMenuPresented.toggle()
+            }
+            .onChange(of: botInfoToggleTrigger) { _, _ in
+                isBotInfoPresented.toggle()
+            }
+            .onChange(of: isMoreMenuPresented) { _, open in
+                if open {
+                    installMoreMenuDismissMonitor()
+                } else {
+                    removeMoreMenuDismissMonitor()
+                }
+            }
+            .onDisappear { removeMoreMenuDismissMonitor() }
+            .confirmationDialog(
+                "删除「\(pendingDeleteBot?.name ?? "")」？",
+                isPresented: Binding(
+                    get: { pendingDeleteBot != nil },
+                    set: { if !$0 { pendingDeleteBot = nil } }
+                ),
+                presenting: pendingDeleteBot
+            ) { target in
+                Button("删除", role: .destructive) {
+                    let id = target.id
+                    state.deleteBot(target)
+                    onBotDeleted(id)
+                    pendingDeleteBot = nil
+                }
+            } message: { _ in
+                Text("只会移除 AgentBot 中的记录，工作目录仍保留在磁盘上。")
+            }
+            .task { await state.refreshBotStates() }
     }
 
     @ViewBuilder
-    private var detail: some View {
+    private var conversationBody: some View {
         if let bot {
             ChatTranscriptView(state: state, bot: bot) { text in
                 onDismiss()
                 state.pasteBackToLastApp(text)
             }
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.96), location: 0),
+                        .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.75), location: 0.55),
+                        .init(color: Color(nsColor: .windowBackgroundColor).opacity(0), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 58)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ChatComposerView(state: state, bot: bot, onRegionScreenshot: onRegionScreenshot)
             }
             .navigationTitle(bot.name)
-            .toolbar { detailToolbar(bot) }
         } else {
-            ContentUnavailableView("没有 Bot", systemImage: "person.2")
-                .navigationTitle("AgentBot")
+            ContentUnavailableView(
+                isStandalone ? "Bot 已不存在" : "没有 Bot",
+                systemImage: isStandalone ? "person.slash" : "person.2"
+            )
+            .navigationTitle("AgentBot")
         }
     }
 
     @ToolbarContentBuilder
-    private func detailToolbar(_ bot: Bot) -> some ToolbarContent {
-        // 居左：折叠头像栏
-        ToolbarItem(placement: .navigation) {
-            Button(isRailVisible ? "隐藏 Bot 列表" : "显示 Bot 列表", systemImage: "sidebar.left") {
-                withAnimation(.snappy(duration: 0.25)) { isRailVisible.toggle() }
+    private var unifiedToolbar: some ToolbarContent {
+        if let bot {
+            ToolbarItem(placement: .principal) {
+                Button { isBotInfoPresented.toggle() } label: {
+                    BotSessionHeader(
+                        bot: bot,
+                        status: state.status(of: bot),
+                        agentName: state.agent(for: bot)?.name
+                    )
+                }
+                .popover(
+                    isPresented: $isBotInfoPresented,
+                    attachmentAnchor: .rect(.bounds),
+                    arrowEdge: .bottom
+                ) {
+                    BotInfoPopover(botId: bot.id, state: state)
+                }
+                .contextMenu {
+                    if let onOpenBotWindow {
+                        Button("在新窗口中打开", systemImage: "macwindow.badge.plus") { onOpenBotWindow(bot) }
+                    }
+                    if let onFocusInMainWindow {
+                        Button("在主窗口中打开", systemImage: "macwindow") { onFocusInMainWindow(bot) }
+                    }
+                    Button("在终端中打开会话", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
+                    Button("在访达中显示目录", systemImage: "folder") { revealWorkspace(bot) }
+                }
             }
-            .keyboardShortcut("s", modifiers: [.control, .command])
-            .help(isRailVisible ? "隐藏 Bot 列表（⌃⌘S）" : "显示 Bot 列表（⌃⌘S）")
         }
-        // 居中：当前 Bot（头像 + 名称 + 状态徽标）
-        ToolbarItem(placement: .principal) {
-            Button { onOpenBotSettings(bot) } label: {
-                BotSessionHeader(bot: bot, status: state.status(of: bot), agentName: state.agent(for: bot)?.name)
-            }
-            .help("Bot 信息")
-        }
-        // 居右：授权提醒与更多
-        ToolbarItemGroup(placement: .primaryAction) {
-            if !state.missingPermissions.isEmpty {
+
+        if !state.missingPermissions.isEmpty {
+            ToolbarItem(placement: .primaryAction) {
                 Button("需要授权", systemImage: "exclamationmark.triangle", action: onShowPermissions)
                     .foregroundStyle(.orange)
                     .help("部分能力缺少系统权限，点击前往授权")
             }
-            Menu("更多", systemImage: "ellipsis") {
-                Button("在终端中打开会话", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                Button("在访达中显示工作目录", systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                isMoreMenuPresented.toggle()
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .onHover { isHoveringMoreArea = $0 }
+            .help("更多操作 (⌘K)")
+        }
+    }
+
+    private func installMoreMenuDismissMonitor() {
+        removeMoreMenuDismissMonitor()
+        moreMenuDismissMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            if !isHoveringMoreArea {
+                Task { @MainActor in isMoreMenuPresented = false }
+            }
+            return event
+        }
+    }
+
+    private func removeMoreMenuDismissMonitor() {
+        if let monitor = moreMenuDismissMonitor {
+            NSEvent.removeMonitor(monitor)
+            moreMenuDismissMonitor = nil
+        }
+    }
+}
+
+private func revealWorkspace(_ bot: Bot) {
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
+}
+
+private func handleFileDrop(providers: [NSItemProvider], state: AppState, botId: String?) -> Bool {
+    var handled = false
+    for provider in providers {
+        let type = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? UTType.fileURL : UTType.url
+        guard provider.hasItemConformingToTypeIdentifier(type.identifier) else { continue }
+        handled = true
+        provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
+            let url = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? item as? URL
+            guard let url else { return }
+            Task { @MainActor in state.addDroppedURLs([url], for: botId) }
+        }
+    }
+    return handled
+}
+
+// MARK: - 左侧 Bot 头像栏
+
+/// 主窗口左侧常驻头像栏：单击切换当前 Bot，双击打开该 Bot 独立窗口，底部标准原生 Liquid Glass「+」新建按钮
+private struct BotRail: View {
+    @Bindable var state: AppState
+    let onOpenBotWindow: (Bot) -> Void
+    let onRequestDelete: (Bot) -> Void
+
+    /// 头像直径（配合 99pt 侧栏，含 4pt 描边外径 58pt，左右各留 20.5pt 与红绿灯 20pt 边距对齐）
+    static let avatarSize: CGFloat = 50
+
+    @State private var isNewBotPopoverPresented = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                ForEach(state.bots) { bot in
+                    Button {
+                        if NSApp.currentEvent?.clickCount == 2 {
+                            onOpenBotWindow(bot)
+                        } else {
+                            state.selectBot(bot)
+                        }
+                    } label: {
+                        SidebarBotItem(
+                            bot: bot,
+                            state: state.status(of: bot).state,
+                            isSelected: bot.id == state.selectedBot?.id
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(shortcutHelp(for: bot))
+                    .contextMenu {
+                        Button("在新窗口中打开", systemImage: "macwindow.badge.plus") { onOpenBotWindow(bot) }
+                        Button("在终端中打开会话", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
+                        Button("在访达中显示目录", systemImage: "folder") { revealWorkspace(bot) }
+                        if !bot.isLead {
+                            Button("设为 Lead", systemImage: "star") { state.makeLead(bot) }
+                            Divider()
+                            Button("删除 Bot…", systemImage: "trash", role: .destructive) { onRequestDelete(bot) }
+                        }
+                    }
                 }
-                Divider()
-                Button("设置…", systemImage: "gearshape", action: onOpenSettings)
-                    .keyboardShortcut(",")
+
+                GlassEffectContainer {
+                    Button {
+                        isNewBotPopoverPresented.toggle()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.medium))
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .help("新建 Bot")
+                    .popover(
+                        isPresented: $isNewBotPopoverPresented,
+                        attachmentAnchor: .rect(.bounds),
+                        arrowEdge: .trailing
+                    ) {
+                        NewBotAgentPopover(agents: state.agents) { agent in
+                            isNewBotPopoverPresented = false
+                            state.createBot(agent: agent)
+                        }
+                    }
+                }
+                .padding(.top, 2)
             }
-            .menuIndicator(.hidden)
-            .help("更多")
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.never)
     }
 
-    private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        var handled = false
-        for provider in providers {
-            let type = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) ? UTType.fileURL : UTType.url
-            guard provider.hasItemConformingToTypeIdentifier(type.identifier) else { continue }
-            handled = true
-            provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
-                let url = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? item as? URL
-                guard let url else { return }
-                Task { @MainActor in state.addDroppedURLs([url]) }
-            }
+    private func shortcutHelp(for bot: Bot) -> String {
+        if let index = state.bots.firstIndex(where: { $0.id == bot.id }), index < 9 {
+            return "\(bot.name)（⌘\(index + 1) · 双击打开独立窗口）"
         }
-        return handled
+        return "\(bot.name)（双击打开独立窗口）"
     }
 }
 
-/// 窗口背后的磨砂模糊：文字清晰，随浅色 / 深色模式变化，窗口失去焦点时仍保持磨砂
-private struct FrostedWindowBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .underWindowBackground
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
+/// 头像栏中的一项：头像 + 状态圆点（层级高于选中描边），选中时外圈强调色描边
+struct SidebarBotItem: View {
+    let bot: Bot
+    let state: BotRuntimeState
+    let isSelected: Bool
 
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+    private static let ringWidth: CGFloat = 2
+    private static let ringGap: CGFloat = 2
+    static let ringInset: CGFloat = ringWidth + ringGap
+
+    private var size: CGFloat { BotRail.avatarSize }
+
+    var body: some View {
+        BotAvatar(bot: bot, size: size)
+            .padding(Self.ringInset)
+            .overlay {
+                if isSelected {
+                    Circle().strokeBorder(Color.accentColor, lineWidth: Self.ringWidth)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                BotStatusBadge(state: state, avatarSize: size)
+                    .offset(x: -1, y: -1)
+            }
+            .contentShape(Circle())
+    }
 }
 
-// MARK: - 顶部 Bot 信息
+/// 新建 Bot 弹出菜单：仅列出本机已安装的 Agent（带各自品牌 Logo）
+private struct NewBotAgentPopover: View {
+    let agents: [ExternalAgent]
+    let onSelect: (ExternalAgent) -> Void
 
-/// 工具栏左侧的 Bot 信息：头像（右下角状态徽标）+ 名称；状态文字只在悬停提示与辅助功能中提供
+    private var installedAgents: [ExternalAgent] {
+        agents.filter(\.isInstalled)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("选择 Agent 新建 Bot")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
+
+            if installedAgents.isEmpty {
+                Text("本机未安装可用的 Agent")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            } else {
+                ForEach(installedAgents) { agent in
+                    AgentPopoverRow(agent: agent) { onSelect(agent) }
+                }
+            }
+        }
+        .padding(6)
+        .frame(minWidth: 180)
+    }
+}
+
+private struct AgentPopoverRow: View {
+    let agent: ExternalAgent
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                AgentBrandIcon(agent: agent, size: 22)
+                Text(agent.name)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                isHovering ? Color.primary.opacity(0.08) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+    }
+}
+
+// MARK: - 顶部当前 Bot 信息
+
+/// 工具栏居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称
 struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
     let agentName: String?
 
-    /// 头像直径
     private static let avatarSize: CGFloat = 24
-    /// 名称字号（工具栏标题）
-    private static let nameFontSize: CGFloat = 13
 
     var body: some View {
         HStack(spacing: 8) {
@@ -155,12 +518,12 @@ struct BotSessionHeader: View {
                     BotStatusBadge(state: status.state, avatarSize: Self.avatarSize)
                 }
             Text(bot.name)
-                .font(.system(size: Self.nameFontSize, weight: .semibold))
+                .font(.callout.weight(.semibold))
                 .lineLimit(1)
                 .fixedSize()
         }
         .padding(.trailing, 4)
-        .help([agentName, statusText].compactMap { $0 }.joined(separator: " · "))
+        .help([bot.name, agentName, statusText, "点击查看 Bot 信息"].compactMap { $0 }.joined(separator: " · "))
     }
 
     private var statusText: String {
@@ -174,85 +537,285 @@ struct BotSessionHeader: View {
     }
 }
 
-// MARK: - 头像栏
+// MARK: - 统一「更多」下拉菜单（主窗口与独立窗口共用，⌘K）
 
-/// Bot 头像栏：只显示头像，选中项加强调色描边；末尾是同尺寸的「新建」按钮（先选 Agent，直接创建）
-private struct BotRail: View {
+/// 顶部右侧下拉菜单：当前 Bot 操作（新窗口/主窗口、终端、访达、设为 Lead、删除）+ 新建 Bot + 应用设置，支持键盘 ↑↓↩ / Esc
+private struct QuickCommandMenuPopover: View {
     @Bindable var state: AppState
-    let onOpenBotSettings: (Bot) -> Void
+    let targetBot: Bot?
+    let isStandalone: Bool
+    let onClose: () -> Void
+    let onOpenBotWindow: (Bot) -> Void
+    let onFocusInMainWindow: (Bot) -> Void
+    let onRequestDelete: (Bot) -> Void
+    let onOpenSettings: () -> Void
 
-    /// 头像直径
-    static let avatarSize: CGFloat = 40
+    @State private var isNewBotExpanded = false
+    @State private var highlightedIndex: Int = 0
+    @State private var keyMonitor: Any?
 
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                ForEach(state.bots) { bot in
-                    Button { state.selectBot(bot) } label: {
-                        SidebarBotItem(bot: bot, state: state.status(of: bot).state, isSelected: bot.id == state.selectedBot?.id)
-                    }
-                    .buttonStyle(.plain)
-                    .help(shortcutHelp(for: bot))
-                    .contextMenu {
-                        Button("Bot 信息", systemImage: "info.circle") { onOpenBotSettings(bot) }
-                        Button("在终端中打开会话", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                    }
-                }
-                Menu {
-                    NewBotAgentItems(agents: state.agents) { state.createBot(agent: $0) }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: Self.avatarSize, height: Self.avatarSize)
-                        .background(.fill.secondary, in: Circle())
-                        .contentShape(Circle())
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .padding(SidebarBotItem.ringInset)
-                .help("新建 Bot")
+    private enum Entry: Identifiable {
+        case openStandalone(Bot)
+        case focusInMain(Bot)
+        case openTerminal(Bot)
+        case revealWorkspace(Bot)
+        case makeLead(Bot)
+        case toggleNewBot
+        case createAgent(ExternalAgent)
+        case appSettings
+        case deleteBot(Bot)
+
+        var id: String {
+            switch self {
+            case .openStandalone(let bot): return "action-standalone-\(bot.id)"
+            case .focusInMain(let bot): return "action-main-\(bot.id)"
+            case .openTerminal(let bot): return "action-terminal-\(bot.id)"
+            case .revealWorkspace(let bot): return "action-finder-\(bot.id)"
+            case .makeLead(let bot): return "action-lead-\(bot.id)"
+            case .toggleNewBot: return "action-new-bot"
+            case .createAgent(let agent): return "create-agent-\(agent.id)"
+            case .appSettings: return "action-app-settings"
+            case .deleteBot(let bot): return "action-delete-\(bot.id)"
             }
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
         }
-        .scrollIndicators(.never)
     }
 
-    private func shortcutHelp(for bot: Bot) -> String {
-        guard let index = state.bots.firstIndex(where: { $0.id == bot.id }), index < 9 else { return bot.name }
-        return "\(bot.name)（⌘\(index + 1)）"
+    private var installedAgents: [ExternalAgent] {
+        state.agents.filter(\.isInstalled)
     }
-}
 
-/// 头像栏中的一项：头像 + 状态圆点，选中时外圈强调色描边
-struct SidebarBotItem: View {
-    let bot: Bot
-    let state: BotRuntimeState
-    let isSelected: Bool
-
-    /// 选中描边宽度
-    private static let ringWidth: CGFloat = 2
-    /// 描边与头像的间隙
-    private static let ringGap: CGFloat = 2
-    /// 头像外圈留给选中描边的空间
-    static let ringInset: CGFloat = ringWidth + ringGap
-
-    private var size: CGFloat { BotRail.avatarSize }
+    private var allEntries: [Entry] {
+        var items: [Entry] = []
+        if let current = targetBot {
+            items.append(isStandalone ? .focusInMain(current) : .openStandalone(current))
+            items.append(.openTerminal(current))
+            items.append(.revealWorkspace(current))
+            if !current.isLead {
+                items.append(.makeLead(current))
+            }
+        }
+        items.append(.toggleNewBot)
+        if isNewBotExpanded {
+            items.append(contentsOf: installedAgents.map { .createAgent($0) })
+        }
+        items.append(.appSettings)
+        if let current = targetBot, !current.isLead {
+            items.append(.deleteBot(current))
+        }
+        return items
+    }
 
     var body: some View {
-        BotAvatar(bot: bot, size: size)
-            .overlay(alignment: .bottomTrailing) {
-                BotStatusBadge(state: state, avatarSize: size)
-            }
-            .padding(Self.ringInset)
-            .overlay {
-                if isSelected {
-                    Circle().strokeBorder(Color.accentColor, lineWidth: Self.ringWidth)
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(allEntries.enumerated()), id: \.element.id) { index, entry in
+                if case .toggleNewBot = entry, targetBot != nil {
+                    Divider()
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 6)
                 }
+                if case .deleteBot = entry {
+                    Divider()
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 6)
+                }
+                rowView(for: entry, index: index)
             }
-            .contentShape(Circle())
+            if isNewBotExpanded && installedAgents.isEmpty {
+                Text("本机未安装可用的 Agent")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 34)
+                    .padding(.vertical, 4)
+            }
+        }
+        .padding(8)
+        .frame(width: 224)
+        .onAppear {
+            highlightedIndex = 0
+            installKeyMonitor()
+        }
+        .onDisappear { removeKeyMonitor() }
+    }
+
+    @ViewBuilder
+    private func rowView(for entry: Entry, index: Int) -> some View {
+        let isHighlighted = index == clampedIndex
+        let highlightBg: Color = {
+            if case .deleteBot = entry { return .red }
+            return .accentColor
+        }()
+        Button {
+            perform(entry)
+        } label: {
+            rowContent(for: entry, isHighlighted: isHighlighted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    isHighlighted ? highlightBg : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { highlightedIndex = index }
+        }
+    }
+
+    @ViewBuilder
+    private func rowContent(for entry: Entry, isHighlighted: Bool) -> some View {
+        let primaryStyle: AnyShapeStyle = isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary)
+        let secondaryStyle: AnyShapeStyle = isHighlighted ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary)
+
+        switch entry {
+        case .openStandalone:
+            actionRow(symbol: "macwindow.badge.plus", title: "在新窗口中打开", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+
+        case .focusInMain:
+            actionRow(symbol: "macwindow", title: "在主窗口中打开", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+
+        case .openTerminal:
+            actionRow(symbol: "terminal", title: "在终端中打开会话", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+
+        case .revealWorkspace:
+            actionRow(symbol: "folder", title: "在访达中显示目录", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+
+        case .makeLead:
+            actionRow(symbol: "star", title: "设为 Lead", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+
+        case .toggleNewBot:
+            HStack(spacing: 8) {
+                Image(systemName: "plus.circle")
+                    .frame(width: 20)
+                    .foregroundStyle(secondaryStyle)
+                Text("新建 Bot")
+                    .font(.body)
+                    .foregroundStyle(primaryStyle)
+                Spacer(minLength: 6)
+                Image(systemName: isNewBotExpanded ? "chevron.down" : "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(secondaryStyle)
+            }
+
+        case .createAgent(let agent):
+            HStack(spacing: 8) {
+                AgentBrandIcon(agent: agent, size: 18)
+                    .padding(.leading, 12)
+                Text(agent.name)
+                    .font(.callout)
+                    .foregroundStyle(primaryStyle)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+            }
+
+        case .appSettings:
+            actionRow(symbol: "gearshape", title: "应用设置…", shortcut: "⌘,", primary: primaryStyle, secondary: secondaryStyle)
+
+        case .deleteBot:
+            let dangerStyle: AnyShapeStyle = isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.red)
+            actionRow(symbol: "trash", title: "删除 Bot…", shortcut: nil, primary: dangerStyle, secondary: dangerStyle)
+        }
+    }
+
+    private func actionRow(
+        symbol: String,
+        title: String,
+        shortcut: String?,
+        primary: AnyShapeStyle,
+        secondary: AnyShapeStyle
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .frame(width: 20)
+                .foregroundStyle(secondary)
+            Text(title)
+                .font(.body)
+                .foregroundStyle(primary)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            if let shortcut {
+                Text(shortcut)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(secondary)
+            }
+        }
+    }
+
+    private var clampedIndex: Int {
+        guard !allEntries.isEmpty else { return 0 }
+        return min(max(highlightedIndex, 0), allEntries.count - 1)
+    }
+
+    private func perform(_ entry: Entry) {
+        switch entry {
+        case .openStandalone(let bot):
+            onOpenBotWindow(bot)
+        case .focusInMain(let bot):
+            onFocusInMainWindow(bot)
+        case .openTerminal(let bot):
+            onClose()
+            state.openAttachInTerminal(for: bot)
+        case .revealWorkspace(let bot):
+            onClose()
+            revealWorkspace(bot)
+        case .makeLead(let bot):
+            onClose()
+            state.makeLead(bot)
+        case .toggleNewBot:
+            withAnimation(.snappy(duration: 0.18)) {
+                isNewBotExpanded.toggle()
+            }
+        case .createAgent(let agent):
+            onClose()
+            state.createBot(agent: agent)
+        case .appSettings:
+            onOpenSettings()
+        case .deleteBot(let bot):
+            onRequestDelete(bot)
+        }
+    }
+
+    private func installKeyMonitor() {
+        removeKeyMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
+                Task { @MainActor in onClose() }
+                return nil
+            }
+            guard flags.isEmpty else { return event }
+            switch event.keyCode {
+            case 126: // Up
+                let count = allEntries.count
+                if count > 0 {
+                    highlightedIndex = (clampedIndex - 1 + count) % count
+                }
+                return nil
+            case 125: // Down
+                let count = allEntries.count
+                if count > 0 {
+                    highlightedIndex = (clampedIndex + 1) % count
+                }
+                return nil
+            case 36, 76: // Return / Enter
+                let entries = allEntries
+                if entries.indices.contains(clampedIndex) {
+                    perform(entries[clampedIndex])
+                }
+                return nil
+            case 53: // Esc
+                onClose()
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
     }
 }

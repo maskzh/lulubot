@@ -111,10 +111,9 @@ public final class BotStore: @unchecked Sendable {
             description: 处理来自 AgentBot 系统入口投递的上下文信封并回写最终结果
             ---
 
-            当你收到以 `[agentbot-inbox]` 开头的消息时：
-            1. 读取消息中指定的 `context.json` 获取前台 App、窗口标题、选中文本与附件列表。
-            2. 如果同目录存在 `screenshot.png`，直接查看截图理解界面内容。
-            3. 完成处理后，调用 agentbot MCP 的 `reply` 工具回传面向用户的最终简明结论（纯 Markdown，不包含过程日志）。
+            当你收到以 `[agentbot-inbox task=<id>]` 开头的消息时：
+            1. 若消息包含 `(context: inbox/<id>)`，读取该目录下的 `context.json` 获取前台 App、窗口标题、选中文本与附件列表；同目录如有 `screenshot.png` 一并查看。未包含则无额外上下文。
+            2. 完成处理后，必须调用 agentbot MCP 的 `reply` 工具（传入 `task_id`）回传面向用户的最终简明结论（纯 Markdown，不包含过程日志）。
             """
             try skillContent.write(to: builtinSkillFile, atomically: true, encoding: .utf8)
         }

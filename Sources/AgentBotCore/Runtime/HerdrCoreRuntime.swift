@@ -134,7 +134,13 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     }
 
     public func queryStatus(for bot: Bot) async -> BotRuntimeStatus {
-        guard let output = try? runHC(["get", bot.herdrSessionName, "--json"], cwd: nil) else {
+        guard let hc = resolveHCBinary() else { return .offline }
+        guard let output = try? await ProcessRunner.runAsync(
+            executable: hc,
+            arguments: ["get", bot.herdrSessionName, "--json"],
+            timeout: Self.controlCommandTimeout,
+            extraEnvironment: ["HC_SESSION": Self.coreSessionName]
+        ) else {
             return .offline
         }
         return Self.parseTerminalRecord(Data(output.utf8))
@@ -151,7 +157,10 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     }
 
     /// 订阅 AgentBot 终端的状态变化：每有一行事件就回调一次涉及的终端名（无法识别时为 nil）
-    public func followEvents(onEvent: @escaping @Sendable (String?) -> Void) -> Process? {
+    public func followEvents(
+        onEvent: @escaping @Sendable (String?) -> Void,
+        onTermination: (@Sendable () -> Void)? = nil
+    ) -> Process? {
         guard let hc = resolveHCBinary() else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: hc)
@@ -172,6 +181,9 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
             for line in buffer.append(data) {
                 onEvent(Self.terminalName(inEvent: line))
             }
+        }
+        if let onTermination {
+            process.terminationHandler = { _ in onTermination() }
         }
         do {
             try process.run()

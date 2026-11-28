@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AgentBotCore
+import EventKit
 import Observation
 
 /// 单项系统权限状态
@@ -10,13 +11,15 @@ enum PermissionState: Equatable {
     case needsRelaunch
 }
 
-/// 精简系统权限中心：仅负责「辅助功能」与「屏幕录制」两项核心权限的检测、跳转、重置与重启
+/// 系统权限中心：负责「辅助功能」「屏幕录制」「提醒事项」「日历」的检测、按需弹窗授权、跳转系统设置、重置与重启
 @MainActor
 @Observable
 final class PermissionCenter {
     private static let pollInterval: TimeInterval = 1
     private static let postRequestMonitorDuration: TimeInterval = 120
     private static let accessibilityRecheckDelay: TimeInterval = 0.35
+
+    private let eventStore = EKEventStore()
 
     private(set) var states: [SystemPermission: PermissionState] = [:]
     private(set) var requested: Set<SystemPermission> = []
@@ -77,7 +80,9 @@ final class PermissionCenter {
     func refresh() {
         let next: [SystemPermission: PermissionState] = [
             .accessibility: AXIsProcessTrusted() ? .granted : .notGranted,
-            .screenRecording: screenRecordingState()
+            .screenRecording: screenRecordingState(),
+            .reminders: EKEventStore.authorizationStatus(for: .reminder) == .fullAccess ? .granted : .notGranted,
+            .calendars: EKEventStore.authorizationStatus(for: .event) == .fullAccess ? .granted : .notGranted
         ]
         if next != states { states = next }
     }
@@ -105,15 +110,43 @@ final class PermissionCenter {
         case .accessibility:
             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
+            openSystemSettings(anchor: permission.settingsAnchor)
+
         case .screenRecording:
             _ = CGRequestScreenCaptureAccess()
-        }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(permission.settingsAnchor)") {
-            NSWorkspace.shared.open(url)
+            openSystemSettings(anchor: permission.settingsAnchor)
+
+        case .reminders:
+            let status = EKEventStore.authorizationStatus(for: .reminder)
+            if status == .notDetermined {
+                Task { @MainActor in
+                    _ = try? await eventStore.requestFullAccessToReminders()
+                    refresh()
+                }
+            } else {
+                openSystemSettings(anchor: permission.settingsAnchor)
+            }
+
+        case .calendars:
+            let status = EKEventStore.authorizationStatus(for: .event)
+            if status == .notDetermined {
+                Task { @MainActor in
+                    _ = try? await eventStore.requestFullAccessToEvents()
+                    refresh()
+                }
+            } else {
+                openSystemSettings(anchor: permission.settingsAnchor)
+            }
         }
         beginMonitoring()
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.postRequestMonitorDuration) { [weak self] in
             self?.endMonitoring()
+        }
+    }
+
+    private func openSystemSettings(anchor: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
+            NSWorkspace.shared.open(url)
         }
     }
 

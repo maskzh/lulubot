@@ -90,30 +90,38 @@ final class ManagedWindow<Content: View> {
     }
 }
 
-/// 不抢夺外部应用焦点的原生浮动聊天窗口（保障 ⌥Space 唤起时可采集前台 App 选中文字）
+/// 不抢夺外部应用焦点的原生浮动聊天窗口（复用于主聊天窗口与 Bot 独立窗口）
 final class FloatingPanel: NSPanel {
-    /// 首次打开的尺寸（头像栏 76 + 对话区约 640）
+    /// 主窗口首次打开的尺寸（99pt 头像栏 + 对话区）
     static let defaultSize = NSSize(width: 720, height: 600)
-    /// 最小尺寸：头像栏 76 + 对话区约 440
-    private static let minPanelSize = NSSize(width: 520, height: 420)
+    /// 主窗口最小尺寸
+    static let defaultMinSize = NSSize(width: 520, height: 420)
+    /// Bot 独立窗口首次打开的尺寸（无左侧栏）
+    static let standaloneDefaultSize = NSSize(width: 620, height: 560)
+    /// Bot 独立窗口最小尺寸
+    static let standaloneMinSize = NSSize(width: 440, height: 400)
     /// 首次打开时窗口顶部距屏幕顶部的比例
     private static let topOffsetRatio: CGFloat = 0.14
 
     var onEscape: (() -> Void)?
-    var onResignKey: (() -> Void)?
     private var hasPositioned = false
+    private let preferredInitialSize: NSSize
 
-    init<Content: View>(rootView: Content) {
+    init<Content: View>(
+        rootView: Content,
+        toolbarIdentifier: String = "AgentBotChatToolbar",
+        initialSize: NSSize = FloatingPanel.defaultSize,
+        minSize: NSSize = FloatingPanel.defaultMinSize
+    ) {
+        self.preferredInitialSize = initialSize
         super.init(
-            contentRect: NSRect(origin: .zero, size: Self.defaultSize),
+            contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        // 窗口透明，由 SwiftUI 内容铺一层磨砂材质（见 QuickEntryView）
-        isOpaque = false
-        backgroundColor = .clear
+        // 遵循 macOS 原生窗口表面与系统外观/液态玻璃/降低透明度设置
         isMovableByWindowBackground = true
         hasShadow = true
         hidesOnDeactivate = false
@@ -123,10 +131,10 @@ final class FloatingPanel: NSPanel {
         contentViewController = controller
         WindowChrome.apply(
             to: self,
-            toolbarIdentifier: "AgentBotChatToolbar",
+            toolbarIdentifier: toolbarIdentifier,
             hideTitle: true,
-            minSize: Self.minPanelSize,
-            initialSize: Self.defaultSize
+            minSize: minSize,
+            initialSize: initialSize
         )
     }
 
@@ -137,18 +145,15 @@ final class FloatingPanel: NSPanel {
         onEscape?()
     }
 
-    override func resignKey() {
-        super.resignKey()
-        if isVisible { onResignKey?() }
-    }
-
-    func orderFrontCentered() {
+    func orderFrontCentered(cascadeIndex: Int = 0) {
         if !hasPositioned, let visible = Self.activeScreen()?.visibleFrame {
-            let w = min(Self.defaultSize.width, visible.width - 40)
-            let h = min(Self.defaultSize.height, visible.height - 80)
+            let w = min(preferredInitialSize.width, visible.width - 40)
+            let h = min(preferredInitialSize.height, visible.height - 80)
             let top = visible.maxY - visible.height * Self.topOffsetRatio
-            let origin = NSPoint(x: visible.midX - w / 2, y: max(visible.minY + 24, top - h))
-            setFrame(NSRect(origin: origin, size: NSSize(width: w, height: h)), display: true)
+            let cascadeOffset = CGFloat(cascadeIndex % 6) * 28
+            let x = min(visible.maxX - w - 20, visible.midX - w / 2 + cascadeOffset)
+            let y = max(visible.minY + 24, top - h - cascadeOffset)
+            setFrame(NSRect(origin: NSPoint(x: x, y: y), size: NSSize(width: w, height: h)), display: true)
             hasPositioned = true
         }
         orderFrontRegardless()

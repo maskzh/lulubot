@@ -171,11 +171,29 @@ final class ContextCaptureService {
     }
 
     func openTerminal(running command: String) {
-        let escaped = command.replacingOccurrences(of: "\"", with: "\\\"")
+        let escaped = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        // Terminal 未运行时 activate 会自动打开 1 个空白窗口，复用它避免出现 2 个窗口；
+        // 已运行时先 do script 再 activate，避免 0 窗口状态下 activate 先建空白窗。
         let script = """
+        set wasRunning to application "Terminal" is running
         tell application "Terminal"
-            activate
-            do script "\(escaped)"
+            if not wasRunning then
+                activate
+                repeat 8 times
+                    if (count of windows) > 0 then exit repeat
+                    delay 0.05
+                end repeat
+                if (count of windows) > 0 then
+                    do script "\(escaped)" in front window
+                else
+                    do script "\(escaped)"
+                end if
+            else
+                do script "\(escaped)"
+                activate
+            end if
         end tell
         """
         var err: NSDictionary?

@@ -24,6 +24,8 @@ public enum ContextMentionAction: String, Codable, Sendable {
     case regionScreenshot
     case clipboard
     case selection
+    case calendarToday
+    case remindersPending
 }
 
 /// 输入框 `@` 能力菜单的单条候选项
@@ -89,6 +91,95 @@ public enum MentionParser {
         return (atIndex..<text.endIndex, query)
     }
 
+    /// 常见中英文标点，可视为内联 `@名称` 的自然结束边界
+    private static let trailingBoundaryPunctuation: Set<Character> = [
+        ",", ".", ";", ":", "!", "?", ")", "]", "}",
+        "，", "。", "、", "；", "：", "！", "？", "）", "】", "」", "》"
+    ]
+
+    /// 查找文本中的内联 `@名称` 范围（支持含空格的 Bot 名称；`matchUnknown` 为 true 时也兜底高亮历史消息中的 `@词`）
+    public static func findInlineMentions(
+        in text: String,
+        knownNames: [String],
+        matchUnknown: Bool = false
+    ) -> [Range<String.Index>] {
+        let sortedNames = Array(Set(knownNames.filter { !$0.isEmpty })).sorted { $0.count > $1.count }
+        var results: [Range<String.Index>] = []
+        var index = text.startIndex
+
+        while index < text.endIndex {
+            guard text[index] == "@" else {
+                index = text.index(after: index)
+                continue
+            }
+            let validLeading = index == text.startIndex || {
+                let prev = text[text.index(before: index)]
+                return prev.isWhitespace || prev.isNewline
+            }()
+            guard validLeading else {
+                index = text.index(after: index)
+                continue
+            }
+
+            let afterAt = text.index(after: index)
+            var matchedEnd: String.Index?
+
+            for name in sortedNames {
+                if text[afterAt...].hasPrefix(name) {
+                    let candidateEnd = text.index(afterAt, offsetBy: name.count)
+                    if isBoundary(at: candidateEnd, in: text) {
+                        matchedEnd = candidateEnd
+                        break
+                    }
+                }
+            }
+
+            if matchedEnd == nil, matchUnknown, afterAt < text.endIndex {
+                var end = afterAt
+                while end < text.endIndex,
+                      !text[end].isWhitespace,
+                      !text[end].isNewline,
+                      text[end] != "@",
+                      !trailingBoundaryPunctuation.contains(text[end]) {
+                    end = text.index(after: end)
+                }
+                if end > afterAt {
+                    matchedEnd = end
+                }
+            }
+
+            if let end = matchedEnd {
+                results.append(index..<end)
+                index = end
+            } else {
+                index = afterAt
+            }
+        }
+        return results
+    }
+
+    /// 从文本中提取已识别的能力/Bot 引用（按出现顺序去重）
+    public static func extractMentions(in text: String, catalog: [MentionItem]) -> [MentionItem] {
+        let refItems = catalog.filter { $0.referenceName != nil }
+        let byName = Dictionary(refItems.compactMap { item in item.referenceName.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
+        let ranges = findInlineMentions(in: text, knownNames: Array(byName.keys), matchUnknown: false)
+        var seen = Set<String>()
+        var matched: [MentionItem] = []
+        for range in ranges {
+            let name = String(text[text.index(after: range.lowerBound)..<range.upperBound])
+            if let item = byName[name], seen.insert(item.id).inserted {
+                matched.append(item)
+            }
+        }
+        return matched
+    }
+
+    private static func isBoundary(at index: String.Index, in text: String) -> Bool {
+        guard index < text.endIndex else { return true }
+        let ch = text[index]
+        return ch.isWhitespace || ch.isNewline || trailingBoundaryPunctuation.contains(ch)
+    }
+
     /// 按关键词模糊过滤候选项（空查询返回全部）
     public static func filter(_ items: [MentionItem], query: String) -> [MentionItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -141,6 +232,28 @@ public enum MentionParser {
                 contextAction: .selection,
                 isAvailable: features.selectionCapture.isActive,
                 unavailableReason: features.selectionCapture.unavailableReason
+            ),
+            MentionItem(
+                id: "ctx-reminders-pending",
+                category: .context,
+                title: "待办提醒",
+                subtitle: "附上 Apple 提醒事项中未完成的待办",
+                symbol: "checklist",
+                keywords: ["reminders", "todo", "tx", "db", "提醒", "提醒事项", "待办"],
+                contextAction: .remindersPending,
+                isAvailable: features.reminders.isActive || features.reminders.blockingPermission == .reminders,
+                unavailableReason: features.reminders.isActive ? nil : "在设置中已关闭提醒事项"
+            ),
+            MentionItem(
+                id: "ctx-calendar-today",
+                category: .context,
+                title: "近期日程",
+                subtitle: "附上 Apple 日历今明两天的日程安排",
+                symbol: "calendar",
+                keywords: ["calendar", "schedule", "event", "rl", "rc", "日历", "日程", "会议"],
+                contextAction: .calendarToday,
+                isAvailable: features.calendar.isActive || features.calendar.blockingPermission == .calendars,
+                unavailableReason: features.calendar.isActive ? nil : "在设置中已关闭日历"
             )
         ]
 

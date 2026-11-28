@@ -31,39 +31,52 @@ final class SettingsNavigationState {
     var selection: SettingsSection = .general
 }
 
-/// 极简原生应用设置：标准 NavigationSplitView + List(.sidebar) + Form(.grouped)
+/// 原生顶部纯图标分页模式应用设置：居中 Liquid Glass 图标标签（悬停显示标题）+ 顶部柔和模糊渐隐
 struct SettingsView: View {
     @Bindable var state: AppState
     @Bindable var navState: SettingsNavigationState
 
-    private var selectionBinding: Binding<SettingsSection?> {
-        Binding(
-            get: { navState.selection },
-            set: { if let v = $0 { navState.selection = v } }
-        )
-    }
-
     var body: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            List(SettingsSection.allCases, selection: selectionBinding) { section in
-                Label(section.title, systemImage: section.symbol)
-                    .tag(section)
+        Group {
+            switch navState.selection {
+            case .general:
+                generalForm
+            case .agents:
+                ExternalAgentsForm(state: state)
+            case .capabilities:
+                capabilitiesForm
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 220)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
-            Group {
-                switch navState.selection {
-                case .general:
-                    generalForm
-                case .agents:
-                    ExternalAgentsForm(state: state)
-                case .capabilities:
-                    capabilitiesForm
+        }
+        .scrollEdgeEffectStyle(.soft, for: .all)
+        .overlay(alignment: .top) {
+            LinearGradient(
+                stops: [
+                    .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.96), location: 0),
+                    .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.75), location: 0.55),
+                    .init(color: Color(nsColor: .windowBackgroundColor).opacity(0), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 58)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
+        .background(.windowBackground)
+        .toolbar(removing: .title)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("设置分区", selection: $navState.selection) {
+                    ForEach(SettingsSection.allCases) { section in
+                        Label(section.title, systemImage: section.symbol)
+                            .help(section.title)
+                            .tag(section)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
             }
-            .navigationTitle(navState.selection.title)
         }
         .onAppear { state.permissions.beginMonitoring() }
         .onDisappear { state.permissions.endMonitoring() }
@@ -73,7 +86,8 @@ struct SettingsView: View {
 
     private var generalForm: some View {
         Form {
-            Section("快捷键") {
+            Section("启动与快捷键") {
+                LaunchAtLoginRow(systemService: state.systemService)
                 LabeledContent("打开聊天窗口") {
                     HotKeyRecorder(state: state)
                 }
@@ -111,8 +125,62 @@ struct SettingsView: View {
                 featureToggle("读取选中文字", "唤起时或通过 @选中文本 读取前台 App 选中的文字", \.enableSelectionCapture, f.selectionCapture)
                 featureToggle("无感 ⌘C 选区回退", "Electron / WebView 不暴露选区时用剪贴板快照兜底", \.enableClipboardFallback, f.clipboardFallback)
             }
+
+            Section {
+                onDemandCapabilityToggle(
+                    "Apple 提醒事项",
+                    subtitle: f.reminders.isAvailable
+                        ? "允许 Bot 查看、新建和完成提醒事项，并支持 @待办提醒"
+                        : "未授权，开启后首次调用将按需弹窗请求「提醒事项」权限",
+                    keyPath: \.enableReminders
+                )
+                onDemandCapabilityToggle(
+                    "Apple 日历",
+                    subtitle: f.calendar.isAvailable
+                        ? "允许 Bot 查询和创建日程安排，并支持 @近期日程"
+                        : "未授权，开启后首次调用将按需弹窗请求「日历」权限",
+                    keyPath: \.enableCalendar
+                )
+                onDemandCapabilityToggle(
+                    "Apple 备忘录",
+                    subtitle: "允许 Bot 搜索和新建 Apple 备忘录（首次调用请求自动化权限）",
+                    keyPath: \.enableNotes
+                )
+                onDemandCapabilityToggle(
+                    "Apple 快捷指令",
+                    subtitle: "允许 Bot 列出并运行本机「快捷指令」",
+                    keyPath: \.enableShortcuts
+                )
+                onDemandCapabilityToggle(
+                    "系统通知与控制",
+                    subtitle: "允许 Bot 发送 macOS 系统通知、读写剪贴板以及打开应用或链接",
+                    keyPath: \.enableSystemControl
+                )
+            } header: {
+                Text("Mac 与 Apple 工具")
+            } footer: {
+                Text("所有 Mac 工具通过内置 agentbot MCP 提供给 Bot，也支持通过 URL Scheme（agentbot://）从快捷指令或其他应用唤起。")
+            }
         }
         .formStyle(.grouped)
+    }
+
+    private func onDemandCapabilityToggle(
+        _ title: String,
+        subtitle: String,
+        keyPath: WritableKeyPath<FeatureSettings, Bool>
+    ) -> some View {
+        Toggle(isOn: Binding(
+            get: { state.featureSettings[keyPath: keyPath] },
+            set: { newValue in
+                var updated = state.featureSettings
+                updated[keyPath: keyPath] = newValue
+                state.updateFeatureSettings(updated)
+            }
+        )) {
+            Text(title)
+            Text(subtitle)
+        }
     }
 
     private func featureToggle(
@@ -137,6 +205,34 @@ struct SettingsView: View {
             }
         }
         .disabled(!status.isAvailable)
+    }
+}
+
+private struct LaunchAtLoginRow: View {
+    let systemService: MacSystemService
+    @State private var enabled = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { enabled },
+            set: { newValue in
+                do {
+                    try systemService.setLaunchAtLogin(newValue)
+                    enabled = systemService.isLaunchAtLoginEnabled
+                    errorMessage = nil
+                } catch {
+                    enabled = systemService.isLaunchAtLoginEnabled
+                    errorMessage = "设置失败：\(error.localizedDescription)"
+                }
+            }
+        )) {
+            Text("登录时自动启动")
+            if let errorMessage {
+                Text(errorMessage).foregroundStyle(.orange)
+            }
+        }
+        .onAppear { enabled = systemService.isLaunchAtLoginEnabled }
     }
 }
 
@@ -251,7 +347,8 @@ private struct ExternalAgentSection: View {
                 }
             }
         } header: {
-            HStack {
+            HStack(spacing: 8) {
+                AgentBrandIcon(agent: agent, size: 18)
                 Text(agent.name)
                 Spacer()
                 Text(version ?? (agent.isInstalled ? "已安装" : "未找到 \(agent.executableName)"))

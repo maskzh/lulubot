@@ -1,15 +1,15 @@
 import AppKit
 
-/// 菜单栏图标：与 App 图标同形的气泡机器人（模板图，自动适配浅色/深色菜单栏）
+/// 菜单栏图标：与 App 图标同形的实心气泡机器人（模板图，自动适配浅色/深色菜单栏）
 enum MenuBarIcon {
-    /// 空闲：描边
-    static let idle = make(active: false)
-    /// 有任务运行：实心，眼睛镂空
-    static let active = make(active: true)
+    /// 空闲：实心气泡机器人（眼睛镂空）
+    static let idle = make(hasActivityBadge: false)
+    /// 有任务运行：实心气泡机器人 + 右上角活动圆点
+    static let active = make(hasActivityBadge: true)
 
     /// 画布边长（pt），与系统菜单栏图标一致
     private static let canvas: CGFloat = 18
-    /// 描边宽度
+    /// 天线线条宽度
     private static let lineWidth: CGFloat = 1.4
     /// 头部外框：左、右、上、下
     private static let head = (left: CGFloat(2), right: CGFloat(16), top: CGFloat(5), bottom: CGFloat(14.5))
@@ -21,17 +21,10 @@ enum MenuBarIcon {
     /// 天线顶端圆点
     private static let antennaDot = (center: CGPoint(x: 9, y: 2.2), radius: CGFloat(1.4))
 
-    private static func make(active: Bool) -> NSImage {
+    private static func make(hasActivityBadge: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: canvas, height: canvas), flipped: true) { _ in
             NSColor.black.set()
-            let body = bubblePath()
-            if active {
-                body.fill()
-            } else {
-                body.lineWidth = lineWidth
-                body.lineJoinStyle = .round
-                body.stroke()
-            }
+            bubblePath().fill()
 
             let antenna = NSBezierPath()
             antenna.move(to: NSPoint(x: antennaDot.center.x, y: head.top))
@@ -45,8 +38,13 @@ enum MenuBarIcon {
                 height: antennaDot.radius * 2
             )).fill()
 
-            // 实心时眼睛镂空，描边时眼睛实心
-            if active { NSGraphicsContext.current?.compositingOperation = .clear }
+            // 右上角活动状态小圆点（仅运行中任务时显示）
+            if hasActivityBadge {
+                NSBezierPath(ovalIn: NSRect(x: 13.8, y: 1.0, width: 3.2, height: 3.2)).fill()
+            }
+
+            // 实心主体内镂空眼睛
+            NSGraphicsContext.current?.compositingOperation = .clear
             let eyeTop = (head.top + head.bottom - eyeSize.height) / 2
             for x in eyeCenters {
                 let rect = NSRect(x: x - eyeSize.width / 2, y: eyeTop, width: eyeSize.width, height: eyeSize.height)
