@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// 打开窗口时作为常规应用出现在程序坞（鹿鹿不只是菜单栏应用）
+    /// 打开主窗口或设置时作为常规应用出现在程序坞（鹿鹿不只是菜单栏应用）；Bot 独立窗口是轻量浮窗，不进程序坞
     private func enterDock() {
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
     }
@@ -497,7 +497,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 打开或聚焦指定 Bot 的独立聊天窗口（无左侧栏，独立草稿与上下文）
     func openBotWindow(_ bot: Bot) {
-        enterDock()
         let botId = bot.id
         let panel: FloatingPanel
         if let existing = botPanels[botId] {
