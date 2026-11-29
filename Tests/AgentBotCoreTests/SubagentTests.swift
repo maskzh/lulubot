@@ -206,10 +206,10 @@ struct SubagentTests {
         #expect(running.progress == 65)
         #expect(running.statusSince != nil)
         #expect(running.createdAt != nil)
-        #expect(running.foregroundCommand == "swift test --filter")
+        #expect(running.foregroundCommand == "swift test --filter Subagent")
         #expect(running.foregroundCwd == "/repo/sub")
 
-        // Agent 自身进程被过滤，不误报为子命令
+        // Agent 自身进程被过滤，不误报为子命令（含 agy wrapper 实际 exec 的 antigravity 主进程）
         let agentOnlyJSON = Data(#"""
         {
           "state": "live",
@@ -219,6 +219,30 @@ struct SubagentTests {
         let agentOnly = HerdrCoreRuntime.parseTerminalRecord(agentOnlyJSON)
         #expect(agentOnly.state == .running)
         #expect(agentOnly.foregroundCommand == nil)
+
+        let agyMainProcessJSON = Data(#"""
+        {
+          "state": "live",
+          "status": { "state": "working" },
+          "foreground": {
+            "pid": 100,
+            "name": "antigravity",
+            "argv": ["/opt/homebrew/Caskroom/antigravity-cli/1.5.16/antigravity", "--mode", "auto", "--settings", "{}"],
+            "cwd": "/Users/zyc/.agentbot/bots/xin-bot"
+          }
+        }
+        """#.utf8)
+        let agyMain = HerdrCoreRuntime.parseTerminalRecord(agyMainProcessJSON)
+        #expect(agyMain.state == .working)
+        #expect(agyMain.foregroundCommand == nil)
+
+        let agyNameFallbackJSON = Data(#"""
+        {
+          "state": "live",
+          "foreground": { "pid": 101, "name": "antigravity-cli", "cwd": "/repo" }
+        }
+        """#.utf8)
+        #expect(HerdrCoreRuntime.parseTerminalRecord(agyNameFallbackJSON).foregroundCommand == nil)
 
         // 异常退出携带 exitCode 与 exitReason
         let failedJSON = Data(#"""

@@ -359,12 +359,22 @@ private struct BotChatPanelContent: View {
                 TopEdgeFadeOverlay()
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                ChatComposerView(
-                    state: state,
-                    bot: bot,
-                    addMenuToggleTrigger: addMenuToggleTrigger,
-                    onRegionScreenshot: onRegionScreenshot
-                )
+                // 授权 / 提问时以浮动面板覆盖输入框，处理完成前不能继续输入（草稿保存在 AppState，收起后原样恢复）
+                Group {
+                    if BotInteractionDock.isNeeded(state: state, bot: bot) {
+                        BotInteractionDock(state: state, bot: bot)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        ChatComposerView(
+                            state: state,
+                            bot: bot,
+                            addMenuToggleTrigger: addMenuToggleTrigger,
+                            onRegionScreenshot: onRegionScreenshot
+                        )
+                        .transition(.opacity)
+                    }
+                }
+                .animation(DS.Motion.standard, value: BotInteractionDock.isNeeded(state: state, bot: bot))
             }
             .navigationTitle(bot.name)
         } else {

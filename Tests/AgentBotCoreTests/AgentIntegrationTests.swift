@@ -162,7 +162,7 @@ struct AgentIntegrationTests {
         #expect(ExternalAgent.codex.trustArguments(workspace: ws.path).contains("projects.\"\(realPath)\".trust_level=\"trusted\""))
     }
 
-    @Test("agy 接入：插件安装在 Bot 工作区（.agents/plugins），带上 Bot 身份，不改动 agy 配置目录")
+    @Test("agy 接入：插件安装在 Bot 工作区（.agents/plugins），带上 Bot 身份与过程钩子，不改动 agy 配置目录")
     func agyInjection() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -177,7 +177,203 @@ struct AgentIntegrationTests {
         let servers = config?["mcpServers"] as? [String: [String: Any]]
         #expect(servers?["agentbot"]?["args"] as? [String] == ["serve"])
         #expect((servers?["agentbot"]?["env"] as? [String: String])?["AGENTBOT_BOT_ID"] == bot.id)
+
+        let hooks = try JSONSerialization.jsonObject(with: Data(contentsOf: plugin.appendingPathComponent("hooks.json"))) as? [String: Any]
+        let progressHook = hooks?["agentbot-progress"] as? [String: Any]
+        #expect(progressHook?["enabled"] as? Bool == true)
+        let preTool = progressHook?["PreToolUse"] as? [[String: Any]]
+        #expect(preTool?.first?["matcher"] as? String == "*")
+        let cmd = ((preTool?.first?["hooks"] as? [[String: Any]])?.first?["command"] as? String) ?? ""
+        #expect(cmd.hasSuffix(".agentbot/progress-hook.sh' allow"))
+        let postCmd = (((progressHook?["PostToolUse"] as? [[String: Any]])?.first?["hooks"] as? [[String: Any]])?.first?["command"] as? String) ?? ""
+        #expect(postCmd.hasSuffix(" empty"))
+        let script = try String(contentsOf: root.appendingPathComponent("ws/.agentbot/progress-hook.sh"), encoding: .utf8)
+        #expect(script.contains("hook --bot-id '\(bot.id)'"))
+        #expect((progressHook?["PostToolUse"] as? [[String: Any]])?.first?["matcher"] as? String == "*")
+        #expect((progressHook?["PreInvocation"] as? [[String: Any]])?.count == 1)
+        #expect((progressHook?["Stop"] as? [[String: Any]])?.count == 1)
         #expect(!FileManager.default.fileExists(atPath: agent.configDir!))
+    }
+
+    @Test("统一过程钩子：Claude Code 写入工作区 settings 且保留用户钩子；载荷归一；入口脚本在鹿鹿缺失时仍立即放行")
+    func unifiedProgressHooks() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ws = root.appendingPathComponent("ws")
+        let bot = Bot(name: "C", agentId: "claude-code", workspacePath: ws.path)
+        var agent = ExternalAgent.claudeCode
+        agent.configDir = root.appendingPathComponent("claude-cfg").path
+        // 用户自己已有的钩子必须保留
+        let settingsURL = ws.appendingPathComponent(".claude/settings.local.json")
+        try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-guard.sh"}]}]}}"#.utf8).write(to: settingsURL)
+
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
+        let settings = try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any]
+        let hooks = settings?["hooks"] as? [String: Any]
+        let pre = hooks?["PreToolUse"] as? [[String: Any]] ?? []
+        #expect(pre.count == 2)
+        #expect(pre.contains { (($0["hooks"] as? [[String: Any]])?.first?["command"] as? String) == "my-guard.sh" })
+        for event in ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"] {
+            let groups = hooks?[event] as? [[String: Any]] ?? []
+            let ours = groups.filter { (($0["hooks"] as? [[String: Any]])?.first?["command"] as? String)?.contains("progress-hook.sh") == true }
+            #expect(ours.count == 1, "\(event) 应恰好一条鹿鹿钩子（重复准备不叠加）")
+        }
+        #expect(settings?["enableAllProjectMcpServers"] as? Bool == true)
+
+        // Claude 载荷归一为与 agy 相同的活动
+        let botId = bot.id
+        let readOut = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/repo/App.swift"}}"#.utf8),
+            botId: botId
+        )
+        #expect(readOut.activity?.kind == .readingFile && readOut.activity?.detail == "App.swift")
+        let bashOut = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cd /repo && swift test --parallel","description":"Run tests"}}"#.utf8),
+            botId: botId
+        )
+        #expect(bashOut.activity?.kind == .runningCommand && bashOut.activity?.detail == "swift test --parallel")
+        let mcpOut = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"mcp__agentbot__reply","tool_input":{}}"#.utf8),
+            botId: botId
+        )
+        #expect(mcpOut.activity?.kind == .preparingReply)
+        let promptOut = AgentHookHandler.process(inputData: Data(#"{"hook_event_name":"UserPromptSubmit","prompt":"hi"}"#.utf8), botId: botId, previous: bashOut.activity)
+        #expect(promptOut.activity?.kind == .understanding)
+        let todoOut = AgentHookHandler.process(inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"TodoWrite","tool_input":{}}"#.utf8), botId: botId)
+        #expect(todoOut.activity == nil)
+        #expect(AgentHookHandler.process(inputData: Data(#"{"hook_event_name":"Stop"}"#.utf8), botId: botId).shouldClear)
+
+        // 入口脚本：agentbot-mcp 不存在（鹿鹿被移动 / 卸载）时依然 0 退出并立即放行
+        let missingHelpers = AgentBotHelpers(mcpPath: root.appendingPathComponent("missing/agentbot-mcp").path, memoryPath: nil)
+        try ProgressHookInstaller.writeScript(botId: botId, helpers: missingHelpers, workspace: ws)
+        let scriptPath = ProgressHookInstaller.scriptURL(workspace: ws).path
+        for (reply, expected) in [("allow", #"{"decision":"allow"}"#), ("empty", "{}"), ("none", "")] {
+            let start = Date()
+            let output = try ProcessRunner.run(executable: scriptPath, arguments: [reply], timeout: 5)
+            #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == expected)
+            #expect(Date().timeIntervalSince(start) < 1)
+        }
+
+        // 入口脚本：上报进程很慢时也不阻塞（后台执行）
+        let slow = root.appendingPathComponent("slow-mcp")
+        try "#!/bin/sh\ncat > /dev/null\nsleep 3\n".write(to: slow, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: slow.path)
+        try ProgressHookInstaller.writeScript(botId: botId, helpers: AgentBotHelpers(mcpPath: slow.path, memoryPath: nil), workspace: ws)
+        let slowStart = Date()
+        let slowOutput = try ProcessRunner.run(executable: scriptPath, arguments: ["allow"], timeout: 5)
+        #expect(slowOutput.contains("allow"))
+        #expect(Date().timeIntervalSince(slowStart) < 1.5)
+    }
+
+    @Test("agy 生命周期钩子解析、双语过程文案与跨进程活动通道（fail-open）")
+    func agyHookActivityBridgeAndLocalization() throws {
+        let originalLang = L10n.preferredLanguage
+        defer { L10n.preferredLanguage = originalLang }
+
+        let botId = "bot-agy-123"
+        let now = Date(timeIntervalSince1970: 1_795_920_000)
+
+        let readContextInput = Data(#"""
+        {"hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"read_file","args":{"Path":"/ws/inbox/20261129/context.json"}}}
+        """#.utf8)
+        let readContext = AgentHookHandler.process(inputData: readContextInput, botId: botId, now: now)
+        #expect(readContext.stdoutJSON == #"{"decision":"allow"}"#)
+        #expect(readContext.activity?.kind == .readingContext)
+        L10n.preferredLanguage = .zhHans
+        #expect(readContext.activity?.localizedMessage == "读取上下文")
+        L10n.preferredLanguage = .english
+        #expect(readContext.activity?.localizedMessage == "Reading context")
+
+        let editInput = Data(#"""
+        {"hookEventName":"PreToolUse","toolCall":{"id":"t2","name":"edit_file","args":{"Path":"/repo/Sources/ChatTranscriptView.swift"}}}
+        """#.utf8)
+        let editOutcome = AgentHookHandler.process(inputData: editInput, botId: botId, now: now)
+        #expect(editOutcome.activity?.kind == .editingFile)
+        #expect(editOutcome.activity?.detail == "ChatTranscriptView.swift")
+        L10n.preferredLanguage = .zhHans
+        #expect(editOutcome.activity?.localizedMessage == "编辑 ChatTranscriptView.swift")
+
+        let cmdInput = Data(#"""
+        {"hookEventName":"PreToolUse","toolCall":{"id":"t3","name":"run_command","args":{"CommandLine":"swift test","toolSummary":"Run swift test suite"}}}
+        """#.utf8)
+        let cmdOutcome = AgentHookHandler.process(inputData: cmdInput, botId: botId, now: now)
+        #expect(cmdOutcome.activity?.kind == .runningCommand)
+        #expect(cmdOutcome.activity?.detail == "swift test")
+        let compoundInput = Data(#"""
+        {"hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"cd /repo && SDKROOT=/x swift build -c release","toolSummary":"Build app"}}}
+        """#.utf8)
+        #expect(AgentHookHandler.process(inputData: compoundInput, botId: botId, now: now).activity?.detail == "swift build -c release")
+
+        let mcpMemoryInput = Data(#"""
+        {"hookEventName":"PreToolUse","toolCall":{"id":"t4","name":"call_mcp_tool","args":{"ServerName":"agentbot_memory","ToolName":"memory_store"}}}
+        """#.utf8)
+        #expect(AgentHookHandler.process(inputData: mcpMemoryInput, botId: botId, now: now).activity?.kind == .accessingMemory)
+
+        let mcpReplyInput = Data(#"""
+        {"hookEventName":"PreToolUse","toolCall":{"id":"t5","name":"call_mcp_tool","args":{"ServerName":"agentbot_agentbot","ToolName":"reply"}}}
+        """#.utf8)
+        #expect(AgentHookHandler.process(inputData: mcpReplyInput, botId: botId, now: now).activity?.kind == .preparingReply)
+
+        // 内部 checklist 工具不覆盖状态
+        let stepsInput = Data(#"{"hookEventName":"PreToolUse","toolCall":{"name":"update_steps","args":{}}}"#.utf8)
+        let stepsOutcome = AgentHookHandler.process(inputData: stepsInput, botId: botId, now: now)
+        #expect(stepsOutcome.stdoutJSON == #"{"decision":"allow"}"#)
+        #expect(stepsOutcome.activity == nil && !stepsOutcome.shouldClear)
+
+        // 回合状态机：新回合 → 理解消息；工具 → 步骤 +1；工具结束 → 思考中并带上一步；回合中途 PreInvocation 不改动；Stop 清除
+        let start = AgentHookHandler.process(inputData: Data(#"{"hookEventName":"PreInvocation","invocationNum":0}"#.utf8), botId: botId, previous: nil, now: now)
+        #expect(start.activity?.kind == .understanding)
+        #expect(start.activity?.localizedMessage == "理解消息")
+        let tool1 = AgentHookHandler.process(inputData: editInput, botId: botId, previous: start.activity, now: now)
+        #expect(tool1.activity?.step == 1)
+        let post1 = AgentHookHandler.process(
+            inputData: Data(#"{"hookEventName":"PostToolUse","toolCall":{"name":"edit_file","args":{"Path":"/repo/A.swift"}}}"#.utf8),
+            botId: botId, previous: tool1.activity, now: now
+        )
+        #expect(post1.activity?.kind == .thinking)
+        #expect(post1.activity?.step == 1)
+        #expect(post1.activity?.localizedMessage == "思考中")
+        // 工具结束后的最短展示时长内仍显示刚完成的工具动作，之后回到「思考中」
+        #expect(post1.activity?.displayed(at: now).localizedMessage == "编辑 A.swift")
+        #expect(post1.activity?.displayed(at: now.addingTimeInterval(BotActivityBridge.minimumToolDisplaySeconds + 0.1)).localizedMessage == "思考中")
+        L10n.preferredLanguage = .english
+        #expect(post1.activity?.localizedMessage == "Thinking")
+        L10n.preferredLanguage = .zhHans
+        let midInvocation = AgentHookHandler.process(inputData: Data(#"{"hookEventName":"PreInvocation"}"#.utf8), botId: botId, previous: post1.activity, now: now)
+        #expect(midInvocation.activity == nil && !midInvocation.shouldClear)
+        let tool2 = AgentHookHandler.process(inputData: cmdInput, botId: botId, previous: post1.activity, now: now)
+        #expect(tool2.activity?.step == 2)
+        let postSteps = AgentHookHandler.process(inputData: Data(#"{"hookEventName":"PostToolUse","toolCall":{"name":"update_steps"}}"#.utf8), botId: botId, previous: tool2.activity, now: now)
+        #expect(postSteps.activity == nil && !postSteps.shouldClear)
+        let staleStart = AgentHookHandler.process(
+            inputData: Data(#"{"hookEventName":"PreInvocation"}"#.utf8),
+            botId: botId, previous: post1.activity, now: now.addingTimeInterval(BotActivityBridge.staleThresholdSeconds + 1)
+        )
+        #expect(staleStart.activity?.kind == .understanding)
+        let stop = AgentHookHandler.process(inputData: Data(#"{"hookEventName":"Stop"}"#.utf8), botId: botId, previous: tool2.activity, now: now)
+        #expect(stop.stdoutJSON == "{}" && stop.shouldClear && stop.activity == nil)
+
+        // 异常输入 fail-open
+        let invalid = AgentHookHandler.process(inputData: Data("not-json".utf8), botId: botId, now: now)
+        #expect(invalid.stdoutJSON == #"{"decision":"allow"}"#, "无法解析的载荷也必须放行（agy 钩子 fail-closed）")
+        #expect(invalid.activity == nil)
+
+        // BotActivityBridge 原子读写与清理
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bridge = BotActivityBridge(activityDirURL: root.appendingPathComponent("activity", isDirectory: true))
+        let sample = try #require(editOutcome.activity)
+        bridge.write(sample, postNotification: false)
+        #expect(bridge.load(botId: botId) == sample)
+        #expect(bridge.loadAll()[botId] == sample)
+        bridge.clear(botId: botId, postNotification: false)
+        #expect(bridge.load(botId: botId) == nil)
+
+        // attachShellCommand 追加 ; exit 以便 ⌃\ 断开后自动退出 shell
+        let runtime = HerdrCoreRuntime(bundledHCPath: "/usr/local/bin/herdr-core", hcCandidatePaths: [])
+        #expect(runtime.attachShellCommand(forTerminal: "bot-demo").hasSuffix("attach bot-demo; exit"))
     }
 
     @Test("指令块：只有 lead 带管理说明，并写明 memory namespace")

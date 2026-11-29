@@ -30,16 +30,16 @@ struct ChatTranscriptView: View {
     private var hiddenCount: Int {
         max(0, allTasks.count - visibleTasks.count)
     }
-    private var lastCompletedId: String? {
-        visibleTasks.last { $0.status == .completed }?.id
-    }
 
     var body: some View {
         let displayed = visibleTasks
         if displayed.isEmpty {
             emptyState
         } else {
-            let latestDoneId = lastCompletedId
+            let entries = TranscriptEntry.timeline(for: displayed)
+            let pendingTasks = displayed.filter { $0.status.isPending }
+            let latestReplyId = entries.last { $0.isCompletedReply }?.id
+            let latestUserId = displayed.last { $0.status != .contextReset }?.id
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -59,52 +59,64 @@ struct ChatTranscriptView: View {
                             .padding(.bottom, 14)
                         }
 
-                        ForEach(displayed.indices, id: \.self) { index in
-                            let task = displayed[index]
-                            let previous = index > 0 ? displayed[index - 1] : nil
-                            if task.status != .contextReset,
-                               previous.map({ task.createdAt.timeIntervalSince($0.createdAt) > ChatTimeFormat.separatorGap }) ?? true {
-                                Text(ChatTimeFormat.separator(task.createdAt))
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                            let previous = index > 0 ? entries[index - 1] : nil
+                            let next = index + 1 < entries.count ? entries[index + 1] : nil
+                            if !entry.isReset,
+                               previous.map({ entry.date.timeIntervalSince($0.date) > ChatTimeFormat.separatorGap }) ?? true {
+                                Text(ChatTimeFormat.separator(entry.date))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.top, previous == nil ? DS.Spacing.xs : DS.Spacing.md)
                                     .padding(.bottom, DS.Spacing.xl)
                             }
-                            if task.status == .contextReset {
+                            // 用户消息紧跟自己的回复时保持紧凑间距，否则按轮次分隔
+                            let bottomSpacing = (entry.isUser && next?.isReply(of: entry.task.id) == true) ? DS.Spacing.lg : DS.Spacing.section
+                            switch entry {
+                            case .reset(let task):
                                 ContextResetDivider(date: task.createdAt)
-                                    .id(task.id)
+                                    .id(entry.id)
                                     .padding(.vertical, 14)
-                            } else if task.status.isPending {
-                                PendingTurnView(state: state, bot: bot, task: task)
-                                    .id(task.id)
-                                    .padding(.bottom, DS.Spacing.section)
-                            } else {
-                                CompletedTurnView(
-                                    task: task,
-                                    isLatest: task.id == latestDoneId,
+                            case .user(let task):
+                                UserMessageView(
+                                    prompt: task.userFacingPrompt,
+                                    segments: task.segments,
+                                    date: task.createdAt,
                                     language: L10n.resolved,
-                                    onRetry: { state.retryTask(task) },
                                     onMissingFile: { title in state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted") }
                                 )
                                 .equatable()
-                                .id(task.id)
-                                .padding(.bottom, DS.Spacing.section)
+                                .id(entry.id)
+                                .padding(.bottom, bottomSpacing)
+                            case .reply(let task, let quote):
+                                ReplyEntryView(
+                                    task: task,
+                                    quote: quote,
+                                    isLatest: entry.id == latestReplyId,
+                                    language: L10n.resolved,
+                                    onRetry: { state.retryTask(task) }
+                                )
+                                .equatable()
+                                .id(entry.id)
+                                .padding(.bottom, bottomSpacing)
                             }
                         }
 
-                        ForEach(state.pendingQuestions(for: bot)) { question in
-                            QuestionCard(state: state, bot: bot, question: question)
-                                .padding(.bottom, DS.Spacing.section)
-                        }
-                        let activeSubagents = state.subagents(for: bot)
-                        if !(displayed.last?.status.isPending ?? false), !activeSubagents.isEmpty {
-                            SubagentActivityPanel(state: state, subagents: activeSubagents)
-                                .padding(.bottom, DS.Spacing.section)
-                        }
-                        if !(displayed.last?.status.isPending ?? false), state.status(of: bot).state == .blocked {
-                            BlockedPromptCard(state: state, bot: bot, prompt: state.status(of: bot).blocked)
-                                .padding(.bottom, DS.Spacing.section)
+                        // 唯一思考态始终位于时间线末尾：插话时新回复先到也不会把旧任务的 loading 留在上方
+                        if let earliestPending = pendingTasks.min(by: { $0.createdAt < $1.createdAt }) {
+                            AssistantThinkingView(
+                                state: state,
+                                bot: bot,
+                                startedAt: earliestPending.createdAt
+                            )
+                            .padding(.bottom, DS.Spacing.section)
+                        } else {
+                            let activeSubagents = state.subagents(for: bot)
+                            if !activeSubagents.isEmpty {
+                                SubagentActivityPanel(state: state, subagents: activeSubagents)
+                                    .padding(.bottom, DS.Spacing.section)
+                            }
                         }
                         Color.clear
                             .frame(height: 1)
@@ -130,7 +142,7 @@ struct ChatTranscriptView: View {
                         DispatchQueue.main.async { hasAppeared = true }
                     }
                 }
-                .onChange(of: displayed.last?.id) { oldId, newId in
+                .onChange(of: latestUserId) { oldId, newId in
                     guard hasAppeared, newId != nil, oldId != newId else { return }
                     // 等下一轮主线程事件循环（新消息气泡 + 思考中行布局提交完毕）后再滚底，确保 loading 完整露在输入框上方
                     DispatchQueue.main.async {
@@ -139,9 +151,9 @@ struct ChatTranscriptView: View {
                         }
                     }
                 }
-                .onChange(of: displayed.last?.status) { _, newStatus in
+                .onChange(of: pendingTasks.count) { oldCount, newCount in
                     // 仅在点击「重试」重新进入 pending 时滚入视野；收到回复（completed）时保持当前阅读位置不跳动
-                    guard hasAppeared, newStatus?.isPending == true else { return }
+                    guard hasAppeared, newCount > oldCount else { return }
                     DispatchQueue.main.async {
                         withAnimation(DS.Motion.standard) {
                             proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
@@ -190,53 +202,120 @@ struct ChatTranscriptView: View {
 
 // MARK: - 轮次视图
 
-/// 进行中的对话轮次（仅此轮次观察实时状态）
-private struct PendingTurnView: View {
-    @Bindable var state: AppState
-    let bot: Bot
-    let task: DispatchTask
+/// 对话时间线条目：用户消息按发送时间、回复按到达（完成）时间排列。
+/// 插话时若后发的任务先回复，旧任务的回复会在真正到达时追加在下方，并带上被回复消息的引用。
+private enum TranscriptEntry: Identifiable {
+    case user(DispatchTask)
+    case reply(DispatchTask, quote: String?)
+    case reset(DispatchTask)
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.lg) {
-            UserMessageView(
-                prompt: task.userFacingPrompt,
-                segments: task.segments,
-                date: task.createdAt,
-                language: L10n.resolved,
-                onMissingFile: { title in state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted") }
-            )
-            .equatable()
-            AssistantThinkingView(
-                state: state,
-                bot: bot,
-                startedAt: task.createdAt
-            )
+    /// 回复引用摘要的最大长度
+    private static let quoteMaxLength = 40
+
+    var id: String {
+        switch self {
+        case .user(let task): return "u-\(task.id)"
+        case .reply(let task, _): return "r-\(task.id)"
+        case .reset(let task): return "x-\(task.id)"
+        }
+    }
+
+    var task: DispatchTask {
+        switch self {
+        case .user(let task), .reply(let task, _), .reset(let task): return task
+        }
+    }
+
+    var date: Date {
+        switch self {
+        case .user(let task), .reset(let task): return task.createdAt
+        case .reply(let task, _): return task.completedAt ?? task.createdAt
+        }
+    }
+
+    var isUser: Bool { if case .user = self { return true } else { return false } }
+    var isReset: Bool { if case .reset = self { return true } else { return false } }
+    var isCompletedReply: Bool {
+        if case .reply(let task, _) = self { return task.status == .completed }
+        return false
+    }
+
+    func isReply(of taskId: String) -> Bool {
+        if case .reply(let task, _) = self { return task.id == taskId }
+        return false
+    }
+
+    static func timeline(for tasks: [DispatchTask]) -> [TranscriptEntry] {
+        var raw: [(entry: TranscriptEntry, order: Int)] = []
+        for (index, task) in tasks.enumerated() {
+            if task.status == .contextReset {
+                raw.append((.reset(task), index * 2))
+                continue
+            }
+            raw.append((.user(task), index * 2))
+            if task.status.isTerminal {
+                raw.append((.reply(task, quote: nil), index * 2 + 1))
+            }
+        }
+        let sorted = raw.sorted { lhs, rhs in
+            let l = lhs.entry.date, r = rhs.entry.date
+            return l == r ? lhs.order < rhs.order : l < r
+        }.map(\.entry)
+
+        // 回复没有紧跟在自己的提问之后时，附上引用，明确它回答的是哪条消息
+        return sorted.enumerated().map { index, entry in
+            guard case .reply(let task, _) = entry else { return entry }
+            let previous = index > 0 ? sorted[index - 1] : nil
+            if case .user(let asked)? = previous, asked.id == task.id { return entry }
+            return .reply(task, quote: quoteSnippet(task.userFacingPrompt))
+        }
+    }
+
+    private static func quoteSnippet(_ prompt: String) -> String {
+        let singleLine = prompt
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard singleLine.count > quoteMaxLength else { return singleLine }
+        return String(singleLine.prefix(quoteMaxLength)) + "…"
+    }
+}
+
+private extension DispatchTaskStatus {
+    /// 已结束（有回复或失败 / 停止提示可展示）
+    var isTerminal: Bool {
+        switch self {
+        case .completed, .failed, .cancelled: return true
+        case .queued, .running, .contextReset: return false
         }
     }
 }
 
-/// 已完结的历史轮次（完全不持有 AppState，Equatable 隔离实现打字/状态刷新零重排）
-private struct CompletedTurnView: View, Equatable {
+/// 回复条目（完全不持有 AppState，Equatable 隔离实现打字/状态刷新零重排）
+private struct ReplyEntryView: View, Equatable {
     let task: DispatchTask
+    let quote: String?
     let isLatest: Bool
     let language: ResolvedLanguage
     let onRetry: () -> Void
-    let onMissingFile: (String) -> Void
 
-    nonisolated static func == (lhs: CompletedTurnView, rhs: CompletedTurnView) -> Bool {
-        lhs.task == rhs.task && lhs.isLatest == rhs.isLatest && lhs.language == rhs.language
+    nonisolated static func == (lhs: ReplyEntryView, rhs: ReplyEntryView) -> Bool {
+        lhs.task == rhs.task && lhs.quote == rhs.quote && lhs.isLatest == rhs.isLatest && lhs.language == rhs.language
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.lg) {
-            UserMessageView(
-                prompt: task.userFacingPrompt,
-                segments: task.segments,
-                date: task.createdAt,
-                language: language,
-                onMissingFile: onMissingFile
-            )
-            .equatable()
+        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+            if let quote {
+                HStack(spacing: DS.Spacing.xs) {
+                    Image(systemName: "arrowshape.turn.up.left")
+                        .font(.caption2)
+                    Text(L("回复「\(quote)」", "Re: \"\(quote)\""))
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .foregroundStyle(.tertiary)
+                .accessibilityElement(children: .combine)
+            }
 
             switch task.status {
             case .completed:

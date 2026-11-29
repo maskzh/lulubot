@@ -238,6 +238,8 @@ extension AppState {
     /// 任务结束或取消后若该 Bot 无其他进行中任务，立即把状态点切回 idle，保留已有 herdr 遥测字段
     private func clearWorkingBadgeIfIdle(botId: String) {
         guard !tasks.contains(where: { $0.botId == botId && $0.status.isPending }) else { return }
+        botActivities.removeValue(forKey: botId)
+        activityBridge.clear(botId: botId, postNotification: false)
         if var existing = botStatuses[botId], existing.state == .working {
             existing.state = .idle
             botStatuses[botId] = existing

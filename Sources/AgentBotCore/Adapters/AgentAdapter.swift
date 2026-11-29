@@ -22,11 +22,21 @@ public enum WorkspaceProvisioner {
         for server in sharedMCPs where enabled.contains(server.name) {
             servers[server.name] = MCPServerSpec(command: server.command, args: server.args, env: server.env)
         }
+        // 实时过程钩子：支持生命周期钩子的 Agent 共用同一个入口脚本与解析器（Codex 无钩子，回退到 herdr 前台命令）
+        if agent.integration != .codex {
+            try ProgressHookInstaller.writeScript(botId: bot.id, helpers: helpers, workspace: workspace, fileManager: fileManager)
+        }
         switch agent.integration {
         case .claudeCode:
             try writeJSON(["mcpServers": servers.mapValues(\.jsonObject)], to: workspace.appendingPathComponent(".mcp.json"), fileManager: fileManager)
             // 预先启用项目 MCP，避免启动时的确认弹窗；目录信任由运行时代为确认（不改用户配置）
-            try mergeJSON(["enableAllProjectMcpServers": true], into: workspace.appendingPathComponent(".claude/settings.local.json"), fileManager: fileManager)
+            let localSettings = workspace.appendingPathComponent(".claude/settings.local.json")
+            try mergeJSON(["enableAllProjectMcpServers": true], into: localSettings, fileManager: fileManager)
+            let current = try readJSONObject(at: localSettings, fileManager: fileManager)
+            let merged = ProgressHookInstaller.mergeClaudeHooks(into: current, workspace: workspace)
+            if !NSDictionary(dictionary: current).isEqual(to: merged) {
+                try writeJSON(merged, to: localSettings, fileManager: fileManager)
+            }
         case .codex:
             // MCP 通过启动参数传入，见 ExternalAgent.launchCommand
             break
@@ -34,6 +44,7 @@ public enum WorkspaceProvisioner {
             // 工作区插件：只在该 Bot 的工作目录生效，不改 agy 自己的配置目录
             try installAgyPlugin(
                 servers: servers,
+                workspace: workspace,
                 pluginsDir: workspace.appendingPathComponent(".agents/plugins"),
                 fileManager: fileManager
             )
@@ -53,21 +64,27 @@ public enum WorkspaceProvisioner {
         )
     }
 
-    /// 安装 agy 工作区插件：提供 agentbot 与 memory 等 MCP
+    /// 安装 agy 工作区插件：提供 agentbot / memory 等 MCP 及统一的实时过程钩子（hooks.json）
     static func installAgyPlugin(
         servers: [String: MCPServerSpec],
+        workspace: URL,
         pluginsDir: URL,
         fileManager: FileManager = .default
     ) throws {
         let dir = pluginsDir.appendingPathComponent(AgentBotHelpers.agyPluginName, isDirectory: true)
         try writeJSON(
-            ["name": AgentBotHelpers.agyPluginName, "version": "1.0.0", "description": "AgentBot：Bot 协作、回传结果与 memory"],
+            ["name": AgentBotHelpers.agyPluginName, "version": "1.0.0", "description": "AgentBot：Bot 协作、回传结果、过程状态与 memory"],
             to: dir.appendingPathComponent("plugin.json"),
             fileManager: fileManager
         )
         try writeJSON(
             ["mcpServers": servers.mapValues(\.jsonObject)],
             to: dir.appendingPathComponent("mcp_config.json"),
+            fileManager: fileManager
+        )
+        try writeJSON(
+            ProgressHookInstaller.agyHooksConfig(workspace: workspace),
+            to: dir.appendingPathComponent("hooks.json"),
             fileManager: fileManager
         )
     }

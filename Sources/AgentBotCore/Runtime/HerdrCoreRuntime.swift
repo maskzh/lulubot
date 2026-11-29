@@ -296,7 +296,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
 
     public func attachShellCommand(forTerminal name: String) -> String {
         let hc = resolveHCBinary() ?? "hc"
-        return "HC_SESSION=\(Self.coreSessionName) '\(hc)' attach \(name)"
+        return "HC_SESSION=\(Self.coreSessionName) '\(hc)' attach \(name); exit"
     }
 
     /// herdr 在终端输出稳定前拒绝输入（Agent 刚启动时）：稍后重试，超时后抛出原错误
@@ -493,14 +493,15 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     static func summarizeForegroundCommand(foreground: [String: Any]?) -> String? {
         guard let foreground else { return nil }
         let ignoredBinaries: Set<String> = [
-            "claude", "codex", "agy", "node", "bun", "deno",
+            "claude", "codex", "agy", "antigravity", "antigravity-cli",
+            "node", "bun", "deno",
             "sh", "bash", "zsh", "fish", "nu", "env", "login"
         ]
         if let argv = foreground["argv"] as? [String], let first = argv.first, !first.isEmpty {
             let binary = URL(fileURLWithPath: first).lastPathComponent.lowercased()
             if ignoredBinaries.contains(binary) { return nil }
             let cleanArgs = argv.dropFirst()
-                .prefix(2)
+                .prefix(3)
                 .map { arg -> String in
                     if arg.count > 24 && arg.contains("/") {
                         return URL(fileURLWithPath: arg).lastPathComponent
@@ -508,7 +509,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
                     return arg
                 }
             let combined = ([URL(fileURLWithPath: first).lastPathComponent] + cleanArgs).joined(separator: " ")
-            return combined.count > 44 ? String(combined.prefix(44)) + "…" : combined
+            return combined.count > 56 ? String(combined.prefix(56)) + "…" : combined
         }
         if let name = (foreground["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !name.isEmpty,
