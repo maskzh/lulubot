@@ -342,13 +342,11 @@ private struct BotChatPanelContent: View {
             Group {
                 if isStandalone {
                     ChatTranscriptView(state: state, bot: bot)
-                        .scrollEdgeEffectStyle(.soft, for: .all)
                 } else {
                     ZStack {
                         ForEach(state.bots.filter { mountedBotOrder.contains($0.id) || $0.id == bot.id }) { mountedBot in
                             let isActive = mountedBot.id == bot.id
                             ChatTranscriptView(state: state, bot: mountedBot)
-                                .scrollEdgeEffectStyle(.soft, for: .all)
                                 .opacity(isActive ? 1 : 0)
                                 .allowsHitTesting(isActive)
                                 .accessibilityHidden(!isActive)
@@ -363,13 +361,9 @@ private struct BotChatPanelContent: View {
                     }
                 }
             }
-            .overlay(alignment: .top) {
-                // 渐隐用的是窗口底色，玻璃、磨砂窗口下会变成一条色带
-                if !isStandalone || state.windowMaterial(for: bot.id) == .solid {
-                    TopEdgeFadeOverlay()
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            // 上下边缘都只用系统滚动边缘效果（顶部工具栏、底部 safeAreaBar 输入框），任何窗口材质下都一致
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .safeAreaBar(edge: .bottom, spacing: 0) {
                 // 授权 / 提问时以浮动面板覆盖输入框，处理完成前不能继续输入（草稿保存在 AppState，收起后原样恢复）
                 Group {
                     if BotInteractionDock.isNeeded(state: state, bot: bot) {
