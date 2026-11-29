@@ -252,8 +252,8 @@ struct SheetHeader<Trailing: View>: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("关闭")
-                .help("关闭 (Esc)")
+                .accessibilityLabel(L("关闭", "Close"))
+                .help(L("关闭 (Esc)", "Close (Esc)"))
             }
             .padding(.horizontal, DS.Control.sheetHeaderHorizontalPadding)
             .padding(.vertical, DS.Control.sheetHeaderVerticalPadding)

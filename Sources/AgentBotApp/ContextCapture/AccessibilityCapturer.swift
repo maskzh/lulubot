@@ -72,7 +72,7 @@ final class AccessibilityCapturer {
                     envelope.attachments = [
                         ContextAttachment(
                             kind: .image,
-                            displayName: "选中的图片",
+                            displayName: L("选中的图片", "Selected Image"),
                             pathOrURL: tempURL.path,
                             isTemporary: true
                         )

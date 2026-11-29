@@ -106,13 +106,13 @@ final class ContextCaptureService {
                 try pngData.write(to: tempURL, options: .atomic)
                 let item = ContextAttachment(
                     kind: .image,
-                    displayName: "剪贴板图片",
+                    displayName: L("剪贴板图片", "Clipboard Image"),
                     pathOrURL: tempURL.path,
                     isTemporary: true
                 )
                 return .items([item])
             } catch {
-                return .failure("保存剪贴板图片失败：\(error.localizedDescription)")
+                return .failure(L("保存剪贴板图片失败：\(error.localizedDescription)", "Failed to save clipboard image: \(error.localizedDescription)"))
             }
         }
 
@@ -125,13 +125,13 @@ final class ContextCaptureService {
                 try raw.write(to: tempURL, atomically: true, encoding: .utf8)
                 let item = ContextAttachment(
                     kind: .file,
-                    displayName: "剪贴板文字 (\(raw.count)字)",
+                    displayName: L("剪贴板文字 (\(raw.count)字)", "Clipboard Text (\(raw.count) chars)"),
                     pathOrURL: tempURL.path,
                     isTemporary: true
                 )
                 return .items([item])
             } catch {
-                return .failure("读取剪贴板文字失败：\(error.localizedDescription)")
+                return .failure(L("读取剪贴板文字失败：\(error.localizedDescription)", "Failed to read clipboard text: \(error.localizedDescription)"))
             }
         }
 

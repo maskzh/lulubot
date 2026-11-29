@@ -25,7 +25,7 @@ final class AppState {
     /// 聊天窗口中每个 Bot 展示的最近消息条数
     private static let visibleHistoryLimit = 50
     /// 新 Bot 的默认名字（重名时追加序号）
-    private static let newBotBaseName = "新 Bot"
+    private static var newBotBaseName: String { L("新 Bot", "New Bot") }
     /// 上次选中的 Bot ID（崩溃/重启后回到原对话）
     private static let selectedBotIdDefaultsKey = "AgentBotSelectedBotId"
     /// 已置顶的独立 Bot 窗口集合（仅作用于独立窗口，通过 UserDefaults 跨重启持久化）
@@ -126,7 +126,7 @@ final class AppState {
     /// 检查即将录制的全局快捷键是否与主窗口或其他 Bot 冲突，返回冲突项名称
     func hotKeyConflictName(for combo: HotKeyCombo, excludingMain: Bool = false, excludingBotId: String? = nil) -> String? {
         if !excludingMain, let main = quickEntryHotKey, main.conflicts(with: combo) {
-            return "打开主窗口"
+            return L("打开主窗口", "Open Main Window")
         }
         for bot in bots where bot.id != excludingBotId {
             if let existing = bot.hotKey, existing.conflicts(with: combo) {
@@ -163,7 +163,7 @@ final class AppState {
             var working = reported
             working.state = .working
             if reported.state == .offline {
-                working.message = "正在启动 \(agent(for: bot)?.name ?? "Agent")…"
+                working.message = L("正在启动 \(agent(for: bot)?.name ?? "Agent")…", "Starting \(agent(for: bot)?.name ?? "Agent")…")
             }
             return working
         }
@@ -230,7 +230,12 @@ final class AppState {
         if bots.isEmpty {
             // 首个 Bot 即 lead：优先使用本机已安装的 Agent
             let agent = agents.first(where: \.isInstalled) ?? ExternalAgent.agy
-            if let lead = try? dispatcher.createBot(name: "Assistant", summary: "你的主助手，也负责创建和管理其他 Bot", agentId: agent.id, instructions: nil) {
+            if let lead = try? dispatcher.createBot(
+                name: "Assistant",
+                summary: L("你的主助手，也负责创建和管理其他 Bot", "Your primary assistant, also manages other Bots"),
+                agentId: agent.id,
+                instructions: nil
+            ) {
                 try? store.setLead(botId: lead.id)
                 try? dispatcher.prepareWorkspace(for: store.loadBots().first { $0.id == lead.id } ?? lead)
             }
@@ -317,6 +322,7 @@ final class AppState {
         if skillsChanged { sharedSkills = nextSkills }
         let nextSettings = store.loadFeatureSettings()
         if featureSettings != nextSettings { featureSettings = nextSettings }
+        L10n.preferredLanguage = featureSettings.language
         if selectedBotId == nil || !bots.contains(where: { $0.id == selectedBotId }) {
             selectedBotId = bots.first?.id
         }
@@ -350,6 +356,7 @@ final class AppState {
     }
 
     func updateFeatureSettings(_ settings: FeatureSettings) {
+        L10n.preferredLanguage = settings.language
         featureSettings = settings
         try? store.saveFeatureSettings(settings)
     }
@@ -411,7 +418,7 @@ final class AppState {
         subagentsByBot.removeValue(forKey: bot.id)
         notifications.clearNotifications(for: bot.id)
         reloadFromStore()
-        statusBanner = "已重置「\(updated.name)」的会话上下文"
+        statusBanner = L("已为「\(updated.name)」开启新话题", "Started a new topic with \"\(updated.name)\"")
 
         let runtime = runtime
         Task.detached { [weak self] in
@@ -437,7 +444,7 @@ final class AppState {
             reloadFromStore()
             selectBot(bot)
         } catch {
-            statusBanner = "创建失败：\(error.localizedDescription)"
+            statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
         }
     }
 

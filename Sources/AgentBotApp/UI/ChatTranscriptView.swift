@@ -47,7 +47,7 @@ struct ChatTranscriptView: View {
                             Button {
                                 visibleTurnLimit += Self.initialVisibleTurnLimit
                             } label: {
-                                Label("加载更早的 \(hiddenCount) 条消息", systemImage: "clock.arrow.circlepath")
+                                Label(L("加载更早的 \(hiddenCount) 条消息", "Load \(hiddenCount) earlier messages"), systemImage: "clock.arrow.circlepath")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, DS.Spacing.xl)
@@ -83,8 +83,9 @@ struct ChatTranscriptView: View {
                                 CompletedTurnView(
                                     task: task,
                                     isLatest: task.id == latestDoneId,
+                                    language: L10n.resolved,
                                     onRetry: { state.retryTask(task) },
-                                    onMissingFile: { title in state.statusBanner = "「\(title)」原文件已移动或删除" }
+                                    onMissingFile: { title in state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted") }
                                 )
                                 .equatable()
                                 .id(task.id)
@@ -163,8 +164,8 @@ struct ChatTranscriptView: View {
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .circle)
                         .padding(.bottom, DS.Spacing.md)
-                        .accessibilityLabel("回到底部")
-                        .help("回到底部")
+                        .accessibilityLabel(L("回到底部", "Scroll to Bottom"))
+                        .help(L("回到底部", "Scroll to Bottom"))
                         .transition(.scale.combined(with: .opacity))
                     }
                 }
@@ -181,7 +182,7 @@ struct ChatTranscriptView: View {
                     .font(.title2.weight(.semibold))
             }
         } description: {
-            Text(bot.summary ?? "输入消息开始对话，按 @ 可调用工具与上下文")
+            Text(bot.summary ?? L("输入消息开始对话，按 @ 可调用工具与上下文", "Type a message to start chatting. Press @ for tools and context."))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -201,7 +202,8 @@ private struct PendingTurnView: View {
                 prompt: task.userFacingPrompt,
                 segments: task.segments,
                 date: task.createdAt,
-                onMissingFile: { title in state.statusBanner = "「\(title)」原文件已移动或删除" }
+                language: L10n.resolved,
+                onMissingFile: { title in state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted") }
             )
             .equatable()
             AssistantThinkingView(
@@ -217,11 +219,12 @@ private struct PendingTurnView: View {
 private struct CompletedTurnView: View, Equatable {
     let task: DispatchTask
     let isLatest: Bool
+    let language: ResolvedLanguage
     let onRetry: () -> Void
     let onMissingFile: (String) -> Void
 
     nonisolated static func == (lhs: CompletedTurnView, rhs: CompletedTurnView) -> Bool {
-        lhs.task == rhs.task && lhs.isLatest == rhs.isLatest
+        lhs.task == rhs.task && lhs.isLatest == rhs.isLatest && lhs.language == rhs.language
     }
 
     var body: some View {
@@ -230,6 +233,7 @@ private struct CompletedTurnView: View, Equatable {
                 prompt: task.userFacingPrompt,
                 segments: task.segments,
                 date: task.createdAt,
+                language: language,
                 onMissingFile: onMissingFile
             )
             .equatable()
@@ -239,19 +243,20 @@ private struct CompletedTurnView: View, Equatable {
                 CompletedReplyView(
                     text: task.resultSummary ?? "",
                     date: task.completedAt ?? task.createdAt,
-                    isLatest: isLatest
+                    isLatest: isLatest,
+                    language: language
                 )
                 .equatable()
             case .failed:
                 ReplyNoticeView(
                     kind: .failed,
-                    message: task.errorMessage ?? "投递失败",
+                    message: task.errorMessage ?? L("投递失败", "Delivery failed"),
                     onRetry: onRetry
                 )
             case .cancelled:
                 ReplyNoticeView(
                     kind: .cancelled,
-                    message: "已停止",
+                    message: L("已停止", "Stopped"),
                     onRetry: onRetry
                 )
             case .queued, .running, .contextReset:
@@ -300,11 +305,12 @@ private struct CompletedReplyView: View, Equatable {
     let text: String
     let date: Date
     let isLatest: Bool
+    let language: ResolvedLanguage
 
     @State private var isHovering = false
 
     nonisolated static func == (lhs: CompletedReplyView, rhs: CompletedReplyView) -> Bool {
-        lhs.text == rhs.text && lhs.date == rhs.date && lhs.isLatest == rhs.isLatest
+        lhs.text == rhs.text && lhs.date == rhs.date && lhs.isLatest == rhs.isLatest && lhs.language == rhs.language
     }
 
     var body: some View {
@@ -347,9 +353,9 @@ private struct ReplyActionBar: View {
                     .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
                     .contentShape(Rectangle())
             }
-            .help(copied ? "已拷贝" : "拷贝")
+            .help(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
 
-            Text(date.formatted(date: .omitted, time: .shortened))
+            Text(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .padding(.leading, DS.Spacing.xs)
@@ -363,12 +369,13 @@ private struct ContextResetDivider: View {
     let date: Date
 
     var body: some View {
+        let timeStr = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale))
         HStack(spacing: DS.Spacing.lg) {
             VStack { Divider() }
             HStack(spacing: DS.Spacing.xs) {
-                Image(systemName: "arrow.counterclockwise")
+                Image(systemName: "plus.bubble")
                     .font(.caption2)
-                Text("已重置会话上下文 · \(date.formatted(date: .omitted, time: .shortened))")
+                Text(L("已开启新话题 · \(timeStr)", "New topic · \(timeStr)"))
                     .font(.caption2)
             }
             .foregroundStyle(.tertiary)
@@ -430,7 +437,7 @@ private struct ReplyNoticeView: View {
 
     private var retryButton: some View {
         Button(action: onRetry) {
-            Label("重试", systemImage: "arrow.clockwise")
+            Label(L("重试", "Retry"), systemImage: "arrow.clockwise")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, DS.Spacing.md)
@@ -443,7 +450,7 @@ private struct ReplyNoticeView: View {
         }
         .buttonStyle(.plain)
         .onHover { isHoveringRetry = $0 }
-        .help("重新发送")
+        .help(L("重新发送", "Resend"))
     }
 }
 

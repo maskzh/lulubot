@@ -291,13 +291,14 @@ enum ChatTimeFormat {
     /// 两条消息间隔超过该时长时插入时间分隔
     static let separatorGap: TimeInterval = 30 * 60
 
-    /// 对话内时间分隔：「今天 14:32」「昨天 09:10」「11月20日 周四 09:10」
+    /// 对话内时间分隔：「今天 14:32」/「Today 2:32 PM」
     static func separator(_ date: Date) -> String {
         let calendar = Calendar.current
-        let time = date.formatted(date: .omitted, time: .shortened)
-        if calendar.isDateInToday(date) { return "今天 \(time)" }
-        if calendar.isDateInYesterday(date) { return "昨天 \(time)" }
-        return date.formatted(.dateTime.month().day().weekday(.wide).hour().minute())
+        let locale = L10n.locale
+        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
+        if calendar.isDateInToday(date) { return L("今天 \(time)", "Today \(time)") }
+        if calendar.isDateInYesterday(date) { return L("昨天 \(time)", "Yesterday \(time)") }
+        return date.formatted(Date.FormatStyle().month().day().weekday(.wide).hour().minute().locale(locale))
     }
 }
 

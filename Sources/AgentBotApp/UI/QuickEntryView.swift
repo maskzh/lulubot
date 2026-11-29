@@ -31,6 +31,7 @@ struct QuickEntryView: View {
     }
 
     var body: some View {
+        let _ = state.featureSettings.language
         HStack(spacing: 0) {
             BotRail(
                 state: state,
@@ -111,21 +112,21 @@ struct QuickEntryView: View {
         }
         .onDisappear { newBotMonitor.stop() }
         .confirmationDialog(
-            "删除「\(pendingRailDeleteBot?.name ?? "")」？",
+            L("删除「\(pendingRailDeleteBot?.name ?? "")」？", "Delete \"\(pendingRailDeleteBot?.name ?? "")\"?"),
             isPresented: Binding(
                 get: { pendingRailDeleteBot != nil },
                 set: { if !$0 { pendingRailDeleteBot = nil } }
             ),
             presenting: pendingRailDeleteBot
         ) { target in
-            Button("删除", role: .destructive) {
+            Button(L("删除", "Delete"), role: .destructive) {
                 let id = target.id
                 state.deleteBot(target)
                 onBotDeleted(id)
                 pendingRailDeleteBot = nil
             }
         } message: { _ in
-            Text("仅移除 Bot 记录，本地工作目录会保留。")
+            Text(L("仅移除 Bot 记录，本地工作目录会保留。", "Only removes the Bot entry; its local workspace directory is preserved."))
         }
     }
 
@@ -191,6 +192,7 @@ struct BotStandaloneView: View {
     }
 
     var body: some View {
+        let _ = state.featureSettings.language
         BotChatPanelContent(
             state: state,
             bot: bot,
@@ -302,26 +304,26 @@ private struct BotChatPanelContent: View {
             }
             .sheet(isPresented: $isShortcutsPresented) {
                 ShortcutsReferenceSheet(
-                    quickEntryDisplay: state.quickEntryHotKey?.display ?? "未设置",
+                    quickEntryDisplay: state.quickEntryHotKey?.display ?? L("未设置", "Not Set"),
                     onClose: { isShortcutsPresented = false }
                 )
             }
             .confirmationDialog(
-                "删除「\(pendingDeleteBot?.name ?? "")」？",
+                L("删除「\(pendingDeleteBot?.name ?? "")」？", "Delete \"\(pendingDeleteBot?.name ?? "")\"?"),
                 isPresented: Binding(
                     get: { pendingDeleteBot != nil },
                     set: { if !$0 { pendingDeleteBot = nil } }
                 ),
                 presenting: pendingDeleteBot
             ) { target in
-                Button("删除", role: .destructive) {
+                Button(L("删除", "Delete"), role: .destructive) {
                     let id = target.id
                     state.deleteBot(target)
                     onBotDeleted(id)
                     pendingDeleteBot = nil
                 }
             } message: { _ in
-                Text("只会移除 AgentBot 中的记录，工作目录仍保留在磁盘上。")
+                Text(L("只会移除 \(L10n.appName) 中的记录，工作目录仍保留在磁盘上。", "Only removes the Bot from \(L10n.appName); its workspace stays on disk."))
             }
             .task { await state.refreshBotStates() }
     }
@@ -367,10 +369,10 @@ private struct BotChatPanelContent: View {
             .navigationTitle(bot.name)
         } else {
             ContentUnavailableView(
-                isStandalone ? "Bot 已不存在" : "没有 Bot",
+                isStandalone ? L("Bot 已不存在", "Bot No Longer Exists") : L("没有 Bot", "No Bots"),
                 systemImage: isStandalone ? "person.slash" : "person.2"
             )
-            .navigationTitle("AgentBot")
+            .navigationTitle(L10n.appName)
         }
     }
 
@@ -402,13 +404,13 @@ private struct BotChatPanelContent: View {
                     }
                     .contextMenu {
                         if let onOpenBotWindow {
-                            Button("在新窗口中打开", systemImage: "macwindow.badge.plus") { onOpenBotWindow(bot) }
+                            Button(L("在新窗口中打开", "Open in New Window"), systemImage: "macwindow.badge.plus") { onOpenBotWindow(bot) }
                         }
                         if let onFocusInMainWindow {
-                            Button("在主窗口中打开", systemImage: "macwindow") { onFocusInMainWindow(bot) }
+                            Button(L("在主窗口中打开", "Open in Main Window"), systemImage: "macwindow") { onFocusInMainWindow(bot) }
                         }
-                        Button("在终端中打开会话", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                        Button("在访达中显示目录", systemImage: "folder") { revealWorkspace(bot) }
+                        Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
+                        Button(L("在访达中显示目录", "Reveal in Finder"), systemImage: "folder") { revealWorkspace(bot) }
                     }
                 }
 
@@ -425,8 +427,8 @@ private struct BotChatPanelContent: View {
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .circle)
-                        .accessibilityLabel("缺少系统权限")
-                        .help("缺少系统权限")
+                        .accessibilityLabel(L("缺少系统权限", "Missing Permissions"))
+                        .help(L("缺少系统权限", "Missing Permissions"))
                     }
 
                     if isStandalone, let onTogglePin {
@@ -441,8 +443,8 @@ private struct BotChatPanelContent: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(isPinned ? "取消置顶" : "置于最前")
-                            .help(isPinned ? "取消置顶" : "置于最前")
+                            .accessibilityLabel(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
+                            .help(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
 
                             Button {
                                 isMoreMenuPresented.toggle()
@@ -455,8 +457,8 @@ private struct BotChatPanelContent: View {
                             }
                             .buttonStyle(.plain)
                             .onHover { isHoveringMoreArea = $0 }
-                            .accessibilityLabel("更多")
-                            .help("更多 (⌘K)")
+                            .accessibilityLabel(L("更多", "More"))
+                            .help(L("更多 (⌘K)", "More (⌘K)"))
                         }
                         .padding(.horizontal, DS.Spacing.xs)
                         .frame(height: WindowLayout.controlHeight)
@@ -474,8 +476,8 @@ private struct BotChatPanelContent: View {
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .circle)
                         .onHover { isHoveringMoreArea = $0 }
-                        .accessibilityLabel("更多")
-                        .help("更多 (⌘K)")
+                        .accessibilityLabel(L("更多", "More"))
+                        .help(L("更多 (⌘K)", "More (⌘K)"))
                     }
                 }
             }

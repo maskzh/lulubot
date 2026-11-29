@@ -90,14 +90,15 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         return "\(ts)-\(suffix)"
     }
 
-    /// 构造一条「已重置会话上下文」分割线记录（不占用 inbox 目录）
+    /// 构造一条「已开启新话题」分割线记录（不占用 inbox 目录）
     public static func contextResetMarker(for bot: Bot, at date: Date = Date()) -> DispatchTask {
-        DispatchTask(
+        let label = L("已开启新话题", "New topic")
+        return DispatchTask(
             id: "reset-\(makeTaskId())",
             botId: bot.id,
             botName: bot.name,
-            prompt: "已重置会话上下文",
-            displayPrompt: "已重置会话上下文",
+            prompt: label,
+            displayPrompt: label,
             inboxDirPath: "",
             resultFilePath: "",
             createdAt: date,

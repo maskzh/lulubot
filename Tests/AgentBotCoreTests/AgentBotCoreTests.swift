@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import AgentBotCore
 
-@Suite("AgentBotCore 核心能力测试")
+@Suite("AgentBotCore 核心能力测试", .serialized)
 struct AgentBotCoreTests {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -297,6 +297,9 @@ struct AgentBotCoreTests {
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: .command, scope: .mainChat) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .standaloneBot) == .revealWorkspace)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .settings) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .mainChat) == .newTopic)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .standaloneBot) == .newTopic)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .settings) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 40, characters: "k", modifiers: .command, scope: .standaloneBot) == .toggleMoreMenu)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 37, characters: "l", modifiers: .command, scope: .mainChat) == .focusComposer)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiPeriod, characters: "。", modifiers: .command, scope: .mainChat) == .stopRunningTask)
@@ -357,5 +360,41 @@ struct AgentBotCoreTests {
         #expect(extracted.first?.title == "演示视频")
         #expect(extracted.last?.kind == .file)
         #expect(extracted.last?.title == "report.pdf")
+    }
+
+    @Test("多语言解析、鹿鹿 / Lulu 双语应用名与配置兼容解码")
+    func localizationResolutionAndBilingualStrings() throws {
+        let original = L10n.preferredLanguage
+        defer { L10n.preferredLanguage = original }
+
+        #expect(L10n.resolve(.system, systemLanguages: ["zh-Hans-CN", "en-US"]) == .zhHans)
+        #expect(L10n.resolve(.system, systemLanguages: ["en-US", "zh-Hans-CN"]) == .en)
+        #expect(L10n.resolve(.system, systemLanguages: ["ja-JP"]) == .en)
+        #expect(L10n.resolve(.zhHans, systemLanguages: ["en-US"]) == .zhHans)
+        #expect(L10n.resolve(.english, systemLanguages: ["zh-Hans-CN"]) == .en)
+
+        L10n.preferredLanguage = .zhHans
+        #expect(L10n.appName == "鹿鹿")
+        #expect(L("通用", "General") == "通用")
+        #expect(SystemPermission.accessibility.title == "辅助功能")
+        #expect(BotRuntimeState.working.title == "工作中")
+
+        L10n.preferredLanguage = .english
+        #expect(L10n.appName == "Lulu")
+        #expect(L("通用", "General") == "General")
+        #expect(SystemPermission.accessibility.title == "Accessibility")
+        #expect(BotRuntimeState.working.title == "Working")
+        #expect(KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first?.title == "Window & Global")
+
+        // 旧版 features.json 未含 language 字段时应兼容默认 .system
+        let legacyJSON = Data("{\"contextCapture\":true}".utf8)
+        let decoded = try JSONDecoder().decode(FeatureSettings.self, from: legacyJSON)
+        #expect(decoded.language == .system)
+
+        var custom = FeatureSettings()
+        custom.language = .english
+        let encoded = try JSONEncoder().encode(custom)
+        let roundtrip = try JSONDecoder().decode(FeatureSettings.self, from: encoded)
+        #expect(roundtrip.language == .english)
     }
 }

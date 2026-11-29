@@ -11,9 +11,9 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .general: return "通用"
-        case .agents: return "外部 Agent"
-        case .capabilities: return "能力"
+        case .general: return L("通用", "General")
+        case .agents: return L("外部 Agent", "Agents")
+        case .capabilities: return L("能力", "Capabilities")
         }
     }
 
@@ -48,6 +48,7 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = state.featureSettings.language
         Group {
             switch navState.selection {
             case .general:
@@ -115,7 +116,19 @@ struct SettingsView: View {
 
     private var generalForm: some View {
         Form {
-            Section("启动与快捷键") {
+            Section(L("通用与快捷键", "General & Shortcuts")) {
+                Picker(L("语言", "Language"), selection: Binding(
+                    get: { state.featureSettings.language },
+                    set: { nextLang in
+                        var updated = state.featureSettings
+                        updated.language = nextLang
+                        state.updateFeatureSettings(updated)
+                    }
+                )) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.displayName).tag(lang)
+                    }
+                }
                 LaunchAtLoginRow(systemService: state.systemService)
                 LabeledContent {
                     HotKeyRecorder(state: state)
@@ -125,7 +138,7 @@ struct SettingsView: View {
                             .resizable()
                             .scaledToFit()
                             .frame(width: 20, height: 20)
-                        Text("打开主窗口")
+                        Text(L("打开主窗口", "Open Main Window"))
                     }
                 }
                 ForEach(state.bots) { bot in
@@ -134,17 +147,17 @@ struct SettingsView: View {
                     } label: {
                         HStack(spacing: 8) {
                             BotAvatar(bot: bot, size: 20)
-                            Text("打开「\(bot.name)」")
+                            Text(L("打开「\(bot.name)」", "Open \"\(bot.name)\""))
                         }
                     }
                 }
             }
 
-            Section("运行时") {
+            Section(L("运行时", "Runtime")) {
                 LabeledContent(
                     "herdr-core",
-                    value: state.bundledHerdrCoreVersion.map { "内置 v\($0)" }
-                        ?? (state.isHerdrAvailable ? "本机安装" : "本地单次执行")
+                    value: state.bundledHerdrCoreVersion.map { L("内置 v\($0)", "Bundled v\($0)") }
+                        ?? (state.isHerdrAvailable ? L("本机安装", "Installed") : L("本地单次执行", "Local"))
                 )
             }
 
@@ -154,9 +167,9 @@ struct SettingsView: View {
                 }
                 NotificationPermissionRow(notifications: state.notifications)
             } header: {
-                Text("系统权限")
+                Text(L("系统权限", "Permissions"))
             } footer: {
-                Text("若系统设置中已开启仍显示未授权，点按「重置」后重新开启。")
+                Text(L("若系统设置中已开启仍显示未授权，点按「重置」后重新开启。", "If already enabled in System Settings but still shown as ungranted, click Reset and re-enable."))
             }
         }
         .formStyle(.grouped)
@@ -167,46 +180,46 @@ struct SettingsView: View {
     private var capabilitiesForm: some View {
         let f = state.effectiveFeatures
         return Form {
-            Section("屏幕与输入") {
-                featureToggle("框选截图", "框选屏幕区域并附入对话", \.enableScreenshot, f.screenshot)
-                featureToggle("读取剪贴板", "粘贴或通过「+」附入剪贴板内容", \.enableAttachments, f.attachments)
-                featureToggle("读取选中文字", "唤起时自动读取前台应用选中的文字", \.enableSelectionCapture, f.selectionCapture)
+            Section(L("屏幕与输入", "Screen & Input")) {
+                featureToggle(L("框选截图", "Region Screenshot"), L("框选屏幕区域并附入对话", "Capture a screen region and attach it to chat"), \.enableScreenshot, f.screenshot)
+                featureToggle(L("读取剪贴板", "Read Clipboard"), L("粘贴或通过「+」附入剪贴板内容", "Paste or attach clipboard content via +"), \.enableAttachments, f.attachments)
+                featureToggle(L("读取选中文字", "Read Selection"), L("唤起时自动读取前台应用选中的文字", "Automatically capture selected text when invoked"), \.enableSelectionCapture, f.selectionCapture)
             }
 
             Section {
                 onDemandCapabilityToggle(
-                    "提醒事项",
+                    L("提醒事项", "Reminders"),
                     subtitle: f.reminders.isAvailable
-                        ? "查看、新建与完成提醒事项"
-                        : "首次使用时将请求「提醒事项」权限",
+                        ? L("查看、新建与完成提醒事项", "View, create, and complete reminders")
+                        : L("首次使用时将请求「提醒事项」权限", "Requests Reminders permission on first use"),
                     keyPath: \.enableReminders
                 )
                 onDemandCapabilityToggle(
-                    "日历",
+                    L("日历", "Calendar"),
                     subtitle: f.calendar.isAvailable
-                        ? "查询与创建日程安排"
-                        : "首次使用时将请求「日历」权限",
+                        ? L("查询与创建日程安排", "Query and create calendar events")
+                        : L("首次使用时将请求「日历」权限", "Requests Calendar permission on first use"),
                     keyPath: \.enableCalendar
                 )
                 onDemandCapabilityToggle(
-                    "备忘录",
-                    subtitle: "搜索与新建备忘录",
+                    L("备忘录", "Notes"),
+                    subtitle: L("搜索与新建备忘录", "Search and create Apple Notes"),
                     keyPath: \.enableNotes
                 )
                 onDemandCapabilityToggle(
-                    "快捷指令",
-                    subtitle: "列出并运行本机快捷指令",
+                    L("快捷指令", "Shortcuts"),
+                    subtitle: L("列出并运行本机快捷指令", "List and run local Apple Shortcuts"),
                     keyPath: \.enableShortcuts
                 )
                 onDemandCapabilityToggle(
-                    "系统控制",
-                    subtitle: "剪贴板读写与打开应用或链接",
+                    L("系统控制", "System Control"),
+                    subtitle: L("剪贴板读写与打开应用或链接", "Read/write clipboard and open apps or links"),
                     keyPath: \.enableSystemControl
                 )
             } header: {
-                Text("Apple 与系统工具")
+                Text(L("Apple 与系统工具", "Apple & System Tools"))
             } footer: {
-                Text("在对话中输入 @ 可直接提及以上能力，也支持通过 agentbot:// 链接唤起。")
+                Text(L("在对话中输入 @ 可直接提及以上能力，也支持通过 lulu:// 或 agentbot:// 链接唤起。", "Type @ in chat to invoke these tools, or launch via lulu:// / agentbot:// URLs."))
             }
         }
         .formStyle(.grouped)
@@ -246,7 +259,7 @@ struct SettingsView: View {
         )) {
             Text(title)
             if let reason = status.unavailableReason {
-                Text("已自动关闭：\(reason)")
+                Text(L("已自动关闭：\(reason)", "Disabled: \(reason)"))
             } else {
                 Text(subtitle)
             }
@@ -270,11 +283,11 @@ private struct LaunchAtLoginRow: View {
                     errorMessage = nil
                 } catch {
                     enabled = systemService.isLaunchAtLoginEnabled
-                    errorMessage = "设置失败：\(error.localizedDescription)"
+                    errorMessage = L("设置失败：\(error.localizedDescription)", "Failed: \(error.localizedDescription)")
                 }
             }
         )) {
-            Text("登录时自动启动")
+            Text(L("登录时自动启动", "Launch at Login"))
             if let errorMessage {
                 Text(errorMessage).foregroundStyle(.orange)
             }
@@ -312,18 +325,18 @@ private struct PermissionRow: View {
         LabeledContent {
             switch permissions.state(permission) {
             case .granted:
-                Label("已授权", systemImage: "checkmark.circle.fill")
+                Label(L("已授权", "Granted"), systemImage: "checkmark.circle.fill")
                     .labelStyle(.iconOnly)
                     .foregroundStyle(.green)
-                    .help("已授权")
+                    .help(L("已授权", "Granted"))
             case .needsRelaunch:
-                Button("重新启动") { permissions.relaunch() }
+                Button(L("重新启动", "Relaunch")) { permissions.relaunch() }
             case .notGranted:
                 HStack(spacing: 8) {
                     if permission == .accessibility || permissions.requested.contains(permission) {
-                        Button("重置") { permissions.resetAndRequest(permission) }
+                        Button(L("重置", "Reset")) { permissions.resetAndRequest(permission) }
                     }
-                    Button("授权") { permissions.request(permission) }
+                    Button(L("授权", "Grant")) { permissions.request(permission) }
                 }
             }
         } label: {
@@ -343,27 +356,27 @@ private struct NotificationPermissionRow: View {
         LabeledContent {
             switch notifications.authorizationStatus {
             case .authorized, .provisional, .ephemeral:
-                Label("已授权", systemImage: "checkmark.circle.fill")
+                Label(L("已授权", "Granted"), systemImage: "checkmark.circle.fill")
                     .labelStyle(.iconOnly)
                     .foregroundStyle(.green)
-                    .help("已授权")
+                    .help(L("已授权", "Granted"))
             case .denied:
-                Button("前往设置") {
+                Button(L("前往设置", "Open Settings")) {
                     notifications.openSystemNotificationSettings()
                 }
             case .notDetermined:
-                Button("授权") {
+                Button(L("授权", "Grant")) {
                     Task { await notifications.requestAuthorization() }
                 }
             @unknown default:
-                Button("前往设置") {
+                Button(L("前往设置", "Open Settings")) {
                     notifications.openSystemNotificationSettings()
                 }
             }
         } label: {
             PermissionRowLabel(
-                title: "通知",
-                subtitle: "在后台收到 Bot 回复、问卷或阻塞提醒",
+                title: L("通知", "Notifications"),
+                subtitle: L("在后台收到 Bot 回复、问卷或阻塞提醒", "Receive background alerts for replies, questions, and prompts"),
                 systemImage: "bell"
             )
         }
@@ -382,12 +395,12 @@ private struct ExternalAgentsForm: View {
                 ExternalAgentSection(state: state, agent: agent)
             }
             Section {
-                Button("添加 Agent") {
+                Button(L("添加 Agent", "Add Agent")) {
                     let id = "agent-\(UUID().uuidString.prefix(6).lowercased())"
-                    state.updateAgent(ExternalAgent(id: id, name: "新 Agent", command: [""], integration: .codex))
+                    state.updateAgent(ExternalAgent(id: id, name: L("新 Agent", "New Agent"), command: [""], integration: .codex))
                 }
             } footer: {
-                Text("Agent 在终端中常驻运行，状态通过 OSC 7501 实时同步。")
+                Text(L("Agent 在终端中常驻运行，状态通过 OSC 7501 实时同步。", "Agents stay alive in herdr-core terminals with live OSC 7501 status sync."))
             }
         }
         .formStyle(.grouped)
@@ -418,17 +431,17 @@ private struct ExternalAgentSection: View {
     var body: some View {
         Section {
             if !agent.isBuiltin {
-                TextField("名称", text: $name)
+                TextField(L("名称", "Name"), text: $name)
                     .onSubmit(save)
             }
-            TextField("启动命令", text: $command, prompt: Text("例如 claude --permission-mode auto"))
+            TextField(L("启动命令", "Launch Command"), text: $command, prompt: Text(L("例如 claude --permission-mode auto", "e.g. claude --permission-mode auto")))
                 .onSubmit(save)
-            TextField("恢复命令", text: $resumeCommand, prompt: Text("留空则沿用启动命令"))
+            TextField(L("恢复命令", "Resume Command"), text: $resumeCommand, prompt: Text(L("留空则沿用启动命令", "Leave empty to reuse launch command")))
                 .onSubmit(save)
-            TextField("配置目录", text: $configDir, prompt: Text(defaultConfigDirHint))
+            TextField(L("配置目录", "Config Directory"), text: $configDir, prompt: Text(defaultConfigDirHint))
                 .onSubmit(save)
             if !agent.isBuiltin {
-                Picker("接入方式", selection: Binding(
+                Picker(L("接入方式", "Integration"), selection: Binding(
                     get: { agent.integration },
                     set: { newValue in
                         var updated = agent
@@ -443,10 +456,10 @@ private struct ExternalAgentSection: View {
             if canReset || !agent.isBuiltin {
                 HStack {
                     if let builtinDefault, canReset {
-                        Button("恢复默认") { state.updateAgent(builtinDefault) }
+                        Button(L("恢复默认", "Reset to Default")) { state.updateAgent(builtinDefault) }
                     }
                     if !agent.isBuiltin {
-                        Button("移除", role: .destructive) { state.removeAgent(agent) }
+                        Button(L("移除", "Remove"), role: .destructive) { state.removeAgent(agent) }
                             .disabled(state.bots.contains { $0.agentId == agent.id })
                     }
                 }
@@ -456,11 +469,11 @@ private struct ExternalAgentSection: View {
                 AgentBrandIcon(agent: agent, size: 18)
                 Text(agent.name)
                 Spacer()
-                Text(version ?? (agent.isInstalled ? "已安装" : "未找到 \(agent.executableName)"))
+                Text(version ?? (agent.isInstalled ? L("已安装", "Installed") : L("未找到 \(agent.executableName)", "\(agent.executableName) not found")))
                     .foregroundStyle(agent.isInstalled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
             }
         } footer: {
-            Text("命令中的 {bot_id} 会替换为 Bot ID；配置目录留空则使用默认路径。")
+            Text(L("命令中的 {bot_id} 会替换为 Bot 会话 ID；配置目录留空则使用默认路径。", "{bot_id} is replaced with the Bot session ID; leave config directory empty for default."))
         }
         .onAppear(perform: load)
         .onChange(of: agent) { load() }

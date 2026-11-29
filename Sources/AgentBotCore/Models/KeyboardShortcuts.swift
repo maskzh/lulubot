@@ -35,6 +35,7 @@ public enum AppShortcutAction: Equatable, Sendable {
     case togglePopoutWindow
     case openInTerminal
     case revealWorkspace
+    case newTopic
     case focusComposer
     case stopRunningTask
     case selectBotIndex(Int)
@@ -200,7 +201,7 @@ public enum KeyboardShortcutMatcher {
             }
         }
 
-        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 在终端中打开会话、⌥⌘R 在访达中显示目录
+        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 在终端中打开会话、⌥⌘R 在访达中显示目录、⌥⌘N 开启新话题
         if scope == .mainChat || scope == .standaloneBot {
             if modifiers == [.command, .option] {
                 if lower == "o" || keyCode == KeyCode.ansiO {
@@ -211,6 +212,9 @@ public enum KeyboardShortcutMatcher {
                 }
                 if lower == "r" || keyCode == KeyCode.ansiR {
                     return .revealWorkspace
+                }
+                if lower == "n" || keyCode == KeyCode.ansiN {
+                    return .newTopic
                 }
             }
         }
@@ -263,44 +267,45 @@ public enum KeyboardShortcutMatcher {
         [
             ShortcutReferenceSection(
                 id: "window",
-                title: "窗口与全局",
+                title: L("窗口与全局", "Window & Global"),
                 items: [
-                    ShortcutReferenceItem(id: "global-open", title: "打开 / 隐藏主窗口", shortcuts: [quickEntryDisplay]),
-                    ShortcutReferenceItem(id: "switch-bot", title: "切换 Bot（主窗口）", shortcuts: ["⌘1–9", "⌃Tab"]),
-                    ShortcutReferenceItem(id: "more", title: "展开「更多」菜单", shortcuts: ["⌘K"]),
-                    ShortcutReferenceItem(id: "shortcuts", title: "快捷键一览", shortcuts: ["⌘/"]),
-                    ShortcutReferenceItem(id: "settings", title: "应用设置", shortcuts: ["⌘,"]),
-                    ShortcutReferenceItem(id: "close", title: "关闭当前窗口", shortcuts: ["⌘W"])
+                    ShortcutReferenceItem(id: "global-open", title: L("打开 / 隐藏主窗口", "Toggle Main Window"), shortcuts: [quickEntryDisplay]),
+                    ShortcutReferenceItem(id: "switch-bot", title: L("切换 Bot（主窗口）", "Switch Bot (Main Window)"), shortcuts: ["⌘1–9", "⌃Tab"]),
+                    ShortcutReferenceItem(id: "more", title: L("展开「更多」菜单", "Open More Menu"), shortcuts: ["⌘K"]),
+                    ShortcutReferenceItem(id: "shortcuts", title: L("快捷键一览", "Keyboard Shortcuts"), shortcuts: ["⌘/"]),
+                    ShortcutReferenceItem(id: "settings", title: L("应用设置", "Settings"), shortcuts: ["⌘,"]),
+                    ShortcutReferenceItem(id: "close", title: L("关闭当前窗口", "Close Window"), shortcuts: ["⌘W"])
                 ]
             ),
             ShortcutReferenceSection(
                 id: "bot-actions",
-                title: "当前 Bot",
+                title: L("当前 Bot", "Current Bot"),
                 items: [
-                    ShortcutReferenceItem(id: "popout", title: "在新窗口 / 主窗口中打开", shortcuts: ["⌥⌘O"]),
-                    ShortcutReferenceItem(id: "terminal", title: "在终端中打开会话", shortcuts: ["⌥⌘T"]),
-                    ShortcutReferenceItem(id: "finder", title: "在访达中显示目录", shortcuts: ["⌥⌘R"])
+                    ShortcutReferenceItem(id: "popout", title: L("在新窗口 / 主窗口中打开", "Open in New / Main Window"), shortcuts: ["⌥⌘O"]),
+                    ShortcutReferenceItem(id: "terminal", title: L("在终端中打开会话", "Open Session in Terminal"), shortcuts: ["⌥⌘T"]),
+                    ShortcutReferenceItem(id: "finder", title: L("在访达中显示目录", "Reveal in Finder"), shortcuts: ["⌥⌘R"]),
+                    ShortcutReferenceItem(id: "new-topic", title: L("开启新话题", "New Topic"), shortcuts: ["⌥⌘N"])
                 ]
             ),
             ShortcutReferenceSection(
                 id: "composer",
-                title: "对话与菜单",
+                title: L("对话与菜单", "Chat & Menus"),
                 items: [
-                    ShortcutReferenceItem(id: "send", title: "发送消息", shortcuts: ["↩", "⌘↩"]),
-                    ShortcutReferenceItem(id: "newline", title: "换行", shortcuts: ["⇧↩", "⌃J"]),
-                    ShortcutReferenceItem(id: "add-menu", title: "添加内容（+ 菜单）", shortcuts: ["⌘U"]),
-                    ShortcutReferenceItem(id: "list-nav", title: "菜单上下选择（@ / + / 更多）", shortcuts: ["↑ ↓", "⌃P ⌃N"]),
-                    ShortcutReferenceItem(id: "focus", title: "聚焦输入框", shortcuts: ["⌘L"]),
-                    ShortcutReferenceItem(id: "stop", title: "停止当前回复", shortcuts: ["⌘."])
+                    ShortcutReferenceItem(id: "send", title: L("发送消息", "Send Message"), shortcuts: ["↩", "⌘↩"]),
+                    ShortcutReferenceItem(id: "newline", title: L("换行", "New Line"), shortcuts: ["⇧↩", "⌃J"]),
+                    ShortcutReferenceItem(id: "add-menu", title: L("添加内容（+ 菜单）", "Add Content (+ Menu)"), shortcuts: ["⌘U"]),
+                    ShortcutReferenceItem(id: "list-nav", title: L("菜单上下选择（@ / + / 更多）", "Navigate Menu (@ / + / More)"), shortcuts: ["↑ ↓", "⌃P ⌃N"]),
+                    ShortcutReferenceItem(id: "focus", title: L("聚焦输入框", "Focus Input"), shortcuts: ["⌘L"]),
+                    ShortcutReferenceItem(id: "stop", title: L("停止当前回复", "Stop Current Reply"), shortcuts: ["⌘."])
                 ]
             ),
             ShortcutReferenceSection(
                 id: "editing",
-                title: "输入框文本编辑",
+                title: L("输入框文本编辑", "Input Text Editing"),
                 items: [
-                    ShortcutReferenceItem(id: "line-bounds", title: "跳至行首 / 行尾", shortcuts: ["⌃A", "⌃E"]),
-                    ShortcutReferenceItem(id: "delete-word", title: "向后删词", shortcuts: ["⌃W", "⌥⌫"]),
-                    ShortcutReferenceItem(id: "delete-line", title: "删至行首 / 行尾", shortcuts: ["⌃U", "⌃K"])
+                    ShortcutReferenceItem(id: "line-bounds", title: L("跳至行首 / 行尾", "Start / End of Line"), shortcuts: ["⌃A", "⌃E"]),
+                    ShortcutReferenceItem(id: "delete-word", title: L("向后删词", "Delete Word Backward"), shortcuts: ["⌃W", "⌥⌫"]),
+                    ShortcutReferenceItem(id: "delete-line", title: L("删至行首 / 行尾", "Delete to Start / End of Line"), shortcuts: ["⌃U", "⌃K"])
                 ]
             )
         ]

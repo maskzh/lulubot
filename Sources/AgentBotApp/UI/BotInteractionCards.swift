@@ -26,18 +26,18 @@ struct BlockedPromptCard: View {
             switch kind {
             case .question:
                 HStack(spacing: DS.Spacing.md) {
-                    TextField("输入回答", text: $answer)
+                    TextField(L("输入回答", "Type an answer"), text: $answer)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(sendAnswer)
-                    Button("发送", action: sendAnswer)
+                    Button(L("发送", "Send"), action: sendAnswer)
                         .buttonStyle(.borderedProminent)
                         .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             case .permission:
                 HStack(spacing: DS.Spacing.md) {
-                    Button("允许") { state.respondToPermission(bot, allow: true) }
+                    Button(L("允许", "Allow")) { state.respondToPermission(bot, allow: true) }
                         .buttonStyle(.borderedProminent)
-                    Button("拒绝") { state.respondToPermission(bot, allow: false) }
+                    Button(L("拒绝", "Deny")) { state.respondToPermission(bot, allow: false) }
                     Spacer()
                     terminalButton
                 }
@@ -56,17 +56,17 @@ struct BlockedPromptCard: View {
     }
 
     private var terminalButton: some View {
-        Button("在终端中处理", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
+        Button(L("在终端中处理", "Handle in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
             .buttonStyle(.borderless)
             .controlSize(.small)
     }
 
     private var title: String {
         switch kind {
-        case .question: return "\(bot.name) 在问你"
-        case .permission: return "\(bot.name) 请求授权"
-        case .auth: return "\(bot.name) 需要登录"
-        case .unknown: return "\(bot.name) 在等你处理"
+        case .question: return L("\(bot.name) 在问你", "\(bot.name) has a question")
+        case .permission: return L("\(bot.name) 请求授权", "\(bot.name) requests permission")
+        case .auth: return L("\(bot.name) 需要登录", "\(bot.name) needs sign-in")
+        case .unknown: return L("\(bot.name) 在等你处理", "\(bot.name) needs your attention")
         }
     }
 
@@ -101,18 +101,18 @@ struct QuestionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("\(bot.name) 在问你", systemImage: "questionmark.bubble.fill")
+            Label(L("\(bot.name) 在问你", "\(bot.name) has a question"), systemImage: "questionmark.bubble.fill")
                 .font(.headline)
                 .symbolRenderingMode(.multicolor)
             ForEach(Array(question.items.enumerated()), id: \.offset) { index, item in
                 itemView(index: index, item: item)
             }
             HStack(spacing: DS.Spacing.md) {
-                Button("提交", action: submit)
+                Button(L("提交", "Submit"), action: submit)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isComplete)
-                Button("不回答") { state.dismissQuestion(question) }
+                Button(L("不回答", "Dismiss")) { state.dismissQuestion(question) }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
             }
@@ -136,7 +136,7 @@ struct QuestionCard: View {
                         .background(.fill.secondary, in: Capsule())
                 }
                 if item.multiSelect {
-                    Text("可多选")
+                    Text(L("可多选", "Multiple choice"))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
@@ -147,7 +147,7 @@ struct QuestionCard: View {
             ForEach(item.options, id: \.label) { option in
                 optionRow(index: index, item: item, option: option)
             }
-            TextField(item.options.isEmpty ? "输入回答" : "其他（可选）", text: customBinding(index))
+            TextField(item.options.isEmpty ? L("输入回答", "Type an answer") : L("其他（可选）", "Other (optional)"), text: customBinding(index))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { if isComplete { submit() } }
         }

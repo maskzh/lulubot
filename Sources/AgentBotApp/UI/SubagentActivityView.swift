@@ -44,26 +44,26 @@ struct AssistantThinkingView: View {
                 return Self.humanizedStatusMessage(msg)
             }
             if let cmd = status.foregroundCommand {
-                return "正在执行 \(cmd)"
+                return L("正在执行 \(cmd)", "Running \(cmd)")
             }
-            return "思考中"
+            return L("思考中", "Thinking")
         case .offline:
-            return "正在启动 \(state.agent(for: bot)?.name ?? "Agent")"
+            return L("正在启动 \(state.agent(for: bot)?.name ?? "Agent")", "Starting \(state.agent(for: bot)?.name ?? "Agent")")
         case .running:
             if let cmd = status.foregroundCommand {
-                return "正在执行 \(cmd)"
+                return L("正在执行 \(cmd)", "Running \(cmd)")
             }
-            return "思考中"
+            return L("思考中", "Thinking")
         case .idle, .blocked:
-            return "思考中"
+            return L("思考中", "Thinking")
         }
     }
 
-    /// 隐藏内部 inbox/context.json 路径实现细节，仅针对读上下文替换为自然中文提示
+    /// 隐藏内部 inbox/context.json 路径实现细节，仅针对读上下文替换为自然提示
     private static func humanizedStatusMessage(_ raw: String) -> String {
         let lower = raw.lowercased()
         if lower.contains("inbox/") && lower.contains("context.json") {
-            return "正在读取上下文"
+            return L("正在读取上下文", "Reading context")
         }
         return raw
     }
@@ -163,7 +163,7 @@ struct SubagentActivityPanel: View {
                 Image(systemName: "cpu")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(BrandTheme.accent)
-                Text("编码子 Agent")
+                Text(L("编码子 Agent", "Coding Subagents"))
                     .font(DS.Typography.sectionHeader)
                     .foregroundStyle(.secondary)
                 Text("\(subagents.count)")
@@ -214,23 +214,23 @@ private struct SubagentActivityRow: View {
         switch subagent.status.state {
         case .working:
             if let msg = subagent.status.message { return msg }
-            if let cmd = subagent.status.foregroundCommand { return "正在执行 \(cmd)" }
-            return "正在编码…"
+            if let cmd = subagent.status.foregroundCommand { return L("正在执行 \(cmd)", "Running \(cmd)") }
+            return L("正在编码…", "Coding…")
         case .blocked:
-            return subagent.status.blocked?.message.map { "等待处理：\($0)" } ?? "等待处理"
+            return subagent.status.blocked?.message.map { L("等待处理：\($0)", "Needs attention: \($0)") } ?? L("等待处理", "Needs attention")
         case .idle:
-            return "已完成本轮"
+            return L("已完成本轮", "Turn completed")
         case .running:
-            if let cmd = subagent.status.foregroundCommand { return "正在执行 \(cmd)" }
-            return "运行中"
+            if let cmd = subagent.status.foregroundCommand { return L("正在执行 \(cmd)", "Running \(cmd)") }
+            return L("运行中", "Running")
         case .offline:
             if let code = subagent.status.exitCode, code != 0 {
-                return "异常退出（退出码 \(code)）"
+                return L("异常退出（退出码 \(code)）", "Exited abnormally (code \(code))")
             }
             if let reason = subagent.reason ?? subagent.status.exitReason {
-                return "已结束（\(reason)）"
+                return L("已结束（\(reason)）", "Finished (\(reason))")
             }
-            return "已结束"
+            return L("已结束", "Finished")
         }
     }
 
@@ -311,8 +311,8 @@ private struct SubagentActivityRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("在终端中查看")
-                    .help("在终端中接管/查看")
+                    .accessibilityLabel(L("在终端中查看", "View in Terminal"))
+                    .help(L("在终端中接管/查看", "Inspect / Take Over in Terminal"))
 
                     Button {
                         state.stopSubagent(subagent)
@@ -324,8 +324,8 @@ private struct SubagentActivityRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("停止子 Agent")
-                    .help("停止并清理子 Agent")
+                    .accessibilityLabel(L("停止子 Agent", "Stop Subagent"))
+                    .help(L("停止并清理子 Agent", "Stop and Clean Up Subagent"))
                 }
             }
             .padding(.horizontal, DS.Spacing.xl)
@@ -340,7 +340,7 @@ private struct SubagentActivityRow: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         if let turn = subagent.turn ?? subagent.status.turn, turn > 0 {
-                            Text("· \(turn) 轮")
+                            Text(L("· \(turn) 轮", "· \(turn) turns"))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.tertiary)
                         }
@@ -353,7 +353,7 @@ private struct SubagentActivityRow: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .help("刷新输出")
+                        .help(L("刷新输出", "Refresh Output"))
                     }
                     if isLoadingOutput && terminalOutput.isEmpty {
                         ProgressView()
@@ -362,7 +362,7 @@ private struct SubagentActivityRow: View {
                             .padding(.vertical, DS.Spacing.md)
                     } else {
                         ScrollView {
-                            Text(terminalOutput.isEmpty ? "（暂无输出）" : terminalOutput)
+                            Text(terminalOutput.isEmpty ? L("（暂无输出）", "(No output yet)") : terminalOutput)
                                 .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)

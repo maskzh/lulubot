@@ -17,11 +17,12 @@ struct BotInfoPopover: View {
     }
 
     var body: some View {
-        Group {
+        let _ = state.featureSettings.language
+        return Group {
             if let bot {
                 content(for: bot)
             } else {
-                Text("Bot 不存在")
+                Text(L("Bot 不存在", "Bot not found"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(16)
@@ -66,7 +67,7 @@ struct BotInfoPopover: View {
                     HStack(spacing: 4) {
                         Text("\(agentName) · \(runtime.title)")
                         if turnCount > 0 {
-                            Text("· \(turnCount) 轮")
+                            Text(L("· \(turnCount) 轮", "· \(turnCount) turns"))
                         }
                     }
                     .font(.caption)
@@ -87,23 +88,23 @@ struct BotInfoPopover: View {
             // 精简可编辑资料
             VStack(alignment: .leading, spacing: DS.Spacing.xl) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("名称")
+                    Text(L("名称", "Name"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextField("Bot 名称", text: $nameInput)
+                    TextField(L("Bot 名称", "Bot Name"), text: $nameInput)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(saveProfile)
                 }
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("简介")
+                    Text(L("简介", "Summary"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextField("添加简介", text: $summaryInput)
+                    TextField(L("添加简介", "Add a summary"), text: $summaryInput)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(saveProfile)
                 }
                 HStack(spacing: DS.Spacing.md) {
-                    Text("全局快捷键")
+                    Text(L("全局快捷键", "Global Shortcut"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: DS.Spacing.xs)
@@ -117,10 +118,10 @@ struct BotInfoPopover: View {
             // 精简基础元信息与会话上下文重置
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 HStack(spacing: DS.Spacing.md) {
-                    Text("会话")
+                    Text(L("会话", "Session"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .leading)
+                        .frame(width: 48, alignment: .leading)
                     Text(bot.herdrSessionName)
                         .font(.caption)
                         .foregroundStyle(.primary)
@@ -128,24 +129,24 @@ struct BotInfoPopover: View {
                         .truncationMode(.middle)
                         .textSelection(.enabled)
                     Spacer(minLength: DS.Spacing.xs)
-                    Button("重置上下文") {
+                    Button(L("开启新话题", "New Topic")) {
                         state.resetBotContext(bot)
                     }
                     .controlSize(.mini)
                     .buttonStyle(.bordered)
-                    .help("结束当前 Agent 会话并开启新上下文，保留聊天记录与长期记忆")
+                    .help(L("开启一段全新话题，保留上方聊天记录与长期记忆 (⌥⌘N)", "Start a fresh topic while keeping chat history and long-term memory (⌥⌘N)"))
                 }
                 if turnCount >= 30 {
-                    Text("当前会话已累计 \(turnCount) 轮，可重置上下文以保持响应轻量。")
+                    Text(L("当前话题已聊了 \(turnCount) 轮，可开启新话题以保持响应轻快。", "This topic has \(turnCount) turns. Start a new topic to keep replies snappy."))
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }
-                infoRow("记忆", value: bot.memoryNamespace)
+                infoRow(L("记忆", "Memory"), value: bot.memoryNamespace)
                 HStack(spacing: DS.Spacing.md) {
-                    Text("目录")
+                    Text(L("目录", "Folder"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .leading)
+                        .frame(width: 48, alignment: .leading)
                     Text(abbreviatedPath(bot.workspacePath))
                         .font(.caption)
                         .foregroundStyle(.primary)
@@ -162,8 +163,8 @@ struct BotInfoPopover: View {
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("在访达中显示")
-                    .help("在访达中显示")
+                    .accessibilityLabel(L("在访达中显示", "Reveal in Finder"))
+                    .help(L("在访达中显示", "Reveal in Finder"))
                 }
             }
 
@@ -171,7 +172,7 @@ struct BotInfoPopover: View {
             if !activeSubagents.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                    Text("运行中的子 Agent（\(activeSubagents.count)）")
+                    Text(L("运行中的子 Agent（\(activeSubagents.count)）", "Active Subagents (\(activeSubagents.count))"))
                         .font(DS.Typography.sectionHeader)
                         .foregroundStyle(.secondary)
                     ForEach(activeSubagents) { sub in
@@ -197,7 +198,7 @@ struct BotInfoPopover: View {
                             }
                             .buttonStyle(.borderless)
                             .foregroundStyle(.secondary)
-                            .help("在终端中查看")
+                            .help(L("在终端中查看", "Open in Terminal"))
                             Button {
                                 state.stopSubagent(sub)
                             } label: {
@@ -206,7 +207,7 @@ struct BotInfoPopover: View {
                             }
                             .buttonStyle(.borderless)
                             .foregroundStyle(.secondary)
-                            .help("停止子 Agent")
+                            .help(L("停止子 Agent", "Stop Subagent"))
                         }
                     }
                 }
@@ -216,7 +217,7 @@ struct BotInfoPopover: View {
             if !visibleSharedSkills.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                    Text("共享技能")
+                    Text(L("共享技能", "Shared Skills"))
                         .font(DS.Typography.sectionHeader)
                         .foregroundStyle(.secondary)
                     ForEach(visibleSharedSkills, id: \.self) { skill in
@@ -235,7 +236,7 @@ struct BotInfoPopover: View {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: 36, alignment: .leading)
+                .frame(width: 48, alignment: .leading)
             Text(value)
                 .font(.caption)
                 .foregroundStyle(.primary)

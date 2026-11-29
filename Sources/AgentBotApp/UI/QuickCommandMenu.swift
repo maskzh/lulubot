@@ -66,7 +66,7 @@ struct QuickCommandMenuPopover: View {
             }
         }
         .padding(DS.Popover.containerPadding)
-        .frame(width: 244)
+        .frame(width: 252)
         .onAppear {
             highlightedIndex = 0
             eventMonitor.start(
@@ -104,26 +104,26 @@ struct QuickCommandMenuPopover: View {
 
         switch entry {
         case .openStandalone:
-            actionRow(symbol: "macwindow.badge.plus", title: "在新窗口中打开", shortcut: "⌥⌘O", primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "macwindow.badge.plus", title: L("在新窗口中打开", "Open in New Window"), shortcut: "⌥⌘O", primary: primaryStyle, secondary: secondaryStyle)
 
         case .focusInMain:
-            actionRow(symbol: "macwindow", title: "在主窗口中打开", shortcut: "⌥⌘O", primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "macwindow", title: L("在主窗口中打开", "Open in Main Window"), shortcut: "⌥⌘O", primary: primaryStyle, secondary: secondaryStyle)
 
         case .openTerminal:
-            actionRow(symbol: "terminal", title: "在终端中打开会话", shortcut: "⌥⌘T", primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "terminal", title: L("在终端中打开会话", "Open in Terminal"), shortcut: "⌥⌘T", primary: primaryStyle, secondary: secondaryStyle)
 
         case .revealWorkspace:
-            actionRow(symbol: "folder", title: "在访达中显示目录", shortcut: "⌥⌘R", primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "folder", title: L("在访达中显示目录", "Reveal in Finder"), shortcut: "⌥⌘R", primary: primaryStyle, secondary: secondaryStyle)
 
         case .resetContext:
-            actionRow(symbol: "arrow.counterclockwise", title: "重置上下文", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "plus.bubble", title: L("开启新话题", "New Topic"), shortcut: "⌥⌘N", primary: primaryStyle, secondary: secondaryStyle)
 
         case .makeLead:
-            actionRow(symbol: "star", title: "设为 Lead", shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: "star", title: L("设为 Lead", "Set as Lead"), shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
 
         case .deleteBot:
             let dangerStyle = AnyShapeStyle(.red)
-            actionRow(symbol: "trash", title: "删除 Bot", shortcut: nil, primary: dangerStyle, secondary: dangerStyle)
+            actionRow(symbol: "trash", title: L("删除 Bot", "Delete Bot"), shortcut: nil, primary: dangerStyle, secondary: dangerStyle)
         }
     }
 
@@ -213,7 +213,7 @@ struct ShortcutsReferenceSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(title: "快捷键", onClose: onClose)
+            SheetHeader(title: L("快捷键", "Keyboard Shortcuts"), onClose: onClose)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {

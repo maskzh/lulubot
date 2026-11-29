@@ -144,7 +144,8 @@ final class MediaAssetCache {
     }
 
     func fileSubtitle(for url: URL) -> String {
-        if let cached = fileSubtitleCache[url.path] { return cached }
+        let key = "\(L10n.resolved.rawValue):\(url.path)"
+        if let cached = fileSubtitleCache[key] { return cached }
         let ext = url.pathExtension.uppercased()
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         let bytes = attrs?[.size] as? Int64
@@ -154,9 +155,9 @@ final class MediaAssetCache {
         case let (e?, s?): result = "\(e) · \(s)"
         case let (e?, nil): result = e
         case let (nil, s?): result = s
-        case (nil, nil): result = "文件"
+        case (nil, nil): result = L("文件", "File")
         }
-        fileSubtitleCache[url.path] = result
+        fileSubtitleCache[key] = result
         return result
     }
 
@@ -273,11 +274,11 @@ private struct ImageThumbnailCard: View {
         .onHover { isHovering = $0 }
         .help(item.title)
         .contextMenu {
-            Button("在默认应用中打开", systemImage: "arrow.up.forward.square") {
+            Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") {
                 NSWorkspace.shared.open(item.url)
             }
             if item.url.isFileURL {
-                Button("在访达中显示", systemImage: "folder") {
+                Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting([item.url])
                 }
             }
@@ -338,9 +339,9 @@ struct InlineMarkdownImageView: View {
             .buttonStyle(.plain)
             .onHover { isHovering = $0 }
             .contextMenu {
-                Button("打开", systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(url) }
+                Button(L("打开", "Open"), systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(url) }
                 if url.isFileURL {
-                    Button("在访达中显示", systemImage: "folder") {
+                    Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                     }
                 }
@@ -451,9 +452,9 @@ private struct VideoPreviewCard: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .contextMenu {
-            Button("在默认应用中打开", systemImage: "arrow.up.forward.square", action: onPlay)
+            Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square", action: onPlay)
             if item.url.isFileURL {
-                Button("在访达中显示", systemImage: "folder") {
+                Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting([item.url])
                 }
             }
@@ -529,7 +530,7 @@ private struct AudioPlayerCard: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("在访达中显示")
+                .help(L("在访达中显示", "Reveal in Finder"))
             }
         }
         .padding(.horizontal, DS.Spacing.xl)
@@ -634,7 +635,7 @@ private struct FileAttachmentCard: View {
                 }
                 .buttonStyle(.plain)
                 .opacity(isHovering ? 1 : 0.45)
-                .help("在访达中显示")
+                .help(L("在访达中显示", "Reveal in Finder"))
             }
         }
         .padding(.horizontal, DS.Spacing.lg)
@@ -648,14 +649,14 @@ private struct FileAttachmentCard: View {
         .onHover { isHovering = $0 }
         .help(item.url.path)
         .contextMenu {
-            Button("快速查看", systemImage: "eye") { QuickLookPresenter.shared.preview(url: item.url) }
-            Button("在默认应用中打开", systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(item.url) }
+            Button(L("快速查看", "Quick Look"), systemImage: "eye") { QuickLookPresenter.shared.preview(url: item.url) }
+            Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(item.url) }
             if item.url.isFileURL {
-                Button("在访达中显示", systemImage: "folder") {
+                Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting([item.url])
                 }
             }
-            Button("拷贝路径", systemImage: "doc.on.doc") { copyToPasteboard(item.url.path) }
+            Button(L("拷贝路径", "Copy Path"), systemImage: "doc.on.doc") { copyToPasteboard(item.url.path) }
         }
     }
 }
