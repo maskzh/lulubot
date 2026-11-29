@@ -50,7 +50,9 @@ struct AgentIntegrationTests {
             fi
             if [ -f '\(blocked.path)' ] && [ "$2" != "--force" ]; then
               echo '{"error":{"kind":"blocked","message":"t1 is blocked (question)"}}' >&2; exit 9
-            fi ;;
+            fi
+            # 与真实 herdr 一致：返回消息送进去时的 turn（由 turn 文件模拟）
+            printf '{"sent":true,"turn":%s}\\n' "$(cat '\(dir.path)/turn' 2>/dev/null || echo 0)" ;;
         esac
         """
         try script.write(to: hc, atomically: true, encoding: .utf8)
@@ -520,8 +522,87 @@ struct AgentIntegrationTests {
         #expect(throws: BotCollaboration.Failure.self) {
             try BotCollaboration(dispatcher: dispatcher, caller: member).reply(taskId: task.id, text: "x")
         }
-        _ = try BotCollaboration(dispatcher: dispatcher, caller: writer).reply(taskId: task.id, text: "已润色")
-        #expect(try String(contentsOfFile: task.resultFilePath, encoding: .utf8) == "已润色")
+        let writerTools = BotCollaboration(dispatcher: dispatcher, caller: writer)
+        _ = try writerTools.reply(taskId: task.id, text: "开始润色")
+        _ = try writerTools.reply(taskId: task.id, text: "已润色")
+        // 回复可以多次，不会结束任务；任务何时结束由本轮工作是否结束决定
+        let replied = try #require(store.loadTasks().first { $0.id == task.id })
+        #expect(replied.replies.map(\.text) == ["开始润色", "已润色"])
+        #expect(replied.status == .running)
+        #expect(replied.combinedReplyText == "开始润色\n\n已润色")
+
+        try store.updateTask(id: task.id) { $0.status = .completed }
+        #expect(throws: BotCollaboration.Failure.self) { try writerTools.reply(taskId: task.id, text: "迟到的回复") }
+    }
+
+    @Test("投递记录送达时的 turn 作为基线；插话沿用原 task_id、带「补充」标记并推进基线，不新建任务")
+    func followUpSharesTaskAndAdvancesBaseline() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [plain])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "Coder", summary: nil, agentId: "plain", instructions: nil)
+
+        try "3".write(to: root.appendingPathComponent("turn"), atomically: true, encoding: .utf8)
+        let task = try store.writeInboxBundle(for: bot, prompt: "写个脚本", context: ContextEnvelope())
+        try await dispatcher.deliver(task: task, to: bot)
+        #expect(store.loadTasks().first { $0.id == task.id }?.awaitTurnAfter == 3)
+
+        try "4".write(to: root.appendingPathComponent("turn"), atomically: true, encoding: .utf8)
+        var context = ContextEnvelope()
+        context.selectedText = "参考这段"
+        let (updated, followUp) = try store.appendFollowUp(toTask: task.id, for: bot, prompt: "改用 Python", context: context)
+        try await dispatcher.deliverFollowUp(followUp, of: updated, to: bot)
+
+        let tasks = store.loadTasks().filter { $0.botId == bot.id }
+        #expect(tasks.count == 1)
+        #expect(tasks.first?.followUps.map(\.prompt) == ["改用 Python"])
+        #expect(tasks.first?.awaitTurnAfter == 4)
+        #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) [agentbot-inbox task=\(task.id) 补充] (context: inbox/\(followUp.id)) 改用 Python") })
+
+        // 本轮结束却没有 reply：同一 task_id 提醒一次，并推进基线、记下已提醒
+        try "5".write(to: root.appendingPathComponent("turn"), atomically: true, encoding: .utf8)
+        try await dispatcher.remindReply(for: try #require(store.loadTasks().first { $0.id == task.id }), to: bot)
+        let reminded = try #require(store.loadTasks().first { $0.id == task.id })
+        #expect(reminded.replyReminded)
+        #expect(reminded.awaitTurnAfter == 5)
+        #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) [agentbot-inbox task=\(task.id) 提醒]") })
+    }
+
+    @Test("本轮结束判定：turn 超过基线且空闲持续一段时间才算结束；尚未送达、仍在工作或刚空闲都不算；Agent 退出单独报告")
+    func turnProgressFollowsHerdrTurn() {
+        let now = Date()
+        var task = DispatchTask(botId: "b", botName: "B", prompt: "p", inboxDirPath: "", status: .running)
+        let idleLong = BotRuntimeStatus(state: .idle, turn: 4, statusSince: now.addingTimeInterval(-5))
+
+        // 还没送达（没有基线）
+        #expect(task.turnProgress(with: idleLong, now: now) == .inProgress)
+
+        task.awaitTurnAfter = 3
+        // 刚送进去还没开始干活：turn 没变
+        #expect(task.turnProgress(with: BotRuntimeStatus(state: .idle, turn: 3, statusSince: now.addingTimeInterval(-5)), now: now) == .inProgress)
+        #expect(task.turnProgress(with: BotRuntimeStatus(state: .working, turn: 3), now: now) == .inProgress)
+        // 离开 working 进入提问 / 授权：turn 会变，但没有结束
+        #expect(task.turnProgress(with: BotRuntimeStatus(state: .blocked, turn: 4), now: now) == .inProgress)
+        // 刚回到空闲：再等一会，防止两轮之间的短暂空闲
+        let justIdle = BotRuntimeStatus(state: .idle, turn: 4, statusSince: now.addingTimeInterval(-0.5))
+        guard case .settling(let remaining) = task.turnProgress(with: justIdle, now: now) else {
+            Issue.record("刚空闲应处于确认期"); return
+        }
+        #expect(abs(remaining - (DispatchTask.turnSettleSeconds - 0.5)) < 0.01)
+        #expect(task.turnProgress(with: idleLong, now: now) == .ended)
+        // Agent 进程退出
+        #expect(task.turnProgress(with: BotRuntimeStatus(state: .offline, exitCode: 1), now: now) == .agentExited)
+        // 只是查询失败（没有退出信息）时不误判
+        #expect(task.turnProgress(with: .offline, now: now) == .inProgress)
+        // Agent 以报错结束本轮（如 agy 用量耗尽）：立即失败并带上 Agent 的原话
+        let quota = HerdrCoreRuntime.parseTerminalRecord(Data(#"{"state":"live","turn":4,"status":{"app":"antigravity","state":"error","msg":"Individual quota reached."}}"#.utf8))
+        #expect(quota.errorMessage == "Individual quota reached.")
+        #expect(task.turnProgress(with: quota, now: now) == .failed("Individual quota reached."))
     }
 
     @Test("Claude 启动时上报「信任此目录」：运行时代为确认（不改用户配置），确认后继续等待就绪")

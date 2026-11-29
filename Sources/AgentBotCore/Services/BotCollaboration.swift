@@ -57,7 +57,18 @@ public struct BotCollaboration: Sendable {
         task.status = .running
         try store.upsertTask(task)
         BotStore.postChanged()
-        try await dispatcher.deliver(task: task, to: target)
+        do {
+            try await dispatcher.deliver(task: task, to: target)
+        } catch {
+            _ = try? store.updateTask(id: task.id) {
+                $0.status = .failed
+                $0.completedAt = Date()
+                $0.errorMessage = error.localizedDescription
+            }
+            BotStore.postChanged()
+            throw error
+        }
+        BotStore.postChanged()
         return "已发给「\(target.name)」。它完成后，结论会作为新消息转交给你。"
     }
 
@@ -154,15 +165,16 @@ public struct BotCollaboration: Sendable {
         return "用户没有回答（已超时）。请按你的判断继续。"
     }
 
-    /// 回传某个任务的最终结论（写入该任务的 result.md，由 AgentBot 展示给用户）
+    /// 给某个任务追加一条回复（可多次：进度与结论），由 AgentBot 展示给用户；任务何时结束由本轮工作是否结束决定
     public func reply(taskId: String, text: String) throws -> String {
         guard let task = store.loadTasks().first(where: { $0.id == taskId }) else {
             throw Failure.invalid("没有找到任务 \(taskId)")
         }
         guard task.botId == caller.id else { throw Failure.invalid("任务 \(taskId) 不属于你") }
+        guard task.status.isPending else { throw Failure.invalid("任务 \(taskId) 已结束") }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { throw Failure.invalid("回复不能为空") }
-        try body.write(toFile: task.resultFilePath, atomically: true, encoding: .utf8)
+        try store.appendReply(toTask: taskId, text: body)
         BotStore.postChanged()
         return "已回传"
     }

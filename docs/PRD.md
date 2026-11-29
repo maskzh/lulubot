@@ -93,16 +93,15 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 ├── context.json      # app, bundleId, windowTitle, selectedText, browserURL, selectedFilePaths
 ├── prompt.md         # 用户原始指令
 ├── ax_tree.md        # 可选：L2 裁剪版窗口语义树
-├── screenshot.png    # 可选：L3 ScreenCaptureKit 窗口截图
-└── result.md         # Agent 完成后回写的最终简明结论
+└── screenshot.png    # 可选：L3 ScreenCaptureKit 窗口截图
 ```
 
-向会话只发送一行极简触发消息：`[agentbot-inbox] 请读取 <inboxDir>/context.json ... 并将最终简明结论写入 <resultFilePath>。用户指令：...`。
+向会话只发送一行极简触发消息：`[agentbot-inbox task=<id>] (context: inbox/<id>) 用户指令`；任务进行中的插话沿用同一 task_id：`[agentbot-inbox task=<id> 补充] (context: inbox/<补充 id>) 补充内容`。
 
 ### 4.2 轻量结果回显机制
-- 内置共享 Skill `agentbot-inbox` 约定所有 Agent 完成任务后将最终结论写入 `result.md`。
-- App 侧通过 `ResultWatcher` 监听 `result.md` 落盘，弹出轻量结果卡片（不依赖脆弱的 PTY ANSI 输出解析）。
-- 在 `local-fallback` 模式下，若 Agent 未主动写入 `result.md`，运行时自动将标准输出兜底写入。
+- Agent 通过内置 `agentbot-mcp` 的 `reply` 工具回复用户（不依赖脆弱的 PTY ANSI 输出解析），一个任务可多次回复：短任务回复一次结论，耗时任务在关键节点汇报进度。
+- 任务何时结束由 herdr 的 turn 判定（离开 working 即 turn + 1），不依赖 Agent 声明结束；Agent 上报 error（如用量耗尽）立即失败并展示原话。
+- 兜底：本轮结束却没有任何回复时，向 Agent 补发一次「提醒」，仍无回复才标记失败。
 
 ### 4.3 多 Agent 统一能力注入（`AgentAdapter`）
 不同引擎的 MCP 配置、Skills 路径、指令文件格式不同，由 `AgentAdapter` 在创建 Bot 及每次投递前幂等生成/软链：
@@ -151,7 +150,7 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 ### P3：共享能力管理 UI、全引擎补齐与远程运行时
 1. **共享 MCP / Skills 可视化管理界面**：在 App 内增删共享 MCP、按 Bot 勾选开关。
 2. **补齐 `codex` 与 `hermes` 完整 Adapter**。
-3. **内置轻量 `agentbot-mcp`**：提供 `report_result` 工具替代纯文件写入约定，进一步提升结果回传稳定性。
+3. ~~**内置轻量 `agentbot-mcp`**：提供回传工具替代纯文件写入约定~~（已完成：`reply`）。
 4. **远程 `herdr-core` Server 支持（远期备忘，优先级低于输入入口）**：
    - 基于 `herdr-core` 原生的 `ssh <host> hc connect`（JSON-RPC 2.0 / framed stream over SSH/Tailscale），新增 `RemoteHerdrRuntime`。
-   - Context Bundle 与 `result.md` 通过 `herdr-core` `file.*` RPC 或 SSH 同步到远端，使 Mac 端只做极轻的入口与上下文采集，多台设备共享同一套远程 Bots 与记忆。
+   - Context Bundle 通过 `herdr-core` `file.*` RPC 或 SSH 同步到远端，使 Mac 端只做极轻的入口与上下文采集，多台设备共享同一套远程 Bots 与记忆。

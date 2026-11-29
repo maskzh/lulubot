@@ -91,13 +91,26 @@ public enum WorkspaceProvisioner {
 
     /// 投递给会话的一行精简消息（协议约定已写入工作区指令文件，避免每条重复冗长说明与无效读文件）
     public static func formatDispatchMessage(for task: DispatchTask) -> String {
-        let cleanedPrompt = task.prompt
+        inboxLine(header: "[agentbot-inbox task=\(task.id)]", contextId: task.id, inboxDirPath: task.inboxDirPath, prompt: task.prompt)
+    }
+
+    /// 插话：沿用原任务的 task_id，标明是对进行中任务的补充
+    public static func formatFollowUpMessage(_ followUp: TaskFollowUp, of task: DispatchTask) -> String {
+        inboxLine(header: "[agentbot-inbox task=\(task.id) 补充]", contextId: followUp.id, inboxDirPath: followUp.inboxDirPath, prompt: followUp.prompt)
+    }
+
+    /// 本轮结束却没有调用 reply 时的提醒（沿用原 task_id）
+    public static func formatReplyReminder(for task: DispatchTask) -> String {
+        "[agentbot-inbox task=\(task.id) 提醒] 你结束了本轮工作，但没有调用 reply，用户看不到你的任何回复。请用 agentbot 的 reply 工具（task_id=\(task.id)）把结论回复给用户；如果需要用户决定，用 ask_user 提问。"
+    }
+
+    private static func inboxLine(header: String, contextId: String, inboxDirPath: String, prompt: String) -> String {
+        let cleanedPrompt = prompt
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if task.loadContext()?.hasPayload == true {
-            return "[agentbot-inbox task=\(task.id)] (context: inbox/\(task.id)) \(cleanedPrompt)"
-        }
-        return "[agentbot-inbox task=\(task.id)] \(cleanedPrompt)"
+        return ContextEnvelope.load(inboxDirPath: inboxDirPath)?.hasPayload == true
+            ? "\(header) (context: inbox/\(contextId)) \(cleanedPrompt)"
+            : "\(header) \(cleanedPrompt)"
     }
 
     /// 读取指令文件中 AgentBot 托管块之外、由用户或 lead 编写的角色设定
@@ -184,7 +197,7 @@ public enum WorkspaceProvisioner {
         # AgentBot 运行约定
 
         - **Bot 名称**：\(bot.name)
-        - **收件箱**：每条用户消息以 `[agentbot-inbox task=<id>]` 开头。若附带 `(context: inbox/<id>)`，先读取该目录下的 `context.json`（及同目录的 `screenshot.png`、`attachments/`）；未附带则无额外上下文，无需读文件。完成后**必须**调用 agentbot MCP 的 `reply` 工具（传入 `task_id`）回传给用户的最终结论（简明 Markdown，不含过程日志）。
+        - **收件箱**：每条用户消息以 `[agentbot-inbox task=<id>]` 开头。若附带 `(context: inbox/<id>)`，先读取该目录下的 `context.json`（及同目录的 `screenshot.png`、`attachments/`）；未附带则无额外上下文，无需读文件。带「补充」标记的消息是用户对该进行中任务的追加要求，合并到同一个任务里处理。结果**必须**通过 agentbot MCP 的 `reply` 工具（传入 `task_id`）回传，用户看不到你的终端输出：短任务回复一次结论即可；耗时任务可在关键节点（方案确定、阶段完成）各回复一次进度，最后回复结论。每次回复简明 Markdown，不含过程日志。本轮工作结束即视为任务完成，有编码子 Agent 时先等它们结束再收尾。
         - **协作**：`list_bots` 查看其他 Bot，`send_message` 请其他 Bot 帮忙（异步，对方的结论会由 AgentBot 作为新消息转交给你）。其他 Bot 发来的请求同样用 `reply` 回传，AgentBot 会自动转交给对方，不要再用 `send_message` 回复。
         - **编码子 Agent（herdr-core）**：需要到目标代码仓库完成编码、调试、测试或评审任务时，用 `subagent_start` 在指定仓库目录启动独立子 Agent（可选 `claude-code` / `codex` / `agy` 等本机已安装 Agent，不污染目标仓库配置），用 `subagent_wait` 阻塞等待其完成或阻塞并自动获取尾部输出，必要时用 `subagent_send` 追问纠偏、`subagent_read` 查看更多输出、`subagent_interrupt` 打断当前轮；任务闭环验收完成后调用 `subagent_stop` 清理子 Agent，再通过 `reply` 向用户汇报最终结论。
         - **提问**：需要用户做决定或补充信息时，调用 agentbot 的 `ask_user`（不要用自带的提问工具），它会等用户在 AgentBot 中作答后返回答案。

@@ -113,7 +113,7 @@ default:
     var tools = [
         MCPTool(
             name: "reply",
-            description: "回传 [agentbot-inbox task=…] 任务给用户的最终结论（Markdown，只写结论，不要过程日志）。每个任务完成时调用一次。",
+            description: "给 [agentbot-inbox task=…] 任务回复用户（Markdown，不要过程日志）。用户只能看到 reply 的内容。短任务回复一次结论；耗时任务可在关键节点回复进度，最后回复结论。本轮工作结束即任务完成。",
             properties: ["task_id": string, "text": string],
             required: ["task_id", "text"],
             handler: { try collab.reply(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }

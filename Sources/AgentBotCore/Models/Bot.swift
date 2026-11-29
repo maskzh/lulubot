@@ -83,6 +83,8 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
     public var exitCode: Int32?
     /// 终端结束原因（exited / killed / holder_lost / stopped_by_restart 等）
     public var exitReason: String?
+    /// 程序上报的报错（OSC 7501 状态为 error，如用量耗尽、鉴权失败），此时 state 为 idle
+    public var errorMessage: String?
 
     public init(
         state: BotRuntimeState,
@@ -96,7 +98,8 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
         foregroundCommand: String? = nil,
         foregroundCwd: String? = nil,
         exitCode: Int32? = nil,
-        exitReason: String? = nil
+        exitReason: String? = nil,
+        errorMessage: String? = nil
     ) {
         self.state = state
         self.blocked = blocked
@@ -108,6 +111,7 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
         self.progress = progress
         self.foregroundCommand = foregroundCommand
         self.foregroundCwd = foregroundCwd
+        self.errorMessage = errorMessage
         self.exitCode = exitCode
         self.exitReason = exitReason
     }

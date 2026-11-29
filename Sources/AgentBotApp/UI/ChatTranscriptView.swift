@@ -38,8 +38,9 @@ struct ChatTranscriptView: View {
         } else {
             let entries = TranscriptEntry.timeline(for: displayed)
             let pendingTasks = displayed.filter { $0.status.isPending }
-            let latestReplyId = entries.last { $0.isCompletedReply }?.id
-            let latestUserId = displayed.last { $0.status != .contextReset }?.id
+            let latestReplyId = entries.last { $0.isReply }?.id
+            // 新发送的消息（新任务或插话）都会改变它，用来触发滚底
+            let latestUserKey = displayed.last { $0.status != .contextReset }.map { "\($0.id)-\($0.followUps.count)" }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -71,35 +72,40 @@ struct ChatTranscriptView: View {
                                     .padding(.top, previous == nil ? DS.Spacing.xs : DS.Spacing.md)
                                     .padding(.bottom, DS.Spacing.xl)
                             }
-                            // 用户消息紧跟自己的回复时保持紧凑间距，否则按轮次分隔
-                            let bottomSpacing = (entry.isUser && next?.isReply(of: entry.task.id) == true) ? DS.Spacing.lg : DS.Spacing.section
+                            // 同一任务内：用户消息与紧随的回复 / 状态行、连续的回复之间保持紧凑间距；不同任务之间按轮次分隔
+                            let bottomSpacing: CGFloat = {
+                                guard let next, next.task.id == entry.task.id else { return DS.Spacing.section }
+                                if entry.isUser { return next.isNotice ? DS.Spacing.sm : (next.isReply ? DS.Spacing.lg : DS.Spacing.section) }
+                                return entry.isReply && next.isReply ? DS.Spacing.xl : DS.Spacing.section
+                            }()
                             switch entry {
                             case .reset(let task):
                                 ContextResetDivider(date: task.createdAt)
                                     .id(entry.id)
                                     .padding(.vertical, 14)
                             case .user(let task):
-                                UserMessageView(
-                                    prompt: task.userFacingPrompt,
-                                    segments: task.segments,
-                                    date: task.createdAt,
-                                    language: L10n.resolved,
-                                    onMissingFile: { title in state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted") }
-                                )
-                                .equatable()
-                                .id(entry.id)
-                                .padding(.bottom, bottomSpacing)
-                            case .reply(let task, let quote):
+                                userMessage(prompt: task.userFacingPrompt, segments: task.segments, date: task.createdAt)
+                                    .id(entry.id)
+                                    .padding(.bottom, bottomSpacing)
+                            case .followUp(_, let followUp):
+                                userMessage(prompt: followUp.userFacingPrompt, segments: followUp.segments, date: followUp.createdAt)
+                                    .id(entry.id)
+                                    .padding(.bottom, bottomSpacing)
+                            case .reply(let task, let index, let quote):
                                 ReplyEntryView(
-                                    task: task,
+                                    reply: task.replies[index],
                                     quote: quote,
                                     isLatest: entry.id == latestReplyId,
-                                    language: L10n.resolved,
-                                    onRetry: { state.retryTask(task) }
+                                    language: L10n.resolved
                                 )
                                 .equatable()
                                 .id(entry.id)
                                 .padding(.bottom, bottomSpacing)
+                            case .notice(let task):
+                                TaskStatusFooter(task: task) { state.retryTask(task) }
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .id(entry.id)
+                                    .padding(.bottom, bottomSpacing)
                             }
                         }
 
@@ -142,7 +148,7 @@ struct ChatTranscriptView: View {
                         DispatchQueue.main.async { hasAppeared = true }
                     }
                 }
-                .onChange(of: latestUserId) { oldId, newId in
+                .onChange(of: latestUserKey) { oldId, newId in
                     guard hasAppeared, newId != nil, oldId != newId else { return }
                     // 等下一轮主线程事件循环（新消息气泡 + 思考中行布局提交完毕）后再滚底，确保 loading 完整露在输入框上方
                     DispatchQueue.main.async {
@@ -186,6 +192,17 @@ struct ChatTranscriptView: View {
         }
     }
 
+    private func userMessage(prompt: String, segments: [MessageSegment]?, date: Date) -> some View {
+        UserMessageView(
+            prompt: prompt,
+            segments: segments,
+            date: date,
+            language: L10n.resolved,
+            onMissingFile: { title in state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted") }
+        )
+        .equatable()
+    }
+
     private var emptyState: some View {
         ContentUnavailableView {
             VStack(spacing: DS.Spacing.lg) {
@@ -202,11 +219,14 @@ struct ChatTranscriptView: View {
 
 // MARK: - 轮次视图
 
-/// 对话时间线条目：用户消息按发送时间、回复按到达（完成）时间排列。
-/// 插话时若后发的任务先回复，旧任务的回复会在真正到达时追加在下方，并带上被回复消息的引用。
+/// 对话时间线条目：一个任务展开为主消息、补充（插话）、各条回复、失败 / 停止提示，统一按时间排列。
+/// 条目没有紧跟在同一任务之后时（中间插入了别的任务），回复带上原消息引用。
 private enum TranscriptEntry: Identifiable {
     case user(DispatchTask)
-    case reply(DispatchTask, quote: String?)
+    case followUp(DispatchTask, TaskFollowUp)
+    case reply(DispatchTask, index: Int, quote: String?)
+    /// 失败 / 停止状态行：紧贴该任务最后一条用户消息
+    case notice(DispatchTask)
     case reset(DispatchTask)
 
     /// 回复引用摘要的最大长度
@@ -215,59 +235,62 @@ private enum TranscriptEntry: Identifiable {
     var id: String {
         switch self {
         case .user(let task): return "u-\(task.id)"
-        case .reply(let task, _): return "r-\(task.id)"
+        case .followUp(_, let followUp): return "f-\(followUp.id)"
+        case .reply(let task, let index, _): return "r-\(task.id)-\(index)"
+        case .notice(let task): return "n-\(task.id)"
         case .reset(let task): return "x-\(task.id)"
         }
     }
 
     var task: DispatchTask {
         switch self {
-        case .user(let task), .reply(let task, _), .reset(let task): return task
+        case .user(let task), .followUp(let task, _), .reply(let task, _, _), .notice(let task), .reset(let task): return task
         }
     }
 
     var date: Date {
         switch self {
         case .user(let task), .reset(let task): return task.createdAt
-        case .reply(let task, _): return task.completedAt ?? task.createdAt
+        case .followUp(_, let followUp): return followUp.createdAt
+        case .reply(let task, let index, _): return task.replies[index].createdAt
+        case .notice(let task): return task.followUps.last?.createdAt ?? task.createdAt
         }
     }
 
-    var isUser: Bool { if case .user = self { return true } else { return false } }
+    var isUser: Bool {
+        switch self {
+        case .user, .followUp: return true
+        default: return false
+        }
+    }
     var isReset: Bool { if case .reset = self { return true } else { return false } }
-    var isCompletedReply: Bool {
-        if case .reply(let task, _) = self { return task.status == .completed }
-        return false
-    }
-
-    func isReply(of taskId: String) -> Bool {
-        if case .reply(let task, _) = self { return task.id == taskId }
-        return false
-    }
+    var isReply: Bool { if case .reply = self { return true } else { return false } }
+    var isNotice: Bool { if case .notice = self { return true } else { return false } }
 
     static func timeline(for tasks: [DispatchTask]) -> [TranscriptEntry] {
-        var raw: [(entry: TranscriptEntry, order: Int)] = []
-        for (index, task) in tasks.enumerated() {
+        var raw: [TranscriptEntry] = []
+        for task in tasks {
             if task.status == .contextReset {
-                raw.append((.reset(task), index * 2))
+                raw.append(.reset(task))
                 continue
             }
-            raw.append((.user(task), index * 2))
-            if task.status.isTerminal {
-                raw.append((.reply(task, quote: nil), index * 2 + 1))
+            raw.append(.user(task))
+            raw += task.followUps.map { .followUp(task, $0) }
+            if task.status == .failed || task.status == .cancelled {
+                raw.append(.notice(task))
             }
+            raw += task.replies.indices.map { .reply(task, index: $0, quote: nil) }
         }
-        let sorted = raw.sorted { lhs, rhs in
-            let l = lhs.entry.date, r = rhs.entry.date
-            return l == r ? lhs.order < rhs.order : l < r
-        }.map(\.entry)
+        // 稳定排序：时间相同保持任务内原有先后
+        let sorted = raw.enumerated().sorted { lhs, rhs in
+            let l = lhs.element.date, r = rhs.element.date
+            return l == r ? lhs.offset < rhs.offset : l < r
+        }.map(\.element)
 
-        // 回复没有紧跟在自己的提问之后时，附上引用，明确它回答的是哪条消息
         return sorted.enumerated().map { index, entry in
-            guard case .reply(let task, _) = entry else { return entry }
-            let previous = index > 0 ? sorted[index - 1] : nil
-            if case .user(let asked)? = previous, asked.id == task.id { return entry }
-            return .reply(task, quote: quoteSnippet(task.userFacingPrompt))
+            let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
+            guard previousTaskId != entry.task.id, case .reply(let task, let replyIndex, _) = entry else { return entry }
+            return .reply(task, index: replyIndex, quote: quoteSnippet(task.userFacingPrompt))
         }
     }
 
@@ -280,27 +303,12 @@ private enum TranscriptEntry: Identifiable {
     }
 }
 
-private extension DispatchTaskStatus {
-    /// 已结束（有回复或失败 / 停止提示可展示）
-    var isTerminal: Bool {
-        switch self {
-        case .completed, .failed, .cancelled: return true
-        case .queued, .running, .contextReset: return false
-        }
-    }
-}
-
 /// 回复条目（完全不持有 AppState，Equatable 隔离实现打字/状态刷新零重排）
 private struct ReplyEntryView: View, Equatable {
-    let task: DispatchTask
+    let reply: TaskReply
     let quote: String?
     let isLatest: Bool
     let language: ResolvedLanguage
-    let onRetry: () -> Void
-
-    nonisolated static func == (lhs: ReplyEntryView, rhs: ReplyEntryView) -> Bool {
-        lhs.task == rhs.task && lhs.quote == rhs.quote && lhs.isLatest == rhs.isLatest && lhs.language == rhs.language
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
@@ -316,31 +324,8 @@ private struct ReplyEntryView: View, Equatable {
                 .foregroundStyle(.tertiary)
                 .accessibilityElement(children: .combine)
             }
-
-            switch task.status {
-            case .completed:
-                CompletedReplyView(
-                    text: task.resultSummary ?? "",
-                    date: task.completedAt ?? task.createdAt,
-                    isLatest: isLatest,
-                    language: language
-                )
+            CompletedReplyView(text: reply.text, date: reply.createdAt, isLatest: isLatest, language: language)
                 .equatable()
-            case .failed:
-                ReplyNoticeView(
-                    kind: .failed,
-                    message: task.errorMessage ?? L("投递失败", "Delivery failed"),
-                    onRetry: onRetry
-                )
-            case .cancelled:
-                ReplyNoticeView(
-                    kind: .cancelled,
-                    message: L("已停止", "Stopped"),
-                    onRetry: onRetry
-                )
-            case .queued, .running, .contextReset:
-                EmptyView()
-            }
         }
     }
 }
@@ -465,71 +450,36 @@ private struct ContextResetDivider: View {
     }
 }
 
-/// 失败或已停止时的状态提示与轻量重试（已停止保持极简行内态，失败以轻红细边卡片区分）
-private struct ReplyNoticeView: View {
-    enum Kind {
-        case cancelled
-        case failed
-    }
-
-    let kind: Kind
-    let message: String
+/// 任务失败 / 已停止的状态行：右对齐紧贴用户消息，重试就在旁边（失败原因用红色说明）
+private struct TaskStatusFooter: View {
+    let task: DispatchTask
     let onRetry: () -> Void
 
     @State private var isHoveringRetry = false
 
     var body: some View {
-        switch kind {
-        case .cancelled:
-            HStack(spacing: DS.Spacing.md) {
-                HStack(spacing: DS.Spacing.sm) {
-                    Image(systemName: "stop.circle")
-                        .font(.callout)
-                        .foregroundStyle(.tertiary)
-                    Text(message)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                retryButton
-            }
-            .padding(.vertical, DS.Spacing.xxs)
-
-        case .failed:
-            HStack(alignment: .center, spacing: DS.Spacing.lg) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.primary.opacity(0.85))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: DS.Spacing.md)
-                retryButton
-            }
-            .padding(.horizontal, DS.Spacing.xl)
-            .padding(.vertical, DS.Spacing.lg)
-            .background(.red.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
-            .hairlineBorder(cornerRadius: DS.Radius.lg, color: .red.opacity(0.24))
-        }
-    }
-
-    private var retryButton: some View {
-        Button(action: onRetry) {
-            Label(L("重试", "Retry"), systemImage: "arrow.clockwise")
-                .font(.caption.weight(.medium))
+        let failed = task.status == .failed
+        HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
+            Image(systemName: failed ? "exclamationmark.circle.fill" : "stop.circle")
+                .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
+            Text(failed ? (task.errorMessage ?? L("投递失败", "Delivery failed")) : L("已停止", "Stopped"))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, DS.Spacing.md)
-                .padding(.vertical, DS.Spacing.xs)
-                .background(
-                    isHoveringRetry ? DS.Surface.selectionFill : Color.primary.opacity(0.04),
-                    in: Capsule()
-                )
-                .contentShape(Capsule())
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Button(action: onRetry) {
+                Image(systemName: "arrow.clockwise")
+                    .fontWeight(.medium)
+                    .foregroundStyle(isHoveringRetry ? .primary : .secondary)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHoveringRetry = $0 }
+            .accessibilityLabel(L("重试", "Retry"))
+            .help(L("重新发送", "Resend"))
         }
-        .buttonStyle(.plain)
-        .onHover { isHoveringRetry = $0 }
-        .help(L("重新发送", "Resend"))
+        .font(.caption)
+        .accessibilityElement(children: .combine)
     }
 }
 
