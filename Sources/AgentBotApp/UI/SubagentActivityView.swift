@@ -3,7 +3,9 @@ import SwiftUI
 
 // MARK: - 思考加载指示器（流光状态文字 + 可选真实进度 + 耗时 + 下属编码子 Agent 面板）
 
-/// 极简无框思考态：流光状态文字（优先 OSC 7501，次选 herdr 前台子命令）+ 可选进度 + 轻量耗时（固定 24pt 高度，零抖动）
+/// 极简无框思考态：一行流光短文案 + 淡色耗时（固定 24pt 高度，零抖动）
+/// - 文案来源优先级：OSC 7501 说明 → agy hook 活动 → herdr 前台子命令 → 「思考中」
+/// - 授权 / 提问由输入框位置的浮动面板（BotInteractionDock）承载，这里只提示「等待你确认」
 struct AssistantThinkingView: View {
     @Bindable var state: AppState
     let bot: Bot
@@ -12,24 +14,29 @@ struct AssistantThinkingView: View {
     var body: some View {
         let status = state.status(of: bot)
         let activeSubagents = state.subagents(for: bot)
+        let isWaitingForUser = status.state == .blocked || !state.pendingQuestions(for: bot).isEmpty
+        let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : statusLabel(for: status)
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            if status.state == .blocked {
-                BlockedPromptCard(state: state, bot: bot, prompt: status.blocked)
-            } else {
-                HStack(spacing: DS.Spacing.md) {
-                    ShimmeringStatusText(text: statusLabel(for: status))
-                        .id(statusLabel(for: status))
+            HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
+                if isWaitingForUser {
+                    Text(label)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                } else {
+                    ShimmeringStatusText(text: label)
+                        .id(label)
                         .transition(.opacity)
-                    if let progress = status.progress {
-                        MiniProgressPill(progress: progress)
-                    }
-                    ElapsedTimerBadge(since: startedAt)
                 }
-                .frame(height: 24, alignment: .leading)
-                .animation(.easeInOut(duration: 0.2), value: statusLabel(for: status))
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(bot.name) \(statusLabel(for: status))")
+                if let progress = status.progress, !isWaitingForUser {
+                    MiniProgressPill(progress: progress)
+                }
+                ElapsedTimerBadge(since: startedAt)
             }
+            .frame(height: 24, alignment: .leading)
+            .animation(.easeInOut(duration: 0.2), value: label)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(bot.name) \(label)")
 
             if !activeSubagents.isEmpty {
                 SubagentActivityPanel(state: state, subagents: activeSubagents)
@@ -44,14 +51,14 @@ struct AssistantThinkingView: View {
                 return Self.humanizedStatusMessage(msg)
             }
             if let cmd = status.foregroundCommand {
-                return L("正在执行 \(cmd)", "Running \(cmd)")
+                return L("运行 \(cmd)", "Running \(cmd)")
             }
             return L("思考中", "Thinking")
         case .offline:
-            return L("正在启动 \(state.agent(for: bot)?.name ?? "Agent")", "Starting \(state.agent(for: bot)?.name ?? "Agent")")
+            return L("启动 \(state.agent(for: bot)?.name ?? "Agent")", "Starting \(state.agent(for: bot)?.name ?? "Agent")")
         case .running:
             if let cmd = status.foregroundCommand {
-                return L("正在执行 \(cmd)", "Running \(cmd)")
+                return L("运行 \(cmd)", "Running \(cmd)")
             }
             return L("思考中", "Thinking")
         case .idle, .blocked:
@@ -63,7 +70,7 @@ struct AssistantThinkingView: View {
     private static func humanizedStatusMessage(_ raw: String) -> String {
         let lower = raw.lowercased()
         if lower.contains("inbox/") && lower.contains("context.json") {
-            return L("正在读取上下文", "Reading context")
+            return L("读取上下文", "Reading context")
         }
         return raw
     }
@@ -214,14 +221,14 @@ private struct SubagentActivityRow: View {
         switch subagent.status.state {
         case .working:
             if let msg = subagent.status.message { return msg }
-            if let cmd = subagent.status.foregroundCommand { return L("正在执行 \(cmd)", "Running \(cmd)") }
+            if let cmd = subagent.status.foregroundCommand { return L("运行 \(cmd)", "Running \(cmd)") }
             return L("正在编码…", "Coding…")
         case .blocked:
             return subagent.status.blocked?.message.map { L("等待处理：\($0)", "Needs attention: \($0)") } ?? L("等待处理", "Needs attention")
         case .idle:
             return L("已完成本轮", "Turn completed")
         case .running:
-            if let cmd = subagent.status.foregroundCommand { return L("正在执行 \(cmd)", "Running \(cmd)") }
+            if let cmd = subagent.status.foregroundCommand { return L("运行 \(cmd)", "Running \(cmd)") }
             return L("运行中", "Running")
         case .offline:
             if let code = subagent.status.exitCode, code != 0 {
@@ -274,7 +281,7 @@ private struct SubagentActivityRow: View {
                                     .background(.fill.tertiary, in: Capsule())
                                     .help(subagent.cwd)
                             }
-                            HStack(spacing: DS.Spacing.sm) {
+                            HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
                                 Text(statusText)
                                     .font(.caption)
                                     .foregroundStyle(subagent.status.state == .blocked ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))

@@ -71,6 +71,8 @@ enum DS {
         static let xl: CGFloat = 14
         /// 所有 Liquid Glass 浮动菜单外框（+ / @ / ⌘K）
         static let popover: CGFloat = 16
+        /// 覆盖输入框的授权 / 提问浮动面板（16pt 内边距 + 内部 4pt 圆角元素保持视觉同心）
+        static let panel: CGFloat = 20
         /// 用户对话气泡（与单行 36pt 输入框胶囊严格同曲率 18pt）
         static let bubble: CGFloat = WindowLayout.controlHeight / 2
     }
@@ -154,6 +156,10 @@ enum DS {
         static let tabBarHorizontalPadding: CGFloat = (WindowLayout.controlHeight - tabItemHeight) / 2
         /// 「回到底部」圆形玻璃按钮直径（比 36pt 输入区按钮小一号，视觉轻盈不抢焦点）
         static let jumpToBottomSize: CGFloat = 28
+        /// 授权 / 提问浮动面板：标题图标容器、内容区与整体最大高度（超出滚动，避免遮挡对话）
+        static let interactionIconSize: CGFloat = 28
+        static let interactionDetailMaxHeight: CGFloat = 160
+        static let interactionPanelMaxHeight: CGFloat = 380
         /// 弹窗标题栏内边距
         static let sheetHeaderHorizontalPadding: CGFloat = Spacing.xxl
         static let sheetHeaderVerticalPadding: CGFloat = Spacing.xl

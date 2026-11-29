@@ -37,6 +37,7 @@ final class AppState {
     let systemService = MacSystemService()
     let notifications = AppNotificationService()
     let systemBridge: SystemActionBridge
+    let activityBridge: BotActivityBridge
 
     let dispatcher: BotDispatcher
     var runtime: HerdrCoreRuntime { dispatcher.runtime }
@@ -57,6 +58,10 @@ final class AppState {
 
     /// herdr 上报的各 Bot 会话状态
     var botStatuses: [String: BotRuntimeStatus] = [:]
+    /// agy 插件 hook 上报的各 Bot 实时过程活动（用于补充未报 OSC 7501 `msg` 的思考态提示）
+    var botActivities: [String: BotActivity] = [:]
+    /// 工具文案最短展示时长到期时递增，驱动思考态刷新回「思考中」
+    var activityDisplayTick = 0
     /// 各 Bot 当前运行中的子 Agent 终端列表（key 为 Bot.id）
     var subagentsByBot: [String: [SubagentTerminalInfo]] = [:]
     /// Bot 通过 ask_user 发起、等待作答的问卷
@@ -159,15 +164,34 @@ final class AppState {
         let reported = botStatuses[bot.id] ?? .offline
         if reported.state == .blocked { return reported }
         // 只要存在进行中的任务，立即反映为 working（0ms 响应，不等 herdr 轮询回传），同时保留 herdr 遥测字段
-        if tasks.contains(where: { $0.botId == bot.id && $0.status.isPending }) {
+        let pendingTasks = tasks.filter { $0.botId == bot.id && $0.status.isPending }
+        if !pendingTasks.isEmpty {
             var working = reported
             working.state = .working
             if reported.state == .offline {
-                working.message = L("正在启动 \(agent(for: bot)?.name ?? "Agent")…", "Starting \(agent(for: bot)?.name ?? "Agent")…")
+                working.message = L("启动 \(agent(for: bot)?.name ?? "Agent")", "Starting \(agent(for: bot)?.name ?? "Agent")")
+            } else if let activity = freshActivity(for: bot.id, earliestPendingAt: pendingTasks.map(\.createdAt).min()) {
+                // 统一优先级（各 Agent 一致）：钩子上报的工具动作 > Agent 自报的 OSC 7501 说明 > 钩子的思考 / 理解阶段
+                _ = activityDisplayTick
+                let shown = activity.displayed()
+                let isToolAction = shown.kind != .thinking && shown.kind != .understanding
+                let hasOwnMessage = !(working.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if isToolAction || !hasOwnMessage {
+                    working.message = shown.localizedMessage
+                }
             }
             return working
         }
         return reported
+    }
+
+    private func freshActivity(for botId: String, earliestPendingAt: Date?) -> BotActivity? {
+        guard let activity = botActivities[botId] else { return nil }
+        guard Date().timeIntervalSince(activity.updatedAt) <= BotActivityBridge.staleThresholdSeconds else { return nil }
+        if let earliestPendingAt, activity.updatedAt < earliestPendingAt.addingTimeInterval(-1) {
+            return nil
+        }
+        return activity
     }
 
     var effectiveFeatures: EffectiveFeatures {
@@ -224,6 +248,7 @@ final class AppState {
         self.captureService = captureService
         self.dispatcher = BotDispatcher(store: store)
         self.systemBridge = SystemActionBridge(store: store)
+        self.activityBridge = BotActivityBridge(store: store)
 
         try? store.bootstrap()
         reloadFromStore()
@@ -243,6 +268,11 @@ final class AppState {
             try? dispatcher.prepareWorkspace(for: lead)
         }
         reloadFromStore()
+        // 幂等补齐所有 Bot 的工作区配置（如统一的实时过程钩子；鹿鹿安装位置变化时同步更新路径）
+        for bot in bots {
+            try? dispatcher.prepareWorkspace(for: bot)
+        }
+        botActivities = activityBridge.loadAll()
         knownPendingQuestionIds = Set(questions.filter { $0.answers == nil }.map(\.id))
         hasInitializedQuestions = true
         let savedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
@@ -263,6 +293,31 @@ final class AppState {
             forName: Notification.Name(SystemActionBridge.requestNotificationName), object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in await self?.processPendingSystemActions() }
+        }
+        // agy 插件 hook 上报 Bot 实时过程活动
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(BotActivityBridge.changedNotificationName), object: nil, queue: .main
+        ) { [weak self] notification in
+            let changedBotId = notification.object as? String
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let botId = changedBotId, !botId.isEmpty {
+                    let latest = self.activityBridge.load(botId: botId)
+                    if self.botActivities[botId] != latest {
+                        self.botActivities[botId] = latest
+                    }
+                    // 刚结束的工具文案保留到最短展示时长后，再刷新回「思考中」
+                    if let latest, latest.kind == .thinking, latest.previousKind != nil {
+                        Task { @MainActor [weak self] in
+                            try? await Task.sleep(for: .seconds(BotActivityBridge.minimumToolDisplaySeconds))
+                            guard let self, self.botActivities[botId] == latest else { return }
+                            self.activityDisplayTick &+= 1
+                        }
+                    }
+                } else {
+                    self.botActivities = self.activityBridge.loadAll()
+                }
+            }
         }
         // 补扫崩溃/重启期间可能滞留的 Mac 系统能力请求
         Task { @MainActor [weak self] in
@@ -393,6 +448,8 @@ final class AppState {
         guard !bot.isLead else { return }
         runtime.stop(bot: bot)
         botStatuses.removeValue(forKey: bot.id)
+        botActivities.removeValue(forKey: bot.id)
+        activityBridge.clear(botId: bot.id, postNotification: false)
         subagentsByBot.removeValue(forKey: bot.id)
         try? store.deleteBot(id: bot.id)
         reloadFromStore()
@@ -415,6 +472,8 @@ final class AppState {
         try? store.upsertTask(DispatchTask.contextResetMarker(for: updated))
 
         botStatuses[bot.id] = .offline
+        botActivities.removeValue(forKey: bot.id)
+        activityBridge.clear(botId: bot.id, postNotification: false)
         subagentsByBot.removeValue(forKey: bot.id)
         notifications.clearNotifications(for: bot.id)
         reloadFromStore()
@@ -600,7 +659,11 @@ final class AppState {
     }
 
     func openSubagentInTerminal(_ subagent: SubagentTerminalInfo) {
-        captureService.openTerminal(running: runtime.attachShellCommand(forTerminal: subagent.name))
+        let title = L(
+            "\(L10n.appName) · \(subagent.name)（关闭窗口不中断后台）",
+            "\(L10n.appName) · \(subagent.name) (Closing keeps background running)"
+        )
+        captureService.openTerminal(running: runtime.attachShellCommand(forTerminal: subagent.name), title: title)
     }
 
     func stopSubagent(_ subagent: SubagentTerminalInfo) {
@@ -613,6 +676,10 @@ final class AppState {
     }
 
     func openAttachInTerminal(for bot: Bot) {
-        captureService.openTerminal(running: runtime.attachShellCommand(for: bot))
+        let title = L(
+            "\(L10n.appName) · \(bot.name)（关闭窗口不中断后台）",
+            "\(L10n.appName) · \(bot.name) (Closing keeps background running)"
+        )
+        captureService.openTerminal(running: runtime.attachShellCommand(for: bot), title: title)
     }
 }

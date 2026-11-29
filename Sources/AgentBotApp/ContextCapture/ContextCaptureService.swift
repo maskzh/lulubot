@@ -150,12 +150,30 @@ final class ContextCaptureService {
 
     // MARK: - 4. 打开终端接管会话
 
-    func openTerminal(running command: String) {
-        let escaped = command
+    private static func escapeAppleScriptString(_ text: String) -> String {
+        text
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
+    func openTerminal(running command: String, title: String? = nil) {
+        let escaped = Self.escapeAppleScriptString(command)
+        let titleClause: String
+        if let title, !title.isEmpty {
+            let escapedTitle = Self.escapeAppleScriptString(title)
+            titleClause = """
+                try
+                    set title displays custom title of targetTab to true
+                    set custom title of targetTab to "\(escapedTitle)"
+                end try
+            """
+        } else {
+            titleClause = ""
+        }
         // Terminal 未运行时 activate 会自动打开 1 个空白窗口，复用它避免出现 2 个窗口；
         // 已运行时先 do script 再 activate，避免 0 窗口状态下 activate 先建空白窗。
+        // 将 herdr-core / hc 加入当前配置的 clean commands，避免关闭 attach 窗口时弹出误导性的「终止进程」确认
+        // （关闭窗口仅断开观察视图，不会中断后台 herdr-core 守护进程与 Bot）。
         let script = """
         set wasRunning to application "Terminal" is running
         tell application "Terminal"
@@ -166,14 +184,26 @@ final class ContextCaptureService {
                     delay 0.05
                 end repeat
                 if (count of windows) > 0 then
-                    do script "\(escaped)" in front window
+                    set targetTab to do script "\(escaped)" in front window
                 else
-                    do script "\(escaped)"
+                    set targetTab to do script "\(escaped)"
                 end if
             else
-                do script "\(escaped)"
+                set targetTab to do script "\(escaped)"
                 activate
             end if
+            try
+                set tabProfile to current settings of targetTab
+                set cleanList to clean commands of tabProfile
+                if cleanList does not contain "herdr-core" then
+                    set cleanList to cleanList & {"herdr-core"}
+                end if
+                if cleanList does not contain "hc" then
+                    set cleanList to cleanList & {"hc"}
+                end if
+                set clean commands of tabProfile to cleanList
+            end try
+        \(titleClause)
         end tell
         """
         var err: NSDictionary?

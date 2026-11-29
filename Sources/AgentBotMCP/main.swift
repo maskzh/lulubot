@@ -2,13 +2,46 @@ import AgentBotCore
 import Foundation
 
 // agentbot-mcp：注入到每个 Bot 的 Agent 中
-//   serve  — AgentBot 协作工具（reply / list_bots / send_message，lead 另有管理工具）
-//   memory — 内置 memory（ai-memory，关键词检索，所有 Bot 共用一个库）
+//   serve    — AgentBot 协作工具（reply / list_bots / send_message，lead 另有管理工具）
+//   memory   — 内置 memory（ai-memory，关键词检索，所有 Bot 共用一个库）
+//   hook     — 统一的 Agent 生命周期钩子上报（agy / Claude Code 共用，由工作区入口脚本在后台异步调用）
+//   agy-hook — 兼容旧版直接调用的 agy 钩子配置（额外向 stdout 回写放行结果）
+
+let mode = CommandLine.arguments.dropFirst().first ?? "serve"
+
+if mode == "hook" || mode == "agy-hook" {
+    // 看门狗：任何意外（如磁盘卡顿）都不让钩子进程滞留
+    DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+        if mode == "agy-hook" { FileHandle.standardOutput.write(Data((#"{"decision":"allow"}"# + "\n").utf8)) }
+        exit(0)
+    }
+    let args = Array(CommandLine.arguments.dropFirst(2))
+    func value(after flag: String) -> String? {
+        guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return nil }
+        return args[index + 1]
+    }
+    let stdinData = FileHandle.standardInput.readDataToEndOfFile()
+    let botId = value(after: "--bot-id") ?? ProcessInfo.processInfo.environment["AGENTBOT_BOT_ID"] ?? ""
+    let hookStore = value(after: "--home").map { BotStore(rootURL: URL(fileURLWithPath: $0, isDirectory: true)) } ?? BotStore()
+    let bridge = BotActivityBridge(store: hookStore)
+    let previous = botId.isEmpty ? nil : bridge.load(botId: botId)
+    let outcome = AgentHookHandler.process(inputData: stdinData, botId: botId, previous: previous)
+    if !botId.isEmpty {
+        if outcome.shouldClear {
+            bridge.clear(botId: botId)
+        } else if let activity = outcome.activity {
+            bridge.write(activity)
+        }
+    }
+    if mode == "agy-hook" {
+        FileHandle.standardOutput.write(Data((outcome.stdoutJSON + "\n").utf8))
+    }
+    exit(0)
+}
 
 let store = BotStore()
 let helpers = AgentBotHelpers.locate()
 let caller = BotIdentity.resolve(in: store.loadBots())
-let mode = CommandLine.arguments.dropFirst().first ?? "serve"
 
 switch mode {
 case "memory":

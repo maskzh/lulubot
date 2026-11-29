@@ -1,64 +1,226 @@
 import AgentBotCore
 import SwiftUI
 
-/// Bot 在等待用户处理（OSC 7501 blocked）：提问可直接回答，授权可允许或拒绝，其余在终端中处理
+// MARK: - 覆盖输入框的浮动交互面板
+
+/// Bot 需要用户处理时（OSC 7501 blocked 授权 / 提问，或 ask_user 问卷），以 Liquid Glass 浮动面板覆盖底部输入框：
+/// - 处理完成前无法继续输入，避免跳过授权直接追加消息
+/// - 处理完成后自动收起并恢复输入框（草稿保存在 AppState，不会丢失）
+struct BotInteractionDock: View {
+    @Bindable var state: AppState
+    let bot: Bot
+
+    /// 是否需要用浮动面板覆盖输入框
+    static func isNeeded(state: AppState, bot: Bot) -> Bool {
+        state.status(of: bot).state == .blocked || !state.pendingQuestions(for: bot).isEmpty
+    }
+
+    var body: some View {
+        let questions = state.pendingQuestions(for: bot)
+        let status = state.status(of: bot)
+        ScrollView {
+            Group {
+                if let question = questions.first {
+                    QuestionCard(state: state, bot: bot, question: question, queueCount: questions.count)
+                        .id(question.id)
+                } else {
+                    BlockedPromptCard(state: state, bot: bot, prompt: status.blocked)
+                }
+            }
+            .padding(DS.Spacing.xxl)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: DS.Control.interactionPanelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+        .frame(maxWidth: ChatComposerView.maxComposerWidth)
+        .padding(.horizontal, WindowLayout.edgeHorizontalInset)
+        .padding(.top, DS.Spacing.sm)
+        .padding(.bottom, WindowLayout.edgeVerticalInset)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// 面板标题行：语义色图标 + 标题 + 副标题 + 右侧终端入口
+private struct InteractionHeader: View {
+    let symbol: String
+    let color: Color
+    let title: String
+    let subtitle: String?
+    let onOpenTerminal: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: DS.Spacing.lg) {
+            Image(systemName: symbol)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(color)
+                .frame(width: DS.Control.interactionIconSize, height: DS.Control.interactionIconSize)
+                .background(color.opacity(0.14), in: Circle())
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(2)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: DS.Spacing.md)
+            if let onOpenTerminal {
+                Button(action: onOpenTerminal) {
+                    Image(systemName: "terminal")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(width: DS.Control.interactionIconSize, height: DS.Control.interactionIconSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("在终端中查看完整会话", "View Full Session in Terminal"))
+                .accessibilityLabel(L("在终端中查看", "View in Terminal"))
+            }
+        }
+    }
+}
+
+/// Bot 在等待用户处理（OSC 7501 blocked）：授权可允许或拒绝（↩ / esc），提问可直接回答，其余在终端中处理
 struct BlockedPromptCard: View {
     @Bindable var state: AppState
     let bot: Bot
     let prompt: BotBlockedPrompt?
 
     @State private var answer = ""
+    @State private var isShowingTerminal = false
+    @State private var terminalTail = ""
+    @State private var isLoadingTerminal = false
 
-    private static let cornerRadius: CGFloat = DS.Radius.lg
+    /// 展开终端内容时读取的末尾行数
+    private static let terminalTailLines = 40
     private var kind: BotBlockedPrompt.Kind { prompt?.kind ?? .unknown }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.lg) {
-            Label(title, systemImage: symbol)
-                .font(.headline)
-                .symbolRenderingMode(.multicolor)
-            if let message = prompt?.message {
-                Text(message)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            switch kind {
-            case .question:
-                HStack(spacing: DS.Spacing.md) {
-                    TextField(L("输入回答", "Type an answer"), text: $answer)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(sendAnswer)
-                    Button(L("发送", "Send"), action: sendAnswer)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            case .permission:
-                HStack(spacing: DS.Spacing.md) {
-                    Button(L("允许", "Allow")) { state.respondToPermission(bot, allow: true) }
-                        .buttonStyle(.borderedProminent)
-                    Button(L("拒绝", "Deny")) { state.respondToPermission(bot, allow: false) }
-                    Spacer()
-                    terminalButton
-                }
-            case .auth, .unknown:
-                terminalButton
-            }
-            if kind == .question {
-                terminalButton
-            }
-        }
-        .tint(BrandTheme.accent)
-        .padding(DS.Spacing.xl)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-        .hairlineBorder(cornerRadius: Self.cornerRadius, color: .orange.opacity(0.4))
+    private var message: String? {
+        guard let text = prompt?.message?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
     }
 
-    private var terminalButton: some View {
-        Button(L("在终端中处理", "Handle in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
+            InteractionHeader(
+                symbol: symbol,
+                color: accentColor,
+                title: title,
+                subtitle: subtitle,
+                onOpenTerminal: { state.openAttachInTerminal(for: bot) }
+            )
+
+            if let message {
+                ScrollView {
+                    MarkdownView(message)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: DS.Control.interactionDetailMaxHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(DS.Spacing.lg)
+                .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+            }
+
+            terminalDisclosure
+
+            actions
+        }
+        .tint(BrandTheme.accent)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear {
+            // 程序没有给出说明时，直接展示终端末尾内容，让用户知道在授权什么
+            if message == nil { toggleTerminal(forceOpen: true) }
+        }
+    }
+
+    @ViewBuilder
+    private var terminalDisclosure: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+            Button {
+                toggleTerminal(forceOpen: false)
+            } label: {
+                HStack(spacing: DS.Spacing.xs) {
+                    Image(systemName: isShowingTerminal ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .frame(width: 10)
+                    Text(isShowingTerminal ? L("收起终端内容", "Hide Terminal Output") : L("查看终端内容", "Show Terminal Output"))
+                        .font(.caption)
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isShowingTerminal {
+                Group {
+                    if isLoadingTerminal && terminalTail.isEmpty {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                Text(terminalTail.isEmpty ? L("（暂无输出）", "(No output yet)") : terminalTail)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Color.clear.frame(height: 1).id("terminal-tail-bottom")
+                            }
+                            .frame(maxHeight: DS.Control.interactionDetailMaxHeight)
+                            .onAppear { proxy.scrollTo("terminal-tail-bottom", anchor: .bottom) }
+                            .onChange(of: terminalTail) { _, _ in proxy.scrollTo("terminal-tail-bottom", anchor: .bottom) }
+                        }
+                    }
+                }
+                .padding(DS.Spacing.lg)
+                .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        switch kind {
+        case .permission:
+            HStack(spacing: DS.Spacing.md) {
+                Text(L("↩ 允许 · esc 拒绝", "↩ Allow · esc Deny"))
+                    .font(DS.Typography.shortcut)
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: DS.Spacing.md)
+                Button(L("拒绝", "Deny")) { state.respondToPermission(bot, allow: false) }
+                    .keyboardShortcut(.cancelAction)
+                    .controlSize(.large)
+                Button(L("允许", "Allow")) { state.respondToPermission(bot, allow: true) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .controlSize(.large)
+            }
+        case .question:
+            HStack(spacing: DS.Spacing.md) {
+                TextField(L("输入回答", "Type an answer"), text: $answer)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .onSubmit(sendAnswer)
+                Button(L("发送", "Send"), action: sendAnswer)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        case .auth, .unknown:
+            HStack {
+                Spacer(minLength: 0)
+                Button(L("在终端中处理", "Handle in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .controlSize(.large)
+            }
+        }
     }
 
     private var title: String {
@@ -70,12 +232,44 @@ struct BlockedPromptCard: View {
         }
     }
 
+    private var subtitle: String {
+        let agentName = state.agent(for: bot)?.name ?? "Agent"
+        switch kind {
+        case .permission: return L("\(agentName) 需要你确认后才能继续", "\(agentName) is waiting for your approval")
+        case .question: return L("回答后 \(agentName) 会继续当前任务", "\(agentName) continues after you answer")
+        case .auth: return L("请在终端中完成登录", "Complete sign-in in Terminal")
+        case .unknown: return L("可在终端中查看并处理", "Inspect and respond in Terminal")
+        }
+    }
+
     private var symbol: String {
         switch kind {
         case .question: return "questionmark.bubble.fill"
         case .permission: return "hand.raised.fill"
         case .auth: return "key.fill"
         case .unknown: return "exclamationmark.bubble.fill"
+        }
+    }
+
+    private var accentColor: Color {
+        switch kind {
+        case .question: return BrandTheme.accent
+        case .permission, .unknown: return .orange
+        case .auth: return .blue
+        }
+    }
+
+    private func toggleTerminal(forceOpen: Bool) {
+        let opening = forceOpen || !isShowingTerminal
+        withAnimation(DS.Motion.quick) { isShowingTerminal = opening }
+        guard opening else { return }
+        isLoadingTerminal = true
+        let runtime = state.runtime
+        let target = bot
+        Task {
+            let raw = await runtime.readTailOutput(for: target, lines: Self.terminalTailLines) ?? ""
+            terminalTail = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            isLoadingTerminal = false
         }
     }
 
@@ -92,36 +286,41 @@ struct QuestionCard: View {
     @Bindable var state: AppState
     let bot: Bot
     let question: BotQuestion
+    var queueCount: Int = 1
 
     @State private var selections: [Int: Set<String>] = [:]
     @State private var customAnswers: [Int: String] = [:]
 
-    private static let cornerRadius: CGFloat = DS.Radius.lg
     private static let optionCornerRadius: CGFloat = DS.Radius.sm
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(L("\(bot.name) 在问你", "\(bot.name) has a question"), systemImage: "questionmark.bubble.fill")
-                .font(.headline)
-                .symbolRenderingMode(.multicolor)
+            InteractionHeader(
+                symbol: "questionmark.bubble.fill",
+                color: BrandTheme.accent,
+                title: L("\(bot.name) 在问你", "\(bot.name) has a question"),
+                subtitle: queueCount > 1
+                    ? L("还有 \(queueCount - 1) 个问题待回答", "\(queueCount - 1) more question(s) waiting")
+                    : L("回答后会继续当前任务", "The Bot continues after you answer"),
+                onOpenTerminal: nil
+            )
             ForEach(Array(question.items.enumerated()), id: \.offset) { index, item in
                 itemView(index: index, item: item)
             }
             HStack(spacing: DS.Spacing.md) {
-                Button(L("提交", "Submit"), action: submit)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!isComplete)
                 Button(L("不回答", "Dismiss")) { state.dismissQuestion(question) }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
+                Spacer(minLength: DS.Spacing.md)
+                Button(L("提交", "Submit"), action: submit)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .controlSize(.large)
+                    .disabled(!isComplete)
             }
         }
         .tint(BrandTheme.accent)
-        .padding(DS.Spacing.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-        .hairlineBorder(cornerRadius: Self.cornerRadius, color: BrandTheme.cardAccentBorder)
     }
 
     private func itemView(index: Int, item: BotQuestion.Item) -> some View {
