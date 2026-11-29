@@ -26,6 +26,8 @@ struct ChatComposerView: View {
     @State private var mentionSelectedIndex = 0
     @State private var suppressedMentionKey: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 所在窗口是否为当前活跃窗口：同一 Bot 的草稿在主窗口与独立窗口间共享，@ 菜单只在活跃窗口弹出
+    @Environment(\.controlActiveState) private var controlActiveState
 
     private var currentDraft: ComposerDraft {
         state.draft(for: bot?.id)
@@ -36,7 +38,7 @@ struct ChatComposerView: View {
     }
 
     private var activeMentionMatch: (range: Range<String.Index>, query: String)? {
-        guard suppressedMentionKey != draftPlainKey else { return nil }
+        guard controlActiveState == .key, suppressedMentionKey != draftPlainKey else { return nil }
         return currentDraft.activeMentionQuery
     }
 

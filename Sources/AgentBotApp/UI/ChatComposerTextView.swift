@@ -101,7 +101,10 @@ struct ChatComposerTextView: NSViewRepresentable {
         }
 
         // 仅在 AppState 侧发生程序化改写（切 Bot、插胶囊、发完清空、深链预填）时重写编辑器，打字时零重绘零光标跳动
-        if context.coordinator.lastAppliedRevision != draft.revision || context.coordinator.lastDraftBotKey != draft.botKey {
+        // 同一 Bot 的草稿在主窗口与独立窗口间共享：不在打字的输入框发现内容落后时同步一次
+        let isTyping = textView.window?.isKeyWindow == true && textView.window?.firstResponder === textView
+        if context.coordinator.lastAppliedRevision != draft.revision || context.coordinator.lastDraftBotKey != draft.botKey
+            || (!isTyping && Self.extractSegments(from: textView.attributedString()) != draft.segments) {
             context.coordinator.applyDraft(draft)
         }
 

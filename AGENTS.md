@@ -29,10 +29,11 @@
      - `selectionTintFill`（浅色外观为 `quaternary`，深色外观为 `tertiary`，保证暗色下的辨识度）：浮动菜单行与列表选项的选中态（`DS.Surface.selectionFill`）；
      - `focusRing`（`accent.secondary`）：输入框聚焦描边，输入框统一用 `.textFieldStyle(.plain)` + `.brandTextFieldChrome(isFocused:)`（`.roundedBorder` 会自画系统蓝色聚焦环）。
    - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
-   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角是鹿鹿角色自带的，不作为 Lead 标记贴到其他头像上（Lead 身份靠置顶位置与「Lead」标签）；斑点（`FawnSpots`，呼应鹿鹿额头斑点：大小深浅不一、左右不对称的散落斑点，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
-   - 鹿鹿形象（粗描边卡通小鹿：圆脸头像、耳朵、鹿角，四分之三侧脸看向右）唯一图形定义在 `FawnFacePainter.swift`，App 内鹿鹿角色头像（`LuluAvatar`，`Bot.luluAvatar` 标识，不裁圆框，圆脸占满头像位、耳朵与鹿角伸出头像位）、应用图标与菜单栏模板图标（`MenuBarIcon`）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
+   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角是鹿鹿角色自带的，不作为 Lead 标记贴到其他头像上（Lead 身份由头像右下角的焦糖色圆角五角星标记，与运行状态圆点共用同一位置：工作中 / 待处理时显示状态点，其余时候显示星标；见 `BotStatusBadge`）；斑点（`FawnSpots`，呼应鹿鹿额头斑点：大小深浅不一、左右不对称的散落斑点，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
+   - 鹿鹿形象（粗描边卡通小鹿：圆脸头像、耳朵、鹿角，四分之三侧脸看向右）唯一图形定义在 `FawnFacePainter.swift`，App 内鹿鹿角色头像（`LuluAvatar`，`Bot.luluAvatar` 标识，与其他 Bot 同尺寸的浅品牌色 `subtleTintFill` 圆底，圆内是缩小的鹿鹿，只有鹿角伸出圆的上沿）、应用图标与菜单栏模板图标（`MenuBarIcon`）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
 2. **Liquid Glass 控件隔离规范**
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
+   - Bot 独立窗口支持「窗口材质」（`WindowMaterial`：不透明 / 玻璃 / 磨砂，「更多」菜单切换，按 Bot 存 UserDefaults）：独立窗口本身透明，底色统一由 `WindowMaterialBackground` 绘制；独立窗口内不要再铺 `.windowBackground` 等不透明底色，顶部渐隐只在不透明材质下显示。主窗口不受影响。
    - 需要伸出玻璃控件、叠在玻璃之上的装饰必须画在 `GlassEffectContainer` **之外**：容器内的内容会被合成进玻璃而被盖住，按下时还会被裁切。顶部胶囊在玻璃内，鹿鹿头像用 `overflows: false` 整个缩进头像位。离屏截图画不出玻璃，这类效果必须真机验收。
    - 输入胶囊 `field` 必须使用**非交互** `.glassEffect(.regular, in: ...)`，避免鼠标悬停或输入框聚焦导致玻璃折射色漂移。
    - 单行输入胶囊高度固定 `WindowLayout.controlHeight`（`36pt`），圆角 `DS.Radius.bubble`（`18pt`），内部发送按钮 `26pt`、上下右边距 `5pt`（`13 + 5 = 18` 严格同心）；`NSTextView.textContainerInset = .zero` 并动态计算垂直内边距确保单行严格垂直居中。

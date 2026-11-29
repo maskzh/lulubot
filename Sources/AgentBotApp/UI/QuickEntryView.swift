@@ -218,7 +218,7 @@ struct BotStandaloneView: View {
             onShowPermissions: onShowPermissions,
             onRegionScreenshot: onRegionScreenshot
         )
-        .background(.windowBackground)
+        .background(WindowMaterialBackground(material: state.windowMaterial(for: botId)))
     }
 }
 
@@ -364,7 +364,10 @@ private struct BotChatPanelContent: View {
                 }
             }
             .overlay(alignment: .top) {
-                TopEdgeFadeOverlay()
+                // 渐隐用的是窗口底色，玻璃、磨砂窗口下会变成一条色带
+                if !isStandalone || state.windowMaterial(for: bot.id) == .solid {
+                    TopEdgeFadeOverlay()
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // 授权 / 提问时以浮动面板覆盖输入框，处理完成前不能继续输入（草稿保存在 AppState，收起后原样恢复）

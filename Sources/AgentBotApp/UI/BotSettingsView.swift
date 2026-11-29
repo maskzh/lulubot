@@ -52,7 +52,7 @@ struct BotInfoPopover: View {
             HStack(spacing: DS.Spacing.xl) {
                 BotAvatar(bot: bot, size: Self.avatarSize)
                     .overlay(alignment: .bottomTrailing) {
-                        BotStatusBadge(state: runtime, avatarSize: Self.avatarSize)
+                        BotStatusBadge(state: runtime, avatarSize: Self.avatarSize, isLead: bot.isLead)
                     }
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     HStack(spacing: DS.Spacing.sm) {
@@ -228,10 +228,14 @@ struct BotInfoPopover: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if editingField == field {
-                TextField(placeholder, text: text)
+                TextField(placeholder, text: text, axis: .vertical)
                     .textFieldStyle(.plain)
+                    .font(.callout)
+                    .lineLimit(1...2)
                     .focused($focusedField, equals: field)
                     .brandTextFieldChrome(isFocused: focusedField == field)
+                    // 输入框边框向外扩，文字位置与只读态一致
+                    .padding(.horizontal, -DS.Spacing.sm)
                     .onSubmit { finishEditing(field) }
                     // 弹框里输入框刚出现时还没挂到窗口上，下一轮再聚焦才能生效
                     .onAppear { DispatchQueue.main.async { focusedField = field } }
@@ -260,6 +264,8 @@ struct BotInfoPopover: View {
                     .accessibilityLabel(L("编辑\(label)", "Edit \(label)"))
                     .help(L("编辑\(label)", "Edit \(label)"))
                 }
+                // 与输入框上下内边距一致，切换编辑态时高度不变
+                .padding(.vertical, DS.Spacing.xs)
             }
         }
     }

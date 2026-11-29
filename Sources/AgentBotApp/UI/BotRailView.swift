@@ -215,7 +215,7 @@ struct SidebarBotItem: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                BotStatusBadge(state: state, avatarSize: size)
+                BotStatusBadge(state: state, avatarSize: size, isLead: bot.isLead)
             }
             .contentShape(Circle())
             // 鹿鹿的鹿角伸出头顶，为它预留空间，避免与上一项重叠或被滚动区裁掉
@@ -285,7 +285,7 @@ struct BotSessionHeader: View {
             // 胶囊在玻璃容器内，伸出的部分会被玻璃盖住，鹿鹿整个缩进头像位
             BotAvatar(bot: bot, size: Self.avatarSize, overflows: false)
                 .overlay(alignment: .bottomTrailing) {
-                    BotStatusBadge(state: status.state, avatarSize: Self.avatarSize)
+                    BotStatusBadge(state: status.state, avatarSize: Self.avatarSize, isLead: bot.isLead)
                 }
             Text(bot.name)
                 .font(.callout.weight(.semibold))
