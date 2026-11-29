@@ -136,6 +136,9 @@ struct ChatComposerView: View {
                 closeAddMenu()
             }
         }
+        .onChange(of: activeMentionMatch != nil) { _, isOpen in
+            if isOpen, let bot { state.refreshSkills(for: bot) }
+        }
         .onChange(of: addMenuToggleTrigger) { _, _ in
             toggleAddMenu()
         }

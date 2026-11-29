@@ -1,0 +1,79 @@
+import Foundation
+
+/// Bot 工作区 AGENTS.md 托管块（AgentBot 运行约定）的模板与渲染。
+/// - 模板是 Markdown：变量写 `{{name}}`（见 `variables(for:)`），条件段落写 `{{#flag}}…{{/flag}}`（见 `flags(for:)`），未知变量渲染为空
+/// - 改约定只改 `defaultTemplate` 文本；新增变量或条件只在对应方法里各加一项
+/// - 本机可在共享目录放 `bot-instructions.md` 覆盖默认模板，重启鹿鹿即对所有 Bot 生效，无需重新编译
+public enum BotInstructions {
+    /// 本机覆盖模板的文件名（位于 AgentBot 共享目录）
+    public static let overrideFileName = "bot-instructions.md"
+
+    /// 默认模板
+    public static let defaultTemplate = #"""
+    # AgentBot 运行约定
+
+    - **Bot 名称**：{{bot_name}}
+    - **收件箱**：每条用户消息以 `[agentbot-inbox task=<id>]` 开头。若附带 `(context: inbox/<id>)`，先读取该目录下的 `context.json`（及同目录的 `screenshot.png`、`attachments/`）；未附带则无额外上下文，无需读文件。完成后用 agentbot MCP 的 `reply` 工具（传入 `task_id`）回复一次结论（简明 Markdown，不含过程日志），用户看不到你的终端输出。带「补充」标记的消息是对同一任务的追加要求，合并处理，仍只回复一次。
+    - **协作**：`list_bots` 查看其他 Bot，`send_message` 请其他 Bot 帮忙（异步，对方的结论会由 AgentBot 作为新消息转交给你）。其他 Bot 发来的请求同样用 `reply` 回传，AgentBot 会自动转交给对方，不要再用 `send_message` 回复。
+    - **编码子 Agent（herdr-core）**：需要到目标代码仓库完成编码、调试、测试或评审任务时，用 `subagent_start` 在指定仓库目录启动独立子 Agent（可选 `claude-code` / `codex` / `agy` 等本机已安装 Agent，不污染目标仓库配置），用 `subagent_wait` 阻塞等待其完成或阻塞并自动获取尾部输出，必要时用 `subagent_send` 追问纠偏、`subagent_read` 查看更多输出、`subagent_interrupt` 打断当前轮；任务闭环验收完成后调用 `subagent_stop` 清理子 Agent，再通过 `reply` 向用户汇报最终结论。
+    - **提问**：需要用户做决定或补充信息时，调用 agentbot 的 `ask_user`（不要用自带的提问工具），它会等用户在 AgentBot 中作答后返回答案。用户看不到你的终端，不要运行需要交互输入的命令（如 `sudo`、交互式脚手架），改用非交互参数或先用 `ask_user` 确认。
+    - **资料**：可以用 `update_profile` 修改自己的名字、简介、头像（emoji 或图片）和角色设定。用户新建你之后会在对话里告诉你该做什么，按要求把这些设置好。
+    - **Mac 系统工具**：agentbot MCP 内置了 Apple 提醒事项（`reminders_*`）、日历（`calendar_*`）、备忘录（`notes_*`）、快捷指令（`shortcuts_*`）以及剪贴板/打开应用（`clipboard_*` / `system_open`），用户提到日程、待办、笔记或本机操作时直接调用。
+    - **角色设定与记忆的界限**：
+      - **角色设定**（本文件托管块以外的内容）：你是谁、负责什么、长期遵守的工作规则。只有用户明确给你定规矩（如「以后都这样做」「改一下你的职责」）时，才用 `update_profile` 修改；不要直接编辑本文件，托管块由 AgentBot 维护，改了也会被覆盖。
+      - **记忆**：使用 memory 来管理记忆（memory MCP，namespace 固定用 `{{memory_namespace}}`）。对话中了解到的事实都写进记忆：用户偏好、项目背景、做过的决定、踩过的坑。会话开始时会自动召回该 namespace 的记忆，需要时再检索。
+      - **判断标准**：用户明确给你定的规矩写角色设定，你自己观察、总结出来的写记忆；拿不准时写记忆，不要改角色设定。
+    {{#lead}}
+    - **你是 lead**：只有你能用 `create_bot` / `update_bot` / `delete_bot` 创建和管理其他 Bot。用户想新建 Bot 时，先用一两个问题弄清名字、职责和使用的 Agent（claude-code / codex / agy），再调用 `create_bot`。
+    {{/lead}}
+    """#
+
+    /// 模板变量
+    static func variables(for bot: Bot) -> [String: String] {
+        ["bot_name": bot.name, "memory_namespace": bot.memoryNamespace]
+    }
+
+    /// 条件段落开关
+    static func flags(for bot: Bot) -> [String: Bool] {
+        ["lead": bot.isLead]
+    }
+
+    /// 生效的模板：共享目录下的覆盖模板存在且非空时优先，否则用默认模板
+    public static func template(sharedDir: URL?) -> String {
+        guard let url = sharedDir?.appendingPathComponent(overrideFileName),
+              let text = try? String(contentsOf: url, encoding: .utf8),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return defaultTemplate
+        }
+        return text
+    }
+
+    /// 渲染：先处理条件段落（开关为假时连同标记整段去掉），再替换变量
+    public static func render(_ template: String, for bot: Bot) -> String {
+        let flags = flags(for: bot)
+        let variables = variables(for: bot)
+        let sections = replacing(#"\{\{#(\w+)\}\}\n?([\s\S]*?)\{\{/\1\}\}\n?"#, in: template) { groups in
+            flags[groups[1]] == true ? groups[2] : ""
+        }
+        return replacing(#"\{\{(\w+)\}\}"#, in: sections) { groups in variables[groups[1]] ?? "" }
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 按正则逐个替换匹配，transform 收到各捕获组文本（0 为整段）
+    private static func replacing(_ pattern: String, in text: String, transform: ([String]) -> String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        let source = text as NSString
+        var result = ""
+        var cursor = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            result += source.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            let groups = (0..<match.numberOfRanges).map { index -> String in
+                let range = match.range(at: index)
+                return range.location == NSNotFound ? "" : source.substring(with: range)
+            }
+            result += transform(groups)
+            cursor = match.range.location + match.range.length
+        }
+        return result + source.substring(from: cursor)
+    }
+}

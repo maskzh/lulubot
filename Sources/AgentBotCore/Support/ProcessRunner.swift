@@ -73,9 +73,10 @@ public enum ProcessRunner {
 
         let collector = OutputCollector()
         let group = DispatchGroup()
+        // 读取放在独立线程：GCD 全局队列线程被并发的阻塞等待占满时，排队的读取永远轮不到，调用方会卡死在 group.wait()
         for (handle, isStdout) in [(stdoutPipe.fileHandleForReading, true), (stderrPipe.fileHandleForReading, false)] {
             group.enter()
-            DispatchQueue.global(qos: .utility).async {
+            Thread.detachNewThread {
                 collector.set(handle.readDataToEndOfFile(), isStdout: isStdout)
                 group.leave()
             }

@@ -74,8 +74,8 @@ final class AppState {
     /// 按 Bot 预索引的最近历史记录（O(1) 查询，避免滚动/打字时反复过滤反转）
     private(set) var tasksByBot: [String: [DispatchTask]] = [:]
     var sharedSkills: [String] = []
-    /// 缓存各 Bot 的可用技能列表（仅在全量 reloadFromStore 时刷新，视图渲染期零磁盘 I/O）
-    @ObservationIgnored var cachedSkillsByBot: [String: [String]] = [:]
+    /// 缓存各 Bot 的可用技能列表（全量 reloadFromStore 与打开 @ 菜单时刷新，视图渲染期零磁盘 I/O）
+    var cachedSkillsByBot: [String: [String]] = [:]
 
     var draftsByBot: [String: ComposerDraft] = [:]
     var contextsByBot: [String: ContextEnvelope] = [:]
@@ -389,13 +389,19 @@ final class AppState {
         tasksByBot = grouped
     }
 
+    /// 打开 @ 菜单时重新扫描该 Bot 的技能目录（新加的技能无需重启即可 @ 到）；无变化时不触发重绘
+    func refreshSkills(for bot: Bot) {
+        let skills = store.discoverAvailableSkills(for: bot).filter { !MentionParser.hiddenInternalSkills.contains($0) }
+        if cachedSkillsByBot[bot.id] != skills { cachedSkillsByBot[bot.id] = skills }
+    }
+
     private func rebuildSkillCache() {
         var skillMap: [String: [String]] = [:]
         for bot in bots {
             skillMap[bot.id] = store.discoverAvailableSkills(for: bot)
                 .filter { !MentionParser.hiddenInternalSkills.contains($0) }
         }
-        cachedSkillsByBot = skillMap
+        if cachedSkillsByBot != skillMap { cachedSkillsByBot = skillMap }
     }
 
     func updateFeatureSettings(_ settings: FeatureSettings) {
