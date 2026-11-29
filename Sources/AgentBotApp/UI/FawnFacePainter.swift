@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// 鹿鹿形象的唯一图形定义：小鹿脸头像与头鹿鹿角。App 内头像、Lead 鹿角与应用图标（scripts/app-icon）共用，
+/// 鹿鹿形象的唯一图形定义：大脸头像与头鹿鹿角。App 内头像、Lead 鹿角、应用图标（scripts/app-icon）与菜单栏图标共用，
 /// 只依赖 CoreGraphics。坐标系 y 向下，以头像外接正方形为单位（0~1）
 enum FawnFacePainter {
     /// 毛色（与 BrandTheme.accent 同源，上浅下深）
@@ -19,53 +19,52 @@ enum FawnFacePainter {
     /// 鹿角线宽占头像直径的比例
     static let antlerStrokeRatio: CGFloat = 0.07
 
-    /// 侧脸轮廓：耳朵（从后脑顶部朝后上方伸出的叶形）
-    static func earPath(in rect: CGRect) -> CGPath {
-        let p = unitPoint(in: rect)
-        let ear = CGMutablePath()
-        ear.move(to: p(0.37, 0.39))
-        ear.addQuadCurve(to: p(0.19, 0.17), control: p(0.22, 0.33))
-        ear.addQuadCurve(to: p(0.46, 0.33), control: p(0.38, 0.19))
-        ear.closeSubpath()
-        return ear
+    /// 大脸构图：脸部坐标系原点（占 rect 边长）与歪头角度。脸撑满并被圆形裁切，五官整体偏右上
+    static let faceCenter = CGPoint(x: 0.56, y: 0.56)
+    static let faceTilt: CGFloat = -12
+    /// 以下五官均在脸部坐标系中（单位为 rect 边长，原点为 faceCenter，已按 faceTilt 旋转）
+    /// 额头梅花鹿斑点：一大两小（中心与直径）
+    static let foreheadSpots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = [(-0.04, -0.33, 0.1), (-0.16, -0.27, 0.065), (0.08, -0.25, 0.065)]
+    /// 胶囊眼：两只眼的水平中心、共同的垂直中心与宽高
+    static let eyeCenters: [CGFloat] = [-0.04, 0.2]
+    static let eyeY: CGFloat = -0.06
+    static let eyeSize = CGSize(width: 0.1, height: 0.18)
+    /// 口鼻（被圆裁切的奶白椭圆）与鼻头
+    static let muzzle = CGRect(x: -0.18, y: 0.12, width: 0.5, height: 0.42)
+    static let nose = CGRect(x: 0, y: 0.14, width: 0.15, height: 0.09)
+
+    /// 在脸部坐标系中执行绘制（s 为 rect 边长）
+    static func inFaceSpace(_ ctx: CGContext, rect: CGRect, _ draw: (CGFloat) -> Void) {
+        ctx.saveGState()
+        ctx.translateBy(x: rect.minX + faceCenter.x * rect.width, y: rect.minY + faceCenter.y * rect.width)
+        ctx.rotate(by: faceTilt * .pi / 180)
+        draw(rect.width)
+        ctx.restoreGState()
     }
 
-    /// 侧脸轮廓：头颈（后颈 → 后脑 → 额头 → 鼻梁 → 鼻尖 → 下颌 → 前颈，颈部伸出 rect 底部）
-    static func headPath(in rect: CGRect) -> CGPath {
-        let p = unitPoint(in: rect)
-        let head = CGMutablePath()
-        head.move(to: p(0.24, 1.05))
-        head.addCurve(to: p(0.38, 0.42), control1: p(0.26, 0.8), control2: p(0.3, 0.52))
-        head.addCurve(to: p(0.62, 0.32), control1: p(0.44, 0.34), control2: p(0.53, 0.3))
-        head.addCurve(to: p(0.88, 0.56), control1: p(0.73, 0.35), control2: p(0.82, 0.45))
-        head.addCurve(to: p(0.8, 0.68), control1: p(0.93, 0.63), control2: p(0.88, 0.69))
-        head.addCurve(to: p(0.6, 0.71), control1: p(0.73, 0.68), control2: p(0.66, 0.7))
-        head.addCurve(to: p(0.62, 1.05), control1: p(0.56, 0.8), control2: p(0.58, 0.93))
-        head.closeSubpath()
-        return head
+    static func scaled(_ r: CGRect, _ s: CGFloat) -> CGRect {
+        CGRect(x: r.minX * s, y: r.minY * s, width: r.width * s, height: r.height * s)
     }
 
-    /// 眼睛与鼻尖（中心与宽高，单位坐标）
-    static let eye = CGRect(x: 0.62, y: 0.46, width: 0.075, height: 0.085)
-    static let nose = CGRect(x: 0.85, y: 0.585, width: 0.07, height: 0.06)
-    /// 颈部梅花鹿斑点（一大两小，中心与直径，单位坐标）
-    static let neckSpots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = [(0.4, 0.78, 0.06), (0.48, 0.88, 0.045), (0.36, 0.92, 0.04)]
-
-    /// 单位坐标中心与宽高 → rect 内的实际矩形
-    static func unitRect(_ unit: CGRect, in rect: CGRect) -> CGRect {
-        CGRect(
-            x: rect.minX + (unit.minX - unit.width / 2) * rect.width,
-            y: rect.minY + (unit.minY - unit.height / 2) * rect.width,
-            width: unit.width * rect.width,
-            height: unit.height * rect.width
-        )
+    static func spotRects(_ s: CGFloat) -> [CGRect] {
+        foreheadSpots.map { CGRect(x: ($0.x - $0.d / 2) * s, y: ($0.y - $0.d / 2) * s, width: $0.d * s, height: $0.d * s) }
     }
 
-    private static func unitPoint(in rect: CGRect) -> (CGFloat, CGFloat) -> CGPoint {
-        { x, y in CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.width) }
+    static func eyePaths(_ s: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        for x in eyeCenters {
+            let r = CGRect(x: (x - eyeSize.width / 2) * s, y: (eyeY - eyeSize.height / 2) * s, width: eyeSize.width * s, height: eyeSize.height * s)
+            path.addRoundedRect(in: r, cornerWidth: r.width / 2, cornerHeight: r.width / 2)
+        }
+        return path
     }
 
-    /// 在 rect 内画鹿鹿侧脸：焦糖底上一只朝右的奶白鹿头，一只眼、一个鼻尖、颈部三颗斑点（铺满 rect，由调用方裁成圆形）
+    static func nosePath(_ s: CGFloat) -> CGPath {
+        let r = scaled(nose, s)
+        return CGPath(roundedRect: r, cornerWidth: r.height / 2, cornerHeight: r.height / 2, transform: nil)
+    }
+
+    /// 在 rect 内画鹿鹿大脸：焦糖色整脸撑满、歪头，额头斑点、胶囊眼、右下露出被裁切的奶白口鼻（由调用方裁成圆形）
     static func drawFace(in ctx: CGContext, rect: CGRect) {
         ctx.saveGState()
         ctx.addRect(rect)
@@ -73,18 +72,17 @@ enum FawnFacePainter {
         if let gradient = CGGradient(colorsSpace: nil, colors: [furTop, furBottom] as CFArray, locations: nil) {
             ctx.drawLinearGradient(gradient, start: CGPoint(x: rect.minX, y: rect.minY), end: CGPoint(x: rect.minX, y: rect.maxY), options: [])
         }
-        ctx.setFillColor(cream)
-        ctx.addPath(earPath(in: rect))
-        ctx.addPath(headPath(in: rect))
-        ctx.fillPath()
-
-        ctx.setFillColor(dark)
-        ctx.fillEllipse(in: unitRect(eye, in: rect))
-        ctx.fillEllipse(in: unitRect(nose, in: rect))
-
-        ctx.setFillColor(furBottom)
-        for spot in neckSpots {
-            ctx.fillEllipse(in: unitRect(CGRect(x: spot.x, y: spot.y, width: spot.d, height: spot.d), in: rect))
+        inFaceSpace(ctx, rect: rect) { s in
+            ctx.setFillColor(cream)
+            for spot in spotRects(s) { ctx.fillEllipse(in: spot) }
+            ctx.setFillColor(dark)
+            ctx.addPath(eyePaths(s))
+            ctx.fillPath()
+            ctx.setFillColor(cream)
+            ctx.fillEllipse(in: scaled(muzzle, s))
+            ctx.setFillColor(dark)
+            ctx.addPath(nosePath(s))
+            ctx.fillPath()
         }
         ctx.restoreGState()
     }
