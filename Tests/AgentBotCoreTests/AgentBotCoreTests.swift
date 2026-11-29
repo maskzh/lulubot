@@ -152,11 +152,12 @@ struct AgentBotCoreTests {
         #expect(MentionParser.filter(catalog, query: "rex").map(\.title) == ["rex"])
         #expect(MentionParser.filter(catalog, query: "日程").map(\.referenceName) == ["calendar"])
         #expect(MentionParser.filter(catalog, query: "提醒").map(\.referenceName) == ["reminders"])
-        #expect(MentionParser.filter(catalog, query: "mem").map(\.title) == ["记忆"])
+        #expect(MentionParser.filter(catalog, query: "mem").map(\.referenceName) == ["memory"])
 
-        // 内联 @ 引用解析（支持中文名称、英文标识与去重，忽略邮箱）
+        // 内联 @ 引用解析（支持当前语言名称、英文标识与去重，忽略邮箱）；名称随系统语言变化，从目录里取
+        let title = { (ref: String) in catalog.first { $0.referenceName == ref }?.title ?? ref }
         let extracted = MentionParser.extractMentions(
-            in: "用 @记忆 和 @日历 查一下 test@example.com，再找 @Writer 和 @Writer",
+            in: "用 @\(title("memory")) 和 @\(title("calendar")) 查一下 test@example.com，再找 @Writer 和 @Writer",
             catalog: catalog
         )
         #expect(extracted.map(\.referenceName) == ["memory", "calendar", "Writer"])

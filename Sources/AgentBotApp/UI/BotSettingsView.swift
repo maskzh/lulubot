@@ -9,6 +9,11 @@ struct BotInfoPopover: View {
 
     @State private var nameInput = ""
     @State private var summaryInput = ""
+    /// 正在编辑的资料字段；默认只读，点编辑图标后才出现输入框
+    @State private var editingField: ProfileField?
+    @FocusState private var focusedField: ProfileField?
+
+    private enum ProfileField { case name, summary }
 
     private static let avatarSize: CGFloat = 46
 
@@ -87,22 +92,8 @@ struct BotInfoPopover: View {
 
             // 精简可编辑资料
             VStack(alignment: .leading, spacing: DS.Spacing.xl) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L("名称", "Name"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    TextField(L("Bot 名称", "Bot Name"), text: $nameInput)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(saveProfile)
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L("简介", "Summary"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    TextField(L("添加简介", "Add a summary"), text: $summaryInput)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(saveProfile)
-                }
+                profileRow(.name, label: L("名称", "Name"), placeholder: L("Bot 名称", "Bot Name"), text: $nameInput)
+                profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
                 HStack(spacing: DS.Spacing.md) {
                     Text(L("全局快捷键", "Global Shortcut"))
                         .font(.caption)
@@ -135,11 +126,6 @@ struct BotInfoPopover: View {
                     .controlSize(.mini)
                     .buttonStyle(.bordered)
                     .help(L("开启一段全新话题，保留上方聊天记录与长期记忆 (⌥⌘N)", "Start a fresh topic while keeping chat history and long-term memory (⌥⌘N)"))
-                }
-                if turnCount >= 30 {
-                    Text(L("当前话题已聊了 \(turnCount) 轮，可开启新话题以保持响应轻快。", "This topic has \(turnCount) turns. Start a new topic to keep replies snappy."))
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
                 }
                 infoRow(L("记忆", "Memory"), value: bot.memoryNamespace)
                 HStack(spacing: DS.Spacing.md) {
@@ -229,6 +215,51 @@ struct BotInfoPopover: View {
             }
         }
         .padding(18)
+    }
+
+    /// 资料行：默认只读文本 + 编辑图标，点击后切换为输入框，回车或失焦保存
+    private func profileRow(_ field: ProfileField, label: String, placeholder: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if editingField == field {
+                TextField(placeholder, text: text)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focusedField, equals: field)
+                    .onSubmit(finishEditing)
+                    .onAppear { focusedField = field }
+                    .onChange(of: focusedField) { _, focused in
+                        if focused != field, editingField == field { finishEditing() }
+                    }
+            } else {
+                HStack(spacing: DS.Spacing.sm) {
+                    let value = text.wrappedValue
+                    Text(value.isEmpty ? placeholder : value)
+                        .font(.callout)
+                        .foregroundStyle(value.isEmpty ? .tertiary : .primary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Spacer(minLength: DS.Spacing.xs)
+                    Button {
+                        editingField = field
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(L("编辑\(label)", "Edit \(label)"))
+                    .help(L("编辑\(label)", "Edit \(label)"))
+                }
+            }
+        }
+    }
+
+    private func finishEditing() {
+        saveProfile()
+        editingField = nil
     }
 
     private func infoRow(_ label: String, value: String) -> some View {
