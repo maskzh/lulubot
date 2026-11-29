@@ -57,6 +57,14 @@ public struct TaskReply: Codable, Equatable, Sendable {
         self.isFinal = isFinal
         self.createdAt = createdAt
     }
+
+    /// 升级后仍在运行的旧版 agentbot-mcp 写入的回复没有 isFinal，按进度处理
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        text = try container.decode(String.self, forKey: .text)
+        isFinal = try container.decodeIfPresent(Bool.self, forKey: .isFinal) ?? false
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+    }
 }
 
 /// 任务所在这一轮 Agent 工作的进展（由 herdr 的 turn 计数判定，不依赖 Agent 自己声明结束）
@@ -206,5 +214,30 @@ extension ContextEnvelope {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try? decoder.decode(ContextEnvelope.self, from: data)
+    }
+}
+
+extension DispatchTask {
+    /// 后加的字段缺失时取默认值：升级后旧版进程（如会话里仍在运行的 agentbot-mcp）写入的记录照常可读
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            botId: try c.decode(String.self, forKey: .botId),
+            botName: try c.decode(String.self, forKey: .botName),
+            prompt: try c.decode(String.self, forKey: .prompt),
+            displayPrompt: try c.decodeIfPresent(String.self, forKey: .displayPrompt),
+            segments: try c.decodeIfPresent([MessageSegment].self, forKey: .segments),
+            fromBotId: try c.decodeIfPresent(String.self, forKey: .fromBotId),
+            inboxDirPath: try c.decode(String.self, forKey: .inboxDirPath),
+            createdAt: try c.decode(Date.self, forKey: .createdAt),
+            completedAt: try c.decodeIfPresent(Date.self, forKey: .completedAt),
+            status: try c.decode(DispatchTaskStatus.self, forKey: .status),
+            followUps: try c.decodeIfPresent([TaskFollowUp].self, forKey: .followUps) ?? [],
+            replies: try c.decodeIfPresent([TaskReply].self, forKey: .replies) ?? [],
+            awaitTurnAfter: try c.decodeIfPresent(Int.self, forKey: .awaitTurnAfter),
+            replyReminded: try c.decodeIfPresent(Bool.self, forKey: .replyReminded) ?? false,
+            errorMessage: try c.decodeIfPresent(String.self, forKey: .errorMessage)
+        )
     }
 }

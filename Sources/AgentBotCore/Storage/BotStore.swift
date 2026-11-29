@@ -411,8 +411,9 @@ public final class BotStore: @unchecked Sendable {
         try withLock { try writeJSON(loadQuestions().filter { $0.id != id }, to: questionsFileURL) }
     }
 
+    /// 逐条解码：单条记录损坏只跳过它，不会让整个历史读成空（随后的写入会把历史清空）
     public func loadTasks() -> [DispatchTask] {
-        readJSON([DispatchTask].self, from: tasksFileURL, default: [])
+        readJSON(LossyArray<DispatchTask>.self, from: tasksFileURL, default: LossyArray(elements: [])).elements
             .sorted { $0.createdAt > $1.createdAt }
     }
 
@@ -427,4 +428,29 @@ public final class BotStore: @unchecked Sendable {
             try writeJSON(Array(tasks.prefix(Self.maxPersistedTasks)), to: tasksFileURL)
         }
     }
+}
+
+/// 逐条解码的数组：无法解码的元素被跳过，其余照常返回
+struct LossyArray<Element: Decodable>: Decodable {
+    let elements: [Element]
+
+    init(elements: [Element]) {
+        self.elements = elements
+    }
+
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var elements: [Element] = []
+        while !container.isAtEnd {
+            if let element = try? container.decode(Element.self) {
+                elements.append(element)
+            } else {
+                // 解码失败不会推进游标，用空结构消费掉这一条；连这样也读不了（非对象）时停止，避免死循环
+                guard (try? container.decode(SkippedElement.self)) != nil else { break }
+            }
+        }
+        self.elements = elements
+    }
+
+    private struct SkippedElement: Decodable {}
 }

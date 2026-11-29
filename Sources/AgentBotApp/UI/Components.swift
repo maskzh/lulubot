@@ -255,10 +255,12 @@ struct BotStatusBadge: View {
     private static let minDotSize: CGFloat = 8
     /// 镂空描边占徽标直径的比例（大小头像视觉一致）
     private static let cutoutRatio: CGFloat = 0.16
-    /// 工作中脉冲光环一个周期的时长（秒）
-    private static let pulsePeriod: TimeInterval = 1.6
-    /// 脉冲光环扩散到的最大倍数
-    private static let pulseMaxScale: CGFloat = 2.2
+    /// 工作中呼吸一个周期的时长（秒）
+    private static let breathPeriod: TimeInterval = 1.6
+    /// 呼吸时圆点最暗的不透明度
+    private static let breathMinOpacity: Double = 0.35
+    /// 呼吸时圆点最小的缩放
+    private static let breathMinScale: CGFloat = 0.8
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -284,23 +286,30 @@ struct BotStatusBadge: View {
     }
 
     private var dot: some View {
+        ZStack {
+            Circle().fill(.background)
+            // 工作中：圆点在镂空圈内缓慢呼吸（明暗与大小起伏），不越出徽标范围
+            if state == .working, !reduceMotion {
+                TimelineView(.animation) { context in
+                    let phase = context.date.timeIntervalSinceReferenceDate
+                        .truncatingRemainder(dividingBy: Self.breathPeriod) / Self.breathPeriod
+                    let level = (1 + cos(phase * 2 * .pi)) / 2
+                    innerDot
+                        .scaleEffect(Self.breathMinScale + (1 - Self.breathMinScale) * level)
+                        .opacity(Self.breathMinOpacity + (1 - Self.breathMinOpacity) * level)
+                }
+            } else {
+                innerDot
+            }
+        }
+        .frame(width: dotSize, height: dotSize)
+    }
+
+    /// 镂空圈内的彩色实心圆
+    private var innerDot: some View {
         Circle()
             .fill(state.color)
-            .frame(width: dotSize, height: dotSize)
-            .background {
-                // 工作中：向外扩散并淡出的光环，一眼可见正在干活
-                if state == .working, !reduceMotion {
-                    TimelineView(.animation) { context in
-                        let phase = context.date.timeIntervalSinceReferenceDate
-                            .truncatingRemainder(dividingBy: Self.pulsePeriod) / Self.pulsePeriod
-                        Circle()
-                            .fill(state.color)
-                            .scaleEffect(1 + (Self.pulseMaxScale - 1) * phase)
-                            .opacity(0.55 * (1 - phase))
-                    }
-                }
-            }
-            .overlay(Circle().strokeBorder(.background, lineWidth: dotSize * Self.cutoutRatio))
+            .padding(dotSize * Self.cutoutRatio)
     }
 
     /// 徽标以 bottomTrailing 对齐叠在头像上时，让其圆心落在头像右下 45° 的圆周上
