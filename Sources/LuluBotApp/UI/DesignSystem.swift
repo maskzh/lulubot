@@ -228,7 +228,7 @@ enum DS {
 
 // MARK: - 共享原生视觉组件
 
-/// 顶部柔和渐隐遮罩（主窗口、独立窗口、设置窗口共用，保证滚动内容在顶部玻璃胶囊下方自然隐去）
+/// 顶部柔和渐隐遮罩（设置窗口用；聊天窗口改用系统滚动边缘效果。保证滚动内容在顶部玻璃胶囊下方自然隐去）
 struct TopEdgeFadeOverlay: View {
     var body: some View {
         LinearGradient(
