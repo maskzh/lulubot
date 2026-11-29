@@ -59,3 +59,41 @@ private struct FrostedBackdrop: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
+
+/// 窗口材质分段切换：系统分段控件，选中段用品牌色（SwiftUI 分段 Picker 在 macOS 上不跟随 tint）
+struct WindowMaterialPicker: NSViewRepresentable {
+    @Binding var selection: WindowMaterial
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(
+            labels: WindowMaterial.allCases.map(\.title),
+            trackingMode: .selectOne,
+            target: context.coordinator,
+            action: #selector(Coordinator.changed(_:))
+        )
+        control.selectedSegmentBezelColor = NSColor(BrandTheme.accent)
+        control.segmentDistribution = .fillEqually
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        control.selectedSegment = WindowMaterial.allCases.firstIndex(of: selection) ?? 0
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    final class Coordinator: NSObject {
+        var parent: WindowMaterialPicker
+
+        init(parent: WindowMaterialPicker) {
+            self.parent = parent
+        }
+
+        @objc func changed(_ sender: NSSegmentedControl) {
+            let all = WindowMaterial.allCases
+            guard all.indices.contains(sender.selectedSegment) else { return }
+            parent.selection = all[sender.selectedSegment]
+        }
+    }
+}
