@@ -24,7 +24,6 @@ struct QuickCommandMenuPopover: View {
         case openTerminal(Bot)
         case revealWorkspace(Bot)
         case resetContext(Bot)
-        case windowMaterial(Bot)
         case makeLead(Bot)
         case deleteBot(Bot)
 
@@ -35,17 +34,8 @@ struct QuickCommandMenuPopover: View {
             case .openTerminal(let bot): return "action-terminal-\(bot.id)"
             case .revealWorkspace(let bot): return "action-finder-\(bot.id)"
             case .resetContext(let bot): return "action-reset-\(bot.id)"
-            case .windowMaterial(let bot): return "action-material-\(bot.id)"
             case .makeLead(let bot): return "action-lead-\(bot.id)"
             case .deleteBot(let bot): return "action-delete-\(bot.id)"
-            }
-        }
-
-        /// 是否在前面加分隔线（窗口设置、删除各自成组）
-        var startsGroup: Bool {
-            switch self {
-            case .windowMaterial, .deleteBot: true
-            default: false
             }
         }
     }
@@ -57,9 +47,6 @@ struct QuickCommandMenuPopover: View {
             .revealWorkspace(targetBot),
             .resetContext(targetBot)
         ]
-        if isStandalone {
-            items.append(.windowMaterial(targetBot))
-        }
         if !targetBot.isLead {
             items.append(.makeLead(targetBot))
             items.append(.deleteBot(targetBot))
@@ -69,8 +56,21 @@ struct QuickCommandMenuPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+            // 独立窗口：第一行是窗口材质切换（选择后菜单保持打开，便于对比效果）
+            if isStandalone {
+                WindowMaterialPicker(selection: Binding(
+                    get: { state.windowMaterial(for: targetBot.id) },
+                    set: { state.setWindowMaterial($0, for: targetBot.id) }
+                ))
+                .fixedSize()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, DS.Spacing.xs)
+                Divider()
+                    .padding(.vertical, DS.Spacing.xs)
+                    .padding(.horizontal, DS.Spacing.sm)
+            }
             ForEach(Array(allEntries.enumerated()), id: \.element.id) { index, entry in
-                if entry.startsGroup {
+                if case .deleteBot = entry {
                     Divider()
                         .padding(.vertical, DS.Spacing.xs)
                         .padding(.horizontal, DS.Spacing.sm)
@@ -131,27 +131,6 @@ struct QuickCommandMenuPopover: View {
         case .resetContext:
             actionRow(symbol: "plus.bubble", title: L("开启新话题", "New Topic"), shortcut: "⌥⌘N", primary: primaryStyle, secondary: secondaryStyle)
 
-        case .windowMaterial(let bot):
-            HStack(spacing: DS.Spacing.md) {
-                Image(systemName: "square.2.layers.3d")
-                    .frame(width: 20)
-                    .foregroundStyle(secondaryStyle)
-                Text(L("窗口材质", "Material"))
-                    .font(.body)
-                    .lineLimit(1)
-                Spacer(minLength: DS.Spacing.sm)
-                Picker(L("窗口材质", "Material"), selection: Binding(
-                    get: { state.windowMaterial(for: bot.id) },
-                    set: { state.setWindowMaterial($0, for: bot.id) }
-                )) {
-                    ForEach(WindowMaterial.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-            }
-
         case .makeLead:
             actionRow(symbol: "star", title: L("设为 Lead", "Set as Lead"), shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
 
@@ -205,9 +184,6 @@ struct QuickCommandMenuPopover: View {
         case .resetContext(let bot):
             onClose()
             state.resetBotContext(bot)
-        case .windowMaterial(let bot):
-            // 回车依次切换，菜单保持打开便于对比效果
-            stepWindowMaterial(of: bot, by: 1)
         case .makeLead(let bot):
             onClose()
             state.makeLead(bot)
@@ -233,17 +209,8 @@ struct QuickCommandMenuPopover: View {
             onClose()
             return true
         case .expand, .collapse:
-            // 高亮在窗口材质行时，左右方向键切换材质
-            guard entries.indices.contains(clampedIndex), case .windowMaterial(let bot) = entries[clampedIndex] else { return false }
-            stepWindowMaterial(of: bot, by: nav == .expand ? 1 : -1)
-            return true
+            return false
         }
-    }
-
-    private func stepWindowMaterial(of bot: Bot, by step: Int) {
-        let all = WindowMaterial.allCases
-        guard let index = all.firstIndex(of: state.windowMaterial(for: bot.id)) else { return }
-        state.setWindowMaterial(all[(index + step + all.count) % all.count], for: bot.id)
     }
 }
 

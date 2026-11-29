@@ -100,6 +100,18 @@ enum FawnFacePainter {
         CGPath(ellipseIn: rect, transform: nil)
     }
 
+    /// 奶白脸斑的组成椭圆（超出圆脸的部分由调用方裁掉）
+    static func faceMaskParts(in rect: CGRect) -> [CGPath] {
+        [(0.44, 0.72, 0.86, 0.5), (0.185, 0.45, 0.25, 0.36), (0.61, 0.5, 0.54, 0.44)].map { (cx: CGFloat, cy: CGFloat, w: CGFloat, h: CGFloat) in
+            ellipse(rect, cx, cy, w, h)
+        }
+    }
+
+    /// 鼻头
+    static func nosePath(in rect: CGRect) -> CGPath {
+        ellipse(rect, 0.29, 0.6, 0.155, 0.115)
+    }
+
     /// 两只眼睛（参考稿中靠近鼻子的一只略小）
     static func eyeRects(in rect: CGRect) -> [CGRect] {
         [(0.165, 0.44, 0.16), (0.605, 0.47, 0.2)].map { (cx: CGFloat, cy: CGFloat, d: CGFloat) in
@@ -169,9 +181,7 @@ enum FawnFacePainter {
 
         // 奶白脸斑：双眼周围两片，往下连成口鼻
         ctx.setFillColor(cream)
-        for (cx, cy, w, h) in [(0.44, 0.72, 0.86, 0.5), (0.185, 0.45, 0.25, 0.36), (0.61, 0.5, 0.54, 0.44)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
-            ctx.addPath(ellipse(rect, cx, cy, w, h))
-        }
+        for part in faceMaskParts(in: rect) { ctx.addPath(part) }
         ctx.fillPath()
 
         // 额头梅花鹿斑点（椭圆，顺着头顶弧度散开）
@@ -207,7 +217,7 @@ enum FawnFacePainter {
 
         // 鼻头 + 高光
         ctx.setFillColor(ink)
-        ctx.addPath(ellipse(rect, 0.29, 0.6, 0.155, 0.115))
+        ctx.addPath(nosePath(in: rect))
         ctx.fillPath()
         ctx.setFillColor(noseHighlight)
         ctx.addPath(ellipse(rect, 0.28, 0.578, 0.07, 0.03))
