@@ -73,12 +73,12 @@ private struct HotKeyRecorderControl: View {
     var body: some View {
         HStack(spacing: DS.Spacing.md) {
             if let conflictTarget, !isRecording {
-                Text("与「\(conflictTarget)」冲突")
+                Text(L("与「\(conflictTarget)」冲突", "Conflicts with \"\(conflictTarget)\""))
                     .font(.caption)
                     .foregroundStyle(.red)
                     .lineLimit(1)
             } else if isUnavailable, !isRecording {
-                Text("已被占用")
+                Text(L("已被占用", "In use"))
                     .font(.caption)
                     .foregroundStyle(.red)
             }
@@ -89,7 +89,7 @@ private struct HotKeyRecorderControl: View {
                 } label: {
                     Group {
                         if isRecording {
-                            Text("按下快捷键…")
+                            Text(L("按下快捷键…", "Press shortcut…"))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.primary)
                         } else if let display = currentCombo?.display {
@@ -98,7 +98,7 @@ private struct HotKeyRecorderControl: View {
                                 .tracking(DS.Typography.shortcutTracking)
                                 .foregroundStyle(.primary)
                         } else {
-                            Text("录制快捷键")
+                            Text(L("录制快捷键", "Record Shortcut"))
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
                         }
@@ -118,8 +118,8 @@ private struct HotKeyRecorderControl: View {
                             .symbolRenderingMode(.hierarchical)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("取消录制")
-                    .help("取消录制 (Esc)")
+                    .accessibilityLabel(L("取消录制", "Cancel Recording"))
+                    .help(L("取消录制 (Esc)", "Cancel Recording (Esc)"))
                 } else if currentCombo != nil {
                     Button {
                         conflictTarget = nil
@@ -131,8 +131,8 @@ private struct HotKeyRecorderControl: View {
                             .symbolRenderingMode(.hierarchical)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("取消快捷键")
-                    .help("取消快捷键")
+                    .accessibilityLabel(L("取消快捷键", "Clear Shortcut"))
+                    .help(L("取消快捷键", "Clear Shortcut"))
                 }
             }
             .padding(.horizontal, 9)
@@ -149,7 +149,7 @@ private struct HotKeyRecorderControl: View {
                 lineWidth: isRecording ? DS.Stroke.focus : DS.Stroke.hairline
             )
             .onHover { isHovering = $0 }
-            .help(isRecording ? "按下含 ⌘ / ⌥ / ⌃ 的组合，Esc 取消，⌫ 清空" : "点按录制快捷键")
+            .help(isRecording ? L("按下含 ⌘ / ⌥ / ⌃ 的组合，Esc 取消，⌫ 清空", "Press a combo with ⌘ / ⌥ / ⌃, Esc to cancel, ⌫ to clear") : L("点按录制快捷键", "Click to record shortcut"))
         }
         .onDisappear(perform: stop)
     }

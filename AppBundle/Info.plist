@@ -3,7 +3,14 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>zh_CN</string>
+    <string>zh-Hans</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh-Hans</string>
+        <string>en</string>
+    </array>
+    <key>LSHasLocalizedDisplayName</key>
+    <true/>
     <key>CFBundleExecutable</key>
     <string>AgentBotApp</string>
     <key>CFBundleIdentifier</key>
@@ -13,15 +20,15 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>AgentBot</string>
+    <string>Lulu</string>
     <key>CFBundleDisplayName</key>
-    <string>AgentBot</string>
+    <string>Lulu</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.0</string>
+    <string>0.3.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>LSUIElement</key>
@@ -29,13 +36,13 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>AgentBot 需要与「终端」「备忘录」等系统应用通信，以打开会话并按你的指令读写笔记。</string>
+    <string>Lulu communicates with Terminal and Notes to open sessions and manage notes on your behalf.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>AgentBot 需要访问「日历」，以便 Bot 按你的指令查询与创建日程安排。</string>
+    <string>Lulu accesses Calendar so your Bots can inspect and create calendar events.</string>
     <key>NSRemindersFullAccessUsageDescription</key>
-    <string>AgentBot 需要访问「提醒事项」，以便 Bot 按你的指令查看、新建与完成待办。</string>
+    <string>Lulu accesses Reminders so your Bots can view, create, and complete reminders.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>AgentBot 需要屏幕录制权限以框选截取屏幕区域并进行 OCR 识别。</string>
+    <string>Lulu needs Screen Recording permission to capture selected regions for your Bots.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -44,6 +51,7 @@
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>agentbot</string>
+                <string>lulu</string>
             </array>
         </dict>
     </array>
@@ -53,7 +61,9 @@
             <key>NSMenuItem</key>
             <dict>
                 <key>default</key>
-                <string>发送到 AgentBot</string>
+                <string>Send to Lulu</string>
+                <key>zh-Hans</key>
+                <string>发送到鹿鹿</string>
             </dict>
             <key>NSMessage</key>
             <string>sendTextToAgentBot</string>
@@ -68,7 +78,9 @@
             <key>NSMenuItem</key>
             <dict>
                 <key>default</key>
-                <string>将文件发送到 AgentBot</string>
+                <string>Send Files to Lulu</string>
+                <key>zh-Hans</key>
+                <string>将文件发送到鹿鹿</string>
             </dict>
             <key>NSMessage</key>
             <string>sendFilesToAgentBot</string>

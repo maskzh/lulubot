@@ -10,9 +10,9 @@ public enum MentionCategory: String, CaseIterable, Codable, Sendable, Identifiab
 
     public var title: String {
         switch self {
-        case .tool: return "能力"
-        case .skill: return "技能"
-        case .bot: return "Bot"
+        case .tool: return L("能力", "Tools")
+        case .skill: return L("技能", "Skills")
+        case .bot: return L("Bot", "Bots")
         }
     }
 }
@@ -203,10 +203,10 @@ public enum MentionParser {
                 MentionItem(
                     id: "cap-reminders",
                     category: .tool,
-                    title: "提醒事项",
-                    subtitle: "查看、新建或完成待办",
+                    title: L("提醒事项", "Reminders"),
+                    subtitle: L("查看、新建或完成待办", "View, create, or complete reminders"),
                     symbol: "checklist",
-                    keywords: ["reminders", "todo", "tx", "db", "待办", "提醒"],
+                    keywords: ["reminders", "todo", "tx", "db", "待办", "提醒", "提醒事项"],
                     referenceName: "reminders",
                     agentHint: "使用 Apple 提醒事项工具（reminders_list / reminders_create / reminders_complete）"
                 )
@@ -217,10 +217,10 @@ public enum MentionParser {
                 MentionItem(
                     id: "cap-calendar",
                     category: .tool,
-                    title: "日历",
-                    subtitle: "查询或创建日程安排",
+                    title: L("日历", "Calendar"),
+                    subtitle: L("查询或创建日程安排", "Query or create calendar events"),
                     symbol: "calendar",
-                    keywords: ["calendar", "schedule", "event", "rl", "rc", "日程", "会议"],
+                    keywords: ["calendar", "schedule", "event", "rl", "rc", "日程", "会议", "日历"],
                     referenceName: "calendar",
                     agentHint: "使用 Apple 日历工具（calendar_list_events / calendar_create_event）"
                 )
@@ -231,10 +231,10 @@ public enum MentionParser {
                 MentionItem(
                     id: "cap-notes",
                     category: .tool,
-                    title: "备忘录",
-                    subtitle: "搜索或新建备忘录",
+                    title: L("备忘录", "Notes"),
+                    subtitle: L("搜索或新建备忘录", "Search or create Apple Notes"),
                     symbol: "note.text",
-                    keywords: ["notes", "note", "bwl", "笔记"],
+                    keywords: ["notes", "note", "bwl", "笔记", "备忘录"],
                     referenceName: "notes",
                     agentHint: "使用 Apple 备忘录工具（notes_search / notes_create）"
                 )
@@ -245,10 +245,10 @@ public enum MentionParser {
                 MentionItem(
                     id: "cap-shortcuts",
                     category: .tool,
-                    title: "快捷指令",
-                    subtitle: "列出并运行本机快捷指令",
+                    title: L("快捷指令", "Shortcuts"),
+                    subtitle: L("列出并运行本机快捷指令", "List and run Apple Shortcuts"),
                     symbol: "bolt.horizontal",
-                    keywords: ["shortcuts", "kj", "kjzl", "自动化"],
+                    keywords: ["shortcuts", "kj", "kjzl", "自动化", "快捷指令"],
                     referenceName: "shortcuts",
                     agentHint: "使用 Apple 快捷指令工具（shortcuts_list / shortcuts_run）"
                 )
@@ -258,10 +258,10 @@ public enum MentionParser {
             MentionItem(
                 id: "cap-memory",
                 category: .tool,
-                title: "记忆",
-                subtitle: "检索或写入长期记忆",
+                title: L("记忆", "Memory"),
+                subtitle: L("检索或写入长期记忆", "Search or save long-term memory"),
                 symbol: "brain",
-                keywords: ["memory", "jy", "记住", "回忆"],
+                keywords: ["memory", "jy", "记住", "回忆", "记忆"],
                 referenceName: "memory",
                 agentHint: "使用 memory 工具"
             )
@@ -274,7 +274,7 @@ public enum MentionParser {
                     id: "tool-\(tool)",
                     category: .tool,
                     title: tool,
-                    subtitle: "扩展工具",
+                    subtitle: L("扩展工具", "MCP Tool"),
                     symbol: "wrench.and.screwdriver",
                     keywords: ["tool", "mcp", "工具", tool],
                     referenceName: tool,
@@ -290,7 +290,7 @@ public enum MentionParser {
                     id: "skill-\(skill)",
                     category: .skill,
                     title: skill,
-                    subtitle: "技能",
+                    subtitle: L("技能", "Skill"),
                     symbol: "wand.and.stars",
                     keywords: ["skill", "技能", skill],
                     referenceName: skill,
@@ -305,7 +305,7 @@ public enum MentionParser {
                     id: "bot-\(bot.name)",
                     category: .bot,
                     title: bot.name,
-                    subtitle: bot.summary ?? "请它协作",
+                    subtitle: bot.summary ?? L("请它协作", "Collaborate with this Bot"),
                     symbol: "person.crop.circle",
                     keywords: ["bot", "协作", bot.name],
                     referenceName: bot.name,

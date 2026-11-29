@@ -27,9 +27,9 @@ swift test
 ./scripts/build-app.sh release
 
 # 安装到 /Applications 并启动
-rm -rf /Applications/AgentBot.app
-cp -R dist/AgentBot.app /Applications/AgentBot.app
-open -a /Applications/AgentBot.app
+rm -rf /Applications/AgentBot.app /Applications/Lulu.app
+cp -R dist/Lulu.app /Applications/Lulu.app
+open -a /Applications/Lulu.app
 ```
 
 ## 工程规范与自迭代

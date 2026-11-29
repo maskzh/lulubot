@@ -41,7 +41,7 @@
    - 系统权限列表使用共享 `PermissionRowLabel`（`24×24` 居中容器、`16pt` 统一字号），保持视觉等大与标题严格左对齐。
    - 通知属于 AgentBot 应用级原生能力（`AppNotificationService`），权限统一收口在「系统权限」，不向 Bot MCP 暴露 `system_notify`。
 7. **当前 Bot 快捷键家族（固定最大公约数，不开放自定义）**
-   - `⌥⌘O`：在新窗口 / 主窗口中打开；`⌥⌘T`：在终端中打开会话；`⌥⌘R`：在访达中显示目录；`⌘K`：更多菜单；`⌘U`：添加菜单；`⌘/`：快捷键一览；`⌘,`：应用设置；`⌘L`：聚焦输入框；`⌘.`：停止当前回复。
+   - `⌥⌘O`：在新窗口 / 主窗口中打开；`⌥⌘T`：在终端中打开会话；`⌥⌘R`：在访达中显示目录；`⌥⌘N`：开启新话题；`⌘K`：更多菜单；`⌘U`：添加菜单；`⌘/`：快捷键一览；`⌘,`：应用设置；`⌘L`：聚焦输入框；`⌘.`：停止当前回复。
 
 ---
 
@@ -72,9 +72,9 @@ swift test
 # 3. 安装并重启验证（pkill 与 open 之间务必 sleep 0.5 防止 LaunchServices 误激活退出中进程）
 pkill -x AgentBotApp || true
 sleep 0.5
-rm -rf /Applications/AgentBot.app
-cp -R dist/AgentBot.app /Applications/AgentBot.app
-open -a /Applications/AgentBot.app
+rm -rf /Applications/AgentBot.app /Applications/Lulu.app
+cp -R dist/Lulu.app /Applications/Lulu.app
+open -a /Applications/Lulu.app
 sleep 1
 pgrep -l AgentBotApp
 ```

@@ -80,7 +80,7 @@ struct ChatComposerView: View {
                 } else if state.isCapturingContext || state.isCapturingScreenshot {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
-                        Text(state.isCapturingScreenshot ? "正在框选截图…" : "正在读取选中内容…")
+                        Text(state.isCapturingScreenshot ? L("正在框选截图…", "Capturing screenshot…") : L("正在读取选中内容…", "Reading selection…"))
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -168,8 +168,8 @@ struct ChatComposerView: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
         .onHover { isHoveringAddArea = $0 }
-        .accessibilityLabel(isAddMenuPresented ? "关闭添加菜单" : "添加内容")
-        .help(isAddMenuPresented ? "关闭菜单 (Esc)" : "添加内容 (⌘U)")
+        .accessibilityLabel(isAddMenuPresented ? L("关闭添加菜单", "Close Add Menu") : L("添加内容", "Add Content"))
+        .help(isAddMenuPresented ? L("关闭菜单 (Esc)", "Close Menu (Esc)") : L("添加内容 (⌘U)", "Add Content (⌘U)"))
     }
 
     private func toggleAddMenu() {
@@ -235,7 +235,7 @@ struct ChatComposerView: View {
             ChatComposerTextView(
                 draft: currentDraft,
                 measuredHeight: $textHeight,
-                placeholder: bot.map { "发消息给 \($0.name)" } ?? "请先新建 Bot",
+                placeholder: bot.map { L("发消息给 \($0.name)", "Message \($0.name)") } ?? L("请先新建 Bot", "Create a Bot first"),
                 focusRevision: state.focusRevision(for: bot?.id),
                 isMentionMenuOpen: activeMentionMatch != nil,
                 onSegmentsChanged: { segments in
@@ -281,8 +281,8 @@ struct ChatComposerView: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("停止")
-            .help("停止 (⌘.)")
+            .accessibilityLabel(L("停止", "Stop"))
+            .help(L("停止 (⌘.)", "Stop (⌘.)"))
         } else if canSubmit {
             Button(action: submit) {
                 Image(systemName: "arrow.up")
@@ -293,16 +293,16 @@ struct ChatComposerView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("发送")
-            .help("发送 (↩)")
+            .accessibilityLabel(L("发送", "Send"))
+            .help(L("发送 (↩)", "Send (↩)"))
         } else {
             Image(systemName: "arrow.up")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.primary.opacity(0.28))
                 .frame(width: size, height: size)
                 .background(.primary.opacity(0.08), in: Circle())
-                .accessibilityLabel("发送")
-                .help("发送 (↩)")
+                .accessibilityLabel(L("发送", "Send"))
+                .help(L("发送 (↩)", "Send (↩)"))
         }
     }
 
@@ -374,10 +374,10 @@ private enum AddMenuItem: Int, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .screenshot: return "框选截图"
-        case .chooseFiles: return "选择文件"
-        case .clipboard: return "剪贴板"
-        case .selection: return "选中的文字"
+        case .screenshot: return L("框选截图", "Capture Screenshot")
+        case .chooseFiles: return L("选择文件", "Choose Files")
+        case .clipboard: return L("剪贴板", "Clipboard")
+        case .selection: return L("选中的文字", "Selected Text")
         }
     }
 }
@@ -459,7 +459,7 @@ private struct MentionMenuView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.callout)
                         .foregroundStyle(.tertiary)
-                    Text("没有匹配的能力")
+                    Text(L("没有匹配的能力", "No matching capabilities"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)

@@ -41,14 +41,14 @@ struct BotRail: View {
                         .buttonStyle(.plain)
                         .help(shortcutHelp(for: bot))
                         .contextMenu {
-                            Button("在新窗口中打开", systemImage: "macwindow.badge.plus") { onOpenBotWindow(bot) }
-                            Button("在终端中打开会话", systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                            Button("在访达中显示目录", systemImage: "folder") { revealWorkspace(bot) }
-                            Button("重置上下文", systemImage: "arrow.counterclockwise") { state.resetBotContext(bot) }
+                            Button(L("在新窗口中打开", "Open in New Window"), systemImage: "macwindow.badge.plus") { onOpenBotWindow(bot) }
+                            Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
+                            Button(L("在访达中显示目录", "Reveal in Finder"), systemImage: "folder") { revealWorkspace(bot) }
+                            Button(L("开启新话题", "New Topic"), systemImage: "plus.bubble") { state.resetBotContext(bot) }
                             if !bot.isLead {
-                                Button("设为 Lead", systemImage: "star") { state.makeLead(bot) }
+                                Button(L("设为 Lead", "Set as Lead"), systemImage: "star") { state.makeLead(bot) }
                                 Divider()
-                                Button("删除 Bot", systemImage: "trash", role: .destructive) { onRequestDelete(bot) }
+                                Button(L("删除 Bot", "Delete Bot"), systemImage: "trash", role: .destructive) { onRequestDelete(bot) }
                             }
                         }
                     }
@@ -72,8 +72,8 @@ struct BotRail: View {
                         } action: {
                             onNewBotButtonFrameChange($0)
                         }
-                        .accessibilityLabel(isNewBotMenuPresented ? "关闭新建 Bot 菜单" : "新建 Bot")
-                        .help(isNewBotMenuPresented ? "关闭菜单 (Esc)" : "新建 Bot")
+                        .accessibilityLabel(isNewBotMenuPresented ? L("关闭新建 Bot 菜单", "Close New Bot Menu") : L("新建 Bot", "New Bot"))
+                        .help(isNewBotMenuPresented ? L("关闭菜单 (Esc)", "Close Menu (Esc)") : L("新建 Bot", "New Bot"))
                     }
                     .padding(.top, DS.Spacing.xxs)
                 }
@@ -87,15 +87,15 @@ struct BotRail: View {
             VStack(spacing: DS.Spacing.xs) {
                 RailUtilityButton(
                     symbol: "keyboard",
-                    accessibilityLabel: "快捷键",
-                    help: "快捷键 (⌘/)",
+                    accessibilityLabel: L("快捷键", "Shortcuts"),
+                    help: L("快捷键 (⌘/)", "Shortcuts (⌘/)"),
                     action: onShowShortcuts
                 )
 
                 RailUtilityButton(
                     symbol: "gearshape",
-                    accessibilityLabel: "应用设置",
-                    help: "应用设置 (⌘,)",
+                    accessibilityLabel: L("应用设置", "Settings"),
+                    help: L("应用设置 (⌘,)", "Settings (⌘,)"),
                     action: onOpenSettings
                 )
             }
@@ -179,7 +179,7 @@ struct NewBotAgentPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-            Text("新建 Bot")
+            Text(L("新建 Bot", "New Bot"))
                 .font(DS.Typography.sectionHeader)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, DS.Spacing.lg)
@@ -187,7 +187,7 @@ struct NewBotAgentPopover: View {
                 .padding(.bottom, DS.Spacing.xs)
 
             if agents.isEmpty {
-                Text("未检测到可用 Agent")
+                Text(L("未检测到可用 Agent", "No installed Agents found"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, DS.Spacing.lg)
@@ -257,18 +257,18 @@ struct BotSessionHeader: View {
     private var helpText: String {
         var parts = [agentName, statusText].compactMap { $0 }
         if activeSubagentCount > 0 {
-            parts.append("\(activeSubagentCount) 个子 Agent 运行中")
+            parts.append(L("\(activeSubagentCount) 个子 Agent 运行中", "\(activeSubagentCount) active subagents"))
         }
         return parts.joined(separator: " · ")
     }
 
     private var statusText: String {
         switch status.state {
-        case .working: return status.message ?? "正在处理"
-        case .blocked: return "等待你处理"
-        case .running: return "运行中"
-        case .idle: return "空闲"
-        case .offline: return "未启动"
+        case .working: return status.message ?? L("正在处理", "Working")
+        case .blocked: return L("等待你处理", "Needs Input")
+        case .running: return L("运行中", "Running")
+        case .idle: return L("空闲", "Idle")
+        case .offline: return L("未启动", "Offline")
         }
     }
 }

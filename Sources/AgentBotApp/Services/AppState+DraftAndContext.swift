@@ -216,7 +216,7 @@ extension AppState {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "添加"
+        panel.prompt = L("添加", "Add")
         panel.begin { [weak self] response in
             guard response == .OK, !panel.urls.isEmpty else { return }
             Task { @MainActor [weak self] in
@@ -263,7 +263,7 @@ extension AppState {
             let captured = await captureService.captureSelection(features: features)
             isCapturingContext = false
             if !applyCapturedSelection(captured, for: resolvedBotId) {
-                statusBanner = "未检测到选中内容"
+                statusBanner = L("未检测到选中内容", "No selected content detected")
             }
         }
     }
@@ -290,10 +290,10 @@ extension AppState {
             env.windowTitle = captured.windowTitle
             env.selectedText = text
         }
-        let source = captured.appName.map { "\($0) 选中" } ?? "选中文本"
+        let source = captured.appName.map { L("\($0) 选中", "\($0) Selection") } ?? L("选中文本", "Selected Text")
         let token = InlineToken(
             kind: .selection,
-            title: "\(source) (\(text.count)字)",
+            title: L("\(source) (\(text.count)字)", "\(source) (\(text.count) chars)"),
             symbol: "text.quote",
             detail: String(text.prefix(1200)),
             contextKey: "selection"
@@ -317,7 +317,7 @@ extension AppState {
                 updateContext(for: resolvedBotId) { $0.screenshotTempPath = path }
                 let token = InlineToken(
                     kind: .screenshot,
-                    title: "框选截图",
+                    title: L("框选截图", "Screenshot"),
                     symbol: "crop",
                     detail: path,
                     openPathOrURL: path,
@@ -338,7 +338,7 @@ extension AppState {
             appendAttachments(items, for: botId)
             return true
         case .empty:
-            statusBanner = "剪贴板为空"
+            statusBanner = L("剪贴板为空", "Clipboard is empty")
             return false
         case .failure(let message):
             statusBanner = message

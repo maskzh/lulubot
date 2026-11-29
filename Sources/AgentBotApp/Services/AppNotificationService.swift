@@ -158,7 +158,7 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 botId: bot.id,
                 title: bot.name,
                 subtitle: nil,
-                body: preview.isEmpty ? "已完成回复" : preview,
+                body: preview.isEmpty ? L("已完成回复", "Reply completed") : preview,
                 playSound: playSound
             )
 
@@ -169,8 +169,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 threadIdentifier: thread,
                 botId: bot.id,
                 title: bot.name,
-                subtitle: "任务执行失败",
-                body: preview.isEmpty ? "请打开对话查看详情并重试" : preview,
+                subtitle: L("任务执行失败", "Task Failed"),
+                body: preview.isEmpty ? L("请打开对话查看详情并重试", "Open chat for details and retry") : preview,
                 playSound: playSound
             )
 
@@ -181,18 +181,18 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 threadIdentifier: thread,
                 botId: bot.id,
                 title: bot.name,
-                subtitle: "需要你回答",
-                body: preview.isEmpty ? "有一个待作答的问题" : preview,
+                subtitle: L("需要你回答", "Needs Your Answer"),
+                body: preview.isEmpty ? L("有一个待作答的问题", "Waiting for your answer") : preview,
                 playSound: playSound
             )
 
         case .blocked(let prompt):
             let subtitle: String
             switch prompt?.kind {
-            case .permission: subtitle = "等待批准操作"
-            case .auth: subtitle = "需要登录或授权"
-            case .question: subtitle = "等待你回应"
-            case .unknown, nil: subtitle = "等待你处理"
+            case .permission: subtitle = L("等待批准操作", "Permission Required")
+            case .auth: subtitle = L("需要登录或授权", "Sign-in Required")
+            case .question: subtitle = L("等待你回应", "Waiting for Reply")
+            case .unknown, nil: subtitle = L("等待你处理", "Needs Attention")
             }
             let body = plainPreview(from: prompt?.message ?? "", limit: 140)
             return NotificationPayload(
@@ -201,7 +201,7 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 botId: bot.id,
                 title: bot.name,
                 subtitle: subtitle,
-                body: body.isEmpty ? "请打开对话或终端确认后继续" : body,
+                body: body.isEmpty ? L("请打开对话或终端确认后继续", "Open chat or Terminal to continue") : body,
                 playSound: playSound
             )
 
@@ -212,8 +212,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 threadIdentifier: thread,
                 botId: bot.id,
                 title: bot.name,
-                subtitle: "子 Agent「\(subagentName)」等待处理",
-                body: body.isEmpty ? "请打开对话或终端查看子 Agent 状态" : body,
+                subtitle: L("子 Agent「\(subagentName)」等待处理", "Subagent \"\(subagentName)\" needs attention"),
+                body: body.isEmpty ? L("请打开对话或终端查看子 Agent 状态", "Open chat or Terminal to inspect subagent") : body,
                 playSound: playSound
             )
         }

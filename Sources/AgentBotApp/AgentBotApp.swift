@@ -246,6 +246,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let targetBot = activeBot(for: standaloneBotId) else { return false }
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: targetBot.workspacePath)])
             return true
+        case .newTopic:
+            guard let targetBot = activeBot(for: standaloneBotId) else { return false }
+            appState.resetBotContext(targetBot)
+            return true
         case .focusComposer:
             let targetBotId = standaloneBotId ?? appState.selectedBot?.id
             appState.bumpFocus(for: targetBotId)
@@ -289,9 +293,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// 处理 agentbot:// URL Scheme（如 agentbot://open、agentbot://settings、agentbot://chat?bot=Claude&prompt=...&send=1）
+    /// 处理 lulu:// 与 agentbot:// URL Scheme（如 lulu://open、lulu://settings、lulu://chat?bot=Claude&prompt=...&send=1）
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.scheme?.lowercased() == "agentbot" {
+        for url in urls where url.scheme?.lowercased() == "lulu" || url.scheme?.lowercased() == "agentbot" {
             handleDeepLink(url)
         }
     }
@@ -335,7 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let section { settingsNav.selection = section }
         appState.permissions.refresh()
         settingsWindow.show(
-            title: "设置",
+            title: L("设置", "Settings"),
             rootView: SettingsView(state: appState, navState: settingsNav)
         )
     }

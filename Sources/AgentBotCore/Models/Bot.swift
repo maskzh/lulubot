@@ -28,11 +28,11 @@ public enum BotRuntimeState: String, Codable, Sendable {
 
     public var title: String {
         switch self {
-        case .idle: return "空闲"
-        case .working: return "工作中"
-        case .blocked: return "等待确认"
-        case .running: return "运行中"
-        case .offline: return "未启动"
+        case .idle: return L("空闲", "Idle")
+        case .working: return L("工作中", "Working")
+        case .blocked: return L("等待确认", "Needs Input")
+        case .running: return L("运行中", "Running")
+        case .offline: return L("未启动", "Offline")
         }
     }
 }

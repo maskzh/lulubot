@@ -20,6 +20,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var quickEntryHotKey: HotKeyCombo?
     /// 为 true 时显式取消主窗口全局快捷键（允许用户清空不绑定）
     public var disableQuickEntryHotKey: Bool
+    /// 应用界面语言（跟随系统 / 简体中文 / English）
+    public var language: AppLanguage
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -32,7 +34,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableShortcuts: Bool = true,
         enableSystemControl: Bool = true,
         quickEntryHotKey: HotKeyCombo? = nil,
-        disableQuickEntryHotKey: Bool = false
+        disableQuickEntryHotKey: Bool = false,
+        language: AppLanguage = .system
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableClipboardFallback = enableClipboardFallback
@@ -45,6 +48,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.enableSystemControl = enableSystemControl
         self.quickEntryHotKey = quickEntryHotKey
         self.disableQuickEntryHotKey = disableQuickEntryHotKey
+        self.language = language
     }
 
     public init(from decoder: Decoder) throws {
@@ -60,6 +64,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableSystemControl = try c.decodeIfPresent(Bool.self, forKey: .enableSystemControl) ?? true
         quickEntryHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .quickEntryHotKey)
         disableQuickEntryHotKey = try c.decodeIfPresent(Bool.self, forKey: .disableQuickEntryHotKey) ?? false
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
     }
 }
 
@@ -74,19 +79,19 @@ public enum SystemPermission: String, CaseIterable, Sendable, Identifiable {
 
     public var title: String {
         switch self {
-        case .accessibility: return "辅助功能"
-        case .screenRecording: return "屏幕录制"
-        case .reminders: return "提醒事项"
-        case .calendars: return "日历"
+        case .accessibility: return L("辅助功能", "Accessibility")
+        case .screenRecording: return L("屏幕录制", "Screen Recording")
+        case .reminders: return L("提醒事项", "Reminders")
+        case .calendars: return L("日历", "Calendar")
         }
     }
 
     public var purpose: String {
         switch self {
-        case .accessibility: return "读取当前前台 App 选中的文字"
-        case .screenRecording: return "框选屏幕截图交给 Agent"
-        case .reminders: return "查看、新建与完成 Apple 提醒事项"
-        case .calendars: return "查询与创建 Apple 日历日程"
+        case .accessibility: return L("读取当前前台 App 选中的文字", "Read selected text from the frontmost app")
+        case .screenRecording: return L("框选屏幕截图交给 Agent", "Capture screen regions for your Bots")
+        case .reminders: return L("查看、新建与完成 Apple 提醒事项", "View, create, and complete Apple Reminders")
+        case .calendars: return L("查询与创建 Apple 日历日程", "Query and create Apple Calendar events")
         }
     }
 
@@ -186,10 +191,10 @@ public struct EffectiveFeatures: Equatable, Sendable {
             return FeatureStatus(isAvailable: true, isActive: toggle)
         }
 
-        let axReason = "未授予「辅助功能」权限"
-        let screenReason = "未授予「屏幕录制」权限"
-        let remindersReason = "未授予「提醒事项」权限（首次使用时可按需授权）"
-        let calendarReason = "未授予「日历」权限（首次使用时可按需授权）"
+        let axReason = L("未授予「辅助功能」权限", "Accessibility permission not granted")
+        let screenReason = L("未授予「屏幕录制」权限", "Screen Recording permission not granted")
+        let remindersReason = L("未授予「提醒事项」权限（首次使用时可按需授权）", "Reminders permission not granted (requested on first use)")
+        let calendarReason = L("未授予「日历」权限（首次使用时可按需授权）", "Calendar permission not granted (requested on first use)")
 
         return EffectiveFeatures(
             selectionCapture: gate(settings.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),

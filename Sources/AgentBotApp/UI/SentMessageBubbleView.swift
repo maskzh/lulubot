@@ -7,6 +7,7 @@ struct UserMessageView: View, Equatable {
     let prompt: String
     let segments: [MessageSegment]?
     let date: Date
+    var language: ResolvedLanguage = L10n.resolved
     var onMissingFile: (String) -> Void = { _ in }
 
     static let bubbleRadius: CGFloat = DS.Radius.bubble
@@ -16,6 +17,7 @@ struct UserMessageView: View, Equatable {
         lhs.prompt == rhs.prompt
             && lhs.segments == rhs.segments
             && lhs.date == rhs.date
+            && lhs.language == rhs.language
     }
 
     private var effectiveSegments: [MessageSegment] {
@@ -34,9 +36,9 @@ struct UserMessageView: View, Equatable {
                     in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
                 )
                 .hairlineBorder(cornerRadius: Self.bubbleRadius, color: BrandTheme.userBubbleBorder)
-                .help(date.formatted(date: .abbreviated, time: .shortened))
+                .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
                 .contextMenu {
-                    Button("拷贝", systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
+                    Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
                 }
                 .padding(.leading, Self.leadingInset)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -162,25 +164,25 @@ private struct SentInlinePillView: View {
             }
         }
         .onHover { isHoveringPill = $0 }
-        .help(rawURL != nil && !isReachableURL ? "原文件已移动或删除" : (token.detail ?? token.title))
+        .help(rawURL != nil && !isReachableURL ? L("原文件已移动或删除", "Original file was moved or deleted") : (token.detail ?? token.title))
         .contextMenu {
             if let url = rawURL {
                 if url.isFileURL, isReachableURL {
-                    Button("快速查看", systemImage: "eye") {
+                    Button(L("快速查看", "Quick Look"), systemImage: "eye") {
                         QuickLookPresenter.shared.preview(url: url)
                     }
-                    Button("在默认应用中打开", systemImage: "arrow.up.forward.square") {
+                    Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") {
                         NSWorkspace.shared.open(url)
                     }
-                    Button("在访达中显示", systemImage: "folder") {
+                    Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                     }
                 } else if !url.isFileURL {
-                    Button("在浏览器中打开", systemImage: "safari") {
+                    Button(L("在浏览器中打开", "Open in Browser"), systemImage: "safari") {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                Button("拷贝路径", systemImage: "doc.on.doc") {
+                Button(L("拷贝路径", "Copy Path"), systemImage: "doc.on.doc") {
                     copyToPasteboard(url.isFileURL ? url.path : url.absoluteString)
                 }
             }

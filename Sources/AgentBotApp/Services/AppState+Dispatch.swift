@@ -27,7 +27,7 @@ extension AppState {
             knownPendingQuestionIds = Set(questions.filter { $0.answers == nil }.map(\.id))
             notifications.clearNotifications(for: question.botId)
         } catch {
-            statusBanner = "提交失败：\(error.localizedDescription)"
+            statusBanner = L("提交失败：\(error.localizedDescription)", "Submit failed: \(error.localizedDescription)")
         }
     }
 
@@ -47,7 +47,7 @@ extension AppState {
             try runtime.answer(bot: bot, text: trimmed)
             notifications.clearNotifications(for: bot.id)
         } catch {
-            statusBanner = "发送失败：\(error.localizedDescription)"
+            statusBanner = L("发送失败：\(error.localizedDescription)", "Send failed: \(error.localizedDescription)")
         }
         Task { await refreshBotStates(terminalName: bot.herdrSessionName) }
     }
@@ -63,14 +63,14 @@ extension AppState {
 
     func dispatchDraft(for targetBot: Bot? = nil) {
         guard let bot = targetBot ?? selectedBot else {
-            statusBanner = "请先创建一个 Bot"
+            statusBanner = L("请先创建一个 Bot", "Create a Bot first")
             return
         }
         let currentDraft = draft(for: bot.id)
         let trimmed = Self.trimmedSegments(currentDraft.segments)
         let envelope = contextEnvelope(for: bot.id)
         guard trimmed.hasContent || envelope.hasPayload else {
-            statusBanner = "请输入指令或附加内容"
+            statusBanner = L("请输入指令或附加内容", "Enter a message or attach content")
             return
         }
 
@@ -132,7 +132,7 @@ extension AppState {
             deliver(task: task, to: bot)
         } catch {
             isDispatching = false
-            statusBanner = "投递失败：\(error.localizedDescription)"
+            statusBanner = L("投递失败：\(error.localizedDescription)", "Delivery failed: \(error.localizedDescription)")
         }
     }
 
@@ -217,7 +217,7 @@ extension AppState {
             )
             deliver(task: forwarded, to: requester)
         } catch {
-            statusBanner = "转交「\(task.botName)」的回复失败：\(error.localizedDescription)"
+            statusBanner = L("转交「\(task.botName)」的回复失败：\(error.localizedDescription)", "Failed to forward reply from \"\(task.botName)\": \(error.localizedDescription)")
         }
     }
 
@@ -250,6 +250,10 @@ extension AppState {
 
 struct TaskTimeoutError: LocalizedError {
     var errorDescription: String? {
-        "等待结果超过 \(Int(ResultWatcher.resultTimeoutSeconds / 60)) 分钟，任务已标记为失败（可打开终端查看会话）"
+        let mins = Int(ResultWatcher.resultTimeoutSeconds / 60)
+        return L(
+            "等待结果超过 \(mins) 分钟，任务已标记为失败（可打开终端查看会话）",
+            "Timed out after \(mins) minutes waiting for a reply (open Terminal to inspect session)"
+        )
     }
 }

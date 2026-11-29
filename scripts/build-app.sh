@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="AgentBot"
+APP_NAME="Lulu"
 APP_BUNDLE="${ROOT_DIR}/dist/${APP_NAME}.app"
 CONFIG="${1:-release}"
 
@@ -21,6 +21,9 @@ cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/AgentBotApp"
 cp "${BIN_DIR}/agentbot-mcp" "${APP_BUNDLE}/Contents/MacOS/agentbot-mcp"
 cp "${ROOT_DIR}/AppBundle/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 cp "${ROOT_DIR}/AppBundle/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+# 本地化资源（让 Finder / Dock / Spotlight / 权限面板在中文系统显示「鹿鹿」、英文系统显示「Lulu」）
+cp -R "${ROOT_DIR}/AppBundle/Localization/zh-Hans.lproj" "${APP_BUNDLE}/Contents/Resources/"
+cp -R "${ROOT_DIR}/AppBundle/Localization/en.lproj" "${APP_BUNDLE}/Contents/Resources/"
 
 # 内置 herdr-core：保留 Herdr 官方签名，许可证随包附带
 HC_DIR="$("${ROOT_DIR}/scripts/fetch-herdr-core.sh")"

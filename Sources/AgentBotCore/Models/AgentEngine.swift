@@ -13,9 +13,9 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
 
     public var title: String {
         switch self {
-        case .claudeCode: return "Claude Code 兼容"
-        case .codex: return "Codex 兼容"
-        case .agy: return "Antigravity 兼容"
+        case .claudeCode: return L("Claude Code 兼容", "Claude Code Compatible")
+        case .codex: return L("Codex 兼容", "Codex Compatible")
+        case .agy: return L("Antigravity 兼容", "Antigravity Compatible")
         }
     }
 
