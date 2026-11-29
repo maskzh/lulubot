@@ -2,43 +2,43 @@
 import PackageDescription
 
 let package = Package(
-    name: "AgentBot",
+    name: "LuluBot",
     platforms: [
         .macOS(.v26)
     ],
     products: [
         .library(
-            name: "AgentBotCore",
-            targets: ["AgentBotCore"]
+            name: "LuluBotCore",
+            targets: ["LuluBotCore"]
         ),
         .executable(
-            name: "AgentBotApp",
-            targets: ["AgentBotApp"]
+            name: "LuluBotApp",
+            targets: ["LuluBotApp"]
         ),
         .executable(
-            name: "agentbot-mcp",
-            targets: ["AgentBotMCP"]
+            name: "lulubot-mcp",
+            targets: ["LuluBotMCP"]
         )
     ],
     targets: [
         .target(
-            name: "AgentBotCore",
-            path: "Sources/AgentBotCore"
+            name: "LuluBotCore",
+            path: "Sources/LuluBotCore"
         ),
         .executableTarget(
-            name: "AgentBotApp",
-            dependencies: ["AgentBotCore"],
-            path: "Sources/AgentBotApp"
+            name: "LuluBotApp",
+            dependencies: ["LuluBotCore"],
+            path: "Sources/LuluBotApp"
         ),
         .executableTarget(
-            name: "AgentBotMCP",
-            dependencies: ["AgentBotCore"],
-            path: "Sources/AgentBotMCP"
+            name: "LuluBotMCP",
+            dependencies: ["LuluBotCore"],
+            path: "Sources/LuluBotMCP"
         ),
         .testTarget(
-            name: "AgentBotCoreTests",
-            dependencies: ["AgentBotCore"],
-            path: "Tests/AgentBotCoreTests"
+            name: "LuluBotCoreTests",
+            dependencies: ["LuluBotCore"],
+            path: "Tests/LuluBotCoreTests"
         )
     ]
 )

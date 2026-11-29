@@ -1,0 +1,499 @@
+import Foundation
+
+/// 管理 ~/.lulubot 下的 Bot 配置、共享 MCP/Skills、任务收件箱与统一原子 JSON 持久化
+public final class BotStore: @unchecked Sendable {
+    private static let defaultRootFolderName = ".lulubot"
+    public static let builtinInboxSkillName = "lulubot-inbox"
+    private static let maxPersistedTasks = 200
+    /// 自定义数据目录的环境变量
+    public static let homeEnvName = "LULUBOT_HOME"
+    /// 跨进程（App 与 lulubot-mcp）数据变更通知
+    public static let changedNotificationName = "com.maskzh.LuluBot.storeChanged"
+
+    public let rootURL: URL
+    public let botsFileURL: URL
+    public let agentsFileURL: URL
+    /// lulubot-mcp 与 App 并发读改写时使用的文件锁
+    private let lockFileURL: URL
+    /// 所有 Bot 共享的 memory 数据库
+    public let memoryDatabaseURL: URL
+    /// ai-memory 使用的独立 HOME（不读取用户自己的 ai-memory 配置）
+    public let memoryHomeURL: URL
+    /// Bot 图片头像目录
+    public let avatarsDirURL: URL
+    public let tasksFileURL: URL
+    /// 待作答的 ask_user 问卷
+    public let questionsFileURL: URL
+    public let featureSettingsFileURL: URL
+    public let sharedDirURL: URL
+    public let sharedMCPsFileURL: URL
+    public let sharedSkillsDirURL: URL
+    public let botsDataDirURL: URL
+
+    private let fileManager: FileManager
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
+
+    public init(rootURL: URL? = nil, fileManager: FileManager = .default) {
+        self.fileManager = fileManager
+        // LULUBOT_HOME 用于开发验收时隔离真实数据
+        let envRoot = ProcessInfo.processInfo.environment[Self.homeEnvName].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let resolvedRoot = rootURL
+            ?? envRoot
+            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(Self.defaultRootFolderName, isDirectory: true)
+        self.rootURL = resolvedRoot
+        self.botsFileURL = resolvedRoot.appendingPathComponent("bots.json")
+        self.agentsFileURL = resolvedRoot.appendingPathComponent("agents.json")
+        self.lockFileURL = resolvedRoot.appendingPathComponent(".lock")
+        self.memoryDatabaseURL = resolvedRoot.appendingPathComponent("memory.db")
+        self.memoryHomeURL = resolvedRoot.appendingPathComponent("memory-home", isDirectory: true)
+        self.avatarsDirURL = resolvedRoot.appendingPathComponent("avatars", isDirectory: true)
+        self.tasksFileURL = resolvedRoot.appendingPathComponent("tasks.json")
+        self.questionsFileURL = resolvedRoot.appendingPathComponent("questions.json")
+        self.featureSettingsFileURL = resolvedRoot.appendingPathComponent("features.json")
+        self.sharedDirURL = resolvedRoot.appendingPathComponent("shared", isDirectory: true)
+        self.sharedMCPsFileURL = sharedDirURL.appendingPathComponent("mcps.json")
+        self.sharedSkillsDirURL = sharedDirURL.appendingPathComponent("skills", isDirectory: true)
+        self.botsDataDirURL = resolvedRoot.appendingPathComponent("bots", isDirectory: true)
+
+        self.encoder = JSONEncoder()
+        self.encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        self.encoder.dateEncodingStrategy = .iso8601
+
+        self.decoder = JSONDecoder()
+        self.decoder.dateDecodingStrategy = .iso8601
+    }
+
+    // MARK: - 通用 JSON 原子读写
+
+    private func readJSON<T: Decodable>(_ type: T.Type, from url: URL, default defaultValue: T) -> T {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? decoder.decode(T.self, from: data) else {
+            return defaultValue
+        }
+        return decoded
+    }
+
+    private func writeJSON<T: Encodable>(_ value: T, to url: URL) throws {
+        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try encoder.encode(value)
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// 在跨进程排他锁内执行读改写，避免 App 与 lulubot-mcp 互相覆盖
+    private func withLock<T>(_ body: () throws -> T) throws -> T {
+        try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        let fd = open(lockFileURL.path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return try body() }
+        defer { close(fd) }
+        flock(fd, LOCK_EX)
+        defer { flock(fd, LOCK_UN) }
+        return try body()
+    }
+
+    /// 通知其他进程数据已变化
+    public static func postChanged() {
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name(changedNotificationName), object: nil, userInfo: nil, deliverImmediately: true
+        )
+    }
+
+    /// 确保基础目录结构与默认共享能力已初始化
+    public func bootstrap() throws {
+        for dir in [rootURL, sharedDirURL, sharedSkillsDirURL, botsDataDirURL] {
+            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        let builtinSkillDir = sharedSkillsDirURL.appendingPathComponent(Self.builtinInboxSkillName, isDirectory: true)
+        let builtinSkillFile = builtinSkillDir.appendingPathComponent("SKILL.md")
+        if !fileManager.fileExists(atPath: builtinSkillFile.path) {
+            try fileManager.createDirectory(at: builtinSkillDir, withIntermediateDirectories: true)
+            let skillContent = """
+            ---
+            name: lulubot-inbox
+            description: 处理来自 LuluBot 系统入口投递的上下文信封并回写最终结果
+            ---
+
+            当你收到以 `[lulubot-inbox task=<id>]` 开头的消息时：
+            1. 若消息包含 `(context: inbox/<id>)`，读取该目录下的 `context.json` 获取前台 App、窗口标题、选中文本与附件列表；同目录如有 `screenshot.png` 一并查看。未包含则无额外上下文。
+            2. 完成处理后，必须调用 lulubot MCP 的 `reply` 工具（传入 `task_id`）回传面向用户的最终简明结论（纯 Markdown，不包含过程日志）。
+            """
+            try skillContent.write(to: builtinSkillFile, atomically: true, encoding: .utf8)
+        }
+    }
+
+    // MARK: - Bot 与外部 Agent
+
+    public func loadBots() -> [Bot] {
+        readJSON([Bot].self, from: botsFileURL, default: [])
+    }
+
+    public func saveBots(_ bots: [Bot]) throws {
+        try withLock { try writeJSON(bots, to: botsFileURL) }
+    }
+
+    public func upsertBot(_ bot: Bot) throws {
+        try withLock {
+            var bots = loadBots()
+            if let idx = bots.firstIndex(where: { $0.id == bot.id }) {
+                bots[idx] = bot
+            } else {
+                bots.append(bot)
+            }
+            try writeJSON(bots, to: botsFileURL)
+        }
+    }
+
+    public func deleteBot(id: String) throws {
+        try withLock { try writeJSON(loadBots().filter { $0.id != id }, to: botsFileURL) }
+    }
+
+    /// 按给定顺序与置顶集合重排 Bot：置顶的排在前面，各自保持给定顺序；未列出的 Bot 按原顺序留在末尾
+    public func arrangeBots(order: [String], pinned: Set<String>) throws {
+        try withLock {
+            let bots = loadBots()
+            let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            let arranged = bots.enumerated()
+                .map { index, bot -> (Int, Bot) in
+                    var updated = bot
+                    updated.isPinned = pinned.contains(bot.id)
+                    return (rank[bot.id] ?? order.count + index, updated)
+                }
+                .sorted { ($0.1.isPinned ? 0 : 1, $0.0) < ($1.1.isPinned ? 0 : 1, $1.0) }
+                .map(\.1)
+            try writeJSON(arranged, to: botsFileURL)
+        }
+    }
+
+    /// 指定唯一的 lead（其余 Bot 取消 lead）
+    public func setLead(botId: String) throws {
+        try withLock {
+            let bots = loadBots().map { bot -> Bot in
+                var updated = bot
+                updated.isLead = bot.id == botId
+                return updated
+            }
+            try writeJSON(bots, to: botsFileURL)
+        }
+    }
+
+    /// 没有 lead 时让最早创建的 Bot 成为 lead
+    @discardableResult
+    public func ensureLead() throws -> Bool {
+        let bots = loadBots()
+        guard !bots.isEmpty, !bots.contains(where: \.isLead),
+              let oldest = bots.min(by: { $0.createdAt < $1.createdAt }) else { return false }
+        try setLead(botId: oldest.id)
+        return true
+    }
+
+    /// 外部 Agent 列表：内置 + 用户添加；同 id 时用户配置覆盖内置
+    public func loadAgents() -> [ExternalAgent] {
+        let custom = readJSON([ExternalAgent].self, from: agentsFileURL, default: [])
+        let customIds = Set(custom.map(\.id))
+        return ExternalAgent.builtins.filter { !customIds.contains($0.id) }
+            + custom.sorted { ($0.isBuiltin ? 0 : 1, $0.name) < ($1.isBuiltin ? 0 : 1, $1.name) }
+    }
+
+    /// 只持久化与内置不同的配置
+    public func saveAgents(_ agents: [ExternalAgent]) throws {
+        let changed = agents.filter { agent in !ExternalAgent.builtins.contains(agent) }
+        try withLock { try writeJSON(changed, to: agentsFileURL) }
+    }
+
+    public func agent(for bot: Bot) -> ExternalAgent? {
+        loadAgents().first { $0.id == bot.agentId }
+    }
+
+    // MARK: - 共享 MCP、Skills 与设置持久化
+
+    public func loadSharedMCPs() -> [SharedMCPServer] {
+        readJSON([SharedMCPServer].self, from: sharedMCPsFileURL, default: [])
+    }
+
+    public func saveSharedMCPs(_ servers: [SharedMCPServer]) throws {
+        try writeJSON(servers, to: sharedMCPsFileURL)
+    }
+
+    public func loadFeatureSettings() -> FeatureSettings {
+        readJSON(FeatureSettings.self, from: featureSettingsFileURL, default: FeatureSettings())
+    }
+
+    public func saveFeatureSettings(_ settings: FeatureSettings) throws {
+        try writeJSON(settings, to: featureSettingsFileURL)
+    }
+
+    public func listSharedSkills() -> [String] {
+        listSubdirectories(in: sharedSkillsDirURL)
+    }
+
+    /// 用户级 Skills 目录：Claude Code 读取其配置目录（可配置，默认 ~/.claude）下的 skills，其余 Agent 读取 ~/.agents/skills
+    public static func userSkillsDir(for agent: ExternalAgent?) -> URL {
+        if let agent, agent.integration == .claudeCode {
+            return URL(fileURLWithPath: agent.resolvedConfigDir, isDirectory: true).appendingPathComponent("skills", isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agents/skills", isDirectory: true)
+    }
+
+    /// 聚合用户级、LuluBot 共享与当前 Bot 工作区下的可用 Skills（只列出该 Bot 的 Agent 实际能加载的目录）
+    public func discoverAvailableSkills(for bot: Bot?) -> [String] {
+        let agent = bot.flatMap(agent(for:))
+        var dirs: [URL] = [Self.userSkillsDir(for: agent), sharedSkillsDirURL]
+        if let bot, let agent {
+            dirs.append(
+                URL(fileURLWithPath: bot.workspacePath, isDirectory: true)
+                    .appendingPathComponent(agent.integration.skillsRelativePath, isDirectory: true)
+            )
+        }
+        return Array(Set(dirs.flatMap(listSubdirectories))).sorted()
+    }
+
+    private func listSubdirectories(in directory: URL) -> [String] {
+        guard let items = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        return items
+            .filter {
+                var isDir: ObjCBool = false
+                return fileManager.fileExists(atPath: $0.path, isDirectory: &isDir) && isDir.boolValue
+            }
+            .map(\.lastPathComponent)
+            .sorted()
+    }
+
+    // MARK: - 收件箱 Context Bundle 与任务历史
+
+    public func writeInboxBundle(
+        for bot: Bot,
+        prompt: String,
+        displayPrompt: String? = nil,
+        segments: [MessageSegment]? = nil,
+        fromBotId: String? = nil,
+        context: ContextEnvelope
+    ) throws -> DispatchTask {
+        let taskId = DispatchTask.makeTaskId()
+        let (inboxDir, persistedSegments) = try writeInbox(id: taskId, for: bot, prompt: prompt, segments: segments, context: context)
+        let task = DispatchTask(
+            id: taskId,
+            botId: bot.id,
+            botName: bot.name,
+            prompt: prompt,
+            displayPrompt: displayPrompt,
+            segments: persistedSegments,
+            fromBotId: fromBotId,
+            inboxDirPath: inboxDir.path,
+            status: .queued
+        )
+        try upsertTask(task)
+        return task
+    }
+
+    /// 给进行中的任务追加一条用户补充（自带上下文单独归档到 inbox/<补充 id>）
+    public func appendFollowUp(
+        toTask taskId: String,
+        for bot: Bot,
+        prompt: String,
+        displayPrompt: String? = nil,
+        segments: [MessageSegment]? = nil,
+        context: ContextEnvelope
+    ) throws -> (DispatchTask, TaskFollowUp) {
+        let followUpId = DispatchTask.makeTaskId()
+        let (inboxDir, persistedSegments) = try writeInbox(id: followUpId, for: bot, prompt: prompt, segments: segments, context: context)
+        let followUp = TaskFollowUp(
+            id: followUpId,
+            prompt: prompt,
+            displayPrompt: displayPrompt,
+            segments: persistedSegments,
+            inboxDirPath: inboxDir.path
+        )
+        guard let task = try updateTask(id: taskId, { $0.followUps.append(followUp) }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return (task, followUp)
+    }
+
+    /// 写入任务的回复（MCP 进程调用；与 App 的状态更新共用跨进程锁，互不覆盖）。已有回复时不覆盖，返回 false
+    @discardableResult
+    public func setReply(toTask taskId: String, text: String) throws -> Bool {
+        var didSet = false
+        try updateTask(id: taskId) { task in
+            guard task.reply == nil else { return }
+            task.reply = TaskReply(text: text)
+            didSet = true
+        }
+        return didSet
+    }
+
+    /// 追加一步过程动作（与上一步相同时不重复记录，超出上限丢弃最早的）
+    public func appendStep(toTask taskId: String, text: String) throws {
+        try updateTask(id: taskId) { task in
+            guard task.steps.last?.text != text else { return }
+            task.steps.append(TaskStep(text: text))
+            if task.steps.count > DispatchTask.maxSteps {
+                task.steps.removeFirst(task.steps.count - DispatchTask.maxSteps)
+            }
+        }
+    }
+
+    /// 在锁内读取最新记录再修改，避免拿旧副本整条写回覆盖其他进程刚写入的内容
+    @discardableResult
+    public func updateTask(id: String, _ mutate: (inout DispatchTask) -> Void) throws -> DispatchTask? {
+        try withLock {
+            var tasks = loadTasks()
+            guard let idx = tasks.firstIndex(where: { $0.id == id }) else { return nil }
+            mutate(&tasks[idx])
+            try writeJSON(Array(tasks.prefix(Self.maxPersistedTasks)), to: tasksFileURL)
+            return tasks[idx]
+        }
+    }
+
+    /// 归档一条消息的上下文（截图、附件、prompt）到 inbox/<id>，返回目录与重映射到持久路径的消息片段
+    private func writeInbox(
+        id: String,
+        for bot: Bot,
+        prompt: String,
+        segments: [MessageSegment]?,
+        context: ContextEnvelope
+    ) throws -> (URL, [MessageSegment]?) {
+        let inboxDir = URL(fileURLWithPath: bot.workspacePath, isDirectory: true)
+            .appendingPathComponent("inbox/\(id)", isDirectory: true)
+        try fileManager.createDirectory(at: inboxDir, withIntermediateDirectories: true)
+
+        var persistedContext = context
+        var persistedPathsByKey: [String: String] = [:]
+
+        if let screenshotPath = context.screenshotTempPath,
+           fileManager.fileExists(atPath: screenshotPath) {
+            let dest = inboxDir.appendingPathComponent("screenshot.png")
+            try replaceItem(at: dest, copyingFrom: URL(fileURLWithPath: screenshotPath))
+            persistedContext.screenshotTempPath = dest.path
+            persistedPathsByKey["screenshot"] = dest.path
+        }
+
+        if !context.attachments.isEmpty {
+            let attachmentsDir = inboxDir.appendingPathComponent("attachments", isDirectory: true)
+            let maxArchiveBytes: Int64 = 50 * 1024 * 1024
+            persistedContext.attachments = try context.attachments.map { item in
+                let shouldArchive: Bool = {
+                    guard item.kind != .url, fileManager.fileExists(atPath: item.pathOrURL) else { return false }
+                    if item.isTemporary { return true }
+                    // 图片（如桌面截屏）同步归档副本到 inbox，避免原文件移走或删除后历史对话无法预览
+                    guard item.kind == .image else { return false }
+                    let size = (try? fileManager.attributesOfItem(atPath: item.pathOrURL)[.size] as? Int64) ?? 0
+                    return size > 0 && size <= maxArchiveBytes
+                }()
+                guard shouldArchive else {
+                    persistedPathsByKey[item.id] = item.pathOrURL
+                    return item
+                }
+                try fileManager.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+                let sourceURL = URL(fileURLWithPath: item.pathOrURL)
+                let originalName = sourceURL.lastPathComponent
+                let fallbackExt = sourceURL.pathExtension
+                let preferredName = originalName.isEmpty
+                    ? (fallbackExt.isEmpty ? item.id : "\(item.id).\(fallbackExt)")
+                    : originalName
+                var dest = attachmentsDir.appendingPathComponent(preferredName)
+                if fileManager.fileExists(atPath: dest.path) {
+                    dest = attachmentsDir.appendingPathComponent("\(item.id)-\(preferredName)")
+                }
+                try replaceItem(at: dest, copyingFrom: sourceURL)
+                var copied = item
+                copied.pathOrURL = dest.path
+                copied.isTemporary = false
+                persistedPathsByKey[item.id] = dest.path
+                return copied
+            }
+        }
+
+        // 将临时路径重映射为 inbox 持久路径，确保历史气泡里的标签随时可点击打开
+        let persistedSegments: [MessageSegment]? = segments?.map { segment in
+            guard case .token(var token) = segment else { return segment }
+            if let key = token.contextKey, let permanentPath = persistedPathsByKey[key] {
+                token.openPathOrURL = permanentPath
+            }
+            return .token(token)
+        }
+
+        try writeJSON(persistedContext, to: inboxDir.appendingPathComponent("context.json"))
+        try prompt.write(to: inboxDir.appendingPathComponent("prompt.md"), atomically: true, encoding: .utf8)
+        return (inboxDir, persistedSegments)
+    }
+
+    private func replaceItem(at destination: URL, copyingFrom source: URL) throws {
+        if fileManager.fileExists(atPath: destination.path) {
+            try fileManager.removeItem(at: destination)
+        }
+        try fileManager.copyItem(at: source, to: destination)
+    }
+
+    // MARK: - ask_user 问卷
+
+    public func loadQuestions() -> [BotQuestion] {
+        readJSON([BotQuestion].self, from: questionsFileURL, default: [])
+    }
+
+    public func addQuestion(_ question: BotQuestion) throws {
+        try withLock { try writeJSON(loadQuestions() + [question], to: questionsFileURL) }
+    }
+
+    public func answerQuestion(id: String, answers: [[String]]) throws {
+        try withLock {
+            var questions = loadQuestions()
+            guard let index = questions.firstIndex(where: { $0.id == id }) else { return }
+            questions[index].answers = answers
+            try writeJSON(questions, to: questionsFileURL)
+        }
+    }
+
+    public func removeQuestion(id: String) throws {
+        try withLock { try writeJSON(loadQuestions().filter { $0.id != id }, to: questionsFileURL) }
+    }
+
+    /// 逐条解码：单条记录损坏只跳过它，不会让整个历史读成空（随后的写入会把历史清空）
+    public func loadTasks() -> [DispatchTask] {
+        readJSON(LossyArray<DispatchTask>.self, from: tasksFileURL, default: LossyArray(elements: [])).elements
+            .sorted { $0.createdAt > $1.createdAt }
+    }
+
+    public func upsertTask(_ task: DispatchTask) throws {
+        try withLock {
+            var tasks = loadTasks()
+            if let idx = tasks.firstIndex(where: { $0.id == task.id }) {
+                tasks[idx] = task
+            } else {
+                tasks.insert(task, at: 0)
+            }
+            try writeJSON(Array(tasks.prefix(Self.maxPersistedTasks)), to: tasksFileURL)
+        }
+    }
+}
+
+/// 逐条解码的数组：无法解码的元素被跳过，其余照常返回
+struct LossyArray<Element: Decodable>: Decodable {
+    let elements: [Element]
+
+    init(elements: [Element]) {
+        self.elements = elements
+    }
+
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var elements: [Element] = []
+        while !container.isAtEnd {
+            if let element = try? container.decode(Element.self) {
+                elements.append(element)
+            } else {
+                // 解码失败不会推进游标，用空结构消费掉这一条；连这样也读不了（非对象）时停止，避免死循环
+                guard (try? container.decode(SkippedElement.self)) != nil else { break }
+            }
+        }
+        self.elements = elements
+    }
+
+    private struct SkippedElement: Decodable {}
+}

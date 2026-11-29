@@ -1,0 +1,278 @@
+import Foundation
+
+public extension String {
+    /// 生成安全的文件目录 / 会话名 slug
+    /// 生成 herdr 终端名、目录名可用的 slug：中文转拼音，只保留 a-z 0-9 -，最长 maxSlugLength
+    func luluBotSlug(fallback: String) -> String {
+        // 系统转写会给每个汉字的拼音之间加空格（鹿鹿 → lù lù）：连续汉字拼成一个词，只在与其他文字交界处断开
+        var joined = ""
+        var previousIsHan = false
+        for character in self {
+            let isHan = character.unicodeScalars.allSatisfy(\.properties.isIdeographic)
+            if isHan != previousIsHan, !joined.isEmpty { joined.append(" ") }
+            if isHan {
+                let syllable = String(character).applyingTransform(.toLatin, reverse: false) ?? String(character)
+                joined.append(syllable.filter { !$0.isWhitespace })
+            } else {
+                joined.append(character)
+            }
+            previousIsHan = isHan
+        }
+        let latin = (joined.applyingTransform(.toLatin, reverse: false) ?? joined)
+            .applyingTransform(.stripDiacritics, reverse: false) ?? joined
+        let words = latin.lowercased()
+            .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        let slug = String(words.joined(separator: "-").prefix(String.maxSlugLength))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return slug.isEmpty ? fallback : slug
+    }
+
+    /// slug 最大长度：herdr 终端名上限 32，预留 "bot-" 前缀与重名序号
+    static let maxSlugLength = 24
+}
+
+/// Bot 运行状态（对齐 herdr-core / OSC 7501 状态语义）
+public enum BotRuntimeState: String, Codable, Sendable {
+    case idle
+    case working
+    case blocked
+    /// 在运行但程序不上报状态（herdr 无法得知它在做什么）
+    case running
+    case offline
+
+    public var title: String {
+        switch self {
+        case .idle: return L("空闲", "Idle")
+        case .working: return L("工作中", "Working")
+        case .blocked: return L("等待确认", "Needs Input")
+        case .running: return L("运行中", "Running")
+        case .offline: return L("未启动", "Offline")
+        }
+    }
+}
+
+/// Bot 阻塞时需要用户处理的事项（OSC 7501 blocked 的 kind 与 msg）
+public struct BotBlockedPrompt: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        /// 需要用户回答问题
+        case question
+        /// 需要批准某个操作
+        case permission
+        /// 需要登录或提供凭据
+        case auth
+        /// 程序没有说明原因
+        case unknown
+    }
+
+    public var kind: Kind
+    public var message: String?
+
+    public init(kind: Kind, message: String?) {
+        self.kind = kind
+        self.message = message
+    }
+}
+
+/// 一次状态查询的完整结果（直接映射 herdr-core 终端快照与 OSC 7501 字段）
+public struct BotRuntimeStatus: Codable, Equatable, Sendable {
+    public var state: BotRuntimeState
+    public var blocked: BotBlockedPrompt?
+    /// 程序上报的一句话说明（正在做什么 / 等待什么 / 完成了什么）
+    public var message: String?
+    /// 已完成的交互轮次（herdr 每次离开 working 自增）
+    public var turn: Int?
+    /// 终端 OSC 标题（如 Claude Code 自动生成的当前主题摘要）
+    public var title: String?
+    /// 当前状态开始时间（来自 herdr status_ms，跨 App 重启保持准确）
+    public var statusSince: Date?
+    /// 终端启动时间（来自 herdr created_ms）
+    public var createdAt: Date?
+    /// 程序上报的进度百分比（0..100，可选）
+    public var progress: Int?
+    /// 前台正在运行的子命令摘要（如 `swift test`、`git diff`，用于不报 OSC 7501 的 Agent 透视）
+    public var foregroundCommand: String?
+    /// 前台进程实时工作目录
+    public var foregroundCwd: String?
+    /// 终端退出码（仅 finished 状态）
+    public var exitCode: Int32?
+    /// 终端结束原因（exited / killed / holder_lost / stopped_by_restart 等）
+    public var exitReason: String?
+    /// 程序上报的报错（OSC 7501 状态为 error，如用量耗尽、鉴权失败），此时 state 为 idle
+    public var errorMessage: String?
+    /// 启动该终端的 LuluBot 构建标识（终端标签）；不一致说明会话里仍是旧版 lulubot-mcp
+    public var buildId: String?
+
+    public init(
+        state: BotRuntimeState,
+        blocked: BotBlockedPrompt? = nil,
+        message: String? = nil,
+        turn: Int? = nil,
+        title: String? = nil,
+        statusSince: Date? = nil,
+        createdAt: Date? = nil,
+        progress: Int? = nil,
+        foregroundCommand: String? = nil,
+        foregroundCwd: String? = nil,
+        exitCode: Int32? = nil,
+        exitReason: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.state = state
+        self.blocked = blocked
+        self.message = message
+        self.turn = turn
+        self.title = title
+        self.statusSince = statusSince
+        self.createdAt = createdAt
+        self.progress = progress
+        self.foregroundCommand = foregroundCommand
+        self.foregroundCwd = foregroundCwd
+        self.errorMessage = errorMessage
+        self.exitCode = exitCode
+        self.exitReason = exitReason
+    }
+
+    public static let offline = BotRuntimeStatus(state: .offline)
+}
+
+/// 共享 MCP 服务配置项
+public struct SharedMCPServer: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { name }
+    public var name: String
+    public var command: String
+    public var args: [String]
+    public var env: [String: String]
+    public var enabledByDefault: Bool
+
+    public init(
+        name: String,
+        command: String,
+        args: [String] = [],
+        env: [String: String] = [:],
+        enabledByDefault: Bool = true
+    ) {
+        self.name = name
+        self.command = command
+        self.args = args
+        self.env = env
+        self.enabledByDefault = enabledByDefault
+    }
+}
+
+/// 全局快捷键：Carbon 虚拟键码 + 修饰键掩码，附录制时生成的显示文本（如「⌃⌥W」）
+public struct HotKeyCombo: Codable, Hashable, Sendable {
+    public var keyCode: UInt32
+    public var modifiers: UInt32
+    public var display: String
+
+    public init(keyCode: UInt32, modifiers: UInt32, display: String) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+        self.display = display
+    }
+
+    /// 是否与另一组按键相同（忽略显示文本）
+    public func conflicts(with other: HotKeyCombo) -> Bool {
+        keyCode == other.keyCode && modifiers == other.modifiers
+    }
+}
+
+/// 一个 Bot 对应一个持久化 Agent 会话与独立工作目录
+public struct Bot: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public var name: String
+    /// 使用的外部 Agent id（见 ExternalAgent）
+    public var agentId: String
+    public var workspacePath: String
+    public var herdrSessionName: String
+    public var memoryNamespace: String
+    public var enabledMCPs: [String]
+    public var enabledSkills: [String]
+    public var createdAt: Date
+    public var summary: String?
+    /// 头像：一个 emoji，或 LuluBot 头像目录中的图片路径；为空时显示名字首字
+    public var avatar: String?
+    /// 是否为 lead：唯一拥有创建与管理其他 Bot 工具的 Bot
+    public var isLead: Bool
+    /// 是否置顶：置顶的 Bot 排在侧边栏前面，与其余 Bot 以分隔线隔开
+    public var isPinned: Bool
+    /// Agent 会话里是否已有对话（决定启动时是否恢复上次会话）
+    public var hasConversation: Bool
+    /// 当前外部 Agent 会话 ID（重置上下文后轮换为新 UUID，避免 Claude Code `--session-id` 复用旧上下文）
+    public var sessionId: String?
+    /// 该 Bot 专属的全局唤起快捷键（为空时不绑定，按下直接切换该 Bot 独立窗口）
+    public var hotKey: HotKeyCombo?
+
+    /// 传给外部 Agent 的有效会话 UUID（旧记录未设置时兼容沿用 Bot.id）
+    public var effectiveSessionId: String {
+        sessionId ?? id
+    }
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        name: String,
+        agentId: String,
+        workspacePath: String,
+        herdrSessionName: String? = nil,
+        memoryNamespace: String? = nil,
+        enabledMCPs: [String] = [],
+        enabledSkills: [String] = [BotStore.builtinInboxSkillName],
+        createdAt: Date = Date(),
+        summary: String? = nil,
+        avatar: String? = nil,
+        isLead: Bool = false,
+        isPinned: Bool = false,
+        hasConversation: Bool = false,
+        sessionId: String? = nil,
+        hotKey: HotKeyCombo? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.agentId = agentId
+        self.workspacePath = workspacePath
+        let safeSlug = name.luluBotSlug(fallback: String(id.prefix(8)))
+        self.herdrSessionName = herdrSessionName ?? "bot-\(safeSlug)"
+        self.memoryNamespace = memoryNamespace ?? "bot-\(safeSlug)"
+        self.enabledMCPs = enabledMCPs
+        self.enabledSkills = enabledSkills
+        self.createdAt = createdAt
+        self.summary = summary
+        self.avatar = avatar
+        self.isLead = isLead
+        self.isPinned = isPinned
+        self.hasConversation = hasConversation
+        self.sessionId = sessionId
+        self.hotKey = hotKey
+    }
+}
+
+extension Bot {
+    /// 鹿鹿角色头像的内置标识：显示完整的鹿鹿形象（圆脸 + 耳朵 + 鹿角），不裁圆框
+    public static let luluAvatar = "builtin:lulu"
+
+    /// 是否显示鹿鹿角色头像
+    public var usesLuluAvatar: Bool {
+        avatar == Self.luluAvatar
+    }
+
+    /// 容错解码：旧版本写入的记录缺少后加的字段时取默认值
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        agentId = try c.decode(String.self, forKey: .agentId)
+        workspacePath = try c.decode(String.self, forKey: .workspacePath)
+        herdrSessionName = try c.decode(String.self, forKey: .herdrSessionName)
+        memoryNamespace = try c.decode(String.self, forKey: .memoryNamespace)
+        enabledMCPs = try c.decode([String].self, forKey: .enabledMCPs)
+        enabledSkills = try c.decode([String].self, forKey: .enabledSkills)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        avatar = try c.decodeIfPresent(String.self, forKey: .avatar)
+        isLead = try c.decode(Bool.self, forKey: .isLead)
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        hasConversation = try c.decode(Bool.self, forKey: .hasConversation)
+        sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
+        hotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .hotKey)
+    }
+}
