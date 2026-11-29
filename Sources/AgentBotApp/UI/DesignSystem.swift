@@ -17,14 +17,22 @@ enum BrandTheme {
     /// 浅品牌色底：悬停高亮、页签选中、Lead 标签底衬（与系统带色按钮底色一致）。
     /// 用系统分级样式从品牌色派生（与系统带色按钮底色同一算法），随浅色 / 深色外观自动适配
     static let subtleTintFill = AnyShapeStyle(accent.quaternary)
-    /// 列表 / 浮动菜单行选中底：比 subtleTintFill 更浅（系统分级到 quaternary 为止，再按比例减淡）
-    static let selectionTintFill = AnyShapeStyle(accent.quaternary.opacity(selectionTintRatio))
-    /// 列表选中底相对 subtleTintFill 的不透明度比例
-    static let selectionTintRatio: Double = 0.6
+    /// 列表 / 浮动菜单行选中底：按外观取不同系统分级——浅色用 quaternary，
+    /// 深色背景本身暗，同样透明度辨识度过低，改用 tertiary
+    static let selectionTintFill = AnyShapeStyle(SelectionTintStyle())
     /// 输入框聚焦描边（系统分级样式派生，与系统聚焦环同为半透明强调色）
     static let focusRing = AnyShapeStyle(accent.secondary)
     /// 问卷/强调卡片细描边
     static let cardAccentBorder = accent.opacity(0.40)
+}
+
+/// 列表选中底的外观自适应样式（见 BrandTheme.selectionTintFill）
+struct SelectionTintStyle: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> AnyShapeStyle {
+        environment.colorScheme == .dark
+            ? AnyShapeStyle(BrandTheme.accent.tertiary)
+            : AnyShapeStyle(BrandTheme.accent.quaternary)
+    }
 }
 
 // MARK: - 窗口与浮层布局规范
