@@ -59,7 +59,7 @@
 
 1. **进程解耦与崩溃恢复（`herdr-core`）**
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=agentbot`）中，`AgentBotApp` 崩溃、强杀或升级重编不中断任何终端。
-   - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）与系统关机 / 注销才彻底退出，并在 `applicationWillTerminate` 里 `hc server stop` 停掉 herdr-core。打开主窗口、Bot 窗口或设置时切换为常规应用（出现在程序坞并激活），点程序坞图标且无可见窗口时打开主窗口。
+   - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）与系统关机 / 注销才彻底退出，并在 `applicationWillTerminate` 里 `hc server stop` 停掉 herdr-core。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
    - `AppState` 启动与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()` 和 `processPendingSystemActions()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
    - App 升级后 herdr 里的会话不会自己重启（会话里的 `agentbot-mcp` 仍是旧代码）：终端启动时打上 `agentbot_build` 标签（`AgentBotHelpers.buildId`），投递前发现标签不一致且 Agent 空闲时，以恢复会话方式换成新版本；忙时先沿用。持久化模型新增字段一律可缺省解码，保证新旧版本混跑时互相读得懂。
