@@ -208,7 +208,6 @@ struct SidebarBotItem: View {
 
     var body: some View {
         BotAvatar(bot: bot, size: size)
-            .leadAntlers(bot.isLead, size: size)
             .padding(Self.ringInset)
             .overlay {
                 if isSelected {
@@ -219,8 +218,8 @@ struct SidebarBotItem: View {
                 BotStatusBadge(state: state, avatarSize: size)
             }
             .contentShape(Circle())
-            // 鹿角伸出头顶，为它预留空间，避免与上一项重叠或被滚动区裁掉
-            .padding(.top, bot.isLead ? LeadAntlers.rise(for: size) - Self.ringInset : 0)
+            // 鹿鹿的鹿角伸出头顶，为它预留空间，避免与上一项重叠或被滚动区裁掉
+            .padding(.top, bot.usesLuluAvatar ? LuluAvatar.rise(for: size) - Self.ringInset : 0)
     }
 }
 
@@ -272,7 +271,7 @@ struct NewBotAgentPopover: View {
 
 // MARK: - 顶部当前 Bot 信息胶囊
 
-/// 工具栏居中的当前 Bot 胶囊内容：头像（Lead 带鹿角，右下角状态徽标）+ 名称 + 活跃子 Agent 计数
+/// 工具栏居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 活跃子 Agent 计数
 struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
@@ -283,9 +282,8 @@ struct BotSessionHeader: View {
 
     var body: some View {
         HStack(spacing: DS.Spacing.md) {
-            BotAvatar(bot: bot, size: Self.avatarSize)
-                // 鹿角伸出胶囊之外，由外层 leadAntlersOverlay 画在玻璃按钮之外，按下时不被裁掉
-                .anchorPreference(key: LeadAntlersAnchorKey.self, value: .bounds) { bot.isLead ? $0 : nil }
+            // 胶囊在玻璃容器内，伸出的部分会被玻璃盖住，鹿鹿整个缩进头像位
+            BotAvatar(bot: bot, size: Self.avatarSize, overflows: false)
                 .overlay(alignment: .bottomTrailing) {
                     BotStatusBadge(state: status.state, avatarSize: Self.avatarSize)
                 }

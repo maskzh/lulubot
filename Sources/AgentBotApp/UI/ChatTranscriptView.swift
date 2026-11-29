@@ -212,7 +212,6 @@ struct ChatTranscriptView: View {
         ContentUnavailableView {
             VStack(spacing: DS.Spacing.lg) {
                 BotAvatar(bot: bot, size: Self.emptyAvatarSize)
-                    .leadAntlers(bot.isLead, size: Self.emptyAvatarSize)
                     .background { FawnSpots().frame(width: Self.emptyAvatarSize * Self.spotsScale, height: Self.emptyAvatarSize * Self.spotsScale) }
                 Text(bot.name)
                     .font(.title2.weight(.semibold))

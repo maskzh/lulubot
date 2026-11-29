@@ -19,8 +19,18 @@ private enum AvatarImageCache {
 struct BotAvatar: View {
     let bot: Bot
     var size: CGFloat = 28
+    /// 鹿鹿角色头像是否允许耳朵、鹿角伸出头像位（玻璃控件内、渲染成位图时需关闭，否则会被盖住或裁掉）
+    var overflows = true
 
     var body: some View {
+        if bot.usesLuluAvatar {
+            LuluAvatar(size: size, overflows: overflows)
+        } else {
+            circleAvatar
+        }
+    }
+
+    private var circleAvatar: some View {
         Group {
             if let path = bot.avatar, path.hasPrefix("/"), let image = AvatarImageCache.image(at: path) {
                 Image(nsImage: image)
@@ -303,37 +313,6 @@ struct BotStatusBadge: View {
     }
 }
 
-/// Lead Bot 的头鹿鹿角（图形定义见 FawnFacePainter）：画在头像后面，根部被头像盖住，只露出伸出头顶的部分
-struct LeadAntlers: View {
-    let size: CGFloat
-
-    var body: some View {
-        Canvas { context, canvasSize in
-            context.withCGContext { ctx in
-                // 挖掉头像所在的圆：叠在头像之上时也只露出伸出头顶的部分
-                let avatarRect = CGRect(x: side, y: rise, width: size, height: size)
-                ctx.addRect(CGRect(origin: .zero, size: canvasSize))
-                ctx.addEllipse(in: avatarRect)
-                ctx.clip(using: .evenOdd)
-                FawnFacePainter.drawAntlers(in: ctx, rect: avatarRect)
-            }
-        }
-        // 画布向上、向左右扩出鹿角伸出的范围，避免 Canvas 裁掉伸出头像的部分
-        .frame(width: size + side * 2, height: size + rise)
-        .offset(y: -rise / 2)
-        .allowsHitTesting(false)
-        .accessibilityLabel("Lead")
-    }
-
-    private var rise: CGFloat { Self.rise(for: size) }
-    private var side: CGFloat { size * FawnFacePainter.antlerSideOverflow }
-
-    /// 鹿角伸出头像顶部的高度（含线帽），布局时据此预留空间
-    static func rise(for size: CGFloat) -> CGFloat {
-        size * FawnFacePainter.antlerRise
-    }
-}
-
 /// 梅花鹿斑点装饰：围绕中心主体（头像、图标）的一圈淡焦糖光晕，两侧散落大小深浅不一的斑点，
 /// 呼应鹿鹿额头的斑点。只作点缀，不参与交互；区域为正方形，主体居中
 struct FawnSpots: View {
@@ -378,38 +357,6 @@ struct FawnSpots: View {
     }
 }
 
-/// 头像位置，供在玻璃按钮之外绘制鹿角（玻璃按下时会裁掉按钮范围外的内容）
-struct LeadAntlersAnchorKey: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = value ?? nextValue()
-    }
-}
-
-extension View {
-    /// 在上报了 LeadAntlersAnchorKey 的头像位置上方画鹿角（用于玻璃按钮外层）
-    func leadAntlersOverlay() -> some View {
-        overlayPreferenceValue(LeadAntlersAnchorKey.self) { anchor in
-            GeometryReader { proxy in
-                if let anchor {
-                    let rect = proxy[anchor]
-                    LeadAntlers(size: rect.width)
-                        .position(x: rect.midX, y: rect.midY)
-                }
-            }
-        }
-    }
-
-    /// Lead Bot 头像带上头鹿鹿角
-    @ViewBuilder
-    func leadAntlers(_ isLead: Bool, size: CGFloat) -> some View {
-        if isLead {
-            background { LeadAntlers(size: size) }
-        } else {
-            self
-        }
-    }
-}
 
 extension BotRuntimeState {
     var color: Color {

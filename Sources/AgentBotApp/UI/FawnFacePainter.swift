@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// 鹿鹿形象的唯一图形定义：粗描边卡通小鹿（圆脸、奶白脸斑、大眼、圆润鹿角、叶形耳朵），四分之三侧脸看向右边。
-/// App 内头像、Lead 鹿角、应用图标（scripts/app-icon）与菜单栏图标共用，只依赖 CoreGraphics。
+/// App 内鹿鹿头像（LuluAvatar）、应用图标（scripts/app-icon）与菜单栏图标共用，只依赖 CoreGraphics。
 /// 坐标系 y 向下，以圆脸外接正方形为单位（0~1）；耳朵与鹿角伸出这个正方形
 enum FawnFacePainter {
     // MARK: 配色
@@ -37,8 +37,6 @@ enum FawnFacePainter {
     static var antlerRise: CGFloat { antlerTip + antlerWidth / 2 + outline }
     /// 角尖中心超出圆脸左右边缘的距离
     static let antlerSpread: CGFloat = 0.03
-    /// 鹿角伸出圆脸左右两侧的宽度（含管径与描边），绘制画布需据此左右加宽
-    static var antlerSideOverflow: CGFloat { antlerSpread + antlerWidth / 2 + outline }
     /// 整个角色（含耳朵、鹿角）在单位坐标中的范围
     static var characterBounds: CGRect { CGRect(x: -0.15, y: -antlerRise, width: 1.3, height: 1 + antlerRise) }
 
