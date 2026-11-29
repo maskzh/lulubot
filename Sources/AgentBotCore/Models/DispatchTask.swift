@@ -45,25 +45,25 @@ public struct TaskFollowUp: Codable, Equatable, Sendable, Identifiable {
     public var userFacingPrompt: String { displayPrompt ?? prompt }
 }
 
-/// Agent 通过 reply 回传的一条消息（一个任务可以有多条：进度汇报与最终结论）
+/// Agent 通过 reply 回传的结论（一个任务只有一个回复）
 public struct TaskReply: Codable, Equatable, Sendable {
     public let text: String
-    /// Agent 声明这是本任务的最终结论（App 据此立即完成任务）
-    public let isFinal: Bool
     public let createdAt: Date
 
-    public init(text: String, isFinal: Bool = false, createdAt: Date = Date()) {
+    public init(text: String, createdAt: Date = Date()) {
         self.text = text
-        self.isFinal = isFinal
         self.createdAt = createdAt
     }
+}
 
-    /// 升级后仍在运行的旧版 agentbot-mcp 写入的回复没有 isFinal，按进度处理
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        text = try container.decode(String.self, forKey: .text)
-        isFinal = try container.decodeIfPresent(Bool.self, forKey: .isFinal) ?? false
-        createdAt = try container.decode(Date.self, forKey: .createdAt)
+/// 任务过程中的一步动作（读文件、运行命令等），回复后可展开查看
+public struct TaskStep: Codable, Equatable, Sendable {
+    public let text: String
+    public let createdAt: Date
+
+    public init(text: String, createdAt: Date = Date()) {
+        self.text = text
+        self.createdAt = createdAt
     }
 }
 
@@ -96,7 +96,9 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var completedAt: Date?
     public var status: DispatchTaskStatus
     public var followUps: [TaskFollowUp]
-    public var replies: [TaskReply]
+    public var reply: TaskReply?
+    /// 任务过程中的动作记录（App 在任务进行中按 Agent 实时动作追加）
+    public var steps: [TaskStep]
     /// 最近一条消息送进终端时 herdr 的 turn；turn 超过它且回到空闲即本轮结束（nil：尚未送达）
     public var awaitTurnAfter: Int?
     /// 本轮结束却没有回复时已提醒过 Agent（每个任务只提醒一次，避免循环）
@@ -116,7 +118,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         completedAt: Date? = nil,
         status: DispatchTaskStatus = .queued,
         followUps: [TaskFollowUp] = [],
-        replies: [TaskReply] = [],
+        reply: TaskReply? = nil,
+        steps: [TaskStep] = [],
         awaitTurnAfter: Int? = nil,
         replyReminded: Bool = false,
         errorMessage: String? = nil
@@ -133,7 +136,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.completedAt = completedAt
         self.status = status
         self.followUps = followUps
-        self.replies = replies
+        self.reply = reply
+        self.steps = steps
         self.awaitTurnAfter = awaitTurnAfter
         self.replyReminded = replyReminded
         self.errorMessage = errorMessage
@@ -142,27 +146,15 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     /// 回到空闲后需持续的秒数才算本轮结束：防止 Agent 两轮之间（如处理排队的插话前）的短暂空闲被误判
     public static let turnSettleSeconds: TimeInterval = 2
 
-    /// Agent 已声明给出最终结论
-    public var hasFinalReply: Bool {
-        replies.contains(where: \.isFinal)
-    }
-
-    /// 第 index 条回复是否为结论（否则是进度）：声明 final 的是结论；
-    /// 没声明过结论而由本轮结束兜底完成时，最后一条视为结论
-    public func isConclusionReply(at index: Int) -> Bool {
-        if replies[index].isFinal { return true }
-        return status == .completed && !hasFinalReply && index == replies.count - 1
-    }
-
-    /// 全部回复合并成一段（用于通知与转交给发起方 Bot）
-    public var combinedReplyText: String? {
-        replies.isEmpty ? nil : replies.map(\.text).joined(separator: "\n\n")
-    }
+    /// 单个任务最多保留的过程步数（超出后丢弃最早的，避免记录无限增长）
+    public static let maxSteps = 200
 
     /// 根据 Bot 终端的 herdr 状态判断本轮是否结束
     public func turnProgress(with status: BotRuntimeStatus, now: Date = Date()) -> TaskTurnProgress {
+        // 送达前（启动中、恢复会话失败后改为全新启动）的退出由投递流程处理
+        guard let baseline = awaitTurnAfter else { return .inProgress }
         if status.state == .offline, status.exitCode != nil || status.exitReason != nil { return .agentExited }
-        guard let baseline = awaitTurnAfter, status.state == .idle, let turn = status.turn, turn > baseline else {
+        guard status.state == .idle, let turn = status.turn, turn > baseline else {
             return .inProgress
         }
         if let error = status.errorMessage { return .failed(error) }
@@ -219,8 +211,13 @@ extension ContextEnvelope {
 
 extension DispatchTask {
     /// 后加的字段缺失时取默认值：升级后旧版进程（如会话里仍在运行的 agentbot-mcp）写入的记录照常可读
+    private enum LegacyKeys: String, CodingKey {
+        case replies
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         self.init(
             id: try c.decode(String.self, forKey: .id),
             botId: try c.decode(String.self, forKey: .botId),
@@ -234,7 +231,10 @@ extension DispatchTask {
             completedAt: try c.decodeIfPresent(Date.self, forKey: .completedAt),
             status: try c.decode(DispatchTaskStatus.self, forKey: .status),
             followUps: try c.decodeIfPresent([TaskFollowUp].self, forKey: .followUps) ?? [],
-            replies: try c.decodeIfPresent([TaskReply].self, forKey: .replies) ?? [],
+            // 旧版本以 replies 数组存放回复，取第一条
+            reply: try c.decodeIfPresent(TaskReply.self, forKey: .reply)
+                ?? legacy.decodeIfPresent([TaskReply].self, forKey: .replies)?.first,
+            steps: try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? [],
             awaitTurnAfter: try c.decodeIfPresent(Int.self, forKey: .awaitTurnAfter),
             replyReminded: try c.decodeIfPresent(Bool.self, forKey: .replyReminded) ?? false,
             errorMessage: try c.decodeIfPresent(String.self, forKey: .errorMessage)

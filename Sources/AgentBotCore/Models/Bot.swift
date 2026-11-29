@@ -85,6 +85,8 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
     public var exitReason: String?
     /// 程序上报的报错（OSC 7501 状态为 error，如用量耗尽、鉴权失败），此时 state 为 idle
     public var errorMessage: String?
+    /// 启动该终端的 AgentBot 构建标识（终端标签）；不一致说明会话里仍是旧版 agentbot-mcp
+    public var buildId: String?
 
     public init(
         state: BotRuntimeState,

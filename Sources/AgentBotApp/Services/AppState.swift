@@ -306,6 +306,7 @@ final class AppState {
                     let latest = self.activityBridge.load(botId: botId)
                     if self.botActivities[botId] != latest {
                         self.botActivities[botId] = latest
+                        self.recordProcessStep(botId: botId)
                     }
                     // 刚结束的工具文案保留到最短展示时长后，再刷新回「思考中」
                     if let latest, latest.kind == .thinking, latest.previousKind != nil {
@@ -405,7 +406,7 @@ final class AppState {
     /// 其他进程改动后（如 Agent 回复、Bot 间投递）：刷新数据并重新判定进行中任务
     private func syncFromStore() {
         reloadFromStore()
-        completeFinalizedTasks()
+        completeRepliedTasks()
         Task { await refreshBotStates() }
     }
 
@@ -564,6 +565,7 @@ final class AppState {
                 for await (botId, status) in group {
                     let previousState = botStatuses[botId]?.state
                     if botStatuses[botId] != status { botStatuses[botId] = status }
+                    recordProcessStep(botId: botId)
                     settlePendingTasks(botId: botId, status: status)
                     if shouldNotifyTransition,
                        previousState != .blocked,

@@ -85,7 +85,7 @@ enum ProgressHookInstaller {
         ]
     }
 
-    /// Claude Code：合并到工作区 `.claude/settings.local.json` 的 hooks，保留用户自己的其他钩子
+    /// Claude Code（`.claude/settings.local.json`）与 Codex（`.codex/hooks.json`）格式相同：合并 hooks，保留用户自己的其他钩子
     static func mergeClaudeHooks(into existing: [String: Any], workspace: URL) -> [String: Any] {
         var settings = existing
         var hooks = settings["hooks"] as? [String: Any] ?? [:]

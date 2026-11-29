@@ -290,10 +290,27 @@ public final class BotStore: @unchecked Sendable {
         return (task, followUp)
     }
 
-    /// 追加一条 Agent 回复（MCP 进程调用；与 App 的状态更新共用跨进程锁，互不覆盖）
+    /// 写入任务的回复（MCP 进程调用；与 App 的状态更新共用跨进程锁，互不覆盖）。已有回复时不覆盖，返回 false
     @discardableResult
-    public func appendReply(toTask taskId: String, text: String, isFinal: Bool = false) throws -> DispatchTask? {
-        try updateTask(id: taskId) { $0.replies.append(TaskReply(text: text, isFinal: isFinal)) }
+    public func setReply(toTask taskId: String, text: String) throws -> Bool {
+        var didSet = false
+        try updateTask(id: taskId) { task in
+            guard task.reply == nil else { return }
+            task.reply = TaskReply(text: text)
+            didSet = true
+        }
+        return didSet
+    }
+
+    /// 追加一步过程动作（与上一步相同时不重复记录，超出上限丢弃最早的）
+    public func appendStep(toTask taskId: String, text: String) throws {
+        try updateTask(id: taskId) { task in
+            guard task.steps.last?.text != text else { return }
+            task.steps.append(TaskStep(text: text))
+            if task.steps.count > DispatchTask.maxSteps {
+                task.steps.removeFirst(task.steps.count - DispatchTask.maxSteps)
+            }
+        }
     }
 
     /// 在锁内读取最新记录再修改，避免拿旧副本整条写回覆盖其他进程刚写入的内容

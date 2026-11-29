@@ -165,21 +165,24 @@ public struct BotCollaboration: Sendable {
         return "用户没有回答（已超时）。请按你的判断继续。"
     }
 
-    /// 给某个任务追加一条回复（可多次：进度与结论），由 AgentBot 展示给用户。
-    /// final 声明最终结论，AgentBot 立即完成任务；没声明时由本轮工作结束兜底
-    public func reply(taskId: String, text: String, final: Bool) throws -> String {
+    /// 回复某个任务的结论（一个任务只回复一次），AgentBot 随即完成任务并展示给用户
+    public func reply(taskId: String, text: String) throws -> String {
         guard let task = store.loadTasks().first(where: { $0.id == taskId }) else {
             throw Failure.invalid("没有找到任务 \(taskId)")
         }
         guard task.botId == caller.id else { throw Failure.invalid("任务 \(taskId) 不属于你") }
-        // 声明结论后本轮里的补充回复照样追加；用户已停止或失败的任务不再接收
-        guard task.status.isPending || task.status == .completed else { throw Failure.invalid("任务 \(taskId) 已停止") }
+        // 已回复过：正常告知而不是报错，避免 Agent 以为失败而重试
+        if task.reply != nil { return Self.alreadyRepliedMessage }
+        guard task.status.isPending else { throw Failure.invalid("任务 \(taskId) 已停止") }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { throw Failure.invalid("回复不能为空") }
-        try store.appendReply(toTask: taskId, text: body, isFinal: final)
+        guard try store.setReply(toTask: taskId, text: body) else { return Self.alreadyRepliedMessage }
         BotStore.postChanged()
-        return "已回传"
+        return "已送达用户，任务已完成。不需要再次调用 reply。"
     }
+
+    /// 同一任务再次调用 reply 时的返回
+    static let alreadyRepliedMessage = "这个任务已经回复过，用户已看到，不需要再次回复。"
 
     // MARK: - 仅 lead
 

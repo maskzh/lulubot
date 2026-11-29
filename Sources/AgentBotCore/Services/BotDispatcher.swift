@@ -62,7 +62,8 @@ public struct BotDispatcher: Sendable {
         try await runtime.ensureSession(
             for: bot,
             command: agent.launchCommand(for: bot, helpers: helpers),
-            trustPrompt: agent.startupTrustPrompt
+            trustPrompt: agent.startupTrustPrompt,
+            buildId: helpers.buildId
         )
         if bot.hasConversation, await runtime.queryStatus(for: bot).state == .offline {
             // 恢复失败（如会话记录已不存在，Agent 立即退出）：改为全新启动
@@ -71,7 +72,8 @@ public struct BotDispatcher: Sendable {
             try await runtime.ensureSession(
                 for: fresh,
                 command: agent.launchCommand(for: fresh, helpers: helpers),
-                trustPrompt: agent.startupTrustPrompt
+                trustPrompt: agent.startupTrustPrompt,
+                buildId: helpers.buildId
             )
         }
         let sentTurn = try await runtime.dispatch(to: bot, message: message)

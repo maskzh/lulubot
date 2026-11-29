@@ -36,6 +36,10 @@ struct AgentIntegrationTests {
               echo '{"name":"t","state":"live","status":null}'
             elif [ -f '\(started.path)' ] && [ -f '\(dir.path)/trust' ] && [ ! -f '\(dir.path)/keyed' ]; then
               echo '{"name":"t","state":"live","status":{"state":"blocked","kind":"permission","msg":"trust this folder","app":"claude-code"}}'
+            elif [ -f '\(started.path)' ] && [ -f '\(dir.path)/working' ]; then
+              echo '{"name":"t","state":"live","status":{"state":"working","app":"x"}}'
+            elif [ -f '\(started.path)' ] && [ -s '\(dir.path)/build' ]; then
+              echo "{\\"name\\":\\"t\\",\\"state\\":\\"live\\",\\"labels\\":{\\"agentbot_build\\":\\"$(cat '\(dir.path)/build')\\"},\\"status\\":{\\"state\\":\\"idle\\",\\"app\\":\\"x\\"}}"
             elif [ -f '\(started.path)' ]; then
               echo '{"name":"t","state":"live","status":{"state":"idle","app":"x"}}'
             else
@@ -195,6 +199,51 @@ struct AgentIntegrationTests {
         #expect((progressHook?["PreInvocation"] as? [[String: Any]])?.count == 1)
         #expect((progressHook?["Stop"] as? [[String: Any]])?.count == 1)
         #expect(!FileManager.default.fileExists(atPath: agent.configDir!))
+    }
+
+    @Test("Codex 过程钩子：会话内打开 codex_hooks，钩子写在 Bot 工作区 .codex/hooks.json（保留用户钩子）；apply_patch 归一为文件编辑")
+    func codexProgressHooks() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ws = root.appendingPathComponent("ws")
+        let bot = Bot(name: "X", agentId: "codex", workspacePath: ws.path)
+        var agent = ExternalAgent.codex
+        agent.configDir = root.appendingPathComponent("codex-home").path
+        let hooksURL = ws.appendingPathComponent(".codex/hooks.json")
+        try FileManager.default.createDirectory(at: hooksURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-guard.sh"}]}]}}"#.utf8).write(to: hooksURL)
+
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
+        let hooks = (try JSONSerialization.jsonObject(with: Data(contentsOf: hooksURL)) as? [String: Any])?["hooks"] as? [String: Any]
+        #expect((hooks?["PreToolUse"] as? [[String: Any]])?.count == 2)
+        for event in ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"] {
+            let ours = (hooks?[event] as? [[String: Any]] ?? []).filter {
+                (($0["hooks"] as? [[String: Any]])?.first?["command"] as? String)?.contains("progress-hook.sh") == true
+            }
+            #expect(ours.count == 1, "\(event) 应恰好一条鹿鹿钩子")
+        }
+        #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent(".agentbot/progress-hook.sh").path))
+        // 开关只对本次会话生效，不改 Codex 自己的配置
+        #expect(agent.launchCommand(for: bot, helpers: helpers).joined(separator: " ").contains("-c features.codex_hooks=true"))
+        #expect(!FileManager.default.fileExists(atPath: agent.configDir!))
+
+        // 钩子配置文件被改坏（非法 JSON）：不覆盖、不阻塞投递，只是跳过钩子
+        try Data("{ broken".utf8).write(to: hooksURL)
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
+        #expect(try String(contentsOf: hooksURL, encoding: .utf8) == "{ broken")
+
+        // Codex 的载荷与 Claude 同构；apply_patch 归一为文件编辑并取出文件名
+        let patch = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: Sources/App.swift\n@@\n-a\n+b\n*** End Patch\n"}}"#.utf8),
+            botId: bot.id
+        )
+        #expect(patch.activity?.kind == .editingFile && patch.activity?.detail == "App.swift")
+        let added = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Add File: notes.md\n+hi\n*** End Patch\n"}}"#.utf8),
+            botId: bot.id
+        )
+        #expect(added.activity?.kind == .writingFile && added.activity?.detail == "notes.md")
     }
 
     @Test("统一过程钩子：Claude Code 写入工作区 settings 且保留用户钩子；载荷归一；入口脚本在鹿鹿缺失时仍立即放行")
@@ -520,26 +569,38 @@ struct AgentIntegrationTests {
         #expect(store.loadBots().first { $0.id == writer.id }?.hasConversation == true)
 
         #expect(throws: BotCollaboration.Failure.self) {
-            try BotCollaboration(dispatcher: dispatcher, caller: member).reply(taskId: task.id, text: "x", final: true)
+            try BotCollaboration(dispatcher: dispatcher, caller: member).reply(taskId: task.id, text: "x")
         }
         let writerTools = BotCollaboration(dispatcher: dispatcher, caller: writer)
-        _ = try writerTools.reply(taskId: task.id, text: "开始润色", final: false)
-        // 进度回复不结束任务
-        #expect(store.loadTasks().first { $0.id == task.id }?.hasFinalReply == false)
-        _ = try writerTools.reply(taskId: task.id, text: "已润色", final: true)
-        // 最终结论由 Agent 声明（App 据此立即完成任务）；没声明时仍由本轮结束兜底
-        let replied = try #require(store.loadTasks().first { $0.id == task.id })
-        #expect(replied.replies.map(\.text) == ["开始润色", "已润色"])
-        #expect(replied.replies.map(\.isFinal) == [false, true])
-        #expect(replied.hasFinalReply)
-        #expect(replied.combinedReplyText == "开始润色\n\n已润色")
+        // 一个任务一个回复：返回明确告诉 Agent 已送达、任务完成，避免它以为没发成功而重试
+        #expect(try writerTools.reply(taskId: task.id, text: "已润色").contains("任务已完成"))
+        #expect(store.loadTasks().first { $0.id == task.id }?.reply?.text == "已润色")
+        // 再次回复：正常告知已回复过（不是报错），也不会覆盖原回复
+        #expect(try writerTools.reply(taskId: task.id, text: "再说一遍").contains("已经回复过"))
+        #expect(store.loadTasks().first { $0.id == task.id }?.reply?.text == "已润色")
 
-        // 任务已完成后本轮里的补充回复照样追加；用户停止的任务不再接收
-        try store.updateTask(id: task.id) { $0.status = .completed }
-        _ = try writerTools.reply(taskId: task.id, text: "补一句", final: false)
-        #expect(store.loadTasks().first { $0.id == task.id }?.replies.count == 3)
-        try store.updateTask(id: task.id) { $0.status = .cancelled }
-        #expect(throws: BotCollaboration.Failure.self) { try writerTools.reply(taskId: task.id, text: "迟到的回复", final: true) }
+        // 用户已停止的任务不再接收回复
+        let other = try store.writeInboxBundle(for: writer, prompt: "另一件事", context: ContextEnvelope())
+        try store.updateTask(id: other.id) { $0.status = .cancelled }
+        #expect(throws: BotCollaboration.Failure.self) { try writerTools.reply(taskId: other.id, text: "迟到的回复") }
+    }
+
+    @Test("过程步骤：与上一步相同不重复记录，超出上限丢弃最早的")
+    func processSteps() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let bot = Bot(name: "B", agentId: "codex", workspacePath: root.appendingPathComponent("b").path)
+        let task = try store.writeInboxBundle(for: bot, prompt: "p", context: ContextEnvelope())
+        try store.appendStep(toTask: task.id, text: "读取 a.swift")
+        try store.appendStep(toTask: task.id, text: "读取 a.swift")
+        try store.appendStep(toTask: task.id, text: "运行 swift test")
+        #expect(store.loadTasks().first?.steps.map(\.text) == ["读取 a.swift", "运行 swift test"])
+        for i in 0..<DispatchTask.maxSteps { try store.appendStep(toTask: task.id, text: "步骤 \(i)") }
+        let steps = try #require(store.loadTasks().first?.steps)
+        #expect(steps.count == DispatchTask.maxSteps)
+        #expect(steps.last?.text == "步骤 \(DispatchTask.maxSteps - 1)")
     }
 
     @Test("投递记录送达时的 turn 作为基线；插话沿用原 task_id、带「补充」标记并推进基线，不新建任务")
@@ -601,28 +662,42 @@ struct AgentIntegrationTests {
         let tasks = store.loadTasks()
         // 缺字段与非对象的损坏记录都只跳过自己
         #expect(tasks.map(\.id) == ["new", "old"])
-        #expect(tasks.first?.replies.first?.isFinal == false)
+        // 旧版本以 replies 数组存放回复：取第一条
+        #expect(tasks.first?.reply?.text == "旧版 MCP 写的回复")
 
-        #expect(tasks.last?.replies.isEmpty == true)
+        #expect(tasks.last?.reply == nil)
 
         // 之后的写入不会把历史清空
-        try store.appendReply(toTask: "new", text: "新回复", isFinal: true)
+        try store.appendStep(toTask: "new", text: "读取文件")
         #expect(store.loadTasks().map(\.id) == ["new", "old"])
-        #expect(store.loadTasks().first?.replies.count == 2)
+        #expect(store.loadTasks().first?.steps.count == 1)
     }
 
-    @Test("回复分为进度与结论：声明 final 的是结论；任务靠本轮结束兜底完成时最后一条视为结论")
-    func replyRoles() {
-        var task = DispatchTask(botId: "b", botName: "B", prompt: "p", inboxDirPath: "", status: .running)
-        task.replies = [TaskReply(text: "开始"), TaskReply(text: "一半")]
-        // 进行中：都是进度
-        #expect(task.replies.indices.map(task.isConclusionReply) == [false, false])
-        // 没声明结论、靠本轮结束完成：最后一条是结论
-        task.status = .completed
-        #expect(task.replies.indices.map(task.isConclusionReply) == [false, true])
-        // 声明了结论：只有它是结论，之后的补充算进度
-        task.replies = [TaskReply(text: "开始"), TaskReply(text: "完成", isFinal: true), TaskReply(text: "补一句")]
-        #expect(task.replies.indices.map(task.isConclusionReply) == [false, true, false])
+    @Test("App 升级后：旧版本启动的会话在空闲时换成新版本（恢复会话），工作中不打断，版本一致直接复用")
+    func restartsSessionFromOldBuild() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
+        let bot = Bot(name: "C", agentId: "codex", workspacePath: root.path)
+        let runs = { logLines(log).filter { $0.contains("|run ") } }
+        // 已有一个旧版本启动的会话（没有构建标签），正在工作：不打断
+        FileManager.default.createFile(atPath: root.appendingPathComponent("started").path, contents: nil)
+        FileManager.default.createFile(atPath: root.appendingPathComponent("working").path, contents: nil)
+        try await runtime.ensureSession(for: bot, command: ["codex", "resume"], buildId: "b2")
+        #expect(runs().isEmpty)
+
+        // 空闲后：结束旧终端，带上新构建标签重新启动
+        try FileManager.default.removeItem(at: root.appendingPathComponent("working"))
+        try await runtime.ensureSession(for: bot, command: ["codex", "resume"], buildId: "b2")
+        #expect(logLines(log).contains { $0.contains("|kill \(bot.herdrSessionName)") })
+        #expect(runs().count == 1)
+        #expect(runs().first?.contains("--label agentbot_build=b2") == true)
+
+        // 同一构建启动的会话：直接复用
+        try "b2".write(to: root.appendingPathComponent("build"), atomically: true, encoding: .utf8)
+        try await runtime.ensureSession(for: bot, command: ["codex", "resume"], buildId: "b2")
+        #expect(runs().count == 1)
     }
 
     @Test("本轮结束判定：turn 超过基线且空闲持续一段时间才算结束；尚未送达、仍在工作或刚空闲都不算；Agent 退出单独报告")
@@ -633,6 +708,8 @@ struct AgentIntegrationTests {
 
         // 还没送达（没有基线）
         #expect(task.turnProgress(with: idleLong, now: now) == .inProgress)
+        // 还没送达时启动中的终端退出（如恢复会话失败、随后改为全新启动）：交给投递流程处理，不判失败
+        #expect(task.turnProgress(with: BotRuntimeStatus(state: .offline, exitCode: 1), now: now) == .inProgress)
 
         task.awaitTurnAfter = 3
         // 刚送进去还没开始干活：turn 没变

@@ -70,6 +70,8 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     static let bundledHCRelativePath = "Contents/Helpers/Herdr Core.app/Contents/MacOS/herdr-core"
     /// AgentBot 启动的终端都带此标签，便于订阅事件
     public static let terminalLabel = "agentbot=1"
+    /// 记录启动终端时 AgentBot 构建标识的标签名
+    public static let buildLabelKey = "agentbot_build"
     /// 子 Agent 终端标签前缀
     public static let subagentKindLabel = "agentbot_kind=subagent"
     public static let parentLabelKey = "agentbot_parent"
@@ -121,16 +123,22 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
 
     // MARK: - 会话
 
-    /// 确保 Bot 的 Agent 在终端中运行；Agent 启动时上报目录信任确认的，代为确认（见 ExternalAgent.startupTrustPrompt）
-    public func ensureSession(for bot: Bot, command: [String], trustPrompt: StartupTrustPrompt? = nil) async throws {
-        if await queryStatus(for: bot).state != .offline { return }
+    /// 确保 Bot 的 Agent 在终端中运行；Agent 启动时上报目录信任确认的，代为确认（见 ExternalAgent.startupTrustPrompt）。
+    /// App 升级后 herdr 里的会话不会自己重启（其中的 agentbot-mcp 仍是旧代码）：构建标识不一致且空闲时换成新版本，忙时先沿用
+    public func ensureSession(for bot: Bot, command: [String], trustPrompt: StartupTrustPrompt? = nil, buildId: String? = nil) async throws {
+        let status = await queryStatus(for: bot)
+        if status.state != .offline {
+            guard let buildId, status.buildId != buildId, status.state == .idle else { return }
+            _ = try? runHC(["kill", bot.herdrSessionName], cwd: nil)
+        }
         guard !command.isEmpty else { throw RuntimeExecutionError.binaryNotFound("agent") }
         // 上次结束的同名终端会占用名字，先移除
         _ = try? runHC(["rm", bot.herdrSessionName], cwd: nil)
+        var labels = ["--label", Self.terminalLabel]
+        if let buildId { labels += ["--label", "\(Self.buildLabelKey)=\(buildId)"] }
         let args = [
-            "run", "--bg", "--name", bot.herdrSessionName, "--cwd", bot.workspacePath,
-            "--no-parent", "--label", Self.terminalLabel, "--"
-        ] + command
+            "run", "--bg", "--name", bot.herdrSessionName, "--cwd", bot.workspacePath, "--no-parent"
+        ] + labels + ["--"] + command
         try runHC(args, cwd: bot.workspacePath)
         await waitUntilReady(terminalName: bot.herdrSessionName, trustPrompt: trustPrompt)
     }
@@ -405,6 +413,12 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     }
 
     private static func parseTerminalStatus(from record: [String: Any]) -> BotRuntimeStatus {
+        var status = parseTerminalState(from: record)
+        status.buildId = (record["labels"] as? [String: Any])?[buildLabelKey] as? String
+        return status
+    }
+
+    private static func parseTerminalState(from record: [String: Any]) -> BotRuntimeStatus {
         let turn = record["turn"] as? Int
         let rawTitle = (record["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = (rawTitle?.isEmpty == false) ? rawTitle : nil

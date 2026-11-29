@@ -118,7 +118,7 @@ extension AppState {
         statusBanner = nil
         do {
             // 用户发起的任务还在进行时，新消息是对它的补充（Agent 本来就在同一段上下文里一起处理）
-            let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil }
+            let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil && $0.reply == nil }
             if let running {
                 let (updated, followUp) = try store.appendFollowUp(
                     toTask: running.id,
@@ -224,11 +224,11 @@ extension AppState {
         }
     }
 
-    // MARK: - 任务结束判定（Agent 声明最终结论即完成；否则以 herdr 的 turn 兜底）
+    // MARK: - 任务结束判定（收到回复即完成；没有回复时以 herdr 的 turn 兜底）
 
-    /// Agent 已声明最终结论的进行中任务：立即完成，不等本轮收尾
-    func completeFinalizedTasks() {
-        for task in tasks where task.status == .running && task.hasFinalReply {
+    /// 已收到回复的进行中任务：立即完成，不等本轮收尾
+    func completeRepliedTasks() {
+        for task in tasks where task.status == .running && task.reply != nil {
             completeTask(task)
         }
     }
@@ -236,7 +236,7 @@ extension AppState {
     /// Bot 状态刷新后判定它的进行中任务：本轮结束即完成，没有任何回复则提醒一次后失败；Agent 退出或报错则失败
     func settlePendingTasks(botId: String, status: BotRuntimeStatus) {
         for task in tasks where task.botId == botId && task.status == .running {
-            if task.hasFinalReply {
+            if task.reply != nil {
                 completeTask(task)
                 continue
             }
@@ -254,7 +254,7 @@ extension AppState {
             case .ended:
                 // 回复可能刚写入，先取最新记录再判定
                 guard let latest = store.loadTasks().first(where: { $0.id == task.id }), latest.status == .running else { continue }
-                if !latest.replies.isEmpty {
+                if latest.reply != nil {
                     completeTask(latest)
                 } else if !latest.replyReminded, let bot = bots.first(where: { $0.id == botId }) {
                     remindReply(latest, bot: bot)
@@ -292,17 +292,17 @@ extension AppState {
         forwardReplyIfNeeded(updated)
         // Bot 间协作中转的内部回复不重复打扰用户，仅直接面向用户的回复触发通知
         if updated.fromBotId == nil,
-           let summary = updated.replies.last?.text,
+           let summary = updated.reply?.text,
            let bot = bots.first(where: { $0.id == updated.botId }) {
             notifications.notify(.reply(summary: summary), bot: bot)
         }
     }
 
-    /// 其他 Bot 发起的请求完成后，把全部回复作为新消息转交给发起方（转交的消息本身不再转交，避免往返循环）
+    /// 其他 Bot 发起的请求完成后，把回复作为新消息转交给发起方（转交的消息本身不再转交，避免往返循环）
     private func forwardReplyIfNeeded(_ task: DispatchTask) {
         guard let fromId = task.fromBotId,
               let requester = bots.first(where: { $0.id == fromId }),
-              let summary = task.combinedReplyText else { return }
+              let summary = task.reply?.text else { return }
         do {
             let forwarded = try store.writeInboxBundle(
                 for: requester,
@@ -325,6 +325,29 @@ extension AppState {
         if let bot = bots.first(where: { $0.id == updated.botId }) {
             notifications.notify(.taskFailed(reason: reason), bot: bot)
         }
+    }
+
+    // MARK: - 任务过程记录
+
+    /// Agent 内部的工具检索 / 计划类调用，对用户没有信息量，不计入过程
+    static let internalToolNames: Set<String> = ["ToolSearch", "TodoWrite", "ExitPlanMode"]
+
+    /// 记录 Bot 进行中任务的一步过程：钩子上报的工具动作（Claude / agy）或 herdr 看到的前台命令（各 Agent 通用）
+    func recordProcessStep(botId: String) {
+        guard let task = tasks.first(where: { $0.botId == botId && $0.status == .running && $0.reply == nil }) else { return }
+        var texts: [String] = []
+        if let activity = botActivities[botId], activity.updatedAt >= task.createdAt,
+           ![.thinking, .understanding, .preparingReply].contains(activity.kind),
+           !Self.internalToolNames.contains(activity.detail ?? "") {
+            texts.append(activity.localizedMessage)
+        }
+        if botStatuses[botId]?.state == .working, let command = botStatuses[botId]?.foregroundCommand {
+            texts.append(L("运行 \(command)", "Running \(command)"))
+        }
+        for text in texts where text != task.steps.last?.text {
+            _ = try? store.appendStep(toTask: task.id, text: text)
+        }
+        if !texts.isEmpty { reloadTasksFromStore() }
     }
 
     /// 结束任务的公共收尾：原子更新记录、取消确认期复查、刷新列表与状态点

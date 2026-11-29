@@ -38,8 +38,7 @@ struct ChatTranscriptView: View {
         } else {
             let entries = TranscriptEntry.timeline(for: displayed)
             let pendingTasks = displayed.filter { $0.status.isPending }
-            // 操作栏只常驻在最新的结论上
-            let latestReplyId = entries.last { $0.isConclusionReply }?.id
+            let latestReplyId = entries.last { $0.isReply }?.id
             // 新发送的消息（新任务或插话）都会改变它，用来触发滚底
             let latestUserKey = displayed.last { $0.status != .contextReset }.map { "\($0.id)-\($0.followUps.count)" }
             ScrollViewReader { proxy in
@@ -73,13 +72,10 @@ struct ChatTranscriptView: View {
                                     .padding(.top, previous == nil ? DS.Spacing.xs : DS.Spacing.md)
                                     .padding(.bottom, DS.Spacing.xl)
                             }
-                            // 同一任务内：用户消息与紧随的回复 / 状态行、进度与结论之间保持紧凑间距；不同任务之间按轮次分隔
+                            // 用户消息紧跟同一任务的回复 / 状态行时保持紧凑间距，否则按轮次分隔
                             let bottomSpacing: CGFloat = {
-                                guard let next, next.task.id == entry.task.id else { return DS.Spacing.section }
-                                if entry.isUser { return next.isNotice ? DS.Spacing.sm : (next.isReply ? DS.Spacing.lg : DS.Spacing.section) }
-                                // 连续进度由时间线行自己留白（竖线要穿过这段空白）；进度之后紧跟结论时保持紧凑
-                                if entry.isProgressReply { return next.isProgressReply ? 0 : DS.Spacing.lg }
-                                return entry.isReply && next.isReply ? DS.Spacing.xl : DS.Spacing.section
+                                guard entry.isUser, let next, next.task.id == entry.task.id else { return DS.Spacing.section }
+                                return next.isNotice ? DS.Spacing.sm : (next.isReply ? DS.Spacing.lg : DS.Spacing.section)
                             }()
                             switch entry {
                             case .reset(let task):
@@ -94,22 +90,13 @@ struct ChatTranscriptView: View {
                                 userMessage(prompt: followUp.userFacingPrompt, segments: followUp.segments, date: followUp.createdAt)
                                     .id(entry.id)
                                     .padding(.bottom, bottomSpacing)
-                            case .reply(let task, let index, let quote) where task.isConclusionReply(at: index):
+                            case .reply(let task, let reply, let quote):
                                 ReplyEntryView(
-                                    reply: task.replies[index],
+                                    reply: reply,
+                                    steps: task.steps,
+                                    startedAt: task.createdAt,
                                     quote: quote,
                                     isLatest: entry.id == latestReplyId,
-                                    language: L10n.resolved
-                                )
-                                .equatable()
-                                .id(entry.id)
-                                .padding(.bottom, bottomSpacing)
-                            case .reply(let task, let index, let quote):
-                                ProgressReplyRow(
-                                    reply: task.replies[index],
-                                    quote: quote,
-                                    connectsToPrevious: previous?.isProgressReply(of: task.id) == true,
-                                    connectsToNext: next?.isProgressReply(of: task.id) == true,
                                     language: L10n.resolved
                                 )
                                 .equatable()
@@ -238,7 +225,7 @@ struct ChatTranscriptView: View {
 private enum TranscriptEntry: Identifiable {
     case user(DispatchTask)
     case followUp(DispatchTask, TaskFollowUp)
-    case reply(DispatchTask, index: Int, quote: String?)
+    case reply(DispatchTask, TaskReply, quote: String?)
     /// 失败 / 停止状态行：紧贴该任务最后一条用户消息
     case notice(DispatchTask)
     case reset(DispatchTask)
@@ -250,7 +237,7 @@ private enum TranscriptEntry: Identifiable {
         switch self {
         case .user(let task): return "u-\(task.id)"
         case .followUp(_, let followUp): return "f-\(followUp.id)"
-        case .reply(let task, let index, _): return "r-\(task.id)-\(index)"
+        case .reply(let task, _, _): return "r-\(task.id)"
         case .notice(let task): return "n-\(task.id)"
         case .reset(let task): return "x-\(task.id)"
         }
@@ -266,7 +253,7 @@ private enum TranscriptEntry: Identifiable {
         switch self {
         case .user(let task), .reset(let task): return task.createdAt
         case .followUp(_, let followUp): return followUp.createdAt
-        case .reply(let task, let index, _): return task.replies[index].createdAt
+        case .reply(_, let reply, _): return reply.createdAt
         case .notice(let task): return task.followUps.last?.createdAt ?? task.createdAt
         }
     }
@@ -278,19 +265,7 @@ private enum TranscriptEntry: Identifiable {
         }
     }
     var isReset: Bool { if case .reset = self { return true } else { return false } }
-    var isConclusionReply: Bool {
-        if case .reply(let task, let index, _) = self { return task.isConclusionReply(at: index) }
-        return false
-    }
-    var isProgressReply: Bool {
-        if case .reply(let task, let index, _) = self { return !task.isConclusionReply(at: index) }
-        return false
-    }
     var isReply: Bool { if case .reply = self { return true } else { return false } }
-
-    func isProgressReply(of taskId: String) -> Bool {
-        task.id == taskId && isProgressReply
-    }
     var isNotice: Bool { if case .notice = self { return true } else { return false } }
 
     static func timeline(for tasks: [DispatchTask]) -> [TranscriptEntry] {
@@ -305,7 +280,7 @@ private enum TranscriptEntry: Identifiable {
             if task.status == .failed || task.status == .cancelled {
                 raw.append(.notice(task))
             }
-            raw += task.replies.indices.map { .reply(task, index: $0, quote: nil) }
+            if let reply = task.reply { raw.append(.reply(task, reply, quote: nil)) }
         }
         // 稳定排序：时间相同保持任务内原有先后
         let sorted = raw.enumerated().sorted { lhs, rhs in
@@ -315,8 +290,8 @@ private enum TranscriptEntry: Identifiable {
 
         return sorted.enumerated().map { index, entry in
             let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
-            guard previousTaskId != entry.task.id, case .reply(let task, let replyIndex, _) = entry else { return entry }
-            return .reply(task, index: replyIndex, quote: quoteSnippet(task.userFacingPrompt))
+            guard previousTaskId != entry.task.id, case .reply(let task, let reply, _) = entry else { return entry }
+            return .reply(task, reply, quote: quoteSnippet(task.userFacingPrompt))
         }
     }
 
@@ -332,6 +307,8 @@ private enum TranscriptEntry: Identifiable {
 /// 回复条目（完全不持有 AppState，Equatable 隔离实现打字/状态刷新零重排）
 private struct ReplyEntryView: View, Equatable {
     let reply: TaskReply
+    let steps: [TaskStep]
+    let startedAt: Date
     let quote: String?
     let isLatest: Bool
     let language: ResolvedLanguage
@@ -339,6 +316,9 @@ private struct ReplyEntryView: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             if let quote { ReplyQuoteLabel(quote: quote) }
+            if !steps.isEmpty {
+                TaskProcessDisclosure(steps: steps, startedAt: startedAt, finishedAt: reply.createdAt)
+            }
             CompletedReplyView(text: reply.text, date: reply.createdAt, isLatest: isLatest, language: language)
                 .equatable()
         }
@@ -363,56 +343,68 @@ private struct ReplyQuoteLabel: View {
     }
 }
 
-/// 进度回复：左侧圆点与竖线串成时间线，小一号次要色文字并附时间，与正文结论区分主次
-private struct ProgressReplyRow: View, Equatable {
-    let reply: TaskReply
-    let quote: String?
-    let connectsToPrevious: Bool
-    let connectsToNext: Bool
-    let language: ResolvedLanguage
+/// 回复顶部的「过程」折叠：默认收起显示步数与用时，展开后按时间列出 Agent 做过的动作
+private struct TaskProcessDisclosure: View {
+    let steps: [TaskStep]
+    let startedAt: Date
+    let finishedAt: Date
 
-    /// 时间线圆点直径
-    private static let dotSize: CGFloat = 7
-    /// 时间线竖线宽度
-    private static let lineWidth: CGFloat = 1.5
-    /// 圆点距行顶的距离（与首行文字垂直居中）
-    private static let dotTopInset: CGFloat = 5
-    /// 相邻两条进度之间的间距（竖线穿过这段空白把两条连起来）
-    private static let rowSpacing: CGFloat = DS.Spacing.lg
+    @State private var isExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            if let quote { ReplyQuoteLabel(quote: quote) }
-            HStack(alignment: .top, spacing: DS.Spacing.md) {
-                VStack(spacing: 0) {
-                    timelineLine(visible: connectsToPrevious)
-                        .frame(height: Self.dotTopInset)
-                    Circle()
-                        .fill(.tertiary)
-                        .frame(width: Self.dotSize, height: Self.dotSize)
-                    timelineLine(visible: connectsToNext)
-                        .frame(maxHeight: .infinity)
+            Button {
+                withAnimation(DS.Motion.quick) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: DS.Spacing.xs) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    Text(L(
+                        "过程 · \(steps.count) 步 · 用时 \(Self.duration(finishedAt.timeIntervalSince(startedAt)))",
+                        "Process · \(steps.count) steps · \(Self.duration(finishedAt.timeIntervalSince(startedAt)))"
+                    ))
+                    .font(.caption)
                 }
-                .frame(width: Self.dotSize)
-                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
-                    MarkdownView(reply.text)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                    Text(reply.createdAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize()
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(isExpanded ? L("收起过程", "Collapse process") : L("展开过程", "Expand process"))
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                        HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
+                            Text(Self.offset(step.createdAt.timeIntervalSince(startedAt)))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                            Text(step.text)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                        }
+                    }
                 }
-                .padding(.bottom, connectsToNext ? Self.rowSpacing : 0)
+                .padding(.leading, DS.Spacing.lg)
+                .transition(.opacity)
             }
         }
     }
 
-    private func timelineLine(visible: Bool) -> some View {
-        Rectangle()
-            .fill(visible ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
-            .frame(width: Self.lineWidth)
+    /// 总用时：「42 秒」「3 分 5 秒」
+    private static func duration(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        let (m, sec) = (total / 60, total % 60)
+        if m == 0 { return L("\(sec) 秒", "\(sec)s") }
+        return sec == 0 ? L("\(m) 分", "\(m)m") : L("\(m) 分 \(sec) 秒", "\(m)m \(sec)s")
+    }
+
+    /// 每步相对任务开始的时间：「0:42」「12:05」
+    private static func offset(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 

@@ -113,20 +113,10 @@ default:
     var tools = [
         MCPTool(
             name: "reply",
-            description: "给 [agentbot-inbox task=…] 任务回复用户（Markdown，不要过程日志）。用户只能看到 reply 的内容。耗时任务可在关键节点回复进度（final=false）；给出结论时 final=true，任务随即完成。短任务直接回复一次结论（final=true）。",
-            properties: [
-                "task_id": string,
-                "text": string,
-                "final": ["type": "boolean", "description": "是否为本任务的最终结论：true 任务随即完成；进度汇报传 false"]
-            ],
-            required: ["task_id", "text", "final"],
-            handler: {
-                try collab.reply(
-                    taskId: try requiredText($0, "task_id"),
-                    text: try requiredText($0, "text"),
-                    final: boolArg($0, "final") ?? true
-                )
-            }
+            description: "完成 [agentbot-inbox task=…] 任务后回复用户结论（Markdown，不要过程日志）。用户只能看到 reply 的内容。每个任务只回复一次，回复后任务即完成。",
+            properties: ["task_id": string, "text": string],
+            required: ["task_id", "text"],
+            handler: { try collab.reply(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }
         ),
         MCPTool(
             name: "update_profile",
