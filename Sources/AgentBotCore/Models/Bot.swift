@@ -249,12 +249,10 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
 extension Bot {
     /// 鹿鹿角色头像的内置标识：显示完整的鹿鹿形象（圆脸 + 耳朵 + 鹿角），不裁圆框
     public static let luluAvatar = "builtin:lulu"
-    /// 早期版本为鹿鹿写入的头像图片文件名后缀，兼容识别为角色头像
-    private static let legacyLuluAvatarSuffix = "-fawn.png"
 
     /// 是否显示鹿鹿角色头像
     public var usesLuluAvatar: Bool {
-        avatar == Self.luluAvatar || avatar?.hasSuffix(Self.legacyLuluAvatarSuffix) == true
+        avatar == Self.luluAvatar
     }
 
     /// 容错解码：旧版本写入的记录缺少后加的字段时取默认值

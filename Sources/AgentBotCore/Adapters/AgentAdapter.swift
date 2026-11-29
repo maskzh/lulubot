@@ -4,8 +4,6 @@ import Foundation
 public enum WorkspaceProvisioner {
     private static let managedBlockStart = "<!-- agentbot:begin -->"
     private static let managedBlockEnd = "<!-- agentbot:end -->"
-    /// 早期版本给 Claude Code 写的指令文件：Claude Code 存在 CLAUDE.md 时不读 AGENTS.md，需迁移后删除
-    private static let legacyClaudeInstructionsFileName = "CLAUDE.md"
     /// Claude Code 指令加载模式：没有 CLAUDE.md 时读取 AGENTS.md（写在工作区设置里，不依赖用户全局设置）
     private static let claudeInstructionFilesMode = "claude-md-or-agents-md"
 
@@ -50,11 +48,6 @@ public enum WorkspaceProvisioner {
             try mergeJSON(
                 ["enableAllProjectMcpServers": true, "instructionFiles": claudeInstructionFilesMode],
                 into: localSettings,
-                fileManager: fileManager
-            )
-            try migrateLegacyClaudeInstructions(
-                workspace: workspace,
-                target: workspace.appendingPathComponent(agent.integration.instructionsFileName),
                 fileManager: fileManager
             )
             try mergeProgressHooks(into: localSettings, workspace: workspace, recallsMemory: recallsMemory, fileManager: fileManager)
@@ -154,19 +147,6 @@ public enum WorkspaceProvisioner {
         }
         return (String(text[..<start.lowerBound]) + String(text[end.upperBound...]))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// 旧 CLAUDE.md 的角色设定并入 AGENTS.md（已有的保留在前、相同的不重复），再删除 CLAUDE.md；托管块随后由 upsert 重写
-    private static func migrateLegacyClaudeInstructions(workspace: URL, target: URL, fileManager: FileManager) throws {
-        let legacy = workspace.appendingPathComponent(legacyClaudeInstructionsFileName)
-        guard fileManager.fileExists(atPath: legacy.path) else { return }
-        let legacyCustom = withoutManagedBlock((try? String(contentsOf: legacy, encoding: .utf8)) ?? "")
-        let currentCustom = withoutManagedBlock((try? String(contentsOf: target, encoding: .utf8)) ?? "")
-        let merged = [currentCustom, legacyCustom].filter { !$0.isEmpty }.reduce(into: [String]()) { parts, part in
-            if !parts.contains(part) { parts.append(part) }
-        }.joined(separator: "\n\n")
-        try (merged.isEmpty ? "" : merged + "\n\n").write(to: target, atomically: true, encoding: .utf8)
-        try fileManager.removeItem(at: legacy)
     }
 
     /// 覆盖角色设定（保留托管块，托管块由 prepareWorkspace 按模板生成）
