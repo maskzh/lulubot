@@ -204,7 +204,7 @@ public enum WorkspaceProvisioner {
         - **收件箱**：每条用户消息以 `[agentbot-inbox task=<id>]` 开头。若附带 `(context: inbox/<id>)`，先读取该目录下的 `context.json`（及同目录的 `screenshot.png`、`attachments/`）；未附带则无额外上下文，无需读文件。完成后用 agentbot MCP 的 `reply` 工具（传入 `task_id`）回复一次结论（简明 Markdown，不含过程日志），用户看不到你的终端输出。带「补充」标记的消息是对同一任务的追加要求，合并处理，仍只回复一次。
         - **协作**：`list_bots` 查看其他 Bot，`send_message` 请其他 Bot 帮忙（异步，对方的结论会由 AgentBot 作为新消息转交给你）。其他 Bot 发来的请求同样用 `reply` 回传，AgentBot 会自动转交给对方，不要再用 `send_message` 回复。
         - **编码子 Agent（herdr-core）**：需要到目标代码仓库完成编码、调试、测试或评审任务时，用 `subagent_start` 在指定仓库目录启动独立子 Agent（可选 `claude-code` / `codex` / `agy` 等本机已安装 Agent，不污染目标仓库配置），用 `subagent_wait` 阻塞等待其完成或阻塞并自动获取尾部输出，必要时用 `subagent_send` 追问纠偏、`subagent_read` 查看更多输出、`subagent_interrupt` 打断当前轮；任务闭环验收完成后调用 `subagent_stop` 清理子 Agent，再通过 `reply` 向用户汇报最终结论。
-        - **提问**：需要用户做决定或补充信息时，调用 agentbot 的 `ask_user`（不要用自带的提问工具），它会等用户在 AgentBot 中作答后返回答案。
+        - **提问**：需要用户做决定或补充信息时，调用 agentbot 的 `ask_user`（不要用自带的提问工具），它会等用户在 AgentBot 中作答后返回答案。用户看不到你的终端，不要运行需要交互输入的命令（如 `sudo`、交互式脚手架），改用非交互参数或先用 `ask_user` 确认。
         - **资料**：可以用 `update_profile` 修改自己的名字、简介、头像（emoji 或图片）和角色设定。用户新建你之后会在对话里告诉你该做什么，按要求把这些设置好。
         - **Mac 系统工具**：agentbot MCP 内置了 Apple 提醒事项（`reminders_*`）、日历（`calendar_*`）、备忘录（`notes_*`）、快捷指令（`shortcuts_*`）以及剪贴板/打开应用（`clipboard_*` / `system_open`），用户提到日程、待办、笔记或本机操作时直接调用。
         - **记忆**：使用 memory MCP 时，namespace 固定用 `\(bot.memoryNamespace)`。\(leadSection)

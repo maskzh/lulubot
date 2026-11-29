@@ -123,23 +123,26 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         }
         // ask_user 会一直等到用户作答，放宽 MCP 工具调用的超时
         let timeoutSeconds = Int(BotCollaboration.askUserTimeout.components.seconds)
-        var extraEnv: [String] = []
+        var extraEnv = Self.nonInteractiveEnvironment
         switch integration {
         case .codex:
             argv += ["-c", "mcp_servers.agentbot.tool_timeout_sec=\(timeoutSeconds)"]
             // 工作区 .codex/hooks.json 里的过程钩子需要打开钩子功能（只对本次会话生效）
             argv += ["-c", "features.codex_hooks=true"]
-        case .claudeCode: extraEnv = ["MCP_TOOL_TIMEOUT=\(timeoutSeconds * 1000)"]
+        case .claudeCode: extraEnv.append("MCP_TOOL_TIMEOUT=\(timeoutSeconds * 1000)")
         case .agy: break
         }
 
         // 显式指定配置目录：herdr 终端会继承启动守护进程者的环境，不指定时 Agent 读到的目录可能与 AgentBot 写入的不同
-        guard let envName = integration.configDirEnvName else { return argv }
+        guard let envName = integration.configDirEnvName else { return ["/usr/bin/env"] + extraEnv + argv }
         if let dir = effectiveConfigDir(environment: environment) {
             return ["/usr/bin/env", "\(envName)=\(dir)"] + extraEnv + argv
         }
         return ["/usr/bin/env", "-u", envName] + extraEnv + argv
     }
+
+    /// Bot 终端前无人值守，只对 Bot 会话生效：git 需要凭据时直接失败、不打开编辑器，避免命令卡在等待输入
+    static let nonInteractiveEnvironment = ["GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true"]
 
     /// 为编码子 Agent 生成启动命令：不污染目标仓库配置（不写 .mcp.json / CLAUDE.md / 插件），去掉主 Bot 会话绑定参数，仅追加目录信任与配置目录环境变量
     public func subagentLaunchCommand(
@@ -221,9 +224,9 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             return ["--settings", json]
         case .claudeCode:
-            // 提问统一走 agentbot 的 ask_user（在 AgentBot 界面作答）
+            // 提问统一走 agentbot 的 ask_user（在 AgentBot 界面作答）；计划审批在卡片上看不到计划内容，一并禁用
             return ["--allowedTools"] + AgentBotHelpers.mcpServerNames.map { "mcp__\($0)" }
-                + ["--disallowedTools", "AskUserQuestion"]
+                + ["--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
         }
     }
 

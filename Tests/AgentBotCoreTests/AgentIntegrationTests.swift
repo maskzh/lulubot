@@ -79,24 +79,26 @@ struct AgentIntegrationTests {
                                   resumeCommand: ["/bin/codex", "resume", "--last"], integration: .codex)
         let codexArgs = codex.launchCommand(for: bot, helpers: helpers, environment: [:])
         // 配置目录始终显式指定：未配置时清除继承的环境变量，Agent 与 AgentBot 看到的配置位置一致
-        #expect(Array(codexArgs.prefix(7)) == ["/usr/bin/env", "-u", "CODEX_HOME", "/bin/codex", "--approve-for-me", "-c", "projects.\"/ws/a\".trust_level=\"trusted\""])
+        // Bot 终端前没人值守：git 不弹凭据输入、不打开编辑器
+        let nonInteractive = ["GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true"]
+        #expect(Array(codexArgs.prefix(9)) == ["/usr/bin/env", "-u", "CODEX_HOME"] + nonInteractive + ["/bin/codex", "--approve-for-me", "-c", "projects.\"/ws/a\".trust_level=\"trusted\""])
         // Codex 不读工作区 MCP 配置：agentbot 与 memory 通过 -c 传入，并带上 Bot 身份
         #expect(codexArgs.contains("mcp_servers.agentbot.command=\"\(helpers.mcpPath)\""))
         #expect(codexArgs.contains("mcp_servers.memory.args=[\"memory\"]"))
         #expect(codexArgs.contains("mcp_servers.agentbot.env={AGENTBOT_BOT_ID=\"b1\"}"))
         #expect(codexArgs.contains("mcp_servers.agentbot.tool_timeout_sec=1800"))
         bot.hasConversation = true
-        #expect(Array(codex.launchCommand(for: bot, helpers: helpers, environment: [:]).prefix(6)) == ["/usr/bin/env", "-u", "CODEX_HOME", "/bin/codex", "resume", "--last"])
+        #expect(Array(codex.launchCommand(for: bot, helpers: helpers, environment: [:]).prefix(8)) == ["/usr/bin/env", "-u", "CODEX_HOME"] + nonInteractive + ["/bin/codex", "resume", "--last"])
 
         let claude = ExternalAgent(id: "c", name: "C", command: ["/bin/claude", "--session-id", "{bot_id}"],
                                    resumeCommand: ["/bin/claude", "--resume", "{bot_id}"], integration: .claudeCode)
         // AgentBot 自己的 MCP 工具预先放行，reply 不会停在确认弹窗
-        // 提问统一走 ask_user：禁用自带提问工具，并放宽 MCP 调用超时
-        let claudeAllow = ["--allowedTools", "mcp__agentbot", "mcp__memory", "--disallowedTools", "AskUserQuestion"]
-        let claudeTimeout = "MCP_TOOL_TIMEOUT=1800000"
-        #expect(claude.launchCommand(for: bot, helpers: helpers, environment: [:]) == ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR", claudeTimeout, "/bin/claude", "--resume", "b1"] + claudeAllow)
+        // 提问统一走 ask_user：禁用自带提问与计划审批工具，并放宽 MCP 调用超时
+        let claudeAllow = ["--allowedTools", "mcp__agentbot", "mcp__memory", "--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
+        let claudeTimeout = nonInteractive + ["MCP_TOOL_TIMEOUT=1800000"]
+        #expect(claude.launchCommand(for: bot, helpers: helpers, environment: [:]) == ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR"] + claudeTimeout + ["/bin/claude", "--resume", "b1"] + claudeAllow)
         bot.hasConversation = false
-        #expect(claude.launchCommand(for: bot, helpers: helpers, environment: [:]) == ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR", claudeTimeout, "/bin/claude", "--session-id", "b1"] + claudeAllow)
+        #expect(claude.launchCommand(for: bot, helpers: helpers, environment: [:]) == ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR"] + claudeTimeout + ["/bin/claude", "--session-id", "b1"] + claudeAllow)
 
         // App 自身环境里的配置目录（如用户在 shell 中设置 CLAUDE_CONFIG_DIR）同样显式传入
         let fromEnv = claude.launchCommand(for: bot, helpers: helpers, environment: ["CLAUDE_CONFIG_DIR": "/env/claude"])
@@ -105,10 +107,11 @@ struct AgentIntegrationTests {
         // 设置中覆盖的配置目录优先
         var custom = claude
         custom.configDir = "/cfg/claude"
-        #expect(custom.launchCommand(for: bot, helpers: helpers, environment: ["CLAUDE_CONFIG_DIR": "/env/claude"]) == ["/usr/bin/env", "CLAUDE_CONFIG_DIR=/cfg/claude", claudeTimeout, "/bin/claude", "--session-id", "b1"] + claudeAllow)
+        #expect(custom.launchCommand(for: bot, helpers: helpers, environment: ["CLAUDE_CONFIG_DIR": "/env/claude"]) == ["/usr/bin/env", "CLAUDE_CONFIG_DIR=/cfg/claude"] + claudeTimeout + ["/bin/claude", "--session-id", "b1"] + claudeAllow)
 
         let agy = ExternalAgent(id: "agy", name: "agy", command: ["/bin/agy", "--mode", "auto"], integration: .agy)
         let args = agy.launchCommand(for: bot, helpers: helpers, environment: [:])
+        #expect(Array(args.prefix(4)) == ["/usr/bin/env"] + nonInteractive + ["/bin/agy"])
         #expect(args[args.count - 2] == "--settings")
         #expect(args.last == #"{"permissions":{"allow":["mcp(agentbot_agentbot/*)","mcp(agentbot_memory/*)"]},"trustedWorkspaces":["/ws/a"]}"#)
     }
@@ -460,6 +463,9 @@ struct AgentIntegrationTests {
         #expect(question.state == .blocked)
         #expect(question.blocked == BotBlockedPrompt(kind: .question, message: "用哪个分支？"))
         #expect(parse(#"{"state":"live","status":{"state":"blocked"}}"#).blocked?.kind == .unknown)
+        // MCP 表单（elicitation）字段任意，无法用一行回答填写，引导到终端处理
+        let form = parse(#"{"state":"live","status":{"state":"blocked","kind":"question","msg":"MCP input: elicit"}}"#)
+        #expect(form.blocked == BotBlockedPrompt(kind: .unknown, message: "MCP input: elicit"))
         #expect(parse(#"{"state":"live","status":{"state":"done"}}"#).state == .idle)
         #expect(parse(#"{"state":"live","status":null}"#).state == .running)
         #expect(parse(#"{"state":"finished","status":null}"#).state == .offline)

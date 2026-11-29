@@ -271,17 +271,15 @@ struct BotStatusBadge: View {
         if state == .working || state == .blocked {
             dot.offset(edgeOffset(for: dotSize))
         } else if isLead {
-            ZStack {
-                Circle()
-                    .fill(Color(red: 0.95, green: 0.66, blue: 0.12).gradient)
-                Image(systemName: "star.fill")
-                    .font(.system(size: starBadgeSize * 0.54, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: starBadgeSize, height: starBadgeSize)
-            .overlay(Circle().strokeBorder(.background, lineWidth: starBadgeSize * Self.cutoutRatio))
-            .offset(edgeOffset(for: starBadgeSize))
-            .accessibilityLabel("Lead")
+            Image(systemName: "star.circle.fill")
+                .resizable()
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .orange)
+                .padding(starBadgeSize * Self.cutoutRatio)
+                .background(Circle().fill(.background))
+                .frame(width: starBadgeSize, height: starBadgeSize)
+                .offset(edgeOffset(for: starBadgeSize))
+                .accessibilityLabel("Lead")
         }
     }
 
