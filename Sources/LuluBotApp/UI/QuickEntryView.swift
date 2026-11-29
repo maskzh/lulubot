@@ -255,9 +255,11 @@ private struct BotChatPanelContent: View {
     var body: some View {
         conversationBody
             .toolbar(removing: .title)
-            .overlay(alignment: .top) {
+            // 顶栏用 safeAreaBar 挂载才能获得系统滚动边缘效果；顶栏自己占位标题栏区域，内容不再另留标题栏安全区
+            .safeAreaBar(edge: .top, spacing: 0) {
                 floatingTopBar
             }
+            .ignoresSafeArea(.container, edges: .top)
             .overlay {
                 if isDropTargeted {
                     RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
@@ -499,7 +501,6 @@ private struct BotChatPanelContent: View {
         }
         .padding(.top, WindowLayout.edgeVerticalInset)
         .padding(.horizontal, WindowLayout.edgeHorizontalInset)
-        .ignoresSafeArea(.container, edges: .top)
     }
 
     private func touchMountedBot(_ botId: String) {
