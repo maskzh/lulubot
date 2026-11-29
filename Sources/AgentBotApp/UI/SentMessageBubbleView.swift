@@ -35,7 +35,6 @@ struct UserMessageView: View, Equatable {
                     BrandTheme.userBubbleFill,
                     in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
                 )
-                .hairlineBorder(cornerRadius: Self.bubbleRadius, color: BrandTheme.userBubbleBorder)
                 .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
                 .contextMenu {
                     Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
@@ -93,7 +92,7 @@ private struct SentMessageContentView: View {
         let parsedLines = lines
         if segments.inlineTokens.isEmpty {
             Text(segments.plainText)
-                .foregroundStyle(.primary)
+                .foregroundStyle(BrandTheme.onAccent)
                 .lineSpacing(3)
                 .textSelection(.enabled)
         } else {
@@ -101,7 +100,7 @@ private struct SentMessageContentView: View {
                 ForEach(Array(parsedLines.enumerated()), id: \.offset) { _, items in
                     if items.count == 1, case .text(_, let value) = items[0] {
                         Text(value)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(BrandTheme.onAccent)
                             .lineSpacing(3)
                             .textSelection(.enabled)
                     } else {
@@ -112,7 +111,7 @@ private struct SentMessageContentView: View {
                                     SentInlinePillView(token: token, onMissingFile: onMissingFile)
                                 case .text(_, let value):
                                     Text(value)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(BrandTheme.onAccent)
                                         .lineSpacing(3)
                                         .textSelection(.enabled)
                                 }
@@ -132,9 +131,8 @@ private struct SentInlinePillView: View {
 
     @State private var isHoveringPill = false
 
-    private var tint: Color {
-        DS.SemanticColor.color(for: token.kind)
-    }
+    /// 气泡是实心品牌色，微胶囊统一用白色前景，不再按类型着色
+    private var tint: Color { BrandTheme.onAccent }
 
     private var rawURL: URL? {
         token.openURL

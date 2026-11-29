@@ -15,15 +15,12 @@ private enum AvatarImageCache {
     }
 }
 
-/// Bot 圆形首字头像（按 id 稳定配色）
+/// Bot 圆形头像：图片、emoji，或品牌色底的首字
 struct BotAvatar: View {
     let bot: Bot
     var size: CGFloat = 28
 
-    private static let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .indigo, .green]
-
     var body: some View {
-        let seed = bot.id.unicodeScalars.reduce(0) { $0 + Int($1.value) }
         Group {
             if let path = bot.avatar, path.hasPrefix("/"), let image = AvatarImageCache.image(at: path) {
                 Image(nsImage: image)
@@ -35,12 +32,11 @@ struct BotAvatar: View {
                     .overlay { Text(emoji).font(.system(size: size * 0.56)) }
             } else {
                 Circle()
-                    // Lead 用品牌焦糖色（配上鹿角即一只小鹿），其余按 id 稳定配色
-                    .fill(bot.isLead ? BrandTheme.accent.gradient : Self.palette[seed % Self.palette.count].gradient)
+                    .fill(BrandTheme.accent.gradient)
                     .overlay {
                         Text(String(bot.name.prefix(1)).uppercased())
                             .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(BrandTheme.onAccent)
                     }
             }
         }
@@ -307,72 +303,74 @@ struct BotStatusBadge: View {
     }
 }
 
-/// Lead Bot 的头鹿鹿角：画在头像后面，根部被头像盖住，只露出伸出头顶的部分
+/// Lead Bot 的头鹿鹿角（图形定义见 FawnFacePainter）：画在头像后面，根部被头像盖住，只露出伸出头顶的部分
 struct LeadAntlers: View {
     let size: CGFloat
 
-    /// 鹿角线宽占头像直径的比例
-    private static let strokeRatio: CGFloat = 0.07
-    /// 鹿角颜色：与应用图标鹿角同源的栗棕渐变
-    private static let gradient = LinearGradient(
-        colors: [Color(red: 0.56, green: 0.35, blue: 0.20), Color(red: 0.42, green: 0.24, blue: 0.12)],
-        startPoint: .top,
-        endPoint: .bottom
-    )
-
     var body: some View {
-        AntlerPairShape()
-            .stroke(Self.gradient, style: StrokeStyle(lineWidth: size * Self.strokeRatio, lineCap: .round, lineJoin: .round))
-            .frame(width: size, height: size)
-            .allowsHitTesting(false)
-            .accessibilityLabel("Lead")
+        Canvas { context, canvasSize in
+            context.withCGContext { ctx in
+                FawnFacePainter.drawAntlers(in: ctx, rect: CGRect(x: 0, y: rise, width: size, height: size))
+            }
+        }
+        // 画布向上扩出鹿角高度，避免 Canvas 裁掉伸出头像的部分
+        .frame(width: size, height: size + rise)
+        .offset(y: -rise / 2)
+        .allowsHitTesting(false)
+        .accessibilityLabel("Lead")
     }
+
+    private var rise: CGFloat { Self.rise(for: size) }
 
     /// 鹿角伸出头像顶部的高度（含线帽），布局时据此预留空间
-    static func rise(for size: CGFloat) -> CGFloat { size * (AntlerPairShape.tipHeight + strokeRatio / 2) }
-}
-
-/// 一对鹿角（以头像外接正方形为坐标系，y 向下，负值在头像上方）
-struct AntlerPairShape: Shape {
-    /// 角尖高出头像顶部的比例
-    static let tipHeight: CGFloat = 0.32
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        for mirrored in [false, true] {
-            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                CGPoint(x: rect.minX + (mirrored ? 1 - x : x) * rect.width, y: rect.minY + y * rect.height)
-            }
-            // 主干：从头顶内侧向外上方弯出
-            path.move(to: p(0.37, 0.1))
-            path.addCurve(to: p(0.1, -Self.tipHeight), control1: p(0.3, -0.06), control2: p(0.14, -0.16))
-            // 下分叉：伸向内上方
-            path.move(to: p(0.25, -0.06))
-            path.addCurve(to: p(0.35, -0.2), control1: p(0.31, -0.1), control2: p(0.34, -0.15))
-            // 上分叉
-            path.move(to: p(0.15, -0.19))
-            path.addCurve(to: p(0.23, -0.31), control1: p(0.2, -0.22), control2: p(0.22, -0.27))
-        }
-        return path
+    static func rise(for size: CGFloat) -> CGFloat {
+        size * (FawnFacePainter.antlerTipHeight + FawnFacePainter.antlerStrokeRatio / 2)
     }
 }
 
-/// 梅花鹿斑点装饰：几颗大小不一的浅色圆点，两侧对称松散排布在给定区域里（只作点缀，不参与交互）
+/// 梅花鹿斑点装饰：围绕中心主体（头像、图标）的一圈淡焦糖光晕，左上、右上各一组「一大两小」斑点，
+/// 呼应鹿鹿额头的斑点。只作点缀，不参与交互；区域为正方形，主体居中
 struct FawnSpots: View {
-    /// 斑点：相对区域的中心位置（0~1）与直径占区域高度的比例
-    private static let spots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = [
-        (0.1, 0.3, 0.15), (0.2, 0.66, 0.1), (0.06, 0.84, 0.07), (0.25, 0.1, 0.07),
-        (0.9, 0.28, 0.13), (0.81, 0.68, 0.09), (0.95, 0.8, 0.07), (0.76, 0.08, 0.07)
+    /// 斑点组中心：相对区域中心的水平、垂直偏移（占区域边长，右侧镜像）
+    private static let clusterOffset = CGSize(width: 0.38, height: -0.1)
+    /// 一组斑点：相对组中心的偏移与直径（占区域边长），上方一颗大、下方两颗小
+    private static let cluster: [(dx: CGFloat, dy: CGFloat, d: CGFloat)] = [
+        (0, -0.035, 0.07), (-0.045, 0.035, 0.045), (0.045, 0.035, 0.045)
     ]
-    /// 斑点不透明度：轻到不抢内容
-    private static let opacity: Double = 0.2
+    /// 斑点不透明度
+    private static let spotOpacity: Double = 0.3
+    /// 光晕直径（占区域边长）与中心不透明度
+    private static let haloDiameter: CGFloat = 0.62
+    private static let haloOpacity: Double = 0.16
 
     var body: some View {
         Canvas { context, size in
-            for spot in Self.spots {
-                let d = spot.d * size.height
-                let rect = CGRect(x: spot.x * size.width - d / 2, y: spot.y * size.height - d / 2, width: d, height: d)
-                context.fill(Path(ellipseIn: rect), with: .color(BrandTheme.accent.opacity(Self.opacity)))
+            let side = min(size.width, size.height)
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+
+            let haloRadius = side * Self.haloDiameter / 2
+            context.fill(
+                Path(ellipseIn: CGRect(x: center.x - haloRadius, y: center.y - haloRadius, width: haloRadius * 2, height: haloRadius * 2)),
+                with: .radialGradient(
+                    Gradient(colors: [BrandTheme.accent.opacity(Self.haloOpacity), BrandTheme.accent.opacity(0)]),
+                    center: center, startRadius: 0, endRadius: haloRadius
+                )
+            )
+
+            for direction in [-1.0, 1.0] {
+                let clusterCenter = CGPoint(
+                    x: center.x + direction * Self.clusterOffset.width * side,
+                    y: center.y + Self.clusterOffset.height * side
+                )
+                for spot in Self.cluster {
+                    let d = spot.d * side
+                    let x = clusterCenter.x + spot.dx * side
+                    let y = clusterCenter.y + spot.dy * side
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: x - d / 2, y: y - d / 2, width: d, height: d)),
+                        with: .color(BrandTheme.accent.opacity(Self.spotOpacity))
+                    )
+                }
             }
         }
         .allowsHitTesting(false)

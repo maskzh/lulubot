@@ -22,9 +22,14 @@
 所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/AgentBotApp/UI/DesignSystem.swift`（`BrandTheme` / `WindowLayout` / `DS.*`），新增 UI 禁止散落魔法数字。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
-   - `BrandTheme.accent` 仅用于主 CTA、选中外环、Lead 首字头像底色、光标与用户气泡轻底色；**严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件。
-   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角（`LeadAntlers`）只标识 Lead 头像；斑点（`FawnSpots`）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
-   - 应用图标由 `scripts/draw-app-icon.swift` 绘制，`scripts/make-app-icon.sh` 生成 `.icns`，配色与品牌色同源。
+   - 品牌色只通过 `BrandTheme` 的语义令牌使用，界面里不直接写颜色值；浅色变体用系统分级样式从 `accent` 派生（`quaternary` / `secondary`，与系统带色控件同一算法），不写死不透明度：
+     - `accent`（实心品牌色）：主按钮、用户消息气泡、选中外环、首字头像底色、勾选/已授权等确认图标、光标；
+     - `onAccent`：实心品牌色上的文字与图标（白色）；
+     - `subtleTintFill`（浅品牌色，`accent.quaternary`）：浮动菜单行与选项的选中态（`DS.Surface.selectionFill`）、悬停高亮与页签选中底（`DS.Surface.tabPillFill`）、Lead 标签底衬；
+     - `focusRing`（`accent.secondary`）：输入框聚焦描边，统一用 `.brandFocusRing(_:)`，不用系统蓝色聚焦环。
+   - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
+   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角只标识 Lead 头像；斑点（`FawnSpots`，呼应鹿鹿额头「一大两小」的斑点组，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
+   - 鹿鹿形象（小鹿脸头像、鹿角）唯一图形定义在 `FawnFacePainter.swift`，App 内头像、Lead 鹿角与应用图标共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
 2. **Liquid Glass 控件隔离规范**
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
    - 输入胶囊 `field` 必须使用**非交互** `.glassEffect(.regular, in: ...)`，避免鼠标悬停或输入框聚焦导致玻璃折射色漂移。

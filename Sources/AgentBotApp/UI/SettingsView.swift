@@ -327,7 +327,7 @@ private struct PermissionRow: View {
             case .granted:
                 Label(L("已授权", "Granted"), systemImage: "checkmark.circle.fill")
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(BrandTheme.accent)
                     .help(L("已授权", "Granted"))
             case .needsRelaunch:
                 Button(L("重新启动", "Relaunch")) { permissions.relaunch() }
@@ -358,7 +358,7 @@ private struct NotificationPermissionRow: View {
             case .authorized, .provisional, .ephemeral:
                 Label(L("已授权", "Granted"), systemImage: "checkmark.circle.fill")
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(BrandTheme.accent)
                     .help(L("已授权", "Granted"))
             case .denied:
                 Button(L("前往设置", "Open Settings")) {

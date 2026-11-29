@@ -10,11 +10,15 @@ enum BrandTheme {
     static let accent = Color(red: 0.69, green: 0.42, blue: 0.19)
     nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
 
-    /// 用户消息气泡轻底色与细描边
-    static let userBubbleFill = accent.opacity(0.14)
-    static let userBubbleBorder = accent.opacity(0.24)
-    /// 轻量品牌底衬（Lead 徽标、选中选项等）
-    static let subtleTintFill = accent.opacity(0.14)
+    /// 品牌色实心底上的前景色（用户气泡文字、首字头像文字）
+    static let onAccent: Color = .white
+    /// 用户消息气泡：实心品牌色
+    static let userBubbleFill = accent
+    /// 浅品牌色底：菜单行与选项的选中态、悬停高亮、Lead 标签底衬。
+    /// 用系统分级样式从品牌色派生（与系统带色按钮底色同一算法），随浅色 / 深色外观自动适配
+    static let subtleTintFill = AnyShapeStyle(accent.quaternary)
+    /// 输入框聚焦描边（系统分级样式派生，与系统聚焦环同为半透明强调色）
+    static let focusRing = AnyShapeStyle(accent.secondary)
     /// 问卷/强调卡片细描边
     static let cardAccentBorder = accent.opacity(0.40)
 }
@@ -105,9 +109,9 @@ enum DS {
 
     /// 表面高亮底色（遵循 macOS 27 Liquid Glass 轻半透明中性选态）
     enum Surface {
-        static let selectionFill: Color = .primary.opacity(0.09)
+        static let selectionFill = BrandTheme.subtleTintFill
         static let destructiveSelectionFill: Color = .red.opacity(0.14)
-        static let tabPillFill: Color = .primary.opacity(0.08)
+        static let tabPillFill = BrandTheme.subtleTintFill
     }
 
     /// 标准动效曲线（搭配 `resolve(_:reduceMotion:)` 完整尊重系统「减弱动态效果」）
@@ -296,11 +300,26 @@ struct ShortcutKeycap: View {
 }
 
 extension View {
+    /// 输入框聚焦高亮改用品牌色：关闭系统聚焦环，聚焦时在外圈描一道品牌色描边，插入光标同为品牌色
+    func brandFocusRing(_ isFocused: Bool, cornerRadius: CGFloat = DS.Radius.xs) -> some View {
+        self
+            .focusEffectDisabled()
+            .tint(BrandTheme.accent)
+            .overlay {
+                if isFocused {
+                    RoundedRectangle(cornerRadius: cornerRadius + DS.Stroke.dropRing, style: .continuous)
+                        .strokeBorder(BrandTheme.focusRing, lineWidth: DS.Stroke.dropRing)
+                        .padding(-DS.Stroke.dropRing)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
     /// 统一浮动菜单项行背景与热区（同心 10pt 圆角 + 轻半透明中性/警示高亮）
     func popoverRowSurface(isSelected: Bool, isDestructive: Bool = false) -> some View {
-        let fill: Color = isSelected
-            ? (isDestructive ? DS.Surface.destructiveSelectionFill : DS.Surface.selectionFill)
-            : .clear
+        let fill: AnyShapeStyle = isSelected
+            ? (isDestructive ? AnyShapeStyle(DS.Surface.destructiveSelectionFill) : DS.Surface.selectionFill)
+            : AnyShapeStyle(.clear)
         let shape = RoundedRectangle(cornerRadius: DS.Popover.rowCornerRadius, style: .continuous)
         return self
             .padding(.horizontal, DS.Popover.rowHorizontalPadding)

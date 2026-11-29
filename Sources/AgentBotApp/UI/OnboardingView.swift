@@ -8,6 +8,8 @@ struct OnboardingView: View {
 
     /// 品牌图标边长
     private static let iconSize: CGFloat = 112
+    /// 斑点装饰区域相对图标的倍数
+    private static let spotsScale: CGFloat = 2.4
     /// 引导内容最大宽度
     private static let contentWidth: CGFloat = 380
     /// Agent 图标边长
@@ -41,7 +43,7 @@ struct OnboardingView: View {
                 .resizable()
                 .frame(width: Self.iconSize, height: Self.iconSize)
                 .background {
-                    FawnSpots().frame(width: Self.iconSize * 3.2, height: Self.iconSize * 1.4)
+                    FawnSpots().frame(width: Self.iconSize * Self.spotsScale, height: Self.iconSize * Self.spotsScale)
                 }
                 .padding(.bottom, DS.Spacing.sm)
             Text(L("你好，我是\(L10n.appName)", "Hi, I'm \(L10n.appName)"))
@@ -81,7 +83,7 @@ struct OnboardingView: View {
                     .padding(.horizontal, DS.Spacing.lg)
                     .padding(.vertical, DS.Spacing.md)
                     .background(
-                        agent.id == selectedAgent?.id ? AnyShapeStyle(BrandTheme.subtleTintFill) : AnyShapeStyle(.clear),
+                        agent.id == selectedAgent?.id ? BrandTheme.subtleTintFill : AnyShapeStyle(.clear),
                         in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
                     )
                     .contentShape(Rectangle())
