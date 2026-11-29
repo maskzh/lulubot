@@ -19,38 +19,73 @@ enum FawnFacePainter {
     /// 鹿角线宽占头像直径的比例
     static let antlerStrokeRatio: CGFloat = 0.07
 
-    /// 在 rect 内画极简小鹿脸：焦糖毛色、额头斑点、圆眼、奶白口鼻（铺满 rect，由调用方裁成圆形）
-    static func drawFace(in ctx: CGContext, rect: CGRect) {
-        let s = rect.width
-        func r(_ cx: CGFloat, _ cy: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
-            CGRect(x: rect.minX + (cx - w / 2) * s, y: rect.minY + (cy - h / 2) * s, width: w * s, height: h * s)
-        }
+    /// 侧脸轮廓：耳朵（从后脑顶部朝后上方伸出的叶形）
+    static func earPath(in rect: CGRect) -> CGPath {
+        let p = unitPoint(in: rect)
+        let ear = CGMutablePath()
+        ear.move(to: p(0.37, 0.39))
+        ear.addQuadCurve(to: p(0.19, 0.17), control: p(0.22, 0.33))
+        ear.addQuadCurve(to: p(0.46, 0.33), control: p(0.38, 0.19))
+        ear.closeSubpath()
+        return ear
+    }
 
+    /// 侧脸轮廓：头颈（后颈 → 后脑 → 额头 → 鼻梁 → 鼻尖 → 下颌 → 前颈，颈部伸出 rect 底部）
+    static func headPath(in rect: CGRect) -> CGPath {
+        let p = unitPoint(in: rect)
+        let head = CGMutablePath()
+        head.move(to: p(0.24, 1.05))
+        head.addCurve(to: p(0.38, 0.42), control1: p(0.26, 0.8), control2: p(0.3, 0.52))
+        head.addCurve(to: p(0.62, 0.32), control1: p(0.44, 0.34), control2: p(0.53, 0.3))
+        head.addCurve(to: p(0.88, 0.56), control1: p(0.73, 0.35), control2: p(0.82, 0.45))
+        head.addCurve(to: p(0.8, 0.68), control1: p(0.93, 0.63), control2: p(0.88, 0.69))
+        head.addCurve(to: p(0.6, 0.71), control1: p(0.73, 0.68), control2: p(0.66, 0.7))
+        head.addCurve(to: p(0.62, 1.05), control1: p(0.56, 0.8), control2: p(0.58, 0.93))
+        head.closeSubpath()
+        return head
+    }
+
+    /// 眼睛与鼻尖（中心与宽高，单位坐标）
+    static let eye = CGRect(x: 0.62, y: 0.46, width: 0.075, height: 0.085)
+    static let nose = CGRect(x: 0.85, y: 0.585, width: 0.07, height: 0.06)
+    /// 颈部梅花鹿斑点（一大两小，中心与直径，单位坐标）
+    static let neckSpots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = [(0.4, 0.78, 0.06), (0.48, 0.88, 0.045), (0.36, 0.92, 0.04)]
+
+    /// 单位坐标中心与宽高 → rect 内的实际矩形
+    static func unitRect(_ unit: CGRect, in rect: CGRect) -> CGRect {
+        CGRect(
+            x: rect.minX + (unit.minX - unit.width / 2) * rect.width,
+            y: rect.minY + (unit.minY - unit.height / 2) * rect.width,
+            width: unit.width * rect.width,
+            height: unit.height * rect.width
+        )
+    }
+
+    private static func unitPoint(in rect: CGRect) -> (CGFloat, CGFloat) -> CGPoint {
+        { x, y in CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.width) }
+    }
+
+    /// 在 rect 内画鹿鹿侧脸：焦糖底上一只朝右的奶白鹿头，一只眼、一个鼻尖、颈部三颗斑点（铺满 rect，由调用方裁成圆形）
+    static func drawFace(in ctx: CGContext, rect: CGRect) {
         ctx.saveGState()
         ctx.addRect(rect)
         ctx.clip()
         if let gradient = CGGradient(colorsSpace: nil, colors: [furTop, furBottom] as CFArray, locations: nil) {
             ctx.drawLinearGradient(gradient, start: CGPoint(x: rect.minX, y: rect.minY), end: CGPoint(x: rect.minX, y: rect.maxY), options: [])
         }
-
-        // 额头三颗梅花鹿斑点
         ctx.setFillColor(cream)
-        for (x, y, d) in [(0.5, 0.18, 0.08), (0.39, 0.25, 0.055), (0.61, 0.25, 0.055)] {
-            ctx.fillEllipse(in: r(x, y, d, d))
-        }
-
-        // 圆眼
-        ctx.setFillColor(dark)
-        for x in [0.34, 0.66] {
-            ctx.fillEllipse(in: r(x, 0.5, 0.11, 0.13))
-        }
-
-        // 奶白口鼻与鼻头
-        ctx.setFillColor(cream)
-        ctx.fillEllipse(in: r(0.5, 0.79, 0.46, 0.34))
-        ctx.setFillColor(dark)
-        ctx.addPath(CGPath(roundedRect: r(0.5, 0.7, 0.15, 0.09), cornerWidth: 0.045 * s, cornerHeight: 0.045 * s, transform: nil))
+        ctx.addPath(earPath(in: rect))
+        ctx.addPath(headPath(in: rect))
         ctx.fillPath()
+
+        ctx.setFillColor(dark)
+        ctx.fillEllipse(in: unitRect(eye, in: rect))
+        ctx.fillEllipse(in: unitRect(nose, in: rect))
+
+        ctx.setFillColor(furBottom)
+        for spot in neckSpots {
+            ctx.fillEllipse(in: unitRect(CGRect(x: spot.x, y: spot.y, width: spot.d, height: spot.d), in: rect))
+        }
         ctx.restoreGState()
     }
 

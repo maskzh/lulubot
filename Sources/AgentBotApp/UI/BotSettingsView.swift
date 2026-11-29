@@ -230,9 +230,9 @@ struct BotInfoPopover: View {
                 .foregroundStyle(.secondary)
             if editingField == field {
                 TextField(placeholder, text: text)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
                     .focused($focusedField, equals: field)
-                    .brandFocusRing(focusedField == field)
+                    .brandTextFieldChrome(isFocused: focusedField == field)
                     .onSubmit { finishEditing(field) }
                     // 弹框里输入框刚出现时还没挂到窗口上，下一轮再聚焦才能生效
                     .onAppear { DispatchQueue.main.async { focusedField = field } }

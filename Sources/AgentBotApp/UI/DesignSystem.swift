@@ -14,9 +14,13 @@ enum BrandTheme {
     static let onAccent: Color = .white
     /// 用户消息气泡：实心品牌色
     static let userBubbleFill = accent
-    /// 浅品牌色底：菜单行与选项的选中态、悬停高亮、Lead 标签底衬。
+    /// 浅品牌色底：悬停高亮、页签选中、Lead 标签底衬（与系统带色按钮底色一致）。
     /// 用系统分级样式从品牌色派生（与系统带色按钮底色同一算法），随浅色 / 深色外观自动适配
     static let subtleTintFill = AnyShapeStyle(accent.quaternary)
+    /// 列表 / 浮动菜单行选中底：比 subtleTintFill 更浅（系统分级到 quaternary 为止，再按比例减淡）
+    static let selectionTintFill = AnyShapeStyle(accent.quaternary.opacity(selectionTintRatio))
+    /// 列表选中底相对 subtleTintFill 的不透明度比例
+    static let selectionTintRatio: Double = 0.6
     /// 输入框聚焦描边（系统分级样式派生，与系统聚焦环同为半透明强调色）
     static let focusRing = AnyShapeStyle(accent.secondary)
     /// 问卷/强调卡片细描边
@@ -109,7 +113,7 @@ enum DS {
 
     /// 表面高亮底色（遵循 macOS 27 Liquid Glass 轻半透明中性选态）
     enum Surface {
-        static let selectionFill = BrandTheme.subtleTintFill
+        static let selectionFill = BrandTheme.selectionTintFill
         static let destructiveSelectionFill: Color = .red.opacity(0.14)
         static let tabPillFill = BrandTheme.subtleTintFill
     }
@@ -300,14 +304,19 @@ struct ShortcutKeycap: View {
 }
 
 extension View {
-    /// 输入框聚焦高亮改用品牌色：关闭系统聚焦环，聚焦时在外圈描一道品牌色描边，插入光标同为品牌色
-    func brandFocusRing(_ isFocused: Bool, cornerRadius: CGFloat = DS.Radius.xs) -> some View {
-        self
-            .focusEffectDisabled()
+    /// 品牌输入框外观（配合 `.textFieldStyle(.plain)`）：系统 `.roundedBorder` 是 AppKit 输入框，聚焦后会自画蓝色聚焦环，
+    /// 因此由这里统一绘制底色、细边框与品牌色聚焦描边，插入光标同为品牌色
+    func brandTextFieldChrome(isFocused: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+        return self
             .tint(BrandTheme.accent)
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, DS.Spacing.xs)
+            .background(.background, in: shape)
+            .overlay { shape.strokeBorder(DS.Stroke.controlBorder, lineWidth: DS.Stroke.hairline) }
             .overlay {
                 if isFocused {
-                    RoundedRectangle(cornerRadius: cornerRadius + DS.Stroke.dropRing, style: .continuous)
+                    RoundedRectangle(cornerRadius: DS.Radius.xs + DS.Stroke.dropRing, style: .continuous)
                         .strokeBorder(BrandTheme.focusRing, lineWidth: DS.Stroke.dropRing)
                         .padding(-DS.Stroke.dropRing)
                         .allowsHitTesting(false)

@@ -413,6 +413,7 @@ private struct BotChatPanelContent: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .capsule)
+                    .leadAntlersOverlay()
                     .popover(
                         isPresented: $isBotInfoPresented,
                         attachmentAnchor: .rect(.bounds),
