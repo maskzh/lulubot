@@ -29,7 +29,7 @@
      - `selectionTintFill`（浅色外观为 `quaternary`，深色外观为 `tertiary`，保证暗色下的辨识度）：浮动菜单行与列表选项的选中态（`DS.Surface.selectionFill`）；
      - `focusRing`（`accent.secondary`）：输入框聚焦描边，输入框统一用 `.textFieldStyle(.plain)` + `.brandTextFieldChrome(isFocused:)`（`.roundedBorder` 会自画系统蓝色聚焦环）。
    - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
-   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角只标识 Lead 头像；斑点（`FawnSpots`，呼应鹿鹿额头「一大两小」的斑点组，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
+   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角只标识 Lead 头像；斑点（`FawnSpots`，呼应鹿鹿额头斑点：大小深浅不一、左右不对称的散落斑点，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
    - 鹿鹿形象（粗描边卡通小鹿：圆脸头像、耳朵、鹿角，四分之三侧脸看向右）唯一图形定义在 `FawnFacePainter.swift`，App 内头像、Lead 鹿角、应用图标与菜单栏模板图标（`MenuBarIcon`）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
 2. **Liquid Glass 控件隔离规范**
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。

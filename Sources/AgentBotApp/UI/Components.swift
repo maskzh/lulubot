@@ -311,21 +311,22 @@ struct LeadAntlers: View {
         Canvas { context, canvasSize in
             context.withCGContext { ctx in
                 // 挖掉头像所在的圆：叠在头像之上时也只露出伸出头顶的部分
-                let avatarRect = CGRect(x: 0, y: rise, width: size, height: size)
+                let avatarRect = CGRect(x: side, y: rise, width: size, height: size)
                 ctx.addRect(CGRect(origin: .zero, size: canvasSize))
                 ctx.addEllipse(in: avatarRect)
                 ctx.clip(using: .evenOdd)
                 FawnFacePainter.drawAntlers(in: ctx, rect: avatarRect)
             }
         }
-        // 画布向上扩出鹿角高度，避免 Canvas 裁掉伸出头像的部分
-        .frame(width: size, height: size + rise)
+        // 画布向上、向左右扩出鹿角伸出的范围，避免 Canvas 裁掉伸出头像的部分
+        .frame(width: size + side * 2, height: size + rise)
         .offset(y: -rise / 2)
         .allowsHitTesting(false)
         .accessibilityLabel("Lead")
     }
 
     private var rise: CGFloat { Self.rise(for: size) }
+    private var side: CGFloat { size * FawnFacePainter.antlerSideOverflow }
 
     /// 鹿角伸出头像顶部的高度（含线帽），布局时据此预留空间
     static func rise(for size: CGFloat) -> CGFloat {
@@ -333,17 +334,17 @@ struct LeadAntlers: View {
     }
 }
 
-/// 梅花鹿斑点装饰：围绕中心主体（头像、图标）的一圈淡焦糖光晕，左上、右上各一组「一大两小」斑点，
+/// 梅花鹿斑点装饰：围绕中心主体（头像、图标）的一圈淡焦糖光晕，两侧散落大小深浅不一的斑点，
 /// 呼应鹿鹿额头的斑点。只作点缀，不参与交互；区域为正方形，主体居中
 struct FawnSpots: View {
-    /// 斑点组中心：相对区域中心的水平、垂直偏移（占区域边长，右侧镜像）
-    private static let clusterOffset = CGSize(width: 0.38, height: -0.1)
-    /// 一组斑点：相对组中心的偏移与直径（占区域边长），上方一颗大、下方两颗小
-    private static let cluster: [(dx: CGFloat, dy: CGFloat, d: CGFloat)] = [
-        (0, -0.035, 0.07), (-0.045, 0.035, 0.045), (0.045, 0.035, 0.045)
+    /// 斑点：相对区域中心的偏移、直径（占区域边长）与不透明度；
+    /// 手工排布成左右不对称、大小深浅不一的散落感，避开中间图标（|dx| ≥ 0.27）与下方标题（dy ≤ 0.1）
+    private static let spots: [(dx: CGFloat, dy: CGFloat, d: CGFloat, opacity: Double)] = [
+        (-0.36, -0.16, 0.068, 0.32), (-0.43, -0.02, 0.04, 0.2), (-0.3, 0.05, 0.032, 0.38),
+        (-0.27, -0.27, 0.026, 0.16), (-0.46, -0.21, 0.022, 0.12),
+        (0.34, -0.2, 0.058, 0.26), (0.41, -0.06, 0.036, 0.36), (0.3, 0.04, 0.045, 0.18),
+        (0.28, -0.31, 0.022, 0.3), (0.46, 0.06, 0.024, 0.14)
     ]
-    /// 斑点不透明度
-    private static let spotOpacity: Double = 0.3
     /// 光晕直径（占区域边长）与中心不透明度
     private static let haloDiameter: CGFloat = 0.62
     private static let haloOpacity: Double = 0.16
@@ -362,20 +363,14 @@ struct FawnSpots: View {
                 )
             )
 
-            for direction in [-1.0, 1.0] {
-                let clusterCenter = CGPoint(
-                    x: center.x + direction * Self.clusterOffset.width * side,
-                    y: center.y + Self.clusterOffset.height * side
+            for spot in Self.spots {
+                let d = spot.d * side
+                let x = center.x + spot.dx * side
+                let y = center.y + spot.dy * side
+                context.fill(
+                    Path(ellipseIn: CGRect(x: x - d / 2, y: y - d / 2, width: d, height: d)),
+                    with: .color(BrandTheme.accent.opacity(spot.opacity))
                 )
-                for spot in Self.cluster {
-                    let d = spot.d * side
-                    let x = clusterCenter.x + spot.dx * side
-                    let y = clusterCenter.y + spot.dy * side
-                    context.fill(
-                        Path(ellipseIn: CGRect(x: x - d / 2, y: y - d / 2, width: d, height: d)),
-                        with: .color(BrandTheme.accent.opacity(Self.spotOpacity))
-                    )
-                }
             }
         }
         .allowsHitTesting(false)

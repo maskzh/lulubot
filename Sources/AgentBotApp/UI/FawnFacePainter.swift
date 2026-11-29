@@ -35,6 +35,10 @@ enum FawnFacePainter {
     static let antlerTip: CGFloat = 0.27
     /// 鹿角伸出圆脸顶部的总高度（含管径与描边），布局时据此预留空间
     static var antlerRise: CGFloat { antlerTip + antlerWidth / 2 + outline }
+    /// 角尖中心超出圆脸左右边缘的距离
+    static let antlerSpread: CGFloat = 0.03
+    /// 鹿角伸出圆脸左右两侧的宽度（含管径与描边），绘制画布需据此左右加宽
+    static var antlerSideOverflow: CGFloat { antlerSpread + antlerWidth / 2 + outline }
     /// 整个角色（含耳朵、鹿角）在单位坐标中的范围
     static var characterBounds: CGRect { CGRect(x: -0.15, y: -antlerRise, width: 1.3, height: 1 + antlerRise) }
 
@@ -60,7 +64,7 @@ enum FawnFacePainter {
         for mirrored in [false, true] {
             func q(_ x: CGFloat, _ y: CGFloat) -> CGPoint { mirrored ? p(1 - x, y) : p(x, y) }
             path.move(to: q(0.27, 0.06))
-            path.addCurve(to: q(-0.03, -antlerTip), control1: q(0.12, 0.0), control2: q(-0.03, -0.05))
+            path.addCurve(to: q(-antlerSpread, -antlerTip), control1: q(0.12, 0.0), control2: q(-antlerSpread, -0.05))
             path.move(to: q(0.13, -0.02))
             path.addCurve(to: q(0.2, -0.2), control1: q(0.13, -0.1), control2: q(0.17, -0.17))
         }
