@@ -4,8 +4,22 @@ public extension String {
     /// 生成安全的文件目录 / 会话名 slug
     /// 生成 herdr 终端名、目录名可用的 slug：中文转拼音，只保留 a-z 0-9 -，最长 maxSlugLength
     func agentBotSlug(fallback: String) -> String {
-        let latin = (applyingTransform(.toLatin, reverse: false) ?? self)
-            .applyingTransform(.stripDiacritics, reverse: false) ?? self
+        // 系统转写会给每个汉字的拼音之间加空格（鹿鹿 → lù lù）：连续汉字拼成一个词，只在与其他文字交界处断开
+        var joined = ""
+        var previousIsHan = false
+        for character in self {
+            let isHan = character.unicodeScalars.allSatisfy(\.properties.isIdeographic)
+            if isHan != previousIsHan, !joined.isEmpty { joined.append(" ") }
+            if isHan {
+                let syllable = String(character).applyingTransform(.toLatin, reverse: false) ?? String(character)
+                joined.append(syllable.filter { !$0.isWhitespace })
+            } else {
+                joined.append(character)
+            }
+            previousIsHan = isHan
+        }
+        let latin = (joined.applyingTransform(.toLatin, reverse: false) ?? joined)
+            .applyingTransform(.stripDiacritics, reverse: false) ?? joined
         let words = latin.lowercased()
             .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
         let slug = String(words.joined(separator: "-").prefix(String.maxSlugLength))

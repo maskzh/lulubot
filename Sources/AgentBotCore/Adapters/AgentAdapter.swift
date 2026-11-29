@@ -4,6 +4,10 @@ import Foundation
 public enum WorkspaceProvisioner {
     private static let managedBlockStart = "<!-- agentbot:begin -->"
     private static let managedBlockEnd = "<!-- agentbot:end -->"
+    /// 早期版本给 Claude Code 写的指令文件：Claude Code 存在 CLAUDE.md 时不读 AGENTS.md，需迁移后删除
+    private static let legacyClaudeInstructionsFileName = "CLAUDE.md"
+    /// Claude Code 指令加载模式：没有 CLAUDE.md 时读取 AGENTS.md（写在工作区设置里，不依赖用户全局设置）
+    private static let claudeInstructionFilesMode = "claude-md-or-agents-md"
 
     /// 准备 Bot 工作目录：创建目录、写 MCP 与钩子配置、软链共享 Skills、幂等更新指令块
     public static func prepareWorkspace(
@@ -12,6 +16,8 @@ public enum WorkspaceProvisioner {
         helpers: AgentBotHelpers,
         sharedMCPs: [SharedMCPServer],
         sharedSkillsDir: URL,
+        memory: MemoryBootHook.Location? = nil,
+        instructionsTemplate: String = BotInstructions.defaultTemplate,
         fileManager: FileManager = .default
     ) throws {
         let workspace = URL(fileURLWithPath: bot.workspacePath, isDirectory: true)
@@ -24,21 +30,43 @@ public enum WorkspaceProvisioner {
         }
         // 实时过程钩子：各 Agent 共用同一个入口脚本与解析器；只是锦上添花，失败不影响投递
         try? ProgressHookInstaller.writeScript(botId: bot.id, helpers: helpers, workspace: workspace, fileManager: fileManager)
+        // 会话开始召回记忆：有内置 ai-memory 时才写脚本并挂钩子；失败只是少了召回，不影响投递
+        var recallsMemory = false
+        if let memoryPath = helpers.memoryPath, let memory {
+            recallsMemory = (try? MemoryBootHook.writeScript(
+                namespace: bot.memoryNamespace, memoryPath: memoryPath, location: memory, workspace: workspace, fileManager: fileManager
+            )) != nil
+        }
         switch agent.integration {
         case .claudeCode:
-            try writeJSON(["mcpServers": servers.mapValues(\.jsonObject)], to: workspace.appendingPathComponent(".mcp.json"), fileManager: fileManager)
+            try mergeMCPServers(
+                servers,
+                managedNames: Set(helpers.mcpServers(botId: bot.id).keys).union(sharedMCPs.map(\.name)),
+                into: workspace.appendingPathComponent(".mcp.json"),
+                fileManager: fileManager
+            )
             // 预先启用项目 MCP，避免启动时的确认弹窗；目录信任由运行时代为确认（不改用户配置）
             let localSettings = workspace.appendingPathComponent(".claude/settings.local.json")
-            try mergeJSON(["enableAllProjectMcpServers": true], into: localSettings, fileManager: fileManager)
-            try mergeProgressHooks(into: localSettings, workspace: workspace, fileManager: fileManager)
+            try mergeJSON(
+                ["enableAllProjectMcpServers": true, "instructionFiles": claudeInstructionFilesMode],
+                into: localSettings,
+                fileManager: fileManager
+            )
+            try migrateLegacyClaudeInstructions(
+                workspace: workspace,
+                target: workspace.appendingPathComponent(agent.integration.instructionsFileName),
+                fileManager: fileManager
+            )
+            try mergeProgressHooks(into: localSettings, workspace: workspace, recallsMemory: recallsMemory, fileManager: fileManager)
         case .codex:
             // MCP 通过启动参数传入，见 ExternalAgent.launchCommand；钩子与 Claude Code 同构，写在工作区（启动时打开 codex_hooks）
-            try mergeProgressHooks(into: workspace.appendingPathComponent(".codex/hooks.json"), workspace: workspace, fileManager: fileManager)
+            try mergeProgressHooks(into: workspace.appendingPathComponent(".codex/hooks.json"), workspace: workspace, recallsMemory: recallsMemory, fileManager: fileManager)
         case .agy:
             // 工作区插件：只在该 Bot 的工作目录生效，不改 agy 自己的配置目录
             try installAgyPlugin(
                 servers: servers,
                 workspace: workspace,
+                recallsMemory: recallsMemory,
                 pluginsDir: workspace.appendingPathComponent(".agents/plugins"),
                 fileManager: fileManager
             )
@@ -53,7 +81,7 @@ public enum WorkspaceProvisioner {
 
         try upsertInstructionsFile(
             at: workspace.appendingPathComponent(agent.integration.instructionsFileName),
-            bot: bot,
+            block: BotInstructions.render(instructionsTemplate, for: bot),
             fileManager: fileManager
         )
     }
@@ -62,6 +90,7 @@ public enum WorkspaceProvisioner {
     static func installAgyPlugin(
         servers: [String: MCPServerSpec],
         workspace: URL,
+        recallsMemory: Bool = false,
         pluginsDir: URL,
         fileManager: FileManager = .default
     ) throws {
@@ -76,8 +105,13 @@ public enum WorkspaceProvisioner {
             to: dir.appendingPathComponent("mcp_config.json"),
             fileManager: fileManager
         )
+        var hooks = ProgressHookInstaller.agyHooksConfig(workspace: workspace)
+        if recallsMemory, var progress = hooks[ProgressHookInstaller.agyHookName] as? [String: Any] {
+            progress["SessionStart"] = [MemoryBootHook.agyHandler(workspace: workspace)]
+            hooks[ProgressHookInstaller.agyHookName] = progress
+        }
         try writeJSON(
-            ProgressHookInstaller.agyHooksConfig(workspace: workspace),
+            hooks,
             to: dir.appendingPathComponent("hooks.json"),
             fileManager: fileManager
         )
@@ -110,31 +144,66 @@ public enum WorkspaceProvisioner {
     /// 读取指令文件中 AgentBot 托管块之外、由用户或 lead 编写的角色设定
     public static func customInstructions(for bot: Bot, agent: ExternalAgent) -> String {
         let url = URL(fileURLWithPath: bot.workspacePath).appendingPathComponent(agent.integration.instructionsFileName)
-        let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        guard let start = existing.range(of: managedBlockStart), let end = existing.range(of: managedBlockEnd) else {
-            return existing.trimmingCharacters(in: .whitespacesAndNewlines)
+        return withoutManagedBlock((try? String(contentsOf: url, encoding: .utf8)) ?? "")
+    }
+
+    /// 去掉托管块，只留用户或 lead 编写的角色设定
+    private static func withoutManagedBlock(_ text: String) -> String {
+        guard let start = text.range(of: managedBlockStart), let end = text.range(of: managedBlockEnd) else {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return (String(existing[..<start.lowerBound]) + String(existing[end.upperBound...]))
+        return (String(text[..<start.lowerBound]) + String(text[end.upperBound...]))
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// 覆盖角色设定（保留托管块）
+    /// 旧 CLAUDE.md 的角色设定并入 AGENTS.md（已有的保留在前、相同的不重复），再删除 CLAUDE.md；托管块随后由 upsert 重写
+    private static func migrateLegacyClaudeInstructions(workspace: URL, target: URL, fileManager: FileManager) throws {
+        let legacy = workspace.appendingPathComponent(legacyClaudeInstructionsFileName)
+        guard fileManager.fileExists(atPath: legacy.path) else { return }
+        let legacyCustom = withoutManagedBlock((try? String(contentsOf: legacy, encoding: .utf8)) ?? "")
+        let currentCustom = withoutManagedBlock((try? String(contentsOf: target, encoding: .utf8)) ?? "")
+        let merged = [currentCustom, legacyCustom].filter { !$0.isEmpty }.reduce(into: [String]()) { parts, part in
+            if !parts.contains(part) { parts.append(part) }
+        }.joined(separator: "\n\n")
+        try (merged.isEmpty ? "" : merged + "\n\n").write(to: target, atomically: true, encoding: .utf8)
+        try fileManager.removeItem(at: legacy)
+    }
+
+    /// 覆盖角色设定（保留托管块，托管块由 prepareWorkspace 按模板生成）
     public static func writeCustomInstructions(_ text: String, for bot: Bot, agent: ExternalAgent, fileManager: FileManager = .default) throws {
         let url = URL(fileURLWithPath: bot.workspacePath).appendingPathComponent(agent.integration.instructionsFileName)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 保留现有托管块；调用方随后 prepareWorkspace 会按模板重新生成
+        let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        var block = ""
+        if let start = existing.range(of: managedBlockStart), let end = existing.range(of: managedBlockEnd), start.lowerBound <= end.lowerBound {
+            block = String(existing[start.lowerBound..<end.upperBound]) + "\n"
+        }
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try (trimmed.isEmpty ? "" : trimmed + "\n\n").write(to: url, atomically: true, encoding: .utf8)
-        try upsertInstructionsFile(at: url, bot: bot, fileManager: fileManager)
+        try ((trimmed.isEmpty ? "" : trimmed + "\n\n") + block).write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// 把过程钩子合并进 Claude Code / Codex 的钩子配置文件（保留用户自己的钩子，重复准备不叠加）。
+    /// 把过程钩子与记忆召回钩子合并进 Claude Code / Codex 的钩子配置文件（保留用户自己的钩子，重复准备不叠加）。
     /// 文件无法解析时不覆盖也不报错：跳过钩子，照常投递
-    private static func mergeProgressHooks(into url: URL, workspace: URL, fileManager: FileManager) throws {
+    private static func mergeProgressHooks(into url: URL, workspace: URL, recallsMemory: Bool, fileManager: FileManager) throws {
         guard let current = try? readJSONObject(at: url, fileManager: fileManager) else { return }
-        let merged = ProgressHookInstaller.mergeClaudeHooks(into: current, workspace: workspace)
+        let merged = MemoryBootHook.merge(
+            into: ProgressHookInstaller.mergeClaudeHooks(into: current, workspace: workspace),
+            workspace: workspace,
+            enabled: recallsMemory
+        )
         if !NSDictionary(dictionary: current).isEqual(to: merged) {
             try? writeJSON(merged, to: url, fileManager: fileManager)
         }
+    }
+
+    /// 合并 Claude Code 的 .mcp.json：只替换鹿鹿管理的服务（内置与共享 MCP，取消勾选的移除），用户自己加的服务与其他字段原样保留
+    private static func mergeMCPServers(_ servers: [String: MCPServerSpec], managedNames: Set<String>, into url: URL, fileManager: FileManager) throws {
+        var config = (try? readJSONObject(at: url, fileManager: fileManager)) ?? [:]
+        var merged = (config["mcpServers"] as? [String: Any] ?? [:]).filter { !managedNames.contains($0.key) }
+        for (name, spec) in servers { merged[name] = spec.jsonObject }
+        config["mcpServers"] = merged
+        try writeJSON(config, to: url, fileManager: fileManager)
     }
 
     /// 读取已有 JSON 对象；文件存在但无法解析时报错，绝不覆盖用户配置
@@ -168,49 +237,40 @@ public enum WorkspaceProvisioner {
     ) throws {
         try fileManager.createDirectory(at: targetSkillsDir, withIntermediateDirectories: true)
         let enabled = Set(bot.enabledSkills)
-        // 清理已取消勾选的旧软链
-        if let existing = try? fileManager.contentsOfDirectory(at: targetSkillsDir, includingPropertiesForKeys: [.isSymbolicLinkKey]) {
-            for url in existing where !enabled.contains(url.lastPathComponent) {
-                if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-                    try? fileManager.removeItem(at: url)
-                }
+        // 只认指向共享技能目录的软链是鹿鹿建的；用户自己放进来的目录和软链一律不动
+        let sharedPrefix = sharedSkillsDir.standardizedFileURL.path + "/"
+        func isSharedLink(_ url: URL) -> Bool {
+            guard let target = try? fileManager.destinationOfSymbolicLink(atPath: url.path) else { return false }
+            return URL(fileURLWithPath: target, relativeTo: url.deletingLastPathComponent()).standardizedFileURL.path.hasPrefix(sharedPrefix)
+        }
+        // 清理已取消勾选的共享技能软链
+        if let existing = try? fileManager.contentsOfDirectory(at: targetSkillsDir, includingPropertiesForKeys: nil) {
+            for url in existing where !enabled.contains(url.lastPathComponent) && isSharedLink(url) {
+                try? fileManager.removeItem(at: url)
             }
         }
         for skillName in bot.enabledSkills {
             let source = sharedSkillsDir.appendingPathComponent(skillName, isDirectory: true)
             guard fileManager.fileExists(atPath: source.path) else { continue }
             let destination = targetSkillsDir.appendingPathComponent(skillName, isDirectory: true)
-            if fileManager.fileExists(atPath: destination.path) {
+            let occupied = (try? fileManager.destinationOfSymbolicLink(atPath: destination.path)) != nil
+                || fileManager.fileExists(atPath: destination.path)
+            if occupied {
+                // 用户自己的同名技能优先，不覆盖
+                guard isSharedLink(destination) else { continue }
                 try? fileManager.removeItem(at: destination)
             }
             try fileManager.createSymbolicLink(at: destination, withDestinationURL: source)
         }
     }
 
+    /// 把渲染好的运行约定写进指令文件的托管块（块外的角色设定原样保留）
     private static func upsertInstructionsFile(
         at fileURL: URL,
-        bot: Bot,
+        block body: String,
         fileManager: FileManager
     ) throws {
-        let leadSection = bot.isLead ? """
-
-        - **你是 lead**：只有你能用 `create_bot` / `update_bot` / `delete_bot` 创建和管理其他 Bot。用户想新建 Bot 时，先用一两个问题弄清名字、职责和使用的 Agent（claude-code / codex / agy），再调用 `create_bot`。
-        """ : ""
-        let block = """
-        \(managedBlockStart)
-        # AgentBot 运行约定
-
-        - **Bot 名称**：\(bot.name)
-        - **收件箱**：每条用户消息以 `[agentbot-inbox task=<id>]` 开头。若附带 `(context: inbox/<id>)`，先读取该目录下的 `context.json`（及同目录的 `screenshot.png`、`attachments/`）；未附带则无额外上下文，无需读文件。完成后用 agentbot MCP 的 `reply` 工具（传入 `task_id`）回复一次结论（简明 Markdown，不含过程日志），用户看不到你的终端输出。带「补充」标记的消息是对同一任务的追加要求，合并处理，仍只回复一次。
-        - **协作**：`list_bots` 查看其他 Bot，`send_message` 请其他 Bot 帮忙（异步，对方的结论会由 AgentBot 作为新消息转交给你）。其他 Bot 发来的请求同样用 `reply` 回传，AgentBot 会自动转交给对方，不要再用 `send_message` 回复。
-        - **编码子 Agent（herdr-core）**：需要到目标代码仓库完成编码、调试、测试或评审任务时，用 `subagent_start` 在指定仓库目录启动独立子 Agent（可选 `claude-code` / `codex` / `agy` 等本机已安装 Agent，不污染目标仓库配置），用 `subagent_wait` 阻塞等待其完成或阻塞并自动获取尾部输出，必要时用 `subagent_send` 追问纠偏、`subagent_read` 查看更多输出、`subagent_interrupt` 打断当前轮；任务闭环验收完成后调用 `subagent_stop` 清理子 Agent，再通过 `reply` 向用户汇报最终结论。
-        - **提问**：需要用户做决定或补充信息时，调用 agentbot 的 `ask_user`（不要用自带的提问工具），它会等用户在 AgentBot 中作答后返回答案。用户看不到你的终端，不要运行需要交互输入的命令（如 `sudo`、交互式脚手架），改用非交互参数或先用 `ask_user` 确认。
-        - **资料**：可以用 `update_profile` 修改自己的名字、简介、头像（emoji 或图片）和角色设定。用户新建你之后会在对话里告诉你该做什么，按要求把这些设置好。
-        - **Mac 系统工具**：agentbot MCP 内置了 Apple 提醒事项（`reminders_*`）、日历（`calendar_*`）、备忘录（`notes_*`）、快捷指令（`shortcuts_*`）以及剪贴板/打开应用（`clipboard_*` / `system_open`），用户提到日程、待办、笔记或本机操作时直接调用。
-        - **记忆**：使用 memory MCP 时，namespace 固定用 `\(bot.memoryNamespace)`。\(leadSection)
-        \(managedBlockEnd)
-        """
-
+        let block = "\(managedBlockStart)\n\(body)\n\(managedBlockEnd)"
         let existing = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
         let updated: String
         if let start = existing.range(of: managedBlockStart),

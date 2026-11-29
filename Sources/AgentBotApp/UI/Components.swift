@@ -409,9 +409,9 @@ extension BotRuntimeState {
     var color: Color {
         switch self {
         case .idle: return .green
-        case .working: return .blue
+        case .working: return BrandTheme.accent
         case .blocked: return .orange
-        case .running: return .blue
+        case .running: return BrandTheme.accent
         case .offline: return .secondary
         }
     }

@@ -13,7 +13,8 @@ struct AgentBotApp: App {
                 state: delegate.appState,
                 onOpenChat: { delegate.toggleQuickEntry(forceShow: true) },
                 onOpenBotChat: { delegate.openBotConversation($0) },
-                onOpenSettings: { delegate.showSettings() }
+                onOpenSettings: { delegate.showSettings() },
+                onQuit: { delegate.quitCompletely() }
             )
         } label: {
             Image(nsImage: delegate.appState.activeTaskCount > 0 ? MenuBarIcon.active : MenuBarIcon.idle)
@@ -46,8 +47,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         initialSize: WindowLayout.settingsDefaultSize
     )
 
+    /// 是否彻底退出：只有菜单栏「退出」与系统关机 / 注销才彻底退出；⌘Q、程序坞「退出」只收起主应用
+    private var isQuittingCompletely = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // 系统关机 / 注销时允许直接退出
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.isQuittingCompletely = true }
+        }
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
 
@@ -95,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self else { return }
                     switch route {
                     case "chat": self.toggleQuickEntry(forceShow: true)
+                    case "quit": NSApp.terminate(nil)
+                    case "quit-completely": self.quitCompletely()
                     case "more":
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.moreMenuToggleRevision += 1
@@ -164,8 +176,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: - 主应用与菜单栏应用的退出
+
+    /// 菜单栏「退出」：彻底退出，连同 herdr-core 中的 Bot 一起停止
+    func quitCompletely() {
+        isQuittingCompletely = true
+        NSApp.terminate(nil)
+    }
+
+    /// ⌘Q、程序坞「退出」只退出主应用：收起窗口回到菜单栏常驻，herdr-core 中的 Bot 继续运行
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !isQuittingCompletely else { return .terminateNow }
+        retreatToMenuBar()
+        return .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         hotKeyManager.unregister()
+        // 只有彻底退出才会走到这里
+        appState.runtime.stopServer()
+    }
+
+    /// 点程序坞图标且没有可见窗口时打开主窗口
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { presentChatPanel(captureContext: false, activateKeyboard: true) }
+        return true
+    }
+
+    /// 打开窗口时作为常规应用出现在程序坞（鹿鹿不只是菜单栏应用）
+    private func enterDock() {
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+    }
+
+    /// 退出主应用：收起所有窗口并离开程序坞，只留菜单栏
+    private func retreatToMenuBar() {
+        chatPanel?.orderOut(nil)
+        botPanels.values.forEach { $0.orderOut(nil) }
+        settingsWindow.close()
+        NSApp.setActivationPolicy(.accessory)
     }
 
     /// 集中处理应用内所有窗口级快捷键（由 `KeyboardShortcutMatcher` 统一解析）
@@ -346,6 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 窗口路由
 
     func showSettings(section: SettingsSection? = nil) {
+        enterDock()
         if let section { settingsNav.selection = section }
         appState.permissions.refresh()
         settingsWindow.show(
@@ -448,6 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 打开或聚焦指定 Bot 的独立聊天窗口（无左侧栏，独立草稿与上下文）
     func openBotWindow(_ bot: Bot) {
+        enterDock()
         let botId = bot.id
         let panel: FloatingPanel
         if let existing = botPanels[botId] {
@@ -512,6 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentChatPanel(captureContext: Bool, activateKeyboard: Bool) {
+        enterDock()
         let panel = chatPanel ?? makeChatPanel()
         chatPanel = panel
 

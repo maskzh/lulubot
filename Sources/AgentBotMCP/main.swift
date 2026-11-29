@@ -50,7 +50,7 @@ case "memory":
         await MCPServer(name: "memory", instructions: nil, tools: []).run()
         exit(0)
     }
-    let home = store.rootURL.appendingPathComponent("memory-home").path
+    let home = store.memoryHomeURL.path
     try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
     // 独立 HOME：不读取用户自己的 ai-memory 配置
     setenv("HOME", home, 1)

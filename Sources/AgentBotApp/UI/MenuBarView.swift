@@ -83,6 +83,8 @@ struct MenuBarView: View {
     let onOpenChat: () -> Void
     let onOpenBotChat: (Bot) -> Void
     let onOpenSettings: () -> Void
+    /// 彻底退出（连同 herdr-core 中的 Bot）
+    let onQuit: () -> Void
 
     var body: some View {
         let _ = state.featureSettings.language
@@ -118,9 +120,7 @@ struct MenuBarView: View {
         }
         .keyboardShortcut(",")
 
-        Button {
-            NSApp.terminate(nil)
-        } label: {
+        Button(action: onQuit) {
             Label {
                 Text(L("退出 \(L10n.appName)", "Quit \(L10n.appName)"))
             } icon: {

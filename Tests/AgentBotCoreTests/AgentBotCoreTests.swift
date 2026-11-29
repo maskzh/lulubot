@@ -34,6 +34,26 @@ struct AgentBotCoreTests {
         #expect(discovered.contains(BotStore.builtinInboxSkillName))
     }
 
+    @Test("@ 技能：Claude Code Bot 的用户技能取自其配置目录（可配置）下的 skills，而不是 ~/.agents/skills")
+    func claudeUserSkillsFromConfigDir() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let configDir = root.appendingPathComponent("claude-cfg")
+        try FileManager.default.createDirectory(at: configDir.appendingPathComponent("skills/review-pr"), withIntermediateDirectories: true)
+        var claude = ExternalAgent.claudeCode
+        claude.configDir = configDir.path
+        try store.saveAgents([claude])
+        let bot = Bot(name: "C", agentId: claude.id, workspacePath: root.appendingPathComponent("bots/c").path)
+
+        let discovered = store.discoverAvailableSkills(for: bot)
+        #expect(discovered.contains("review-pr"))
+        #expect(discovered.contains(BotStore.builtinInboxSkillName))
+        #expect(BotStore.userSkillsDir(for: claude).path == configDir.appendingPathComponent("skills").path)
+        #expect(BotStore.userSkillsDir(for: .agy).path.hasSuffix("/.agents/skills"))
+    }
+
     @Test("ContextEnvelope 直接表达有效载荷与清理动作")
     func contextEnvelopePayloadLifecycle() {
         var env = ContextEnvelope(appName: "Safari", windowTitle: "GitHub")
@@ -363,6 +383,36 @@ struct AgentBotCoreTests {
         #expect(extracted.last?.title == "report.pdf")
     }
 
+    @Test("ProcessRunner：GCD 全局队列被占满时仍能读完输出并返回（不依赖全局队列调度读取）")
+    func processRunnerSurvivesGlobalQueueStarvation() {
+        // 用大量阻塞任务占满 GCD 全局并发队列的线程上限
+        let release = DispatchSemaphore(value: 0)
+        let blockers = 200
+        for _ in 0..<blockers {
+            DispatchQueue.global(qos: .utility).async { release.wait() }
+        }
+        defer { for _ in 0..<blockers { release.signal() } }
+
+        let finished = DispatchSemaphore(value: 0)
+        let output = OutputBox()
+        Thread.detachNewThread {
+            output.value = try? ProcessRunner.run(executable: "/bin/echo", arguments: ["hi"], timeout: 5)
+            finished.signal()
+        }
+        #expect(finished.wait(timeout: .now() + 5) == .success)
+        #expect(output.value?.trimmingCharacters(in: .whitespacesAndNewlines) == "hi")
+    }
+
+    @Test("Bot 名称转 slug：连续汉字拼成一个词，不按字拆开")
+    func botNameSlug() {
+        #expect("鹿鹿".agentBotSlug(fallback: "x") == "lulu")
+        #expect("鹿鹿 助手".agentBotSlug(fallback: "x") == "lulu-zhushou")
+        #expect("代码审查Bot".agentBotSlug(fallback: "x") == "daimashencha-bot")
+        #expect("Code Review".agentBotSlug(fallback: "x") == "code-review")
+        #expect("🤖".agentBotSlug(fallback: "x") == "x")
+        #expect(Bot(name: "鹿鹿", agentId: "p", workspacePath: "/tmp/b").herdrSessionName == "bot-lulu")
+    }
+
     @Test("鹿鹿角色头像：内置标识与早期版本写入的鹿鹿头像图片都识别为角色头像")
     func luluAvatarRecognition() {
         func bot(_ avatar: String?) -> Bot { Bot(name: "B", agentId: "p", workspacePath: "/tmp/b", avatar: avatar) }
@@ -408,4 +458,9 @@ struct AgentBotCoreTests {
         let roundtrip = try JSONDecoder().decode(FeatureSettings.self, from: encoded)
         #expect(roundtrip.language == .english)
     }
+}
+
+/// 跨线程传递结果
+private final class OutputBox: @unchecked Sendable {
+    var value: String?
 }

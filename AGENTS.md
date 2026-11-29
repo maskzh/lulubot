@@ -59,6 +59,7 @@
 
 1. **进程解耦与崩溃恢复（`herdr-core`）**
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=agentbot`）中，`AgentBotApp` 崩溃、强杀或升级重编不中断任何终端。
+   - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）与系统关机 / 注销才彻底退出，并在 `applicationWillTerminate` 里 `hc server stop` 停掉 herdr-core。打开主窗口、Bot 窗口或设置时切换为常规应用（出现在程序坞并激活），点程序坞图标且无可见窗口时打开主窗口。
    - `AppState` 启动与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()` 和 `processPendingSystemActions()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
    - App 升级后 herdr 里的会话不会自己重启（会话里的 `agentbot-mcp` 仍是旧代码）：终端启动时打上 `agentbot_build` 标签（`AgentBotHelpers.buildId`），投递前发现标签不一致且 Agent 空闲时，以恢复会话方式换成新版本；忙时先沿用。持久化模型新增字段一律可缺省解码，保证新旧版本混跑时互相读得懂。
@@ -79,7 +80,11 @@
 ## 4. 用户环境与钩子注入原则
 
 1. **不改动用户级的 Agent 目录或文件**（`~/.claude*`、`~/.claude.json`、`~/.codex`、`~/.gemini`、`~/.agents` 等）。确有必要时必须先与用户确认，并在此处记录。
+   - 用户可以自己改 Bot 的 `AGENTS.md`（托管块以外）、在 Bot 目录里加技能和 MCP 等 Agent 自身支持的能力：鹿鹿只管理自己写入的部分——托管块、`.mcp.json` 中的内置与共享 MCP（其余服务原样保留）、技能目录里指向共享技能目录的软链（用户的目录、软链与同名技能一律不动），JSON 配置一律合并写入。
+   - Bot 运行约定（指令文件托管块）的正文只维护在 `BotInstructions.defaultTemplate`（Markdown 模板，`{{变量}}` 与 `{{#开关}}…{{/开关}}` 条件段落，变量与开关分别在 `variables(for:)` / `flags(for:)` 里加）；`WorkspaceProvisioner` 只负责渲染后写入托管块，不要在代码里拼接约定文本。本机可放 `~/.agentbot/shared/bot-instructions.md` 覆盖默认模板（重启鹿鹿后所有 Bot 生效）。
+   - Bot 指令文件统一为工作区根目录的 `AGENTS.md`（`instructionsFileName`）：Claude Code 的工作区设置写入 `"instructionFiles": "claude-md-or-agents-md"`（没有 CLAUDE.md 时读 AGENTS.md），早期版本留下的 `CLAUDE.md` 会把角色设定并入 AGENTS.md 后删除。
    - 所有注入都落在 Bot 自己的工作目录：Claude Code `.claude/settings.local.json`、`.mcp.json`；Codex `.codex/hooks.json`；agy `.agents/plugins/agentbot`；共用入口脚本 `.agentbot/progress-hook.sh`。
+   - 记忆召回（`MemoryBootHook`）：Claude Code / Codex / agy 的 `SessionStart` 调用 `.agentbot/memory-boot.sh`（agy 带参数 `agy`，输出 `injectSteps` 系统消息 JSON，任何情况都输出合法 JSON），以独立 HOME 执行内置 `ai-memory boot --quiet --namespace <bot.memoryNamespace>`，召回结果注入会话上下文。记忆库不存在、本 Bot 无记忆（boot 会回退到全局记忆，所有 Bot 共用一个库会串记忆）、ai-memory 缺失时一律静默空输出（agy 输出 `{}`）。
    - 需要改变 Agent 行为的设置一律用只对本次会话生效的启动参数：Codex `-c`（MCP、目录信任、`features.codex_hooks`），agy `--settings`，Claude Code `--allowedTools` 等。
    - 读取用户目录只读（如列出 `~/.agents/skills`）。
    - 已确认的例外：Claude Code 启动时的「信任此目录」确认由运行时代为按下，Claude 会把 Bot 工作目录的信任记录写入它自己的配置（用户已授权）。

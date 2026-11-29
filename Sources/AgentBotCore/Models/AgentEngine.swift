@@ -28,8 +28,9 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
         }
     }
 
+    /// 指令文件：各 Agent 统一 AGENTS.md（Claude Code 在没有 CLAUDE.md 时读取 AGENTS.md）
     public var instructionsFileName: String {
-        self == .claudeCode ? "CLAUDE.md" : "AGENTS.md"
+        "AGENTS.md"
     }
 
     public var skillsRelativePath: String {

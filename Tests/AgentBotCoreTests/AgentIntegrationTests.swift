@@ -161,7 +161,10 @@ struct AgentIntegrationTests {
         #expect((servers?["memory"]?["env"] as? [String: String])?["AGENTBOT_BOT_ID"] == bot.id)
         let local = try JSONSerialization.jsonObject(with: Data(contentsOf: ws.appendingPathComponent(".claude/settings.local.json"))) as? [String: Any]
         #expect(local?["enableAllProjectMcpServers"] as? Bool == true)
-        #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent("CLAUDE.md").path))
+        // 指令统一写 AGENTS.md，并显式让 Claude Code 在没有 CLAUDE.md 时读取它（不依赖用户全局设置）
+        #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent("AGENTS.md").path))
+        #expect(!FileManager.default.fileExists(atPath: ws.appendingPathComponent("CLAUDE.md").path))
+        #expect(local?["instructionFiles"] as? String == "claude-md-or-agents-md")
         // 用户的 Claude 配置原样不动
         #expect(try Data(contentsOf: userState) == original)
 
@@ -169,6 +172,100 @@ struct AgentIntegrationTests {
         let realPath = "/private" + ws.path
         #expect(ws.path.hasPrefix("/var/"))
         #expect(ExternalAgent.codex.trustArguments(workspace: ws.path).contains("projects.\"\(realPath)\".trust_level=\"trusted\""))
+    }
+
+    @Test("运行约定模板：变量替换、Lead 条件段落、本机覆盖模板优先，关键约定都在默认模板里")
+    func botInstructionsTemplate() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let template = "名字 {{bot_name}}，记忆 {{memory_namespace}}，未知 [{{nope}}]\n{{#lead}}\n只有 lead\n{{/lead}}\n结尾"
+        let lead = Bot(name: "鹿鹿", agentId: "p", workspacePath: "/tmp/l", isLead: true)
+        let worker = Bot(name: "助手", agentId: "p", workspacePath: "/tmp/w")
+        #expect(BotInstructions.render(template, for: lead) == "名字 鹿鹿，记忆 bot-lulu，未知 []\n只有 lead\n结尾")
+        #expect(BotInstructions.render(template, for: worker) == "名字 助手，记忆 bot-zhushou，未知 []\n结尾")
+
+        // 默认模板包含关键约定；Lead 段落只给 Lead
+        let leadText = BotInstructions.render(BotInstructions.defaultTemplate, for: lead)
+        for key in ["reply", "ask_user", "task_id", "使用 memory 来管理记忆", "bot-lulu", "拿不准时写记忆", "create_bot"] {
+            #expect(leadText.contains(key), "默认模板缺少 \(key)")
+        }
+        #expect(!BotInstructions.render(BotInstructions.defaultTemplate, for: worker).contains("create_bot"))
+        #expect(!leadText.contains("{{"))
+
+        // 本机覆盖模板：存在且非空时优先，写进 Bot 的 AGENTS.md 托管块
+        let shared = root.appendingPathComponent("shared")
+        #expect(BotInstructions.template(sharedDir: shared) == BotInstructions.defaultTemplate)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        try "# 自定义约定\n- 我是 {{bot_name}}".write(to: shared.appendingPathComponent(BotInstructions.overrideFileName), atomically: true, encoding: .utf8)
+        let ws = root.appendingPathComponent("ws")
+        let bot = Bot(name: "X", agentId: "codex", workspacePath: ws.path)
+        try WorkspaceProvisioner.prepareWorkspace(
+            for: bot, agent: .codex, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root,
+            instructionsTemplate: BotInstructions.template(sharedDir: shared)
+        )
+        let text = try String(contentsOf: ws.appendingPathComponent("AGENTS.md"), encoding: .utf8)
+        #expect(text.contains("- 我是 X"))
+        #expect(!text.contains("AgentBot 运行约定"))
+    }
+
+    @Test("用户自己在 Bot 目录加的 MCP 与技能（含软链）在重新准备工作区后保留；鹿鹿只管理自己写入的部分")
+    func userAddedCapabilitiesPreserved() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ws = root.appendingPathComponent("ws")
+        let shared = root.appendingPathComponent("shared-skills")
+        try FileManager.default.createDirectory(at: shared.appendingPathComponent("team-skill"), withIntermediateDirectories: true)
+        var bot = Bot(name: "C", agentId: "claude-code", workspacePath: ws.path, enabledSkills: ["team-skill"])
+        let sharedMCP = SharedMCPServer(name: "team-mcp", command: "team", args: [], env: [:])
+        bot.enabledMCPs = ["team-mcp"]
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: .claudeCode, helpers: helpers, sharedMCPs: [sharedMCP], sharedSkillsDir: shared)
+
+        // 用户自己加 MCP、普通技能目录与软链技能
+        let mcpURL = ws.appendingPathComponent(".mcp.json")
+        var mcp = try JSONSerialization.jsonObject(with: Data(contentsOf: mcpURL)) as? [String: Any] ?? [:]
+        var servers = mcp["mcpServers"] as? [String: Any] ?? [:]
+        servers["my-mcp"] = ["command": "my-mcp-server", "args": []]
+        mcp["mcpServers"] = servers
+        try JSONSerialization.data(withJSONObject: mcp).write(to: mcpURL)
+        let skills = ws.appendingPathComponent(".claude/skills")
+        try FileManager.default.createDirectory(at: skills.appendingPathComponent("my-skill"), withIntermediateDirectories: true)
+        let external = root.appendingPathComponent("elsewhere/linked-skill")
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: skills.appendingPathComponent("linked-skill"), withDestinationURL: external)
+
+        // 取消勾选共享技能与共享 MCP 后重新准备
+        bot.enabledSkills = []
+        bot.enabledMCPs = []
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: .claudeCode, helpers: helpers, sharedMCPs: [sharedMCP], sharedSkillsDir: shared)
+
+        let after = (try JSONSerialization.jsonObject(with: Data(contentsOf: mcpURL)) as? [String: Any])?["mcpServers"] as? [String: Any] ?? [:]
+        #expect(after["my-mcp"] != nil, "用户自己加的 MCP 保留")
+        #expect(after["agentbot"] != nil && after["memory"] != nil)
+        #expect(after["team-mcp"] == nil, "取消勾选的共享 MCP 移除")
+        let fm = FileManager.default
+        #expect(fm.fileExists(atPath: skills.appendingPathComponent("my-skill").path))
+        #expect((try? fm.destinationOfSymbolicLink(atPath: skills.appendingPathComponent("linked-skill").path)) != nil, "用户的软链技能保留")
+        #expect((try? fm.destinationOfSymbolicLink(atPath: skills.appendingPathComponent("team-skill").path)) == nil, "取消勾选的共享技能软链移除")
+    }
+
+    @Test("Claude Code 指令迁移：旧 CLAUDE.md 的角色设定并入 AGENTS.md 后删除，避免 Claude 只读 CLAUDE.md")
+    func claudeInstructionsMigration() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ws = root.appendingPathComponent("ws")
+        try FileManager.default.createDirectory(at: ws, withIntermediateDirectories: true)
+        let bot = Bot(name: "C", agentId: "claude-code", workspacePath: ws.path)
+        try "你是代码审查专家。\n\n<!-- agentbot:begin -->\n旧的运行约定\n<!-- agentbot:end -->\n".write(to: ws.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
+
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: .claudeCode, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
+
+        #expect(!FileManager.default.fileExists(atPath: ws.appendingPathComponent("CLAUDE.md").path))
+        let text = try String(contentsOf: ws.appendingPathComponent("AGENTS.md"), encoding: .utf8)
+        #expect(text.contains("你是代码审查专家。"))
+        #expect(!text.contains("旧的运行约定"))
+        #expect(text.components(separatedBy: "<!-- agentbot:begin -->").count == 2)
+        #expect(WorkspaceProvisioner.customInstructions(for: bot, agent: .claudeCode) == "你是代码审查专家。")
     }
 
     @Test("agy 接入：插件安装在 Bot 工作区（.agents/plugins），带上 Bot 身份与过程钩子，不改动 agy 配置目录")
@@ -247,6 +344,95 @@ struct AgentIntegrationTests {
             botId: bot.id
         )
         #expect(added.activity?.kind == .writingFile && added.activity?.detail == "notes.md")
+    }
+
+    @Test("记忆召回：Claude Code / Codex / agy 会话开始时用 ai-memory boot 召回本 Bot 记忆；指令文件说明用 memory 管理记忆")
+    func memoryBootHook() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let memory = MemoryBootHook.Location(database: root.appendingPathComponent("memory.db"), home: root.appendingPathComponent("memory-home"))
+        // 假的 ai-memory：打印收到的参数与 HOME，便于检查脚本调用方式
+        let fake = root.appendingPathComponent("fake-memory")
+        try "#!/bin/sh\necho \"HOME=$HOME $*\"\n".write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        let fakeHelpers = AgentBotHelpers(mcpPath: helpers.mcpPath, memoryPath: fake.path)
+        try Data().write(to: memory.database)
+
+        for (agent, settingsPath, instructions) in [
+            (ExternalAgent.claudeCode, ".claude/settings.local.json", "AGENTS.md"),
+            (ExternalAgent.codex, ".codex/hooks.json", "AGENTS.md")
+        ] {
+            let ws = root.appendingPathComponent("ws-\(agent.id)")
+            let bot = Bot(name: "鹿鹿", agentId: agent.id, workspacePath: ws.path)
+            try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: fakeHelpers, sharedMCPs: [], sharedSkillsDir: root, memory: memory)
+            try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: fakeHelpers, sharedMCPs: [], sharedSkillsDir: root, memory: memory)
+
+            let settings = try JSONSerialization.jsonObject(with: Data(contentsOf: ws.appendingPathComponent(settingsPath))) as? [String: Any]
+            let groups = (settings?["hooks"] as? [String: Any])?["SessionStart"] as? [[String: Any]] ?? []
+            #expect(groups.count == 1, "\(agent.id) 重复准备不叠加")
+            let command = ((groups.first?["hooks"] as? [[String: Any]])?.first?["command"] as? String) ?? ""
+            #expect(command.contains(MemoryBootHook.scriptRelativePath))
+
+            let output = try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: ws).path, arguments: [], timeout: 5)
+            #expect(output.contains("HOME=\(memory.home.path)"))
+            #expect(output.contains("boot --quiet"))
+            #expect(output.contains("--namespace \(bot.memoryNamespace)"))
+            #expect(output.contains("--db \(memory.database.path)"))
+
+            let text = try String(contentsOf: ws.appendingPathComponent(instructions), encoding: .utf8)
+            #expect(text.contains("使用 memory 来管理记忆"))
+            // 角色设定与记忆的界限
+            #expect(text.contains("角色设定"))
+            #expect(text.contains("拿不准时写记忆"))
+        }
+
+        // agy：SessionStart 写在工作区插件 hooks.json，输出 JSON（injectSteps 系统消息）；任何情况都输出合法 JSON
+        let agyWs = root.appendingPathComponent("ws-agy")
+        let agyBot = Bot(name: "G", agentId: "agy", workspacePath: agyWs.path)
+        try WorkspaceProvisioner.prepareWorkspace(for: agyBot, agent: .agy, helpers: fakeHelpers, sharedMCPs: [], sharedSkillsDir: root, memory: memory)
+        let agyHooks = try JSONSerialization.jsonObject(with: Data(contentsOf: agyWs.appendingPathComponent(".agents/plugins/agentbot/hooks.json"))) as? [String: Any]
+        let agyStart = (agyHooks?["agentbot-progress"] as? [String: Any])?["SessionStart"] as? [[String: Any]] ?? []
+        let agyCommand = (agyStart.first?["command"] as? String) ?? ""
+        #expect(agyCommand.contains(MemoryBootHook.scriptRelativePath) && agyCommand.hasSuffix(" agy"))
+        let agyOutput = try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: agyWs).path, arguments: ["agy"], timeout: 5)
+        let injected = try JSONSerialization.jsonObject(with: Data(agyOutput.utf8)) as? [String: Any]
+        let message = (((injected?["injectSteps"] as? [[String: Any]])?.first?["systemMessage"] as? [String: Any])?["systemMessage"] as? String) ?? ""
+        #expect(message.contains("--namespace \(agyBot.memoryNamespace)"))
+        let agyEmpty = try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: agyWs).path, arguments: ["agy"], timeout: 5)
+        #expect(!agyEmpty.isEmpty)
+        try WorkspaceProvisioner.prepareWorkspace(
+            for: agyBot, agent: .agy, helpers: AgentBotHelpers(mcpPath: helpers.mcpPath, memoryPath: root.appendingPathComponent("missing/ai-memory").path),
+            sharedMCPs: [], sharedSkillsDir: root, memory: memory
+        )
+        let agyMissing = try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: agyWs).path, arguments: ["agy"], timeout: 5)
+        #expect(agyMissing.trimmingCharacters(in: .whitespacesAndNewlines) == "{}")
+
+        // 本 Bot 没有记忆时 boot 会回退加载全局记忆（其他 Bot 的），必须丢弃，避免串记忆
+        let fallbackFake = root.appendingPathComponent("fallback-memory")
+        try "#!/bin/sh\necho '#   namespace:  global (fallback: loaded 1 memory from global Long tier)'\necho '- other bot memory'\n".write(to: fallbackFake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fallbackFake.path)
+        let fallbackWs = root.appendingPathComponent("ws-fallback")
+        let fallbackBot = Bot(name: "F", agentId: "claude-code", workspacePath: fallbackWs.path)
+        try WorkspaceProvisioner.prepareWorkspace(
+            for: fallbackBot, agent: .claudeCode, helpers: AgentBotHelpers(mcpPath: helpers.mcpPath, memoryPath: fallbackFake.path),
+            sharedMCPs: [], sharedSkillsDir: root, memory: memory
+        )
+        #expect(try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: fallbackWs).path, arguments: [], timeout: 5).isEmpty)
+
+        // 记忆库还不存在（从未写过记忆）：不调用 boot（它会输出一段警告头）
+        let noDbWs = root.appendingPathComponent("ws-nodb")
+        let noDbBot = Bot(name: "N", agentId: "claude-code", workspacePath: noDbWs.path)
+        let noDb = MemoryBootHook.Location(database: root.appendingPathComponent("none.db"), home: memory.home)
+        try WorkspaceProvisioner.prepareWorkspace(for: noDbBot, agent: .claudeCode, helpers: fakeHelpers, sharedMCPs: [], sharedSkillsDir: root, memory: noDb)
+        #expect(try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: noDbWs).path, arguments: [], timeout: 5).isEmpty)
+
+        // ai-memory 不存在（鹿鹿被移动 / 卸载）：脚本静默 0 退出，不影响会话启动
+        let ws = root.appendingPathComponent("ws-missing")
+        let bot = Bot(name: "M", agentId: "claude-code", workspacePath: ws.path)
+        let missing = AgentBotHelpers(mcpPath: helpers.mcpPath, memoryPath: root.appendingPathComponent("missing/ai-memory").path)
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: .claudeCode, helpers: missing, sharedMCPs: [], sharedSkillsDir: root, memory: memory)
+        let output = try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: ws).path, arguments: [], timeout: 5)
+        #expect(output.isEmpty)
     }
 
     @Test("统一过程钩子：Claude Code 写入工作区 settings 且保留用户钩子；载荷归一；入口脚本在鹿鹿缺失时仍立即放行")
@@ -470,6 +656,16 @@ struct AgentIntegrationTests {
         #expect(parse(#"{"state":"live","status":null}"#).state == .running)
         #expect(parse(#"{"state":"finished","status":null}"#).state == .offline)
         #expect(parse("not json").state == .offline)
+    }
+
+    @Test("运行时：鹿鹿完全退出时停止 herdr-core（只停鹿鹿自己的会话空间，失败不重启重试）")
+    func runtimeStopServerOnQuit() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
+        runtime.stopServer()
+        #expect(logLines(log) == ["\(HerdrCoreRuntime.coreSessionName)|server stop"])
     }
 
     @Test("运行时：启动前清理同名终端、Agent 阻塞时投递报错、回答使用 send --force")

@@ -17,6 +17,8 @@ public final class BotStore: @unchecked Sendable {
     private let lockFileURL: URL
     /// 所有 Bot 共享的 memory 数据库
     public let memoryDatabaseURL: URL
+    /// ai-memory 使用的独立 HOME（不读取用户自己的 ai-memory 配置）
+    public let memoryHomeURL: URL
     /// Bot 图片头像目录
     public let avatarsDirURL: URL
     public let tasksFileURL: URL
@@ -44,6 +46,7 @@ public final class BotStore: @unchecked Sendable {
         self.agentsFileURL = resolvedRoot.appendingPathComponent("agents.json")
         self.lockFileURL = resolvedRoot.appendingPathComponent(".lock")
         self.memoryDatabaseURL = resolvedRoot.appendingPathComponent("memory.db")
+        self.memoryHomeURL = resolvedRoot.appendingPathComponent("memory-home", isDirectory: true)
         self.avatarsDirURL = resolvedRoot.appendingPathComponent("avatars", isDirectory: true)
         self.tasksFileURL = resolvedRoot.appendingPathComponent("tasks.json")
         self.questionsFileURL = resolvedRoot.appendingPathComponent("questions.json")
@@ -224,13 +227,19 @@ public final class BotStore: @unchecked Sendable {
         listSubdirectories(in: sharedSkillsDirURL)
     }
 
-    /// 聚合用户全局、AgentBot 共享与当前 Bot 工作区下的可用 Skills
+    /// 用户级 Skills 目录：Claude Code 读取其配置目录（可配置，默认 ~/.claude）下的 skills，其余 Agent 读取 ~/.agents/skills
+    public static func userSkillsDir(for agent: ExternalAgent?) -> URL {
+        if let agent, agent.integration == .claudeCode {
+            return URL(fileURLWithPath: agent.resolvedConfigDir, isDirectory: true).appendingPathComponent("skills", isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agents/skills", isDirectory: true)
+    }
+
+    /// 聚合用户级、AgentBot 共享与当前 Bot 工作区下的可用 Skills（只列出该 Bot 的 Agent 实际能加载的目录）
     public func discoverAvailableSkills(for bot: Bot?) -> [String] {
-        var dirs: [URL] = [
-            fileManager.homeDirectoryForCurrentUser.appendingPathComponent(".agents/skills", isDirectory: true),
-            sharedSkillsDirURL
-        ]
-        if let bot, let agent = agent(for: bot) {
+        let agent = bot.flatMap(agent(for:))
+        var dirs: [URL] = [Self.userSkillsDir(for: agent), sharedSkillsDirURL]
+        if let bot, let agent {
             dirs.append(
                 URL(fileURLWithPath: bot.workspacePath, isDirectory: true)
                     .appendingPathComponent(agent.integration.skillsRelativePath, isDirectory: true)

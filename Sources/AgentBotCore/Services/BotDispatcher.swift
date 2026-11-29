@@ -32,7 +32,9 @@ public struct BotDispatcher: Sendable {
             agent: agent,
             helpers: helpers,
             sharedMCPs: store.loadSharedMCPs(),
-            sharedSkillsDir: store.sharedSkillsDirURL
+            sharedSkillsDir: store.sharedSkillsDirURL,
+            memory: MemoryBootHook.Location(database: store.memoryDatabaseURL, home: store.memoryHomeURL),
+            instructionsTemplate: BotInstructions.template(sharedDir: store.sharedDirURL)
         )
     }
 

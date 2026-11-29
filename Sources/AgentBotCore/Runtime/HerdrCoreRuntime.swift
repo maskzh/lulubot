@@ -339,6 +339,12 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     }
 
     /// 结束 Bot 的 Agent 并移除终端
+    /// 鹿鹿完全退出时停止 herdr-core（只作用于鹿鹿自己的会话空间）：Bot 程序随之结束，下次启动按会话 ID 恢复。
+    /// 不走「版本不一致就重启 core 再试」的重试，避免退出时反而把 core 拉起来
+    public func stopServer() {
+        _ = try? runHC(["server", "stop"], cwd: nil, allowServerRestartRetry: false)
+    }
+
     public func stop(bot: Bot) {
         _ = try? runHC(["kill", bot.herdrSessionName], cwd: nil)
         _ = try? runHC(["rm", bot.herdrSessionName], cwd: nil)
