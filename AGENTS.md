@@ -26,7 +26,7 @@
      - `accent`（实心品牌色）：主按钮、用户消息气泡、选中外环、首字头像底色、勾选/已授权等确认图标、光标；
      - `onAccent`：实心品牌色上的文字与图标（白色）；
      - `subtleTintFill`（浅品牌色，`accent.quaternary`，与系统带色按钮底色一致）：悬停高亮与页签选中底（`DS.Surface.tabPillFill`）、Lead 标签底衬；
-     - `selectionTintFill`（更浅，`subtleTintFill` × `selectionTintRatio`）：浮动菜单行与列表选项的选中态（`DS.Surface.selectionFill`）；
+     - `selectionTintFill`（浅色外观为 `quaternary`，深色外观为 `tertiary`，保证暗色下的辨识度）：浮动菜单行与列表选项的选中态（`DS.Surface.selectionFill`）；
      - `focusRing`（`accent.secondary`）：输入框聚焦描边，输入框统一用 `.textFieldStyle(.plain)` + `.brandTextFieldChrome(isFocused:)`（`.roundedBorder` 会自画系统蓝色聚焦环）。
    - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
    - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角只标识 Lead 头像；斑点（`FawnSpots`，呼应鹿鹿额头「一大两小」的斑点组，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
