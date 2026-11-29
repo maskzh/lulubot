@@ -38,7 +38,8 @@ struct ChatTranscriptView: View {
         } else {
             let entries = TranscriptEntry.timeline(for: displayed)
             let pendingTasks = displayed.filter { $0.status.isPending }
-            let latestReplyId = entries.last { $0.isReply }?.id
+            // 操作栏只常驻在最新的结论上
+            let latestReplyId = entries.last { $0.isConclusionReply }?.id
             // 新发送的消息（新任务或插话）都会改变它，用来触发滚底
             let latestUserKey = displayed.last { $0.status != .contextReset }.map { "\($0.id)-\($0.followUps.count)" }
             ScrollViewReader { proxy in
@@ -72,10 +73,12 @@ struct ChatTranscriptView: View {
                                     .padding(.top, previous == nil ? DS.Spacing.xs : DS.Spacing.md)
                                     .padding(.bottom, DS.Spacing.xl)
                             }
-                            // 同一任务内：用户消息与紧随的回复 / 状态行、连续的回复之间保持紧凑间距；不同任务之间按轮次分隔
+                            // 同一任务内：用户消息与紧随的回复 / 状态行、进度与结论之间保持紧凑间距；不同任务之间按轮次分隔
                             let bottomSpacing: CGFloat = {
                                 guard let next, next.task.id == entry.task.id else { return DS.Spacing.section }
                                 if entry.isUser { return next.isNotice ? DS.Spacing.sm : (next.isReply ? DS.Spacing.lg : DS.Spacing.section) }
+                                // 连续进度由时间线行自己留白（竖线要穿过这段空白）；进度之后紧跟结论时保持紧凑
+                                if entry.isProgressReply { return next.isProgressReply ? 0 : DS.Spacing.lg }
                                 return entry.isReply && next.isReply ? DS.Spacing.xl : DS.Spacing.section
                             }()
                             switch entry {
@@ -91,11 +94,22 @@ struct ChatTranscriptView: View {
                                 userMessage(prompt: followUp.userFacingPrompt, segments: followUp.segments, date: followUp.createdAt)
                                     .id(entry.id)
                                     .padding(.bottom, bottomSpacing)
-                            case .reply(let task, let index, let quote):
+                            case .reply(let task, let index, let quote) where task.isConclusionReply(at: index):
                                 ReplyEntryView(
                                     reply: task.replies[index],
                                     quote: quote,
                                     isLatest: entry.id == latestReplyId,
+                                    language: L10n.resolved
+                                )
+                                .equatable()
+                                .id(entry.id)
+                                .padding(.bottom, bottomSpacing)
+                            case .reply(let task, let index, let quote):
+                                ProgressReplyRow(
+                                    reply: task.replies[index],
+                                    quote: quote,
+                                    connectsToPrevious: previous?.isProgressReply(of: task.id) == true,
+                                    connectsToNext: next?.isProgressReply(of: task.id) == true,
                                     language: L10n.resolved
                                 )
                                 .equatable()
@@ -264,7 +278,19 @@ private enum TranscriptEntry: Identifiable {
         }
     }
     var isReset: Bool { if case .reset = self { return true } else { return false } }
+    var isConclusionReply: Bool {
+        if case .reply(let task, let index, _) = self { return task.isConclusionReply(at: index) }
+        return false
+    }
+    var isProgressReply: Bool {
+        if case .reply(let task, let index, _) = self { return !task.isConclusionReply(at: index) }
+        return false
+    }
     var isReply: Bool { if case .reply = self { return true } else { return false } }
+
+    func isProgressReply(of taskId: String) -> Bool {
+        task.id == taskId && isProgressReply
+    }
     var isNotice: Bool { if case .notice = self { return true } else { return false } }
 
     static func timeline(for tasks: [DispatchTask]) -> [TranscriptEntry] {
@@ -312,21 +338,81 @@ private struct ReplyEntryView: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            if let quote {
-                HStack(spacing: DS.Spacing.xs) {
-                    Image(systemName: "arrowshape.turn.up.left")
-                        .font(.caption2)
-                    Text(L("回复「\(quote)」", "Re: \"\(quote)\""))
-                        .font(.caption)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .foregroundStyle(.tertiary)
-                .accessibilityElement(children: .combine)
-            }
+            if let quote { ReplyQuoteLabel(quote: quote) }
             CompletedReplyView(text: reply.text, date: reply.createdAt, isLatest: isLatest, language: language)
                 .equatable()
         }
+    }
+}
+
+/// 回复没有紧跟在原消息之后时，标明它回复的是哪条消息
+private struct ReplyQuoteLabel: View {
+    let quote: String
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            Image(systemName: "arrowshape.turn.up.left")
+                .font(.caption2)
+            Text(L("回复「\(quote)」", "Re: \"\(quote)\""))
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .foregroundStyle(.tertiary)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 进度回复：左侧圆点与竖线串成时间线，小一号次要色文字并附时间，与正文结论区分主次
+private struct ProgressReplyRow: View, Equatable {
+    let reply: TaskReply
+    let quote: String?
+    let connectsToPrevious: Bool
+    let connectsToNext: Bool
+    let language: ResolvedLanguage
+
+    /// 时间线圆点直径
+    private static let dotSize: CGFloat = 7
+    /// 时间线竖线宽度
+    private static let lineWidth: CGFloat = 1.5
+    /// 圆点距行顶的距离（与首行文字垂直居中）
+    private static let dotTopInset: CGFloat = 5
+    /// 相邻两条进度之间的间距（竖线穿过这段空白把两条连起来）
+    private static let rowSpacing: CGFloat = DS.Spacing.lg
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+            if let quote { ReplyQuoteLabel(quote: quote) }
+            HStack(alignment: .top, spacing: DS.Spacing.md) {
+                VStack(spacing: 0) {
+                    timelineLine(visible: connectsToPrevious)
+                        .frame(height: Self.dotTopInset)
+                    Circle()
+                        .fill(.tertiary)
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                    timelineLine(visible: connectsToNext)
+                        .frame(maxHeight: .infinity)
+                }
+                .frame(width: Self.dotSize)
+                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
+                    MarkdownView(reply.text)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    Text(reply.createdAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize()
+                }
+                .padding(.bottom, connectsToNext ? Self.rowSpacing : 0)
+            }
+        }
+    }
+
+    private func timelineLine(visible: Bool) -> some View {
+        Rectangle()
+            .fill(visible ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
+            .frame(width: Self.lineWidth)
     }
 }
 

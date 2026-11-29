@@ -580,6 +580,20 @@ struct AgentIntegrationTests {
         #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) [agentbot-inbox task=\(task.id) 提醒]") })
     }
 
+    @Test("回复分为进度与结论：声明 final 的是结论；任务靠本轮结束兜底完成时最后一条视为结论")
+    func replyRoles() {
+        var task = DispatchTask(botId: "b", botName: "B", prompt: "p", inboxDirPath: "", status: .running)
+        task.replies = [TaskReply(text: "开始"), TaskReply(text: "一半")]
+        // 进行中：都是进度
+        #expect(task.replies.indices.map(task.isConclusionReply) == [false, false])
+        // 没声明结论、靠本轮结束完成：最后一条是结论
+        task.status = .completed
+        #expect(task.replies.indices.map(task.isConclusionReply) == [false, true])
+        // 声明了结论：只有它是结论，之后的补充算进度
+        task.replies = [TaskReply(text: "开始"), TaskReply(text: "完成", isFinal: true), TaskReply(text: "补一句")]
+        #expect(task.replies.indices.map(task.isConclusionReply) == [false, true, false])
+    }
+
     @Test("本轮结束判定：turn 超过基线且空闲持续一段时间才算结束；尚未送达、仍在工作或刚空闲都不算；Agent 退出单独报告")
     func turnProgressFollowsHerdrTurn() {
         let now = Date()

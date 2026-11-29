@@ -139,6 +139,13 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         replies.contains(where: \.isFinal)
     }
 
+    /// 第 index 条回复是否为结论（否则是进度）：声明 final 的是结论；
+    /// 没声明过结论而由本轮结束兜底完成时，最后一条视为结论
+    public func isConclusionReply(at index: Int) -> Bool {
+        if replies[index].isFinal { return true }
+        return status == .completed && !hasFinalReply && index == replies.count - 1
+    }
+
     /// 全部回复合并成一段（用于通知与转交给发起方 Bot）
     public var combinedReplyText: String? {
         replies.isEmpty ? nil : replies.map(\.text).joined(separator: "\n\n")
