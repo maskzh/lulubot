@@ -48,10 +48,13 @@ public struct TaskFollowUp: Codable, Equatable, Sendable, Identifiable {
 /// Agent 通过 reply 回传的一条消息（一个任务可以有多条：进度汇报与最终结论）
 public struct TaskReply: Codable, Equatable, Sendable {
     public let text: String
+    /// Agent 声明这是本任务的最终结论（App 据此立即完成任务）
+    public let isFinal: Bool
     public let createdAt: Date
 
-    public init(text: String, createdAt: Date = Date()) {
+    public init(text: String, isFinal: Bool = false, createdAt: Date = Date()) {
         self.text = text
+        self.isFinal = isFinal
         self.createdAt = createdAt
     }
 }
@@ -130,6 +133,11 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
 
     /// 回到空闲后需持续的秒数才算本轮结束：防止 Agent 两轮之间（如处理排队的插话前）的短暂空闲被误判
     public static let turnSettleSeconds: TimeInterval = 2
+
+    /// Agent 已声明给出最终结论
+    public var hasFinalReply: Bool {
+        replies.contains(where: \.isFinal)
+    }
 
     /// 全部回复合并成一段（用于通知与转交给发起方 Bot）
     public var combinedReplyText: String? {

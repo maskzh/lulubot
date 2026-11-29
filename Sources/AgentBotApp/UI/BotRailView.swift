@@ -164,7 +164,6 @@ struct SidebarBotItem: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 BotStatusBadge(state: state, avatarSize: size, isLead: bot.isLead)
-                    .offset(x: -1, y: -1)
             }
             .contentShape(Circle())
     }

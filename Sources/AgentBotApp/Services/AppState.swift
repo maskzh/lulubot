@@ -405,6 +405,7 @@ final class AppState {
     /// 其他进程改动后（如 Agent 回复、Bot 间投递）：刷新数据并重新判定进行中任务
     private func syncFromStore() {
         reloadFromStore()
+        completeFinalizedTasks()
         Task { await refreshBotStates() }
     }
 

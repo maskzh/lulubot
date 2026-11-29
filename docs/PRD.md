@@ -100,7 +100,7 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 
 ### 4.2 轻量结果回显机制
 - Agent 通过内置 `agentbot-mcp` 的 `reply` 工具回复用户（不依赖脆弱的 PTY ANSI 输出解析），一个任务可多次回复：短任务回复一次结论，耗时任务在关键节点汇报进度。
-- 任务何时结束由 herdr 的 turn 判定（离开 working 即 turn + 1），不依赖 Agent 声明结束；Agent 上报 error（如用量耗尽）立即失败并展示原话。
+- Agent 回复结论时带 `final: true`，任务立即完成；进度回复带 `final: false`。没声明结论时由 herdr 的 turn（离开 working 即 turn + 1）兜底判定本轮结束；Agent 上报 error（如用量耗尽）立即失败并展示原话。
 - 兜底：本轮结束却没有任何回复时，向 Agent 补发一次「提醒」，仍无回复才标记失败。
 
 ### 4.3 多 Agent 统一能力注入（`AgentAdapter`）

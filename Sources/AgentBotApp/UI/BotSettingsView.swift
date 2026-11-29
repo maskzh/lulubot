@@ -53,7 +53,6 @@ struct BotInfoPopover: View {
                 BotAvatar(bot: bot, size: Self.avatarSize)
                     .overlay(alignment: .bottomTrailing) {
                         BotStatusBadge(state: runtime, avatarSize: Self.avatarSize, isLead: bot.isLead)
-                            .offset(x: 1, y: 1)
                     }
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     HStack(spacing: DS.Spacing.sm) {
@@ -215,6 +214,11 @@ struct BotInfoPopover: View {
             }
         }
         .padding(18)
+        // 点弹框里其他地方（不可聚焦区域不会让输入框失焦）也结束编辑
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let editing = editingField { finishEditing(editing) }
+        }
     }
 
     /// 资料行：默认只读文本 + 编辑图标，点击后切换为输入框，回车或失焦保存
@@ -227,10 +231,11 @@ struct BotInfoPopover: View {
                 TextField(placeholder, text: text)
                     .textFieldStyle(.roundedBorder)
                     .focused($focusedField, equals: field)
-                    .onSubmit(finishEditing)
-                    .onAppear { focusedField = field }
+                    .onSubmit { finishEditing(field) }
+                    // 弹框里输入框刚出现时还没挂到窗口上，下一轮再聚焦才能生效
+                    .onAppear { DispatchQueue.main.async { focusedField = field } }
                     .onChange(of: focusedField) { _, focused in
-                        if focused != field, editingField == field { finishEditing() }
+                        if focused != field { finishEditing(field) }
                     }
             } else {
                 HStack(spacing: DS.Spacing.sm) {
@@ -243,6 +248,7 @@ struct BotInfoPopover: View {
                         .textSelection(.enabled)
                     Spacer(minLength: DS.Spacing.xs)
                     Button {
+                        if let editing = editingField { finishEditing(editing) }
                         editingField = field
                     } label: {
                         Image(systemName: "pencil")
@@ -257,9 +263,10 @@ struct BotInfoPopover: View {
         }
     }
 
-    private func finishEditing() {
+    /// 结束某个字段的编辑：保存并回到只读（只收起自己，不影响刚切换过去的另一个字段）
+    private func finishEditing(_ field: ProfileField) {
         saveProfile()
-        editingField = nil
+        if editingField == field { editingField = nil }
     }
 
     private func infoRow(_ label: String, value: String) -> some View {
