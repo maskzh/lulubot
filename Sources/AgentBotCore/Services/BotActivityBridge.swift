@@ -263,6 +263,17 @@ public enum AgentHookHandler {
         return (name, toolCall)
     }
 
+    /// Codex 的 apply_patch：从补丁头取出第一个文件，新增文件算写入，其余算编辑
+    private static func normalizeCodexPatch(_ patch: String) -> [String: Any] {
+        for line in patch.split(separator: "\n") {
+            for (prefix, unified) in [("*** Add File: ", "write_file"), ("*** Update File: ", "edit_file"), ("*** Delete File: ", "edit_file")]
+            where line.hasPrefix(prefix) {
+                return ["name": unified, "args": ["file_path": String(line.dropFirst(prefix.count))]]
+            }
+        }
+        return ["name": "edit_file", "args": [:]]
+    }
+
     /// Claude Code 工具名 → 统一工具名
     private static func normalizeClaudeTool(name: String, input: [String: Any]) -> [String: Any] {
         func call(_ unified: String, _ args: [String: Any]) -> [String: Any] { ["name": unified, "args": args] }
@@ -276,6 +287,7 @@ public enum AgentHookHandler {
         case "Edit", "MultiEdit": return call("edit_file", input)
         case "Write": return call("write_file", input)
         case "NotebookEdit": return call("edit_file", ["file_path": input["notebook_path"] ?? ""])
+        case "apply_patch": return normalizeCodexPatch(input["command"] as? String ?? "")
         case "Bash":
             var args: [String: Any] = [:]
             args["CommandLine"] = input["command"]

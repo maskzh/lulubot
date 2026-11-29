@@ -99,8 +99,9 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 向会话只发送一行极简触发消息：`[agentbot-inbox task=<id>] (context: inbox/<id>) 用户指令`；任务进行中的插话沿用同一 task_id：`[agentbot-inbox task=<id> 补充] (context: inbox/<补充 id>) 补充内容`。
 
 ### 4.2 轻量结果回显机制
-- Agent 通过内置 `agentbot-mcp` 的 `reply` 工具回复用户（不依赖脆弱的 PTY ANSI 输出解析），一个任务可多次回复：短任务回复一次结论，耗时任务在关键节点汇报进度。
-- Agent 回复结论时带 `final: true`，任务立即完成；进度回复带 `final: false`。没声明结论时由 herdr 的 turn（离开 working 即 turn + 1）兜底判定本轮结束；Agent 上报 error（如用量耗尽）立即失败并展示原话。
+- Agent 通过内置 `agentbot-mcp` 的 `reply` 工具回复用户（不依赖脆弱的 PTY ANSI 输出解析），一个任务只回复一次，收到回复任务即完成。
+- 任务过程（读文件、运行命令等实时动作）由 App 自动记录，回复顶部折叠展示，不需要 Agent 汇报进度。
+- 没有回复时由 herdr 的 turn（离开 working 即 turn + 1）兜底判定本轮结束；Agent 上报 error（如用量耗尽）立即失败并展示原话。
 - 兜底：本轮结束却没有任何回复时，向 Agent 补发一次「提醒」，仍无回复才标记失败。
 
 ### 4.3 多 Agent 统一能力注入（`AgentAdapter`）

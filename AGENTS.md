@@ -51,9 +51,11 @@
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=agentbot`）中，`AgentBotApp` 崩溃、强杀或升级重编不中断任何终端。
    - `AppState` 启动与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()` 和 `processPendingSystemActions()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
+   - App 升级后 herdr 里的会话不会自己重启（会话里的 `agentbot-mcp` 仍是旧代码）：终端启动时打上 `agentbot_build` 标签（`AgentBotHelpers.buildId`），投递前发现标签不一致且 Agent 空闲时，以恢复会话方式换成新版本；忙时先沿用。持久化模型新增字段一律可缺省解码，保证新旧版本混跑时互相读得懂。
 2. **任务与回复机制**
-   - 一个任务 = 一条用户消息 + 任务进行中的补充（插话，`followUps`，沿用同一 task_id 投递并标「补充」）+ Agent 的若干条 `reply`（`replies`）。用户发起的任务运行中再发消息一律并入该任务；其他 Bot 的 `send_message` 始终独立成任务。
-   - 任务结束：Agent 用 `reply(final: true)` 声明最终结论即立即完成（进度回复传 `final: false`），声明后本轮里的补充回复照样追加。没声明时由 **herdr 的 turn** 兜底：投递时记录 `hc send` 返回的 turn 为基线（`awaitTurnAfter`），turn 超过基线且空闲持续 `DispatchTask.turnSettleSeconds` 即本轮结束——有回复则完成，无回复则提醒 Agent 一次（`replyReminded`），仍无回复才失败。Agent 上报 `error`（如用量耗尽）直接失败并展示原话。
+   - **一个任务一个回复**：一条用户消息 + 回复前的补充（插话，`followUps`，沿用同一 task_id 投递并标「补充」）+ Agent 的一次 `reply`。用户发起、尚未回复的任务进行中再发消息一律并入该任务；其他 Bot 的 `send_message` 始终独立成任务。同一任务再次 `reply` 正常返回「已回复过」，不覆盖。
+   - 过程不走回复：任务进行中 App 把 Agent 的实时动作（钩子上报的工具动作、herdr 前台命令）记为 `steps`，回复顶部折叠展示。
+   - 任务结束：收到 `reply` 即完成。没有回复时由 **herdr 的 turn** 兜底：投递时记录 `hc send` 返回的 turn 为基线（`awaitTurnAfter`），turn 超过基线且空闲持续 `DispatchTask.turnSettleSeconds` 即本轮结束——有回复则完成，无回复则提醒 Agent 一次（`replyReminded`），仍无回复才失败。Agent 上报 `error`（如用量耗尽）直接失败并展示原话。
    - `reply` 由 MCP 进程在 `BotStore` 跨进程锁内追加到任务记录；App 侧修改任务一律走 `store.updateTask(id:)`，禁止拿旧副本整条写回覆盖。
 3. **编码子 Agent 零仓库污染**
    - `ExternalAgent.subagentLaunchCommand(cwd:)` 启动子 Agent 时**严禁**向目标 Git 仓库写入 `.mcp.json`、`CLAUDE.md`、`AGENTS.md` 或 `.agents/`，且必须剥离主 Bot 的 `--session-id` / `--resume` 参数。
@@ -64,7 +66,20 @@
 
 ---
 
-## 4. 构建、测试、签名与验收命令
+## 4. 用户环境与钩子注入原则
+
+1. **不改动用户级的 Agent 目录或文件**（`~/.claude*`、`~/.claude.json`、`~/.codex`、`~/.gemini`、`~/.agents` 等）。确有必要时必须先与用户确认，并在此处记录。
+   - 所有注入都落在 Bot 自己的工作目录：Claude Code `.claude/settings.local.json`、`.mcp.json`；Codex `.codex/hooks.json`；agy `.agents/plugins/agentbot`；共用入口脚本 `.agentbot/progress-hook.sh`。
+   - 需要改变 Agent 行为的设置一律用只对本次会话生效的启动参数：Codex `-c`（MCP、目录信任、`features.codex_hooks`），agy `--settings`，Claude Code `--allowedTools` 等。
+   - 读取用户目录只读（如列出 `~/.agents/skills`）。
+   - 已确认的例外：Claude Code 启动时的「信任此目录」确认由运行时代为按下，Claude 会把 Bot 工作目录的信任记录写入它自己的配置（用户已授权）。
+2. **钩子注入遵循高性能、不阻塞、可兼容、异常处理**：
+   - 高性能：入口脚本只依赖 `/bin/sh` 与 `cat`；App 按事件记录过程，不轮询。
+   - 不阻塞：入口脚本立即输出放行结果并退出，状态上报放到后台；钩子超时设为兜底值。
+   - 可兼容：合并而不覆盖用户已有的钩子，重复准备不叠加；各 Agent 载荷归一到统一的活动模型。
+   - 异常处理：`agentbot-mcp` 缺失或上报失败时静默放行；钩子配置文件无法解析时不覆盖、跳过钩子，照常投递——钩子失败绝不影响 Agent 执行与任务投递。
+
+## 5. 构建、测试、签名与验收命令
 
 ```bash
 # 1. 运行单元测试（全部通过且零 Swift 6 告警）

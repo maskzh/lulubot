@@ -125,7 +125,10 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         let timeoutSeconds = Int(BotCollaboration.askUserTimeout.components.seconds)
         var extraEnv: [String] = []
         switch integration {
-        case .codex: argv += ["-c", "mcp_servers.agentbot.tool_timeout_sec=\(timeoutSeconds)"]
+        case .codex:
+            argv += ["-c", "mcp_servers.agentbot.tool_timeout_sec=\(timeoutSeconds)"]
+            // 工作区 .codex/hooks.json 里的过程钩子需要打开钩子功能（只对本次会话生效）
+            argv += ["-c", "features.codex_hooks=true"]
         case .claudeCode: extraEnv = ["MCP_TOOL_TIMEOUT=\(timeoutSeconds * 1000)"]
         case .agy: break
         }
@@ -292,6 +295,14 @@ public struct AgentBotHelpers: Sendable, Equatable {
     public init(mcpPath: String, memoryPath: String?) {
         self.mcpPath = mcpPath
         self.memoryPath = memoryPath
+    }
+
+    /// 当前 agentbot-mcp 的构建标识（文件大小 + 修改时间）：App 升级后变化，用于识别仍在跑旧版本的会话
+    public var buildId: String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: mcpPath),
+              let size = attributes[.size] as? Int,
+              let modified = attributes[.modificationDate] as? Date else { return nil }
+        return "\(size)-\(Int(modified.timeIntervalSince1970))"
     }
 
     /// agentbot-mcp 在 .app 中的相对位置
