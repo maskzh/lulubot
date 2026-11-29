@@ -580,6 +580,37 @@ struct AgentIntegrationTests {
         #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) [agentbot-inbox task=\(task.id) 提醒]") })
     }
 
+    @Test("任务记录容错：旧版进程写入的缺字段记录照常读取；单条损坏只跳过该条，不清空整个历史")
+    func tasksDecodeTolerantly() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        // 升级后 herdr 里的 Agent 会话不重启，其中的旧版 agentbot-mcp 会写入不带新字段的回复与任务
+        let json = """
+        [
+          {"id":"new","botId":"b","botName":"B","prompt":"新","inboxDirPath":"","createdAt":"2026-11-29T05:00:00Z","status":"running",
+           "replies":[{"text":"旧版 MCP 写的回复","createdAt":"2026-11-29T05:00:05Z"}]},
+          {"id":"broken","botId":"b"},
+          "截断的非对象记录",
+          {"id":"old","botId":"b","botName":"B","prompt":"旧","inboxDirPath":"","createdAt":"2026-11-29T04:00:00Z","status":"completed"}
+        ]
+        """
+        try json.write(to: root.appendingPathComponent("tasks.json"), atomically: true, encoding: .utf8)
+
+        let tasks = store.loadTasks()
+        // 缺字段与非对象的损坏记录都只跳过自己
+        #expect(tasks.map(\.id) == ["new", "old"])
+        #expect(tasks.first?.replies.first?.isFinal == false)
+
+        #expect(tasks.last?.replies.isEmpty == true)
+
+        // 之后的写入不会把历史清空
+        try store.appendReply(toTask: "new", text: "新回复", isFinal: true)
+        #expect(store.loadTasks().map(\.id) == ["new", "old"])
+        #expect(store.loadTasks().first?.replies.count == 2)
+    }
+
     @Test("回复分为进度与结论：声明 final 的是结论；任务靠本轮结束兜底完成时最后一条视为结论")
     func replyRoles() {
         var task = DispatchTask(botId: "b", botName: "B", prompt: "p", inboxDirPath: "", status: .running)
