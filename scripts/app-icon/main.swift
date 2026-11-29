@@ -1,5 +1,5 @@
 // 绘制鹿鹿应用图标（1024×1024 macOS 图标网格）：奶白圆角方形底上的鹿鹿完整角色（圆脸、耳朵、鹿角），图形定义与 App 共用 FawnFacePainter。
-// 由 scripts/make-app-icon.sh 与 Sources/AgentBotApp/UI/FawnFacePainter.swift 一起编译运行
+// 由 scripts/make-app-icon.sh 与 Sources/LuluBotApp/UI/FawnFacePainter.swift 一起编译运行
 import AppKit
 
 /// 画布边长

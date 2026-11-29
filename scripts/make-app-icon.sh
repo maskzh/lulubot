@@ -9,7 +9,7 @@ ICONSET="${TMP_DIR}/AppIcon.iconset"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 mkdir -p "${ICONSET}"
 
-swiftc -O "${ROOT_DIR}/Sources/AgentBotApp/UI/FawnFacePainter.swift" "${ROOT_DIR}/scripts/app-icon/main.swift" -o "${TMP_DIR}/draw-app-icon"
+swiftc -O "${ROOT_DIR}/Sources/LuluBotApp/UI/FawnFacePainter.swift" "${ROOT_DIR}/scripts/app-icon/main.swift" -o "${TMP_DIR}/draw-app-icon"
 "${TMP_DIR}/draw-app-icon" "${SRC}"
 
 for size in 16 32 128 256 512; do

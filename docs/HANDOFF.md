@@ -13,10 +13,10 @@
 | **产品定位** | macOS 26/27 原生多 Bot AI 桌面助手 & 编码子 Agent 编排工作台 |
 | **仓库路径** | `/Users/zyc/Workspaces/BotDock` |
 | **Git 分支与基线** | `main`（已同步 `origin/main`：`6f7f409`） |
-| **本地安装路径** | `/Applications/Lulu.app`（访达中文系统显示「鹿鹿」，英文系统显示「Lulu」） |
-| **Bundle ID / 可执行名** | `com.maskzh.AgentBot` / `AgentBotApp`（**严禁改动**，见第 4 节） |
-| **固定签名证书** | `AgentBot Local Signing`（保持 macOS TCC 权限不失效） |
-| **运行时守护进程** | 内置 `herdr-core`（`HC_SESSION=agentbot`），数据目录 `~/.agentbot` |
+| **本地安装路径** | `/Applications/LuluBot.app`（访达中文系统显示「鹿鹿」，英文系统显示「Lulu」） |
+| **Bundle ID / 可执行名** | `com.maskzh.LuluBot` / `LuluBotApp`（**严禁改动**，见第 4 节） |
+| **固定签名证书** | `LuluBot Local Signing`，存于专用钥匙串 `~/Library/Keychains/lulubot-signing.keychain-db`（`scripts/create-signing-cert.sh` 命令行创建，不弹窗；p12 备份与口令在 `~/.config/lulubot/`），保持 macOS TCC 权限不失效 |
+| **运行时守护进程** | 内置 `herdr-core`（`HC_SESSION=lulubot`），数据目录 `~/.lulubot` |
 | **质量基线** | `swift test` **41/41 通过**，全 Target Swift 6 严格并发零告警 |
 
 ---
@@ -27,15 +27,15 @@
    - 所有主 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻进程 `herdr-core` 中；App 崩溃、重编、强杀重启均不中断终端会话，启动与重连自动全量恢复状态、子 Agent 列表、未读结果与系统动作桥接。
    - 提取 `herdr` 实时遥测（`turn` / `title` / `foreground` 子命令 / `status_ms` / `progress` / `exit_code`），驱动思考态真实状态展示、真实耗时与异常退出诊断。
 2. **编码子 Agent 编排（Subagent Orchestration）**
-   - `SubagentCoordinator` + `agentbot-mcp` 暴露 7 个 `subagent_*` 工具（`start` / `list` / `wait` / `read` / `send` / `interrupt` / `stop`），支持 Claude Code / Codex / AGY 跨仓库并行开发，且**零污染目标 Git 仓库**。
+   - `SubagentCoordinator` + `lulubot-mcp` 暴露 7 个 `subagent_*` 工具（`start` / `list` / `wait` / `read` / `send` / `interrupt` / `stop`），支持 Claude Code / Codex / AGY 跨仓库并行开发，且**零污染目标 Git 仓库**。
    - 对话流内置实时编码子 Agent 进度面板（状态点、前台命令、真实耗时、轮次、可折叠终端输出、一键终端接管/停止）。
 3. **原生 macOS 26/27 Liquid Glass 体验与视觉统一**
    - **品牌视觉**：鹿皮焦糖色（`BrandTheme.accent = #B06B30`）+ 鹿鹿头像应用图标（图形定义 `FawnFacePainter.swift`，`scripts/make-app-icon.sh` 绘制 `AppBundle/AppIcon.png` 并生成 `.icns`）+ 同一角色（圆脸、耳朵、鹿角，脸斑镂空、眼睛鼻头实心）剪影的 18pt Template 菜单栏图标（`MenuBarIcon.swift`）。
    - **菜单栏与窗口**：菜单栏原生下拉菜单展示每个 Bot 圆形头像；支持主窗口（左侧常驻 Bot 头像栏 + LRU 保活最近 6 个 Bot 滚动位置）与多 Bot 独立置顶窗口。
    - **交互细节**：`@` 内联微胶囊、Quick Look 文件预览、`PopoverEventMonitor` 统一浮动菜单键盘导航与点外收起、应用级原生系统通知（`AppNotificationService`）、**开启新话题 / New Topic**（`⌥⌘N`，轮换外部 Agent 会话 ID，保留聊天记录与长期记忆）。
 4. **双语国际化（简体中文 + English）**
-   - `Sources/AgentBotCore/Support/Localization.swift` 提供线程安全 `L(_ zh:, _ en:)` 与 `L10n`；设置 → 通用支持「跟随系统 / 简体中文 / English」即时切换，无需重启。
-   - 包级 `AppBundle/Localization/{zh-Hans,en}.lproj/InfoPlist.strings` + `Lulu.app` 包名，确保访达、聚焦搜索、服务菜单与系统权限面板原生双语展示。
+   - `Sources/LuluBotCore/Support/Localization.swift` 提供线程安全 `L(_ zh:, _ en:)` 与 `L10n`；设置 → 通用支持「跟随系统 / 简体中文 / English」即时切换，无需重启。
+   - 包级 `AppBundle/Localization/{zh-Hans,en}.lproj/InfoPlist.strings` + `LuluBot.app` 包名，确保访达、聚焦搜索、服务菜单与系统权限面板原生双语展示。
 
 ---
 
@@ -48,18 +48,18 @@ BotDock/
 │   ├── PRD.md                           # 产品设计文档
 │   └── HANDOFF.md                       # 本文档（交接基线与自迭代指南）
 ├── AppBundle/
-│   ├── Info.plist                       # Bundle 元数据、URL Schemes (lulu://, agentbot://)、Services
+│   ├── Info.plist                       # Bundle 元数据、URL Schemes (lulu://, lulubot://)、Services
 │   ├── AppIcon.png / AppIcon.icns       # Liquid Glass 鹿角气泡应用图标
 │   └── Localization/{zh-Hans,en}.lproj/ # 原生系统名称与 TCC 权限说明本地化
 ├── Sources/
-│   ├── AgentBotCore/                    # 纯 Swift 业务逻辑（零 AppKit/SwiftUI 依赖）
+│   ├── LuluBotCore/                    # 纯 Swift 业务逻辑（零 AppKit/SwiftUI 依赖）
 │   │   ├── Models/                      # Bot / AgentEngine / DispatchTask / FeatureSettings / KeyboardShortcuts / MentionCapability
 │   │   ├── Runtime/                     # HerdrCoreRuntime / ProcessRunner
 │   │   ├── Services/                    # BotDispatcher / BotCollaboration / SubagentCoordinator / SystemActionBridge / WorkspaceProvisioner
-│   │   ├── Storage/BotStore.swift       # ~/.agentbot 跨进程加锁持久化
+│   │   ├── Storage/BotStore.swift       # ~/.lulubot 跨进程加锁持久化
 │   │   └── Support/Localization.swift   # L(_:_:) 与 L10n 双语中心
-│   ├── AgentBotApp/                     # macOS 26/27 原生桌面应用
-│   │   ├── AgentBotApp.swift            # 入口、MenuBarExtra、窗口编排、快捷键分发、URL Scheme、调试路由
+│   ├── LuluBotApp/                     # macOS 26/27 原生桌面应用
+│   │   ├── LuluBotApp.swift            # 入口、MenuBarExtra、窗口编排、快捷键分发、URL Scheme、调试路由
 │   │   ├── Services/                    # AppState(+DraftAndContext/+Dispatch)、AppNotificationService、MacSystemService、PermissionCenter
 │   │   └── UI/
 │   │       ├── DesignSystem.swift       # 唯一视觉 Token 数据源 + PopoverEventMonitor
@@ -71,10 +71,10 @@ BotDock/
 │   │       ├── SentMessageBubbleView.swift / SubagentActivityView.swift / BotInteractionCards.swift
 │   │       ├── MenuBarIcon.swift / MenuBarView.swift
 │   │       └── SettingsView.swift / BotSettingsView.swift / Components.swift
-│   └── AgentBotMCP/main.swift           # 注入各 Bot 的 MCP Server（协作 / 子 Agent / Mac 工具 / ai-memory）
-├── Tests/AgentBotCoreTests/             # Swift Testing 41 项单元测试
+│   └── LuluBotMCP/main.swift           # 注入各 Bot 的 MCP Server（协作 / 子 Agent / Mac 工具 / ai-memory）
+├── Tests/LuluBotCoreTests/             # Swift Testing 41 项单元测试
 └── scripts/
-    ├── build-app.sh                     # Release 编译、打包 dist/Lulu.app、固定证书签名与验签
+    ├── build-app.sh                     # Release 编译、打包 dist/LuluBot.app、固定证书签名与验签
     └── make-app-icon.sh                 # 从 AppBundle/AppIcon.png 生成完整 Retina AppIcon.icns
 ```
 
@@ -83,10 +83,10 @@ BotDock/
 ## 4. 用「鹿鹿」自迭代开发自己的特别注意事项（Dogfooding 守则）
 
 1. **安全自举重启（不会杀掉自己）**
-   - 你的会话托管在独立常驻进程 `herdr-core` 中。重编安装时执行 `pkill -x AgentBotApp` 只会关闭桌面 UI 壳，**不会中断正在工作的 Bot 或编码子 Agent**。
-   - 重启前务必保证 `pkill -x AgentBotApp || true` 与 `open -a /Applications/Lulu.app` 之间至少 `sleep 0.5`，避免 LaunchServices 误激活正在退出的旧进程。
+   - 你的会话托管在独立常驻进程 `herdr-core` 中。重编安装时执行 `pkill -x LuluBotApp` 只会关闭桌面 UI 壳，**不会中断正在工作的 Bot 或编码子 Agent**。
+   - 重启前务必保证 `pkill -x LuluBotApp || true` 与 `open -a /Applications/LuluBot.app` 之间至少 `sleep 0.5`，避免 LaunchServices 误激活正在退出的旧进程。
 2. **身份与权限零破坏红线（绝对不要随意修改）**
-   - 保持 `CFBundleIdentifier = com.maskzh.AgentBot`、`CFBundleExecutable = AgentBotApp`、签名证书 `"AgentBot Local Signing"`、`HC_SESSION=agentbot`、数据目录 `~/.agentbot` 不变；否则会导致已授予的辅助功能/屏幕录制/日历/提醒事项 TCC 权限失效，或与运行中的 `herdr-core` 会话脱节。
+   - 保持 `CFBundleIdentifier = com.maskzh.LuluBot`、`CFBundleExecutable = LuluBotApp`、签名证书 `"LuluBot Local Signing"`、`HC_SESSION=lulubot`、数据目录 `~/.lulubot` 不变；否则会导致已授予的辅助功能/屏幕录制/日历/提醒事项 TCC 权限失效，或与运行中的 `herdr-core` 会话脱节。
 3. **强制双语与设计系统一致性**
    - 任何新增用户可见文案**必须**使用 `L("简体中文", "English")` 包裹；若新增静态缓存或 `Equatable` 视图，需确保切换语言时能即时刷新。
    - 所有间距、圆角、描边、动效、颜色引用 `DesignSystem.swift`；聊天根视图禁加全局 `.tint(BrandTheme.accent)`；按钮/菜单项文案不加省略号 `…`；浮动菜单统一复用 `PopoverEventMonitor`。
@@ -104,23 +104,23 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift test
 # 2. 若修改了 AppBundle/AppIcon.png，先重新生成 .icns
 ./scripts/make-app-icon.sh
 
-# 3. 编译并签名 Release 版 dist/Lulu.app
+# 3. 编译并签名 Release 版 dist/LuluBot.app
 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ./scripts/build-app.sh release
 
-# 4. 安装到 /Applications/Lulu.app 并重启验证
-pkill -x AgentBotApp || true
+# 4. 安装到 /Applications/LuluBot.app 并重启验证
+pkill -x LuluBotApp || true
 sleep 0.5
-rm -rf /Applications/AgentBot.app /Applications/Lulu.app
-cp -R dist/Lulu.app /Applications/Lulu.app
-open -a /Applications/Lulu.app
+rm -rf /Applications/LuluBot.app
+cp -R dist/LuluBot.app /Applications/LuluBot.app
+open -a /Applications/LuluBot.app
 sleep 1
-pgrep -l AgentBotApp
+pgrep -l LuluBotApp
 ```
 
 ### UI 离屏截图回归验收（推荐在改 UI / 多语言后执行）
-可使用独立临时数据目录（不污染 `~/.agentbot`）配合 `AGENTBOT_DEBUG_UI=1` 触发各界面路由并离屏截图：
+可使用独立临时数据目录（不污染 `~/.lulubot`）配合 `LULUBOT_DEBUG_UI=1` 触发各界面路由并离屏截图：
 - 支持路由：`chat` / `more` / `add-menu` / `mention` / `shortcuts` / `bot` / `settings-general` / `settings-capabilities` / `settings-agents` / `snapshot-<tag>`
-- 通过分布式通知 `com.maskzh.AgentBot.debugRoute` 触发，`AGENTBOT_SNAPSHOT_DIR` 指定 PNG 输出目录；验收完毕后清理临时目录并重新 `open -a /Applications/Lulu.app`。
+- 通过分布式通知 `com.maskzh.LuluBot.debugRoute` 触发，`LULUBOT_SNAPSHOT_DIR` 指定 PNG 输出目录；验收完毕后清理临时目录并重新 `open -a /Applications/LuluBot.app`。
 
 ---
 

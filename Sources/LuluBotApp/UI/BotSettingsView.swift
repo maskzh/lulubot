@@ -1,0 +1,338 @@
+import AppKit
+import LuluBotCore
+import SwiftUI
+
+/// 精简 Bot 信息向下弹出框：点击顶部当前 Bot 胶囊展开，编辑名称/简介与查看基础信息，操作收纳到「更多」菜单
+struct BotInfoPopover: View {
+    let botId: String
+    @Bindable var state: AppState
+
+    @State private var nameInput = ""
+    @State private var summaryInput = ""
+    /// 正在编辑的资料字段；默认只读，点编辑图标后才出现输入框
+    @State private var editingField: ProfileField?
+    @FocusState private var focusedField: ProfileField?
+
+    private enum ProfileField { case name, summary }
+
+    private static let avatarSize: CGFloat = 46
+
+    private var bot: Bot? {
+        state.bots.first { $0.id == botId }
+    }
+
+    var body: some View {
+        let _ = state.featureSettings.language
+        return Group {
+            if let bot {
+                content(for: bot)
+            } else {
+                Text(L("Bot 不存在", "Bot not found"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(16)
+            }
+        }
+        .frame(width: 308)
+        .task(id: botId) {
+            syncFields()
+            await state.refreshBotStates()
+        }
+        .onDisappear { saveProfile() }
+    }
+
+    private func content(for bot: Bot) -> some View {
+        let runtimeStatus = state.status(of: bot)
+        let runtime = runtimeStatus.state
+        let agentName = state.agent(for: bot)?.name ?? bot.agentId
+        let turnCount = runtimeStatus.turn ?? 0
+
+        return VStack(alignment: .leading, spacing: 14) {
+            // 顶部身份区：头像 + 名称 + Agent/状态/Lead 标记
+            HStack(spacing: DS.Spacing.xl) {
+                BotAvatar(bot: bot, size: Self.avatarSize)
+                    .overlay(alignment: .bottomTrailing) {
+                        BotStatusBadge(state: runtime, avatarSize: Self.avatarSize, isLead: bot.isLead)
+                    }
+                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                    HStack(spacing: DS.Spacing.sm) {
+                        Text(bot.name)
+                            .font(.headline)
+                            .lineLimit(1)
+                        if bot.isLead {
+                            Text("Lead")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(BrandTheme.accent)
+                                .padding(.horizontal, DS.Spacing.sm)
+                                .padding(.vertical, 1)
+                                .background(BrandTheme.subtleTintFill, in: Capsule())
+                        }
+                    }
+                    HStack(spacing: 4) {
+                        Text("\(agentName) · \(runtime.title)")
+                        if turnCount > 0 {
+                            Text(L("· \(turnCount) 轮", "· \(turnCount) turns"))
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    if let sessionTitle = runtimeStatus.title {
+                        Text(sessionTitle)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            Divider()
+
+            // 精简可编辑资料
+            VStack(alignment: .leading, spacing: DS.Spacing.xl) {
+                profileRow(.name, label: L("名称", "Name"), placeholder: L("Bot 名称", "Bot Name"), text: $nameInput)
+                profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
+                HStack(spacing: DS.Spacing.md) {
+                    Text(L("全局快捷键", "Global Shortcut"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: DS.Spacing.xs)
+                    BotHotKeyRecorder(state: state, bot: bot)
+                        .controlSize(.small)
+                }
+            }
+
+            Divider()
+
+            // 精简基础元信息与会话上下文重置
+            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                HStack(spacing: DS.Spacing.md) {
+                    Text(L("会话", "Session"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 48, alignment: .leading)
+                    Text(bot.herdrSessionName)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: DS.Spacing.xs)
+                    Button(L("开启新话题", "New Topic")) {
+                        state.resetBotContext(bot)
+                    }
+                    .controlSize(.mini)
+                    .buttonStyle(.bordered)
+                    .help(L("开启一段全新话题，保留上方聊天记录与长期记忆 (⌥⌘N)", "Start a fresh topic while keeping chat history and long-term memory (⌥⌘N)"))
+                }
+                infoRow(L("记忆", "Memory"), value: bot.memoryNamespace)
+                HStack(spacing: DS.Spacing.md) {
+                    Text(L("目录", "Folder"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 48, alignment: .leading)
+                    Text(abbreviatedPath(bot.workspacePath))
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .help(bot.workspacePath)
+                    Spacer(minLength: DS.Spacing.xs)
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
+                    } label: {
+                        Image(systemName: "folder")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(L("在访达中显示", "Reveal in Finder"))
+                    .help(L("在访达中显示", "Reveal in Finder"))
+                }
+            }
+
+            let activeSubagents = state.subagents(for: bot)
+            if !activeSubagents.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    Text(L("运行中的子 Agent（\(activeSubagents.count)）", "Active Subagents (\(activeSubagents.count))"))
+                        .font(DS.Typography.sectionHeader)
+                        .foregroundStyle(.secondary)
+                    ForEach(activeSubagents) { sub in
+                        HStack(spacing: DS.Spacing.md) {
+                            Circle()
+                                .fill(sub.status.state.color)
+                                .frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(sub.name)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Text("\(sub.agentId) · \(URL(fileURLWithPath: sub.cwd).lastPathComponent)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: DS.Spacing.xs)
+                            Button {
+                                state.openSubagentInTerminal(sub)
+                            } label: {
+                                Image(systemName: "terminal")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help(L("在终端中查看", "Open in Terminal"))
+                            Button {
+                                state.stopSubagent(sub)
+                            } label: {
+                                Image(systemName: "stop.circle")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help(L("停止子 Agent", "Stop Subagent"))
+                        }
+                    }
+                }
+            }
+
+            let visibleSharedSkills = state.sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) }
+            if !visibleSharedSkills.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    Text(L("共享技能", "Shared Skills"))
+                        .font(DS.Typography.sectionHeader)
+                        .foregroundStyle(.secondary)
+                    ForEach(visibleSharedSkills, id: \.self) { skill in
+                        Toggle(skill, isOn: skillBinding(skill, for: bot))
+                            .toggleStyle(.checkbox)
+                            .font(.callout)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        // 点弹框里其他地方（不可聚焦区域不会让输入框失焦）也结束编辑
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let editing = editingField { finishEditing(editing) }
+        }
+    }
+
+    /// 资料行：默认只读文本 + 编辑图标，点击后切换为输入框，回车或失焦保存
+    private func profileRow(_ field: ProfileField, label: String, placeholder: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if editingField == field {
+                TextField(placeholder, text: text, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                    .lineLimit(1...2)
+                    .focused($focusedField, equals: field)
+                    .brandTextFieldChrome(isFocused: focusedField == field)
+                    // 输入框边框向外扩，文字位置与只读态一致
+                    .padding(.horizontal, -DS.Spacing.sm)
+                    .onSubmit { finishEditing(field) }
+                    // 弹框里输入框刚出现时还没挂到窗口上，下一轮再聚焦才能生效
+                    .onAppear { DispatchQueue.main.async { focusedField = field } }
+                    .onChange(of: focusedField) { _, focused in
+                        if focused != field { finishEditing(field) }
+                    }
+            } else {
+                HStack(spacing: DS.Spacing.sm) {
+                    let value = text.wrappedValue
+                    Text(value.isEmpty ? placeholder : value)
+                        .font(.callout)
+                        .foregroundStyle(value.isEmpty ? .tertiary : .primary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Spacer(minLength: DS.Spacing.xs)
+                    Button {
+                        if let editing = editingField { finishEditing(editing) }
+                        editingField = field
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(L("编辑\(label)", "Edit \(label)"))
+                    .help(L("编辑\(label)", "Edit \(label)"))
+                }
+                // 与输入框上下内边距一致，切换编辑态时高度不变
+                .padding(.vertical, DS.Spacing.xs)
+            }
+        }
+    }
+
+    /// 结束某个字段的编辑：保存并回到只读（只收起自己，不影响刚切换过去的另一个字段）
+    private func finishEditing(_ field: ProfileField) {
+        saveProfile()
+        if editingField == field { editingField = nil }
+    }
+
+    private func infoRow(_ label: String, value: String) -> some View {
+        HStack(spacing: DS.Spacing.md) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 48, alignment: .leading)
+            Text(value)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func abbreviatedPath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+
+    private func syncFields() {
+        guard let bot else { return }
+        nameInput = bot.name
+        summaryInput = bot.summary ?? ""
+    }
+
+    private func saveProfile() {
+        guard let bot else { return }
+        let name = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = summaryInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            nameInput = bot.name
+            return
+        }
+        guard name != bot.name || (summary.isEmpty ? nil : summary) != bot.summary else { return }
+        var updated = bot
+        updated.name = name
+        updated.summary = summary.isEmpty ? nil : summary
+        state.updateBot(updated)
+    }
+
+    private func skillBinding(_ skill: String, for bot: Bot) -> Binding<Bool> {
+        Binding(
+            get: { bot.enabledSkills.contains(skill) },
+            set: { enabled in
+                var updated = bot
+                if enabled, !updated.enabledSkills.contains(skill) {
+                    updated.enabledSkills.append(skill)
+                } else if !enabled {
+                    updated.enabledSkills.removeAll { $0 == skill }
+                }
+                state.updateBot(updated)
+            }
+        )
+    }
+}

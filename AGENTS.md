@@ -1,4 +1,4 @@
-# AgentBot 工程与设计规范（AGENTS.md）
+# LuluBot 工程与设计规范（AGENTS.md）
 
 本文档供在本仓库（`/Users/zyc/Workspaces/BotDock`）中进行研发、重构与自迭代的开发者及编码 Agent（Claude Code / Codex / AGY 等）共同遵守。
 
@@ -8,10 +8,10 @@
 
 | Target | 路径 | 职责 |
 | --- | --- | --- |
-| `AgentBotCore` | `Sources/AgentBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator` / `SystemActionBridge`）、工作区注入（`WorkspaceProvisioner`） |
-| `AgentBotApp` | `Sources/AgentBotApp/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`AgentBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` + `+DraftAndContext` + `+Dispatch`）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
-| `agentbot-mcp` | `Sources/AgentBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server（`serve` 协作/编排/Mac 工具，`memory` 封装内置 `ai-memory`） |
-| `AgentBotCoreTests` | `Tests/AgentBotCoreTests/` | Swift Testing 单元测试套件 |
+| `LuluBotCore` | `Sources/LuluBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator` / `SystemActionBridge`）、工作区注入（`WorkspaceProvisioner`） |
+| `LuluBotApp` | `Sources/LuluBotApp/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` + `+DraftAndContext` + `+Dispatch`）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
+| `lulubot-mcp` | `Sources/LuluBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server（`serve` 协作/编排/Mac 工具，`memory` 封装内置 `ai-memory`） |
+| `LuluBotCoreTests` | `Tests/LuluBotCoreTests/` | Swift Testing 单元测试套件 |
 
 **单文件规模约定**：单个 `.swift` 文件尽量保持在 ~500 行以内；职责分化时按领域拆文件或 `extension` 文件（如 `AppState+Dispatch.swift`、`SubagentActivityView.swift`），避免重新长出巨石文件。
 
@@ -19,7 +19,7 @@
 
 ## 2. 设计系统与 macOS 27 HIG 硬性红线
 
-所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/AgentBotApp/UI/DesignSystem.swift`（`BrandTheme` / `WindowLayout` / `DS.*`），新增 UI 禁止散落魔法数字。
+所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBotApp/UI/DesignSystem.swift`（`BrandTheme` / `WindowLayout` / `DS.*`），新增 UI 禁止散落魔法数字。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
    - 品牌色只通过 `BrandTheme` 的语义令牌使用，界面里不直接写颜色值；浅色变体用系统分级样式从 `accent` 派生（`quaternary` / `secondary`，与系统带色控件同一算法），不写死不透明度：
@@ -49,7 +49,7 @@
 6. **文案与图标一致性**
    - 按钮和菜单项文案**不加省略号 `…`**（仅进行中状态如「正在编码…」与超长摘要截断保留 `…`）。
    - 系统权限列表使用共享 `PermissionRowLabel`（`24×24` 居中容器、`16pt` 统一字号），保持视觉等大与标题严格左对齐。
-   - 通知属于 AgentBot 应用级原生能力（`AppNotificationService`），权限统一收口在「系统权限」，不向 Bot MCP 暴露 `system_notify`。
+   - 通知属于 LuluBot 应用级原生能力（`AppNotificationService`），权限统一收口在「系统权限」，不向 Bot MCP 暴露 `system_notify`。
 7. **当前 Bot 快捷键家族（固定最大公约数，不开放自定义）**
    - `⌥⌘O`：在新窗口 / 主窗口中打开；`⌥⌘T`：在终端中打开会话；`⌥⌘R`：在访达中显示目录；`⌥⌘N`：开启新话题；`⌘K`：更多菜单；`⌘U`：添加菜单；`⌘/`：快捷键一览；`⌘,`：应用设置；`⌘L`：聚焦输入框；`⌘.`：停止当前回复。
 
@@ -58,11 +58,11 @@
 ## 3. 运行时与架构硬性红线
 
 1. **进程解耦与崩溃恢复（`herdr-core`）**
-   - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=agentbot`）中，`AgentBotApp` 崩溃、强杀或升级重编不中断任何终端。
+   - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=lulubot`）中，`LuluBotApp` 崩溃、强杀或升级重编不中断任何终端。
    - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）与系统关机 / 注销才彻底退出，并在 `applicationWillTerminate` 里 `hc server stop` 停掉 herdr-core。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
    - `AppState` 启动与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()` 和 `processPendingSystemActions()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
-   - App 升级后 herdr 里的会话不会自己重启（会话里的 `agentbot-mcp` 仍是旧代码）：终端启动时打上 `agentbot_build` 标签（`AgentBotHelpers.buildId`），投递前发现标签不一致且 Agent 空闲时，以恢复会话方式换成新版本；忙时先沿用。持久化模型新增字段一律可缺省解码，保证新旧版本混跑时互相读得懂。
+   - App 升级后 herdr 里的会话不会自己重启（会话里的 `lulubot-mcp` 仍是旧代码）：终端启动时打上 `lulubot_build` 标签（`LuluBotHelpers.buildId`），投递前发现标签不一致且 Agent 空闲时，以恢复会话方式换成新版本；忙时先沿用。持久化模型新增字段一律可缺省解码，保证新旧版本混跑时互相读得懂。
 2. **任务与回复机制**
    - **一个任务一个回复**：一条用户消息 + 回复前的补充（插话，`followUps`，沿用同一 task_id 投递并标「补充」）+ Agent 的一次 `reply`。用户发起、尚未回复的任务进行中再发消息一律并入该任务；其他 Bot 的 `send_message` 始终独立成任务。同一任务再次 `reply` 正常返回「已回复过」，不覆盖。
    - 过程不走回复：任务进行中 App 把 Agent 的实时动作（钩子上报的工具动作、herdr 前台命令）记为 `steps`，回复顶部折叠展示。
@@ -81,10 +81,10 @@
 
 1. **不改动用户级的 Agent 目录或文件**（`~/.claude*`、`~/.claude.json`、`~/.codex`、`~/.gemini`、`~/.agents` 等）。确有必要时必须先与用户确认，并在此处记录。
    - 用户可以自己改 Bot 的 `AGENTS.md`（托管块以外）、在 Bot 目录里加技能和 MCP 等 Agent 自身支持的能力：鹿鹿只管理自己写入的部分——托管块、`.mcp.json` 中的内置与共享 MCP（其余服务原样保留）、技能目录里指向共享技能目录的软链（用户的目录、软链与同名技能一律不动），JSON 配置一律合并写入。
-   - Bot 运行约定（指令文件托管块）的正文只维护在 `BotInstructions.defaultTemplate`（Markdown 模板，`{{变量}}` 与 `{{#开关}}…{{/开关}}` 条件段落，变量与开关分别在 `variables(for:)` / `flags(for:)` 里加）；`WorkspaceProvisioner` 只负责渲染后写入托管块，不要在代码里拼接约定文本。本机可放 `~/.agentbot/shared/bot-instructions.md` 覆盖默认模板（重启鹿鹿后所有 Bot 生效）。
+   - Bot 运行约定（指令文件托管块）的正文只维护在 `BotInstructions.defaultTemplate`（Markdown 模板，`{{变量}}` 与 `{{#开关}}…{{/开关}}` 条件段落，变量与开关分别在 `variables(for:)` / `flags(for:)` 里加）；`WorkspaceProvisioner` 只负责渲染后写入托管块，不要在代码里拼接约定文本。本机可放 `~/.lulubot/shared/bot-instructions.md` 覆盖默认模板（重启鹿鹿后所有 Bot 生效）。
    - Bot 指令文件统一为工作区根目录的 `AGENTS.md`（`instructionsFileName`）：Claude Code 的工作区设置写入 `"instructionFiles": "claude-md-or-agents-md"`（没有 CLAUDE.md 时读 AGENTS.md）。
-   - 所有注入都落在 Bot 自己的工作目录：Claude Code `.claude/settings.local.json`、`.mcp.json`；Codex `.codex/hooks.json`；agy `.agents/plugins/agentbot`；共用入口脚本 `.agentbot/progress-hook.sh`。
-   - 记忆召回（`MemoryBootHook`）：Claude Code / Codex / agy 的 `SessionStart` 调用 `.agentbot/memory-boot.sh`（agy 带参数 `agy`，输出 `injectSteps` 系统消息 JSON，任何情况都输出合法 JSON），以独立 HOME 执行内置 `ai-memory boot --quiet --namespace <bot.memoryNamespace>`，召回结果注入会话上下文。记忆库不存在、本 Bot 无记忆（boot 会回退到全局记忆，所有 Bot 共用一个库会串记忆）、ai-memory 缺失时一律静默空输出（agy 输出 `{}`）。
+   - 所有注入都落在 Bot 自己的工作目录：Claude Code `.claude/settings.local.json`、`.mcp.json`；Codex `.codex/hooks.json`；agy `.agents/plugins/lulubot`；共用入口脚本 `.lulubot/progress-hook.sh`。
+   - 记忆召回（`MemoryBootHook`）：Claude Code / Codex / agy 的 `SessionStart` 调用 `.lulubot/memory-boot.sh`（agy 带参数 `agy`，输出 `injectSteps` 系统消息 JSON，任何情况都输出合法 JSON），以独立 HOME 执行内置 `ai-memory boot --quiet --namespace <bot.memoryNamespace>`，召回结果注入会话上下文。记忆库不存在、本 Bot 无记忆（boot 会回退到全局记忆，所有 Bot 共用一个库会串记忆）、ai-memory 缺失时一律静默空输出（agy 输出 `{}`）。
    - 需要改变 Agent 行为的设置一律用只对本次会话生效的启动参数：Codex `-c`（MCP、目录信任、`features.codex_hooks`），agy `--settings`，Claude Code `--allowedTools` 等。
    - 读取用户目录只读（如列出 `~/.agents/skills`）。
    - 已确认的例外：Claude Code 启动时的「信任此目录」确认由运行时代为按下，Claude 会把 Bot 工作目录的信任记录写入它自己的配置（用户已授权）。
@@ -92,7 +92,7 @@
    - 高性能：入口脚本只依赖 `/bin/sh` 与 `cat`；App 按事件记录过程，不轮询。
    - 不阻塞：入口脚本立即输出放行结果并退出，状态上报放到后台；钩子超时设为兜底值。
    - 可兼容：合并而不覆盖用户已有的钩子，重复准备不叠加；各 Agent 载荷归一到统一的活动模型。
-   - 异常处理：`agentbot-mcp` 缺失或上报失败时静默放行；钩子配置文件无法解析时不覆盖、跳过钩子，照常投递——钩子失败绝不影响 Agent 执行与任务投递。
+   - 异常处理：`lulubot-mcp` 缺失或上报失败时静默放行；钩子配置文件无法解析时不覆盖、跳过钩子，照常投递——钩子失败绝不影响 Agent 执行与任务投递。
 3. **Bot 终端无人值守，交互点能在 App 内处理就处理，不能则引导到终端**：
    - 提问走 `ask_user`（Claude Code 禁用 `AskUserQuestion`）；计划审批没有意义，禁用 `EnterPlanMode` / `ExitPlanMode`。
    - herdr `blocked`：`permission` 在卡片上允许 / 拒绝（↩ / esc），单行 `question` 直接作答；MCP 表单（`MCP input:` 前缀）、`auth`、`unknown` 引导「在终端中处理」。
@@ -104,17 +104,21 @@
 # 1. 运行单元测试（全部通过且零 Swift 6 告警）
 swift test
 
-# 2. 构建并签名 Release 版（使用本机固定证书 "AgentBot Local Signing"，避免 TCC 权限失效）
+# 2. 构建并签名 Release 版（使用本机固定证书 "LuluBot Local Signing"，避免 TCC 权限失效）
 ./scripts/build-app.sh release
 
 # 3. 安装并重启验证（pkill 与 open 之间务必 sleep 0.5 防止 LaunchServices 误激活退出中进程）
-pkill -x AgentBotApp || true
+pkill -x LuluBotApp || true
 sleep 0.5
-rm -rf /Applications/AgentBot.app /Applications/Lulu.app
-cp -R dist/Lulu.app /Applications/Lulu.app
-open -a /Applications/Lulu.app
+rm -rf /Applications/LuluBot.app
+cp -R dist/LuluBot.app /Applications/LuluBot.app
+open -a /Applications/LuluBot.app
 sleep 1
-pgrep -l AgentBotApp
+pgrep -l LuluBotApp
 ```
 
-> **提示**：在 CommandLineTools 环境下如遇 SDK 路径差异，可前置 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`。修改 UI 后建议结合 `AGENTBOT_DEBUG_UI=1` 触发各界面路由并截图验收。
+- 签名证书存于专用钥匙串（`scripts/signing-env.sh` 定义路径），由 `scripts/create-signing-cert.sh` 纯命令行创建，`build-app.sh` 签名前自动解锁，远程访问也不会弹窗；私钥丢失只能换新证书，所有用户升级时要重新授权，务必备份 `~/.config/lulubot/` 里的 p12 与口令。
+- 分发：`scripts/release.sh` 用固定证书打 release 包，上传到 `maskzh/homebrew-tap` 的 Release（`lulubot-v<版本>`）并更新 `Casks/lulubot.rb`；版本号取自 `AppBundle/Info.plist`，同一版本只能发一次。用户安装：`brew install --cask maskzh/tap/lulubot`。
+
+
+> **提示**：在 CommandLineTools 环境下如遇 SDK 路径差异，可前置 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`。修改 UI 后建议结合 `LULUBOT_DEBUG_UI=1` 触发各界面路由并截图验收。
