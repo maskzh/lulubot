@@ -1,4 +1,4 @@
-// 绘制鹿鹿应用图标（1024×1024 macOS 图标网格）：圆角方形裁切的鹿鹿单色大脸与鹿角，图形定义与 App 共用 FawnFacePainter。
+// 绘制鹿鹿应用图标（1024×1024 macOS 图标网格）：奶白圆角方形底上的鹿鹿完整角色（圆脸、耳朵、鹿角），图形定义与 App 共用 FawnFacePainter。
 // 由 scripts/make-app-icon.sh 与 Sources/AgentBotApp/UI/FawnFacePainter.swift 一起编译运行
 import AppKit
 
@@ -8,8 +8,8 @@ let canvas: CGFloat = 1024
 let body = CGRect(x: 100, y: 100, width: 824, height: 824)
 /// 图标本体圆角
 let bodyRadius: CGFloat = 185
-/// 脸部区域相对底板下移的比例（给鹿角留空间）
-let faceDrop: CGFloat = 0.2
+/// 角色占底板边长的比例
+let characterScale: CGFloat = 0.8
 
 let output = CommandLine.arguments.dropFirst().first ?? "AppBundle/AppIcon.png"
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -21,7 +21,7 @@ guard let ctx = CGContext(
 ctx.translateBy(x: 0, y: canvas)
 ctx.scaleBy(x: 1, y: -1)
 
-// 底板阴影，再在圆角方形内画鹿鹿大脸（鹿角随头一起歪、从脸顶长出）
+// 底板阴影，再在奶白圆角方形内画鹿鹿完整角色
 let bodyPath = CGPath(roundedRect: body, cornerWidth: bodyRadius, cornerHeight: bodyRadius, transform: nil)
 ctx.saveGState()
 ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gray: 0, alpha: 0.28))
@@ -32,8 +32,16 @@ ctx.restoreGState()
 ctx.saveGState()
 ctx.addPath(bodyPath)
 ctx.clip()
-// 脸部构图整体下移，给头顶的鹿角留出空间（底板已是同一奶白底色）
-FawnFacePainter.drawFace(in: ctx, rect: body.offsetBy(dx: 0, dy: body.height * faceDrop), withAntlers: true)
+// 完整角色（鹿角、耳朵、圆脸）等比缩放到底板内居中
+let bounds = FawnFacePainter.characterBounds
+let unit = body.width * characterScale / max(bounds.width, bounds.height)
+let characterRect = CGRect(
+    x: body.midX - (bounds.midX) * unit,
+    y: body.midY - (bounds.midY) * unit,
+    width: unit,
+    height: unit
+)
+FawnFacePainter.drawCharacter(in: ctx, rect: characterRect)
 ctx.restoreGState()
 
 guard let image = ctx.makeImage(),

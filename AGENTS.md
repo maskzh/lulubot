@@ -30,7 +30,7 @@
      - `focusRing`（`accent.secondary`）：输入框聚焦描边，输入框统一用 `.textFieldStyle(.plain)` + `.brandTextFieldChrome(isFocused:)`（`.roundedBorder` 会自画系统蓝色聚焦环）。
    - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
    - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角只标识 Lead 头像；斑点（`FawnSpots`，呼应鹿鹿额头「一大两小」的斑点组，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
-   - 鹿鹿形象（单色大脸头像、鹿角）唯一图形定义在 `FawnFacePainter.swift`，App 内头像、Lead 鹿角、应用图标与菜单栏模板图标（`MenuBarIcon`）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
+   - 鹿鹿形象（粗描边卡通小鹿：圆脸头像、耳朵、鹿角，四分之三侧脸看向右）唯一图形定义在 `FawnFacePainter.swift`，App 内头像、Lead 鹿角、应用图标与菜单栏模板图标（`MenuBarIcon`）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
 2. **Liquid Glass 控件隔离规范**
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
    - 需要伸出玻璃控件、叠在玻璃之上的装饰（如顶部胶囊头像的 Lead 鹿角）必须画在 `GlassEffectContainer` **之外**（`.leadAntlersOverlay()`）：容器内的内容会被合成进玻璃而被盖住，按下时还会被裁切。离屏截图画不出玻璃，这类效果必须真机验收。

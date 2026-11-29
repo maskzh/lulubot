@@ -329,7 +329,7 @@ struct LeadAntlers: View {
 
     /// 鹿角伸出头像顶部的高度（含线帽），布局时据此预留空间
     static func rise(for size: CGFloat) -> CGFloat {
-        size * (FawnFacePainter.antlerTipHeight + FawnFacePainter.antlerStrokeRatio / 2)
+        size * FawnFacePainter.antlerRise
     }
 }
 
