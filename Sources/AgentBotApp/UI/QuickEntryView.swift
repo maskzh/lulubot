@@ -413,7 +413,6 @@ private struct BotChatPanelContent: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .capsule)
-                    .leadAntlersOverlay()
                     .popover(
                         isPresented: $isBotInfoPresented,
                         attachmentAnchor: .rect(.bounds),
@@ -501,6 +500,8 @@ private struct BotChatPanelContent: View {
                 }
             }
         }
+        // 鹿角画在玻璃容器之外：容器内的内容会被合成进玻璃，鹿角会被盖住，按下时还会被裁切
+        .leadAntlersOverlay()
         .padding(.top, WindowLayout.edgeVerticalInset)
         .padding(.horizontal, WindowLayout.edgeHorizontalInset)
         .ignoresSafeArea(.container, edges: .top)

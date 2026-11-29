@@ -30,7 +30,7 @@
    - `SubagentCoordinator` + `agentbot-mcp` 暴露 7 个 `subagent_*` 工具（`start` / `list` / `wait` / `read` / `send` / `interrupt` / `stop`），支持 Claude Code / Codex / AGY 跨仓库并行开发，且**零污染目标 Git 仓库**。
    - 对话流内置实时编码子 Agent 进度面板（状态点、前台命令、真实耗时、轮次、可折叠终端输出、一键终端接管/停止）。
 3. **原生 macOS 26/27 Liquid Glass 体验与视觉统一**
-   - **品牌视觉**：鹿皮焦糖色（`BrandTheme.accent = #B06B30`）+ 鹿鹿头像应用图标（图形定义 `FawnFacePainter.swift`，`scripts/make-app-icon.sh` 绘制 `AppBundle/AppIcon.png` 并生成 `.icns`）+ 同一大脸构图的 18pt Template 菜单栏图标（`MenuBarIcon.swift`）。
+   - **品牌视觉**：鹿皮焦糖色（`BrandTheme.accent = #B06B30`）+ 鹿鹿头像应用图标（图形定义 `FawnFacePainter.swift`，`scripts/make-app-icon.sh` 绘制 `AppBundle/AppIcon.png` 并生成 `.icns`）+ 同一单色大脸构图的 18pt Template 菜单栏图标（`MenuBarIcon.swift`）。
    - **菜单栏与窗口**：菜单栏原生下拉菜单展示每个 Bot 圆形头像；支持主窗口（左侧常驻 Bot 头像栏 + LRU 保活最近 6 个 Bot 滚动位置）与多 Bot 独立置顶窗口。
    - **交互细节**：`@` 内联微胶囊、Quick Look 文件预览、`PopoverEventMonitor` 统一浮动菜单键盘导航与点外收起、应用级原生系统通知（`AppNotificationService`）、**开启新话题 / New Topic**（`⌥⌘N`，轮换外部 Agent 会话 ID，保留聊天记录与长期记忆）。
 4. **双语国际化（简体中文 + English）**

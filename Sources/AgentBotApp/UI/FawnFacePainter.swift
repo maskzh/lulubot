@@ -1,15 +1,12 @@
 import CoreGraphics
 
-/// 鹿鹿形象的唯一图形定义：大脸头像与头鹿鹿角。App 内头像、Lead 鹿角、应用图标（scripts/app-icon）与菜单栏图标共用，
+/// 鹿鹿形象的唯一图形定义：单色大脸头像与头鹿鹿角。App 内头像、Lead 鹿角、应用图标（scripts/app-icon）与菜单栏图标共用，
 /// 只依赖 CoreGraphics。坐标系 y 向下，以头像外接正方形为单位（0~1）
 enum FawnFacePainter {
-    /// 毛色（与 BrandTheme.accent 同源，上浅下深）
-    static let furTop = CGColor(srgbRed: 0.84, green: 0.57, blue: 0.33, alpha: 1)
-    static let furBottom = CGColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1)
     /// 口鼻与斑点的奶白色
     static let cream = CGColor(srgbRed: 1.0, green: 0.95, blue: 0.88, alpha: 1)
     /// 眼睛与鼻头
-    static let dark = CGColor(srgbRed: 0.23, green: 0.14, blue: 0.09, alpha: 1)
+    static let dark = CGColor(srgbRed: 0.17, green: 0.1, blue: 0.06, alpha: 1)
     /// 鹿角（栗棕，上浅下深）
     static let antlerTop = CGColor(srgbRed: 0.56, green: 0.35, blue: 0.2, alpha: 1)
     static let antlerBottom = CGColor(srgbRed: 0.42, green: 0.24, blue: 0.12, alpha: 1)
@@ -19,19 +16,24 @@ enum FawnFacePainter {
     /// 鹿角线宽占头像直径的比例
     static let antlerStrokeRatio: CGFloat = 0.07
 
-    /// 大脸构图：脸部坐标系原点（占 rect 边长）与歪头角度。脸撑满并被圆形裁切，五官整体偏右上
-    static let faceCenter = CGPoint(x: 0.56, y: 0.56)
-    static let faceTilt: CGFloat = -12
-    /// 以下五官均在脸部坐标系中（单位为 rect 边长，原点为 faceCenter，已按 faceTilt 旋转）
+    /// 大脸构图：一块焦糖色的大脸色块歪着头、被外框裁切，奶白底在左上露出负形；五官挤在右上。
+    /// 脸部坐标系原点（占 rect 边长）与歪头角度
+    static let faceCenter = CGPoint(x: 0.58, y: 0.62)
+    static let faceTilt: CGFloat = -14
+    /// 以下均在脸部坐标系中（单位为 rect 边长，原点为 faceCenter，已按 faceTilt 旋转）
+    /// 脸部色块（圆角比例 0.5 即平滑椭圆，没有圆角与直边交界的折角）
+    static let faceBlob = CGRect(x: -0.62, y: -0.5, width: 1.18, height: 1.2)
+    static let faceBlobCornerRatio: CGFloat = 0.5
     /// 额头梅花鹿斑点：一大两小（中心与直径）
-    static let foreheadSpots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = [(-0.04, -0.33, 0.1), (-0.16, -0.27, 0.065), (0.08, -0.25, 0.065)]
+    static let foreheadSpots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = [(-0.17, -0.33, 0.1), (-0.3, -0.25, 0.065), (-0.05, -0.24, 0.065)]
     /// 胶囊眼：两只眼的水平中心、共同的垂直中心与宽高
-    static let eyeCenters: [CGFloat] = [-0.04, 0.2]
-    static let eyeY: CGFloat = -0.06
-    static let eyeSize = CGSize(width: 0.1, height: 0.18)
-    /// 口鼻（被圆裁切的奶白椭圆）与鼻头
-    static let muzzle = CGRect(x: -0.18, y: 0.12, width: 0.5, height: 0.42)
-    static let nose = CGRect(x: 0, y: 0.14, width: 0.15, height: 0.09)
+    static let eyeCenters: [CGFloat] = [0.02, 0.25]
+    static let eyeY: CGFloat = -0.07
+    static let eyeSize = CGSize(width: 0.13, height: 0.24)
+    /// 奶白底色
+    static let background = CGColor(srgbRed: 0.98, green: 0.92, blue: 0.84, alpha: 1)
+    /// 脸部色块颜色（平涂品牌焦糖色）
+    static let face = CGColor(srgbRed: 0.72, green: 0.44, blue: 0.2, alpha: 1)
 
     /// 在脸部坐标系中执行绘制（s 为 rect 边长）
     static func inFaceSpace(_ ctx: CGContext, rect: CGRect, _ draw: (CGFloat) -> Void) {
@@ -42,8 +44,9 @@ enum FawnFacePainter {
         ctx.restoreGState()
     }
 
-    static func scaled(_ r: CGRect, _ s: CGFloat) -> CGRect {
-        CGRect(x: r.minX * s, y: r.minY * s, width: r.width * s, height: r.height * s)
+    static func blobPath(_ s: CGFloat) -> CGPath {
+        let r = CGRect(x: faceBlob.minX * s, y: faceBlob.minY * s, width: faceBlob.width * s, height: faceBlob.height * s)
+        return CGPath(roundedRect: r, cornerWidth: r.width * faceBlobCornerRatio, cornerHeight: r.height * faceBlobCornerRatio, transform: nil)
     }
 
     static func spotRects(_ s: CGFloat) -> [CGRect] {
@@ -59,33 +62,38 @@ enum FawnFacePainter {
         return path
     }
 
-    static func nosePath(_ s: CGFloat) -> CGPath {
-        let r = scaled(nose, s)
-        return CGPath(roundedRect: r, cornerWidth: r.height / 2, cornerHeight: r.height / 2, transform: nil)
-    }
-
-    /// 在 rect 内画鹿鹿大脸：焦糖色整脸撑满、歪头，额头斑点、胶囊眼、右下露出被裁切的奶白口鼻（由调用方裁成圆形）
-    static func drawFace(in ctx: CGContext, rect: CGRect) {
+    /// 以 rect 为构图画鹿鹿大脸（底色铺满 rect，色块超出 rect，由调用方裁成圆形或圆角方形）；withAntlers 时鹿角随头一起歪、从脸顶长出
+    static func drawFace(in ctx: CGContext, rect: CGRect, withAntlers: Bool = false) {
+        // 不在这里裁切：色块与鹿角会超出 rect，由调用方裁成圆形或圆角方形
         ctx.saveGState()
-        ctx.addRect(rect)
-        ctx.clip()
-        if let gradient = CGGradient(colorsSpace: nil, colors: [furTop, furBottom] as CFArray, locations: nil) {
-            ctx.drawLinearGradient(gradient, start: CGPoint(x: rect.minX, y: rect.minY), end: CGPoint(x: rect.minX, y: rect.maxY), options: [])
-        }
+        ctx.setFillColor(background)
+        ctx.fill(rect)
         inFaceSpace(ctx, rect: rect) { s in
+            if withAntlers {
+                // 鹿角外接正方形：根部落在脸部色块顶边略内侧
+                let width = headAntlerWidth * s
+                drawAntlers(in: ctx, rect: CGRect(
+                    x: (faceBlob.midX - headAntlerWidth / 2) * s,
+                    y: faceBlob.minY * s - width * headAntlerRootInset,
+                    width: width,
+                    height: width
+                ))
+            }
+            ctx.setFillColor(face)
+            ctx.addPath(blobPath(s))
+            ctx.fillPath()
             ctx.setFillColor(cream)
             for spot in spotRects(s) { ctx.fillEllipse(in: spot) }
             ctx.setFillColor(dark)
             ctx.addPath(eyePaths(s))
             ctx.fillPath()
-            ctx.setFillColor(cream)
-            ctx.fillEllipse(in: scaled(muzzle, s))
-            ctx.setFillColor(dark)
-            ctx.addPath(nosePath(s))
-            ctx.fillPath()
         }
         ctx.restoreGState()
     }
+
+    /// 长在头上的鹿角外接正方形边长（占 rect 边长）与根部伸入色块的比例
+    static let headAntlerWidth: CGFloat = 0.62
+    static let headAntlerRootInset: CGFloat = 0.02
 
     /// 一对鹿角的中心线（rect 为头像外接正方形，负值伸出头像上方；按 antlerStrokeRatio 描边）
     static func antlerPath(in rect: CGRect) -> CGPath {

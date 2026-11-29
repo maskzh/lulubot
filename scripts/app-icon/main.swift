@@ -1,4 +1,4 @@
-// 绘制鹿鹿应用图标（1024×1024 macOS 图标网格）：奶白圆角底 + 鹿鹿头像与鹿角，图形定义与 App 共用 FawnFacePainter。
+// 绘制鹿鹿应用图标（1024×1024 macOS 图标网格）：圆角方形裁切的鹿鹿单色大脸与鹿角，图形定义与 App 共用 FawnFacePainter。
 // 由 scripts/make-app-icon.sh 与 Sources/AgentBotApp/UI/FawnFacePainter.swift 一起编译运行
 import AppKit
 
@@ -8,11 +8,8 @@ let canvas: CGFloat = 1024
 let body = CGRect(x: 100, y: 100, width: 824, height: 824)
 /// 图标本体圆角
 let bodyRadius: CGFloat = 185
-/// 鹿鹿头像直径
-let faceSize: CGFloat = 500
-/// 底板奶白渐变（上浅下深）
-let backgroundTop = CGColor(srgbRed: 1.0, green: 0.98, blue: 0.94, alpha: 1)
-let backgroundBottom = CGColor(srgbRed: 0.96, green: 0.9, blue: 0.81, alpha: 1)
+/// 脸部区域相对底板下移的比例（给鹿角留空间）
+let faceDrop: CGFloat = 0.2
 
 let output = CommandLine.arguments.dropFirst().first ?? "AppBundle/AppIcon.png"
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -24,34 +21,19 @@ guard let ctx = CGContext(
 ctx.translateBy(x: 0, y: canvas)
 ctx.scaleBy(x: 1, y: -1)
 
-// 1. 底板：带投影的奶白圆角方形
+// 底板阴影，再在圆角方形内画鹿鹿大脸（鹿角随头一起歪、从脸顶长出）
 let bodyPath = CGPath(roundedRect: body, cornerWidth: bodyRadius, cornerHeight: bodyRadius, transform: nil)
 ctx.saveGState()
 ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gray: 0, alpha: 0.28))
 ctx.addPath(bodyPath)
-ctx.setFillColor(backgroundBottom)
+ctx.setFillColor(FawnFacePainter.background)
 ctx.fillPath()
 ctx.restoreGState()
 ctx.saveGState()
 ctx.addPath(bodyPath)
 ctx.clip()
-let backgroundGradient = CGGradient(colorsSpace: space, colors: [backgroundTop, backgroundBottom] as CFArray, locations: nil)!
-ctx.drawLinearGradient(backgroundGradient, start: CGPoint(x: 0, y: body.minY), end: CGPoint(x: 0, y: body.maxY), options: [])
-
-// 2. 鹿鹿头像与鹿角：整体在底板内垂直居中
-let rise = faceSize * (FawnFacePainter.antlerTipHeight + FawnFacePainter.antlerStrokeRatio / 2)
-let faceRect = CGRect(x: (canvas - faceSize) / 2, y: (canvas - faceSize - rise) / 2 + rise, width: faceSize, height: faceSize)
-FawnFacePainter.drawAntlers(in: ctx, rect: faceRect)
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 30, color: CGColor(srgbRed: 0.35, green: 0.19, blue: 0.08, alpha: 0.3))
-ctx.setFillColor(FawnFacePainter.furBottom)
-ctx.fillEllipse(in: faceRect)
-ctx.restoreGState()
-ctx.saveGState()
-ctx.addEllipse(in: faceRect)
-ctx.clip()
-FawnFacePainter.drawFace(in: ctx, rect: faceRect)
-ctx.restoreGState()
+// 脸部构图整体下移，给头顶的鹿角留出空间（底板已是同一奶白底色）
+FawnFacePainter.drawFace(in: ctx, rect: body.offsetBy(dx: 0, dy: body.height * faceDrop), withAntlers: true)
 ctx.restoreGState()
 
 guard let image = ctx.makeImage(),
