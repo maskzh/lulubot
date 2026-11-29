@@ -53,7 +53,7 @@
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
 2. **任务与回复机制**
    - 一个任务 = 一条用户消息 + 任务进行中的补充（插话，`followUps`，沿用同一 task_id 投递并标「补充」）+ Agent 的若干条 `reply`（`replies`）。用户发起的任务运行中再发消息一律并入该任务；其他 Bot 的 `send_message` 始终独立成任务。
-   - 任务何时结束**只看 herdr 的 turn**：投递时记录 `hc send` 返回的 turn 为基线（`awaitTurnAfter`），turn 超过基线且空闲持续 `DispatchTask.turnSettleSeconds` 即本轮结束；`reply` 只负责内容。Agent 上报 `error`（如用量耗尽）直接失败并展示原话；本轮结束却无回复时提醒 Agent 一次（`replyReminded`），仍无回复才失败。
+   - 任务结束：Agent 用 `reply(final: true)` 声明最终结论即立即完成（进度回复传 `final: false`），声明后本轮里的补充回复照样追加。没声明时由 **herdr 的 turn** 兜底：投递时记录 `hc send` 返回的 turn 为基线（`awaitTurnAfter`），turn 超过基线且空闲持续 `DispatchTask.turnSettleSeconds` 即本轮结束——有回复则完成，无回复则提醒 Agent 一次（`replyReminded`），仍无回复才失败。Agent 上报 `error`（如用量耗尽）直接失败并展示原话。
    - `reply` 由 MCP 进程在 `BotStore` 跨进程锁内追加到任务记录；App 侧修改任务一律走 `store.updateTask(id:)`，禁止拿旧副本整条写回覆盖。
 3. **编码子 Agent 零仓库污染**
    - `ExternalAgent.subagentLaunchCommand(cwd:)` 启动子 Agent 时**严禁**向目标 Git 仓库写入 `.mcp.json`、`CLAUDE.md`、`AGENTS.md` 或 `.agents/`，且必须剥离主 Bot 的 `--session-id` / `--resume` 参数。

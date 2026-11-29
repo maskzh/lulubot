@@ -224,11 +224,22 @@ extension AppState {
         }
     }
 
-    // MARK: - 任务结束判定（以 herdr 的 turn 为准，回复只负责内容）
+    // MARK: - 任务结束判定（Agent 声明最终结论即完成；否则以 herdr 的 turn 兜底）
 
-    /// Bot 状态刷新后判定它的进行中任务：本轮结束即完成，没有任何回复则提示失败；Agent 退出则失败
+    /// Agent 已声明最终结论的进行中任务：立即完成，不等本轮收尾
+    func completeFinalizedTasks() {
+        for task in tasks where task.status == .running && task.hasFinalReply {
+            completeTask(task)
+        }
+    }
+
+    /// Bot 状态刷新后判定它的进行中任务：本轮结束即完成，没有任何回复则提醒一次后失败；Agent 退出或报错则失败
     func settlePendingTasks(botId: String, status: BotRuntimeStatus) {
         for task in tasks where task.botId == botId && task.status == .running {
+            if task.hasFinalReply {
+                completeTask(task)
+                continue
+            }
             switch task.turnProgress(with: status) {
             case .inProgress:
                 turnSettleChecks.removeValue(forKey: task.id)?.cancel()

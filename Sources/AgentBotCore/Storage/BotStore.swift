@@ -292,8 +292,8 @@ public final class BotStore: @unchecked Sendable {
 
     /// 追加一条 Agent 回复（MCP 进程调用；与 App 的状态更新共用跨进程锁，互不覆盖）
     @discardableResult
-    public func appendReply(toTask taskId: String, text: String) throws -> DispatchTask? {
-        try updateTask(id: taskId) { $0.replies.append(TaskReply(text: text)) }
+    public func appendReply(toTask taskId: String, text: String, isFinal: Bool = false) throws -> DispatchTask? {
+        try updateTask(id: taskId) { $0.replies.append(TaskReply(text: text, isFinal: isFinal)) }
     }
 
     /// 在锁内读取最新记录再修改，避免拿旧副本整条写回覆盖其他进程刚写入的内容

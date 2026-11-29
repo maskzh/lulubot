@@ -249,16 +249,25 @@ struct BotStatusBadge: View {
     let avatarSize: CGFloat
     var isLead: Bool = false
 
-    private var dotSize: CGFloat { avatarSize * 0.3 }
+    /// 状态圆点直径占头像的比例
+    private static let dotRatio: CGFloat = 0.28
+    /// 状态圆点最小直径（小头像上也看得清）
+    private static let minDotSize: CGFloat = 8
+    /// 镂空描边占徽标直径的比例（大小头像视觉一致）
+    private static let cutoutRatio: CGFloat = 0.16
+    /// 工作中脉冲光环一个周期的时长（秒）
+    private static let pulsePeriod: TimeInterval = 1.6
+    /// 脉冲光环扩散到的最大倍数
+    private static let pulseMaxScale: CGFloat = 2.2
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var dotSize: CGFloat { max(Self.minDotSize, avatarSize * Self.dotRatio) }
     private var starBadgeSize: CGFloat { max(11, avatarSize * 0.34) }
-    private var cutoutWidth: CGFloat { avatarSize >= 40 ? 1.5 : 1.2 }
 
     var body: some View {
         if state == .working || state == .blocked {
-            Circle()
-                .fill(state.color)
-                .frame(width: dotSize, height: dotSize)
-                .overlay(Circle().strokeBorder(.background, lineWidth: cutoutWidth))
+            dot.offset(edgeOffset(for: dotSize))
         } else if isLead {
             ZStack {
                 Circle()
@@ -268,9 +277,37 @@ struct BotStatusBadge: View {
                     .foregroundStyle(.white)
             }
             .frame(width: starBadgeSize, height: starBadgeSize)
-            .overlay(Circle().strokeBorder(.background, lineWidth: cutoutWidth))
+            .overlay(Circle().strokeBorder(.background, lineWidth: starBadgeSize * Self.cutoutRatio))
+            .offset(edgeOffset(for: starBadgeSize))
             .accessibilityLabel("Lead")
         }
+    }
+
+    private var dot: some View {
+        Circle()
+            .fill(state.color)
+            .frame(width: dotSize, height: dotSize)
+            .background {
+                // 工作中：向外扩散并淡出的光环，一眼可见正在干活
+                if state == .working, !reduceMotion {
+                    TimelineView(.animation) { context in
+                        let phase = context.date.timeIntervalSinceReferenceDate
+                            .truncatingRemainder(dividingBy: Self.pulsePeriod) / Self.pulsePeriod
+                        Circle()
+                            .fill(state.color)
+                            .scaleEffect(1 + (Self.pulseMaxScale - 1) * phase)
+                            .opacity(0.55 * (1 - phase))
+                    }
+                }
+            }
+            .overlay(Circle().strokeBorder(.background, lineWidth: dotSize * Self.cutoutRatio))
+    }
+
+    /// 徽标以 bottomTrailing 对齐叠在头像上时，让其圆心落在头像右下 45° 的圆周上
+    private func edgeOffset(for badgeSize: CGFloat) -> CGSize {
+        let radius = avatarSize / 2
+        let inset = badgeSize / 2 - radius * (1 - 1 / 2.squareRoot())
+        return CGSize(width: inset, height: inset)
     }
 }
 

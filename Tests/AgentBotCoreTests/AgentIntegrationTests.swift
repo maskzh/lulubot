@@ -520,19 +520,26 @@ struct AgentIntegrationTests {
         #expect(store.loadBots().first { $0.id == writer.id }?.hasConversation == true)
 
         #expect(throws: BotCollaboration.Failure.self) {
-            try BotCollaboration(dispatcher: dispatcher, caller: member).reply(taskId: task.id, text: "x")
+            try BotCollaboration(dispatcher: dispatcher, caller: member).reply(taskId: task.id, text: "x", final: true)
         }
         let writerTools = BotCollaboration(dispatcher: dispatcher, caller: writer)
-        _ = try writerTools.reply(taskId: task.id, text: "开始润色")
-        _ = try writerTools.reply(taskId: task.id, text: "已润色")
-        // 回复可以多次，不会结束任务；任务何时结束由本轮工作是否结束决定
+        _ = try writerTools.reply(taskId: task.id, text: "开始润色", final: false)
+        // 进度回复不结束任务
+        #expect(store.loadTasks().first { $0.id == task.id }?.hasFinalReply == false)
+        _ = try writerTools.reply(taskId: task.id, text: "已润色", final: true)
+        // 最终结论由 Agent 声明（App 据此立即完成任务）；没声明时仍由本轮结束兜底
         let replied = try #require(store.loadTasks().first { $0.id == task.id })
         #expect(replied.replies.map(\.text) == ["开始润色", "已润色"])
-        #expect(replied.status == .running)
+        #expect(replied.replies.map(\.isFinal) == [false, true])
+        #expect(replied.hasFinalReply)
         #expect(replied.combinedReplyText == "开始润色\n\n已润色")
 
+        // 任务已完成后本轮里的补充回复照样追加；用户停止的任务不再接收
         try store.updateTask(id: task.id) { $0.status = .completed }
-        #expect(throws: BotCollaboration.Failure.self) { try writerTools.reply(taskId: task.id, text: "迟到的回复") }
+        _ = try writerTools.reply(taskId: task.id, text: "补一句", final: false)
+        #expect(store.loadTasks().first { $0.id == task.id }?.replies.count == 3)
+        try store.updateTask(id: task.id) { $0.status = .cancelled }
+        #expect(throws: BotCollaboration.Failure.self) { try writerTools.reply(taskId: task.id, text: "迟到的回复", final: true) }
     }
 
     @Test("投递记录送达时的 turn 作为基线；插话沿用原 task_id、带「补充」标记并推进基线，不新建任务")
