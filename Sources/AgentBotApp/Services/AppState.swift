@@ -472,7 +472,7 @@ final class AppState {
                 instructions: nil
             )
             lead.isLead = true
-            lead.avatar = saveFawnFaceAvatar(for: lead)
+            lead.avatar = Bot.luluAvatar
             try store.upsertBot(lead)
             try store.setLead(botId: lead.id)
             try? dispatcher.prepareWorkspace(for: lead)
@@ -480,19 +480,6 @@ final class AppState {
             selectBot(lead)
         } catch {
             statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
-        }
-    }
-
-    /// 把小鹿脸头像写入头像目录，返回图片路径（失败时返回 nil，退回首字头像）
-    private func saveFawnFaceAvatar(for bot: Bot) -> String? {
-        guard let data = FawnFaceAvatar.pngData() else { return nil }
-        let url = store.avatarsDirURL.appendingPathComponent("\(bot.id)-fawn.png")
-        do {
-            try FileManager.default.createDirectory(at: store.avatarsDirURL, withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
-            return url.path
-        } catch {
-            return nil
         }
     }
 
