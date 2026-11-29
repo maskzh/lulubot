@@ -35,7 +35,8 @@ struct BotAvatar: View {
                     .overlay { Text(emoji).font(.system(size: size * 0.56)) }
             } else {
                 Circle()
-                    .fill(Self.palette[seed % Self.palette.count].gradient)
+                    // Lead 用品牌焦糖色（配上鹿角即一只小鹿），其余按 id 稳定配色
+                    .fill(bot.isLead ? BrandTheme.accent.gradient : Self.palette[seed % Self.palette.count].gradient)
                     .overlay {
                         Text(String(bot.name.prefix(1)).uppercased())
                             .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
@@ -243,11 +244,10 @@ private struct AntigravityMarkShape: Shape {
     }
 }
 
-/// 头像右下角的运行状态 / Lead 徽标：对话状态（处理中 / 等待处理）优先，空闲或未启动时为 Lead Bot 展示五角星
+/// 头像右下角的运行状态徽标：处理中（呼吸）/ 等待处理时显示
 struct BotStatusBadge: View {
     let state: BotRuntimeState
     let avatarSize: CGFloat
-    var isLead: Bool = false
 
     /// 状态圆点直径占头像的比例
     private static let dotRatio: CGFloat = 0.28
@@ -265,21 +265,10 @@ struct BotStatusBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var dotSize: CGFloat { max(Self.minDotSize, avatarSize * Self.dotRatio) }
-    private var starBadgeSize: CGFloat { max(11, avatarSize * 0.34) }
 
     var body: some View {
         if state == .working || state == .blocked {
             dot.offset(edgeOffset(for: dotSize))
-        } else if isLead {
-            Image(systemName: "star.circle.fill")
-                .resizable()
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, .orange)
-                .padding(starBadgeSize * Self.cutoutRatio)
-                .background(Circle().fill(.background))
-                .frame(width: starBadgeSize, height: starBadgeSize)
-                .offset(edgeOffset(for: starBadgeSize))
-                .accessibilityLabel("Lead")
         }
     }
 
@@ -315,6 +304,91 @@ struct BotStatusBadge: View {
         let radius = avatarSize / 2
         let inset = badgeSize / 2 - radius * (1 - 1 / 2.squareRoot())
         return CGSize(width: inset, height: inset)
+    }
+}
+
+/// Lead Bot 的头鹿鹿角：画在头像后面，根部被头像盖住，只露出伸出头顶的部分
+struct LeadAntlers: View {
+    let size: CGFloat
+
+    /// 鹿角线宽占头像直径的比例
+    private static let strokeRatio: CGFloat = 0.07
+    /// 鹿角颜色：与应用图标鹿角同源的栗棕渐变
+    private static let gradient = LinearGradient(
+        colors: [Color(red: 0.56, green: 0.35, blue: 0.20), Color(red: 0.42, green: 0.24, blue: 0.12)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+
+    var body: some View {
+        AntlerPairShape()
+            .stroke(Self.gradient, style: StrokeStyle(lineWidth: size * Self.strokeRatio, lineCap: .round, lineJoin: .round))
+            .frame(width: size, height: size)
+            .allowsHitTesting(false)
+            .accessibilityLabel("Lead")
+    }
+
+    /// 鹿角伸出头像顶部的高度（含线帽），布局时据此预留空间
+    static func rise(for size: CGFloat) -> CGFloat { size * (AntlerPairShape.tipHeight + strokeRatio / 2) }
+}
+
+/// 一对鹿角（以头像外接正方形为坐标系，y 向下，负值在头像上方）
+struct AntlerPairShape: Shape {
+    /// 角尖高出头像顶部的比例
+    static let tipHeight: CGFloat = 0.32
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for mirrored in [false, true] {
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: rect.minX + (mirrored ? 1 - x : x) * rect.width, y: rect.minY + y * rect.height)
+            }
+            // 主干：从头顶内侧向外上方弯出
+            path.move(to: p(0.37, 0.1))
+            path.addCurve(to: p(0.1, -Self.tipHeight), control1: p(0.3, -0.06), control2: p(0.14, -0.16))
+            // 下分叉：伸向内上方
+            path.move(to: p(0.25, -0.06))
+            path.addCurve(to: p(0.35, -0.2), control1: p(0.31, -0.1), control2: p(0.34, -0.15))
+            // 上分叉
+            path.move(to: p(0.15, -0.19))
+            path.addCurve(to: p(0.23, -0.31), control1: p(0.2, -0.22), control2: p(0.22, -0.27))
+        }
+        return path
+    }
+}
+
+/// 梅花鹿斑点装饰：几颗大小不一的浅色圆点，两侧对称松散排布在给定区域里（只作点缀，不参与交互）
+struct FawnSpots: View {
+    /// 斑点：相对区域的中心位置（0~1）与直径占区域高度的比例
+    private static let spots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = [
+        (0.1, 0.3, 0.15), (0.2, 0.66, 0.1), (0.06, 0.84, 0.07), (0.25, 0.1, 0.07),
+        (0.9, 0.28, 0.13), (0.81, 0.68, 0.09), (0.95, 0.8, 0.07), (0.76, 0.08, 0.07)
+    ]
+    /// 斑点不透明度：轻到不抢内容
+    private static let opacity: Double = 0.2
+
+    var body: some View {
+        Canvas { context, size in
+            for spot in Self.spots {
+                let d = spot.d * size.height
+                let rect = CGRect(x: spot.x * size.width - d / 2, y: spot.y * size.height - d / 2, width: d, height: d)
+                context.fill(Path(ellipseIn: rect), with: .color(BrandTheme.accent.opacity(Self.opacity)))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Lead Bot 头像带上头鹿鹿角
+    @ViewBuilder
+    func leadAntlers(_ isLead: Bool, size: CGFloat) -> some View {
+        if isLead {
+            background { LeadAntlers(size: size) }
+        } else {
+            self
+        }
     }
 }
 

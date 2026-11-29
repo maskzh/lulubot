@@ -145,6 +145,23 @@ public final class BotStore: @unchecked Sendable {
         try withLock { try writeJSON(loadBots().filter { $0.id != id }, to: botsFileURL) }
     }
 
+    /// 按给定顺序与置顶集合重排 Bot：置顶的排在前面，各自保持给定顺序；未列出的 Bot 按原顺序留在末尾
+    public func arrangeBots(order: [String], pinned: Set<String>) throws {
+        try withLock {
+            let bots = loadBots()
+            let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            let arranged = bots.enumerated()
+                .map { index, bot -> (Int, Bot) in
+                    var updated = bot
+                    updated.isPinned = pinned.contains(bot.id)
+                    return (rank[bot.id] ?? order.count + index, updated)
+                }
+                .sorted { ($0.1.isPinned ? 0 : 1, $0.0) < ($1.1.isPinned ? 0 : 1, $1.0) }
+                .map(\.1)
+            try writeJSON(arranged, to: botsFileURL)
+        }
+    }
+
     /// 指定唯一的 lead（其余 Bot 取消 lead）
     public func setLead(botId: String) throws {
         try withLock {

@@ -540,6 +540,36 @@ struct AgentIntegrationTests {
         #expect(store.loadBots().filter(\.isLead).map(\.name) == ["New"])
     }
 
+    @Test("Bot 排序与置顶：按给定顺序落盘，置顶的排在前面；旧记录没有置顶字段也能读取")
+    func botArrangement() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        let a = Bot(name: "A", agentId: "p", workspacePath: "/a")
+        let b = Bot(name: "B", agentId: "p", workspacePath: "/b")
+        let c = Bot(name: "C", agentId: "p", workspacePath: "/c")
+        try store.saveBots([a, b, c])
+        #expect(store.loadBots().allSatisfy { !$0.isPinned })
+
+        // 置顶的 C 排到最前，其余按给定顺序
+        try store.arrangeBots(order: [b.id, a.id, c.id], pinned: [c.id])
+        #expect(store.loadBots().map(\.name) == ["C", "B", "A"])
+        #expect(store.loadBots().filter(\.isPinned).map(\.name) == ["C"])
+        // 未列出的 Bot（如刚由 lead 新建）保留在末尾
+        let d = Bot(name: "D", agentId: "p", workspacePath: "/d")
+        try store.upsertBot(d)
+        try store.arrangeBots(order: [a.id, c.id], pinned: [])
+        #expect(store.loadBots().map(\.name) == ["A", "C", "B", "D"])
+
+        // 旧版本写入的记录没有 isPinned 字段
+        let legacy = try String(contentsOf: root.appendingPathComponent("bots.json"), encoding: .utf8)
+            .replacingOccurrences(of: #""isPinned" : false,"#, with: "")
+            .replacingOccurrences(of: #""isPinned":false,"#, with: "")
+        try legacy.write(to: root.appendingPathComponent("bots.json"), atomically: true, encoding: .utf8)
+        #expect(!legacy.contains("isPinned"))
+        #expect(store.loadBots().count == 4)
+    }
+
     @Test("协作工具：非 lead 不能管理 Bot；lead 可创建；send_message 记录发起方并经 herdr 投递；reply 只能回传自己的任务")
     func collaboration() async throws {
         let root = try makeTempDir()

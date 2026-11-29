@@ -253,19 +253,8 @@ final class AppState {
 
         try? store.bootstrap()
         reloadFromStore()
-        if bots.isEmpty {
-            // 首个 Bot 即 lead：优先使用本机已安装的 Agent
-            let agent = agents.first(where: \.isInstalled) ?? ExternalAgent.agy
-            if let lead = try? dispatcher.createBot(
-                name: "Assistant",
-                summary: L("你的主助手，也负责创建和管理其他 Bot", "Your primary assistant, also manages other Bots"),
-                agentId: agent.id,
-                instructions: nil
-            ) {
-                try? store.setLead(botId: lead.id)
-                try? dispatcher.prepareWorkspace(for: store.loadBots().first { $0.id == lead.id } ?? lead)
-            }
-        } else if (try? store.ensureLead()) == true, let lead = store.loadBots().first(where: \.isLead) {
+        // 还没有 Bot 时由首次启动引导创建 Lead；已有 Bot 但缺 Lead 时补选
+        if (try? store.ensureLead()) == true, let lead = store.loadBots().first(where: \.isLead) {
             try? dispatcher.prepareWorkspace(for: lead)
         }
         reloadFromStore()
@@ -468,6 +457,60 @@ final class AppState {
             runtime.stop(bot: updated)
             await self?.refreshBotStates(terminalName: updated.herdrSessionName)
         }
+    }
+
+    /// 首次启动：还没有任何 Bot 时显示引导页
+    var needsOnboarding: Bool { bots.isEmpty }
+
+    /// 首次启动引导：用选中的 Agent 创建 Lead「鹿鹿」并进入对话
+    func createLead(agent: ExternalAgent) {
+        do {
+            var lead = try dispatcher.createBot(
+                name: L10n.appName,
+                summary: L("你的主助手，也负责创建和管理其他 Bot", "Your primary assistant, also manages other Bots"),
+                agentId: agent.id,
+                instructions: nil
+            )
+            lead.isLead = true
+            lead.avatar = saveFawnFaceAvatar(for: lead)
+            try store.upsertBot(lead)
+            try store.setLead(botId: lead.id)
+            try? dispatcher.prepareWorkspace(for: lead)
+            reloadFromStore()
+            selectBot(lead)
+        } catch {
+            statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
+        }
+    }
+
+    /// 把小鹿脸头像写入头像目录，返回图片路径（失败时返回 nil，退回首字头像）
+    private func saveFawnFaceAvatar(for bot: Bot) -> String? {
+        guard let data = FawnFaceAvatar.pngData() else { return nil }
+        let url = store.avatarsDirURL.appendingPathComponent("\(bot.id)-fawn.png")
+        do {
+            try FileManager.default.createDirectory(at: store.avatarsDirURL, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return url.path
+        } catch {
+            return nil
+        }
+    }
+
+    /// 按侧边栏当前顺序重排 Bot 并落盘（拖动排序时实时调用；置顶的排在前面）
+    func arrangeBots(_ ordered: [Bot]) {
+        let arranged = ordered.filter(\.isPinned) + ordered.filter { !$0.isPinned }
+        guard arranged != bots else { return }
+        bots = arranged
+        try? store.arrangeBots(order: arranged.map(\.id), pinned: Set(arranged.filter(\.isPinned).map(\.id)))
+    }
+
+    /// 置顶时排到置顶区末尾，取消置顶时排到其余 Bot 的最前
+    func togglePin(_ bot: Bot) {
+        var rest = bots.filter { $0.id != bot.id }
+        var updated = bots.first(where: { $0.id == bot.id }) ?? bot
+        updated.isPinned.toggle()
+        rest.insert(updated, at: rest.filter(\.isPinned).count)
+        arrangeBots(rest)
     }
 
     /// 把 lead 转交给指定 Bot（重写两边的指令与工具）

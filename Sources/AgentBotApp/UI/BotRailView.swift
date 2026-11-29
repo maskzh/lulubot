@@ -18,40 +18,25 @@ struct BotRail: View {
 
     /// 头像直径（配合 99pt 侧栏，含 4pt 描边外径 58pt，左右各留 20.5pt 与红绿灯 20pt 边距对齐）
     static var avatarSize: CGFloat { WindowLayout.railAvatarSize }
+    /// 置顶区与其余 Bot 之间分隔线的宽度
+    private static let pinnedDividerWidth: CGFloat = 28
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 正在拖动排序的 Bot
+    @State private var draggingBotId: String?
+
+    private var pinnedBots: [Bot] { state.bots.filter(\.isPinned) }
+    private var otherBots: [Bot] { state.bots.filter { !$0.isPinned } }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: DS.Spacing.lg) {
-                    ForEach(state.bots) { bot in
-                        Button {
-                            if NSApp.currentEvent?.clickCount == 2 {
-                                onOpenBotWindow(bot)
-                            } else {
-                                state.selectBot(bot)
-                            }
-                        } label: {
-                            SidebarBotItem(
-                                bot: bot,
-                                state: state.status(of: bot).state,
-                                isSelected: bot.id == state.selectedBot?.id
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .help(shortcutHelp(for: bot))
-                        .contextMenu {
-                            Button(L("在新窗口中打开", "Open in New Window"), systemImage: "macwindow.badge.plus") { onOpenBotWindow(bot) }
-                            Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                            Button(L("在访达中显示目录", "Reveal in Finder"), systemImage: "folder") { revealWorkspace(bot) }
-                            Button(L("开启新话题", "New Topic"), systemImage: "plus.bubble") { state.resetBotContext(bot) }
-                            if !bot.isLead {
-                                Button(L("设为 Lead", "Set as Lead"), systemImage: "star") { state.makeLead(bot) }
-                                Divider()
-                                Button(L("删除 Bot", "Delete Bot"), systemImage: "trash", role: .destructive) { onRequestDelete(bot) }
-                            }
-                        }
+                    ForEach(pinnedBots) { railItem($0) }
+                    if !pinnedBots.isEmpty, !otherBots.isEmpty {
+                        Divider()
+                            .frame(width: Self.pinnedDividerWidth)
                     }
+                    ForEach(otherBots) { railItem($0) }
 
                     GlassEffectContainer {
                         Button(action: onToggleNewBotMenu) {
@@ -105,11 +90,78 @@ struct BotRail: View {
         }
     }
 
+    private func railItem(_ bot: Bot) -> some View {
+        Button {
+            if NSApp.currentEvent?.clickCount == 2 {
+                onOpenBotWindow(bot)
+            } else {
+                state.selectBot(bot)
+            }
+        } label: {
+            SidebarBotItem(
+                bot: bot,
+                state: state.status(of: bot).state,
+                isSelected: bot.id == state.selectedBot?.id
+            )
+        }
+        .buttonStyle(.plain)
+        .help(shortcutHelp(for: bot))
+        .onDrag {
+            draggingBotId = bot.id
+            return NSItemProvider(object: bot.id as NSString)
+        }
+        .onDrop(of: [.text], delegate: BotRailDropDelegate(target: bot, state: state, draggingBotId: $draggingBotId))
+        .contextMenu {
+            Button(L("在新窗口中打开", "Open in New Window"), systemImage: "macwindow.badge.plus") { onOpenBotWindow(bot) }
+            Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
+            Button(L("在访达中显示目录", "Reveal in Finder"), systemImage: "folder") { revealWorkspace(bot) }
+            Button(L("开启新话题", "New Topic"), systemImage: "plus.bubble") { state.resetBotContext(bot) }
+            Button(
+                bot.isPinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"),
+                systemImage: bot.isPinned ? "pin.slash" : "pin"
+            ) {
+                withAnimation(DS.Motion.quick) { state.togglePin(bot) }
+            }
+            if !bot.isLead {
+                Button(L("设为 Lead", "Set as Lead"), systemImage: "star") { state.makeLead(bot) }
+                Divider()
+                Button(L("删除 Bot", "Delete Bot"), systemImage: "trash", role: .destructive) { onRequestDelete(bot) }
+            }
+        }
+    }
+
     private func shortcutHelp(for bot: Bot) -> String {
         if let index = state.bots.firstIndex(where: { $0.id == bot.id }), index < 9 {
             return "\(bot.name)（⌘\(index + 1)）"
         }
         return bot.name
+    }
+}
+
+/// 拖动排序：拖过其他 Bot 时实时换位，拖进另一分区即随之置顶或取消置顶
+private struct BotRailDropDelegate: DropDelegate {
+    let target: Bot
+    let state: AppState
+    @Binding var draggingBotId: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let id = draggingBotId, id != target.id,
+              let from = state.bots.firstIndex(where: { $0.id == id }),
+              let to = state.bots.firstIndex(where: { $0.id == target.id }) else { return }
+        var bots = state.bots
+        var moved = bots.remove(at: from)
+        moved.isPinned = target.isPinned
+        bots.insert(moved, at: to)
+        withAnimation(DS.Motion.quick) { state.arrangeBots(bots) }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingBotId = nil
+        return true
     }
 }
 
@@ -156,6 +208,7 @@ struct SidebarBotItem: View {
 
     var body: some View {
         BotAvatar(bot: bot, size: size)
+            .leadAntlers(bot.isLead, size: size)
             .padding(Self.ringInset)
             .overlay {
                 if isSelected {
@@ -163,9 +216,11 @@ struct SidebarBotItem: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                BotStatusBadge(state: state, avatarSize: size, isLead: bot.isLead)
+                BotStatusBadge(state: state, avatarSize: size)
             }
             .contentShape(Circle())
+            // 鹿角伸出头顶，为它预留空间，避免与上一项重叠或被滚动区裁掉
+            .padding(.top, bot.isLead ? LeadAntlers.rise(for: size) - Self.ringInset : 0)
     }
 }
 
@@ -217,7 +272,7 @@ struct NewBotAgentPopover: View {
 
 // MARK: - 顶部当前 Bot 信息胶囊
 
-/// 工具栏居中的当前 Bot 胶囊内容：头像（右下角状态/Lead 徽标）+ 名称 + 活跃子 Agent 计数
+/// 工具栏居中的当前 Bot 胶囊内容：头像（Lead 带鹿角，右下角状态徽标）+ 名称 + 活跃子 Agent 计数
 struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
@@ -229,8 +284,9 @@ struct BotSessionHeader: View {
     var body: some View {
         HStack(spacing: DS.Spacing.md) {
             BotAvatar(bot: bot, size: Self.avatarSize)
+                .leadAntlers(bot.isLead, size: Self.avatarSize)
                 .overlay(alignment: .bottomTrailing) {
-                    BotStatusBadge(state: status.state, avatarSize: Self.avatarSize, isLead: bot.isLead)
+                    BotStatusBadge(state: status.state, avatarSize: Self.avatarSize)
                 }
             Text(bot.name)
                 .font(.callout.weight(.semibold))

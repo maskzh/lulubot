@@ -22,7 +22,9 @@
 所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/AgentBotApp/UI/DesignSystem.swift`（`BrandTheme` / `WindowLayout` / `DS.*`），新增 UI 禁止散落魔法数字。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
-   - `BrandTheme.accent` 仅用于主 CTA、选中外环、Lead 徽标、光标与用户气泡轻底色；**严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件。
+   - `BrandTheme.accent` 仅用于主 CTA、选中外环、Lead 首字头像底色、光标与用户气泡轻底色；**严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件。
+   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角（`LeadAntlers`）只标识 Lead 头像；斑点（`FawnSpots`）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
+   - 应用图标由 `scripts/draw-app-icon.swift` 绘制，`scripts/make-app-icon.sh` 生成 `.icns`，配色与品牌色同源。
 2. **Liquid Glass 控件隔离规范**
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
    - 输入胶囊 `field` 必须使用**非交互** `.glassEffect(.regular, in: ...)`，避免鼠标悬停或输入框聚焦导致玻璃折射色漂移。

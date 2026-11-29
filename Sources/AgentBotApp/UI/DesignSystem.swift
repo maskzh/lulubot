@@ -6,8 +6,9 @@ import SwiftUI
 
 /// 全局品牌色定义（克制的深青色）：仅用于主要 CTA、选中指示、品牌徽标、光标与用户消息轻底色，不污染中性玻璃控件
 enum BrandTheme {
-    static let accent = Color(red: 0.08, green: 0.63, blue: 0.64)
-    nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.08, green: 0.63, blue: 0.64, alpha: 1) }
+    /// 品牌主色：鹿皮焦糖色（与应用图标底色同源，白字按钮上保持可读对比度）
+    static let accent = Color(red: 0.69, green: 0.42, blue: 0.19)
+    nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
 
     /// 用户消息气泡轻底色与细描边
     static let userBubbleFill = accent.opacity(0.14)
