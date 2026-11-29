@@ -135,9 +135,13 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         await waitUntilReady(terminalName: bot.herdrSessionName, trustPrompt: trustPrompt)
     }
 
-    public func dispatch(to bot: Bot, message: String) async throws {
+    /// 投递一条消息，返回消息送进去时的 turn（herdr 未给出时为 nil）
+    @discardableResult
+    public func dispatch(to bot: Bot, message: String) async throws -> Int? {
         do {
-            try await runHCWhenSettled(["send", bot.herdrSessionName, message], cwd: bot.workspacePath)
+            let output = try await runHCWhenSettled(["send", bot.herdrSessionName, message], cwd: bot.workspacePath)
+            let record = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any]
+            return record?["turn"] as? Int
         } catch {
             // 正在等待用户处理（提问 / 授权 / 登录），交给界面上的处理卡片
             throw Self.isBlockedError(error) ? RuntimeExecutionError.sessionBlocked(bot.name) : error
@@ -201,7 +205,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         if force {
             try runHC(["send", "--force", name, message], cwd: cwd)
         } else {
-            try await runHCWhenSettled(["send", name, message], cwd: cwd)
+            _ = try await runHCWhenSettled(["send", name, message], cwd: cwd)
         }
     }
 
@@ -300,12 +304,11 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     }
 
     /// herdr 在终端输出稳定前拒绝输入（Agent 刚启动时）：稍后重试，超时后抛出原错误
-    private func runHCWhenSettled(_ arguments: [String], cwd: String?) async throws {
+    private func runHCWhenSettled(_ arguments: [String], cwd: String?) async throws -> String {
         let deadline = Date().addingTimeInterval(Self.startingRetrySeconds)
         while true {
             do {
-                try runHC(arguments, cwd: cwd)
-                return
+                return try runHC(arguments, cwd: cwd)
             } catch where Self.isStillStartingError(error) && Date() < deadline {
                 try? await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))
             }
@@ -458,7 +461,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
                 foregroundCwd: foregroundCwd
             )
         case nil:
-            // 程序不上报状态（如 Codex）：herdr 只知道它在运行，靠 foregroundCommand 透视当前子命令
+            // 程序不上报状态（未接入 OSC 7501 的自定义命令）：herdr 只知道它在运行，靠 foregroundCommand 透视当前子命令
             return BotRuntimeStatus(
                 state: .running,
                 turn: turn,
@@ -477,7 +480,8 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
                 statusSince: statusSince,
                 createdAt: createdAt,
                 foregroundCommand: foregroundCommand,
-                foregroundCwd: foregroundCwd
+                foregroundCwd: foregroundCwd,
+                errorMessage: word?.lowercased() == "error" ? (message ?? L("Agent 报错", "Agent error")) : nil
             )
         }
     }
@@ -596,7 +600,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
                       status.blocked?.message?.localizedCaseInsensitiveContains(trustPrompt.message) == true else { return }
                 trustAttempts += 1
                 try? await Task.sleep(for: .milliseconds(Self.trustPromptSettleMillis))
-                try? await runHCWhenSettled(["keys", terminalName] + trustPrompt.keys, cwd: nil)
+                _ = try? await runHCWhenSettled(["keys", terminalName] + trustPrompt.keys, cwd: nil)
             case .idle, .offline:
                 return
             case .running:

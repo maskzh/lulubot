@@ -117,44 +117,58 @@ extension AppState {
         isDispatching = true
         statusBanner = nil
         do {
-            let task = try store.writeInboxBundle(
-                for: bot,
-                prompt: effectivePrompt,
-                displayPrompt: displayPrompt,
-                segments: trimmed.isEmpty ? nil : trimmed,
-                context: envelope
-            )
-            var cleared = ComposerDraft(botKey: bot.id, segments: [], revision: currentDraft.revision + 1)
-            cleared.botKey = bot.id
-            draftsByBot[bot.id] = cleared
-            contextsByBot[bot.id] = ContextEnvelope()
-            isDispatching = false
-            deliver(task: task, to: bot)
+            // 用户发起的任务还在进行时，新消息是对它的补充（Agent 本来就在同一段上下文里一起处理）
+            let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil }
+            if let running {
+                let (updated, followUp) = try store.appendFollowUp(
+                    toTask: running.id,
+                    for: bot,
+                    prompt: effectivePrompt,
+                    displayPrompt: displayPrompt,
+                    segments: trimmed.isEmpty ? nil : trimmed,
+                    context: envelope
+                )
+                clearDraft(for: bot.id, revision: currentDraft.revision)
+                isDispatching = false
+                reloadTasksFromStore()
+                deliverFollowUp(followUp, of: updated, to: bot)
+            } else {
+                let task = try store.writeInboxBundle(
+                    for: bot,
+                    prompt: effectivePrompt,
+                    displayPrompt: displayPrompt,
+                    segments: trimmed.isEmpty ? nil : trimmed,
+                    context: envelope
+                )
+                clearDraft(for: bot.id, revision: currentDraft.revision)
+                isDispatching = false
+                deliver(task: task, to: bot)
+            }
         } catch {
             isDispatching = false
             statusBanner = L("投递失败：\(error.localizedDescription)", "Delivery failed: \(error.localizedDescription)")
         }
     }
 
+    private func clearDraft(for botId: String, revision: Int) {
+        var cleared = ComposerDraft(botKey: botId, segments: [], revision: revision + 1)
+        cleared.botKey = botId
+        draftsByBot[botId] = cleared
+        contextsByBot[botId] = ContextEnvelope()
+    }
+
     /// 重新投递失败或已停止的任务（复用原 inbox 与上下文）
     func retryTask(_ task: DispatchTask) {
         guard let bot = bots.first(where: { $0.id == task.botId }) else { return }
-        var retried = task
-        retried.errorMessage = nil
-        retried.completedAt = nil
-        deliver(task: retried, to: bot, watchSince: Date())
+        deliver(task: task, to: bot)
     }
 
-    /// 停止当前任务：停止等待结果，并通过 herdr-core interrupt 向运行中的 Agent 终端发送停止中断
+    /// 停止当前任务：标记已停止，并通过 herdr-core interrupt 向运行中的 Agent 终端发送停止中断
     func cancelTask(_ task: DispatchTask) {
-        resultWatcher.stopWatching(taskId: task.id)
-        var updated = task
-        updated.status = .cancelled
-        updated.completedAt = Date()
-        try? store.upsertTask(updated)
-        reloadTasksFromStore()
-        clearWorkingBadgeIfIdle(botId: task.botId)
-
+        finishTask(task.id) {
+            $0.status = .cancelled
+            $0.completedAt = Date()
+        }
         if let bot = bots.first(where: { $0.id == task.botId }) {
             let runtime = runtime
             Task.detached { [weak self] in
@@ -164,50 +178,120 @@ extension AppState {
         }
     }
 
-    func deliver(task: DispatchTask, to bot: Bot, watchSince: Date? = nil) {
-        var running = task
-        running.status = .running
-        try? store.upsertTask(running)
+    func deliver(task: DispatchTask, to bot: Bot) {
+        _ = try? store.updateTask(id: task.id) {
+            $0.status = .running
+            $0.errorMessage = nil
+            $0.completedAt = nil
+            // 基线在送达后由 dispatcher 写入；送达前不做结束判定
+            $0.awaitTurnAfter = nil
+            $0.replyReminded = false
+        }
+        markWorking(bot)
+        let dispatcher = dispatcher
+        sendInBackground(taskId: task.id, bot: bot) {
+            try await dispatcher.deliver(task: task, to: bot)
+        }
+    }
+
+    private func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) {
+        markWorking(bot)
+        let dispatcher = dispatcher
+        sendInBackground(taskId: task.id, bot: bot) {
+            try await dispatcher.deliverFollowUp(followUp, of: task, to: bot)
+        }
+    }
+
+    /// 投递瞬间立即点亮状态点，保留已有 herdr 遥测字段
+    private func markWorking(_ bot: Bot) {
         reloadTasksFromStore()
-        // 投递瞬间立即点亮状态点，保留已有 herdr 遥测字段
         if botStatuses[bot.id]?.state != .working {
             var working = botStatuses[bot.id] ?? .offline
             working.state = .working
             botStatuses[bot.id] = working
         }
-        resultWatcher.watch(running, since: watchSince)
+    }
 
-        let dispatcher = dispatcher
+    private func sendInBackground(taskId: String, bot: Bot, _ send: @escaping @Sendable () async throws -> Void) {
         Task.detached { [weak self] in
             do {
-                try await dispatcher.deliver(task: running, to: bot)
+                try await send()
+                await self?.reloadTasksFromStore()
             } catch {
-                await MainActor.run { self?.failTask(running, error: error) }
+                await self?.failTask(taskId, reason: error.localizedDescription)
             }
             await self?.refreshBotStates(terminalName: bot.herdrSessionName)
         }
     }
 
-    func completeTask(_ task: DispatchTask, resultText: String) {
-        var updated = task
-        updated.status = .completed
-        updated.completedAt = Date()
-        updated.resultSummary = resultText
-        try? store.upsertTask(updated)
-        reloadTasksFromStore()
-        clearWorkingBadgeIfIdle(botId: task.botId)
-        forwardReplyIfNeeded(updated)
-        // Bot 间协作中转的内部回复不重复打扰用户，仅直接面向用户的回复触发通知
-        if updated.fromBotId == nil, let bot = bots.first(where: { $0.id == updated.botId }) {
-            notifications.notify(.reply(summary: resultText), bot: bot)
+    // MARK: - 任务结束判定（以 herdr 的 turn 为准，回复只负责内容）
+
+    /// Bot 状态刷新后判定它的进行中任务：本轮结束即完成，没有任何回复则提示失败；Agent 退出则失败
+    func settlePendingTasks(botId: String, status: BotRuntimeStatus) {
+        for task in tasks where task.botId == botId && task.status == .running {
+            switch task.turnProgress(with: status) {
+            case .inProgress:
+                turnSettleChecks.removeValue(forKey: task.id)?.cancel()
+            case .settling(let remaining):
+                guard turnSettleChecks[task.id] == nil, let bot = bots.first(where: { $0.id == botId }) else { continue }
+                turnSettleChecks[task.id] = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(remaining + 0.1))
+                    guard !Task.isCancelled else { return }
+                    self?.turnSettleChecks.removeValue(forKey: task.id)
+                    await self?.refreshBotStates(terminalName: bot.herdrSessionName)
+                }
+            case .ended:
+                // 回复可能刚写入，先取最新记录再判定
+                guard let latest = store.loadTasks().first(where: { $0.id == task.id }), latest.status == .running else { continue }
+                if !latest.replies.isEmpty {
+                    completeTask(latest)
+                } else if !latest.replyReminded, let bot = bots.first(where: { $0.id == botId }) {
+                    remindReply(latest, bot: bot)
+                } else {
+                    failTask(task.id, reason: L("Agent 结束了工作，但没有回复（可打开终端查看会话）", "The agent finished without replying (open Terminal to inspect the session)"))
+                }
+            case .agentExited:
+                failTask(task.id, reason: L("Agent 已退出，请重试", "The agent exited. Please retry."))
+            case .failed(let reason):
+                failTask(task.id, reason: reason)
+            }
         }
     }
 
-    /// 其他 Bot 发起的请求完成后，把结论作为新消息转交给发起方（转交的消息本身不再转交，避免往返循环）
+    /// 兜底：本轮结束却没有回复时提醒 Agent 一次，等它下一轮的回复
+    private func remindReply(_ task: DispatchTask, bot: Bot) {
+        turnSettleChecks.removeValue(forKey: task.id)?.cancel()
+        // 先同步标记，避免发送完成前的状态刷新重复提醒
+        _ = try? store.updateTask(id: task.id) {
+            $0.replyReminded = true
+            $0.awaitTurnAfter = nil
+        }
+        reloadTasksFromStore()
+        let dispatcher = dispatcher
+        sendInBackground(taskId: task.id, bot: bot) {
+            try await dispatcher.remindReply(for: task, to: bot)
+        }
+    }
+
+    private func completeTask(_ task: DispatchTask) {
+        guard let updated = finishTask(task.id, {
+            $0.status = .completed
+            $0.completedAt = Date()
+        }) else { return }
+        forwardReplyIfNeeded(updated)
+        // Bot 间协作中转的内部回复不重复打扰用户，仅直接面向用户的回复触发通知
+        if updated.fromBotId == nil,
+           let summary = updated.replies.last?.text,
+           let bot = bots.first(where: { $0.id == updated.botId }) {
+            notifications.notify(.reply(summary: summary), bot: bot)
+        }
+    }
+
+    /// 其他 Bot 发起的请求完成后，把全部回复作为新消息转交给发起方（转交的消息本身不再转交，避免往返循环）
     private func forwardReplyIfNeeded(_ task: DispatchTask) {
         guard let fromId = task.fromBotId,
               let requester = bots.first(where: { $0.id == fromId }),
-              let summary = task.resultSummary else { return }
+              let summary = task.combinedReplyText else { return }
         do {
             let forwarded = try store.writeInboxBundle(
                 for: requester,
@@ -221,18 +305,25 @@ extension AppState {
         }
     }
 
-    func failTask(_ task: DispatchTask, error: Error) {
-        resultWatcher.stopWatching(taskId: task.id)
-        var updated = task
-        updated.status = .failed
-        updated.completedAt = Date()
-        updated.errorMessage = error.localizedDescription
-        try? store.upsertTask(updated)
-        reloadTasksFromStore()
-        clearWorkingBadgeIfIdle(botId: task.botId)
+    func failTask(_ taskId: String, reason: String) {
+        guard let updated = finishTask(taskId, {
+            $0.status = .failed
+            $0.completedAt = Date()
+            $0.errorMessage = reason
+        }) else { return }
         if let bot = bots.first(where: { $0.id == updated.botId }) {
-            notifications.notify(.taskFailed(reason: error.localizedDescription), bot: bot)
+            notifications.notify(.taskFailed(reason: reason), bot: bot)
         }
+    }
+
+    /// 结束任务的公共收尾：原子更新记录、取消确认期复查、刷新列表与状态点
+    @discardableResult
+    private func finishTask(_ taskId: String, _ mutate: (inout DispatchTask) -> Void) -> DispatchTask? {
+        turnSettleChecks.removeValue(forKey: taskId)?.cancel()
+        let updated = try? store.updateTask(id: taskId, mutate)
+        reloadTasksFromStore()
+        if let updated { clearWorkingBadgeIfIdle(botId: updated.botId) }
+        return updated ?? nil
     }
 
     /// 任务结束或取消后若该 Bot 无其他进行中任务，立即把状态点切回 idle，保留已有 herdr 遥测字段
@@ -247,15 +338,5 @@ extension AppState {
         if let bot = bots.first(where: { $0.id == botId }) {
             Task { await refreshBotStates(terminalName: bot.herdrSessionName) }
         }
-    }
-}
-
-struct TaskTimeoutError: LocalizedError {
-    var errorDescription: String? {
-        let mins = Int(ResultWatcher.resultTimeoutSeconds / 60)
-        return L(
-            "等待结果超过 \(mins) 分钟，任务已标记为失败（可打开终端查看会话）",
-            "Timed out after \(mins) minutes waiting for a reply (open Terminal to inspect session)"
-        )
     }
 }

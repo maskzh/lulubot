@@ -41,7 +41,8 @@ final class AppState {
 
     let dispatcher: BotDispatcher
     var runtime: HerdrCoreRuntime { dispatcher.runtime }
-    let resultWatcher = ResultWatcher()
+    /// 各任务「空闲确认期」结束后的复查（herdr 不会在确认期结束时再推事件）
+    @ObservationIgnored var turnSettleChecks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var eventsProcess: Process?
     @ObservationIgnored private var hasInitializedQuestions = false
     @ObservationIgnored var knownPendingQuestionIds: Set<String> = []
@@ -325,21 +326,6 @@ final class AppState {
         }
         // herdr 中 AgentBot 终端的状态变化（启动即做一次全量恢复，守护进程重启或断开后自动重连并同步）
         startFollowingEvents()
-
-        resultWatcher.start(
-            onResultReady: { [weak self] task, text in self?.completeTask(task, resultText: text) },
-            onTimeout: { [weak self] task in self?.failTask(task, error: TaskTimeoutError()) },
-            isStillActive: { [weak self] task in
-                guard let self else { return false }
-                let runtimeState = self.botStatuses[task.botId]?.state
-                if runtimeState == .working || runtimeState == .blocked { return true }
-                return !(self.subagentsByBot[task.botId] ?? []).isEmpty
-            }
-        )
-        for task in tasks where task.status.isPending {
-            resultWatcher.watch(task)
-        }
-        resultWatcher.checkNow()
     }
 
     /// 轻量刷新任务列表（热路径：投递/完成/取消时免扫描 skills/agents/features 磁盘）
@@ -416,12 +402,9 @@ final class AppState {
         try? store.saveFeatureSettings(settings)
     }
 
-    /// 其他进程改动后：刷新数据并开始监听新出现的进行中任务
+    /// 其他进程改动后（如 Agent 回复、Bot 间投递）：刷新数据并重新判定进行中任务
     private func syncFromStore() {
         reloadFromStore()
-        for task in tasks where task.status.isPending {
-            resultWatcher.watch(task)
-        }
         Task { await refreshBotStates() }
     }
 
@@ -458,11 +441,10 @@ final class AppState {
     /// 重置 Bot 的外部 Agent 会话上下文：结束当前 herdr 终端并轮换会话 ID，保留聊天记录并插入分割线
     func resetBotContext(_ bot: Bot) {
         for pending in tasks where pending.botId == bot.id && pending.status.isPending {
-            resultWatcher.stopWatching(taskId: pending.id)
-            var cancelled = pending
-            cancelled.status = .cancelled
-            cancelled.completedAt = Date()
-            try? store.upsertTask(cancelled)
+            _ = try? store.updateTask(id: pending.id) {
+                $0.status = .cancelled
+                $0.completedAt = Date()
+            }
         }
 
         var updated = bots.first(where: { $0.id == bot.id }) ?? bot
@@ -581,6 +563,7 @@ final class AppState {
                 for await (botId, status) in group {
                     let previousState = botStatuses[botId]?.state
                     if botStatuses[botId] != status { botStatuses[botId] = status }
+                    settlePendingTasks(botId: botId, status: status)
                     if shouldNotifyTransition,
                        previousState != .blocked,
                        status.state == .blocked,

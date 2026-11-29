@@ -36,8 +36,26 @@ public struct BotDispatcher: Sendable {
         )
     }
 
-    /// 投递并标记 Bot 已有对话（之后重启时恢复会话）
+    /// 投递任务并记录本轮基线 turn；标记 Bot 已有对话（之后重启时恢复会话）
     public func deliver(task: DispatchTask, to bot: Bot) async throws {
+        try await send(WorkspaceProvisioner.formatDispatchMessage(for: task), forTask: task.id, to: bot)
+    }
+
+    /// 投递插话：沿用原任务 task_id，并把基线 turn 推进到这条补充送达时
+    public func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) async throws {
+        try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task), forTask: task.id, to: bot)
+    }
+
+    /// 本轮结束却没有回复：提醒 Agent 用 reply 回复（每个任务只提醒一次）
+    public func remindReply(for task: DispatchTask, to bot: Bot) async throws {
+        try store.updateTask(id: task.id) {
+            $0.replyReminded = true
+            $0.awaitTurnAfter = nil
+        }
+        try await send(WorkspaceProvisioner.formatReplyReminder(for: task), forTask: task.id, to: bot)
+    }
+
+    private func send(_ message: String, forTask taskId: String, to bot: Bot) async throws {
         guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
         guard agent.isInstalled else { throw DispatchError.agentNotInstalled(agent.name) }
         try prepareWorkspace(for: bot)
@@ -56,7 +74,14 @@ public struct BotDispatcher: Sendable {
                 trustPrompt: agent.startupTrustPrompt
             )
         }
-        try await runtime.dispatch(to: bot, message: WorkspaceProvisioner.formatDispatchMessage(for: task))
+        let sentTurn = try await runtime.dispatch(to: bot, message: message)
+        let baseline: Int
+        if let sentTurn {
+            baseline = sentTurn
+        } else {
+            baseline = await runtime.queryStatus(for: bot).turn ?? 0
+        }
+        try store.updateTask(id: taskId) { $0.awaitTurnAfter = baseline }
         if !bot.hasConversation, var latest = store.loadBots().first(where: { $0.id == bot.id }) {
             latest.hasConversation = true
             try store.upsertBot(latest)

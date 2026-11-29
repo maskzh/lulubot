@@ -250,8 +250,74 @@ public final class BotStore: @unchecked Sendable {
         context: ContextEnvelope
     ) throws -> DispatchTask {
         let taskId = DispatchTask.makeTaskId()
+        let (inboxDir, persistedSegments) = try writeInbox(id: taskId, for: bot, prompt: prompt, segments: segments, context: context)
+        let task = DispatchTask(
+            id: taskId,
+            botId: bot.id,
+            botName: bot.name,
+            prompt: prompt,
+            displayPrompt: displayPrompt,
+            segments: persistedSegments,
+            fromBotId: fromBotId,
+            inboxDirPath: inboxDir.path,
+            status: .queued
+        )
+        try upsertTask(task)
+        return task
+    }
+
+    /// 给进行中的任务追加一条用户补充（自带上下文单独归档到 inbox/<补充 id>）
+    public func appendFollowUp(
+        toTask taskId: String,
+        for bot: Bot,
+        prompt: String,
+        displayPrompt: String? = nil,
+        segments: [MessageSegment]? = nil,
+        context: ContextEnvelope
+    ) throws -> (DispatchTask, TaskFollowUp) {
+        let followUpId = DispatchTask.makeTaskId()
+        let (inboxDir, persistedSegments) = try writeInbox(id: followUpId, for: bot, prompt: prompt, segments: segments, context: context)
+        let followUp = TaskFollowUp(
+            id: followUpId,
+            prompt: prompt,
+            displayPrompt: displayPrompt,
+            segments: persistedSegments,
+            inboxDirPath: inboxDir.path
+        )
+        guard let task = try updateTask(id: taskId, { $0.followUps.append(followUp) }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return (task, followUp)
+    }
+
+    /// 追加一条 Agent 回复（MCP 进程调用；与 App 的状态更新共用跨进程锁，互不覆盖）
+    @discardableResult
+    public func appendReply(toTask taskId: String, text: String) throws -> DispatchTask? {
+        try updateTask(id: taskId) { $0.replies.append(TaskReply(text: text)) }
+    }
+
+    /// 在锁内读取最新记录再修改，避免拿旧副本整条写回覆盖其他进程刚写入的内容
+    @discardableResult
+    public func updateTask(id: String, _ mutate: (inout DispatchTask) -> Void) throws -> DispatchTask? {
+        try withLock {
+            var tasks = loadTasks()
+            guard let idx = tasks.firstIndex(where: { $0.id == id }) else { return nil }
+            mutate(&tasks[idx])
+            try writeJSON(Array(tasks.prefix(Self.maxPersistedTasks)), to: tasksFileURL)
+            return tasks[idx]
+        }
+    }
+
+    /// 归档一条消息的上下文（截图、附件、prompt）到 inbox/<id>，返回目录与重映射到持久路径的消息片段
+    private func writeInbox(
+        id: String,
+        for bot: Bot,
+        prompt: String,
+        segments: [MessageSegment]?,
+        context: ContextEnvelope
+    ) throws -> (URL, [MessageSegment]?) {
         let inboxDir = URL(fileURLWithPath: bot.workspacePath, isDirectory: true)
-            .appendingPathComponent("inbox/\(taskId)", isDirectory: true)
+            .appendingPathComponent("inbox/\(id)", isDirectory: true)
         try fileManager.createDirectory(at: inboxDir, withIntermediateDirectories: true)
 
         var persistedContext = context
@@ -312,21 +378,7 @@ public final class BotStore: @unchecked Sendable {
 
         try writeJSON(persistedContext, to: inboxDir.appendingPathComponent("context.json"))
         try prompt.write(to: inboxDir.appendingPathComponent("prompt.md"), atomically: true, encoding: .utf8)
-
-        let task = DispatchTask(
-            id: taskId,
-            botId: bot.id,
-            botName: bot.name,
-            prompt: prompt,
-            displayPrompt: displayPrompt,
-            segments: persistedSegments,
-            fromBotId: fromBotId,
-            inboxDirPath: inboxDir.path,
-            resultFilePath: inboxDir.appendingPathComponent("result.md").path,
-            status: .queued
-        )
-        try upsertTask(task)
-        return task
+        return (inboxDir, persistedSegments)
     }
 
     private func replaceItem(at destination: URL, copyingFrom source: URL) throws {

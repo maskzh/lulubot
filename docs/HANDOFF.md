@@ -60,7 +60,7 @@ BotDock/
 │   │   └── Support/Localization.swift   # L(_:_:) 与 L10n 双语中心
 │   ├── AgentBotApp/                     # macOS 26/27 原生桌面应用
 │   │   ├── AgentBotApp.swift            # 入口、MenuBarExtra、窗口编排、快捷键分发、URL Scheme、调试路由
-│   │   ├── Services/                    # AppState(+DraftAndContext/+Dispatch)、AppNotificationService、MacSystemService、PermissionCenter、ResultWatcher
+│   │   ├── Services/                    # AppState(+DraftAndContext/+Dispatch)、AppNotificationService、MacSystemService、PermissionCenter
 │   │   └── UI/
 │   │       ├── DesignSystem.swift       # 唯一视觉 Token 数据源 + PopoverEventMonitor
 │   │       ├── QuickEntryView.swift     # 主窗口 & 独立 Bot 窗口壳

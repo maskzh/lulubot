@@ -9,7 +9,7 @@
 | Target | 路径 | 职责 |
 | --- | --- | --- |
 | `AgentBotCore` | `Sources/AgentBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator` / `SystemActionBridge`）、工作区注入（`WorkspaceProvisioner`） |
-| `AgentBotApp` | `Sources/AgentBotApp/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`AgentBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` + `+DraftAndContext` + `+Dispatch`）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ResultWatcher` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
+| `AgentBotApp` | `Sources/AgentBotApp/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`AgentBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` + `+DraftAndContext` + `+Dispatch`）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
 | `agentbot-mcp` | `Sources/AgentBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server（`serve` 协作/编排/Mac 工具，`memory` 封装内置 `ai-memory`） |
 | `AgentBotCoreTests` | `Tests/AgentBotCoreTests/` | Swift Testing 单元测试套件 |
 
@@ -49,13 +49,17 @@
 
 1. **进程解耦与崩溃恢复（`herdr-core`）**
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=agentbot`）中，`AgentBotApp` 崩溃、强杀或升级重编不中断任何终端。
-   - `AppState` 启动与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()`、`processPendingSystemActions()` 和 `resultWatcher.checkNow()`。
+   - `AppState` 启动与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()` 和 `processPendingSystemActions()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
-2. **编码子 Agent 零仓库污染**
+2. **任务与回复机制**
+   - 一个任务 = 一条用户消息 + 任务进行中的补充（插话，`followUps`，沿用同一 task_id 投递并标「补充」）+ Agent 的若干条 `reply`（`replies`）。用户发起的任务运行中再发消息一律并入该任务；其他 Bot 的 `send_message` 始终独立成任务。
+   - 任务何时结束**只看 herdr 的 turn**：投递时记录 `hc send` 返回的 turn 为基线（`awaitTurnAfter`），turn 超过基线且空闲持续 `DispatchTask.turnSettleSeconds` 即本轮结束；`reply` 只负责内容。Agent 上报 `error`（如用量耗尽）直接失败并展示原话；本轮结束却无回复时提醒 Agent 一次（`replyReminded`），仍无回复才失败。
+   - `reply` 由 MCP 进程在 `BotStore` 跨进程锁内追加到任务记录；App 侧修改任务一律走 `store.updateTask(id:)`，禁止拿旧副本整条写回覆盖。
+3. **编码子 Agent 零仓库污染**
    - `ExternalAgent.subagentLaunchCommand(cwd:)` 启动子 Agent 时**严禁**向目标 Git 仓库写入 `.mcp.json`、`CLAUDE.md`、`AGENTS.md` 或 `.agents/`，且必须剥离主 Bot 的 `--session-id` / `--resume` 参数。
-3. **重置上下文与身份隔离**
+4. **重置上下文与身份隔离**
    - 外部 Agent 会话使用 `bot.effectiveSessionId`（重置上下文时轮换 `bot.sessionId` 为新 UUID 并将 `hasConversation = false`），而 MCP 身份与记忆命名空间始终绑定 `bot.id` 与 `bot.memoryNamespace`，确保重置上下文不丢长期记忆与聊天记录。
-4. **高性能渲染**
+5. **高性能渲染**
    - 历史消息轮次通过 `CompletedTurnView` / `CompletedReplyView` / `UserMessageView` 实现 `Equatable` 隔离；Markdown 块、回复附件引用、头像与文件图标/属性均走内存缓存，视图 `body` 热路径（滚动、打字、悬停）禁止磁盘 I/O。
 
 ---

@@ -15,7 +15,60 @@ public enum DispatchTaskStatus: String, Codable, Sendable {
     public var isPending: Bool { self == .queued || self == .running }
 }
 
-/// 投递给 Bot 的任务记录与最终结果
+/// 任务进行中用户追加的补充消息（插话），与原任务共用 task_id 投递给 Agent
+public struct TaskFollowUp: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let prompt: String
+    /// 用户实际输入的原文（不含能力前缀）
+    public var displayPrompt: String?
+    public var segments: [MessageSegment]?
+    /// 这条补充自带上下文的 inbox 目录
+    public let inboxDirPath: String
+    public let createdAt: Date
+
+    public init(
+        id: String = DispatchTask.makeTaskId(),
+        prompt: String,
+        displayPrompt: String? = nil,
+        segments: [MessageSegment]? = nil,
+        inboxDirPath: String,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.prompt = prompt
+        self.displayPrompt = displayPrompt
+        self.segments = segments
+        self.inboxDirPath = inboxDirPath
+        self.createdAt = createdAt
+    }
+
+    public var userFacingPrompt: String { displayPrompt ?? prompt }
+}
+
+/// Agent 通过 reply 回传的一条消息（一个任务可以有多条：进度汇报与最终结论）
+public struct TaskReply: Codable, Equatable, Sendable {
+    public let text: String
+    public let createdAt: Date
+
+    public init(text: String, createdAt: Date = Date()) {
+        self.text = text
+        self.createdAt = createdAt
+    }
+}
+
+/// 任务所在这一轮 Agent 工作的进展（由 herdr 的 turn 计数判定，不依赖 Agent 自己声明结束）
+public enum TaskTurnProgress: Equatable, Sendable {
+    case inProgress
+    /// 已回到空闲，但还要再等这么久（秒）确认不是两轮之间的短暂空闲
+    case settling(TimeInterval)
+    case ended
+    /// Agent 进程已退出
+    case agentExited
+    /// Agent 以报错结束本轮（如用量耗尽），附 Agent 的原话
+    case failed(String)
+}
+
+/// 投递给 Bot 的任务记录：一条用户消息（可追加补充）+ Agent 的若干回复
 public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let botId: String
@@ -28,12 +81,15 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     /// 由其他 Bot 通过 send_message 发起时的发起方 Bot id（完成后结果转交给它）
     public var fromBotId: String?
     public let inboxDirPath: String
-    public let resultFilePath: String
     public let createdAt: Date
     public var completedAt: Date?
     public var status: DispatchTaskStatus
-    /// 最终展示给用户的结果摘要（Markdown/纯文本）
-    public var resultSummary: String?
+    public var followUps: [TaskFollowUp]
+    public var replies: [TaskReply]
+    /// 最近一条消息送进终端时 herdr 的 turn；turn 超过它且回到空闲即本轮结束（nil：尚未送达）
+    public var awaitTurnAfter: Int?
+    /// 本轮结束却没有回复时已提醒过 Agent（每个任务只提醒一次，避免循环）
+    public var replyReminded: Bool
     public var errorMessage: String?
 
     public init(
@@ -45,11 +101,13 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         segments: [MessageSegment]? = nil,
         fromBotId: String? = nil,
         inboxDirPath: String,
-        resultFilePath: String,
         createdAt: Date = Date(),
         completedAt: Date? = nil,
         status: DispatchTaskStatus = .queued,
-        resultSummary: String? = nil,
+        followUps: [TaskFollowUp] = [],
+        replies: [TaskReply] = [],
+        awaitTurnAfter: Int? = nil,
+        replyReminded: Bool = false,
         errorMessage: String? = nil
     ) {
         self.id = id
@@ -60,12 +118,34 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.segments = segments
         self.fromBotId = fromBotId
         self.inboxDirPath = inboxDirPath
-        self.resultFilePath = resultFilePath
         self.createdAt = createdAt
         self.completedAt = completedAt
         self.status = status
-        self.resultSummary = resultSummary
+        self.followUps = followUps
+        self.replies = replies
+        self.awaitTurnAfter = awaitTurnAfter
+        self.replyReminded = replyReminded
         self.errorMessage = errorMessage
+    }
+
+    /// 回到空闲后需持续的秒数才算本轮结束：防止 Agent 两轮之间（如处理排队的插话前）的短暂空闲被误判
+    public static let turnSettleSeconds: TimeInterval = 2
+
+    /// 全部回复合并成一段（用于通知与转交给发起方 Bot）
+    public var combinedReplyText: String? {
+        replies.isEmpty ? nil : replies.map(\.text).joined(separator: "\n\n")
+    }
+
+    /// 根据 Bot 终端的 herdr 状态判断本轮是否结束
+    public func turnProgress(with status: BotRuntimeStatus, now: Date = Date()) -> TaskTurnProgress {
+        if status.state == .offline, status.exitCode != nil || status.exitReason != nil { return .agentExited }
+        guard let baseline = awaitTurnAfter, status.state == .idle, let turn = status.turn, turn > baseline else {
+            return .inProgress
+        }
+        if let error = status.errorMessage { return .failed(error) }
+        guard let since = status.statusSince else { return .ended }
+        let remaining = Self.turnSettleSeconds - now.timeIntervalSince(since)
+        return remaining > 0 ? .settling(remaining) : .ended
     }
 
     /// 聊天气泡中展示的用户消息
@@ -75,11 +155,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
 
     /// 读取投递时落盘的上下文（选中文字、截图、附件）
     public func loadContext() -> ContextEnvelope? {
-        let url = URL(fileURLWithPath: inboxDirPath).appendingPathComponent("context.json")
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(ContextEnvelope.self, from: data)
+        ContextEnvelope.load(inboxDirPath: inboxDirPath)
     }
 
     public static func makeTaskId() -> String {
@@ -100,10 +176,20 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
             prompt: label,
             displayPrompt: label,
             inboxDirPath: "",
-            resultFilePath: "",
             createdAt: date,
             completedAt: date,
             status: .contextReset
         )
+    }
+}
+
+extension ContextEnvelope {
+    /// 读取某条消息投递时归档在 inbox 目录里的上下文
+    public static func load(inboxDirPath: String) -> ContextEnvelope? {
+        let url = URL(fileURLWithPath: inboxDirPath).appendingPathComponent("context.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(ContextEnvelope.self, from: data)
     }
 }
