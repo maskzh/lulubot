@@ -86,13 +86,7 @@ struct MenuBarView: View {
 
     var body: some View {
         let _ = state.featureSettings.language
-        Button(action: onOpenChat) {
-            Label {
-                Text(L("打开 \(L10n.appName)", "Open \(L10n.appName)"))
-            } icon: {
-                Image(nsImage: MenuBarItemIconCache.appIcon)
-            }
-        }
+        Button(L("打开 \(L10n.appName)", "Open \(L10n.appName)"), action: onOpenChat)
         .optionalKeyboardShortcut(state.quickEntryHotKey?.swiftUIKeyboardShortcut)
 
         if !state.bots.isEmpty {

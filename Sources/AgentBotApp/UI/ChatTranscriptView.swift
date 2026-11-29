@@ -16,6 +16,8 @@ struct ChatTranscriptView: View {
     private static let initialVisibleTurnLimit = 20
     /// 空对话页头像直径
     private static let emptyAvatarSize: CGFloat = 56
+    /// 空对话页斑点装饰区域相对头像的倍数
+    private static let spotsScale: CGFloat = 3
     /// 距离底部超过该距离时显示「回到底部」按钮
     private static let jumpButtonThreshold: CGFloat = 120
     private static let bottomAnchorId = "chat-transcript-bottom"
@@ -211,7 +213,7 @@ struct ChatTranscriptView: View {
             VStack(spacing: DS.Spacing.lg) {
                 BotAvatar(bot: bot, size: Self.emptyAvatarSize)
                     .leadAntlers(bot.isLead, size: Self.emptyAvatarSize)
-                    .background { FawnSpots().frame(width: Self.emptyAvatarSize * 3, height: Self.emptyAvatarSize * 1.6) }
+                    .background { FawnSpots().frame(width: Self.emptyAvatarSize * Self.spotsScale, height: Self.emptyAvatarSize * Self.spotsScale) }
                 Text(bot.name)
                     .font(.title2.weight(.semibold))
             }

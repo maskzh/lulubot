@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 由 AppBundle/AppIcon.png（1024×1024 macOS 图标网格）生成 AppBundle/AppIcon.icns
+# 绘制 AppBundle/AppIcon.png（1024×1024 macOS 图标网格，图形定义见 FawnFacePainter.swift），再生成 AppBundle/AppIcon.icns
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,6 +8,9 @@ TMP_DIR="$(mktemp -d)"
 ICONSET="${TMP_DIR}/AppIcon.iconset"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 mkdir -p "${ICONSET}"
+
+swiftc -O "${ROOT_DIR}/Sources/AgentBotApp/UI/FawnFacePainter.swift" "${ROOT_DIR}/scripts/app-icon/main.swift" -o "${TMP_DIR}/draw-app-icon"
+"${TMP_DIR}/draw-app-icon" "${SRC}"
 
 for size in 16 32 128 256 512; do
   sips -s format png -z "${size}" "${size}" "${SRC}" --out "${ICONSET}/icon_${size}x${size}.png" >/dev/null

@@ -288,6 +288,8 @@ struct BotSessionHeader: View {
                 .overlay(alignment: .bottomTrailing) {
                     BotStatusBadge(state: status.state, avatarSize: Self.avatarSize)
                 }
+                // 头像连同鹿角整体在胶囊内居中：胶囊按下时玻璃会裁掉超出范围的内容
+                .padding(.top, bot.isLead ? LeadAntlers.rise(for: Self.avatarSize) : 0)
             Text(bot.name)
                 .font(.callout.weight(.semibold))
                 .lineLimit(1)
