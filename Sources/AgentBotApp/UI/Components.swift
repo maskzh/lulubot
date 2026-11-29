@@ -310,7 +310,12 @@ struct LeadAntlers: View {
     var body: some View {
         Canvas { context, canvasSize in
             context.withCGContext { ctx in
-                FawnFacePainter.drawAntlers(in: ctx, rect: CGRect(x: 0, y: rise, width: size, height: size))
+                // 挖掉头像所在的圆：叠在头像之上时也只露出伸出头顶的部分
+                let avatarRect = CGRect(x: 0, y: rise, width: size, height: size)
+                ctx.addRect(CGRect(origin: .zero, size: canvasSize))
+                ctx.addEllipse(in: avatarRect)
+                ctx.clip(using: .evenOdd)
+                FawnFacePainter.drawAntlers(in: ctx, rect: avatarRect)
             }
         }
         // 画布向上扩出鹿角高度，避免 Canvas 裁掉伸出头像的部分
@@ -378,7 +383,28 @@ struct FawnSpots: View {
     }
 }
 
+/// 头像位置，供在玻璃按钮之外绘制鹿角（玻璃按下时会裁掉按钮范围外的内容）
+struct LeadAntlersAnchorKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
 extension View {
+    /// 在上报了 LeadAntlersAnchorKey 的头像位置上方画鹿角（用于玻璃按钮外层）
+    func leadAntlersOverlay() -> some View {
+        overlayPreferenceValue(LeadAntlersAnchorKey.self) { anchor in
+            GeometryReader { proxy in
+                if let anchor {
+                    let rect = proxy[anchor]
+                    LeadAntlers(size: rect.width)
+                        .position(x: rect.midX, y: rect.midY)
+                }
+            }
+        }
+    }
+
     /// Lead Bot 头像带上头鹿鹿角
     @ViewBuilder
     func leadAntlers(_ isLead: Bool, size: CGFloat) -> some View {

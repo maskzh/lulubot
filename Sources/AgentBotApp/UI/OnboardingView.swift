@@ -83,7 +83,7 @@ struct OnboardingView: View {
                     .padding(.horizontal, DS.Spacing.lg)
                     .padding(.vertical, DS.Spacing.md)
                     .background(
-                        agent.id == selectedAgent?.id ? BrandTheme.subtleTintFill : AnyShapeStyle(.clear),
+                        agent.id == selectedAgent?.id ? BrandTheme.selectionTintFill : AnyShapeStyle(.clear),
                         in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
                     )
                     .contentShape(Rectangle())

@@ -284,12 +284,11 @@ struct BotSessionHeader: View {
     var body: some View {
         HStack(spacing: DS.Spacing.md) {
             BotAvatar(bot: bot, size: Self.avatarSize)
-                .leadAntlers(bot.isLead, size: Self.avatarSize)
+                // 鹿角伸出胶囊之外，由外层 leadAntlersOverlay 画在玻璃按钮之外，按下时不被裁掉
+                .anchorPreference(key: LeadAntlersAnchorKey.self, value: .bounds) { bot.isLead ? $0 : nil }
                 .overlay(alignment: .bottomTrailing) {
                     BotStatusBadge(state: status.state, avatarSize: Self.avatarSize)
                 }
-                // 头像连同鹿角整体在胶囊内居中：胶囊按下时玻璃会裁掉超出范围的内容
-                .padding(.top, bot.isLead ? LeadAntlers.rise(for: Self.avatarSize) : 0)
             Text(bot.name)
                 .font(.callout.weight(.semibold))
                 .lineLimit(1)

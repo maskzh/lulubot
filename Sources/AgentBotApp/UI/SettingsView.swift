@@ -133,13 +133,7 @@ struct SettingsView: View {
                 LabeledContent {
                     HotKeyRecorder(state: state)
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(nsImage: NSApp.applicationIconImage)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 20, height: 20)
-                        Text(L("打开主窗口", "Open Main Window"))
-                    }
+                    Text(L("打开主窗口", "Open Main Window"))
                 }
                 ForEach(state.bots) { bot in
                     LabeledContent {
