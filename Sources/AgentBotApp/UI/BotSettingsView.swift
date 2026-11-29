@@ -52,7 +52,8 @@ struct BotInfoPopover: View {
             HStack(spacing: DS.Spacing.xl) {
                 BotAvatar(bot: bot, size: Self.avatarSize)
                     .overlay(alignment: .bottomTrailing) {
-                        BotStatusBadge(state: runtime, avatarSize: Self.avatarSize, isLead: bot.isLead)
+                        // 名称旁已有 Lead 标签，大头像只显示运行状态
+                        BotStatusBadge(state: runtime, avatarSize: Self.avatarSize)
                     }
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     HStack(spacing: DS.Spacing.sm) {

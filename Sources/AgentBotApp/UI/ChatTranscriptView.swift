@@ -343,11 +343,16 @@ private struct ReplyQuoteLabel: View {
     }
 }
 
-/// 回复顶部的「过程」折叠：默认收起显示步数与用时，展开后按时间列出 Agent 做过的动作
+/// 回复顶部的「过程」折叠：默认收起显示步数与用时，展开后按顺序列出 Agent 做过的动作
 private struct TaskProcessDisclosure: View {
     let steps: [TaskStep]
     let startedAt: Date
     let finishedAt: Date
+
+    /// 折叠箭头占位宽度，展开后的竖线对齐到箭头中心
+    private static let chevronWidth: CGFloat = 10
+    /// 步骤列表左侧竖线宽度
+    private static let ruleWidth: CGFloat = 1
 
     @State private var isExpanded = false
 
@@ -356,10 +361,11 @@ private struct TaskProcessDisclosure: View {
             Button {
                 withAnimation(DS.Motion.quick) { isExpanded.toggle() }
             } label: {
-                HStack(spacing: DS.Spacing.xs) {
+                HStack(spacing: DS.Spacing.sm) {
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: Self.chevronWidth)
                     Text(L(
                         "过程 · \(steps.count) 步 · 用时 \(Self.duration(finishedAt.timeIntervalSince(startedAt)))",
                         "Process · \(steps.count) steps · \(Self.duration(finishedAt.timeIntervalSince(startedAt)))"
@@ -375,19 +381,22 @@ private struct TaskProcessDisclosure: View {
             if isExpanded {
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                        HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
-                            Text(Self.offset(step.createdAt.timeIntervalSince(startedAt)))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.tertiary)
-                            Text(step.text)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .textSelection(.enabled)
-                        }
+                        Text(step.text)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .textSelection(.enabled)
                     }
                 }
-                .padding(.leading, DS.Spacing.lg)
+                .padding(.vertical, DS.Spacing.xxs)
+                // 步骤文字与标题文字左对齐
+                .padding(.leading, Self.chevronWidth + DS.Spacing.sm)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(.quaternary)
+                        .frame(width: Self.ruleWidth)
+                        .padding(.leading, (Self.chevronWidth - Self.ruleWidth) / 2)
+                }
                 .transition(.opacity)
             }
         }
@@ -399,12 +408,6 @@ private struct TaskProcessDisclosure: View {
         let (m, sec) = (total / 60, total % 60)
         if m == 0 { return L("\(sec) 秒", "\(sec)s") }
         return sec == 0 ? L("\(m) 分", "\(m)m") : L("\(m) 分 \(sec) 秒", "\(m)m \(sec)s")
-    }
-
-    /// 每步相对任务开始的时间：「0:42」「12:05」
-    private static func offset(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds))
-        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 

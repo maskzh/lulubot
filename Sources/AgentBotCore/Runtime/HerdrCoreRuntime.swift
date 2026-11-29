@@ -412,6 +412,9 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         return parseTerminalStatus(from: record)
     }
 
+    /// herdr 上报 MCP 表单请求时的提示前缀（如「MCP input: elicit」）
+    static let mcpFormMessagePrefix = "MCP input:"
+
     private static func parseTerminalStatus(from record: [String: Any]) -> BotRuntimeStatus {
         var status = parseTerminalState(from: record)
         status.buildId = (record["labels"] as? [String: Any])?[buildLabelKey] as? String
@@ -461,7 +464,9 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
                 foregroundCwd: foregroundCwd
             )
         case "blocked":
-            let kind = (status?["kind"] as? String).flatMap(BotBlockedPrompt.Kind.init(rawValue:)) ?? .unknown
+            var kind = (status?["kind"] as? String).flatMap(BotBlockedPrompt.Kind.init(rawValue:)) ?? .unknown
+            // MCP 表单（elicitation）字段任意，无法用一行回答填写，按未知处理引导到终端
+            if kind == .question, message?.hasPrefix(mcpFormMessagePrefix) == true { kind = .unknown }
             return BotRuntimeStatus(
                 state: .blocked,
                 blocked: BotBlockedPrompt(kind: kind, message: message),
