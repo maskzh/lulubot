@@ -78,6 +78,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return self.handleAppShortcut(event) ? nil : event
         }
 
+        // 首次启动（还没有 Bot）：主动打开主窗口展示引导页
+        if appState.needsOnboarding {
+            NSApp.activate()
+            presentChatPanel(captureContext: false, activateKeyboard: false)
+        }
+
         if ProcessInfo.processInfo.environment["AGENTBOT_DEBUG_UI"] == "1" {
             DistributedNotificationCenter.default().addObserver(
                 forName: Notification.Name("com.maskzh.AgentBot.debugRoute"),
@@ -122,6 +128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case let r where r.hasPrefix("new-"):
                         if let agent = self.appState.agents.first(where: { $0.id == r.dropFirst(4) }) {
                             self.appState.createBot(agent: agent)
+                        }
+                    case let r where r.hasPrefix("onboard-"):
+                        if let agent = self.appState.agents.first(where: { $0.id == r.dropFirst(8) }) {
+                            self.appState.createLead(agent: agent)
                         }
                     case let r where r.hasPrefix("resize-"):
                         let parts = r.dropFirst(7).split(separator: "x").compactMap { Double($0) }

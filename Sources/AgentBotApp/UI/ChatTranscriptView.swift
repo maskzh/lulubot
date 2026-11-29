@@ -14,6 +14,8 @@ struct ChatTranscriptView: View {
     static var readableWidth: CGFloat { WindowLayout.maxContentWidth }
     /// 首次渲染默认展示的最近对话轮数（超出部分通过顶部按钮按需展开）
     private static let initialVisibleTurnLimit = 20
+    /// 空对话页头像直径
+    private static let emptyAvatarSize: CGFloat = 56
     /// 距离底部超过该距离时显示「回到底部」按钮
     private static let jumpButtonThreshold: CGFloat = 120
     private static let bottomAnchorId = "chat-transcript-bottom"
@@ -207,7 +209,9 @@ struct ChatTranscriptView: View {
     private var emptyState: some View {
         ContentUnavailableView {
             VStack(spacing: DS.Spacing.lg) {
-                BotAvatar(bot: bot, size: 56)
+                BotAvatar(bot: bot, size: Self.emptyAvatarSize)
+                    .leadAntlers(bot.isLead, size: Self.emptyAvatarSize)
+                    .background { FawnSpots().frame(width: Self.emptyAvatarSize * 3, height: Self.emptyAvatarSize * 1.6) }
                 Text(bot.name)
                     .font(.title2.weight(.semibold))
             }

@@ -32,6 +32,14 @@ struct QuickEntryView: View {
 
     var body: some View {
         let _ = state.featureSettings.language
+        if state.needsOnboarding {
+            OnboardingView(state: state)
+        } else {
+            mainContent
+        }
+    }
+
+    private var mainContent: some View {
         HStack(spacing: 0) {
             BotRail(
                 state: state,
