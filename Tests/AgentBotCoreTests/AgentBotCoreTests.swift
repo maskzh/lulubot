@@ -413,11 +413,10 @@ struct AgentBotCoreTests {
         #expect(Bot(name: "鹿鹿", agentId: "p", workspacePath: "/tmp/b").herdrSessionName == "bot-lulu")
     }
 
-    @Test("鹿鹿角色头像：内置标识与早期版本写入的鹿鹿头像图片都识别为角色头像")
+    @Test("鹿鹿角色头像：只有内置标识识别为角色头像")
     func luluAvatarRecognition() {
         func bot(_ avatar: String?) -> Bot { Bot(name: "B", agentId: "p", workspacePath: "/tmp/b", avatar: avatar) }
         #expect(bot(Bot.luluAvatar).usesLuluAvatar)
-        #expect(bot("/tmp/avatars/abc-fawn.png").usesLuluAvatar)
         #expect(!bot("/tmp/avatars/abc.png").usesLuluAvatar)
         #expect(!bot("🦌").usesLuluAvatar)
         #expect(!bot(nil).usesLuluAvatar)

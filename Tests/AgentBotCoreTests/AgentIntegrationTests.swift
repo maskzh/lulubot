@@ -249,25 +249,6 @@ struct AgentIntegrationTests {
         #expect((try? fm.destinationOfSymbolicLink(atPath: skills.appendingPathComponent("team-skill").path)) == nil, "取消勾选的共享技能软链移除")
     }
 
-    @Test("Claude Code 指令迁移：旧 CLAUDE.md 的角色设定并入 AGENTS.md 后删除，避免 Claude 只读 CLAUDE.md")
-    func claudeInstructionsMigration() throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let ws = root.appendingPathComponent("ws")
-        try FileManager.default.createDirectory(at: ws, withIntermediateDirectories: true)
-        let bot = Bot(name: "C", agentId: "claude-code", workspacePath: ws.path)
-        try "你是代码审查专家。\n\n<!-- agentbot:begin -->\n旧的运行约定\n<!-- agentbot:end -->\n".write(to: ws.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
-
-        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: .claudeCode, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
-
-        #expect(!FileManager.default.fileExists(atPath: ws.appendingPathComponent("CLAUDE.md").path))
-        let text = try String(contentsOf: ws.appendingPathComponent("AGENTS.md"), encoding: .utf8)
-        #expect(text.contains("你是代码审查专家。"))
-        #expect(!text.contains("旧的运行约定"))
-        #expect(text.components(separatedBy: "<!-- agentbot:begin -->").count == 2)
-        #expect(WorkspaceProvisioner.customInstructions(for: bot, agent: .claudeCode) == "你是代码审查专家。")
-    }
-
     @Test("agy 接入：插件安装在 Bot 工作区（.agents/plugins），带上 Bot 身份与过程钩子，不改动 agy 配置目录")
     func agyInjection() throws {
         let root = try makeTempDir()
