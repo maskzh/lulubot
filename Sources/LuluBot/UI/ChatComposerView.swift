@@ -270,7 +270,7 @@ struct ChatComposerView: View {
                 .padding(.trailing, DS.Control.composerButtonInset)
         }
         .frame(minHeight: Self.fieldHeight)
-        .glassEffect(.regular, in: .rect(cornerRadius: Self.fieldRadius))
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.fieldRadius))
     }
 
     @ViewBuilder
