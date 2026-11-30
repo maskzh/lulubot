@@ -244,6 +244,8 @@ private struct TableBlockView: View {
 
     /// 表格圆角
     private static let cornerRadius: CGFloat = DS.Radius.sm
+    /// 单元格最大宽度，超出换行
+    private static let maxCellWidth: CGFloat = 320
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -276,13 +278,27 @@ private struct TableBlockView: View {
 
     private func cell(_ text: AttributedString, column: Int) -> some View {
         let alignment = alignments.indices.contains(column) ? alignments[column] : .leading
-        return Text(text)
-            .multilineTextAlignment(alignment.textAlignment)
-            .frame(minWidth: 60, maxWidth: 320, alignment: alignment.frameAlignment)
-            .fixedSize(horizontal: false, vertical: true)
+        return CappedWidth(maxWidth: Self.maxCellWidth) {
+            Text(text).multilineTextAlignment(alignment.textAlignment)
+        }
+            .frame(minWidth: 60, maxWidth: Self.maxCellWidth, alignment: alignment.frameAlignment)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .gridColumnAlignment(alignment.horizontalAlignment)
+    }
+}
+
+/// 把宽度提议钳到 maxWidth 再交给子视图：横向 ScrollView 给的宽度提议是无限宽，
+/// Text 会按单行测高，随后被 frame 限宽换行，多出的行溢出盖住下一行
+private struct CappedWidth: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? maxWidth, maxWidth), height: nil)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }
 
