@@ -229,11 +229,10 @@ struct BotInfoPopover: View {
                 .foregroundStyle(.secondary)
             if editingField == field {
                 TextField(placeholder, text: text, axis: .vertical)
-                    .textFieldStyle(.plain)
+                    .textFieldStyle(.roundedBorder)
                     .font(.callout)
                     .lineLimit(1...2)
                     .focused($focusedField, equals: field)
-                    .brandTextFieldChrome(isFocused: focusedField == field)
                     // 输入框边框向外扩，文字位置与只读态一致
                     .padding(.horizontal, -DS.Spacing.sm)
                     .onSubmit { finishEditing(field) }

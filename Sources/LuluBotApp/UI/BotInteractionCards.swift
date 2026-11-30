@@ -91,7 +91,6 @@ struct BlockedPromptCard: View {
     let prompt: BotBlockedPrompt?
 
     @State private var answer = ""
-    @FocusState private var isAnswerFocused: Bool
     @State private var isShowingTerminal = false
     @State private var terminalTail = ""
     @State private var isLoadingTerminal = false
@@ -205,9 +204,8 @@ struct BlockedPromptCard: View {
         case .question:
             HStack(spacing: DS.Spacing.md) {
                 TextField(L("输入回答", "Type an answer"), text: $answer)
-                    .textFieldStyle(.plain)
-                    .focused($isAnswerFocused)
-                    .brandTextFieldChrome(isFocused: isAnswerFocused)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
                     .onSubmit(sendAnswer)
                 Button(L("发送", "Send"), action: sendAnswer)
                     .buttonStyle(.borderedProminent)
@@ -324,6 +322,11 @@ struct QuestionCard: View {
         }
         .tint(BrandTheme.accent)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: focusedItem) { _, index in
+            // 单选时聚焦「其他」输入框即取消已选选项，与选项互斥
+            guard let index, !question.items[index].multiSelect, !question.items[index].options.isEmpty else { return }
+            selections[index] = []
+        }
     }
 
     private func itemView(index: Int, item: BotQuestion.Item) -> some View {
@@ -352,9 +355,8 @@ struct QuestionCard: View {
             }
             if item.options.isEmpty {
                 TextField(L("输入回答", "Type an answer"), text: customBinding(index, item: item))
-                    .textFieldStyle(.plain)
+                    .textFieldStyle(.roundedBorder)
                     .focused($focusedItem, equals: index)
-                    .brandTextFieldChrome(isFocused: focusedItem == index)
                     .onSubmit { if isComplete { submit() } }
             } else {
                 otherRow(index: index, item: item)
@@ -364,8 +366,10 @@ struct QuestionCard: View {
 
     /// 「其他」作为最后一个选项行：与选项同样的勾选图标与缩进，输入框嵌在行内，输入即视为选中
     private func otherRow(index: Int, item: BotQuestion.Item) -> some View {
-        let isActive = !customAnswers[index, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let isFocused = focusedItem == index
+        // 单选时聚焦「其他」即视为选中它
+        let isActive = !customAnswers[index, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (isFocused && !item.multiSelect)
         let shape = RoundedRectangle(cornerRadius: Self.optionCornerRadius, style: .continuous)
         return HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
             Image(systemName: symbol(selected: isActive, multiSelect: item.multiSelect))
@@ -390,6 +394,8 @@ struct QuestionCard: View {
     private func optionRow(index: Int, item: BotQuestion.Item, option: BotQuestion.Option) -> some View {
         let isSelected = selections[index, default: []].contains(option.label)
         return Button {
+            // 选项按钮点击不抢焦点，需手动结束「其他」输入框的编辑
+            focusedItem = nil
             toggle(option.label, at: index, multiSelect: item.multiSelect)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {

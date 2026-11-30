@@ -313,26 +313,6 @@ struct ShortcutKeycap: View {
 }
 
 extension View {
-    /// 品牌输入框外观（配合 `.textFieldStyle(.plain)`）：系统 `.roundedBorder` 是 AppKit 输入框，聚焦后会自画蓝色聚焦环，
-    /// 因此由这里统一绘制底色、细边框与品牌色聚焦描边，插入光标同为品牌色
-    func brandTextFieldChrome(isFocused: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-        return self
-            .tint(BrandTheme.accent)
-            .padding(.horizontal, DS.Spacing.sm)
-            .padding(.vertical, DS.Spacing.xs)
-            .background(.background, in: shape)
-            .overlay { shape.strokeBorder(DS.Stroke.controlBorder, lineWidth: DS.Stroke.hairline) }
-            .overlay {
-                if isFocused {
-                    RoundedRectangle(cornerRadius: DS.Radius.xs + DS.Stroke.dropRing, style: .continuous)
-                        .strokeBorder(BrandTheme.focusRing, lineWidth: DS.Stroke.dropRing)
-                        .padding(-DS.Stroke.dropRing)
-                        .allowsHitTesting(false)
-                }
-            }
-    }
-
     /// 统一浮动菜单项行背景与热区（同心 10pt 圆角 + 轻半透明中性/警示高亮）
     func popoverRowSurface(isSelected: Bool, isDestructive: Bool = false) -> some View {
         let fill: AnyShapeStyle = isSelected
