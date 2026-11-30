@@ -46,7 +46,7 @@ struct OnboardingView: View {
                     FawnSpots().frame(width: Self.iconSize * Self.spotsScale, height: Self.iconSize * Self.spotsScale)
                 }
                 .padding(.bottom, DS.Spacing.sm)
-            Text(L("你好，我是\(L10n.appName)", "Hi, I'm \(L10n.appName)"))
+            Text(L("你好，我是\(Bot.defaultLeadName)", "Hi, I'm \(Bot.defaultLeadName)"))
                 .font(.largeTitle.weight(.bold))
             Text(L(
                 "选一个 Agent 来驱动我。我会成为你的主助手，也负责帮你创建和管理其他 Bot。",
