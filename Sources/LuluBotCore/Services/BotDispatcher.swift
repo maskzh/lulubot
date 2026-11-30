@@ -93,25 +93,51 @@ public struct BotDispatcher: Sendable {
     }
 
     /// 创建 Bot：生成不重名的工作目录与会话名，写入角色设定
-    public func createBot(name: String, summary: String?, agentId: String, instructions: String?) throws -> Bot {
+    /// 新建 Bot 目录短 ID 的位数（UUID 十六进制前缀）
+    static let shortIdLength = 6
+
+    /// 新建 Bot：工作目录、herdr 会话名、记忆命名空间默认用不含名字的短 ID（`bot-<id 前缀>`），改名后不会对不上；
+    /// directoryName 指定时沿用它（内置鹿鹿为 lulu），会话名与命名空间为 `bot-<目录名>`
+    public func createBot(
+        name: String,
+        summary: String?,
+        agentId: String,
+        instructions: String?,
+        directoryName: String? = nil
+    ) throws -> Bot {
         guard let agent = store.loadAgents().first(where: { $0.id == agentId }) else {
             throw DispatchError.unknownAgent(agentId)
         }
         let existing = store.loadBots()
-        let baseSlug = name.luluBotSlug(fallback: "bot")
-        var slug = baseSlug
-        var suffix = 2
-        while existing.contains(where: { $0.herdrSessionName == "bot-\(slug)" })
-            || FileManager.default.fileExists(atPath: store.botsDataDirURL.appendingPathComponent(slug).path) {
-            slug = "\(baseSlug)-\(suffix)"
-            suffix += 1
+        let id = UUID().uuidString.lowercased()
+        let isTaken = { (dir: String, session: String) in
+            existing.contains { $0.herdrSessionName == session }
+                || FileManager.default.fileExists(atPath: self.store.botsDataDirURL.appendingPathComponent(dir).path)
+        }
+        let dir: String
+        let session: String
+        if let directoryName {
+            var candidate = directoryName
+            var suffix = 2
+            while isTaken(candidate, "bot-\(candidate)") {
+                candidate = "\(directoryName)-\(suffix)"
+                suffix += 1
+            }
+            (dir, session) = (candidate, "bot-\(candidate)")
+        } else {
+            // 撞名时取更长的 ID 前缀（UUID 去掉连字符共 32 位）
+            let hex = id.replacingOccurrences(of: "-", with: "")
+            let length = (Self.shortIdLength...hex.count).first { !isTaken("bot-\(hex.prefix($0))", "bot-\(hex.prefix($0))") } ?? hex.count
+            dir = "bot-\(hex.prefix(length))"
+            session = dir
         }
         let bot = Bot(
+            id: id,
             name: name,
             agentId: agent.id,
-            workspacePath: store.botsDataDirURL.appendingPathComponent(slug, isDirectory: true).path,
-            herdrSessionName: "bot-\(slug)",
-            memoryNamespace: "bot-\(slug)",
+            workspacePath: store.botsDataDirURL.appendingPathComponent(dir, isDirectory: true).path,
+            herdrSessionName: session,
+            memoryNamespace: session,
             summary: summary
         )
         try store.upsertBot(bot)
