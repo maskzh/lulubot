@@ -52,9 +52,15 @@ public enum LoginShell {
     }
 
     /// 命令在登录 shell 中是否可用（可执行文件、alias 或函数），结果缓存
-    public static func isAvailable(_ name: String) -> Bool {
+    public static func isAvailable(_ name: String, shell: String = path, environment: [String: String] = [:]) -> Bool {
         if let cached = cache.value(for: name) { return cached }
-        let exists = commandExists(name, shell: path, environment: [:])
+        return recheck(name, shell: shell, environment: environment)
+    }
+
+    /// 绕过缓存重新探测并更新缓存。探测偶发超时会把「不可用」缓存到进程退出，真正启动 Agent 前用它兜底
+    @discardableResult
+    public static func recheck(_ name: String, shell: String = path, environment: [String: String] = [:]) -> Bool {
+        let exists = commandExists(name, shell: shell, environment: environment)
         cache.set(exists, for: name)
         return exists
     }
@@ -62,7 +68,7 @@ public enum LoginShell {
     /// 后台重新探测并刷新缓存（App 启动、Agent 配置变更时调用，界面读取时就不用等 shell）
     public static func refresh(_ names: [String]) {
         for name in Set(names) where !name.isEmpty {
-            cache.set(commandExists(name, shell: path, environment: [:]), for: name)
+            recheck(name)
         }
     }
 

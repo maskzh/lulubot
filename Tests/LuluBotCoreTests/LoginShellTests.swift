@@ -49,6 +49,21 @@ struct LoginShellTests {
         #expect(LoginShell.commandExists("fakealias", shell: "/bin/zsh", environment: env))
         #expect(!LoginShell.commandExists("lulubot-no-such-agent", shell: "/bin/zsh", environment: env))
     }
+
+    @Test("缓存为不可用后命令变得可用（如探测偶发超时）：isAvailable 仍读缓存，recheck 绕过缓存重新探测并更新缓存")
+    func recheckBypassesNegativeCache() throws {
+        let name = "lulubot-recheck-\(UUID().uuidString.prefix(8).lowercased())"
+        let empty = try makeZDotDir(rc: "")
+        let defined = try makeZDotDir(rc: "\(name)() { : }")
+        defer {
+            try? FileManager.default.removeItem(at: empty)
+            try? FileManager.default.removeItem(at: defined)
+        }
+        #expect(!LoginShell.isAvailable(name, shell: "/bin/zsh", environment: ["ZDOTDIR": empty.path]))
+        #expect(!LoginShell.isAvailable(name, shell: "/bin/zsh", environment: ["ZDOTDIR": defined.path]))
+        #expect(LoginShell.recheck(name, shell: "/bin/zsh", environment: ["ZDOTDIR": defined.path]))
+        #expect(LoginShell.isAvailable(name, shell: "/bin/zsh", environment: ["ZDOTDIR": empty.path]))
+    }
 }
 
 @Suite("鹿鹿不继承启动者的 Agent 会话身份")
