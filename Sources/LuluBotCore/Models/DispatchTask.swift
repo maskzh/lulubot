@@ -56,17 +56,6 @@ public struct TaskReply: Codable, Equatable, Sendable {
     }
 }
 
-/// 任务过程中的一步动作（读文件、运行命令等），回复后可展开查看
-public struct TaskStep: Codable, Equatable, Sendable {
-    public let text: String
-    public let createdAt: Date
-
-    public init(text: String, createdAt: Date = Date()) {
-        self.text = text
-        self.createdAt = createdAt
-    }
-}
-
 /// 任务所在这一轮 Agent 工作的进展（由 herdr 的 turn 计数判定，不依赖 Agent 自己声明结束）
 public enum TaskTurnProgress: Equatable, Sendable {
     case inProgress
@@ -101,8 +90,6 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var reply: TaskReply?
     /// Agent 通过 progress 发来的过程说明（显示为普通回复，不结束任务、不通知、不转交）
     public var progressReplies: [TaskReply]
-    /// 任务过程中的动作记录（App 在任务进行中按 Agent 实时动作追加）
-    public var steps: [TaskStep]
     /// 最近一条消息送进终端时 herdr 的 turn；turn 超过它且回到空闲即本轮结束（nil：尚未送达）
     public var awaitTurnAfter: Int?
     /// 本轮结束却没有回复时已提醒过 Agent（每个任务只提醒一次，避免循环）
@@ -125,7 +112,6 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         followUps: [TaskFollowUp] = [],
         reply: TaskReply? = nil,
         progressReplies: [TaskReply] = [],
-        steps: [TaskStep] = [],
         awaitTurnAfter: Int? = nil,
         replyReminded: Bool = false,
         errorMessage: String? = nil
@@ -145,7 +131,6 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.followUps = followUps
         self.reply = reply
         self.progressReplies = progressReplies
-        self.steps = steps
         self.awaitTurnAfter = awaitTurnAfter
         self.replyReminded = replyReminded
         self.errorMessage = errorMessage
@@ -153,9 +138,6 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
 
     /// 回到空闲后需持续的秒数才算本轮结束：防止 Agent 两轮之间（如处理排队的插话前）的短暂空闲被误判
     public static let turnSettleSeconds: TimeInterval = 2
-
-    /// 单个任务最多保留的过程步数（超出后丢弃最早的，避免记录无限增长）
-    public static let maxSteps = 200
 
     /// 根据 Bot 终端的 herdr 状态判断本轮是否结束
     public func turnProgress(with status: BotRuntimeStatus, now: Date = Date()) -> TaskTurnProgress {
@@ -244,7 +226,6 @@ extension DispatchTask {
             reply: try c.decodeIfPresent(TaskReply.self, forKey: .reply)
                 ?? legacy.decodeIfPresent([TaskReply].self, forKey: .replies)?.first,
             progressReplies: try c.decodeIfPresent([TaskReply].self, forKey: .progressReplies) ?? [],
-            steps: try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? [],
             awaitTurnAfter: try c.decodeIfPresent(Int.self, forKey: .awaitTurnAfter),
             replyReminded: try c.decodeIfPresent(Bool.self, forKey: .replyReminded) ?? false,
             errorMessage: try c.decodeIfPresent(String.self, forKey: .errorMessage)

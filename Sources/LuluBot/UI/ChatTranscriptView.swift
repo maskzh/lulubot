@@ -109,10 +109,7 @@ struct ChatTranscriptView: View {
                             case .reply(let task, let reply, let quote, let progressIndex):
                                 ReplyEntryView(
                                     reply: reply,
-                                    // 过程折叠只挂在最终回复上
-                                    steps: progressIndex == nil ? task.steps : [],
                                     isProgress: progressIndex != nil,
-                                    startedAt: task.createdAt,
                                     quote: quote,
                                     isLatest: entry.id == latestReplyId,
                                     language: L10n.resolved
@@ -412,10 +409,8 @@ private enum TranscriptEntry: Identifiable {
 /// 回复条目（完全不持有 AppState，Equatable 隔离实现打字/状态刷新零重排）
 private struct ReplyEntryView: View, Equatable {
     let reply: TaskReply
-    let steps: [TaskStep]
     /// progress 过程说明：不显示底部操作栏（拷贝与时间），连续几条更紧凑
     let isProgress: Bool
-    let startedAt: Date
     let quote: String?
     let isLatest: Bool
     let language: ResolvedLanguage
@@ -423,9 +418,6 @@ private struct ReplyEntryView: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             if let quote { ReplyQuoteLabel(quote: quote) }
-            if !steps.isEmpty {
-                TaskProcessDisclosure(steps: steps, startedAt: startedAt, finishedAt: reply.createdAt)
-            }
             CompletedReplyView(text: reply.text, date: reply.createdAt, isLatest: isLatest, showsActions: !isProgress, language: language)
                 .equatable()
         }
@@ -447,74 +439,6 @@ private struct ReplyQuoteLabel: View {
         }
         .foregroundStyle(.tertiary)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// 回复顶部的「过程」折叠：默认收起显示步数与用时，展开后按顺序列出 Agent 做过的动作
-private struct TaskProcessDisclosure: View {
-    let steps: [TaskStep]
-    let startedAt: Date
-    let finishedAt: Date
-
-    /// 折叠箭头占位宽度，展开后的竖线对齐到箭头中心
-    private static let chevronWidth: CGFloat = 10
-    /// 步骤列表左侧竖线宽度
-    private static let ruleWidth: CGFloat = 1
-
-    @State private var isExpanded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            Button {
-                withAnimation(DS.Motion.quick) { isExpanded.toggle() }
-            } label: {
-                HStack(spacing: DS.Spacing.sm) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: Self.chevronWidth)
-                    Text(L(
-                        "过程 · \(steps.count) 步 · 用时 \(Self.duration(finishedAt.timeIntervalSince(startedAt)))",
-                        "Process · \(steps.count) steps · \(Self.duration(finishedAt.timeIntervalSince(startedAt)))"
-                    ))
-                    .font(.caption)
-                }
-                .foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(isExpanded ? L("收起过程", "Collapse process") : L("展开过程", "Expand process"))
-
-            if isExpanded {
-                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                        Text(step.text)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .textSelection(.enabled)
-                    }
-                }
-                .padding(.vertical, DS.Spacing.xxs)
-                // 步骤文字与标题文字左对齐
-                .padding(.leading, Self.chevronWidth + DS.Spacing.sm)
-                .overlay(alignment: .leading) {
-                    Rectangle()
-                        .fill(.quaternary)
-                        .frame(width: Self.ruleWidth)
-                        .padding(.leading, (Self.chevronWidth - Self.ruleWidth) / 2)
-                }
-                .transition(.opacity)
-            }
-        }
-    }
-
-    /// 总用时：「42 秒」「3 分 5 秒」
-    private static func duration(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        let (m, sec) = (total / 60, total % 60)
-        if m == 0 { return L("\(sec) 秒", "\(sec)s") }
-        return sec == 0 ? L("\(m) 分", "\(m)m") : L("\(m) 分 \(sec) 秒", "\(m)m \(sec)s")
     }
 }
 

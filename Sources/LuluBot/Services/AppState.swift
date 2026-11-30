@@ -310,7 +310,6 @@ final class AppState {
                     let latest = self.activityBridge.load(botId: botId)
                     if self.botActivities[botId] != latest {
                         self.botActivities[botId] = latest
-                        self.recordProcessStep(botId: botId)
                     }
                     // 刚结束的工具文案保留到最短展示时长后，再刷新回「思考中」
                     if let latest, latest.kind == .thinking, latest.previousKind != nil {
@@ -640,7 +639,6 @@ final class AppState {
                     status.title = nil
                     let previousState = botStatuses[botId]?.state
                     if botStatuses[botId] != status { botStatuses[botId] = status }
-                    recordProcessStep(botId: botId)
                     settlePendingTasks(botId: botId, status: status)
                     if shouldNotifyTransition,
                        previousState != .blocked,
