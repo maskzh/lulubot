@@ -81,14 +81,21 @@ public enum LoginShell {
     /// 在登录 shell 中执行命令并返回输出（如查询 --version）
     public static func run(_ command: [String], timeout: TimeInterval) throws -> String {
         let wrapped = wrap(command)
-        return try ProcessRunner.run(executable: wrapped[0], arguments: Array(wrapped.dropFirst()), timeout: timeout)
+        return try ProcessRunner.run(executable: wrapped[0], arguments: probeArguments(wrapped[2]), timeout: timeout)
+    }
+
+    /// 探测与一次性查询用的 shell 参数：关闭作业控制（+m）。
+    /// MCP 进程继承了 Bot 终端作为控制终端，Process 又把子进程放进新进程组；开着作业控制的交互 zsh
+    /// 发现自己不在前台进程组会去读终端、被 SIGTTIN 挂起直到超时，命令就被误判为未安装
+    static func probeArguments(_ script: String) -> [String] {
+        ["+m", "-ilc", script]
     }
 
     /// 不走缓存的探测；environment 供测试指定 ZDOTDIR
     static func commandExists(_ name: String, shell: String, environment: [String: String]) -> Bool {
         guard !name.isEmpty else { return false }
         let script = "command -v \(quote(name, force: true)) >/dev/null 2>&1 && echo found"
-        let output = try? ProcessRunner.run(executable: shell, arguments: ["-ilc", script], timeout: probeTimeout, extraEnvironment: environment)
+        let output = try? ProcessRunner.run(executable: shell, arguments: probeArguments(script), timeout: probeTimeout, extraEnvironment: environment)
         return output?.split(whereSeparator: \.isNewline).contains("found") ?? false
     }
 

@@ -50,6 +50,12 @@ struct LoginShellTests {
         #expect(!LoginShell.commandExists("lulubot-no-such-agent", shell: "/bin/zsh", environment: env))
     }
 
+    @Test("探测用的登录 shell 关闭作业控制（+m）：MCP 进程带控制终端，Process 会把子进程放进新进程组，开着作业控制的交互 zsh 会被 SIGTTIN 挂起到超时")
+    func probeDisablesJobControl() {
+        let args = LoginShell.probeArguments("command -v x")
+        #expect(args == ["+m", "-ilc", "command -v x"])
+    }
+
     @Test("缓存为不可用后命令变得可用（如探测偶发超时）：isAvailable 仍读缓存，recheck 绕过缓存重新探测并更新缓存")
     func recheckBypassesNegativeCache() throws {
         let name = "lulubot-recheck-\(UUID().uuidString.prefix(8).lowercased())"
