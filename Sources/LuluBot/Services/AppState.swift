@@ -192,10 +192,10 @@ final class AppState {
             if reported.state == .offline {
                 working.message = L("启动 \(agent(for: bot)?.name ?? "Agent")", "Starting \(agent(for: bot)?.name ?? "Agent")")
             } else if let activity = freshActivity(for: bot.id, earliestPendingAt: pendingTasks.map(\.createdAt).min()) {
-                // 统一优先级（各 Agent 一致）：钩子上报的工具动作 > Agent 自报的 OSC 7501 说明 > 钩子的思考 / 理解阶段
+                // 统一优先级（各 Agent 一致）：钩子上报的工具动作 > Agent 自报的 OSC 7501 说明 > 钩子的思考阶段
                 _ = activityDisplayTick
                 let shown = activity.displayed()
-                let isToolAction = shown.kind != .thinking && shown.kind != .understanding
+                let isToolAction = shown.kind != .thinking
                 let hasOwnMessage = !(working.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                 if isToolAction || !hasOwnMessage {
                     working.message = shown.localizedMessage
