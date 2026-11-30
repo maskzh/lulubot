@@ -4,6 +4,44 @@ import Testing
 
 @Suite("编码子 Agent 编排（herdr-core）")
 struct SubagentTests {
+    @Test("标题连续变化时跳过状态刷新，状态事件和恢复快照仍触发刷新")
+    func titleChangesSkipRefresh() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fakeHC = root.appendingPathComponent("hc")
+        let script = """
+        #!/bin/sh
+        echo '{"terminals":[],"seq":0}'
+        for seq in 1 2 3 4 5 6 7; do
+          echo '{"method":"event","params":{"terminal":"t1c","type":"title","data":{"title":"working"},"seq":'"$seq"'}}'
+        done
+        echo '{"method":"event","params":{"terminal":"t1c","type":"status"}}'
+        echo '{"terminal":"sub-finish"}'
+        """
+        try script.write(to: fakeHC, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeHC.path)
+        let runtime = HerdrCoreRuntime(bundledHCPath: nil, hcCandidatePaths: [fakeHC.path])
+        let (events, continuation) = AsyncStream<String?>.makeStream()
+        let (titles, titleContinuation) = AsyncStream<String>.makeStream()
+        let subscription = runtime.followEvents(onEvent: { name in
+            continuation.yield(name)
+            if name == "sub-finish" {
+                continuation.finish()
+                titleContinuation.finish()
+            }
+        }, onTitle: { address, title in
+            titleContinuation.yield("\(address):\(title ?? "")")
+        })
+        let process = try #require(subscription)
+        process.waitUntilExit()
+        var targets: [String?] = []
+        for await target in events { targets.append(target) }
+        #expect(targets == [nil, "t1c", "sub-finish"])
+        var updates: [String] = []
+        for await title in titles { updates.append(title) }
+        #expect(updates == Array(repeating: "t1c:working", count: 7))
+    }
+
     private func makeTempDir() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("lulubot-sub-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
