@@ -77,7 +77,7 @@ struct BotInfoPopover: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    if let sessionTitle = runtimeStatus.title {
+                    if let sessionTitle = state.sessionTitles[bot.id] {
                         Text(sessionTitle)
                             .font(.caption2)
                             .foregroundStyle(.tertiary)

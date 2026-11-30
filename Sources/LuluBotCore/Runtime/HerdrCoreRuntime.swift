@@ -30,6 +30,7 @@ public enum RuntimeExecutionError: Error, LocalizedError {
 /// herdr-core 中由 Bot 启动的编码子 Agent 终端快照
 public struct SubagentTerminalInfo: Codable, Equatable, Sendable, Identifiable {
     public var id: String { name }
+    public var elapsed: SubagentElapsed?
     public var name: String
     public var address: String?
     public var agentId: String
@@ -366,6 +367,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     /// 订阅 LuluBot 终端的状态变化：每有一行事件就回调一次涉及的终端名（无法识别时为 nil）
     public func followEvents(
         onEvent: @escaping @Sendable (String?) -> Void,
+        onTitle: @escaping @Sendable (String, String?) -> Void = { _, _ in },
         onTermination: (@Sendable () -> Void)? = nil
     ) -> Process? {
         guard let hc = resolveHCBinary() else { return nil }
@@ -386,7 +388,16 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
                 return
             }
             for line in buffer.append(data) {
-                onEvent(Self.terminalName(inEvent: line))
+                let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
+                let payload = object["params"] as? [String: Any] ?? object
+                let terminal = Self.terminalName(inEvent: payload)
+                if payload["type"] as? String == "title", let terminal,
+                   let data = payload["data"] as? [String: Any] {
+                    let title = (data["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    onTitle(terminal, title?.isEmpty == false ? title : nil)
+                } else {
+                    onEvent(terminal)
+                }
             }
         }
         if let onTermination {
@@ -402,8 +413,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
 
     // MARK: - 解析
 
-    static func terminalName(inEvent line: String) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { return nil }
+    private static func terminalName(inEvent object: [String: Any]) -> String? {
         for key in ["name", "terminal"] {
             if let value = object[key] as? String { return value }
             if let nested = object[key] as? [String: Any], let name = nested["name"] as? String { return name }
@@ -423,6 +433,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
 
     private static func parseTerminalStatus(from record: [String: Any]) -> BotRuntimeStatus {
         var status = parseTerminalState(from: record)
+        status.address = record["address"] as? String
         status.buildId = (record["labels"] as? [String: Any])?[buildLabelKey] as? String
         return status
     }
