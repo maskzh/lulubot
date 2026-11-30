@@ -7,6 +7,7 @@ import SwiftUI
 /// 全局品牌色定义（克制的深青色）：仅用于主要 CTA、选中指示、品牌徽标、光标与用户消息轻底色，不污染中性玻璃控件
 enum BrandTheme {
     /// 品牌主色：鹿皮焦糖色（与应用图标底色同源，白字按钮上保持可读对比度）
+    /// 与 AppBundle/Assets.xcassets 的 AccentColor（App 强调色，系统焦点环等用它）取值一致，改动时两处同步
     static let accent = Color(red: 0.69, green: 0.42, blue: 0.19)
     nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
 
@@ -312,26 +313,6 @@ struct ShortcutKeycap: View {
 }
 
 extension View {
-    /// 品牌输入框外观（配合 `.textFieldStyle(.plain)`）：系统 `.roundedBorder` 是 AppKit 输入框，聚焦后会自画蓝色聚焦环，
-    /// 因此由这里统一绘制底色、细边框与品牌色聚焦描边，插入光标同为品牌色
-    func brandTextFieldChrome(isFocused: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-        return self
-            .tint(BrandTheme.accent)
-            .padding(.horizontal, DS.Spacing.sm)
-            .padding(.vertical, DS.Spacing.xs)
-            .background(.background, in: shape)
-            .overlay { shape.strokeBorder(DS.Stroke.controlBorder, lineWidth: DS.Stroke.hairline) }
-            .overlay {
-                if isFocused {
-                    RoundedRectangle(cornerRadius: DS.Radius.xs + DS.Stroke.dropRing, style: .continuous)
-                        .strokeBorder(BrandTheme.focusRing, lineWidth: DS.Stroke.dropRing)
-                        .padding(-DS.Stroke.dropRing)
-                        .allowsHitTesting(false)
-                }
-            }
-    }
-
     /// 统一浮动菜单项行背景与热区（同心 10pt 圆角 + 轻半透明中性/警示高亮）
     func popoverRowSurface(isSelected: Bool, isDestructive: Bool = false) -> some View {
         let fill: AnyShapeStyle = isSelected

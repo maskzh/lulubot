@@ -45,6 +45,8 @@
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAccentColorName</key>
+	<string>AccentColor</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>LuluBot communicates with Terminal and Notes to open sessions and manage notes on your behalf.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
