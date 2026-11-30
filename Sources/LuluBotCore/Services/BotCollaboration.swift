@@ -190,6 +190,21 @@ public struct BotCollaboration: Sendable {
         return "已送达用户，任务已完成。不需要再次调用 reply。"
     }
 
+    /// 任务进行中发一条过程说明：原样显示为一条回复，任务照常进行（不通知、不转交其他 Bot）
+    public func progress(taskId: String, text: String) async throws -> String {
+        guard let task = store.loadTasks().first(where: { $0.id == taskId }) else {
+            throw Failure.invalid("没有找到任务 \(taskId)")
+        }
+        guard task.botId == caller.id else { throw Failure.invalid("任务 \(taskId) 不属于你") }
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { throw Failure.invalid("内容不能为空") }
+        guard try store.appendProgress(toTask: taskId, text: body) else {
+            throw Failure.invalid("任务 \(taskId) 已结束（已 reply 或已停止），progress 不会再显示")
+        }
+        BotStore.postChanged()
+        return "已显示给用户。最终 reply 中不要重复已说过的内容。"
+    }
+
     /// 补充回答作为新消息投递给发起方（与首次回复的转交一致：不带 fromBotId，发起方的回复面向用户）
     private func forwardSupplement(_ body: String, to requester: Bot) async throws {
         var task = try store.writeInboxBundle(

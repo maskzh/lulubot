@@ -330,6 +330,17 @@ public final class BotStore: @unchecked Sendable {
         return didSet
     }
 
+    /// 追加一条 progress 过程说明（任务已回复或已结束时不追加，返回 false）
+    public func appendProgress(toTask taskId: String, text: String) throws -> Bool {
+        var didAppend = false
+        try updateTask(id: taskId) { task in
+            guard task.reply == nil, task.status.isPending else { return }
+            task.progressReplies.append(TaskReply(text: text))
+            didAppend = true
+        }
+        return didAppend
+    }
+
     /// 追加一步过程动作（与上一步相同时不重复记录，超出上限丢弃最早的）
     public func appendStep(toTask taskId: String, text: String) throws {
         try updateTask(id: taskId) { task in
