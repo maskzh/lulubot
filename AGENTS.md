@@ -53,6 +53,20 @@
    - 通知属于 LuluBot 应用级原生能力（`AppNotificationService`），权限统一收口在「系统权限」，不向 Bot MCP 暴露 `system_notify`。
 7. **当前 Bot 快捷键家族（固定最大公约数，不开放自定义）**
    - `⌥⌘O`：在新窗口 / 主窗口中打开；`⌥⌘T`：在终端中打开会话；`⌥⌘R`：在访达中显示目录；`⌥⌘N`：开启新话题；`⌥⌘P`：独立窗口置于最前 / 取消置顶；`⌘K`：更多菜单；`⌘U`：添加菜单；`⌘/`：快捷键一览；`⌘,`：应用设置；`⌘L`：聚焦输入框；`⌘.`：停止当前回复。
+8. **交互状态规范（悬停 / 按下 / 禁用 / 焦点 / 选中）**
+   - 基准：侧栏底部「快捷键 / 应用设置」按钮。悬停浅底统一 `DS.Surface.hoverFill`（= `subtleTintFill`，系统分级样式，深浅色自适应；只在 SwiftUI 里用，不要转成 `CGColor` 塞进 CALayer），过渡 `DS.Motion.hover`（0.12s 淡入淡出）。共享入口在 `DesignSystem.swift`，新增可点击元素按类套用，禁止内联 `@State isHovering` 重写。
+   - 通用：按下、禁用沿用 `.buttonStyle(.plain)` / 系统样式自带表现（禁用时不显示悬停）；键盘焦点用系统焦点环（品牌色，见第 1 条）；光标保持箭头，只有链接类（消息里可打开的微胶囊）用 `.pointerStyle(.link)`。
+
+   | 类别 | 示例 | 悬停 | 选中 | 共享入口 |
+   | --- | --- | --- | --- | --- |
+   | 图标按钮 | 侧栏快捷键 / 设置、卡片与面板的终端 / 停止 / 拷贝、文件卡片「在访达中显示」、独立窗口顶栏置顶 / 更多 | 圆形浅底 + 前景 secondary→primary（标签显式前景色优先）；标签须有固定方形热区（22–36pt） | — | `.hoverIconButton()` |
+   | 文字按钮 / 行内小图标 | 「查看终端内容」「过程 · N 步」折叠、「不回答」、重试、代码块复制、无固定热区的小图标（Bot 信息浮层、快捷键槽位清除、弹窗关闭） | 只提亮前景 secondary→primary，不加底 | — | `.hoverTextButton()` |
+   | 可点击整行 / 胶囊 / 标签 / 头像 | 问卷选项行（`DS.Radius.sm`）、引导页 Agent 行、设置分页标签（`Capsule`）、Bot 间消息胶囊、「加载更早消息」、侧栏 Bot 头像（`Circle`） | 按元素自身形状铺浅底，不改前景 | 选中用各自既有样式（`selectionFill` / `tabPillFill` / 品牌色外环），选中时不叠加悬停底 | `.hoverRow(in:isSelected:)` |
+   | 浮动菜单行 | 新建 Bot、`⌘K`、`+`、`@` 菜单 | 悬停即移动高亮（与键盘选中同一态） | `DS.Surface.selectionFill` | `.popoverRowSurface(...)` + `PopoverEventMonitor` |
+   | Liquid Glass 按钮 | 侧栏 `+`、输入框 `+` / 停止、顶栏 Bot 胶囊、回到底部、权限警示 | 交给 `.glassEffect(.regular.interactive())` 系统反馈，不再叠加 | — | — |
+   | 媒体 / 文件卡片 | 图片、视频、文件、音频卡片 | 描边 `DS.Stroke.hoverBorder`，按需浮现操作图标 | — | `.hairlineBorder(color:)` |
+   | 链接 | 已发送气泡里的附件 / 链接微胶囊 | 底色加深 + 链接光标 | — | `.pointerStyle(.link)` |
+   | 系统控件 | 默认 / bordered 按钮、`Menu`、`Toggle`、`Picker`、菜单栏菜单 | 系统自带，不改 | 系统自带 | — |
 
 ---
 
