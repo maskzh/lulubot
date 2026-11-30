@@ -21,9 +21,14 @@ cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/LuluBotApp"
 cp "${BIN_DIR}/lulubot-mcp" "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
 cp "${ROOT_DIR}/AppBundle/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 cp "${ROOT_DIR}/AppBundle/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
-# 本地化资源（让 Finder / Dock / Spotlight / 权限面板在中文系统显示「鹿鹿」、英文系统显示「Lulu」）
+# 本地化资源（让 Finder / Dock / Spotlight / 权限面板在中文系统显示「鹿鹿」、英文系统显示「LuluBot」）
 cp -R "${ROOT_DIR}/AppBundle/Localization/zh-Hans.lproj" "${APP_BUNDLE}/Contents/Resources/"
 cp -R "${ROOT_DIR}/AppBundle/Localization/en.lproj" "${APP_BUNDLE}/Contents/Resources/"
+# App 强调色（Info.plist 的 NSAccentColorName）：系统强调色为「多色」时，焦点环、开关、默认按钮等系统绘制的控件统一用品牌色，
+# 否则开启键盘导航后到处是系统蓝色聚焦环。需要 Xcode 的 actool
+xcrun actool "${ROOT_DIR}/AppBundle/Assets.xcassets" --compile "${APP_BUNDLE}/Contents/Resources" \
+  --platform macosx --minimum-deployment-target 26.0 --output-format human-readable-text \
+  --output-partial-info-plist "$(mktemp)" > /dev/null
 
 # 内置 herdr-core：保留 Herdr 官方签名，许可证随包附带
 HC_DIR="$("${ROOT_DIR}/scripts/fetch-herdr-core.sh")"

@@ -7,6 +7,7 @@ import SwiftUI
 /// 全局品牌色定义（克制的深青色）：仅用于主要 CTA、选中指示、品牌徽标、光标与用户消息轻底色，不污染中性玻璃控件
 enum BrandTheme {
     /// 品牌主色：鹿皮焦糖色（与应用图标底色同源，白字按钮上保持可读对比度）
+    /// 与 AppBundle/Assets.xcassets 的 AccentColor（App 强调色，系统焦点环等用它）取值一致，改动时两处同步
     static let accent = Color(red: 0.69, green: 0.42, blue: 0.19)
     nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
 
