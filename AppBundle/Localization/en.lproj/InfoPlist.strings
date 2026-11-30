@@ -1,6 +1,6 @@
-"CFBundleDisplayName" = "Lulu";
-"CFBundleName" = "Lulu";
-"NSAppleEventsUsageDescription" = "Lulu communicates with Terminal and Notes to open sessions and manage notes on your behalf.";
-"NSCalendarsFullAccessUsageDescription" = "Lulu accesses Calendar so your Bots can inspect and create calendar events.";
-"NSRemindersFullAccessUsageDescription" = "Lulu accesses Reminders so your Bots can view, create, and complete reminders.";
-"NSScreenCaptureUsageDescription" = "Lulu needs Screen Recording permission to capture selected regions for your Bots.";
+"CFBundleDisplayName" = "LuluBot";
+"CFBundleName" = "LuluBot";
+"NSAppleEventsUsageDescription" = "LuluBot communicates with Terminal and Notes to open sessions and manage notes on your behalf.";
+"NSCalendarsFullAccessUsageDescription" = "LuluBot accesses Calendar so your Bots can inspect and create calendar events.";
+"NSRemindersFullAccessUsageDescription" = "LuluBot accesses Reminders so your Bots can view, create, and complete reminders.";
+"NSScreenCaptureUsageDescription" = "LuluBot needs Screen Recording permission to capture selected regions for your Bots.";
