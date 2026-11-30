@@ -337,12 +337,15 @@ struct AgentIntegrationTests {
             #expect(output.contains("boot --quiet"))
             #expect(output.contains("--namespace \(bot.memoryNamespace)"))
             #expect(output.contains("--db \(memory.database.path)"))
+            // 再召回所有 Bot 共享的记忆
+            #expect(output.contains("--namespace \(MemoryBootHook.sharedNamespace) --limit \(MemoryBootHook.sharedRecallLimit)"))
 
             let text = try String(contentsOf: ws.appendingPathComponent(instructions), encoding: .utf8)
             #expect(text.contains("使用 memory 来管理记忆"))
             // 角色设定与记忆的界限
             #expect(text.contains("角色设定"))
             #expect(text.contains("拿不准时写记忆"))
+            #expect(text.contains("`\(MemoryBootHook.sharedNamespace)`"))
         }
 
         // agy：SessionStart 写在工作区插件 hooks.json，输出 JSON（injectSteps 系统消息）；任何情况都输出合法 JSON
@@ -357,6 +360,7 @@ struct AgentIntegrationTests {
         let injected = try JSONSerialization.jsonObject(with: Data(agyOutput.utf8)) as? [String: Any]
         let message = (((injected?["injectSteps"] as? [[String: Any]])?.first?["systemMessage"] as? [String: Any])?["systemMessage"] as? String) ?? ""
         #expect(message.contains("--namespace \(agyBot.memoryNamespace)"))
+        #expect(message.contains("--namespace \(MemoryBootHook.sharedNamespace)"))
         let agyEmpty = try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: agyWs).path, arguments: ["agy"], timeout: 5)
         #expect(!agyEmpty.isEmpty)
         try WorkspaceProvisioner.prepareWorkspace(
@@ -377,6 +381,24 @@ struct AgentIntegrationTests {
             sharedMCPs: [], sharedSkillsDir: root, memory: memory
         )
         #expect(try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: fallbackWs).path, arguments: [], timeout: 5).isEmpty)
+
+        // 本 Bot 无记忆（回退被丢弃）但共享记忆有内容：只输出共享记忆
+        let sharedFake = root.appendingPathComponent("shared-memory")
+        try """
+        #!/bin/sh
+        case "$*" in
+          *"--namespace \(MemoryBootHook.sharedNamespace) "*) echo '- shared memory' ;;
+          *) echo '#   namespace:  global (fallback: loaded 1 memory from global Long tier)'; echo '- other bot memory' ;;
+        esac
+
+        """.write(to: sharedFake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sharedFake.path)
+        try WorkspaceProvisioner.prepareWorkspace(
+            for: fallbackBot, agent: .claudeCode, helpers: LuluBotHelpers(mcpPath: helpers.mcpPath, memoryPath: sharedFake.path),
+            sharedMCPs: [], sharedSkillsDir: root, memory: memory
+        )
+        let sharedOnly = try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: fallbackWs).path, arguments: [], timeout: 5)
+        #expect(sharedOnly.trimmingCharacters(in: .whitespacesAndNewlines) == "- shared memory")
 
         // 记忆库还不存在（从未写过记忆）：不调用 boot（它会输出一段警告头）
         let noDbWs = root.appendingPathComponent("ws-nodb")
