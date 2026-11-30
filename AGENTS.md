@@ -65,6 +65,7 @@
    - App 升级后 herdr 里的会话不会自己重启（会话里的 `lulubot-mcp` 仍是旧代码）：终端启动时打上 `lulubot_build` 标签（`LuluBotHelpers.buildId`），投递前发现标签不一致且 Agent 空闲时，以恢复会话方式换成新版本；忙时先沿用。持久化模型新增字段一律可缺省解码，保证新旧版本混跑时互相读得懂。
 2. **任务与回复机制**
    - **一个任务一个回复**：一条用户消息 + 回复前的补充（插话，`followUps`，沿用同一 task_id 投递并标「补充」）+ Agent 的一次 `reply`。用户发起、尚未回复的任务进行中再发消息一律并入该任务；其他 Bot 的 `send_message` 始终独立成任务。同一任务再次 `reply` 正常返回「已回复过」，不覆盖。
+   - **Bot 间消息**：其他 Bot 的请求与转交回来的回复都记录 `senderBotId`，对话里显示为居中的单行胶囊（点按浮层看全文），正文不再加「来自」前缀；全程由 Agent 自行处理，不需要人介入。
    - 过程不走回复：任务进行中 App 把 Agent 的实时动作（钩子上报的工具动作、herdr 前台命令）记为 `steps`，回复顶部折叠展示。
    - 任务结束：收到 `reply` 即完成。没有回复时由 **herdr 的 turn** 兜底：投递时记录 `hc send` 返回的 turn 为基线（`awaitTurnAfter`），turn 超过基线且空闲持续 `DispatchTask.turnSettleSeconds` 即本轮结束——有回复则完成，无回复则提醒 Agent 一次（`replyReminded`），仍无回复才失败。Agent 上报 `error`（如用量耗尽）直接失败并展示原话。
    - `reply` 由 MCP 进程在 `BotStore` 跨进程锁内追加到任务记录；App 侧修改任务一律走 `store.updateTask(id:)`，禁止拿旧副本整条写回覆盖。
@@ -72,6 +73,7 @@
    - `ExternalAgent.subagentLaunchCommand(cwd:)` 启动子 Agent 时**严禁**向目标 Git 仓库写入 `.mcp.json`、`CLAUDE.md`、`AGENTS.md` 或 `.agents/`，且必须剥离主 Bot 的 `--session-id` / `--resume` 参数。
 4. **重置上下文与身份隔离**
    - 外部 Agent 会话使用 `bot.effectiveSessionId`（重置上下文时轮换 `bot.sessionId` 为新 UUID 并将 `hasConversation = false`），而 MCP 身份与记忆命名空间始终绑定 `bot.id` 与 `bot.memoryNamespace`，确保重置上下文不丢长期记忆与聊天记录。
+   - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；鹿鹿不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。
 5. **高性能渲染**
    - 历史消息轮次通过 `CompletedTurnView` / `CompletedReplyView` / `UserMessageView` 实现 `Equatable` 隔离；Markdown 块、回复附件引用、头像与文件图标/属性均走内存缓存，视图 `body` 热路径（滚动、打字、悬停）禁止磁盘 I/O。
 

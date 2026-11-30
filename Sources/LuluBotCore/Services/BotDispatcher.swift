@@ -63,7 +63,7 @@ public struct BotDispatcher: Sendable {
         try prepareWorkspace(for: bot)
         try await runtime.ensureSession(
             for: bot,
-            command: agent.launchCommand(for: bot, helpers: helpers),
+            command: LoginShell.wrap(agent.launchCommand(for: bot, helpers: helpers)),
             trustPrompt: agent.startupTrustPrompt,
             buildId: helpers.buildId
         )
@@ -73,7 +73,7 @@ public struct BotDispatcher: Sendable {
             fresh.hasConversation = false
             try await runtime.ensureSession(
                 for: fresh,
-                command: agent.launchCommand(for: fresh, helpers: helpers),
+                command: LoginShell.wrap(agent.launchCommand(for: fresh, helpers: helpers)),
                 trustPrompt: agent.startupTrustPrompt,
                 buildId: helpers.buildId
             )

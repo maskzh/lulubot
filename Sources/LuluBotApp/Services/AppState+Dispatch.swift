@@ -307,7 +307,8 @@ extension AppState {
             let forwarded = try store.writeInboxBundle(
                 for: requester,
                 prompt: "[来自 Bot \(task.botName) 的回复] \(summary)",
-                displayPrompt: "「\(task.botName)」回复：\(summary)",
+                displayPrompt: summary,
+                senderBotId: task.botId,
                 context: ContextEnvelope()
             )
             deliver(task: forwarded, to: requester)

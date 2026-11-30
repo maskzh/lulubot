@@ -34,24 +34,11 @@ struct LuluBotCoreTests {
         #expect(discovered.contains(BotStore.builtinInboxSkillName))
     }
 
-    @Test("@ 技能：Claude Code Bot 的用户技能取自其配置目录（可配置）下的 skills，而不是 ~/.agents/skills")
-    func claudeUserSkillsFromConfigDir() throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = BotStore(rootURL: root)
-        try store.bootstrap()
-        let configDir = root.appendingPathComponent("claude-cfg")
-        try FileManager.default.createDirectory(at: configDir.appendingPathComponent("skills/review-pr"), withIntermediateDirectories: true)
-        var claude = ExternalAgent.claudeCode
-        claude.configDir = configDir.path
-        try store.saveAgents([claude])
-        let bot = Bot(name: "C", agentId: claude.id, workspacePath: root.appendingPathComponent("bots/c").path)
-
-        let discovered = store.discoverAvailableSkills(for: bot)
-        #expect(discovered.contains("review-pr"))
-        #expect(discovered.contains(BotStore.builtinInboxSkillName))
-        #expect(BotStore.userSkillsDir(for: claude).path == configDir.appendingPathComponent("skills").path)
+    @Test("@ 技能：Claude Code Bot 的用户技能取自 ~/.claude/skills，其余 Agent 取自 ~/.agents/skills")
+    func userSkillsDirectories() {
+        #expect(BotStore.userSkillsDir(for: .claudeCode).path.hasSuffix("/.claude/skills"))
         #expect(BotStore.userSkillsDir(for: .agy).path.hasSuffix("/.agents/skills"))
+        #expect(BotStore.userSkillsDir(for: nil).path.hasSuffix("/.agents/skills"))
     }
 
     @Test("ContextEnvelope 直接表达有效载荷与清理动作")

@@ -107,6 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case "chat": self.toggleQuickEntry(forceShow: true)
                     case "quit": NSApp.terminate(nil)
                     case "quit-completely": self.quitCompletely()
+                    // 验收深色 / 浅色外观（不改系统设置）
+                    case "appearance-dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+                    case "appearance-light": NSApp.appearance = NSAppearance(named: .aqua)
                     case "more":
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.moreMenuToggleRevision += 1

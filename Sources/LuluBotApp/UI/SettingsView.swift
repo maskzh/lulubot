@@ -379,7 +379,26 @@ private struct NotificationPermissionRow: View {
 
 // MARK: - 外部 Agent
 
-/// 外部 Agent：入口命令、恢复命令、配置目录与接入方式都可覆盖；状态完全来自 herdr
+/// 表单内右对齐输入框：占位提示自己画在输入框下层（系统占位文字在右对齐输入框聚焦后会右移、被截断）
+private struct PromptedTextField: View {
+    let title: String
+    @Binding var text: String
+    let prompt: String
+
+    var body: some View {
+        TextField(title, text: $text)
+            .overlay(alignment: .trailing) {
+                if text.isEmpty {
+                    Text(prompt)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+/// 外部 Agent：入口命令、恢复命令与接入方式都可覆盖；状态完全来自 herdr
 private struct ExternalAgentsForm: View {
     @Bindable var state: AppState
 
@@ -415,7 +434,6 @@ private struct ExternalAgentSection: View {
     @State private var name = ""
     @State private var command = ""
     @State private var resumeCommand = ""
-    @State private var configDir = ""
     @State private var version: String?
 
     private var builtinDefault: ExternalAgent? {
@@ -428,11 +446,9 @@ private struct ExternalAgentSection: View {
                 TextField(L("名称", "Name"), text: $name)
                     .onSubmit(save)
             }
-            TextField(L("启动命令", "Launch Command"), text: $command, prompt: Text(L("例如 claude --permission-mode auto", "e.g. claude --permission-mode auto")))
+            PromptedTextField(title: L("启动命令", "Launch Command"), text: $command, prompt: L("例如 claude --permission-mode auto", "e.g. claude --permission-mode auto"))
                 .onSubmit(save)
-            TextField(L("恢复命令", "Resume Command"), text: $resumeCommand, prompt: Text(L("留空则沿用启动命令", "Leave empty to reuse launch command")))
-                .onSubmit(save)
-            TextField(L("配置目录", "Config Directory"), text: $configDir, prompt: Text(defaultConfigDirHint))
+            PromptedTextField(title: L("恢复命令", "Resume Command"), text: $resumeCommand, prompt: L("留空则沿用启动命令", "Leave empty to reuse launch command"))
                 .onSubmit(save)
             if !agent.isBuiltin {
                 Picker(L("接入方式", "Integration"), selection: Binding(
@@ -467,7 +483,7 @@ private struct ExternalAgentSection: View {
                     .foregroundStyle(agent.isInstalled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
             }
         } footer: {
-            Text(L("命令中的 {bot_id} 会替换为 Bot 会话 ID；配置目录留空则使用默认路径。", "{bot_id} is replaced with the Bot session ID; leave config directory empty for default."))
+            Text(L("命令中的 {bot_id} 会替换为 Bot 会话 ID；命令在你的登录 shell 中运行，可使用 alias 与函数。", "{bot_id} is replaced with the Bot session ID; commands run in your login shell, so aliases and functions work."))
         }
         .onAppear(perform: load)
         .onChange(of: agent) { load() }
@@ -478,19 +494,10 @@ private struct ExternalAgentSection: View {
         .onDisappear(perform: save)
     }
 
-    private var defaultConfigDirHint: String {
-        switch agent.integration {
-        case .claudeCode: return "~/.claude"
-        case .codex: return "~/.codex"
-        case .agy: return "~/.gemini"
-        }
-    }
-
     private func load() {
         name = agent.name
         command = agent.command.joined(separator: " ")
         resumeCommand = agent.resumeCommand?.joined(separator: " ") ?? ""
-        configDir = agent.configDir ?? ""
     }
 
     private func save() {
@@ -501,8 +508,6 @@ private struct ExternalAgentSection: View {
         if !argv.isEmpty { updated.command = argv }
         let resume = Self.split(resumeCommand)
         updated.resumeCommand = resume.isEmpty ? nil : resume
-        let dir = configDir.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.configDir = dir.isEmpty ? nil : dir
         guard updated != agent else { return }
         state.updateAgent(updated)
     }

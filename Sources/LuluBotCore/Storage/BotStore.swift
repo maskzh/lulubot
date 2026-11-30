@@ -227,12 +227,11 @@ public final class BotStore: @unchecked Sendable {
         listSubdirectories(in: sharedSkillsDirURL)
     }
 
-    /// 用户级 Skills 目录：Claude Code 读取其配置目录（可配置，默认 ~/.claude）下的 skills，其余 Agent 读取 ~/.agents/skills
+    /// 用户级 Skills 目录：Claude Code 读取 ~/.claude/skills，其余 Agent 读取 ~/.agents/skills
     public static func userSkillsDir(for agent: ExternalAgent?) -> URL {
-        if let agent, agent.integration == .claudeCode {
-            return URL(fileURLWithPath: agent.resolvedConfigDir, isDirectory: true).appendingPathComponent("skills", isDirectory: true)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agents/skills", isDirectory: true)
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let relative = agent?.integration == .claudeCode ? ".claude/skills" : ".agents/skills"
+        return home.appendingPathComponent(relative, isDirectory: true)
     }
 
     /// 聚合用户级、LuluBot 共享与当前 Bot 工作区下的可用 Skills（只列出该 Bot 的 Agent 实际能加载的目录）
@@ -273,6 +272,7 @@ public final class BotStore: @unchecked Sendable {
         displayPrompt: String? = nil,
         segments: [MessageSegment]? = nil,
         fromBotId: String? = nil,
+        senderBotId: String? = nil,
         context: ContextEnvelope
     ) throws -> DispatchTask {
         let taskId = DispatchTask.makeTaskId()
@@ -285,6 +285,7 @@ public final class BotStore: @unchecked Sendable {
             displayPrompt: displayPrompt,
             segments: persistedSegments,
             fromBotId: fromBotId,
+            senderBotId: senderBotId,
             inboxDirPath: inboxDir.path,
             status: .queued
         )
