@@ -248,8 +248,9 @@ public final class BotStore: @unchecked Sendable {
     }
 
     private func listSubdirectories(in directory: URL) -> [String] {
+        // 根目录本身可能是（多层）软链，不先解析会枚举失败而返回空
         guard let items = try? fileManager.contentsOfDirectory(
-            at: directory,
+            at: directory.resolvingSymlinksInPath(),
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
         ) else {
