@@ -161,6 +161,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         if let bot = self.appState.bots.first(where: { $0.name == name }) ?? self.appState.selectedBot {
                             self.openBotWindow(bot)
                         }
+                    // 验收键盘导航：向当前 key 窗口投递 Tab / Shift-Tab（无需辅助功能权限）
+                    case "tab", "backtab":
+                        guard let window = NSApp.keyWindow else { break }
+                        for down in [true, false] {
+                            if let event = NSEvent.keyEvent(
+                                with: down ? .keyDown : .keyUp, location: .zero,
+                                modifierFlags: route == "tab" ? [] : .shift, timestamp: ProcessInfo.processInfo.systemUptime,
+                                windowNumber: window.windowNumber, context: nil,
+                                characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48
+                            ) { NSApp.sendEvent(event) }
+                        }
                     case let r where r.hasPrefix("snapshot-"):
                         Self.snapshotVisibleWindows(tag: String(r.dropFirst(9)))
                     default: break
