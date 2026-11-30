@@ -2,11 +2,11 @@ import Foundation
 
 /// Agent 的接入方式：决定 LuluBot MCP 注入位置、目录信任方式与配置目录环境变量
 public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifiable {
-    /// 工作区 `.mcp.json`；信任写入 `<配置目录>/.claude.json`
+    /// 工作区 `.mcp.json`；目录信任由运行时在启动时代为确认（不写用户配置）
     case claudeCode
     /// MCP 与信任都通过启动参数 `-c` 传入（Codex 不读取工作区内的 MCP 配置）
     case codex
-    /// 插件 `<配置目录>/config/plugins/lulubot`；信任通过 `--settings` 传入（不落盘）
+    /// 插件 `<工作区>/.agents/plugins/lulubot`；信任通过 `--settings` 传入（不落盘）
     case agy
 
     public var id: String { rawValue }
@@ -16,15 +16,6 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
         case .claudeCode: return L("Claude Code 兼容", "Claude Code Compatible")
         case .codex: return L("Codex 兼容", "Codex Compatible")
         case .agy: return L("Antigravity 兼容", "Antigravity Compatible")
-        }
-    }
-
-    /// 指向非默认配置目录时设置的环境变量
-    var configDirEnvName: String? {
-        switch self {
-        case .claudeCode: return "CLAUDE_CONFIG_DIR"
-        case .codex: return "CODEX_HOME"
-        case .agy: return nil
         }
     }
 
@@ -46,8 +37,6 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
     public var command: [String]
     /// 已有对话时的恢复命令；为空时沿用启动命令
     public var resumeCommand: [String]?
-    /// Agent 自己的配置目录（支持 ~）；为空表示使用 Agent 的默认位置
-    public var configDir: String?
     public var integration: AgentIntegration
     public var isBuiltin: Bool
 
@@ -56,7 +45,6 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         name: String,
         command: [String],
         resumeCommand: [String]? = nil,
-        configDir: String? = nil,
         integration: AgentIntegration,
         isBuiltin: Bool = false
     ) {
@@ -64,7 +52,6 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         self.name = name
         self.command = command
         self.resumeCommand = resumeCommand
-        self.configDir = configDir
         self.integration = integration
         self.isBuiltin = isBuiltin
     }
@@ -75,49 +62,27 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         ProcessRunner.findExecutable((executableName as NSString).expandingTildeInPath)
     }
 
-    public var isInstalled: Bool { executablePath != nil }
-
-    /// 实际生效的配置目录：设置中指定 > App 环境变量（如 CLAUDE_CONFIG_DIR）> nil（Agent 默认位置）
-    public func effectiveConfigDir(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
-        if let configDir, !configDir.trimmingCharacters(in: .whitespaces).isEmpty {
-            return (configDir as NSString).expandingTildeInPath
-        }
-        if let name = integration.configDirEnvName, let value = environment[name], !value.isEmpty {
-            return (value as NSString).expandingTildeInPath
-        }
-        return nil
-    }
-
-    /// 展开 ~ 后的配置目录；未配置时为该接入方式的默认目录
-    public var resolvedConfigDir: String {
-        if let dir = effectiveConfigDir() { return dir }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        switch integration {
-        case .claudeCode: return "\(home)/.claude"
-        case .codex: return "\(home)/.codex"
-        case .agy: return "\(home)/.gemini"
-        }
-    }
+    /// PATH 里有可执行文件，或是登录 shell 里的 alias / 函数
+    public var isInstalled: Bool { executablePath != nil || LoginShell.isAvailable(executableName) }
 
     /// 本机安装的版本号（--version 第一行）
     public func installedVersion() -> String? {
-        guard let path = executablePath,
-              let output = try? ProcessRunner.run(executable: path, arguments: ["--version"], timeout: 5) else {
-            return nil
+        let output: String?
+        if let path = executablePath {
+            output = try? ProcessRunner.run(executable: path, arguments: ["--version"], timeout: 5)
+        } else {
+            output = try? LoginShell.run([executableName, "--version"], timeout: LoginShell.probeTimeout)
         }
+        guard let output else { return nil }
         return output.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) }
     }
 
-    /// 为 Bot 生成启动命令：选择启动/恢复模板 → 解析入口命令 → 追加信任与 MCP 参数 → 必要时用 env 指定配置目录
-    public func launchCommand(
-        for bot: Bot,
-        helpers: LuluBotHelpers,
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> [String] {
+    /// 为 Bot 生成启动命令：选择启动/恢复模板 → 替换 {bot_id} → 追加信任与 MCP 参数 → 用 env 带上会话环境变量。
+    /// 配置目录等 Agent 自身的环境由用户 shell 决定（见 LoginShell），这里不干预
+    public func launchCommand(for bot: Bot, helpers: LuluBotHelpers) -> [String] {
         let template = bot.hasConversation ? (resumeCommand ?? command) : command
         var argv = template.map { $0.replacingOccurrences(of: "{bot_id}", with: bot.effectiveSessionId) }
         guard !argv.isEmpty else { return [] }
-        if let path = executablePath { argv[0] = path }
         argv += trustArguments(workspace: bot.workspacePath)
         if integration == .codex {
             argv += Self.codexMCPArguments(helpers.mcpServers(botId: bot.id))
@@ -133,33 +98,17 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         case .claudeCode: extraEnv.append("MCP_TOOL_TIMEOUT=\(timeoutSeconds * 1000)")
         case .agy: break
         }
-
-        // 显式指定配置目录：herdr 终端会继承启动守护进程者的环境，不指定时 Agent 读到的目录可能与 LuluBot 写入的不同
-        guard let envName = integration.configDirEnvName else { return ["/usr/bin/env"] + extraEnv + argv }
-        if let dir = effectiveConfigDir(environment: environment) {
-            return ["/usr/bin/env", "\(envName)=\(dir)"] + extraEnv + argv
-        }
-        return ["/usr/bin/env", "-u", envName] + extraEnv + argv
+        return ["/usr/bin/env"] + extraEnv + argv
     }
 
     /// Bot 终端前无人值守，只对 Bot 会话生效：git 需要凭据时直接失败、不打开编辑器，避免命令卡在等待输入
     static let nonInteractiveEnvironment = ["GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true"]
 
-    /// 为编码子 Agent 生成启动命令：不污染目标仓库配置（不写 .mcp.json / CLAUDE.md / 插件），去掉主 Bot 会话绑定参数，仅追加目录信任与配置目录环境变量
-    public func subagentLaunchCommand(
-        cwd: String,
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> [String] {
-        var argv = Self.stripSessionBindingArguments(from: command)
+    /// 为编码子 Agent 生成启动命令：不污染目标仓库配置（不写 .mcp.json / CLAUDE.md / 插件），去掉主 Bot 会话绑定参数，仅追加目录信任
+    public func subagentLaunchCommand(cwd: String) -> [String] {
+        let argv = Self.stripSessionBindingArguments(from: command)
         guard !argv.isEmpty else { return [] }
-        if let path = executablePath { argv[0] = path }
-        argv += subagentTrustArguments(workspace: cwd)
-
-        guard let envName = integration.configDirEnvName else { return argv }
-        if let dir = effectiveConfigDir(environment: environment) {
-            return ["/usr/bin/env", "\(envName)=\(dir)"] + argv
-        }
-        return ["/usr/bin/env", "-u", envName] + argv
+        return argv + subagentTrustArguments(workspace: cwd)
     }
 
     /// 去除命令模板中绑定主 Bot 会话的 `--session-id {bot_id}` / `--resume {bot_id}` 参数，避免子 Agent 与主 Bot 抢占同一会话

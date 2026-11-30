@@ -53,9 +53,8 @@ struct QuickEntryView: View {
                 onOpenSettings: onOpenSettings
             )
             .frame(width: Self.railWidth)
-
-            Divider()
-                .ignoresSafeArea(.container, edges: .top)
+            // 与 macOS 27 系统应用一致：侧栏铺满整高、用系统侧栏材质（浅色 / 深色自动适配），靠底色与内容区区分，不画分隔线
+            .background { SidebarMaterial().ignoresSafeArea() }
 
             BotChatPanelContent(
                 state: state,
@@ -549,4 +548,18 @@ private func handleFileDrop(providers: [NSItemProvider], state: AppState, botId:
         }
     }
     return handled
+}
+
+/// 系统侧栏材质（与访达等系统应用的侧栏底色一致）
+private struct SidebarMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        // 跟随窗口激活状态，与系统侧栏失焦时的表现一致
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }

@@ -50,8 +50,9 @@ public struct BotCollaboration: Sendable {
         var task = try store.writeInboxBundle(
             for: target,
             prompt: "[来自 Bot \(caller.name)] \(text)",
-            displayPrompt: "来自「\(caller.name)」：\(text)",
+            displayPrompt: text,
             fromBotId: caller.id,
+            senderBotId: caller.id,
             context: ContextEnvelope()
         )
         task.status = .running

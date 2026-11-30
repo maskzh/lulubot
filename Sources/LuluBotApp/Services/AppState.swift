@@ -344,7 +344,14 @@ final class AppState {
         let botsChanged = bots != nextBots
         if botsChanged { bots = nextBots }
         let nextAgents = store.loadAgents()
-        if agents != nextAgents { agents = nextAgents }
+        if agents != nextAgents {
+            agents = nextAgents
+            // PATH 里找不到的命令可能是 shell alias / 函数：后台先探测好，界面读取「是否已安装」时不用等 shell
+            let shellNames = nextAgents.filter { $0.executablePath == nil }.map(\.executableName)
+            if !shellNames.isEmpty {
+                Task.detached(priority: .utility) { LoginShell.refresh(shellNames) }
+            }
+        }
         reloadTasksFromStore()
         let nextQuestions = store.loadQuestions()
         if questions != nextQuestions {

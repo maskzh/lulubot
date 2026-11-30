@@ -77,18 +77,17 @@ struct AgentIntegrationTests {
         var bot = Bot(id: "b1", name: "A", agentId: "codex", workspacePath: "/ws/a")
         let codex = ExternalAgent(id: "codex", name: "Codex", command: ["/bin/codex", "--approve-for-me"],
                                   resumeCommand: ["/bin/codex", "resume", "--last"], integration: .codex)
-        let codexArgs = codex.launchCommand(for: bot, helpers: helpers, environment: [:])
-        // 配置目录始终显式指定：未配置时清除继承的环境变量，Agent 与 LuluBot 看到的配置位置一致
-        // Bot 终端前没人值守：git 不弹凭据输入、不打开编辑器
+        let codexArgs = codex.launchCommand(for: bot, helpers: helpers)
+        // 配置目录等 Agent 自身环境交给用户 shell，不再干预；Bot 终端前没人值守：git 不弹凭据输入、不打开编辑器
         let nonInteractive = ["GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true"]
-        #expect(Array(codexArgs.prefix(9)) == ["/usr/bin/env", "-u", "CODEX_HOME"] + nonInteractive + ["/bin/codex", "--approve-for-me", "-c", "projects.\"/ws/a\".trust_level=\"trusted\""])
+        #expect(Array(codexArgs.prefix(7)) == ["/usr/bin/env"] + nonInteractive + ["/bin/codex", "--approve-for-me", "-c", "projects.\"/ws/a\".trust_level=\"trusted\""])
         // Codex 不读工作区 MCP 配置：lulubot 与 memory 通过 -c 传入，并带上 Bot 身份
         #expect(codexArgs.contains("mcp_servers.lulubot.command=\"\(helpers.mcpPath)\""))
         #expect(codexArgs.contains("mcp_servers.memory.args=[\"memory\"]"))
         #expect(codexArgs.contains("mcp_servers.lulubot.env={LULUBOT_BOT_ID=\"b1\"}"))
         #expect(codexArgs.contains("mcp_servers.lulubot.tool_timeout_sec=1800"))
         bot.hasConversation = true
-        #expect(Array(codex.launchCommand(for: bot, helpers: helpers, environment: [:]).prefix(8)) == ["/usr/bin/env", "-u", "CODEX_HOME"] + nonInteractive + ["/bin/codex", "resume", "--last"])
+        #expect(Array(codex.launchCommand(for: bot, helpers: helpers).prefix(6)) == ["/usr/bin/env"] + nonInteractive + ["/bin/codex", "resume", "--last"])
 
         let claude = ExternalAgent(id: "c", name: "C", command: ["/bin/claude", "--session-id", "{bot_id}"],
                                    resumeCommand: ["/bin/claude", "--resume", "{bot_id}"], integration: .claudeCode)
@@ -96,21 +95,12 @@ struct AgentIntegrationTests {
         // 提问统一走 ask_user：禁用自带提问与计划审批工具，并放宽 MCP 调用超时
         let claudeAllow = ["--allowedTools", "mcp__lulubot", "mcp__memory", "--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
         let claudeTimeout = nonInteractive + ["MCP_TOOL_TIMEOUT=1800000"]
-        #expect(claude.launchCommand(for: bot, helpers: helpers, environment: [:]) == ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR"] + claudeTimeout + ["/bin/claude", "--resume", "b1"] + claudeAllow)
+        #expect(claude.launchCommand(for: bot, helpers: helpers) == ["/usr/bin/env"] + claudeTimeout + ["/bin/claude", "--resume", "b1"] + claudeAllow)
         bot.hasConversation = false
-        #expect(claude.launchCommand(for: bot, helpers: helpers, environment: [:]) == ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR"] + claudeTimeout + ["/bin/claude", "--session-id", "b1"] + claudeAllow)
-
-        // App 自身环境里的配置目录（如用户在 shell 中设置 CLAUDE_CONFIG_DIR）同样显式传入
-        let fromEnv = claude.launchCommand(for: bot, helpers: helpers, environment: ["CLAUDE_CONFIG_DIR": "/env/claude"])
-        #expect(fromEnv.prefix(2) == ["/usr/bin/env", "CLAUDE_CONFIG_DIR=/env/claude"])
-
-        // 设置中覆盖的配置目录优先
-        var custom = claude
-        custom.configDir = "/cfg/claude"
-        #expect(custom.launchCommand(for: bot, helpers: helpers, environment: ["CLAUDE_CONFIG_DIR": "/env/claude"]) == ["/usr/bin/env", "CLAUDE_CONFIG_DIR=/cfg/claude"] + claudeTimeout + ["/bin/claude", "--session-id", "b1"] + claudeAllow)
+        #expect(claude.launchCommand(for: bot, helpers: helpers) == ["/usr/bin/env"] + claudeTimeout + ["/bin/claude", "--session-id", "b1"] + claudeAllow)
 
         let agy = ExternalAgent(id: "agy", name: "agy", command: ["/bin/agy", "--mode", "auto"], integration: .agy)
-        let args = agy.launchCommand(for: bot, helpers: helpers, environment: [:])
+        let args = agy.launchCommand(for: bot, helpers: helpers)
         #expect(Array(args.prefix(4)) == ["/usr/bin/env"] + nonInteractive + ["/bin/agy"])
         #expect(args[args.count - 2] == "--settings")
         #expect(args.last == #"{"permissions":{"allow":["mcp(lulubot_lulubot/*)","mcp(lulubot_memory/*)"]},"trustedWorkspaces":["/ws/a"]}"#)
@@ -128,7 +118,6 @@ struct AgentIntegrationTests {
 
         var codex = ExternalAgent.codex
         codex.command = ["/opt/codex-nightly", "--approve-for-me"]
-        codex.configDir = "~/.codex-work"
         try store.saveAgents(store.loadAgents().map { $0.id == codex.id ? codex : $0 })
         let loaded = store.loadAgents()
         #expect(loaded.first { $0.id == "codex" } == codex)
@@ -146,12 +135,7 @@ struct AgentIntegrationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let ws = root.appendingPathComponent("ws")
         let bot = Bot(name: "C", agentId: "c", workspacePath: ws.path)
-        var agent = ExternalAgent.claudeCode
-        agent.configDir = root.appendingPathComponent("claude-cfg").path
-        let userState = URL(fileURLWithPath: agent.configDir!).appendingPathComponent(".claude.json")
-        try FileManager.default.createDirectory(atPath: agent.configDir!, withIntermediateDirectories: true)
-        let original = Data(#"{"theme":"dark","projects":{"/other":{"x":1}}}"#.utf8)
-        try original.write(to: userState)
+        let agent = ExternalAgent.claudeCode
 
         try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
 
@@ -165,8 +149,6 @@ struct AgentIntegrationTests {
         #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent("AGENTS.md").path))
         #expect(!FileManager.default.fileExists(atPath: ws.appendingPathComponent("CLAUDE.md").path))
         #expect(local?["instructionFiles"] as? String == "claude-md-or-agents-md")
-        // 用户的 Claude 配置原样不动
-        #expect(try Data(contentsOf: userState) == original)
 
         // 临时目录位于 /var → /private/var 符号链接下，Agent 按真实路径判断信任
         let realPath = "/private" + ws.path
@@ -253,8 +235,7 @@ struct AgentIntegrationTests {
     func agyInjection() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
-        var agent = ExternalAgent.agy
-        agent.configDir = root.appendingPathComponent("gemini").path
+        let agent = ExternalAgent.agy
         let bot = Bot(name: "G", agentId: "agy", workspacePath: root.appendingPathComponent("ws").path)
         try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
 
@@ -279,7 +260,6 @@ struct AgentIntegrationTests {
         #expect((progressHook?["PostToolUse"] as? [[String: Any]])?.first?["matcher"] as? String == "*")
         #expect((progressHook?["PreInvocation"] as? [[String: Any]])?.count == 1)
         #expect((progressHook?["Stop"] as? [[String: Any]])?.count == 1)
-        #expect(!FileManager.default.fileExists(atPath: agent.configDir!))
     }
 
     @Test("Codex 过程钩子：会话内打开 codex_hooks，钩子写在 Bot 工作区 .codex/hooks.json（保留用户钩子）；apply_patch 归一为文件编辑")
@@ -288,8 +268,7 @@ struct AgentIntegrationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let ws = root.appendingPathComponent("ws")
         let bot = Bot(name: "X", agentId: "codex", workspacePath: ws.path)
-        var agent = ExternalAgent.codex
-        agent.configDir = root.appendingPathComponent("codex-home").path
+        let agent = ExternalAgent.codex
         let hooksURL = ws.appendingPathComponent(".codex/hooks.json")
         try FileManager.default.createDirectory(at: hooksURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-guard.sh"}]}]}}"#.utf8).write(to: hooksURL)
@@ -307,7 +286,6 @@ struct AgentIntegrationTests {
         #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent(".lulubot/progress-hook.sh").path))
         // 开关只对本次会话生效，不改 Codex 自己的配置
         #expect(agent.launchCommand(for: bot, helpers: helpers).joined(separator: " ").contains("-c features.codex_hooks=true"))
-        #expect(!FileManager.default.fileExists(atPath: agent.configDir!))
 
         // 钩子配置文件被改坏（非法 JSON）：不覆盖、不阻塞投递，只是跳过钩子
         try Data("{ broken".utf8).write(to: hooksURL)
@@ -422,8 +400,7 @@ struct AgentIntegrationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let ws = root.appendingPathComponent("ws")
         let bot = Bot(name: "C", agentId: "claude-code", workspacePath: ws.path)
-        var agent = ExternalAgent.claudeCode
-        agent.configDir = root.appendingPathComponent("claude-cfg").path
+        let agent = ExternalAgent.claudeCode
         // 用户自己已有的钩子必须保留
         let settingsURL = ws.appendingPathComponent(".claude/settings.local.json")
         try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -777,6 +754,9 @@ struct AgentIntegrationTests {
         #expect(reply.contains("Writer"))
         let task = try #require(store.loadTasks().first { $0.botId == writer.id })
         #expect(task.fromBotId == member.id)
+        // 界面据发送方区分 Bot 消息与用户消息，显示原文不再带「来自」前缀
+        #expect(task.senderBotId == member.id)
+        #expect(task.userFacingPrompt == "帮我润色 README")
         #expect(task.status == .running)
         #expect(logLines(log).contains { $0.contains("|send \(writer.herdrSessionName) [lulubot-inbox task=\(task.id)]") })
         #expect(store.loadBots().first { $0.id == writer.id }?.hasConversation == true)

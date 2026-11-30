@@ -78,6 +78,8 @@ struct ChatTranscriptView: View {
                             }
                             // 用户消息紧跟同一任务的回复 / 状态行时保持紧凑间距，否则按轮次分隔
                             let bottomSpacing: CGFloat = {
+                                // 回复下方的操作栏（拷贝、时间）不悬停时透明但仍占位，已构成组间留白，只再补一点
+                                if entry.isReply { return DS.Spacing.lg }
                                 guard entry.isUser, let next, next.task.id == entry.task.id else { return DS.Spacing.section }
                                 return next.isNotice ? DS.Spacing.sm : (next.isReply ? DS.Spacing.lg : DS.Spacing.section)
                             }()
@@ -87,9 +89,19 @@ struct ChatTranscriptView: View {
                                     .id(entry.id)
                                     .padding(.vertical, 14)
                             case .user(let task):
-                                userMessage(prompt: task.userFacingPrompt, segments: task.segments, date: task.createdAt)
-                                    .id(entry.id)
-                                    .padding(.bottom, bottomSpacing)
+                                Group {
+                                    if let senderId = task.senderBotId {
+                                        BotMessagePill(
+                                            sender: state.bots.first { $0.id == senderId },
+                                            isReply: task.fromBotId == nil,
+                                            text: task.userFacingPrompt
+                                        )
+                                    } else {
+                                        userMessage(prompt: task.userFacingPrompt, segments: task.segments, date: task.createdAt)
+                                    }
+                                }
+                                .id(entry.id)
+                                .padding(.bottom, bottomSpacing)
                             case .followUp(_, let followUp):
                                 userMessage(prompt: followUp.userFacingPrompt, segments: followUp.segments, date: followUp.createdAt)
                                     .id(entry.id)
@@ -220,6 +232,91 @@ struct ChatTranscriptView: View {
             Text(bot.summary ?? L("输入消息开始对话，按 @ 可调用工具与上下文", "Type a message to start chatting. Press @ for tools and context."))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Bot 间消息
+
+/// 其他 Bot 发来的请求 / 转交回来的回复：居中的单行胶囊（发送方头像、名字、请求或回复），点按在浮层中查看全文（不改变布局）
+private struct BotMessagePill: View {
+    let sender: Bot?
+    let isReply: Bool
+    let text: String
+
+    @State private var isDetailPresented = false
+
+    /// 胶囊内发送方头像直径
+    private static let avatarSize: CGFloat = 16
+    /// 浮层内发送方头像直径
+    private static let detailAvatarSize: CGFloat = 22
+    /// 胶囊正文（.caption）的大写字母高度，用于头像与文字垂直居中
+    private static let captionCapHeight = NSFont.preferredFont(forTextStyle: .caption1).capHeight
+    /// 胶囊最大宽度，避免长消息铺满整行
+    private static let maxWidth: CGFloat = 480
+    /// 全文浮层宽度
+    private static let detailWidth: CGFloat = 360
+    /// 全文浮层正文最大高度，超出滚动
+    private static let detailMaxTextHeight: CGFloat = 320
+
+    private var senderName: String { sender?.name ?? L("已删除的 Bot", "Deleted Bot") }
+    private var verb: String { isReply ? L("回复", "replied") : L("请求", "requested") }
+
+    var body: some View {
+        Button { isDetailPresented.toggle() } label: {
+            HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
+                if let sender {
+                    // 头像中心对齐文字中心（基线上方半个大写字母高度）
+                    BotAvatar(bot: sender, size: Self.avatarSize, overflows: false)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.captionCapHeight / 2 }
+                }
+                (Text(senderName).fontWeight(.medium).foregroundStyle(.primary)
+                    + Text(" \(verb)" + L("：", ": ")).foregroundStyle(.secondary)
+                    + Text(text).foregroundStyle(.secondary))
+                    .lineLimit(1)
+            }
+            .font(.caption)
+            .padding(.horizontal, DS.Spacing.lg)
+            .padding(.vertical, 5)
+            .background(.fill.tertiary, in: Capsule())
+            .frame(maxWidth: Self.maxWidth)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .help(L("查看全文", "Show full message"))
+        .popover(isPresented: $isDetailPresented, arrowEdge: .bottom) { detail }
+        .contextMenu {
+            Button(L("复制", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
+        }
+    }
+
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            HStack(spacing: DS.Spacing.sm) {
+                if let sender {
+                    BotAvatar(bot: sender, size: Self.detailAvatarSize, overflows: false)
+                }
+                Text(senderName).font(.headline)
+                Text(verb).font(.subheadline).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button { copyToPasteboard(text) } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.borderless)
+                // 浮层打开时不让复制按钮抢键盘焦点（否则带一圈焦点框）
+                .focusable(false)
+                .help(L("复制", "Copy"))
+            }
+            ScrollView {
+                Text(text)
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: Self.detailMaxTextHeight)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(DS.Spacing.lg)
+        .frame(width: Self.detailWidth)
     }
 }
 

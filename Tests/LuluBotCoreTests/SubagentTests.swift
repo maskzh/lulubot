@@ -14,19 +14,19 @@ struct SubagentTests {
     func subagentLaunchCommands() {
         let repo = "/tmp/my-repo"
 
-        let claude = ExternalAgent.claudeCode.subagentLaunchCommand(cwd: repo, environment: [:])
+        let claude = ExternalAgent.claudeCode.subagentLaunchCommand(cwd: repo)
         #expect(!claude.contains("--session-id"))
         #expect(!claude.contains("{bot_id}"))
         #expect(!claude.contains("--allowedTools"))
         #expect(claude.contains("--permission-mode"))
         #expect(claude.contains("auto"))
 
-        let codex = ExternalAgent.codex.subagentLaunchCommand(cwd: repo, environment: [:])
+        let codex = ExternalAgent.codex.subagentLaunchCommand(cwd: repo)
         #expect(codex.contains("--approve-for-me"))
         #expect(codex.contains { $0.contains("trust_level=\"trusted\"") })
         #expect(!codex.contains { $0.contains("mcp_servers.lulubot") })
 
-        let agy = ExternalAgent.agy.subagentLaunchCommand(cwd: repo, environment: [:])
+        let agy = ExternalAgent.agy.subagentLaunchCommand(cwd: repo)
         #expect(agy.contains("--mode"))
         #expect(agy.contains("auto"))
         #expect(agy.contains("--settings"))

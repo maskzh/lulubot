@@ -57,7 +57,7 @@ public struct SubagentCoordinator: Sendable {
         guard agent.isInstalled else { throw Failure.agentNotInstalled(agent.name) }
 
         let terminalName = HerdrCoreRuntime.makeSubagentTerminalName(label: name, randomSuffix: randomSuffix)
-        let launchCommand = agent.subagentLaunchCommand(cwd: resolvedCwd)
+        let launchCommand = LoginShell.wrap(agent.subagentLaunchCommand(cwd: resolvedCwd))
         try await runtime.startSubagent(
             name: terminalName,
             cwd: resolvedCwd,
