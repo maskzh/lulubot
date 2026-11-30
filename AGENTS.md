@@ -36,7 +36,7 @@
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
    - Bot 独立窗口支持「窗口材质」（`WindowMaterial`：不透明 / 玻璃 / 磨砂，「更多」菜单切换，按 Bot 存 UserDefaults）：独立窗口本身透明，底色统一由 `WindowMaterialBackground` 绘制；独立窗口内不要再铺 `.windowBackground` 等不透明底色。主窗口与独立窗口的聊天区上下边缘都只用系统滚动边缘效果（`scrollEdgeEffectStyle(.soft)`；顶栏与输入框都用 `safeAreaBar` 挂载，系统才会在其下加效果），不要再自绘渐隐。
    - 需要伸出玻璃控件、叠在玻璃之上的装饰必须画在 `GlassEffectContainer` **之外**：容器内的内容会被合成进玻璃而被盖住，按下时还会被裁切。顶部胶囊在玻璃内，鹿鹿头像用 `overflows: false` 整个缩进头像位。离屏截图画不出玻璃，这类效果必须真机验收。
-   - 输入胶囊 `field` 必须使用**非交互** `.glassEffect(.regular, in: ...)`，避免鼠标悬停或输入框聚焦导致玻璃折射色漂移。
+   - 输入胶囊 `field` 使用交互玻璃 `.glassEffect(.regular.interactive(), in: ...)`：点击有按下放大反馈（同「信息」App 输入框），已真机验收悬停、聚焦均无玻璃折射色漂移。
    - 单行输入胶囊高度固定 `WindowLayout.controlHeight`（`36pt`），圆角 `DS.Radius.bubble`（`18pt`），内部发送按钮 `26pt`、上下右边距 `5pt`（`13 + 5 = 18` 严格同心）；`NSTextView.textContainerInset = .zero` 并动态计算垂直内边距确保单行严格垂直居中。
 3. **浮动菜单统一使用 `PopoverEventMonitor`**
    - 所有无三角 Liquid Glass 浮动菜单（新建 Bot、`⌘K` 更多、`+` 添加、`@` 提及）统一采用 `DS.Popover.*` 同心圆角（`16pt` 外框 / `6pt` 内边距 / `10pt` 行圆角）与 `.popoverRowSurface(...)`，并通过 `PopoverEventMonitor` 统一管理外部点击收起与 `↑↓ / ⌃P ⌃N / ↩ / Esc` 键盘导航，禁止手写重复的 `NSEvent.addLocalMonitorForEvents`。
@@ -64,7 +64,7 @@
    | 可点击整行 / 胶囊 / 标签 / 头像 | 问卷选项行（`DS.Radius.sm`）、引导页 Agent 行、设置分页标签（`Capsule`）、Bot 间消息胶囊、「加载更早消息」、侧栏 Bot 头像（`Circle`） | 按元素自身形状铺浅底，不改前景 | 选中用各自既有样式（`selectionFill` / `tabPillFill` / 品牌色外环），选中时不叠加悬停底 | `.hoverRow(in:isSelected:)` |
    | 浮动菜单行 | 新建 Bot、`⌘K`、`+`、`@` 菜单 | 悬停即移动高亮（与键盘选中同一态） | `DS.Surface.selectionFill` | `.popoverRowSurface(...)` + `PopoverEventMonitor` |
    | Liquid Glass 按钮 | 侧栏 `+`、输入框 `+` / 停止、顶栏 Bot 胶囊、顶栏更多、独立窗口顶栏置顶 / 更多（玻璃胶囊内）、回到底部、权限警示 | 玻璃按钮（含放在玻璃胶囊 / 容器里的按钮）不加自绘悬停，只用 `.glassEffect(.regular.interactive())` 的按下反馈 | — | — |
-   | 输入胶囊 | 底部输入框 `field` | 保持**非交互**玻璃（见第 2 条），不加悬停、不做按下放大；聚焦只由文字光标体现 | — | — |
+   | 输入胶囊 | 底部输入框 `field` | 交互玻璃（见第 2 条），按下放大反馈，不加自绘悬停；聚焦只由文字光标体现 | — | — |
    | 媒体 / 文件卡片 | 图片、视频、文件、音频卡片 | 描边 `DS.Stroke.hoverBorder`，按需浮现操作图标 | — | `.hairlineBorder(color:)` |
    | 链接 | 已发送气泡里的附件 / 链接微胶囊 | 底色加深 + 链接光标 | — | `.pointerStyle(.link)` |
    | 系统控件 | 默认 / bordered 按钮、`Menu`、`Toggle`、`Picker`、菜单栏菜单 | 系统自带，不改 | 系统自带 | — |
