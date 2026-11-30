@@ -249,6 +249,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
 extension Bot {
     /// 鹿鹿角色头像的内置标识：显示完整的鹿鹿形象（圆脸 + 耳朵 + 鹿角），不裁圆框
     public static let luluAvatar = "builtin:lulu"
+    /// 首次引导创建 Lead 时的默认名字：中文鹿鹿、英文 Lulu，不随应用名（LuluBot）变化；之后用户可以换 Lead 或改名
+    public static var defaultLeadName: String { L("鹿鹿", "Lulu") }
 
     /// 是否显示鹿鹿角色头像
     public var usesLuluAvatar: Bool {

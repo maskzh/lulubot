@@ -422,12 +422,15 @@ struct LuluBotCoreTests {
 
         L10n.preferredLanguage = .zhHans
         #expect(L10n.appName == "鹿鹿")
+        #expect(Bot.defaultLeadName == "鹿鹿")
         #expect(L("通用", "General") == "通用")
         #expect(SystemPermission.accessibility.title == "辅助功能")
         #expect(BotRuntimeState.working.title == "工作中")
 
         L10n.preferredLanguage = .english
         #expect(L10n.appName == "LuluBot")
+        // 默认 Lead 名字：英文 Lulu，不随应用名变化
+        #expect(Bot.defaultLeadName == "Lulu")
         #expect(L("通用", "General") == "General")
         #expect(SystemPermission.accessibility.title == "Accessibility")
         #expect(BotRuntimeState.working.title == "Working")

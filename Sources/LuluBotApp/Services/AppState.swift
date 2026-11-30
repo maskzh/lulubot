@@ -487,11 +487,11 @@ final class AppState {
     /// 首次启动：还没有任何 Bot 时显示引导页
     var needsOnboarding: Bool { bots.isEmpty }
 
-    /// 首次启动引导：用选中的 Agent 创建 Lead「鹿鹿」并进入对话
+    /// 首次启动引导：用选中的 Agent 创建 Lead「鹿鹿 / Lulu」并进入对话
     func createLead(agent: ExternalAgent) {
         do {
             var lead = try dispatcher.createBot(
-                name: L10n.appName,
+                name: Bot.defaultLeadName,
                 summary: L("你的主助手，也负责创建和管理其他 Bot", "Your primary assistant, also manages other Bots"),
                 agentId: agent.id,
                 instructions: nil,
