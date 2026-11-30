@@ -6,6 +6,7 @@ public enum RuntimeExecutionError: Error, LocalizedError {
     case commandFailed(String, Int32, String)
     case timedOut(String, TimeInterval)
     case sessionBlocked(String)
+    case initialDeliveryUnconfirmed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -23,6 +24,8 @@ public enum RuntimeExecutionError: Error, LocalizedError {
             return "命令 `\(cmd)` 超过 \(Int(seconds)) 秒未完成，已终止"
         case .sessionBlocked(let botName):
             return "Bot「\(botName)」正在等待你处理，请在对话中回应或打开终端"
+        case .initialDeliveryUnconfirmed(let name):
+            return "无法确认子 Agent「\(name)」已收到初始任务，请用 subagent_read 检查该终端"
         }
     }
 }
@@ -312,13 +315,13 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     }
 
     /// herdr 在终端输出稳定前拒绝输入（Agent 刚启动时）：稍后重试，超时后抛出原错误
-    private func runHCWhenSettled(_ arguments: [String], cwd: String?) async throws -> String {
+    func runHCWhenSettled(_ arguments: [String], cwd: String?) async throws -> String {
         let deadline = Date().addingTimeInterval(Self.startingRetrySeconds)
         while true {
             do {
                 return try runHC(arguments, cwd: cwd)
             } catch where Self.isStillStartingError(error) && Date() < deadline {
-                try? await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))
+                try await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))
             }
         }
     }
