@@ -8,7 +8,7 @@
 
 | Target | 路径 | 职责 |
 | --- | --- | --- |
-| `LuluBotCore` | `Sources/LuluBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator` / `SystemActionBridge`）、工作区注入（`WorkspaceProvisioner`） |
+| `LuluBotCore` | `Sources/LuluBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime` / `RexLauncher`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator` / `SystemActionBridge`）、工作区注入（`WorkspaceProvisioner`） |
 | `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` + `+DraftAndContext` + `+Dispatch`）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
 | `lulubot-mcp` | `Sources/LuluBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server（`serve` 协作/编排/Mac 工具，`memory` 封装内置 `ai-memory`） |
 | `LuluBotCoreTests` | `Tests/LuluBotCoreTests/` | Swift Testing 单元测试套件 |
@@ -52,7 +52,7 @@
    - 系统权限列表使用共享 `PermissionRowLabel`（`24×24` 居中容器、`16pt` 统一字号），保持视觉等大与标题严格左对齐。
    - 通知属于 LuluBot 应用级原生能力（`AppNotificationService`），权限统一收口在「系统权限」，不向 Bot MCP 暴露 `system_notify`。
 7. **当前 Bot 快捷键家族（固定最大公约数，不开放自定义）**
-   - `⌥⌘O`：在新窗口 / 主窗口中打开；`⌥⌘T`：在终端中打开会话；`⌥⌘R`：在访达中显示目录；`⌥⌘N`：开启新话题；`⌥⌘P`：独立窗口置于最前 / 取消置顶；`⌘K`：更多菜单；`⌘U`：添加菜单；`⌘/`：快捷键一览；`⌘,`：应用设置；`⌘L`：聚焦输入框；`⌘.`：停止当前回复。
+   - `⌥⌘O`：在新窗口 / 主窗口中打开；`⌥⌘T`：在终端中打开会话；`⌥⌘R`：在 Rex 中打开会话（仅安装 Rex 时出现入口，失败回退终端）；`⌥⌘N`：开启新话题；`⌥⌘P`：独立窗口置于最前 / 取消置顶；`⌘K`：更多菜单；`⌘U`：添加菜单；`⌘/`：快捷键一览；`⌘,`：应用设置；`⌘L`：聚焦输入框；`⌘.`：停止当前回复。
 8. **交互状态规范（悬停 / 按下 / 禁用 / 焦点 / 选中）**
    - 基准：侧栏底部「快捷键 / 应用设置」按钮。悬停浅底统一 `DS.Surface.hoverFill`（= `subtleTintFill`，系统分级样式，深浅色自适应；只在 SwiftUI 里用，不要转成 `CGColor` 塞进 CALayer），过渡 `DS.Motion.hover`（0.12s 淡入淡出）。共享入口在 `DesignSystem.swift`，新增可点击元素按类套用，禁止内联 `@State isHovering` 重写。
    - 通用：按下、禁用沿用 `.buttonStyle(.plain)` / 系统样式自带表现（禁用时不显示悬停）；键盘焦点用系统焦点环（品牌色，见第 1 条）；光标保持箭头，只有链接类（消息里可打开的微胶囊）用 `.pointerStyle(.link)`。

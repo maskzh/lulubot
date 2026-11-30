@@ -184,6 +184,17 @@ struct BotInfoPopover: View {
                             .buttonStyle(.borderless)
                             .hoverTextButton()
                             .help(L("在终端中查看", "Open in Terminal"))
+                            if state.isRexInstalled {
+                                Button {
+                                    state.openSubagentInRex(sub)
+                                } label: {
+                                    Image(systemName: "apple.terminal.on.rectangle")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.borderless)
+                                .hoverTextButton()
+                                .help(L("在 Rex 中查看", "Open in Rex"))
+                            }
                             Button {
                                 state.stopSubagent(sub)
                             } label: {

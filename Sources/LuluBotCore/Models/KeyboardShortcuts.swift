@@ -34,7 +34,8 @@ public enum AppShortcutAction: Equatable, Sendable {
     case showShortcuts
     case togglePopoutWindow
     case openInTerminal
-    case revealWorkspace
+    /// 在 Rex 中打开会话（未安装 Rex 时回退到终端）
+    case openInRex
     case newTopic
     /// 独立 Bot 窗口置于最前 / 取消置顶
     case toggleWindowPin
@@ -203,7 +204,7 @@ public enum KeyboardShortcutMatcher {
             }
         }
 
-        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 在终端中打开会话、⌥⌘R 在访达中显示目录、⌥⌘N 开启新话题
+        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 在终端中打开会话、⌥⌘R 在 Rex 中打开会话、⌥⌘N 开启新话题
         if scope == .mainChat || scope == .standaloneBot {
             if modifiers == [.command, .option] {
                 if lower == "o" || keyCode == KeyCode.ansiO {
@@ -213,7 +214,7 @@ public enum KeyboardShortcutMatcher {
                     return .openInTerminal
                 }
                 if lower == "r" || keyCode == KeyCode.ansiR {
-                    return .revealWorkspace
+                    return .openInRex
                 }
                 if lower == "n" || keyCode == KeyCode.ansiN {
                     return .newTopic
@@ -271,8 +272,22 @@ public enum KeyboardShortcutMatcher {
     }
 
     /// 快捷键一览表分组（供「更多 → 快捷键」纯展示面板使用）
-    public static func referenceSections(quickEntryDisplay: String) -> [ShortcutReferenceSection] {
-        [
+    /// - Parameter rexInstalled: 未安装 Rex 时不展示 Rex 入口；此时 ⌥⌘R 回退为在终端中打开，一并标注在终端项上
+    public static func referenceSections(quickEntryDisplay: String, rexInstalled: Bool = true) -> [ShortcutReferenceSection] {
+        var botActionItems = [
+            ShortcutReferenceItem(id: "popout", title: L("在新窗口 / 主窗口中打开", "Open in New / Main Window"), shortcuts: ["⌥⌘O"]),
+            ShortcutReferenceItem(
+                id: "terminal",
+                title: L("在终端中打开会话", "Open Session in Terminal"),
+                shortcuts: rexInstalled ? ["⌥⌘T"] : ["⌥⌘T", "⌥⌘R"]
+            )
+        ]
+        if rexInstalled {
+            botActionItems.append(ShortcutReferenceItem(id: "rex", title: L("在 Rex 中打开会话", "Open Session in Rex"), shortcuts: ["⌥⌘R"]))
+        }
+        botActionItems.append(ShortcutReferenceItem(id: "new-topic", title: L("开启新话题", "New Topic"), shortcuts: ["⌥⌘N"]))
+        botActionItems.append(ShortcutReferenceItem(id: "pin", title: L("置于最前 / 取消置顶（独立窗口）", "Pin on Top / Unpin (Standalone Window)"), shortcuts: ["⌥⌘P"]))
+        return [
             ShortcutReferenceSection(
                 id: "window",
                 title: L("窗口与全局", "Window & Global"),
@@ -288,13 +303,7 @@ public enum KeyboardShortcutMatcher {
             ShortcutReferenceSection(
                 id: "bot-actions",
                 title: L("当前 Bot", "Current Bot"),
-                items: [
-                    ShortcutReferenceItem(id: "popout", title: L("在新窗口 / 主窗口中打开", "Open in New / Main Window"), shortcuts: ["⌥⌘O"]),
-                    ShortcutReferenceItem(id: "terminal", title: L("在终端中打开会话", "Open Session in Terminal"), shortcuts: ["⌥⌘T"]),
-                    ShortcutReferenceItem(id: "finder", title: L("在访达中显示目录", "Reveal in Finder"), shortcuts: ["⌥⌘R"]),
-                    ShortcutReferenceItem(id: "new-topic", title: L("开启新话题", "New Topic"), shortcuts: ["⌥⌘N"]),
-                    ShortcutReferenceItem(id: "pin", title: L("置于最前 / 取消置顶（独立窗口）", "Pin on Top / Unpin (Standalone Window)"), shortcuts: ["⌥⌘P"])
-                ]
+                items: botActionItems
             ),
             ShortcutReferenceSection(
                 id: "composer",
