@@ -327,6 +327,12 @@ struct LuluBotCoreTests {
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .standaloneBot) == .newTopic)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .settings) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 40, characters: "k", modifiers: .command, scope: .standaloneBot) == .toggleMoreMenu)
+        // ⌥⌘P 置顶 / 取消置顶：只作用于独立 Bot 窗口，主窗口与设置中不响应
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiP, characters: "p", modifiers: [.command, .option], scope: .standaloneBot) == .toggleWindowPin)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiP, characters: "π", modifiers: [.command, .option], scope: .standaloneBot) == .toggleWindowPin)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiP, characters: "p", modifiers: [.command, .option], scope: .mainChat) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiP, characters: "p", modifiers: [.command, .option], scope: .settings) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiP, characters: "p", modifiers: .command, scope: .standaloneBot) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 37, characters: "l", modifiers: .command, scope: .mainChat) == .focusComposer)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiPeriod, characters: "。", modifiers: .command, scope: .mainChat) == .stopRunningTask)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiComma, characters: "，", modifiers: .command, scope: .other) == .openSettings)

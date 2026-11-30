@@ -325,6 +325,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let targetBot = activeBot(for: standaloneBotId) else { return false }
             appState.resetBotContext(targetBot)
             return true
+        case .toggleWindowPin:
+            guard let standaloneBotId else { return false }
+            toggleStandalonePin(for: standaloneBotId)
+            return true
         case .focusComposer:
             let targetBotId = standaloneBotId ?? appState.selectedBot?.id
             appState.bumpFocus(for: targetBotId)
