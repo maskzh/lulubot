@@ -11,7 +11,7 @@
   - Bot 可通过内置 MCP（`subagent_start` / `list` / `wait` / `read` / `send` / `interrupt` / `stop`）在任意代码仓库启动 Claude Code / Codex / AGY 等编码子 Agent，**零污染目标仓库配置**。
   - 对话界面实时展示子 Agent 进度、前台子命令（`foreground`）与耗时，支持在终端中打开和一键停止。
 - **高可靠崩溃恢复**：
-  - `herdr-core` 独立常驻守护进程与 `LuluBotApp` 完全解耦；应用崩溃、强杀或升级重编期间，所有 Bot 与编码子 Agent 均在后台继续运行，重启后自动同步全部状态、结果与滞留请求。
+  - `herdr-core` 独立常驻守护进程与 `LuluBot` 主进程完全解耦；应用崩溃、强杀或升级重编期间，所有 Bot 与编码子 Agent 均在后台继续运行，重启后自动同步全部状态、结果与滞留请求。
 - **原生 macOS 体验**：
   - 统一 `DesignSystem` 与 macOS 27 Liquid Glass 视觉规范；输入框与已发送气泡 1:1 内联微胶囊，点击附件直达官方 Quick Look（`QLPreviewPanel`）。
   - 系统级选区采集、框选截图、拖拽与剪贴板附件、原生 `ask_user` 问卷与 `blocked` 授权卡片、应用级焦点感知系统通知。
