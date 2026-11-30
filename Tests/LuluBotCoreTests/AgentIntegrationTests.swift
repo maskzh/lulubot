@@ -338,7 +338,7 @@ struct AgentIntegrationTests {
             #expect(output.contains("--namespace \(bot.memoryNamespace)"))
             #expect(output.contains("--db \(memory.database.path)"))
             // 再召回所有 Bot 共享的记忆
-            #expect(output.contains("--namespace \(MemoryBootHook.sharedNamespace) --limit \(MemoryBootHook.sharedRecallLimit)"))
+            #expect(output.contains("--namespace \(MemoryBootHook.sharedNamespace) --limit \(MemoryBootHook.recallLimit)"))
 
             let text = try String(contentsOf: ws.appendingPathComponent(instructions), encoding: .utf8)
             #expect(text.contains("使用 memory 来管理记忆"))

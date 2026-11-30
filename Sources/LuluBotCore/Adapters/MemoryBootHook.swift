@@ -9,12 +9,10 @@ public enum MemoryBootHook {
     static let scriptRelativePath = ".lulubot/memory-boot.sh"
     /// 钩子超时（boot 本身毫秒级，这里只是兜底）
     static let timeoutSeconds = 5
-    /// 召回的记忆条数上限
+    /// 召回的记忆条数上限（本 Bot 与共享记忆各自独立计数）
     static let recallLimit = 10
     /// 所有 Bot 共享的记忆 namespace，会话开始时在本 Bot 记忆之后一并召回
     public static let sharedNamespace = "shared"
-    /// 共享记忆召回条数上限（比本 Bot 少，避免挤占上下文）
-    static let sharedRecallLimit = 5
 
     /// 内置记忆库位置（与 memory MCP 一致）
     public struct Location: Sendable {
@@ -74,7 +72,7 @@ public enum MemoryBootHook {
           esac
         }
         own=$(recall \#(q(namespace)) \#(recallLimit))
-        shared=$(recall \#(q(sharedNamespace)) \#(sharedRecallLimit))
+        shared=$(recall \#(q(sharedNamespace)) \#(recallLimit))
         if [ -n "$own" ] && [ -n "$shared" ]; then
           emit "$own
         $shared"
