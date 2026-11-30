@@ -460,7 +460,7 @@ private struct BotChatPanelContent: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
-                            .help(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
+                            .help(isPinned ? L("取消置顶 (⌥⌘P)", "Unpin Window (⌥⌘P)") : L("置于最前 (⌥⌘P)", "Pin on Top (⌥⌘P)"))
 
                             Button {
                                 isMoreMenuPresented.toggle()

@@ -36,6 +36,8 @@ public enum AppShortcutAction: Equatable, Sendable {
     case openInTerminal
     case revealWorkspace
     case newTopic
+    /// 独立 Bot 窗口置于最前 / 取消置顶
+    case toggleWindowPin
     case focusComposer
     case stopRunningTask
     case selectBotIndex(Int)
@@ -219,6 +221,12 @@ public enum KeyboardShortcutMatcher {
             }
         }
 
+        // 独立 Bot 窗口置顶：⌥⌘P（主窗口没有置顶，不响应）
+        if scope == .standaloneBot, modifiers == [.command, .option],
+           lower == "p" || keyCode == KeyCode.ansiP {
+            return .toggleWindowPin
+        }
+
         guard modifiers == .command else { return nil }
 
         if lower == "," || lower == "，" || keyCode == KeyCode.ansiComma {
@@ -284,7 +292,8 @@ public enum KeyboardShortcutMatcher {
                     ShortcutReferenceItem(id: "popout", title: L("在新窗口 / 主窗口中打开", "Open in New / Main Window"), shortcuts: ["⌥⌘O"]),
                     ShortcutReferenceItem(id: "terminal", title: L("在终端中打开会话", "Open Session in Terminal"), shortcuts: ["⌥⌘T"]),
                     ShortcutReferenceItem(id: "finder", title: L("在访达中显示目录", "Reveal in Finder"), shortcuts: ["⌥⌘R"]),
-                    ShortcutReferenceItem(id: "new-topic", title: L("开启新话题", "New Topic"), shortcuts: ["⌥⌘N"])
+                    ShortcutReferenceItem(id: "new-topic", title: L("开启新话题", "New Topic"), shortcuts: ["⌥⌘N"]),
+                    ShortcutReferenceItem(id: "pin", title: L("置于最前 / 取消置顶（独立窗口）", "Pin on Top / Unpin (Standalone Window)"), shortcuts: ["⌥⌘P"])
                 ]
             ),
             ShortcutReferenceSection(
