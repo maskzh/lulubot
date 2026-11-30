@@ -9,7 +9,7 @@
 | Target | 路径 | 职责 |
 | --- | --- | --- |
 | `LuluBotCore` | `Sources/LuluBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator` / `SystemActionBridge`）、工作区注入（`WorkspaceProvisioner`） |
-| `LuluBotApp` | `Sources/LuluBotApp/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` + `+DraftAndContext` + `+Dispatch`）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
+| `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` + `+DraftAndContext` + `+Dispatch`）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
 | `lulubot-mcp` | `Sources/LuluBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server（`serve` 协作/编排/Mac 工具，`memory` 封装内置 `ai-memory`） |
 | `LuluBotCoreTests` | `Tests/LuluBotCoreTests/` | Swift Testing 单元测试套件 |
 
@@ -19,7 +19,7 @@
 
 ## 2. 设计系统与 macOS 27 HIG 硬性红线
 
-所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBotApp/UI/DesignSystem.swift`（`BrandTheme` / `WindowLayout` / `DS.*`），新增 UI 禁止散落魔法数字。
+所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBot/UI/DesignSystem.swift`（`BrandTheme` / `WindowLayout` / `DS.*`），新增 UI 禁止散落魔法数字。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
    - 品牌色只通过 `BrandTheme` 的语义令牌使用，界面里不直接写颜色值；浅色变体用系统分级样式从 `accent` 派生（`quaternary` / `secondary`，与系统带色控件同一算法），不写死不透明度：
@@ -59,7 +59,7 @@
 ## 3. 运行时与架构硬性红线
 
 1. **进程解耦与崩溃恢复（`herdr-core`）**
-   - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=lulubot`）中，`LuluBotApp` 崩溃、强杀或升级重编不中断任何终端。
+   - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=lulubot`）中，`LuluBot` 主进程崩溃、强杀或升级重编不中断任何终端。
    - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）与系统关机 / 注销才彻底退出，并在 `applicationWillTerminate` 里 `hc server stop` 停掉 herdr-core。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
    - `AppState` 启动与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()` 和 `processPendingSystemActions()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
@@ -113,13 +113,13 @@ swift test
 ./scripts/build-app.sh release
 
 # 3. 安装并重启验证（pkill 与 open 之间务必 sleep 0.5 防止 LaunchServices 误激活退出中进程）
-pkill -x LuluBotApp || true
+pkill -x LuluBot || true
 sleep 0.5
 rm -rf /Applications/LuluBot.app
 cp -R dist/LuluBot.app /Applications/LuluBot.app
 open -a /Applications/LuluBot.app
 sleep 1
-pgrep -l LuluBotApp
+pgrep -l LuluBot
 ```
 
 - 签名证书存于专用钥匙串（`scripts/signing-env.sh` 定义路径），由 `scripts/create-signing-cert.sh` 纯命令行创建，`build-app.sh` 签名前自动解锁，远程访问也不会弹窗；私钥丢失只能换新证书，所有用户升级时要重新授权，务必备份 `~/.config/lulubot/` 里的 p12 与口令。

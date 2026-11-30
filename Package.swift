@@ -12,8 +12,8 @@ let package = Package(
             targets: ["LuluBotCore"]
         ),
         .executable(
-            name: "LuluBotApp",
-            targets: ["LuluBotApp"]
+            name: "LuluBot",
+            targets: ["LuluBot"]
         ),
         .executable(
             name: "lulubot-mcp",
@@ -30,9 +30,9 @@ let package = Package(
             path: "Sources/LuluBotCore"
         ),
         .executableTarget(
-            name: "LuluBotApp",
+            name: "LuluBot",
             dependencies: ["LuluBotCore"],
-            path: "Sources/LuluBotApp"
+            path: "Sources/LuluBot"
         ),
         .executableTarget(
             name: "LuluBotMCP",

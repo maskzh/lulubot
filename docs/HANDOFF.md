@@ -14,7 +14,7 @@
 | **仓库路径** | `/Users/zyc/Workspaces/maskzh/lulubot` |
 | **Git 分支与基线** | `main`（已同步 `origin/main`：`6f7f409`） |
 | **本地安装路径** | `/Applications/LuluBot.app`（访达中文系统显示「鹿鹿」，英文系统显示「Lulu」） |
-| **Bundle ID / 可执行名** | `com.maskzh.LuluBot` / `LuluBotApp`（**严禁改动**，见第 4 节） |
+| **Bundle ID / 可执行名** | `com.maskzh.LuluBot` / `LuluBot`（**严禁改动**，见第 4 节） |
 | **固定签名证书** | `LuluBot Local Signing`，存于专用钥匙串 `~/Library/Keychains/lulubot-signing.keychain-db`（`scripts/create-signing-cert.sh` 命令行创建，不弹窗；p12 备份与口令在 `~/.config/lulubot/`），保持 macOS TCC 权限不失效 |
 | **运行时守护进程** | 内置 `herdr-core`（`HC_SESSION=lulubot`），数据目录 `~/.lulubot` |
 | **质量基线** | `swift test` **41/41 通过**，全 Target Swift 6 严格并发零告警 |
@@ -58,7 +58,7 @@ lulubot/
 │   │   ├── Services/                    # BotDispatcher / BotCollaboration / SubagentCoordinator / SystemActionBridge / WorkspaceProvisioner
 │   │   ├── Storage/BotStore.swift       # ~/.lulubot 跨进程加锁持久化
 │   │   └── Support/Localization.swift   # L(_:_:) 与 L10n 双语中心
-│   ├── LuluBotApp/                     # macOS 26/27 原生桌面应用
+│   ├── LuluBot/                        # macOS 26/27 原生桌面应用
 │   │   ├── LuluBotApp.swift            # 入口、MenuBarExtra、窗口编排、快捷键分发、URL Scheme、调试路由
 │   │   ├── Services/                    # AppState(+DraftAndContext/+Dispatch)、AppNotificationService、MacSystemService、PermissionCenter
 │   │   └── UI/
@@ -83,10 +83,10 @@ lulubot/
 ## 4. 用「鹿鹿」自迭代开发自己的特别注意事项（Dogfooding 守则）
 
 1. **安全自举重启（不会杀掉自己）**
-   - 你的会话托管在独立常驻进程 `herdr-core` 中。重编安装时执行 `pkill -x LuluBotApp` 只会关闭桌面 UI 壳，**不会中断正在工作的 Bot 或编码子 Agent**。
-   - 重启前务必保证 `pkill -x LuluBotApp || true` 与 `open -a /Applications/LuluBot.app` 之间至少 `sleep 0.5`，避免 LaunchServices 误激活正在退出的旧进程。
+   - 你的会话托管在独立常驻进程 `herdr-core` 中。重编安装时执行 `pkill -x LuluBot` 只会关闭桌面 UI 壳，**不会中断正在工作的 Bot 或编码子 Agent**。
+   - 重启前务必保证 `pkill -x LuluBot || true` 与 `open -a /Applications/LuluBot.app` 之间至少 `sleep 0.5`，避免 LaunchServices 误激活正在退出的旧进程。
 2. **身份与权限零破坏红线（绝对不要随意修改）**
-   - 保持 `CFBundleIdentifier = com.maskzh.LuluBot`、`CFBundleExecutable = LuluBotApp`、签名证书 `"LuluBot Local Signing"`、`HC_SESSION=lulubot`、数据目录 `~/.lulubot` 不变；否则会导致已授予的辅助功能/屏幕录制/日历/提醒事项 TCC 权限失效，或与运行中的 `herdr-core` 会话脱节。
+   - 保持 `CFBundleIdentifier = com.maskzh.LuluBot`、`CFBundleExecutable = LuluBot`、签名证书 `"LuluBot Local Signing"`、`HC_SESSION=lulubot`、数据目录 `~/.lulubot` 不变；否则会导致已授予的辅助功能/屏幕录制/日历/提醒事项 TCC 权限失效，或与运行中的 `herdr-core` 会话脱节。
 3. **强制双语与设计系统一致性**
    - 任何新增用户可见文案**必须**使用 `L("简体中文", "English")` 包裹；若新增静态缓存或 `Equatable` 视图，需确保切换语言时能即时刷新。
    - 所有间距、圆角、描边、动效、颜色引用 `DesignSystem.swift`；聊天根视图禁加全局 `.tint(BrandTheme.accent)`；按钮/菜单项文案不加省略号 `…`；浮动菜单统一复用 `PopoverEventMonitor`。
@@ -108,13 +108,13 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift test
 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ./scripts/build-app.sh release
 
 # 4. 安装到 /Applications/LuluBot.app 并重启验证
-pkill -x LuluBotApp || true
+pkill -x LuluBot || true
 sleep 0.5
 rm -rf /Applications/LuluBot.app
 cp -R dist/LuluBot.app /Applications/LuluBot.app
 open -a /Applications/LuluBot.app
 sleep 1
-pgrep -l LuluBotApp
+pgrep -l LuluBot
 ```
 
 ### UI 离屏截图回归验收（推荐在改 UI / 多语言后执行）

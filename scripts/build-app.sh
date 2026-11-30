@@ -7,16 +7,16 @@ APP_BUNDLE="${ROOT_DIR}/dist/${APP_NAME}.app"
 CONFIG="${1:-release}"
 
 echo "Building ${APP_NAME} (${CONFIG})..."
-swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product LuluBotApp
+swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product LuluBot
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-mcp
 
 BIN_DIR="$(swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --show-bin-path)"
-BIN_PATH="${BIN_DIR}/LuluBotApp"
+BIN_PATH="${BIN_DIR}/LuluBot"
 
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
-cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/LuluBotApp"
+cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/LuluBot"
 # 注入给各 Agent 的 LuluBot MCP（协作工具与 memory 包装）
 cp "${BIN_DIR}/lulubot-mcp" "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
 cp "${ROOT_DIR}/AppBundle/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"

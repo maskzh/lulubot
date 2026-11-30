@@ -24,7 +24,7 @@ public enum ResolvedLanguage: String, Equatable, Sendable {
     case en = "en"
 }
 
-/// 全局轻量本地化中心（线程安全，供 LuluBotCore 与 LuluBotApp 共用）
+/// 全局轻量本地化中心（线程安全，供 LuluBotCore 与 LuluBot 共用）
 public enum L10n {
     private static let lock = OSAllocatedUnfairLock<AppLanguage>(initialState: .system)
 
