@@ -676,8 +676,8 @@ final class AppState {
     private func loadSubagents() async {
         let currentBots = bots
         let runtime = runtime
-        let previousStates = Dictionary(
-            uniqueKeysWithValues: subagentsByBot.values.joined().map { ($0.name, $0.status.state) }
+        let previousSnapshots = Dictionary(
+            uniqueKeysWithValues: subagentsByBot.values.joined().map { ($0.name, $0) }
         )
         let shouldNotifyTransition = hasLoadedInitialSubagents
         var nextMap: [String: [SubagentTerminalInfo]] = [:]
@@ -693,7 +693,10 @@ final class AppState {
                     for item in listed {
                         var snapshot = await runtime.getSubagentInfo(name: item.name) ?? item
                         snapshot.status.title = nil
-                        if snapshot.isLive { detailed.append(snapshot) }
+                        if snapshot.isLive {
+                            snapshot.elapsed = snapshot.elapsed(after: previousSnapshots[item.name], observedAt: Date())
+                            detailed.append(snapshot)
+                        }
                     }
                     return (bot.id, detailed)
                 }
@@ -710,7 +713,7 @@ final class AppState {
         if shouldNotifyTransition {
             for (botId, items) in nextMap {
                 guard let bot = bots.first(where: { $0.id == botId }) else { continue }
-                for item in items where item.status.state == .blocked && previousStates[item.name] != .blocked {
+                for item in items where item.status.state == .blocked && previousSnapshots[item.name]?.status.state != .blocked {
                     notifications.notify(
                         .subagentBlocked(
                             subagentName: item.name,
