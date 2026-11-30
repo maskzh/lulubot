@@ -250,7 +250,7 @@ public struct SubagentCoordinator: Sendable {
         throw Failure.unknownAgent(targetId, available: agents.filter(\.isInstalled).map(\.id))
     }
 
-    private func formatSummaryLine(_ info: SubagentTerminalInfo) -> String {
+    func formatSummaryLine(_ info: SubagentTerminalInfo) -> String {
         let stateLabel: String
         if !info.isLive {
             var details: [String] = []
@@ -270,7 +270,8 @@ public struct SubagentCoordinator: Sendable {
             case .blocked:
                 stateLabel = info.status.blocked?.message.map { "等待处理：\($0)" } ?? "等待处理"
             case .idle:
-                stateLabel = "空闲（已完成本轮）"
+                // Agent 报错（如额度用尽、接口异常）时 herdr 上报 error，不能当作正常完成
+                stateLabel = info.status.errorMessage.map { "出错：\($0)" } ?? "空闲（已完成本轮）"
             case .running:
                 if let cmd = info.status.foregroundCommand {
                     stateLabel = "运行中（\(cmd)）"
