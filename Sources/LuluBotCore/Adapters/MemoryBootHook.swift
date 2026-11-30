@@ -1,6 +1,6 @@
 import Foundation
 
-/// 会话开始时召回 Bot 记忆的钩子：Claude Code / Codex / agy 的 SessionStart 调用 `ai-memory boot --quiet`，
+/// 会话开始时召回 Bot 记忆（本 Bot 的与所有 Bot 共享的）的钩子：Claude Code / Codex / agy 的 SessionStart 调用 `ai-memory boot --quiet`，
 /// 输出作为上下文注入会话。boot 只读、毫秒级；数据库缺失、本 Bot 无记忆（boot 会回退到其他 Bot 的全局记忆）
 /// 或 ai-memory 不存在时都静默空输出，绝不阻塞会话启动。
 /// 只写入 Bot 自己的工作区，不改 Agent 的全局配置
@@ -11,6 +11,10 @@ public enum MemoryBootHook {
     static let timeoutSeconds = 5
     /// 召回的记忆条数上限
     static let recallLimit = 10
+    /// 所有 Bot 共享的记忆 namespace，会话开始时在本 Bot 记忆之后一并召回
+    public static let sharedNamespace = "shared"
+    /// 共享记忆召回条数上限（比本 Bot 少，避免挤占上下文）
+    static let sharedRecallLimit = 5
 
     /// 内置记忆库位置（与 memory MCP 一致）
     public struct Location: Sendable {
@@ -61,12 +65,21 @@ public enum MemoryBootHook {
         memory=\#(q(memoryPath))
         db=\#(q(location.database.path))
         [ -x "$memory" ] && [ -f "$db" ] || emit ""
-        out=$(HOME=\#(q(location.home.path)) "$memory" boot --quiet --namespace \#(q(namespace)) --limit \#(recallLimit) --db "$db" 2>/dev/null) || emit ""
-        # 本 Bot 没有记忆时 boot 会回退加载全局记忆（所有 Bot 共用一个库，会串到别的 Bot），库不可用时也只有警告头：都丢弃
-        case "$out" in
-          *"(fallback:"*|*"db unavailable"*) emit "" ;;
-        esac
-        emit "$out"
+        recall() {
+          out=$(HOME=\#(q(location.home.path)) "$memory" boot --quiet --namespace "$1" --limit "$2" --db "$db" 2>/dev/null) || return 0
+          # namespace 没有记忆时 boot 会回退加载全局记忆（所有 Bot 共用一个库，会串到别的 Bot），库不可用时也只有警告头：都丢弃
+          case "$out" in
+            *"(fallback:"*|*"db unavailable"*) ;;
+            *) printf '%s' "$out" ;;
+          esac
+        }
+        own=$(recall \#(q(namespace)) \#(recallLimit))
+        shared=$(recall \#(q(sharedNamespace)) \#(sharedRecallLimit))
+        if [ -n "$own" ] && [ -n "$shared" ]; then
+          emit "$own
+        $shared"
+        fi
+        emit "$own$shared"
 
         """#
         let url = scriptURL(workspace: workspace)

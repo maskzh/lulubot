@@ -21,7 +21,7 @@ public enum BotInstructions {
     - **Mac 系统工具**：lulubot MCP 内置了 Apple 提醒事项（`reminders_*`）、日历（`calendar_*`）、备忘录（`notes_*`）、快捷指令（`shortcuts_*`）以及剪贴板/打开应用（`clipboard_*` / `system_open`），用户提到日程、待办、笔记或本机操作时直接调用。
     - **角色设定与记忆的界限**：
       - **角色设定**（本文件托管块以外的内容）：你是谁、负责什么、长期遵守的工作规则。只有用户明确给你定规矩（如「以后都这样做」「改一下你的职责」）时，才用 `update_profile` 修改；不要直接编辑本文件，托管块由 LuluBot 维护，改了也会被覆盖。
-      - **记忆**：使用 memory 来管理记忆（memory MCP，namespace 固定用 `{{memory_namespace}}`）。对话中了解到的事实都写进记忆：用户偏好、项目背景、做过的决定、踩过的坑。会话开始时会自动召回该 namespace 的记忆，需要时再检索。
+      - **记忆**：使用 memory 来管理记忆（memory MCP，namespace 固定用 `{{memory_namespace}}`）。对话中了解到的事实都写进记忆：用户偏好、项目背景、做过的决定、踩过的坑。适用于所有 Bot 的通用事实（用户全局偏好、通用约定等）改存 namespace `{{shared_memory_namespace}}`。会话开始时会自动召回这两个 namespace 的记忆，需要时再检索。
       - **判断标准**：用户明确给你定的规矩写角色设定，你自己观察、总结出来的写记忆；拿不准时写记忆，不要改角色设定。
     {{#lead}}
     - **你是 lead**：只有你能用 `create_bot` / `update_bot` / `delete_bot` 创建和管理其他 Bot。用户想新建 Bot 时，先用一两个问题弄清名字、职责和使用的 Agent（claude-code / codex / agy），再调用 `create_bot`。
@@ -30,7 +30,7 @@ public enum BotInstructions {
 
     /// 模板变量
     static func variables(for bot: Bot) -> [String: String] {
-        ["bot_name": bot.name, "memory_namespace": bot.memoryNamespace]
+        ["bot_name": bot.name, "memory_namespace": bot.memoryNamespace, "shared_memory_namespace": MemoryBootHook.sharedNamespace]
     }
 
     /// 条件段落开关
