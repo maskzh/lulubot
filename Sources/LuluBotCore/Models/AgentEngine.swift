@@ -68,7 +68,12 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
     /// 启动前确认已安装：缓存为不可用时绕过缓存再探测一次，避免一次偶发失败让整个进程都报未安装
     public var isInstalledRechecked: Bool { isInstalled || LoginShell.recheck(executableName) }
 
-    /// 本机安装的版本号（--version 第一行）
+    /// 从 `--version` 输出里提取纯版本号（形如 `2.1.332` / `0.172.0`）：取第一个匹配，没有则返回 nil
+    public static func versionNumber(from output: String) -> String? {
+        output.firstMatch(of: /\d+(?:\.\d+)+/).map { String($0.output) }
+    }
+
+    /// 本机安装的版本号（优先提取纯版本号，提取失败时回退 --version 第一行）
     public func installedVersion() -> String? {
         let output: String?
         if let path = executablePath {
@@ -77,7 +82,8 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
             output = try? LoginShell.run([executableName, "--version"], timeout: LoginShell.probeTimeout)
         }
         guard let output else { return nil }
-        return output.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) }
+        guard let firstLine = output.split(whereSeparator: \.isNewline).first.map({ String($0).trimmingCharacters(in: .whitespaces) }) else { return nil }
+        return Self.versionNumber(from: output) ?? firstLine
     }
 
     /// 为 Bot 生成启动命令：选择启动/恢复模板 → 替换 {bot_id} → 追加信任与 MCP 参数 → 用 env 带上会话环境变量。
