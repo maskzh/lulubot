@@ -178,6 +178,8 @@ struct AgentIntegrationTests {
         #expect(!leadText.contains("不含过程日志"))
         // 收到补充时可用 progress 简短回应
         #expect(leadText.contains("可先用 `progress` 简短回应"))
+        // 其他 Bot 发来的请求不要调用 progress
+        #expect(leadText.contains("其他 Bot 发来的请求不要调用 `progress`"))
         #expect(!BotInstructions.render(BotInstructions.defaultTemplate, for: worker).contains("create_bot"))
         #expect(!leadText.contains("{{"))
 
@@ -894,7 +896,7 @@ struct AgentIntegrationTests {
         let request = try #require(store.loadTasks().first { $0.botId == writer.id && $0.fromBotId == member.id })
         let sendsBefore = logLines(log).filter { $0.contains("|send ") }.count
         let botResult = try await writerTools.progress(taskId: request.id, text: "开始看了")
-        #expect(botResult.contains("其他 Bot 的请求") && botResult.contains("无需调用 progress"))
+        #expect(botResult.contains("其他 Bot 的请求不要调用 progress"))
         #expect(store.loadTasks().first { $0.id == request.id }?.progressReplies.isEmpty == true)
         #expect(!store.loadTasks().contains { $0.botId == member.id })
         #expect(logLines(log).filter { $0.contains("|send ") }.count == sendsBefore)
