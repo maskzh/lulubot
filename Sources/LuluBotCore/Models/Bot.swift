@@ -75,6 +75,8 @@ public struct BotBlockedPrompt: Codable, Equatable, Sendable {
 
 /// 一次状态查询的完整结果（直接映射 herdr-core 终端快照与 OSC 7501 字段）
 public struct BotRuntimeStatus: Codable, Equatable, Sendable {
+    /// herdr 事件流使用的终端地址
+    public var address: String?
     public var state: BotRuntimeState
     public var blocked: BotBlockedPrompt?
     /// 程序上报的一句话说明（正在做什么 / 等待什么 / 完成了什么）

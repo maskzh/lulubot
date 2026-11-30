@@ -50,6 +50,9 @@ final class AppState {
     @ObservationIgnored var knownPendingQuestionIds: Set<String> = []
     @ObservationIgnored private var hasLoadedInitialRuntimeStates = false
     @ObservationIgnored private var hasLoadedInitialSubagents = false
+    @ObservationIgnored private var refreshingSubagents = false
+    @ObservationIgnored private var needsSubagentRefresh = false
+    var sessionTitles: [String: String] = [:]
 
     var bots: [Bot] = []
     var agents: [ExternalAgent] = []
@@ -447,6 +450,7 @@ final class AppState {
         guard !bot.isLead else { return }
         runtime.stop(bot: bot)
         botStatuses.removeValue(forKey: bot.id)
+        sessionTitles.removeValue(forKey: bot.id)
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id, postNotification: false)
         subagentsByBot.removeValue(forKey: bot.id)
@@ -470,6 +474,7 @@ final class AppState {
         try? store.upsertTask(DispatchTask.contextResetMarker(for: updated))
 
         botStatuses[bot.id] = .offline
+        sessionTitles.removeValue(forKey: bot.id)
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id, postNotification: false)
         subagentsByBot.removeValue(forKey: bot.id)
@@ -589,6 +594,14 @@ final class AppState {
             onEvent: { [weak self] name in
                 Task { @MainActor in await self?.refreshBotStates(terminalName: name) }
             },
+            onTitle: { [weak self] terminal, title in
+                Task { @MainActor in
+                    guard let self, let bot = self.bots.first(where: {
+                        $0.herdrSessionName == terminal || self.botStatuses[$0.id]?.address == terminal
+                    }), self.sessionTitles[bot.id] != title else { return }
+                    self.sessionTitles[bot.id] = title
+                }
+            },
             onTermination: { [weak self] in
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(1))
@@ -604,8 +617,10 @@ final class AppState {
 
     /// 并发异步刷新 Bot 状态与各 Bot 下属编码子 Agent 状态（脱离主线程执行，不卡界面）
     func refreshBotStates(terminalName: String? = nil) async {
-        let isSubagentName = terminalName?.hasPrefix("sub-") == true
-        let matchedBots = terminalName.map { name in bots.filter { $0.herdrSessionName == name } } ?? []
+        let isSubagentName = terminalName.map { name in
+            name.hasPrefix("sub-") || subagentsByBot.values.contains { $0.contains { $0.address == name } }
+        } ?? false
+        let matchedBots = terminalName.map { name in bots.filter { $0.herdrSessionName == name || botStatuses[$0.id]?.address == name } } ?? []
         let shouldRefreshBots = !isSubagentName
         let shouldRefreshSubagents = terminalName == nil || isSubagentName || matchedBots.isEmpty
         let runtime = runtime
@@ -619,7 +634,10 @@ final class AppState {
                         return (bot.id, status)
                     }
                 }
-                for await (botId, status) in group {
+                for await (botId, snapshot) in group {
+                    var status = snapshot
+                    if sessionTitles[botId] != status.title { sessionTitles[botId] = status.title }
+                    status.title = nil
                     let previousState = botStatuses[botId]?.state
                     if botStatuses[botId] != status { botStatuses[botId] = status }
                     recordProcessStep(botId: botId)
@@ -643,6 +661,19 @@ final class AppState {
 
     /// 查询每个 Bot 下属运行中的编码子 Agent（并补充详细 OSC 7501 状态文案与实时 cwd）
     func refreshSubagents() async {
+        guard !refreshingSubagents else {
+            needsSubagentRefresh = true
+            return
+        }
+        refreshingSubagents = true
+        repeat {
+            needsSubagentRefresh = false
+            await loadSubagents()
+        } while needsSubagentRefresh
+        refreshingSubagents = false
+    }
+
+    private func loadSubagents() async {
         let currentBots = bots
         let runtime = runtime
         let previousStates = Dictionary(
@@ -660,11 +691,9 @@ final class AppState {
                     guard !listed.isEmpty else { return (bot.id, []) }
                     var detailed: [SubagentTerminalInfo] = []
                     for item in listed {
-                        if let full = await runtime.getSubagentInfo(name: item.name) {
-                            detailed.append(full)
-                        } else {
-                            detailed.append(item)
-                        }
+                        var snapshot = await runtime.getSubagentInfo(name: item.name) ?? item
+                        snapshot.status.title = nil
+                        if snapshot.isLive { detailed.append(snapshot) }
                     }
                     return (bot.id, detailed)
                 }
@@ -693,12 +722,6 @@ final class AppState {
             }
         }
         hasLoadedInitialSubagents = true
-    }
-
-    func readSubagentOutput(_ subagent: SubagentTerminalInfo, lines: Int = 50) async -> String {
-        let runtime = runtime
-        return await runtime.readTerminalOutput(name: subagent.name, lines: lines)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     func openSubagentInTerminal(_ subagent: SubagentTerminalInfo) {
