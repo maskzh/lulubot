@@ -113,10 +113,10 @@ default:
     var tools = [
         MCPTool(
             name: "reply",
-            description: "完成 [lulubot-inbox task=…] 任务后回复用户结论（Markdown，不要过程日志）。用户只能看到 reply 的内容。每个任务只回复一次，回复后任务即完成。",
+            description: "完成 [lulubot-inbox task=…] 任务后回复结论（Markdown，不要过程日志）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。",
             properties: ["task_id": string, "text": string],
             required: ["task_id", "text"],
-            handler: { try collab.reply(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }
+            handler: { try await collab.reply(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }
         ),
         MCPTool(
             name: "update_profile",
