@@ -1,4 +1,5 @@
 import Foundation
+import Markdown
 
 /// 表格列对齐方式
 public enum MarkdownColumnAlignment: Equatable, Sendable {
@@ -30,169 +31,170 @@ public indirect enum MarkdownBlock: Equatable, Sendable {
     case thematicBreak
 }
 
-/// 基于 Foundation 的 Markdown 解析（GFM：表格、删除线、任务列表），把 PresentationIntent 还原为块级树
+/// 基于 swift-markdown（cmark-gfm：表格、删除线、任务列表、自动链接）的块级解析；
+/// 行内样式转成 Foundation 的 inlinePresentationIntent / link 属性，供 SwiftUI Text 直接渲染
 public enum MarkdownDocument {
     public static func parse(_ markdown: String) -> [MarkdownBlock] {
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        let options = AttributedString.MarkdownParsingOptions(
-            interpretedSyntax: .full,
-            failurePolicy: .returnPartiallyParsedIfPossible
-        )
-        guard let parsed = try? AttributedString(markdown: markdown, options: options) else {
-            return [.paragraph(AttributedString(markdown))]
-        }
-        let root = Node(kind: nil)
-        for run in parsed.runs {
-            var text = AttributedString(parsed[run.range])
-            // 软换行按换行展示：agent 习惯逐行输出，合并成一行会丢失排版
-            if run.inlinePresentationIntent?.contains(.softBreak) == true {
-                text = AttributedString("\n")
-            }
-            text.presentationIntent = nil
-            let path = run.presentationIntent?.components.reversed() ?? []
-            root.insert(text, along: Array(path))
-        }
-        return root.children.compactMap(\.block)
-    }
-}
-
-/// 解析中间树：按 PresentationIntent 的 identity 归并相邻文本段
-private final class Node {
-    let kind: PresentationIntent.Kind?
-    let identity: Int
-    var children: [Node] = []
-    var text = AttributedString()
-
-    init(kind: PresentationIntent.Kind?, identity: Int = -1) {
-        self.kind = kind
-        self.identity = identity
+        // 关闭智能标点：正文里的 --flag、直引号要原样保留
+        return Document(parsing: markdown, options: .disableSmartOpts).blockChildren.compactMap(block)
     }
 
-    func insert(_ fragment: AttributedString, along path: [PresentationIntent.IntentType]) {
-        guard let head = path.first else {
-            if kind == nil {
-                // 无块级意图的游离文本作为段落
-                let node = Node(kind: .paragraph)
-                node.text = fragment
-                children.append(node)
-            } else {
-                text += fragment
-            }
-            return
-        }
-        let child: Node
-        if let last = children.last, last.identity == head.identity {
-            child = last
-        } else {
-            child = Node(kind: head.kind, identity: head.identity)
-            children.append(child)
-        }
-        child.insert(fragment, along: Array(path.dropFirst()))
-    }
-
-    var block: MarkdownBlock? {
-        switch kind {
-        case .paragraph, nil:
-            if let img = Self.extractStandaloneImage(from: text) {
-                return .image(alt: img.alt, url: img.url)
-            }
-            return .paragraph(text)
-        case .header(let level):
-            return .heading(level: level, text)
-        case .codeBlock(let language):
-            var code = String(text.characters)
-            while code.hasSuffix("\n") { code.removeLast() }
-            return .codeBlock(language: language.flatMap { $0.isEmpty ? nil : $0 }, code: code)
-        case .thematicBreak:
+    private static func block(_ markup: any BlockMarkup) -> MarkdownBlock? {
+        switch markup {
+        case let paragraph as Paragraph:
+            if let image = standaloneImage(paragraph) { return image }
+            return .paragraph(inline(paragraph))
+        case let heading as Heading:
+            return .heading(level: heading.level, inline(heading))
+        case let code as CodeBlock:
+            var text = code.code
+            while text.hasSuffix("\n") { text.removeLast() }
+            return .codeBlock(language: code.language.flatMap { $0.isEmpty ? nil : $0 }, code: text)
+        case let quote as BlockQuote:
+            return .blockQuote(quote.blockChildren.compactMap(block))
+        case let list as OrderedList:
+            return .list(ordered: true, start: Int(list.startIndex), items: list.listItems.map(listItem))
+        case let list as UnorderedList:
+            return .list(ordered: false, start: 1, items: list.listItems.map(listItem))
+        case let table as Table:
+            return tableBlock(table)
+        case is ThematicBreak:
             return .thematicBreak
-        case .blockQuote:
-            return .blockQuote(children.compactMap(\.block))
-        case .orderedList, .unorderedList:
-            let ordered: Bool
-            if case .orderedList = kind { ordered = true } else { ordered = false }
-            var start = 1
-            if ordered, case .listItem(let ordinal) = children.first?.kind { start = ordinal }
-            return .list(ordered: ordered, start: start, items: children.map(\.listItem))
-        case .table(let columns):
-            return tableBlock(columns: columns)
+        case let html as HTMLBlock:
+            let raw = html.rawHTML.trimmingCharacters(in: .whitespacesAndNewlines)
+            return raw.isEmpty ? nil : .paragraph(AttributedString(raw))
         default:
-            // listItem / 表格行与单元格由父节点处理；其余未知意图退化为子块或段落
-            let nested = children.compactMap(\.block)
-            return nested.count == 1 ? nested[0] : (nested.isEmpty ? .paragraph(text) : .blockQuote(nested))
+            // 其余块（如指令块）退化为纯文本段落
+            let text = markup.format().trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : .paragraph(AttributedString(text))
         }
     }
 
-    private var listItem: MarkdownListItem {
-        var blocks = children.compactMap(\.block)
-        var checkbox: Bool?
-        // Foundation 不识别任务列表语法，这里从首段前缀还原
-        if case .paragraph(var first) = blocks.first {
-            let raw = String(first.characters)
-            for (prefix, checked) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] where raw.hasPrefix(prefix) {
-                checkbox = checked
-                let cut = first.index(first.startIndex, offsetByCharacters: prefix.count)
-                first.removeSubrange(first.startIndex..<cut)
-                blocks[0] = .paragraph(first)
-                break
-            }
-        }
-        return MarkdownListItem(checkbox: checkbox, blocks: blocks)
+    private static func listItem(_ item: ListItem) -> MarkdownListItem {
+        let checkbox = item.checkbox.map { $0 == .checked }
+        return MarkdownListItem(checkbox: checkbox, blocks: item.blockChildren.compactMap(block))
     }
 
-    /// 检测仅包含单个 Markdown 图片（`![alt](urlOrPath)`）的段落并提取为独立图片块
-    private static func extractStandaloneImage(from text: AttributedString) -> (alt: String, url: URL)? {
-        var foundURL: URL?
-        var altText = ""
-        for run in text.runs {
-            let slice = String(text[run.range].characters)
-            if let imageURL = run.imageURL {
-                if foundURL != nil && foundURL != imageURL {
-                    return nil
-                }
-                foundURL = imageURL
-                altText += slice
-            } else if !slice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return nil
-            }
-        }
-        guard let rawURL = foundURL else { return nil }
-        // 本地相对/绝对路径在 Foundation Markdown 中可能不带 scheme，统一规范化为 file:// URL
-        let resolved: URL
-        if rawURL.scheme == nil {
-            let expanded = (rawURL.path as NSString).expandingTildeInPath
-            resolved = URL(fileURLWithPath: expanded)
-        } else {
-            resolved = rawURL
-        }
-        return (altText.trimmingCharacters(in: .whitespacesAndNewlines), resolved)
-    }
-
-    private func tableBlock(columns: [PresentationIntent.TableColumn]) -> MarkdownBlock {
-        let alignments: [MarkdownColumnAlignment] = columns.map {
-            switch $0.alignment {
+    private static func tableBlock(_ table: Table) -> MarkdownBlock {
+        let alignments: [MarkdownColumnAlignment] = table.columnAlignments.map {
+            switch $0 {
             case .center: return .center
             case .right: return .trailing
             default: return .leading
             }
         }
-        func cells(of row: Node) -> [AttributedString] {
-            var result = Array(repeating: AttributedString(), count: alignments.count)
-            for cell in row.children {
-                if case .tableCell(let column) = cell.kind, result.indices.contains(column) {
-                    result[column] = cell.text
-                }
+        // 单元格数不足列数时补齐空单元格
+        func cells(_ row: some Sequence<Table.Cell>) -> [AttributedString] {
+            var result = row.map { inline($0) }
+            if result.count < alignments.count {
+                result += Array(repeating: AttributedString(), count: alignments.count - result.count)
             }
-            return result
+            return Array(result.prefix(alignments.count))
         }
-        var header: [AttributedString] = Array(repeating: AttributedString(), count: alignments.count)
-        var rows: [[AttributedString]] = []
-        for row in children {
-            if case .tableHeaderRow = row.kind {
-                header = cells(of: row)
+        return .table(alignments: alignments, header: cells(table.head.cells), rows: table.body.rows.map { cells($0.cells) })
+    }
+
+    /// 仅包含单张图片（可夹空白）的段落提取为独立图片块
+    private static func standaloneImage(_ paragraph: Paragraph) -> MarkdownBlock? {
+        var image: Image?
+        for child in paragraph.inlineChildren {
+            if let found = child as? Image {
+                guard image == nil else { return nil }
+                image = found
+            } else if !child.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return nil
+            }
+        }
+        guard let image, let source = image.source, let url = resolvedURL(source) else { return nil }
+        return .image(alt: image.plainText.trimmingCharacters(in: .whitespacesAndNewlines), url: url)
+    }
+
+    /// 本地相对/绝对路径（可含 ~）统一规范化为 file:// URL
+    private static func resolvedURL(_ source: String) -> URL? {
+        if let url = URL(string: source), url.scheme != nil { return url }
+        return URL(fileURLWithPath: (source as NSString).expandingTildeInPath)
+    }
+
+    private static func inline(_ container: some InlineContainer) -> AttributedString {
+        var result = AttributedString()
+        for child in container.inlineChildren {
+            append(child, intent: [], link: nil, to: &result)
+        }
+        return result
+    }
+
+    private static func inline(_ cell: Table.Cell) -> AttributedString {
+        var result = AttributedString()
+        for child in cell.inlineChildren {
+            append(child, intent: [], link: nil, to: &result)
+        }
+        return result
+    }
+
+    /// 裸网址识别（swift-markdown 未启用 cmark-gfm 的 autolink 扩展）
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    /// 与 GFM autolink 一致，只识别 http(s):// 与 www. 开头的网址
+    private static func appendAutolinked(_ string: String, styled: (String, InlinePresentationIntent) -> AttributedString, to result: inout AttributedString) {
+        let ns = string as NSString
+        var cursor = 0
+        for match in linkDetector?.matches(in: string, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            let raw = ns.substring(with: match.range)
+            let lower = raw.lowercased()
+            guard lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("www."),
+                  let url = match.url else { continue }
+            result += styled(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor)), [])
+            var piece = styled(raw, [])
+            piece.link = url
+            result += piece
+            cursor = match.range.location + match.range.length
+        }
+        result += styled(ns.substring(from: cursor), [])
+    }
+
+    private static func append(_ markup: any InlineMarkup, intent: InlinePresentationIntent, link: URL?, to result: inout AttributedString) {
+        func styled(_ text: String, _ extra: InlinePresentationIntent = []) -> AttributedString {
+            var piece = AttributedString(text)
+            let combined = intent.union(extra)
+            if !combined.isEmpty { piece.inlinePresentationIntent = combined }
+            if let link { piece.link = link }
+            return piece
+        }
+        func children(_ parent: any InlineMarkup, _ extra: InlinePresentationIntent = [], link nested: URL? = nil) {
+            for case let child as any InlineMarkup in parent.children {
+                append(child, intent: intent.union(extra), link: nested ?? link, to: &result)
+            }
+        }
+        switch markup {
+        case let text as Text:
+            if link == nil {
+                appendAutolinked(text.string, styled: styled, to: &result)
             } else {
-                rows.append(cells(of: row))
+                result += styled(text.string)
             }
+        case let code as InlineCode:
+            result += styled(code.code, .code)
+        case is Emphasis:
+            children(markup, .emphasized)
+        case is Strong:
+            children(markup, .stronglyEmphasized)
+        case is Strikethrough:
+            children(markup, .strikethrough)
+        case let linkNode as Link:
+            children(markup, link: linkNode.destination.flatMap(URL.init(string:)))
+        case let image as Image:
+            // 段落中夹杂的图片保留 alt 文本并标记图片地址
+            var piece = styled(image.plainText)
+            piece.imageURL = image.source.flatMap(resolvedURL)
+            result += piece
+        // 软换行按换行展示：agent 习惯逐行输出，合并成一行会丢失排版
+        case is SoftBreak, is LineBreak:
+            result += styled("\n")
+        case let html as InlineHTML:
+            result += styled(html.rawHTML)
+        default:
+            result += styled(markup.plainText)
         }
-        return .table(alignments: alignments, header: header, rows: rows)
     }
 }

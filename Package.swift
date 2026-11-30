@@ -20,9 +20,13 @@ let package = Package(
             targets: ["LuluBotMCP"]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/swiftlang/swift-markdown.git", from: "0.9.0")
+    ],
     targets: [
         .target(
             name: "LuluBotCore",
+            dependencies: [.product(name: "Markdown", package: "swift-markdown")],
             path: "Sources/LuluBotCore"
         ),
         .executableTarget(

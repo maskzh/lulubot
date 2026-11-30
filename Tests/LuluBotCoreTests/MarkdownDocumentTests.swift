@@ -116,3 +116,49 @@ struct MarkdownDocumentTests {
         #expect(plain(text) == "hello")
     }
 }
+
+@Suite("Markdown 解析（swift-markdown 迁移）")
+struct MarkdownGFMTests {
+    @Test("行内代码以 [ ] 开头的普通列表项不是任务项")
+    func inlineCodeIsNotCheckbox() {
+        guard case .list(_, _, let items) = MarkdownDocument.parse("- `[ ] foo` 是语法示例").first else {
+            Issue.record("应为列表")
+            return
+        }
+        #expect(items.first?.checkbox == nil)
+        guard case .paragraph(let text) = items.first?.blocks.first else {
+            Issue.record("应含段落")
+            return
+        }
+        #expect(String(text.characters) == "[ ] foo 是语法示例")
+    }
+
+    @Test("裸 URL 自动识别为链接（GFM autolink）")
+    func bareURLAutolink() {
+        guard case .paragraph(let text) = MarkdownDocument.parse("详见 https://example.com/a 页面").first else {
+            Issue.record("应为段落")
+            return
+        }
+        #expect(text.runs.contains { $0.link == URL(string: "https://example.com/a") })
+    }
+
+    @Test("不做智能标点：-- 与直引号原样保留（命令行参数常出现在正文里）")
+    func noSmartPunctuation() {
+        guard case .paragraph(let text) = MarkdownDocument.parse(#"加上 --approve-for-me 和 "auto" 'x'"#).first else {
+            Issue.record("应为段落")
+            return
+        }
+        #expect(String(text.characters) == #"加上 --approve-for-me 和 "auto" 'x'"#)
+    }
+
+    @Test("表格单元格保留行内样式")
+    func tableCellInlineStyles() {
+        guard case .table(_, _, let rows) = MarkdownDocument.parse("| A |\n|---|\n| **粗** `码` |").first else {
+            Issue.record("应为表格")
+            return
+        }
+        let cell = rows[0][0]
+        #expect(cell.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        #expect(cell.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+    }
+}
