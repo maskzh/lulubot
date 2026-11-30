@@ -494,7 +494,9 @@ final class AppState {
                 name: L10n.appName,
                 summary: L("你的主助手，也负责创建和管理其他 Bot", "Your primary assistant, also manages other Bots"),
                 agentId: agent.id,
-                instructions: nil
+                instructions: nil,
+                // 内置鹿鹿保留易认的目录名
+                directoryName: "lulu"
             )
             lead.isLead = true
             lead.avatar = Bot.luluAvatar

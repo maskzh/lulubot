@@ -73,6 +73,7 @@
    - `ExternalAgent.subagentLaunchCommand(cwd:)` 启动子 Agent 时**严禁**向目标 Git 仓库写入 `.mcp.json`、`CLAUDE.md`、`AGENTS.md` 或 `.agents/`，且必须剥离主 Bot 的 `--session-id` / `--resume` 参数。
 4. **重置上下文与身份隔离**
    - 外部 Agent 会话使用 `bot.effectiveSessionId`（重置上下文时轮换 `bot.sessionId` 为新 UUID 并将 `hasConversation = false`），而 MCP 身份与记忆命名空间始终绑定 `bot.id` 与 `bot.memoryNamespace`，确保重置上下文不丢长期记忆与聊天记录。
+   - 新建 Bot 的工作目录、herdr 会话名、记忆命名空间统一为 `bot-<id 前 6 位>`，不含名字（改名不移动目录：会话记录按目录路径存，移动就恢复不了）；只有引导创建的内置鹿鹿用 `lulu`（会话名 `bot-lulu`）。
    - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；鹿鹿不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。鹿鹿启动时清掉继承来的 `CLAUDECODE` / `CLAUDE_CODE_*`（从 Claude Code 终端里 open 鹿鹿时会带进来，Bot 里的 Claude 会自认子会话、不保存对话记录）。
 5. **高性能渲染**
    - 历史消息轮次通过 `CompletedTurnView` / `CompletedReplyView` / `UserMessageView` 实现 `Equatable` 隔离；Markdown 块、回复附件引用、头像与文件图标/属性均走内存缓存，视图 `body` 热路径（滚动、打字、悬停）禁止磁盘 I/O。

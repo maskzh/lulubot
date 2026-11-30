@@ -724,6 +724,35 @@ struct AgentIntegrationTests {
         #expect(store.loadBots().count == 4)
     }
 
+    @Test("新建 Bot 的目录 / 会话名 / 记忆命名空间用不含名字的短 ID（改名不会对不上）；指定目录名时沿用（内置鹿鹿为 lulu）")
+    func botDirectoryNaming() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, _) = try makeFakeHC(in: root)
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [plain])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+
+        let first = try dispatcher.createBot(name: "New Bot", summary: nil, agentId: "plain", instructions: nil)
+        let second = try dispatcher.createBot(name: "New Bot", summary: nil, agentId: "plain", instructions: nil)
+        for bot in [first, second] {
+            let dir = URL(fileURLWithPath: bot.workspacePath).lastPathComponent
+            let idPrefix = String(bot.id.replacingOccurrences(of: "-", with: "").prefix(6))
+            #expect(dir == "bot-\(idPrefix)")
+            #expect(bot.herdrSessionName == dir)
+            #expect(bot.memoryNamespace == dir)
+            #expect(FileManager.default.fileExists(atPath: bot.workspacePath))
+        }
+        #expect(first.workspacePath != second.workspacePath)
+
+        let lulu = try dispatcher.createBot(name: "鹿鹿", summary: nil, agentId: "plain", instructions: nil, directoryName: "lulu")
+        #expect(URL(fileURLWithPath: lulu.workspacePath).lastPathComponent == "lulu")
+        #expect(lulu.herdrSessionName == "bot-lulu")
+        #expect(lulu.memoryNamespace == "bot-lulu")
+    }
+
     @Test("协作工具：非 lead 不能管理 Bot；lead 可创建；send_message 记录发起方并经 herdr 投递；reply 只能回传自己的任务")
     func collaboration() async throws {
         let root = try makeTempDir()
@@ -1019,7 +1048,7 @@ struct AgentIntegrationTests {
         #expect(logLines(log).filter { $0.contains("|send ") }.count == 3)
     }
 
-    @Test("中文或超长名字的 Bot 也生成 herdr 合法的终端名（a-z 0-9 - _ .，≤32）")
+    @Test("任何名字（中文、emoji、超长、重名）的 Bot 都生成 herdr 合法且唯一的终端名（a-z 0-9 - _ .，≤32）")
     func herdrSafeSessionNames() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1035,7 +1064,6 @@ struct AgentIntegrationTests {
         for session in sessions {
             #expect(session.wholeMatch(of: valid) != nil, "\(session)")
         }
-        #expect(sessions[0] == "bot-xin-bot")
         #expect(Set(sessions).count == sessions.count)
     }
 
