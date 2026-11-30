@@ -117,14 +117,23 @@ private struct ElapsedTimerBadge: View {
         TimelineView(.periodic(from: since, by: 1)) { context in
             let seconds = max(0, Int(context.date.timeIntervalSince(since)))
             if seconds >= 3 {
-                Text(formatted(seconds))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                ElapsedLabel(seconds: seconds)
             }
         }
     }
 
-    private func formatted(_ seconds: Int) -> String {
+}
+
+private struct ElapsedLabel: View {
+    let seconds: Int
+
+    var body: some View {
+        Text(formatted)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.tertiary)
+    }
+
+    private var formatted: String {
         if seconds < 60 { return "\(seconds)s" }
         return "\(seconds / 60)m \(String(format: "%02d", seconds % 60))s"
     }
@@ -214,11 +223,6 @@ private struct SubagentActivityRow: View {
         }
     }
 
-    private var elapsedSince: Date? {
-        guard subagent.isLive else { return nil }
-        return subagent.status.statusSince ?? subagent.status.createdAt
-    }
-
     var body: some View {
         HStack(spacing: DS.Spacing.lg) {
             AgentBrandIcon(agent: matchedAgent, size: 20)
@@ -254,8 +258,13 @@ private struct SubagentActivityRow: View {
                     if let progress = subagent.status.progress {
                         MiniProgressPill(progress: progress)
                     }
-                    if let since = elapsedSince {
+                    switch subagent.elapsed {
+                    case .working(let since):
                         ElapsedTimerBadge(since: since)
+                    case .stopped(let seconds):
+                        ElapsedLabel(seconds: seconds)
+                    case nil:
+                        EmptyView()
                     }
                 }
             }

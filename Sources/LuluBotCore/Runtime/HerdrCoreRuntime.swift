@@ -30,6 +30,7 @@ public enum RuntimeExecutionError: Error, LocalizedError {
 /// herdr-core 中由 Bot 启动的编码子 Agent 终端快照
 public struct SubagentTerminalInfo: Codable, Equatable, Sendable, Identifiable {
     public var id: String { name }
+    public var elapsed: SubagentElapsed?
     public var name: String
     public var address: String?
     public var agentId: String
