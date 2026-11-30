@@ -3,7 +3,7 @@ import LuluBotCore
 import SwiftUI
 
 // Agent 品牌图标来自 LobeHub Icons（MIT License）：https://github.com/lobehub/lobe-icons
-// 使用 claudecode-color / codex-color / antigravity-color 官方 SVG 转出的矢量 PDF。
+// 使用 claudecode-color / antigravity-color 彩色 SVG 与 codex 单色 SVG 转出的矢量 PDF。
 
 /// 缓存本地头像图片，避免视图刷新时反复读盘解码
 @MainActor
@@ -74,11 +74,14 @@ struct AgentBrandIcon: View {
                 .frame(width: size, height: size)
 
         case .codex:
+            // 单色云朵按模板图渲染，深色模式自动取主色（白），浅色模式取黑
             Image("AgentCodex")
+                .renderingMode(.template)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
                 .frame(width: size, height: size)
+                .foregroundStyle(.primary)
 
         case .antigravity:
             Image("AgentAntigravity")
