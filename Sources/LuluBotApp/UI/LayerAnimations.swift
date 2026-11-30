@@ -185,7 +185,9 @@ final class ShimmerLabelView: NSView {
 
     private func applyText() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            base.string = NSAttributedString(string: text, attributes: [.font: ShimmerLabel.font, .foregroundColor: NSColor.secondaryLabelColor])
+            // CATextLayer 在渲染时才解析动态色，那时已不在当前外观上下文，会按浅色外观画成深色字；这里先解析成固定颜色
+            let baseColor = NSColor(cgColor: NSColor.secondaryLabelColor.cgColor) ?? .secondaryLabelColor
+            base.string = NSAttributedString(string: text, attributes: [.font: ShimmerLabel.font, .foregroundColor: baseColor])
             mask.string = NSAttributedString(string: text, attributes: [.font: ShimmerLabel.font, .foregroundColor: NSColor.black])
             let highlight = NSColor.labelColor.withAlphaComponent(Self.highlightAlpha).cgColor
             band.colors = [NSColor.clear.cgColor, highlight, NSColor.clear.cgColor]
