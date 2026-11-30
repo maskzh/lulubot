@@ -50,3 +50,19 @@ struct LoginShellTests {
         #expect(!LoginShell.commandExists("lulubot-no-such-agent", shell: "/bin/zsh", environment: env))
     }
 }
+
+@Suite("鹿鹿不继承启动者的 Agent 会话身份")
+struct InheritedAgentSessionTests {
+    @Test("从 Claude Code 终端启动鹿鹿时，CLAUDECODE / CLAUDE_CODE_* 会被识别出来清掉，其余变量保留")
+    func inheritedClaudeCodeSessionKeys() {
+        let env = [
+            "CLAUDECODE": "1",
+            "CLAUDE_CODE_CHILD_SESSION": "1",
+            "CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/cc.sock",
+            "CLAUDE_CONFIG_DIR": "/Users/x/.claude2",
+            "HOME": "/Users/x",
+            "PATH": "/usr/bin",
+        ]
+        #expect(LoginShell.inheritedAgentSessionKeys(in: env).sorted() == ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_MESSAGING_SOCKET"])
+    }
+}
