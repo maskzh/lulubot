@@ -99,6 +99,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var status: DispatchTaskStatus
     public var followUps: [TaskFollowUp]
     public var reply: TaskReply?
+    /// Agent 通过 progress 发来的过程说明（显示为普通回复，不结束任务、不通知、不转交）
+    public var progressReplies: [TaskReply]
     /// 任务过程中的动作记录（App 在任务进行中按 Agent 实时动作追加）
     public var steps: [TaskStep]
     /// 最近一条消息送进终端时 herdr 的 turn；turn 超过它且回到空闲即本轮结束（nil：尚未送达）
@@ -122,6 +124,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         status: DispatchTaskStatus = .queued,
         followUps: [TaskFollowUp] = [],
         reply: TaskReply? = nil,
+        progressReplies: [TaskReply] = [],
         steps: [TaskStep] = [],
         awaitTurnAfter: Int? = nil,
         replyReminded: Bool = false,
@@ -141,6 +144,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.status = status
         self.followUps = followUps
         self.reply = reply
+        self.progressReplies = progressReplies
         self.steps = steps
         self.awaitTurnAfter = awaitTurnAfter
         self.replyReminded = replyReminded
@@ -239,6 +243,7 @@ extension DispatchTask {
             // 旧版本以 replies 数组存放回复，取第一条
             reply: try c.decodeIfPresent(TaskReply.self, forKey: .reply)
                 ?? legacy.decodeIfPresent([TaskReply].self, forKey: .replies)?.first,
+            progressReplies: try c.decodeIfPresent([TaskReply].self, forKey: .progressReplies) ?? [],
             steps: try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? [],
             awaitTurnAfter: try c.decodeIfPresent(Int.self, forKey: .awaitTurnAfter),
             replyReminded: try c.decodeIfPresent(Bool.self, forKey: .replyReminded) ?? false,

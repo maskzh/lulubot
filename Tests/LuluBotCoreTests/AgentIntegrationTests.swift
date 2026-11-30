@@ -171,9 +171,11 @@ struct AgentIntegrationTests {
 
         // 默认模板包含关键约定；Lead 段落只给 Lead
         let leadText = BotInstructions.render(BotInstructions.defaultTemplate, for: lead)
-        for key in ["reply", "ask_user", "task_id", "使用 memory 来管理记忆", "bot-lulu", "拿不准时写记忆", "create_bot"] {
+        for key in ["reply", "progress", "ask_user", "task_id", "使用 memory 来管理记忆", "bot-lulu", "拿不准时写记忆", "create_bot"] {
             #expect(leadText.contains(key), "默认模板缺少 \(key)")
         }
+        // 不再抑制过程说明：关键节点可用 progress 告诉用户进展
+        #expect(!leadText.contains("不含过程日志"))
         #expect(!BotInstructions.render(BotInstructions.defaultTemplate, for: worker).contains("create_bot"))
         #expect(!leadText.contains("{{"))
 
@@ -842,6 +844,51 @@ struct AgentIntegrationTests {
         await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.reply(taskId: other.id, text: "迟到的回复") }
     }
 
+    @Test("progress：每次调用都记一条过程回复，不结束任务、不转交发起方；任务结束后拒绝")
+    func progressRepliesKeepTaskRunning() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [plain])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+        let member = try dispatcher.createBot(name: "Member", summary: nil, agentId: "plain", instructions: nil)
+        let writer = try dispatcher.createBot(name: "Writer", summary: nil, agentId: "plain", instructions: nil)
+        let writerTools = BotCollaboration(dispatcher: dispatcher, caller: writer)
+
+        // 用户任务：不去重，调用一次显示一条；任务照常进行，没有最终回复
+        var task = try store.writeInboxBundle(for: writer, prompt: "排查崩溃", context: ContextEnvelope())
+        try store.updateTask(id: task.id) { $0.status = .running }
+        let result = try await writerTools.progress(taskId: task.id, text: "已定位到原因，开始改动")
+        #expect(result.contains("已显示给用户") && result.contains("不要重复"))
+        _ = try await writerTools.progress(taskId: task.id, text: "已定位到原因，开始改动")
+        task = try #require(store.loadTasks().first { $0.id == task.id })
+        #expect(task.progressReplies.map(\.text) == ["已定位到原因，开始改动", "已定位到原因，开始改动"])
+        #expect(task.status == .running && task.reply == nil)
+
+        // 不属于自己的任务、空文本都报错
+        await #expect(throws: BotCollaboration.Failure.self) {
+            try await BotCollaboration(dispatcher: dispatcher, caller: member).progress(taskId: task.id, text: "x")
+        }
+        await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.progress(taskId: task.id, text: "  ") }
+
+        // 已 reply 的任务：返回错误，不再记录
+        _ = try await writerTools.reply(taskId: task.id, text: "修好了")
+        await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.progress(taskId: task.id, text: "迟到的进展") }
+        #expect(store.loadTasks().first { $0.id == task.id }?.progressReplies.count == 2)
+
+        // 其他 Bot 的请求：progress 只记在本任务，不转交给发起方
+        _ = try await BotCollaboration(dispatcher: dispatcher, caller: member).sendMessage(to: "Writer", message: "帮我看看")
+        let request = try #require(store.loadTasks().first { $0.botId == writer.id && $0.fromBotId == member.id })
+        let sendsBefore = logLines(log).filter { $0.contains("|send ") }.count
+        _ = try await writerTools.progress(taskId: request.id, text: "开始看了")
+        #expect(store.loadTasks().first { $0.id == request.id }?.progressReplies.map(\.text) == ["开始看了"])
+        #expect(!store.loadTasks().contains { $0.botId == member.id })
+        #expect(logLines(log).filter { $0.contains("|send ") }.count == sendsBefore)
+    }
+
     @Test("过程步骤：与上一步相同不重复记录，超出上限丢弃最早的")
     func processSteps() throws {
         let root = try makeTempDir()
@@ -923,6 +970,7 @@ struct AgentIntegrationTests {
         #expect(tasks.first?.reply?.text == "旧版 MCP 写的回复")
 
         #expect(tasks.last?.reply == nil)
+        #expect(tasks.last?.progressReplies.isEmpty == true)
 
         // 之后的写入不会把历史清空
         try store.appendStep(toTask: "new", text: "读取文件")

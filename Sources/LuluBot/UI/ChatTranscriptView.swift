@@ -42,7 +42,7 @@ struct ChatTranscriptView: View {
         } else {
             let entries = TranscriptEntry.timeline(for: displayed)
             let pendingTasks = displayed.filter { $0.status.isPending }
-            let latestReplyId = entries.last { $0.isReply }?.id
+            let latestReplyId = entries.last { $0.isReply && !$0.isProgress }?.id
             // 新发送的消息（新任务或插话）都会改变它，用来触发滚底
             let latestUserKey = displayed.last { $0.status != .contextReset }.map { "\($0.id)-\($0.followUps.count)" }
             ScrollViewReader { proxy in
@@ -79,7 +79,7 @@ struct ChatTranscriptView: View {
                             // 用户消息紧跟同一任务的回复 / 状态行时保持紧凑间距，否则按轮次分隔
                             let bottomSpacing: CGFloat = {
                                 // 回复下方的操作栏（拷贝、时间）不悬停时透明但仍占位，已构成组间留白，只再补一点
-                                if entry.isReply { return DS.Spacing.lg }
+                                if entry.isReply { return entry.isProgress ? DS.Spacing.md : DS.Spacing.lg }
                                 guard entry.isUser, let next, next.task.id == entry.task.id else { return DS.Spacing.section }
                                 return next.isNotice ? DS.Spacing.sm : (next.isReply ? DS.Spacing.lg : DS.Spacing.section)
                             }()
@@ -106,10 +106,12 @@ struct ChatTranscriptView: View {
                                 userMessage(prompt: followUp.userFacingPrompt, segments: followUp.segments, date: followUp.createdAt)
                                     .id(entry.id)
                                     .padding(.bottom, bottomSpacing)
-                            case .reply(let task, let reply, let quote):
+                            case .reply(let task, let reply, let quote, let progressIndex):
                                 ReplyEntryView(
                                     reply: reply,
-                                    steps: task.steps,
+                                    // 过程折叠只挂在最终回复上
+                                    steps: progressIndex == nil ? task.steps : [],
+                                    isProgress: progressIndex != nil,
                                     startedAt: task.createdAt,
                                     quote: quote,
                                     isLatest: entry.id == latestReplyId,
@@ -324,7 +326,8 @@ private struct BotMessagePill: View {
 private enum TranscriptEntry: Identifiable {
     case user(DispatchTask)
     case followUp(DispatchTask, TaskFollowUp)
-    case reply(DispatchTask, TaskReply, quote: String?)
+    /// progressIndex：progress 过程说明在任务中的序号（nil 为最终 reply）
+    case reply(DispatchTask, TaskReply, quote: String?, progressIndex: Int?)
     /// 失败 / 停止状态行：紧贴该任务最后一条用户消息
     case notice(DispatchTask)
     case reset(DispatchTask)
@@ -336,7 +339,7 @@ private enum TranscriptEntry: Identifiable {
         switch self {
         case .user(let task): return "u-\(task.id)"
         case .followUp(_, let followUp): return "f-\(followUp.id)"
-        case .reply(let task, _, _): return "r-\(task.id)"
+        case .reply(let task, _, _, let progressIndex): return progressIndex.map { "p-\(task.id)-\($0)" } ?? "r-\(task.id)"
         case .notice(let task): return "n-\(task.id)"
         case .reset(let task): return "x-\(task.id)"
         }
@@ -344,7 +347,7 @@ private enum TranscriptEntry: Identifiable {
 
     var task: DispatchTask {
         switch self {
-        case .user(let task), .followUp(let task, _), .reply(let task, _, _), .notice(let task), .reset(let task): return task
+        case .user(let task), .followUp(let task, _), .reply(let task, _, _, _), .notice(let task), .reset(let task): return task
         }
     }
 
@@ -352,7 +355,7 @@ private enum TranscriptEntry: Identifiable {
         switch self {
         case .user(let task), .reset(let task): return task.createdAt
         case .followUp(_, let followUp): return followUp.createdAt
-        case .reply(_, let reply, _): return reply.createdAt
+        case .reply(_, let reply, _, _): return reply.createdAt
         case .notice(let task): return task.followUps.last?.createdAt ?? task.createdAt
         }
     }
@@ -365,6 +368,7 @@ private enum TranscriptEntry: Identifiable {
     }
     var isReset: Bool { if case .reset = self { return true } else { return false } }
     var isReply: Bool { if case .reply = self { return true } else { return false } }
+    var isProgress: Bool { if case .reply(_, _, _, let progressIndex) = self { return progressIndex != nil } else { return false } }
     var isNotice: Bool { if case .notice = self { return true } else { return false } }
 
     static func timeline(for tasks: [DispatchTask]) -> [TranscriptEntry] {
@@ -379,8 +383,9 @@ private enum TranscriptEntry: Identifiable {
             if task.status == .failed || task.status == .cancelled {
                 raw.append(.notice(task))
             }
+            raw += task.progressReplies.enumerated().map { .reply(task, $1, quote: nil, progressIndex: $0) }
             // 回传给其他 Bot 的回复只在发起方的对话里显示（胶囊），这里不重复展示
-            if let reply = task.reply, task.fromBotId == nil { raw.append(.reply(task, reply, quote: nil)) }
+            if let reply = task.reply, task.fromBotId == nil { raw.append(.reply(task, reply, quote: nil, progressIndex: nil)) }
         }
         // 稳定排序：时间相同保持任务内原有先后
         let sorted = raw.enumerated().sorted { lhs, rhs in
@@ -390,8 +395,8 @@ private enum TranscriptEntry: Identifiable {
 
         return sorted.enumerated().map { index, entry in
             let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
-            guard previousTaskId != entry.task.id, case .reply(let task, let reply, _) = entry else { return entry }
-            return .reply(task, reply, quote: quoteSnippet(task.userFacingPrompt))
+            guard previousTaskId != entry.task.id, case .reply(let task, let reply, _, let progressIndex) = entry else { return entry }
+            return .reply(task, reply, quote: quoteSnippet(task.userFacingPrompt), progressIndex: progressIndex)
         }
     }
 
@@ -408,6 +413,8 @@ private enum TranscriptEntry: Identifiable {
 private struct ReplyEntryView: View, Equatable {
     let reply: TaskReply
     let steps: [TaskStep]
+    /// progress 过程说明：不显示底部操作栏（拷贝与时间），连续几条更紧凑
+    let isProgress: Bool
     let startedAt: Date
     let quote: String?
     let isLatest: Bool
@@ -419,7 +426,7 @@ private struct ReplyEntryView: View, Equatable {
             if !steps.isEmpty {
                 TaskProcessDisclosure(steps: steps, startedAt: startedAt, finishedAt: reply.createdAt)
             }
-            CompletedReplyView(text: reply.text, date: reply.createdAt, isLatest: isLatest, language: language)
+            CompletedReplyView(text: reply.text, date: reply.createdAt, isLatest: isLatest, showsActions: !isProgress, language: language)
                 .equatable()
         }
     }
@@ -550,12 +557,14 @@ private struct CompletedReplyView: View, Equatable {
     let text: String
     let date: Date
     let isLatest: Bool
+    /// 是否显示底部操作栏（progress 过程说明不显示）
+    let showsActions: Bool
     let language: ResolvedLanguage
 
     @State private var isHovering = false
 
     nonisolated static func == (lhs: CompletedReplyView, rhs: CompletedReplyView) -> Bool {
-        lhs.text == rhs.text && lhs.date == rhs.date && lhs.isLatest == rhs.isLatest && lhs.language == rhs.language
+        lhs.text == rhs.text && lhs.date == rhs.date && lhs.isLatest == rhs.isLatest && lhs.showsActions == rhs.showsActions && lhs.language == rhs.language
     }
 
     var body: some View {
@@ -565,8 +574,10 @@ private struct CompletedReplyView: View, Equatable {
             if !attachments.isEmpty {
                 MediaAttachmentGallery(items: attachments, alignment: .leading)
             }
-            ReplyActionBar(text: text, date: date)
-                .opacity(isHovering || isLatest ? 1 : 0)
+            if showsActions {
+                ReplyActionBar(text: text, date: date)
+                    .opacity(isHovering || isLatest ? 1 : 0)
+            }
         }
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }

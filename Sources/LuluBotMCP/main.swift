@@ -2,7 +2,7 @@ import LuluBotCore
 import Foundation
 
 // lulubot-mcp：注入到每个 Bot 的 Agent 中
-//   serve    — LuluBot 协作工具（reply / list_bots / send_message，lead 另有管理工具）
+//   serve    — LuluBot 协作工具（reply / progress / list_bots / send_message，lead 另有管理工具）
 //   memory   — 内置 memory（ai-memory，关键词检索，所有 Bot 共用一个库）
 //   hook     — 统一的 Agent 生命周期钩子上报（agy / Claude Code 共用，由工作区入口脚本在后台异步调用）
 //   agy-hook — 兼容旧版直接调用的 agy 钩子配置（额外向 stdout 回写放行结果）
@@ -113,10 +113,17 @@ default:
     var tools = [
         MCPTool(
             name: "reply",
-            description: "完成 [lulubot-inbox task=…] 任务后回复结论（Markdown，不要过程日志）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。",
+            description: "完成 [lulubot-inbox task=…] 任务后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。",
             properties: ["task_id": string, "text": string],
             required: ["task_id", "text"],
             handler: { try await collab.reply(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }
+        ),
+        MCPTool(
+            name: "progress",
+            description: "任务进行中告诉用户进展：刚完成了什么、接下来做什么，一两句话。不写结论（结论只放在 reply）；只在关键节点调用（如定位到原因、开始改动、开始较长等待），不要每一步都调。调用后任务继续，最终仍需 reply。",
+            properties: ["task_id": string, "text": string],
+            required: ["task_id", "text"],
+            handler: { try await collab.progress(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }
         ),
         MCPTool(
             name: "update_profile",
@@ -525,7 +532,7 @@ default:
 
     await MCPServer(
         name: "lulubot",
-        instructions: "你是 LuluBot 中的 Bot「\(caller.name)」。用 reply 回传任务结论；用 list_bots / send_message 与其他 Bot 协作；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。",
+        instructions: "你是 LuluBot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 progress 告诉用户进展；用 list_bots / send_message 与其他 Bot 协作；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。",
         tools: tools
     ).run()
 }
