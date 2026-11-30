@@ -93,6 +93,11 @@ final class AppState {
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
 
     var featureSettings = FeatureSettings()
+    /// 已安装的 Rex（含可用 CLI）的 App 路径，启动时探测一次；为 nil 时不显示「在 Rex 中打开」
+    let rexAppURL: URL? = {
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: RexLauncher.bundleIdentifier)
+        return RexLauncher.cliPath(appURL: url) != nil ? url : nil
+    }()
     var panelFocusRevision: Int = 0
     var focusRevisionsByBot: [String: Int] = [:]
     var moreMenuToggleRevision: Int = 0
