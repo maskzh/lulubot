@@ -199,7 +199,7 @@ public struct BotCollaboration: Sendable {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { throw Failure.invalid("内容不能为空") }
         // 其他 Bot 发来的请求不显示过程说明，直接告知模型无需再调用
-        guard task.fromBotId == nil else { return "这是其他 Bot 的请求，过程说明不会显示，无需调用 progress；结论直接 reply。" }
+        guard task.fromBotId == nil else { return "其他 Bot 的请求不要调用 progress，结论直接 reply。" }
         guard try store.appendProgress(toTask: taskId, text: body) else {
             throw Failure.invalid("任务 \(taskId) 已结束（已 reply 或已停止），progress 不会再显示")
         }
