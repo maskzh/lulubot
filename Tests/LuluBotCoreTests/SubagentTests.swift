@@ -262,6 +262,25 @@ struct SubagentTests {
         #expect(try String(contentsOf: sends, encoding: .utf8).split(separator: "\n").count == (advancesTurn ? 1 : 3))
     }
 
+    @Test("子 Agent 报错（如额度用尽）时汇报为出错，不当作已完成本轮")
+    func subagentErrorIsReported() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let record = Data(#"{"state":"live","status":{"state":"error","msg":"usage limit reached"}}"#.utf8)
+        let status = HerdrCoreRuntime.parseTerminalRecord(record)
+        let lead = Bot(name: "Lead", agentId: "x", workspacePath: root.path, isLead: true)
+        let coordinator = SubagentCoordinator(
+            store: BotStore(rootURL: root),
+            runtime: HerdrCoreRuntime(bundledHCPath: nil, hcCandidatePaths: []),
+            caller: lead
+        )
+        let line = coordinator.formatSummaryLine(
+            SubagentTerminalInfo(name: "sub-x", agentId: "codex", cwd: "/tmp", isLive: true, status: status)
+        )
+        #expect(line.contains("出错：usage limit reached"))
+        #expect(!line.contains("已完成本轮"))
+    }
+
     @Test("初始任务投递后 Agent 进入等待确认（blocked）即视为已接收，不报错也不补发")
     func initialTaskAcknowledgedByBlocked() async throws {
         let root = try makeTempDir()
