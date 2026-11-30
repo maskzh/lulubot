@@ -1,7 +1,7 @@
 import LuluBotCore
 import SwiftUI
 
-// MARK: - 思考加载指示器（流光状态文字 + 可选真实进度 + 耗时 + 下属编码子 Agent 面板）
+// MARK: - 思考加载指示器（流光状态文字 + 可选真实进度 + 耗时 + 下属子 Agent 面板）
 
 /// 极简无框思考态：一行流光短文案 + 淡色耗时（固定 24pt 高度，零抖动）
 /// - 文案来源优先级：OSC 7501 说明 → agy hook 活动 → herdr 前台子命令 → 「思考中」
@@ -13,7 +13,6 @@ struct AssistantThinkingView: View {
 
     var body: some View {
         let status = state.status(of: bot)
-        let activeSubagents = state.subagents(for: bot)
         let isWaitingForUser = status.state == .blocked || !state.pendingQuestions(for: bot).isEmpty
         let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : statusLabel(for: status)
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
@@ -38,9 +37,7 @@ struct AssistantThinkingView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(bot.name) \(label)")
 
-            if !activeSubagents.isEmpty {
-                SubagentActivityPanel(state: state, subagents: activeSubagents)
-            }
+            SubagentActivityPanel(state: state, bot: bot)
         }
     }
 
@@ -120,33 +117,46 @@ private struct ElapsedTimerBadge: View {
         TimelineView(.periodic(from: since, by: 1)) { context in
             let seconds = max(0, Int(context.date.timeIntervalSince(since)))
             if seconds >= 3 {
-                Text(formatted(seconds))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                    .contentTransition(.numericText())
+                ElapsedLabel(seconds: seconds)
             }
         }
     }
 
-    private func formatted(_ seconds: Int) -> String {
+}
+
+private struct ElapsedLabel: View {
+    let seconds: Int
+
+    var body: some View {
+        Text(formatted)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.tertiary)
+    }
+
+    private var formatted: String {
         if seconds < 60 { return "\(seconds)s" }
         return "\(seconds / 60)m \(String(format: "%02d", seconds % 60))s"
     }
 }
 
-// MARK: - 编码子 Agent 实时进度面板（展示目标仓库、Agent 类型、实时状态、前台命令、真实耗时与可折叠终端输出）
+// MARK: - 子 Agent 实时进度面板
 
 struct SubagentActivityPanel: View {
     @Bindable var state: AppState
-    let subagents: [SubagentTerminalInfo]
+    let bot: Bot
 
     var body: some View {
+        let subagents = state.subagents(for: bot)
+        if !subagents.isEmpty { panel(subagents) }
+    }
+
+    private func panel(_ subagents: [SubagentTerminalInfo]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: DS.Spacing.sm) {
                 Image(systemName: "cpu")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(BrandTheme.accent)
-                Text(L("编码子 Agent", "Coding Subagents"))
+                Text(L("子 Agent", "Subagents"))
                     .font(DS.Typography.sectionHeader)
                     .foregroundStyle(.secondary)
                 Text("\(subagents.count)")
@@ -179,10 +189,6 @@ private struct SubagentActivityRow: View {
     @Bindable var state: AppState
     let subagent: SubagentTerminalInfo
 
-    @State private var isExpanded = false
-    @State private var terminalOutput: String = ""
-    @State private var isLoadingOutput = false
-
     private var matchedAgent: ExternalAgent {
         state.agent(for: subagent.agentId)
             ?? ExternalAgent(id: subagent.agentId, name: subagent.agentId, command: [subagent.agentId], integration: .claudeCode)
@@ -198,7 +204,7 @@ private struct SubagentActivityRow: View {
         case .working:
             if let msg = subagent.status.message { return msg }
             if let cmd = subagent.status.foregroundCommand { return L("运行 \(cmd)", "Running \(cmd)") }
-            return L("正在编码…", "Coding…")
+            return L("正在处理…", "Working…")
         case .blocked:
             return subagent.status.blocked?.message.map { L("等待处理：\($0)", "Needs attention: \($0)") } ?? L("等待处理", "Needs attention")
         case .idle:
@@ -217,160 +223,82 @@ private struct SubagentActivityRow: View {
         }
     }
 
-    private var elapsedSince: Date? {
-        guard subagent.isLive else { return nil }
-        return subagent.status.statusSince ?? subagent.status.createdAt
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: DS.Spacing.lg) {
-                Button {
-                    withAnimation(DS.Motion.quick) { isExpanded.toggle() }
-                    if isExpanded { refreshOutput() }
-                } label: {
-                    HStack(spacing: DS.Spacing.md) {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 10)
-
-                        AgentBrandIcon(agent: matchedAgent, size: 20)
-                            .overlay(alignment: .bottomTrailing) {
-                                Circle()
-                                    .fill(subagent.status.state.color)
-                                    .frame(width: 7, height: 7)
-                                    .overlay(Circle().strokeBorder(.background, lineWidth: 1))
-                            }
-
-                        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                            HStack(spacing: DS.Spacing.sm) {
-                                Text(subagent.name)
-                                    .font(.callout.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text(repoName)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, DS.Spacing.sm)
-                                    .padding(.vertical, 1)
-                                    .background(.fill.tertiary, in: Capsule())
-                                    .help(subagent.cwd)
-                            }
-                            HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
-                                Text(statusText)
-                                    .font(.caption)
-                                    .foregroundStyle(subagent.status.state == .blocked ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                                    .lineLimit(1)
-                                if let cmd = subagent.status.foregroundCommand, subagent.status.message != nil {
-                                    Text(cmd)
-                                        .font(.system(.caption2, design: .monospaced))
-                                        .foregroundStyle(.tertiary)
-                                        .lineLimit(1)
-                                }
-                                if let progress = subagent.status.progress {
-                                    MiniProgressPill(progress: progress)
-                                }
-                                if let since = elapsedSince {
-                                    ElapsedTimerBadge(since: since)
-                                }
-                            }
-                        }
-                    }
-                    .contentShape(Rectangle())
+        HStack(spacing: DS.Spacing.lg) {
+            AgentBrandIcon(agent: matchedAgent, size: 20)
+                .overlay(alignment: .bottomTrailing) {
+                    BotStatusBadge(state: subagent.status.state, avatarSize: 20, showsIdleState: true)
                 }
-                .buttonStyle(.plain)
 
-                Spacer(minLength: DS.Spacing.md)
-
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(spacing: DS.Spacing.sm) {
-                    Button {
-                        state.openSubagentInTerminal(subagent)
-                    } label: {
-                        Image(systemName: "terminal")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L("在终端中查看", "View in Terminal"))
-                    .help(L("在终端中接管/查看", "Inspect / Take Over in Terminal"))
-
-                    Button {
-                        state.stopSubagent(subagent)
-                    } label: {
-                        Image(systemName: "stop.circle")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L("停止子 Agent", "Stop Subagent"))
-                    .help(L("停止并清理子 Agent", "Stop and Clean Up Subagent"))
+                    Text(subagent.name)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(repoName)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, DS.Spacing.sm)
+                        .padding(.vertical, 1)
+                        .background(.fill.tertiary, in: Capsule())
+                        .help(subagent.cwd)
                 }
-            }
-            .padding(.horizontal, DS.Spacing.xl)
-            .padding(.vertical, DS.Spacing.md)
-
-            if isExpanded {
-                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                    HStack(spacing: DS.Spacing.sm) {
-                        Text(subagent.status.foregroundCwd ?? subagent.cwd)
-                            .font(.caption2)
+                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
+                    Text(statusText)
+                        .font(.caption)
+                        .foregroundStyle(subagent.status.state == .blocked ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .lineLimit(1)
+                    if let cmd = subagent.status.foregroundCommand, subagent.status.message != nil {
+                        Text(cmd)
+                            .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
-                            .truncationMode(.middle)
-                        if let turn = subagent.turn ?? subagent.status.turn, turn > 0 {
-                            Text(L("· \(turn) 轮", "· \(turn) turns"))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.tertiary)
-                        }
-                        Spacer()
-                        Button {
-                            refreshOutput()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help(L("刷新输出", "Refresh Output"))
                     }
-                    if isLoadingOutput && terminalOutput.isEmpty {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, DS.Spacing.md)
-                    } else {
-                        ScrollView {
-                            Text(terminalOutput.isEmpty ? L("（暂无输出）", "(No output yet)") : terminalOutput)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 160)
+                    if let progress = subagent.status.progress {
+                        MiniProgressPill(progress: progress)
+                    }
+                    switch subagent.elapsed {
+                    case .working(let since):
+                        ElapsedTimerBadge(since: since)
+                    case .stopped(let seconds):
+                        ElapsedLabel(seconds: seconds)
+                    case nil:
+                        EmptyView()
                     }
                 }
-                .padding(.horizontal, DS.Spacing.xl)
-                .padding(.bottom, DS.Spacing.lg)
-                .padding(.top, DS.Spacing.xs)
-                .background(.quinary.opacity(0.6))
+            }
+            Spacer(minLength: DS.Spacing.md)
+
+            HStack(spacing: DS.Spacing.sm) {
+                Button {
+                    state.openSubagentInTerminal(subagent)
+                } label: {
+                    Image(systemName: "terminal")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("在终端中查看", "View in Terminal"))
+                .help(L("在终端中接管/查看", "Inspect / Take Over in Terminal"))
+
+                Button {
+                    state.stopSubagent(subagent)
+                } label: {
+                    Image(systemName: "stop.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("停止子 Agent", "Stop Subagent"))
+                .help(L("停止并清理子 Agent", "Stop and Clean Up Subagent"))
             }
         }
-        .onChange(of: subagent) { _, _ in
-            if isExpanded { refreshOutput() }
-        }
-    }
-
-    private func refreshOutput() {
-        isLoadingOutput = true
-        Task {
-            let text = await state.readSubagentOutput(subagent, lines: 50)
-            terminalOutput = text
-            isLoadingOutput = false
-        }
+        .padding(.horizontal, DS.Spacing.xl)
+        .padding(.vertical, DS.Spacing.md)
     }
 }

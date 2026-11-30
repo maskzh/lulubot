@@ -255,6 +255,7 @@ struct BotStatusBadge: View {
     let state: BotRuntimeState
     let avatarSize: CGFloat
     var isLead = false
+    var showsIdleState = false
 
     /// 状态圆点直径占头像的比例
     private static let dotRatio: CGFloat = 0.28
@@ -280,7 +281,7 @@ struct BotStatusBadge: View {
     private var dotSize: CGFloat { max(Self.minDotSize, avatarSize * Self.dotRatio) }
 
     var body: some View {
-        if state == .working || state == .blocked {
+        if showsIdleState || state == .working || state == .blocked {
             dot.offset(edgeOffset(for: dotSize))
         } else if isLead {
             star.offset(edgeOffset(for: dotSize * Self.starScale))

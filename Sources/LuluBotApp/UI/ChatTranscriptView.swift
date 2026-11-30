@@ -135,11 +135,8 @@ struct ChatTranscriptView: View {
                             )
                             .padding(.bottom, DS.Spacing.section)
                         } else {
-                            let activeSubagents = state.subagents(for: bot)
-                            if !activeSubagents.isEmpty {
-                                SubagentActivityPanel(state: state, subagents: activeSubagents)
-                                    .padding(.bottom, DS.Spacing.section)
-                            }
+                            SubagentActivityPanel(state: state, bot: bot)
+                                .padding(.bottom, DS.Spacing.section)
                         }
                         Color.clear
                             .frame(height: 1)

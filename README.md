@@ -9,7 +9,7 @@
   - **一键重置会话上下文**：结束旧终端并轮换外部会话 ID，保留聊天记录与 `ai-memory` 长期记忆。
 - **基于 `herdr-core` 的编码子 Agent 编排**：
   - Bot 可通过内置 MCP（`subagent_start` / `list` / `wait` / `read` / `send` / `interrupt` / `stop`）在任意代码仓库启动 Claude Code / Codex / AGY 等编码子 Agent，**零污染目标仓库配置**。
-  - 对话界面实时展示子 Agent 进度、前台子命令（`foreground`）、跨重启准确耗时、可折叠终端输出抽屉、一键终端附着与一键停止。
+  - 对话界面实时展示子 Agent 进度、前台子命令（`foreground`）与耗时，支持在终端中打开和一键停止。
 - **高可靠崩溃恢复**：
   - `herdr-core` 独立常驻守护进程与 `LuluBotApp` 完全解耦；应用崩溃、强杀或升级重编期间，所有 Bot 与编码子 Agent 均在后台继续运行，重启后自动同步全部状态、结果与滞留请求。
 - **原生 macOS 体验**：

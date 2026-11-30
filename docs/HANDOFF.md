@@ -28,7 +28,7 @@
    - 提取 `herdr` 实时遥测（`turn` / `title` / `foreground` 子命令 / `status_ms` / `progress` / `exit_code`），驱动思考态真实状态展示、真实耗时与异常退出诊断。
 2. **编码子 Agent 编排（Subagent Orchestration）**
    - `SubagentCoordinator` + `lulubot-mcp` 暴露 7 个 `subagent_*` 工具（`start` / `list` / `wait` / `read` / `send` / `interrupt` / `stop`），支持 Claude Code / Codex / AGY 跨仓库并行开发，且**零污染目标 Git 仓库**。
-   - 对话流内置实时编码子 Agent 进度面板（状态点、前台命令、真实耗时、轮次、可折叠终端输出、一键终端接管/停止）。
+   - 对话流内置子 Agent 进度面板（状态点、前台命令、真实耗时、一键终端接管/停止）。
 3. **原生 macOS 26/27 Liquid Glass 体验与视觉统一**
    - **品牌视觉**：鹿皮焦糖色（`BrandTheme.accent = #B06B30`）+ 鹿鹿头像应用图标（图形定义 `FawnFacePainter.swift`，`scripts/make-app-icon.sh` 绘制 `AppBundle/AppIcon.png` 并生成 `.icns`）+ 同一角色（圆脸、耳朵、鹿角，脸斑镂空、眼睛鼻头实心）剪影的 18pt Template 菜单栏图标（`MenuBarIcon.swift`）。
    - **菜单栏与窗口**：菜单栏原生下拉菜单展示每个 Bot 圆形头像；支持主窗口（左侧常驻 Bot 头像栏 + LRU 保活最近 6 个 Bot 滚动位置）与多 Bot 独立置顶窗口。
