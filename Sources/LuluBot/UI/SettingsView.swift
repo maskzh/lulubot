@@ -102,6 +102,7 @@ struct SettingsView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .hoverRow(in: Capsule(), isSelected: isSelected)
                 .accessibilityLabel(section.title)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .help("\(section.title) (⌘\(index + 1))")

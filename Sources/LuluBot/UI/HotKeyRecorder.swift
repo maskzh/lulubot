@@ -114,10 +114,10 @@ private struct HotKeyRecorderControl: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
                             .symbolRenderingMode(.hierarchical)
                     }
                     .buttonStyle(.plain)
+                    .hoverTextButton()
                     .accessibilityLabel(L("取消录制", "Cancel Recording"))
                     .help(L("取消录制 (Esc)", "Cancel Recording (Esc)"))
                 } else if currentCombo != nil {
@@ -127,10 +127,10 @@ private struct HotKeyRecorderControl: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
                             .symbolRenderingMode(.hierarchical)
                     }
                     .buttonStyle(.plain)
+                    .hoverTextButton()
                     .accessibilityLabel(L("取消快捷键", "Clear Shortcut"))
                     .help(L("取消快捷键", "Clear Shortcut"))
                 }

@@ -72,11 +72,11 @@ private struct InteractionHeader: View {
                 Button(action: onOpenTerminal) {
                     Image(systemName: "terminal")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
                         .frame(width: DS.Control.interactionIconSize, height: DS.Control.interactionIconSize)
-                        .contentShape(Rectangle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .hoverIconButton()
                 .help(L("在终端中查看完整会话", "View Full Session in Terminal"))
                 .accessibilityLabel(L("在终端中查看", "View in Terminal"))
             }
@@ -151,10 +151,10 @@ struct BlockedPromptCard: View {
                     Text(isShowingTerminal ? L("收起终端内容", "Hide Terminal Output") : L("查看终端内容", "Show Terminal Output"))
                         .font(.caption)
                 }
-                .foregroundStyle(.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .hoverTextButton()
 
             if isShowingTerminal {
                 Group {
@@ -311,7 +311,7 @@ struct QuestionCard: View {
             HStack(spacing: DS.Spacing.md) {
                 Button(L("不回答", "Dismiss")) { state.dismissQuestion(question) }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
+                    .hoverTextButton()
                 Spacer(minLength: DS.Spacing.md)
                 Button(L("提交", "Submit"), action: submit)
                     .buttonStyle(.borderedProminent)
@@ -420,6 +420,7 @@ struct QuestionCard: View {
             )
         }
         .buttonStyle(.plain)
+        .hoverRow(in: RoundedRectangle(cornerRadius: Self.optionCornerRadius, style: .continuous), isSelected: isSelected)
     }
 
     private func symbol(selected: Bool, multiSelect: Bool) -> String {

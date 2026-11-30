@@ -277,11 +277,11 @@ private struct SubagentActivityRow: View {
                 } label: {
                     Image(systemName: "terminal")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .hoverIconButton()
                 .accessibilityLabel(L("在终端中查看", "View in Terminal"))
                 .help(L("在终端中接管/查看", "Inspect / Take Over in Terminal"))
 
@@ -290,11 +290,11 @@ private struct SubagentActivityRow: View {
                 } label: {
                     Image(systemName: "stop.circle")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .hoverIconButton()
                 .accessibilityLabel(L("停止子 Agent", "Stop Subagent"))
                 .help(L("停止并清理子 Agent", "Stop and Clean Up Subagent"))
             }

@@ -147,7 +147,7 @@ struct BotInfoPopover: View {
                             .font(.caption)
                     }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
+                    .hoverTextButton()
                     .accessibilityLabel(L("在访达中显示", "Reveal in Finder"))
                     .help(L("在访达中显示", "Reveal in Finder"))
                 }
@@ -182,7 +182,7 @@ struct BotInfoPopover: View {
                                     .font(.caption)
                             }
                             .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
+                            .hoverTextButton()
                             .help(L("在终端中查看", "Open in Terminal"))
                             Button {
                                 state.stopSubagent(sub)
@@ -191,7 +191,7 @@ struct BotInfoPopover: View {
                                     .font(.caption)
                             }
                             .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
+                            .hoverTextButton()
                             .help(L("停止子 Agent", "Stop Subagent"))
                         }
                     }
@@ -259,7 +259,7 @@ struct BotInfoPopover: View {
                             .font(.caption)
                     }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
+                    .hoverTextButton()
                     .accessibilityLabel(L("编辑\(label)", "Edit \(label)"))
                     .help(L("编辑\(label)", "Edit \(label)"))
                 }

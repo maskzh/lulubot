@@ -172,23 +172,15 @@ private struct RailUtilityButton: View {
     let help: String
     let action: () -> Void
 
-    @State private var isHovering = false
-
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.callout.weight(.medium))
-                .foregroundStyle(isHovering ? .primary : .secondary)
                 .frame(width: 32, height: 32)
-                .background {
-                    if isHovering {
-                        Circle().fill(DS.Surface.tabPillFill)
-                    }
-                }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
+        .hoverIconButton()
         .accessibilityLabel(accessibilityLabel)
         .help(help)
     }
@@ -218,6 +210,8 @@ struct SidebarBotItem: View {
                 BotStatusBadge(state: state, avatarSize: size, isLead: bot.isLead)
             }
             .contentShape(Circle())
+            // 悬停时选中圈位置露出一圈浅底，放在鹿角留白之前保证与头像同心
+            .hoverRow(in: Circle(), isSelected: isSelected)
             // 鹿鹿的鹿角伸出头顶，为它预留空间，避免与上一项重叠或被滚动区裁掉
             .padding(.top, bot.usesLuluAvatar ? LuluAvatar.rise(for: size) - Self.ringInset : 0)
     }
