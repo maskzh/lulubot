@@ -937,8 +937,8 @@ struct AgentIntegrationTests {
         #expect(store.loadTasks().filter(\.isProactive).count == 1)
     }
 
-    @Test("任务记录兼容：旧字段 progressReplies 读作 postReplies，新字段与主动消息标记可往返")
-    func taskDecodesLegacyProgressReplies() throws {
+    @Test("任务记录兼容：postReplies 持久化仍用 progressReplies 键，旧版重写不丢；isProactive 丢失时 prompt 为空也不算用户消息")
+    func taskPersistsPostRepliesUnderLegacyKey() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = BotStore(rootURL: root)
@@ -947,11 +947,21 @@ struct AgentIntegrationTests {
         try Data(legacy.utf8).write(to: store.tasksFileURL)
         let task = try #require(store.loadTasks().first)
         #expect(task.postReplies.map(\.text) == ["旧进展"])
-        #expect(!task.isProactive)
+        #expect(!task.isProactive && task.hasUserMessage)
 
-        try store.updateTask(id: "t1") { $0.postReplies.append(TaskReply(text: "新进展")); $0.isProactive = true }
-        let reloaded = try #require(store.loadTasks().first)
-        #expect(reloaded.postReplies.map(\.text) == ["旧进展", "新进展"] && reloaded.isProactive)
+        try store.updateTask(id: "t1") { $0.postReplies.append(TaskReply(text: "新进展")) }
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store.tasksFileURL)) as? [[String: Any]]).first
+        #expect((saved?["progressReplies"] as? [Any])?.count == 2 && saved?["postReplies"] == nil)
+        #expect(store.loadTasks().first?.postReplies.map(\.text) == ["旧进展", "新进展"])
+
+        // 主动消息：有标记时不算用户消息；被旧版进程丢掉标记后，prompt 为空同样不算
+        let bot = Bot(name: "B", agentId: "p", workspacePath: "/tmp/b")
+        var proactive = DispatchTask.proactiveMessage(for: bot, text: "早报")
+        #expect(!proactive.hasUserMessage)
+        try store.upsertTask(proactive)
+        #expect(store.loadTasks().first { $0.id == proactive.id }?.isProactive == true)
+        proactive.isProactive = false
+        #expect(!proactive.hasUserMessage)
     }
 
     @Test("过程步骤：与上一步相同不重复记录，超出上限丢弃最早的")

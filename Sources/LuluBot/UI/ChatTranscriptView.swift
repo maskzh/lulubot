@@ -44,7 +44,7 @@ struct ChatTranscriptView: View {
             let pendingTasks = displayed.filter { $0.status.isPending }
             let latestReplyId = entries.last { $0.isReply && !$0.isPost }?.id
             // 新发送的消息（新任务或插话）都会改变它，用来触发滚底；Bot 主动消息不是用户发送的，不滚底
-            let latestUserKey = displayed.last { $0.status != .contextReset && !$0.isProactive }.map { "\($0.id)-\($0.followUps.count)" }
+            let latestUserKey = displayed.last { $0.status != .contextReset && $0.hasUserMessage }.map { "\($0.id)-\($0.followUps.count)" }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -383,7 +383,7 @@ private enum TranscriptEntry: Identifiable {
                 continue
             }
             // Bot 主动消息没有用户消息，只显示它的正文
-            if !task.isProactive { raw.append(.user(task)) }
+            if task.hasUserMessage { raw.append(.user(task)) }
             raw += task.followUps.map { .followUp(task, $0) }
             if task.status == .failed || task.status == .cancelled {
                 raw.append(.notice(task))
@@ -400,7 +400,7 @@ private enum TranscriptEntry: Identifiable {
 
         return sorted.enumerated().map { index, entry in
             let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
-            guard previousTaskId != entry.task.id, !entry.task.isProactive,
+            guard previousTaskId != entry.task.id, entry.task.hasUserMessage,
                   case .reply(let task, let reply, _, let postIndex) = entry else { return entry }
             return .reply(task, reply, quote: quoteSnippet(task.userFacingPrompt), postIndex: postIndex)
         }

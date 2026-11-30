@@ -111,6 +111,13 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var replyReminded: Bool
     public var errorMessage: String?
 
+    /// 持久化键名：postReplies 沿用 post 改名前的键 progressReplies，旧版进程（如会话里仍在运行的 lulubot-mcp）重写记录时不会丢
+    enum CodingKeys: String, CodingKey {
+        case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, inboxDirPath, createdAt, completedAt
+        case status, followUps, reply, isProactive, steps, awaitTurnAfter, replyReminded, errorMessage
+        case postReplies = "progressReplies"
+    }
+
     public init(
         id: String = DispatchTask.makeTaskId(),
         botId: String,
@@ -173,6 +180,11 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         guard let since = status.statusSince else { return .ended }
         let remaining = Self.turnSettleSeconds - now.timeIntervalSince(since)
         return remaining > 0 ? .settling(remaining) : .ended
+    }
+
+    /// 是否有用户消息可显示：Bot 主动消息没有；prompt 为空时也视为没有（isProactive 被旧版进程丢掉时的兜底，避免空气泡）
+    public var hasUserMessage: Bool {
+        !isProactive && !prompt.isEmpty
     }
 
     /// 聊天气泡中展示的用户消息
@@ -241,7 +253,6 @@ extension DispatchTask {
     /// 后加的字段缺失时取默认值：升级后旧版进程（如会话里仍在运行的 lulubot-mcp）写入的记录照常可读
     private enum LegacyKeys: String, CodingKey {
         case replies
-        case progressReplies
     }
 
     public init(from decoder: Decoder) throws {
@@ -264,9 +275,7 @@ extension DispatchTask {
             // 旧版本以 replies 数组存放回复，取第一条
             reply: try c.decodeIfPresent(TaskReply.self, forKey: .reply)
                 ?? legacy.decodeIfPresent([TaskReply].self, forKey: .replies)?.first,
-            // post 原名 progress：旧记录以 progressReplies 存放
-            postReplies: try c.decodeIfPresent([TaskReply].self, forKey: .postReplies)
-                ?? legacy.decodeIfPresent([TaskReply].self, forKey: .progressReplies) ?? [],
+            postReplies: try c.decodeIfPresent([TaskReply].self, forKey: .postReplies) ?? [],
             isProactive: try c.decodeIfPresent(Bool.self, forKey: .isProactive) ?? false,
             steps: try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? [],
             awaitTurnAfter: try c.decodeIfPresent(Int.self, forKey: .awaitTurnAfter),
