@@ -459,7 +459,6 @@ private struct BotChatPanelContent: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .hoverIconButton()
                             .accessibilityLabel(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
                             .help(isPinned ? L("取消置顶 (⌥⌘P)", "Unpin Window (⌥⌘P)") : L("置于最前 (⌥⌘P)", "Pin on Top (⌥⌘P)"))
 
@@ -473,7 +472,6 @@ private struct BotChatPanelContent: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .hoverIconButton()
                             .onHover { isHoveringMoreArea = $0 }
                             .accessibilityLabel(L("更多", "More"))
                             .help(L("更多 (⌘K)", "More (⌘K)"))
