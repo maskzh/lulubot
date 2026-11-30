@@ -328,29 +328,6 @@ extension AppState {
         }
     }
 
-    // MARK: - 任务过程记录
-
-    /// Agent 内部的工具检索 / 计划类调用，对用户没有信息量，不计入过程
-    static let internalToolNames: Set<String> = ["ToolSearch", "TodoWrite", "ExitPlanMode"]
-
-    /// 记录 Bot 进行中任务的一步过程：钩子上报的工具动作（Claude / agy）或 herdr 看到的前台命令（各 Agent 通用）
-    func recordProcessStep(botId: String) {
-        guard let task = tasks.first(where: { $0.botId == botId && $0.status == .running && $0.reply == nil }) else { return }
-        var texts: [String] = []
-        if let activity = botActivities[botId], activity.updatedAt >= task.createdAt,
-           ![.thinking, .understanding, .preparingReply].contains(activity.kind),
-           !Self.internalToolNames.contains(activity.detail ?? "") {
-            texts.append(activity.localizedMessage)
-        }
-        if botStatuses[botId]?.state == .working, let command = botStatuses[botId]?.foregroundCommand {
-            texts.append(L("运行 \(command)", "Running \(command)"))
-        }
-        for text in texts where text != task.steps.last?.text {
-            _ = try? store.appendStep(toTask: task.id, text: text)
-        }
-        if !texts.isEmpty { reloadTasksFromStore() }
-    }
-
     /// 结束任务的公共收尾：原子更新记录、取消确认期复查、刷新列表与状态点
     @discardableResult
     private func finishTask(_ taskId: String, _ mutate: (inout DispatchTask) -> Void) -> DispatchTask? {

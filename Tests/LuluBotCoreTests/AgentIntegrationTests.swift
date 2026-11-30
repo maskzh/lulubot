@@ -889,24 +889,6 @@ struct AgentIntegrationTests {
         #expect(logLines(log).filter { $0.contains("|send ") }.count == sendsBefore)
     }
 
-    @Test("过程步骤：与上一步相同不重复记录，超出上限丢弃最早的")
-    func processSteps() throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = BotStore(rootURL: root)
-        try store.bootstrap()
-        let bot = Bot(name: "B", agentId: "codex", workspacePath: root.appendingPathComponent("b").path)
-        let task = try store.writeInboxBundle(for: bot, prompt: "p", context: ContextEnvelope())
-        try store.appendStep(toTask: task.id, text: "读取 a.swift")
-        try store.appendStep(toTask: task.id, text: "读取 a.swift")
-        try store.appendStep(toTask: task.id, text: "运行 swift test")
-        #expect(store.loadTasks().first?.steps.map(\.text) == ["读取 a.swift", "运行 swift test"])
-        for i in 0..<DispatchTask.maxSteps { try store.appendStep(toTask: task.id, text: "步骤 \(i)") }
-        let steps = try #require(store.loadTasks().first?.steps)
-        #expect(steps.count == DispatchTask.maxSteps)
-        #expect(steps.last?.text == "步骤 \(DispatchTask.maxSteps - 1)")
-    }
-
     @Test("投递记录送达时的 turn 作为基线；插话沿用原 task_id、带「补充」标记并推进基线，不新建任务")
     func followUpSharesTaskAndAdvancesBaseline() async throws {
         let root = try makeTempDir()
@@ -958,7 +940,8 @@ struct AgentIntegrationTests {
            "replies":[{"text":"旧版 MCP 写的回复","createdAt":"2026-11-29T05:00:05Z"}]},
           {"id":"broken","botId":"b"},
           "截断的非对象记录",
-          {"id":"old","botId":"b","botName":"B","prompt":"旧","inboxDirPath":"","createdAt":"2026-11-29T04:00:00Z","status":"completed"}
+          {"id":"old","botId":"b","botName":"B","prompt":"旧","inboxDirPath":"","createdAt":"2026-11-29T04:00:00Z","status":"completed",
+           "steps":[{"text":"读取文件","createdAt":"2026-11-29T04:00:01Z"}]}
         ]
         """
         try json.write(to: root.appendingPathComponent("tasks.json"), atomically: true, encoding: .utf8)
@@ -972,10 +955,10 @@ struct AgentIntegrationTests {
         #expect(tasks.last?.reply == nil)
         #expect(tasks.last?.progressReplies.isEmpty == true)
 
-        // 之后的写入不会把历史清空
-        try store.appendStep(toTask: "new", text: "读取文件")
+        // 旧版记录里已不再使用的 steps 字段不影响解码；之后的写入不会把历史清空
+        try store.updateTask(id: "new") { $0.replyReminded = true }
         #expect(store.loadTasks().map(\.id) == ["new", "old"])
-        #expect(store.loadTasks().first?.steps.count == 1)
+        #expect(store.loadTasks().first?.replyReminded == true)
     }
 
     @Test("App 升级后：旧版本启动的会话在空闲时换成新版本（恢复会话），工作中不打断，版本一致直接复用")
