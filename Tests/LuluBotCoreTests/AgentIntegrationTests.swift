@@ -846,7 +846,7 @@ struct AgentIntegrationTests {
         await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.reply(taskId: other.id, text: "迟到的回复") }
     }
 
-    @Test("progress：每次调用都记一条过程回复，不结束任务、不转交发起方；任务结束后拒绝")
+    @Test("progress：每次调用都记一条过程回复，不结束任务；其他 Bot 的请求不记录；任务结束后拒绝")
     func progressRepliesKeepTaskRunning() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -881,12 +881,13 @@ struct AgentIntegrationTests {
         await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.progress(taskId: task.id, text: "迟到的进展") }
         #expect(store.loadTasks().first { $0.id == task.id }?.progressReplies.count == 2)
 
-        // 其他 Bot 的请求：progress 只记在本任务，不转交给发起方
+        // 其他 Bot 的请求：progress 不显示、不记录、不转交，返回说明让模型不再调用
         _ = try await BotCollaboration(dispatcher: dispatcher, caller: member).sendMessage(to: "Writer", message: "帮我看看")
         let request = try #require(store.loadTasks().first { $0.botId == writer.id && $0.fromBotId == member.id })
         let sendsBefore = logLines(log).filter { $0.contains("|send ") }.count
-        _ = try await writerTools.progress(taskId: request.id, text: "开始看了")
-        #expect(store.loadTasks().first { $0.id == request.id }?.progressReplies.map(\.text) == ["开始看了"])
+        let botResult = try await writerTools.progress(taskId: request.id, text: "开始看了")
+        #expect(botResult.contains("其他 Bot 的请求") && botResult.contains("无需调用 progress"))
+        #expect(store.loadTasks().first { $0.id == request.id }?.progressReplies.isEmpty == true)
         #expect(!store.loadTasks().contains { $0.botId == member.id })
         #expect(logLines(log).filter { $0.contains("|send ") }.count == sendsBefore)
     }
