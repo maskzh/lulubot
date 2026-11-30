@@ -1,6 +1,6 @@
 # 鹿鹿（Lulu）项目研发交接文档
 
-> 本文档面向接手 `/Users/zyc/Workspaces/BotDock` 仓库并继续自迭代开发 **鹿鹿 / Lulu** 的 AI Agent（包括鹿鹿自身及其编码子 Agent）与开发者。
+> 本文档面向接手 `/Users/zyc/Workspaces/maskzh/lulubot` 仓库并继续自迭代开发 **鹿鹿 / Lulu** 的 AI Agent（包括鹿鹿自身及其编码子 Agent）与开发者。
 > **阅读顺序**：先读完本文档掌握当前快照与自举注意事项，再结合根目录 [AGENTS.md](../AGENTS.md) 严格遵守架构与 macOS 27 HIG 红线。
 
 ---
@@ -11,7 +11,7 @@
 | --- | --- |
 | **产品名称** | 中文：**鹿鹿** ／ 英文：**Lulu** |
 | **产品定位** | macOS 26/27 原生多 Bot AI 桌面助手 & 编码子 Agent 编排工作台 |
-| **仓库路径** | `/Users/zyc/Workspaces/BotDock` |
+| **仓库路径** | `/Users/zyc/Workspaces/maskzh/lulubot` |
 | **Git 分支与基线** | `main`（已同步 `origin/main`：`6f7f409`） |
 | **本地安装路径** | `/Applications/LuluBot.app`（访达中文系统显示「鹿鹿」，英文系统显示「Lulu」） |
 | **Bundle ID / 可执行名** | `com.maskzh.LuluBot` / `LuluBotApp`（**严禁改动**，见第 4 节） |
@@ -42,7 +42,7 @@
 ## 3. 核心目录与高频文件索引
 
 ```text
-BotDock/
+lulubot/
 ├── AGENTS.md                            # 工程与 macOS 27 HIG 硬性红线（必读）
 ├── docs/
 │   ├── PRD.md                           # 产品设计文档
@@ -91,7 +91,7 @@ BotDock/
    - 任何新增用户可见文案**必须**使用 `L("简体中文", "English")` 包裹；若新增静态缓存或 `Equatable` 视图，需确保切换语言时能即时刷新。
    - 所有间距、圆角、描边、动效、颜色引用 `DesignSystem.swift`；聊天根视图禁加全局 `.tint(BrandTheme.accent)`；按钮/菜单项文案不加省略号 `…`；浮动菜单统一复用 `PopoverEventMonitor`。
 4. **编码子 Agent 协作建议**
-   - 当需求涉及跨多文件重构或独立模块开发时，主 Bot 可通过 `subagent_start` 在 `/Users/zyc/Workspaces/BotDock` 下拉起编码子 Agent 并行执行，但不要让多个子 Agent 同时编辑同一文件；完工后主 Bot 统一跑全量 `swift test`、Release 打包安装并视觉验收。
+   - 当需求涉及跨多文件重构或独立模块开发时，主 Bot 可通过 `subagent_start` 在 `/Users/zyc/Workspaces/maskzh/lulubot` 下拉起编码子 Agent 并行执行，但不要让多个子 Agent 同时编辑同一文件；完工后主 Bot 统一跑全量 `swift test`、Release 打包安装并视觉验收。
 
 ---
 
