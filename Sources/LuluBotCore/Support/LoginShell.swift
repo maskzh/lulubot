@@ -66,6 +66,12 @@ public enum LoginShell {
         }
     }
 
+    /// 启动者（如在 Claude Code 终端里 open 鹿鹿）带进来的 Agent 会话身份变量。
+    /// 留着会被 herdr 与 Bot 终端继承：Bot 里的 Claude 会自认是子会话、不保存对话记录，重启后接不上
+    public static func inheritedAgentSessionKeys(in environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+        environment.keys.filter { $0 == "CLAUDECODE" || $0.hasPrefix("CLAUDE_CODE_") }
+    }
+
     /// 在登录 shell 中执行命令并返回输出（如查询 --version）
     public static func run(_ command: [String], timeout: TimeInterval) throws -> String {
         let wrapped = wrap(command)

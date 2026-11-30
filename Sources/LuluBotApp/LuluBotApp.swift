@@ -25,6 +25,9 @@ struct LuluBotApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// 必须先于 appState 初始化（存储属性按声明顺序初始化）：清掉启动者带进来的 Agent 会话身份，
+    /// 否则 herdr 与 Bot 终端都会继承，Bot 里的 Claude 自认子会话、不保存对话记录
+    private let droppedInheritedAgentSession: Void = LoginShell.inheritedAgentSessionKeys().forEach { unsetenv($0) }
     let appState = AppState()
     private let hotKeyManager = HotKeyManager()
     private var chatPanel: FloatingPanel?
