@@ -204,7 +204,7 @@ struct SidebarBotItem: View {
         BotAvatar(bot: bot, size: size)
             // 徽标直接挂在头像上，以头像外框定位；不能挂在选中环留白之后，否则会比其它三处更靠外
             .overlay(alignment: .bottomTrailing) {
-                BotStatusBadge(state: state, avatarSize: size, isLead: bot.isLead)
+                BotStatusBadge(state: state, avatarSize: size)
             }
             .padding(Self.ringInset)
             .overlay {
