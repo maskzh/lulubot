@@ -91,6 +91,7 @@ struct BlockedPromptCard: View {
     let prompt: BotBlockedPrompt?
 
     @State private var answer = ""
+    @FocusState private var isAnswerFocused: Bool
     @State private var isShowingTerminal = false
     @State private var terminalTail = ""
     @State private var isLoadingTerminal = false
@@ -204,8 +205,9 @@ struct BlockedPromptCard: View {
         case .question:
             HStack(spacing: DS.Spacing.md) {
                 TextField(L("输入回答", "Type an answer"), text: $answer)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.large)
+                    .textFieldStyle(.plain)
+                    .focused($isAnswerFocused)
+                    .brandTextFieldChrome(isFocused: isAnswerFocused)
                     .onSubmit(sendAnswer)
                 Button(L("发送", "Send"), action: sendAnswer)
                     .buttonStyle(.borderedProminent)
@@ -290,6 +292,7 @@ struct QuestionCard: View {
 
     @State private var selections: [Int: Set<String>] = [:]
     @State private var customAnswers: [Int: String] = [:]
+    @FocusState private var focusedItem: Int?
 
     private static let optionCornerRadius: CGFloat = DS.Radius.sm
 
@@ -326,7 +329,8 @@ struct QuestionCard: View {
     private func itemView(index: Int, item: BotQuestion.Item) -> some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             HStack(spacing: DS.Spacing.sm) {
-                if let header = item.header, !header.isEmpty {
+                // 短标签只用来区分同一张卡里的多个问题，单个问题时不显示
+                if question.items.count > 1, let header = item.header, !header.isEmpty {
                     Text(header)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
@@ -346,10 +350,41 @@ struct QuestionCard: View {
             ForEach(item.options, id: \.label) { option in
                 optionRow(index: index, item: item, option: option)
             }
-            TextField(item.options.isEmpty ? L("输入回答", "Type an answer") : L("其他（可选）", "Other (optional)"), text: customBinding(index))
-                .textFieldStyle(.roundedBorder)
+            if item.options.isEmpty {
+                TextField(L("输入回答", "Type an answer"), text: customBinding(index, item: item))
+                    .textFieldStyle(.plain)
+                    .focused($focusedItem, equals: index)
+                    .brandTextFieldChrome(isFocused: focusedItem == index)
+                    .onSubmit { if isComplete { submit() } }
+            } else {
+                otherRow(index: index, item: item)
+            }
+        }
+    }
+
+    /// 「其他」作为最后一个选项行：与选项同样的勾选图标与缩进，输入框嵌在行内，输入即视为选中
+    private func otherRow(index: Int, item: BotQuestion.Item) -> some View {
+        let isActive = !customAnswers[index, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isFocused = focusedItem == index
+        let shape = RoundedRectangle(cornerRadius: Self.optionCornerRadius, style: .continuous)
+        return HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
+            Image(systemName: symbol(selected: isActive, multiSelect: item.multiSelect))
+                .foregroundStyle(isActive ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            TextField(L("其他，直接输入", "Other, type your own"), text: customBinding(index, item: item))
+                .textFieldStyle(.plain)
+                .focused($focusedItem, equals: index)
                 .onSubmit { if isComplete { submit() } }
         }
+        .padding(.horizontal, DS.Spacing.md)
+        .padding(.vertical, DS.Spacing.sm)
+        .contentShape(Rectangle())
+        .background(isActive ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.clear), in: shape)
+        .overlay {
+            if isFocused {
+                shape.strokeBorder(BrandTheme.focusRing, lineWidth: DS.Stroke.hairline).allowsHitTesting(false)
+            }
+        }
+        .onTapGesture { focusedItem = index }
     }
 
     private func optionRow(index: Int, item: BotQuestion.Item, option: BotQuestion.Option) -> some View {
@@ -391,12 +426,20 @@ struct QuestionCard: View {
             if current.contains(label) { current.remove(label) } else { current.insert(label) }
         } else {
             current = current.contains(label) ? [] : [label]
+            // 单选时选项与「其他」互斥
+            if !current.isEmpty { customAnswers[index] = "" }
         }
         selections[index] = current
     }
 
-    private func customBinding(_ index: Int) -> Binding<String> {
-        Binding(get: { customAnswers[index, default: ""] }, set: { customAnswers[index] = $0 })
+    private func customBinding(_ index: Int, item: BotQuestion.Item) -> Binding<String> {
+        Binding(get: { customAnswers[index, default: ""] }, set: { text in
+            customAnswers[index] = text
+            // 单选时输入「其他」即取消已选选项
+            if !item.multiSelect, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                selections[index] = []
+            }
+        })
     }
 
     private func answer(for index: Int) -> [String] {
