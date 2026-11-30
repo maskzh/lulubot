@@ -52,9 +52,9 @@ public enum L10n {
         }
     }
 
-    /// 当前语言对应的应用显示名称（简体中文：鹿鹿；English：Lulu）
+    /// 当前语言对应的应用显示名称（简体中文：鹿鹿；English：LuluBot）
     public static var appName: String {
-        L("鹿鹿", "Lulu")
+        L("鹿鹿", "LuluBot")
     }
 
     /// 当前生效语言对应的 Locale（供日期、时间格式化使用）

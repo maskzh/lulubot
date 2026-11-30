@@ -409,7 +409,7 @@ struct LuluBotCoreTests {
         #expect(!bot(nil).usesLuluAvatar)
     }
 
-    @Test("多语言解析、鹿鹿 / Lulu 双语应用名与配置兼容解码")
+    @Test("多语言解析、鹿鹿 / LuluBot 双语应用名与配置兼容解码")
     func localizationResolutionAndBilingualStrings() throws {
         let original = L10n.preferredLanguage
         defer { L10n.preferredLanguage = original }
@@ -427,7 +427,7 @@ struct LuluBotCoreTests {
         #expect(BotRuntimeState.working.title == "工作中")
 
         L10n.preferredLanguage = .english
-        #expect(L10n.appName == "Lulu")
+        #expect(L10n.appName == "LuluBot")
         #expect(L("通用", "General") == "General")
         #expect(SystemPermission.accessibility.title == "Accessibility")
         #expect(BotRuntimeState.working.title == "Working")
