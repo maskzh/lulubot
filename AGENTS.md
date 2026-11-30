@@ -1,6 +1,6 @@
 # LuluBot 工程与设计规范（AGENTS.md）
 
-本文档供在本仓库（`/Users/test/Workspaces/BotDock`）中进行研发、重构与自迭代的开发者及编码 Agent（Claude Code / Codex / AGY 等）共同遵守。
+本文档供在本仓库（`/Users/test/Workspaces/maskzh/lulubot`）中进行研发、重构与自迭代的开发者及编码 Agent（Claude Code / Codex / AGY 等）共同遵守。
 
 ---
 
