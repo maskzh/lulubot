@@ -267,6 +267,20 @@ final class ComposerNSTextView: NSTextView {
         false
     }
 
+    /// IME 组字（marked text）变化时同步重算高度：拼音换行到第二行时输入框即时增高，不把组字当正式内容
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        coordinator?.recalculateHeight()
+        needsDisplay = true
+    }
+
+    /// 结束组字（选词或取消）后同样重算，避免高度停留在组字态
+    override func unmarkText() {
+        super.unmarkText()
+        coordinator?.recalculateHeight()
+        needsDisplay = true
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let existing = pillTrackingArea {
