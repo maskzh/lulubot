@@ -44,7 +44,7 @@ struct ChatTranscriptView: View {
             let pendingTasks = displayed.filter { $0.status.isPending }
             let latestReplyId = entries.last { $0.isReply && !$0.isPost }?.id
             // 新发送的消息（新任务或插话）都会改变它，用来触发滚底；Bot 主动消息不是用户发送的，不滚底
-            let latestUserKey = displayed.last { $0.status != .contextReset && $0.hasUserMessage }.map { "\($0.id)-\($0.followUps.count)" }
+            let latestUserKey = displayed.last { $0.status != .contextReset && !$0.isProactive }.map { "\($0.id)-\($0.followUps.count)" }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -113,7 +113,6 @@ struct ChatTranscriptView: View {
                                     // 过程折叠只挂在最终回复上
                                     steps: postIndex == nil ? task.steps : [],
                                     isPost: postIndex != nil,
-                                    isProactive: task.isProactive,
                                     startedAt: task.createdAt,
                                     quote: quote,
                                     isLatest: entry.id == latestReplyId,
@@ -383,7 +382,7 @@ private enum TranscriptEntry: Identifiable {
                 continue
             }
             // Bot 主动消息没有用户消息，只显示它的正文
-            if task.hasUserMessage { raw.append(.user(task)) }
+            if !task.isProactive { raw.append(.user(task)) }
             raw += task.followUps.map { .followUp(task, $0) }
             if task.status == .failed || task.status == .cancelled {
                 raw.append(.notice(task))
@@ -400,7 +399,7 @@ private enum TranscriptEntry: Identifiable {
 
         return sorted.enumerated().map { index, entry in
             let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
-            guard previousTaskId != entry.task.id, entry.task.hasUserMessage,
+            guard previousTaskId != entry.task.id, !entry.task.isProactive,
                   case .reply(let task, let reply, _, let postIndex) = entry else { return entry }
             return .reply(task, reply, quote: quoteSnippet(task.userFacingPrompt), postIndex: postIndex)
         }
@@ -421,8 +420,6 @@ private struct ReplyEntryView: View, Equatable {
     let steps: [TaskStep]
     /// 带 task_id 的 post 过程说明：不显示底部操作栏（拷贝与时间），连续几条更紧凑
     let isPost: Bool
-    /// Bot 主动消息（不带 task_id 的 post）：正文上方加一个小标记
-    let isProactive: Bool
     let startedAt: Date
     let quote: String?
     let isLatest: Bool
@@ -431,11 +428,6 @@ private struct ReplyEntryView: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             if let quote { ReplyQuoteLabel(quote: quote) }
-            if isProactive {
-                Label(L("主动消息", "Proactive message"), systemImage: "alarm")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
             if !steps.isEmpty {
                 TaskProcessDisclosure(steps: steps, startedAt: startedAt, finishedAt: reply.createdAt)
             }

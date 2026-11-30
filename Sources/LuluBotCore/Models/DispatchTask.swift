@@ -111,11 +111,9 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var replyReminded: Bool
     public var errorMessage: String?
 
-    /// 持久化键名：postReplies 沿用 post 改名前的键 progressReplies，旧版进程（如会话里仍在运行的 lulubot-mcp）重写记录时不会丢
     enum CodingKeys: String, CodingKey {
         case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, inboxDirPath, createdAt, completedAt
-        case status, followUps, reply, isProactive, steps, awaitTurnAfter, replyReminded, errorMessage
-        case postReplies = "progressReplies"
+        case status, followUps, reply, postReplies, isProactive, steps, awaitTurnAfter, replyReminded, errorMessage
     }
 
     public init(
@@ -180,11 +178,6 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         guard let since = status.statusSince else { return .ended }
         let remaining = Self.turnSettleSeconds - now.timeIntervalSince(since)
         return remaining > 0 ? .settling(remaining) : .ended
-    }
-
-    /// 是否有用户消息可显示：Bot 主动消息没有；prompt 为空时也视为没有（isProactive 被旧版进程丢掉时的兜底，避免空气泡）
-    public var hasUserMessage: Bool {
-        !isProactive && !prompt.isEmpty
     }
 
     /// 聊天气泡中展示的用户消息
