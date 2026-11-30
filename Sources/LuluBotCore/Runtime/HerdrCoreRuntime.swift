@@ -315,6 +315,11 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         return "HC_SESSION=\(Self.coreSessionName) '\(hc)' attach \(name); exit"
     }
 
+    /// 不经 shell 直接运行的 attach 命令（供 Rex 等直接执行 argv 的终端使用）
+    public func attachArguments(forTerminal name: String) -> [String] {
+        ["/usr/bin/env", "HC_SESSION=\(Self.coreSessionName)", resolveHCBinary() ?? "hc", "attach", name]
+    }
+
     /// herdr 在终端输出稳定前拒绝输入（Agent 刚启动时）：稍后重试，超时后抛出原错误
     func runHCWhenSettled(_ arguments: [String], cwd: String?) async throws -> String {
         let deadline = Date().addingTimeInterval(Self.startingRetrySeconds)

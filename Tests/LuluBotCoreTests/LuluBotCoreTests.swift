@@ -321,7 +321,17 @@ struct LuluBotCoreTests {
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiO, characters: "o", modifiers: [.command, .option], scope: .standaloneBot) == .togglePopoutWindow)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: [.command, .option], scope: .mainChat) == .openInTerminal)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: .command, scope: .mainChat) == nil)
-        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .standaloneBot) == .revealWorkspace)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .standaloneBot) == .openInRex)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "®", modifiers: [.command, .option], scope: .mainChat) == .openInRex)
+        // 「在访达中显示目录」已移除：快捷键一览里不再有访达项，⌥⌘R 归属 Rex
+        let botItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first { $0.id == "bot-actions" }?.items ?? []
+        #expect(!botItems.contains { $0.id == "finder" })
+        #expect(botItems.first { $0.id == "rex" }?.shortcuts == ["⌥⌘R"])
+        // 未安装 Rex：不出现 Rex 入口，⌥⌘R 回退终端并标注在终端项上
+        let noRexItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space", rexInstalled: false)
+            .first { $0.id == "bot-actions" }?.items ?? []
+        #expect(!noRexItems.contains { $0.id == "rex" })
+        #expect(noRexItems.first { $0.id == "terminal" }?.shortcuts == ["⌥⌘T", "⌥⌘R"])
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .settings) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .mainChat) == .newTopic)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .standaloneBot) == .newTopic)

@@ -93,6 +93,11 @@ final class AppState {
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
 
     var featureSettings = FeatureSettings()
+    /// 已安装的 Rex（含可用 CLI）的 App 路径，启动时探测一次；为 nil 时不显示「在 Rex 中打开」
+    let rexAppURL: URL? = {
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: RexLauncher.bundleIdentifier)
+        return RexLauncher.cliPath(appURL: url) != nil ? url : nil
+    }()
     var panelFocusRevision: Int = 0
     var focusRevisionsByBot: [String: Int] = [:]
     var moreMenuToggleRevision: Int = 0
@@ -187,10 +192,10 @@ final class AppState {
             if reported.state == .offline {
                 working.message = L("启动 \(agent(for: bot)?.name ?? "Agent")", "Starting \(agent(for: bot)?.name ?? "Agent")")
             } else if let activity = freshActivity(for: bot.id, earliestPendingAt: pendingTasks.map(\.createdAt).min()) {
-                // 统一优先级（各 Agent 一致）：钩子上报的工具动作 > Agent 自报的 OSC 7501 说明 > 钩子的思考 / 理解阶段
+                // 统一优先级（各 Agent 一致）：钩子上报的工具动作 > Agent 自报的 OSC 7501 说明 > 钩子的思考阶段
                 _ = activityDisplayTick
                 let shown = activity.displayed()
-                let isToolAction = shown.kind != .thinking && shown.kind != .understanding
+                let isToolAction = shown.kind != .thinking
                 let hasOwnMessage = !(working.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                 if isToolAction || !hasOwnMessage {
                     working.message = shown.localizedMessage

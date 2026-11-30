@@ -314,6 +314,7 @@ private struct BotChatPanelContent: View {
             .sheet(isPresented: $isShortcutsPresented) {
                 ShortcutsReferenceSheet(
                     quickEntryDisplay: state.quickEntryHotKey?.display ?? L("未设置", "Not Set"),
+                    rexInstalled: state.isRexInstalled,
                     onClose: { isShortcutsPresented = false }
                 )
             }
@@ -426,7 +427,9 @@ private struct BotChatPanelContent: View {
                             Button(L("在主窗口中打开", "Open in Main Window"), systemImage: "macwindow") { onFocusInMainWindow(bot) }
                         }
                         Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                        Button(L("在访达中显示目录", "Reveal in Finder"), systemImage: "folder") { revealWorkspace(bot) }
+                        if state.isRexInstalled {
+                            Button(L("在 Rex 中打开会话", "Open Session in Rex"), systemImage: "apple.terminal.on.rectangle") { state.openInRex(for: bot) }
+                        }
                     }
                 }
 
@@ -509,10 +512,6 @@ private struct BotChatPanelContent: View {
             mountedBotOrder.removeFirst(mountedBotOrder.count - Self.maxMountedBots)
         }
     }
-}
-
-func revealWorkspace(_ bot: Bot) {
-    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
 }
 
 private func handleFileDrop(providers: [NSItemProvider], state: AppState, botId: String?) -> Bool {

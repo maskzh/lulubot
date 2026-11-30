@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - 统一「更多」下拉菜单（主窗口与独立窗口共用，⌘K）
 
-/// 顶部右侧下拉菜单：专注当前 Bot 的会话操作（新窗口/主窗口、终端、访达、重置上下文、设为 Lead、删除），
+/// 顶部右侧下拉菜单：专注当前 Bot 的会话操作（新窗口/主窗口、终端、Rex、重置上下文、设为 Lead、删除），
 /// 通过统一的 `PopoverEventMonitor` 同时处理外部点击收起与 ↑↓ / ⌃P ⌃N / ↩ / Esc 键盘导航
 struct QuickCommandMenuPopover: View {
     @Bindable var state: AppState
@@ -22,7 +22,7 @@ struct QuickCommandMenuPopover: View {
         case openStandalone(Bot)
         case focusInMain(Bot)
         case openTerminal(Bot)
-        case revealWorkspace(Bot)
+        case openInRex(Bot)
         case resetContext(Bot)
         case makeLead(Bot)
         case deleteBot(Bot)
@@ -32,7 +32,7 @@ struct QuickCommandMenuPopover: View {
             case .openStandalone(let bot): return "action-standalone-\(bot.id)"
             case .focusInMain(let bot): return "action-main-\(bot.id)"
             case .openTerminal(let bot): return "action-terminal-\(bot.id)"
-            case .revealWorkspace(let bot): return "action-finder-\(bot.id)"
+            case .openInRex(let bot): return "action-rex-\(bot.id)"
             case .resetContext(let bot): return "action-reset-\(bot.id)"
             case .makeLead(let bot): return "action-lead-\(bot.id)"
             case .deleteBot(let bot): return "action-delete-\(bot.id)"
@@ -43,10 +43,12 @@ struct QuickCommandMenuPopover: View {
     private var allEntries: [Entry] {
         var items: [Entry] = [
             isStandalone ? .focusInMain(targetBot) : .openStandalone(targetBot),
-            .openTerminal(targetBot),
-            .revealWorkspace(targetBot),
-            .resetContext(targetBot)
+            .openTerminal(targetBot)
         ]
+        if state.isRexInstalled {
+            items.append(.openInRex(targetBot))
+        }
+        items.append(.resetContext(targetBot))
         if !targetBot.isLead {
             items.append(.makeLead(targetBot))
             items.append(.deleteBot(targetBot))
@@ -125,8 +127,8 @@ struct QuickCommandMenuPopover: View {
         case .openTerminal:
             actionRow(symbol: "terminal", title: L("在终端中打开会话", "Open in Terminal"), shortcut: "⌥⌘T", primary: primaryStyle, secondary: secondaryStyle)
 
-        case .revealWorkspace:
-            actionRow(symbol: "folder", title: L("在访达中显示目录", "Reveal in Finder"), shortcut: "⌥⌘R", primary: primaryStyle, secondary: secondaryStyle)
+        case .openInRex:
+            actionRow(symbol: "apple.terminal.on.rectangle", title: L("在 Rex 中打开会话", "Open in Rex"), shortcut: "⌥⌘R", primary: primaryStyle, secondary: secondaryStyle)
 
         case .resetContext:
             actionRow(symbol: "plus.bubble", title: L("开启新话题", "New Topic"), shortcut: "⌥⌘N", primary: primaryStyle, secondary: secondaryStyle)
@@ -178,9 +180,9 @@ struct QuickCommandMenuPopover: View {
         case .openTerminal(let bot):
             onClose()
             state.openAttachInTerminal(for: bot)
-        case .revealWorkspace(let bot):
+        case .openInRex(let bot):
             onClose()
-            revealWorkspace(bot)
+            state.openInRex(for: bot)
         case .resetContext(let bot):
             onClose()
             state.resetBotContext(bot)
@@ -218,10 +220,12 @@ struct QuickCommandMenuPopover: View {
 
 struct ShortcutsReferenceSheet: View {
     let quickEntryDisplay: String
+    /// 是否安装 Rex（决定是否展示「在 Rex 中打开会话」入口）
+    let rexInstalled: Bool
     let onClose: () -> Void
 
     private var sections: [ShortcutReferenceSection] {
-        KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: quickEntryDisplay)
+        KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: quickEntryDisplay, rexInstalled: rexInstalled)
     }
 
     var body: some View {

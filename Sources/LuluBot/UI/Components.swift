@@ -294,7 +294,7 @@ struct BotStatusBadge: View {
         let rounding = StrokeStyle(lineWidth: size * Self.starRounding, lineJoin: .round)
         return ZStack {
             StarShape()
-                .stroke(.background, style: StrokeStyle(lineWidth: size * Self.starRounding + Self.starCutout * 2, lineJoin: .round))
+                .stroke(.regularMaterial, style: StrokeStyle(lineWidth: size * Self.starRounding + Self.starCutout * 2, lineJoin: .round))
             StarShape().fill(BrandTheme.accent)
             StarShape().stroke(BrandTheme.accent, style: rounding)
         }
@@ -305,7 +305,7 @@ struct BotStatusBadge: View {
 
     private var dot: some View {
         ZStack {
-            Circle().fill(.background)
+            Circle().fill(.regularMaterial)
             // 工作中：圆点在镂空圈内缓慢呼吸（明暗与大小起伏），不越出徽标范围；用 Core Animation，避免整窗逐帧更新
             if state == .working, !reduceMotion {
                 BreathingDot(color: state.color, period: Self.breathPeriod, minOpacity: Float(Self.breathMinOpacity), minScale: Self.breathMinScale)

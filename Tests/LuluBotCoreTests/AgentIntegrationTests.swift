@@ -476,7 +476,7 @@ struct AgentIntegrationTests {
             #expect(out.activity?.kind == .callingTool && out.activity?.detail == "progress")
         }
         let promptOut = AgentHookHandler.process(inputData: Data(#"{"hook_event_name":"UserPromptSubmit","prompt":"hi"}"#.utf8), botId: botId, previous: bashOut.activity)
-        #expect(promptOut.activity?.kind == .understanding)
+        #expect(promptOut.activity?.kind == .thinking)
         let todoOut = AgentHookHandler.process(inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"TodoWrite","tool_input":{}}"#.utf8), botId: botId)
         #expect(todoOut.activity == nil)
         #expect(AgentHookHandler.process(inputData: Data(#"{"hook_event_name":"Stop"}"#.utf8), botId: botId).shouldClear)
@@ -558,10 +558,10 @@ struct AgentIntegrationTests {
         #expect(stepsOutcome.stdoutJSON == #"{"decision":"allow"}"#)
         #expect(stepsOutcome.activity == nil && !stepsOutcome.shouldClear)
 
-        // 回合状态机：新回合 → 理解消息；工具 → 步骤 +1；工具结束 → 思考中并带上一步；回合中途 PreInvocation 不改动；Stop 清除
+        // 回合状态机：新回合 → 思考中；工具 → 步骤 +1；工具结束 → 思考中并带上一步；回合中途 PreInvocation 不改动；Stop 清除
         let start = AgentHookHandler.process(inputData: Data(#"{"hookEventName":"PreInvocation","invocationNum":0}"#.utf8), botId: botId, previous: nil, now: now)
-        #expect(start.activity?.kind == .understanding)
-        #expect(start.activity?.localizedMessage == "理解消息")
+        #expect(start.activity?.kind == .thinking)
+        #expect(start.activity?.localizedMessage == "思考中")
         let tool1 = AgentHookHandler.process(inputData: editInput, botId: botId, previous: start.activity, now: now)
         #expect(tool1.activity?.step == 1)
         let post1 = AgentHookHandler.process(
@@ -587,7 +587,7 @@ struct AgentIntegrationTests {
             inputData: Data(#"{"hookEventName":"PreInvocation"}"#.utf8),
             botId: botId, previous: post1.activity, now: now.addingTimeInterval(BotActivityBridge.staleThresholdSeconds + 1)
         )
-        #expect(staleStart.activity?.kind == .understanding)
+        #expect(staleStart.activity?.kind == .thinking)
         let stop = AgentHookHandler.process(inputData: Data(#"{"hookEventName":"Stop"}"#.utf8), botId: botId, previous: tool2.activity, now: now)
         #expect(stop.stdoutJSON == "{}" && stop.shouldClear && stop.activity == nil)
 
