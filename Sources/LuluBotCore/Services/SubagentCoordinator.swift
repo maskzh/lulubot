@@ -66,7 +66,7 @@ public struct SubagentCoordinator: Sendable {
             command: launchCommand,
             trustPrompt: agent.startupTrustPrompt
         )
-        try await runtime.dispatchToTerminal(name: terminalName, message: trimmedTask, cwd: resolvedCwd, force: false)
+        try await runtime.dispatchInitialTask(name: terminalName, message: trimmedTask, cwd: resolvedCwd)
         BotStore.postChanged()
 
         return """

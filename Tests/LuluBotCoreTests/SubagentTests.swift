@@ -145,9 +145,17 @@ struct SubagentTests {
             echo '{"reason":"done","name":"sub-fix-a1b2"}'
             ;;
           read)
+            if [ -f "\(root.path)/accepted" ]; then cat "\(root.path)/accepted"; fi
             echo "All 35 tests passed."
             ;;
-          send|interrupt|kill|rm)
+          send)
+            if [ -f "\(root.path)/ready" ]; then
+              echo "$2" > "\(root.path)/accepted"
+            else
+              touch "\(root.path)/ready"
+            fi
+            ;;
+          interrupt|kill|rm)
             exit 0
             ;;
         esac
@@ -193,6 +201,7 @@ struct SubagentTests {
         )
         #expect(started.contains("sub-fix-a1b2"))
         #expect(started.contains(repoDir.path))
+        #expect(try String(contentsOf: root.appendingPathComponent("accepted"), encoding: .utf8) == "实现功能并运行测试\n")
 
         // 3. 列表与等待（自动附带尾部输出）
         let listed = await coordinator.list()
@@ -221,6 +230,36 @@ struct SubagentTests {
         #expect(log.contains("send --force sub-fix-a1b2 补充边界测试"))
         #expect(log.contains("interrupt --timeout 3 sub-fix-a1b2"))
         #expect(log.contains("kill sub-fix-a1b2"))
+    }
+
+    @Test("初始任务按 turn 确认快速完成，缺乏接收证据时有限补发", arguments: [true, false])
+    func initialTaskAcknowledgement(advancesTurn: Bool) async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sends = root.appendingPathComponent("sends")
+        let fakeHC = root.appendingPathComponent("fake-hc")
+        let script = """
+        #!/bin/sh
+        case "$1" in
+          send) echo sent >> '\(sends.path)'; echo '{"turn":7}' ;;
+          get)
+            turn=7
+            if [ -f '\(sends.path)' ]; then turn=\(advancesTurn ? 8 : 7); fi
+            echo '{"state":"live","status":"idle","turn":'"$turn"'}' ;;
+          read) echo '原先就显示的任务文本' ;;
+        esac
+        """
+        try script.write(to: fakeHC, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeHC.path)
+        let runtime = HerdrCoreRuntime(bundledHCPath: fakeHC.path, hcCandidatePaths: [])
+        if advancesTurn {
+            try await runtime.dispatchInitialTask(name: "sub-test", message: "任务文本", cwd: root.path)
+        } else {
+            await #expect(throws: RuntimeExecutionError.self) {
+                try await runtime.dispatchInitialTask(name: "sub-test", message: "任务文本", cwd: root.path)
+            }
+        }
+        #expect(try String(contentsOf: sends, encoding: .utf8).split(separator: "\n").count == (advancesTurn ? 1 : 3))
     }
 
     @Test("重置会话上下文：轮换 sessionId 给外部 Agent 全新会话，同时保持 Bot.id 与记忆命名空间不变")
