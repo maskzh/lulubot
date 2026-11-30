@@ -2,6 +2,9 @@ import AppKit
 import LuluBotCore
 import SwiftUI
 
+// Agent 品牌图标来自 LobeHub Icons（MIT License）：https://github.com/lobehub/lobe-icons
+// 使用 claudecode-color / antigravity-color 彩色 SVG 与 codex 单色 SVG 转出的矢量 PDF。
+
 /// 缓存本地头像图片，避免视图刷新时反复读盘解码
 @MainActor
 private enum AvatarImageCache {
@@ -56,7 +59,7 @@ struct BotAvatar: View {
     }
 }
 
-/// 外部 Agent 品牌图标（矢量绘制 Claude Code / Codex / Antigravity 专属标识）
+/// 外部 Agent 品牌图标（LobeHub Icons 官方矢量标识）
 struct AgentBrandIcon: View {
     let agent: ExternalAgent
     var size: CGFloat = 22
@@ -64,49 +67,28 @@ struct AgentBrandIcon: View {
     var body: some View {
         switch brandKind {
         case .claude:
-            ZStack {
-                Circle()
-                    .fill(Color(red: 0.85, green: 0.47, blue: 0.34))
-                ClaudeSparkShape()
-                    .fill(.white)
-                    .padding(size * 0.17)
-            }
-            .frame(width: size, height: size)
+            Image("AgentClaudeCode")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
 
         case .codex:
-            ZStack {
-                Circle()
-                    .fill(Color(red: 0.14, green: 0.15, blue: 0.17))
-                Circle()
-                    .strokeBorder(.white.opacity(0.16), lineWidth: DS.Stroke.hairline)
-                OpenAIKnotShape()
-                    .stroke(.white, style: StrokeStyle(lineWidth: max(1.15, size * 0.068), lineCap: .round, lineJoin: .round))
-                    .padding(size * 0.19)
-            }
-            .frame(width: size, height: size)
+            // 单色云朵按模板图渲染，深色模式自动取主色（白），浅色模式取黑
+            Image("AgentCodex")
+                .renderingMode(.template)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .foregroundStyle(.primary)
 
         case .antigravity:
-            ZStack {
-                Circle()
-                    .fill(.background)
-                Circle()
-                    .strokeBorder(DS.Stroke.controlBorder, lineWidth: DS.Stroke.hairline)
-                AntigravityMarkShape()
-                    .fill(
-                        AngularGradient(
-                            colors: [
-                                Color(red: 0.26, green: 0.52, blue: 0.96),
-                                Color(red: 0.20, green: 0.66, blue: 0.33),
-                                Color(red: 0.98, green: 0.74, blue: 0.02),
-                                Color(red: 0.92, green: 0.26, blue: 0.21),
-                                Color(red: 0.26, green: 0.52, blue: 0.96)
-                            ],
-                            center: .center
-                        )
-                    )
-                    .padding(size * 0.18)
-            }
-            .frame(width: size, height: size)
+            Image("AgentAntigravity")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
 
         case .generic:
             ZStack {
@@ -134,119 +116,6 @@ struct AgentBrandIcon: View {
         case .codex: return .codex
         case .agy: return .antigravity
         }
-    }
-}
-
-/// Anthropic Claude 标志性放射星芒矢量图形
-private struct ClaudeSparkShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        let r = min(rect.width, rect.height) / 2
-        let spokes = 12
-        var path = Path()
-        // 中心核
-        let hubR = r * 0.26
-        path.addEllipse(in: CGRect(x: c.x - hubR, y: c.y - hubR, width: hubR * 2, height: hubR * 2))
-        // 12 条长短交替的细长光瓣（贴合 Claude 星芒韵律）
-        for i in 0..<spokes {
-            let angle = (Double(i) / Double(spokes)) * (.pi * 2) - .pi / 2 + 0.14
-            let lengthFactor: CGFloat = (i % 2 == 0) ? 1.0 : 0.80
-            let tipR = r * lengthFactor
-            let baseW = r * 0.125
-            let tipW = r * 0.055
-            let dx = CGFloat(cos(angle))
-            let dy = CGFloat(sin(angle))
-            let px = -dy
-            let py = dx
-
-            let start = CGPoint(x: c.x + dx * (hubR * 0.55), y: c.y + dy * (hubR * 0.55))
-            let end = CGPoint(x: c.x + dx * tipR, y: c.y + dy * tipR)
-
-            path.move(to: CGPoint(x: start.x + px * baseW, y: start.y + py * baseW))
-            path.addLine(to: CGPoint(x: end.x + px * tipW, y: end.y + py * tipW))
-            path.addArc(
-                center: end,
-                radius: tipW,
-                startAngle: .radians(angle + .pi / 2),
-                endAngle: .radians(angle - .pi / 2),
-                clockwise: true
-            )
-            path.addLine(to: CGPoint(x: start.x - px * baseW, y: start.y - py * baseW))
-            path.closeSubpath()
-        }
-        return path
-    }
-}
-
-/// OpenAI / Codex 六瓣互锁花结矢量图形
-private struct OpenAIKnotShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        let r = min(rect.width, rect.height) / 2
-        let loopRadius = r * 0.44
-        let ringRadius = r * 0.50
-        var path = Path()
-        for i in 0..<6 {
-            let angle = Double(i) * (.pi / 3) - .pi / 2
-            let lc = CGPoint(
-                x: c.x + CGFloat(cos(angle)) * ringRadius,
-                y: c.y + CGFloat(sin(angle)) * ringRadius
-            )
-            path.addArc(
-                center: lc,
-                radius: loopRadius,
-                startAngle: .radians(angle - .pi * 0.72),
-                endAngle: .radians(angle + .pi * 0.52),
-                clockwise: false
-            )
-        }
-        return path
-    }
-}
-
-/// Google Antigravity 标志性拱形上升「A」弧标
-private struct AntigravityMarkShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width
-        let h = rect.height
-        let ox = rect.minX
-        let oy = rect.minY
-        var path = Path()
-        // 外轮廓：从左下角平滑拱起至顶部圆峰，再落向右下角
-        path.move(to: CGPoint(x: ox + w * 0.10, y: oy + h * 0.88))
-        path.addCurve(
-            to: CGPoint(x: ox + w * 0.50, y: oy + h * 0.08),
-            control1: CGPoint(x: ox + w * 0.22, y: oy + h * 0.52),
-            control2: CGPoint(x: ox + w * 0.34, y: oy + h * 0.08)
-        )
-        path.addCurve(
-            to: CGPoint(x: ox + w * 0.90, y: oy + h * 0.88),
-            control1: CGPoint(x: ox + w * 0.66, y: oy + h * 0.08),
-            control2: CGPoint(x: ox + w * 0.78, y: oy + h * 0.52)
-        )
-        // 右下圆润收尾
-        path.addQuadCurve(
-            to: CGPoint(x: ox + w * 0.74, y: oy + h * 0.90),
-            control: CGPoint(x: ox + w * 0.85, y: oy + h * 0.96)
-        )
-        // 内拱：反重力上扬弧线
-        path.addCurve(
-            to: CGPoint(x: ox + w * 0.50, y: oy + h * 0.44),
-            control1: CGPoint(x: ox + w * 0.65, y: oy + h * 0.66),
-            control2: CGPoint(x: ox + w * 0.59, y: oy + h * 0.44)
-        )
-        path.addCurve(
-            to: CGPoint(x: ox + w * 0.26, y: oy + h * 0.90),
-            control1: CGPoint(x: ox + w * 0.41, y: oy + h * 0.44),
-            control2: CGPoint(x: ox + w * 0.35, y: oy + h * 0.66)
-        )
-        // 左下圆润收尾
-        path.addQuadCurve(
-            to: CGPoint(x: ox + w * 0.10, y: oy + h * 0.88),
-            control: CGPoint(x: ox + w * 0.15, y: oy + h * 0.96)
-        )
-        path.closeSubpath()
-        return path
     }
 }
 
