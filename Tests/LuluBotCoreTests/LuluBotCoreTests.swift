@@ -41,6 +41,24 @@ struct LuluBotCoreTests {
         #expect(BotStore.userSkillsDir(for: nil).path.hasSuffix("/.agents/skills"))
     }
 
+    @Test("技能扫描：技能根目录是多层软链（如 ~/.claude/skills → ~/.agents/skills）、技能本身也是软链时都能列出")
+    func skillsThroughChainedSymlinks() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let real = root.appendingPathComponent("real", isDirectory: true)
+        let external = root.appendingPathComponent("external-skill", isDirectory: true)
+        try fm.createDirectory(at: real.appendingPathComponent("plain-skill"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: external, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: real.appendingPathComponent("linked-skill"), withDestinationURL: external)
+        try fm.createSymbolicLink(at: root.appendingPathComponent("middle"), withDestinationURL: real)
+        let store = BotStore(rootURL: root)
+        try fm.createDirectory(at: store.sharedSkillsDirURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: store.sharedSkillsDirURL, withDestinationURL: root.appendingPathComponent("middle"))
+
+        #expect(store.listSharedSkills() == ["linked-skill", "plain-skill"])
+    }
+
     @Test("ContextEnvelope 直接表达有效载荷与清理动作")
     func contextEnvelopePayloadLifecycle() {
         var env = ContextEnvelope(appName: "Safari", windowTitle: "GitHub")
