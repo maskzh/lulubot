@@ -465,6 +465,14 @@ struct AgentIntegrationTests {
             botId: botId
         )
         #expect(mcpOut.activity?.kind == .preparingReply)
+        // progress 调用归一为 detail「progress」，App 据此（internalToolNames）不计入过程折叠
+        for payload in [
+            #"{"hook_event_name":"PreToolUse","tool_name":"mcp__lulubot__progress","tool_input":{}}"#,
+            #"{"hookEventName":"PreToolUse","toolCall":{"name":"call_mcp_tool","args":{"ToolName":"progress"}}}"#,
+        ] {
+            let out = AgentHookHandler.process(inputData: Data(payload.utf8), botId: botId)
+            #expect(out.activity?.kind == .callingTool && out.activity?.detail == "progress")
+        }
         let promptOut = AgentHookHandler.process(inputData: Data(#"{"hook_event_name":"UserPromptSubmit","prompt":"hi"}"#.utf8), botId: botId, previous: bashOut.activity)
         #expect(promptOut.activity?.kind == .understanding)
         let todoOut = AgentHookHandler.process(inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"TodoWrite","tool_input":{}}"#.utf8), botId: botId)
