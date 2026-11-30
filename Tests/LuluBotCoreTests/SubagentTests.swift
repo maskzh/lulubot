@@ -22,7 +22,7 @@ struct SubagentTests {
         #expect(claude.contains("auto"))
 
         let codex = ExternalAgent.codex.subagentLaunchCommand(cwd: repo)
-        #expect(codex.contains("--approve-for-me"))
+        #expect(!codex.contains("--approve-for-me"))
         #expect(codex.contains { $0.contains("trust_level=\"trusted\"") })
         #expect(!codex.contains { $0.contains("mcp_servers.lulubot") })
 

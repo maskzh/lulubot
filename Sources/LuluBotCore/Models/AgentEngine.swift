@@ -222,9 +222,10 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
     public static let codex = ExternalAgent(
         id: "codex",
         name: "Codex",
-        // 信任用户已配置的钩子：Codex 不上报状态，钩子审查弹窗会让 Bot 卡住且无法感知
-        command: ["codex", "--approve-for-me", "--dangerously-bypass-hook-trust"],
-        resumeCommand: ["codex", "resume", "--last", "--approve-for-me", "--dangerously-bypass-hook-trust"],
+        // 信任用户已配置的钩子：Codex 不上报状态，钩子审查弹窗会让 Bot 卡住且无法感知。
+        // 不加 --approve-for-me：用户 alias 常已带上，重复会让 codex 报错退出；自动批准交给用户自己的 codex 配置
+        command: ["codex", "--dangerously-bypass-hook-trust"],
+        resumeCommand: ["codex", "resume", "--last", "--dangerously-bypass-hook-trust"],
         integration: .codex,
         isBuiltin: true
     )
