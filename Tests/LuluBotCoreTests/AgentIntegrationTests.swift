@@ -113,7 +113,9 @@ struct AgentIntegrationTests {
         let store = BotStore(rootURL: root)
         #expect(store.loadAgents().map(\.id) == ["claude-code", "codex", "agy"])
         #expect(ExternalAgent.claudeCode.command.contains("auto"))
-        #expect(ExternalAgent.codex.command.contains("--approve-for-me"))
+        // 自动批准交给用户自己的 codex 配置（如 alias），内置再加会与 alias 重复，codex 直接报错退出
+        #expect(!ExternalAgent.codex.command.contains("--approve-for-me"))
+        #expect(!(ExternalAgent.codex.resumeCommand ?? []).contains("--approve-for-me"))
         #expect(ExternalAgent.agy.command.contains("auto"))
 
         var codex = ExternalAgent.codex
