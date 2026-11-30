@@ -338,7 +338,7 @@ extension AppState {
         guard let task = tasks.first(where: { $0.botId == botId && $0.status == .running && $0.reply == nil }) else { return }
         var texts: [String] = []
         if let activity = botActivities[botId], activity.updatedAt >= task.createdAt,
-           ![.thinking, .understanding, .preparingReply].contains(activity.kind),
+           ![.thinking, .preparingReply].contains(activity.kind),
            !Self.internalToolNames.contains(activity.detail ?? "") {
             texts.append(activity.localizedMessage)
         }

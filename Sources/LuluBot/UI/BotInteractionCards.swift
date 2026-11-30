@@ -48,6 +48,7 @@ private struct InteractionHeader: View {
     let title: String
     let subtitle: String?
     let onOpenTerminal: (() -> Void)?
+    var onOpenRex: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: DS.Spacing.lg) {
@@ -80,6 +81,18 @@ private struct InteractionHeader: View {
                 .help(L("在终端中查看完整会话", "View Full Session in Terminal"))
                 .accessibilityLabel(L("在终端中查看", "View in Terminal"))
             }
+            if let onOpenRex {
+                Button(action: onOpenRex) {
+                    Image(systemName: "apple.terminal.on.rectangle")
+                        .font(.callout)
+                        .frame(width: DS.Control.interactionIconSize, height: DS.Control.interactionIconSize)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .hoverIconButton()
+                .help(L("在 Rex 中查看完整会话", "View Full Session in Rex"))
+                .accessibilityLabel(L("在 Rex 中查看", "View in Rex"))
+            }
         }
     }
 }
@@ -110,7 +123,8 @@ struct BlockedPromptCard: View {
                 color: accentColor,
                 title: title,
                 subtitle: subtitle,
-                onOpenTerminal: { state.openAttachInTerminal(for: bot) }
+                onOpenTerminal: { state.openAttachInTerminal(for: bot) },
+                onOpenRex: state.isRexInstalled ? { state.openInRex(for: bot) } : nil
             )
 
             if let message {
@@ -215,6 +229,11 @@ struct BlockedPromptCard: View {
         case .auth, .unknown:
             HStack {
                 Spacer(minLength: 0)
+                if state.isRexInstalled {
+                    Button(L("在 Rex 中处理", "Handle in Rex"), systemImage: "apple.terminal.on.rectangle") { state.openInRex(for: bot) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                }
                 Button(L("在终端中处理", "Handle in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)

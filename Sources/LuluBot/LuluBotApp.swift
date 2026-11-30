@@ -317,9 +317,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let targetBot = activeBot(for: standaloneBotId) else { return false }
             appState.openAttachInTerminal(for: targetBot)
             return true
-        case .revealWorkspace:
+        case .openInRex:
             guard let targetBot = activeBot(for: standaloneBotId) else { return false }
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: targetBot.workspacePath)])
+            appState.openInRex(for: targetBot)
             return true
         case .newTopic:
             guard let targetBot = activeBot(for: standaloneBotId) else { return false }
