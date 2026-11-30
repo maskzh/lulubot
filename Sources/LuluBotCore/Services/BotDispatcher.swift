@@ -59,7 +59,7 @@ public struct BotDispatcher: Sendable {
 
     private func send(_ message: String, forTask taskId: String, to bot: Bot) async throws {
         guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
-        guard agent.isInstalled else { throw DispatchError.agentNotInstalled(agent.name) }
+        guard agent.isInstalledRechecked else { throw DispatchError.agentNotInstalled(agent.name) }
         try prepareWorkspace(for: bot)
         try await runtime.ensureSession(
             for: bot,

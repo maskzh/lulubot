@@ -65,6 +65,9 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
     /// PATH 里有可执行文件，或是登录 shell 里的 alias / 函数
     public var isInstalled: Bool { executablePath != nil || LoginShell.isAvailable(executableName) }
 
+    /// 启动前确认已安装：缓存为不可用时绕过缓存再探测一次，避免一次偶发失败让整个进程都报未安装
+    public var isInstalledRechecked: Bool { isInstalled || LoginShell.recheck(executableName) }
+
     /// 本机安装的版本号（--version 第一行）
     public func installedVersion() -> String? {
         let output: String?
