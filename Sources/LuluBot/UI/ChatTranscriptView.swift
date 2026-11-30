@@ -60,6 +60,7 @@ struct ChatTranscriptView: View {
                                     .background(.fill.tertiary, in: Capsule())
                             }
                             .buttonStyle(.plain)
+                            .hoverRow(in: Capsule())
                             .frame(maxWidth: .infinity)
                             .padding(.bottom, 14)
                         }
@@ -277,6 +278,8 @@ private struct BotMessagePill: View {
             .padding(.horizontal, DS.Spacing.lg)
             .padding(.vertical, 5)
             .background(.fill.tertiary, in: Capsule())
+            // 悬停底须在限宽 frame 之内，否则会铺满 maxWidth
+            .hoverRow(in: Capsule())
             .frame(maxWidth: Self.maxWidth)
         }
         .buttonStyle(.plain)
@@ -479,10 +482,10 @@ private struct TaskProcessDisclosure: View {
                     ))
                     .font(.caption)
                 }
-                .foregroundStyle(.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .hoverTextButton()
             .accessibilityHint(isExpanded ? L("收起过程", "Collapse process") : L("展开过程", "Expand process"))
 
             if isExpanded {
@@ -607,8 +610,9 @@ private struct ReplyActionBar: View {
                     .font(.caption.weight(copied ? .semibold : .regular))
                     .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                     .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
-                    .contentShape(Rectangle())
+                    .contentShape(Circle())
             }
+            .hoverIconButton()
             .help(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
 
             Text(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))
@@ -647,8 +651,6 @@ private struct TaskStatusFooter: View {
     let task: DispatchTask
     let onRetry: () -> Void
 
-    @State private var isHoveringRetry = false
-
     var body: some View {
         let failed = task.status == .failed
         HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
@@ -662,11 +664,10 @@ private struct TaskStatusFooter: View {
             Button(action: onRetry) {
                 Image(systemName: "arrow.clockwise")
                     .fontWeight(.medium)
-                    .foregroundStyle(isHoveringRetry ? .primary : .secondary)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .onHover { isHoveringRetry = $0 }
+            .hoverTextButton()
             .accessibilityLabel(L("重试", "Retry"))
             .help(L("重新发送", "Resend"))
         }

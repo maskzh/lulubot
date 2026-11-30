@@ -208,7 +208,7 @@ private struct CodeBlockView: View {
                         .font(.caption)
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .hoverTextButton()
                 .opacity(isHovering || copied ? 1 : 0)
             }
             .padding(.horizontal, 10)

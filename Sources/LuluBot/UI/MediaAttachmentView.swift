@@ -527,9 +527,9 @@ private struct AudioPlayerCard: View {
                 } label: {
                     Image(systemName: "folder")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .hoverTextButton()
                 .help(L("在访达中显示", "Reveal in Finder"))
             }
         }
@@ -629,11 +629,11 @@ private struct FileAttachmentCard: View {
                 } label: {
                     Image(systemName: "folder")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .hoverIconButton()
                 .opacity(isHovering ? 1 : 0.45)
                 .help(L("在访达中显示", "Reveal in Finder"))
             }

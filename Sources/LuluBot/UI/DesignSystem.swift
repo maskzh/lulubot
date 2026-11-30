@@ -125,6 +125,8 @@ enum DS {
         static let selectionFill = BrandTheme.selectionTintFill
         static let destructiveSelectionFill: Color = .red.opacity(0.14)
         static let tabPillFill = BrandTheme.subtleTintFill
+        /// 可点击元素悬停浅底（与侧边栏底部快捷键 / 设置按钮同一底色）
+        static let hoverFill = BrandTheme.subtleTintFill
     }
 
     /// 标准动效曲线（搭配 `resolve(_:reduceMotion:)` 完整尊重系统「减弱动态效果」）
@@ -133,6 +135,8 @@ enum DS {
         static let standard: Animation = .snappy(duration: 0.22)
         static let popover: Animation = .spring(response: 0.28, dampingFraction: 0.8)
         static let morph: Animation = .spring(response: 0.32, dampingFraction: 0.68)
+        /// 悬停反馈的短淡入淡出
+        static let hover: Animation = .easeOut(duration: 0.12)
 
         static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation {
             reduceMotion ? .easeInOut(duration: 0.15) : animation
@@ -271,10 +275,10 @@ struct SheetHeader<Trailing: View>: View {
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.title3)
-                        .foregroundStyle(.secondary)
                         .symbolRenderingMode(.hierarchical)
                 }
                 .buttonStyle(.plain)
+                .hoverTextButton()
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel(L("关闭", "Close"))
                 .help(L("关闭 (Esc)", "Close (Esc)"))
@@ -336,6 +340,64 @@ extension View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(color, lineWidth: lineWidth)
         }
+    }
+}
+
+// MARK: - 统一悬停反馈（以侧边栏底部「快捷键 / 应用设置」按钮为准）
+
+/// 悬停反馈：悬停时铺浅品牌色底，可选把前景由 secondary 提亮为 primary（标签内显式指定的前景色优先）
+private struct HoverHighlightModifier: ViewModifier {
+    /// 悬停底色形状，nil 表示只提亮前景
+    let shape: AnyShape?
+    let brightensForeground: Bool
+    let isActive: Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        let isHighlighted = isHovering && isActive && isEnabled
+        content
+            .modifier(BrightenedForeground(isEnabled: brightensForeground, isHighlighted: isHighlighted))
+            .background {
+                if isHighlighted, let shape {
+                    shape.fill(DS.Surface.hoverFill)
+                }
+            }
+            .onHover { hovering in
+                withAnimation(DS.Motion.hover) { isHovering = hovering }
+            }
+    }
+}
+
+private struct BrightenedForeground: ViewModifier {
+    let isEnabled: Bool
+    let isHighlighted: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.foregroundStyle(isHighlighted ? .primary : .secondary)
+        } else {
+            content
+        }
+    }
+}
+
+/// 悬停规范的三个入口，对应 AGENTS.md「交互状态规范」各类元素，新增可点击元素直接套用
+extension View {
+    /// 图标按钮（工具按钮、卡片操作、侧栏底部按钮）：悬停圆形浅底 + 前景提亮；标签需有固定方形热区
+    func hoverIconButton() -> some View {
+        modifier(HoverHighlightModifier(shape: AnyShape(Circle()), brightensForeground: true, isActive: true))
+    }
+
+    /// 文字按钮、折叠开关、无固定热区的行内小图标：悬停只把前景由 secondary 提亮为 primary
+    func hoverTextButton() -> some View {
+        modifier(HoverHighlightModifier(shape: nil, brightensForeground: true, isActive: true))
+    }
+
+    /// 可点击整行、胶囊、标签、头像：悬停按给定形状铺浅底，不改前景；已选中时不叠加悬停底
+    func hoverRow(in shape: some Shape, isSelected: Bool = false) -> some View {
+        modifier(HoverHighlightModifier(shape: AnyShape(shape), brightensForeground: false, isActive: !isSelected))
     }
 }
 

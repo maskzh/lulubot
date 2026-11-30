@@ -89,6 +89,7 @@ struct OnboardingView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .hoverRow(in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous), isSelected: agent.id == selectedAgent?.id)
                 .disabled(!isInstalled)
                 .opacity(isInstalled ? 1 : 0.5)
             }
