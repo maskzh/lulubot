@@ -305,16 +305,10 @@ struct BotStatusBadge: View {
     private var dot: some View {
         ZStack {
             Circle().fill(.background)
-            // 工作中：圆点在镂空圈内缓慢呼吸（明暗与大小起伏），不越出徽标范围
+            // 工作中：圆点在镂空圈内缓慢呼吸（明暗与大小起伏），不越出徽标范围；用 Core Animation，避免整窗逐帧更新
             if state == .working, !reduceMotion {
-                TimelineView(.animation) { context in
-                    let phase = context.date.timeIntervalSinceReferenceDate
-                        .truncatingRemainder(dividingBy: Self.breathPeriod) / Self.breathPeriod
-                    let level = (1 + cos(phase * 2 * .pi)) / 2
-                    innerDot
-                        .scaleEffect(Self.breathMinScale + (1 - Self.breathMinScale) * level)
-                        .opacity(Self.breathMinOpacity + (1 - Self.breathMinOpacity) * level)
-                }
+                BreathingDot(color: state.color, period: Self.breathPeriod, minOpacity: Float(Self.breathMinOpacity), minScale: Self.breathMinScale)
+                    .padding(dotSize * Self.cutoutRatio)
             } else {
                 innerDot
             }
