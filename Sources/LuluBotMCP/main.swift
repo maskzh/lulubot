@@ -120,7 +120,7 @@ default:
         ),
         MCPTool(
             name: "progress",
-            description: "任务进行中告诉用户进展：刚完成了什么、接下来做什么，一两句话。不写结论（结论只放在 reply）；只在关键节点调用（如定位到原因、开始改动、开始较长等待），不要每一步都调。收到用户的补充消息时，也可以用它简短回应（如确认收到、说明会如何调整）。调用后任务继续，最终结论仍放在 reply。",
+            description: "任务进行中告诉用户进展：刚完成了什么、接下来做什么，一两句话。不写结论（结论只放在 reply）；只在关键节点调用（如定位到原因、开始改动、开始较长等待），不要每一步都调。收到用户的补充消息时，也可以用它简短回应（如确认收到、说明会如何调整）。调用后任务继续，最终结论仍放在 reply。其他 Bot 发来的请求不需要调用。",
             properties: ["task_id": string, "text": string],
             required: ["task_id", "text"],
             handler: { try await collab.progress(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }
