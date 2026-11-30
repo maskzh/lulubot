@@ -23,8 +23,6 @@ public struct BotActivity: Codable, Equatable, Sendable {
         case askingUser
         case coordinatingBots
         case callingTool
-        /// 本轮刚收到消息、尚未调用任何工具时的首次推理
-        case understanding
         /// 两次工具调用之间的模型推理（附带上一步动作）
         case thinking
     }
@@ -68,7 +66,6 @@ public struct BotActivity: Codable, Equatable, Sendable {
     public var localizedMessage: String {
         let d = (detail?.isEmpty == false) ? detail : nil
         switch kind {
-        case .understanding: return L("理解消息", "Understanding")
         case .thinking: return L("思考中", "Thinking")
         case .readingContext: return L("读取上下文", "Reading context")
         case .readingFile: return d.map { L("读取 \($0)", "Reading \($0)") } ?? L("读取文件", "Reading file")
@@ -208,7 +205,7 @@ public enum AgentHookHandler {
     static let commandMaxTokens = 4
 
     /// 根据生命周期事件推进活动状态机（previous 为该 Bot 当前落盘的活动，过期或不存在视为新回合）：
-    /// - 新回合（agy 首次 PreInvocation / Claude UserPromptSubmit）→「理解消息」
+    /// - 新回合（agy 首次 PreInvocation / Claude UserPromptSubmit）→「思考中」
     /// - PreToolUse → 具体动作，步骤数 +1
     /// - PostToolUse → 回到「思考中」（界面会让刚结束的动作保留最短展示时长）
     /// - Stop → 回合结束，清除
@@ -241,9 +238,9 @@ public enum AgentHookHandler {
             return Outcome(stdoutJSON: "{}", activity: thinking)
         case "PreInvocation":
             guard current == nil else { return Outcome(stdoutJSON: "{}") }
-            return Outcome(stdoutJSON: "{}", activity: BotActivity(botId: botId, kind: .understanding, step: 0, updatedAt: now))
+            return Outcome(stdoutJSON: "{}", activity: BotActivity(botId: botId, kind: .thinking, step: 0, updatedAt: now))
         case "UserPromptSubmit":
-            return Outcome(stdoutJSON: "{}", activity: BotActivity(botId: botId, kind: .understanding, step: 0, updatedAt: now))
+            return Outcome(stdoutJSON: "{}", activity: BotActivity(botId: botId, kind: .thinking, step: 0, updatedAt: now))
         case "Stop":
             return Outcome(stdoutJSON: "{}", shouldClear: true)
         default:
