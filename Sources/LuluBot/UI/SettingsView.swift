@@ -481,7 +481,8 @@ private struct ExternalAgentSection: View {
                 Text(agent.name)
                 Spacer()
                 Text(version ?? (agent.isInstalled ? L("已安装", "Installed") : L("未找到 \(agent.executableName)", "\(agent.executableName) not found")))
-                    .foregroundStyle(agent.isInstalled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                    .font(.caption)
+                    .foregroundStyle(agent.isInstalled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.orange))
             }
         } footer: {
             Text(L("命令中的 {bot_id} 会替换为 Bot 会话 ID；命令在你的登录 shell 中运行，可使用 alias 与函数。", "{bot_id} is replaced with the Bot session ID; commands run in your login shell, so aliases and functions work."))
