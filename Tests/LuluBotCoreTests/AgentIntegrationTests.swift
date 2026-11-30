@@ -761,21 +761,32 @@ struct AgentIntegrationTests {
         #expect(logLines(log).contains { $0.contains("|send \(writer.herdrSessionName) [lulubot-inbox task=\(task.id)]") })
         #expect(store.loadBots().first { $0.id == writer.id }?.hasConversation == true)
 
-        #expect(throws: BotCollaboration.Failure.self) {
-            try BotCollaboration(dispatcher: dispatcher, caller: member).reply(taskId: task.id, text: "x")
+        await #expect(throws: BotCollaboration.Failure.self) {
+            try await BotCollaboration(dispatcher: dispatcher, caller: member).reply(taskId: task.id, text: "x")
         }
         let writerTools = BotCollaboration(dispatcher: dispatcher, caller: writer)
-        // 一个任务一个回复：返回明确告诉 Agent 已送达、任务完成，避免它以为没发成功而重试
-        #expect(try writerTools.reply(taskId: task.id, text: "已润色").contains("任务已完成"))
+        // 一个任务一个回复：返回明确告诉 Agent 已回传、任务完成，避免它以为没发成功而重试
+        let first = try await writerTools.reply(taskId: task.id, text: "已润色")
+        #expect(first.contains("任务已完成") && first.contains("Member"))
         #expect(store.loadTasks().first { $0.id == task.id }?.reply?.text == "已润色")
-        // 再次回复：正常告知已回复过（不是报错），也不会覆盖原回复
-        #expect(try writerTools.reply(taskId: task.id, text: "再说一遍").contains("已经回复过"))
+        // 其他 Bot 的请求再次回复：作为补充回答转交给发起方（不覆盖原回复），由发起方消化后再回复用户
+        #expect(try await writerTools.reply(taskId: task.id, text: "更正：第二段有误").contains("补充"))
         #expect(store.loadTasks().first { $0.id == task.id }?.reply?.text == "已润色")
+        let supplement = try #require(store.loadTasks().first { $0.botId == member.id && $0.userFacingPrompt == "更正：第二段有误" })
+        #expect(supplement.senderBotId == writer.id)
+        #expect(supplement.fromBotId == nil)
+        #expect(logLines(log).contains { $0.contains("|send \(member.herdrSessionName) [lulubot-inbox task=\(supplement.id)]") })
+
+        // 用户发起的任务再次回复：正常告知已回复过（不是报错），也不会覆盖原回复
+        let fromUser = try store.writeInboxBundle(for: writer, prompt: "用户的事", context: ContextEnvelope())
+        #expect(try await writerTools.reply(taskId: fromUser.id, text: "好了").contains("任务已完成"))
+        #expect(try await writerTools.reply(taskId: fromUser.id, text: "再说一遍").contains("已经回复过"))
+        #expect(store.loadTasks().first { $0.id == fromUser.id }?.reply?.text == "好了")
 
         // 用户已停止的任务不再接收回复
         let other = try store.writeInboxBundle(for: writer, prompt: "另一件事", context: ContextEnvelope())
         try store.updateTask(id: other.id) { $0.status = .cancelled }
-        #expect(throws: BotCollaboration.Failure.self) { try writerTools.reply(taskId: other.id, text: "迟到的回复") }
+        await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.reply(taskId: other.id, text: "迟到的回复") }
     }
 
     @Test("过程步骤：与上一步相同不重复记录，超出上限丢弃最早的")

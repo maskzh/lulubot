@@ -382,7 +382,8 @@ private enum TranscriptEntry: Identifiable {
             if task.status == .failed || task.status == .cancelled {
                 raw.append(.notice(task))
             }
-            if let reply = task.reply { raw.append(.reply(task, reply, quote: nil)) }
+            // 回传给其他 Bot 的回复只在发起方的对话里显示（胶囊），这里不重复展示
+            if let reply = task.reply, task.fromBotId == nil { raw.append(.reply(task, reply, quote: nil)) }
         }
         // 稳定排序：时间相同保持任务内原有先后
         let sorted = raw.enumerated().sorted { lhs, rhs in

@@ -167,19 +167,43 @@ public struct BotCollaboration: Sendable {
     }
 
     /// 回复某个任务的结论（一个任务只回复一次），LuluBot 随即完成任务并展示给用户
-    public func reply(taskId: String, text: String) throws -> String {
+    public func reply(taskId: String, text: String) async throws -> String {
         guard let task = store.loadTasks().first(where: { $0.id == taskId }) else {
             throw Failure.invalid("没有找到任务 \(taskId)")
         }
         guard task.botId == caller.id else { throw Failure.invalid("任务 \(taskId) 不属于你") }
-        // 已回复过：正常告知而不是报错，避免 Agent 以为失败而重试
-        if task.reply != nil { return Self.alreadyRepliedMessage }
-        guard task.status.isPending else { throw Failure.invalid("任务 \(taskId) 已停止") }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requester = task.fromBotId.flatMap { id in store.loadBots().first { $0.id == id } }
+        if task.reply != nil {
+            // 其他 Bot 的请求已回复过：再次回复是更正 / 补充，同样转交给发起方，由它消化后再回复用户
+            guard let requester, !body.isEmpty else { return Self.alreadyRepliedMessage }
+            try await forwardSupplement(body, to: requester)
+            return "补充已转交给「\(requester.name)」，原任务已完成。"
+        }
+        guard task.status.isPending else { throw Failure.invalid("任务 \(taskId) 已停止") }
         guard !body.isEmpty else { throw Failure.invalid("回复不能为空") }
         guard try store.setReply(toTask: taskId, text: body) else { return Self.alreadyRepliedMessage }
         BotStore.postChanged()
+        if let requester {
+            return "已回传给「\(requester.name)」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。"
+        }
         return "已送达用户，任务已完成。不需要再次调用 reply。"
+    }
+
+    /// 补充回答作为新消息投递给发起方（与首次回复的转交一致：不带 fromBotId，发起方的回复面向用户）
+    private func forwardSupplement(_ body: String, to requester: Bot) async throws {
+        var task = try store.writeInboxBundle(
+            for: requester,
+            prompt: "[来自 Bot \(caller.name) 的补充回复] \(body)",
+            displayPrompt: body,
+            senderBotId: caller.id,
+            context: ContextEnvelope()
+        )
+        task.status = .running
+        try store.upsertTask(task)
+        BotStore.postChanged()
+        try await dispatcher.deliver(task: task, to: requester)
+        BotStore.postChanged()
     }
 
     /// 同一任务再次调用 reply 时的返回
