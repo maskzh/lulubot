@@ -176,6 +176,8 @@ struct AgentIntegrationTests {
         }
         // 不再抑制过程说明：关键节点可用 progress 告诉用户进展
         #expect(!leadText.contains("不含过程日志"))
+        // 收到补充时可用 progress 简短回应
+        #expect(leadText.contains("可先用 `progress` 简短回应"))
         #expect(!BotInstructions.render(BotInstructions.defaultTemplate, for: worker).contains("create_bot"))
         #expect(!leadText.contains("{{"))
 
