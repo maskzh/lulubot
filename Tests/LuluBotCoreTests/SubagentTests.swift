@@ -262,6 +262,30 @@ struct SubagentTests {
         #expect(try String(contentsOf: sends, encoding: .utf8).split(separator: "\n").count == (advancesTurn ? 1 : 3))
     }
 
+    @Test("初始任务投递后 Agent 进入等待确认（blocked）即视为已接收，不报错也不补发")
+    func initialTaskAcknowledgedByBlocked() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sends = root.appendingPathComponent("sends")
+        let fakeHC = root.appendingPathComponent("fake-hc")
+        let script = """
+        #!/bin/sh
+        case "$1" in
+          send) echo sent >> '\(sends.path)'; echo '{"turn":7}' ;;
+          get)
+            status=idle
+            if [ -f '\(sends.path)' ]; then status=blocked; fi
+            echo '{"state":"live","status":"'"$status"'","turn":7}' ;;
+          read) echo '' ;;
+        esac
+        """
+        try script.write(to: fakeHC, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeHC.path)
+        let runtime = HerdrCoreRuntime(bundledHCPath: fakeHC.path, hcCandidatePaths: [])
+        try await runtime.dispatchInitialTask(name: "sub-test", message: "任务文本", cwd: root.path)
+        #expect(try String(contentsOf: sends, encoding: .utf8).split(separator: "\n").count == 1)
+    }
+
     @Test("重置会话上下文：轮换 sessionId 给外部 Agent 全新会话，同时保持 Bot.id 与记忆命名空间不变")
     func sessionIdRotationOnContextReset() {
         let helpers = LuluBotHelpers(mcpPath: "/tmp/lulubot-mcp", memoryPath: "/tmp/ai-memory")

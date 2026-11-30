@@ -28,7 +28,8 @@ extension HerdrCoreRuntime {
             for _ in 0..<Self.deliverySamples {
                 try await Task.sleep(for: Self.deliverySampleInterval)
                 let status = await queryTerminalStatus(name: name)
-                if status.state == .working && initialStatus.state != .working { return }
+                // 进入工作或等待确认（如工具授权）都说明任务已被接收
+                if (status.state == .working || status.state == .blocked) && status.state != initialStatus.state { return }
                 if let baseline, let turn = status.turn, turn > baseline { return }
                 guard status.state == .idle || status.state == .running, status.errorMessage == nil else {
                     throw RuntimeExecutionError.initialDeliveryUnconfirmed(name)
