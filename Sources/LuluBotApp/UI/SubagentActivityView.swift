@@ -76,46 +76,22 @@ struct AssistantThinkingView: View {
     }
 }
 
-/// 极简扫光状态文字（浅色/深色模式自适应单色高光，纯 GPU 位移不触发布局重算，完整尊重「减弱动态效果」）
+/// 极简扫光状态文字（浅色/深色模式自适应单色高光，完整尊重「减弱动态效果」）；扫光由 Core Animation 驱动，避免整窗逐帧更新
 private struct ShimmeringStatusText: View {
     let text: String
-    @State private var sweep = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Text(text)
-            .font(.callout.weight(.medium))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .overlay {
-                if !reduceMotion {
-                    GeometryReader { proxy in
-                        let w = max(proxy.size.width, 40)
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0.0),
-                                .init(color: .primary.opacity(0.75), location: 0.5),
-                                .init(color: .clear, location: 1.0)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: w * 0.65)
-                        .offset(x: sweep ? w * 1.15 : -w * 0.85)
-                    }
-                    .mask {
-                        Text(text)
-                            .font(.callout.weight(.medium))
-                            .lineLimit(1)
-                    }
-                }
-            }
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
-                    sweep = true
-                }
-            }
+        if reduceMotion {
+            Text(text)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        } else {
+            // AppKit 视图没有文字基线，按字体下沉量对齐到同行文字的基线
+            ShimmerLabel(text: text)
+                .alignmentGuide(.firstTextBaseline) { $0.height + ShimmerLabel.font.descender }
+        }
     }
 }
 
