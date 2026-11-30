@@ -99,8 +99,10 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var status: DispatchTaskStatus
     public var followUps: [TaskFollowUp]
     public var reply: TaskReply?
-    /// Agent 通过 progress 发来的过程说明（显示为普通回复，不结束任务、不通知、不转交）
-    public var progressReplies: [TaskReply]
+    /// Agent 通过带 task_id 的 post 发来的过程说明（显示为普通回复，不结束任务、不通知、不转交）
+    public var postReplies: [TaskReply]
+    /// Agent 用不带 task_id 的 post 主动发的消息（如定时任务结果）：没有用户消息，正文就是 reply
+    public var isProactive: Bool
     /// 任务过程中的动作记录（App 在任务进行中按 Agent 实时动作追加）
     public var steps: [TaskStep]
     /// 最近一条消息送进终端时 herdr 的 turn；turn 超过它且回到空闲即本轮结束（nil：尚未送达）
@@ -124,7 +126,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         status: DispatchTaskStatus = .queued,
         followUps: [TaskFollowUp] = [],
         reply: TaskReply? = nil,
-        progressReplies: [TaskReply] = [],
+        postReplies: [TaskReply] = [],
+        isProactive: Bool = false,
         steps: [TaskStep] = [],
         awaitTurnAfter: Int? = nil,
         replyReminded: Bool = false,
@@ -144,7 +147,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.status = status
         self.followUps = followUps
         self.reply = reply
-        self.progressReplies = progressReplies
+        self.postReplies = postReplies
+        self.isProactive = isProactive
         self.steps = steps
         self.awaitTurnAfter = awaitTurnAfter
         self.replyReminded = replyReminded
@@ -189,6 +193,22 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         return "\(ts)-\(suffix)"
     }
 
+    /// 构造一条 Bot 主动消息记录：没有用户消息与 inbox 目录，以「已有回复的进行中任务」写入，
+    /// 由 App 按最终 reply 的逻辑立即完成并通知
+    public static func proactiveMessage(for bot: Bot, text: String, at date: Date = Date()) -> DispatchTask {
+        DispatchTask(
+            id: "post-\(makeTaskId())",
+            botId: bot.id,
+            botName: bot.name,
+            prompt: "",
+            inboxDirPath: "",
+            createdAt: date,
+            status: .running,
+            reply: TaskReply(text: text, createdAt: date),
+            isProactive: true
+        )
+    }
+
     /// 构造一条「已开启新话题」分割线记录（不占用 inbox 目录）
     public static func contextResetMarker(for bot: Bot, at date: Date = Date()) -> DispatchTask {
         let label = L("已开启新话题", "New topic")
@@ -221,6 +241,7 @@ extension DispatchTask {
     /// 后加的字段缺失时取默认值：升级后旧版进程（如会话里仍在运行的 lulubot-mcp）写入的记录照常可读
     private enum LegacyKeys: String, CodingKey {
         case replies
+        case progressReplies
     }
 
     public init(from decoder: Decoder) throws {
@@ -243,7 +264,10 @@ extension DispatchTask {
             // 旧版本以 replies 数组存放回复，取第一条
             reply: try c.decodeIfPresent(TaskReply.self, forKey: .reply)
                 ?? legacy.decodeIfPresent([TaskReply].self, forKey: .replies)?.first,
-            progressReplies: try c.decodeIfPresent([TaskReply].self, forKey: .progressReplies) ?? [],
+            // post 原名 progress：旧记录以 progressReplies 存放
+            postReplies: try c.decodeIfPresent([TaskReply].self, forKey: .postReplies)
+                ?? legacy.decodeIfPresent([TaskReply].self, forKey: .progressReplies) ?? [],
+            isProactive: try c.decodeIfPresent(Bool.self, forKey: .isProactive) ?? false,
             steps: try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? [],
             awaitTurnAfter: try c.decodeIfPresent(Int.self, forKey: .awaitTurnAfter),
             replyReminded: try c.decodeIfPresent(Bool.self, forKey: .replyReminded) ?? false,

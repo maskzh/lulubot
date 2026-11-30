@@ -171,15 +171,19 @@ struct AgentIntegrationTests {
 
         // 默认模板包含关键约定；Lead 段落只给 Lead
         let leadText = BotInstructions.render(BotInstructions.defaultTemplate, for: lead)
-        for key in ["reply", "progress", "ask_user", "task_id", "使用 memory 来管理记忆", "bot-lulu", "拿不准时写记忆", "create_bot"] {
+        for key in ["reply", "post", "ask_user", "task_id", "使用 memory 来管理记忆", "bot-lulu", "拿不准时写记忆", "create_bot"] {
             #expect(leadText.contains(key), "默认模板缺少 \(key)")
         }
-        // 不再抑制过程说明：关键节点可用 progress 告诉用户进展
+        // 不再抑制过程说明：关键节点可用 post 告诉用户进展；旧工具名 progress 不再出现
         #expect(!leadText.contains("不含过程日志"))
-        // 收到补充时可用 progress 简短回应
-        #expect(leadText.contains("可先用 `progress` 简短回应"))
-        // 其他 Bot 发来的请求不要调用 progress
-        #expect(leadText.contains("其他 Bot 发来的请求不要调用 `progress`"))
+        #expect(!leadText.contains("progress"))
+        // 收到补充时可用 post 简短回应
+        #expect(leadText.contains("可先用 `post` 简短回应"))
+        // 其他 Bot 发来的请求不要调用 post
+        #expect(leadText.contains("其他 Bot 发来的请求不要调用 `post`"))
+        // 定时任务：结果用不带 task_id 的 post 发给用户，规则写进记忆、新会话按需重建
+        #expect(leadText.contains("不带 `task_id` 的 `post`"))
+        #expect(leadText.contains("新会话启动后检查记忆"))
         #expect(!BotInstructions.render(BotInstructions.defaultTemplate, for: worker).contains("create_bot"))
         #expect(!leadText.contains("{{"))
 
@@ -467,13 +471,13 @@ struct AgentIntegrationTests {
             botId: botId
         )
         #expect(mcpOut.activity?.kind == .preparingReply)
-        // progress 调用归一为 detail「progress」，App 据此（internalToolNames）不计入过程折叠
+        // post 调用归一为 detail「post」，App 据此（internalToolNames）不计入过程折叠
         for payload in [
-            #"{"hook_event_name":"PreToolUse","tool_name":"mcp__lulubot__progress","tool_input":{}}"#,
-            #"{"hookEventName":"PreToolUse","toolCall":{"name":"call_mcp_tool","args":{"ToolName":"progress"}}}"#,
+            #"{"hook_event_name":"PreToolUse","tool_name":"mcp__lulubot__post","tool_input":{}}"#,
+            #"{"hookEventName":"PreToolUse","toolCall":{"name":"call_mcp_tool","args":{"ToolName":"post"}}}"#,
         ] {
             let out = AgentHookHandler.process(inputData: Data(payload.utf8), botId: botId)
-            #expect(out.activity?.kind == .callingTool && out.activity?.detail == "progress")
+            #expect(out.activity?.kind == .callingTool && out.activity?.detail == "post")
         }
         let promptOut = AgentHookHandler.process(inputData: Data(#"{"hook_event_name":"UserPromptSubmit","prompt":"hi"}"#.utf8), botId: botId, previous: bashOut.activity)
         #expect(promptOut.activity?.kind == .understanding)
@@ -856,8 +860,8 @@ struct AgentIntegrationTests {
         await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.reply(taskId: other.id, text: "迟到的回复") }
     }
 
-    @Test("progress：每次调用都记一条过程回复，不结束任务；其他 Bot 的请求不记录；任务结束后拒绝")
-    func progressRepliesKeepTaskRunning() async throws {
+    @Test("post 带 task_id：每次调用都记一条过程回复，不结束任务；其他 Bot 的请求不记录；任务结束后拒绝")
+    func postRepliesKeepTaskRunning() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let (hc, log) = try makeFakeHC(in: root)
@@ -873,33 +877,81 @@ struct AgentIntegrationTests {
         // 用户任务：不去重，调用一次显示一条；任务照常进行，没有最终回复
         var task = try store.writeInboxBundle(for: writer, prompt: "排查崩溃", context: ContextEnvelope())
         try store.updateTask(id: task.id) { $0.status = .running }
-        let result = try await writerTools.progress(taskId: task.id, text: "已定位到原因，开始改动")
+        let result = try await writerTools.post(taskId: task.id, text: "已定位到原因，开始改动")
         #expect(result.contains("已显示给用户") && result.contains("不要重复"))
-        _ = try await writerTools.progress(taskId: task.id, text: "已定位到原因，开始改动")
+        _ = try await writerTools.post(taskId: task.id, text: "已定位到原因，开始改动")
         task = try #require(store.loadTasks().first { $0.id == task.id })
-        #expect(task.progressReplies.map(\.text) == ["已定位到原因，开始改动", "已定位到原因，开始改动"])
+        #expect(task.postReplies.map(\.text) == ["已定位到原因，开始改动", "已定位到原因，开始改动"])
         #expect(task.status == .running && task.reply == nil)
 
         // 不属于自己的任务、空文本都报错
         await #expect(throws: BotCollaboration.Failure.self) {
-            try await BotCollaboration(dispatcher: dispatcher, caller: member).progress(taskId: task.id, text: "x")
+            try await BotCollaboration(dispatcher: dispatcher, caller: member).post(taskId: task.id, text: "x")
         }
-        await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.progress(taskId: task.id, text: "  ") }
+        await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.post(taskId: task.id, text: "  ") }
 
         // 已 reply 的任务：返回错误，不再记录
         _ = try await writerTools.reply(taskId: task.id, text: "修好了")
-        await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.progress(taskId: task.id, text: "迟到的进展") }
-        #expect(store.loadTasks().first { $0.id == task.id }?.progressReplies.count == 2)
+        await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.post(taskId: task.id, text: "迟到的进展") }
+        #expect(store.loadTasks().first { $0.id == task.id }?.postReplies.count == 2)
 
-        // 其他 Bot 的请求：progress 不显示、不记录、不转交，返回说明让模型不再调用
+        // 其他 Bot 的请求：post 不显示、不记录、不转交，返回说明让模型不再调用
         _ = try await BotCollaboration(dispatcher: dispatcher, caller: member).sendMessage(to: "Writer", message: "帮我看看")
         let request = try #require(store.loadTasks().first { $0.botId == writer.id && $0.fromBotId == member.id })
         let sendsBefore = logLines(log).filter { $0.contains("|send ") }.count
-        let botResult = try await writerTools.progress(taskId: request.id, text: "开始看了")
-        #expect(botResult.contains("其他 Bot 的请求不要调用 progress"))
-        #expect(store.loadTasks().first { $0.id == request.id }?.progressReplies.isEmpty == true)
+        let botResult = try await writerTools.post(taskId: request.id, text: "开始看了")
+        #expect(botResult.contains("其他 Bot 的请求不要调用 post"))
+        #expect(store.loadTasks().first { $0.id == request.id }?.postReplies.isEmpty == true)
         #expect(!store.loadTasks().contains { $0.botId == member.id })
         #expect(logLines(log).filter { $0.contains("|send ") }.count == sendsBefore)
+    }
+
+    @Test("post 不带 task_id：记一条无用户消息的主动消息（待 App 完成并通知），不影响进行中的任务、不投递")
+    func proactivePostCreatesStandaloneMessage() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [plain])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+        let writer = try dispatcher.createBot(name: "Writer", summary: nil, agentId: "plain", instructions: nil)
+        let tools = BotCollaboration(dispatcher: dispatcher, caller: writer)
+
+        let running = try store.writeInboxBundle(for: writer, prompt: "排查崩溃", context: ContextEnvelope())
+        try store.updateTask(id: running.id) { $0.status = .running; $0.awaitTurnAfter = 3 }
+        let before = try #require(store.loadTasks().first { $0.id == running.id })
+
+        let result = try await tools.post(taskId: nil, text: "  早报：今天 3 个会议  ")
+        #expect(result.contains("已发给用户"))
+        let message = try #require(store.loadTasks().first { $0.isProactive })
+        #expect(message.botId == writer.id && message.reply?.text == "早报：今天 3 个会议")
+        // 以「已有回复的进行中记录」写入：App 照最终 reply 的逻辑立即完成并通知
+        #expect(message.status == .running && message.fromBotId == nil && message.senderBotId == nil)
+        #expect(message.prompt.isEmpty && message.inboxDirPath.isEmpty && message.awaitTurnAfter == nil)
+        #expect(store.loadTasks().first { $0.id == running.id } == before)
+        #expect(logLines(log).filter { $0.contains("|send ") }.isEmpty)
+
+        await #expect(throws: BotCollaboration.Failure.self) { try await tools.post(taskId: nil, text: " ") }
+        #expect(store.loadTasks().filter(\.isProactive).count == 1)
+    }
+
+    @Test("任务记录兼容：旧字段 progressReplies 读作 postReplies，新字段与主动消息标记可往返")
+    func taskDecodesLegacyProgressReplies() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let legacy = #"[{"id":"t1","botId":"b","botName":"B","prompt":"p","inboxDirPath":"/tmp/x","createdAt":"2026-11-01T00:00:00Z","status":"running","progressReplies":[{"text":"旧进展","createdAt":"2026-11-01T00:01:00Z"}]}]"#
+        try Data(legacy.utf8).write(to: store.tasksFileURL)
+        let task = try #require(store.loadTasks().first)
+        #expect(task.postReplies.map(\.text) == ["旧进展"])
+        #expect(!task.isProactive)
+
+        try store.updateTask(id: "t1") { $0.postReplies.append(TaskReply(text: "新进展")); $0.isProactive = true }
+        let reloaded = try #require(store.loadTasks().first)
+        #expect(reloaded.postReplies.map(\.text) == ["旧进展", "新进展"] && reloaded.isProactive)
     }
 
     @Test("过程步骤：与上一步相同不重复记录，超出上限丢弃最早的")
@@ -983,7 +1035,7 @@ struct AgentIntegrationTests {
         #expect(tasks.first?.reply?.text == "旧版 MCP 写的回复")
 
         #expect(tasks.last?.reply == nil)
-        #expect(tasks.last?.progressReplies.isEmpty == true)
+        #expect(tasks.last?.postReplies.isEmpty == true)
 
         // 之后的写入不会把历史清空
         try store.appendStep(toTask: "new", text: "读取文件")
