@@ -202,15 +202,16 @@ struct SidebarBotItem: View {
 
     var body: some View {
         BotAvatar(bot: bot, size: size)
-            // 徽标直接挂在头像上，以头像外框定位；不能挂在选中环留白之后，否则会比其它三处更靠外
-            .overlay(alignment: .bottomTrailing) {
-                BotStatusBadge(state: state, avatarSize: size)
-            }
             .padding(Self.ringInset)
             .overlay {
                 if isSelected {
                     Circle().strokeBorder(BrandTheme.accent, lineWidth: Self.ringWidth)
                 }
+            }
+            // 徽标绘制在选中环之上；挂在外框上后反向偏移留白，保持以头像右下角定位、位置不变
+            .overlay(alignment: .bottomTrailing) {
+                BotStatusBadge(state: state, avatarSize: size, isLead: bot.isLead)
+                    .offset(x: -Self.ringInset, y: -Self.ringInset)
             }
             .contentShape(Circle())
             // 悬停时选中圈位置露出一圈浅底，放在鹿角留白之前保证与头像同心
