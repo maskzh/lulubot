@@ -26,8 +26,6 @@ struct ChatTranscriptView: View {
     @State private var visibleTurnLimit = initialVisibleTurnLimit
     @State private var isAwayFromBottom = false
     @State private var hasAppeared = false
-    /// 用户正在拖动或惯性滚动：期间关闭内容命中测试，内容滚过指针时不再逐帧重算悬停
-    @State private var isUserScrolling = false
 
     private var allTasks: [DispatchTask] { state.tasks(for: bot.id) }
     private var visibleTasks: [DispatchTask] {
@@ -152,14 +150,8 @@ struct ChatTranscriptView: View {
                     .padding(.horizontal, WindowLayout.transcriptHorizontalPadding)
                     .padding(.top, DS.Spacing.md)
                     .frame(maxWidth: .infinity)
-                    .allowsHitTesting(!isUserScrolling)
                 }
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
-                // 只看用户手势滚动；程序化滚动（含拖选文字时的自动滚动）不影响交互
-                .onScrollPhaseChange { _, phase in
-                    let scrolling = phase == .interacting || phase == .decelerating
-                    if isUserScrolling != scrolling { isUserScrolling = scrolling }
-                }
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     let overflow = geometry.contentSize.height - geometry.visibleRect.height
                     guard overflow > 1 else { return false }
