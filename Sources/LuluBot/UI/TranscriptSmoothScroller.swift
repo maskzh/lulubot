@@ -25,6 +25,7 @@ final class TranscriptSmoothScroller {
 
     private weak var scrollView: NSScrollView?
     private var liveScrollObserver: NSObjectProtocol?
+    private var endLiveScrollObserver: NSObjectProtocol?
     /// 当前正在进行的平滑动画目标纵坐标，用于跟随窗口内防抖去重
     private var activeTargetY: CGFloat?
     /// 动画代际编号，用于识别已被新动画或用户滚动取代的旧 completionHandler
@@ -32,10 +33,15 @@ final class TranscriptSmoothScroller {
 
     /// 用户主动开始触控板/滚轮滚动时的回调
     var onUserScrollBegan: (() -> Void)?
+    /// 用户结束触控板/滚轮实时滚动时的回调
+    var onUserScrollEnded: (() -> Void)?
 
     isolated deinit {
         if let liveScrollObserver {
             NotificationCenter.default.removeObserver(liveScrollObserver)
+        }
+        if let endLiveScrollObserver {
+            NotificationCenter.default.removeObserver(endLiveScrollObserver)
         }
     }
 
@@ -51,6 +57,15 @@ final class TranscriptSmoothScroller {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.handleLiveScrollWillStart()
+            }
+        }
+        endLiveScrollObserver = NotificationCenter.default.addObserver(
+            forName: NSScrollView.didEndLiveScrollNotification,
+            object: candidate,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.onUserScrollEnded?()
             }
         }
     }
@@ -190,10 +205,14 @@ final class TranscriptSmoothScroller {
             NotificationCenter.default.removeObserver(liveScrollObserver)
             self.liveScrollObserver = nil
         }
+        if let endLiveScrollObserver {
+            NotificationCenter.default.removeObserver(endLiveScrollObserver)
+            self.endLiveScrollObserver = nil
+        }
     }
 }
 
-/// 零尺寸探针视图：挂载在 List 内或 List 背景上，向上/同层子树定位当前 List 所属的 NSScrollView
+/// 零尺寸探针视图：挂载在 List 内部行上，通过 `enclosingScrollView` 精确定位当前 List 所属的 NSScrollView（按 Bot 严格隔离）
 struct TranscriptScrollViewFinder: NSViewRepresentable {
     let onResolve: (NSScrollView) -> Void
 
@@ -235,30 +254,7 @@ struct TranscriptScrollViewFinder: NSViewRepresentable {
             if let enclosing = enclosingScrollView {
                 resolvedScrollView = enclosing
                 onResolve?(enclosing)
-                return
             }
-            if let sibling = Self.findTableScrollView(near: self) {
-                resolvedScrollView = sibling
-                onResolve?(sibling)
-            }
-        }
-
-        /// 在当前 List 的直接父容器中查找承载 NSTableView 的 NSScrollView（避免跨 Bot 串台）
-        private static func findTableScrollView(near view: NSView) -> NSScrollView? {
-            guard let parent = view.superview else { return nil }
-            func visit(_ node: NSView) -> NSScrollView? {
-                if let scrollView = node as? NSScrollView,
-                   scrollView.documentView is NSTableView {
-                    return scrollView
-                }
-                for child in node.subviews {
-                    if let found = visit(child) {
-                        return found
-                    }
-                }
-                return nil
-            }
-            return visit(parent)
         }
     }
 }

@@ -224,6 +224,116 @@ struct TranscriptScrollEngineTests {
         let resumedNext = engine.beginArrivedReply("r-next")
         #expect(resumedNext)
     }
+
+    @Test("复现场景：progress 与多次 followUp 后移除思考态并插入长回复导致 visibleMinY 上移，不误判翻看历史且能补滚到回复顶部")
+    func progressAndFollowUpsThenLongReplyDoesNotMissScroll() {
+        var engine = TranscriptScrollEngine()
+        engine.updateContainerHeight(400)
+        engine.markAppeared()
+
+        // 1. 发消息 + 收到 progress + 发 2 条 followUp 后贴底（mode 回到 idle）
+        _ = engine.beginFollowingBottom()
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 789,
+            visibleMinY: 389,
+            visibleMaxY: 789,
+            visibleHeight: 400,
+            scrollViewportHeight: 400
+        ))
+        engine.endFollowWindow()
+        #expect(engine.mode == .idle)
+        #expect(!engine.isUserReadingHistory)
+
+        // 2. 最终长回复冷缓存到达：同帧移除 __thinking__ 使 visibleMinY 掉 65pt，同时 fallback 文本撑高 contentHeight 764pt
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1553,
+            visibleMinY: 324,
+            visibleMaxY: 724,
+            visibleHeight: 400,
+            scrollViewportHeight: 400
+        ))
+        #expect(engine.isAwayFromBottom)
+        #expect(!engine.isUserReadingHistory)
+
+        // 3. 后台预编译完成发布 arrivedReplyId：必须正常进入回复跟踪并首帧滚向 replyTop
+        let began = engine.beginArrivedReply("r-t1")
+        #expect(began)
+        #expect(engine.resolveReplyScroll(replyId: "r-t1", rowHeights: [24, nil, nil, nil]) == .toReplyTop(replyId: "r-t1", animated: true))
+
+        // 4. NSTableView 懒加载后续回复块使 contentHeight 继续增长，必须触发 replyTop 补滚
+        let growAction = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1920,
+            visibleMinY: 479,
+            visibleMaxY: 879,
+            visibleHeight: 400,
+            scrollViewportHeight: 400
+        ))
+        #expect(growAction == .toReplyTop(replyId: "r-t1", animated: true))
+
+        // 5. 行高回调携带 realignIfSameTarget 也能触发同目标重对齐
+        let realignAction = engine.resolveReplyScroll(
+            replyId: "r-t1",
+            rowHeights: [24, 240, 260, 240],
+            realignIfSameTarget: true
+        )
+        #expect(realignAction == .toReplyTop(replyId: "r-t1", animated: true))
+    }
+
+    @Test("真实手势上滚即使伴随懒加载内容高度变化也应判定翻看历史")
+    func liveScrollUpWithContentHeightChangeMarksReadingHistory() {
+        var engine = TranscriptScrollEngine()
+        engine.updateContainerHeight(600)
+        engine.markAppeared()
+
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1500,
+            visibleMinY: 900,
+            visibleMaxY: 1500,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+
+        engine.beginUserLiveScroll()
+        #expect(engine.isUserLiveScrolling)
+        // 用户手势上滚同时触发上方历史行懒加载，contentHeight 同步变化
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1620,
+            visibleMinY: 600,
+            visibleMaxY: 1200,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        engine.endUserLiveScroll()
+        #expect(!engine.isUserLiveScrolling)
+        #expect(engine.isAwayFromBottom)
+        #expect(engine.isUserReadingHistory)
+        let ignored = engine.beginArrivedReply("r-ignored")
+        #expect(!ignored)
+    }
+
+    @Test("短回复跟随底部窗口到期时即使动画未落底也不误判翻看历史")
+    func bottomTargetFollowWindowEndDoesNotMarkReadingHistory() {
+        var engine = TranscriptScrollEngine()
+        engine.updateContainerHeight(600)
+        engine.markAppeared()
+
+        let began = engine.beginArrivedReply("r-short")
+        #expect(began)
+        #expect(engine.resolveReplyScroll(replyId: "r-short", rowHeights: [80, 120]) == .toBottom(animated: true))
+        // 动画尚未到达底部，距离底部仍 > 120
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1400,
+            visibleMinY: 600,
+            visibleMaxY: 1200,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(engine.isAwayFromBottom)
+
+        engine.endFollowWindow()
+        #expect(engine.mode == .idle)
+        #expect(!engine.isUserReadingHistory)
+    }
 }
 
 @Suite("新回复到达发布时机")

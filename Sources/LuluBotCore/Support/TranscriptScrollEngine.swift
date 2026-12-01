@@ -56,6 +56,8 @@ public struct TranscriptScrollEngine: Sendable {
     public private(set) var isAwayFromBottom = false
     /// 用户是否正在翻看历史（控制新回复到达时是否打扰用户）
     public private(set) var isUserReadingHistory = false
+    /// 用户是否正处于滚轮/触控板实时滚动会话中
+    public private(set) var isUserLiveScrolling = false
     /// 来自容器 `.onGeometryChange` 的非零兜底高度
     public private(set) var containerHeight: CGFloat = 0
     /// 最近一次滚动几何快照
@@ -148,11 +150,14 @@ public struct TranscriptScrollEngine: Sendable {
             : 0
         let away = distanceFromBottom > jumpButtonThreshold
         let contentGrew = previous.map { snapshot.contentHeight > $0.contentHeight + Self.contentGrowthTolerance } ?? false
+        let contentChanged = previous.map { abs(snapshot.contentHeight - $0.contentHeight) > Self.contentGrowthTolerance } ?? false
         let scrolledUp = previous.map { snapshot.visibleMinY < $0.visibleMinY - Self.userScrollUpTolerance } ?? false
+        // 仅在实时手势滚动或内容高度未变时才把 visibleMinY 上移判定为用户主动上滚，避免移除思考态等布局重排触发误判
+        let userScrolledUp = scrolledUp && (isUserLiveScrolling || !contentChanged)
 
         switch mode {
         case .followingBottom:
-            if scrolledUp && away {
+            if userScrolledUp && away {
                 mode = .idle
                 isAwayFromBottom = true
                 isUserReadingHistory = true
@@ -162,16 +167,23 @@ public struct TranscriptScrollEngine: Sendable {
             isUserReadingHistory = false
             return contentGrew ? .toBottom(animated: true) : .none
 
-        case .followingReply(_, let lastTarget):
-            if scrolledUp && away && lastTarget == .bottom {
+        case .followingReply(let activeId, let lastTarget):
+            if userScrolledUp && away && lastTarget == .bottom {
                 mode = .idle
                 isAwayFromBottom = true
                 isUserReadingHistory = true
                 return .none
             }
             isAwayFromBottom = away
-            if contentGrew && lastTarget == .bottom {
-                return .toBottom(animated: true)
+            if contentGrew {
+                switch lastTarget {
+                case .bottom:
+                    return .toBottom(animated: true)
+                case .replyTop:
+                    return .toReplyTop(replyId: activeId, animated: true)
+                case nil:
+                    return .none
+                }
             }
             return .none
 
@@ -181,8 +193,7 @@ public struct TranscriptScrollEngine: Sendable {
                 isUserReadingHistory = false
             } else {
                 isAwayFromBottom = true
-                // 仅在用户主动向上滚动时才判定为翻看历史，避免底部新内容（如冷缓存占位回复）撑高被误判
-                if scrolledUp {
+                if userScrolledUp {
                     isUserReadingHistory = true
                 }
             }
@@ -200,6 +211,17 @@ public struct TranscriptScrollEngine: Sendable {
         }
     }
 
+    /// 滚轮/触控板实时滚动开始：标记手势滚动状态并打断程序自动跟随
+    public mutating func beginUserLiveScroll() {
+        isUserLiveScrolling = true
+        interruptByUserScroll()
+    }
+
+    /// 滚轮/触控板实时滚动结束
+    public mutating func endUserLiveScroll() {
+        isUserLiveScrolling = false
+    }
+
     /// 跟随窗口到期后结束自动跟踪；若停留在长回复顶部（远离底部），同步标记为远离底部阅读态
     public mutating func endFollowWindow() {
         switch mode {
@@ -207,9 +229,9 @@ public struct TranscriptScrollEngine: Sendable {
             return
         case .followingBottom:
             mode = .idle
-        case .followingReply:
+        case .followingReply(_, let lastTarget):
             mode = .idle
-            if isAwayFromBottom {
+            if lastTarget == .replyTop && isAwayFromBottom {
                 isUserReadingHistory = true
             }
         }

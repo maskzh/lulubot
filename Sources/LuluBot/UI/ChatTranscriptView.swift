@@ -66,6 +66,7 @@ private final class TranscriptScrollController {
     private var rowLocationProvider: ((String) -> TranscriptTableRowLocation?)?
     private var scheduledBottomScroll = false
     private var scheduledReplyResolve = false
+    private var pendingRealignIfSameTarget = false
     private var expireTask: Task<Void, Never>?
 
     init() {
@@ -74,7 +75,10 @@ private final class TranscriptScrollController {
             self.expireTask?.cancel()
             self.expireTask = nil
             self.activeReplyRowIds = []
-            self.engine.interruptByUserScroll()
+            self.engine.beginUserLiveScroll()
+        }
+        smoothScroller.onUserScrollEnded = { [weak self] in
+            self?.engine.endUserLiveScroll()
         }
     }
 
@@ -100,6 +104,7 @@ private final class TranscriptScrollController {
         _ height: CGFloat,
         for rowId: String,
         replyId: String?,
+        scrollAway: ScrollAwayState,
         proxy: ScrollViewProxy,
         bottomAnchorId: String
     ) {
@@ -111,7 +116,12 @@ private final class TranscriptScrollController {
         guard let replyId,
               case .followingReply(let activeId, _) = engine.mode,
               activeId == replyId else { return }
-        scheduleReplyResolve(replyId: replyId, proxy: proxy, bottomAnchorId: bottomAnchorId)
+        scheduleReplyResolve(
+            realignIfSameTarget: true,
+            scrollAway: scrollAway,
+            proxy: proxy,
+            bottomAnchorId: bottomAnchorId
+        )
     }
 
     func handleScrollGeometry(
@@ -122,6 +132,9 @@ private final class TranscriptScrollController {
     ) {
         let action = engine.handleScrollGeometry(snapshot)
         syncScrollAway(scrollAway)
+        if action != .none {
+            restartFollowWindow(scrollAway: scrollAway)
+        }
         perform(action, proxy: proxy, bottomAnchorId: bottomAnchorId)
     }
 
@@ -158,21 +171,38 @@ private final class TranscriptScrollController {
         activeReplyRowIds = rowIds
         self.rowLocationProvider = rowLocationProvider
         restartFollowWindow(scrollAway: scrollAway)
-        scheduleReplyResolve(replyId: replyId, proxy: proxy, bottomAnchorId: bottomAnchorId)
+        scheduleReplyResolve(
+            realignIfSameTarget: false,
+            scrollAway: scrollAway,
+            proxy: proxy,
+            bottomAnchorId: bottomAnchorId
+        )
     }
 
     private func scheduleReplyResolve(
-        replyId: String,
+        realignIfSameTarget: Bool,
+        scrollAway: ScrollAwayState,
         proxy: ScrollViewProxy,
         bottomAnchorId: String
     ) {
+        pendingRealignIfSameTarget = pendingRealignIfSameTarget || realignIfSameTarget
         guard !scheduledReplyResolve else { return }
         scheduledReplyResolve = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.scheduledReplyResolve = false
+            let realign = self.pendingRealignIfSameTarget
+            self.pendingRealignIfSameTarget = false
+            guard case .followingReply(let activeId, _) = self.engine.mode else { return }
             let heights = self.activeReplyRowIds.map { self.rowHeights[$0] }
-            let action = self.engine.resolveReplyScroll(replyId: replyId, rowHeights: heights)
+            let action = self.engine.resolveReplyScroll(
+                replyId: activeId,
+                rowHeights: heights,
+                realignIfSameTarget: realign
+            )
+            if action != .none {
+                self.restartFollowWindow(scrollAway: scrollAway)
+            }
             self.perform(action, proxy: proxy, bottomAnchorId: bottomAnchorId)
         }
     }
@@ -312,6 +342,7 @@ private struct ChatTranscriptBody: View {
                                     height,
                                     for: row.id,
                                     replyId: row.kind.replyId,
+                                    scrollAway: scrollAway,
                                     proxy: proxy,
                                     bottomAnchorId: Self.bottomAnchorId
                                 )
@@ -351,9 +382,6 @@ private struct ChatTranscriptBody: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .background {
-                    TranscriptScrollViewFinder { scrollController.attachScrollView($0) }
-                }
                 .environment(\.defaultMinListRowHeight, 1)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
