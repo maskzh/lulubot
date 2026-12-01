@@ -104,11 +104,13 @@ struct MarkdownBlockView: View, Equatable {
                 .font(.system(size: chatFontSize.bodyPointSize))
                 .lineSpacing(Self.lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .heading(let level, let text):
             Text(text)
                 .font(.system(size: chatFontSize.headingPointSize(level: level), weight: .semibold))
                 .padding(.top, level <= 2 ? 6 : 2)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .image(let alt, let url):
             InlineMarkdownImageView(alt: alt, url: url, pixelSize: imagePixelSizes[url.path])
         case .codeBlock(let language, let code):
@@ -170,6 +172,7 @@ private struct ListBlockView: View {
                             MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
