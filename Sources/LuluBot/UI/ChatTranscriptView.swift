@@ -143,6 +143,9 @@ private struct ChatTranscriptBody: View {
                                     }
                                 },
                                 onRetryTask: { state.retryTask($0) },
+                                onQuoteReply: { taskId, text in
+                                    state.quoteReply(taskId: taskId, text: text, for: bot.id)
+                                },
                                 onMissingFile: { title in
                                     state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted")
                                 }
@@ -331,6 +334,7 @@ private struct FlatTranscriptRowView: View, Equatable {
     let hoverTracker: ReplyHoverTracker
     let onToggleProcess: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
+    let onQuoteReply: (String, String) -> Void
     let onMissingFile: (String) -> Void
 
     nonisolated static func == (lhs: FlatTranscriptRowView, rhs: FlatTranscriptRowView) -> Bool {
@@ -423,13 +427,14 @@ private struct FlatTranscriptRowView: View, Equatable {
             )
             .equatable()
 
-        case .replyActions(let replyId, let text, let date, let isLatest):
+        case .replyActions(let replyId, let taskId, let text, let date, let isLatest):
             ReplyActionBar(
                 replyId: replyId,
                 text: text,
                 date: date,
                 isLatest: isLatest,
-                hoverTracker: hoverTracker
+                hoverTracker: hoverTracker,
+                onQuote: { onQuoteReply(taskId, text) }
             )
 
         case .notice(let task):

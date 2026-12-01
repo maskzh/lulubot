@@ -199,13 +199,14 @@ struct TaskProcessDisclosure: View {
     }
 }
 
-/// 回复下方的操作栏：拷贝与完成时间（仅本叶子观察 hoverTracker，悬停任意块零正文重算）
+/// 回复下方的操作栏：拷贝、引用与完成时间（仅本叶子观察 hoverTracker，悬停任意块零正文重算）
 struct ReplyActionBar: View {
     let replyId: String
     let text: String
     let date: Date
     let isLatest: Bool
     var hoverTracker: ReplyHoverTracker
+    let onQuote: () -> Void
 
     @State private var copied = false
     private static let copiedFeedbackDuration: Duration = .seconds(1.5)
@@ -229,6 +230,19 @@ struct ReplyActionBar: View {
             }
             .hoverIconButton()
             .help(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
+
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button(action: onQuote) {
+                    Image(systemName: InlineToken.quoteSymbol)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
+                        .contentShape(Circle())
+                }
+                .hoverIconButton()
+                .accessibilityLabel(L("引用", "Quote"))
+                .help(L("引用", "Quote"))
+            }
 
             Text(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))
                 .font(.subheadline)

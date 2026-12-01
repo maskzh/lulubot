@@ -481,6 +481,111 @@ struct LuluBotCoreTests {
         let roundtrip = try JSONDecoder().decode(FeatureSettings.self, from: encoded)
         #expect(roundtrip.language == .english)
     }
+
+    @Test("引用回复 InlineToken 构造、标题单行截断与编解码")
+    func quoteInlineTokenConstructionAndCodable() throws {
+        // 短单行不截断
+        let shortQuote = QuotedMessage(id: "quote-short", taskId: "task-1", text: "  已完成部署  ")
+        let shortToken = InlineToken.fromQuote(shortQuote)
+        #expect(shortToken.kind == .quote)
+        #expect(shortToken.symbol == InlineToken.quoteSymbol)
+        #expect(shortToken.title == "已完成部署")
+        #expect(shortToken.detail == "已完成部署")
+        #expect(shortToken.contextKey == "quote-short")
+        #expect(shortToken.openURL == nil)
+        #expect(!shortToken.isMediaAttachment)
+
+        // 多行与超长正文应折叠空白并截断标题，detail 保留原文（受上限约束）
+        let longText = "第一行说明\n   第二行是更详细的上下文内容需要被截断以防止胶囊过宽\n第三行"
+        let longQuote = QuotedMessage(id: "quote-long", taskId: "task-2", text: longText)
+        let longToken = InlineToken.fromQuote(longQuote)
+        #expect(!longToken.title.contains("\n"))
+        #expect(longToken.title.hasSuffix("…"))
+        #expect(longToken.title.count == InlineToken.quoteTitleMaxLength + 1)
+        #expect(longToken.detail == longText)
+
+        // 超长正文 detail 按 quoteDetailMaxLength 截断
+        let hugeText = String(repeating: "测", count: InlineToken.quoteDetailMaxLength + 50)
+        let hugeToken = InlineToken.fromQuote(QuotedMessage(id: "quote-huge", taskId: "task-3", text: hugeText))
+        #expect(hugeToken.detail?.count == InlineToken.quoteDetailMaxLength)
+
+        // 编解码往返
+        let segments: [MessageSegment] = [.token(longToken), .text(" 帮我继续展开")]
+        let data = try JSONEncoder().encode(segments)
+        let decoded = try JSONDecoder().decode([MessageSegment].self, from: data)
+        #expect(decoded == segments)
+    }
+
+    @Test("ContextEnvelope.quotedMessages 编解码、兼容旧 JSON、hasPayload 与 inbox 落盘")
+    func contextEnvelopeQuotedMessagesCodableAndPayload() throws {
+        var env = ContextEnvelope()
+        #expect(!env.hasPayload)
+
+        let q1 = QuotedMessage(id: "quote-a", taskId: "task-1", text: "第一条回复全文")
+        let q2 = QuotedMessage(id: "quote-b", taskId: "task-2", text: "第二条回复全文")
+        env.quotedMessages = [q1, q2]
+        #expect(env.hasPayload)
+
+        let encoded = try JSONEncoder().encode(env)
+        let decoded = try JSONDecoder().decode(ContextEnvelope.self, from: encoded)
+        #expect(decoded.quotedMessages == [q1, q2])
+        #expect(decoded.hasPayload)
+
+        // 旧版 context.json 不含 quotedMessages 字段时可缺省解码为空数组
+        let legacyJSON = Data("{\"capturedAt\":0,\"attachments\":[]}".utf8)
+        let legacyDecoded = try JSONDecoder().decode(ContextEnvelope.self, from: legacyJSON)
+        #expect(legacyDecoded.quotedMessages.isEmpty)
+        #expect(!legacyDecoded.hasPayload)
+
+        // 落盘到 inbox/<id>/context.json 后可读回完整引用
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let bot = Bot(name: "Demo", agentId: ExternalAgent.agy.id, workspacePath: root.appendingPathComponent("bots/demo").path)
+        let task = try store.writeInboxBundle(
+            for: bot,
+            prompt: "@第一条回复全文 展开讲讲",
+            displayPrompt: "@第一条回复全文 展开讲讲",
+            segments: [.token(InlineToken.fromQuote(q1)), .text(" 展开讲讲")],
+            context: env
+        )
+        let reloaded = try #require(task.loadContext())
+        #expect(reloaded.quotedMessages == [q1, q2])
+        #expect(reloaded.hasPayload)
+    }
+
+    @Test("删除草稿中的引用胶囊时同步清理 ContextEnvelope.quotedMessages")
+    func contextEnvelopePruneRemovesDeletedQuotes() {
+        let q1 = QuotedMessage(id: "quote-1", taskId: "task-1", text: "回复一")
+        let q2 = QuotedMessage(id: "quote-2", taskId: "task-2", text: "回复二")
+        let attachment = ContextAttachment(id: "att-1", kind: .file, displayName: "a.txt", pathOrURL: "/tmp/a.txt")
+        var env = ContextEnvelope(
+            selectedText: "选中内容",
+            attachments: [attachment],
+            quotedMessages: [q1, q2]
+        )
+
+        // 保留全部键时无变动
+        let unchanged = env.prune(keeping: ["selection", "att-1", "quote-1", "quote-2"])
+        #expect(!unchanged)
+        #expect(env.quotedMessages == [q1, q2])
+
+        // 删掉 quote-1 对应的胶囊后只移除 quote-1，保留 quote-2 与其他上下文
+        let removedOne = env.prune(keeping: ["selection", "att-1", "quote-2"])
+        #expect(removedOne)
+        #expect(env.quotedMessages == [q2])
+        #expect(env.selectedText == "选中内容")
+        #expect(env.attachments == [attachment])
+
+        // 全部胶囊删空后所有载荷清空，hasPayload 为 false
+        let removedAll = env.prune(keeping: [])
+        #expect(removedAll)
+        #expect(env.quotedMessages.isEmpty)
+        #expect(env.selectedText == nil)
+        #expect(env.attachments.isEmpty)
+        #expect(!env.hasPayload)
+    }
 }
 
 /// 跨线程传递结果

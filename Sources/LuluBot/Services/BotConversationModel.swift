@@ -66,7 +66,7 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         case replyBlock(replyId: String, block: MarkdownBlock, imagePixelSizes: [String: CGSize])
         case replyFallbackText(replyId: String, text: String)
         case replyAttachments(replyId: String, items: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
-        case replyActions(replyId: String, text: String, date: Date, isLatest: Bool)
+        case replyActions(replyId: String, taskId: String, text: String, date: Date, isLatest: Bool)
         case notice(task: DispatchTask)
 
         /// 属于某条回复的行返回该回复 ID
@@ -76,7 +76,7 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
                  .replyBlock(let id, _, _),
                  .replyFallbackText(let id, _),
                  .replyAttachments(let id, _, _, _),
-                 .replyActions(let id, _, _, _):
+                 .replyActions(let id, _, _, _, _):
                 return id
             default:
                 return nil
@@ -548,6 +548,7 @@ final class BotConversationModel {
                         id: "\(item.id)-act",
                         kind: .replyActions(
                             replyId: item.id,
+                            taskId: task.id,
                             text: reply.text,
                             date: reply.createdAt,
                             isLatest: timeline.isLatestReply

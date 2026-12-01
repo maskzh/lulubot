@@ -32,7 +32,27 @@ public struct ContextAttachment: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// 从 macOS 系统采集到的精简结构化上下文信封（聚焦三大核心输入：选中文字、框选截图、剪贴板/拖放附件）
+/// 用户引用的一条历史回复，随 context.json 传递给 Agent
+public struct QuotedMessage: Codable, Equatable, Hashable, Sendable, Identifiable {
+    /// 与 InlineToken.contextKey 对应的唯一标识
+    public let id: String
+    /// 被引用回复所属的任务 ID
+    public let taskId: String
+    /// 被引用的完整回复正文
+    public let text: String
+
+    public init(
+        id: String = "quote-\(UUID().uuidString.prefix(8).lowercased())",
+        taskId: String,
+        text: String
+    ) {
+        self.id = id
+        self.taskId = taskId
+        self.text = text
+    }
+}
+
+/// 从 macOS 系统采集到的精简结构化上下文信封（聚焦核心输入：选中文字、框选截图、剪贴板/拖放附件与引用回复）
 /// 本结构即是待发送状态本身，移除原先冗余易失步的 ContextSelection
 public struct ContextEnvelope: Codable, Equatable, Sendable {
     public var capturedAt: Date
@@ -42,6 +62,13 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
     public var selectedText: String?
     public var screenshotTempPath: String?
     public var attachments: [ContextAttachment]
+    /// 用户引用的历史回复列表（支持一条消息同时引用多条回复）
+    public var quotedMessages: [QuotedMessage]
+
+    private enum CodingKeys: String, CodingKey {
+        case capturedAt, appName, bundleIdentifier, windowTitle
+        case selectedText, screenshotTempPath, attachments, quotedMessages
+    }
 
     public init(
         capturedAt: Date = Date(),
@@ -50,7 +77,8 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
         windowTitle: String? = nil,
         selectedText: String? = nil,
         screenshotTempPath: String? = nil,
-        attachments: [ContextAttachment] = []
+        attachments: [ContextAttachment] = [],
+        quotedMessages: [QuotedMessage] = []
     ) {
         self.capturedAt = capturedAt
         self.appName = appName
@@ -59,6 +87,19 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
         self.selectedText = selectedText
         self.screenshotTempPath = screenshotTempPath
         self.attachments = attachments
+        self.quotedMessages = quotedMessages
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt) ?? Date()
+        appName = try c.decodeIfPresent(String.self, forKey: .appName)
+        bundleIdentifier = try c.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        windowTitle = try c.decodeIfPresent(String.self, forKey: .windowTitle)
+        selectedText = try c.decodeIfPresent(String.self, forKey: .selectedText)
+        screenshotTempPath = try c.decodeIfPresent(String.self, forKey: .screenshotTempPath)
+        attachments = try c.decodeIfPresent([ContextAttachment].self, forKey: .attachments) ?? []
+        quotedMessages = try c.decodeIfPresent([QuotedMessage].self, forKey: .quotedMessages) ?? []
     }
 
     /// 是否包含用户可发送的实质上下文内容
@@ -66,6 +107,7 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
         !(selectedText?.isEmpty ?? true)
             || screenshotTempPath != nil
             || !attachments.isEmpty
+            || !quotedMessages.isEmpty
     }
 
     public mutating func clearSelection() {
@@ -77,5 +119,26 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
 
     public mutating func clearScreenshot() {
         screenshotTempPath = nil
+    }
+
+    /// 按草稿中仍保留的内联胶囊 contextKey 清理已被删除的上下文载荷，返回是否有变动
+    @discardableResult
+    public mutating func prune(keeping activeKeys: Set<String>) -> Bool {
+        var changed = false
+        if selectedText != nil && !activeKeys.contains("selection") {
+            clearSelection()
+            changed = true
+        }
+        if screenshotTempPath != nil && !activeKeys.contains("screenshot") {
+            clearScreenshot()
+            changed = true
+        }
+        let beforeAttachments = attachments.count
+        attachments.removeAll { !activeKeys.contains($0.id) }
+        if attachments.count != beforeAttachments { changed = true }
+        let beforeQuotes = quotedMessages.count
+        quotedMessages.removeAll { !activeKeys.contains($0.id) }
+        if quotedMessages.count != beforeQuotes { changed = true }
+        return changed
     }
 }

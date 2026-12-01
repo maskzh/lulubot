@@ -115,19 +115,29 @@ extension AppState {
 
     private func pruneUnusedContext(keeping activeKeys: Set<String>, for botId: String) {
         guard var env = contextsByBot[botId], env.hasPayload else { return }
-        var changed = false
-        if env.selectedText != nil && !activeKeys.contains("selection") {
-            env.clearSelection()
-            changed = true
+        if env.prune(keeping: activeKeys) {
+            contextsByBot[botId] = env
         }
-        if env.screenshotTempPath != nil && !activeKeys.contains("screenshot") {
-            env.clearScreenshot()
-            changed = true
+    }
+
+    /// 将整条历史回复作为引用胶囊插入当前 Bot 草稿并聚焦输入框
+    func quoteReply(taskId: String, text: String, for botId: String? = nil) {
+        let resolvedBotId = botId ?? selectedBot?.id
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let id = resolvedBotId else { return }
+        var targetQuote: QuotedMessage?
+        updateContext(for: id) { env in
+            if let existing = env.quotedMessages.first(where: { $0.taskId == taskId && $0.text == trimmed }) {
+                targetQuote = existing
+            } else {
+                let quote = QuotedMessage(taskId: taskId, text: trimmed)
+                env.quotedMessages.append(quote)
+                targetQuote = quote
+            }
         }
-        let beforeCount = env.attachments.count
-        env.attachments.removeAll { !activeKeys.contains($0.id) }
-        if env.attachments.count != beforeCount { changed = true }
-        if changed { contextsByBot[botId] = env }
+        guard let quote = targetQuote else { return }
+        insertInlineToken(InlineToken.fromQuote(quote), for: id)
+        bumpFocus(for: id)
     }
 
     static func coalesced(_ segments: [MessageSegment]) -> [MessageSegment] {

@@ -18,7 +18,15 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         case tool
         case skill
         case bot
+        case quote
     }
+
+    /// 引用胶囊标题的最大字符数，防止单条胶囊撑宽输入框或气泡
+    public static let quoteTitleMaxLength = 18
+    /// 引用胶囊悬停预览文本的最大字符数
+    public static let quoteDetailMaxLength = 1200
+    /// 引用胶囊使用的 SF Symbol 图标名
+    public static let quoteSymbol = "quote.opening"
 
     public let id: String
     public let kind: Kind
@@ -129,6 +137,28 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
             openPathOrURL: item.pathOrURL,
             contextKey: item.id
         )
+    }
+
+    /// 从引用回复构造内联胶囊标签：标题单行截断，悬停详情保留较完整预览
+    public static func fromQuote(_ quote: QuotedMessage) -> InlineToken {
+        let trimmed = quote.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return InlineToken(
+            kind: .quote,
+            title: quoteTitle(from: trimmed),
+            symbol: Self.quoteSymbol,
+            detail: trimmed.isEmpty ? nil : String(trimmed.prefix(Self.quoteDetailMaxLength)),
+            contextKey: quote.id
+        )
+    }
+
+    /// 将多行引用正文折叠为简洁单行摘要，超长时按字符数截断并附加省略号
+    public static func quoteTitle(from text: String) -> String {
+        let singleLine = text
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .joined(separator: " ")
+        guard !singleLine.isEmpty else { return "引用" }
+        guard singleLine.count > Self.quoteTitleMaxLength else { return singleLine }
+        return String(singleLine.prefix(Self.quoteTitleMaxLength)) + "…"
     }
 }
 

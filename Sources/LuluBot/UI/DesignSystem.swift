@@ -197,7 +197,7 @@ enum DS {
             case .audio, .selection, .notes: return .orange
             case .calendar: return .red
             case .memory: return .purple
-            case .tool, .skill, .bot: return BrandTheme.accent
+            case .tool, .skill, .bot, .quote: return BrandTheme.accent
             }
         }
 
@@ -209,7 +209,7 @@ enum DS {
             case .audio, .selection, .notes: return .systemOrange
             case .calendar: return .systemRed
             case .memory: return .systemPurple
-            case .tool, .skill, .bot: return BrandTheme.nsAccent
+            case .tool, .skill, .bot, .quote: return BrandTheme.nsAccent
             }
         }
 
