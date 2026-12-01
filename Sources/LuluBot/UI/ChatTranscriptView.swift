@@ -170,6 +170,12 @@ struct ChatTranscriptView: View {
                         }
                     }
                 }
+                // 后台预取正文图片尺寸：LazyVStack 行滚入时图片按宽高比占位，加载完成不再撑高行把内容顶开
+                .task(id: "\(bot.id)-\(visibleTurnLimit)-\(displayed.last?.id ?? "")") {
+                    await MediaAssetCache.shared.prefetchImageSizes(
+                        in: displayed.flatMap { task in task.progressReplies.map(\.text) + (task.reply.map { [$0.text] } ?? []) }
+                    )
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .debugLoadAllTurns)) { _ in
                     visibleTurnLimit = max(visibleTurnLimit, allTasks.count)
                 }

@@ -92,7 +92,7 @@
    - 新建 Bot 的工作目录、herdr 会话名、记忆命名空间统一为 `bot-<id 前 6 位>`，不含名字（改名不移动目录：会话记录按目录路径存，移动就恢复不了）；只有引导创建的内置鹿鹿用 `lulu`（会话名 `bot-lulu`）。
    - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；鹿鹿不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。鹿鹿启动时清掉继承来的 `CLAUDECODE` / `CLAUDE_CODE_*`（从 Claude Code 终端里 open 鹿鹿时会带进来，Bot 里的 Claude 会自认子会话、不保存对话记录）。
 5. **高性能渲染**
-   - 历史消息轮次通过 `CompletedTurnView` / `CompletedReplyView` / `UserMessageView` 实现 `Equatable` 隔离；Markdown 块、回复附件引用、头像与文件图标/属性均走内存缓存，视图 `body` 热路径（滚动、打字、悬停）禁止磁盘 I/O。
+   - 历史消息轮次通过 `CompletedTurnView` / `CompletedReplyView` / `UserMessageView` 实现 `Equatable` 隔离；Markdown 块、回复附件引用、头像与文件图标/属性均走内存缓存，视图 `body` 热路径（滚动、打字、悬停）禁止磁盘 I/O。正文内联图片在加载前按后台预取的像素尺寸占位（`ImagePixelSize` / `MediaAssetCache.prefetchImageSizes`），LazyVStack 行高不随图片加载变化；对话滚动期间不要用状态切换整列表属性（如命中测试），手势起止会触发整列表重算与行高重估。
    - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LayerAnimations.swift` 的 `BreathingDot` / `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
 
 ---
