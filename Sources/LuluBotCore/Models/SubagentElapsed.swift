@@ -6,6 +6,16 @@ public enum SubagentElapsed: Codable, Equatable, Sendable {
 }
 
 extension SubagentTerminalInfo {
+    /// 是否已执行过至少一轮（未跑过首轮的无报错 idle 属于启动中，不应显示为已完成）
+    public var hasCompletedAnyTurn: Bool {
+        (status.turn ?? turn ?? 0) > 0 || elapsed != nil
+    }
+
+    /// 处于无报错的空闲态且尚未跑过任何一轮（刚创建仍在启动中）
+    public var isStartingIdle: Bool {
+        status.state == .idle && status.errorMessage == nil && !hasCompletedAnyTurn
+    }
+
     public func elapsed(after previous: Self?, observedAt: Date) -> SubagentElapsed? {
         guard isLive else { return nil }
         let prior = previous.flatMap { snapshot -> Self? in

@@ -281,6 +281,72 @@ struct SubagentTests {
         #expect(!line.contains("已完成本轮"))
     }
 
+    @Test("子 Agent 刚创建处于无报错 idle 时视为启动中，跑过首轮后再视为已完成")
+    func subagentStartingIdleVsCompleted() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lead = Bot(name: "Lead", agentId: "x", workspacePath: root.path, isLead: true)
+        let coordinator = SubagentCoordinator(
+            store: BotStore(rootURL: root),
+            runtime: HerdrCoreRuntime(bundledHCPath: nil, hcCandidatePaths: []),
+            caller: lead
+        )
+
+        // 刚创建 .idle（turn 为 nil 或 0 且无 elapsed）→ 启动中
+        let freshNilTurn = SubagentTerminalInfo(
+            name: "sub-fresh-nil", agentId: "codex", cwd: "/tmp", isLive: true,
+            status: BotRuntimeStatus(state: .idle)
+        )
+        #expect(!freshNilTurn.hasCompletedAnyTurn)
+        #expect(freshNilTurn.isStartingIdle)
+        #expect(coordinator.formatSummaryLine(freshNilTurn).contains("启动中…"))
+        #expect(!coordinator.formatSummaryLine(freshNilTurn).contains("已完成本轮"))
+
+        let freshZeroTurn = SubagentTerminalInfo(
+            name: "sub-fresh-zero", agentId: "codex", cwd: "/tmp", isLive: true,
+            status: BotRuntimeStatus(state: .idle, turn: 0), turn: 0
+        )
+        #expect(!freshZeroTurn.hasCompletedAnyTurn)
+        #expect(freshZeroTurn.isStartingIdle)
+        #expect(coordinator.formatSummaryLine(freshZeroTurn).contains("启动中…"))
+
+        // 跑过至少一轮（turn == 1 或 elapsed == .stopped(...)）→ 已完成
+        let completedByStatusTurn = SubagentTerminalInfo(
+            name: "sub-done-turn", agentId: "codex", cwd: "/tmp", isLive: true,
+            status: BotRuntimeStatus(state: .idle, turn: 1)
+        )
+        #expect(completedByStatusTurn.hasCompletedAnyTurn)
+        #expect(!completedByStatusTurn.isStartingIdle)
+        #expect(coordinator.formatSummaryLine(completedByStatusTurn).contains("空闲（已完成本轮）"))
+
+        let completedByTopTurn = SubagentTerminalInfo(
+            name: "sub-done-top-turn", agentId: "codex", cwd: "/tmp", isLive: true,
+            status: BotRuntimeStatus(state: .idle), turn: 1
+        )
+        #expect(completedByTopTurn.hasCompletedAnyTurn)
+        #expect(!completedByTopTurn.isStartingIdle)
+
+        var completedByElapsed = SubagentTerminalInfo(
+            name: "sub-done-elapsed", agentId: "codex", cwd: "/tmp", isLive: true,
+            status: BotRuntimeStatus(state: .idle, turn: 0)
+        )
+        completedByElapsed.elapsed = .stopped(seconds: 12)
+        #expect(completedByElapsed.hasCompletedAnyTurn)
+        #expect(!completedByElapsed.isStartingIdle)
+        #expect(coordinator.formatSummaryLine(completedByElapsed).contains("空闲（已完成本轮）"))
+
+        // 有 errorMessage 时不受启动中判断影响，保持原有错误展示
+        let errored = SubagentTerminalInfo(
+            name: "sub-err", agentId: "codex", cwd: "/tmp", isLive: true,
+            status: BotRuntimeStatus(state: .idle, errorMessage: "rate limited")
+        )
+        #expect(!errored.hasCompletedAnyTurn)
+        #expect(!errored.isStartingIdle)
+        let errLine = coordinator.formatSummaryLine(errored)
+        #expect(errLine.contains("出错：rate limited"))
+        #expect(!errLine.contains("启动中…"))
+    }
+
     @Test("初始任务投递后 Agent 进入等待确认（blocked）即视为已接收，不报错也不补发")
     func initialTaskAcknowledgedByBlocked() async throws {
         let root = try makeTempDir()

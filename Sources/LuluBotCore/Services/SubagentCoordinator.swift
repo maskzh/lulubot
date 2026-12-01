@@ -271,7 +271,11 @@ public struct SubagentCoordinator: Sendable {
                 stateLabel = info.status.blocked?.message.map { "等待处理：\($0)" } ?? "等待处理"
             case .idle:
                 // Agent 报错（如额度用尽、接口异常）时 herdr 上报 error，不能当作正常完成
-                stateLabel = info.status.errorMessage.map { "出错：\($0)" } ?? "空闲（已完成本轮）"
+                if let error = info.status.errorMessage {
+                    stateLabel = "出错：\(error)"
+                } else {
+                    stateLabel = info.hasCompletedAnyTurn ? "空闲（已完成本轮）" : "启动中…"
+                }
             case .running:
                 if let cmd = info.status.foregroundCommand {
                     stateLabel = "运行中（\(cmd)）"

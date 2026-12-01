@@ -212,7 +212,7 @@ private struct SubagentActivityRow: View {
             return subagent.status.blocked?.message.map { L("等待处理：\($0)", "Needs attention: \($0)") } ?? L("等待处理", "Needs attention")
         case .idle:
             if let error = subagent.status.errorMessage { return L("出错：\(error)", "Error: \(error)") }
-            return L("已完成", "Done")
+            return subagent.hasCompletedAnyTurn ? L("已完成", "Done") : L("启动中…", "Starting…")
         case .running:
             if let cmd = subagent.status.foregroundCommand { return L("运行 \(cmd)", "Running \(cmd)") }
             return L("运行中", "Running")
