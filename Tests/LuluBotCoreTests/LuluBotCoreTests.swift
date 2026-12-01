@@ -488,6 +488,7 @@ struct LuluBotCoreTests {
         let shortQuote = QuotedMessage(id: "quote-short", taskId: "task-1", text: "  已完成部署  ")
         let shortToken = InlineToken.fromQuote(shortQuote)
         #expect(shortToken.kind == .quote)
+        #expect(InlineToken.quoteSymbol == "quote.bubble")
         #expect(shortToken.symbol == InlineToken.quoteSymbol)
         #expect(shortToken.title == "已完成部署")
         #expect(shortToken.detail == "已完成部署")
