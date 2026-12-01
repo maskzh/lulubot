@@ -26,10 +26,6 @@ struct RexLauncherTests {
 
     private struct FakeError: Error {}
 
-    private static let newSessionJSON = """
-    {"session_id": "session:new-1", "initial_windows": [{"window_id": "window:w-1", "block_ids": ["block:b-1"], "revision": 1}]}
-    """
-
     @Test("CLI 在 Rex.app 包内，不可执行或未安装时返回 nil")
     func locatesCLI() throws {
         let app = FileManager.default.temporaryDirectory
@@ -66,37 +62,182 @@ struct RexLauncherTests {
         #expect(Array(args.suffix(2)) == ["attach", "bot-demo"])
     }
 
-    @Test("直接按固定格式新建 session，解析出 session / window id，不做任何查找")
-    func createsSessionAndParsesOutput() async throws {
-        let command = ["/usr/bin/env", "HC_SESSION=lulubot", "/x/hc", "attach", "bot-a"]
-        let rex = FakeRex([.success(Self.newSessionJSON)])
-        let tab = try await RexLauncher.openTab(
-            sessionLabel: "LuluBot · A", tabName: "bot-a", command: command, run: rex.run
-        )
-        #expect(tab == RexTab(sessionId: "session:new-1", windowId: "window:w-1"))
-        #expect(rex.calls == [[
-            "new", "LuluBot · A", "--window", "bot-a", "--shell=none", "--json", "--",
-            "/usr/bin/env", "HC_SESSION=lulubot", "/x/hc", "attach", "bot-a"
-        ]])
+    /// 有状态的假 Rex CLI：模拟 session / window 的增删查，用于去重与并发场景
+    private final class StatefulRex: @unchecked Sendable {
+        struct Session {
+            let id: String
+            let label: String
+            var windows: [(id: String, label: String)]
+        }
+
+        private let lock = NSLock()
+        private var sessions: [Session]
+        private var nextId = 0
+        private var _calls: [[String]] = []
+        var calls: [[String]] { lock.withLock { _calls } }
+        var sessionLabels: [String] { lock.withLock { sessions.map(\.label) } }
+
+        init(_ sessions: [Session] = []) {
+            self.sessions = sessions
+        }
+
+        func run(_ arguments: [String]) async throws -> String {
+            // 模拟 CLI 耗时，放大并发请求的交错
+            try await Task.sleep(nanoseconds: 5_000_000)
+            return try lock.withLock { try handle(arguments) }
+        }
+
+        private func makeId(_ kind: String) -> String {
+            nextId += 1
+            return "\(kind):\(nextId)"
+        }
+
+        private func json(_ object: Any) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        }
+
+        private func handle(_ args: [String]) throws -> String {
+            _calls.append(args)
+            switch (args[0], args.count > 1 ? args[1] : "") {
+            case ("ls", _):
+                return try json(["sessions": sessions.map { ["session_id": $0.id, "label": $0.label] }])
+            case ("new", _):
+                let session = Session(id: makeId("session"), label: args[1], windows: [(makeId("window"), args[3])])
+                sessions.append(session)
+                return try json(["session_id": session.id, "initial_windows": [["window_id": session.windows[0].id]]])
+            case ("window", "ls"):
+                guard let session = sessions.first(where: { $0.id == args[3] }) else { throw FakeError() }
+                return try json(["session_id": session.id, "windows": session.windows.map { ["window_id": $0.id, "label": $0.label] }])
+            case ("window", "new"):
+                guard let index = sessions.firstIndex(where: { $0.id == args[3] }) else { throw FakeError() }
+                let window = (id: makeId("window"), label: args[4])
+                sessions[index].windows.append(window)
+                return try json(["window_id": window.id])
+            case ("focus", _):
+                return ""
+            default:
+                throw FakeError()
+            }
+        }
     }
 
-    @Test("新建失败、输出无法解析或缺少 window 时抛错（由调用方回退到终端）")
+    private static let command = ["/usr/bin/env", "HC_SESSION=lulubot", "/x/hc", "attach", "bot-a"]
+
+    @Test("都不存在时才新建 session，并带上首个 tab")
+    func createsSessionWhenMissing() async throws {
+        let rex = StatefulRex([.init(id: "session:other", label: "别人的", windows: [])])
+        let tab = try await RexLauncher.openTab(
+            sessionLabel: "LuluBot · A", tabName: "bot-a", command: Self.command, recordedSessionId: nil, run: rex.run
+        )
+        #expect(tab == RexTab(sessionId: "session:1", windowId: "window:2"))
+        #expect(rex.calls == [
+            ["ls", "--json"],
+            ["new", "LuluBot · A", "--window", "bot-a", "--shell=none", "--json", "--"] + Self.command
+        ])
+    }
+
+    @Test("优先复用记录的 session_id（即使 label 已被改名）")
+    func reusesRecordedSessionId() async throws {
+        let rex = StatefulRex([
+            .init(id: "session:label", label: "LuluBot · A", windows: []),
+            .init(id: "session:recorded", label: "被改名", windows: [])
+        ])
+        let tab = try await RexLauncher.openTab(
+            sessionLabel: "LuluBot · A", tabName: "bot-a", command: Self.command,
+            recordedSessionId: "session:recorded", run: rex.run
+        )
+        #expect(tab.sessionId == "session:recorded")
+        #expect(rex.calls.contains { $0.first == "new" } == false)
+    }
+
+    @Test("记录的 session_id 已失效或未记录时，按 label 精确匹配复用")
+    func fallsBackToLabel() async throws {
+        let sessions: [StatefulRex.Session] = [
+            .init(id: "session:prefix", label: "LuluBot · A2", windows: []),
+            .init(id: "session:label", label: "LuluBot · A", windows: [])
+        ]
+        for recorded in [nil, "session:gone"] {
+            let rex = StatefulRex(sessions)
+            let tab = try await RexLauncher.openTab(
+                sessionLabel: "LuluBot · A", tabName: "bot-a", command: Self.command,
+                recordedSessionId: recorded, run: rex.run
+            )
+            #expect(tab.sessionId == "session:label")
+            #expect(rex.calls.contains { $0.first == "new" } == false)
+        }
+    }
+
+    @Test("tab 已存在时只 focus，不新建")
+    func focusesExistingTab() async throws {
+        let rex = StatefulRex([.init(id: "session:s", label: "LuluBot · A", windows: [("window:x", "other"), ("window:a", "bot-a")])])
+        let tab = try await RexLauncher.openTab(
+            sessionLabel: "LuluBot · A", tabName: "bot-a", command: Self.command, recordedSessionId: nil, run: rex.run
+        )
+        #expect(tab == RexTab(sessionId: "session:s", windowId: "window:a"))
+        #expect(rex.calls == [
+            ["ls", "--json"],
+            ["window", "ls", "-s", "session:s", "--json"],
+            ["focus", "-s", "session:s", "window:a"]
+        ])
+    }
+
+    @Test("session 存在但 tab 不存在时，在该 session 内新建 tab")
+    func createsTabInExistingSession() async throws {
+        let rex = StatefulRex([.init(id: "session:s", label: "LuluBot · A", windows: [("window:x", "other")])])
+        let tab = try await RexLauncher.openTab(
+            sessionLabel: "LuluBot · A", tabName: "bot-a", command: Self.command, recordedSessionId: nil, run: rex.run
+        )
+        #expect(tab == RexTab(sessionId: "session:s", windowId: "window:1"))
+        #expect(rex.calls.last == ["window", "new", "-s", "session:s", "bot-a", "--shell=none", "--json", "--"] + Self.command)
+    }
+
+    @Test("并发连点同一 Bot 只建出一个 session 和一个 tab")
+    func serializesConcurrentOpens() async throws {
+        let rex = StatefulRex()
+        let opener = RexTabOpener()
+        let tabs = try await withThrowingTaskGroup(of: RexTab.self) { group in
+            for _ in 0..<5 {
+                group.addTask {
+                    try await opener.openTab(sessionLabel: "LuluBot · A", tabName: "bot-a", command: Self.command, run: rex.run)
+                }
+            }
+            return try await group.reduce(into: [RexTab]()) { $0.append($1) }
+        }
+        #expect(Set(tabs).count == 1)
+        #expect(rex.sessionLabels == ["LuluBot · A"])
+        #expect(rex.calls.filter { $0.first == "new" || $0.prefix(2) == ["window", "new"] }.count == 1)
+    }
+
+    @Test("打开后记录 session_id，session 改名后仍复用")
+    func recordsSessionId() async throws {
+        let rex = StatefulRex([.init(id: "session:s", label: "LuluBot · A", windows: [])])
+        let opener = RexTabOpener()
+        _ = try await opener.openTab(sessionLabel: "LuluBot · A", tabName: "bot-a", command: Self.command, run: rex.run)
+        // 模拟用户在 Rex 中把 session 改名：label 不再匹配，只能靠记录的 id 命中
+        let renamed = StatefulRex([.init(id: "session:s", label: "改名了", windows: [])])
+        let tab = try await opener.openTab(sessionLabel: "LuluBot · A", tabName: "bot-b", command: Self.command, run: renamed.run)
+        #expect(tab.sessionId == "session:s")
+        #expect(renamed.calls.contains { $0.first == "new" } == false)
+    }
+
+    @Test("列举失败、输出无法解析或新建缺少 window 时抛错（由调用方回退到终端）")
     func throwsOnFailure() async {
         await #expect(throws: (any Error).self) {
             try await RexLauncher.openTab(
-                sessionLabel: "L", tabName: "t", command: ["x"], run: FakeRex([.failure(FakeError())]).run
+                sessionLabel: "L", tabName: "t", command: ["x"], recordedSessionId: nil,
+                run: FakeRex([.failure(FakeError())]).run
             )
         }
         await #expect(throws: (any Error).self) {
             try await RexLauncher.openTab(
-                sessionLabel: "L", tabName: "t", command: ["x"],
-                run: FakeRex([.success("unknown command \"new\"")]).run
+                sessionLabel: "L", tabName: "t", command: ["x"], recordedSessionId: nil,
+                run: FakeRex([.success("unknown command \"ls\"")]).run
             )
         }
         await #expect(throws: (any Error).self) {
             try await RexLauncher.openTab(
-                sessionLabel: "L", tabName: "t", command: ["x"],
-                run: FakeRex([.success(#"{"session_id": "session:s", "initial_windows": []}"#)]).run
+                sessionLabel: "L", tabName: "t", command: ["x"], recordedSessionId: nil,
+                run: FakeRex([.success(#"{"sessions": []}"#), .success(#"{"session_id": "session:s", "initial_windows": []}"#)]).run
             )
         }
     }

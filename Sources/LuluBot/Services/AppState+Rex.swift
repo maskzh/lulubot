@@ -36,7 +36,7 @@ extension AppState {
         Task {
             let tab: RexTab
             do {
-                tab = try await RexLauncher.openTab(
+                tab = try await rexTabOpener.openTab(
                     sessionLabel: label, tabName: terminalName, command: command, run: run
                 )
             } catch {

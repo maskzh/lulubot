@@ -100,6 +100,8 @@ final class AppState {
         let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: RexLauncher.bundleIdentifier)
         return RexLauncher.cliPath(appURL: url) != nil ? url : nil
     }()
+    /// Rex 打开请求的串行化与 session id 记录
+    @ObservationIgnored let rexTabOpener = RexTabOpener()
     var panelFocusRevision: Int = 0
     var focusRevisionsByBot: [String: Int] = [:]
     var moreMenuToggleRevision: Int = 0
