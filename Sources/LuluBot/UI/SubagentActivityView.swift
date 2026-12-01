@@ -129,7 +129,7 @@ private struct ElapsedLabel: View {
 
     var body: some View {
         Text(formatted)
-            .font(.caption.monospacedDigit())
+            .font(.subheadline.monospacedDigit())
             .foregroundStyle(.tertiary)
     }
 
@@ -154,7 +154,7 @@ struct SubagentActivityPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: DS.Spacing.sm) {
                 Image(systemName: "cpu")
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(BrandTheme.accent)
                 Text(L("子 Agent", "Subagents"))
                     .font(DS.Typography.sectionHeader)
@@ -247,7 +247,7 @@ private struct SubagentActivityRow: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
                     Text(statusText)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(subagent.status.state == .blocked || subagent.status.errorMessage != nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                     if let cmd = subagent.status.foregroundCommand, subagent.status.message != nil {
@@ -276,7 +276,7 @@ private struct SubagentActivityRow: View {
                     state.openSubagentInTerminal(subagent)
                 } label: {
                     Image(systemName: "terminal")
-                        .font(.caption)
+                        .font(.subheadline)
                         .frame(width: 22, height: 22)
                         .contentShape(Circle())
                 }
@@ -290,7 +290,7 @@ private struct SubagentActivityRow: View {
                         state.openSubagentInRex(subagent)
                     } label: {
                         Image(systemName: "apple.terminal.on.rectangle")
-                            .font(.caption)
+                            .font(.subheadline)
                             .frame(width: 22, height: 22)
                             .contentShape(Circle())
                     }
@@ -304,7 +304,7 @@ private struct SubagentActivityRow: View {
                     state.stopSubagent(subagent)
                 } label: {
                     Image(systemName: "stop.circle")
-                        .font(.caption)
+                        .font(.subheadline)
                         .frame(width: 22, height: 22)
                         .contentShape(Circle())
                 }

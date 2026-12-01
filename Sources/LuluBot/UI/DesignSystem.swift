@@ -146,9 +146,9 @@ enum DS {
     /// 排版辅助规范（一律基于系统语义字号，自动响应 macOS 字体大小设置）
     enum Typography {
         /// 快捷键键帽与菜单快捷键统一使用 SF Pro 等宽数字（避免 SF Mono 拉伸符号）
-        static let shortcut: Font = .system(.caption, design: .default, weight: .medium).monospacedDigit()
+        static let shortcut: Font = .system(.subheadline, design: .default, weight: .medium).monospacedDigit()
         static let shortcutTracking: CGFloat = 0.35
-        static let sectionHeader: Font = .caption.weight(.semibold)
+        static let sectionHeader: Font = .subheadline.weight(.semibold)
     }
 
     /// 所有浮动菜单（`+`、`@`、`⌘K`、侧栏新建 Bot）共享的同心几何规范

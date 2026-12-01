@@ -84,7 +84,7 @@ struct ChatComposerView: View {
                         ProgressView().controlSize(.mini)
                         Text(state.isCapturingScreenshot ? L("正在框选截图…", "Capturing screenshot…") : L("正在读取选中内容…", "Reading selection…"))
                     }
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
                     .frame(height: 26)
@@ -291,7 +291,7 @@ struct ChatComposerView: View {
         } else if canSubmit {
             Button(action: submit) {
                 Image(systemName: "arrow.up")
-                    .font(.caption.weight(.bold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: size, height: size)
                     .background(BrandTheme.accent, in: Circle())
@@ -302,7 +302,7 @@ struct ChatComposerView: View {
             .help(L("发送 (↩)", "Send (↩)"))
         } else {
             Image(systemName: "arrow.up")
-                .font(.caption.weight(.bold))
+                .font(.subheadline.weight(.bold))
                 .foregroundStyle(.primary.opacity(0.28))
                 .frame(width: size, height: size)
                 .background(.primary.opacity(0.08), in: Circle())
@@ -518,7 +518,7 @@ private struct MentionMenuView: View {
                     .foregroundStyle(item.isAvailable ? .primary : .secondary)
                     .lineLimit(1)
                 Text(item.isAvailable ? item.subtitle : (item.unavailableReason ?? item.subtitle))
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -527,7 +527,7 @@ private struct MentionMenuView: View {
 
             if !item.isAvailable {
                 Image(systemName: "lock.fill")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.tertiary)
             }
         }

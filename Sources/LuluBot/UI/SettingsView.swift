@@ -481,7 +481,7 @@ private struct ExternalAgentSection: View {
                 Text(agent.name)
                 Spacer()
                 Text(version ?? (agent.isInstalled ? L("已安装", "Installed") : L("未找到 \(agent.executableName)", "\(agent.executableName) not found")))
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(agent.isInstalled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.orange))
             }
         } footer: {

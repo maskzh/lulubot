@@ -26,8 +26,6 @@ struct ChatTranscriptView: View {
     @State private var visibleTurnLimit = initialVisibleTurnLimit
     @State private var isAwayFromBottom = false
     @State private var hasAppeared = false
-    /// 用户正在拖动或惯性滚动：期间关闭内容命中测试，内容滚过指针时不再逐帧重算悬停
-    @State private var isUserScrolling = false
 
     private var allTasks: [DispatchTask] { state.tasks(for: bot.id) }
     private var visibleTasks: [DispatchTask] {
@@ -56,7 +54,7 @@ struct ChatTranscriptView: View {
                                 visibleTurnLimit += Self.initialVisibleTurnLimit
                             } label: {
                                 Label(L("加载更早的 \(hiddenCount) 条消息", "Load \(hiddenCount) earlier messages"), systemImage: "clock.arrow.circlepath")
-                                    .font(.caption)
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, DS.Spacing.xl)
                                     .padding(.vertical, 5)
@@ -74,7 +72,7 @@ struct ChatTranscriptView: View {
                             if !entry.isReset,
                                previous.map({ entry.date.timeIntervalSince($0.date) > ChatTimeFormat.separatorGap }) ?? true {
                                 Text(ChatTimeFormat.separator(entry.date))
-                                    .font(.caption)
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.top, previous == nil ? DS.Spacing.xs : DS.Spacing.md)
@@ -152,14 +150,8 @@ struct ChatTranscriptView: View {
                     .padding(.horizontal, WindowLayout.transcriptHorizontalPadding)
                     .padding(.top, DS.Spacing.md)
                     .frame(maxWidth: .infinity)
-                    .allowsHitTesting(!isUserScrolling)
                 }
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
-                // 只看用户手势滚动；程序化滚动（含拖选文字时的自动滚动）不影响交互
-                .onScrollPhaseChange { _, phase in
-                    let scrolling = phase == .interacting || phase == .decelerating
-                    if isUserScrolling != scrolling { isUserScrolling = scrolling }
-                }
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     let overflow = geometry.contentSize.height - geometry.visibleRect.height
                     guard overflow > 1 else { return false }
@@ -177,6 +169,12 @@ struct ChatTranscriptView: View {
                             hasAppeared = true
                         }
                     }
+                }
+                // 后台预取正文图片尺寸：LazyVStack 行滚入时图片按宽高比占位，加载完成不再撑高行把内容顶开
+                .task(id: "\(bot.id)-\(visibleTurnLimit)-\(displayed.last?.id ?? "")") {
+                    await MediaAssetCache.shared.prefetchImageSizes(
+                        in: displayed.flatMap { task in task.progressReplies.map(\.text) + (task.reply.map { [$0.text] } ?? []) }
+                    )
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .debugLoadAllTurns)) { _ in
                     visibleTurnLimit = max(visibleTurnLimit, allTasks.count)
@@ -207,7 +205,7 @@ struct ChatTranscriptView: View {
                             }
                         } label: {
                             Image(systemName: "arrow.down")
-                                .font(.caption.weight(.semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .frame(width: DS.Control.jumpToBottomSize, height: DS.Control.jumpToBottomSize)
                                 .contentShape(Circle())
@@ -265,8 +263,8 @@ private struct BotMessagePill: View {
     private static let avatarSize: CGFloat = 16
     /// 浮层内发送方头像直径
     private static let detailAvatarSize: CGFloat = 22
-    /// 胶囊正文（.caption）的大写字母高度，用于头像与文字垂直居中
-    private static let captionCapHeight = NSFont.preferredFont(forTextStyle: .caption1).capHeight
+    /// 胶囊正文（.subheadline）的大写字母高度，用于头像与文字垂直居中
+    private static let textCapHeight = NSFont.preferredFont(forTextStyle: .subheadline).capHeight
     /// 胶囊最大宽度，避免长消息铺满整行
     private static let maxWidth: CGFloat = 480
     /// 全文浮层宽度
@@ -283,14 +281,14 @@ private struct BotMessagePill: View {
                 if let sender {
                     // 头像中心对齐文字中心（基线上方半个大写字母高度）
                     BotAvatar(bot: sender, size: Self.avatarSize, overflows: false)
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.captionCapHeight / 2 }
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.textCapHeight / 2 }
                 }
                 (Text(senderName).fontWeight(.medium).foregroundStyle(.primary)
                     + Text(" \(verb)" + L("：", ": ")).foregroundStyle(.secondary)
                     + Text(text).foregroundStyle(.secondary))
                     .lineLimit(1)
             }
-            .font(.caption)
+            .font(.subheadline)
             .padding(.horizontal, DS.Spacing.lg)
             .padding(.vertical, 5)
             .background(.fill.tertiary, in: Capsule())
@@ -460,7 +458,7 @@ private struct ReplyQuoteLabel: View {
             Image(systemName: "arrowshape.turn.up.left")
                 .font(.caption2)
             Text(L("回复「\(quote)」", "Re: \"\(quote)\""))
-                .font(.caption)
+                .font(.subheadline)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -496,7 +494,7 @@ private struct TaskProcessDisclosure: View {
                         "过程 · \(steps.count) 步 · 用时 \(Self.duration(finishedAt.timeIntervalSince(startedAt)))",
                         "Process · \(steps.count) steps · \(Self.duration(finishedAt.timeIntervalSince(startedAt)))"
                     ))
-                    .font(.caption)
+                    .font(.subheadline)
                 }
                 .contentShape(Rectangle())
             }
@@ -508,7 +506,7 @@ private struct TaskProcessDisclosure: View {
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                         Text(step.text)
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .textSelection(.enabled)
@@ -623,7 +621,7 @@ private struct ReplyActionBar: View {
                 }
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.caption.weight(copied ? .semibold : .regular))
+                    .font(.subheadline.weight(copied ? .semibold : .regular))
                     .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                     .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
                     .contentShape(Circle())
@@ -632,7 +630,7 @@ private struct ReplyActionBar: View {
             .help(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
 
             Text(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.tertiary)
                 .padding(.leading, DS.Spacing.xs)
         }
@@ -687,7 +685,7 @@ private struct TaskStatusFooter: View {
             .accessibilityLabel(L("重试", "Retry"))
             .help(L("重新发送", "Resend"))
         }
-        .font(.caption)
+        .font(.subheadline)
         .accessibilityElement(children: .combine)
     }
 }

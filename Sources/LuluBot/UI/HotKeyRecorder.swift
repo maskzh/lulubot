@@ -74,12 +74,12 @@ private struct HotKeyRecorderControl: View {
         HStack(spacing: DS.Spacing.md) {
             if let conflictTarget, !isRecording {
                 Text(L("与「\(conflictTarget)」冲突", "Conflicts with \"\(conflictTarget)\""))
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.red)
                     .lineLimit(1)
             } else if isUnavailable, !isRecording {
                 Text(L("已被占用", "In use"))
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.red)
             }
 
@@ -90,7 +90,7 @@ private struct HotKeyRecorderControl: View {
                     Group {
                         if isRecording {
                             Text(L("按下快捷键…", "Press shortcut…"))
-                                .font(.caption.weight(.medium))
+                                .font(.subheadline.weight(.medium))
                                 .foregroundStyle(.primary)
                         } else if let display = currentCombo?.display {
                             Text(display)
@@ -99,7 +99,7 @@ private struct HotKeyRecorderControl: View {
                                 .foregroundStyle(.primary)
                         } else {
                             Text(L("录制快捷键", "Record Shortcut"))
-                                .font(.caption)
+                                .font(.subheadline)
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -113,7 +113,7 @@ private struct HotKeyRecorderControl: View {
                         stop()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.caption)
+                            .font(.subheadline)
                             .symbolRenderingMode(.hierarchical)
                     }
                     .buttonStyle(.plain)
@@ -126,7 +126,7 @@ private struct HotKeyRecorderControl: View {
                         onClear()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.caption)
+                            .font(.subheadline)
                             .symbolRenderingMode(.hierarchical)
                     }
                     .buttonStyle(.plain)

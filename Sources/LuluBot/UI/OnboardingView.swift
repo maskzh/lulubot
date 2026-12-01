@@ -73,7 +73,7 @@ struct OnboardingView: View {
                         Spacer(minLength: DS.Spacing.md)
                         if !isInstalled {
                             Text(L("未安装", "Not Installed"))
-                                .font(.caption)
+                                .font(.subheadline)
                                 .foregroundStyle(.tertiary)
                         } else if agent.id == selectedAgent?.id {
                             Image(systemName: "checkmark.circle.fill")
@@ -100,7 +100,7 @@ struct OnboardingView: View {
                         "没有检测到已安装的 Agent，安装 Claude Code、Codex 或 Antigravity 后重新检测。",
                         "No agent found. Install Claude Code, Codex, or Antigravity, then check again."
                     ))
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
