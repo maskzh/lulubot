@@ -28,6 +28,15 @@ private final class ScrollAwayState {
     var isAway = false
 }
 
+/// 收到回复时智能滚动所需的测量值：普通引用不参与渲染，读写不触发 List 重算
+@MainActor
+private final class ReplyScrollMeasure {
+    /// 聊天视口可读高度（扣除顶栏与输入框遮挡）
+    var viewportHeight: CGFloat = 0
+    /// 已实例化行的实测高度（rowId -> height），每次判定后清空
+    var rowHeights: [String: CGFloat] = [:]
+}
+
 /// 隔离层：只订阅当前 bot 自己的 `BotConversationModel`，后台其他 Bot 刷步数或完成回复零触发本视图重算
 private struct ChatTranscriptBody: View {
     let state: AppState
@@ -45,6 +54,7 @@ private struct ChatTranscriptBody: View {
 
     @State private var scrollAway = ScrollAwayState()
     @State private var hoverTracker = ReplyHoverTracker()
+    @State private var replyScrollMeasure = ReplyScrollMeasure()
     @State private var hasAppeared = false
     /// 已展开「过程」折叠的回复 ID
     @State private var expandedProcessReplyIds: Set<String> = []
@@ -117,6 +127,9 @@ private struct ChatTranscriptBody: View {
                             )
                             .equatable()
                         }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            replyScrollMeasure.rowHeights[row.id] = height
+                        }
                         .id(row.id)
                     }
 
@@ -158,6 +171,11 @@ private struct ChatTranscriptBody: View {
                     guard hasAppeared, scrollAway.isAway != away else { return }
                     scrollAway.isAway = away
                 }
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+                } action: { _, height in
+                    replyScrollMeasure.viewportHeight = height
+                }
                 .onAppear {
                     if !hasAppeared {
                         proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
@@ -179,12 +197,19 @@ private struct ChatTranscriptBody: View {
                     }
                 }
                 .onChange(of: model.pendingCount) { oldCount, newCount in
-                    // 仅在点击「重试」重新进入 pending 时滚底；收到回复完成时严格保持当前阅读位置不跳动
+                    // 仅在点击「重试」重新进入 pending 时滚底；收到回复由 arrivedReplyId 按高度智能滚动
                     guard hasAppeared, newCount > oldCount else { return }
                     DispatchQueue.main.async {
                         withAnimation(DS.Motion.standard) {
                             proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
                         }
+                    }
+                }
+                .onChange(of: model.arrivedReplyId) { _, replyId in
+                    // 用户正在翻阅历史时不打扰；等新行完成布局与测量后再判定
+                    guard hasAppeared, let replyId, !scrollAway.isAway else { return }
+                    DispatchQueue.main.async {
+                        scrollToArrivedReply(replyId, proxy: proxy)
                     }
                 }
                 .overlay(alignment: .bottom) {
@@ -194,6 +219,25 @@ private struct ChatTranscriptBody: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// 回复不超过视口高度时滚到底部，否则让回复顶部对齐视口顶部
+    private func scrollToArrivedReply(_ replyId: String, proxy: ScrollViewProxy) {
+        let rowIds = model.displayRows.filter { $0.kind.replyId == replyId }.map(\.id)
+        let target = ReplyScrollPolicy.target(
+            rowHeights: rowIds.map { replyScrollMeasure.rowHeights[$0] },
+            viewportHeight: replyScrollMeasure.viewportHeight
+        )
+        replyScrollMeasure.rowHeights = [:]
+        guard let target, let firstRowId = rowIds.first else { return }
+        withAnimation(DS.Motion.standard) {
+            switch target {
+            case .bottom:
+                proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+            case .replyTop:
+                proxy.scrollTo(firstRowId, anchor: .top)
             }
         }
     }
@@ -275,22 +319,9 @@ private struct FlatTranscriptRowView: View, Equatable {
             && lhs.isProcessExpanded == rhs.isProcessExpanded
     }
 
-    /// 属于某条回复的扁平行携带统一 replyId，把悬停热区覆盖到含 bottomPadding 的整行，跨块移动零缝隙
-    private var hoverReplyId: String? {
-        switch row.kind {
-        case .replyHeader(let id, _, _, _, _),
-             .replyBlock(let id, _, _),
-             .replyFallbackText(let id, _),
-             .replyAttachments(let id, _, _, _),
-             .replyActions(let id, _, _, _):
-            return id
-        default:
-            return nil
-        }
-    }
-
     var body: some View {
-        if let replyId = hoverReplyId {
+        // 属于某条回复的扁平行携带统一 replyId，把悬停热区覆盖到含 bottomPadding 的整行，跨块移动零缝隙
+        if let replyId = row.kind.replyId {
             rowBody
                 .padding(.bottom, row.bottomPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)

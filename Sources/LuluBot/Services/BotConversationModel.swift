@@ -49,6 +49,20 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         case replyAttachments(replyId: String, items: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
         case replyActions(replyId: String, text: String, date: Date, isLatest: Bool)
         case notice(task: DispatchTask)
+
+        /// 属于某条回复的行返回该回复 ID
+        var replyId: String? {
+            switch self {
+            case .replyHeader(let id, _, _, _, _),
+                 .replyBlock(let id, _, _),
+                 .replyFallbackText(let id, _),
+                 .replyAttachments(let id, _, _, _),
+                 .replyActions(let id, _, _, _):
+                return id
+            default:
+                return nil
+            }
+        }
     }
 
     let id: String
@@ -82,6 +96,13 @@ final class BotConversationModel {
     private(set) var pendingStartDate: Date?
     /// 当前进行中任务数（仅用于区分「点击重试进入 pending」与「收到回复完成」）
     private(set) var pendingCount: Int = 0
+    /// 新收到且已完成预编译的回复 ID（首次载入、加载更早消息不更新），用于驱动收到回复时的智能滚动
+    private(set) var arrivedReplyId: String?
+
+    /// 时间线中最后一条回复的 ID
+    @ObservationIgnored private var latestReplyItemId: String?
+    /// 已收到、等待后台预编译完成后再发布的回复 ID
+    @ObservationIgnored private var awaitingReplyId: String?
 
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
@@ -93,8 +114,10 @@ final class BotConversationModel {
     /// 当该 Bot 的任务数组发生变化时更新（相同则直接跳过，零触发）
     func update(tasks nextTasks: [DispatchTask]) {
         guard tasks != nextTasks else { return }
+        // 首次载入历史不算收到回复
+        let detectsArrival = !tasks.isEmpty
         tasks = nextTasks
-        rebuildPreparedItems()
+        rebuildPreparedItems(detectsArrival: detectsArrival)
     }
 
     /// 展开更早一页历史消息
@@ -119,7 +142,7 @@ final class BotConversationModel {
         rebuildPreparedItems()
     }
 
-    private func rebuildPreparedItems() {
+    private func rebuildPreparedItems(detectsArrival: Bool = false) {
         let displayed: [DispatchTask]
         if tasks.count <= visibleTurnLimit {
             displayed = tasks
@@ -134,6 +157,11 @@ final class BotConversationModel {
         latestUserKey = displayed.last { $0.status != .contextReset }.map { "\($0.id)-\($0.followUps.count)" }
 
         let timeline = TranscriptTimelineItem.build(for: displayed)
+        let latestReplyId = timeline.last { $0.entry.isReply }?.id
+        if detectsArrival, let latestReplyId, latestReplyId != latestReplyItemId {
+            awaitingReplyId = latestReplyId
+        }
+        latestReplyItemId = latestReplyId
         let existingById = Dictionary(uniqueKeysWithValues: preparedItems.map { ($0.id, $0) })
 
         var immediateItems: [PreparedTranscriptItem] = []
@@ -231,6 +259,8 @@ final class BotConversationModel {
             preparedItems = immediateItems
             displayRows = Self.flatten(immediateItems)
         }
+
+        publishArrivedReplyIfReady(pendingItemIds: Set(pendingJobs.map(\.itemId)))
 
         prepareTask?.cancel()
         prepareTask = nil
@@ -341,6 +371,14 @@ final class BotConversationModel {
             preparedItems = updated
             displayRows = Self.flatten(updated)
         }
+        publishArrivedReplyIfReady(pendingItemIds: [])
+    }
+
+    /// 新回复的后台预编译完成后才发布，避免按占位行测量高度误判
+    private func publishArrivedReplyIfReady(pendingItemIds: Set<String>) {
+        guard let id = awaitingReplyId, !pendingItemIds.contains(id) else { return }
+        awaitingReplyId = nil
+        arrivedReplyId = id
     }
 
     /// 将预编译条目展平为细粒度行（保持与原排版像素级一致的间距）
@@ -500,6 +538,13 @@ final class BotConversationModel {
         case fullReply(itemId: String, markdown: String)
         case mediaOnly(itemId: String, markdown: String, imageURLs: [URL], fileURLs: [URL])
         case fileReachability(itemId: String, paths: [String])
+
+        var itemId: String {
+            switch self {
+            case .fullReply(let itemId, _), .mediaOnly(let itemId, _, _, _), .fileReachability(let itemId, _):
+                return itemId
+            }
+        }
     }
 
     private struct BackgroundPrepareResult: Sendable {
