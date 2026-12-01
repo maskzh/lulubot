@@ -534,12 +534,12 @@ private struct TaskProcessDisclosure: View {
 /// 缓存回复文本的媒体引用提取结果，避免悬停触发 body 重算时反复执行正则与磁盘检查
 @MainActor
 private enum ReplyAttachmentCache {
-    private static let capacity = 96
-    private static var storage: [String: [MediaReference]] = [:]
+    /// 最多缓存的回复数（与 MarkdownCache 一致）
+    private static let capacity = 512
+    private static var storage = BoundedCache<String, [MediaReference]>(capacity: capacity)
 
     static func attachments(for markdown: String) -> [MediaReference] {
         if let cached = storage[markdown] { return cached }
-        if storage.count >= capacity { storage.removeAll(keepingCapacity: true) }
         let blocks = MarkdownCache.blocks(for: markdown)
         var inlineImageURLs = Set<URL>()
         func collectImages(_ list: [MarkdownBlock]) {
