@@ -44,12 +44,61 @@ final class ScrollBenchmark: NSObject {
         bench.start()
     }
 
+    /// 向对话滚动视图投递一次真实的像素滚轮事件（正值向上滚），走与用户滚动相同的事件路径
+    static func wheel(in window: NSWindow?, deltaY: Int32) {
+        guard let root = window?.contentView, let target = tallestScrollView(in: root),
+              let cgEvent = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: deltaY, wheel2: 0, wheel3: 0),
+              let event = NSEvent(cgEvent: cgEvent) else { return }
+        target.scrollWheel(with: event)
+    }
+
+    /// 把对话滚到文档的指定比例处（0 为顶部，1 为底部）
+    static func scroll(in window: NSWindow?, toFraction fraction: Double) {
+        guard let root = window?.contentView, let target = tallestScrollView(in: root) else { return }
+        let clip = target.contentView
+        let maxY = max(0, (target.documentView?.frame.height ?? 0) - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: maxY * min(max(fraction, 0), 1)))
+        target.reflectScrolledClipView(clip)
+    }
+
+    /// 导出对话滚动位置（离底距离、文档高度）到 LULUBOT_SNAPSHOT_DIR/state-<tag>.json
+    static func dumpState(in window: NSWindow?, tag: String) {
+        guard let root = window?.contentView, let target = tallestScrollView(in: root),
+              let dir = ProcessInfo.processInfo.environment["LULUBOT_SNAPSHOT_DIR"] else { return }
+        let clip = target.contentView
+        let docHeight = target.documentView?.frame.height ?? 0
+        let result: [String: Double] = [
+            "insetTop": Double(target.contentInsets.top + clip.contentInsets.top),
+            "insetBottom": Double(target.contentInsets.bottom + clip.contentInsets.bottom),
+            "offsetY": Double(clip.bounds.origin.y),
+            "documentHeight": Double(docHeight),
+            "distanceFromBottom": Double(docHeight - clip.bounds.maxY)
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) else { return }
+        try? data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("state-\(tag).json"))
+    }
+
     /// 文档高度最大的竖向滚动视图即对话记录（可见的那一个）
+    /// 主窗口 LRU 保活的其他 Bot 对话以 opacity 0 叠在下面：沿祖先链检查图层透明度，排除它们
+    private static func isEffectivelyVisible(_ view: NSView) -> Bool {
+        var current: NSView? = view
+        while let v = current {
+            if v.alphaValue == 0 || (v.layer?.opacity ?? 1) == 0 { return false }
+            current = v.superview
+        }
+        var layer = view.layer
+        while let l = layer {
+            if l.opacity == 0 || l.isHidden { return false }
+            layer = l.superlayer
+        }
+        return true
+    }
+
     private static func tallestScrollView(in view: NSView) -> NSScrollView? {
         var best: NSScrollView?
         func visit(_ v: NSView) {
             if let s = v as? NSScrollView, s.hasVerticalScroller || s.documentView != nil, !s.isHiddenOrHasHiddenAncestor,
-               s.alphaValue > 0, let doc = s.documentView,
+               isEffectivelyVisible(s), let doc = s.documentView,
                doc.frame.height > (best?.documentView?.frame.height ?? 0) {
                 best = s
             }

@@ -4,6 +4,7 @@ import SwiftUI
 
 /// 高性能对话记录：
 /// - 分窗渲染（默认最近 20 轮，顶部按需加载更早消息），兼顾 0px 锚点零抖动与长对话帧率
+/// - LazyVStack 只实例化可见附近的行：内存不随历史长度增长，LRU 保活的隐藏 Bot 也只保留少量行
 /// - 已完成历史轮次通过 `CompletedTurnView` 完全脱离 `AppState` 依赖并实现 `Equatable`，打字/思考时零重排
 /// - 拆分独立模块：用户气泡（SentMessageBubbleView）、思考与子 Agent 面板（SubagentActivityView）、交互卡片（BotInteractionCards）
 struct ChatTranscriptView: View {
@@ -47,7 +48,7 @@ struct ChatTranscriptView: View {
             let latestUserKey = displayed.last { $0.status != .contextReset }.map { "\($0.id)-\($0.followUps.count)" }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         if hiddenCount > 0 {
                             Button {
                                 visibleTurnLimit += Self.initialVisibleTurnLimit
@@ -162,7 +163,11 @@ struct ChatTranscriptView: View {
                 .onAppear {
                     if !hasAppeared {
                         proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
-                        DispatchQueue.main.async { hasAppeared = true }
+                        // LazyVStack 首次滚底按估算行高定位，末尾几行实例化后高度会变：下一轮再贴底一次
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                            hasAppeared = true
+                        }
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .debugLoadAllTurns)) { _ in

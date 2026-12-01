@@ -177,6 +177,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         ScrollBenchmark.run(in: self.chatPanel, tag: String(r.dropFirst(11)))
                     case "load-all":
                         NotificationCenter.default.post(name: .debugLoadAllTurns, object: nil)
+                    // 验收滚动位置：重读任务记录（模拟新消息到达）/ 导出当前滚动位置
+                    case "reload-tasks":
+                        self.appState.reloadTasksFromStore()
+                    case let r where r.hasPrefix("wheel-"):
+                        ScrollBenchmark.wheel(in: self.chatPanel, deltaY: Int32(r.dropFirst(6)) ?? 0)
+                    case let r where r.hasPrefix("scroll-frac-"):
+                        ScrollBenchmark.scroll(in: self.chatPanel, toFraction: Double(r.dropFirst(12)) ?? 0)
+                    case let r where r.hasPrefix("scroll-state-"):
+                        ScrollBenchmark.dumpState(in: self.chatPanel, tag: String(r.dropFirst(13)))
                     case let r where r.hasPrefix("snapshot-"):
                         Self.snapshotVisibleWindows(tag: String(r.dropFirst(9)))
                     default: break
