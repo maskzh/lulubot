@@ -14,8 +14,6 @@ struct BotIMSectionView: View {
     @State private var appSecret = ""
     @State private var showSecret = false
     @State private var chatScope: IMChatScope = .directAndGroupMention
-    @State private var showInDesktopTranscript = true
-    @State private var receiveImages = true
 
     @State private var isTesting = false
     @State private var testFeedback: TestFeedback?
@@ -187,29 +185,19 @@ struct BotIMSectionView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-                HStack(spacing: DS.Spacing.md) {
-                    Text(L("触发范围", "Trigger"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: DS.Spacing.xs)
-                    Picker("", selection: $chatScope) {
-                        ForEach(IMChatScope.allCases) { scope in
-                            Text(scope.displayName).tag(scope)
-                        }
+            HStack(spacing: DS.Spacing.md) {
+                Text(L("触发范围", "Trigger"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: DS.Spacing.xs)
+                Picker("", selection: $chatScope) {
+                    ForEach(IMChatScope.allCases) { scope in
+                        Text(scope.displayName).tag(scope)
                     }
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
                 }
-
-                Toggle(L("同步展示在桌面对话流", "Show in desktop chat"), isOn: $showInDesktopTranscript)
-                    .toggleStyle(.checkbox)
-                    .font(.caption)
-
-                Toggle(L("接收图片附件", "Receive image attachments"), isOn: $receiveImages)
-                    .toggleStyle(.checkbox)
-                    .font(.caption)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
             }
 
             if let feedback = testFeedback {
@@ -287,8 +275,8 @@ struct BotIMSectionView: View {
             enabled: enabled,
             policy: IMChannelPolicy(
                 chatScope: chatScope,
-                showInDesktopTranscript: showInDesktopTranscript,
-                receiveImages: receiveImages
+                showInDesktopTranscript: true,
+                receiveImages: true
             ),
             feishu: draftFeishuConfig
         )
@@ -302,8 +290,6 @@ struct BotIMSectionView: View {
         appSecret = saved?.feishu?.appSecret ?? ""
         showSecret = false
         chatScope = saved?.policy.chatScope ?? .directAndGroupMention
-        showInDesktopTranscript = saved?.policy.showInDesktopTranscript ?? true
-        receiveImages = saved?.policy.receiveImages ?? true
         testFeedback = nil
     }
 

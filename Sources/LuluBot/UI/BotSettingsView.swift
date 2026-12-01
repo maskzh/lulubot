@@ -15,7 +15,7 @@ struct BotInfoPopover: View {
     @State private var editingField: ProfileField?
     @FocusState private var focusedField: ProfileField?
 
-    private enum ProfileField { case name, summary }
+    private enum ProfileField { case name, summary, agent, hotKey }
 
     private static let avatarSize: CGFloat = 46
 
@@ -108,19 +108,12 @@ struct BotInfoPopover: View {
 
             Divider()
 
-            // 精简可编辑资料
+            // 精简可编辑资料（默认全部只读态，点编辑图标后再进入编辑）
             VStack(alignment: .leading, spacing: DS.Spacing.xl) {
                 profileRow(.name, label: L("名称", "Name"), placeholder: L("Bot 名称", "Bot Name"), text: $nameInput)
                 profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
                 agentSwitchRow(for: bot)
-                HStack(spacing: DS.Spacing.md) {
-                    Text(L("全局快捷键", "Global Shortcut"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: DS.Spacing.xs)
-                    BotHotKeyRecorder(state: state, bot: bot)
-                        .controlSize(.small)
-                }
+                hotKeyRow(for: bot)
             }
 
             Divider()
@@ -257,34 +250,113 @@ struct BotInfoPopover: View {
         }
     }
 
-    /// 资料行：默认只读文本 + 编辑图标，点击后切换为输入框，回车或失焦保存
+    /// Agent 切换行：默认只读展示当前 Agent，进入编辑态后再筛选已安装 Agent 并渲染选择器
     private func agentSwitchRow(for bot: Bot) -> some View {
-        let choices = state.agents.filter { $0.isInstalled || $0.id == bot.agentId }
+        let currentName = state.agent(for: bot)?.name ?? bot.agentId
         return HStack(spacing: DS.Spacing.md) {
             Text("Agent")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: DS.Spacing.xs)
-            Picker("", selection: Binding(
-                get: { bot.agentId },
-                set: { nextId in
-                    guard nextId != bot.agentId,
-                          let target = choices.first(where: { $0.id == nextId }) else { return }
-                    let hasActiveOrHistory = bot.hasConversation || state.status(of: bot).state != .offline
-                    if hasActiveOrHistory {
-                        pendingSwitchAgent = target
-                    } else {
-                        state.switchBotAgent(bot, to: target)
+            if editingField == .agent {
+                let choices = state.agents.filter { $0.isInstalled || $0.id == bot.agentId }
+                Picker("", selection: Binding(
+                    get: { bot.agentId },
+                    set: { nextId in
+                        guard nextId != bot.agentId,
+                              let target = choices.first(where: { $0.id == nextId }) else { return }
+                        editingField = nil
+                        let hasActiveOrHistory = bot.hasConversation || state.status(of: bot).state != .offline
+                        if hasActiveOrHistory {
+                            pendingSwitchAgent = target
+                        } else {
+                            state.switchBotAgent(bot, to: target)
+                        }
+                    }
+                )) {
+                    ForEach(choices) { agent in
+                        Text(agent.name).tag(agent.id)
                     }
                 }
-            )) {
-                ForEach(choices) { agent in
-                    Text(agent.name).tag(agent.id)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+
+                Button {
+                    editingField = nil
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline)
                 }
+                .buttonStyle(.borderless)
+                .hoverTextButton()
+                .accessibilityLabel(L("完成", "Done"))
+                .help(L("完成", "Done"))
+            } else {
+                Text(currentName)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Button {
+                    if let editing = editingField { finishEditing(editing) }
+                    editingField = .agent
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.borderless)
+                .hoverTextButton()
+                .accessibilityLabel(L("切换 Agent", "Switch Agent"))
+                .help(L("切换 Agent", "Switch Agent"))
             }
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
+        }
+    }
+
+    /// 全局快捷键行：默认只读展示当前快捷键，进入编辑态后再加载录制控件
+    private func hotKeyRow(for bot: Bot) -> some View {
+        let isUnavailable = bot.hotKey.map { state.unavailableHotKeys.contains($0) } ?? false
+        return HStack(spacing: DS.Spacing.md) {
+            Text(L("全局快捷键", "Global Shortcut"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: DS.Spacing.xs)
+            if editingField == .hotKey {
+                BotHotKeyRecorder(state: state, bot: bot)
+                    .controlSize(.small)
+                Button {
+                    editingField = nil
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.borderless)
+                .hoverTextButton()
+                .accessibilityLabel(L("完成", "Done"))
+                .help(L("完成", "Done"))
+            } else {
+                if let display = bot.hotKey?.display {
+                    Text(display)
+                        .font(DS.Typography.shortcut)
+                        .tracking(DS.Typography.shortcutTracking)
+                        .foregroundStyle(isUnavailable ? .red : .primary)
+                        .help(isUnavailable ? L("已被占用", "In use") : display)
+                } else {
+                    Text(L("未设置", "Not set"))
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
+                }
+                Button {
+                    if let editing = editingField { finishEditing(editing) }
+                    editingField = .hotKey
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.borderless)
+                .hoverTextButton()
+                .accessibilityLabel(L("编辑全局快捷键", "Edit Global Shortcut"))
+                .help(L("编辑全局快捷键", "Edit Global Shortcut"))
+            }
         }
     }
 
@@ -337,7 +409,8 @@ struct BotInfoPopover: View {
 
     /// 结束某个字段的编辑：保存并回到只读（只收起自己，不影响刚切换过去的另一个字段）
     private func finishEditing(_ field: ProfileField) {
-        saveProfile()
+        if field == .hotKey && state.isRecordingHotKey { return }
+        if field == .name || field == .summary { saveProfile() }
         if editingField == field { editingField = nil }
     }
 
