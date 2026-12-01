@@ -192,7 +192,7 @@ private struct CodeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(language ?? L("代码", "Code"))
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
@@ -204,7 +204,7 @@ private struct CodeBlockView: View {
                     }
                 } label: {
                     Label(copied ? L("已复制", "Copied") : L("复制", "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.caption)
+                        .font(.subheadline)
                 }
                 .buttonStyle(.borderless)
                 .hoverTextButton()

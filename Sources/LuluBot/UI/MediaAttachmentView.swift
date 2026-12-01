@@ -392,7 +392,7 @@ struct InlineMarkdownImageView: View {
 
             if !alt.isEmpty {
                 Text(alt)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
@@ -412,7 +412,7 @@ struct InlineMarkdownImageView: View {
             Image(systemName: "photo")
                 .foregroundStyle(.secondary)
             Text(alt.isEmpty ? url.lastPathComponent : alt)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -468,7 +468,7 @@ private struct VideoPreviewCard: View {
                         Image(systemName: "film")
                             .font(.caption2)
                         Text(item.title)
-                            .font(.caption.weight(.medium))
+                            .font(.subheadline.weight(.medium))
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: DS.Spacing.xs)
@@ -569,7 +569,7 @@ private struct AudioPlayerCard: View {
                     NSWorkspace.shared.activateFileViewerSelecting([item.url])
                 } label: {
                     Image(systemName: "folder")
-                        .font(.caption)
+                        .font(.subheadline)
                 }
                 .buttonStyle(.plain)
                 .hoverTextButton()
@@ -656,7 +656,7 @@ private struct FileAttachmentCard: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Text(MediaAssetCache.shared.fileSubtitle(for: item.url))
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -671,7 +671,7 @@ private struct FileAttachmentCard: View {
                     NSWorkspace.shared.activateFileViewerSelecting([item.url])
                 } label: {
                     Image(systemName: "folder")
-                        .font(.caption)
+                        .font(.subheadline)
                         .frame(width: 24, height: 24)
                         .contentShape(Circle())
                 }
