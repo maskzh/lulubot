@@ -165,6 +165,9 @@ struct ChatTranscriptView: View {
                         DispatchQueue.main.async { hasAppeared = true }
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .debugLoadAllTurns)) { _ in
+                    visibleTurnLimit = max(visibleTurnLimit, allTasks.count)
+                }
                 .onChange(of: latestUserKey) { oldId, newId in
                     guard hasAppeared, newId != nil, oldId != newId else { return }
                     // 等下一轮主线程事件循环（新消息气泡 + 思考中行布局提交完毕）后再滚底，确保 loading 完整露在输入框上方

@@ -172,6 +172,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48
                             ) { NSApp.sendEvent(event) }
                         }
+                    // 性能验收：自动滚动对话并统计帧率 / 展开全部历史轮次
+                    case let r where r.hasPrefix("autoscroll-"):
+                        ScrollBenchmark.run(in: self.chatPanel, tag: String(r.dropFirst(11)))
+                    case "load-all":
+                        NotificationCenter.default.post(name: .debugLoadAllTurns, object: nil)
                     case let r where r.hasPrefix("snapshot-"):
                         Self.snapshotVisibleWindows(tag: String(r.dropFirst(9)))
                     default: break

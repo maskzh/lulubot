@@ -1,0 +1,149 @@
+import AppKit
+import QuartzCore
+
+extension Notification.Name {
+    /// 调试验收：展开对话的全部历史轮次（测长会话滚动）
+    static let debugLoadAllTurns = Notification.Name("LuluBotDebugLoadAllTurns")
+}
+
+/// 调试验收：在窗口里找到对话滚动视图，用 CADisplayLink 逐帧匀速滚动（先到顶再回底），统计帧间隔与掉帧，
+/// 结果写到 LULUBOT_SNAPSHOT_DIR/scroll-<tag>.json。仅 LULUBOT_DEBUG_UI=1 时可触发
+@MainActor
+final class ScrollBenchmark: NSObject {
+    /// 匀速滚动速度（pt/s），接近触控板快速拖动
+    private static let speed: CGFloat = 2400
+    /// 单程最长时长（秒），防止长对话跑太久
+    private static let maxLegSeconds: CFTimeInterval = 8
+    /// 帧间隔超过期望间隔的倍数即记为一次掉帧
+    private static let hitchFactor: Double = 1.5
+
+    private static var current: ScrollBenchmark?
+
+    private let scrollView: NSScrollView
+    private let tag: String
+    private var link: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval = 0
+    private var legStart: CFTimeInterval = 0
+    private var goingUp = true
+    private var intervals: [Double] = []
+    private var expectedIntervals: [Double] = []
+    private var startCPU: Double = 0
+    /// 指针停在窗口内的帧数（悬停命中测试会随内容滚过指针而触发，是结果波动的主要来源）
+    private var pointerInsideFrames = 0
+
+    private init(scrollView: NSScrollView, tag: String) {
+        self.scrollView = scrollView
+        self.tag = tag
+    }
+
+    static func run(in window: NSWindow?, tag: String) {
+        guard current == nil, let root = window?.contentView,
+              let target = tallestScrollView(in: root) else { return }
+        let bench = ScrollBenchmark(scrollView: target, tag: tag)
+        current = bench
+        bench.start()
+    }
+
+    /// 文档高度最大的竖向滚动视图即对话记录（可见的那一个）
+    private static func tallestScrollView(in view: NSView) -> NSScrollView? {
+        var best: NSScrollView?
+        func visit(_ v: NSView) {
+            if let s = v as? NSScrollView, s.hasVerticalScroller || s.documentView != nil, !s.isHiddenOrHasHiddenAncestor,
+               s.alphaValue > 0, let doc = s.documentView,
+               doc.frame.height > (best?.documentView?.frame.height ?? 0) {
+                best = s
+            }
+            v.subviews.forEach(visit)
+        }
+        visit(view)
+        return best
+    }
+
+    private func start() {
+        let link = scrollView.displayLink(target: self, selector: #selector(step(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        let now = link.timestamp
+        if lastTimestamp == 0 {
+            lastTimestamp = now
+            legStart = now
+            startCPU = Self.mainThreadCPUSeconds()
+            return
+        }
+        let dt = now - lastTimestamp
+        lastTimestamp = now
+        intervals.append(dt)
+        if scrollView.window?.frame.contains(NSEvent.mouseLocation) == true { pointerInsideFrames += 1 }
+        expectedIntervals.append(link.targetTimestamp - link.timestamp)
+
+        let clip = scrollView.contentView
+        let maxY = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
+        // SwiftUI 的文档视图是翻转坐标：y=0 在顶部
+        let flipped = scrollView.documentView?.isFlipped ?? true
+        var y = clip.bounds.origin.y
+        let delta = Self.speed * CGFloat(dt) * (goingUp == flipped ? -1 : 1)
+        y = min(max(0, y + delta), maxY)
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+        scrollView.reflectScrolledClipView(clip)
+
+        let reachedEnd = goingUp ? (flipped ? y <= 0 : y >= maxY) : (flipped ? y >= maxY : y <= 0)
+        if reachedEnd || now - legStart > Self.maxLegSeconds {
+            if goingUp {
+                goingUp = false
+                legStart = now
+            } else {
+                finish(documentHeight: scrollView.documentView?.frame.height ?? 0)
+            }
+        }
+    }
+
+    /// 当前（主）线程累计 CPU 时间（秒）
+    private static func mainThreadCPUSeconds() -> Double {
+        var info = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+        let port = mach_thread_self()
+        defer { mach_port_deallocate(mach_task_self_, port) }
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { thread_info(port, thread_flavor_t(THREAD_BASIC_INFO), $0, &count) }
+        }
+        guard kr == KERN_SUCCESS else { return 0 }
+        return Double(info.user_time.seconds + info.system_time.seconds)
+            + Double(info.user_time.microseconds + info.system_time.microseconds) / 1_000_000
+    }
+
+    private func finish(documentHeight: CGFloat) {
+        link?.invalidate()
+        link = nil
+        Self.current = nil
+        let expected = expectedIntervals.sorted()[expectedIntervals.count / 2]
+        let hitches = intervals.filter { $0 > expected * Self.hitchFactor }
+        let total = intervals.reduce(0, +)
+        // 掉帧耗时比：超出期望间隔的累计时长 / 总时长（同 Instruments hitch time ratio，单位 ms/s）
+        let hitchMs = intervals.reduce(0) { $0 + max(0, $1 - expected) } * 1000
+        let sorted = intervals.sorted()
+        // 主线程 CPU 占用（ms/s）：不受其他进程争用影响，比帧率更稳定
+        let cpuMsPerS = (Self.mainThreadCPUSeconds() - startCPU) * 1000 / total
+        let result: [String: Any] = [
+            "tag": tag,
+            "documentHeight": Double(documentHeight),
+            "frames": intervals.count,
+            "seconds": total,
+            "avgFps": Double(intervals.count) / total,
+            "targetFps": 1 / expected,
+            "hitchFrames": hitches.count,
+            "mainCpuMsPerS": cpuMsPerS,
+            "pointerInside": Double(pointerInsideFrames) / Double(intervals.count),
+            "hitchRatioMsPerS": hitchMs / total,
+            "p50Ms": sorted[sorted.count / 2] * 1000,
+            "p95Ms": sorted[Int(Double(sorted.count) * 0.95)] * 1000,
+            "p99Ms": sorted[Int(Double(sorted.count) * 0.99)] * 1000,
+            "maxMs": (sorted.last ?? 0) * 1000
+        ]
+        guard let dir = ProcessInfo.processInfo.environment["LULUBOT_SNAPSHOT_DIR"],
+              let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) else { return }
+        try? data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("scroll-\(tag).json"))
+    }
+}
