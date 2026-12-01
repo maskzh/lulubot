@@ -9,11 +9,9 @@ struct BotIMSectionView: View {
 
     @State private var isEditing = false
     @State private var enabled = true
-    @State private var domain: FeishuDomain = .feishu
     @State private var appId = ""
     @State private var appSecret = ""
     @State private var showSecret = false
-    @State private var chatScope: IMChatScope = .directAndGroupMention
 
     @State private var isTesting = false
     @State private var testFeedback: TestFeedback?
@@ -133,21 +131,6 @@ struct BotIMSectionView: View {
             }
 
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                HStack(spacing: DS.Spacing.md) {
-                    Text(L("区域", "Region"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: DS.Spacing.xs)
-                    Picker("", selection: $domain) {
-                        ForEach(FeishuDomain.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
-                }
-
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     Text("App ID")
                         .font(.caption)
@@ -183,21 +166,6 @@ struct BotIMSectionView: View {
                         .help(showSecret ? L("隐藏 Secret", "Hide Secret") : L("显示 Secret", "Show Secret"))
                     }
                 }
-            }
-
-            HStack(spacing: DS.Spacing.md) {
-                Text(L("触发范围", "Trigger"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: DS.Spacing.xs)
-                Picker("", selection: $chatScope) {
-                    ForEach(IMChatScope.allCases) { scope in
-                        Text(scope.displayName).tag(scope)
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
             }
 
             if let feedback = testFeedback {
@@ -247,14 +215,6 @@ struct BotIMSectionView: View {
                 .tint(BrandTheme.accent)
                 .disabled(!draftFeishuConfig.isConfigured)
             }
-
-            Text(L(
-                "在飞书开放平台开启「机器人」能力，事件订阅选「使用长连接接收事件」并订阅 im.message.receive_v1。",
-                "Enable Bot capability in Feishu Open Platform, choose Long Connection for events, and subscribe to im.message.receive_v1."
-            ))
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
-            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(DS.Spacing.lg)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
@@ -264,7 +224,7 @@ struct BotIMSectionView: View {
         FeishuChannelConfig(
             appId: appId.trimmingCharacters(in: .whitespacesAndNewlines),
             appSecret: appSecret.trimmingCharacters(in: .whitespacesAndNewlines),
-            domain: domain
+            domain: .feishu
         )
     }
 
@@ -274,7 +234,7 @@ struct BotIMSectionView: View {
             kind: .feishu,
             enabled: enabled,
             policy: IMChannelPolicy(
-                chatScope: chatScope,
+                chatScope: .directAndGroupMention,
                 showInDesktopTranscript: true,
                 receiveImages: true
             ),
@@ -285,11 +245,9 @@ struct BotIMSectionView: View {
     private func loadFromSaved() {
         let saved = savedChannel
         enabled = saved?.enabled ?? true
-        domain = saved?.feishu?.domain ?? .feishu
         appId = saved?.feishu?.appId ?? ""
         appSecret = saved?.feishu?.appSecret ?? ""
         showSecret = false
-        chatScope = saved?.policy.chatScope ?? .directAndGroupMention
         testFeedback = nil
     }
 
