@@ -251,3 +251,14 @@ extension DispatchTask {
         )
     }
 }
+
+extension Array where Element == DispatchTask {
+    /// 把后台追加步骤后的结果合并进内存列表：只更新 steps，不整条替换，
+    /// 避免晚到的结果覆盖期间其他进程写入并已刷新的回复等字段。返回是否有改动
+    @discardableResult
+    public mutating func mergeSteps(from updated: DispatchTask) -> Bool {
+        guard let index = firstIndex(where: { $0.id == updated.id }), self[index].steps != updated.steps else { return false }
+        self[index].steps = updated.steps
+        return true
+    }
+}

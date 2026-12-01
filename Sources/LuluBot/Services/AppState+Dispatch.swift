@@ -345,11 +345,23 @@ extension AppState {
         if botStatuses[botId]?.state == .working, let command = botStatuses[botId]?.foregroundCommand {
             texts.append(L("运行 \(command)", "Running \(command)"))
         }
-        for text in texts where text != task.steps.last?.text {
-            _ = try? store.appendStep(toTask: task.id, text: text)
+        let newTexts = texts.filter { $0 != task.steps.last?.text }
+        guard !newTexts.isEmpty else { return }
+        // 写入要在跨进程锁内全量读写 tasks.json（数百条时约 20ms），放到后台串行执行；
+        // 主线程只合并返回的 steps，不再全量解码刷新
+        let store = store, taskId = task.id
+        Self.stepWriteQueue.async { [weak self] in
+            var latest: DispatchTask?
+            for text in newTexts {
+                if let updated = try? store.appendStep(toTask: taskId, text: text) { latest = updated }
+            }
+            guard let latest else { return }
+            Task { @MainActor [weak self] in self?.applyStepsUpdate(latest) }
         }
-        if !texts.isEmpty { reloadTasksFromStore() }
     }
+
+    /// 过程步骤写入队列（串行，保证同一任务的步骤按上报顺序落盘）
+    private static let stepWriteQueue = DispatchQueue(label: "com.maskzh.LuluBot.stepWrite", qos: .utility)
 
     /// 结束任务的公共收尾：原子更新记录、取消确认期复查、刷新列表与状态点
     @discardableResult
