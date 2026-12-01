@@ -6,7 +6,9 @@ extension Notification.Name {
     static let debugLoadAllTurns = Notification.Name("LuluBotDebugLoadAllTurns")
 }
 
-/// 调试验收：在窗口里找到对话滚动视图，用 CADisplayLink 逐帧匀速滚动（先到顶再回底），统计帧间隔与掉帧，
+/// 调试验收：在窗口里找到对话滚动视图，用 CADisplayLink 逐帧匀速滚动（先到顶再回底），统计帧间隔与掉帧；
+/// wheel 模式逐帧投递带阶段的连续滚轮事件（同触控板），会触发 onScrollPhaseChange 与悬停更新，
+
 /// 结果写到 LULUBOT_SNAPSHOT_DIR/scroll-<tag>.json。仅 LULUBOT_DEBUG_UI=1 时可触发
 @MainActor
 final class ScrollBenchmark: NSObject {
@@ -21,6 +23,12 @@ final class ScrollBenchmark: NSObject {
 
     private let scrollView: NSScrollView
     private let tag: String
+    /// 是否用滚轮事件驱动（否则直接移动 clip view）
+    private let usesWheel: Bool
+    /// 当前这一程是否已发出 began 阶段
+    private var legBegan = false
+    /// 测量前的窗口层级：窗口被其他 App 遮挡时 CADisplayLink 会暂停，测量期间临时置顶
+    private var originalLevel: NSWindow.Level = .normal
     private var link: CADisplayLink?
     private var lastTimestamp: CFTimeInterval = 0
     private var legStart: CFTimeInterval = 0
@@ -31,15 +39,16 @@ final class ScrollBenchmark: NSObject {
     /// 指针停在窗口内的帧数（悬停命中测试会随内容滚过指针而触发，是结果波动的主要来源）
     private var pointerInsideFrames = 0
 
-    private init(scrollView: NSScrollView, tag: String) {
+    private init(scrollView: NSScrollView, tag: String, usesWheel: Bool) {
         self.scrollView = scrollView
         self.tag = tag
+        self.usesWheel = usesWheel
     }
 
-    static func run(in window: NSWindow?, tag: String) {
+    static func run(in window: NSWindow?, tag: String, usesWheel: Bool = false) {
         guard current == nil, let root = window?.contentView,
               let target = tallestScrollView(in: root) else { return }
-        let bench = ScrollBenchmark(scrollView: target, tag: tag)
+        let bench = ScrollBenchmark(scrollView: target, tag: tag, usesWheel: usesWheel)
         current = bench
         bench.start()
     }
@@ -109,6 +118,11 @@ final class ScrollBenchmark: NSObject {
     }
 
     private func start() {
+        if let window = scrollView.window {
+            originalLevel = window.level
+            window.level = .floating
+            window.orderFrontRegardless()
+        }
         let link = scrollView.displayLink(target: self, selector: #selector(step(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -134,12 +148,24 @@ final class ScrollBenchmark: NSObject {
         let flipped = scrollView.documentView?.isFlipped ?? true
         var y = clip.bounds.origin.y
         let delta = Self.speed * CGFloat(dt) * (goingUp == flipped ? -1 : 1)
-        y = min(max(0, y + delta), maxY)
-        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
-        scrollView.reflectScrolledClipView(clip)
+        if usesWheel {
+            // 滚轮正值向文档顶部滚动
+            sendWheel(deltaY: Int32(goingUp ? Self.speed * CGFloat(dt) : -Self.speed * CGFloat(dt)), phase: legBegan ? .changed : .began)
+            legBegan = true
+            y = clip.bounds.origin.y
+        } else {
+            y = min(max(0, y + delta), maxY)
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+            scrollView.reflectScrolledClipView(clip)
+        }
 
-        let reachedEnd = goingUp ? (flipped ? y <= 0 : y >= maxY) : (flipped ? y >= maxY : y <= 0)
+        // 滚轮模式下内容可以略微越界回弹，按 1pt 容差判断到头
+        let reachedEnd = goingUp ? (flipped ? y <= 1 : y >= maxY - 1) : (flipped ? y >= maxY - 1 : y <= 1)
         if reachedEnd || now - legStart > Self.maxLegSeconds {
+            if usesWheel {
+                sendWheel(deltaY: 0, phase: .ended)
+                legBegan = false
+            }
             if goingUp {
                 goingUp = false
                 legStart = now
@@ -163,9 +189,18 @@ final class ScrollBenchmark: NSObject {
             + Double(info.user_time.microseconds + info.system_time.microseconds) / 1_000_000
     }
 
+    private func sendWheel(deltaY: Int32, phase: CGScrollPhase) {
+        guard let cgEvent = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: deltaY, wheel2: 0, wheel3: 0) else { return }
+        cgEvent.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        guard let event = NSEvent(cgEvent: cgEvent) else { return }
+        scrollView.scrollWheel(with: event)
+    }
+
     private func finish(documentHeight: CGFloat) {
         link?.invalidate()
         link = nil
+        scrollView.window?.level = originalLevel
         Self.current = nil
         let expected = expectedIntervals.sorted()[expectedIntervals.count / 2]
         let hitches = intervals.filter { $0 > expected * Self.hitchFactor }
