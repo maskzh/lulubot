@@ -190,6 +190,16 @@ public struct TranscriptScrollEngine: Sendable {
         }
     }
 
+    /// 用户主动触发滚动（如滚轮/触控板）时立即结束程序自动跟随，避免动画把用户拉回
+    public mutating func interruptByUserScroll() {
+        switch mode {
+        case .idle:
+            return
+        case .followingBottom, .followingReply:
+            mode = .idle
+        }
+    }
+
     /// 跟随窗口到期后结束自动跟踪；若停留在长回复顶部（远离底部），同步标记为远离底部阅读态
     public mutating func endFollowWindow() {
         switch mode {
@@ -203,6 +213,99 @@ public struct TranscriptScrollEngine: Sendable {
                 isUserReadingHistory = true
             }
         }
+    }
+}
+
+/// 滚动视图的几何输入参数（纯值类型，便于精确计算目标 origin 并做单元测试）
+public struct ScrollViewportMetrics: Equatable, Sendable {
+    public let documentHeight: CGFloat
+    public let clipHeight: CGFloat
+    public let insetTop: CGFloat
+    public let insetBottom: CGFloat
+    public let isFlipped: Bool
+
+    public init(
+        documentHeight: CGFloat,
+        clipHeight: CGFloat,
+        insetTop: CGFloat = 0,
+        insetBottom: CGFloat = 0,
+        isFlipped: Bool = true
+    ) {
+        self.documentHeight = documentHeight
+        self.clipHeight = clipHeight
+        self.insetTop = insetTop
+        self.insetBottom = insetBottom
+        self.isFlipped = isFlipped
+    }
+}
+
+/// 原生 NSScrollView 坐标计算与动画去重辅助逻辑（零 AppKit 依赖）
+public enum TranscriptScrollGeometry {
+    /// 判定“已在目标位置”或“正在向同一目标滚动”的坐标容差（pt）
+    public static let defaultTargetTolerance: CGFloat = 1
+
+    /// 计算合法的 clipView bounds.origin.y 范围（自动兼容翻转与非翻转坐标系及上下安全区）
+    public static func originRange(for metrics: ScrollViewportMetrics) -> ClosedRange<CGFloat>? {
+        guard metrics.documentHeight.isFinite, metrics.documentHeight >= 0,
+              metrics.clipHeight.isFinite, metrics.clipHeight > 0,
+              metrics.insetTop.isFinite, metrics.insetBottom.isFinite else {
+            return nil
+        }
+        if metrics.isFlipped {
+            let minY = -metrics.insetTop
+            let maxY = max(minY, metrics.documentHeight - metrics.clipHeight + metrics.insetBottom)
+            return minY...maxY
+        } else {
+            let minY = -metrics.insetBottom
+            let maxY = max(minY, metrics.documentHeight - metrics.clipHeight + metrics.insetTop)
+            return minY...maxY
+        }
+    }
+
+    /// 将任意纵坐标夹紧在合法滚动范围内
+    public static func clampOriginY(_ y: CGFloat, for metrics: ScrollViewportMetrics) -> CGFloat? {
+        guard y.isFinite, let range = originRange(for: metrics) else { return nil }
+        return min(max(y, range.lowerBound), range.upperBound)
+    }
+
+    /// 计算滚到底部时的目标 bounds.origin.y（含 bottom inset 与短内容夹紧）
+    public static func bottomOriginY(for metrics: ScrollViewportMetrics) -> CGFloat? {
+        guard let range = originRange(for: metrics) else { return nil }
+        return metrics.isFlipped ? range.upperBound : range.lowerBound
+    }
+
+    /// 计算将指定行顶部对齐视口顶部安全区下沿时的目标 bounds.origin.y（含 top inset 与边界夹紧）
+    public static func rowTopOriginY(
+        rowMinY: CGFloat,
+        rowMaxY: CGFloat,
+        metrics: ScrollViewportMetrics
+    ) -> CGFloat? {
+        guard rowMinY.isFinite, rowMaxY.isFinite, let range = originRange(for: metrics) else {
+            return nil
+        }
+        let rawY: CGFloat
+        if metrics.isFlipped {
+            rawY = rowMinY - metrics.insetTop
+        } else {
+            rawY = rowMaxY - (metrics.clipHeight - metrics.insetTop)
+        }
+        return min(max(rawY, range.lowerBound), range.upperBound)
+    }
+
+    /// 判断是否应跳过本次平滑滚动动画：
+    /// - 若已有进行中的动画且目标一致（误差在容差内），跳过以避免跟随窗口内反复重置动画导致抖动；
+    /// - 若当前无动画且已停在目标位置（误差在容差内），跳过无意义动画。
+    public static func shouldSkipAnimation(
+        currentY: CGFloat,
+        targetY: CGFloat,
+        activeTargetY: CGFloat?,
+        tolerance: CGFloat = defaultTargetTolerance
+    ) -> Bool {
+        guard currentY.isFinite, targetY.isFinite, tolerance >= 0 else { return false }
+        if let activeTargetY, activeTargetY.isFinite {
+            return abs(activeTargetY - targetY) <= tolerance
+        }
+        return abs(currentY - targetY) <= tolerance
     }
 }
 

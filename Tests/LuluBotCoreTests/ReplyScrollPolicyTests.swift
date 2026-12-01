@@ -284,3 +284,107 @@ struct ReplyArrivalTrackerTests {
         #expect(tracker.publishIfReady(pendingItemIds: []) == "r-t1")
     }
 }
+
+@Suite("原生平滑滚动坐标与防抖计算")
+struct TranscriptScrollGeometryTests {
+    @Test("翻转坐标系下滚到底部正确计入 bottom inset 并在内容不足一屏时夹紧到顶部")
+    func bottomOriginFlipped() {
+        let normal = ScrollViewportMetrics(
+            documentHeight: 2000,
+            clipHeight: 600,
+            insetTop: 64,
+            insetBottom: 80,
+            isFlipped: true
+        )
+        // maxY = 2000 - 600 + 80 = 1480
+        #expect(TranscriptScrollGeometry.bottomOriginY(for: normal) == 1480)
+        #expect(TranscriptScrollGeometry.originRange(for: normal) == (-64)...1480)
+
+        // 短内容（高度 300 < 净可视高度 456）应夹紧在 minY = -insetTop
+        let short = ScrollViewportMetrics(
+            documentHeight: 300,
+            clipHeight: 600,
+            insetTop: 64,
+            insetBottom: 80,
+            isFlipped: true
+        )
+        #expect(TranscriptScrollGeometry.bottomOriginY(for: short) == -64)
+        #expect(TranscriptScrollGeometry.originRange(for: short) == (-64)...(-64))
+    }
+
+    @Test("翻转坐标系下滚到回复首行顶部正确避开 top inset 并夹紧边界")
+    func rowTopOriginFlipped() {
+        let metrics = ScrollViewportMetrics(
+            documentHeight: 2000,
+            clipHeight: 600,
+            insetTop: 64,
+            insetBottom: 80,
+            isFlipped: true
+        )
+        // 中间行：rowMinY 900 -> 900 - 64 = 836
+        #expect(TranscriptScrollGeometry.rowTopOriginY(rowMinY: 900, rowMaxY: 1100, metrics: metrics) == 836)
+        // 最顶行：rowMinY 0 -> -64（贴顶部安全区下沿）
+        #expect(TranscriptScrollGeometry.rowTopOriginY(rowMinY: 0, rowMaxY: 80, metrics: metrics) == -64)
+        // 靠底短回复：rowMinY 1800 -> raw 1736 超过 maxY 1480，夹紧到 1480
+        #expect(TranscriptScrollGeometry.rowTopOriginY(rowMinY: 1800, rowMaxY: 1950, metrics: metrics) == 1480)
+    }
+
+    @Test("非翻转坐标系下滚到底部与行顶部对称正确")
+    func nonFlippedGeometry() {
+        let metrics = ScrollViewportMetrics(
+            documentHeight: 2000,
+            clipHeight: 600,
+            insetTop: 64,
+            insetBottom: 80,
+            isFlipped: false
+        )
+        // 非翻转：底部为 minY = -insetBottom = -80，顶部为 maxY = 2000 - 600 + 64 = 1464
+        #expect(TranscriptScrollGeometry.originRange(for: metrics) == (-80)...1464)
+        #expect(TranscriptScrollGeometry.bottomOriginY(for: metrics) == -80)
+        // 行顶 rowMaxY = 1200 -> 1200 - (600 - 64) = 664
+        #expect(TranscriptScrollGeometry.rowTopOriginY(rowMinY: 1000, rowMaxY: 1200, metrics: metrics) == 664)
+    }
+
+    @Test("异常几何输入安全返回 nil")
+    func invalidMetricsReturnNil() {
+        let zeroClip = ScrollViewportMetrics(documentHeight: 1000, clipHeight: 0)
+        #expect(TranscriptScrollGeometry.originRange(for: zeroClip) == nil)
+        #expect(TranscriptScrollGeometry.bottomOriginY(for: zeroClip) == nil)
+
+        let nanDoc = ScrollViewportMetrics(documentHeight: .nan, clipHeight: 600)
+        #expect(TranscriptScrollGeometry.originRange(for: nanDoc) == nil)
+
+        let valid = ScrollViewportMetrics(documentHeight: 1000, clipHeight: 600)
+        #expect(TranscriptScrollGeometry.rowTopOriginY(rowMinY: .infinity, rowMaxY: 100, metrics: valid) == nil)
+        #expect(TranscriptScrollGeometry.clampOriginY(.nan, for: valid) == nil)
+    }
+
+    @Test("平滑滚动目标去重避免跟随窗口重复重置抖动")
+    func skipAnimationDeduplication() {
+        // 静止且已在目标位置（容差内）-> 跳过
+        #expect(TranscriptScrollGeometry.shouldSkipAnimation(currentY: 500, targetY: 500.6, activeTargetY: nil))
+        // 静止但距目标较远 -> 执行动画
+        #expect(!TranscriptScrollGeometry.shouldSkipAnimation(currentY: 500, targetY: 620, activeTargetY: nil))
+        // 正在向 800 滚动，跟随窗口再次算出 800.4 -> 跳过不重置
+        #expect(TranscriptScrollGeometry.shouldSkipAnimation(currentY: 520, targetY: 800.4, activeTargetY: 800))
+        // 正在向 800 滚动，但新内容撑高导致目标变为 920 -> 不跳过，平滑重定向
+        #expect(!TranscriptScrollGeometry.shouldSkipAnimation(currentY: 520, targetY: 920, activeTargetY: 800))
+    }
+
+    @Test("用户主动滚动打断程序自动跟随模式")
+    func userScrollInterruptsFollowingModes() {
+        var engine = TranscriptScrollEngine()
+        engine.updateContainerHeight(600)
+        engine.markAppeared()
+
+        _ = engine.beginFollowingBottom()
+        #expect(engine.mode == .followingBottom)
+        engine.interruptByUserScroll()
+        #expect(engine.mode == .idle)
+
+        let began = engine.beginArrivedReply("r-1")
+        #expect(began)
+        engine.interruptByUserScroll()
+        #expect(engine.mode == .idle)
+    }
+}

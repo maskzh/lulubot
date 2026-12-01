@@ -60,11 +60,27 @@ private final class TranscriptScrollController {
     private static let maxCachedRowHeights = 512
 
     private var engine = TranscriptScrollEngine()
+    private let smoothScroller = TranscriptSmoothScroller()
     private var rowHeights: [String: CGFloat] = [:]
     private var activeReplyRowIds: [String] = []
+    private var rowLocationProvider: ((String) -> TranscriptTableRowLocation?)?
     private var scheduledBottomScroll = false
     private var scheduledReplyResolve = false
     private var expireTask: Task<Void, Never>?
+
+    init() {
+        smoothScroller.onUserScrollBegan = { [weak self] in
+            guard let self else { return }
+            self.expireTask?.cancel()
+            self.expireTask = nil
+            self.activeReplyRowIds = []
+            self.engine.interruptByUserScroll()
+        }
+    }
+
+    func attachScrollView(_ scrollView: NSScrollView) {
+        smoothScroller.attach(scrollView)
+    }
 
     func handleAppear(proxy: ScrollViewProxy, bottomAnchorId: String) {
         guard !engine.hasAppeared else { return }
@@ -133,12 +149,14 @@ private final class TranscriptScrollController {
     func handleArrivedReply(
         _ replyId: String,
         rowIds: [String],
+        rowLocationProvider: @escaping (String) -> TranscriptTableRowLocation?,
         scrollAway: ScrollAwayState,
         proxy: ScrollViewProxy,
         bottomAnchorId: String
     ) {
         guard engine.beginArrivedReply(replyId), !rowIds.isEmpty else { return }
         activeReplyRowIds = rowIds
+        self.rowLocationProvider = rowLocationProvider
         restartFollowWindow(scrollAway: scrollAway)
         scheduleReplyResolve(replyId: replyId, proxy: proxy, bottomAnchorId: bottomAnchorId)
     }
@@ -185,12 +203,17 @@ private final class TranscriptScrollController {
         case .none:
             return
         case .toBottom(let animated):
-            let scroll = { proxy.scrollTo(bottomAnchorId, anchor: .bottom) }
-            if animated { withAnimation(DS.Motion.standard, scroll) } else { scroll() }
+            if smoothScroller.scrollToBottom(animated: animated) {
+                return
+            }
+            proxy.scrollTo(bottomAnchorId, anchor: .bottom)
         case .toReplyTop(_, let animated):
             guard let firstRowId = activeReplyRowIds.first else { return }
-            let scroll = { proxy.scrollTo(firstRowId, anchor: .top) }
-            if animated { withAnimation(DS.Motion.standard, scroll) } else { scroll() }
+            if let location = rowLocationProvider?(firstRowId),
+               smoothScroller.scrollToRowTop(location: location, animated: animated) {
+                return
+            }
+            proxy.scrollTo(firstRowId, anchor: .top)
         }
     }
 }
@@ -318,6 +341,9 @@ private struct ChatTranscriptBody: View {
 
                     Color.clear
                         .frame(height: 1)
+                        .background {
+                            TranscriptScrollViewFinder { scrollController.attachScrollView($0) }
+                        }
                         .id(Self.bottomAnchorId)
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
@@ -325,6 +351,9 @@ private struct ChatTranscriptBody: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .background {
+                    TranscriptScrollViewFinder { scrollController.attachScrollView($0) }
+                }
                 .environment(\.defaultMinListRowHeight, 1)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -375,6 +404,9 @@ private struct ChatTranscriptBody: View {
                     scrollController.handleArrivedReply(
                         replyId,
                         rowIds: rowIds,
+                        rowLocationProvider: { targetRowId in
+                            tableRowLocation(for: targetRowId)
+                        },
                         scrollAway: scrollAway,
                         proxy: proxy,
                         bottomAnchorId: Self.bottomAnchorId
@@ -391,6 +423,19 @@ private struct ChatTranscriptBody: View {
                 }
             }
         }
+    }
+
+    /// 计算指定 displayRow 在底层 NSTableView 中的精确行号与预期总行数
+    private func tableRowLocation(for rowId: String) -> TranscriptTableRowLocation? {
+        let loadMoreOffset = model.hiddenCount > 0 ? 1 : 0
+        guard let displayIndex = model.displayRows.firstIndex(where: { $0.id == rowId }) else {
+            return nil
+        }
+        let trailingStatusCount = (model.pendingStartDate != nil || !state.subagents(for: bot).isEmpty) ? 1 : 0
+        return TranscriptTableRowLocation(
+            rowIndex: loadMoreOffset + displayIndex,
+            expectedTotalRows: loadMoreOffset + model.displayRows.count + trailingStatusCount + 1
+        )
     }
 
     private func rowContainer<Content: View>(
