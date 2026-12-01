@@ -132,27 +132,6 @@ public enum MarkdownDocument {
         return result
     }
 
-    /// 裸网址识别（swift-markdown 未启用 cmark-gfm 的 autolink 扩展）
-    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-    /// 与 GFM autolink 一致，只识别 http(s):// 与 www. 开头的网址
-    private static func appendAutolinked(_ string: String, styled: (String, InlinePresentationIntent) -> AttributedString, to result: inout AttributedString) {
-        let ns = string as NSString
-        var cursor = 0
-        for match in linkDetector?.matches(in: string, range: NSRange(location: 0, length: ns.length)) ?? [] {
-            let raw = ns.substring(with: match.range)
-            let lower = raw.lowercased()
-            guard lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("www."),
-                  let url = match.url else { continue }
-            result += styled(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor)), [])
-            var piece = styled(raw, [])
-            piece.link = url
-            result += piece
-            cursor = match.range.location + match.range.length
-        }
-        result += styled(ns.substring(from: cursor), [])
-    }
-
     private static func append(_ markup: any InlineMarkup, intent: InlinePresentationIntent, link: URL?, to result: inout AttributedString) {
         func styled(_ text: String, _ extra: InlinePresentationIntent = []) -> AttributedString {
             var piece = AttributedString(text)
@@ -169,12 +148,18 @@ public enum MarkdownDocument {
         switch markup {
         case let text as Text:
             if link == nil {
-                appendAutolinked(text.string, styled: styled, to: &result)
+                result += TextEntityDetector.annotate(text.string) { piece in
+                    if !intent.isEmpty { piece.inlinePresentationIntent = intent }
+                }
             } else {
                 result += styled(text.string)
             }
         case let code as InlineCode:
-            result += styled(code.code, .code)
+            var piece = styled(code.code, .code)
+            if link == nil, let detectedURL = TextEntityDetector.detectStandaloneURL(in: code.code) {
+                piece.link = detectedURL
+            }
+            result += piece
         case is Emphasis:
             children(markup, .emphasized)
         case is Strong:
@@ -182,7 +167,7 @@ public enum MarkdownDocument {
         case is Strikethrough:
             children(markup, .strikethrough)
         case let linkNode as Link:
-            children(markup, link: linkNode.destination.flatMap(URL.init(string:)))
+            children(markup, link: linkNode.destination.flatMap(TextEntityDetector.normalizeLinkDestination))
         case let image as Image:
             // 段落中夹杂的图片保留 alt 文本并标记图片地址
             var piece = styled(image.plainText)

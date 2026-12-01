@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import LuluBotCore
 import Observation
+import SwiftUI
 
 /// 缓存回复文本的媒体引用提取结果（由后台预编译管线填充，视图热路径零正则与磁盘 I/O）
 @MainActor
@@ -19,6 +20,22 @@ private enum ReplyAttachmentCache {
     }
 }
 
+/// 缓存用户消息文本段的实体标注结果（由后台预编译管线填充，视图热路径零正则与 NSDataDetector）
+@MainActor
+private enum UserTextEntityCache {
+    /// 最多缓存的用户文本段数（与 MarkdownCache 一致）
+    private static let capacity = 512
+    private static var storage = BoundedCache<String, AttributedString>(capacity: capacity)
+
+    static func cachedAttributed(for text: String) -> AttributedString? {
+        storage[text]
+    }
+
+    static func store(_ attributed: AttributedString, for text: String) {
+        storage[text] = attributed
+    }
+}
+
 /// 单个时间线条目的后台预编译渲染载荷：主线程渲染热路径严格零磁盘 I/O、零正则、零 Markdown 解析
 private struct PreparedTranscriptItem: Identifiable, Equatable {
     let timelineItem: TranscriptTimelineItem
@@ -32,6 +49,8 @@ private struct PreparedTranscriptItem: Identifiable, Equatable {
     let reachableFilePaths: Set<String>
     /// 文件卡片副标题缓存（path -> "PDF · 1.2 MB"），避免在主线程调 attributesOfItem
     let fileSubtitles: [String: String]
+    /// 用户消息文本段的实体标注缓存（原文 -> 带链接样式的 AttributedString）
+    let userAttributedTexts: [String: AttributedString]
 
     var id: String { timelineItem.id }
 }
@@ -42,7 +61,7 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         case timeSeparator(date: Date, isFirst: Bool)
         case reset(date: Date)
         case botPill(senderBotId: String, isReply: Bool, text: String)
-        case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, reachableFilePaths: Set<String>)
+        case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
         case replyHeader(replyId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
         case replyBlock(replyId: String, block: MarkdownBlock, imagePixelSizes: [String: CGSize])
         case replyFallbackText(replyId: String, text: String)
@@ -190,7 +209,8 @@ final class BotConversationModel {
                         attachments: attachments,
                         imagePixelSizes: pixelSizes,
                         reachableFilePaths: Set(attachments.filter { $0.url.isFileURL }.map { $0.url.path }),
-                        fileSubtitles: subtitles
+                        fileSubtitles: subtitles,
+                        userAttributedTexts: [:]
                     ))
                     if !missingImages.isEmpty || !missingSubtitles.isEmpty {
                         pendingJobs.append(.mediaOnly(
@@ -208,7 +228,8 @@ final class BotConversationModel {
                         attachments: cachedAttachments ?? [],
                         imagePixelSizes: [:],
                         reachableFilePaths: [],
-                        fileSubtitles: [:]
+                        fileSubtitles: [:],
+                        userAttributedTexts: [:]
                     ))
                     pendingJobs.append(.fullReply(itemId: item.id, markdown: reply.text))
                 }
@@ -216,31 +237,47 @@ final class BotConversationModel {
             case .user(let task):
                 let filePaths = Self.localTokenPaths(in: task.segments)
                 let cachedReachable = MediaAssetCache.shared.cachedReachablePaths(from: filePaths)
+                let textFragments = task.senderBotId == nil
+                    ? Self.extractUserTextFragments(prompt: task.userFacingPrompt, segments: task.segments)
+                    : []
+                let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments)
                 immediateItems.append(PreparedTranscriptItem(
                     timelineItem: item,
                     markdownBlocks: [],
                     attachments: [],
                     imagePixelSizes: [:],
                     reachableFilePaths: cachedReachable.reachable,
-                    fileSubtitles: [:]
+                    fileSubtitles: [:],
+                    userAttributedTexts: cachedTexts
                 ))
-                if !cachedReachable.uncached.isEmpty {
-                    pendingJobs.append(.fileReachability(itemId: item.id, paths: cachedReachable.uncached))
+                if !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty {
+                    pendingJobs.append(.userMessage(
+                        itemId: item.id,
+                        paths: cachedReachable.uncached,
+                        textFragments: uncachedTexts
+                    ))
                 }
 
             case .followUp(_, let followUp):
                 let filePaths = Self.localTokenPaths(in: followUp.segments)
                 let cachedReachable = MediaAssetCache.shared.cachedReachablePaths(from: filePaths)
+                let textFragments = Self.extractUserTextFragments(prompt: followUp.userFacingPrompt, segments: followUp.segments)
+                let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments)
                 immediateItems.append(PreparedTranscriptItem(
                     timelineItem: item,
                     markdownBlocks: [],
                     attachments: [],
                     imagePixelSizes: [:],
                     reachableFilePaths: cachedReachable.reachable,
-                    fileSubtitles: [:]
+                    fileSubtitles: [:],
+                    userAttributedTexts: cachedTexts
                 ))
-                if !cachedReachable.uncached.isEmpty {
-                    pendingJobs.append(.fileReachability(itemId: item.id, paths: cachedReachable.uncached))
+                if !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty {
+                    pendingJobs.append(.userMessage(
+                        itemId: item.id,
+                        paths: cachedReachable.uncached,
+                        textFragments: uncachedTexts
+                    ))
                 }
 
             case .notice, .reset:
@@ -250,7 +287,8 @@ final class BotConversationModel {
                     attachments: [],
                     imagePixelSizes: [:],
                     reachableFilePaths: [],
-                    fileSubtitles: [:]
+                    fileSubtitles: [:],
+                    userAttributedTexts: [:]
                 ))
             }
         }
@@ -340,9 +378,13 @@ final class BotConversationModel {
             for (path, subtitle) in res.fileSubtitles {
                 MediaAssetCache.shared.storeFileSubtitle(subtitle, forPath: path)
             }
+            for (rawText, attributed) in res.userAttributedTexts {
+                UserTextEntityCache.store(attributed, for: rawText)
+            }
 
             let mergedSizes = item.imagePixelSizes.merging(res.imagePixelSizes) { _, new in new }
             let mergedSubtitles = item.fileSubtitles.merging(res.fileSubtitles) { _, new in new }
+            let mergedUserTexts = item.userAttributedTexts.merging(res.userAttributedTexts) { _, new in new }
             var mergedReachable = item.reachableFilePaths
             for (path, exists) in res.reachabilityUpdates {
                 if exists { mergedReachable.insert(path) } else { mergedReachable.remove(path) }
@@ -359,7 +401,8 @@ final class BotConversationModel {
                 attachments: res.attachments ?? item.attachments,
                 imagePixelSizes: mergedSizes,
                 reachableFilePaths: mergedReachable,
-                fileSubtitles: mergedSubtitles
+                fileSubtitles: mergedSubtitles,
+                userAttributedTexts: mergedUserTexts
             )
             if nextItem != item {
                 updated[index] = nextItem
@@ -425,7 +468,8 @@ final class BotConversationModel {
                             prompt: task.userFacingPrompt,
                             segments: task.segments,
                             date: task.createdAt,
-                            reachableFilePaths: item.reachableFilePaths
+                            reachableFilePaths: item.reachableFilePaths,
+                            attributedTexts: item.userAttributedTexts
                         ),
                         bottomPadding: entryBottom
                     ))
@@ -438,7 +482,8 @@ final class BotConversationModel {
                         prompt: followUp.userFacingPrompt,
                         segments: followUp.segments,
                         date: followUp.createdAt,
-                        reachableFilePaths: item.reachableFilePaths
+                        reachableFilePaths: item.reachableFilePaths,
+                        attributedTexts: item.userAttributedTexts
                     ),
                     bottomPadding: entryBottom
                 ))
@@ -532,16 +577,68 @@ final class BotConversationModel {
         }
     }
 
+    /// 提取用户气泡实际会渲染的纯文本片段，与 SentMessageContentView 的拆行规则严格一致
+    private static func extractUserTextFragments(prompt: String, segments: [MessageSegment]?) -> [String] {
+        let effective: [MessageSegment]
+        if let segments, segments.hasContent {
+            effective = segments
+        } else if !prompt.isEmpty {
+            effective = [.text(prompt)]
+        } else {
+            return []
+        }
+
+        if effective.inlineTokens.isEmpty {
+            let plain = effective.plainText
+            return plain.isEmpty ? [] : [plain]
+        }
+
+        var fragments: [String] = []
+        for segment in effective {
+            guard case .text(let s) = segment else { continue }
+            for part in s.split(separator: "\n", omittingEmptySubsequences: false) {
+                let trimmed = String(part).trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty {
+                    fragments.append(trimmed)
+                }
+            }
+        }
+        return fragments
+    }
+
+    /// 从内存缓存拆分已命中与待后台预编译的用户文本片段
+    private static func collectCachedUserTexts(from fragments: [String]) -> (cached: [String: AttributedString], uncached: [String]) {
+        var cached: [String: AttributedString] = [:]
+        var uncached: [String] = []
+        var seenUncached = Set<String>()
+        for text in fragments {
+            if let hit = UserTextEntityCache.cachedAttributed(for: text) {
+                cached[text] = hit
+            } else if seenUncached.insert(text).inserted {
+                uncached.append(text)
+            }
+        }
+        return (cached, uncached)
+    }
+
+    /// 后台预编译用户消息文本：识别链接与本地路径，在品牌底色上统一渲染为白色 + 下划线
+    nonisolated private static func annotateUserBubbleText(_ text: String) -> AttributedString {
+        TextEntityDetector.annotate(text, applyEntity: { _, piece in
+            piece.swiftUI.foregroundColor = BrandTheme.onAccent
+            piece.swiftUI.underlineStyle = .single
+        })
+    }
+
     // MARK: - 后台纯计算与 I/O
 
     private enum BackgroundPrepareJob: Sendable {
         case fullReply(itemId: String, markdown: String)
         case mediaOnly(itemId: String, markdown: String, imageURLs: [URL], fileURLs: [URL])
-        case fileReachability(itemId: String, paths: [String])
+        case userMessage(itemId: String, paths: [String], textFragments: [String])
 
         var itemId: String {
             switch self {
-            case .fullReply(let itemId, _), .mediaOnly(let itemId, _, _, _), .fileReachability(let itemId, _):
+            case .fullReply(let itemId, _), .mediaOnly(let itemId, _, _, _), .userMessage(let itemId, _, _):
                 return itemId
             }
         }
@@ -555,6 +652,7 @@ final class BotConversationModel {
         let imagePixelSizes: [String: CGSize]
         let reachabilityUpdates: [String: Bool]
         let fileSubtitles: [String: String]
+        let userAttributedTexts: [String: AttributedString]
     }
 
     nonisolated private static func executeBackgroundJobs(
@@ -587,7 +685,8 @@ final class BotConversationModel {
                     attachments: attachments,
                     imagePixelSizes: pixelSizes,
                     reachabilityUpdates: [:],
-                    fileSubtitles: subtitles
+                    fileSubtitles: subtitles,
+                    userAttributedTexts: [:]
                 )
 
             case .mediaOnly(let itemId, let markdown, let imageURLs, let fileURLs):
@@ -608,13 +707,18 @@ final class BotConversationModel {
                     attachments: nil,
                     imagePixelSizes: pixelSizes,
                     reachabilityUpdates: [:],
-                    fileSubtitles: subtitles
+                    fileSubtitles: subtitles,
+                    userAttributedTexts: [:]
                 )
 
-            case .fileReachability(let itemId, let paths):
+            case .userMessage(let itemId, let paths, let textFragments):
                 var updates: [String: Bool] = [:]
                 for path in Set(paths) {
                     updates[path] = FileManager.default.fileExists(atPath: path)
+                }
+                var attributed: [String: AttributedString] = [:]
+                for text in Set(textFragments) {
+                    attributed[text] = annotateUserBubbleText(text)
                 }
                 return BackgroundPrepareResult(
                     itemId: itemId,
@@ -623,7 +727,8 @@ final class BotConversationModel {
                     attachments: nil,
                     imagePixelSizes: [:],
                     reachabilityUpdates: updates,
-                    fileSubtitles: [:]
+                    fileSubtitles: [:],
+                    userAttributedTexts: attributed
                 )
             }
         }

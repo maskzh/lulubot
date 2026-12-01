@@ -11,6 +11,8 @@ struct UserMessageView: View, Equatable {
     var chatFontSize: ChatFontSize = .medium
     /// 后台预探测的本地文件可达性集合（nil 时回退内存缓存，body 热路径零 fileExists）
     var reachableFilePaths: Set<String>? = nil
+    /// 后台预编译的用户消息文本段实体标注缓存（原文 -> 带链接样式的 AttributedString）
+    var attributedTexts: [String: AttributedString] = [:]
     var onMissingFile: (String) -> Void = { _ in }
 
     static let bubbleRadius: CGFloat = DS.Radius.bubble
@@ -23,6 +25,7 @@ struct UserMessageView: View, Equatable {
             && lhs.language == rhs.language
             && lhs.chatFontSize == rhs.chatFontSize
             && lhs.reachableFilePaths == rhs.reachableFilePaths
+            && lhs.attributedTexts == rhs.attributedTexts
     }
 
     private var effectiveSegments: [MessageSegment] {
@@ -37,6 +40,7 @@ struct UserMessageView: View, Equatable {
                 segments: resolved,
                 chatFontSize: chatFontSize,
                 reachableFilePaths: reachableFilePaths,
+                attributedTexts: attributedTexts,
                 onMissingFile: onMissingFile
             )
                 .padding(.horizontal, 13)
@@ -60,6 +64,7 @@ private struct SentMessageContentView: View {
     let segments: [MessageSegment]
     let chatFontSize: ChatFontSize
     let reachableFilePaths: Set<String>?
+    let attributedTexts: [String: AttributedString]
     let onMissingFile: (String) -> Void
 
     private enum LineItem: Identifiable {
@@ -100,25 +105,33 @@ private struct SentMessageContentView: View {
         return result.filter { !$0.isEmpty }
     }
 
+    /// 优先使用后台预编译的带链接 AttributedString（品牌色底上白色 + 下划线），未命中缓存时回退纯文本
+    @ViewBuilder
+    private func textSegmentView(_ value: String) -> some View {
+        Group {
+            if let attributed = attributedTexts[value] {
+                Text(attributed)
+                    .tint(BrandTheme.onAccent)
+            } else {
+                Text(value)
+            }
+        }
+        .font(.system(size: chatFontSize.bodyPointSize))
+        .foregroundStyle(BrandTheme.onAccent)
+        .lineSpacing(3)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+    }
+
     var body: some View {
         let parsedLines = lines
         if segments.inlineTokens.isEmpty {
-            Text(segments.plainText)
-                .font(.system(size: chatFontSize.bodyPointSize))
-                .foregroundStyle(BrandTheme.onAccent)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            textSegmentView(segments.plainText)
         } else {
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                 ForEach(Array(parsedLines.enumerated()), id: \.offset) { _, items in
                     if items.count == 1, case .text(_, let value) = items[0] {
-                        Text(value)
-                            .font(.system(size: chatFontSize.bodyPointSize))
-                            .foregroundStyle(BrandTheme.onAccent)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
+                        textSegmentView(value)
                     } else {
                         FlowLayout(horizontalSpacing: 5, verticalSpacing: DS.Spacing.sm) {
                             ForEach(items) { item in
@@ -130,12 +143,7 @@ private struct SentMessageContentView: View {
                                         onMissingFile: onMissingFile
                                     )
                                 case .text(_, let value):
-                                    Text(value)
-                                        .font(.system(size: chatFontSize.bodyPointSize))
-                                        .foregroundStyle(BrandTheme.onAccent)
-                                        .lineSpacing(3)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .textSelection(.enabled)
+                                    textSegmentView(value)
                                 }
                             }
                         }
