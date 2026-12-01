@@ -43,57 +43,155 @@ struct ChatTranscriptView: View {
     }
 }
 
-/// 隔离「回到底部」按钮的可见状态，跨越 120pt 阈值时只动画该浮层按钮，List 本体零重算
+/// 隔离「回到底部」按钮的可见状态，跨越阈值时只动画该浮层按钮，List 本体零重算
 @MainActor
 @Observable
 private final class ScrollAwayState {
     var isAway = false
 }
 
-/// 收到回复时智能滚动所需的测量值：普通引用不参与渲染，读写不触发 List 重算
+/// 对话流统一滚动协调器：封装 `TranscriptScrollEngine`，统一管理首次定位、发送/重试（含 loading 异步高度落定）、
+/// 远离底部判定与新回复智能滚动，不参与视图渲染，读写零触发 List 重算
 @MainActor
-private final class ReplyScrollMeasure {
-    /// 聊天视口可读高度（扣除顶栏与输入框遮挡）
-    var viewportHeight: CGFloat = 0
-    /// 已实例化行的实测高度（rowId -> height），每次判定后清空
-    var rowHeights: [String: CGFloat] = [:]
-}
-
-/// 发送消息或重试后的滚底协调器：合并同帧触发并在新行（用户气泡与思考态）高度落定后补滚到底部，不触发 List 重算
-@MainActor
-private final class SendScrollState {
-    /// 发送后持续跟踪新行异步布局并补滚到底部的窗口时长
+private final class TranscriptScrollController {
+    /// 发送消息/新回复后跟踪异步行高布局落定的窗口时长
     private static let followWindow: Duration = .milliseconds(450)
+    /// 行高缓存上限，避免极长对话无限增长
+    private static let maxCachedRowHeights = 512
 
-    /// 当前是否处于发送后跟随底部窗口内
-    private(set) var isFollowing = false
-    /// 合并同一帧内 latestUserKey 与 pendingCount 触发的重复滚底调度
-    private var scheduledInitialScroll = false
+    private var engine = TranscriptScrollEngine()
+    private var rowHeights: [String: CGFloat] = [:]
+    private var activeReplyRowIds: [String] = []
+    private var scheduledBottomScroll = false
+    private var scheduledReplyResolve = false
     private var expireTask: Task<Void, Never>?
 
-    func beginFollowing(scroll: @escaping @MainActor () -> Void) {
-        isFollowing = true
-        expireTask?.cancel()
-        expireTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.followWindow)
-            guard !Task.isCancelled else { return }
-            self?.isFollowing = false
-        }
-        guard !scheduledInitialScroll else { return }
-        scheduledInitialScroll = true
+    func handleAppear(proxy: ScrollViewProxy, bottomAnchorId: String) {
+        guard !engine.hasAppeared else { return }
+        proxy.scrollTo(bottomAnchorId, anchor: .bottom)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.scheduledInitialScroll = false
-            guard self.isFollowing else { return }
-            scroll()
+            proxy.scrollTo(bottomAnchorId, anchor: .bottom)
+            self.engine.markAppeared()
         }
     }
 
-    func cancel() {
-        isFollowing = false
-        scheduledInitialScroll = false
+    func updateContainerHeight(_ height: CGFloat) {
+        engine.updateContainerHeight(height)
+    }
+
+    func updateRowHeight(
+        _ height: CGFloat,
+        for rowId: String,
+        replyId: String?,
+        proxy: ScrollViewProxy,
+        bottomAnchorId: String
+    ) {
+        if rowHeights.count >= Self.maxCachedRowHeights, rowHeights[rowId] == nil {
+            rowHeights.removeAll(keepingCapacity: true)
+        }
+        rowHeights[rowId] = height
+
+        guard let replyId,
+              case .followingReply(let activeId, _) = engine.mode,
+              activeId == replyId else { return }
+        scheduleReplyResolve(replyId: replyId, proxy: proxy, bottomAnchorId: bottomAnchorId)
+    }
+
+    func handleScrollGeometry(
+        _ snapshot: ScrollGeometrySnapshot,
+        scrollAway: ScrollAwayState,
+        proxy: ScrollViewProxy,
+        bottomAnchorId: String
+    ) {
+        let action = engine.handleScrollGeometry(snapshot)
+        syncScrollAway(scrollAway)
+        perform(action, proxy: proxy, bottomAnchorId: bottomAnchorId)
+    }
+
+    func beginFollowingBottom(
+        scrollAway: ScrollAwayState,
+        proxy: ScrollViewProxy,
+        bottomAnchorId: String
+    ) {
+        guard engine.hasAppeared else { return }
+        let action = engine.beginFollowingBottom()
+        activeReplyRowIds = []
+        syncScrollAway(scrollAway)
+        restartFollowWindow(scrollAway: scrollAway)
+
+        guard !scheduledBottomScroll else { return }
+        scheduledBottomScroll = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.scheduledBottomScroll = false
+            guard case .followingBottom = self.engine.mode else { return }
+            self.perform(action, proxy: proxy, bottomAnchorId: bottomAnchorId)
+        }
+    }
+
+    func handleArrivedReply(
+        _ replyId: String,
+        rowIds: [String],
+        scrollAway: ScrollAwayState,
+        proxy: ScrollViewProxy,
+        bottomAnchorId: String
+    ) {
+        guard engine.beginArrivedReply(replyId), !rowIds.isEmpty else { return }
+        activeReplyRowIds = rowIds
+        restartFollowWindow(scrollAway: scrollAway)
+        scheduleReplyResolve(replyId: replyId, proxy: proxy, bottomAnchorId: bottomAnchorId)
+    }
+
+    private func scheduleReplyResolve(
+        replyId: String,
+        proxy: ScrollViewProxy,
+        bottomAnchorId: String
+    ) {
+        guard !scheduledReplyResolve else { return }
+        scheduledReplyResolve = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.scheduledReplyResolve = false
+            let heights = self.activeReplyRowIds.map { self.rowHeights[$0] }
+            let action = self.engine.resolveReplyScroll(replyId: replyId, rowHeights: heights)
+            self.perform(action, proxy: proxy, bottomAnchorId: bottomAnchorId)
+        }
+    }
+
+    private func restartFollowWindow(scrollAway: ScrollAwayState) {
         expireTask?.cancel()
-        expireTask = nil
+        expireTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.followWindow)
+            guard !Task.isCancelled, let self else { return }
+            self.engine.endFollowWindow()
+            self.activeReplyRowIds = []
+            self.syncScrollAway(scrollAway)
+        }
+    }
+
+    private func syncScrollAway(_ scrollAway: ScrollAwayState) {
+        if scrollAway.isAway != engine.isAwayFromBottom {
+            scrollAway.isAway = engine.isAwayFromBottom
+        }
+    }
+
+    private func perform(
+        _ action: TranscriptScrollAction,
+        proxy: ScrollViewProxy,
+        bottomAnchorId: String
+    ) {
+        switch action {
+        case .none:
+            return
+        case .toBottom(let animated):
+            let scroll = { proxy.scrollTo(bottomAnchorId, anchor: .bottom) }
+            if animated { withAnimation(DS.Motion.standard, scroll) } else { scroll() }
+        case .toReplyTop(_, let animated):
+            guard let firstRowId = activeReplyRowIds.first else { return }
+            let scroll = { proxy.scrollTo(firstRowId, anchor: .top) }
+            if animated { withAnimation(DS.Motion.standard, scroll) } else { scroll() }
+        }
     }
 }
 
@@ -107,16 +205,12 @@ private struct ChatTranscriptBody: View {
     private static let emptyAvatarSize: CGFloat = 56
     /// 空对话页斑点装饰区域相对头像的倍数
     private static let spotsScale: CGFloat = 3
-    /// 距离底部超过该阈值时显示「回到底部」按钮
-    private static let jumpButtonThreshold: CGFloat = 120
     /// 底部锚点行 ID
     private static let bottomAnchorId = "chat-transcript-bottom"
 
     @State private var scrollAway = ScrollAwayState()
     @State private var hoverTracker = ReplyHoverTracker()
-    @State private var replyScrollMeasure = ReplyScrollMeasure()
-    @State private var sendScroll = SendScrollState()
-    @State private var hasAppeared = false
+    @State private var scrollController = TranscriptScrollController()
     /// 已展开「过程」折叠的回复 ID
     @State private var expandedProcessReplyIds: Set<String> = []
 
@@ -191,7 +285,13 @@ private struct ChatTranscriptBody: View {
                             )
                             .equatable()
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                replyScrollMeasure.rowHeights[row.id] = height
+                                scrollController.updateRowHeight(
+                                    height,
+                                    for: row.id,
+                                    replyId: row.kind.replyId,
+                                    proxy: proxy,
+                                    bottomAnchorId: Self.bottomAnchorId
+                                )
                             }
                         }
                         .id(row.id)
@@ -227,91 +327,68 @@ private struct ChatTranscriptBody: View {
                 .scrollContentBackground(.hidden)
                 .environment(\.defaultMinListRowHeight, 1)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    let overflow = geometry.contentSize.height - geometry.visibleRect.height
-                    guard overflow > 1 else { return false }
-                    return geometry.contentSize.height - geometry.visibleRect.maxY > Self.jumpButtonThreshold
-                } action: { _, away in
-                    guard hasAppeared, scrollAway.isAway != away else { return }
-                    scrollAway.isAway = away
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    scrollController.updateContainerHeight(height)
                 }
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
-                } action: { _, height in
-                    replyScrollMeasure.viewportHeight = height
-                }
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    geometry.contentSize.height
-                } action: { oldHeight, newHeight in
-                    // 发送消息后若思考态等新行晚一帧完成真实行高布局，补滚到最底部确保 loading 完整可见
-                    guard hasAppeared, sendScroll.isFollowing, newHeight > oldHeight else { return }
-                    withAnimation(DS.Motion.standard) {
-                        proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
-                    }
+                .onScrollGeometryChange(for: ScrollGeometrySnapshot.self) { geometry in
+                    ScrollGeometrySnapshot(
+                        contentHeight: geometry.contentSize.height,
+                        visibleMinY: geometry.visibleRect.minY,
+                        visibleMaxY: geometry.visibleRect.maxY,
+                        visibleHeight: geometry.visibleRect.height,
+                        scrollViewportHeight: geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+                    )
+                } action: { _, snapshot in
+                    scrollController.handleScrollGeometry(
+                        snapshot,
+                        scrollAway: scrollAway,
+                        proxy: proxy,
+                        bottomAnchorId: Self.bottomAnchorId
+                    )
                 }
                 .onAppear {
-                    if !hasAppeared {
-                        proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
-                        DispatchQueue.main.async {
-                            proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
-                            hasAppeared = true
-                        }
-                    }
+                    scrollController.handleAppear(proxy: proxy, bottomAnchorId: Self.bottomAnchorId)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .debugLoadAllTurns)) { _ in
                     model.loadAll()
                 }
                 .onChange(of: model.latestUserKey) { oldKey, newKey in
-                    guard hasAppeared, newKey != nil, oldKey != newKey else { return }
-                    sendScroll.beginFollowing {
-                        withAnimation(DS.Motion.standard) {
-                            proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
-                        }
-                    }
+                    guard newKey != nil, oldKey != newKey else { return }
+                    scrollController.beginFollowingBottom(
+                        scrollAway: scrollAway,
+                        proxy: proxy,
+                        bottomAnchorId: Self.bottomAnchorId
+                    )
                 }
                 .onChange(of: model.pendingCount) { oldCount, newCount in
                     // 仅在点击「重试」或新任务进入 pending 时滚底；收到回复由 arrivedReplyId 按高度智能滚动
-                    guard hasAppeared, newCount > oldCount else { return }
-                    sendScroll.beginFollowing {
-                        withAnimation(DS.Motion.standard) {
-                            proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
-                        }
-                    }
+                    guard newCount > oldCount else { return }
+                    scrollController.beginFollowingBottom(
+                        scrollAway: scrollAway,
+                        proxy: proxy,
+                        bottomAnchorId: Self.bottomAnchorId
+                    )
                 }
                 .onChange(of: model.arrivedReplyId) { _, replyId in
-                    // 收到回复时终止发送跟随，交由 ReplyScrollPolicy 判定；用户翻阅历史时不打扰
-                    sendScroll.cancel()
-                    guard hasAppeared, let replyId, !scrollAway.isAway else { return }
-                    DispatchQueue.main.async {
-                        scrollToArrivedReply(replyId, proxy: proxy)
-                    }
+                    guard let replyId else { return }
+                    let rowIds = model.displayRows.filter { $0.kind.replyId == replyId }.map(\.id)
+                    scrollController.handleArrivedReply(
+                        replyId,
+                        rowIds: rowIds,
+                        scrollAway: scrollAway,
+                        proxy: proxy,
+                        bottomAnchorId: Self.bottomAnchorId
+                    )
                 }
                 .overlay(alignment: .bottom) {
                     JumpToBottomOverlay(scrollAway: scrollAway) {
-                        withAnimation(DS.Motion.standard) {
-                            proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
-                        }
+                        scrollController.beginFollowingBottom(
+                            scrollAway: scrollAway,
+                            proxy: proxy,
+                            bottomAnchorId: Self.bottomAnchorId
+                        )
                     }
                 }
-            }
-        }
-    }
-
-    /// 回复不超过视口高度时滚到底部，否则让回复顶部对齐视口顶部
-    private func scrollToArrivedReply(_ replyId: String, proxy: ScrollViewProxy) {
-        let rowIds = model.displayRows.filter { $0.kind.replyId == replyId }.map(\.id)
-        let target = ReplyScrollPolicy.target(
-            rowHeights: rowIds.map { replyScrollMeasure.rowHeights[$0] },
-            viewportHeight: replyScrollMeasure.viewportHeight
-        )
-        replyScrollMeasure.rowHeights = [:]
-        guard let target, let firstRowId = rowIds.first else { return }
-        withAnimation(DS.Motion.standard) {
-            switch target {
-            case .bottom:
-                proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
-            case .replyTop:
-                proxy.scrollTo(firstRowId, anchor: .top)
             }
         }
     }

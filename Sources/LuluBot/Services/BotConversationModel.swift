@@ -51,6 +51,8 @@ private struct PreparedTranscriptItem: Identifiable, Equatable {
     let fileSubtitles: [String: String]
     /// 用户消息文本段的实体标注缓存（原文 -> 带链接样式的 AttributedString）
     let userAttributedTexts: [String: AttributedString]
+    /// 是否已完成全部后台预编译（未完成的占位项不可在后续刷新中被直接复用）
+    let isFullyPrepared: Bool
 
     var id: String { timelineItem.id }
 }
@@ -118,10 +120,8 @@ final class BotConversationModel {
     /// 新收到且已完成预编译的回复 ID（首次载入、加载更早消息不更新），用于驱动收到回复时的智能滚动
     private(set) var arrivedReplyId: String?
 
-    /// 时间线中最后一条回复的 ID
-    @ObservationIgnored private var latestReplyItemId: String?
-    /// 已收到、等待后台预编译完成后再发布的回复 ID
-    @ObservationIgnored private var awaitingReplyId: String?
+    /// 追踪新回复到达与后台预编译完成后的发布时机
+    @ObservationIgnored private var arrivalTracker = ReplyArrivalTracker()
 
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
@@ -132,9 +132,9 @@ final class BotConversationModel {
 
     /// 当该 Bot 的任务数组发生变化时更新（相同则直接跳过，零触发）
     func update(tasks nextTasks: [DispatchTask]) {
+        // 首次载入历史（即使为空）不算收到回复，标记已初始化后再检测后续到达
+        let detectsArrival = arrivalTracker.consumeDetectsArrival()
         guard tasks != nextTasks else { return }
-        // 首次载入历史不算收到回复
-        let detectsArrival = !tasks.isEmpty
         tasks = nextTasks
         rebuildPreparedItems(detectsArrival: detectsArrival)
     }
@@ -177,10 +177,7 @@ final class BotConversationModel {
 
         let timeline = TranscriptTimelineItem.build(for: displayed)
         let latestReplyId = timeline.last { $0.entry.isReply }?.id
-        if detectsArrival, let latestReplyId, latestReplyId != latestReplyItemId {
-            awaitingReplyId = latestReplyId
-        }
-        latestReplyItemId = latestReplyId
+        arrivalTracker.recordTimeline(latestReplyId: latestReplyId, detectsArrival: detectsArrival)
         let existingById = Dictionary(uniqueKeysWithValues: preparedItems.map { ($0.id, $0) })
 
         var immediateItems: [PreparedTranscriptItem] = []
@@ -188,8 +185,8 @@ final class BotConversationModel {
         var pendingJobs: [BackgroundPrepareJob] = []
 
         for item in timeline {
-            // 如果同一条目的时间线数据未变，且上次已经完整预编译，直接复用（零开销）
-            if let existing = existingById[item.id], existing.timelineItem == item {
+            // 仅当同一条目的时间线数据未变且上次已完整预编译时才直接复用（未完成的占位项必须继续走预编译）
+            if let existing = existingById[item.id], existing.isFullyPrepared, existing.timelineItem == item {
                 immediateItems.append(existing)
                 continue
             }
@@ -203,6 +200,7 @@ final class BotConversationModel {
                         blocks: blocks,
                         attachments: attachments
                     )
+                    let needsMediaJob = !missingImages.isEmpty || !missingSubtitles.isEmpty
                     immediateItems.append(PreparedTranscriptItem(
                         timelineItem: item,
                         markdownBlocks: blocks,
@@ -210,9 +208,10 @@ final class BotConversationModel {
                         imagePixelSizes: pixelSizes,
                         reachableFilePaths: Set(attachments.filter { $0.url.isFileURL }.map { $0.url.path }),
                         fileSubtitles: subtitles,
-                        userAttributedTexts: [:]
+                        userAttributedTexts: [:],
+                        isFullyPrepared: !needsMediaJob
                     ))
-                    if !missingImages.isEmpty || !missingSubtitles.isEmpty {
+                    if needsMediaJob {
                         pendingJobs.append(.mediaOnly(
                             itemId: item.id,
                             markdown: reply.text,
@@ -229,7 +228,8 @@ final class BotConversationModel {
                         imagePixelSizes: [:],
                         reachableFilePaths: [],
                         fileSubtitles: [:],
-                        userAttributedTexts: [:]
+                        userAttributedTexts: [:],
+                        isFullyPrepared: false
                     ))
                     pendingJobs.append(.fullReply(itemId: item.id, markdown: reply.text))
                 }
@@ -241,6 +241,7 @@ final class BotConversationModel {
                     ? Self.extractUserTextFragments(prompt: task.userFacingPrompt, segments: task.segments)
                     : []
                 let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments)
+                let needsUserJob = !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty
                 immediateItems.append(PreparedTranscriptItem(
                     timelineItem: item,
                     markdownBlocks: [],
@@ -248,9 +249,10 @@ final class BotConversationModel {
                     imagePixelSizes: [:],
                     reachableFilePaths: cachedReachable.reachable,
                     fileSubtitles: [:],
-                    userAttributedTexts: cachedTexts
+                    userAttributedTexts: cachedTexts,
+                    isFullyPrepared: !needsUserJob
                 ))
-                if !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty {
+                if needsUserJob {
                     pendingJobs.append(.userMessage(
                         itemId: item.id,
                         paths: cachedReachable.uncached,
@@ -263,6 +265,7 @@ final class BotConversationModel {
                 let cachedReachable = MediaAssetCache.shared.cachedReachablePaths(from: filePaths)
                 let textFragments = Self.extractUserTextFragments(prompt: followUp.userFacingPrompt, segments: followUp.segments)
                 let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments)
+                let needsFollowUpJob = !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty
                 immediateItems.append(PreparedTranscriptItem(
                     timelineItem: item,
                     markdownBlocks: [],
@@ -270,9 +273,10 @@ final class BotConversationModel {
                     imagePixelSizes: [:],
                     reachableFilePaths: cachedReachable.reachable,
                     fileSubtitles: [:],
-                    userAttributedTexts: cachedTexts
+                    userAttributedTexts: cachedTexts,
+                    isFullyPrepared: !needsFollowUpJob
                 ))
-                if !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty {
+                if needsFollowUpJob {
                     pendingJobs.append(.userMessage(
                         itemId: item.id,
                         paths: cachedReachable.uncached,
@@ -288,7 +292,8 @@ final class BotConversationModel {
                     imagePixelSizes: [:],
                     reachableFilePaths: [],
                     fileSubtitles: [:],
-                    userAttributedTexts: [:]
+                    userAttributedTexts: [:],
+                    isFullyPrepared: true
                 ))
             }
         }
@@ -402,7 +407,8 @@ final class BotConversationModel {
                 imagePixelSizes: mergedSizes,
                 reachableFilePaths: mergedReachable,
                 fileSubtitles: mergedSubtitles,
-                userAttributedTexts: mergedUserTexts
+                userAttributedTexts: mergedUserTexts,
+                isFullyPrepared: true
             )
             if nextItem != item {
                 updated[index] = nextItem
@@ -419,9 +425,9 @@ final class BotConversationModel {
 
     /// 新回复的后台预编译完成后才发布，避免按占位行测量高度误判
     private func publishArrivedReplyIfReady(pendingItemIds: Set<String>) {
-        guard let id = awaitingReplyId, !pendingItemIds.contains(id) else { return }
-        awaitingReplyId = nil
-        arrivedReplyId = id
+        if let id = arrivalTracker.publishIfReady(pendingItemIds: pendingItemIds) {
+            arrivedReplyId = id
+        }
     }
 
     /// 将预编译条目展平为细粒度行（保持与原排版像素级一致的间距）

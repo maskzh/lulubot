@@ -40,3 +40,247 @@ struct ReplyScrollPolicyTests {
         #expect(ReplyScrollPolicy.target(rowHeights: [.infinity], viewportHeight: 600) == nil)
     }
 }
+
+@Suite("对话流统一滚动状态机")
+struct TranscriptScrollEngineTests {
+    @Test("未滚动前使用容器高度兜底视口高度，优先使用滚动几何净高")
+    func viewportHeightFallbackOrder() {
+        var engine = TranscriptScrollEngine()
+        #expect(engine.effectiveViewportHeight == 0)
+
+        engine.updateContainerHeight(540)
+        #expect(engine.effectiveViewportHeight == 540)
+
+        engine.markAppeared()
+        // 滚动几何首帧 scrollViewportHeight 为 0 时回退 visibleHeight
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 800,
+            visibleMinY: 200,
+            visibleMaxY: 700,
+            visibleHeight: 500,
+            scrollViewportHeight: 0
+        ))
+        #expect(engine.effectiveViewportHeight == 500)
+
+        // 精准扣除内边距后的 scrollViewportHeight > 0 时优先采用
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 800,
+            visibleMinY: 200,
+            visibleMaxY: 700,
+            visibleHeight: 500,
+            scrollViewportHeight: 460
+        ))
+        #expect(engine.effectiveViewportHeight == 460)
+    }
+
+    @Test("冷缓存占位或新内容撑高底部时不会误判为用户翻看历史")
+    func contentGrowthDoesNotMarkReadingHistory() {
+        var engine = TranscriptScrollEngine()
+        engine.updateContainerHeight(600)
+        engine.markAppeared()
+
+        // 初始贴底
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1000,
+            visibleMinY: 400,
+            visibleMaxY: 1000,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(!engine.isAwayFromBottom)
+        #expect(!engine.isUserReadingHistory)
+
+        // 冷缓存占位把内容撑高 400pt，用户未向上滚动（visibleMinY 不变）
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1400,
+            visibleMinY: 400,
+            visibleMaxY: 1000,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(engine.isAwayFromBottom)
+        #expect(!engine.isUserReadingHistory)
+
+        // 随后再次触发无关布局回调（内容高度未再变化），依然不应误判翻看历史
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1400,
+            visibleMinY: 400,
+            visibleMaxY: 1000,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(!engine.isUserReadingHistory)
+
+        // 新回复预编译完成到达，应正常进入回复跟踪并滚到回复顶部
+        let began = engine.beginArrivedReply("r-1")
+        #expect(began)
+        let action = engine.resolveReplyScroll(replyId: "r-1", rowHeights: [320, 400])
+        #expect(action == .toReplyTop(replyId: "r-1", animated: true))
+    }
+
+    @Test("用户主动向上滚动翻看历史时不打扰，发消息后重置并跟随 loading 补滚")
+    func userReadingHistoryAndSendFollowBottom() {
+        var engine = TranscriptScrollEngine()
+        engine.updateContainerHeight(600)
+        engine.markAppeared()
+
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1500,
+            visibleMinY: 900,
+            visibleMaxY: 1500,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        // 用户向上滚动 300pt
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1500,
+            visibleMinY: 600,
+            visibleMaxY: 1200,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(engine.isAwayFromBottom)
+        #expect(engine.isUserReadingHistory)
+        // 翻看历史期间收到回复不滚动
+        let ignoredWhileReading = engine.beginArrivedReply("r-1")
+        #expect(!ignoredWhileReading)
+
+        // 用户发送新消息：立刻重置翻看历史并滚底
+        let sendAction = engine.beginFollowingBottom()
+        #expect(sendAction == .toBottom(animated: true))
+        #expect(!engine.isAwayFromBottom)
+        #expect(!engine.isUserReadingHistory)
+
+        // 思考态 loading 晚一帧完成布局撑高内容 -> 触发补滚到底
+        let followAction = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1620,
+            visibleMinY: 900,
+            visibleMaxY: 1500,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(followAction == .toBottom(animated: true))
+        #expect(!engine.isAwayFromBottom)
+
+        // 发送跟随期间若用户主动大幅上滚，立即打断跟随
+        let interruptAction = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1620,
+            visibleMinY: 700,
+            visibleMaxY: 1300,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(interruptAction == .none)
+        #expect(engine.mode == .idle)
+        #expect(engine.isUserReadingHistory)
+    }
+
+    @Test("短回复首帧行高未测完先滚顶部，行高落定后自动纠正为滚底；长回复窗口结束后尊重阅读位置")
+    func replyLayoutRefinementAndFollowWindowEnd() {
+        var engine = TranscriptScrollEngine()
+        engine.updateContainerHeight(600)
+        engine.markAppeared()
+
+        // 短回复到达：首帧第 2 行尚未测量
+        let beganShort = engine.beginArrivedReply("r-short")
+        #expect(beganShort)
+        #expect(engine.resolveReplyScroll(replyId: "r-short", rowHeights: [40, nil]) == .toReplyTop(replyId: "r-short", animated: true))
+        // 第 2 行布局落定，总高 140 <= 600，自动纠正为滚底
+        #expect(engine.resolveReplyScroll(replyId: "r-short", rowHeights: [40, 100]) == .toBottom(animated: true))
+        // 重复相同目标不再多余触发滚动
+        #expect(engine.resolveReplyScroll(replyId: "r-short", rowHeights: [40, 100]) == .none)
+        engine.endFollowWindow()
+        #expect(!engine.isUserReadingHistory)
+
+        // 长回复到达并滚到顶部，底部仍在视口下方（距底 300pt > 120pt）
+        let beganLong = engine.beginArrivedReply("r-long")
+        #expect(beganLong)
+        #expect(engine.resolveReplyScroll(replyId: "r-long", rowHeights: [400, 500]) == .toReplyTop(replyId: "r-long", animated: true))
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1800,
+            visibleMinY: 900,
+            visibleMaxY: 1500,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(engine.isAwayFromBottom)
+
+        // 跟随窗口到期后，因停留在长回复顶部，不打扰后续新回复直到用户滑到底部
+        engine.endFollowWindow()
+        #expect(engine.isUserReadingHistory)
+        let ignoredAtLongTop = engine.beginArrivedReply("r-next")
+        #expect(!ignoredAtLongTop)
+
+        // 用户滑回底部后恢复自动滚动
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 1800,
+            visibleMinY: 1200,
+            visibleMaxY: 1800,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(!engine.isAwayFromBottom)
+        #expect(!engine.isUserReadingHistory)
+        let resumedNext = engine.beginArrivedReply("r-next")
+        #expect(resumedNext)
+    }
+}
+
+@Suite("新回复到达发布时机")
+struct ReplyArrivalTrackerTests {
+    @Test("首次加载历史不触发，空对话初始化后直接收到回复可正常触发")
+    func initialLoadVsEmptyConversation() {
+        // 已有历史的对话：首次加载不触发
+        var withHistory = ReplyArrivalTracker()
+        let firstDetects = withHistory.consumeDetectsArrival()
+        #expect(!firstDetects)
+        withHistory.recordTimeline(latestReplyId: "r-old", detectsArrival: firstDetects)
+        #expect(withHistory.publishIfReady(pendingItemIds: []) == nil)
+
+        // 空对话：首次加载空列表标记已初始化，随后直接收到回复可触发
+        var emptyBot = ReplyArrivalTracker()
+        let emptyFirstDetects = emptyBot.consumeDetectsArrival()
+        #expect(!emptyFirstDetects)
+        let secondDetects = emptyBot.consumeDetectsArrival()
+        #expect(secondDetects)
+        emptyBot.recordTimeline(latestReplyId: "r-first", detectsArrival: secondDetects)
+        #expect(emptyBot.publishIfReady(pendingItemIds: []) == "r-first")
+    }
+
+    @Test("后台预编译未完成时不提前发布，期间重复更新不丢失，完成后正常发布")
+    func waitsForBackgroundPrepareAcrossUpdates() {
+        var tracker = ReplyArrivalTracker()
+        _ = tracker.consumeDetectsArrival()
+        tracker.recordTimeline(latestReplyId: "r-0", detectsArrival: false)
+
+        // 新回复 r-1 到达，仍在后台预编译中
+        tracker.recordTimeline(latestReplyId: "r-1", detectsArrival: tracker.consumeDetectsArrival())
+        #expect(tracker.publishIfReady(pendingItemIds: ["r-1"]) == nil)
+        #expect(tracker.awaitingReplyId == "r-1")
+
+        // 预编译期间再次发生 tasks 刷新，latestReplyId 仍为 r-1，awaitingReplyId 不应丢失
+        tracker.recordTimeline(latestReplyId: "r-1", detectsArrival: tracker.consumeDetectsArrival())
+        #expect(tracker.publishIfReady(pendingItemIds: ["r-1"]) == nil)
+        #expect(tracker.awaitingReplyId == "r-1")
+
+        // 后台预编译完成，正式发布 r-1
+        #expect(tracker.publishIfReady(pendingItemIds: []) == "r-1")
+        #expect(tracker.arrivedReplyId == "r-1")
+        #expect(tracker.awaitingReplyId == nil)
+    }
+
+    @Test("progress 过程说明与正式 reply 依次到达时分别触发发布")
+    func progressThenFinalReply() {
+        var tracker = ReplyArrivalTracker()
+        _ = tracker.consumeDetectsArrival()
+        tracker.recordTimeline(latestReplyId: nil, detectsArrival: false)
+
+        // 先收到 progress 0
+        tracker.recordTimeline(latestReplyId: "p-t1-0", detectsArrival: tracker.consumeDetectsArrival())
+        #expect(tracker.publishIfReady(pendingItemIds: []) == "p-t1-0")
+
+        // 再收到正式 reply
+        tracker.recordTimeline(latestReplyId: "r-t1", detectsArrival: tracker.consumeDetectsArrival())
+        #expect(tracker.publishIfReady(pendingItemIds: []) == "r-t1")
+    }
+}
