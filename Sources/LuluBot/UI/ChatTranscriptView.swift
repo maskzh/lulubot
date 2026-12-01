@@ -18,6 +18,28 @@ struct ChatTranscriptView: View {
         let model = state.conversationModel(for: bot.id)
         ChatTranscriptBody(state: state, bot: bot, model: model)
             .id(bot.id)
+            .environment(\.openURL, OpenURLAction { url in
+                handleOpenURL(url)
+            })
+    }
+
+    /// 统一处理对话流中的链接点击：file:// 走 Quick Look / Finder，缺失给轻提示，其余交系统默认打开
+    private func handleOpenURL(_ url: URL) -> OpenURLAction.Result {
+        guard url.isFileURL else {
+            return .systemAction
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+            let name = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+            state.statusBanner = L("「\(name)」不存在或已移动", "\"\(name)\" does not exist or was moved")
+            return .handled
+        }
+        if isDirectory.boolValue {
+            NSWorkspace.shared.open(url)
+        } else {
+            QuickLookPresenter.shared.preview(url: url)
+        }
+        return .handled
     }
 }
 
@@ -320,7 +342,7 @@ private struct FlatTranscriptRowView: View, Equatable {
         case .botPill(_, let isReply, let text):
             BotMessagePill(sender: senderBot, isReply: isReply, text: text)
 
-        case .userMessage(let prompt, let segments, let date, let reachableFilePaths):
+        case .userMessage(let prompt, let segments, let date, let reachableFilePaths, let attributedTexts):
             UserMessageView(
                 prompt: prompt,
                 segments: segments,
@@ -328,6 +350,7 @@ private struct FlatTranscriptRowView: View, Equatable {
                 language: language,
                 chatFontSize: chatFontSize,
                 reachableFilePaths: reachableFilePaths,
+                attributedTexts: attributedTexts,
                 onMissingFile: onMissingFile
             )
             .equatable()
