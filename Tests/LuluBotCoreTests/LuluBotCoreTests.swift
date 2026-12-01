@@ -587,6 +587,81 @@ struct LuluBotCoreTests {
         #expect(env.attachments.isEmpty)
         #expect(!env.hasPayload)
     }
+
+    @Test("状态合并忽略 agy 的 OSC 7501 会话标题文案，保留工具动作与 Claude Code 自报文案")
+    func runtimeStatusResolvingIgnoresAgySessionTitleMessage() {
+        let now = Date()
+        let agyReported = BotRuntimeStatus(state: .working, message: "Simple Greeting")
+
+        // agy 无钩子活动时：保留 working 状态，但不露出旧会话标题
+        let agyNoActivity = agyReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .agy,
+            agentName: ExternalAgent.agy.name,
+            activity: nil,
+            now: now
+        )
+        #expect(agyNoActivity.state == .working)
+        #expect(agyNoActivity.message == nil)
+
+        // agy 处于钩子思考态时：展示本地思考文案而非 "Simple Greeting"
+        let thinkingActivity = BotActivity(botId: "bot-agy", kind: .thinking, updatedAt: now)
+        let agyThinking = agyReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .agy,
+            agentName: ExternalAgent.agy.name,
+            activity: thinkingActivity,
+            now: now
+        )
+        #expect(agyThinking.state == .working)
+        #expect(agyThinking.message == thinkingActivity.localizedMessage)
+        #expect(agyThinking.message != "Simple Greeting")
+
+        // agy 工具调用阶段：照常展示具体工具动作
+        let toolActivity = BotActivity(botId: "bot-agy", kind: .readingFile, detail: "AppState.swift", updatedAt: now)
+        let agyTool = agyReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .agy,
+            agentName: ExternalAgent.agy.name,
+            activity: toolActivity,
+            now: now
+        )
+        #expect(agyTool.state == .working)
+        #expect(agyTool.message == toolActivity.localizedMessage)
+
+        // agy 无进行中任务但处于 working 时：同样不露出旧会话标题，保留 working 状态
+        let agyWorkingWithoutPending = agyReported.resolving(
+            hasPendingTasks: false,
+            agentIntegration: .agy,
+            agentName: ExternalAgent.agy.name,
+            activity: nil,
+            now: now
+        )
+        #expect(agyWorkingWithoutPending.state == .working)
+        #expect(agyWorkingWithoutPending.message == nil)
+
+        // claude-code 仍保留其 OSC 7501 status.msg（思考态与无活动时不丢失）
+        let claudeReported = BotRuntimeStatus(state: .working, message: "Analyzing architecture")
+        let claudeNoActivity = claudeReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: nil,
+            now: now
+        )
+        #expect(claudeNoActivity.state == .working)
+        #expect(claudeNoActivity.message == "Analyzing architecture")
+
+        let claudeThinking = claudeReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: thinkingActivity,
+            now: now
+        )
+        #expect(claudeThinking.state == .working)
+        #expect(claudeThinking.message == "Analyzing architecture")
+    }
 }
 
 /// 跨线程传递结果

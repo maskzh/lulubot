@@ -135,6 +135,37 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
     }
 
     public static let offline = BotRuntimeStatus(state: .offline)
+
+    /// 结合进行中任务与实时过程活动，推导用于界面展示的运行状态
+    public func resolving(
+        hasPendingTasks: Bool,
+        agentIntegration: AgentIntegration?,
+        agentName: String?,
+        activity: BotActivity?,
+        now: Date = Date()
+    ) -> BotRuntimeStatus {
+        if state == .blocked { return self }
+        var resolved = self
+        // agy 的 OSC 7501 status.msg 持续上报的是整个会话的固定标题（如 "Simple Greeting"），并非当前步骤文案，仅保留状态不展示该文案
+        if agentIntegration == .agy {
+            resolved.message = nil
+        }
+        guard hasPendingTasks else { return resolved }
+        resolved.state = .working
+        if state == .offline {
+            let name = agentName ?? "Agent"
+            resolved.message = L("启动 \(name)", "Starting \(name)")
+        } else if let activity {
+            // 统一优先级：钩子上报的工具动作 > Agent 自报的 OSC 7501 说明 > 钩子的思考阶段
+            let shown = activity.displayed(at: now)
+            let isToolAction = shown.kind != .thinking
+            let hasOwnMessage = !(resolved.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            if isToolAction || !hasOwnMessage {
+                resolved.message = shown.localizedMessage
+            }
+        }
+        return resolved
+    }
 }
 
 /// 共享 MCP 服务配置项

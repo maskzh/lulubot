@@ -187,27 +187,21 @@ final class AppState {
 
     func status(of bot: Bot) -> BotRuntimeStatus {
         let reported = botStatuses[bot.id] ?? .offline
-        if reported.state == .blocked { return reported }
         // 只要存在进行中的任务，立即反映为 working（0ms 响应，不等 herdr 轮询回传），同时保留 herdr 遥测字段
         let pendingTasks = tasks.filter { $0.botId == bot.id && $0.status.isPending }
-        if !pendingTasks.isEmpty {
-            var working = reported
-            working.state = .working
-            if reported.state == .offline {
-                working.message = L("启动 \(agent(for: bot)?.name ?? "Agent")", "Starting \(agent(for: bot)?.name ?? "Agent")")
-            } else if let activity = freshActivity(for: bot.id, earliestPendingAt: pendingTasks.map(\.createdAt).min()) {
-                // 统一优先级（各 Agent 一致）：钩子上报的工具动作 > Agent 自报的 OSC 7501 说明 > 钩子的思考阶段
-                _ = activityDisplayTick
-                let shown = activity.displayed()
-                let isToolAction = shown.kind != .thinking
-                let hasOwnMessage = !(working.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                if isToolAction || !hasOwnMessage {
-                    working.message = shown.localizedMessage
-                }
-            }
-            return working
+        let agent = agent(for: bot)
+        var activity: BotActivity?
+        if !pendingTasks.isEmpty, reported.state != .offline, reported.state != .blocked,
+           let fresh = freshActivity(for: bot.id, earliestPendingAt: pendingTasks.map(\.createdAt).min()) {
+            _ = activityDisplayTick
+            activity = fresh
         }
-        return reported
+        return reported.resolving(
+            hasPendingTasks: !pendingTasks.isEmpty,
+            agentIntegration: agent?.integration,
+            agentName: agent?.name,
+            activity: activity
+        )
     }
 
     private func freshActivity(for botId: String, earliestPendingAt: Date?) -> BotActivity? {
