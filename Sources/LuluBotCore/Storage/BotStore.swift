@@ -341,8 +341,9 @@ public final class BotStore: @unchecked Sendable {
         return didAppend
     }
 
-    /// 追加一步过程动作（与上一步相同时不重复记录，超出上限丢弃最早的）
-    public func appendStep(toTask taskId: String, text: String) throws {
+    /// 追加一步过程动作（与上一步相同时不重复记录，超出上限丢弃最早的），返回锁内写入后的最新任务
+    @discardableResult
+    public func appendStep(toTask taskId: String, text: String) throws -> DispatchTask? {
         try updateTask(id: taskId) { task in
             guard task.steps.last?.text != text else { return }
             task.steps.append(TaskStep(text: text))

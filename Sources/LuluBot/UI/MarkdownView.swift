@@ -31,13 +31,12 @@ struct MarkdownView: View {
 /// 解析结果缓存（同时预渲染行内代码样式，避免每次滚动/悬停重复遍历 AttributedString runs）
 @MainActor
 enum MarkdownCache {
-    /// 最多缓存的文档数
-    private static let capacity = 96
-    private static var storage: [String: [MarkdownBlock]] = [:]
+    /// 最多缓存的文档数（覆盖 LRU 保活的 6 个 Bot 各 50 轮的回复与过程说明）
+    private static let capacity = 512
+    private static var storage = BoundedCache<String, [MarkdownBlock]>(capacity: capacity)
 
     static func blocks(for markdown: String) -> [MarkdownBlock] {
         if let cached = storage[markdown] { return cached }
-        if storage.count >= capacity { storage.removeAll(keepingCapacity: true) }
         let parsed = MarkdownDocument.parse(markdown).map(prestyle)
         storage[markdown] = parsed
         return parsed

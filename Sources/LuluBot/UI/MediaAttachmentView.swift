@@ -76,8 +76,11 @@ final class MediaAssetCache {
         let durationSeconds: Double?
     }
 
+    /// 缩略图缓存的解码字节上限（按像素字节计费，避免大量截图时无上限增长）
+    private static let imageCacheByteLimit = 48 * 1024 * 1024
+
     private init() {
-        imageCache.countLimit = 80
+        imageCache.totalCostLimit = Self.imageCacheByteLimit
     }
 
     func cachedImage(for url: URL) -> NSImage? {
@@ -106,7 +109,8 @@ final class MediaAssetCache {
             return NSImage(contentsOfFile: path)
         }.value
         if let loaded {
-            imageCache.setObject(loaded, forKey: key)
+            let cost = loaded.representations.first.map { $0.pixelsWide * $0.pixelsHigh * 4 } ?? 0
+            imageCache.setObject(loaded, forKey: key, cost: cost)
         }
         return loaded
     }
