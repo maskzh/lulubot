@@ -186,6 +186,9 @@ struct SubagentActivityPanel: View {
 }
 
 private struct SubagentActivityRow: View {
+    /// 目录名胶囊最大宽度，防止超长 worktree 目录名挤占角色名或撑宽布局
+    private static let repoBadgeMaxWidth: CGFloat = 180
+
     @Bindable var state: AppState
     let subagent: SubagentTerminalInfo
 
@@ -237,13 +240,17 @@ private struct SubagentActivityRow: View {
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .layoutPriority(1)
                     Text(repoName)
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                         .padding(.horizontal, DS.Spacing.sm)
-                        .padding(.vertical, 1)
+                        .padding(.vertical, DS.Spacing.xxs)
                         .background(.fill.tertiary, in: Capsule())
                         .help(subagent.cwd)
+                        .frame(maxWidth: Self.repoBadgeMaxWidth, alignment: .leading)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
                     Text(statusText)
