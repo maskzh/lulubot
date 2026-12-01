@@ -59,6 +59,44 @@ private final class ReplyScrollMeasure {
     var rowHeights: [String: CGFloat] = [:]
 }
 
+/// 发送消息或重试后的滚底协调器：合并同帧触发并在新行（用户气泡与思考态）高度落定后补滚到底部，不触发 List 重算
+@MainActor
+private final class SendScrollState {
+    /// 发送后持续跟踪新行异步布局并补滚到底部的窗口时长
+    private static let followWindow: Duration = .milliseconds(450)
+
+    /// 当前是否处于发送后跟随底部窗口内
+    private(set) var isFollowing = false
+    /// 合并同一帧内 latestUserKey 与 pendingCount 触发的重复滚底调度
+    private var scheduledInitialScroll = false
+    private var expireTask: Task<Void, Never>?
+
+    func beginFollowing(scroll: @escaping @MainActor () -> Void) {
+        isFollowing = true
+        expireTask?.cancel()
+        expireTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.followWindow)
+            guard !Task.isCancelled else { return }
+            self?.isFollowing = false
+        }
+        guard !scheduledInitialScroll else { return }
+        scheduledInitialScroll = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.scheduledInitialScroll = false
+            guard self.isFollowing else { return }
+            scroll()
+        }
+    }
+
+    func cancel() {
+        isFollowing = false
+        scheduledInitialScroll = false
+        expireTask?.cancel()
+        expireTask = nil
+    }
+}
+
 /// 隔离层：只订阅当前 bot 自己的 `BotConversationModel`，后台其他 Bot 刷步数或完成回复零触发本视图重算
 private struct ChatTranscriptBody: View {
     let state: AppState
@@ -77,6 +115,7 @@ private struct ChatTranscriptBody: View {
     @State private var scrollAway = ScrollAwayState()
     @State private var hoverTracker = ReplyHoverTracker()
     @State private var replyScrollMeasure = ReplyScrollMeasure()
+    @State private var sendScroll = SendScrollState()
     @State private var hasAppeared = false
     /// 已展开「过程」折叠的回复 ID
     @State private var expandedProcessReplyIds: Set<String> = []
@@ -201,6 +240,15 @@ private struct ChatTranscriptBody: View {
                 } action: { _, height in
                     replyScrollMeasure.viewportHeight = height
                 }
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.contentSize.height
+                } action: { oldHeight, newHeight in
+                    // 发送消息后若思考态等新行晚一帧完成真实行高布局，补滚到最底部确保 loading 完整可见
+                    guard hasAppeared, sendScroll.isFollowing, newHeight > oldHeight else { return }
+                    withAnimation(DS.Motion.standard) {
+                        proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                    }
+                }
                 .onAppear {
                     if !hasAppeared {
                         proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
@@ -215,23 +263,24 @@ private struct ChatTranscriptBody: View {
                 }
                 .onChange(of: model.latestUserKey) { oldKey, newKey in
                     guard hasAppeared, newKey != nil, oldKey != newKey else { return }
-                    DispatchQueue.main.async {
+                    sendScroll.beginFollowing {
                         withAnimation(DS.Motion.standard) {
                             proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
                         }
                     }
                 }
                 .onChange(of: model.pendingCount) { oldCount, newCount in
-                    // 仅在点击「重试」重新进入 pending 时滚底；收到回复由 arrivedReplyId 按高度智能滚动
+                    // 仅在点击「重试」或新任务进入 pending 时滚底；收到回复由 arrivedReplyId 按高度智能滚动
                     guard hasAppeared, newCount > oldCount else { return }
-                    DispatchQueue.main.async {
+                    sendScroll.beginFollowing {
                         withAnimation(DS.Motion.standard) {
                             proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
                         }
                     }
                 }
                 .onChange(of: model.arrivedReplyId) { _, replyId in
-                    // 用户正在翻阅历史时不打扰；等新行完成布局与测量后再判定
+                    // 收到回复时终止发送跟随，交由 ReplyScrollPolicy 判定；用户翻阅历史时不打扰
+                    sendScroll.cancel()
                     guard hasAppeared, let replyId, !scrollAway.isAway else { return }
                     DispatchQueue.main.async {
                         scrollToArrivedReply(replyId, proxy: proxy)
