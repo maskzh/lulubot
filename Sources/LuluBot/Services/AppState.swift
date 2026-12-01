@@ -389,6 +389,12 @@ final class AppState {
         }
     }
 
+    /// 合并后台追加步骤后的任务：只更新内存中对应任务的 steps（列表与按 Bot 索引同步），免全量解码
+    func applyStepsUpdate(_ updated: DispatchTask) {
+        guard tasks.mergeSteps(from: updated) else { return }
+        tasksByBot[updated.botId]?.mergeSteps(from: updated)
+    }
+
     private func rebuildTaskIndex(from allTasks: [DispatchTask]) {
         var grouped: [String: [DispatchTask]] = [:]
         for task in allTasks {

@@ -920,6 +920,32 @@ struct AgentIntegrationTests {
         #expect(steps.last?.text == "步骤 \(DispatchTask.maxSteps - 1)")
     }
 
+    @Test("追加过程步骤返回最新任务；内存列表只合并 steps，不覆盖其他进程刚写入的回复")
+    func appendStepReturnsTaskAndMergesStepsOnly() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let bot = Bot(name: "B", agentId: "codex", workspacePath: root.appendingPathComponent("b").path)
+        let task = try store.writeInboxBundle(for: bot, prompt: "p", context: ContextEnvelope())
+        let updated = try #require(try store.appendStep(toTask: task.id, text: "读取 a.swift"))
+        #expect(updated.steps.map(\.text) == ["读取 a.swift"])
+
+        // 内存里已经是更新的状态（MCP 写入了回复并已刷新），晚到的步骤结果只更新 steps
+        var memory = store.loadTasks()
+        memory[0].reply = TaskReply(text: "完成")
+        let merged = memory.mergeSteps(from: updated)
+        #expect(merged)
+        #expect(memory[0].steps.map(\.text) == ["读取 a.swift"])
+        #expect(memory[0].reply?.text == "完成")
+        // 步骤相同或任务不在列表里时不改动，避免无谓刷新
+        let mergedAgain = memory.mergeSteps(from: updated)
+        #expect(!mergedAgain)
+        var empty: [DispatchTask] = []
+        let mergedEmpty = empty.mergeSteps(from: updated)
+        #expect(!mergedEmpty)
+    }
+
     @Test("投递记录送达时的 turn 作为基线；插话沿用原 task_id、带「补充」标记并推进基线，不新建任务")
     func followUpSharesTaskAndAdvancesBaseline() async throws {
         let root = try makeTempDir()

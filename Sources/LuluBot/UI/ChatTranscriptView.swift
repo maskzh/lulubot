@@ -4,6 +4,7 @@ import SwiftUI
 
 /// 高性能对话记录：
 /// - 分窗渲染（默认最近 20 轮，顶部按需加载更早消息），兼顾 0px 锚点零抖动与长对话帧率
+/// - LazyVStack 只实例化可见附近的行：内存不随历史长度增长，LRU 保活的隐藏 Bot 也只保留少量行
 /// - 已完成历史轮次通过 `CompletedTurnView` 完全脱离 `AppState` 依赖并实现 `Equatable`，打字/思考时零重排
 /// - 拆分独立模块：用户气泡（SentMessageBubbleView）、思考与子 Agent 面板（SubagentActivityView）、交互卡片（BotInteractionCards）
 struct ChatTranscriptView: View {
@@ -25,6 +26,8 @@ struct ChatTranscriptView: View {
     @State private var visibleTurnLimit = initialVisibleTurnLimit
     @State private var isAwayFromBottom = false
     @State private var hasAppeared = false
+    /// 用户正在拖动或惯性滚动：期间关闭内容命中测试，内容滚过指针时不再逐帧重算悬停
+    @State private var isUserScrolling = false
 
     private var allTasks: [DispatchTask] { state.tasks(for: bot.id) }
     private var visibleTasks: [DispatchTask] {
@@ -47,7 +50,7 @@ struct ChatTranscriptView: View {
             let latestUserKey = displayed.last { $0.status != .contextReset }.map { "\($0.id)-\($0.followUps.count)" }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         if hiddenCount > 0 {
                             Button {
                                 visibleTurnLimit += Self.initialVisibleTurnLimit
@@ -149,8 +152,14 @@ struct ChatTranscriptView: View {
                     .padding(.horizontal, WindowLayout.transcriptHorizontalPadding)
                     .padding(.top, DS.Spacing.md)
                     .frame(maxWidth: .infinity)
+                    .allowsHitTesting(!isUserScrolling)
                 }
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
+                // 只看用户手势滚动；程序化滚动（含拖选文字时的自动滚动）不影响交互
+                .onScrollPhaseChange { _, phase in
+                    let scrolling = phase == .interacting || phase == .decelerating
+                    if isUserScrolling != scrolling { isUserScrolling = scrolling }
+                }
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     let overflow = geometry.contentSize.height - geometry.visibleRect.height
                     guard overflow > 1 else { return false }
@@ -162,8 +171,15 @@ struct ChatTranscriptView: View {
                 .onAppear {
                     if !hasAppeared {
                         proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
-                        DispatchQueue.main.async { hasAppeared = true }
+                        // LazyVStack 首次滚底按估算行高定位，末尾几行实例化后高度会变：下一轮再贴底一次
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                            hasAppeared = true
+                        }
                     }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .debugLoadAllTurns)) { _ in
+                    visibleTurnLimit = max(visibleTurnLimit, allTasks.count)
                 }
                 .onChange(of: latestUserKey) { oldId, newId in
                     guard hasAppeared, newId != nil, oldId != newId else { return }
@@ -526,12 +542,12 @@ private struct TaskProcessDisclosure: View {
 /// 缓存回复文本的媒体引用提取结果，避免悬停触发 body 重算时反复执行正则与磁盘检查
 @MainActor
 private enum ReplyAttachmentCache {
-    private static let capacity = 96
-    private static var storage: [String: [MediaReference]] = [:]
+    /// 最多缓存的回复数（与 MarkdownCache 一致）
+    private static let capacity = 512
+    private static var storage = BoundedCache<String, [MediaReference]>(capacity: capacity)
 
     static func attachments(for markdown: String) -> [MediaReference] {
         if let cached = storage[markdown] { return cached }
-        if storage.count >= capacity { storage.removeAll(keepingCapacity: true) }
         let blocks = MarkdownCache.blocks(for: markdown)
         var inlineImageURLs = Set<URL>()
         func collectImages(_ list: [MarkdownBlock]) {
