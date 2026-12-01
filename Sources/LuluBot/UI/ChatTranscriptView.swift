@@ -148,9 +148,9 @@ private struct ChatTranscriptBody: View {
                                 }
                             )
                             .equatable()
-                        }
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            replyScrollMeasure.rowHeights[row.id] = height
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                replyScrollMeasure.rowHeights[row.id] = height
+                            }
                         }
                         .id(row.id)
                     }
