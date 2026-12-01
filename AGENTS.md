@@ -30,8 +30,8 @@
      - `focusRing`（`accent.secondary`）：自绘控件（如问卷「其他」行）的聚焦描边。
    - **系统控件的聚焦环 / 开关 / 默认按钮颜色由 App 强调色统一**：`AppBundle/Assets.xcassets` 的 `AccentColor`（Info.plist `NSAccentColorName`，`build-app.sh` 用 actool 编译）与 `BrandTheme.accent` 同值。输入框直接用系统 `.roundedBorder`，不要自绘聚焦环；开启键盘导航时所有可聚焦控件的系统焦点环也随之为品牌色。
    - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
-   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角是鹿鹿角色自带的，不作为 Lead 标记贴到其他头像上（Lead 身份由头像右下角的焦糖色圆角五角星标记，与运行状态圆点共用同一位置：工作中 / 待处理时显示状态点，其余时候显示星标；见 `BotStatusBadge`）；斑点（`FawnSpots`，呼应鹿鹿额头斑点：大小深浅不一、左右不对称的散落斑点，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
-   - 鹿鹿形象（粗描边卡通小鹿：圆脸头像、耳朵、鹿角，四分之三侧脸看向右）唯一图形定义在 `FawnFacePainter.swift`，App 内鹿鹿角色头像（`LuluAvatar`，`Bot.luluAvatar` 标识，与其他 Bot 同尺寸的浅品牌色 `subtleTintFill` 圆底，圆内是缩小的鹿鹿，只有鹿角伸出圆的上沿）、应用图标与菜单栏模板图标（`MenuBarIcon`）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
+   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角是鹿鹿角色自带的，不作为 Lead 标记贴到其他头像上（Lead 身份由头像右下角的焦糖色圆角五角星标记，与运行状态圆点共用同一位置：工作中 / 待处理时显示状态点，其余时候显示星标；见 `BotStatusBadge`）；斑点（`FawnSpots`，呼应应用图标上的斑点：大小深浅不一、左右不对称的散落斑点，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
+   - 鹿鹿形象（像素风侧脸小鹿：鹿角、耳朵、大眼、腮红、脖子，看向右；26×28 像素网格，逐格硬边绘制、不做插值与抗锯齿）唯一图形定义在 `FawnFacePainter.swift`，App 内鹿鹿角色头像（`LuluAvatar`，`Bot.luluAvatar` 标识，与其他 Bot 同尺寸的浅品牌色 `subtleTintFill` 圆底，焦糖鹿脖子底边落在圆底下沿，鹿角略伸出圆的上沿）、应用图标（焦糖底白鹿配奶白斑点）与菜单栏模板图标（`MenuBarIcon`，@2x 一格一像素、@1x 手工简化，眼睛镂空）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
 2. **Liquid Glass 控件隔离规范**
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
    - Bot 独立窗口支持「窗口材质」（`WindowMaterial`：不透明 / 玻璃 / 磨砂，「更多」菜单切换，按 Bot 存 UserDefaults）：独立窗口本身透明，底色统一由 `WindowMaterialBackground` 绘制；独立窗口内不要再铺 `.windowBackground` 等不透明底色。主窗口与独立窗口的聊天区上下边缘都只用系统滚动边缘效果（`scrollEdgeEffectStyle(.soft)`；顶栏与输入框都用 `safeAreaBar` 挂载，系统才会在其下加效果），不要再自绘渐隐。
