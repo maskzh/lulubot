@@ -235,6 +235,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var sessionId: String?
     /// 该 Bot 专属的全局唤起快捷键（为空时不绑定，按下直接切换该 Bot 独立窗口）
     public var hotKey: HotKeyCombo?
+    /// 该 Bot 绑定的 IM 渠道配置（如飞书机器人）
+    public var imChannels: [IMChannelConfig]
 
     /// 传给外部 Agent 的有效会话 UUID（旧记录未设置时兼容沿用 Bot.id）
     public var effectiveSessionId: String {
@@ -257,7 +259,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         isPinned: Bool = false,
         hasConversation: Bool = false,
         sessionId: String? = nil,
-        hotKey: HotKeyCombo? = nil
+        hotKey: HotKeyCombo? = nil,
+        imChannels: [IMChannelConfig] = []
     ) {
         self.id = id
         self.name = name
@@ -276,6 +279,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.hasConversation = hasConversation
         self.sessionId = sessionId
         self.hotKey = hotKey
+        self.imChannels = imChannels
     }
 }
 
@@ -309,5 +313,11 @@ extension Bot {
         hasConversation = try c.decode(Bool.self, forKey: .hasConversation)
         sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         hotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .hotKey)
+        imChannels = try c.decodeIfPresent([IMChannelConfig].self, forKey: .imChannels) ?? []
+    }
+
+    /// 查找指定类型的 IM 渠道配置
+    public func imChannel(kind: IMChannelKind) -> IMChannelConfig? {
+        imChannels.first { $0.kind == kind }
     }
 }

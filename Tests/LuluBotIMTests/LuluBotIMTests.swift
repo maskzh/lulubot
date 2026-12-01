@@ -1,0 +1,341 @@
+import Foundation
+import Testing
+@testable import LuluBotCore
+@testable import LuluBotIM
+
+@Suite("LuluBotIM Tests")
+struct LuluBotIMTests {
+
+    // MARK: - Protobuf Frame Codec
+
+    @Test("FeishuFrame protobuf encode and decode roundtrip")
+    func feishuFrameRoundtrip() throws {
+        let original = FeishuFrame(
+            seqId: 42,
+            logId: 987_654_321,
+            service: 33554433,
+            method: FeishuFrame.methodData,
+            headers: [
+                FeishuFrameHeader(key: FeishuFrame.headerType, value: FeishuFrame.typeEvent),
+                FeishuFrameHeader(key: FeishuFrame.headerMessageId, value: "msg-001"),
+                FeishuFrameHeader(key: FeishuFrame.headerSum, value: "1"),
+                FeishuFrameHeader(key: FeishuFrame.headerSeq, value: "0")
+            ],
+            payloadEncoding: "none",
+            payloadType: "application/json",
+            payload: Data("{\"hello\":\"feishu\"}".utf8),
+            logIdNew: "trace-abc-123"
+        )
+
+        let encoded = original.encode()
+        let decoded = try FeishuFrame.decode(from: encoded)
+        #expect(decoded == original)
+        #expect(decoded.headerValue(for: FeishuFrame.headerType) == FeishuFrame.typeEvent)
+        #expect(decoded.headerValue(for: FeishuFrame.headerMessageId) == "msg-001")
+    }
+
+    // MARK: - Feishu Event Parser
+
+    @Test("Parse Feishu p2p text message")
+    func parseP2PText() throws {
+        let eventJSON: [String: Any] = [
+            "header": [
+                "event_id": "evt_1",
+                "event_type": "im.message.receive_v1"
+            ],
+            "event": [
+                "sender": [
+                    "sender_type": "user",
+                    "sender_id": ["open_id": "ou_user_1"]
+                ],
+                "message": [
+                    "message_id": "om_1",
+                    "chat_id": "oc_p2p_1",
+                    "chat_type": "p2p",
+                    "message_type": "text",
+                    "content": "{\"text\":\"你好，帮我查一下日程\"}"
+                ]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: eventJSON)
+        let parsed = FeishuEventParser.parse(eventData: data, botOpenId: "ou_bot_1", policy: IMChannelPolicy())
+
+        #expect(parsed?.messageId == "om_1")
+        #expect(parsed?.chatId == "oc_p2p_1")
+        #expect(parsed?.chatType == .direct)
+        #expect(parsed?.senderId == "ou_user_1")
+        #expect(parsed?.text == "你好，帮我查一下日程")
+        #expect(parsed?.imageKeys.isEmpty == true)
+    }
+
+    @Test("Group chat respects chatScope policy and @Bot mention")
+    func parseGroupMentionAndPolicy() throws {
+        let mentionedEvent: [String: Any] = [
+            "header": ["event_type": "im.message.receive_v1"],
+            "event": [
+                "sender": ["sender_type": "user", "sender_id": ["open_id": "ou_user_2"]],
+                "message": [
+                    "message_id": "om_group_1",
+                    "chat_id": "oc_group_1",
+                    "chat_type": "group",
+                    "message_type": "text",
+                    "content": "{\"text\":\"@_user_1 总结一下今天进展\"}",
+                    "mentions": [
+                        ["key": "@_user_1", "id": ["open_id": "ou_bot_1"], "name": "鹿鹿"]
+                    ]
+                ]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: mentionedEvent)
+
+        // 默认策略（单聊 + 群聊 @）：放行并剔除 @_user_1 占位符
+        let allowed = FeishuEventParser.parse(eventData: data, botOpenId: "ou_bot_1", policy: IMChannelPolicy())
+        #expect(allowed?.chatType == .group)
+        #expect(allowed?.text == "总结一下今天进展")
+
+        // 切换为仅单聊策略：群聊消息被忽略
+        let directOnly = IMChannelPolicy(chatScope: .directOnly)
+        #expect(FeishuEventParser.parse(eventData: data, botOpenId: "ou_bot_1", policy: directOnly) == nil)
+
+        // @ 了别的机器人：忽略
+        #expect(FeishuEventParser.parse(eventData: data, botOpenId: "ou_other_bot", policy: IMChannelPolicy()) == nil)
+    }
+
+    @Test("Ignore bot self messages and parse post with images respecting receiveImages policy")
+    func parsePostAndSelfIgnore() throws {
+        let appEvent: [String: Any] = [
+            "header": ["event_type": "im.message.receive_v1"],
+            "event": [
+                "sender": ["sender_type": "app"],
+                "message": [
+                    "message_id": "om_app",
+                    "chat_id": "oc_1",
+                    "chat_type": "p2p",
+                    "message_type": "text",
+                    "content": "{\"text\":\"loop\"}"
+                ]
+            ]
+        ]
+        let appData = try JSONSerialization.data(withJSONObject: appEvent)
+        #expect(FeishuEventParser.parse(eventData: appData, botOpenId: "ou_bot", policy: IMChannelPolicy()) == nil)
+
+        let postContent: [String: Any] = [
+            "title": "问题截图",
+            "content": [
+                [
+                    ["tag": "text", "text": "看下报错 "],
+                    ["tag": "img", "image_key": "img_v2_abc"]
+                ]
+            ]
+        ]
+        let postContentString = String(decoding: try JSONSerialization.data(withJSONObject: postContent), as: UTF8.self)
+        let postEvent: [String: Any] = [
+            "header": ["event_type": "im.message.receive_v1"],
+            "event": [
+                "sender": ["sender_type": "user", "sender_id": ["open_id": "ou_1"]],
+                "message": [
+                    "message_id": "om_post",
+                    "chat_id": "oc_1",
+                    "chat_type": "p2p",
+                    "message_type": "post",
+                    "content": postContentString
+                ]
+            ]
+        ]
+        let postData = try JSONSerialization.data(withJSONObject: postEvent)
+
+        let withImages = FeishuEventParser.parse(eventData: postData, botOpenId: "ou_bot", policy: IMChannelPolicy(receiveImages: true))
+        #expect(withImages?.text == "问题截图\n看下报错")
+        #expect(withImages?.imageKeys == ["img_v2_abc"])
+
+        let withoutImages = FeishuEventParser.parse(eventData: postData, botOpenId: "ou_bot", policy: IMChannelPolicy(receiveImages: false))
+        #expect(withoutImages?.text == "问题截图\n看下报错")
+        #expect(withoutImages?.imageKeys.isEmpty == true)
+    }
+
+    // MARK: - Markdown Formatter & Deduplicator
+
+    @Test("FeishuMarkdownFormatter splits long content and builds schema 2.0 card")
+    func markdownFormatter() throws {
+        let chunks = FeishuMarkdownFormatter.splitChunks("第一段\n\n第二段\n\n第三段", maxLength: 5)
+        #expect(chunks.count == 3)
+        #expect(chunks[0] == "第一段")
+        #expect(chunks[1] == "第二段")
+        #expect(chunks[2] == "第三段")
+
+        let cardString = try FeishuMarkdownFormatter.interactiveCardJSON(markdown: "**Hello**")
+        let cardData = Data(cardString.utf8)
+        let obj = try #require(JSONSerialization.jsonObject(with: cardData) as? [String: Any])
+        #expect(obj["schema"] as? String == "2.0")
+    }
+
+    @Test("IMMessageDeduplicator evicts oldest entries at capacity")
+    func deduplicatorBehavior() {
+        var dedup = IMMessageDeduplicator(capacity: 2)
+        #expect(dedup.insertIfNew("m1") == true)
+        #expect(dedup.insertIfNew("m1") == false)
+        #expect(dedup.insertIfNew("m2") == true)
+        #expect(dedup.insertIfNew("m3") == true)
+        #expect(dedup.contains("m1") == false)
+        #expect(dedup.insertIfNew("m1") == true)
+    }
+
+    // MARK: - IMChannelManager Lifecycle & Routing
+
+    @Test("IMChannelManager syncs bot channels, deduplicates incoming messages, and routes replies")
+    func channelManagerLifecycle() async throws {
+        let factory = MockIMDriverFactory()
+        let manager = IMChannelManager(factory: factory)
+
+        let received = LockedBox<[(String, IMIncomingMessage)]>([])
+        await manager.configureHandlers(
+            onStateChange: { _, _ in },
+            onIncomingMessage: { botId, msg in
+                received.withLock { $0.append((botId, msg)) }
+            }
+        )
+
+        let channel = IMChannelConfig(
+            kind: .feishu,
+            enabled: true,
+            feishu: FeishuChannelConfig(appId: "cli_1", appSecret: "sec_1")
+        )
+        let bot = Bot(id: "bot-1", name: "测试", agentId: "claude-code", workspacePath: "/tmp/bot-1", imChannels: [channel])
+
+        await manager.sync(bots: [bot])
+        let driver = try #require(await factory.lastDriver)
+        #expect(await driver.startCount == 1)
+
+        // 相同配置再次 sync 不重启
+        await manager.sync(bots: [bot])
+        #expect(await driver.startCount == 1)
+        #expect(await driver.stopCount == 0)
+
+        // 发送重复消息 ID，去重器只放行一次
+        let incoming = IMIncomingMessage(
+            channelId: channel.id,
+            channelKind: .feishu,
+            messageId: "om_dup",
+            chatId: "oc_1",
+            chatType: .direct,
+            senderId: "ou_1",
+            text: "hi"
+        )
+        await driver.emit(.messageReceived(incoming))
+        await driver.emit(.messageReceived(incoming))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(received.value.count == 1)
+
+        // 回传回复路由到对应驱动
+        try await manager.sendReply(botId: bot.id, source: incoming.messageSource(), markdown: "收到")
+        let sent = await driver.sentReplies
+        #expect(sent.count == 1)
+        #expect(sent[0].0.markdown == "收到")
+        #expect(sent[0].1.replyToMessageId == "om_dup")
+
+        // 禁用渠道后自动停止驱动
+        var disabledBot = bot
+        disabledBot.imChannels[0].enabled = false
+        await manager.sync(bots: [disabledBot])
+        #expect(await driver.stopCount == 1)
+    }
+
+    // MARK: - Core Model Compatibility & Transcript Filtering
+
+    @Test("TranscriptEntry hides IM tasks when showInDesktopTranscript is false")
+    func transcriptHidesBackgroundIMTask() {
+        let visibleTask = DispatchTask(
+            id: "t1",
+            botId: "b1",
+            botName: "Bot",
+            prompt: "visible",
+            imSource: IMMessageSource(channelId: "feishu", channelKind: .feishu, chatId: "c1", messageId: "m1", chatType: .direct, showInDesktopTranscript: true),
+            inboxDirPath: "/tmp/t1",
+            status: .completed,
+            reply: TaskReply(text: "r1")
+        )
+        let hiddenTask = DispatchTask(
+            id: "t2",
+            botId: "b1",
+            botName: "Bot",
+            prompt: "hidden",
+            imSource: IMMessageSource(channelId: "feishu", channelKind: .feishu, chatId: "c1", messageId: "m2", chatType: .direct, showInDesktopTranscript: false),
+            inboxDirPath: "/tmp/t2",
+            status: .completed,
+            reply: TaskReply(text: "r2")
+        )
+
+        let entries = TranscriptEntry.timeline(for: [visibleTask, hiddenTask])
+        #expect(entries.allSatisfy { $0.task.id == "t1" })
+        #expect(entries.count == 2)
+    }
+}
+
+// MARK: - Test Doubles
+
+private actor MockIMDriver: IMChannelDriver {
+    nonisolated let kind: IMChannelKind = .feishu
+    var startCount = 0
+    var stopCount = 0
+    var sentReplies: [(IMOutgoingMessage, IMReplyTarget)] = []
+    private var handler: (@Sendable (IMDriverEvent) -> Void)?
+
+    func start(onEvent: @escaping @Sendable (IMDriverEvent) -> Void) async {
+        startCount += 1
+        handler = onEvent
+        onEvent(.stateChanged(.connected(botDisplayName: "MockBot")))
+    }
+
+    func stop() async {
+        stopCount += 1
+        handler?(.stateChanged(.disconnected))
+        handler = nil
+    }
+
+    func sendReply(_ message: IMOutgoingMessage, to target: IMReplyTarget) async throws {
+        sentReplies.append((message, target))
+    }
+
+    func emit(_ event: IMDriverEvent) {
+        handler?(event)
+    }
+}
+
+private actor MockIMDriverFactory: IMDriverFactory {
+    var lastDriver: MockIMDriver?
+
+    nonisolated func makeDriver(botId: String, config: IMChannelConfig) throws -> any IMChannelDriver {
+        let driver = MockIMDriver()
+        Task { await self.record(driver) }
+        return driver
+    }
+
+    private func record(_ driver: MockIMDriver) {
+        lastDriver = driver
+    }
+
+    func testConnection(config: IMChannelConfig) async throws -> IMTestResult {
+        IMTestResult(botDisplayName: "MockBot", detail: "ok")
+    }
+}
+
+private final class LockedBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: T
+
+    init(_ initial: T) {
+        self.storage = initial
+    }
+
+    var value: T {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func withLock(_ body: (inout T) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        body(&storage)
+    }
+}

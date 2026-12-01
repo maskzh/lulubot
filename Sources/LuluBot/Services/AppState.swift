@@ -1,5 +1,6 @@
 import AppKit
 import LuluBotCore
+import LuluBotIM
 import Foundation
 import Observation
 
@@ -40,6 +41,10 @@ final class AppState {
     let notifications = AppNotificationService()
     let systemBridge: SystemActionBridge
     let activityBridge: BotActivityBridge
+    /// IM 渠道统一管理器（按 Bot 启停飞书等 IM 长连接）
+    @ObservationIgnored let imManager = IMChannelManager()
+    /// 各 Bot IM 渠道的实时连接状态
+    var imStatuses: [IMChannelKey: IMConnectionState] = [:]
 
     let dispatcher: BotDispatcher
     var runtime: HerdrCoreRuntime { dispatcher.runtime }
@@ -344,6 +349,8 @@ final class AppState {
         }
         // herdr 中 LuluBot 终端的状态变化（启动即做一次全量恢复，守护进程重启或断开后自动重连并同步）
         startFollowingEvents()
+        // 按当前 Bot 配置启动已启用的 IM 渠道（如飞书长连接）
+        startIMChannels()
     }
 
     /// 轻量刷新任务列表（热路径：投递/完成/取消时免扫描 skills/agents/features 磁盘）
@@ -358,7 +365,10 @@ final class AppState {
     func reloadFromStore() {
         let nextBots = store.loadBots()
         let botsChanged = bots != nextBots
-        if botsChanged { bots = nextBots }
+        if botsChanged {
+            bots = nextBots
+            syncIMChannels()
+        }
         let nextAgents = store.loadAgents()
         if agents != nextAgents {
             agents = nextAgents

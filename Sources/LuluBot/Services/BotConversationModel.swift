@@ -63,7 +63,7 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         case timeSeparator(date: Date, isFirst: Bool)
         case reset(date: Date)
         case botPill(senderBotId: String, isReply: Bool, text: String)
-        case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
+        case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
         case replyHeader(replyId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
         case replyBlock(replyId: String, block: MarkdownBlock, imagePixelSizes: [String: CGSize])
         case replyFallbackText(replyId: String, text: String)
@@ -474,6 +474,7 @@ final class BotConversationModel {
                             prompt: task.userFacingPrompt,
                             segments: task.segments,
                             date: task.createdAt,
+                            imSource: task.imSource,
                             reachableFilePaths: item.reachableFilePaths,
                             attributedTexts: item.userAttributedTexts
                         ),
@@ -481,13 +482,14 @@ final class BotConversationModel {
                     ))
                 }
 
-            case .followUp(_, let followUp):
+            case .followUp(let task, let followUp):
                 rows.append(TranscriptDisplayRow(
                     id: item.id,
                     kind: .userMessage(
                         prompt: followUp.userFacingPrompt,
                         segments: followUp.segments,
                         date: followUp.createdAt,
+                        imSource: task.imSource,
                         reachableFilePaths: item.reachableFilePaths,
                         attributedTexts: item.userAttributedTexts
                     ),

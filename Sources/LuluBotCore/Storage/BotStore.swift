@@ -274,6 +274,7 @@ public final class BotStore: @unchecked Sendable {
         segments: [MessageSegment]? = nil,
         fromBotId: String? = nil,
         senderBotId: String? = nil,
+        imSource: IMMessageSource? = nil,
         context: ContextEnvelope
     ) throws -> DispatchTask {
         let taskId = DispatchTask.makeTaskId()
@@ -287,6 +288,7 @@ public final class BotStore: @unchecked Sendable {
             segments: persistedSegments,
             fromBotId: fromBotId,
             senderBotId: senderBotId,
+            imSource: imSource,
             inboxDirPath: inboxDir.path,
             status: .queued
         )

@@ -93,6 +93,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var fromBotId: String?
     /// 消息由其他 Bot 写成时的发送方 Bot id（其他 Bot 的请求、转交回来的回复），界面据此与用户消息区分
     public var senderBotId: String?
+    /// 消息由外部 IM 渠道（如飞书）发来时的来源信息（完成后回复自动回传该 IM 会话）
+    public var imSource: IMMessageSource?
     public let inboxDirPath: String
     public let createdAt: Date
     public var completedAt: Date?
@@ -118,6 +120,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         segments: [MessageSegment]? = nil,
         fromBotId: String? = nil,
         senderBotId: String? = nil,
+        imSource: IMMessageSource? = nil,
         inboxDirPath: String,
         createdAt: Date = Date(),
         completedAt: Date? = nil,
@@ -138,6 +141,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.segments = segments
         self.fromBotId = fromBotId
         self.senderBotId = senderBotId
+        self.imSource = imSource
         self.inboxDirPath = inboxDirPath
         self.createdAt = createdAt
         self.completedAt = completedAt
@@ -235,6 +239,7 @@ extension DispatchTask {
             segments: try c.decodeIfPresent([MessageSegment].self, forKey: .segments),
             fromBotId: try c.decodeIfPresent(String.self, forKey: .fromBotId),
             senderBotId: try c.decodeIfPresent(String.self, forKey: .senderBotId),
+            imSource: try c.decodeIfPresent(IMMessageSource.self, forKey: .imSource),
             inboxDirPath: try c.decode(String.self, forKey: .inboxDirPath),
             createdAt: try c.decode(Date.self, forKey: .createdAt),
             completedAt: try c.decodeIfPresent(Date.self, forKey: .completedAt),

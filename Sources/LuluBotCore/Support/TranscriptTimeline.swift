@@ -67,6 +67,9 @@ public enum TranscriptEntry: Identifiable, Equatable, Sendable {
         var raw: [TranscriptEntry] = []
         raw.reserveCapacity(tasks.count * 2)
         for task in tasks {
+            if task.imSource?.showInDesktopTranscript == false {
+                continue
+            }
             if task.status == .contextReset {
                 raw.append(.reset(task))
                 continue

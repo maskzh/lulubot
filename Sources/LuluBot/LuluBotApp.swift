@@ -224,6 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarHelperProcess?.terminate()
         menuBarHelperProcess = nil
         // 只有彻底退出才会走到这里
+        appState.stopIMChannels()
         appState.runtime.stopServer()
     }
 

@@ -7,6 +7,7 @@ struct UserMessageView: View, Equatable {
     let prompt: String
     let segments: [MessageSegment]?
     let date: Date
+    var imSource: IMMessageSource? = nil
     var language: ResolvedLanguage = L10n.resolved
     var chatFontSize: ChatFontSize = .medium
     /// 后台预探测的本地文件可达性集合（nil 时回退内存缓存，body 热路径零 fileExists）
@@ -22,6 +23,7 @@ struct UserMessageView: View, Equatable {
         lhs.prompt == rhs.prompt
             && lhs.segments == rhs.segments
             && lhs.date == rhs.date
+            && lhs.imSource == rhs.imSource
             && lhs.language == rhs.language
             && lhs.chatFontSize == rhs.chatFontSize
             && lhs.reachableFilePaths == rhs.reachableFilePaths
@@ -36,25 +38,38 @@ struct UserMessageView: View, Equatable {
     var body: some View {
         let resolved = effectiveSegments
         if resolved.hasContent {
-            SentMessageContentView(
-                segments: resolved,
-                chatFontSize: chatFontSize,
-                reachableFilePaths: reachableFilePaths,
-                attributedTexts: attributedTexts,
-                onMissingFile: onMissingFile
-            )
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
-                .background(
-                    BrandTheme.userBubbleFill,
-                    in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
-                )
-                .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
-                .contextMenu {
-                    Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
+            VStack(alignment: .trailing, spacing: DS.Spacing.xs) {
+                if let imSource {
+                    HStack(spacing: DS.Spacing.xs) {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                            .font(.caption2)
+                        Text(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
+                            .font(.caption2)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, DS.Spacing.xs)
                 }
-                .padding(.leading, Self.leadingInset)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+
+                SentMessageContentView(
+                    segments: resolved,
+                    chatFontSize: chatFontSize,
+                    reachableFilePaths: reachableFilePaths,
+                    attributedTexts: attributedTexts,
+                    onMissingFile: onMissingFile
+                )
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(
+                        BrandTheme.userBubbleFill,
+                        in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
+                    )
+                    .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
+                    .contextMenu {
+                        Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
+                    }
+            }
+            .padding(.leading, Self.leadingInset)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 }

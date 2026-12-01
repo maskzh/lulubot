@@ -117,8 +117,8 @@ extension AppState {
         isDispatching = true
         statusBanner = nil
         do {
-            // 用户发起的任务还在进行时，新消息是对它的补充（Agent 本来就在同一段上下文里一起处理）
-            let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil && $0.reply == nil }
+            // 用户发起的桌面任务还在进行时，新消息是对它的补充（不并入 IM 渠道发起的任务，避免回复错发）
+            let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil && $0.imSource == nil && $0.reply == nil }
             if let running {
                 let (updated, followUp) = try store.appendFollowUp(
                     toTask: running.id,
@@ -194,7 +194,7 @@ extension AppState {
         }
     }
 
-    private func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) {
+    func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) {
         markWorking(bot)
         let dispatcher = dispatcher
         sendInBackground(taskId: task.id, bot: bot) {
@@ -290,6 +290,7 @@ extension AppState {
             $0.completedAt = Date()
         }) else { return }
         forwardReplyIfNeeded(updated)
+        forwardReplyToIMIfNeeded(updated)
         // Bot 间协作中转的内部回复不重复打扰用户，仅直接面向用户的回复触发通知
         if updated.fromBotId == nil,
            let summary = updated.reply?.text,
@@ -323,6 +324,7 @@ extension AppState {
             $0.completedAt = Date()
             $0.errorMessage = reason
         }) else { return }
+        forwardFailureToIMIfNeeded(updated, reason: reason)
         if let bot = bots.first(where: { $0.id == updated.botId }) {
             notifications.notify(.taskFailed(reason: reason), bot: bot)
         }

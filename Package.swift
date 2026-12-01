@@ -11,6 +11,10 @@ let package = Package(
             name: "LuluBotCore",
             targets: ["LuluBotCore"]
         ),
+        .library(
+            name: "LuluBotIM",
+            targets: ["LuluBotIM"]
+        ),
         .executable(
             name: "LuluBot",
             targets: ["LuluBot"]
@@ -33,9 +37,14 @@ let package = Package(
             dependencies: [.product(name: "Markdown", package: "swift-markdown")],
             path: "Sources/LuluBotCore"
         ),
+        .target(
+            name: "LuluBotIM",
+            dependencies: ["LuluBotCore"],
+            path: "Sources/LuluBotIM"
+        ),
         .executableTarget(
             name: "LuluBot",
-            dependencies: ["LuluBotCore"],
+            dependencies: ["LuluBotCore", "LuluBotIM"],
             path: "Sources/LuluBot"
         ),
         .executableTarget(
@@ -52,6 +61,11 @@ let package = Package(
             name: "LuluBotCoreTests",
             dependencies: ["LuluBotCore"],
             path: "Tests/LuluBotCoreTests"
+        ),
+        .testTarget(
+            name: "LuluBotIMTests",
+            dependencies: ["LuluBotIM", "LuluBotCore"],
+            path: "Tests/LuluBotIMTests"
         )
     ]
 )

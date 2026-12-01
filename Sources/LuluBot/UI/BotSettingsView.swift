@@ -173,6 +173,11 @@ struct BotInfoPopover: View {
                 }
             }
 
+            Divider()
+
+            // IM 渠道（默认只读一行，按需展开配置）
+            BotIMSectionView(bot: bot, state: state)
+
             let activeSubagents = state.subagents(for: bot)
             if !activeSubagents.isEmpty {
                 Divider()
