@@ -1,9 +1,8 @@
 import AppKit
 import LuluBotCore
 
-/// 菜单栏图标：鹿鹿完整角色（圆脸、耳朵、鹿角，图形定义见 FawnFacePainter）的单色模板剪影，
-/// 奶白脸斑镂空、眼睛与鼻头实心，与 App 内鹿鹿头像同一张四分之三侧脸；
-/// 自动适配浅色 / 深色菜单栏
+/// 菜单栏图标：鹿鹿像素网格（图形定义见 FawnFacePainter）的单色模板剪影，眼睛镂空，
+/// 与 App 内鹿鹿头像同一张侧脸；@2x 一格一像素，@1x 为同一轮廓的手工 2×2 简化，自动适配浅色 / 深色菜单栏
 enum MenuBarIcon {
     /// 空闲
     static let idle = make(hasActivityBadge: false)
@@ -11,55 +10,60 @@ enum MenuBarIcon {
     static let active = make(hasActivityBadge: true)
 
     /// 画布边长（pt）
-    private static let canvas: CGFloat = 18
-    /// 剪影上下边距（pt）
-    private static let verticalInset: CGFloat = 1
-    /// 脸斑镂空离圆脸外沿的距离（pt），留出一圈轮廓
-    private static let maskInset: CGFloat = 1.1
-    /// 活跃圆点直径与其外圈镂空宽度（pt）
-    private static let badgeSize: CGFloat = 5
-    private static let badgeGap: CGFloat = 1.2
+    private static let canvas = 18
+    /// 活跃圆点边长（pt，四角各去一像素成圆点），与轮廓至少隔 1 像素
+    private static let badgeSize = 4
+    /// @1x 网格 13×14：主网格按 2×2 简化（列 2c、2c+1 → c），额头竖直→水平台阶→竖直吻端→斜收下颌，H 为眼睛镂空
+    private static let grid1x = [
+        "F...........F",
+        "F.F.......F.F",
+        "FFFFF...FFFFF",
+        "....F...F....",
+        "....FFFFF....",
+        "FFFFFFFFFF...",
+        "FFFFFFFFFFFF.",
+        "...FFFFHHFFFF",
+        "...FFFFHHFFFF",
+        "...FFFFFFFFF.",
+        "...FFFFFFFF..",
+        ".....FFFF....",
+        ".....FFFF....",
+        ".....FFFF....",
+    ]
 
     private static func make(hasActivityBadge: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: canvas, height: canvas), flipped: true) { _ in
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            // 完整角色（圆脸 + 耳朵 + 鹿角）剪影，等比缩放到画布高度并水平居中
-            let bounds = FawnFacePainter.characterBounds
-            let unit = (canvas - verticalInset * 2) / bounds.height
-            let rect = CGRect(
-                x: (canvas - bounds.width * unit) / 2 - bounds.minX * unit,
-                y: verticalInset - bounds.minY * unit,
-                width: unit,
-                height: unit
-            )
-            ctx.setFillColor(NSColor.black.cgColor)
-            for part in FawnFacePainter.silhouetteParts(in: rect) {
-                ctx.addPath(part)
-                ctx.fillPath()
-            }
-            // 脸斑镂空（只在圆脸内），再画回实心的眼睛与鼻头
-            ctx.saveGState()
-            ctx.addPath(FawnFacePainter.headPath(in: rect.insetBy(dx: maskInset, dy: maskInset)))
-            ctx.clip()
-            ctx.setBlendMode(.clear)
-            for part in FawnFacePainter.faceMaskParts(in: rect) { ctx.addPath(part) }
-            ctx.fillPath()
-            ctx.restoreGState()
-            for eye in FawnFacePainter.eyeRects(in: rect) { ctx.fillEllipse(in: eye) }
-            ctx.addPath(FawnFacePainter.nosePath(in: rect))
-            ctx.fillPath()
-
-            if hasActivityBadge {
-                let badge = CGRect(x: canvas - badgeSize, y: canvas - badgeSize, width: badgeSize, height: badgeSize)
-                ctx.setBlendMode(.clear)
-                ctx.fillEllipse(in: badge.insetBy(dx: -badgeGap, dy: -badgeGap))
-                ctx.setBlendMode(.normal)
-                ctx.fillEllipse(in: badge)
-            }
-            return true
+        let image = NSImage(size: NSSize(width: canvas, height: canvas))
+        for scale in [1, 2] {
+            if let rep = bitmap(scale: scale, hasActivityBadge: hasActivityBadge) { image.addRepresentation(rep) }
         }
         image.isTemplate = true
         image.accessibilityDescription = L10n.appName
         return image
+    }
+
+    /// 按倍率逐像素画一张位图：剪影在画布内居中，眼睛（K / W / H）镂空
+    private static func bitmap(scale: Int, hasActivityBadge: Bool) -> NSBitmapImageRep? {
+        let side = canvas * scale
+        let grid = scale == 2 ? FawnFacePainter.grid : grid1x
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ), let ctx = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return nil }
+        rep.size = NSSize(width: canvas, height: canvas)
+        // 翻转为 y 向下，与 FawnFacePainter 坐标系一致
+        ctx.translateBy(x: 0, y: CGFloat(side))
+        ctx.scaleBy(x: 1, y: -1)
+        let columns = grid[0].count, rows = grid.count
+        let rect = CGRect(x: (side - columns) / 2, y: (side - rows) / 2, width: columns, height: rows)
+        let black = NSColor.black.cgColor
+        FawnFacePainter.draw(grid, in: ctx, rect: rect) { "KWH.".contains($0) ? nil : black }
+        if hasActivityBadge {
+            let d = badgeSize * scale, x = side - d, y = side - d
+            ctx.setShouldAntialias(false)
+            ctx.setFillColor(black)
+            ctx.fill(CGRect(x: x + scale, y: y, width: d - 2 * scale, height: d))
+            ctx.fill(CGRect(x: x, y: y + scale, width: d, height: d - 2 * scale))
+        }
+        return rep
     }
 }
