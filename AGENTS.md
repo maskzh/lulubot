@@ -46,7 +46,7 @@
 5. **窗口 Space、置顶与滚动位置契约**
    - 主窗口为标准应用窗口（`collectionBehavior = [.managed]`，不带 `.fullScreenAuxiliary` 与 `.nonactivatingPanel`），不允许叠在全屏 Space 上方，从全屏唤起时由系统切回桌面 Space；Bot 独立窗口支持在全屏 Space 上打开（未置顶 `[.moveToActiveSpace, .managed, .fullScreenAuxiliary]`，置顶 `[.canJoinAllSpaces, .managed, .fullScreenAuxiliary]`）。菜单栏图标由内置独立 `.accessory` Helper（`Contents/Helpers/LuluBotMenuBar.app`，`LSUIElement = true`）通过 `MenuBarIPC` 托管，确保主窗口进程序坞的同时，在任意全屏 Space 下菜单栏都能稳定显示与展开。
    - 窗口 frame 通过 `NSWindow.setFrameAutosaveName` 持久化；独立窗口置顶状态与上次选中 Bot 持久化在 `UserDefaults`。
-   - 对话流由原生 SwiftUI `List`（底层 `NSTableView` 复用池，按顶层 Markdown 块展平为细粒度行）承载，主窗口与 Bot 独立窗口共用同一套实现，100% 保留系统 `safeAreaBar` 软边缘模糊虚化；首次进入贴底，发送/重试时平滑滚底，**收到回复时不自动滚底**；主窗口通过 `ZStack` 保活最近 6 个 Bot（LRU）实现零延迟切换与各自滚动位置保留（每个 Bot 只订阅自己的 `BotConversationModel`，隐藏 Bot 零陪跑重算）。
+   - 对话流由原生 SwiftUI `List`（底层 `NSTableView` 复用池，按顶层 Markdown 块展平为细粒度行）承载，主窗口与 Bot 独立窗口共用同一套实现，100% 保留系统 `safeAreaBar` 软边缘模糊虚化；首次进入贴底，发送/重试时平滑滚底；**收到回复时**（仅在贴底阅读时，翻阅历史中不打扰）待回复预编译完成后按 `ReplyScrollPolicy` 判定：回复不超过视口高度滚到底部，超过则回复顶部对齐视口顶部；主窗口通过 `ZStack` 保活最近 6 个 Bot（LRU）实现零延迟切换与各自滚动位置保留（每个 Bot 只订阅自己的 `BotConversationModel`，隐藏 Bot 零陪跑重算）。
 6. **文案与图标一致性**
    - 按钮和菜单项文案**不加省略号 `…`**（仅进行中状态如「正在编码…」与超长摘要截断保留 `…`）。
    - 系统权限列表使用共享 `PermissionRowLabel`（`24×24` 居中容器、`16pt` 统一字号），保持视觉等大与标题严格左对齐。
