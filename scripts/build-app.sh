@@ -9,6 +9,7 @@ CONFIG="${1:-release}"
 echo "Building ${APP_NAME} (${CONFIG})..."
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product LuluBot
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-mcp
+swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-menubar
 
 BIN_DIR="$(swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --show-bin-path)"
 BIN_PATH="${BIN_DIR}/LuluBot"
@@ -36,6 +37,33 @@ mkdir -p "${APP_BUNDLE}/Contents/Helpers" "${APP_BUNDLE}/Contents/Resources/herd
 cp -R "${HC_DIR}/Herdr Core.app" "${APP_BUNDLE}/Contents/Helpers/"
 cp "${HC_DIR}/LICENSE" "${HC_DIR}/THIRD-PARTY-NOTICES" "${APP_BUNDLE}/Contents/Resources/herdr-core/"
 
+# 内置独立菜单栏 Helper（纯 LSUIElement / .accessory，确保全屏 Space 下菜单栏 100% 稳定展开）
+MENUBAR_APP="${APP_BUNDLE}/Contents/Helpers/LuluBotMenuBar.app"
+mkdir -p "${MENUBAR_APP}/Contents/MacOS"
+cp "${BIN_DIR}/lulubot-menubar" "${MENUBAR_APP}/Contents/MacOS/lulubot-menubar"
+cat > "${MENUBAR_APP}/Contents/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>lulubot-menubar</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.maskzh.LuluBot.menubar</string>
+	<key>CFBundleName</key>
+	<string>LuluBot MenuBar</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
+EOF
+
 # 内置 memory（ai-memory，Apache-2.0）
 AM_DIR="$("${ROOT_DIR}/scripts/fetch-ai-memory.sh")"
 cp "${AM_DIR}/ai-memory" "${APP_BUNDLE}/Contents/Helpers/ai-memory"
@@ -58,6 +86,7 @@ else
 fi
 # 附带的可执行文件需先单独签名，再签整个 App
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.mcp "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
+"${SIGN[@]}" --identifier com.maskzh.LuluBot.menubar "${MENUBAR_APP}"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.memory "${APP_BUNDLE}/Contents/Helpers/ai-memory"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot "${APP_BUNDLE}"
 

@@ -441,3 +441,8 @@ final class PopoverEventMonitor {
         }
     }
 }
+
+extension EnvironmentValues {
+    /// 对话内容区字号（仅作用于消息正文、Markdown 标题/列表/代码块/表格）
+    @Entry var chatFontSize: ChatFontSize = .medium
+}

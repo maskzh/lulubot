@@ -1,4 +1,72 @@
+import CoreGraphics
 import Foundation
+
+/// 对话内容区字号档位（仅作用于消息正文、Markdown 标题/代码块/表格，不缩放窗口控件与侧栏）
+public enum ChatFontSize: String, Codable, CaseIterable, Identifiable, Sendable {
+    case small
+    case medium
+    case large
+    case extraLarge
+
+    /// 各档正文基准字号（pt）
+    private static let smallBodyPt: CGFloat = 13
+    private static let mediumBodyPt: CGFloat = 14
+    private static let largeBodyPt: CGFloat = 15
+    private static let extraLargeBodyPt: CGFloat = 16
+    /// 代码块 / 行内代码相对正文的字号差值（pt）
+    private static let codeSizeOffset: CGFloat = -1
+    /// Markdown 标题相对正文的字号增量（pt）
+    private static let h1Offset: CGFloat = 5
+    private static let h2Offset: CGFloat = 3
+    private static let h3Offset: CGFloat = 1
+
+    public var id: String { rawValue }
+
+    public var bodyPointSize: CGFloat {
+        switch self {
+        case .small: return Self.smallBodyPt
+        case .medium: return Self.mediumBodyPt
+        case .large: return Self.largeBodyPt
+        case .extraLarge: return Self.extraLargeBodyPt
+        }
+    }
+
+    public var codePointSize: CGFloat {
+        bodyPointSize + Self.codeSizeOffset
+    }
+
+    public func headingPointSize(level: Int) -> CGFloat {
+        switch level {
+        case 1: return bodyPointSize + Self.h1Offset
+        case 2: return bodyPointSize + Self.h2Offset
+        case 3: return bodyPointSize + Self.h3Offset
+        default: return bodyPointSize
+        }
+    }
+
+    /// 放大一档（已最大时保持不变）
+    public var increased: ChatFontSize {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self), idx + 1 < all.count else { return self }
+        return all[idx + 1]
+    }
+
+    /// 缩小一档（已最小时保持不变）
+    public var decreased: ChatFontSize {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self), idx > 0 else { return self }
+        return all[idx - 1]
+    }
+
+    public var displayName: String {
+        switch self {
+        case .small: return L("小 (13pt)", "Small (13pt)")
+        case .medium: return L("标准 (14pt)", "Default (14pt)")
+        case .large: return L("大 (15pt)", "Large (15pt)")
+        case .extraLarge: return L("特大 (16pt)", "Extra Large (16pt)")
+        }
+    }
+}
 
 /// 用户功能开关与唤起快捷键（features.json；缺失的字段取默认值）
 public struct FeatureSettings: Codable, Equatable, Sendable {
@@ -22,6 +90,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var disableQuickEntryHotKey: Bool
     /// 应用界面语言（跟随系统 / 简体中文 / English）
     public var language: AppLanguage
+    /// 对话正文字号（主窗口与 Bot 独立窗口同步生效）
+    public var chatFontSize: ChatFontSize
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -35,7 +105,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableSystemControl: Bool = true,
         quickEntryHotKey: HotKeyCombo? = nil,
         disableQuickEntryHotKey: Bool = false,
-        language: AppLanguage = .system
+        language: AppLanguage = .system,
+        chatFontSize: ChatFontSize = .medium
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableClipboardFallback = enableClipboardFallback
@@ -49,6 +120,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.quickEntryHotKey = quickEntryHotKey
         self.disableQuickEntryHotKey = disableQuickEntryHotKey
         self.language = language
+        self.chatFontSize = chatFontSize
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,6 +137,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         quickEntryHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .quickEntryHotKey)
         disableQuickEntryHotKey = try c.decodeIfPresent(Bool.self, forKey: .disableQuickEntryHotKey) ?? false
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        chatFontSize = try c.decodeIfPresent(ChatFontSize.self, forKey: .chatFontSize) ?? .medium
     }
 }
 

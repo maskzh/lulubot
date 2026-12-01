@@ -130,6 +130,16 @@ struct SettingsView: View {
                         Text(lang.displayName).tag(lang)
                     }
                 }
+                Picker(L("对话字号", "Chat Font Size"), selection: Binding(
+                    get: { state.featureSettings.chatFontSize },
+                    set: { nextSize in
+                        state.setChatFontSize(nextSize)
+                    }
+                )) {
+                    ForEach(ChatFontSize.allCases) { size in
+                        Text(size.displayName).tag(size)
+                    }
+                }
                 LaunchAtLoginRow(systemService: state.systemService)
                 LabeledContent {
                     HotKeyRecorder(state: state)

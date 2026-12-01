@@ -44,9 +44,9 @@
    - 本地文件预览统一走 `QuickLookPresenter.shared.preview(url:)`（macOS 官方 `QLPreviewPanel`）。
    - `ComposerNSTextView.acceptsPreviewPanelControl(_:)` **必须返回 `false`**，防止输入框劫持 `QLPreviewPanel` 控制权导致预览空白。
 5. **窗口 Space、置顶与滚动位置契约**
-   - 窗口默认 `collectionBehavior` 为 `[.moveToActiveSpace, .managed, .fullScreenAuxiliary]`（不跟所有桌面 Space）；仅当独立 Bot 窗口开启置顶（`isPinned = true`）时切换为 `[.canJoinAllSpaces, .managed, .fullScreenAuxiliary]`。
+   - 主窗口为标准应用窗口（`collectionBehavior = [.managed]`，不带 `.fullScreenAuxiliary` 与 `.nonactivatingPanel`），不允许叠在全屏 Space 上方，从全屏唤起时由系统切回桌面 Space；Bot 独立窗口支持在全屏 Space 上打开（未置顶 `[.moveToActiveSpace, .managed, .fullScreenAuxiliary]`，置顶 `[.canJoinAllSpaces, .managed, .fullScreenAuxiliary]`）。菜单栏图标由内置独立 `.accessory` Helper（`Contents/Helpers/LuluBotMenuBar.app`，`LSUIElement = true`）通过 `MenuBarIPC` 托管，确保主窗口进程序坞的同时，在任意全屏 Space 下菜单栏都能稳定显示与展开。
    - 窗口 frame 通过 `NSWindow.setFrameAutosaveName` 持久化；独立窗口置顶状态与上次选中 Bot 持久化在 `UserDefaults`。
-   - 对话流使用 `.defaultScrollAnchor(.bottom, for: .initialOffset)`；发送/重试时在 `DispatchQueue.main.async` 后滚底确保思考态完整露在输入框上方；**收到回复时不自动滚底**；主窗口通过 `ZStack` 保活最近 6 个 Bot（LRU）自然保留各自阅读滚动位置。
+   - 对话流由原生 SwiftUI `List`（底层 `NSTableView` 复用池，按顶层 Markdown 块展平为细粒度行）承载，主窗口与 Bot 独立窗口共用同一套实现，100% 保留系统 `safeAreaBar` 软边缘模糊虚化；首次进入贴底，发送/重试时平滑滚底，**收到回复时不自动滚底**；主窗口通过 `ZStack` 保活最近 6 个 Bot（LRU）实现零延迟切换与各自滚动位置保留（每个 Bot 只订阅自己的 `BotConversationModel`，隐藏 Bot 零陪跑重算）。
 6. **文案与图标一致性**
    - 按钮和菜单项文案**不加省略号 `…`**（仅进行中状态如「正在编码…」与超长摘要截断保留 `…`）。
    - 系统权限列表使用共享 `PermissionRowLabel`（`24×24` 居中容器、`16pt` 统一字号），保持视觉等大与标题严格左对齐。
@@ -92,7 +92,7 @@
    - 新建 Bot 的工作目录、herdr 会话名、记忆命名空间统一为 `bot-<id 前 6 位>`，不含名字（改名不移动目录：会话记录按目录路径存，移动就恢复不了）；只有引导创建的内置鹿鹿用 `lulu`（会话名 `bot-lulu`）。
    - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；鹿鹿不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。鹿鹿启动时清掉继承来的 `CLAUDECODE` / `CLAUDE_CODE_*`（从 Claude Code 终端里 open 鹿鹿时会带进来，Bot 里的 Claude 会自认子会话、不保存对话记录）。
 5. **高性能渲染**
-   - 历史消息轮次通过 `CompletedTurnView` / `CompletedReplyView` / `UserMessageView` 实现 `Equatable` 隔离；Markdown 块、回复附件引用、头像与文件图标/属性均走内存缓存，视图 `body` 热路径（滚动、打字、悬停）禁止磁盘 I/O。正文内联图片在加载前按后台预取的像素尺寸占位（`ImagePixelSize` / `MediaAssetCache.prefetchImageSizes`），LazyVStack 行高不随图片加载变化；对话滚动期间不要用状态切换整列表属性（如命中测试），手势起止会触发整列表重算与行高重估。
+   - 对话数据经 `BotConversationModel` 后台预编译为不可变 `PreparedTranscriptItem`（Markdown 解析、附件提取、内联与附件图片头尺寸、文件可达性与属性全在后台线程完成），主线程渲染热路径（滚动、打字、悬停）严禁磁盘 I/O 与同步解析；按 Bot 细粒度隔离，后台其他 Bot 更新零联动刷新；历史轮次通过 `ReplyEntryView` / `CompletedReplyView` / `UserMessageView` / `MarkdownView` 实现 `Equatable` 隔离，回复悬停态仅由叶子 `ReplyActionBar` 观察。内联图片与附件图片共用 `ImagePixelSize.fitSize` 确定尺寸，加载前后行高严格一致。
    - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LayerAnimations.swift` 的 `BreathingDot` / `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
 
 ---

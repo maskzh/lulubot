@@ -1,3 +1,4 @@
+import LuluBotCore
 import SwiftUI
 
 /// 鹿鹿角色头像（图形定义见 FawnFacePainter）：与其他 Bot 同尺寸的浅品牌色圆底，脖子底边落在圆底下沿，

@@ -8,6 +8,9 @@ struct UserMessageView: View, Equatable {
     let segments: [MessageSegment]?
     let date: Date
     var language: ResolvedLanguage = L10n.resolved
+    var chatFontSize: ChatFontSize = .medium
+    /// 后台预探测的本地文件可达性集合（nil 时回退内存缓存，body 热路径零 fileExists）
+    var reachableFilePaths: Set<String>? = nil
     var onMissingFile: (String) -> Void = { _ in }
 
     static let bubbleRadius: CGFloat = DS.Radius.bubble
@@ -18,6 +21,8 @@ struct UserMessageView: View, Equatable {
             && lhs.segments == rhs.segments
             && lhs.date == rhs.date
             && lhs.language == rhs.language
+            && lhs.chatFontSize == rhs.chatFontSize
+            && lhs.reachableFilePaths == rhs.reachableFilePaths
     }
 
     private var effectiveSegments: [MessageSegment] {
@@ -28,7 +33,12 @@ struct UserMessageView: View, Equatable {
     var body: some View {
         let resolved = effectiveSegments
         if resolved.hasContent {
-            SentMessageContentView(segments: resolved, onMissingFile: onMissingFile)
+            SentMessageContentView(
+                segments: resolved,
+                chatFontSize: chatFontSize,
+                reachableFilePaths: reachableFilePaths,
+                onMissingFile: onMissingFile
+            )
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
                 .background(
@@ -48,6 +58,8 @@ struct UserMessageView: View, Equatable {
 /// 纯 SwiftUI 段落渲染：按显式换行拆行，行内由 `FlowLayout` 混排微胶囊与正文，零 AppKit 层级穿透
 private struct SentMessageContentView: View {
     let segments: [MessageSegment]
+    let chatFontSize: ChatFontSize
+    let reachableFilePaths: Set<String>?
     let onMissingFile: (String) -> Void
 
     private enum LineItem: Identifiable {
@@ -92,27 +104,37 @@ private struct SentMessageContentView: View {
         let parsedLines = lines
         if segments.inlineTokens.isEmpty {
             Text(segments.plainText)
+                .font(.system(size: chatFontSize.bodyPointSize))
                 .foregroundStyle(BrandTheme.onAccent)
                 .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         } else {
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                 ForEach(Array(parsedLines.enumerated()), id: \.offset) { _, items in
                     if items.count == 1, case .text(_, let value) = items[0] {
                         Text(value)
+                            .font(.system(size: chatFontSize.bodyPointSize))
                             .foregroundStyle(BrandTheme.onAccent)
                             .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     } else {
                         FlowLayout(horizontalSpacing: 5, verticalSpacing: DS.Spacing.sm) {
                             ForEach(items) { item in
                                 switch item {
                                 case .token(let token):
-                                    SentInlinePillView(token: token, onMissingFile: onMissingFile)
+                                    SentInlinePillView(
+                                        token: token,
+                                        reachableFilePaths: reachableFilePaths,
+                                        onMissingFile: onMissingFile
+                                    )
                                 case .text(_, let value):
                                     Text(value)
+                                        .font(.system(size: chatFontSize.bodyPointSize))
                                         .foregroundStyle(BrandTheme.onAccent)
                                         .lineSpacing(3)
+                                        .fixedSize(horizontal: false, vertical: true)
                                         .textSelection(.enabled)
                                 }
                             }
@@ -127,6 +149,7 @@ private struct SentMessageContentView: View {
 /// 已发送气泡内的单个原子微胶囊：与输入框 1:1 视觉一致；点击附件调用 macOS 官方 Quick Look（QLPreviewPanel），链接交由默认浏览器打开
 private struct SentInlinePillView: View {
     let token: InlineToken
+    let reachableFilePaths: Set<String>?
     let onMissingFile: (String) -> Void
 
     @State private var isHoveringPill = false
@@ -138,18 +161,24 @@ private struct SentInlinePillView: View {
         token.openURL
     }
 
+    /// 渲染期只读预探测集合或内存缓存，绝不在 body 中调用 FileManager.fileExists
     private var isReachableURL: Bool {
         guard let url = rawURL else { return false }
-        return token.kind == .url || FileManager.default.fileExists(atPath: url.path)
+        if token.kind == .url { return true }
+        if let reachableFilePaths { return reachableFilePaths.contains(url.path) }
+        return MediaAssetCache.shared.cachedReachablePaths(from: [url.path]).reachable.contains(url.path)
     }
 
     var body: some View {
         Group {
             if let url = rawURL {
                 Button {
-                    if isReachableURL {
+                    // 点击交互时才实时核验一次磁盘存在性
+                    let existsNow = token.kind == .url || FileManager.default.fileExists(atPath: url.path)
+                    if existsNow {
                         QuickLookPresenter.shared.preview(url: url)
                     } else {
+                        MediaAssetCache.shared.storeReachability(false, forPath: url.path)
                         onMissingFile(token.title)
                     }
                 } label: {

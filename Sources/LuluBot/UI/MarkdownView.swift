@@ -3,24 +3,30 @@ import LuluBotCore
 import SwiftUI
 
 /// Markdown 富文本渲染：块级结构来自 MarkdownDocument，行内样式交给 SwiftUI Text
-struct MarkdownView: View {
+struct MarkdownView: View, Equatable {
     let blocks: [MarkdownBlock]
+    let imagePixelSizes: [String: CGSize]
+    var chatFontSize: ChatFontSize = .medium
 
     /// 块与块之间的垂直间距
     static let blockSpacing: CGFloat = 10
 
-    init(_ markdown: String) {
-        blocks = MarkdownCache.blocks(for: markdown)
+    init(_ markdown: String, imagePixelSizes: [String: CGSize] = [:], chatFontSize: ChatFontSize = .medium) {
+        blocks = MarkdownCache.blocks(for: markdown, codePointSize: chatFontSize.codePointSize)
+        self.imagePixelSizes = imagePixelSizes
+        self.chatFontSize = chatFontSize
     }
 
-    init(blocks: [MarkdownBlock]) {
+    init(blocks: [MarkdownBlock], imagePixelSizes: [String: CGSize] = [:], chatFontSize: ChatFontSize = .medium) {
         self.blocks = blocks
+        self.imagePixelSizes = imagePixelSizes
+        self.chatFontSize = chatFontSize
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.blockSpacing) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block)
+                MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -31,34 +37,51 @@ struct MarkdownView: View {
 /// 解析结果缓存（同时预渲染行内代码样式，避免每次滚动/悬停重复遍历 AttributedString runs）
 @MainActor
 enum MarkdownCache {
-    /// 最多缓存的文档数（覆盖 LRU 保活的 6 个 Bot 各 50 轮的回复与过程说明）
+    /// 最多缓存的文档数（覆盖多个 Bot 历史回复与过程说明）
     private static let capacity = 512
     private static var storage = BoundedCache<String, [MarkdownBlock]>(capacity: capacity)
 
-    static func blocks(for markdown: String) -> [MarkdownBlock] {
+    static func cachedBlocks(for markdown: String) -> [MarkdownBlock]? {
+        storage[markdown]
+    }
+
+    static func store(_ blocks: [MarkdownBlock], for markdown: String) {
+        storage[markdown] = blocks
+    }
+
+    static func invalidateAll() {
+        storage = BoundedCache<String, [MarkdownBlock]>(capacity: capacity)
+    }
+
+    static func blocks(for markdown: String, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> [MarkdownBlock] {
         if let cached = storage[markdown] { return cached }
-        let parsed = MarkdownDocument.parse(markdown).map(prestyle)
+        let parsed = parseAndStyle(markdown, codePointSize: codePointSize)
         storage[markdown] = parsed
         return parsed
     }
 
-    private static func prestyle(_ block: MarkdownBlock) -> MarkdownBlock {
+    /// 后台线程可直接调用的纯解析 + 预着色函数
+    nonisolated static func parseAndStyle(_ markdown: String, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> [MarkdownBlock] {
+        MarkdownDocument.parse(markdown).map { prestyle($0, codePointSize: codePointSize) }
+    }
+
+    nonisolated private static func prestyle(_ block: MarkdownBlock, codePointSize: CGFloat) -> MarkdownBlock {
         switch block {
         case .paragraph(let text):
-            return .paragraph(styledInline(text))
+            return .paragraph(styledInline(text, codePointSize: codePointSize))
         case .heading(let level, let text):
-            return .heading(level: level, styledInline(text))
+            return .heading(level: level, styledInline(text, codePointSize: codePointSize))
         case .blockQuote(let children):
-            return .blockQuote(children.map(prestyle))
+            return .blockQuote(children.map { prestyle($0, codePointSize: codePointSize) })
         case .list(let ordered, let start, let items):
             return .list(ordered: ordered, start: start, items: items.map { item in
-                MarkdownListItem(checkbox: item.checkbox, blocks: item.blocks.map(prestyle))
+                MarkdownListItem(checkbox: item.checkbox, blocks: item.blocks.map { prestyle($0, codePointSize: codePointSize) })
             })
         case .table(let alignments, let header, let rows):
             return .table(
                 alignments: alignments,
-                header: header.map(styledInline),
-                rows: rows.map { $0.map(styledInline) }
+                header: header.map { styledInline($0, codePointSize: codePointSize) },
+                rows: rows.map { $0.map { styledInline($0, codePointSize: codePointSize) } }
             )
         case .codeBlock, .thematicBreak, .image:
             return block
@@ -66,8 +89,10 @@ enum MarkdownCache {
     }
 }
 
-private struct MarkdownBlockView: View {
+struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
+    let imagePixelSizes: [String: CGSize]
+    var chatFontSize: ChatFontSize = .medium
 
     /// 正文行距
     private static let lineSpacing: CGFloat = 3
@@ -76,51 +101,43 @@ private struct MarkdownBlockView: View {
         switch block {
         case .paragraph(let text):
             Text(text)
+                .font(.system(size: chatFontSize.bodyPointSize))
                 .lineSpacing(Self.lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let text):
             Text(text)
-                .font(Self.headingFont(level))
+                .font(.system(size: chatFontSize.headingPointSize(level: level), weight: .semibold))
                 .padding(.top, level <= 2 ? 6 : 2)
                 .fixedSize(horizontal: false, vertical: true)
         case .image(let alt, let url):
-            InlineMarkdownImageView(alt: alt, url: url)
+            InlineMarkdownImageView(alt: alt, url: url, pixelSize: imagePixelSizes[url.path])
         case .codeBlock(let language, let code):
-            CodeBlockView(language: language, code: code)
+            CodeBlockView(language: language, code: code, chatFontSize: chatFontSize)
         case .blockQuote(let children):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(.tertiary)
                     .frame(width: 3)
-                MarkdownView(blocks: children)
+                MarkdownView(blocks: children, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
                     .foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .list(let ordered, let start, let items):
-            ListBlockView(ordered: ordered, start: start, items: items)
+            ListBlockView(ordered: ordered, start: start, items: items, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
         case .table(let alignments, let header, let rows):
-            TableBlockView(alignments: alignments, header: header, rows: rows)
+            TableBlockView(alignments: alignments, header: header, rows: rows, chatFontSize: chatFontSize)
         case .thematicBreak:
             Divider()
                 .padding(.vertical, 4)
         }
     }
-
-    private static func headingFont(_ level: Int) -> Font {
-        switch level {
-        case 1: return .title2.weight(.semibold)
-        case 2: return .title3.weight(.semibold)
-        case 3: return .headline
-        default: return .body.weight(.semibold)
-        }
-    }
 }
 
 /// 行内代码：等宽字体 + 浅色底，其余样式由 SwiftUI 按 inlinePresentationIntent 渲染
-func styledInline(_ text: AttributedString) -> AttributedString {
+nonisolated func styledInline(_ text: AttributedString, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> AttributedString {
     var result = text
     for run in result.runs where run.inlinePresentationIntent?.contains(.code) == true {
-        result[run.range].font = .system(.callout, design: .monospaced)
+        result[run.range].font = .system(size: codePointSize, design: .monospaced)
         result[run.range].backgroundColor = Color(nsColor: .quaternaryLabelColor).opacity(0.5)
     }
     return result
@@ -132,6 +149,8 @@ private struct ListBlockView: View {
     let ordered: Bool
     let start: Int
     let items: [MarkdownListItem]
+    let imagePixelSizes: [String: CGSize]
+    let chatFontSize: ChatFontSize
 
     /// 有序列表序号列宽（容纳两位数序号与句点）
     private static let orderedMarkerWidth: CGFloat = 22
@@ -145,9 +164,10 @@ private struct ListBlockView: View {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     marker(index: index, item: item)
+                        .font(.system(size: chatFontSize.bodyPointSize))
                     VStack(alignment: .leading, spacing: Self.itemSpacing) {
                         ForEach(Array(item.blocks.enumerated()), id: \.offset) { _, block in
-                            MarkdownBlockView(block: block)
+                            MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
                         }
                     }
                 }
@@ -179,6 +199,7 @@ private struct ListBlockView: View {
 private struct CodeBlockView: View {
     let language: String?
     let code: String
+    let chatFontSize: ChatFontSize
 
     @State private var copied = false
     @State private var isHovering = false
@@ -215,15 +236,14 @@ private struct CodeBlockView: View {
 
             Divider()
 
-            ScrollView(.horizontal) {
+            HorizontalPassthroughScrollView {
                 Text(code)
-                    .font(.system(.callout, design: .monospaced))
+                    .font(.system(size: chatFontSize.codePointSize, design: .monospaced))
                     .lineSpacing(2)
                     .fixedSize()
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
             }
-            .scrollIndicators(.automatic)
         }
         .background(.quinary, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .overlay {
@@ -240,6 +260,7 @@ private struct TableBlockView: View {
     let alignments: [MarkdownColumnAlignment]
     let header: [AttributedString]
     let rows: [[AttributedString]]
+    let chatFontSize: ChatFontSize
 
     /// 表格圆角
     private static let cornerRadius: CGFloat = DS.Radius.sm
@@ -247,12 +268,12 @@ private struct TableBlockView: View {
     private static let maxCellWidth: CGFloat = 320
 
     var body: some View {
-        ScrollView(.horizontal) {
+        HorizontalPassthroughScrollView {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(header.enumerated()), id: \.offset) { column, text in
                         cell(text, column: column)
-                            .font(.body.weight(.semibold))
+                            .font(.system(size: chatFontSize.bodyPointSize, weight: .semibold))
                     }
                 }
                 .background(.quinary)
@@ -261,6 +282,7 @@ private struct TableBlockView: View {
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { column, text in
                             cell(text, column: column)
+                                .font(.system(size: chatFontSize.bodyPointSize))
                         }
                     }
                 }
@@ -272,13 +294,14 @@ private struct TableBlockView: View {
             }
             .padding(1)
         }
-        .scrollIndicators(.automatic)
     }
 
     private func cell(_ text: AttributedString, column: Int) -> some View {
         let alignment = alignments.indices.contains(column) ? alignments[column] : .leading
         return CappedWidth(maxWidth: Self.maxCellWidth) {
-            Text(text).multilineTextAlignment(alignment.textAlignment)
+            Text(text)
+                .multilineTextAlignment(alignment.textAlignment)
+                .fixedSize(horizontal: false, vertical: true)
         }
             .frame(minWidth: 60, maxWidth: Self.maxCellWidth, alignment: alignment.frameAlignment)
             .padding(.horizontal, 10)
@@ -324,5 +347,84 @@ private extension MarkdownColumnAlignment {
         case .center: return .center
         case .trailing: return .trailing
         }
+    }
+}
+
+/// 仅消费横向滚轮的轻量水平滚动容器：SwiftUI List 内嵌 ScrollView(.horizontal) 在 macOS 上会截断纵向滚轮，
+/// 此容器在内容未超宽或主导方向为纵向时直接把滚轮事件透传给外层 List，鼠标停在表格/代码块上也可顺滑纵向滚动
+private struct HorizontalPassthroughScrollView<Content: View>: NSViewRepresentable {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    func makeNSView(context: Context) -> PassthroughHorizontalNSScrollView<Content> {
+        PassthroughHorizontalNSScrollView(rootView: content)
+    }
+
+    func updateNSView(_ scrollView: PassthroughHorizontalNSScrollView<Content>, context: Context) {
+        scrollView.update(rootView: content)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PassthroughHorizontalNSScrollView<Content>, context: Context) -> CGSize? {
+        let fitting = nsView.contentFittingSize()
+        let width = proposal.width ?? ceil(fitting.width)
+        return CGSize(width: width, height: max(1, ceil(fitting.height)))
+    }
+}
+
+private final class PassthroughHorizontalNSScrollView<Content: View>: NSScrollView {
+    private let hostingController: NSHostingController<AnyView>
+
+    init(rootView: Content) {
+        let controller = NSHostingController(rootView: AnyView(rootView.fixedSize()))
+        controller.sizingOptions = []
+        self.hostingController = controller
+        super.init(frame: .zero)
+        drawsBackground = false
+        borderType = .noBorder
+        hasVerticalScroller = false
+        hasHorizontalScroller = true
+        autohidesScrollers = true
+        contentView.drawsBackground = false
+        documentView = controller.view
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func update(rootView: Content) {
+        hostingController.rootView = AnyView(rootView.fixedSize())
+        syncDocumentSize()
+    }
+
+    func contentFittingSize() -> CGSize {
+        let fit = hostingController.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        syncDocumentSize(knownFit: fit)
+        return fit
+    }
+
+    override func layout() {
+        super.layout()
+        syncDocumentSize()
+    }
+
+    private func syncDocumentSize(knownFit: CGSize? = nil) {
+        let fit = knownFit ?? hostingController.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        let target = NSSize(width: max(1, ceil(fit.width)), height: max(1, ceil(fit.height)))
+        if hostingController.view.frame.size != target {
+            hostingController.view.setFrameSize(target)
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let canScrollHorizontally = (documentView?.frame.width ?? 0) > contentView.bounds.width + 1
+        let isMostlyVertical = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
+        if !canScrollHorizontally || isMostlyVertical {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        super.scrollWheel(with: event)
     }
 }

@@ -8,18 +8,8 @@ struct LuluBotApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuBarView(
-                state: delegate.appState,
-                onOpenChat: { delegate.toggleQuickEntry(forceShow: true) },
-                onOpenBotChat: { delegate.openBotConversation($0) },
-                onOpenSettings: { delegate.showSettings() },
-                onQuit: { delegate.quitCompletely() }
-            )
-        } label: {
-            Image(nsImage: delegate.appState.activeTaskCount > 0 ? MenuBarIcon.active : MenuBarIcon.idle)
-        }
-        .menuBarExtraStyle(.menu)
+        // 菜单栏由 AppDelegate 原生 NSStatusItem（StatusBarController）托管，确保在全屏 Space 下稳定显示与展开
+        Settings { EmptyView() }
     }
 }
 
@@ -30,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let droppedInheritedAgentSession: Void = LoginShell.inheritedAgentSessionKeys().forEach { unsetenv($0) }
     let appState = AppState()
     private let hotKeyManager = HotKeyManager()
+    private var statusBarController: StatusBarController?
+    /// 独立 .accessory 菜单栏 Helper 进程（纯 LSUIElement，确保全屏 Space 下菜单栏 100% 稳定显示与展开）
+    private var menuBarHelperProcess: Process?
+    private var lastReportedMenuBarActive: Bool?
     private var chatPanel: FloatingPanel?
     /// 各 Bot 的独立聊天窗口（双击主窗口头像或从菜单栏点击 Bot 时打开，按 botId 复用）
     private var botPanels: [String: FloatingPanel] = [:]
@@ -55,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        setupMenuBar()
         // 系统关机 / 注销时允许直接退出
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
@@ -226,8 +221,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         hotKeyManager.unregister()
+        menuBarHelperProcess?.terminate()
+        menuBarHelperProcess = nil
         // 只有彻底退出才会走到这里
         appState.runtime.stopServer()
+    }
+
+    // MARK: - 独立菜单栏 Helper（纯 .accessory，确保全屏 Space 可展开；开发态回退进程内 StatusBarController）
+
+    private func setupMenuBar() {
+        let helperBin = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/LuluBotMenuBar.app/Contents/MacOS/lulubot-menubar")
+        guard FileManager.default.isExecutableFile(atPath: helperBin.path) else {
+            statusBarController = StatusBarController(
+                state: appState,
+                onOpenChat: { [weak self] in self?.toggleQuickEntry(forceShow: true) },
+                onOpenBotChat: { [weak self] bot in self?.openBotConversation(bot) },
+                onOpenSettings: { [weak self] in self?.showSettings() },
+                onQuit: { [weak self] in self?.quitCompletely() }
+            )
+            return
+        }
+
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(MenuBarIPC.actionNotificationName),
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let payload = note.object as? String ?? ""
+            Task { @MainActor [weak self] in
+                guard let self, let action = MenuBarIPC.Action(rawPayload: payload) else { return }
+                switch action {
+                case .openChat:
+                    self.toggleQuickEntry(forceShow: true)
+                case .openBot(let id):
+                    if let bot = self.appState.bots.first(where: { $0.id == id }) {
+                        self.openBotConversation(bot)
+                    }
+                case .openSettings:
+                    self.showSettings()
+                case .quitCompletely:
+                    self.quitCompletely()
+                }
+            }
+        }
+
+        let proc = Process()
+        proc.executableURL = helperBin
+        proc.arguments = ["--parent-pid", "\(getpid())"]
+        try? proc.run()
+        menuBarHelperProcess = proc
+        observeMenuBarHelperState()
+    }
+
+    private func observeMenuBarHelperState() {
+        withObservationTracking {
+            let active = appState.activeTaskCount > 0
+            let _ = appState.featureSettings.language
+            let _ = appState.quickEntryHotKey
+            if lastReportedMenuBarActive != active {
+                lastReportedMenuBarActive = active
+                DistributedNotificationCenter.default().postNotificationName(
+                    Notification.Name(MenuBarIPC.stateNotificationName),
+                    object: MenuBarIPC.encodeState(hasActiveTasks: active),
+                    userInfo: nil,
+                    deliverImmediately: true
+                )
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeMenuBarHelperState() }
+        }
     }
 
     /// 点程序坞图标且没有可见窗口时打开主窗口
@@ -369,6 +432,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard sections.indices.contains(index) else { return false }
             settingsNav.selection = sections[index]
             return true
+        case .increaseFontSize:
+            appState.setChatFontSize(appState.featureSettings.chatFontSize.increased)
+            return true
+        case .decreaseFontSize:
+            appState.setChatFontSize(appState.featureSettings.chatFontSize.decreased)
+            return true
+        case .resetFontSize:
+            appState.setChatFontSize(.medium)
+            return true
         }
     }
 
@@ -438,6 +510,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             title: L("设置", "Settings"),
             rootView: SettingsView(state: appState, navState: settingsNav)
         )
+        // 从全屏 Space 唤起时显式激活应用，触发系统切回桌面 Space 并置前设置窗口
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
     }
 
     private func closeStandalonePanel(for botId: String) {
@@ -587,7 +661,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toolbarIdentifier: "LuluBotStandalone-\(botId)",
             frameAutosaveName: Self.standaloneAutosaveName(for: botId),
             initialSize: FloatingPanel.standaloneDefaultSize,
-            minSize: FloatingPanel.standaloneMinSize
+            minSize: FloatingPanel.standaloneMinSize,
+            allowsFullScreenSpace: true
         )
         panel.isPinned = appState.pinnedBotIds.contains(botId)
         // 窗口本身透明，底色交给 SwiftUI 按窗口材质绘制（玻璃、磨砂需要透出桌面）
@@ -602,11 +677,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = chatPanel ?? makeChatPanel()
         chatPanel = panel
 
+        // 先让窗口进入可见状态，再激活主应用（配合 Helper 的 yieldActivation），使系统从全屏 Space 切回主窗口所在桌面 Space
         if !panel.isVisible {
             panel.orderFrontCentered()
         } else {
-            panel.orderFrontRegardless()
+            panel.makeKeyAndOrderFront(nil)
         }
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
         if let activeBotId = appState.selectedBot?.id {
             appState.notifications.clearNotifications(for: activeBotId)
         }
@@ -652,7 +729,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     )
                 }
             ),
-            frameAutosaveName: Self.mainPanelAutosaveName
+            frameAutosaveName: Self.mainPanelAutosaveName,
+            allowsFullScreenSpace: false
         )
         panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
         return panel

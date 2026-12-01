@@ -246,8 +246,10 @@ private struct BotChatPanelContent: View {
     @State private var isShortcutsPresented = false
     @State private var isHoveringMoreArea = false
     @State private var pendingDeleteBot: Bot?
-    /// 主窗口最近访问的 Bot LRU 列表（最多保活 6 个，兼顾零重排切换/自然保活滚动位置与大量 Bot 时的内存上限）
+    /// 主窗口最近访问的 Bot LRU 列表（最多保活 6 个：切换 Bot 零重建、自然保留各自滚动位置；且每个 Bot 仅观察自己的 BotConversationModel，隐藏项零陪跑重算）
     private static let maxMountedBots = 6
+    /// 隐藏保活 Bot 的水平移出距离：SwiftUI List 底层 NSScrollView 会忽略 allowsHitTesting(false) 与 zIndex，移出视口外可彻底避免拦截滚轮事件
+    private static let offscreenHideOffset: CGFloat = 100_000
     @State private var mountedBotOrder: [String] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -350,6 +352,7 @@ private struct BotChatPanelContent: View {
                             let isActive = mountedBot.id == bot.id
                             ChatTranscriptView(state: state, bot: mountedBot)
                                 .opacity(isActive ? 1 : 0)
+                                .offset(x: isActive ? 0 : Self.offscreenHideOffset)
                                 .allowsHitTesting(isActive)
                                 .accessibilityHidden(!isActive)
                                 .zIndex(isActive ? 1 : 0)
@@ -364,6 +367,7 @@ private struct BotChatPanelContent: View {
                 }
             }
             // 上下边缘都只用系统滚动边缘效果（顶部工具栏、底部 safeAreaBar 输入框），任何窗口材质下都一致
+            .environment(\.chatFontSize, state.featureSettings.chatFontSize)
             .scrollEdgeEffectStyle(.soft, for: .all)
             .safeAreaBar(edge: .bottom, spacing: 0) {
                 // 授权 / 提问时以浮动面板覆盖输入框，处理完成前不能继续输入（草稿保存在 AppState，收起后原样恢复）

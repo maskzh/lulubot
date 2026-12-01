@@ -18,6 +18,10 @@ let package = Package(
         .executable(
             name: "lulubot-mcp",
             targets: ["LuluBotMCP"]
+        ),
+        .executable(
+            name: "lulubot-menubar",
+            targets: ["LuluBotMenuBar"]
         )
     ],
     dependencies: [
@@ -38,6 +42,11 @@ let package = Package(
             name: "LuluBotMCP",
             dependencies: ["LuluBotCore"],
             path: "Sources/LuluBotMCP"
+        ),
+        .executableTarget(
+            name: "LuluBotMenuBar",
+            dependencies: ["LuluBotCore"],
+            path: "Sources/LuluBotMenuBar"
         ),
         .testTarget(
             name: "LuluBotCoreTests",

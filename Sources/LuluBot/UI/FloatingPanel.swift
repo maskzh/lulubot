@@ -113,31 +113,40 @@ final class FloatingPanel: NSPanel {
     static var standaloneMinSize: NSSize { WindowLayout.standaloneMinSize }
     /// 首次打开时窗口顶部距屏幕顶部的比例
     private static let topOffsetRatio: CGFloat = 0.14
-    /// 普通窗口：留在所在桌面空间，仅在快捷键主动唤起时移至当前 Space
-    private static let normalCollectionBehavior: NSWindow.CollectionBehavior = [.moveToActiveSpace, .managed, .fullScreenAuxiliary]
-    /// 独立窗口置顶态：悬浮置顶并跟随所有 Space
+    /// 主窗口默认行为：标准应用窗口，不允许叠在全屏 Space 上方（从全屏唤起时由系统切回桌面 Space）
+    private static let mainWindowCollectionBehavior: NSWindow.CollectionBehavior = [.managed]
+    /// Bot 独立窗口未置顶：允许在全屏 Space 上方打开，并移至当前 Space
+    private static let standaloneCollectionBehavior: NSWindow.CollectionBehavior = [.moveToActiveSpace, .managed, .fullScreenAuxiliary]
+    /// Bot 独立窗口置顶态：悬浮置顶并跟随所有 Space（含全屏 Space）
     private static let pinnedCollectionBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .managed, .fullScreenAuxiliary]
 
     var onEscape: (() -> Void)?
     private var hasPositioned = false
     private let preferredInitialSize: NSSize
+    private let allowsFullScreenSpace: Bool
 
     init<Content: View>(
         rootView: Content,
         toolbarIdentifier: String = "LuluBotChatToolbar",
         frameAutosaveName: String? = nil,
         initialSize: NSSize = FloatingPanel.defaultSize,
-        minSize: NSSize = FloatingPanel.defaultMinSize
+        minSize: NSSize = FloatingPanel.defaultMinSize,
+        allowsFullScreenSpace: Bool = false
     ) {
         self.preferredInitialSize = initialSize
+        self.allowsFullScreenSpace = allowsFullScreenSpace
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        if allowsFullScreenSpace {
+            style.insert(.nonactivatingPanel)
+        }
         super.init(
             contentRect: NSRect(origin: .zero, size: initialSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: style,
             backing: .buffered,
             defer: false
         )
-        // 默认不带 .canJoinAllSpaces，避免窗口常驻所有桌面；显式 .managed 保证调度中心正常显示
-        collectionBehavior = Self.normalCollectionBehavior
+        collectionBehavior = allowsFullScreenSpace ? Self.standaloneCollectionBehavior : Self.mainWindowCollectionBehavior
+        isFloatingPanel = allowsFullScreenSpace
         // 遵循 macOS 原生窗口表面与系统外观/液态玻璃/降低透明度设置
         isMovableByWindowBackground = true
         hasShadow = true
@@ -162,14 +171,18 @@ final class FloatingPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+    override var canBecomeMain: Bool { !allowsFullScreenSpace }
 
     /// 独立窗口置顶开关：置顶时使用 `.floating` 层级并跟随所有 Space，取消置顶恢复普通层级与单 Space
     var isPinned: Bool {
         get { level == .floating }
         set {
             level = newValue ? .floating : .normal
-            collectionBehavior = newValue ? Self.pinnedCollectionBehavior : Self.normalCollectionBehavior
+            if allowsFullScreenSpace {
+                collectionBehavior = newValue ? Self.pinnedCollectionBehavior : Self.standaloneCollectionBehavior
+            } else {
+                collectionBehavior = Self.mainWindowCollectionBehavior
+            }
             if newValue, isVisible {
                 orderFrontRegardless()
             }
@@ -207,7 +220,12 @@ final class FloatingPanel: NSPanel {
             setFrame(NSRect(origin: NSPoint(x: x, y: y), size: NSSize(width: w, height: h)), display: true)
             hasPositioned = true
         }
-        orderFrontRegardless()
+        // 主窗口走标准 makeKeyAndOrderFront（尊重桌面 Space，不强压全屏 Space）；独立窗口走 orderFrontRegardless 悬浮唤起
+        if allowsFullScreenSpace {
+            orderFrontRegardless()
+        } else {
+            makeKeyAndOrderFront(nil)
+        }
     }
 
     private static func activeScreen() -> NSScreen? {

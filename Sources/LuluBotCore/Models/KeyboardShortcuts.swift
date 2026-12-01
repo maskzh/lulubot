@@ -45,6 +45,12 @@ public enum AppShortcutAction: Equatable, Sendable {
     case selectPreviousBot
     case selectNextBot
     case selectSettingsTab(Int)
+    /// 放大对话字号（⌘+ / ⌘=）
+    case increaseFontSize
+    /// 缩小对话字号（⌘-）
+    case decreaseFontSize
+    /// 恢复默认对话字号（⌘0）
+    case resetFontSize
 }
 
 /// 输入框标准编辑增强动作（补齐 NSTextView 默认未绑定的终端/Emacs 常用控制键）
@@ -98,6 +104,9 @@ public enum KeyboardShortcutMatcher {
         public static let ansiW: UInt16 = 13
         public static let ansiR: UInt16 = 15
         public static let ansiT: UInt16 = 17
+        public static let ansiEqual: UInt16 = 24
+        public static let ansiMinus: UInt16 = 27
+        public static let ansi0: UInt16 = 29
         public static let ansiRightBracket: UInt16 = 30
         public static let ansiO: UInt16 = 31
         public static let ansiU: UInt16 = 32
@@ -111,7 +120,10 @@ public enum KeyboardShortcutMatcher {
         public static let ansiPeriod: UInt16 = 47
         public static let tab: UInt16 = 48
         public static let escape: UInt16 = 53
+        public static let keypadPlus: UInt16 = 69
         public static let keypadEnter: UInt16 = 76
+        public static let keypadMinus: UInt16 = 78
+        public static let keypad0: UInt16 = 82
         public static let leftArrow: UInt16 = 123
         public static let rightArrow: UInt16 = 124
         public static let downArrow: UInt16 = 125
@@ -228,6 +240,23 @@ public enum KeyboardShortcutMatcher {
             return .toggleWindowPin
         }
 
+        // 聊天窗口（主窗口 / 独立窗口）字号缩放：⌘+（含 ⌘= 与 ⌘⇧=）、⌘-、⌘0
+        if scope == .mainChat || scope == .standaloneBot {
+            if modifiers == .command || modifiers == [.command, .shift] {
+                if lower == "+" || lower == "=" || keyCode == KeyCode.ansiEqual || keyCode == KeyCode.keypadPlus {
+                    return .increaseFontSize
+                }
+            }
+            if modifiers == .command {
+                if lower == "-" || keyCode == KeyCode.ansiMinus || keyCode == KeyCode.keypadMinus {
+                    return .decreaseFontSize
+                }
+                if lower == "0" || keyCode == KeyCode.ansi0 || keyCode == KeyCode.keypad0 {
+                    return .resetFontSize
+                }
+            }
+        }
+
         guard modifiers == .command else { return nil }
 
         if lower == "," || lower == "，" || keyCode == KeyCode.ansiComma {
@@ -314,6 +343,7 @@ public enum KeyboardShortcutMatcher {
                     ShortcutReferenceItem(id: "add-menu", title: L("添加内容（+ 菜单）", "Add Content (+ Menu)"), shortcuts: ["⌘U"]),
                     ShortcutReferenceItem(id: "list-nav", title: L("菜单上下选择（@ / + / 更多）", "Navigate Menu (@ / + / More)"), shortcuts: ["↑ ↓", "⌃P ⌃N"]),
                     ShortcutReferenceItem(id: "focus", title: L("聚焦输入框", "Focus Input"), shortcuts: ["⌘L"]),
+                    ShortcutReferenceItem(id: "font-size", title: L("放大 / 缩小 / 重置字号", "Zoom Text In / Out / Reset"), shortcuts: ["⌘+", "⌘-", "⌘0"]),
                     ShortcutReferenceItem(id: "stop", title: L("停止当前回复", "Stop Current Reply"), shortcuts: ["⌘."])
                 ]
             ),

@@ -9,6 +9,8 @@ struct BotInfoPopover: View {
 
     @State private var nameInput = ""
     @State private var summaryInput = ""
+    /// 待确认切换的目标 Agent（Bot 已有会话时弹出二次确认，防误触丢失当前会话）
+    @State private var pendingSwitchAgent: ExternalAgent?
     /// 正在编辑的资料字段；默认只读，点编辑图标后才出现输入框
     @State private var editingField: ProfileField?
     @FocusState private var focusedField: ProfileField?
@@ -39,6 +41,23 @@ struct BotInfoPopover: View {
             await state.refreshBotStates()
         }
         .onDisappear { saveProfile() }
+        .confirmationDialog(
+            L("切换为 \(pendingSwitchAgent?.name ?? "")？", "Switch to \(pendingSwitchAgent?.name ?? "")?"),
+            isPresented: Binding(
+                get: { pendingSwitchAgent != nil },
+                set: { if !$0 { pendingSwitchAgent = nil } }
+            ),
+            presenting: pendingSwitchAgent
+        ) { targetAgent in
+            Button(L("切换并开启新话题", "Switch & Start New Topic")) {
+                if let bot {
+                    state.switchBotAgent(bot, to: targetAgent)
+                }
+                pendingSwitchAgent = nil
+            }
+        } message: { _ in
+            Text(L("将结束当前会话并开启新话题，聊天记录、长期记忆与工作目录均会保留。", "This ends the current session and starts a new topic. Chat history, long-term memory, and workspace files are preserved."))
+        }
     }
 
     private func content(for bot: Bot) -> some View {
@@ -93,6 +112,7 @@ struct BotInfoPopover: View {
             VStack(alignment: .leading, spacing: DS.Spacing.xl) {
                 profileRow(.name, label: L("名称", "Name"), placeholder: L("Bot 名称", "Bot Name"), text: $nameInput)
                 profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
+                agentSwitchRow(for: bot)
                 HStack(spacing: DS.Spacing.md) {
                     Text(L("全局快捷键", "Global Shortcut"))
                         .font(.subheadline)
@@ -233,6 +253,36 @@ struct BotInfoPopover: View {
     }
 
     /// 资料行：默认只读文本 + 编辑图标，点击后切换为输入框，回车或失焦保存
+    private func agentSwitchRow(for bot: Bot) -> some View {
+        let choices = state.agents.filter { $0.isInstalled || $0.id == bot.agentId }
+        return HStack(spacing: DS.Spacing.md) {
+            Text("Agent")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: DS.Spacing.xs)
+            Picker("", selection: Binding(
+                get: { bot.agentId },
+                set: { nextId in
+                    guard nextId != bot.agentId,
+                          let target = choices.first(where: { $0.id == nextId }) else { return }
+                    let hasActiveOrHistory = bot.hasConversation || state.status(of: bot).state != .offline
+                    if hasActiveOrHistory {
+                        pendingSwitchAgent = target
+                    } else {
+                        state.switchBotAgent(bot, to: target)
+                    }
+                }
+            )) {
+                ForEach(choices) { agent in
+                    Text(agent.name).tag(agent.id)
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+        }
+    }
+
     private func profileRow(_ field: ProfileField, label: String, placeholder: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label)

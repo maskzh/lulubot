@@ -70,7 +70,9 @@ final class MediaAssetCache {
     private var videoThumbnails: [String: VideoPreviewInfo] = [:]
     private var fileSubtitleCache: [String: String] = [:]
     private var fileIconCache: [String: NSImage] = [:]
-    /// 图片显示尺寸（只存宽高，条目很小）：图片加载前按宽高比占位
+    /// 本地文件可达性缓存（后台探测写入，视图层零 fileExists）
+    private var reachabilityCache = BoundedCache<String, Bool>(capacity: reachabilityCapacity)
+    /// 图片显示尺寸（只存宽高，条目很小）：图片加载前按精确尺寸占位
     private var imageSizes = BoundedCache<String, CGSize>(capacity: imageSizeCapacity)
 
     struct VideoPreviewInfo {
@@ -82,6 +84,8 @@ final class MediaAssetCache {
     private static let imageCacheByteLimit = 48 * 1024 * 1024
     /// 图片尺寸缓存的条目上限
     private static let imageSizeCapacity = 4096
+    /// 文件可达性缓存的条目上限
+    private static let reachabilityCapacity = 4096
 
     private init() {
         imageCache.totalCostLimit = Self.imageCacheByteLimit
@@ -95,15 +99,33 @@ final class MediaAssetCache {
         imageSizes[url.path]
     }
 
-    /// 后台读取正文内本地图片的尺寸（解析与读文件头都不在主线程），供对话行在图片加载前占位
-    func prefetchImageSizes(in markdowns: [String]) async {
-        let sizes: [(String, CGSize)] = await Task.detached(priority: .utility) {
-            Set(markdowns.flatMap(ImagePixelSize.localImageURLs(in:)))
-                .compactMap { url in ImagePixelSize.read(at: url).map { (url.path, $0) } }
-        }.value
-        for (path, size) in sizes where imageSizes[path] == nil {
-            imageSizes[path] = size
+    func storeImageSize(_ size: CGSize, forPath path: String) {
+        imageSizes[path] = size
+    }
+
+    func cachedReachablePaths(from paths: [String]) -> (reachable: Set<String>, uncached: [String]) {
+        var reachable: Set<String> = []
+        var uncached: [String] = []
+        for path in paths {
+            if let exists = reachabilityCache[path] {
+                if exists { reachable.insert(path) }
+            } else {
+                uncached.append(path)
+            }
         }
+        return (reachable, uncached)
+    }
+
+    func storeReachability(_ exists: Bool, forPath path: String) {
+        reachabilityCache[path] = exists
+    }
+
+    func cachedFileSubtitle(for url: URL) -> String? {
+        fileSubtitleCache["\(L10n.resolved.rawValue):\(url.path)"]
+    }
+
+    func storeFileSubtitle(_ subtitle: String, forPath path: String) {
+        fileSubtitleCache["\(L10n.resolved.rawValue):\(path)"] = subtitle
     }
 
     func loadImage(for url: URL, maxPixelSize: CGFloat = 640) async -> NSImage? {
@@ -167,24 +189,6 @@ final class MediaAssetCache {
         return String(format: "%d:%02d", mins, secs)
     }
 
-    func fileSubtitle(for url: URL) -> String {
-        let key = "\(L10n.resolved.rawValue):\(url.path)"
-        if let cached = fileSubtitleCache[key] { return cached }
-        let ext = url.pathExtension.uppercased()
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let bytes = attrs?[.size] as? Int64
-        let sizeText = bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        let result: String
-        switch (ext.isEmpty ? nil : ext, sizeText) {
-        case let (e?, s?): result = "\(e) · \(s)"
-        case let (e?, nil): result = e
-        case let (nil, s?): result = s
-        case (nil, nil): result = L("文件", "File")
-        }
-        fileSubtitleCache[key] = result
-        return result
-    }
-
     func fileIcon(for path: String) -> NSImage {
         if let cached = fileIconCache[path] { return cached }
         let icon = NSWorkspace.shared.icon(forFile: path)
@@ -195,9 +199,11 @@ final class MediaAssetCache {
 
 // MARK: - 统一多模态附件画廊（Bot 回复附件展示；点击一律调起 macOS 官方 Quick Look 预览）
 
-struct MediaAttachmentGallery: View {
+struct MediaAttachmentGallery: View, Equatable {
     let items: [MediaReference]
     let alignment: HorizontalAlignment
+    var imagePixelSizes: [String: CGSize] = [:]
+    var fileSubtitles: [String: String] = [:]
 
     private var imageItems: [MediaReference] { items.filter { $0.kind == .image } }
     private var videoItems: [MediaReference] { items.filter { $0.kind == .video } }
@@ -218,7 +224,7 @@ struct MediaAttachmentGallery: View {
             if !fileItems.isEmpty {
                 FlowLayout(alignment: alignment, spacing: DS.Spacing.md) {
                     ForEach(fileItems) { item in
-                        FileAttachmentCard(item: item)
+                        FileAttachmentCard(item: item, precomputedSubtitle: fileSubtitles[item.url.path])
                     }
                 }
             }
@@ -228,11 +234,19 @@ struct MediaAttachmentGallery: View {
     @ViewBuilder
     private var imageGrid: some View {
         if imageItems.count == 1, let single = imageItems.first {
-            ImageThumbnailCard(item: single, compact: false) { QuickLookPresenter.shared.preview(url: single.url) }
+            ImageThumbnailCard(
+                item: single,
+                compact: false,
+                pixelSize: imagePixelSizes[single.url.path]
+            ) { QuickLookPresenter.shared.preview(url: single.url) }
         } else {
             FlowLayout(alignment: alignment, spacing: DS.Spacing.sm) {
                 ForEach(imageItems) { item in
-                    ImageThumbnailCard(item: item, compact: true) { QuickLookPresenter.shared.preview(url: item.url) }
+                    ImageThumbnailCard(
+                        item: item,
+                        compact: true,
+                        pixelSize: imagePixelSizes[item.url.path]
+                    ) { QuickLookPresenter.shared.preview(url: item.url) }
                 }
             }
         }
@@ -244,14 +258,40 @@ struct MediaAttachmentGallery: View {
 private struct ImageThumbnailCard: View {
     let item: MediaReference
     let compact: Bool
+    let pixelSize: CGSize?
     let onTap: () -> Void
 
     @State private var image: NSImage?
     @State private var isHovering = false
 
+    /// 紧凑多图缩略边长
+    private static let compactSize: CGFloat = 132
+    /// 单图最大显示宽度与高度
+    private static let singleMaxWidth: CGFloat = 280
+    private static let singleMaxHeight: CGFloat = 210
+    /// 尺寸未知时的兜底占位尺寸
+    private static let fallbackSingleWidth: CGFloat = 200
+    private static let fallbackSingleHeight: CGFloat = 132
+
     private var cornerRadius: CGFloat { compact ? DS.Radius.lg : DS.Radius.xl }
 
+    init(item: MediaReference, compact: Bool, pixelSize: CGSize? = nil, onTap: @escaping () -> Void) {
+        self.item = item
+        self.compact = compact
+        self.pixelSize = pixelSize
+        self.onTap = onTap
+        // 首帧直接命中内存缩略图缓存，滚动复用不再闪占位
+        _image = State(initialValue: item.url.isFileURL ? MediaAssetCache.shared.cachedImage(for: item.url) : nil)
+    }
+
+    private var resolvedSingleSize: CGSize? {
+        guard !compact else { return nil }
+        let raw = pixelSize ?? MediaAssetCache.shared.cachedImageSize(for: item.url)
+        return raw.map { ImagePixelSize.fitSize(pixelSize: $0, maxWidth: Self.singleMaxWidth, maxHeight: Self.singleMaxHeight) }
+    }
+
     var body: some View {
+        let singleSize = resolvedSingleSize
         Button(action: onTap) {
             Group {
                 if let image {
@@ -259,13 +299,18 @@ private struct ImageThumbnailCard: View {
                         Image(nsImage: image)
                             .resizable()
                             .scaledToFill()
-                            .frame(width: 132, height: 132)
+                            .frame(width: Self.compactSize, height: Self.compactSize)
                             .clipped()
+                    } else if let singleSize {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: singleSize.width, height: singleSize.height)
                     } else {
                         Image(nsImage: image)
                             .resizable()
                             .scaledToFit()
-                            .frame(maxWidth: 280, maxHeight: 210)
+                            .frame(maxWidth: Self.singleMaxWidth, maxHeight: Self.singleMaxHeight)
                     }
                 } else {
                     ZStack {
@@ -275,7 +320,10 @@ private struct ImageThumbnailCard: View {
                             .font(.title3)
                             .foregroundStyle(.tertiary)
                     }
-                    .frame(width: compact ? 132 : 200, height: compact ? 132 : 132)
+                    .frame(
+                        width: compact ? Self.compactSize : (singleSize?.width ?? Self.fallbackSingleWidth),
+                        height: compact ? Self.compactSize : (singleSize?.height ?? Self.fallbackSingleHeight)
+                    )
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
@@ -321,6 +369,7 @@ private struct ImageThumbnailCard: View {
 struct InlineMarkdownImageView: View {
     let alt: String
     let url: URL
+    let pixelSize: CGSize?
 
     @State private var localImage: NSImage?
     @State private var isHovering = false
@@ -330,30 +379,43 @@ struct InlineMarkdownImageView: View {
     /// 图片最大显示高度
     private static let maxHeight: CGFloat = 260
 
-    init(alt: String, url: URL) {
+    init(alt: String, url: URL, pixelSize: CGSize? = nil) {
         self.alt = alt
         self.url = url
+        self.pixelSize = pixelSize
         // 首帧就用内存缓存，已加载过的图片不再先闪一帧占位
         _localImage = State(initialValue: url.isFileURL ? MediaAssetCache.shared.cachedImage(for: url) : nil)
     }
 
+    private var resolvedDisplaySize: CGSize? {
+        guard url.isFileURL else { return nil }
+        let raw = pixelSize ?? MediaAssetCache.shared.cachedImageSize(for: url)
+        return raw.map { ImagePixelSize.fitSize(pixelSize: $0, maxWidth: Self.maxWidth, maxHeight: Self.maxHeight) }
+    }
+
     var body: some View {
+        let displaySize = resolvedDisplaySize
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             Button { QuickLookPresenter.shared.preview(url: url) } label: {
                 Group {
                     if url.isFileURL {
-                        // 已知尺寸时图片与占位共用同一宽高比与限宽，加载前后行高不变
-                        let ratio = MediaAssetCache.shared.cachedImageSize(for: url).map { $0.width / $0.height }
+                        // 已知尺寸时图片与占位共用完全相同的精确点尺寸，加载前后行高严格不变
                         if let localImage {
-                            Image(nsImage: localImage)
-                                .resizable()
-                                .aspectRatio(ratio, contentMode: .fit)
-                                .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
-                        } else if let ratio {
+                            if let displaySize {
+                                Image(nsImage: localImage)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: displaySize.width, height: displaySize.height)
+                            } else {
+                                Image(nsImage: localImage)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
+                            }
+                        } else if let displaySize {
                             Rectangle()
                                 .fill(.fill.tertiary)
-                                .aspectRatio(ratio, contentMode: .fit)
-                                .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
+                                .frame(width: displaySize.width, height: displaySize.height)
                         } else {
                             placeholder
                         }
@@ -635,8 +697,14 @@ private struct AudioPlayerCard: View {
 
 private struct FileAttachmentCard: View {
     let item: MediaReference
+    var precomputedSubtitle: String? = nil
 
     @State private var isHovering = false
+
+    private var fallbackSubtitle: String {
+        let ext = item.url.pathExtension.uppercased()
+        return ext.isEmpty ? L("文件", "File") : ext
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -655,7 +723,7 @@ private struct FileAttachmentCard: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Text(MediaAssetCache.shared.fileSubtitle(for: item.url))
+                        Text(precomputedSubtitle ?? MediaAssetCache.shared.cachedFileSubtitle(for: item.url) ?? fallbackSubtitle)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

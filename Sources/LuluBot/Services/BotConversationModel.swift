@@ -1,0 +1,599 @@
+import AppKit
+import Foundation
+import LuluBotCore
+import Observation
+
+/// 缓存回复文本的媒体引用提取结果（由后台预编译管线填充，视图热路径零正则与磁盘 I/O）
+@MainActor
+private enum ReplyAttachmentCache {
+    /// 最多缓存的回复数（与 MarkdownCache 一致）
+    private static let capacity = 512
+    private static var storage = BoundedCache<String, [MediaReference]>(capacity: capacity)
+
+    static func cachedAttachments(for markdown: String) -> [MediaReference]? {
+        storage[markdown]
+    }
+
+    static func store(_ attachments: [MediaReference], for markdown: String) {
+        storage[markdown] = attachments
+    }
+}
+
+/// 单个时间线条目的后台预编译渲染载荷：主线程渲染热路径严格零磁盘 I/O、零正则、零 Markdown 解析
+private struct PreparedTranscriptItem: Identifiable, Equatable {
+    let timelineItem: TranscriptTimelineItem
+    /// 已解析并预着色行内代码的 Markdown 块（仅回复条目非空）
+    let markdownBlocks: [MarkdownBlock]
+    /// 回复附带的媒体/文件引用（已在后台完成正则提取与文件存在性过滤）
+    let attachments: [MediaReference]
+    /// 该条目内所有本地图片（内联图 + 附件图）的像素尺寸（path -> pixelSize）
+    let imagePixelSizes: [String: CGSize]
+    /// 该条目内所有本地文件引用的可达性（path -> exists），避免气泡与卡片在主线程调 fileExists
+    let reachableFilePaths: Set<String>
+    /// 文件卡片副标题缓存（path -> "PDF · 1.2 MB"），避免在主线程调 attributesOfItem
+    let fileSubtitles: [String: String]
+
+    var id: String { timelineItem.id }
+}
+
+/// 扁平化的单行列表渲染项：将长回复按顶层 Markdown 块拆分为细粒度 List 行，避免滚入长回复时单帧实例化整棵子树
+struct TranscriptDisplayRow: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case timeSeparator(date: Date, isFirst: Bool)
+        case reset(date: Date)
+        case botPill(senderBotId: String, isReply: Bool, text: String)
+        case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, reachableFilePaths: Set<String>)
+        case replyHeader(replyId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
+        case replyBlock(replyId: String, block: MarkdownBlock, imagePixelSizes: [String: CGSize])
+        case replyFallbackText(replyId: String, text: String)
+        case replyAttachments(replyId: String, items: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
+        case replyActions(replyId: String, text: String, date: Date, isLatest: Bool)
+        case notice(task: DispatchTask)
+    }
+
+    let id: String
+    let kind: Kind
+    let bottomPadding: CGFloat
+}
+
+/// 单个 Bot 独立的对话状态模型：
+/// - 细粒度 Observation 隔离：后台 Bot 更新步骤或任务时，绝不触发其他 Bot 的对话重算
+/// - 后台预编译管线：Markdown 解析、附件提取、图片头尺寸与文件属性均在后台线程完成
+/// - 扁平块行输出：将长回复拆分为细粒度 `displayRows`，供 SwiftUI List 增量复用
+@MainActor
+@Observable
+final class BotConversationModel {
+    /// 首次渲染默认展示的最近对话轮数
+    static let initialVisibleTurnLimit = 20
+
+    let botId: String
+
+    @ObservationIgnored private var tasks: [DispatchTask] = []
+    @ObservationIgnored private var visibleTurnLimit: Int = initialVisibleTurnLimit
+    @ObservationIgnored private var preparedItems: [PreparedTranscriptItem] = []
+    @ObservationIgnored private var chatFontSize: ChatFontSize = .medium
+
+    private(set) var hiddenCount: Int = 0
+    /// 展平后的细粒度列表行（直接供 SwiftUI List 渲染）
+    private(set) var displayRows: [TranscriptDisplayRow] = []
+    /// 新发送的消息或插话变化时更新，用于驱动对话滚底
+    private(set) var latestUserKey: String?
+    /// 最早的进行中任务创建时间（nil 表示当前无思考中任务）
+    private(set) var pendingStartDate: Date?
+    /// 当前进行中任务数（仅用于区分「点击重试进入 pending」与「收到回复完成」）
+    private(set) var pendingCount: Int = 0
+
+    @ObservationIgnored private var prepareTask: Task<Void, Never>?
+    @ObservationIgnored private var generation: UInt64 = 0
+
+    init(botId: String) {
+        self.botId = botId
+    }
+
+    /// 当该 Bot 的任务数组发生变化时更新（相同则直接跳过，零触发）
+    func update(tasks nextTasks: [DispatchTask]) {
+        guard tasks != nextTasks else { return }
+        tasks = nextTasks
+        rebuildPreparedItems()
+    }
+
+    /// 展开更早一页历史消息
+    func loadMore() {
+        guard hiddenCount > 0 else { return }
+        visibleTurnLimit += Self.initialVisibleTurnLimit
+        rebuildPreparedItems()
+    }
+
+    /// 展开全部历史消息（供基准测试使用）
+    func loadAll() {
+        let target = max(visibleTurnLimit, tasks.count)
+        guard target != visibleTurnLimit else { return }
+        visibleTurnLimit = target
+        rebuildPreparedItems()
+    }
+
+    /// 语言或字号切换时重建展示项
+    func invalidateLocalizedCache(chatFontSize nextFontSize: ChatFontSize? = nil) {
+        if let nextFontSize { chatFontSize = nextFontSize }
+        preparedItems = []
+        rebuildPreparedItems()
+    }
+
+    private func rebuildPreparedItems() {
+        let displayed: [DispatchTask]
+        if tasks.count <= visibleTurnLimit {
+            displayed = tasks
+        } else {
+            displayed = Array(tasks.suffix(visibleTurnLimit))
+        }
+        hiddenCount = max(0, tasks.count - displayed.count)
+
+        let pending = displayed.filter { $0.status.isPending }
+        pendingCount = pending.count
+        pendingStartDate = pending.min(by: { $0.createdAt < $1.createdAt })?.createdAt
+        latestUserKey = displayed.last { $0.status != .contextReset }.map { "\($0.id)-\($0.followUps.count)" }
+
+        let timeline = TranscriptTimelineItem.build(for: displayed)
+        let existingById = Dictionary(uniqueKeysWithValues: preparedItems.map { ($0.id, $0) })
+
+        var immediateItems: [PreparedTranscriptItem] = []
+        immediateItems.reserveCapacity(timeline.count)
+        var pendingJobs: [BackgroundPrepareJob] = []
+
+        for item in timeline {
+            // 如果同一条目的时间线数据未变，且上次已经完整预编译，直接复用（零开销）
+            if let existing = existingById[item.id], existing.timelineItem == item {
+                immediateItems.append(existing)
+                continue
+            }
+
+            switch item.entry {
+            case .reply(_, let reply, _, _):
+                let cachedBlocks = MarkdownCache.cachedBlocks(for: reply.text)
+                let cachedAttachments = ReplyAttachmentCache.cachedAttachments(for: reply.text)
+                if let blocks = cachedBlocks, let attachments = cachedAttachments {
+                    let (pixelSizes, subtitles, missingImages, missingSubtitles) = collectCachedMedia(
+                        blocks: blocks,
+                        attachments: attachments
+                    )
+                    immediateItems.append(PreparedTranscriptItem(
+                        timelineItem: item,
+                        markdownBlocks: blocks,
+                        attachments: attachments,
+                        imagePixelSizes: pixelSizes,
+                        reachableFilePaths: Set(attachments.filter { $0.url.isFileURL }.map { $0.url.path }),
+                        fileSubtitles: subtitles
+                    ))
+                    if !missingImages.isEmpty || !missingSubtitles.isEmpty {
+                        pendingJobs.append(.mediaOnly(
+                            itemId: item.id,
+                            markdown: reply.text,
+                            imageURLs: missingImages,
+                            fileURLs: missingSubtitles
+                        ))
+                    }
+                } else {
+                    // 冷缓存：先放占位空块（绝不在主线程同步解析或做 fileExists），由后台高优任务毫秒级回填
+                    immediateItems.append(PreparedTranscriptItem(
+                        timelineItem: item,
+                        markdownBlocks: cachedBlocks ?? [],
+                        attachments: cachedAttachments ?? [],
+                        imagePixelSizes: [:],
+                        reachableFilePaths: [],
+                        fileSubtitles: [:]
+                    ))
+                    pendingJobs.append(.fullReply(itemId: item.id, markdown: reply.text))
+                }
+
+            case .user(let task):
+                let filePaths = Self.localTokenPaths(in: task.segments)
+                let cachedReachable = MediaAssetCache.shared.cachedReachablePaths(from: filePaths)
+                immediateItems.append(PreparedTranscriptItem(
+                    timelineItem: item,
+                    markdownBlocks: [],
+                    attachments: [],
+                    imagePixelSizes: [:],
+                    reachableFilePaths: cachedReachable.reachable,
+                    fileSubtitles: [:]
+                ))
+                if !cachedReachable.uncached.isEmpty {
+                    pendingJobs.append(.fileReachability(itemId: item.id, paths: cachedReachable.uncached))
+                }
+
+            case .followUp(_, let followUp):
+                let filePaths = Self.localTokenPaths(in: followUp.segments)
+                let cachedReachable = MediaAssetCache.shared.cachedReachablePaths(from: filePaths)
+                immediateItems.append(PreparedTranscriptItem(
+                    timelineItem: item,
+                    markdownBlocks: [],
+                    attachments: [],
+                    imagePixelSizes: [:],
+                    reachableFilePaths: cachedReachable.reachable,
+                    fileSubtitles: [:]
+                ))
+                if !cachedReachable.uncached.isEmpty {
+                    pendingJobs.append(.fileReachability(itemId: item.id, paths: cachedReachable.uncached))
+                }
+
+            case .notice, .reset:
+                immediateItems.append(PreparedTranscriptItem(
+                    timelineItem: item,
+                    markdownBlocks: [],
+                    attachments: [],
+                    imagePixelSizes: [:],
+                    reachableFilePaths: [],
+                    fileSubtitles: [:]
+                ))
+            }
+        }
+
+        if preparedItems != immediateItems {
+            preparedItems = immediateItems
+            displayRows = Self.flatten(immediateItems)
+        }
+
+        prepareTask?.cancel()
+        prepareTask = nil
+        guard !pendingJobs.isEmpty else { return }
+
+        generation &+= 1
+        let targetGen = generation
+        let language = L10n.resolved
+        let codePointSize = chatFontSize.codePointSize
+
+        let jobsSnapshot = pendingJobs
+        prepareTask = Task { [weak self] in
+            let results = await Task.detached(priority: .userInitiated) {
+                Self.executeBackgroundJobs(jobsSnapshot, language: language, codePointSize: codePointSize)
+            }.value
+            guard !Task.isCancelled, let self, self.generation == targetGen else { return }
+            self.applyBackgroundResults(results)
+        }
+    }
+
+    private func collectCachedMedia(
+        blocks: [MarkdownBlock],
+        attachments: [MediaReference]
+    ) -> (
+        pixelSizes: [String: CGSize],
+        subtitles: [String: String],
+        missingImages: [URL],
+        missingSubtitles: [URL]
+    ) {
+        let imageURLs = ImagePixelSize.localImageURLs(in: blocks)
+            + attachments.filter { $0.kind == .image && $0.url.isFileURL }.map(\.url)
+        var pixelSizes: [String: CGSize] = [:]
+        var missingImages: [URL] = []
+        for url in imageURLs {
+            if let size = MediaAssetCache.shared.cachedImageSize(for: url) {
+                pixelSizes[url.path] = size
+            } else {
+                missingImages.append(url)
+            }
+        }
+        var subtitles: [String: String] = [:]
+        var missingSubtitles: [URL] = []
+        for item in attachments where item.kind == .file && item.url.isFileURL {
+            if let cached = MediaAssetCache.shared.cachedFileSubtitle(for: item.url) {
+                subtitles[item.url.path] = cached
+            } else {
+                missingSubtitles.append(item.url)
+            }
+        }
+        return (pixelSizes, subtitles, missingImages, missingSubtitles)
+    }
+
+    private func applyBackgroundResults(_ results: [BackgroundPrepareResult]) {
+        guard !results.isEmpty else { return }
+        let byId = Dictionary(uniqueKeysWithValues: results.map { ($0.itemId, $0) })
+        var updated = preparedItems
+        var changed = false
+
+        for index in updated.indices {
+            let item = updated[index]
+            guard let res = byId[item.id] else { continue }
+            // 回填全局内存缓存，后续任何地方都是 O(1) 命中
+            if let markdown = res.markdown {
+                if let blocks = res.blocks {
+                    MarkdownCache.store(blocks, for: markdown)
+                }
+                if let attachments = res.attachments {
+                    ReplyAttachmentCache.store(attachments, for: markdown)
+                }
+            }
+            for (path, size) in res.imagePixelSizes {
+                MediaAssetCache.shared.storeImageSize(size, forPath: path)
+            }
+            for (path, exists) in res.reachabilityUpdates {
+                MediaAssetCache.shared.storeReachability(exists, forPath: path)
+            }
+            for (path, subtitle) in res.fileSubtitles {
+                MediaAssetCache.shared.storeFileSubtitle(subtitle, forPath: path)
+            }
+
+            let mergedSizes = item.imagePixelSizes.merging(res.imagePixelSizes) { _, new in new }
+            let mergedSubtitles = item.fileSubtitles.merging(res.fileSubtitles) { _, new in new }
+            var mergedReachable = item.reachableFilePaths
+            for (path, exists) in res.reachabilityUpdates {
+                if exists { mergedReachable.insert(path) } else { mergedReachable.remove(path) }
+            }
+            if let attachments = res.attachments {
+                for ref in attachments where ref.url.isFileURL {
+                    mergedReachable.insert(ref.url.path)
+                }
+            }
+
+            let nextItem = PreparedTranscriptItem(
+                timelineItem: item.timelineItem,
+                markdownBlocks: res.blocks ?? item.markdownBlocks,
+                attachments: res.attachments ?? item.attachments,
+                imagePixelSizes: mergedSizes,
+                reachableFilePaths: mergedReachable,
+                fileSubtitles: mergedSubtitles
+            )
+            if nextItem != item {
+                updated[index] = nextItem
+                changed = true
+            }
+        }
+
+        if changed {
+            preparedItems = updated
+            displayRows = Self.flatten(updated)
+        }
+    }
+
+    /// 将预编译条目展平为细粒度行（保持与原排版像素级一致的间距）
+    private static func flatten(_ items: [PreparedTranscriptItem]) -> [TranscriptDisplayRow] {
+        var rows: [TranscriptDisplayRow] = []
+        rows.reserveCapacity(items.count * 3)
+
+        for item in items {
+            let timeline = item.timelineItem
+            let entryBottom: CGFloat = switch timeline.bottomSpacing {
+            case .sm: DS.Spacing.sm
+            case .md: DS.Spacing.md
+            case .lg: DS.Spacing.lg
+            case .section: DS.Spacing.section
+            }
+
+            if let sepDate = timeline.timeSeparatorDate {
+                rows.append(TranscriptDisplayRow(
+                    id: "sep-\(item.id)",
+                    kind: .timeSeparator(date: sepDate, isFirst: timeline.isFirstEntry),
+                    bottomPadding: 0
+                ))
+            }
+
+            switch timeline.entry {
+            case .reset(let task):
+                rows.append(TranscriptDisplayRow(
+                    id: item.id,
+                    kind: .reset(date: task.createdAt),
+                    bottomPadding: 0
+                ))
+
+            case .user(let task):
+                if let senderId = task.senderBotId {
+                    rows.append(TranscriptDisplayRow(
+                        id: item.id,
+                        kind: .botPill(senderBotId: senderId, isReply: task.fromBotId == nil, text: task.userFacingPrompt),
+                        bottomPadding: entryBottom
+                    ))
+                } else {
+                    rows.append(TranscriptDisplayRow(
+                        id: item.id,
+                        kind: .userMessage(
+                            prompt: task.userFacingPrompt,
+                            segments: task.segments,
+                            date: task.createdAt,
+                            reachableFilePaths: item.reachableFilePaths
+                        ),
+                        bottomPadding: entryBottom
+                    ))
+                }
+
+            case .followUp(_, let followUp):
+                rows.append(TranscriptDisplayRow(
+                    id: item.id,
+                    kind: .userMessage(
+                        prompt: followUp.userFacingPrompt,
+                        segments: followUp.segments,
+                        date: followUp.createdAt,
+                        reachableFilePaths: item.reachableFilePaths
+                    ),
+                    bottomPadding: entryBottom
+                ))
+
+            case .reply(let task, let reply, let quote, let progressIndex):
+                let isProgress = progressIndex != nil
+                let steps = isProgress ? [] : task.steps
+                let showsActions = !isProgress
+                let hasAttachments = !item.attachments.isEmpty
+
+                if quote != nil || !steps.isEmpty {
+                    rows.append(TranscriptDisplayRow(
+                        id: "\(item.id)-hdr",
+                        kind: .replyHeader(
+                            replyId: item.id,
+                            quote: quote,
+                            steps: steps,
+                            startedAt: task.createdAt,
+                            finishedAt: reply.createdAt
+                        ),
+                        bottomPadding: DS.Spacing.sm
+                    ))
+                }
+
+                if !item.markdownBlocks.isEmpty {
+                    let lastBlockIdx = item.markdownBlocks.count - 1
+                    for (idx, block) in item.markdownBlocks.enumerated() {
+                        let isLastBlock = idx == lastBlockIdx
+                        let pad: CGFloat = isLastBlock
+                            ? ((hasAttachments || showsActions) ? DS.Spacing.md : entryBottom)
+                            : MarkdownView.blockSpacing
+                        rows.append(TranscriptDisplayRow(
+                            id: "\(item.id)-b\(idx)",
+                            kind: .replyBlock(replyId: item.id, block: block, imagePixelSizes: item.imagePixelSizes),
+                            bottomPadding: pad
+                        ))
+                    }
+                } else if !reply.text.isEmpty {
+                    let pad: CGFloat = (hasAttachments || showsActions) ? DS.Spacing.md : entryBottom
+                    rows.append(TranscriptDisplayRow(
+                        id: "\(item.id)-txt",
+                        kind: .replyFallbackText(replyId: item.id, text: reply.text),
+                        bottomPadding: pad
+                    ))
+                }
+
+                if hasAttachments {
+                    rows.append(TranscriptDisplayRow(
+                        id: "\(item.id)-att",
+                        kind: .replyAttachments(
+                            replyId: item.id,
+                            items: item.attachments,
+                            imagePixelSizes: item.imagePixelSizes,
+                            fileSubtitles: item.fileSubtitles
+                        ),
+                        bottomPadding: showsActions ? DS.Spacing.md : entryBottom
+                    ))
+                }
+
+                if showsActions {
+                    rows.append(TranscriptDisplayRow(
+                        id: "\(item.id)-act",
+                        kind: .replyActions(
+                            replyId: item.id,
+                            text: reply.text,
+                            date: reply.createdAt,
+                            isLatest: timeline.isLatestReply
+                        ),
+                        bottomPadding: entryBottom
+                    ))
+                }
+
+            case .notice(let task):
+                rows.append(TranscriptDisplayRow(
+                    id: item.id,
+                    kind: .notice(task: task),
+                    bottomPadding: entryBottom
+                ))
+            }
+        }
+        return rows
+    }
+
+    private static func localTokenPaths(in segments: [MessageSegment]?) -> [String] {
+        guard let segments else { return [] }
+        return segments.compactMap { seg in
+            guard case .token(let token) = seg, token.kind != .url, let url = token.openURL, url.isFileURL else {
+                return nil
+            }
+            return url.path
+        }
+    }
+
+    // MARK: - 后台纯计算与 I/O
+
+    private enum BackgroundPrepareJob: Sendable {
+        case fullReply(itemId: String, markdown: String)
+        case mediaOnly(itemId: String, markdown: String, imageURLs: [URL], fileURLs: [URL])
+        case fileReachability(itemId: String, paths: [String])
+    }
+
+    private struct BackgroundPrepareResult: Sendable {
+        let itemId: String
+        let markdown: String?
+        let blocks: [MarkdownBlock]?
+        let attachments: [MediaReference]?
+        let imagePixelSizes: [String: CGSize]
+        let reachabilityUpdates: [String: Bool]
+        let fileSubtitles: [String: String]
+    }
+
+    nonisolated private static func executeBackgroundJobs(
+        _ jobs: [BackgroundPrepareJob],
+        language: ResolvedLanguage,
+        codePointSize: CGFloat
+    ) -> [BackgroundPrepareResult] {
+        jobs.map { job in
+            switch job {
+            case .fullReply(let itemId, let markdown):
+                let blocks = MarkdownCache.parseAndStyle(markdown, codePointSize: codePointSize)
+                let inlineURLs = ImagePixelSize.localImageURLs(in: blocks)
+                let inlineSet = Set(inlineURLs.map(\.standardizedFileURL))
+                let attachments = MediaReferenceExtractor.extract(from: markdown, excludingURLs: inlineSet)
+                let allImages = Set(inlineURLs + attachments.filter { $0.kind == .image && $0.url.isFileURL }.map(\.url))
+                var pixelSizes: [String: CGSize] = [:]
+                for url in allImages {
+                    if let size = ImagePixelSize.read(at: url) {
+                        pixelSizes[url.path] = size
+                    }
+                }
+                var subtitles: [String: String] = [:]
+                for ref in attachments where ref.kind == .file && ref.url.isFileURL {
+                    subtitles[ref.url.path] = computeFileSubtitle(for: ref.url, language: language)
+                }
+                return BackgroundPrepareResult(
+                    itemId: itemId,
+                    markdown: markdown,
+                    blocks: blocks,
+                    attachments: attachments,
+                    imagePixelSizes: pixelSizes,
+                    reachabilityUpdates: [:],
+                    fileSubtitles: subtitles
+                )
+
+            case .mediaOnly(let itemId, let markdown, let imageURLs, let fileURLs):
+                var pixelSizes: [String: CGSize] = [:]
+                for url in Set(imageURLs) {
+                    if let size = ImagePixelSize.read(at: url) {
+                        pixelSizes[url.path] = size
+                    }
+                }
+                var subtitles: [String: String] = [:]
+                for url in Set(fileURLs) {
+                    subtitles[url.path] = computeFileSubtitle(for: url, language: language)
+                }
+                return BackgroundPrepareResult(
+                    itemId: itemId,
+                    markdown: markdown,
+                    blocks: nil,
+                    attachments: nil,
+                    imagePixelSizes: pixelSizes,
+                    reachabilityUpdates: [:],
+                    fileSubtitles: subtitles
+                )
+
+            case .fileReachability(let itemId, let paths):
+                var updates: [String: Bool] = [:]
+                for path in Set(paths) {
+                    updates[path] = FileManager.default.fileExists(atPath: path)
+                }
+                return BackgroundPrepareResult(
+                    itemId: itemId,
+                    markdown: nil,
+                    blocks: nil,
+                    attachments: nil,
+                    imagePixelSizes: [:],
+                    reachabilityUpdates: updates,
+                    fileSubtitles: [:]
+                )
+            }
+        }
+    }
+
+    nonisolated static func computeFileSubtitle(for url: URL, language: ResolvedLanguage) -> String {
+        let ext = url.pathExtension.uppercased()
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let bytes = attrs?[.size] as? Int64
+        let sizeText = bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        switch (ext.isEmpty ? nil : ext, sizeText) {
+        case let (e?, s?): return "\(e) · \(s)"
+        case let (e?, nil): return e
+        case let (nil, s?): return s
+        case (nil, nil): return language == .zhHans ? "文件" : "File"
+        }
+    }
+}

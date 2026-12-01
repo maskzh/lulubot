@@ -76,6 +76,8 @@ final class AppState {
     var tasks: [DispatchTask] = []
     /// 按 Bot 预索引的最近历史记录（O(1) 查询，避免滚动/打字时反复过滤反转）
     private(set) var tasksByBot: [String: [DispatchTask]] = [:]
+    /// 按 Bot 细粒度隔离的对话模型：后台其他 Bot 更新绝不触发当前对话重算；主窗口与独立窗口共享同一份预编译数据
+    @ObservationIgnored private var conversationModels: [String: BotConversationModel] = [:]
     var sharedSkills: [String] = []
     /// 缓存各 Bot 的可用技能列表（全量 reloadFromStore 与打开 @ 菜单时刷新，视图渲染期零磁盘 I/O）
     var cachedSkillsByBot: [String: [String]] = [:]
@@ -240,6 +242,16 @@ final class AppState {
         tasksByBot[botId] ?? []
     }
 
+    /// 获取指定 Bot 独立的对话模型（主窗口与 Bot 独立窗口共享同一份后台预编译数据）
+    func conversationModel(for botId: String) -> BotConversationModel {
+        if let existing = conversationModels[botId] { return existing }
+        let model = BotConversationModel(botId: botId)
+        model.invalidateLocalizedCache(chatFontSize: featureSettings.chatFontSize)
+        model.update(tasks: tasksByBot[botId] ?? [])
+        conversationModels[botId] = model
+        return model
+    }
+
     var isHerdrAvailable: Bool { runtime.isAvailable() }
 
     func agent(for bot: Bot) -> ExternalAgent? {
@@ -393,6 +405,7 @@ final class AppState {
     func applyStepsUpdate(_ updated: DispatchTask) {
         guard tasks.mergeSteps(from: updated) else { return }
         tasksByBot[updated.botId]?.mergeSteps(from: updated)
+        conversationModels[updated.botId]?.update(tasks: tasksByBot[updated.botId] ?? [])
     }
 
     private func rebuildTaskIndex(from allTasks: [DispatchTask]) {
@@ -408,6 +421,10 @@ final class AppState {
             grouped[botId] = list.reversed()
         }
         tasksByBot = grouped
+        // 只通知实际发生变化的 BotConversationModel，保持跨 Bot 零联动刷新
+        for (botId, model) in conversationModels {
+            model.update(tasks: grouped[botId] ?? [])
+        }
     }
 
     /// 打开 @ 菜单时重新扫描该 Bot 的技能目录（新加的技能无需重启即可 @ 到）；无变化时不触发重绘
@@ -426,9 +443,27 @@ final class AppState {
     }
 
     func updateFeatureSettings(_ settings: FeatureSettings) {
+        let languageChanged = featureSettings.language != settings.language
+        let fontSizeChanged = featureSettings.chatFontSize != settings.chatFontSize
         L10n.preferredLanguage = settings.language
         featureSettings = settings
         try? store.saveFeatureSettings(settings)
+        if fontSizeChanged {
+            MarkdownCache.invalidateAll()
+        }
+        if languageChanged || fontSizeChanged {
+            for model in conversationModels.values {
+                model.invalidateLocalizedCache(chatFontSize: settings.chatFontSize)
+            }
+        }
+    }
+
+    /// 调整对话正文字号（主窗口与 Bot 独立窗口实时联动并持久化）
+    func setChatFontSize(_ nextSize: ChatFontSize) {
+        guard featureSettings.chatFontSize != nextSize else { return }
+        var updated = featureSettings
+        updated.chatFontSize = nextSize
+        updateFeatureSettings(updated)
     }
 
     /// 其他进程改动后（如 Agent 回复、Bot 间投递）：刷新数据并重新判定进行中任务
@@ -471,6 +506,16 @@ final class AppState {
 
     /// 重置 Bot 的外部 Agent 会话上下文：结束当前 herdr 终端并轮换会话 ID，保留聊天记录并插入分割线
     func resetBotContext(_ bot: Bot) {
+        resetSessionAndPrepare(for: bot, switchingTo: nil)
+    }
+
+    /// 切换 Bot 绑定的外部 Agent：停掉原终端、写入新 Agent 的工作区配置并开启新话题（保留聊天记录、长期记忆与工作目录）
+    func switchBotAgent(_ bot: Bot, to agent: ExternalAgent) {
+        guard bot.agentId != agent.id else { return }
+        resetSessionAndPrepare(for: bot, switchingTo: agent)
+    }
+
+    private func resetSessionAndPrepare(for bot: Bot, switchingTo newAgent: ExternalAgent?) {
         for pending in tasks where pending.botId == bot.id && pending.status.isPending {
             _ = try? store.updateTask(id: pending.id) {
                 $0.status = .cancelled
@@ -479,9 +524,15 @@ final class AppState {
         }
 
         var updated = bots.first(where: { $0.id == bot.id }) ?? bot
+        if let newAgent {
+            updated.agentId = newAgent.id
+        }
         updated.sessionId = UUID().uuidString.lowercased()
         updated.hasConversation = false
         try? store.upsertBot(updated)
+        if newAgent != nil {
+            try? dispatcher.prepareWorkspace(for: updated)
+        }
         try? store.upsertTask(DispatchTask.contextResetMarker(for: updated))
 
         botStatuses[bot.id] = .offline
@@ -491,7 +542,14 @@ final class AppState {
         subagentsByBot.removeValue(forKey: bot.id)
         notifications.clearNotifications(for: bot.id)
         reloadFromStore()
-        statusBanner = L("已为「\(updated.name)」开启新话题", "Started a new topic with \"\(updated.name)\"")
+        if let newAgent {
+            statusBanner = L(
+                "已将「\(updated.name)」切换为 \(newAgent.name) 并开启新话题",
+                "Switched \"\(updated.name)\" to \(newAgent.name) with a new topic"
+            )
+        } else {
+            statusBanner = L("已为「\(updated.name)」开启新话题", "Started a new topic with \"\(updated.name)\"")
+        }
 
         let runtime = runtime
         Task.detached { [weak self] in

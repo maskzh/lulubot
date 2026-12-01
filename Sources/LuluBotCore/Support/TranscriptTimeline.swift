@@ -1,0 +1,173 @@
+import Foundation
+
+/// 对话时间线条目：一个任务展开为主消息、补充（插话）、各条回复、失败 / 停止提示，统一按时间排列。
+/// 条目没有紧跟在同一任务之后时（中间插入了别的任务），回复带上原消息引用。
+public enum TranscriptEntry: Identifiable, Equatable, Sendable {
+    case user(DispatchTask)
+    case followUp(DispatchTask, TaskFollowUp)
+    /// progressIndex：progress 过程说明在任务中的序号（nil 为最终 reply）
+    case reply(DispatchTask, TaskReply, quote: String?, progressIndex: Int?)
+    /// 失败 / 停止状态行：紧贴该任务最后一条用户消息
+    case notice(DispatchTask)
+    case reset(DispatchTask)
+
+    /// 回复引用摘要的最大长度
+    private static let quoteMaxLength = 40
+
+    public var id: String {
+        switch self {
+        case .user(let task): return "u-\(task.id)"
+        case .followUp(_, let followUp): return "f-\(followUp.id)"
+        case .reply(let task, _, _, let progressIndex): return progressIndex.map { "p-\(task.id)-\($0)" } ?? "r-\(task.id)"
+        case .notice(let task): return "n-\(task.id)"
+        case .reset(let task): return "x-\(task.id)"
+        }
+    }
+
+    public var task: DispatchTask {
+        switch self {
+        case .user(let task), .followUp(let task, _), .reply(let task, _, _, _), .notice(let task), .reset(let task):
+            return task
+        }
+    }
+
+    public var date: Date {
+        switch self {
+        case .user(let task), .reset(let task): return task.createdAt
+        case .followUp(_, let followUp): return followUp.createdAt
+        case .reply(_, let reply, _, _): return reply.createdAt
+        case .notice(let task): return task.followUps.last?.createdAt ?? task.createdAt
+        }
+    }
+
+    public var isUser: Bool {
+        switch self {
+        case .user, .followUp: return true
+        default: return false
+        }
+    }
+
+    public var isReset: Bool {
+        if case .reset = self { return true } else { return false }
+    }
+
+    public var isReply: Bool {
+        if case .reply = self { return true } else { return false }
+    }
+
+    public var isProgress: Bool {
+        if case .reply(_, _, _, let progressIndex) = self { return progressIndex != nil } else { return false }
+    }
+
+    public var isNotice: Bool {
+        if case .notice = self { return true } else { return false }
+    }
+
+    public static func timeline(for tasks: [DispatchTask]) -> [TranscriptEntry] {
+        var raw: [TranscriptEntry] = []
+        raw.reserveCapacity(tasks.count * 2)
+        for task in tasks {
+            if task.status == .contextReset {
+                raw.append(.reset(task))
+                continue
+            }
+            raw.append(.user(task))
+            raw += task.followUps.map { .followUp(task, $0) }
+            if task.status == .failed || task.status == .cancelled {
+                raw.append(.notice(task))
+            }
+            raw += task.progressReplies.enumerated().map { .reply(task, $1, quote: nil, progressIndex: $0) }
+            // 回传给其他 Bot 的回复只在发起方的对话里显示（胶囊），这里不重复展示
+            if let reply = task.reply, task.fromBotId == nil {
+                raw.append(.reply(task, reply, quote: nil, progressIndex: nil))
+            }
+        }
+        // 稳定排序：时间相同保持任务内原有先后
+        let sorted = raw.enumerated().sorted { lhs, rhs in
+            let l = lhs.element.date, r = rhs.element.date
+            return l == r ? lhs.offset < rhs.offset : l < r
+        }.map(\.element)
+
+        return sorted.enumerated().map { index, entry in
+            let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
+            guard previousTaskId != entry.task.id,
+                  case .reply(let task, let reply, _, let progressIndex) = entry else { return entry }
+            return .reply(task, reply, quote: quoteSnippet(task.userFacingPrompt), progressIndex: progressIndex)
+        }
+    }
+
+    private static func quoteSnippet(_ prompt: String) -> String {
+        let singleLine = prompt
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard singleLine.count > quoteMaxLength else { return singleLine }
+        return String(singleLine.prefix(quoteMaxLength)) + "…"
+    }
+}
+
+/// 时间线条目的语义底部间距（由纯逻辑层计算，UI 层映射到 DS.Spacing）
+public enum TranscriptSpacingKind: Equatable, Sendable {
+    case sm
+    case md
+    case lg
+    case section
+}
+
+/// 已展开的扁平时间线行：包含时间分隔线判定、是否最新回复与底部间距，供原生列表直接 O(1) 渲染
+public struct TranscriptTimelineItem: Identifiable, Equatable, Sendable {
+    /// 两条消息间隔超过该时长时插入时间分隔（30 分钟，对齐系统「信息」）
+    public static let defaultSeparatorGap: TimeInterval = 30 * 60
+
+    public let entry: TranscriptEntry
+    /// 非 nil 时在条目顶部展示时间分隔标签
+    public let timeSeparatorDate: Date?
+    /// 是否是首条时间分隔（控制顶部微调间距）
+    public let isFirstEntry: Bool
+    /// 是否为当前时间线的最后一条正式回复（常驻显示操作栏）
+    public let isLatestReply: Bool
+    /// 条目底部留白语义
+    public let bottomSpacing: TranscriptSpacingKind
+
+    public var id: String { entry.id }
+
+    public init(
+        entry: TranscriptEntry,
+        timeSeparatorDate: Date?,
+        isFirstEntry: Bool,
+        isLatestReply: Bool,
+        bottomSpacing: TranscriptSpacingKind
+    ) {
+        self.entry = entry
+        self.timeSeparatorDate = timeSeparatorDate
+        self.isFirstEntry = isFirstEntry
+        self.isLatestReply = isLatestReply
+        self.bottomSpacing = bottomSpacing
+    }
+
+    public static func build(
+        for tasks: [DispatchTask],
+        separatorGap: TimeInterval = defaultSeparatorGap
+    ) -> [TranscriptTimelineItem] {
+        let entries = TranscriptEntry.timeline(for: tasks)
+        let latestReplyId = entries.last { $0.isReply && !$0.isProgress }?.id
+        return entries.enumerated().map { index, entry in
+            let previous = index > 0 ? entries[index - 1] : nil
+            let next = index + 1 < entries.count ? entries[index + 1] : nil
+            let needsSeparator = !entry.isReset && (
+                previous.map { entry.date.timeIntervalSince($0.date) > separatorGap } ?? true
+            )
+            let spacing: TranscriptSpacingKind = {
+                if entry.isReply { return entry.isProgress ? .md : .lg }
+                guard entry.isUser, let next, next.task.id == entry.task.id else { return .section }
+                return next.isNotice ? .sm : (next.isReply ? .lg : .section)
+            }()
+            return TranscriptTimelineItem(
+                entry: entry,
+                timeSeparatorDate: needsSeparator ? entry.date : nil,
+                isFirstEntry: previous == nil,
+                isLatestReply: entry.id == latestReplyId,
+                bottomSpacing: spacing
+            )
+        }
+    }
+}

@@ -38,6 +38,12 @@ final class ScrollBenchmark: NSObject {
     private var startCPU: Double = 0
     /// 指针停在窗口内的帧数（悬停命中测试会随内容滚过指针而触发，是结果波动的主要来源）
     private var pointerInsideFrames = 0
+    /// 滚动过程中记录的上一次文档高度（用于检测滚动条抖动）
+    private var lastObservedDocumentHeight: CGFloat = 0
+    /// 滚动过程中文档高度发生突变的次数（目标为 0）
+    private var heightMutations = 0
+    /// 滚动过程中单次最大的文档高度跳变幅度（pt）
+    private var maxHeightJumpPt: CGFloat = 0
 
     private init(scrollView: NSScrollView, tag: String, usesWheel: Bool) {
         self.scrollView = scrollView
@@ -134,6 +140,7 @@ final class ScrollBenchmark: NSObject {
             lastTimestamp = now
             legStart = now
             startCPU = Self.mainThreadCPUSeconds()
+            lastObservedDocumentHeight = scrollView.documentView?.frame.height ?? 0
             return
         }
         let dt = now - lastTimestamp
@@ -141,6 +148,14 @@ final class ScrollBenchmark: NSObject {
         intervals.append(dt)
         if scrollView.window?.frame.contains(NSEvent.mouseLocation) == true { pointerInsideFrames += 1 }
         expectedIntervals.append(link.targetTimestamp - link.timestamp)
+
+        let currentDocHeight = scrollView.documentView?.frame.height ?? 0
+        let heightDelta = abs(currentDocHeight - lastObservedDocumentHeight)
+        if heightDelta > 0.5 {
+            heightMutations += 1
+            maxHeightJumpPt = max(maxHeightJumpPt, heightDelta)
+            lastObservedDocumentHeight = currentDocHeight
+        }
 
         let clip = scrollView.contentView
         let maxY = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
@@ -218,6 +233,8 @@ final class ScrollBenchmark: NSObject {
             "avgFps": Double(intervals.count) / total,
             "targetFps": 1 / expected,
             "hitchFrames": hitches.count,
+            "heightMutations": heightMutations,
+            "maxHeightJumpPt": Double(maxHeightJumpPt),
             "mainCpuMsPerS": cpuMsPerS,
             "pointerInside": Double(pointerInsideFrames) / Double(intervals.count),
             "hitchRatioMsPerS": hitchMs / total,
