@@ -74,7 +74,7 @@ struct BotInfoPopover: View {
                             Text(L("· \(turnCount) 轮", "· \(turnCount) turns"))
                         }
                     }
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     if let sessionTitle = state.sessionTitles[bot.id] {
@@ -95,7 +95,7 @@ struct BotInfoPopover: View {
                 profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
                 HStack(spacing: DS.Spacing.md) {
                     Text(L("全局快捷键", "Global Shortcut"))
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: DS.Spacing.xs)
                     BotHotKeyRecorder(state: state, bot: bot)
@@ -109,11 +109,11 @@ struct BotInfoPopover: View {
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 HStack(spacing: DS.Spacing.md) {
                     Text(L("会话", "Session"))
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(width: 48, alignment: .leading)
                     Text(bot.herdrSessionName)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -129,11 +129,11 @@ struct BotInfoPopover: View {
                 infoRow(L("记忆", "Memory"), value: bot.memoryNamespace)
                 HStack(spacing: DS.Spacing.md) {
                     Text(L("目录", "Folder"))
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(width: 48, alignment: .leading)
                     Text(abbreviatedPath(bot.workspacePath))
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -144,7 +144,7 @@ struct BotInfoPopover: View {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
                     } label: {
                         Image(systemName: "folder")
-                            .font(.caption)
+                            .font(.subheadline)
                     }
                     .buttonStyle(.borderless)
                     .hoverTextButton()
@@ -167,7 +167,7 @@ struct BotInfoPopover: View {
                                 .frame(width: 7, height: 7)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(sub.name)
-                                    .font(.caption.weight(.medium))
+                                    .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
                                 Text("\(sub.agentId) · \(URL(fileURLWithPath: sub.cwd).lastPathComponent)")
                                     .font(.caption2)
@@ -179,7 +179,7 @@ struct BotInfoPopover: View {
                                 state.openSubagentInTerminal(sub)
                             } label: {
                                 Image(systemName: "terminal")
-                                    .font(.caption)
+                                    .font(.subheadline)
                             }
                             .buttonStyle(.borderless)
                             .hoverTextButton()
@@ -189,7 +189,7 @@ struct BotInfoPopover: View {
                                     state.openSubagentInRex(sub)
                                 } label: {
                                     Image(systemName: "apple.terminal.on.rectangle")
-                                        .font(.caption)
+                                        .font(.subheadline)
                                 }
                                 .buttonStyle(.borderless)
                                 .hoverTextButton()
@@ -199,7 +199,7 @@ struct BotInfoPopover: View {
                                 state.stopSubagent(sub)
                             } label: {
                                 Image(systemName: "stop.circle")
-                                    .font(.caption)
+                                    .font(.subheadline)
                             }
                             .buttonStyle(.borderless)
                             .hoverTextButton()
@@ -236,7 +236,7 @@ struct BotInfoPopover: View {
     private func profileRow(_ field: ProfileField, label: String, placeholder: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
             if editingField == field {
                 TextField(placeholder, text: text, axis: .vertical)
@@ -267,7 +267,7 @@ struct BotInfoPopover: View {
                         editingField = field
                     } label: {
                         Image(systemName: "pencil")
-                            .font(.caption)
+                            .font(.subheadline)
                     }
                     .buttonStyle(.borderless)
                     .hoverTextButton()
@@ -289,11 +289,11 @@ struct BotInfoPopover: View {
     private func infoRow(_ label: String, value: String) -> some View {
         HStack(spacing: DS.Spacing.md) {
             Text(label)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(width: 48, alignment: .leading)
             Text(value)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)

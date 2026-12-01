@@ -63,7 +63,7 @@ private struct InteractionHeader: View {
                     .lineLimit(2)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -163,7 +163,7 @@ struct BlockedPromptCard: View {
                         .font(.caption2.weight(.semibold))
                         .frame(width: 10)
                     Text(isShowingTerminal ? L("收起终端内容", "Hide Terminal Output") : L("查看终端内容", "Show Terminal Output"))
-                        .font(.caption)
+                        .font(.subheadline)
                 }
                 .contentShape(Rectangle())
             }
@@ -180,7 +180,7 @@ struct BlockedPromptCard: View {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 Text(terminalTail.isEmpty ? L("（暂无输出）", "(No output yet)") : terminalTail)
-                                    .font(.system(.caption, design: .monospaced))
+                                    .font(.system(.subheadline, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -354,7 +354,7 @@ struct QuestionCard: View {
                 // 短标签只用来区分同一张卡里的多个问题，单个问题时不显示
                 if question.items.count > 1, let header = item.header, !header.isEmpty {
                     Text(header)
-                        .font(.caption.weight(.medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, DS.Spacing.sm)
                         .padding(.vertical, 1)
@@ -362,7 +362,7 @@ struct QuestionCard: View {
                 }
                 if item.multiSelect {
                     Text(L("可多选", "Multiple choice"))
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -424,7 +424,7 @@ struct QuestionCard: View {
                     Text(option.label)
                     if let description = option.description, !description.isEmpty {
                         Text(description)
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                 }

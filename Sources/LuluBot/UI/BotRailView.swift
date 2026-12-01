@@ -286,7 +286,7 @@ struct BotSessionHeader: View {
                     BotStatusBadge(state: status.state, avatarSize: Self.avatarSize, isLead: bot.isLead)
                 }
             Text(bot.name)
-                .font(.callout.weight(.semibold))
+                .font(.body.weight(.semibold))
                 .lineLimit(1)
                 .fixedSize()
             if activeSubagentCount > 0 {

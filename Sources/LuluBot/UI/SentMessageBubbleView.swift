@@ -192,7 +192,7 @@ private struct SentInlinePillView: View {
             Image(systemName: token.symbol)
                 .font(.caption2.weight(.semibold))
             Text(token.title)
-                .font(.caption.weight(.medium))
+                .font(.subheadline.weight(.medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
