@@ -70,6 +70,8 @@ final class MediaAssetCache {
     private var videoThumbnails: [String: VideoPreviewInfo] = [:]
     private var fileSubtitleCache: [String: String] = [:]
     private var fileIconCache: [String: NSImage] = [:]
+    /// 图片显示尺寸（只存宽高，条目很小）：图片加载前按宽高比占位
+    private var imageSizes = BoundedCache<String, CGSize>(capacity: imageSizeCapacity)
 
     struct VideoPreviewInfo {
         let thumbnail: NSImage?
@@ -78,6 +80,8 @@ final class MediaAssetCache {
 
     /// 缩略图缓存的解码字节上限（按像素字节计费，避免大量截图时无上限增长）
     private static let imageCacheByteLimit = 48 * 1024 * 1024
+    /// 图片尺寸缓存的条目上限
+    private static let imageSizeCapacity = 4096
 
     private init() {
         imageCache.totalCostLimit = Self.imageCacheByteLimit
@@ -85,6 +89,21 @@ final class MediaAssetCache {
 
     func cachedImage(for url: URL) -> NSImage? {
         imageCache.object(forKey: url.path as NSString)
+    }
+
+    func cachedImageSize(for url: URL) -> CGSize? {
+        imageSizes[url.path]
+    }
+
+    /// 后台读取正文内本地图片的尺寸（解析与读文件头都不在主线程），供对话行在图片加载前占位
+    func prefetchImageSizes(in markdowns: [String]) async {
+        let sizes: [(String, CGSize)] = await Task.detached(priority: .utility) {
+            Set(markdowns.flatMap(ImagePixelSize.localImageURLs(in:)))
+                .compactMap { url in ImagePixelSize.read(at: url).map { (url.path, $0) } }
+        }.value
+        for (path, size) in sizes where imageSizes[path] == nil {
+            imageSizes[path] = size
+        }
     }
 
     func loadImage(for url: URL, maxPixelSize: CGFloat = 640) async -> NSImage? {
@@ -111,6 +130,7 @@ final class MediaAssetCache {
         if let loaded {
             let cost = loaded.representations.first.map { $0.pixelsWide * $0.pixelsHigh * 4 } ?? 0
             imageCache.setObject(loaded, forKey: key, cost: cost)
+            if imageSizes[url.path] == nil { imageSizes[url.path] = loaded.size }
         }
         return loaded
     }
@@ -305,16 +325,35 @@ struct InlineMarkdownImageView: View {
     @State private var localImage: NSImage?
     @State private var isHovering = false
 
+    /// 图片最大显示宽度
+    private static let maxWidth: CGFloat = 360
+    /// 图片最大显示高度
+    private static let maxHeight: CGFloat = 260
+
+    init(alt: String, url: URL) {
+        self.alt = alt
+        self.url = url
+        // 首帧就用内存缓存，已加载过的图片不再先闪一帧占位
+        _localImage = State(initialValue: url.isFileURL ? MediaAssetCache.shared.cachedImage(for: url) : nil)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             Button { QuickLookPresenter.shared.preview(url: url) } label: {
                 Group {
                     if url.isFileURL {
+                        // 已知尺寸时图片与占位共用同一宽高比与限宽，加载前后行高不变
+                        let ratio = MediaAssetCache.shared.cachedImageSize(for: url).map { $0.width / $0.height }
                         if let localImage {
                             Image(nsImage: localImage)
                                 .resizable()
-                                .scaledToFit()
-                                .frame(maxWidth: 360, maxHeight: 260)
+                                .aspectRatio(ratio, contentMode: .fit)
+                                .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
+                        } else if let ratio {
+                            Rectangle()
+                                .fill(.fill.tertiary)
+                                .aspectRatio(ratio, contentMode: .fit)
+                                .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
                         } else {
                             placeholder
                         }
@@ -324,7 +363,7 @@ struct InlineMarkdownImageView: View {
                             case .success(let img):
                                 img.resizable()
                                     .scaledToFit()
-                                    .frame(maxWidth: 360, maxHeight: 260)
+                                    .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
                             case .failure:
                                 placeholder
                             default:
