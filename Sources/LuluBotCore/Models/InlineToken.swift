@@ -26,7 +26,7 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
     /// 引用胶囊悬停预览文本的最大字符数
     public static let quoteDetailMaxLength = 1200
     /// 引用胶囊与引用操作按钮共用的描边风格 SF Symbol 图标名
-    public static let quoteSymbol = "quote.bubble"
+    public static let quoteSymbol = "text.quote"
 
     public let id: String
     public let kind: Kind
