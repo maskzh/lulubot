@@ -173,6 +173,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             ) { NSApp.sendEvent(event) }
                         }
                     // 性能验收：自动滚动对话并统计帧率 / 展开全部历史轮次
+                    case let r where r.hasPrefix("autowheel-"):
+                        ScrollBenchmark.run(in: self.chatPanel, tag: String(r.dropFirst(10)), usesWheel: true)
                     case let r where r.hasPrefix("autoscroll-"):
                         ScrollBenchmark.run(in: self.chatPanel, tag: String(r.dropFirst(11)))
                     case "load-all":
