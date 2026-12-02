@@ -256,9 +256,10 @@ public final class BotStore: @unchecked Sendable {
     /// 外部 Agent 列表：内置 + 用户添加；同 id 时用户配置覆盖内置
     public func loadAgents() -> [ExternalAgent] {
         let custom = readJSON([ExternalAgent].self, from: agentsFileURL, default: [])
-        let customIds = Set(custom.map(\.id))
-        return ExternalAgent.builtins.filter { !customIds.contains($0.id) }
-            + custom.sorted { ($0.isBuiltin ? 0 : 1, $0.name) < ($1.isBuiltin ? 0 : 1, $1.name) }
+        // 内置 Agent 按内置顺序（改过的原位替换），自定义 Agent 按名字排在后面
+        let builtinIds = Set(ExternalAgent.builtins.map(\.id))
+        return ExternalAgent.builtins.map { builtin in custom.first { $0.id == builtin.id } ?? builtin }
+            + custom.filter { !builtinIds.contains($0.id) }.sorted { $0.name < $1.name }
     }
 
     /// 只持久化与内置不同的配置

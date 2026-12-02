@@ -128,6 +128,12 @@ struct AgentIntegrationTests {
         // 未改动的内置 Agent 不落盘
         let saved = try JSONDecoder().decode([ExternalAgent].self, from: Data(contentsOf: store.agentsFileURL))
         #expect(saved.map(\.id) == ["codex"])
+
+        // 改过的内置 Agent 仍在原位置
+        var claude = ExternalAgent.claudeCode
+        claude.command = ["/opt/claude"]
+        try store.saveAgents(store.loadAgents().map { $0.id == claude.id ? claude : $0 })
+        #expect(store.loadAgents().map(\.id) == ["claude-code", "codex", "agy"])
     }
 
     // MARK: - MCP 与信任注入
