@@ -88,8 +88,12 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
 
     /// 为 Bot 生成启动命令：选择启动/恢复模板 → 替换 {bot_id} → 追加信任与 MCP 参数 → 用 env 带上会话环境变量。
     /// 配置目录等 Agent 自身的环境由用户 shell 决定（见 LoginShell），这里不干预
-    public func launchCommand(for bot: Bot, helpers: LuluBotHelpers) -> [String] {
-        let template = bot.hasConversation ? (resumeCommand ?? command) : command
+    /// - conversationId：钩子记下的 Agent 会话 id；有它时恢复指定会话，而不是「该目录最近一次」（单聊与群会话共用工作目录，按目录恢复会串）
+    public func launchCommand(for bot: Bot, helpers: LuluBotHelpers, conversationId: String? = nil) -> [String] {
+        var template = bot.hasConversation ? (resumeCommand ?? command) : command
+        if bot.hasConversation, let conversationId {
+            template = Self.resuming(template, conversationId: conversationId, integration: integration)
+        }
         var argv = template.map { $0.replacingOccurrences(of: "{bot_id}", with: bot.effectiveSessionId) }
         guard !argv.isEmpty else { return [] }
         argv += trustArguments(workspace: bot.workspacePath)
@@ -98,7 +102,7 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         }
         // ask_user 会一直等到用户作答，放宽 MCP 工具调用的超时
         let timeoutSeconds = Int(BotCollaboration.askUserTimeout.components.seconds)
-        var extraEnv = Self.nonInteractiveEnvironment
+        var extraEnv = Self.nonInteractiveEnvironment + ["\(Bot.sessionKeyEnvName)=\(bot.herdrSessionName)"]
         switch integration {
         case .codex:
             argv += ["-c", "mcp_servers.lulubot.tool_timeout_sec=\(timeoutSeconds)"]
@@ -108,6 +112,24 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         case .agy: break
         }
         return ["/usr/bin/env"] + extraEnv + argv
+    }
+
+    /// 把「恢复最近一次」换成「恢复指定会话」：agy 的 `--continue` / `-c` → `--conversation <id>`，codex 的 `--last` → `<id>`；
+    /// Claude Code 本来就按 `{bot_id}` 恢复，模板里没有对应参数时原样返回
+    static func resuming(_ template: [String], conversationId: String, integration: AgentIntegration) -> [String] {
+        let latestFlags: Set<String>
+        let replacement: [String]
+        switch integration {
+        case .agy:
+            latestFlags = ["--continue", "-c"]
+            replacement = ["--conversation", conversationId]
+        case .codex:
+            latestFlags = ["--last"]
+            replacement = [conversationId]
+        case .claudeCode:
+            return template
+        }
+        return template.flatMap { latestFlags.contains($0) ? replacement : [$0] }
     }
 
     /// Bot 终端前无人值守，只对 Bot 会话生效：git 需要凭据时直接失败、不打开编辑器，避免命令卡在等待输入

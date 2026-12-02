@@ -62,6 +62,12 @@ final class AppState {
     var bots: [Bot] = []
     var agents: [ExternalAgent] = []
     var selectedBotId: String?
+    /// 群聊列表（见 `AppState+Group.swift`）
+    var groups: [BotGroup] = []
+    /// 侧栏会话（Bot 与群聊混排）保存的顺序
+    var railOrder: [String] = []
+    /// 主窗口当前打开的群聊（为空时显示选中的 Bot）
+    var selectedGroupId: String?
     /// 正在录制快捷键（期间暂停全局快捷键）
     var isRecordingHotKey = false
     /// 注册失败的全局快捷键集合（被系统或其他 App 占用）
@@ -379,6 +385,7 @@ final class AppState {
             }
         }
         reloadTasksFromStore()
+        reloadGroupsFromStore()
         let nextQuestions = store.loadQuestions()
         if questions != nextQuestions {
             questions = nextQuestions
@@ -416,11 +423,13 @@ final class AppState {
 
     private func rebuildTaskIndex(from allTasks: [DispatchTask]) {
         var grouped: [String: [DispatchTask]] = [:]
+        // 按会话索引：单聊按 Bot，群聊任务（用户发言与成员任务）按群
         for task in allTasks {
-            var bucket = grouped[task.botId] ?? []
+            let key = task.groupId ?? task.botId
+            var bucket = grouped[key] ?? []
             if bucket.count < Self.visibleHistoryLimit {
                 bucket.append(task)
-                grouped[task.botId] = bucket
+                grouped[key] = bucket
             }
         }
         for (botId, list) in grouped {
@@ -501,6 +510,7 @@ final class AppState {
     func deleteBot(_ bot: Bot) {
         guard !bot.isLead else { return }
         runtime.stop(bot: bot)
+        stopGroupSessions(of: bot) { _ in true }
         botStatuses.removeValue(forKey: bot.id)
         sessionTitles.removeValue(forKey: bot.id)
         botActivities.removeValue(forKey: bot.id)
@@ -536,6 +546,9 @@ final class AppState {
         updated.sessionId = UUID().uuidString.lowercased()
         updated.hasConversation = false
         try? store.upsertBot(updated)
+        // 新话题只针对单聊会话；换 Agent 后各群会话的记录也作废
+        try? store.removeAgentSessions { $0 == updated.herdrSessionName }
+        if newAgent != nil { stopGroupSessions(of: updated) { _ in true } }
         if newAgent != nil {
             try? dispatcher.prepareWorkspace(for: updated)
         }
@@ -590,23 +603,6 @@ final class AppState {
         }
     }
 
-    /// 按侧边栏当前顺序重排 Bot 并落盘（拖动排序时实时调用；置顶的排在前面）
-    func arrangeBots(_ ordered: [Bot]) {
-        let arranged = ordered.filter(\.isPinned) + ordered.filter { !$0.isPinned }
-        guard arranged != bots else { return }
-        bots = arranged
-        try? store.arrangeBots(order: arranged.map(\.id), pinned: Set(arranged.filter(\.isPinned).map(\.id)))
-    }
-
-    /// 置顶时排到置顶区末尾，取消置顶时排到其余 Bot 的最前
-    func togglePin(_ bot: Bot) {
-        var rest = bots.filter { $0.id != bot.id }
-        var updated = bots.first(where: { $0.id == bot.id }) ?? bot
-        updated.isPinned.toggle()
-        rest.insert(updated, at: rest.filter(\.isPinned).count)
-        arrangeBots(rest)
-    }
-
     /// 把 lead 转交给指定 Bot（重写两边的指令与工具）
     func makeLead(_ bot: Bot) {
         try? store.setLead(botId: bot.id)
@@ -629,7 +625,8 @@ final class AppState {
     }
 
     func selectBot(_ bot: Bot) {
-        guard bot.id != selectedBotId else { return }
+        guard bot.id != selectedBotId || selectedGroupId != nil else { return }
+        selectedGroupId = nil
         selectedBotId = bot.id
         UserDefaults.standard.set(bot.id, forKey: Self.selectedBotIdDefaultsKey)
         notifications.clearNotifications(for: bot.id)
@@ -637,7 +634,15 @@ final class AppState {
         panelFocusRevision += 1
     }
 
+    /// 主窗口切到指定会话（Bot id 或群 id）
     func focusConversation(for botId: String) {
+        if groups.contains(where: { $0.id == botId }) {
+            selectedGroupId = botId
+            notifications.clearNotifications(for: botId)
+            statusBanner = nil
+            return
+        }
+        selectedGroupId = nil
         selectedBotId = botId
         UserDefaults.standard.set(botId, forKey: Self.selectedBotIdDefaultsKey)
         notifications.clearNotifications(for: botId)
@@ -696,9 +701,20 @@ final class AppState {
             name.hasPrefix("sub-") || subagentsByBot.values.contains { $0.contains { $0.address == name } }
         } ?? false
         let matchedBots = terminalName.map { name in bots.filter { $0.herdrSessionName == name || botStatuses[$0.id]?.address == name } } ?? []
-        let shouldRefreshBots = !isSubagentName
-        let shouldRefreshSubagents = terminalName == nil || isSubagentName || matchedBots.isEmpty
+        let groupSessions = runningGroupSessions().filter { terminalName == nil || $0.session.herdrSessionName == terminalName }
+        let isGroupSessionName = terminalName != nil && !groupSessions.isEmpty
+        let shouldRefreshBots = !isSubagentName && !isGroupSessionName
+        let shouldRefreshSubagents = terminalName == nil || isSubagentName || (matchedBots.isEmpty && !isGroupSessionName)
         let runtime = runtime
+        // 群会话只用来判定群任务的结束，不影响 Bot 的状态点与过程
+        await withTaskGroup(of: (String, String, BotRuntimeStatus).self) { group in
+            for (session, groupId) in groupSessions {
+                group.addTask { (session.id, groupId, await runtime.queryStatus(for: session)) }
+            }
+            for await (botId, groupId, status) in group {
+                settlePendingTasks(botId: botId, groupId: groupId, status: status)
+            }
+        }
         if shouldRefreshBots {
             let targets = matchedBots.isEmpty ? bots : matchedBots
             let shouldNotifyTransition = hasLoadedInitialRuntimeStates
@@ -732,6 +748,17 @@ final class AppState {
         if shouldRefreshSubagents {
             await refreshSubagents()
         }
+    }
+
+    /// 有进行中任务的群会话
+    private func runningGroupSessions() -> [(session: Bot, groupId: String)] {
+        var sessions: [String: (session: Bot, groupId: String)] = [:]
+        for task in tasks where task.status == .running && task.isGroupMemberTask {
+            guard let groupId = task.groupId, let bot = bots.first(where: { $0.id == task.botId }) else { continue }
+            let session = bot.groupSession(groupId: groupId, hasConversation: false)
+            sessions[session.herdrSessionName] = (session, groupId)
+        }
+        return Array(sessions.values)
     }
 
     /// 查询每个 Bot 下属运行中的编码子 Agent（并补充详细 OSC 7501 状态文案与实时 cwd）

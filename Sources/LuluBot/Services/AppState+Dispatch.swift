@@ -118,7 +118,7 @@ extension AppState {
         statusBanner = nil
         do {
             // 用户发起的桌面任务还在进行时，新消息是对它的补充（不并入 IM 渠道发起的任务，避免回复错发）
-            let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil && $0.imSource == nil && $0.reply == nil }
+            let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil && $0.imSource == nil && $0.groupId == nil && $0.reply == nil }
             if let running {
                 let (updated, followUp) = try store.appendFollowUp(
                     toTask: running.id,
@@ -150,7 +150,7 @@ extension AppState {
         }
     }
 
-    private func clearDraft(for botId: String, revision: Int) {
+    func clearDraft(for botId: String, revision: Int) {
         var cleared = ComposerDraft(botKey: botId, segments: [], revision: revision + 1)
         cleared.botKey = botId
         draftsByBot[botId] = cleared
@@ -169,7 +169,7 @@ extension AppState {
             $0.status = .cancelled
             $0.completedAt = Date()
         }
-        if let bot = bots.first(where: { $0.id == task.botId }) {
+        if let bot = bots.first(where: { $0.id == task.botId }).map({ dispatcher.session(of: $0, groupId: task.groupId) }) {
             let runtime = runtime
             Task.detached { [weak self] in
                 try? runtime.interrupt(bot: bot)
@@ -189,7 +189,7 @@ extension AppState {
         }
         markWorking(bot)
         let dispatcher = dispatcher
-        sendInBackground(taskId: task.id, bot: bot) {
+        sendInBackground(taskId: task.id, terminalName: dispatcher.session(of: bot, groupId: task.groupId).herdrSessionName) {
             try await dispatcher.deliver(task: task, to: bot)
         }
     }
@@ -197,7 +197,7 @@ extension AppState {
     func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) {
         markWorking(bot)
         let dispatcher = dispatcher
-        sendInBackground(taskId: task.id, bot: bot) {
+        sendInBackground(taskId: task.id, terminalName: dispatcher.session(of: bot, groupId: task.groupId).herdrSessionName) {
             try await dispatcher.deliverFollowUp(followUp, of: task, to: bot)
         }
     }
@@ -212,7 +212,7 @@ extension AppState {
         }
     }
 
-    private func sendInBackground(taskId: String, bot: Bot, _ send: @escaping @Sendable () async throws -> Void) {
+    private func sendInBackground(taskId: String, terminalName: String, _ send: @escaping @Sendable () async throws -> Void) {
         Task.detached { [weak self] in
             do {
                 try await send()
@@ -220,7 +220,7 @@ extension AppState {
             } catch {
                 await self?.failTask(taskId, reason: error.localizedDescription)
             }
-            await self?.refreshBotStates(terminalName: bot.herdrSessionName)
+            await self?.refreshBotStates(terminalName: terminalName)
         }
     }
 
@@ -233,9 +233,10 @@ extension AppState {
         }
     }
 
-    /// Bot 状态刷新后判定它的进行中任务：本轮结束即完成，没有任何回复则提醒一次后失败；Agent 退出或报错则失败
-    func settlePendingTasks(botId: String, status: BotRuntimeStatus) {
-        for task in tasks where task.botId == botId && task.status == .running {
+    /// 会话状态刷新后判定它的进行中任务：本轮结束即完成，没有任何回复则提醒一次后失败；Agent 退出或报错则失败
+    /// - groupId：nil 为单聊会话，否则为该 Bot 在这个群里的会话（各会话只判定自己的任务）
+    func settlePendingTasks(botId: String, groupId: String? = nil, status: BotRuntimeStatus) {
+        for task in tasks where task.botId == botId && task.groupId == groupId && task.status == .running {
             if task.reply != nil {
                 completeTask(task)
                 continue
@@ -245,11 +246,12 @@ extension AppState {
                 turnSettleChecks.removeValue(forKey: task.id)?.cancel()
             case .settling(let remaining):
                 guard turnSettleChecks[task.id] == nil, let bot = bots.first(where: { $0.id == botId }) else { continue }
+                let terminalName = dispatcher.session(of: bot, groupId: groupId).herdrSessionName
                 turnSettleChecks[task.id] = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(remaining + 0.1))
                     guard !Task.isCancelled else { return }
                     self?.turnSettleChecks.removeValue(forKey: task.id)
-                    await self?.refreshBotStates(terminalName: bot.herdrSessionName)
+                    await self?.refreshBotStates(terminalName: terminalName)
                 }
             case .ended:
                 // 回复可能刚写入，先取最新记录再判定
@@ -279,7 +281,7 @@ extension AppState {
         }
         reloadTasksFromStore()
         let dispatcher = dispatcher
-        sendInBackground(taskId: task.id, bot: bot) {
+        sendInBackground(taskId: task.id, terminalName: dispatcher.session(of: bot, groupId: task.groupId).herdrSessionName) {
             try await dispatcher.remindReply(for: task, to: bot)
         }
     }
@@ -289,13 +291,17 @@ extension AppState {
             $0.status = .completed
             $0.completedAt = Date()
         }) else { return }
-        forwardReplyIfNeeded(updated)
-        forwardReplyToIMIfNeeded(updated)
-        // Bot 间协作中转的内部回复不重复打扰用户，仅直接面向用户的回复触发通知
+        if updated.groupId != nil {
+            finishGroupTask(updated)
+        } else {
+            forwardReplyIfNeeded(updated)
+            forwardReplyToIMIfNeeded(updated)
+        }
+        // Bot 间协作中转的内部回复不重复打扰用户，仅直接面向用户的回复触发通知（群聊点开通知直达该群）
         if updated.fromBotId == nil,
            let summary = updated.reply?.text,
            let bot = bots.first(where: { $0.id == updated.botId }) {
-            notifications.notify(.reply(summary: summary), bot: bot)
+            notifications.notify(.reply(summary: summary), bot: bot, conversationId: updated.groupId)
         }
     }
 
@@ -324,9 +330,13 @@ extension AppState {
             $0.completedAt = Date()
             $0.errorMessage = reason
         }) else { return }
-        forwardFailureToIMIfNeeded(updated, reason: reason)
+        if updated.groupId != nil {
+            finishGroupTask(updated)
+        } else {
+            forwardFailureToIMIfNeeded(updated, reason: reason)
+        }
         if let bot = bots.first(where: { $0.id == updated.botId }) {
-            notifications.notify(.taskFailed(reason: reason), bot: bot)
+            notifications.notify(.taskFailed(reason: reason), bot: bot, conversationId: updated.groupId)
         }
     }
 

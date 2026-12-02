@@ -65,16 +65,20 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         case botPill(senderBotId: String, isReply: Bool, text: String)
         case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
         case replyHeader(replyId: String, taskId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
+        /// 群聊成员的发言：头像 + 名字 + 整条气泡（不拆块、不显示过程）
+        case groupReply(replyId: String, senderBotId: String, blocks: [MarkdownBlock], fallbackText: String, attachments: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
         case replyBlock(replyId: String, block: MarkdownBlock, imagePixelSizes: [String: CGSize])
         case replyFallbackText(replyId: String, text: String)
         case replyAttachments(replyId: String, items: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
-        case replyActions(replyId: String, taskId: String, text: String, date: Date, isLatest: Bool)
+        /// isIndented：群聊里与气泡左缘对齐（让出头像位）
+        case replyActions(replyId: String, taskId: String, text: String, date: Date, isIndented: Bool)
         case notice(task: DispatchTask)
 
         /// 属于某条回复的行返回该回复 ID
         var replyId: String? {
             switch self {
             case .replyHeader(let id, _, _, _, _, _),
+                 .groupReply(let id, _, _, _, _, _, _),
                  .replyBlock(let id, _, _),
                  .replyFallbackText(let id, _),
                  .replyAttachments(let id, _, _, _),
@@ -532,6 +536,28 @@ final class BotConversationModel {
                 let showsActions = !isPost
                 let hasAttachments = !item.attachments.isEmpty
 
+                if task.isGroupMemberTask {
+                    rows.append(TranscriptDisplayRow(
+                        id: "\(item.id)-grp",
+                        kind: .groupReply(
+                            replyId: item.id,
+                            senderBotId: task.botId,
+                            blocks: item.markdownBlocks,
+                            fallbackText: reply.text,
+                            attachments: item.attachments,
+                            imagePixelSizes: item.imagePixelSizes,
+                            fileSubtitles: item.fileSubtitles
+                        ),
+                        bottomPadding: DS.Spacing.xs
+                    ))
+                    rows.append(TranscriptDisplayRow(
+                        id: "\(item.id)-act",
+                        kind: .replyActions(replyId: item.id, taskId: task.id, text: reply.text, date: reply.createdAt, isIndented: true),
+                        bottomPadding: entryBottom
+                    ))
+                    continue
+                }
+
                 if quote != nil || !steps.isEmpty {
                     rows.append(TranscriptDisplayRow(
                         id: "\(item.id)-hdr",
@@ -590,7 +616,7 @@ final class BotConversationModel {
                             taskId: task.id,
                             text: reply.text,
                             date: reply.createdAt,
-                            isLatest: timeline.isLatestReply
+                            isIndented: false
                         ),
                         bottomPadding: entryBottom
                     ))

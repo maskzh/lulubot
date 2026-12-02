@@ -236,7 +236,6 @@ struct ReplyActionBar: View {
     let replyId: String
     let text: String
     let date: Date
-    let isLatest: Bool
     var hoverTracker: ReplyHoverTracker
     let onQuote: () -> Void
 
@@ -282,7 +281,7 @@ struct ReplyActionBar: View {
                 .padding(.leading, DS.Spacing.xs)
         }
         .buttonStyle(.plain)
-        .opacity(hoverTracker.hoveredReplyId == replyId || isLatest ? 1 : 0)
+        .opacity(hoverTracker.hoveredReplyId == replyId ? 1 : 0)
     }
 }
 

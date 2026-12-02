@@ -88,11 +88,13 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// 按当前窗口焦点决定是否发送系统通知（默认全部事件开启，仅前台聚焦对应对话时抑制）
-    func notify(_ kind: AppNotificationKind, bot: Bot) {
+    /// conversationId：消息所在会话（群聊为群 id），通知按会话归组、点开直达该会话；为空时即该 Bot 的单聊
+    func notify(_ kind: AppNotificationKind, bot: Bot, conversationId: String? = nil) {
         guard isBundledApp else { return }
-        if isBotConversationFocused?(bot.id) == true { return }
+        let key = conversationId ?? bot.id
+        if isBotConversationFocused?(key) == true { return }
 
-        let payload = Self.buildPayload(kind: kind, bot: bot, playSound: true)
+        let payload = Self.buildPayload(kind: kind, bot: bot, key: key, playSound: true)
         Task { [weak self] in
             await self?.deliver(payload)
         }
@@ -147,15 +149,15 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         let playSound: Bool
     }
 
-    private static func buildPayload(kind: AppNotificationKind, bot: Bot, playSound: Bool) -> NotificationPayload {
-        let thread = "bot-\(bot.id)"
+    private static func buildPayload(kind: AppNotificationKind, bot: Bot, key: String, playSound: Bool) -> NotificationPayload {
+        let thread = "bot-\(key)"
         switch kind {
         case .reply(let summary):
             let preview = plainPreview(from: summary, limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(bot.id).reply",
+                identifier: "lulubot.\(key).reply",
                 threadIdentifier: thread,
-                botId: bot.id,
+                botId: key,
                 title: bot.name,
                 subtitle: nil,
                 body: preview.isEmpty ? L("已完成回复", "Reply completed") : preview,
@@ -165,9 +167,9 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         case .taskFailed(let reason):
             let preview = plainPreview(from: reason, limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(bot.id).reply",
+                identifier: "lulubot.\(key).reply",
                 threadIdentifier: thread,
-                botId: bot.id,
+                botId: key,
                 title: bot.name,
                 subtitle: L("任务执行失败", "Task Failed"),
                 body: preview.isEmpty ? L("请打开对话查看详情并重试", "Open chat for details and retry") : preview,
@@ -177,9 +179,9 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         case .question(let title):
             let preview = plainPreview(from: title, limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(bot.id).interaction",
+                identifier: "lulubot.\(key).interaction",
                 threadIdentifier: thread,
-                botId: bot.id,
+                botId: key,
                 title: bot.name,
                 subtitle: L("需要你回答", "Needs Your Answer"),
                 body: preview.isEmpty ? L("有一个待作答的问题", "Waiting for your answer") : preview,
@@ -196,9 +198,9 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
             }
             let body = plainPreview(from: prompt?.message ?? "", limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(bot.id).interaction",
+                identifier: "lulubot.\(key).interaction",
                 threadIdentifier: thread,
-                botId: bot.id,
+                botId: key,
                 title: bot.name,
                 subtitle: subtitle,
                 body: body.isEmpty ? L("请打开对话或终端确认后继续", "Open chat or Terminal to continue") : body,
@@ -208,9 +210,9 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         case .subagentBlocked(let subagentName, let message):
             let body = plainPreview(from: message ?? "", limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(bot.id).subagent.\(subagentName)",
+                identifier: "lulubot.\(key).subagent.\(subagentName)",
                 threadIdentifier: thread,
-                botId: bot.id,
+                botId: key,
                 title: bot.name,
                 subtitle: L("子 Agent「\(subagentName)」等待处理", "Subagent \"\(subagentName)\" needs attention"),
                 body: body.isEmpty ? L("请打开对话或终端查看子 Agent 状态", "Open chat or Terminal to inspect subagent") : body,

@@ -174,6 +174,16 @@ public struct BotCollaboration: Sendable {
         guard task.botId == caller.id else { throw Failure.invalid("任务 \(taskId) 不属于你") }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let requester = task.fromBotId.flatMap { id in store.loadBots().first { $0.id == id } }
+        if task.reply != nil, let groupId = task.groupId, !body.isEmpty {
+            // 群任务已回复过（回复途中才送达的插话）：作为该成员对插话的一条新发言发到群里，等这一轮结束时随其他新消息一起投递
+            try store.upsertTask(DispatchTask(
+                botId: caller.id, botName: caller.name, prompt: "", groupId: groupId, inboxDirPath: "",
+                status: .completed, reply: TaskReply(text: body)
+            ))
+            BotStore.postChanged()
+            let name = store.loadGroups().first { $0.id == groupId }?.name ?? ""
+            return "已作为新发言发到群聊「\(name)」。"
+        }
         if task.reply != nil {
             // 其他 Bot 的请求已回复过：再次回复是更正 / 补充，同样转交给发起方，由它消化后再回复用户
             guard let requester, !body.isEmpty else { return Self.alreadyRepliedMessage }
@@ -184,6 +194,10 @@ public struct BotCollaboration: Sendable {
         guard !body.isEmpty else { throw Failure.invalid("回复不能为空") }
         guard try store.setReply(toTask: taskId, text: body) else { return Self.alreadyRepliedMessage }
         BotStore.postChanged()
+        if let groupId = task.groupId {
+            let name = store.loadGroups().first { $0.id == groupId }?.name ?? ""
+            return "已发到群聊「\(name)」，所有成员都能看到。不需要再次调用 reply。"
+        }
         if let requester {
             return "已回传给「\(requester.name)」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。"
         }
@@ -205,6 +219,7 @@ public struct BotCollaboration: Sendable {
         }
         guard task.botId == caller.id else { throw Failure.invalid("任务 \(taskId) 不属于你") }
         guard !body.isEmpty else { throw Failure.invalid("内容不能为空") }
+        guard task.groupId == nil else { return "群聊里不要调用 post，要说的话直接 reply。" }
         // 其他 Bot 发来的请求不显示过程说明，直接告知模型无需再调用
         guard task.fromBotId == nil else { return "其他 Bot 的请求不要调用 post，结论直接 reply。" }
         guard try store.appendPost(toTask: taskId, text: body) else {

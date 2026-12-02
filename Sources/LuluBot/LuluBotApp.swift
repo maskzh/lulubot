@@ -63,16 +63,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState.notifications.isBotConversationFocused = { [weak self] botId in
             guard let self, NSApp.isActive else { return false }
             if self.botPanels[botId]?.isKeyWindow == true { return true }
-            if self.chatPanel?.isKeyWindow == true && self.appState.selectedBotId == botId { return true }
+            if self.chatPanel?.isKeyWindow == true && self.appState.selectedTarget?.id == botId { return true }
             return false
         }
         // 点击系统通知：若该 Bot 独立窗口已打开则聚焦独立窗口，否则在主窗口直达该 Bot 对话
         appState.notifications.onOpenBotFromNotification = { [weak self] botId in
             guard let self else { return }
             self.appState.notifications.clearNotifications(for: botId)
-            if self.botPanels[botId]?.isVisible == true,
-               let bot = self.appState.bots.first(where: { $0.id == botId }) {
-                self.openBotWindow(bot)
+            if self.botPanels[botId]?.isVisible == true, self.appState.target(for: botId) != nil {
+                self.openWindow(for: botId)
             } else {
                 self.appState.focusConversation(for: botId)
                 self.presentChatPanel(captureContext: false, activateKeyboard: true)
@@ -385,12 +384,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return false
         case .togglePopoutWindow:
-            guard let targetBot = activeBot(for: standaloneBotId) else { return false }
+            guard let targetId = standaloneBotId ?? appState.selectedTarget?.id else { return false }
             if scope == .standaloneBot {
-                appState.focusConversation(for: targetBot.id)
+                appState.focusConversation(for: targetId)
                 presentChatPanel(captureContext: false, activateKeyboard: true)
             } else {
-                openBotWindow(targetBot)
+                openWindow(for: targetId)
             }
             return true
         case .openInTerminal:
@@ -410,19 +409,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toggleStandalonePin(for: standaloneBotId)
             return true
         case .focusComposer:
-            let targetBotId = standaloneBotId ?? appState.selectedBot?.id
+            let targetBotId = standaloneBotId ?? appState.selectedTarget?.id
             appState.bumpFocus(for: targetBotId)
             return true
         case .stopRunningTask:
-            guard let targetBotId = standaloneBotId ?? appState.selectedBot?.id,
+            guard let targetBotId = standaloneBotId ?? appState.selectedTarget?.id,
                   let pending = appState.tasks(for: targetBotId).last(where: { $0.status.isPending }) else {
                 return false
             }
-            appState.cancelTask(pending)
+            if pending.groupId != nil { appState.stopConversation(targetBotId) } else { appState.cancelTask(pending) }
             return true
         case .selectBotIndex(let index):
-            guard appState.bots.indices.contains(index) else { return false }
-            appState.selectBot(appState.bots[index])
+            let targets = appState.railTargets
+            guard targets.indices.contains(index) else { return false }
+            appState.focusConversation(for: targets[index].id)
             return true
         case .selectPreviousBot:
             return cycleSelectedBot(delta: -1)
@@ -445,19 +445,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// 终端、Rex、新话题等只对 Bot 有效：独立窗口取窗口的 Bot，主窗口取当前选中的 Bot（打开群聊时为空）
     private func activeBot(for standaloneBotId: String?) -> Bot? {
         if let standaloneBotId {
             return appState.bots.first { $0.id == standaloneBotId }
         }
-        return appState.selectedBot
+        return appState.selectedTarget?.bot
     }
 
     private func cycleSelectedBot(delta: Int) -> Bool {
-        let bots = appState.bots
-        guard bots.count > 1 else { return false }
-        let currentIndex = bots.firstIndex(where: { $0.id == appState.selectedBot?.id }) ?? 0
-        let nextIndex = (currentIndex + delta + bots.count) % bots.count
-        appState.selectBot(bots[nextIndex])
+        let targets = appState.railTargets
+        guard targets.count > 1 else { return false }
+        let currentIndex = targets.firstIndex(where: { $0.id == appState.selectedTarget?.id }) ?? 0
+        let nextIndex = (currentIndex + delta + targets.count) % targets.count
+        appState.focusConversation(for: targets[nextIndex].id)
         return true
     }
 
@@ -607,14 +608,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openBotWindow(bot)
     }
 
-    /// 打开或聚焦指定 Bot 的独立聊天窗口（无左侧栏，独立草稿与上下文）
     func openBotWindow(_ bot: Bot) {
-        let botId = bot.id
+        openWindow(for: bot.id)
+    }
+
+    /// 打开或聚焦指定会话（Bot 或群聊）的独立聊天窗口（无左侧栏，独立草稿与上下文）
+    func openWindow(for botId: String) {
         let panel: FloatingPanel
         if let existing = botPanels[botId] {
             panel = existing
         } else {
-            let created = makeStandaloneBotPanel(for: bot)
+            let created = makeStandaloneBotPanel(for: botId)
             botPanels[botId] = created
             panel = created
         }
@@ -631,8 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.makeKey()
     }
 
-    private func makeStandaloneBotPanel(for bot: Bot) -> FloatingPanel {
-        let botId = bot.id
+    private func makeStandaloneBotPanel(for botId: String) -> FloatingPanel {
         let panel = FloatingPanel(
             rootView: BotStandaloneView(
                 botId: botId,
@@ -685,7 +688,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.makeKeyAndOrderFront(nil)
         }
         NSRunningApplication.current.activate(options: [.activateAllWindows])
-        if let activeBotId = appState.selectedBot?.id {
+        if let activeBotId = appState.selectedTarget?.id {
             appState.notifications.clearNotifications(for: activeBotId)
         }
 
@@ -712,13 +715,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             rootView: QuickEntryView(
                 state: appState,
                 onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
-                onOpenBotWindow: { [weak self] bot in self?.openBotWindow(bot) },
+                onOpenWindow: { [weak self] target in self?.openWindow(for: target.id) },
                 onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
                 onOpenSettings: { [weak self] in self?.showSettings() },
                 onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
                 onRegionScreenshot: { [weak self] in
                     guard let self else { return }
-                    let botId = self.appState.selectedBot?.id
+                    let botId = self.appState.selectedTarget?.id
                     self.appState.captureRegionScreenshot(
                         for: botId,
                         hidePanel: { [weak self] in self?.chatPanel?.orderOut(nil) },

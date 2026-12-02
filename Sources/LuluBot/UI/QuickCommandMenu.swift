@@ -3,55 +3,54 @@ import SwiftUI
 
 // MARK: - 统一「更多」下拉菜单（主窗口与独立窗口共用，⌘K）
 
-/// 顶部右侧下拉菜单：专注当前 Bot 的会话操作（新窗口/主窗口、终端、Rex、重置上下文、设为 Lead、删除），
+/// 顶部右侧下拉菜单：专注当前会话的操作（新窗口/主窗口、终端、Rex、重置上下文、设为 Lead、删除；群聊只有窗口与删除），
 /// 通过统一的 `PopoverEventMonitor` 同时处理外部点击收起与 ↑↓ / ⌃P ⌃N / ↩ / Esc 键盘导航
 struct QuickCommandMenuPopover: View {
     @Bindable var state: AppState
-    let targetBot: Bot
+    let target: ChatTarget
     let isStandalone: Bool
     let isHoveringAnchorArea: () -> Bool
     let onClose: () -> Void
-    let onOpenBotWindow: (Bot) -> Void
-    let onFocusInMainWindow: (Bot) -> Void
-    let onRequestDelete: (Bot) -> Void
+    let onOpenWindow: (ChatTarget) -> Void
+    let onFocusInMainWindow: (ChatTarget) -> Void
+    let onRequestDelete: (ChatTarget) -> Void
 
     @State private var highlightedIndex: Int = 0
     @State private var eventMonitor = PopoverEventMonitor()
 
     private enum Entry: Identifiable {
-        case openStandalone(Bot)
-        case focusInMain(Bot)
+        case openStandalone
+        case focusInMain
         case openTerminal(Bot)
         case openInRex(Bot)
         case resetContext(Bot)
         case makeLead(Bot)
-        case deleteBot(Bot)
+        case delete
 
         var id: String {
             switch self {
-            case .openStandalone(let bot): return "action-standalone-\(bot.id)"
-            case .focusInMain(let bot): return "action-main-\(bot.id)"
-            case .openTerminal(let bot): return "action-terminal-\(bot.id)"
-            case .openInRex(let bot): return "action-rex-\(bot.id)"
-            case .resetContext(let bot): return "action-reset-\(bot.id)"
-            case .makeLead(let bot): return "action-lead-\(bot.id)"
-            case .deleteBot(let bot): return "action-delete-\(bot.id)"
+            case .openStandalone: return "action-standalone"
+            case .focusInMain: return "action-main"
+            case .openTerminal: return "action-terminal"
+            case .openInRex: return "action-rex"
+            case .resetContext: return "action-reset"
+            case .makeLead: return "action-lead"
+            case .delete: return "action-delete"
             }
         }
     }
 
     private var allEntries: [Entry] {
-        var items: [Entry] = [
-            isStandalone ? .focusInMain(targetBot) : .openStandalone(targetBot),
-            .openTerminal(targetBot)
-        ]
+        var items: [Entry] = [isStandalone ? .focusInMain : .openStandalone]
+        guard let targetBot = target.bot else { return items + [.delete] }
+        items.append(.openTerminal(targetBot))
         if state.isRexInstalled {
             items.append(.openInRex(targetBot))
         }
         items.append(.resetContext(targetBot))
         if !targetBot.isLead {
             items.append(.makeLead(targetBot))
-            items.append(.deleteBot(targetBot))
+            items.append(.delete)
         }
         return items
     }
@@ -61,8 +60,8 @@ struct QuickCommandMenuPopover: View {
             // 独立窗口：第一行是窗口材质切换（选择后菜单保持打开，便于对比效果）
             if isStandalone {
                 WindowMaterialPicker(selection: Binding(
-                    get: { state.windowMaterial(for: targetBot.id) },
-                    set: { state.setWindowMaterial($0, for: targetBot.id) }
+                    get: { state.windowMaterial(for: target.id) },
+                    set: { state.setWindowMaterial($0, for: target.id) }
                 ))
                 .fixedSize()
                 .frame(maxWidth: .infinity)
@@ -72,7 +71,7 @@ struct QuickCommandMenuPopover: View {
                     .padding(.horizontal, DS.Spacing.sm)
             }
             ForEach(Array(allEntries.enumerated()), id: \.element.id) { index, entry in
-                if case .deleteBot = entry {
+                if case .delete = entry {
                     Divider()
                         .padding(.vertical, DS.Spacing.xs)
                         .padding(.horizontal, DS.Spacing.sm)
@@ -97,7 +96,7 @@ struct QuickCommandMenuPopover: View {
     private func rowView(for entry: Entry, index: Int) -> some View {
         let isHighlighted = index == clampedIndex
         let isDestructive: Bool = {
-            if case .deleteBot = entry { return true }
+            if case .delete = entry { return true }
             return false
         }()
         Button {
@@ -136,9 +135,9 @@ struct QuickCommandMenuPopover: View {
         case .makeLead:
             actionRow(symbol: "star", title: L("设为 Lead", "Set as Lead"), shortcut: nil, primary: primaryStyle, secondary: secondaryStyle)
 
-        case .deleteBot:
+        case .delete:
             let dangerStyle = AnyShapeStyle(.red)
-            actionRow(symbol: "trash", title: L("删除 Bot", "Delete Bot"), shortcut: nil, primary: dangerStyle, secondary: dangerStyle)
+            actionRow(symbol: "trash", title: target.group == nil ? L("删除 Bot", "Delete Bot") : L("删除群聊", "Delete Group"), shortcut: nil, primary: dangerStyle, secondary: dangerStyle)
         }
     }
 
@@ -173,10 +172,10 @@ struct QuickCommandMenuPopover: View {
 
     private func perform(_ entry: Entry) {
         switch entry {
-        case .openStandalone(let bot):
-            onOpenBotWindow(bot)
-        case .focusInMain(let bot):
-            onFocusInMainWindow(bot)
+        case .openStandalone:
+            onOpenWindow(target)
+        case .focusInMain:
+            onFocusInMainWindow(target)
         case .openTerminal(let bot):
             onClose()
             state.openAttachInTerminal(for: bot)
@@ -189,8 +188,8 @@ struct QuickCommandMenuPopover: View {
         case .makeLead(let bot):
             onClose()
             state.makeLead(bot)
-        case .deleteBot(let bot):
-            onRequestDelete(bot)
+        case .delete:
+            onRequestDelete(target)
         }
     }
 

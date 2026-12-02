@@ -12,13 +12,15 @@ struct BreathingDot: NSViewRepresentable {
     let period: TimeInterval
     let minOpacity: Float
     let minScale: CGFloat
+    /// 相位偏移（秒）：多个圆点错开呼吸，形成依次跳动的效果
+    var phaseOffset: TimeInterval = 0
 
     func makeNSView(context: Context) -> BreathingDotView {
         BreathingDotView()
     }
 
     func updateNSView(_ view: BreathingDotView, context: Context) {
-        view.configure(color: NSColor(color), period: period, minOpacity: minOpacity, minScale: minScale)
+        view.configure(color: NSColor(color), period: period, minOpacity: minOpacity, minScale: minScale, phaseOffset: phaseOffset)
     }
 }
 
@@ -35,7 +37,7 @@ final class BreathingDotView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(color: NSColor, period: TimeInterval, minOpacity: Float, minScale: CGFloat) {
+    func configure(color: NSColor, period: TimeInterval, minOpacity: Float, minScale: CGFloat, phaseOffset: TimeInterval = 0) {
         self.color = color
         applyColor()
         guard animation?.duration != period / 2 else { return }
@@ -53,6 +55,7 @@ final class BreathingDotView: NSView {
         group.repeatCount = .infinity
         group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         group.isRemovedOnCompletion = false
+        group.timeOffset = phaseOffset
         animation = group
         dot.add(group, forKey: "breath")
     }

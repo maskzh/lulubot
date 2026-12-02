@@ -54,21 +54,30 @@ struct LuluAvatar: View {
         .accessibilityHidden(true)
     }
 
-    /// 不画圆底，整只鹿按网格高度缩进头像位，水平按重心居中
+    /// 圆底与伸出版一致，整只鹿按网格高度缩进圆内（水平按重心居中），超出圆的部分裁掉
     private var fitted: some View {
-        let cell = size / CGFloat(FawnFacePainter.rows)
-        return Canvas { context, _ in
-            context.withCGContext { ctx in
-                FawnFacePainter.drawCharacter(in: ctx, rect: CGRect(
-                    x: size / 2 - FawnFacePainter.centroidX * cell, y: 0,
-                    width: CGFloat(FawnFacePainter.columns) * cell, height: size
-                ))
+        let inner = size * Self.fittedScale
+        let cell = inner / CGFloat(FawnFacePainter.rows)
+        return ZStack {
+            Circle()
+                .fill(BrandTheme.subtleTintFill)
+            Canvas { context, _ in
+                context.withCGContext { ctx in
+                    FawnFacePainter.drawCharacter(in: ctx, rect: CGRect(
+                        x: size / 2 - FawnFacePainter.centroidX * cell, y: size - inner,
+                        width: CGFloat(FawnFacePainter.columns) * cell, height: inner
+                    ))
+                }
             }
         }
         .frame(width: size, height: size)
+        .clipShape(Circle())
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+
+    /// 缩进版鹿鹿占头像直径的比例（底边贴住圆底，鹿角留在圆内）
+    private static let fittedScale: CGFloat = 0.86
 
     /// 鹿角伸出圆底顶部的高度，布局时据此预留空间
     static func rise(for size: CGFloat) -> CGFloat {

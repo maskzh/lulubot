@@ -9,15 +9,16 @@ import SwiftUI
 /// - 拆分独立模块：行内子组件（ChatTranscriptComponents）、用户气泡（SentMessageBubbleView）、思考与子 Agent 面板（SubagentActivityView）、交互卡片（BotInteractionCards）
 struct ChatTranscriptView: View {
     @Bindable var state: AppState
-    let bot: Bot
+    /// 对话对象（单聊 Bot 或群聊），对话模型按会话 id 取
+    let target: ChatTarget
 
     /// 对话内容的最大阅读宽度（与输入框共用 WindowLayout.maxContentWidth）
     static var readableWidth: CGFloat { WindowLayout.maxContentWidth }
 
     var body: some View {
-        let model = state.conversationModel(for: bot.id)
-        ChatTranscriptBody(state: state, bot: bot, model: model)
-            .id(bot.id)
+        let model = state.conversationModel(for: target.id)
+        ChatTranscriptBody(state: state, target: target, model: model)
+            .id(target.id)
             .environment(\.openURL, OpenURLAction { url in
                 handleOpenURL(url)
             })
@@ -56,6 +57,8 @@ private final class ScrollAwayState {
 private final class TranscriptScrollController {
     /// 发送消息/新回复后跟踪异步行高布局落定的窗口时长
     private static let followWindow: Duration = .milliseconds(450)
+    /// 首次打开后跟随行高落定持续贴底的时长
+    private static let appearSettleWindow: TimeInterval = 0.8
     /// 行高缓存上限，避免极长对话无限增长
     private static let maxCachedRowHeights = 512
     /// 显式跳转定位到行顶部时相对顶部安全区的额外呼吸留白
@@ -67,6 +70,9 @@ private final class TranscriptScrollController {
     private var activeReplyRowIds: [String] = []
     private var rowLocationProvider: ((String) -> TranscriptTableRowLocation?)?
     private var scheduledBottomScroll = false
+    /// 首次打开后持续贴底的截止时间（用户滚动或过期后清空）
+    private var appearSettleDeadline: Date?
+    private var scheduledAppearSettle = false
     private var scheduledReplyResolve = false
     private var pendingRealignIfSameTarget = false
     private var expireTask: Task<Void, Never>?
@@ -80,6 +86,7 @@ private final class TranscriptScrollController {
             self.expireTask = nil
             self.activeReplyRowIds = []
             self.jumpGeneration &+= 1
+            self.appearSettleDeadline = nil
             self.engine.beginUserLiveScroll()
         }
         smoothScroller.onUserScrollEnded = { [weak self] in
@@ -99,6 +106,24 @@ private final class TranscriptScrollController {
             proxy.scrollTo(bottomAnchorId, anchor: .bottom)
             self.engine.markAppeared()
         }
+        // 长回复、群聊气泡等高行的实际高度晚于首次定位才落定：这段时间内每次行高落定都再贴底（用户开始滚动即停止）
+        appearSettleDeadline = Date().addingTimeInterval(Self.appearSettleWindow)
+    }
+
+    /// 首次打开后的行高落定期内，合并同一帧的多次行高变化，只贴底一次
+    private func settleToBottomAfterAppear(proxy: ScrollViewProxy, bottomAnchorId: String) {
+        guard let deadline = appearSettleDeadline, Date() < deadline, !engine.isUserLiveScrolling else {
+            appearSettleDeadline = nil
+            return
+        }
+        guard !scheduledAppearSettle else { return }
+        scheduledAppearSettle = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.scheduledAppearSettle = false
+            guard self.appearSettleDeadline != nil else { return }
+            proxy.scrollTo(bottomAnchorId, anchor: .bottom)
+        }
     }
 
     func updateContainerHeight(_ height: CGFloat) {
@@ -117,6 +142,7 @@ private final class TranscriptScrollController {
             rowHeights.removeAll(keepingCapacity: true)
         }
         rowHeights[rowId] = height
+        settleToBottomAfterAppear(proxy: proxy, bottomAnchorId: bottomAnchorId)
 
         guard let replyId,
               case .followingReply(let activeId, _) = engine.mode,
@@ -342,7 +368,7 @@ private final class TranscriptScrollController {
 /// 隔离层：只订阅当前 bot 自己的 `BotConversationModel`，后台其他 Bot 刷步数或完成回复零触发本视图重算
 private struct ChatTranscriptBody: View {
     let state: AppState
-    let bot: Bot
+    let target: ChatTarget
     @Bindable var model: BotConversationModel
 
     /// 空对话页头像直径
@@ -393,10 +419,14 @@ private struct ChatTranscriptBody: View {
                     ForEach(model.displayRows) { row in
                         let isFirst = model.hiddenCount == 0 && row.id == model.displayRows.first?.id
                         let senderBot: Bot? = {
-                            if case .botPill(let senderId, _, _) = row.kind {
+                            switch row.kind {
+                            case .botPill(let senderId, _, _), .groupReply(_, let senderId, _, _, _, _, _):
                                 return state.bots.first { $0.id == senderId }
+                            case .notice(let task) where task.isGroupMemberTask:
+                                return state.bots.first { $0.id == task.botId }
+                            default:
+                                return nil
                             }
-                            return nil
                         }()
                         let isProcessExpanded: Bool = {
                             if case .replyHeader(let replyId, _, _, _, _, _) = row.kind {
@@ -415,6 +445,7 @@ private struct ChatTranscriptBody: View {
                             FlatTranscriptRowView(
                                 row: row,
                                 senderBot: senderBot,
+                                mentionNames: { if case .groupReply = row.kind { return state.bots.map(\.name) } else { return [] } }(),
                                 language: L10n.resolved,
                                 chatFontSize: state.featureSettings.chatFontSize,
                                 isProcessExpanded: isProcessExpanded,
@@ -441,7 +472,7 @@ private struct ChatTranscriptBody: View {
                                 },
                                 onRetryTask: { state.retryTask($0) },
                                 onQuoteReply: { taskId, text in
-                                    state.quoteReply(taskId: taskId, text: text, for: bot.id)
+                                    state.quoteReply(taskId: taskId, text: text, for: target.id)
                                 },
                                 onJumpToTarget: { target in
                                     jumpToTarget(target, proxy: proxy)
@@ -465,8 +496,19 @@ private struct ChatTranscriptBody: View {
                         .id(row.id)
                     }
 
-                    // 唯一思考态 / 子 Agent 面板始终位于时间线末尾
-                    if let pendingStartDate = model.pendingStartDate {
+                    // 唯一思考态 / 子 Agent 面板始终位于时间线末尾；群聊为每位正在回应的成员显示「正在输入」气泡
+                    if case .group(let group) = target {
+                        let busy = state.busyMembers(of: group)
+                        if !busy.isEmpty {
+                            rowContainer {
+                                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                                    ForEach(busy, id: \.bot.id) { GroupTypingRow(bot: $0.bot) }
+                                }
+                                .padding(.bottom, DS.Spacing.section)
+                            }
+                            .id("__thinking__")
+                        }
+                    } else if let bot = target.bot, let pendingStartDate = model.pendingStartDate {
                         rowContainer {
                             AssistantThinkingView(
                                 state: state,
@@ -476,7 +518,7 @@ private struct ChatTranscriptBody: View {
                             .padding(.bottom, DS.Spacing.section)
                         }
                         .id("__thinking__")
-                    } else if !state.subagents(for: bot).isEmpty {
+                    } else if let bot = target.bot, !state.subagents(for: bot).isEmpty {
                         rowContainer {
                             SubagentActivityPanel(state: state, bot: bot)
                                 .padding(.bottom, DS.Spacing.section)
@@ -589,7 +631,12 @@ private struct ChatTranscriptBody: View {
         guard let displayIndex = model.displayRows.firstIndex(where: { $0.id == rowId }) else {
             return nil
         }
-        let trailingStatusCount = (model.pendingStartDate != nil || !state.subagents(for: bot).isEmpty) ? 1 : 0
+        let trailingStatusCount: Int = {
+            switch target {
+            case .bot(let bot): return (model.pendingStartDate != nil || !state.subagents(for: bot).isEmpty) ? 1 : 0
+            case .group(let group): return state.busyMembers(of: group).isEmpty ? 0 : 1
+            }
+        }()
         return TranscriptTableRowLocation(
             rowIndex: loadMoreOffset + displayIndex,
             expectedTotalRows: loadMoreOffset + model.displayRows.count + trailingStatusCount + 1
@@ -613,13 +660,23 @@ private struct ChatTranscriptBody: View {
     private var emptyState: some View {
         ContentUnavailableView {
             VStack(spacing: DS.Spacing.lg) {
-                BotAvatar(bot: bot, size: Self.emptyAvatarSize)
-                    .background { FawnSpots().frame(width: Self.emptyAvatarSize * Self.spotsScale, height: Self.emptyAvatarSize * Self.spotsScale) }
-                Text(bot.name)
+                Group {
+                    switch target {
+                    case .bot(let bot): BotAvatar(bot: bot, size: Self.emptyAvatarSize)
+                    case .group: GroupAvatar(members: state.members(of: target), size: Self.emptyAvatarSize)
+                    }
+                }
+                .background { FawnSpots().frame(width: Self.emptyAvatarSize * Self.spotsScale, height: Self.emptyAvatarSize * Self.spotsScale) }
+                Text(target.name)
                     .font(.title2.weight(.semibold))
             }
         } description: {
-            Text(bot.summary ?? L("输入消息开始对话，按 @ 可调用工具与上下文", "Type a message to start chatting. Press @ for tools and context."))
+            switch target {
+            case .bot(let bot):
+                Text(bot.summary ?? L("输入消息开始对话，按 @ 可调用工具与上下文", "Type a message to start chatting. Press @ for tools and context."))
+            case .group:
+                Text(L("发消息所有成员都会回应，@ 某个 Bot 就只有它回应；@ 群外的 Bot 会拉它进群", "Everyone responds to your message; @ a Bot to ask only that Bot. @ a Bot outside the group to invite it."))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -657,6 +714,8 @@ private struct JumpToBottomOverlay: View {
 private struct FlatTranscriptRowView: View, Equatable {
     let row: TranscriptDisplayRow
     let senderBot: Bot?
+    /// 群发言里要高亮的 @ 名字（仅群聊发言行有）
+    let mentionNames: [String]
     let language: ResolvedLanguage
     let chatFontSize: ChatFontSize
     let isProcessExpanded: Bool
@@ -673,6 +732,7 @@ private struct FlatTranscriptRowView: View, Equatable {
     nonisolated static func == (lhs: FlatTranscriptRowView, rhs: FlatTranscriptRowView) -> Bool {
         lhs.row == rhs.row
             && lhs.senderBot == rhs.senderBot
+            && lhs.mentionNames == rhs.mentionNames
             && lhs.language == rhs.language
             && lhs.chatFontSize == rhs.chatFontSize
             && lhs.isProcessExpanded == rhs.isProcessExpanded
@@ -736,6 +796,30 @@ private struct FlatTranscriptRowView: View, Equatable {
             )
             .equatable()
 
+        case .groupReply(_, _, let blocks, let fallbackText, let attachments, let imagePixelSizes, let fileSubtitles):
+            if let senderBot {
+                GroupReplyBubble(bot: senderBot) {
+                    if blocks.isEmpty {
+                        Text(fallbackText)
+                            .font(.system(size: chatFontSize.bodyPointSize))
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        VStack(alignment: .leading, spacing: MarkdownView.blockSpacing) {
+                            ForEach(Array(MentionHighlight.apply(blocks, names: mentionNames).enumerated()), id: \.offset) { _, block in
+                                MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
+                                    .equatable()
+                            }
+                        }
+                    }
+                    if !attachments.isEmpty {
+                        MediaAttachmentGallery(items: attachments, alignment: .leading, imagePixelSizes: imagePixelSizes, fileSubtitles: fileSubtitles)
+                            .equatable()
+                    }
+                }
+                .textSelection(.enabled)
+            }
+
         case .replyHeader(let replyId, let taskId, let quote, let steps, let startedAt, let finishedAt):
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                 if let quote {
@@ -777,19 +861,25 @@ private struct FlatTranscriptRowView: View, Equatable {
             )
             .equatable()
 
-        case .replyActions(let replyId, let taskId, let text, let date, let isLatest):
+        case .replyActions(let replyId, let taskId, let text, let date, let isIndented):
             ReplyActionBar(
                 replyId: replyId,
                 text: text,
                 date: date,
-                isLatest: isLatest,
                 hoverTracker: hoverTracker,
                 onQuote: { onQuoteReply(taskId, text) }
             )
+            .padding(.leading, isIndented ? GroupBubbleStyle.contentIndent : 0)
 
         case .notice(let task):
-            TaskStatusFooter(task: task) { onRetryTask(task) }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            // 群聊里标明是哪位成员的状态
+            HStack(spacing: DS.Spacing.sm) {
+                Spacer(minLength: 0)
+                if let senderBot {
+                    GroupReplySender(bot: senderBot)
+                }
+                TaskStatusFooter(task: task) { onRetryTask(task) }
+            }
         }
     }
 }

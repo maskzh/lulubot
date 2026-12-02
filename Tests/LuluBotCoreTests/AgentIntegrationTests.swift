@@ -79,15 +79,16 @@ struct AgentIntegrationTests {
                                   resumeCommand: ["/bin/codex", "resume", "--last"], integration: .codex)
         let codexArgs = codex.launchCommand(for: bot, helpers: helpers)
         // 配置目录等 Agent 自身环境交给用户 shell，不再干预；Bot 终端前没人值守：git 不弹凭据输入、不打开编辑器
-        let nonInteractive = ["GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true"]
-        #expect(Array(codexArgs.prefix(7)) == ["/usr/bin/env"] + nonInteractive + ["/bin/codex", "--approve-for-me", "-c", "projects.\"/ws/a\".trust_level=\"trusted\""])
+        // 并带上会话键（终端名），钩子据此记下 Agent 自己的会话 id
+        let nonInteractive = ["GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "LULUBOT_SESSION_KEY=\(bot.herdrSessionName)"]
+        #expect(Array(codexArgs.prefix(8)) == ["/usr/bin/env"] + nonInteractive + ["/bin/codex", "--approve-for-me", "-c", "projects.\"/ws/a\".trust_level=\"trusted\""])
         // Codex 不读工作区 MCP 配置：lulubot 与 memory 通过 -c 传入，并带上 Bot 身份
         #expect(codexArgs.contains("mcp_servers.lulubot.command=\"\(helpers.mcpPath)\""))
         #expect(codexArgs.contains("mcp_servers.memory.args=[\"memory\"]"))
         #expect(codexArgs.contains("mcp_servers.lulubot.env={LULUBOT_BOT_ID=\"b1\"}"))
         #expect(codexArgs.contains("mcp_servers.lulubot.tool_timeout_sec=1800"))
         bot.hasConversation = true
-        #expect(Array(codex.launchCommand(for: bot, helpers: helpers).prefix(6)) == ["/usr/bin/env"] + nonInteractive + ["/bin/codex", "resume", "--last"])
+        #expect(Array(codex.launchCommand(for: bot, helpers: helpers).prefix(7)) == ["/usr/bin/env"] + nonInteractive + ["/bin/codex", "resume", "--last"])
 
         let claude = ExternalAgent(id: "c", name: "C", command: ["/bin/claude", "--session-id", "{bot_id}"],
                                    resumeCommand: ["/bin/claude", "--resume", "{bot_id}"], integration: .claudeCode)
@@ -101,7 +102,7 @@ struct AgentIntegrationTests {
 
         let agy = ExternalAgent(id: "agy", name: "agy", command: ["/bin/agy", "--mode", "auto"], integration: .agy)
         let args = agy.launchCommand(for: bot, helpers: helpers)
-        #expect(Array(args.prefix(4)) == ["/usr/bin/env"] + nonInteractive + ["/bin/agy"])
+        #expect(Array(args.prefix(5)) == ["/usr/bin/env"] + nonInteractive + ["/bin/agy"])
         #expect(args[args.count - 2] == "--settings")
         #expect(args.last == #"{"permissions":{"allow":["mcp(lulubot_lulubot/*)","mcp(lulubot_memory/*)"]},"trustedWorkspaces":["/ws/a"]}"#)
     }

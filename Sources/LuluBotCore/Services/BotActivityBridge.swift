@@ -248,6 +248,13 @@ public enum AgentHookHandler {
         }
     }
 
+    /// 载荷里 Agent 自己的会话 id（agy 为 `conversationId`，Claude Code / Codex 为 `session_id`）
+    public static func conversationId(inputData: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: inputData) as? [String: Any] else { return nil }
+        let id = (json["conversationId"] as? String) ?? (json["session_id"] as? String)
+        return id.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// 把不同 Agent 的载荷归一为「事件名 + agy 风格工具调用（name / args）」
     private static func normalizedEvent(_ json: [String: Any]) -> (name: String, toolCall: [String: Any]?) {
         if let claudeEvent = json["hook_event_name"] as? String {

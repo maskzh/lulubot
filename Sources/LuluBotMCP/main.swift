@@ -23,10 +23,18 @@ if mode == "hook" || mode == "agy-hook" {
     let stdinData = FileHandle.standardInput.readDataToEndOfFile()
     let botId = value(after: "--bot-id") ?? ProcessInfo.processInfo.environment["LULUBOT_BOT_ID"] ?? ""
     let hookStore = value(after: "--home").map { BotStore(rootURL: URL(fileURLWithPath: $0, isDirectory: true)) } ?? BotStore()
+    // 记下该终端里 Agent 自己的会话 id，之后按 id 恢复（单聊与各群会话共用工作目录，不能按目录恢复）
+    let sessionKey = ProcessInfo.processInfo.environment[Bot.sessionKeyEnvName] ?? ""
+    if !sessionKey.isEmpty, let conversationId = AgentHookHandler.conversationId(inputData: stdinData) {
+        try? hookStore.recordAgentSession(terminal: sessionKey, conversationId: conversationId)
+    }
+    // 群会话的过程不展示，也不能覆盖单聊会话的活动
+    let isGroupSession = !sessionKey.isEmpty
+        && hookStore.loadBots().first { $0.id == botId }.map { $0.herdrSessionName != sessionKey } == true
     let bridge = BotActivityBridge(store: hookStore)
     let previous = botId.isEmpty ? nil : bridge.load(botId: botId)
     let outcome = AgentHookHandler.process(inputData: stdinData, botId: botId, previous: previous)
-    if !botId.isEmpty {
+    if !botId.isEmpty, !isGroupSession {
         if outcome.shouldClear {
             bridge.clear(botId: botId)
         } else if let activity = outcome.activity {

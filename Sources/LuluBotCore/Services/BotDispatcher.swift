@@ -40,12 +40,12 @@ public struct BotDispatcher: Sendable {
 
     /// 投递任务并记录本轮基线 turn；标记 Bot 已有对话（之后重启时恢复会话）
     public func deliver(task: DispatchTask, to bot: Bot) async throws {
-        try await send(WorkspaceProvisioner.formatDispatchMessage(for: task), forTask: task.id, to: bot)
+        try await send(WorkspaceProvisioner.formatDispatchMessage(for: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
     }
 
     /// 投递插话：沿用原任务 task_id，并把基线 turn 推进到这条补充送达时
     public func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) async throws {
-        try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task), forTask: task.id, to: bot)
+        try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
     }
 
     /// 本轮结束却没有回复：提醒 Agent 用 reply 回复（每个任务只提醒一次）
@@ -54,16 +54,24 @@ public struct BotDispatcher: Sendable {
             $0.replyReminded = true
             $0.awaitTurnAfter = nil
         }
-        try await send(WorkspaceProvisioner.formatReplyReminder(for: task), forTask: task.id, to: bot)
+        try await send(WorkspaceProvisioner.formatReplyReminder(for: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
+    }
+
+    /// 任务所在的会话：群任务用该 Bot 在这个群里的独立会话（已记下 Agent 会话 id 即视为有对话可恢复），否则是单聊会话
+    public func session(of bot: Bot, groupId: String?) -> Bot {
+        guard let groupId else { return bot }
+        let name = Bot.groupSessionName(base: bot.herdrSessionName, groupId: groupId)
+        return bot.groupSession(groupId: groupId, hasConversation: store.loadAgentSessions()[name] != nil)
     }
 
     private func send(_ message: String, forTask taskId: String, to bot: Bot) async throws {
         guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
         guard agent.isInstalledRechecked else { throw DispatchError.agentNotInstalled(agent.name) }
         try prepareWorkspace(for: bot)
+        let conversationId = store.loadAgentSessions()[bot.herdrSessionName]
         try await runtime.ensureSession(
             for: bot,
-            command: LoginShell.wrap(agent.launchCommand(for: bot, helpers: helpers)),
+            command: LoginShell.wrap(agent.launchCommand(for: bot, helpers: helpers, conversationId: conversationId)),
             trustPrompt: agent.startupTrustPrompt,
             buildId: helpers.buildId
         )
@@ -86,7 +94,9 @@ public struct BotDispatcher: Sendable {
             baseline = await runtime.queryStatus(for: bot).turn ?? 0
         }
         try store.updateTask(id: taskId) { $0.awaitTurnAfter = baseline }
-        if !bot.hasConversation, var latest = store.loadBots().first(where: { $0.id == bot.id }) {
+        // 群会话是否有对话以记下的会话 id 为准，不写到 Bot 上
+        if !bot.hasConversation, var latest = store.loadBots().first(where: { $0.id == bot.id }),
+           latest.herdrSessionName == bot.herdrSessionName {
             latest.hasConversation = true
             try store.upsertBot(latest)
         }
