@@ -39,17 +39,6 @@ struct UserMessageView: View, Equatable {
         let resolved = effectiveSegments
         if resolved.hasContent {
             VStack(alignment: .trailing, spacing: DS.Spacing.xs) {
-                if let imSource {
-                    HStack(spacing: DS.Spacing.xs) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.caption2)
-                        Text(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
-                            .font(.caption2)
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, DS.Spacing.xs)
-                }
-
                 SentMessageContentView(
                     segments: resolved,
                     chatFontSize: chatFontSize,
@@ -67,6 +56,13 @@ struct UserMessageView: View, Equatable {
                     .contextMenu {
                         Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
                     }
+
+                if let imSource {
+                    Text(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, DS.Spacing.xs)
+                }
             }
             .padding(.leading, Self.leadingInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
