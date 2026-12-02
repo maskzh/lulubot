@@ -250,6 +250,44 @@ public actor FeishuAPIClient {
         return fileURL
     }
 
+    /// 给指定消息添加表情回复，返回生成的 reaction_id（供回复完成后移除）
+    public func addReaction(messageId: String, emojiType: String) async throws -> String {
+        let token = try await tenantAccessToken()
+        let encodedMsgId = messageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? messageId
+        let url = try endpointURL("/open-apis/im/v1/messages/\(encodedMsgId)/reactions")
+        var request = URLRequest(url: url, timeoutInterval: Self.requestTimeoutSeconds)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "reaction_type": ["emoji_type": emojiType]
+        ])
+
+        let (data, _) = try await perform(request)
+        let json = try parseJSONObject(data)
+        try ensureSuccess(json)
+        let payload = json["data"] as? [String: Any] ?? [:]
+        guard let reactionId = payload["reaction_id"] as? String, !reactionId.isEmpty else {
+            throw IMChannelError.apiError(code: -1, message: "missing reaction_id")
+        }
+        return reactionId
+    }
+
+    /// 移除指定消息上的表情回复
+    public func deleteReaction(messageId: String, reactionId: String) async throws {
+        let token = try await tenantAccessToken()
+        let encodedMsgId = messageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? messageId
+        let encodedReactionId = reactionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? reactionId
+        let url = try endpointURL("/open-apis/im/v1/messages/\(encodedMsgId)/reactions/\(encodedReactionId)")
+        var request = URLRequest(url: url, timeoutInterval: Self.requestTimeoutSeconds)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, _) = try await perform(request)
+        let json = try parseJSONObject(data)
+        try ensureSuccess(json)
+    }
+
     private func replyMessage(messageId: String, msgType: String, content: String) async throws {
         let token = try await tenantAccessToken()
         let encodedId = messageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? messageId

@@ -1,9 +1,19 @@
 import Foundation
 import LuluBotCore
 
-/// 飞书 IM 渠道驱动：封装长连接接收、消息解析、图片附件下载与 Markdown 回复回传
+/// 飞书 IM 渠道驱动：封装长连接接收、消息解析、图片/文件附件下载、处理中表情反馈与 Markdown 回复回传
 public actor FeishuChannelDriver: IMChannelDriver {
     public nonisolated let kind: IMChannelKind = .feishu
+
+    /// 收到飞书消息时先贴上的「正在处理」表情类型（飞书标准枚举：正在输入）
+    private static let processingEmojiType = "Typing"
+    /// 单会话最多缓存的未清理表情条数上限，防止任务异常中断时无限增长
+    private static let maxPendingReactionsPerChat = 32
+
+    private struct PendingReaction {
+        let messageId: String
+        let reactionIdTask: Task<String?, Never>
+    }
 
     private let channelId: String
     private let config: FeishuChannelConfig
@@ -11,6 +21,8 @@ public actor FeishuChannelDriver: IMChannelDriver {
     private let api: FeishuAPIClient
     private let wsClient: FeishuWebSocketClient
     private var cachedBotOpenId: String = ""
+    /// 按会话记录尚未移除的「正在处理」表情，回复发出时一并清理（同时覆盖连续插话）
+    private var pendingReactionsByChat: [String: [PendingReaction]] = [:]
 
     public init(
         channelId: String,
@@ -44,10 +56,27 @@ public actor FeishuChannelDriver: IMChannelDriver {
     }
 
     public func stop() async {
+        for entries in pendingReactionsByChat.values {
+            for entry in entries { entry.reactionIdTask.cancel() }
+        }
+        pendingReactionsByChat.removeAll()
         await wsClient.stop()
     }
 
     public func sendReply(_ message: IMOutgoingMessage, to target: IMReplyTarget) async throws {
+        defer {
+            let pending = takePendingReactions(forChatId: target.chatId, replyToMessageId: target.replyToMessageId)
+            if !pending.isEmpty {
+                let api = self.api
+                Task {
+                    for item in pending {
+                        if let reactionId = await item.reactionIdTask.value {
+                            try? await api.deleteReaction(messageId: item.messageId, reactionId: reactionId)
+                        }
+                    }
+                }
+            }
+        }
         try await api.sendMarkdownReply(message.markdown, to: target)
     }
 
@@ -96,6 +125,9 @@ public actor FeishuChannelDriver: IMChannelDriver {
         // 若纯附件消息且全部下载失败且无正文，跳过投递避免空消息
         guard !parsed.text.isEmpty || !attachments.isEmpty else { return }
 
+        // 先异步给原消息贴上「输入中」表情，不阻塞任务入队（缺权限或接口异常时静默忽略）
+        addProcessingReaction(chatId: parsed.chatId, messageId: parsed.messageId)
+
         let incoming = IMIncomingMessage(
             channelId: channelId,
             channelKind: .feishu,
@@ -107,5 +139,38 @@ public actor FeishuChannelDriver: IMChannelDriver {
             attachments: attachments
         )
         onEvent(.messageReceived(incoming))
+    }
+
+    private func addProcessingReaction(chatId: String, messageId: String) {
+        let api = self.api
+        let task = Task<String?, Never> {
+            try? await api.addReaction(messageId: messageId, emojiType: Self.processingEmojiType)
+        }
+        var list = pendingReactionsByChat[chatId] ?? []
+        list.append(PendingReaction(messageId: messageId, reactionIdTask: task))
+        if list.count > Self.maxPendingReactionsPerChat {
+            list.removeFirst(list.count - Self.maxPendingReactionsPerChat)
+        }
+        pendingReactionsByChat[chatId] = list
+    }
+
+    private func takePendingReactions(forChatId chatId: String, replyToMessageId: String) -> [PendingReaction] {
+        var taken = pendingReactionsByChat.removeValue(forKey: chatId) ?? []
+        if !replyToMessageId.isEmpty, !taken.contains(where: { $0.messageId == replyToMessageId }) {
+            // 兜底：若历史记录按其他 chatId 键入，也一并找出移除
+            for (key, list) in pendingReactionsByChat {
+                let matched = list.filter { $0.messageId == replyToMessageId }
+                if !matched.isEmpty {
+                    taken.append(contentsOf: matched)
+                    let remaining = list.filter { $0.messageId != replyToMessageId }
+                    if remaining.isEmpty {
+                        pendingReactionsByChat.removeValue(forKey: key)
+                    } else {
+                        pendingReactionsByChat[key] = remaining
+                    }
+                }
+            }
+        }
+        return taken
     }
 }

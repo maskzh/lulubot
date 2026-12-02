@@ -360,9 +360,90 @@ struct LuluBotIMTests {
         #expect(entries.allSatisfy { $0.task.id == "t1" })
         #expect(entries.count == 2)
     }
+
+    @Test("FeishuAPIClient adds and deletes message reaction with expected payloads")
+    func feishuMessageReactionRoundtrip() async throws {
+        let recorded = LockedBox<[(method: String, path: String, body: String)]>([])
+        MockFeishuURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? ""
+            var bodyData = request.httpBody ?? Data()
+            if bodyData.isEmpty, let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var buf = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&buf, maxLength: buf.count)
+                    if count <= 0 { break }
+                    bodyData.append(buf, count: count)
+                }
+            }
+            let body = String(decoding: bodyData, as: UTF8.self)
+            recorded.withLock { $0.append((method, path, body)) }
+
+            let payload: [String: Any]
+            if path.hasSuffix("/tenant_access_token/internal") {
+                payload = ["code": 0, "tenant_access_token": "t-mock", "expire": 7200]
+            } else if method == "POST", path.hasSuffix("/reactions") {
+                payload = ["code": 0, "data": ["reaction_id": "react_123"]]
+            } else if method == "DELETE", path.contains("/reactions/") {
+                payload = ["code": 0, "data": [:]]
+            } else {
+                payload = ["code": 0]
+            }
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, data)
+        }
+        defer { MockFeishuURLProtocol.handler = nil }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockFeishuURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let api = FeishuAPIClient(
+            config: FeishuChannelConfig(appId: "cli_test", appSecret: "sec_test", domain: .feishu),
+            session: session
+        )
+
+        let reactionId = try await api.addReaction(messageId: "om_msg_1", emojiType: "Typing")
+        #expect(reactionId == "react_123")
+        try await api.deleteReaction(messageId: "om_msg_1", reactionId: reactionId)
+
+        let calls = recorded.value
+        #expect(calls.count == 3)
+        #expect(calls[1].method == "POST")
+        #expect(calls[1].path == "/open-apis/im/v1/messages/om_msg_1/reactions")
+        #expect(calls[1].body.contains("\"Typing\""))
+        #expect(calls[2].method == "DELETE")
+        #expect(calls[2].path == "/open-apis/im/v1/messages/om_msg_1/reactions/react_123")
+    }
 }
 
 // MARK: - Test Doubles
+
+private final class MockFeishuURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
 
 private actor MockIMDriver: IMChannelDriver {
     nonisolated let kind: IMChannelKind = .feishu
