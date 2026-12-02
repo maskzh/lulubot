@@ -1,14 +1,16 @@
 import Foundation
 import LuluBotCore
 
-/// 飞书文件消息附件元信息
+/// 飞书文件/音视频消息附件元信息
 public struct FeishuFileAttachment: Equatable, Sendable {
     public let fileKey: String
     public let fileName: String
+    public let kind: IMIncomingAttachment.Kind
 
-    public init(fileKey: String, fileName: String) {
+    public init(fileKey: String, fileName: String, kind: IMIncomingAttachment.Kind = .file) {
         self.fileKey = fileKey
         self.fileName = fileName
+        self.kind = kind
     }
 }
 
@@ -151,13 +153,28 @@ public enum FeishuEventParser {
             if let key = json["file_key"] as? String, !key.isEmpty {
                 let rawName = (json["file_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let fileName = rawName.isEmpty ? key : rawName
-                return ("", [], [FeishuFileAttachment(fileKey: key, fileName: fileName)])
+                return ("", [], [FeishuFileAttachment(fileKey: key, fileName: fileName, kind: .file)])
+            }
+            return ("", [], [])
+
+        case "media":
+            if let key = json["file_key"] as? String, !key.isEmpty {
+                let rawName = (json["file_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let fileName = rawName.isEmpty ? "\(key).mp4" : rawName
+                return ("", [], [FeishuFileAttachment(fileKey: key, fileName: fileName, kind: .video)])
+            }
+            return ("", [], [])
+
+        case "audio":
+            if let key = json["file_key"] as? String, !key.isEmpty {
+                let rawName = (json["file_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let fileName = rawName.isEmpty ? "\(key).opus" : rawName
+                return ("", [], [FeishuFileAttachment(fileKey: key, fileName: fileName, kind: .audio)])
             }
             return ("", [], [])
 
         case "post":
-            let (text, images) = extractPostContent(json)
-            return (text, images, [])
+            return extractPostContent(json)
 
         case "interactive":
             let (text, images) = extractInteractiveContent(json)
@@ -297,7 +314,7 @@ public enum FeishuEventParser {
         }
     }
 
-    private static func extractPostContent(_ json: [String: Any]) -> (text: String, imageKeys: [String]) {
+    private static func extractPostContent(_ json: [String: Any]) -> (text: String, imageKeys: [String], files: [FeishuFileAttachment]) {
         // 飞书 post 可能是直接的 {title, content}，也可能包了一层语言键 {zh_cn: {title, content}}
         let localeBody: [String: Any]
         if json["content"] != nil {
@@ -309,11 +326,12 @@ public enum FeishuEventParser {
         } else if let first = json.values.first(where: { $0 is [String: Any] }) as? [String: Any] {
             localeBody = first
         } else {
-            return ("", [])
+            return ("", [], [])
         }
 
         var lines: [String] = []
         var imageKeys: [String] = []
+        var files: [FeishuFileAttachment] = []
         if let title = localeBody["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append(title)
         }
@@ -341,6 +359,18 @@ public enum FeishuEventParser {
                         if let key = element["image_key"] as? String, !key.isEmpty {
                             imageKeys.append(key)
                         }
+                    case "media":
+                        if let key = element["file_key"] as? String, !key.isEmpty {
+                            let rawName = (element["file_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            let fileName = rawName.isEmpty ? "\(key).mp4" : rawName
+                            files.append(FeishuFileAttachment(fileKey: key, fileName: fileName, kind: .video))
+                        }
+                    case "file":
+                        if let key = element["file_key"] as? String, !key.isEmpty {
+                            let rawName = (element["file_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            let fileName = rawName.isEmpty ? key : rawName
+                            files.append(FeishuFileAttachment(fileKey: key, fileName: fileName, kind: .file))
+                        }
                     default:
                         break
                     }
@@ -349,6 +379,6 @@ public enum FeishuEventParser {
                 if !joined.isEmpty { lines.append(joined) }
             }
         }
-        return (lines.joined(separator: "\n"), imageKeys)
+        return (lines.joined(separator: "\n"), imageKeys, files)
     }
 }

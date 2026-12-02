@@ -115,7 +115,7 @@ public actor FeishuChannelDriver: IMChannelDriver {
                 fileName: file.fileName
             ) {
                 attachments.append(IMIncomingAttachment(
-                    kind: .file,
+                    kind: file.kind,
                     localPath: fileURL.path,
                     fileName: file.fileName
                 ))

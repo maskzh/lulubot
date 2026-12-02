@@ -426,10 +426,13 @@ public final class BotStore: @unchecked Sendable {
             }
         }
 
-        // 将临时路径重映射为 inbox 持久路径，确保历史气泡里的标签随时可点击打开
+        // 将临时路径重映射为 inbox 持久路径，确保历史气泡里的标签随时可点击打开且悬停详情一致
         let persistedSegments: [MessageSegment]? = segments?.map { segment in
             guard case .token(var token) = segment else { return segment }
             if let key = token.contextKey, let permanentPath = persistedPathsByKey[key] {
+                if token.detail == token.openPathOrURL {
+                    token.detail = permanentPath
+                }
                 token.openPathOrURL = permanentPath
             }
             return .token(token)

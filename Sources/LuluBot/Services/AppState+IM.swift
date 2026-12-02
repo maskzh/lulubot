@@ -75,33 +75,7 @@ extension AppState {
     func handleIncomingIMMessage(_ message: IMIncomingMessage, forBotId botId: String) {
         guard let bot = bots.first(where: { $0.id == botId }) else { return }
         let policy = bot.imChannels.first(where: { $0.id == message.channelId })?.policy ?? IMChannelPolicy()
-
-        var envelope = ContextEnvelope()
-        var segments: [MessageSegment] = []
-        for attachment in message.attachments {
-            let fileName = attachment.fileName ?? URL(fileURLWithPath: attachment.localPath).lastPathComponent
-            let kind: ContextAttachment.Kind = attachment.kind == .image ? .image : .file
-            let item = ContextAttachment(
-                kind: kind,
-                displayName: fileName,
-                pathOrURL: attachment.localPath,
-                isTemporary: true
-            )
-            envelope.attachments.append(item)
-            segments.append(.token(InlineToken.fromAttachment(item)))
-        }
-
-        let displayPrompt = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !displayPrompt.isEmpty {
-            if !segments.isEmpty { segments.append(.text(" ")) }
-            segments.append(.text(displayPrompt))
-        }
-
-        let channelTag = message.chatType == .group
-            ? "[\(message.channelKind.displayName)群聊]"
-            : "[\(message.channelKind.displayName)单聊]"
-        let basePrompt = displayPrompt.isEmpty ? "请分析附带的图片或内容并给出简明结论。" : displayPrompt
-        let effectivePrompt = "\(channelTag) \(basePrompt)"
+        let payload = message.buildInboxPayload()
         let source = message.messageSource(showInDesktopTranscript: policy.showInDesktopTranscript)
 
         do {
@@ -118,21 +92,21 @@ extension AppState {
                 let (updated, followUp) = try store.appendFollowUp(
                     toTask: running.id,
                     for: bot,
-                    prompt: effectivePrompt,
-                    displayPrompt: displayPrompt,
-                    segments: segments.isEmpty ? nil : segments,
-                    context: envelope
+                    prompt: payload.effectivePrompt,
+                    displayPrompt: payload.displayPrompt,
+                    segments: payload.segments,
+                    context: payload.context
                 )
                 reloadTasksFromStore()
                 deliverFollowUp(followUp, of: updated, to: bot)
             } else {
                 let task = try store.writeInboxBundle(
                     for: bot,
-                    prompt: effectivePrompt,
-                    displayPrompt: displayPrompt,
-                    segments: segments.isEmpty ? nil : segments,
+                    prompt: payload.effectivePrompt,
+                    displayPrompt: payload.displayPrompt,
+                    segments: payload.segments,
                     imSource: source,
-                    context: envelope
+                    context: payload.context
                 )
                 deliver(task: task, to: bot)
             }
