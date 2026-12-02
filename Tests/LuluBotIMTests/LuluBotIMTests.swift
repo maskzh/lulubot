@@ -499,6 +499,111 @@ struct LuluBotIMTests {
         ])
     }
 
+    @Test("Parse Feishu post top-level files array with folder skip, locale fallback, and deduplication")
+    func parsePostTopLevelFiles() throws {
+        func makePostEvent(messageId: String, postContent: [String: Any]) throws -> Data {
+            let contentString = String(decoding: try JSONSerialization.data(withJSONObject: postContent), as: UTF8.self)
+            let event: [String: Any] = [
+                "header": ["event_type": "im.message.receive_v1"],
+                "event": [
+                    "sender": ["sender_type": "user", "sender_id": ["open_id": "ou_1"]],
+                    "message": [
+                        "message_id": messageId,
+                        "chat_id": "oc_1",
+                        "chat_type": "p2p",
+                        "message_type": "post",
+                        "content": contentString
+                    ]
+                ]
+            ]
+            return try JSONSerialization.data(withJSONObject: event)
+        }
+
+        // 1. 真实客户端「文本 + 文件」post：顶层 content + files，跳过文件夹、缺省文件名回退 file_key、与段落 tag: "file" 去重
+        let clientPost: [String: Any] = [
+            "title": "",
+            "content": [
+                [
+                    ["tag": "text", "text": "帮我看看这份文档"],
+                    ["tag": "file", "file_key": "file_v2_dup", "file_name": "重复.pdf"]
+                ]
+            ],
+            "files": [
+                ["file_key": "file_v2_dup", "file_name": "重复副本.pdf"],
+                ["file_key": "file_v2_folder", "file_name": "目录", "is_folder": true],
+                ["file_key": "file_v2_report", "file_name": "周报.docx", "is_folder": false],
+                ["file_key": "file_v2_noname"]
+            ]
+        ]
+        let parsedClient = FeishuEventParser.parse(
+            eventData: try makePostEvent(messageId: "om_post_top_1", postContent: clientPost),
+            botOpenId: "ou_bot",
+            policy: IMChannelPolicy()
+        )
+        #expect(parsedClient?.text == "帮我看看这份文档")
+        #expect(parsedClient?.files == [
+            FeishuFileAttachment(fileKey: "file_v2_dup", fileName: "重复.pdf", kind: .file),
+            FeishuFileAttachment(fileKey: "file_v2_report", fileName: "周报.docx", kind: .file),
+            FeishuFileAttachment(fileKey: "file_v2_noname", fileName: "file_v2_noname", kind: .file)
+        ])
+
+        // 2. 仅含顶层 files（无 content）
+        let filesOnlyPost: [String: Any] = [
+            "files": [
+                ["file_key": "file_v2_only", "file_name": "单独附件.zip"]
+            ]
+        ]
+        let parsedFilesOnly = FeishuEventParser.parse(
+            eventData: try makePostEvent(messageId: "om_post_top_2", postContent: filesOnlyPost),
+            botOpenId: "ou_bot",
+            policy: IMChannelPolicy()
+        )
+        #expect(parsedFilesOnly?.text.isEmpty == true)
+        #expect(parsedFilesOnly?.files == [
+            FeishuFileAttachment(fileKey: "file_v2_only", fileName: "单独附件.zip", kind: .file)
+        ])
+
+        // 3. 多语言壳 zh_cn 内含 files
+        let localeInnerPost: [String: Any] = [
+            "zh_cn": [
+                "title": "归档",
+                "content": [[["tag": "text", "text": "见附件"]]],
+                "files": [
+                    ["file_key": "file_v2_zh", "file_name": "中文附件.pdf"]
+                ]
+            ]
+        ]
+        let parsedLocaleInner = FeishuEventParser.parse(
+            eventData: try makePostEvent(messageId: "om_post_top_3", postContent: localeInnerPost),
+            botOpenId: "ou_bot",
+            policy: IMChannelPolicy()
+        )
+        #expect(parsedLocaleInner?.text == "归档\n见附件")
+        #expect(parsedLocaleInner?.files == [
+            FeishuFileAttachment(fileKey: "file_v2_zh", fileName: "中文附件.pdf", kind: .file)
+        ])
+
+        // 4. 多语言壳 zh_cn 回退读取外层 files
+        let localeOuterPost: [String: Any] = [
+            "zh_cn": [
+                "title": "外层附件",
+                "content": [[["tag": "text", "text": "请查收"]]]
+            ],
+            "files": [
+                ["file_key": "file_v2_outer", "file_name": "外层.xlsx"]
+            ]
+        ]
+        let parsedLocaleOuter = FeishuEventParser.parse(
+            eventData: try makePostEvent(messageId: "om_post_top_4", postContent: localeOuterPost),
+            botOpenId: "ou_bot",
+            policy: IMChannelPolicy()
+        )
+        #expect(parsedLocaleOuter?.text == "外层附件\n请查收")
+        #expect(parsedLocaleOuter?.files == [
+            FeishuFileAttachment(fileKey: "file_v2_outer", fileName: "外层.xlsx", kind: .file)
+        ])
+    }
+
     @Test("Build inbox payload for image-only, file-only, media, and mixed text+attachments messages")
     func buildInboxPayloadSegments() throws {
         // 1. 纯图片：只展示单个 .image 胶囊，无多余空文本

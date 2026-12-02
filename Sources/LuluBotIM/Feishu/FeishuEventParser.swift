@@ -315,16 +315,24 @@ public enum FeishuEventParser {
     }
 
     private static func extractPostContent(_ json: [String: Any]) -> (text: String, imageKeys: [String], files: [FeishuFileAttachment]) {
-        // 飞书 post 可能是直接的 {title, content}，也可能包了一层语言键 {zh_cn: {title, content}}
+        // 飞书 post 可能是直接的 {title, content, files}，也可能包了一层语言键 {zh_cn: {title, content, files}}
         let localeBody: [String: Any]
+        let usedOuterAsLocale: Bool
         if json["content"] != nil {
             localeBody = json
+            usedOuterAsLocale = true
         } else if let zh = json["zh_cn"] as? [String: Any] {
             localeBody = zh
+            usedOuterAsLocale = false
         } else if let en = json["en_us"] as? [String: Any] {
             localeBody = en
+            usedOuterAsLocale = false
         } else if let first = json.values.first(where: { $0 is [String: Any] }) as? [String: Any] {
             localeBody = first
+            usedOuterAsLocale = false
+        } else if json["files"] != nil {
+            localeBody = json
+            usedOuterAsLocale = true
         } else {
             return ("", [], [])
         }
@@ -377,6 +385,20 @@ public enum FeishuEventParser {
                 }
                 let joined = lineParts.joined()
                 if !joined.isEmpty { lines.append(joined) }
+            }
+        }
+        // 解析顶层 files 数组（飞书客户端发送「文本 + 文件」post 时附件位于此字段）
+        let topLevelFiles = (localeBody["files"] as? [[String: Any]])
+            ?? (usedOuterAsLocale ? nil : json["files"] as? [[String: Any]])
+        if let topLevelFiles {
+            var seenFileKeys = Set(files.map(\.fileKey))
+            for item in topLevelFiles {
+                if (item["is_folder"] as? Bool) == true { continue }
+                guard let key = item["file_key"] as? String, !key.isEmpty else { continue }
+                guard seenFileKeys.insert(key).inserted else { continue }
+                let rawName = (item["file_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let fileName = rawName.isEmpty ? key : rawName
+                files.append(FeishuFileAttachment(fileKey: key, fileName: fileName, kind: .file))
             }
         }
         return (lines.joined(separator: "\n"), imageKeys, files)
