@@ -332,8 +332,8 @@ extension AppState {
 
     // MARK: - 任务过程记录
 
-    /// Agent 内部的工具检索 / 计划类调用，对用户没有信息量，不计入过程；progress 已单独显示为过程说明，也不计入
-    static let internalToolNames: Set<String> = ["ToolSearch", "TodoWrite", "ExitPlanMode", "progress"]
+    /// Agent 内部的工具检索 / 计划类调用，对用户没有信息量，不计入过程；post 已单独显示为消息，也不计入
+    static let internalToolNames: Set<String> = ["ToolSearch", "TodoWrite", "ExitPlanMode", "post"]
 
     /// 记录 Bot 进行中任务的一步过程：钩子上报的工具动作（Claude / agy）或 herdr 看到的前台命令（各 Agent 通用）
     func recordProcessStep(botId: String) {

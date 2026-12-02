@@ -173,7 +173,8 @@ final class BotConversationModel {
         let pending = displayed.filter { $0.status.isPending }
         pendingCount = pending.count
         pendingStartDate = pending.min(by: { $0.createdAt < $1.createdAt })?.createdAt
-        latestUserKey = displayed.last { $0.status != .contextReset }.map { "\($0.id)-\($0.followUps.count)" }
+        // 新发送的消息（新任务或插话）都会改变它，用来触发滚底；Bot 主动消息不是用户发送的，不滚底
+        latestUserKey = displayed.last { $0.status != .contextReset && !$0.isProactive }.map { "\($0.id)-\($0.followUps.count)" }
 
         let timeline = TranscriptTimelineItem.build(for: displayed)
         let latestReplyId = timeline.last { $0.entry.isReply }?.id
@@ -496,10 +497,10 @@ final class BotConversationModel {
                     bottomPadding: entryBottom
                 ))
 
-            case .reply(let task, let reply, let quote, let progressIndex):
-                let isProgress = progressIndex != nil
-                let steps = isProgress ? [] : task.steps
-                let showsActions = !isProgress
+            case .reply(let task, let reply, let quote, let postIndex):
+                let isPost = postIndex != nil
+                let steps = isPost ? [] : task.steps
+                let showsActions = !isPost
                 let hasAttachments = !item.attachments.isEmpty
 
                 if quote != nil || !steps.isEmpty {

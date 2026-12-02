@@ -190,18 +190,25 @@ public struct BotCollaboration: Sendable {
         return "已送达用户，任务已完成。不需要再次调用 reply。"
     }
 
-    /// 任务进行中发一条过程说明：原样显示为一条回复，任务照常进行（不通知、不转交其他 Bot）
-    public func progress(taskId: String, text: String) async throws -> String {
+    /// 不结束任务的消息。带 task_id：任务进行中的过程说明，原样显示为一条回复，任务照常进行（不通知、不转交其他 Bot）；
+    /// 不带 task_id：没有任务时主动告诉用户的事（如定时任务结果），显示为一条 Bot 消息并通知，不影响任何任务
+    public func post(taskId: String?, text: String) async throws -> String {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let taskId else {
+            guard !body.isEmpty else { throw Failure.invalid("内容不能为空") }
+            try store.upsertTask(DispatchTask.proactiveMessage(for: caller, text: body))
+            BotStore.postChanged()
+            return "已发给用户。"
+        }
         guard let task = store.loadTasks().first(where: { $0.id == taskId }) else {
             throw Failure.invalid("没有找到任务 \(taskId)")
         }
         guard task.botId == caller.id else { throw Failure.invalid("任务 \(taskId) 不属于你") }
-        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { throw Failure.invalid("内容不能为空") }
         // 其他 Bot 发来的请求不显示过程说明，直接告知模型无需再调用
-        guard task.fromBotId == nil else { return "其他 Bot 的请求不要调用 progress，结论直接 reply。" }
-        guard try store.appendProgress(toTask: taskId, text: body) else {
-            throw Failure.invalid("任务 \(taskId) 已结束（已 reply 或已停止），progress 不会再显示")
+        guard task.fromBotId == nil else { return "其他 Bot 的请求不要调用 post，结论直接 reply。" }
+        guard try store.appendPost(toTask: taskId, text: body) else {
+            throw Failure.invalid("任务 \(taskId) 已结束（已 reply 或已停止），post 不会再显示")
         }
         BotStore.postChanged()
         return "已显示给用户。最终 reply 中不要重复已说过的内容。"

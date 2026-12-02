@@ -31,7 +31,7 @@ struct TranscriptTimelineTests {
         task.followUps = [
             TaskFollowUp(id: "fu-1", prompt: "顺便看下错误码", inboxDirPath: "/tmp/inbox", createdAt: base.addingTimeInterval(10))
         ]
-        task.progressReplies = [
+        task.postReplies = [
             TaskReply(text: "正在拉取日志…", createdAt: base.addingTimeInterval(20))
         ]
         task.reply = TaskReply(text: "已查明原因", createdAt: base.addingTimeInterval(35))
@@ -82,6 +82,28 @@ struct TranscriptTimelineTests {
         let items = TranscriptTimelineItem.build(for: [forwarded, reset])
         #expect(items.map(\.id) == ["u-\(forwarded.id)", "x-\(reset.id)"])
         #expect(items[1].timeSeparatorDate == nil)
+    }
+
+    @Test("Bot 主动消息不产生用户气泡、不加引用，作为正式回复显示")
+    func proactiveMessageShowsOnlyReplyWithoutQuote() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var normal = Self.makeTask(prompt: "早安", createdAt: base)
+        normal.reply = TaskReply(text: "早上好", createdAt: base.addingTimeInterval(5))
+        let bot = Bot(id: "b1", name: "Bot", agentId: "p", workspacePath: "/tmp/b")
+        var proactive = DispatchTask.proactiveMessage(for: bot, text: "定时早报", at: base.addingTimeInterval(60))
+        proactive.status = .completed
+
+        let items = TranscriptTimelineItem.build(for: [normal, proactive])
+        #expect(items.map(\.id) == ["u-\(normal.id)", "r-\(normal.id)", "r-\(proactive.id)"])
+        #expect(items[2].isLatestReply == true)
+        #expect(items[2].bottomSpacing == .lg)
+        if case .reply(_, let reply, let quote, let postIndex) = items[2].entry {
+            #expect(reply.text == "定时早报")
+            #expect(quote == nil)
+            #expect(postIndex == nil)
+        } else {
+            Issue.record("预期主动消息直接展示为无引用的正式回复")
+        }
     }
 
     @Test("ImagePixelSize.fitSize：小图不放大，大图按宽高比严格收敛在边界内")

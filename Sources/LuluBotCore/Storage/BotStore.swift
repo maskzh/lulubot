@@ -332,12 +332,12 @@ public final class BotStore: @unchecked Sendable {
         return didSet
     }
 
-    /// 追加一条 progress 过程说明（任务已回复或已结束时不追加，返回 false）
-    public func appendProgress(toTask taskId: String, text: String) throws -> Bool {
+    /// 追加一条带 task_id 的 post 过程说明（任务已回复或已结束时不追加，返回 false）
+    public func appendPost(toTask taskId: String, text: String) throws -> Bool {
         var didAppend = false
         try updateTask(id: taskId) { task in
             guard task.reply == nil, task.status.isPending else { return }
-            task.progressReplies.append(TaskReply(text: text))
+            task.postReplies.append(TaskReply(text: text))
             didAppend = true
         }
         return didAppend

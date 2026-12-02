@@ -2,7 +2,7 @@ import LuluBotCore
 import Foundation
 
 // lulubot-mcp：注入到每个 Bot 的 Agent 中
-//   serve    — LuluBot 协作工具（reply / progress / list_bots / send_message，lead 另有管理工具）
+//   serve    — LuluBot 协作工具（reply / post / list_bots / send_message，lead 另有管理工具）
 //   memory   — 内置 memory（ai-memory，关键词检索，所有 Bot 共用一个库）
 //   hook     — 统一的 Agent 生命周期钩子上报（agy / Claude Code 共用，由工作区入口脚本在后台异步调用）
 //   agy-hook — 兼容旧版直接调用的 agy 钩子配置（额外向 stdout 回写放行结果）
@@ -119,11 +119,14 @@ default:
             handler: { try await collab.reply(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }
         ),
         MCPTool(
-            name: "progress",
-            description: "任务进行中告诉用户进展：刚完成了什么、接下来做什么，一两句话。不写结论（结论只放在 reply）；只在关键节点调用（如定位到原因、开始改动、开始较长等待），不要每一步都调。收到用户的补充消息时，也可以用它简短回应（如确认收到、说明会如何调整）。调用后任务继续，最终结论仍放在 reply。其他 Bot 发来的请求不要调用 progress，直接 reply。",
+            name: "post",
+            description: "不结束任务的消息。带 task_id：任务进行中的过程说明（刚完成什么、接下来做什么，一两句话，不写结论，只在关键节点调用；收到补充时可简短回应）。不带 task_id：没有任务时主动告诉用户的事，如定时任务的结果。要交付任务结论、结束任务时用 reply。其他 Bot 发来的请求不要调用。",
             properties: ["task_id": string, "text": string],
-            required: ["task_id", "text"],
-            handler: { try await collab.progress(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }
+            required: ["text"],
+            handler: { args in
+                let taskId = text(args, "task_id").flatMap { $0.isEmpty ? nil : $0 }
+                return try await collab.post(taskId: taskId, text: try requiredText(args, "text"))
+            }
         ),
         MCPTool(
             name: "update_profile",
@@ -532,7 +535,7 @@ default:
 
     await MCPServer(
         name: "lulubot",
-        instructions: "你是 LuluBot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 progress 告诉用户进展；用 list_bots / send_message 与其他 Bot 协作；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。",
+        instructions: "你是 LuluBot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 post 告诉用户进展；用 list_bots / send_message 与其他 Bot 协作；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。",
         tools: tools
     ).run()
 }
