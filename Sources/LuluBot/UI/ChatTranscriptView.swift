@@ -58,6 +58,8 @@ private final class TranscriptScrollController {
     private static let followWindow: Duration = .milliseconds(450)
     /// 行高缓存上限，避免极长对话无限增长
     private static let maxCachedRowHeights = 512
+    /// 显式跳转定位到行顶部时相对顶部安全区的额外呼吸留白
+    private static let jumpTopMargin: CGFloat = DS.Spacing.md
 
     private var engine = TranscriptScrollEngine()
     private let smoothScroller = TranscriptSmoothScroller()
@@ -68,6 +70,8 @@ private final class TranscriptScrollController {
     private var scheduledReplyResolve = false
     private var pendingRealignIfSameTarget = false
     private var expireTask: Task<Void, Never>?
+    /// 显式跳转代际编号，用于取消被用户滚动或新指令取代的延迟微调
+    private var jumpGeneration: UInt64 = 0
 
     init() {
         smoothScroller.onUserScrollBegan = { [weak self] in
@@ -75,6 +79,7 @@ private final class TranscriptScrollController {
             self.expireTask?.cancel()
             self.expireTask = nil
             self.activeReplyRowIds = []
+            self.jumpGeneration &+= 1
             self.engine.beginUserLiveScroll()
         }
         smoothScroller.onUserScrollEnded = { [weak self] in
@@ -144,6 +149,7 @@ private final class TranscriptScrollController {
         bottomAnchorId: String
     ) {
         guard engine.hasAppeared else { return }
+        jumpGeneration &+= 1
         let action = engine.beginFollowingBottom()
         activeReplyRowIds = []
         syncScrollAway(scrollAway)
@@ -168,6 +174,7 @@ private final class TranscriptScrollController {
         bottomAnchorId: String
     ) {
         guard engine.beginArrivedReply(replyId), !rowIds.isEmpty else { return }
+        jumpGeneration &+= 1
         activeReplyRowIds = rowIds
         self.rowLocationProvider = rowLocationProvider
         restartFollowWindow(scrollAway: scrollAway)
@@ -177,6 +184,84 @@ private final class TranscriptScrollController {
             proxy: proxy,
             bottomAnchorId: bottomAnchorId
         )
+    }
+
+    /// 显式跳转定位到指定行：取消底部/回复自动跟随，使用统一平滑滚动器定位（未实例化时先通过 proxy 定位再避开顶栏微调）
+    func jumpToRow(
+        initialRowId: String,
+        didExpandHistory: Bool,
+        resolveRowId: @escaping () -> String?,
+        rowLocationProvider: @escaping (String) -> TranscriptTableRowLocation?,
+        scrollAway: ScrollAwayState,
+        proxy: ScrollViewProxy,
+        onLanded: @escaping () -> Void
+    ) {
+        expireTask?.cancel()
+        expireTask = nil
+        activeReplyRowIds = []
+        self.rowLocationProvider = rowLocationProvider
+        jumpGeneration &+= 1
+        let generation = jumpGeneration
+
+        let action = engine.beginJumpToRow(initialRowId)
+        syncScrollAway(scrollAway)
+        guard case .toRowTop(let rowId, let animated) = action else { return }
+
+        if didExpandHistory {
+            smoothScroller.cancelActiveAnimation()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.jumpGeneration == generation else { return }
+                let resolvedId = resolveRowId() ?? rowId
+                self.executeJumpScroll(
+                    rowId: resolvedId,
+                    animated: animated,
+                    generation: generation,
+                    resolveRowId: resolveRowId,
+                    proxy: proxy,
+                    onLanded: onLanded
+                )
+            }
+        } else {
+            executeJumpScroll(
+                rowId: rowId,
+                animated: animated,
+                generation: generation,
+                resolveRowId: resolveRowId,
+                proxy: proxy,
+                onLanded: onLanded
+            )
+        }
+    }
+
+    private func executeJumpScroll(
+        rowId: String,
+        animated: Bool,
+        generation: UInt64,
+        resolveRowId: @escaping () -> String?,
+        proxy: ScrollViewProxy,
+        onLanded: @escaping () -> Void
+    ) {
+        if let location = rowLocationProvider?(rowId),
+           smoothScroller.scrollToRowTop(location: location, topMargin: Self.jumpTopMargin, animated: animated) {
+            onLanded()
+            return
+        }
+
+        // 目标行尚未在 NSTableView 实例化或总行数未同步：先由 proxy.scrollTo 触发实例化并靠近，再在下一帧微调避开顶栏安全区
+        smoothScroller.cancelActiveAnimation()
+        proxy.scrollTo(rowId, anchor: .top)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.jumpGeneration == generation else { return }
+            let currentRowId = resolveRowId() ?? rowId
+            if let location = self.rowLocationProvider?(currentRowId) {
+                _ = self.smoothScroller.scrollToRowTop(
+                    location: location,
+                    topMargin: Self.jumpTopMargin,
+                    animated: animated
+                )
+            }
+            onLanded()
+        }
     }
 
     private func scheduleReplyResolve(
@@ -244,6 +329,12 @@ private final class TranscriptScrollController {
                 return
             }
             proxy.scrollTo(firstRowId, anchor: .top)
+        case .toRowTop(let rowId, let animated):
+            if let location = rowLocationProvider?(rowId),
+               smoothScroller.scrollToRowTop(location: location, topMargin: Self.jumpTopMargin, animated: animated) {
+                return
+            }
+            proxy.scrollTo(rowId, anchor: .top)
         }
     }
 }
@@ -263,6 +354,7 @@ private struct ChatTranscriptBody: View {
 
     @State private var scrollAway = ScrollAwayState()
     @State private var hoverTracker = ReplyHoverTracker()
+    @State private var highlightTracker = JumpHighlightTracker()
     @State private var scrollController = TranscriptScrollController()
     /// 已展开「过程」折叠的回复 ID
     @State private var expandedProcessReplyIds: Set<String> = []
@@ -305,7 +397,7 @@ private struct ChatTranscriptBody: View {
                             return nil
                         }()
                         let isProcessExpanded: Bool = {
-                            if case .replyHeader(let replyId, _, _, _, _) = row.kind {
+                            if case .replyHeader(let replyId, _, _, _, _, _) = row.kind {
                                 return expandedProcessReplyIds.contains(replyId)
                             }
                             return false
@@ -319,6 +411,7 @@ private struct ChatTranscriptBody: View {
                                 chatFontSize: state.featureSettings.chatFontSize,
                                 isProcessExpanded: isProcessExpanded,
                                 hoverTracker: hoverTracker,
+                                highlightTracker: highlightTracker,
                                 onToggleProcess: { replyId in
                                     withAnimation(DS.Motion.quick) {
                                         if expandedProcessReplyIds.contains(replyId) {
@@ -331,6 +424,9 @@ private struct ChatTranscriptBody: View {
                                 onRetryTask: { state.retryTask($0) },
                                 onQuoteReply: { taskId, text in
                                     state.quoteReply(taskId: taskId, text: text, for: bot.id)
+                                },
+                                onJumpToTarget: { target in
+                                    jumpToTarget(target, proxy: proxy)
                                 },
                                 onMissingFile: { title in
                                     state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted")
@@ -453,6 +549,22 @@ private struct ChatTranscriptBody: View {
         }
     }
 
+    /// 显式跳转定位到指定原消息（必要时自动展开更早历史）
+    private func jumpToTarget(_ target: TranscriptJumpTarget, proxy: ScrollViewProxy) {
+        guard let resolution = model.revealAndResolveRowId(for: target) else { return }
+        scrollController.jumpToRow(
+            initialRowId: resolution.rowId,
+            didExpandHistory: resolution.didExpandHistory,
+            resolveRowId: { model.resolveRowId(for: target) },
+            rowLocationProvider: { tableRowLocation(for: $0) },
+            scrollAway: scrollAway,
+            proxy: proxy,
+            onLanded: {
+                highlightTracker.flash(target)
+            }
+        )
+    }
+
     /// 计算指定 displayRow 在底层 NSTableView 中的精确行号与预期总行数
     private func tableRowLocation(for rowId: String) -> TranscriptTableRowLocation? {
         let loadMoreOffset = model.hiddenCount > 0 ? 1 : 0
@@ -531,9 +643,11 @@ private struct FlatTranscriptRowView: View, Equatable {
     let chatFontSize: ChatFontSize
     let isProcessExpanded: Bool
     let hoverTracker: ReplyHoverTracker
+    let highlightTracker: JumpHighlightTracker
     let onToggleProcess: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
     let onQuoteReply: (String, String) -> Void
+    let onJumpToTarget: (TranscriptJumpTarget) -> Void
     let onMissingFile: (String) -> Void
 
     nonisolated static func == (lhs: FlatTranscriptRowView, rhs: FlatTranscriptRowView) -> Bool {
@@ -548,12 +662,18 @@ private struct FlatTranscriptRowView: View, Equatable {
         // 属于某条回复的扁平行携带统一 replyId，把悬停热区覆盖到含 bottomPadding 的整行，跨块移动零缝隙
         if let replyId = row.kind.replyId {
             rowBody
+                .background {
+                    TranscriptJumpHighlightBackground(rowId: row.id, replyId: replyId, tracker: highlightTracker)
+                }
                 .padding(.bottom, row.bottomPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onHover { hoverTracker.setHovering($0, rowId: row.id, replyId: replyId) }
         } else {
             rowBody
+                .background {
+                    TranscriptJumpHighlightBackground(rowId: row.id, replyId: nil, tracker: highlightTracker)
+                }
                 .padding(.bottom, row.bottomPadding)
         }
     }
@@ -586,13 +706,20 @@ private struct FlatTranscriptRowView: View, Equatable {
                 chatFontSize: chatFontSize,
                 reachableFilePaths: reachableFilePaths,
                 attributedTexts: attributedTexts,
-                onMissingFile: onMissingFile
+                onMissingFile: onMissingFile,
+                onJumpToQuote: { taskId in
+                    onJumpToTarget(.reply(taskId: taskId))
+                }
             )
             .equatable()
 
-        case .replyHeader(let replyId, let quote, let steps, let startedAt, let finishedAt):
+        case .replyHeader(let replyId, let taskId, let quote, let steps, let startedAt, let finishedAt):
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-                if let quote { ReplyQuoteLabel(quote: quote) }
+                if let quote {
+                    ReplyQuoteLabel(quote: quote) {
+                        onJumpToTarget(.userMessage(taskId: taskId))
+                    }
+                }
                 if !steps.isEmpty {
                     TaskProcessDisclosure(
                         steps: steps,
@@ -641,6 +768,36 @@ private struct FlatTranscriptRowView: View, Equatable {
             TaskStatusFooter(task: task) { onRetryTask(task) }
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
+    }
+}
+
+/// 跳转定位后的短暂聚焦底衬（独立叶子视图观察 JumpHighlightTracker，不破坏外层 Equatable 隔离）
+private struct TranscriptJumpHighlightBackground: View {
+    let rowId: String
+    let replyId: String?
+    var tracker: JumpHighlightTracker
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 高亮底衬水平外扩，让文字边缘留出呼吸空间
+    private static let horizontalOutset: CGFloat = 8
+    /// 高亮底衬垂直外扩
+    private static let verticalOutset: CGFloat = 4
+
+    private var isHighlighted: Bool {
+        tracker.highlightedTarget?.matches(rowId: rowId, replyId: replyId) ?? false
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+            .fill(BrandTheme.subtleTintFill)
+            .padding(.horizontal, -Self.horizontalOutset)
+            .padding(.vertical, -Self.verticalOutset)
+            .opacity(isHighlighted ? 1 : 0)
+            .allowsHitTesting(false)
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: isHighlighted ? JumpHighlightTracker.fadeInDuration : JumpHighlightTracker.fadeOutDuration),
+                value: isHighlighted
+            )
     }
 }
 

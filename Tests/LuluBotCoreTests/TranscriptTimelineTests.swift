@@ -141,4 +141,95 @@ struct TranscriptTimelineTests {
         }
         #expect(KeyboardShortcutMatcher.appAction(keyCode: KeyboardShortcutMatcher.KeyCode.ansiEqual, characters: "=", modifiers: .command, scope: .settings) == nil)
     }
+
+    @Test("跳转目标行 ID 解析：区分用户消息行与正式回复首行（跳过过程说明 post）")
+    func jumpResolverRowIds() {
+        struct MockRow {
+            let id: String
+            let replyId: String?
+        }
+
+        let rows: [MockRow] = [
+            MockRow(id: "sep-u-t1", replyId: nil),
+            MockRow(id: "u-t1", replyId: nil),
+            MockRow(id: "p-t1-0-b0", replyId: "p-t1-0"),
+            MockRow(id: "r-t1-hdr", replyId: "r-t1"),
+            MockRow(id: "r-t1-b0", replyId: "r-t1"),
+            MockRow(id: "r-t1-act", replyId: "r-t1"),
+            MockRow(id: "u-t2", replyId: nil),
+            MockRow(id: "r-t2-b0", replyId: "r-t2"),
+            MockRow(id: "r-t2-act", replyId: "r-t2")
+        ]
+
+        // 用户消息定位到 u-<taskId>
+        #expect(TranscriptJumpResolver.resolveRowId(for: .userMessage(taskId: "t1"), in: rows, rowId: \.id, replyId: \.replyId) == "u-t1")
+        // 有 header 的正式回复定位到首行 r-<taskId>-hdr，跳过 p-t1-0
+        #expect(TranscriptJumpResolver.resolveRowId(for: .reply(taskId: "t1"), in: rows, rowId: \.id, replyId: \.replyId) == "r-t1-hdr")
+        // 无 header 的正式回复定位到首个正文块 r-<taskId>-b0
+        #expect(TranscriptJumpResolver.resolveRowId(for: .reply(taskId: "t2"), in: rows, rowId: \.id, replyId: \.replyId) == "r-t2-b0")
+        // 不存在的目标返回 nil
+        #expect(TranscriptJumpResolver.resolveRowId(for: .reply(taskId: "t99"), in: rows, rowId: \.id, replyId: \.replyId) == nil)
+
+        // 高亮匹配规则：用户消息只匹配 u-<taskId>，回复匹配同一 replyId 下所有扁平行
+        #expect(TranscriptJumpTarget.userMessage(taskId: "t1").matches(rowId: "u-t1", replyId: nil))
+        #expect(!TranscriptJumpTarget.userMessage(taskId: "t1").matches(rowId: "r-t1-b0", replyId: "r-t1"))
+        #expect(TranscriptJumpTarget.reply(taskId: "t1").matches(rowId: "r-t1-hdr", replyId: "r-t1"))
+        #expect(TranscriptJumpTarget.reply(taskId: "t1").matches(rowId: "r-t1-b0", replyId: "r-t1"))
+        #expect(!TranscriptJumpTarget.reply(taskId: "t1").matches(rowId: "p-t1-0-b0", replyId: "p-t1-0"))
+    }
+
+    @Test("跨历史分页展开计算：按页扩大可见轮数并过滤不可见/不存在目标")
+    func jumpResolverPaginationExpansion() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var tasks: [DispatchTask] = (0..<45).map { i in
+            var t = DispatchTask(
+                id: "t-\(i)",
+                botId: "b",
+                botName: "Bot",
+                prompt: "消息 \(i)",
+                inboxDirPath: "/tmp",
+                createdAt: base.addingTimeInterval(Double(i * 10)),
+                status: .completed
+            )
+            t.reply = TaskReply(text: "回复 \(i)", createdAt: base.addingTimeInterval(Double(i * 10 + 5)))
+            return t
+        }
+        // 插入一条主动消息（无用户消息行）与一条无回复任务
+        var proactive = DispatchTask(
+            id: "t-pro",
+            botId: "b",
+            botName: "Bot",
+            prompt: "",
+            inboxDirPath: "/tmp",
+            createdAt: base.addingTimeInterval(500),
+            status: .completed,
+            isProactive: true
+        )
+        proactive.reply = TaskReply(text: "定时播报", createdAt: base.addingTimeInterval(500))
+        let noReply = DispatchTask(
+            id: "t-pending",
+            botId: "b",
+            botName: "Bot",
+            prompt: "等待中",
+            inboxDirPath: "/tmp",
+            createdAt: base.addingTimeInterval(510),
+            status: .running
+        )
+        tasks.append(contentsOf: [proactive, noReply]) // 总计 47 条
+
+        // 目标已在最近 20 条内：保持 currentLimit
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .userMessage(taskId: "t-40"), in: tasks, currentLimit: 20, pageSize: 20) == 20)
+        // 目标在第 25 条（距末尾 22 条）：按 20 条一页扩到 40
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .reply(taskId: "t-25"), in: tasks, currentLimit: 20, pageSize: 20) == 40)
+        // 目标在最早期第 0 条（距末尾 47 条）：扩到总长度 47（不超上限）
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .userMessage(taskId: "t-0"), in: tasks, currentLimit: 20, pageSize: 20) == 47)
+        // 主动消息没有用户气泡，但有正式回复
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .userMessage(taskId: "t-pro"), in: tasks, currentLimit: 20, pageSize: 20) == nil)
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .reply(taskId: "t-pro"), in: tasks, currentLimit: 20, pageSize: 20) == 20)
+        // 未回复任务不能跳转到 reply
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .reply(taskId: "t-pending"), in: tasks, currentLimit: 20, pageSize: 20) == nil)
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .userMessage(taskId: "t-pending"), in: tasks, currentLimit: 20, pageSize: 20) == 20)
+        // 不存在的任务返回 nil
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .userMessage(taskId: "missing"), in: tasks, currentLimit: 20, pageSize: 20) == nil)
+    }
 }

@@ -497,4 +497,72 @@ struct TranscriptScrollGeometryTests {
         engine.interruptByUserScroll()
         #expect(engine.mode == .idle)
     }
+
+    @Test("显式跳转取消底部跟随，跳到历史消息后不再误拉回底部且保留回到底部按钮")
+    func jumpToRowCancelsFollowingAndPreservesHistoryReading() {
+        var engine = TranscriptScrollEngine()
+        engine.updateContainerHeight(600)
+        engine.markAppeared()
+
+        // 正在跟随底部
+        #expect(engine.beginFollowingBottom() == .toBottom(animated: true))
+        #expect(engine.mode == .followingBottom)
+        _ = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 2000,
+            visibleMinY: 1400,
+            visibleMaxY: 2000,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+
+        // 点击引用跳转到历史行（同时模拟展开历史导致 contentHeight 增大）
+        let jumpAction = engine.beginJumpToRow("u-old")
+        #expect(jumpAction == .toRowTop(rowId: "u-old", animated: true))
+        #expect(engine.mode == .idle)
+        #expect(engine.isUserReadingHistory)
+
+        // 滚动几何更新到上方历史位置（即使内容高度同时增长，也绝不拉回底部）
+        let afterJump = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 3600,
+            visibleMinY: 200,
+            visibleMaxY: 800,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(afterJump == .none)
+        #expect(engine.isAwayFromBottom)
+        #expect(engine.isUserReadingHistory)
+
+        // 跳转后停留历史期间有新回复到达，不应打扰用户
+        let beganNew = engine.beginArrivedReply("r-new")
+        #expect(!beganNew)
+
+        // 若目标行就在底部附近（未远离底部），自动恢复贴底状态
+        _ = engine.beginJumpToRow("u-recent")
+        let nearBottom = engine.handleScrollGeometry(ScrollGeometrySnapshot(
+            contentHeight: 3600,
+            visibleMinY: 2950,
+            visibleMaxY: 3550,
+            visibleHeight: 600,
+            scrollViewportHeight: 600
+        ))
+        #expect(nearBottom == .none)
+        #expect(!engine.isAwayFromBottom)
+        #expect(!engine.isUserReadingHistory)
+    }
+
+    @Test("行顶部对齐支持附加顶部呼吸留白并正确夹紧边界")
+    func rowTopOriginWithTopMargin() {
+        let metrics = ScrollViewportMetrics(
+            documentHeight: 2000,
+            clipHeight: 600,
+            insetTop: 64,
+            insetBottom: 80,
+            isFlipped: true
+        )
+        // 中间行：rowMinY 900 - insetTop 64 - topMargin 8 = 828
+        #expect(TranscriptScrollGeometry.rowTopOriginY(rowMinY: 900, rowMaxY: 1100, metrics: metrics, topMargin: 8) == 828)
+        // 最顶行：0 - 64 - 8 = -72，夹紧到 -64
+        #expect(TranscriptScrollGeometry.rowTopOriginY(rowMinY: 0, rowMaxY: 80, metrics: metrics, topMargin: 8) == -64)
+    }
 }

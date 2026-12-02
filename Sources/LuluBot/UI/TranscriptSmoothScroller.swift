@@ -80,8 +80,8 @@ final class TranscriptSmoothScroller {
         return true
     }
 
-    /// 滚到指定行顶部（避开顶部安全区）；若行尚未在 NSTableView 实例化或行数未同步，返回 false 供安全回退
-    func scrollToRowTop(location: TranscriptTableRowLocation, animated: Bool) -> Bool {
+    /// 滚到指定行顶部（避开顶部安全区，可选附加顶部留白）；若行尚未在 NSTableView 实例化或行数未同步，返回 false 供安全回退
+    func scrollToRowTop(location: TranscriptTableRowLocation, topMargin: CGFloat = 0, animated: Bool) -> Bool {
         guard let scrollView,
               let tableView = scrollView.documentView as? NSTableView,
               tableView.numberOfRows == location.expectedTotalRows,
@@ -96,12 +96,18 @@ final class TranscriptSmoothScroller {
               let targetY = TranscriptScrollGeometry.rowTopOriginY(
                   rowMinY: rowRect.minY,
                   rowMaxY: rowRect.maxY,
-                  metrics: metrics
+                  metrics: metrics,
+                  topMargin: topMargin
               ) else {
             return false
         }
         scroll(scrollView, toY: targetY, animated: animated)
         return true
+    }
+
+    /// 立即取消正在进行的程序平滑滚动并定格在当前帧（供显式跳转回退 proxy.scrollTo 前清理旧动画）
+    func cancelActiveAnimation() {
+        cancelActiveAnimationPreservingVisiblePosition()
     }
 
     private func scroll(_ scrollView: NSScrollView, toY targetY: CGFloat, animated: Bool) {

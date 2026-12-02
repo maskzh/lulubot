@@ -15,6 +15,7 @@ struct UserMessageView: View, Equatable {
     /// 后台预编译的用户消息文本段实体标注缓存（原文 -> 带链接样式的 AttributedString）
     var attributedTexts: [String: AttributedString] = [:]
     var onMissingFile: (String) -> Void = { _ in }
+    var onJumpToQuote: (String) -> Void = { _ in }
 
     static let bubbleRadius: CGFloat = DS.Radius.bubble
     private static let leadingInset: CGFloat = 80
@@ -43,7 +44,8 @@ struct UserMessageView: View, Equatable {
                 chatFontSize: chatFontSize,
                 reachableFilePaths: reachableFilePaths,
                 attributedTexts: attributedTexts,
-                onMissingFile: onMissingFile
+                onMissingFile: onMissingFile,
+                onJumpToQuote: onJumpToQuote
             )
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
@@ -96,6 +98,7 @@ private struct SentMessageContentView: View {
     let reachableFilePaths: Set<String>?
     let attributedTexts: [String: AttributedString]
     let onMissingFile: (String) -> Void
+    let onJumpToQuote: (String) -> Void
 
     private enum LineItem: Identifiable {
         case text(id: String, value: String)
@@ -170,7 +173,8 @@ private struct SentMessageContentView: View {
                                     SentInlinePillView(
                                         token: token,
                                         reachableFilePaths: reachableFilePaths,
-                                        onMissingFile: onMissingFile
+                                        onMissingFile: onMissingFile,
+                                        onJumpToQuote: onJumpToQuote
                                     )
                                 case .text(_, let value):
                                     textSegmentView(value)
@@ -189,6 +193,7 @@ private struct SentInlinePillView: View {
     let token: InlineToken
     let reachableFilePaths: Set<String>?
     let onMissingFile: (String) -> Void
+    let onJumpToQuote: (String) -> Void
 
     @State private var isHoveringPill = false
 
@@ -197,6 +202,18 @@ private struct SentInlinePillView: View {
 
     private var rawURL: URL? {
         token.openURL
+    }
+
+    /// `.quote` 胶囊指向的原回复任务 ID
+    private var quoteTaskId: String? {
+        guard token.kind == .quote, let taskId = token.sourceTaskId, !taskId.isEmpty else {
+            return nil
+        }
+        return taskId
+    }
+
+    private var isInteractive: Bool {
+        rawURL != nil || quoteTaskId != nil
     }
 
     /// 渲染期只读预探测集合或内存缓存，绝不在 body 中调用 FileManager.fileExists
@@ -219,6 +236,14 @@ private struct SentInlinePillView: View {
                         MediaAssetCache.shared.storeReachability(false, forPath: url.path)
                         onMissingFile(token.title)
                     }
+                } label: {
+                    pillBody
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+            } else if let taskId = quoteTaskId {
+                Button {
+                    onJumpToQuote(taskId)
                 } label: {
                     pillBody
                 }
@@ -267,7 +292,7 @@ private struct SentInlinePillView: View {
         .frame(maxWidth: 216)
         .padding(.horizontal, 7)
         .padding(.vertical, 2.5)
-        .background(tint.opacity(isHoveringPill && rawURL != nil ? 0.22 : 0.15), in: Capsule())
+        .background(tint.opacity(isHoveringPill && isInteractive ? 0.22 : 0.15), in: Capsule())
         .overlay {
             Capsule()
                 .strokeBorder(tint.opacity(0.32), lineWidth: DS.Stroke.hairline)

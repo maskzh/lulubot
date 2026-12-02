@@ -64,7 +64,7 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         case reset(date: Date)
         case botPill(senderBotId: String, isReply: Bool, text: String)
         case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
-        case replyHeader(replyId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
+        case replyHeader(replyId: String, taskId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
         case replyBlock(replyId: String, block: MarkdownBlock, imagePixelSizes: [String: CGSize])
         case replyFallbackText(replyId: String, text: String)
         case replyAttachments(replyId: String, items: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
@@ -74,7 +74,7 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         /// 属于某条回复的行返回该回复 ID
         var replyId: String? {
             switch self {
-            case .replyHeader(let id, _, _, _, _),
+            case .replyHeader(let id, _, _, _, _, _),
                  .replyBlock(let id, _, _),
                  .replyFallbackText(let id, _),
                  .replyAttachments(let id, _, _, _),
@@ -152,6 +152,35 @@ final class BotConversationModel {
         guard target != visibleTurnLimit else { return }
         visibleTurnLimit = target
         rebuildPreparedItems()
+    }
+
+    /// 在当前已展开的 `displayRows` 中解析跳转目标对应的首个行 ID
+    func resolveRowId(for target: TranscriptJumpTarget) -> String? {
+        TranscriptJumpResolver.resolveRowId(
+            for: target,
+            in: displayRows,
+            rowId: \.id,
+            replyId: \.kind.replyId
+        )
+    }
+
+    /// 定位跳转目标的行 ID；若目标位于未展开的更早历史中，自动扩大可见范围加载后再返回行 ID
+    func revealAndResolveRowId(for target: TranscriptJumpTarget) -> (rowId: String, didExpandHistory: Bool)? {
+        if let existing = resolveRowId(for: target) {
+            return (existing, false)
+        }
+        guard let requiredLimit = TranscriptJumpResolver.requiredVisibleLimit(
+            for: target,
+            in: tasks,
+            currentLimit: visibleTurnLimit,
+            pageSize: Self.initialVisibleTurnLimit
+        ), requiredLimit > visibleTurnLimit else {
+            return nil
+        }
+        visibleTurnLimit = requiredLimit
+        rebuildPreparedItems()
+        guard let resolved = resolveRowId(for: target) else { return nil }
+        return (resolved, true)
     }
 
     /// 语言或字号切换时重建展示项
@@ -508,6 +537,7 @@ final class BotConversationModel {
                         id: "\(item.id)-hdr",
                         kind: .replyHeader(
                             replyId: item.id,
+                            taskId: task.id,
                             quote: quote,
                             steps: steps,
                             startedAt: task.createdAt,

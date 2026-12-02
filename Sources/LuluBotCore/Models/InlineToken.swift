@@ -40,6 +40,8 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var referenceName: String?
     /// 关联到 ContextEnvelope 的键（"selection"、"screenshot" 或 attachment.id），删掉标签时同步清理底层载荷
     public var contextKey: String?
+    /// 被引用原消息所属的任务 ID（仅 `.quote` 标签使用，点击胶囊可跳转定位到对应回复）
+    public var sourceTaskId: String?
 
     public init(
         id: String = "tok-\(UUID().uuidString.prefix(8).lowercased())",
@@ -49,7 +51,8 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         detail: String? = nil,
         openPathOrURL: String? = nil,
         referenceName: String? = nil,
-        contextKey: String? = nil
+        contextKey: String? = nil,
+        sourceTaskId: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -59,6 +62,7 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         self.openPathOrURL = openPathOrURL
         self.referenceName = referenceName
         self.contextKey = contextKey
+        self.sourceTaskId = sourceTaskId
     }
 
     /// 供打开文件或网页使用的 URL
@@ -147,7 +151,8 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
             title: quoteTitle(from: trimmed),
             symbol: Self.quoteSymbol,
             detail: trimmed.isEmpty ? nil : String(trimmed.prefix(Self.quoteDetailMaxLength)),
-            contextKey: quote.id
+            contextKey: quote.id,
+            sourceTaskId: quote.taskId
         )
     }
 

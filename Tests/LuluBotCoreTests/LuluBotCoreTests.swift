@@ -493,6 +493,7 @@ struct LuluBotCoreTests {
         #expect(shortToken.title == "已完成部署")
         #expect(shortToken.detail == "已完成部署")
         #expect(shortToken.contextKey == "quote-short")
+        #expect(shortToken.sourceTaskId == "task-1")
         #expect(shortToken.openURL == nil)
         #expect(!shortToken.isMediaAttachment)
 
@@ -504,17 +505,23 @@ struct LuluBotCoreTests {
         #expect(longToken.title.hasSuffix("…"))
         #expect(longToken.title.count == InlineToken.quoteTitleMaxLength + 1)
         #expect(longToken.detail == longText)
+        #expect(longToken.sourceTaskId == "task-2")
 
         // 超长正文 detail 按 quoteDetailMaxLength 截断
         let hugeText = String(repeating: "测", count: InlineToken.quoteDetailMaxLength + 50)
         let hugeToken = InlineToken.fromQuote(QuotedMessage(id: "quote-huge", taskId: "task-3", text: hugeText))
         #expect(hugeToken.detail?.count == InlineToken.quoteDetailMaxLength)
 
-        // 编解码往返
+        // 编解码往返与旧版 JSON 缺省 sourceTaskId 兼容
         let segments: [MessageSegment] = [.token(longToken), .text(" 帮我继续展开")]
         let data = try JSONEncoder().encode(segments)
         let decoded = try JSONDecoder().decode([MessageSegment].self, from: data)
         #expect(decoded == segments)
+        #expect(decoded.inlineTokens.first?.sourceTaskId == "task-2")
+
+        let legacyJSON = #"{"id":"tok-old","kind":"quote","title":"旧引用","symbol":"text.quote","contextKey":"quote-old"}"#.data(using: .utf8)!
+        let legacyToken = try JSONDecoder().decode(InlineToken.self, from: legacyJSON)
+        #expect(legacyToken.sourceTaskId == nil)
     }
 
     @Test("ContextEnvelope.quotedMessages 编解码、兼容旧 JSON、hasPayload 与 inbox 落盘")

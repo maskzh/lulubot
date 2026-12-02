@@ -30,6 +30,7 @@ public enum TranscriptScrollAction: Equatable, Sendable {
     case none
     case toBottom(animated: Bool)
     case toReplyTop(replyId: String, animated: Bool)
+    case toRowTop(rowId: String, animated: Bool)
 }
 
 /// 对话流统一滚动状态机（单一真相源）：
@@ -100,6 +101,14 @@ public struct TranscriptScrollEngine: Sendable {
         isAwayFromBottom = false
         isUserReadingHistory = false
         return .toBottom(animated: true)
+    }
+
+    /// 显式跳转定位到指定行（点击回复引用标签或 `.quote` 胶囊）：
+    /// 立即结束底部 / 回复自动跟随，防止跳过去后又被拉回底部；跳转后若远离底部则保持历史阅读态。
+    public mutating func beginJumpToRow(_ rowId: String) -> TranscriptScrollAction {
+        mode = .idle
+        isUserReadingHistory = true
+        return .toRowTop(rowId: rowId, animated: true)
     }
 
     /// 新回复预编译完成到达：若用户未在翻看历史，则切入回复跟踪模式并返回 true
@@ -296,20 +305,22 @@ public enum TranscriptScrollGeometry {
         return metrics.isFlipped ? range.upperBound : range.lowerBound
     }
 
-    /// 计算将指定行顶部对齐视口顶部安全区下沿时的目标 bounds.origin.y（含 top inset 与边界夹紧）
+    /// 计算将指定行顶部对齐视口顶部安全区下沿时的目标 bounds.origin.y（含 top inset、可选上留白与边界夹紧）
     public static func rowTopOriginY(
         rowMinY: CGFloat,
         rowMaxY: CGFloat,
-        metrics: ScrollViewportMetrics
+        metrics: ScrollViewportMetrics,
+        topMargin: CGFloat = 0
     ) -> CGFloat? {
-        guard rowMinY.isFinite, rowMaxY.isFinite, let range = originRange(for: metrics) else {
+        guard rowMinY.isFinite, rowMaxY.isFinite, topMargin.isFinite, topMargin >= 0,
+              let range = originRange(for: metrics) else {
             return nil
         }
         let rawY: CGFloat
         if metrics.isFlipped {
-            rawY = rowMinY - metrics.insetTop
+            rawY = rowMinY - metrics.insetTop - topMargin
         } else {
-            rawY = rowMaxY - (metrics.clipHeight - metrics.insetTop)
+            rawY = rowMaxY - (metrics.clipHeight - metrics.insetTop - topMargin)
         }
         return min(max(rawY, range.lowerBound), range.upperBound)
     }

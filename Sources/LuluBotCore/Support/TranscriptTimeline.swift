@@ -175,3 +175,87 @@ public struct TranscriptTimelineItem: Identifiable, Equatable, Sendable {
         }
     }
 }
+
+/// 对话流显式跳转定位目标（点击「回复」引用标签或已发送气泡中的 `.quote` 胶囊）
+public enum TranscriptJumpTarget: Equatable, Hashable, Sendable {
+    /// 定位到指定任务的主用户消息行（row ID 为 `u-<taskId>`）
+    case userMessage(taskId: String)
+    /// 定位到指定任务正式回复的首行（replyId 为 `r-<taskId>` 的首个扁平行）
+    case reply(taskId: String)
+
+    public var taskId: String {
+        switch self {
+        case .userMessage(let taskId), .reply(let taskId):
+            return taskId
+        }
+    }
+
+    /// 对应的 `TranscriptEntry.id`
+    public var entryId: String {
+        switch self {
+        case .userMessage(let taskId): return "u-\(taskId)"
+        case .reply(let taskId): return "r-\(taskId)"
+        }
+    }
+
+    /// 判断某条扁平渲染行是否归属该跳转目标（用于短暂聚焦高亮）
+    public func matches(rowId: String, replyId: String?) -> Bool {
+        switch self {
+        case .userMessage:
+            return rowId == entryId
+        case .reply:
+            return replyId == entryId
+        }
+    }
+}
+
+/// 对话流跳转目标解析与历史分页展开计算（纯逻辑，零 UI 依赖）
+public enum TranscriptJumpResolver {
+    /// 计算包含跳转目标所需的最小可见轮数；目标不存在于当前任务列表时返回 nil
+    public static func requiredVisibleLimit(
+        for target: TranscriptJumpTarget,
+        in tasks: [DispatchTask],
+        currentLimit: Int,
+        pageSize: Int
+    ) -> Int? {
+        guard let index = tasks.lastIndex(where: { matchesTask($0, target: target) }) else {
+            return nil
+        }
+        let needed = tasks.count - index
+        guard needed > currentLimit else { return currentLimit }
+        guard pageSize > 0 else { return needed }
+        let extraPages = (needed - currentLimit + pageSize - 1) / pageSize
+        return min(tasks.count, currentLimit + extraPages * pageSize)
+    }
+
+    /// 在扁平渲染行数组中解析跳转目标对应的首个行 ID
+    public static func resolveRowId<Row>(
+        for target: TranscriptJumpTarget,
+        in rows: [Row],
+        rowId: (Row) -> String,
+        replyId: (Row) -> String?
+    ) -> String? {
+        switch target {
+        case .userMessage:
+            let expected = target.entryId
+            return rows.first { rowId($0) == expected }.map(rowId)
+        case .reply:
+            let expectedReplyId = target.entryId
+            return rows.first { replyId($0) == expectedReplyId }.map(rowId)
+        }
+    }
+
+    private static func matchesTask(_ task: DispatchTask, target: TranscriptJumpTarget) -> Bool {
+        guard task.id == target.taskId,
+              task.imSource?.showInDesktopTranscript != false,
+              task.status != .contextReset else {
+            return false
+        }
+        switch target {
+        case .userMessage:
+            return !task.isProactive
+        case .reply:
+            return task.reply != nil && task.fromBotId == nil
+        }
+    }
+}
