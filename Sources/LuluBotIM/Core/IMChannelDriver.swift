@@ -33,6 +33,8 @@ public struct IMIncomingAttachment: Equatable, Sendable {
     public enum Kind: String, Sendable {
         case image
         case file
+        case video
+        case audio
     }
 
     public let kind: Kind
@@ -44,6 +46,26 @@ public struct IMIncomingAttachment: Equatable, Sendable {
         self.kind = kind
         self.localPath = localPath
         self.fileName = fileName
+    }
+}
+
+/// IM 入站消息转换后的投递载荷（用于写入收件箱、构造气泡内联胶囊与投递给 Agent）
+public struct IMInboxPayload: Equatable, Sendable {
+    public let context: ContextEnvelope
+    public let segments: [MessageSegment]?
+    public let displayPrompt: String
+    public let effectivePrompt: String
+
+    public init(
+        context: ContextEnvelope,
+        segments: [MessageSegment]?,
+        displayPrompt: String,
+        effectivePrompt: String
+    ) {
+        self.context = context
+        self.segments = segments
+        self.displayPrompt = displayPrompt
+        self.effectivePrompt = effectivePrompt
     }
 }
 
@@ -85,6 +107,9 @@ public struct IMIncomingMessage: Equatable, Sendable {
         self.receivedAt = receivedAt
     }
 
+    /// 纯附件无正文时提供给 Agent 的默认引导提示词
+    private static let attachmentOnlyFallbackPrompt = "请分析附带的图片或内容并给出简明结论。"
+
     /// 转换为持久化在 DispatchTask 上的来源标记
     public func messageSource(showInDesktopTranscript: Bool = true) -> IMMessageSource {
         IMMessageSource(
@@ -96,6 +121,72 @@ public struct IMIncomingMessage: Equatable, Sendable {
             senderName: senderName,
             showInDesktopTranscript: showInDesktopTranscript
         )
+    }
+
+    /// 组装收件箱上下文、气泡内联附件胶囊与投递提示词（同时供新任务与进行中补充复用）
+    public func buildInboxPayload() -> IMInboxPayload {
+        var envelope = ContextEnvelope()
+        var segments: [MessageSegment] = []
+
+        for attachment in attachments {
+            let trimmedName = attachment.fileName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let fileName = trimmedName.isEmpty
+                ? URL(fileURLWithPath: attachment.localPath).lastPathComponent
+                : trimmedName
+            let resolvedKind = Self.resolveAttachmentKind(attachment, fileName: fileName)
+            let item = ContextAttachment(
+                kind: resolvedKind,
+                displayName: fileName,
+                pathOrURL: attachment.localPath,
+                isTemporary: true
+            )
+            envelope.attachments.append(item)
+            if !segments.isEmpty {
+                segments.append(.text(" "))
+            }
+            segments.append(.token(InlineToken.fromAttachment(item)))
+        }
+
+        let displayPrompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !displayPrompt.isEmpty {
+            if !segments.isEmpty {
+                segments.append(.text(" \(displayPrompt)"))
+            } else {
+                segments.append(.text(displayPrompt))
+            }
+        }
+
+        let channelTag = chatType == .group
+            ? "[\(channelKind.displayName)群聊]"
+            : "[\(channelKind.displayName)单聊]"
+        let basePrompt = displayPrompt.isEmpty ? Self.attachmentOnlyFallbackPrompt : displayPrompt
+        let effectivePrompt = "\(channelTag) \(basePrompt)"
+
+        return IMInboxPayload(
+            context: envelope,
+            segments: segments.isEmpty ? nil : segments,
+            displayPrompt: displayPrompt,
+            effectivePrompt: effectivePrompt
+        )
+    }
+
+    /// 结合平台声明类型与文件扩展名归一化附件类别，确保图片/视频/音频/普通文件映射到对应胶囊样式
+    private static func resolveAttachmentKind(
+        _ attachment: IMIncomingAttachment,
+        fileName: String
+    ) -> ContextAttachment.Kind {
+        switch attachment.kind {
+        case .image:
+            return .image
+        case .video:
+            return .video
+        case .audio:
+            return .audio
+        case .file:
+            let byName = MediaFileClassifier.kind(forPath: fileName)
+            if byName != .file { return byName }
+            return MediaFileClassifier.kind(forPath: attachment.localPath)
+        }
     }
 }
 

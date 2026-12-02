@@ -417,6 +417,246 @@ struct LuluBotIMTests {
         #expect(calls[2].method == "DELETE")
         #expect(calls[2].path == "/open-apis/im/v1/messages/om_msg_1/reactions/react_123")
     }
+
+    // MARK: - Media/Audio/Post Parsing & Inbox InlineToken Mapping
+
+    @Test("Parse Feishu media, audio, and post messages with embedded files")
+    func parseMediaAudioAndPostFiles() throws {
+        let mediaEvent: [String: Any] = [
+            "header": ["event_type": "im.message.receive_v1"],
+            "event": [
+                "sender": ["sender_type": "user", "sender_id": ["open_id": "ou_1"]],
+                "message": [
+                    "message_id": "om_media_1",
+                    "chat_id": "oc_1",
+                    "chat_type": "p2p",
+                    "message_type": "media",
+                    "content": "{\"file_key\":\"file_v2_vid\",\"file_name\":\"演示.mp4\"}"
+                ]
+            ]
+        ]
+        let parsedMedia = FeishuEventParser.parse(
+            eventData: try JSONSerialization.data(withJSONObject: mediaEvent),
+            botOpenId: "ou_bot",
+            policy: IMChannelPolicy()
+        )
+        #expect(parsedMedia?.files == [FeishuFileAttachment(fileKey: "file_v2_vid", fileName: "演示.mp4", kind: .video)])
+
+        let audioEvent: [String: Any] = [
+            "header": ["event_type": "im.message.receive_v1"],
+            "event": [
+                "sender": ["sender_type": "user", "sender_id": ["open_id": "ou_1"]],
+                "message": [
+                    "message_id": "om_audio_1",
+                    "chat_id": "oc_1",
+                    "chat_type": "p2p",
+                    "message_type": "audio",
+                    "content": "{\"file_key\":\"file_v2_aud\"}"
+                ]
+            ]
+        ]
+        let parsedAudio = FeishuEventParser.parse(
+            eventData: try JSONSerialization.data(withJSONObject: audioEvent),
+            botOpenId: "ou_bot",
+            policy: IMChannelPolicy()
+        )
+        #expect(parsedAudio?.files == [FeishuFileAttachment(fileKey: "file_v2_aud", fileName: "file_v2_aud.opus", kind: .audio)])
+
+        let postContent: [String: Any] = [
+            "title": "资料汇总",
+            "content": [
+                [
+                    ["tag": "text", "text": "附件如下"],
+                    ["tag": "img", "image_key": "img_v2_1"],
+                    ["tag": "media", "file_key": "file_v2_clip", "file_name": "录屏.mov"],
+                    ["tag": "file", "file_key": "file_v2_doc", "file_name": "说明.pdf"]
+                ]
+            ]
+        ]
+        let postEvent: [String: Any] = [
+            "header": ["event_type": "im.message.receive_v1"],
+            "event": [
+                "sender": ["sender_type": "user", "sender_id": ["open_id": "ou_1"]],
+                "message": [
+                    "message_id": "om_post_files",
+                    "chat_id": "oc_1",
+                    "chat_type": "p2p",
+                    "message_type": "post",
+                    "content": String(decoding: try JSONSerialization.data(withJSONObject: postContent), as: UTF8.self)
+                ]
+            ]
+        ]
+        let parsedPost = FeishuEventParser.parse(
+            eventData: try JSONSerialization.data(withJSONObject: postEvent),
+            botOpenId: "ou_bot",
+            policy: IMChannelPolicy()
+        )
+        #expect(parsedPost?.text == "资料汇总\n附件如下")
+        #expect(parsedPost?.imageKeys == ["img_v2_1"])
+        #expect(parsedPost?.files == [
+            FeishuFileAttachment(fileKey: "file_v2_clip", fileName: "录屏.mov", kind: .video),
+            FeishuFileAttachment(fileKey: "file_v2_doc", fileName: "说明.pdf", kind: .file)
+        ])
+    }
+
+    @Test("Build inbox payload for image-only, file-only, media, and mixed text+attachments messages")
+    func buildInboxPayloadSegments() throws {
+        // 1. 纯图片：只展示单个 .image 胶囊，无多余空文本
+        let imageMsg = IMIncomingMessage(
+            channelId: "feishu",
+            channelKind: .feishu,
+            messageId: "om_img",
+            chatId: "oc_1",
+            chatType: .direct,
+            senderId: "ou_1",
+            text: "   ",
+            attachments: [
+                IMIncomingAttachment(kind: .image, localPath: "/tmp/shot.png", fileName: "shot.png")
+            ]
+        )
+        let imagePayload = imageMsg.buildInboxPayload()
+        #expect(imagePayload.displayPrompt.isEmpty)
+        #expect(imagePayload.segments?.count == 1)
+        let imgToken = try #require(imagePayload.segments?.inlineTokens.first)
+        #expect(imgToken.kind == .image)
+        #expect(imgToken.title == "shot.png")
+        #expect(imgToken.symbol == "photo")
+        #expect(imgToken.openPathOrURL == "/tmp/shot.png")
+        #expect(imgToken.contextKey == imagePayload.context.attachments.first?.id)
+
+        // 2. 纯文件：PDF 走 .file + doc.richtext；以文件形式发来的视频/音频自动细分为 .video / .audio
+        let fileMsg = IMIncomingMessage(
+            channelId: "feishu",
+            channelKind: .feishu,
+            messageId: "om_files",
+            chatId: "oc_1",
+            chatType: .direct,
+            senderId: "ou_1",
+            text: "",
+            attachments: [
+                IMIncomingAttachment(kind: .file, localPath: "/tmp/架构方案.pdf", fileName: "架构方案.pdf"),
+                IMIncomingAttachment(kind: .file, localPath: "/tmp/demo.mp4", fileName: "demo.mp4"),
+                IMIncomingAttachment(kind: .file, localPath: "/tmp/voice.m4a", fileName: "voice.m4a")
+            ]
+        )
+        let filePayload = fileMsg.buildInboxPayload()
+        #expect(filePayload.displayPrompt.isEmpty)
+        let fileTokens = filePayload.segments?.inlineTokens ?? []
+        #expect(fileTokens.count == 3)
+        #expect(fileTokens[0].kind == .file)
+        #expect(fileTokens[0].symbol == "doc.richtext")
+        #expect(fileTokens[0].title == "架构方案.pdf")
+        #expect(fileTokens[1].kind == .video)
+        #expect(fileTokens[1].symbol == "film")
+        #expect(fileTokens[2].kind == .audio)
+        #expect(fileTokens[2].symbol == "waveform")
+        #expect(filePayload.segments?.plainText == "@架构方案.pdf @demo.mp4 @voice.m4a")
+
+        // 3. 文字 + 多附件：胶囊与正文自然衔接
+        let mixedMsg = IMIncomingMessage(
+            channelId: "feishu",
+            channelKind: .feishu,
+            messageId: "om_mix",
+            chatId: "oc_group",
+            chatType: .group,
+            senderId: "ou_1",
+            text: "请帮我核对这两份材料",
+            attachments: [
+                IMIncomingAttachment(kind: .image, localPath: "/tmp/a.png", fileName: "a.png"),
+                IMIncomingAttachment(kind: .file, localPath: "/tmp/b.pdf", fileName: "b.pdf")
+            ]
+        )
+        let mixedPayload = mixedMsg.buildInboxPayload()
+        #expect(mixedPayload.displayPrompt == "请帮我核对这两份材料")
+        #expect(mixedPayload.effectivePrompt == "[\(IMChannelKind.feishu.displayName)群聊] 请帮我核对这两份材料")
+        #expect(mixedPayload.segments?.inlineTokens.map(\.title) == ["a.png", "b.pdf"])
+        #expect(mixedPayload.segments?.plainText == "@a.png @b.pdf 请帮我核对这两份材料")
+    }
+
+    @Test("BotStore archives Feishu attachments and remaps InlineToken paths for both task and follow-up")
+    func writeInboxRemapsFeishuAttachmentTokens() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("lulubot-im-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let workspaceDir = tempRoot.appendingPathComponent("bot-workspace", isDirectory: true)
+        try fm.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
+
+        let store = BotStore(rootURL: tempRoot.appendingPathComponent("store", isDirectory: true))
+        let bot = Bot(id: "bot-feishu", name: "飞书助手", agentId: "claude-code", workspacePath: workspaceDir.path)
+
+        // 准备两个临时下载文件（模拟 FeishuAPIClient 下载到临时目录）
+        let tempImage = tempRoot.appendingPathComponent("dl-img.png")
+        let tempDoc = tempRoot.appendingPathComponent("架构设计.pdf")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: tempImage)
+        try Data("%PDF-1.4\n".utf8).write(to: tempDoc)
+
+        // 1. 新任务：图片 + 文本
+        let firstMsg = IMIncomingMessage(
+            channelId: "feishu",
+            channelKind: .feishu,
+            messageId: "om_1",
+            chatId: "oc_1",
+            chatType: .direct,
+            senderId: "ou_1",
+            text: "看看这张图",
+            attachments: [
+                IMIncomingAttachment(kind: .image, localPath: tempImage.path, fileName: "dl-img.png")
+            ]
+        )
+        let firstPayload = firstMsg.buildInboxPayload()
+        let task = try store.writeInboxBundle(
+            for: bot,
+            prompt: firstPayload.effectivePrompt,
+            displayPrompt: firstPayload.displayPrompt,
+            segments: firstPayload.segments,
+            imSource: firstMsg.messageSource(),
+            context: firstPayload.context
+        )
+
+        // 2. 进行中补充：纯文件
+        let followUpMsg = IMIncomingMessage(
+            channelId: "feishu",
+            channelKind: .feishu,
+            messageId: "om_2",
+            chatId: "oc_1",
+            chatType: .direct,
+            senderId: "ou_1",
+            text: "",
+            attachments: [
+                IMIncomingAttachment(kind: .file, localPath: tempDoc.path, fileName: "架构设计.pdf")
+            ]
+        )
+        let followUpPayload = followUpMsg.buildInboxPayload()
+        let (_, followUp) = try store.appendFollowUp(
+            toTask: task.id,
+            for: bot,
+            prompt: followUpPayload.effectivePrompt,
+            displayPrompt: followUpPayload.displayPrompt,
+            segments: followUpPayload.segments,
+            context: followUpPayload.context
+        )
+
+        // 删除原始临时文件，验证归档后的路径仍完整可达
+        try fm.removeItem(at: tempImage)
+        try fm.removeItem(at: tempDoc)
+
+        let taskToken = try #require(task.segments?.inlineTokens.first)
+        let taskArchivedPath = try #require(taskToken.openPathOrURL)
+        #expect(taskArchivedPath != tempImage.path)
+        #expect(taskArchivedPath.contains("/inbox/\(task.id)/attachments/"))
+        #expect(taskToken.detail == taskArchivedPath)
+        #expect(fm.fileExists(atPath: taskArchivedPath))
+
+        let followUpToken = try #require(followUp.segments?.inlineTokens.first)
+        let followUpArchivedPath = try #require(followUpToken.openPathOrURL)
+        #expect(followUpArchivedPath != tempDoc.path)
+        #expect(followUpArchivedPath.contains("/inbox/\(followUp.id)/attachments/"))
+        #expect(followUpToken.detail == followUpArchivedPath)
+        #expect(followUpToken.kind == .file)
+        #expect(followUpToken.title == "架构设计.pdf")
+        #expect(fm.fileExists(atPath: followUpArchivedPath))
+    }
 }
 
 // MARK: - Test Doubles
