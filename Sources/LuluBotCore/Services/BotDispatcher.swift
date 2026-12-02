@@ -68,10 +68,10 @@ public struct BotDispatcher: Sendable {
         guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
         guard agent.isInstalledRechecked else { throw DispatchError.agentNotInstalled(agent.name) }
         try prepareWorkspace(for: bot)
-        let conversationId = store.loadAgentSessions()[bot.herdrSessionName]
+        let launch = Self.resolvedLaunch(bot: bot, integration: agent.integration, sessions: store.loadAgentSessions())
         try await runtime.ensureSession(
             for: bot,
-            command: LoginShell.wrap(agent.launchCommand(for: bot, helpers: helpers, conversationId: conversationId)),
+            command: LoginShell.wrap(agent.launchCommand(for: launch.bot, helpers: helpers, conversationId: launch.conversationId)),
             trustPrompt: agent.startupTrustPrompt,
             buildId: helpers.buildId
         )
@@ -100,6 +100,18 @@ public struct BotDispatcher: Sendable {
             latest.hasConversation = true
             try store.upsertBot(latest)
         }
+    }
+
+    /// 启动时实际恢复的会话：记下了 Agent 会话 id 就按 id 恢复；没记下而同一工作目录里已有该 Bot 的群会话时，
+    /// agy / Codex 的「恢复最近一次」可能接到群会话上，改为全新启动（Claude Code 始终按 id 恢复，不受影响）
+    static func resolvedLaunch(bot: Bot, integration: AgentIntegration, sessions: [String: String]) -> (bot: Bot, conversationId: String?) {
+        if let conversationId = sessions[bot.herdrSessionName] { return (bot, conversationId) }
+        let groupPrefix = Bot.groupSessionName(base: bot.herdrSessionName, groupId: "")
+        guard bot.hasConversation, integration != .claudeCode,
+              sessions.keys.contains(where: { $0.hasPrefix(groupPrefix) }) else { return (bot, nil) }
+        var fresh = bot
+        fresh.hasConversation = false
+        return (fresh, nil)
     }
 
     /// 创建 Bot：生成不重名的工作目录与会话名，写入角色设定

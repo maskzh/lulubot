@@ -290,7 +290,7 @@ struct NewBotAgentPopover: View {
                     .padding(.vertical, DS.Spacing.xs)
                 Button(action: onNewGroup) {
                     HStack(spacing: DS.Spacing.md) {
-                        Image(systemName: "person.3")
+                        Image(systemName: "person.3.fill")
                             .font(.callout)
                             .frame(width: 22, height: 22)
                         Text(L("新建群聊", "New Group"))

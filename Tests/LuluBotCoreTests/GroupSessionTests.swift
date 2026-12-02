@@ -54,4 +54,23 @@ struct GroupSessionTests {
         #expect(AgentHookHandler.conversationId(inputData: Data(#"{"session_id":"s1","hook_event_name":"Stop"}"#.utf8)) == "s1")
         #expect(AgentHookHandler.conversationId(inputData: Data(#"{"hookEventName":"Stop"}"#.utf8)) == nil)
     }
+
+    @Test("单聊没记下会话 id 但同目录已有群会话时，agy / Codex 不按「最近一次」恢复，免得接到群会话上")
+    func mainSessionAvoidsResumingGroupConversation() {
+        var bot = Bot(name: "Alice", agentId: ExternalAgent.agy.id, workspacePath: "/tmp/alice")
+        bot.hasConversation = true
+        let group = Bot.groupSessionName(base: bot.herdrSessionName, groupId: "abcdef")
+        let risky = BotDispatcher.resolvedLaunch(bot: bot, integration: .agy, sessions: [group: "g1"])
+        #expect(!risky.bot.hasConversation && risky.conversationId == nil)
+
+        let recorded = BotDispatcher.resolvedLaunch(bot: bot, integration: .agy, sessions: [group: "g1", bot.herdrSessionName: "m1"])
+        #expect(recorded.bot.hasConversation && recorded.conversationId == "m1")
+
+        let noGroup = BotDispatcher.resolvedLaunch(bot: bot, integration: .codex, sessions: [:])
+        #expect(noGroup.bot.hasConversation && noGroup.conversationId == nil)
+
+        let claude = BotDispatcher.resolvedLaunch(bot: bot, integration: .claudeCode, sessions: [group: "g1"])
+        #expect(claude.bot.hasConversation)
+    }
 }
+

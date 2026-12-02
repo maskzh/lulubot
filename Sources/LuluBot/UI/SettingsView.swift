@@ -495,7 +495,7 @@ private struct ExternalAgentSection: View {
                     .foregroundStyle(agent.isInstalled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.orange))
             }
         } footer: {
-            Text(L("命令中的 {bot_id} 会替换为 Bot 会话 ID；命令在你的登录 shell 中运行，可使用 alias 与函数。", "{bot_id} is replaced with the Bot session ID; commands run in your login shell, so aliases and functions work."))
+            Text(L("命令中的 {bot_id} 会替换为 Bot 会话 ID；恢复命令里的 --continue / -c（Antigravity）与 --last（Codex）会换成该会话记下的 ID，单聊与各群聊各恢复各的。命令在你的登录 shell 中运行，可使用 alias 与函数。", "{bot_id} is replaced with the Bot session ID; --continue / -c (Antigravity) and --last (Codex) in the resume command are replaced with the recorded session ID, so direct and group chats each resume their own. Commands run in your login shell, so aliases and functions work."))
         }
         .onAppear(perform: load)
         .onChange(of: agent) { load() }
