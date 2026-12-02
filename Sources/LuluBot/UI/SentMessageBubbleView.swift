@@ -14,11 +14,26 @@ struct UserMessageView: View, Equatable {
     var reachableFilePaths: Set<String>? = nil
     /// 后台预编译的用户消息文本段实体标注缓存（原文 -> 带链接样式的 AttributedString）
     var attributedTexts: [String: AttributedString] = [:]
+    /// 长消息是否处于展开态
+    var isExpanded: Bool = false
+    var onToggleExpanded: () -> Void = {}
     var onMissingFile: (String) -> Void = { _ in }
     var onJumpToQuote: (String) -> Void = { _ in }
 
+    /// 气泡圆角（与输入框胶囊同曲率）
     static let bubbleRadius: CGFloat = DS.Radius.bubble
+    /// 气泡左侧最小留白，保证用户消息靠右对齐
     private static let leadingInset: CGFloat = 80
+    /// 气泡内容水平内边距
+    private static let horizontalPadding: CGFloat = 13
+    /// 气泡内容垂直内边距
+    private static let verticalPadding: CGFloat = 9
+    /// 折叠态底部柔和渐隐遮罩高度
+    private static let collapseFadeHeight: CGFloat = 44
+    /// 展开/收起按钮与内容区的顶部间距
+    private static let collapseToggleTopSpacing: CGFloat = DS.Spacing.sm
+
+    @State private var measuredContentHeight: CGFloat?
 
     nonisolated static func == (lhs: UserMessageView, rhs: UserMessageView) -> Bool {
         lhs.prompt == rhs.prompt
@@ -29,6 +44,7 @@ struct UserMessageView: View, Equatable {
             && lhs.chatFontSize == rhs.chatFontSize
             && lhs.reachableFilePaths == rhs.reachableFilePaths
             && lhs.attributedTexts == rhs.attributedTexts
+            && lhs.isExpanded == rhs.isExpanded
     }
 
     private var effectiveSegments: [MessageSegment] {
@@ -39,35 +55,120 @@ struct UserMessageView: View, Equatable {
     var body: some View {
         let resolved = effectiveSegments
         if resolved.hasContent {
-            SentMessageContentView(
-                segments: resolved,
-                chatFontSize: chatFontSize,
-                reachableFilePaths: reachableFilePaths,
-                attributedTexts: attributedTexts,
-                onMissingFile: onMissingFile,
-                onJumpToQuote: onJumpToQuote
+            let collapsePlan = UserMessageCollapse.makePlan(for: resolved)
+            let isCollapsible = UserMessageCollapse.shouldCollapse(
+                measuredHeight: measuredContentHeight,
+                isTruncatedForPreview: collapsePlan.isTruncatedForPreview
             )
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
-                .background(
-                    BrandTheme.userBubbleFill,
-                    in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
+            let isCollapsed = isCollapsible && !isExpanded
+            let displaySegments = isCollapsed ? collapsePlan.collapsedSegments : resolved
+
+            VStack(alignment: .leading, spacing: 0) {
+                SentMessageContentView(
+                    segments: displaySegments,
+                    chatFontSize: chatFontSize,
+                    reachableFilePaths: reachableFilePaths,
+                    attributedTexts: attributedTexts,
+                    onMissingFile: onMissingFile,
+                    onJumpToQuote: onJumpToQuote
                 )
-                .overlay(alignment: .topLeading) {
-                    if let imSource {
-                        IMChannelStickerBadge(kind: imSource.channelKind)
-                            .offset(x: -5, y: -5)
-                            .help(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
-                            .accessibilityLabel(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    guard !collapsePlan.isTruncatedForPreview else { return }
+                    if measuredContentHeight != height {
+                        measuredContentHeight = height
                     }
                 }
-                .padding(.top, imSource == nil ? 0 : 5)
-                .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
-                .contextMenu {
-                    Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
+                .frame(maxHeight: isCollapsed ? UserMessageCollapse.defaultMaxHeight : nil, alignment: .top)
+                .clipped()
+                .contentShape(Rectangle())
+                .overlay(alignment: .bottom) {
+                    if isCollapsed {
+                        LinearGradient(
+                            stops: [
+                                .init(color: BrandTheme.userBubbleFill.opacity(0), location: 0),
+                                .init(color: BrandTheme.userBubbleFill.opacity(0.75), location: 0.55),
+                                .init(color: BrandTheme.userBubbleFill, location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: Self.collapseFadeHeight)
+                        .allowsHitTesting(false)
+                    }
                 }
-                .padding(.leading, Self.leadingInset)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+
+                if isCollapsible {
+                    UserMessageCollapseToggleButton(
+                        isExpanded: isExpanded,
+                        action: onToggleExpanded
+                    )
+                    .padding(.top, Self.collapseToggleTopSpacing)
+                }
+            }
+            .padding(.horizontal, Self.horizontalPadding)
+            .padding(.vertical, Self.verticalPadding)
+            .background(
+                BrandTheme.userBubbleFill,
+                in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
+            )
+            .overlay(alignment: .topLeading) {
+                if let imSource {
+                    IMChannelStickerBadge(kind: imSource.channelKind)
+                        .offset(x: -5, y: -5)
+                        .help(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
+                        .accessibilityLabel(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
+                }
+            }
+            .padding(.top, imSource == nil ? 0 : 5)
+            .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
+            .contextMenu {
+                // 无论当前是否处于折叠/预览截断态，拷贝始终输出完整原文
+                Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
+            }
+            .padding(.leading, Self.leadingInset)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+}
+
+/// 焦糖色用户气泡底部的「展开 / 收起」按钮（白色高对比前景，悬停提亮并叠加轻白胶囊底）
+private struct UserMessageCollapseToggleButton: View {
+    let isExpanded: Bool
+    let action: () -> Void
+
+    /// 静止态前景不透明度
+    private static let restingForegroundOpacity: Double = 0.88
+    /// 悬停态白色胶囊底不透明度
+    private static let hoverBackgroundOpacity: Double = 0.14
+    /// 胶囊水平内边距（负向抵消左边距以与正文左缘对齐）
+    private static let horizontalPadding: CGFloat = DS.Spacing.md
+    /// 胶囊垂直内边距
+    private static let verticalPadding: CGFloat = DS.Spacing.xxs
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.Spacing.xs) {
+                Text(isExpanded ? L("收起", "Show less") : L("展开", "Show more"))
+                    .font(.subheadline.weight(.medium))
+                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    .font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(BrandTheme.onAccent.opacity(isHovering ? 1 : Self.restingForegroundOpacity))
+            .padding(.horizontal, Self.horizontalPadding)
+            .padding(.vertical, Self.verticalPadding)
+            .background(
+                BrandTheme.onAccent.opacity(isHovering ? Self.hoverBackgroundOpacity : 0),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, -Self.horizontalPadding)
+        .onHover { hovering in
+            withAnimation(DS.Motion.hover) { isHovering = hovering }
         }
     }
 }

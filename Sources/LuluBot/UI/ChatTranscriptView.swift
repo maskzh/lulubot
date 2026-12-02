@@ -358,6 +358,8 @@ private struct ChatTranscriptBody: View {
     @State private var scrollController = TranscriptScrollController()
     /// 已展开「过程」折叠的回复 ID
     @State private var expandedProcessReplyIds: Set<String> = []
+    /// 已展开的长用户消息行 ID
+    @State private var expandedUserMessageRowIds: Set<String> = []
 
     var body: some View {
         if model.displayRows.isEmpty && model.hiddenCount == 0 && model.pendingStartDate == nil {
@@ -402,6 +404,12 @@ private struct ChatTranscriptBody: View {
                             }
                             return false
                         }()
+                        let isUserMessageExpanded: Bool = {
+                            if case .userMessage = row.kind {
+                                return expandedUserMessageRowIds.contains(row.id)
+                            }
+                            return false
+                        }()
 
                         rowContainer(topPadding: isFirst ? DS.Spacing.md : 0) {
                             FlatTranscriptRowView(
@@ -410,6 +418,7 @@ private struct ChatTranscriptBody: View {
                                 language: L10n.resolved,
                                 chatFontSize: state.featureSettings.chatFontSize,
                                 isProcessExpanded: isProcessExpanded,
+                                isUserMessageExpanded: isUserMessageExpanded,
                                 hoverTracker: hoverTracker,
                                 highlightTracker: highlightTracker,
                                 onToggleProcess: { replyId in
@@ -418,6 +427,15 @@ private struct ChatTranscriptBody: View {
                                             expandedProcessReplyIds.remove(replyId)
                                         } else {
                                             expandedProcessReplyIds.insert(replyId)
+                                        }
+                                    }
+                                },
+                                onToggleUserMessageExpanded: { rowId in
+                                    withAnimation(DS.Motion.quick) {
+                                        if expandedUserMessageRowIds.contains(rowId) {
+                                            expandedUserMessageRowIds.remove(rowId)
+                                        } else {
+                                            expandedUserMessageRowIds.insert(rowId)
                                         }
                                     }
                                 },
@@ -642,9 +660,11 @@ private struct FlatTranscriptRowView: View, Equatable {
     let language: ResolvedLanguage
     let chatFontSize: ChatFontSize
     let isProcessExpanded: Bool
+    let isUserMessageExpanded: Bool
     let hoverTracker: ReplyHoverTracker
     let highlightTracker: JumpHighlightTracker
     let onToggleProcess: (String) -> Void
+    let onToggleUserMessageExpanded: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
     let onQuoteReply: (String, String) -> Void
     let onJumpToTarget: (TranscriptJumpTarget) -> Void
@@ -656,6 +676,7 @@ private struct FlatTranscriptRowView: View, Equatable {
             && lhs.language == rhs.language
             && lhs.chatFontSize == rhs.chatFontSize
             && lhs.isProcessExpanded == rhs.isProcessExpanded
+            && lhs.isUserMessageExpanded == rhs.isUserMessageExpanded
     }
 
     var body: some View {
@@ -706,6 +727,8 @@ private struct FlatTranscriptRowView: View, Equatable {
                 chatFontSize: chatFontSize,
                 reachableFilePaths: reachableFilePaths,
                 attributedTexts: attributedTexts,
+                isExpanded: isUserMessageExpanded,
+                onToggleExpanded: { onToggleUserMessageExpanded(row.id) },
                 onMissingFile: onMissingFile,
                 onJumpToQuote: { taskId in
                     onJumpToTarget(.reply(taskId: taskId))
