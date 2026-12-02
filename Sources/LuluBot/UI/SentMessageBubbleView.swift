@@ -53,17 +53,13 @@ struct UserMessageView: View, Equatable {
                 )
                 .overlay(alignment: .topLeading) {
                     if let imSource {
-                        IMChannelBrandIcon(kind: imSource.channelKind, size: 12)
-                            .frame(width: 18, height: 18)
-                            .background(.background, in: Circle())
-                            .overlay(Circle().strokeBorder(DS.Stroke.hoverBorder, lineWidth: DS.Stroke.hairline))
-                            .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
-                            .offset(x: -4, y: -4)
+                        IMChannelStickerBadge(kind: imSource.channelKind)
+                            .offset(x: -5, y: -5)
                             .help(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
                             .accessibilityLabel(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
                     }
                 }
-                .padding(.top, imSource == nil ? 0 : 4)
+                .padding(.top, imSource == nil ? 0 : 5)
                 .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
                 .contextMenu {
                     Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
@@ -71,6 +67,25 @@ struct UserMessageView: View, Equatable {
                 .padding(.leading, Self.leadingInset)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
+    }
+}
+
+/// 贴在用户消息气泡左上角的 IM 来源小贴纸（柔白模切底 + 双层投影，适配明暗主题）
+private struct IMChannelStickerBadge: View {
+    let kind: IMChannelKind
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        IMChannelBrandIcon(kind: kind, size: 12)
+            .offset(x: 0.5, y: 0.5)
+            .frame(width: 19, height: 19)
+            .background(isDark ? Color(white: 0.92) : .white, in: Circle())
+            .overlay(
+                Circle().strokeBorder(Color.black.opacity(isDark ? 0.28 : 0.08), lineWidth: DS.Stroke.thin)
+            )
+            .shadow(color: .black.opacity(isDark ? 0.35 : 0.14), radius: 1, y: 0.5)
+            .shadow(color: .black.opacity(isDark ? 0.25 : 0.10), radius: 3, y: 1.5)
     }
 }
 
