@@ -153,6 +153,97 @@ struct LuluBotIMTests {
         #expect(withoutImages?.imageKeys.isEmpty == true)
     }
 
+    @Test("Parse Feishu file message")
+    func parseFileMessage() throws {
+        let fileEvent: [String: Any] = [
+            "header": ["event_type": "im.message.receive_v1"],
+            "event": [
+                "sender": ["sender_type": "user", "sender_id": ["open_id": "ou_1"]],
+                "message": [
+                    "message_id": "om_file_1",
+                    "chat_id": "oc_1",
+                    "chat_type": "p2p",
+                    "message_type": "file",
+                    "content": "{\"file_key\":\"file_v2_xyz\",\"file_name\":\"架构方案.pdf\"}"
+                ]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: fileEvent)
+        let parsed = FeishuEventParser.parse(eventData: data, botOpenId: "ou_bot", policy: IMChannelPolicy())
+        #expect(parsed?.text.isEmpty == true)
+        #expect(parsed?.files == [FeishuFileAttachment(fileKey: "file_v2_xyz", fileName: "架构方案.pdf")])
+    }
+
+    @Test("Parse Feishu interactive card message in both event and schema 2.0 formats")
+    func parseInteractiveCard() throws {
+        // 格式 1：飞书 im.message.receive_v1 推送的降级卡片结构（title + 二维 elements）
+        let pushedCard: [String: Any] = [
+            "title": "告警通知",
+            "elements": [
+                [
+                    ["tag": "text", "text": "服务异常："],
+                    ["tag": "a", "text": "查看详情", "href": "https://example.com/alert"]
+                ],
+                [
+                    ["tag": "img", "image_key": "img_v2_card"],
+                    ["tag": "button", "text": "认领"]
+                ]
+            ]
+        ]
+        let pushedEvent: [String: Any] = [
+            "header": ["event_type": "im.message.receive_v1"],
+            "event": [
+                "sender": ["sender_type": "user", "sender_id": ["open_id": "ou_1"]],
+                "message": [
+                    "message_id": "om_card_1",
+                    "chat_id": "oc_1",
+                    "chat_type": "p2p",
+                    "message_type": "interactive",
+                    "content": String(decoding: try JSONSerialization.data(withJSONObject: pushedCard), as: UTF8.self)
+                ]
+            ]
+        ]
+        let parsedPushed = FeishuEventParser.parse(
+            eventData: try JSONSerialization.data(withJSONObject: pushedEvent),
+            botOpenId: "ou_bot",
+            policy: IMChannelPolicy()
+        )
+        #expect(parsedPushed?.text == "告警通知\n服务异常：[查看详情](https://example.com/alert)\n[认领]")
+        #expect(parsedPushed?.imageKeys == ["img_v2_card"])
+
+        // 格式 2：Schema 2.0 卡片结构（header + body.elements）
+        let schema2Card: [String: Any] = [
+            "schema": "2.0",
+            "header": ["title": ["tag": "plain_text", "content": "发布单"]],
+            "body": [
+                "elements": [
+                    ["tag": "markdown", "content": "**状态**：已上线"],
+                    ["tag": "img", "img_key": "img_v2_schema2"]
+                ]
+            ]
+        ]
+        let schema2Event: [String: Any] = [
+            "header": ["event_type": "im.message.receive_v1"],
+            "event": [
+                "sender": ["sender_type": "user", "sender_id": ["open_id": "ou_1"]],
+                "message": [
+                    "message_id": "om_card_2",
+                    "chat_id": "oc_1",
+                    "chat_type": "p2p",
+                    "message_type": "interactive",
+                    "content": String(decoding: try JSONSerialization.data(withJSONObject: schema2Card), as: UTF8.self)
+                ]
+            ]
+        ]
+        let parsedSchema2 = FeishuEventParser.parse(
+            eventData: try JSONSerialization.data(withJSONObject: schema2Event),
+            botOpenId: "ou_bot",
+            policy: IMChannelPolicy()
+        )
+        #expect(parsedSchema2?.text == "发布单\n**状态**：已上线")
+        #expect(parsedSchema2?.imageKeys == ["img_v2_schema2"])
+    }
+
     // MARK: - Markdown Formatter & Deduplicator
 
     @Test("FeishuMarkdownFormatter splits long content and builds schema 2.0 card")

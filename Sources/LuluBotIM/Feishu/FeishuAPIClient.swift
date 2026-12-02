@@ -226,6 +226,30 @@ public actor FeishuAPIClient {
         return fileURL
     }
 
+    /// 下载消息中的文件资源到临时目录（保留原文件名并隔离于独立子目录，避免同名覆盖）
+    public func downloadFile(messageId: String, fileKey: String, fileName: String) async throws -> URL {
+        let token = try await tenantAccessToken()
+        let encodedMsgId = messageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? messageId
+        let encodedKey = fileKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileKey
+        let url = try endpointURL("/open-apis/im/v1/messages/\(encodedMsgId)/resources/\(encodedKey)?type=file")
+        var request = URLRequest(url: url, timeoutInterval: Self.requestTimeoutSeconds)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await perform(request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw IMChannelError.apiError(code: http.statusCode, message: "failed to download file")
+        }
+        let safeName = Self.sanitizedFileName(fileName, fallback: fileKey)
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lulubot-im-feishu", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileURL = dir.appendingPathComponent(safeName)
+        try data.write(to: fileURL, options: .atomic)
+        return fileURL
+    }
+
     private func replyMessage(messageId: String, msgType: String, content: String) async throws {
         let token = try await tenantAccessToken()
         let encodedId = messageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? messageId
@@ -303,5 +327,16 @@ public actor FeishuAPIClient {
         if data.starts(with: [0xFF, 0xD8, 0xFF]) { return "jpg" }
         if data.starts(with: [0x47, 0x49, 0x46]) { return "gif" }
         return "png"
+    }
+
+    private static func sanitizedFileName(_ raw: String, fallback: String) -> String {
+        let base = URL(fileURLWithPath: raw).lastPathComponent
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.isEmpty || base == "." || base == ".." {
+            return fallback
+        }
+        return base
     }
 }

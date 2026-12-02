@@ -79,8 +79,21 @@ public actor FeishuChannelDriver: IMChannelDriver {
                 }
             }
         }
+        for file in parsed.files {
+            if let fileURL = try? await api.downloadFile(
+                messageId: parsed.messageId,
+                fileKey: file.fileKey,
+                fileName: file.fileName
+            ) {
+                attachments.append(IMIncomingAttachment(
+                    kind: .file,
+                    localPath: fileURL.path,
+                    fileName: file.fileName
+                ))
+            }
+        }
 
-        // 若纯图片消息且图片全部下载失败且无正文，跳过投递避免空消息
+        // 若纯附件消息且全部下载失败且无正文，跳过投递避免空消息
         guard !parsed.text.isEmpty || !attachments.isEmpty else { return }
 
         let incoming = IMIncomingMessage(

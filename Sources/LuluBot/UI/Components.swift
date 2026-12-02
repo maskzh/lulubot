@@ -59,6 +59,23 @@ struct BotAvatar: View {
     }
 }
 
+/// 外部 IM 渠道品牌图标（矢量 Assets）
+struct IMChannelBrandIcon: View {
+    let kind: IMChannelKind
+    var size: CGFloat = 14
+
+    var body: some View {
+        switch kind {
+        case .feishu:
+            Image("IMFeishu")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
+        }
+    }
+}
+
 /// 外部 Agent 品牌图标（LobeHub Icons 官方矢量标识）
 struct AgentBrandIcon: View {
     let agent: ExternalAgent

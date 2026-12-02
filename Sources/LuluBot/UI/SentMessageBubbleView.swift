@@ -38,34 +38,38 @@ struct UserMessageView: View, Equatable {
     var body: some View {
         let resolved = effectiveSegments
         if resolved.hasContent {
-            VStack(alignment: .trailing, spacing: DS.Spacing.xs) {
-                SentMessageContentView(
-                    segments: resolved,
-                    chatFontSize: chatFontSize,
-                    reachableFilePaths: reachableFilePaths,
-                    attributedTexts: attributedTexts,
-                    onMissingFile: onMissingFile
+            SentMessageContentView(
+                segments: resolved,
+                chatFontSize: chatFontSize,
+                reachableFilePaths: reachableFilePaths,
+                attributedTexts: attributedTexts,
+                onMissingFile: onMissingFile
+            )
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(
+                    BrandTheme.userBubbleFill,
+                    in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
                 )
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(
-                        BrandTheme.userBubbleFill,
-                        in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
-                    )
-                    .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
-                    .contextMenu {
-                        Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
+                .overlay(alignment: .topLeading) {
+                    if let imSource {
+                        IMChannelBrandIcon(kind: imSource.channelKind, size: 12)
+                            .frame(width: 18, height: 18)
+                            .background(.background, in: Circle())
+                            .overlay(Circle().strokeBorder(DS.Stroke.hoverBorder, lineWidth: DS.Stroke.hairline))
+                            .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
+                            .offset(x: -4, y: -4)
+                            .help(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
+                            .accessibilityLabel(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
                     }
-
-                if let imSource {
-                    Text(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(.trailing, DS.Spacing.xs)
                 }
-            }
-            .padding(.leading, Self.leadingInset)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, imSource == nil ? 0 : 4)
+                .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
+                .contextMenu {
+                    Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
+                }
+                .padding(.leading, Self.leadingInset)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 }

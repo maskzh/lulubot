@@ -1,7 +1,18 @@
 import Foundation
 import LuluBotCore
 
-/// 解析后的飞书入站消息原始结构（下载图片前的纯数据，便于单元测试）
+/// 飞书文件消息附件元信息
+public struct FeishuFileAttachment: Equatable, Sendable {
+    public let fileKey: String
+    public let fileName: String
+
+    public init(fileKey: String, fileName: String) {
+        self.fileKey = fileKey
+        self.fileName = fileName
+    }
+}
+
+/// 解析后的飞书入站消息原始结构（下载资源前的纯数据，便于单元测试）
 public struct FeishuParsedMessage: Equatable, Sendable {
     public let eventId: String?
     public let messageId: String
@@ -10,6 +21,7 @@ public struct FeishuParsedMessage: Equatable, Sendable {
     public let senderId: String
     public let text: String
     public let imageKeys: [String]
+    public let files: [FeishuFileAttachment]
 
     public init(
         eventId: String? = nil,
@@ -18,7 +30,8 @@ public struct FeishuParsedMessage: Equatable, Sendable {
         chatType: IMChatType,
         senderId: String,
         text: String,
-        imageKeys: [String] = []
+        imageKeys: [String] = [],
+        files: [FeishuFileAttachment] = []
     ) {
         self.eventId = eventId
         self.messageId = messageId
@@ -27,10 +40,11 @@ public struct FeishuParsedMessage: Equatable, Sendable {
         self.senderId = senderId
         self.text = text
         self.imageKeys = imageKeys
+        self.files = files
     }
 }
 
-/// 飞书事件 JSON 解析器（支持 im.message.receive_v1 的 text / post / image 与群聊 @Bot 判定）
+/// 飞书事件 JSON 解析器（支持 im.message.receive_v1 的 text / post / image / file / interactive 与群聊 @Bot 判定）
 public enum FeishuEventParser {
     /// 解析飞书事件载荷；忽略非消息事件、机器人自发消息以及不符合渠道策略的消息
     public static func parse(
@@ -68,13 +82,13 @@ public enum FeishuEventParser {
 
         let messageType = message["message_type"] as? String ?? ""
         let rawContent = message["content"] as? String ?? ""
-        let (rawText, rawImageKeys) = extractContent(messageType: messageType, content: rawContent)
+        let (rawText, rawImageKeys, files) = extractContent(messageType: messageType, content: rawContent)
 
         let cleanedText = stripMentionPlaceholders(rawText, mentions: mentions)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let imageKeys = policy.receiveImages ? rawImageKeys : []
 
-        guard !cleanedText.isEmpty || !imageKeys.isEmpty else { return nil }
+        guard !cleanedText.isEmpty || !imageKeys.isEmpty || !files.isEmpty else { return nil }
 
         let senderIdMap = sender["sender_id"] as? [String: Any] ?? [:]
         let senderId = (senderIdMap["open_id"] as? String)
@@ -88,7 +102,8 @@ public enum FeishuEventParser {
             chatType: chatType,
             senderId: senderId,
             text: cleanedText,
-            imageKeys: imageKeys
+            imageKeys: imageKeys,
+            files: files
         )
     }
 
@@ -113,27 +128,172 @@ public enum FeishuEventParser {
         return result
     }
 
-    private static func extractContent(messageType: String, content: String) -> (text: String, imageKeys: [String]) {
+    private static func extractContent(
+        messageType: String,
+        content: String
+    ) -> (text: String, imageKeys: [String], files: [FeishuFileAttachment]) {
         guard let data = content.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return ("", [])
+            return ("", [], [])
         }
 
         switch messageType {
         case "text":
-            return (json["text"] as? String ?? "", [])
+            return (json["text"] as? String ?? "", [], [])
 
         case "image":
             if let key = json["image_key"] as? String, !key.isEmpty {
-                return ("", [key])
+                return ("", [key], [])
             }
-            return ("", [])
+            return ("", [], [])
+
+        case "file":
+            if let key = json["file_key"] as? String, !key.isEmpty {
+                let rawName = (json["file_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let fileName = rawName.isEmpty ? key : rawName
+                return ("", [], [FeishuFileAttachment(fileKey: key, fileName: fileName)])
+            }
+            return ("", [], [])
 
         case "post":
-            return extractPostContent(json)
+            let (text, images) = extractPostContent(json)
+            return (text, images, [])
+
+        case "interactive":
+            let (text, images) = extractInteractiveContent(json)
+            return (text, images, [])
 
         default:
-            return ("", [])
+            return ("", [], [])
+        }
+    }
+
+    /// 提取飞书交互卡片（interactive）中的可读文本与图片：
+    /// 同时兼容事件推送的降级格式（title + 二维 elements）与卡片 Schema 1.0/2.0 结构
+    private static func extractInteractiveContent(_ json: [String: Any]) -> (text: String, imageKeys: [String]) {
+        var lines: [String] = []
+        var imageKeys: [String] = []
+
+        if let title = json["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lines.append(title.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else if let header = json["header"] as? [String: Any] {
+            if let titleObj = header["title"] as? [String: Any],
+               let content = (titleObj["content"] as? String ?? titleObj["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !content.isEmpty {
+                lines.append(content)
+            } else if let titleText = header["title"] as? String,
+                      !titleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lines.append(titleText.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+
+        // 事件推送常见格式：elements 为二维数组 [[element]]
+        if let rows = json["elements"] as? [[[String: Any]]] {
+            appendRichParagraphs(rows, lines: &lines, imageKeys: &imageKeys)
+        } else if let flatElements = json["elements"] as? [[String: Any]] {
+            appendCardElements(flatElements, lines: &lines, imageKeys: &imageKeys)
+        }
+
+        // Schema 2.0：正文在 body.elements
+        if let body = json["body"] as? [String: Any],
+           let bodyElements = body["elements"] as? [[String: Any]] {
+            appendCardElements(bodyElements, lines: &lines, imageKeys: &imageKeys)
+        }
+
+        return (lines.joined(separator: "\n"), imageKeys)
+    }
+
+    /// 解析二维富文本段落（post.content 与 interactive 降级 elements 共用）
+    private static func appendRichParagraphs(
+        _ paragraphs: [[[String: Any]]],
+        lines: inout [String],
+        imageKeys: inout [String]
+    ) {
+        for paragraph in paragraphs {
+            var lineParts: [String] = []
+            for element in paragraph {
+                let tag = element["tag"] as? String ?? ""
+                switch tag {
+                case "text", "lark_md", "markdown":
+                    if let text = (element["text"] as? String) ?? (element["content"] as? String) {
+                        lineParts.append(text)
+                    }
+                case "a":
+                    let text = element["text"] as? String ?? ""
+                    let href = element["href"] as? String ?? ""
+                    if !href.isEmpty && href != text {
+                        lineParts.append(text.isEmpty ? href : "[\(text)](\(href))")
+                    } else if !text.isEmpty {
+                        lineParts.append(text)
+                    }
+                case "at":
+                    if let name = element["user_name"] as? String, !name.isEmpty {
+                        lineParts.append("@\(name)")
+                    }
+                case "img":
+                    if let key = (element["image_key"] as? String) ?? (element["img_key"] as? String), !key.isEmpty {
+                        imageKeys.append(key)
+                    }
+                case "button":
+                    if let text = element["text"] as? String, !text.isEmpty {
+                        lineParts.append("[\(text)]")
+                    }
+                default:
+                    if let text = (element["text"] as? String) ?? (element["content"] as? String), !text.isEmpty {
+                        lineParts.append(text)
+                    }
+                }
+            }
+            let joined = lineParts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty { lines.append(joined) }
+        }
+    }
+
+    /// 递归提取卡片 Schema 1.0/2.0 一维组件数组中的文字与图片
+    private static func appendCardElements(
+        _ elements: [[String: Any]],
+        lines: inout [String],
+        imageKeys: inout [String]
+    ) {
+        for element in elements {
+            let tag = element["tag"] as? String ?? ""
+            switch tag {
+            case "markdown", "lark_md", "plain_text":
+                if let text = (element["content"] as? String) ?? (element["text"] as? String) {
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { lines.append(trimmed) }
+                }
+            case "div":
+                if let textObj = element["text"] as? [String: Any],
+                   let content = (textObj["content"] as? String) ?? (textObj["text"] as? String) {
+                    let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { lines.append(trimmed) }
+                }
+                if let fields = element["fields"] as? [[String: Any]] {
+                    for field in fields {
+                        if let textObj = field["text"] as? [String: Any],
+                           let content = (textObj["content"] as? String) ?? (textObj["text"] as? String) {
+                            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmed.isEmpty { lines.append(trimmed) }
+                        }
+                    }
+                }
+            case "img":
+                if let key = (element["img_key"] as? String) ?? (element["image_key"] as? String), !key.isEmpty {
+                    imageKeys.append(key)
+                }
+            case "note", "column_set", "column", "collapsible_panel":
+                if let nested = element["elements"] as? [[String: Any]] {
+                    appendCardElements(nested, lines: &lines, imageKeys: &imageKeys)
+                }
+                if let columns = element["columns"] as? [[String: Any]] {
+                    appendCardElements(columns, lines: &lines, imageKeys: &imageKeys)
+                }
+            default:
+                if let nested = element["elements"] as? [[String: Any]] {
+                    appendCardElements(nested, lines: &lines, imageKeys: &imageKeys)
+                }
+            }
         }
     }
 
