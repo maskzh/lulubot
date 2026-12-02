@@ -29,6 +29,14 @@ public final class BotStore: @unchecked Sendable {
     public let sharedMCPsFileURL: URL
     public let sharedSkillsDirURL: URL
     public let botsDataDirURL: URL
+    /// 群聊列表
+    public let groupsFileURL: URL
+    /// 侧栏会话（Bot 与群聊混排）的显示顺序
+    public let railOrderFileURL: URL
+    /// 各 herdr 终端里 Agent 自己的会话 id（钩子上报，恢复时按 id 恢复）
+    public let agentSessionsFileURL: URL
+    /// 各群的数据目录（用户在群里发言的附件归档在 <群 id>/inbox）
+    public let groupsDataDirURL: URL
 
     private let fileManager: FileManager
     private let encoder: JSONEncoder
@@ -55,6 +63,10 @@ public final class BotStore: @unchecked Sendable {
         self.sharedMCPsFileURL = sharedDirURL.appendingPathComponent("mcps.json")
         self.sharedSkillsDirURL = sharedDirURL.appendingPathComponent("skills", isDirectory: true)
         self.botsDataDirURL = resolvedRoot.appendingPathComponent("bots", isDirectory: true)
+        self.groupsFileURL = resolvedRoot.appendingPathComponent("groups.json")
+        self.railOrderFileURL = resolvedRoot.appendingPathComponent("rail-order.json")
+        self.agentSessionsFileURL = resolvedRoot.appendingPathComponent("agent-sessions.json")
+        self.groupsDataDirURL = resolvedRoot.appendingPathComponent("groups", isDirectory: true)
 
         self.encoder = JSONEncoder()
         self.encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -165,6 +177,60 @@ public final class BotStore: @unchecked Sendable {
         }
     }
 
+    /// 各终端记下的 Agent 会话 id（键为 herdr 终端名）
+    public func loadAgentSessions() -> [String: String] {
+        readJSON([String: String].self, from: agentSessionsFileURL, default: [:])
+    }
+
+    /// 记下终端里的 Agent 会话 id（钩子进程调用；没变化时不写盘）
+    public func recordAgentSession(terminal: String, conversationId: String) throws {
+        guard loadAgentSessions()[terminal] != conversationId else { return }
+        try withLock {
+            var sessions = loadAgentSessions()
+            sessions[terminal] = conversationId
+            try writeJSON(sessions, to: agentSessionsFileURL)
+        }
+    }
+
+    /// 忘掉终端的 Agent 会话（开启新话题、换 Agent、删群时），下次全新启动
+    public func removeAgentSessions(where shouldRemove: (String) -> Bool) throws {
+        try withLock {
+            let sessions = loadAgentSessions()
+            let kept = sessions.filter { !shouldRemove($0.key) }
+            guard kept.count != sessions.count else { return }
+            try writeJSON(kept, to: agentSessionsFileURL)
+        }
+    }
+
+    /// 侧栏会话的保存顺序（会话 id：Bot id 或群 id）
+    public func loadRailOrder() -> [String] {
+        readJSON([String].self, from: railOrderFileURL, default: [])
+    }
+
+    /// 按给定顺序与置顶集合重排侧栏里的 Bot 与群聊：Bot 的置顶与相对顺序照旧写回 Bot 列表（⌘ 数字快捷键等沿用），群写置顶，混排顺序单独保存
+    public func arrangeConversations(order: [String], pinned: Set<String>) throws {
+        try arrangeBots(order: order, pinned: pinned)
+        try withLock {
+            let groups = loadGroups().map { group -> BotGroup in
+                var updated = group
+                updated.isPinned = pinned.contains(group.id)
+                return updated
+            }
+            try writeJSON(groups, to: groupsFileURL)
+            try writeJSON(order, to: railOrderFileURL)
+        }
+    }
+
+    /// 侧栏会话的显示顺序：置顶的在前，各自按保存的顺序；没保存过的 Bot 按 Bot 列表顺序、群按创建顺序排在末尾
+    public static func railOrder(bots: [Bot], groups: [BotGroup], saved: [String]) -> [String] {
+        let rank = Dictionary(saved.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = bots.map { ($0.id, $0.isPinned) } + groups.map { ($0.id, $0.isPinned) }
+        return items.enumerated()
+            .map { index, item in (rank[item.0] ?? saved.count + index, item) }
+            .sorted { ($0.1.1 ? 0 : 1, $0.0) < ($1.1.1 ? 0 : 1, $1.0) }
+            .map(\.1.0)
+    }
+
     /// 指定唯一的 lead（其余 Bot 取消 lead）
     public func setLead(botId: String) throws {
         try withLock {
@@ -190,9 +256,10 @@ public final class BotStore: @unchecked Sendable {
     /// 外部 Agent 列表：内置 + 用户添加；同 id 时用户配置覆盖内置
     public func loadAgents() -> [ExternalAgent] {
         let custom = readJSON([ExternalAgent].self, from: agentsFileURL, default: [])
-        let customIds = Set(custom.map(\.id))
-        return ExternalAgent.builtins.filter { !customIds.contains($0.id) }
-            + custom.sorted { ($0.isBuiltin ? 0 : 1, $0.name) < ($1.isBuiltin ? 0 : 1, $1.name) }
+        // 内置 Agent 按内置顺序（改过的原位替换），自定义 Agent 按名字排在后面
+        let builtinIds = Set(ExternalAgent.builtins.map(\.id))
+        return ExternalAgent.builtins.map { builtin in custom.first { $0.id == builtin.id } ?? builtin }
+            + custom.filter { !builtinIds.contains($0.id) }.sorted { $0.name < $1.name }
     }
 
     /// 只持久化与内置不同的配置
@@ -275,10 +342,11 @@ public final class BotStore: @unchecked Sendable {
         fromBotId: String? = nil,
         senderBotId: String? = nil,
         imSource: IMMessageSource? = nil,
+        groupId: String? = nil,
         context: ContextEnvelope
     ) throws -> DispatchTask {
         let taskId = DispatchTask.makeTaskId()
-        let (inboxDir, persistedSegments) = try writeInbox(id: taskId, for: bot, prompt: prompt, segments: segments, context: context)
+        let (inboxDir, persistedSegments) = try writeInbox(id: taskId, baseDir: bot.workspacePath, prompt: prompt, segments: segments, context: context)
         let task = DispatchTask(
             id: taskId,
             botId: bot.id,
@@ -289,8 +357,38 @@ public final class BotStore: @unchecked Sendable {
             fromBotId: fromBotId,
             senderBotId: senderBotId,
             imSource: imSource,
+            groupId: groupId,
             inboxDirPath: inboxDir.path,
             status: .queued
+        )
+        try upsertTask(task)
+        return task
+    }
+
+    /// 用户在群里发言：以 botId 为群 id 的已完成任务落盘（上下文归档到群目录），作为群消息与成员投递的来源
+    public func writeGroupPost(
+        for group: BotGroup,
+        prompt: String,
+        displayPrompt: String? = nil,
+        segments: [MessageSegment]? = nil,
+        context: ContextEnvelope
+    ) throws -> DispatchTask {
+        let taskId = DispatchTask.makeTaskId()
+        let baseDir = groupsDataDirURL.appendingPathComponent(group.id, isDirectory: true).path
+        let (inboxDir, persistedSegments) = try writeInbox(id: taskId, baseDir: baseDir, prompt: prompt, segments: segments, context: context)
+        let now = Date()
+        let task = DispatchTask(
+            id: taskId,
+            botId: group.id,
+            botName: group.name,
+            prompt: prompt,
+            displayPrompt: displayPrompt,
+            segments: persistedSegments,
+            groupId: group.id,
+            inboxDirPath: inboxDir.path,
+            createdAt: now,
+            completedAt: now,
+            status: .completed
         )
         try upsertTask(task)
         return task
@@ -306,7 +404,7 @@ public final class BotStore: @unchecked Sendable {
         context: ContextEnvelope
     ) throws -> (DispatchTask, TaskFollowUp) {
         let followUpId = DispatchTask.makeTaskId()
-        let (inboxDir, persistedSegments) = try writeInbox(id: followUpId, for: bot, prompt: prompt, segments: segments, context: context)
+        let (inboxDir, persistedSegments) = try writeInbox(id: followUpId, baseDir: bot.workspacePath, prompt: prompt, segments: segments, context: context)
         let followUp = TaskFollowUp(
             id: followUpId,
             prompt: prompt,
@@ -362,7 +460,7 @@ public final class BotStore: @unchecked Sendable {
             var tasks = loadTasks()
             guard let idx = tasks.firstIndex(where: { $0.id == id }) else { return nil }
             mutate(&tasks[idx])
-            try writeJSON(Array(tasks.prefix(Self.maxPersistedTasks)), to: tasksFileURL)
+            try writeJSON(Self.pruned(tasks), to: tasksFileURL)
             return tasks[idx]
         }
     }
@@ -370,12 +468,12 @@ public final class BotStore: @unchecked Sendable {
     /// 归档一条消息的上下文（截图、附件、prompt）到 inbox/<id>，返回目录与重映射到持久路径的消息片段
     private func writeInbox(
         id: String,
-        for bot: Bot,
+        baseDir: String,
         prompt: String,
         segments: [MessageSegment]?,
         context: ContextEnvelope
     ) throws -> (URL, [MessageSegment]?) {
-        let inboxDir = URL(fileURLWithPath: bot.workspacePath, isDirectory: true)
+        let inboxDir = URL(fileURLWithPath: baseDir, isDirectory: true)
             .appendingPathComponent("inbox/\(id)", isDirectory: true)
         try fileManager.createDirectory(at: inboxDir, withIntermediateDirectories: true)
 
@@ -487,7 +585,60 @@ public final class BotStore: @unchecked Sendable {
             } else {
                 tasks.insert(task, at: 0)
             }
-            try writeJSON(Array(tasks.prefix(Self.maxPersistedTasks)), to: tasksFileURL)
+            try writeJSON(Self.pruned(tasks), to: tasksFileURL)
+        }
+    }
+
+    /// 按创建时间倒序保留：单聊任务共用一份上限，每个群的任务各自一份上限
+    static func pruned(_ tasks: [DispatchTask]) -> [DispatchTask] {
+        var counts: [String: Int] = [:]
+        return tasks.filter { task in
+            let key = task.groupId ?? ""
+            counts[key, default: 0] += 1
+            return counts[key]! <= maxPersistedTasks
+        }
+    }
+
+    public func deleteTask(id: String) throws {
+        try withLock { try writeJSON(loadTasks().filter { $0.id != id }, to: tasksFileURL) }
+    }
+
+    // MARK: - 群聊
+
+    public func loadGroups() -> [BotGroup] {
+        readJSON([BotGroup].self, from: groupsFileURL, default: [])
+    }
+
+    public func upsertGroup(_ group: BotGroup) throws {
+        try withLock {
+            var groups = loadGroups()
+            if let idx = groups.firstIndex(where: { $0.id == group.id }) {
+                groups[idx] = group
+            } else {
+                groups.append(group)
+            }
+            try writeJSON(groups, to: groupsFileURL)
+        }
+    }
+
+    /// 在锁内读取最新的群再修改（成员与投递进度可能刚被更新）
+    @discardableResult
+    public func updateGroup(id: String, _ mutate: (inout BotGroup) -> Void) throws -> BotGroup? {
+        try withLock {
+            var groups = loadGroups()
+            guard let idx = groups.firstIndex(where: { $0.id == id }) else { return nil }
+            mutate(&groups[idx])
+            try writeJSON(groups, to: groupsFileURL)
+            return groups[idx]
+        }
+    }
+
+    /// 删除群及其全部消息（群任务记录与群目录）
+    public func deleteGroup(id: String) throws {
+        try withLock {
+            try writeJSON(loadGroups().filter { $0.id != id }, to: groupsFileURL)
+            try writeJSON(loadTasks().filter { $0.groupId != id }, to: tasksFileURL)
+            try? fileManager.removeItem(at: groupsDataDirURL.appendingPathComponent(id, isDirectory: true))
         }
     }
 }

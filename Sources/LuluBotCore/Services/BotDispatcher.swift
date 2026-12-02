@@ -40,12 +40,12 @@ public struct BotDispatcher: Sendable {
 
     /// 投递任务并记录本轮基线 turn；标记 Bot 已有对话（之后重启时恢复会话）
     public func deliver(task: DispatchTask, to bot: Bot) async throws {
-        try await send(WorkspaceProvisioner.formatDispatchMessage(for: task), forTask: task.id, to: bot)
+        try await send(WorkspaceProvisioner.formatDispatchMessage(for: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
     }
 
     /// 投递插话：沿用原任务 task_id，并把基线 turn 推进到这条补充送达时
     public func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) async throws {
-        try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task), forTask: task.id, to: bot)
+        try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
     }
 
     /// 本轮结束却没有回复：提醒 Agent 用 reply 回复（每个任务只提醒一次）
@@ -54,16 +54,24 @@ public struct BotDispatcher: Sendable {
             $0.replyReminded = true
             $0.awaitTurnAfter = nil
         }
-        try await send(WorkspaceProvisioner.formatReplyReminder(for: task), forTask: task.id, to: bot)
+        try await send(WorkspaceProvisioner.formatReplyReminder(for: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
+    }
+
+    /// 任务所在的会话：群任务用该 Bot 在这个群里的独立会话（已记下 Agent 会话 id 即视为有对话可恢复），否则是单聊会话
+    public func session(of bot: Bot, groupId: String?) -> Bot {
+        guard let groupId else { return bot }
+        let name = Bot.groupSessionName(base: bot.herdrSessionName, groupId: groupId)
+        return bot.groupSession(groupId: groupId, hasConversation: store.loadAgentSessions()[name] != nil)
     }
 
     private func send(_ message: String, forTask taskId: String, to bot: Bot) async throws {
         guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
         guard agent.isInstalledRechecked else { throw DispatchError.agentNotInstalled(agent.name) }
         try prepareWorkspace(for: bot)
+        let launch = Self.resolvedLaunch(bot: bot, integration: agent.integration, sessions: store.loadAgentSessions())
         try await runtime.ensureSession(
             for: bot,
-            command: LoginShell.wrap(agent.launchCommand(for: bot, helpers: helpers)),
+            command: LoginShell.wrap(agent.launchCommand(for: launch.bot, helpers: helpers, conversationId: launch.conversationId)),
             trustPrompt: agent.startupTrustPrompt,
             buildId: helpers.buildId
         )
@@ -86,10 +94,24 @@ public struct BotDispatcher: Sendable {
             baseline = await runtime.queryStatus(for: bot).turn ?? 0
         }
         try store.updateTask(id: taskId) { $0.awaitTurnAfter = baseline }
-        if !bot.hasConversation, var latest = store.loadBots().first(where: { $0.id == bot.id }) {
+        // 群会话是否有对话以记下的会话 id 为准，不写到 Bot 上
+        if !bot.hasConversation, var latest = store.loadBots().first(where: { $0.id == bot.id }),
+           latest.herdrSessionName == bot.herdrSessionName {
             latest.hasConversation = true
             try store.upsertBot(latest)
         }
+    }
+
+    /// 启动时实际恢复的会话：记下了 Agent 会话 id 就按 id 恢复；没记下而同一工作目录里已有该 Bot 的群会话时，
+    /// agy / Codex 的「恢复最近一次」可能接到群会话上，改为全新启动（Claude Code 始终按 id 恢复，不受影响）
+    static func resolvedLaunch(bot: Bot, integration: AgentIntegration, sessions: [String: String]) -> (bot: Bot, conversationId: String?) {
+        if let conversationId = sessions[bot.herdrSessionName] { return (bot, conversationId) }
+        let groupPrefix = Bot.groupSessionName(base: bot.herdrSessionName, groupId: "")
+        guard bot.hasConversation, integration != .claudeCode,
+              sessions.keys.contains(where: { $0.hasPrefix(groupPrefix) }) else { return (bot, nil) }
+        var fresh = bot
+        fresh.hasConversation = false
+        return (fresh, nil)
     }
 
     /// 创建 Bot：生成不重名的工作目录与会话名，写入角色设定

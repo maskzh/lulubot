@@ -5,7 +5,8 @@ import SwiftUI
 /// 底部输入区：全部 `@` 上下文、附件、工具、技能与 Bot 均以原子化微胶囊直接内联在输入框中，零割裂
 struct ChatComposerView: View {
     @Bindable var state: AppState
-    let bot: Bot?
+    /// 对话对象（单聊 Bot 或群聊），草稿、上下文与焦点都按它的会话 id 存
+    let target: ChatTarget?
     let addMenuToggleTrigger: Int
     let onRegionScreenshot: () -> Void
 
@@ -29,8 +30,10 @@ struct ChatComposerView: View {
     /// 所在窗口是否为当前活跃窗口：同一 Bot 的草稿在主窗口与独立窗口间共享，@ 菜单只在活跃窗口弹出
     @Environment(\.controlActiveState) private var controlActiveState
 
+    private var bot: Bot? { target?.bot }
+
     private var currentDraft: ComposerDraft {
-        state.draft(for: bot?.id)
+        state.draft(for: target?.id)
     }
 
     private var draftPlainKey: String {
@@ -44,17 +47,17 @@ struct ChatComposerView: View {
 
     private var filteredMentions: [MentionItem] {
         guard let match = activeMentionMatch else { return [] }
-        return MentionParser.filter(state.buildMentionCatalog(for: bot), query: match.query)
+        return MentionParser.filter(state.buildMentionCatalog(for: target), query: match.query)
     }
 
     private var pendingTask: DispatchTask? {
-        guard let bot else { return nil }
-        return state.tasks(for: bot.id).last(where: { $0.status.isPending })
+        guard let target else { return nil }
+        return state.tasks(for: target.id).last(where: { $0.status.isPending })
     }
 
     private var canSubmit: Bool {
-        guard bot != nil, !state.isDispatching else { return false }
-        return currentDraft.segments.hasContent || state.contextEnvelope(for: bot?.id).hasPayload
+        guard target != nil, !state.isDispatching else { return false }
+        return currentDraft.segments.hasContent || state.contextEnvelope(for: target?.id).hasPayload
     }
 
     var body: some View {
@@ -201,11 +204,11 @@ struct ChatComposerView: View {
         case .screenshot:
             onRegionScreenshot()
         case .chooseFiles:
-            state.chooseFilesToAttach(for: bot?.id)
+            state.chooseFilesToAttach(for: target?.id)
         case .clipboard:
-            state.attachFromClipboard(for: bot?.id, includePlainText: true)
+            state.attachFromClipboard(for: target?.id, includePlainText: true)
         case .selection:
-            state.captureSelectionManually(for: bot?.id)
+            state.captureSelectionManually(for: target?.id)
         }
     }
 
@@ -240,11 +243,11 @@ struct ChatComposerView: View {
             ChatComposerTextView(
                 draft: currentDraft,
                 measuredHeight: $textHeight,
-                placeholder: bot.map { L("发消息给 \($0.name)", "Message \($0.name)") } ?? L("请先新建 Bot", "Create a Bot first"),
-                focusRevision: state.focusRevision(for: bot?.id),
+                placeholder: target.map { L("发消息给 \($0.name)", "Message \($0.name)") } ?? L("请先新建 Bot", "Create a Bot first"),
+                focusRevision: state.focusRevision(for: target?.id),
                 isMentionMenuOpen: activeMentionMatch != nil,
                 onSegmentsChanged: { segments in
-                    state.syncDraftFromEditor(segments, for: bot?.id)
+                    state.syncDraftFromEditor(segments, for: target?.id)
                 },
                 onSubmit: submit,
                 onMentionMoveUp: { shiftMention(-1) },
@@ -253,10 +256,10 @@ struct ChatComposerView: View {
                     if !filteredMentions.isEmpty { applyMention(filteredMentions[clampedMentionIndex]) }
                 },
                 onMentionDismiss: { suppressedMentionKey = draftPlainKey },
-                onPasteMediaFromClipboard: { state.attachFromClipboard(for: bot?.id, includePlainText: false) },
+                onPasteMediaFromClipboard: { state.attachFromClipboard(for: target?.id, includePlainText: false) },
                 onDropFileURLs: { urls in
-                    state.addDroppedURLs(urls, for: bot?.id)
-                    state.bumpFocus(for: bot?.id)
+                    state.addDroppedURLs(urls, for: target?.id)
+                    state.bumpFocus(for: target?.id)
                 }
             )
             .frame(height: displayedTextHeight)
@@ -277,7 +280,9 @@ struct ChatComposerView: View {
     private var sendOrStopButton: some View {
         let size = DS.Control.composerButtonSize
         if !canSubmit, let pendingTask {
-            Button { state.cancelTask(pendingTask) } label: {
+            Button {
+                if let group = target?.group { state.stopConversation(group.id) } else { state.cancelTask(pendingTask) }
+            } label: {
                 Image(systemName: "stop.fill")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.primary)
@@ -326,13 +331,17 @@ struct ChatComposerView: View {
 
     private func applyMention(_ item: MentionItem) {
         mentionSelectedIndex = 0
-        state.insertInlineToken(InlineToken.fromMention(item), replacingActiveQuery: true, for: bot?.id)
-        state.bumpFocus(for: bot?.id)
+        state.insertInlineToken(InlineToken.fromMention(item), replacingActiveQuery: true, for: target?.id)
+        state.bumpFocus(for: target?.id)
     }
 
     private func submit() {
         guard canSubmit else { return }
-        state.dispatchDraft(for: bot)
+        switch target {
+        case .group(let group): state.dispatchGroupDraft(group)
+        case .bot(let bot): state.dispatchDraft(for: bot)
+        case nil: break
+        }
     }
 }
 

@@ -3,11 +3,11 @@ import LuluBotCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 聊天主窗口：左侧常驻 Bot 头像栏（双击打开独立窗口）+ 统一对话区组件
+/// 聊天主窗口：左侧常驻 Bot 与群聊头像栏（双击打开独立窗口）+ 统一对话区组件
 struct QuickEntryView: View {
     @Bindable var state: AppState
     let onDismiss: () -> Void
-    let onOpenBotWindow: (Bot) -> Void
+    let onOpenWindow: (ChatTarget) -> Void
     let onBotDeleted: (String) -> Void
     let onOpenSettings: () -> Void
     let onShowPermissions: () -> Void
@@ -18,6 +18,8 @@ struct QuickEntryView: View {
     nonisolated static let rootCoordinateSpace = "quick-entry-root"
 
     @State private var pendingRailDeleteBot: Bot?
+    @State private var pendingDeleteGroup: BotGroup?
+    @State private var isNewGroupSheetPresented = false
     @State private var isNewBotMenuPresented = false
     @State private var newBotButtonFrame: CGRect = .zero
     @State private var newBotMenuSize: CGSize = .zero
@@ -29,6 +31,12 @@ struct QuickEntryView: View {
     private var installedAgents: [ExternalAgent] {
         state.agents.filter(\.isInstalled)
     }
+
+    /// 至少有 2 个 Bot 才能建群
+    private var canCreateGroup: Bool { state.bots.count >= BotGroup.minMembers }
+
+    /// 新建菜单的行数：各 Agent + 可选的「新建群聊」
+    private var newBotMenuRowCount: Int { installedAgents.count + (canCreateGroup ? 1 : 0) }
 
     var body: some View {
         let _ = state.featureSettings.language
@@ -47,8 +55,9 @@ struct QuickEntryView: View {
                 onToggleNewBotMenu: toggleNewBotMenu,
                 onNewBotButtonHover: { isHoveringNewBotArea = $0 },
                 onNewBotButtonFrameChange: { newBotButtonFrame = $0 },
-                onOpenBotWindow: onOpenBotWindow,
+                onOpenWindow: onOpenWindow,
                 onRequestDelete: { pendingRailDeleteBot = $0 },
+                onRequestDeleteGroup: { pendingDeleteGroup = $0 },
                 onShowShortcuts: { state.shortcutsToggleRevision += 1 },
                 onOpenSettings: onOpenSettings
             )
@@ -56,23 +65,7 @@ struct QuickEntryView: View {
             // 与 macOS 27 系统应用一致：侧栏铺满整高、用系统侧栏材质（浅色 / 深色自动适配），靠底色与内容区区分，不画分隔线
             .background { SidebarMaterial().ignoresSafeArea() }
 
-            BotChatPanelContent(
-                state: state,
-                bot: state.selectedBot,
-                isStandalone: false,
-                isPinned: false,
-                onTogglePin: nil,
-                moreMenuToggleTrigger: state.moreMenuToggleRevision,
-                addMenuToggleTrigger: state.addMenuToggleRevision,
-                shortcutsToggleTrigger: state.shortcutsToggleRevision,
-                botInfoToggleTrigger: state.botInfoToggleRevision,
-                onDismiss: onDismiss,
-                onOpenBotWindow: onOpenBotWindow,
-                onFocusInMainWindow: nil,
-                onBotDeleted: onBotDeleted,
-                onShowPermissions: onShowPermissions,
-                onRegionScreenshot: onRegionScreenshot
-            )
+            detailPane
         }
         .coordinateSpace(name: Self.rootCoordinateSpace)
         .overlay {
@@ -90,7 +83,8 @@ struct QuickEntryView: View {
                         onSelect: { agent in
                             closeNewBotMenu()
                             state.createBot(agent: agent)
-                        }
+                        },
+                        onNewGroup: newGroupAction
                     )
                     .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { newBotMenuSize = $0 }
@@ -137,9 +131,65 @@ struct QuickEntryView: View {
         }
     }
 
+    /// 右侧对话区：Bot 与群聊共用同一套对话面板
+    private var detailPane: some View {
+        BotChatPanelContent(
+            state: state,
+            target: state.selectedTarget,
+            isStandalone: false,
+            isPinned: false,
+            onTogglePin: nil,
+            moreMenuToggleTrigger: state.moreMenuToggleRevision,
+            addMenuToggleTrigger: state.addMenuToggleRevision,
+            shortcutsToggleTrigger: state.shortcutsToggleRevision,
+            botInfoToggleTrigger: state.botInfoToggleRevision,
+            onDismiss: onDismiss,
+            onOpenWindow: onOpenWindow,
+            onFocusInMainWindow: nil,
+            onBotDeleted: onBotDeleted,
+            onShowPermissions: onShowPermissions,
+            onRegionScreenshot: onRegionScreenshot
+        )
+        .sheet(isPresented: $isNewGroupSheetPresented) {
+            NewGroupSheet(
+                bots: state.bots,
+                onCreate: { name, memberIds in
+                    isNewGroupSheetPresented = false
+                    state.createGroup(name: name, memberIds: memberIds)
+                },
+                onCancel: { isNewGroupSheetPresented = false }
+            )
+        }
+        .confirmationDialog(
+            L("删除群聊「\(pendingDeleteGroup?.name ?? "")」？", "Delete group \"\(pendingDeleteGroup?.name ?? "")\"?"),
+            isPresented: Binding(
+                get: { pendingDeleteGroup != nil },
+                set: { if !$0 { pendingDeleteGroup = nil } }
+            ),
+            presenting: pendingDeleteGroup
+        ) { target in
+            Button(L("删除", "Delete"), role: .destructive) {
+                state.deleteGroup(target)
+                pendingDeleteGroup = nil
+            }
+        } message: { _ in
+            Text(L("群聊记录会一并删除，成员 Bot 不受影响。", "The group's messages are deleted too; member Bots are not affected."))
+        }
+    }
+
     private var clampedNewBotIndex: Int {
-        guard !installedAgents.isEmpty else { return 0 }
-        return min(max(newBotSelectedIndex, 0), installedAgents.count - 1)
+        guard newBotMenuRowCount > 0 else { return 0 }
+        return min(max(newBotSelectedIndex, 0), newBotMenuRowCount - 1)
+    }
+
+    private var newGroupAction: (() -> Void)? {
+        guard canCreateGroup else { return nil }
+        return { openNewGroupSheet() }
+    }
+
+    private func openNewGroupSheet() {
+        closeNewBotMenu()
+        isNewGroupSheetPresented = true
     }
 
     private func toggleNewBotMenu() {
@@ -157,7 +207,7 @@ struct QuickEntryView: View {
 
     private func handleNewBotNavigation(_ nav: ListNavigationAction) -> Bool {
         let agents = installedAgents
-        let count = agents.count
+        let count = newBotMenuRowCount
         switch nav {
         case .moveUp:
             if count > 0 { newBotSelectedIndex = (clampedNewBotIndex - 1 + count) % count }
@@ -170,6 +220,8 @@ struct QuickEntryView: View {
                 let chosen = agents[clampedNewBotIndex]
                 closeNewBotMenu()
                 state.createBot(agent: chosen)
+            } else if canCreateGroup, clampedNewBotIndex == agents.count {
+                openNewGroupSheet()
             }
             return true
         case .cancel:
@@ -183,26 +235,27 @@ struct QuickEntryView: View {
 
 // MARK: - Bot 独立窗口
 
-/// 单个 Bot 的独立聊天窗口（无左侧栏，与主窗口复用同一套 BotChatPanelContent 工具栏与更多菜单）
+/// 单个 Bot 或群聊的独立聊天窗口（无左侧栏，与主窗口复用同一套 BotChatPanelContent 工具栏与更多菜单）
 struct BotStandaloneView: View {
+    /// 会话 id（Bot id 或群 id）
     let botId: String
     @Bindable var state: AppState
     let onDismiss: () -> Void
-    let onFocusInMainWindow: (Bot) -> Void
+    let onFocusInMainWindow: (ChatTarget) -> Void
     let onBotDeleted: (String) -> Void
     let onTogglePin: () -> Void
     let onShowPermissions: () -> Void
     let onRegionScreenshot: () -> Void
 
-    private var bot: Bot? {
-        state.bots.first { $0.id == botId }
+    private var target: ChatTarget? {
+        state.target(for: botId)
     }
 
     var body: some View {
         let _ = state.featureSettings.language
         BotChatPanelContent(
             state: state,
-            bot: bot,
+            target: target,
             isStandalone: true,
             isPinned: state.pinnedBotIds.contains(botId),
             onTogglePin: onTogglePin,
@@ -211,7 +264,7 @@ struct BotStandaloneView: View {
             shortcutsToggleTrigger: state.shortcutsToggleByBot[botId] ?? 0,
             botInfoToggleTrigger: 0,
             onDismiss: onDismiss,
-            onOpenBotWindow: nil,
+            onOpenWindow: nil,
             onFocusInMainWindow: onFocusInMainWindow,
             onBotDeleted: onBotDeleted,
             onShowPermissions: onShowPermissions,
@@ -225,7 +278,7 @@ struct BotStandaloneView: View {
 
 private struct BotChatPanelContent: View {
     @Bindable var state: AppState
-    let bot: Bot?
+    let target: ChatTarget?
     let isStandalone: Bool
     let isPinned: Bool
     let onTogglePin: (() -> Void)?
@@ -234,8 +287,8 @@ private struct BotChatPanelContent: View {
     let shortcutsToggleTrigger: Int
     let botInfoToggleTrigger: Int
     let onDismiss: () -> Void
-    let onOpenBotWindow: ((Bot) -> Void)?
-    let onFocusInMainWindow: ((Bot) -> Void)?
+    let onOpenWindow: ((ChatTarget) -> Void)?
+    let onFocusInMainWindow: ((ChatTarget) -> Void)?
     let onBotDeleted: (String) -> Void
     let onShowPermissions: () -> Void
     let onRegionScreenshot: () -> Void
@@ -246,7 +299,8 @@ private struct BotChatPanelContent: View {
     @State private var isShortcutsPresented = false
     @State private var isHoveringMoreArea = false
     @State private var pendingDeleteBot: Bot?
-    /// 主窗口最近访问的 Bot LRU 列表（最多保活 6 个：切换 Bot 零重建、自然保留各自滚动位置；且每个 Bot 仅观察自己的 BotConversationModel，隐藏项零陪跑重算）
+    @State private var pendingDeleteGroup: BotGroup?
+    /// 主窗口最近访问的会话 LRU 列表（Bot 与群聊共用，最多保活 6 个：切换零重建、自然保留各自滚动位置；且每个会话仅观察自己的 BotConversationModel，隐藏项零陪跑重算）
     private static let maxMountedBots = 6
     /// 隐藏保活 Bot 的水平移出距离：SwiftUI List 底层 NSScrollView 会忽略 allowsHitTesting(false) 与 zIndex，移出视口外可彻底避免拦截滚轮事件
     private static let offscreenHideOffset: CGFloat = 100_000
@@ -271,16 +325,16 @@ private struct BotChatPanelContent: View {
             }
             // 主窗口与独立窗口完全一致：向下右对齐的原生 Liquid Glass 更多菜单（⌘K）
             .overlay(alignment: .topTrailing) {
-                if isMoreMenuPresented, let targetBot = bot {
+                if isMoreMenuPresented, let target {
                     QuickCommandMenuPopover(
                         state: state,
-                        targetBot: targetBot,
+                        target: target,
                         isStandalone: isStandalone,
                         isHoveringAnchorArea: { isHoveringMoreArea },
                         onClose: { isMoreMenuPresented = false },
-                        onOpenBotWindow: { target in
+                        onOpenWindow: { target in
                             isMoreMenuPresented = false
-                            onOpenBotWindow?(target)
+                            onOpenWindow?(target)
                         },
                         onFocusInMainWindow: { target in
                             isMoreMenuPresented = false
@@ -288,7 +342,10 @@ private struct BotChatPanelContent: View {
                         },
                         onRequestDelete: { target in
                             isMoreMenuPresented = false
-                            pendingDeleteBot = target
+                            switch target {
+                            case .bot(let bot): pendingDeleteBot = bot
+                            case .group(let group): pendingDeleteGroup = group
+                            }
                         }
                     )
                     .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
@@ -301,7 +358,7 @@ private struct BotChatPanelContent: View {
             }
             .animation(DS.Motion.resolve(DS.Motion.quick, reduceMotion: reduceMotion), value: isMoreMenuPresented)
             .onDrop(of: [.fileURL, .url, .image], isTargeted: $isDropTargeted) { providers in
-                handleFileDrop(providers: providers, state: state, botId: bot?.id)
+                handleFileDrop(providers: providers, state: state, botId: target?.id)
             }
             .onChange(of: moreMenuToggleTrigger) { _, _ in
                 isMoreMenuPresented.toggle()
@@ -337,20 +394,46 @@ private struct BotChatPanelContent: View {
             } message: { _ in
                 Text(L("只会移除 \(L10n.appName) 中的记录，工作目录仍保留在磁盘上。", "Only removes the Bot from \(L10n.appName); its workspace stays on disk."))
             }
+            .confirmationDialog(
+                L("删除群聊「\(pendingDeleteGroup?.name ?? "")」？", "Delete group \"\(pendingDeleteGroup?.name ?? "")\"?"),
+                isPresented: Binding(
+                    get: { pendingDeleteGroup != nil },
+                    set: { if !$0 { pendingDeleteGroup = nil } }
+                ),
+                presenting: pendingDeleteGroup
+            ) { group in
+                Button(L("删除", "Delete"), role: .destructive) {
+                    state.deleteGroup(group)
+                    onBotDeleted(group.id)
+                    pendingDeleteGroup = nil
+                }
+            } message: { _ in
+                Text(L("群聊记录会一并删除，成员 Bot 不受影响。", "The group's messages are deleted too; member Bots are not affected."))
+            }
             .task { await state.refreshBotStates() }
+    }
+
+    /// 所有可保活的会话（Bot 在前，群聊在后）
+    private var allTargets: [ChatTarget] {
+        state.bots.map(ChatTarget.bot) + state.groups.map(ChatTarget.group)
+    }
+
+    /// 需要用户处理授权 / 提问的 Bot（群聊取第一个有待处理事项的成员）
+    private func interactionBot(for target: ChatTarget) -> Bot? {
+        state.members(of: target).first { BotInteractionDock.isNeeded(state: state, bot: $0) }
     }
 
     @ViewBuilder
     private var conversationBody: some View {
-        if let bot {
+        if let target {
             Group {
                 if isStandalone {
-                    ChatTranscriptView(state: state, bot: bot)
+                    ChatTranscriptView(state: state, target: target)
                 } else {
                     ZStack {
-                        ForEach(state.bots.filter { mountedBotOrder.contains($0.id) || $0.id == bot.id }) { mountedBot in
-                            let isActive = mountedBot.id == bot.id
-                            ChatTranscriptView(state: state, bot: mountedBot)
+                        ForEach(allTargets.filter { mountedBotOrder.contains($0.id) || $0.id == target.id }) { mounted in
+                            let isActive = mounted.id == target.id
+                            ChatTranscriptView(state: state, target: mounted)
                                 .opacity(isActive ? 1 : 0)
                                 .offset(x: isActive ? 0 : Self.offscreenHideOffset)
                                 .allowsHitTesting(isActive)
@@ -358,9 +441,9 @@ private struct BotChatPanelContent: View {
                                 .zIndex(isActive ? 1 : 0)
                         }
                     }
-                    .onAppear { touchMountedBot(bot.id) }
-                    .onChange(of: bot.id) { _, newId in touchMountedBot(newId) }
-                    .onChange(of: state.bots.map(\.id)) { _, liveIds in
+                    .onAppear { touchMountedBot(target.id) }
+                    .onChange(of: target.id) { _, newId in touchMountedBot(newId) }
+                    .onChange(of: allTargets.map(\.id)) { _, liveIds in
                         let liveSet = Set(liveIds)
                         mountedBotOrder.removeAll { !liveSet.contains($0) }
                     }
@@ -371,26 +454,27 @@ private struct BotChatPanelContent: View {
             .scrollEdgeEffectStyle(.soft, for: .all)
             .safeAreaBar(edge: .bottom, spacing: 0) {
                 // 授权 / 提问时以浮动面板覆盖输入框，处理完成前不能继续输入（草稿保存在 AppState，收起后原样恢复）
+                let pendingBot = interactionBot(for: target)
                 Group {
-                    if BotInteractionDock.isNeeded(state: state, bot: bot) {
-                        BotInteractionDock(state: state, bot: bot)
+                    if let pendingBot {
+                        BotInteractionDock(state: state, bot: pendingBot)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         ChatComposerView(
                             state: state,
-                            bot: bot,
+                            target: target,
                             addMenuToggleTrigger: addMenuToggleTrigger,
                             onRegionScreenshot: onRegionScreenshot
                         )
                         .transition(.opacity)
                     }
                 }
-                .animation(DS.Motion.standard, value: BotInteractionDock.isNeeded(state: state, bot: bot))
+                .animation(DS.Motion.standard, value: pendingBot?.id)
             }
-            .navigationTitle(bot.name)
+            .navigationTitle(target.name)
         } else {
             ContentUnavailableView(
-                isStandalone ? L("Bot 已不存在", "Bot No Longer Exists") : L("没有 Bot", "No Bots"),
+                isStandalone ? L("对话已不存在", "Conversation No Longer Exists") : L("没有 Bot", "No Bots"),
                 systemImage: isStandalone ? "person.slash" : "person.2"
             )
             .navigationTitle(L10n.appName)
@@ -401,14 +485,25 @@ private struct BotChatPanelContent: View {
     private var floatingTopBar: some View {
         GlassEffectContainer(spacing: DS.Spacing.md) {
             ZStack {
-                if let bot {
+                if let target {
                     Button { isBotInfoPresented.toggle() } label: {
-                        BotSessionHeader(
-                            bot: bot,
-                            status: state.status(of: bot),
-                            agentName: state.agent(for: bot)?.name,
-                            activeSubagentCount: state.subagents(for: bot).count
-                        )
+                        Group {
+                            switch target {
+                            case .bot(let bot):
+                                BotSessionHeader(
+                                    bot: bot,
+                                    status: state.status(of: bot),
+                                    agentName: state.agent(for: bot)?.name,
+                                    activeSubagentCount: state.subagents(for: bot).count
+                                )
+                            case .group(let group):
+                                GroupSessionHeader(
+                                    group: group,
+                                    members: state.members(of: target),
+                                    busyCount: state.busyMembers(of: group).count
+                                )
+                            }
+                        }
                         .padding(.leading, DS.Spacing.sm)
                         .padding(.trailing, DS.Spacing.lg)
                         .frame(height: WindowLayout.controlHeight)
@@ -421,18 +516,23 @@ private struct BotChatPanelContent: View {
                         attachmentAnchor: .rect(.bounds),
                         arrowEdge: .bottom
                     ) {
-                        BotInfoPopover(botId: bot.id, state: state)
+                        switch target {
+                        case .bot(let bot): BotInfoPopover(botId: bot.id, state: state)
+                        case .group(let group): GroupInfoPopover(groupId: group.id, state: state)
+                        }
                     }
                     .contextMenu {
-                        if let onOpenBotWindow {
-                            Button(L("在新窗口中打开", "Open in New Window"), systemImage: "macwindow.badge.plus") { onOpenBotWindow(bot) }
+                        if let onOpenWindow {
+                            Button(L("在新窗口中打开", "Open in New Window"), systemImage: "macwindow.badge.plus") { onOpenWindow(target) }
                         }
                         if let onFocusInMainWindow {
-                            Button(L("在主窗口中打开", "Open in Main Window"), systemImage: "macwindow") { onFocusInMainWindow(bot) }
+                            Button(L("在主窗口中打开", "Open in Main Window"), systemImage: "macwindow") { onFocusInMainWindow(target) }
                         }
-                        Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                        if state.isRexInstalled {
-                            Button(L("在 Rex 中打开会话", "Open Session in Rex"), systemImage: "apple.terminal.on.rectangle") { state.openInRex(for: bot) }
+                        if let bot = target.bot {
+                            Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
+                            if state.isRexInstalled {
+                                Button(L("在 Rex 中打开会话", "Open Session in Rex"), systemImage: "apple.terminal.on.rectangle") { state.openInRex(for: bot) }
+                            }
                         }
                     }
                 }

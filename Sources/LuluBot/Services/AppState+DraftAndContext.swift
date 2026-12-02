@@ -207,6 +207,17 @@ extension AppState {
 
     // MARK: - `@` 能力目录与桌面上下文采集
 
+    /// 群聊的 @ 菜单只列 Bot 与上下文（技能、工具属于单个 Bot，群里不提供）；@ 群外 Bot 即拉它进群
+    func buildMentionCatalog(for target: ChatTarget?) -> [MentionItem] {
+        guard case .group = target else { return buildMentionCatalog(for: target?.bot) }
+        return MentionParser.buildCatalog(
+            settings: featureSettings,
+            skills: [],
+            extraTools: [],
+            bots: bots.map { ($0.name, $0.summary) }
+        )
+    }
+
     func buildMentionCatalog(for targetBot: Bot? = nil) -> [MentionItem] {
         let activeBot = targetBot ?? selectedBot
         let skills = activeBot.flatMap { cachedSkillsByBot[$0.id] }

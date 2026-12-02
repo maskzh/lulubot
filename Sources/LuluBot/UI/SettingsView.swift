@@ -495,7 +495,7 @@ private struct ExternalAgentSection: View {
                     .foregroundStyle(agent.isInstalled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.orange))
             }
         } footer: {
-            Text(L("命令中的 {bot_id} 会替换为 Bot 会话 ID；命令在你的登录 shell 中运行，可使用 alias 与函数。", "{bot_id} is replaced with the Bot session ID; commands run in your login shell, so aliases and functions work."))
+            Text(resumeNote + L("命令在你的登录 shell 中运行，可使用 alias 与函数。", "Commands run in your login shell, so aliases and functions work."))
         }
         .onAppear(perform: load)
         .onChange(of: agent) { load() }
@@ -504,6 +504,21 @@ private struct ExternalAgentSection: View {
             version = await Task.detached { agent.installedVersion() }.value
         }
         .onDisappear(perform: save)
+    }
+
+    /// 按接入方式说明会话如何定位与恢复（单聊与各群聊各是一个会话）
+    private var resumeNote: String {
+        switch agent.integration {
+        case .claudeCode:
+            return L("{bot_id} 会替换为会话 ID（单聊与各群聊各一个），启动与恢复都按它定位会话。",
+                     "{bot_id} is replaced with the session ID (one for the direct chat and one per group); launch and resume both use it. ")
+        case .codex:
+            return L("恢复命令里的 --last 会换成该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时沿用 --last。",
+                     "--last in the resume command is replaced with the recorded session ID, so direct and group chats each resume their own; until one is recorded, --last is used. ")
+        case .agy:
+            return L("恢复命令里的 --continue / -c 会换成 --conversation 加该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时沿用 --continue。",
+                     "--continue / -c in the resume command is replaced with --conversation and the recorded session ID, so direct and group chats each resume their own; until one is recorded, --continue is used. ")
+        }
     }
 
     private func load() {

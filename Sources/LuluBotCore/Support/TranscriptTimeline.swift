@@ -74,9 +74,11 @@ public enum TranscriptEntry: Identifiable, Equatable, Sendable {
                 raw.append(.reset(task))
                 continue
             }
-            // Bot 主动消息没有用户消息，只显示它的正文
-            if !task.isProactive { raw.append(.user(task)) }
-            raw += task.followUps.map { .followUp(task, $0) }
+            // Bot 主动消息与群成员任务没有用户消息，只显示它的正文
+            if !task.isProactive && !task.isGroupMemberTask {
+                raw.append(.user(task))
+                raw += task.followUps.map { .followUp(task, $0) }
+            }
             if task.status == .failed || task.status == .cancelled {
                 raw.append(.notice(task))
             }
@@ -94,7 +96,7 @@ public enum TranscriptEntry: Identifiable, Equatable, Sendable {
 
         return sorted.enumerated().map { index, entry in
             let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
-            guard previousTaskId != entry.task.id, !entry.task.isProactive,
+            guard previousTaskId != entry.task.id, !entry.task.isProactive, !entry.task.isGroupMemberTask,
                   case .reply(let task, let reply, _, let postIndex) = entry else { return entry }
             return .reply(task, reply, quote: quoteSnippet(task.userFacingPrompt), postIndex: postIndex)
         }
@@ -253,7 +255,7 @@ public enum TranscriptJumpResolver {
         }
         switch target {
         case .userMessage:
-            return !task.isProactive
+            return !task.isProactive && !task.isGroupMemberTask
         case .reply:
             return task.reply != nil && task.fromBotId == nil
         }

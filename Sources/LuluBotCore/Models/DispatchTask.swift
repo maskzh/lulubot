@@ -95,6 +95,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var senderBotId: String?
     /// 消息由外部 IM 渠道（如飞书）发来时的来源信息（完成后回复自动回传该 IM 会话）
     public var imSource: IMMessageSource?
+    /// 群聊投递的任务所属群 id（reply 写进群里；本轮结束没有 reply 视为不发言）
+    public var groupId: String?
     public let inboxDirPath: String
     public let createdAt: Date
     public var completedAt: Date?
@@ -114,7 +116,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var errorMessage: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, imSource, inboxDirPath, createdAt, completedAt
+        case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, imSource, groupId, inboxDirPath, createdAt, completedAt
         case status, followUps, reply, postReplies, isProactive, steps, awaitTurnAfter, replyReminded, errorMessage
     }
 
@@ -128,6 +130,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         fromBotId: String? = nil,
         senderBotId: String? = nil,
         imSource: IMMessageSource? = nil,
+        groupId: String? = nil,
         inboxDirPath: String,
         createdAt: Date = Date(),
         completedAt: Date? = nil,
@@ -150,6 +153,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.fromBotId = fromBotId
         self.senderBotId = senderBotId
         self.imSource = imSource
+        self.groupId = groupId
         self.inboxDirPath = inboxDirPath
         self.createdAt = createdAt
         self.completedAt = completedAt
@@ -265,6 +269,7 @@ extension DispatchTask {
             fromBotId: try c.decodeIfPresent(String.self, forKey: .fromBotId),
             senderBotId: try c.decodeIfPresent(String.self, forKey: .senderBotId),
             imSource: try c.decodeIfPresent(IMMessageSource.self, forKey: .imSource),
+            groupId: try c.decodeIfPresent(String.self, forKey: .groupId),
             inboxDirPath: try c.decode(String.self, forKey: .inboxDirPath),
             createdAt: try c.decode(Date.self, forKey: .createdAt),
             completedAt: try c.decodeIfPresent(Date.self, forKey: .completedAt),
