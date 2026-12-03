@@ -297,8 +297,8 @@ extension AppState {
             forwardReplyIfNeeded(updated)
             forwardReplyToIMIfNeeded(updated)
         }
-        // Bot 间协作中转的内部回复不重复打扰用户，仅直接面向用户的回复触发通知（群聊点开通知直达该群）
-        if updated.fromBotId == nil,
+        // 仅桌面端直接面向用户的回复触发通知（群聊点开通知直达该群）
+        if updated.notifiesReply,
            let summary = updated.reply?.text,
            let bot = bots.first(where: { $0.id == updated.botId }) {
             notifications.notify(.reply(summary: summary), bot: bot, conversationId: updated.groupId)

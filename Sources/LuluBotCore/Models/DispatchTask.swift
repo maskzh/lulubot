@@ -298,3 +298,11 @@ extension Array where Element == DispatchTask {
         return true
     }
 }
+
+extension DispatchTask {
+    /// 回复是否发应用通知：Bot 间协作的内部回复、飞书等 IM 消息的回复（已在 IM 里回给对方）都不通知
+    public var notifiesReply: Bool {
+        fromBotId == nil && imSource == nil
+    }
+}
+

@@ -140,6 +140,16 @@ struct SettingsView: View {
                         Text(size.displayName).tag(size)
                     }
                 }
+                Picker(L("通知跳转到", "Open Notifications In"), selection: Binding(
+                    get: { state.featureSettings.notificationOpensIn },
+                    set: { target in
+                        var updated = state.featureSettings
+                        updated.notificationOpensIn = target
+                        state.updateFeatureSettings(updated)
+                    }
+                )) {
+                    ForEach(NotificationOpenTarget.allCases) { Text($0.displayName).tag($0) }
+                }
                 LaunchAtLoginRow(systemService: state.systemService)
                 LabeledContent {
                     HotKeyRecorder(state: state)

@@ -68,6 +68,23 @@ public enum ChatFontSize: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 }
 
+/// 点开应用通知时打开的窗口
+public enum NotificationOpenTarget: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// 主窗口（该对话的独立窗口已打开时聚焦独立窗口）
+    case mainWindow
+    /// 该 Bot / 群聊的独立窗口
+    case standaloneWindow
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .mainWindow: return L("主窗口", "Main Window")
+        case .standaloneWindow: return L("独立窗口", "Standalone Window")
+        }
+    }
+}
+
 /// 用户功能开关与唤起快捷键（features.json；缺失的字段取默认值）
 public struct FeatureSettings: Codable, Equatable, Sendable {
     public var enableSelectionCapture: Bool
@@ -92,6 +109,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var language: AppLanguage
     /// 对话正文字号（主窗口与 Bot 独立窗口同步生效）
     public var chatFontSize: ChatFontSize
+    /// 点开应用通知时打开的窗口
+    public var notificationOpensIn: NotificationOpenTarget
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -106,7 +125,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         quickEntryHotKey: HotKeyCombo? = nil,
         disableQuickEntryHotKey: Bool = false,
         language: AppLanguage = .system,
-        chatFontSize: ChatFontSize = .medium
+        chatFontSize: ChatFontSize = .medium,
+        notificationOpensIn: NotificationOpenTarget = .mainWindow
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableClipboardFallback = enableClipboardFallback
@@ -121,6 +141,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.disableQuickEntryHotKey = disableQuickEntryHotKey
         self.language = language
         self.chatFontSize = chatFontSize
+        self.notificationOpensIn = notificationOpensIn
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,6 +159,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         disableQuickEntryHotKey = try c.decodeIfPresent(Bool.self, forKey: .disableQuickEntryHotKey) ?? false
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         chatFontSize = try c.decodeIfPresent(ChatFontSize.self, forKey: .chatFontSize) ?? .medium
+        notificationOpensIn = try c.decodeIfPresent(NotificationOpenTarget.self, forKey: .notificationOpensIn) ?? .mainWindow
     }
 }
 

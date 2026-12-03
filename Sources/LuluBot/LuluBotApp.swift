@@ -66,11 +66,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if self.chatPanel?.isKeyWindow == true && self.appState.selectedTarget?.id == botId { return true }
             return false
         }
-        // 点击系统通知：若该 Bot 独立窗口已打开则聚焦独立窗口，否则在主窗口直达该 Bot 对话
+        // 点击系统通知：按设置打开独立窗口；设为主窗口时，该对话的独立窗口已打开则聚焦它，否则在主窗口直达该对话
         appState.notifications.onOpenBotFromNotification = { [weak self] botId in
             guard let self else { return }
             self.appState.notifications.clearNotifications(for: botId)
-            if self.botPanels[botId]?.isVisible == true, self.appState.target(for: botId) != nil {
+            let prefersStandalone = self.appState.featureSettings.notificationOpensIn == .standaloneWindow
+            if self.appState.target(for: botId) != nil, prefersStandalone || self.botPanels[botId]?.isVisible == true {
                 self.openWindow(for: botId)
             } else {
                 self.appState.focusConversation(for: botId)
