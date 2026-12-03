@@ -26,6 +26,8 @@ struct ChatComposerView: View {
     @State private var addMenuMonitor = PopoverEventMonitor()
     @State private var mentionSelectedIndex = 0
     @State private var suppressedMentionKey: String?
+    /// 输入框是否持有焦点：失焦时 `@` 菜单收起
+    @State private var isTextFocused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 所在窗口是否为当前活跃窗口：同一 Bot 的草稿在主窗口与独立窗口间共享，@ 菜单只在活跃窗口弹出
     @Environment(\.controlActiveState) private var controlActiveState
@@ -41,7 +43,7 @@ struct ChatComposerView: View {
     }
 
     private var activeMentionMatch: (range: Range<String.Index>, query: String)? {
-        guard controlActiveState == .key, suppressedMentionKey != draftPlainKey else { return nil }
+        guard controlActiveState == .key, isTextFocused, suppressedMentionKey != draftPlainKey else { return nil }
         return currentDraft.activeMentionQuery
     }
 
@@ -260,7 +262,8 @@ struct ChatComposerView: View {
                 onDropFileURLs: { urls in
                     state.addDroppedURLs(urls, for: target?.id)
                     state.bumpFocus(for: target?.id)
-                }
+                },
+                onFocusChanged: { isTextFocused = $0 }
             )
             .frame(height: displayedTextHeight)
             .padding(.vertical, verticalPadding)

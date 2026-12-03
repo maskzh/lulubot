@@ -22,6 +22,7 @@ struct ChatComposerTextView: NSViewRepresentable {
     let onMentionDismiss: () -> Void
     let onPasteMediaFromClipboard: () -> Bool
     let onDropFileURLs: ([URL]) -> Void
+    let onFocusChanged: (Bool) -> Void
 
     /// 最多显示约 7 行，超出后滚动
     private static let maxHeight: CGFloat = 148
@@ -265,6 +266,19 @@ final class ComposerNSTextView: NSTextView {
     /// 禁用 NSTextView 内置的 Quick Look 接管（其默认只认 fileWrapper，会抢走响应链导致 0 项），统一交由 FloatingPanel -> QuickLookPresenter 处理
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
         false
+    }
+
+    /// 焦点变化回报给 SwiftUI：失焦时收起 `@` 菜单，重新聚焦再弹出
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { coordinator?.parent.onFocusChanged(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { coordinator?.parent.onFocusChanged(false) }
+        return resigned
     }
 
     /// IME 组字（marked text）变化时同步重算高度：拼音换行到第二行时输入框即时增高，不把组字当正式内容
