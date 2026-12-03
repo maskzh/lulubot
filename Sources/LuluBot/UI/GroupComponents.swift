@@ -221,7 +221,6 @@ struct GroupTypingRow: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: GroupBubbleStyle.avatarSpacing) {
             BotAvatar(bot: bot, size: Self.avatarSize, overflows: false)
-                .padding(.leading, -GroupBubbleStyle.avatarPull)
             HStack(spacing: DS.Spacing.xs) {
                 ForEach(0..<3, id: \.self) { index in
                     BreathingDot(
@@ -398,7 +397,6 @@ struct GroupReplyBubble<Content: View>: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: GroupBubbleStyle.avatarSpacing) {
             BotAvatar(bot: bot, size: GroupBubbleStyle.avatarSize, overflows: false)
-                .padding(.leading, -GroupBubbleStyle.avatarPull)
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                 Text(bot.name)
                     .font(.caption.weight(.semibold))
@@ -423,10 +421,8 @@ enum GroupBubbleStyle {
     static let avatarSize: CGFloat = 28
     /// 头像与气泡的间距
     static let avatarSpacing: CGFloat = DS.Spacing.sm
-    /// 头像向左伸进行首留白的距离（行首留白是给正文对齐的，头像不需要那么大的边距）
-    static let avatarPull: CGFloat = DS.Spacing.sm
-    /// 气泡（及其下方操作栏）相对行首的缩进：头像 + 间距 - 左伸
-    static let contentIndent: CGFloat = avatarSize + avatarSpacing - avatarPull
+    /// 气泡（及其下方操作栏）相对行首的缩进：头像 + 间距
+    static let contentIndent: CGFloat = avatarSize + avatarSpacing
 }
 
 /// 群发言里「@Bot 名」的高亮：主题色文字 + 浅主题色底，与输入框里的 Bot 标签同一套颜色

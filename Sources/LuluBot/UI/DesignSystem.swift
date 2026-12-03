@@ -54,8 +54,10 @@ enum WindowLayout {
     static let topMenuOffset: CGFloat = edgeVerticalInset + controlHeight + popoverSpacing
     /// 对话阅读区与输入框统一的最大宽度
     static let maxContentWidth: CGFloat = 720
-    /// 聊天记录内容区水平内边距
-    static let transcriptHorizontalPadding: CGFloat = 20
+    /// macOS List 自带的行左右边距（listRowInsets 清零后仍保留）
+    static let listRowHorizontalInset: CGFloat = 8
+    /// 聊天记录内容区水平内边距：加上 List 自带边距后与输入框外缘相同，消息左右边缘对齐输入框
+    static let transcriptHorizontalPadding: CGFloat = edgeHorizontalInset - listRowHorizontalInset
     /// 左侧常驻头像栏宽度（macOS 27 unified 红绿灯左缘 20pt、宽 59pt，20 + 59 + 20 = 99pt 严格左右对称）
     static let railWidth: CGFloat = 99
     /// 左侧常驻头像直径（含 4pt 选中圈外径 58pt，左右各留 20.5pt 与红绿灯边距对齐）
