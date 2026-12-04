@@ -174,6 +174,8 @@ struct BotInfoPopover: View {
             // IM 渠道（默认只读一行，按需展开配置）
             BotIMSectionView(bot: bot, state: state)
 
+            BotScheduleSectionView(bot: bot, state: state)
+
             let activeSubagents = state.subagents(for: bot)
             if !activeSubagents.isEmpty {
                 Divider()
@@ -229,8 +231,6 @@ struct BotInfoPopover: View {
                     }
                 }
             }
-
-            BotScheduleSectionView(bot: bot, state: state)
 
             let visibleSharedSkills = state.sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) }
             if !visibleSharedSkills.isEmpty {

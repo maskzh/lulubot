@@ -317,7 +317,7 @@ struct NewBotAgentPopover: View {
 
 // MARK: - 顶部当前 Bot 信息胶囊
 
-/// 工具栏居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 活跃子 Agent / 已启用定时任务计数
+/// 工具栏居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 已启用定时任务 / 活跃子 Agent 计数
 struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
@@ -338,11 +338,11 @@ struct BotSessionHeader: View {
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
                 .fixedSize()
-            if activeSubagentCount > 0 {
+            if enabledScheduleCount > 0 {
                 HStack(spacing: 3) {
-                    Image(systemName: "cpu")
+                    Image(systemName: "clock.fill")
                         .font(.caption2.weight(.semibold))
-                    Text("\(activeSubagentCount)")
+                    Text("\(enabledScheduleCount)")
                         .font(.caption2.weight(.semibold).monospacedDigit())
                 }
                 .foregroundStyle(BrandTheme.accent)
@@ -350,11 +350,11 @@ struct BotSessionHeader: View {
                 .padding(.vertical, 2)
                 .background(BrandTheme.subtleTintFill, in: Capsule())
             }
-            if enabledScheduleCount > 0 {
+            if activeSubagentCount > 0 {
                 HStack(spacing: 3) {
-                    Image(systemName: "clock.fill")
+                    Image(systemName: "cpu")
                         .font(.caption2.weight(.semibold))
-                    Text("\(enabledScheduleCount)")
+                    Text("\(activeSubagentCount)")
                         .font(.caption2.weight(.semibold).monospacedDigit())
                 }
                 .foregroundStyle(BrandTheme.accent)
@@ -369,11 +369,11 @@ struct BotSessionHeader: View {
 
     private var helpText: String {
         var parts = [agentName, statusText].compactMap { $0 }
-        if activeSubagentCount > 0 {
-            parts.append(L("\(activeSubagentCount) 个子 Agent 运行中", "\(activeSubagentCount) active subagents"))
-        }
         if enabledScheduleCount > 0 {
             parts.append(L("\(enabledScheduleCount) 个定时任务已启用", "\(enabledScheduleCount) scheduled tasks enabled"))
+        }
+        if activeSubagentCount > 0 {
+            parts.append(L("\(activeSubagentCount) 个子 Agent 运行中", "\(activeSubagentCount) active subagents"))
         }
         return parts.joined(separator: " · ")
     }

@@ -8,6 +8,8 @@ struct BotScheduleSectionView: View {
 
     /// 状态圆点直径（与子 Agent 行状态点一致）
     private static let statusDotSize: CGFloat = 7
+    /// 行尾操作图标按钮热区边长（与 SubagentActivityView 按钮一致）
+    private static let actionButtonSize: CGFloat = 22
 
     var body: some View {
         let items = state.schedules(for: bot)
@@ -26,79 +28,76 @@ struct BotScheduleSectionView: View {
     }
 
     private func scheduleRow(_ schedule: BotSchedule) -> some View {
-        HStack(alignment: .top, spacing: DS.Spacing.md) {
+        HStack(spacing: DS.Spacing.md) {
             Circle()
                 .fill(statusDotColor(for: schedule))
                 .frame(width: Self.statusDotSize, height: Self.statusDotSize)
-                .padding(.top, 5)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(schedule.name)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(schedule.enabled ? .primary : .secondary)
                     .lineLimit(1)
 
-                HStack(spacing: DS.Spacing.xs) {
-                    Text(ruleLabel(for: schedule))
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Text("·")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                    Text(nextFireLabel(for: schedule))
-                        .font(.caption2)
-                        .foregroundStyle(schedule.enabled ? .secondary : .tertiary)
-                        .lineLimit(1)
-                }
+                Text(ruleLabel(for: schedule))
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
 
-                if let meta = runMetaLabel(for: schedule) {
-                    Text(meta.text)
-                        .font(.caption2)
-                        .foregroundStyle(meta.isError ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
-                        .lineLimit(1)
-                        .help(meta.help ?? meta.text)
-                }
+                let meta = runMetaLabel(for: schedule)
+                Text(meta.text)
+                    .font(.caption2)
+                    .foregroundStyle(meta.isError ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                    .lineLimit(1)
+                    .help(meta.help ?? meta.text)
             }
 
             Spacer(minLength: DS.Spacing.xs)
 
-            HStack(spacing: DS.Spacing.xs) {
-                Button {
+            HStack(spacing: DS.Spacing.sm) {
+                actionButton(
+                    systemName: schedule.enabled ? "pause.circle" : "play.circle",
+                    accessibilityLabel: schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"),
+                    help: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")
+                ) {
                     state.toggleScheduleEnabled(schedule)
-                } label: {
-                    Image(systemName: schedule.enabled ? "pause.circle" : "play.circle")
-                        .font(.subheadline)
                 }
-                .buttonStyle(.borderless)
-                .hoverTextButton()
-                .accessibilityLabel(schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"))
-                .help(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable"))
 
-                Button {
+                actionButton(
+                    systemName: "bolt",
+                    accessibilityLabel: L("立即执行", "Run Now"),
+                    help: L("立即执行", "Run Now")
+                ) {
                     state.runScheduleNow(schedule)
-                } label: {
-                    Image(systemName: "bolt")
-                        .font(.subheadline)
                 }
-                .buttonStyle(.borderless)
-                .hoverTextButton()
-                .accessibilityLabel(L("立即执行", "Run Now"))
-                .help(L("立即执行", "Run Now"))
 
-                Button {
+                actionButton(
+                    systemName: "trash",
+                    accessibilityLabel: L("删除定时任务", "Delete Schedule"),
+                    help: L("删除", "Delete")
+                ) {
                     state.deleteSchedule(schedule)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.subheadline)
                 }
-                .buttonStyle(.borderless)
-                .hoverTextButton()
-                .accessibilityLabel(L("删除定时任务", "Delete Schedule"))
-                .help(L("删除", "Delete"))
             }
-            .padding(.top, 1)
         }
+    }
+
+    private func actionButton(
+        systemName: String,
+        accessibilityLabel: String,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.subheadline)
+                .frame(width: Self.actionButtonSize, height: Self.actionButtonSize)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .hoverIconButton()
+        .accessibilityLabel(accessibilityLabel)
+        .help(help)
     }
 
     private func statusDotColor(for schedule: BotSchedule) -> Color {
@@ -123,8 +122,11 @@ struct BotScheduleSectionView: View {
         return L("下次 ", "Next ") + shortTime(next)
     }
 
-    private func runMetaLabel(for schedule: BotSchedule) -> (text: String, isError: Bool, help: String?)? {
+    private func runMetaLabel(for schedule: BotSchedule) -> (text: String, isError: Bool, help: String?) {
         var parts: [String] = []
+        var isError = false
+        var errorHelp: String?
+
         if schedule.fireCount > 0 || schedule.maxRuns != nil {
             if let maxRuns = schedule.maxRuns {
                 parts.append(L("已执行 \(schedule.fireCount)/\(maxRuns) 次", "\(schedule.fireCount)/\(maxRuns) runs"))
@@ -136,13 +138,14 @@ struct BotScheduleSectionView: View {
             switch schedule.lastStatus {
             case .failed(let message):
                 parts.append(L("上次失败 \(shortTime(lastFiredAt))", "Failed \(shortTime(lastFiredAt))"))
-                return (parts.joined(separator: " · "), true, message)
+                isError = true
+                errorHelp = message
             case .triggered, nil:
                 parts.append(L("上次 \(shortTime(lastFiredAt))", "Last \(shortTime(lastFiredAt))"))
             }
         }
-        guard !parts.isEmpty else { return nil }
-        return (parts.joined(separator: " · "), false, nil)
+        parts.append(nextFireLabel(for: schedule))
+        return (parts.joined(separator: " · "), isError, errorHelp)
     }
 
     private func shortTime(_ date: Date) -> String {
