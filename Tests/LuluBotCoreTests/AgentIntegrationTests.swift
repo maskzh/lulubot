@@ -479,7 +479,7 @@ struct AgentIntegrationTests {
             botId: botId
         )
         #expect(mcpOut.activity?.kind == .preparingReply)
-        // post 调用归一为 detail「post」，App 据此（internalToolNames）不计入过程折叠
+        // post 调用归一为 detail「post」
         for payload in [
             #"{"hook_event_name":"PreToolUse","tool_name":"mcp__lulubot__post","tool_input":{}}"#,
             #"{"hookEventName":"PreToolUse","toolCall":{"name":"call_mcp_tool","args":{"ToolName":"post"}}}"#,

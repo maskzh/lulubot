@@ -1,20 +1,10 @@
 import LuluBotCore
+import LuluBotServer
 import AppKit
 import Foundation
 import Observation
 import UserNotifications
 
-/// LuluBot 应用级事件通知（替代旧的 MCP system_notify，由应用自身统一感知回复、问卷与阻塞事件）
-enum AppNotificationKind: Sendable {
-    case reply(summary: String)
-    case taskFailed(reason: String)
-    case question(title: String)
-    case blocked(prompt: BotBlockedPrompt?)
-    case subagentBlocked(subagentName: String, message: String?)
-    case scheduleFailed(scheduleId: String, scheduleName: String, reason: String)
-    case scheduleSessionBlocked(prompt: BotBlockedPrompt?)
-    case scheduleSessionError(message: String)
-}
 
 /// 负责 macOS 原生通知权限、焦点抑制（正在看该对话时不打扰）、同 Bot 合并与点击跳转
 @MainActor
@@ -92,7 +82,7 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
 
     /// 按当前窗口焦点决定是否发送系统通知（默认全部事件开启，仅前台聚焦对应对话时抑制）
     /// conversationId：消息所在会话（群聊为群 id），通知按会话归组、点开直达该会话；为空时即该 Bot 的单聊
-    func notify(_ kind: AppNotificationKind, bot: Bot, conversationId: String? = nil) {
+    func notify(_ kind: BotNotificationKind, bot: Bot, conversationId: String? = nil) {
         guard isBundledApp else { return }
         let key = conversationId ?? bot.id
         if isBotConversationFocused?(key) == true { return }
@@ -152,7 +142,7 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         let playSound: Bool
     }
 
-    private static func buildPayload(kind: AppNotificationKind, bot: Bot, key: String, playSound: Bool) -> NotificationPayload {
+    private static func buildPayload(kind: BotNotificationKind, bot: Bot, key: String, playSound: Bool) -> NotificationPayload {
         let thread = "bot-\(key)"
         switch kind {
         case .reply(let summary):

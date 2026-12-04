@@ -9,7 +9,8 @@
 | Target | 路径 | 职责 |
 | --- | --- | --- |
 | `LuluBotCore` | `Sources/LuluBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime` / `RexLauncher`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator` / `SystemActionBridge`）、工作区注入（`WorkspaceProvisioner`） |
-| `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` + `+DraftAndContext` + `+Dispatch`）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
+| `LuluBotServer` | `Sources/LuluBotServer/` | 业务引擎 `BotEngine`：herdr 事件跟随与状态同步、任务生命周期（投递 / 结束判定 / 转交）、群聊、定时任务、IM、卡片；状态变化一律经 `EngineEvent` 推给客户端（拆分设计见 `docs/server-client.md`） |
+| `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` 只镜像引擎事件并转发操作，自身只持有草稿、上下文采集、窗口与通知等客户端状态）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
 | `lulubot-mcp` | `Sources/LuluBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server（`serve` 协作/编排/Mac 工具，`memory` 封装内置 `ai-memory`） |
 | `LuluBotCoreTests` | `Tests/LuluBotCoreTests/` | Swift Testing 单元测试套件 |
 
@@ -76,7 +77,8 @@
 1. **进程解耦与崩溃恢复（`herdr-core`）**
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=lulubot`）中，`LuluBot` 主进程崩溃、强杀或升级重编不中断任何终端。
    - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）与系统关机 / 注销才彻底退出，并在 `applicationWillTerminate` 里 `hc server stop` 停掉 herdr-core。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
-   - `AppState` 启动与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()` 和 `processPendingSystemActions()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
+   - `BotEngine.start()` 与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()`（`refreshBotStates()` 同时判定进行中任务是否结束）；`AppState` 启动时补扫 `processPendingSystemActions()`。
+   - 业务编排只写在 `BotEngine`，`AppState` 不直接改业务状态；`BotEngine` 不依赖 AppKit / SwiftUI。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
    - App 升级后 herdr 里的会话不会自己重启（会话里的 `lulubot-mcp` 仍是旧代码）：终端启动时打上 `lulubot_build` 标签（`LuluBotHelpers.buildId`），投递前发现标签不一致且 Agent 空闲时，以恢复会话方式换成新版本；忙时先沿用。持久化模型新增字段一律可缺省解码，保证新旧版本混跑时互相读得懂。
 2. **任务与回复机制**

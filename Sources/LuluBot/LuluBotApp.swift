@@ -192,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         NotificationCenter.default.post(name: .debugLoadAllTurns, object: nil)
                     // 验收滚动位置：重读任务记录（模拟新消息到达）/ 导出当前滚动位置
                     case "reload-tasks":
-                        self.appState.reloadTasksFromStore()
+                        self.appState.engine.storeDidChange()
                     case let r where r.hasPrefix("wheel-"):
                         ScrollBenchmark.wheel(in: self.chatPanel, deltaY: Int32(r.dropFirst(6)) ?? 0)
                     case let r where r.hasPrefix("scroll-frac-"):
@@ -240,8 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarHelperProcess?.terminate()
         menuBarHelperProcess = nil
         // 只有彻底退出才会走到这里
-        appState.stopIMChannels()
-        appState.runtime.stopServer()
+        appState.engine.shutdown()
     }
 
     // MARK: - 独立菜单栏 Helper（纯 .accessory，确保全屏 Space 可展开；开发态回退进程内 StatusBarController）

@@ -1,0 +1,79 @@
+import Foundation
+import Testing
+@testable import LuluBotCore
+@testable import LuluBotServer
+
+@MainActor
+@Suite("BotEngine 业务编排")
+struct BotEngineTests {
+    private let helpers = LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: "/opt/ai-memory")
+
+    /// 临时数据目录 + 不可用的 herdr（投递会失败，但不影响状态与事件判定）
+    private func makeEngine() throws -> (BotEngine, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let dispatcher = BotDispatcher(
+            store: store,
+            runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []),
+            helpers: helpers
+        )
+        return (BotEngine(store: store, dispatcher: dispatcher), root)
+    }
+
+    @Test("其他进程写入回复后同步：进行中任务立即完成，推送任务列表与回复通知")
+    func storeChangeCompletesRepliedTask() throws {
+        let (engine, root) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
+        let task = try engine.store.writeInboxBundle(for: bot, prompt: "看一下发布", context: ContextEnvelope())
+        _ = try engine.store.updateTask(id: task.id) { $0.status = .running }
+        var events: [EngineEvent] = []
+        engine.onEvent = { events.append($0) }
+        engine.storeDidChange()
+        #expect(engine.tasks.first { $0.id == task.id }?.status == .running)
+
+        _ = try engine.store.setReply(toTask: task.id, text: "已发布")
+        engine.storeDidChange()
+
+        #expect(engine.tasks.first { $0.id == task.id }?.status == .completed)
+        let replied = events.contains {
+            if case .notify(.reply(let summary), let botId, _) = $0 { summary == "已发布" && botId == bot.id } else { false }
+        }
+        #expect(replied)
+        let pushedCompleted = events.contains {
+            if case .tasks(let list) = $0 { list.contains { $0.id == task.id && $0.status == .completed } } else { false }
+        }
+        #expect(pushedCompleted)
+    }
+
+    @Test("用户发起的任务尚未回复时再发消息：并入为补充，不新建任务")
+    func userMessageMergesIntoRunningTask() throws {
+        let (engine, root) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
+        engine.storeDidChange()
+
+        try engine.dispatchUserMessage(to: bot, prompt: "第一条", displayPrompt: "第一条", segments: nil, context: ContextEnvelope())
+        try engine.dispatchUserMessage(to: bot, prompt: "补充一句", displayPrompt: "补充一句", segments: nil, context: ContextEnvelope())
+
+        let userTasks = engine.tasks.filter { $0.botId == bot.id }
+        #expect(userTasks.count == 1)
+        #expect(userTasks.first?.followUps.map(\.displayPrompt) == ["补充一句"])
+        #expect(engine.botStatuses[bot.id]?.state == .working)
+    }
+
+    @Test("手动执行目标 Bot 已不存在的定时任务：只推送提示，不改动任务")
+    func runScheduleForMissingBotToasts() throws {
+        let (engine, root) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var toasts: [String] = []
+        engine.onEvent = { if case .toast(let message) = $0 { toasts.append(message) } }
+        let schedule = BotSchedule(id: "s1", botId: "missing", name: "日报", kind: .cron(expression: "0 9 * * *"), prompt: "写日报")
+
+        engine.runScheduleNow(schedule)
+
+        #expect(toasts.count == 1)
+        #expect(engine.schedules.isEmpty)
+    }
+}
