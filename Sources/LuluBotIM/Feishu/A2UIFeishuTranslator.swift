@@ -25,8 +25,11 @@ public enum A2UIFeishuTranslator {
     /// 根组件固定标识
     private static let rootComponentId = "root"
 
-    /// 将 BotSurface 转译为飞书 Card JSON 2.0 字典
-    public static func translateToObject(_ surface: BotSurface) -> [String: Any] {
+    /// 将 BotSurface 转译为飞书 Card JSON 2.0 字典（可选传入已上传的本地图片「原始 url -> image_key」映射）
+    public static func translateToObject(
+        _ surface: BotSurface,
+        resolvedImageKeys: [String: String] = [:]
+    ) -> [String: Any] {
         let componentsById = Dictionary(
             surface.components.compactMap { comp -> (String, [String: A2UIValue])? in
                 guard case .string(let id) = comp["id"], !id.isEmpty else { return nil }
@@ -46,7 +49,8 @@ public enum A2UIFeishuTranslator {
             componentsById: componentsById,
             dataModel: dataModel,
             isReadOnly: isReadOnly,
-            submitButtonId: submitButtonId
+            submitButtonId: submitButtonId,
+            resolvedImageKeys: resolvedImageKeys
         )
 
         var elements = context.translateComponent(id: rootComponentId, insideColumnSet: false)
@@ -118,15 +122,35 @@ public enum A2UIFeishuTranslator {
     }
 
     /// 将 BotSurface 转译为飞书 Card JSON 2.0 Data
-    public static func translateToData(_ surface: BotSurface) throws -> Data {
-        let object = translateToObject(surface)
+    public static func translateToData(
+        _ surface: BotSurface,
+        resolvedImageKeys: [String: String] = [:]
+    ) throws -> Data {
+        let object = translateToObject(surface, resolvedImageKeys: resolvedImageKeys)
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
     /// 将 BotSurface 转译为飞书 Card JSON 2.0 字符串
-    public static func translateToJSON(_ surface: BotSurface) throws -> String {
-        let data = try translateToData(surface)
+    public static func translateToJSON(
+        _ surface: BotSurface,
+        resolvedImageKeys: [String: String] = [:]
+    ) throws -> String {
+        let data = try translateToData(surface, resolvedImageKeys: resolvedImageKeys)
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// 提取 BotSurface 中所有 Image 组件解析后的原始 url 字符串（支持 @path 数据绑定）
+    public static func extractImageURLs(from surface: BotSurface) -> [String] {
+        let dataModel = surface.data ?? [:]
+        var urls: [String] = []
+        for comp in surface.components {
+            guard case .string(let type) = comp["component"], type == "Image" else { continue }
+            guard let raw = resolveStringValue(comp["url"], in: dataModel)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                !raw.isEmpty else { continue }
+            urls.append(raw)
+        }
+        return urls
     }
 
     // MARK: - 树预扫描
@@ -186,6 +210,7 @@ public enum A2UIFeishuTranslator {
         let dataModel: [String: A2UIValue]
         let isReadOnly: Bool
         let submitButtonId: String?
+        let resolvedImageKeys: [String: String]
         var visited: Set<String> = []
 
         mutating func translateComponent(id: String, insideColumnSet: Bool) -> [[String: Any]] {
@@ -280,8 +305,9 @@ public enum A2UIFeishuTranslator {
         }
 
         private func translateImage(_ comp: [String: A2UIValue]) -> [[String: Any]] {
-            let url = resolveString(comp["url"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !url.isEmpty else { return [] }
+            let rawURL = resolveString(comp["url"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !rawURL.isEmpty else { return [] }
+            let url = resolvedImageKeys[rawURL] ?? rawURL
             let alt = resolveString(comp["alt"]) ?? ""
             if url.hasPrefix("img_") {
                 return [[
@@ -635,6 +661,39 @@ public enum A2UIFeishuTranslator {
     }
 
     // MARK: - 组件结构辅助
+
+    private static func resolveStringValue(_ value: A2UIValue?, in dataModel: [String: A2UIValue]) -> String? {
+        guard let value else { return nil }
+        let resolved: A2UIValue?
+        if case .object(let dict) = value,
+           case .string(let path) = dict["@path"] {
+            let segments = path.split(separator: "/").map(String.init)
+            if segments.isEmpty {
+                resolved = .object(dataModel)
+            } else {
+                var current: A2UIValue = .object(dataModel)
+                var found = true
+                for segment in segments {
+                    guard case .object(let nextDict) = current, let next = nextDict[segment] else {
+                        found = false
+                        break
+                    }
+                    current = next
+                }
+                resolved = found ? current : nil
+            }
+        } else {
+            resolved = value
+        }
+        guard let resolved else { return nil }
+        switch resolved {
+        case .string(let s): return s
+        case .int(let n): return String(n)
+        case .double(let d): return String(d)
+        case .bool(let b): return b ? "true" : "false"
+        default: return nil
+        }
+    }
 
     private static func childIds(of comp: [String: A2UIValue]) -> [String] {
         var ids: [String] = []

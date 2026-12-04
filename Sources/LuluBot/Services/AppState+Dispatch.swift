@@ -115,6 +115,7 @@ extension AppState {
                 prompt: prompt,
                 displayPrompt: displayPrompt,
                 imSource: imSource,
+                isSystemEvent: true,
                 context: ContextEnvelope()
             )
             reloadTasksFromStore()

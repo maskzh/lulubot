@@ -63,6 +63,8 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         case timeSeparator(date: Date, isFirst: Bool)
         case reset(date: Date)
         case botPill(senderBotId: String, isReply: Bool, text: String)
+        /// 系统事件消息（如 A2UI 交互卡片回调）：居中弱化样式，不渲染为用户气泡
+        case systemMessage(text: String, date: Date)
         case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
         case replyHeader(replyId: String, taskId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
         /// 群聊成员的发言：头像 + 名字 + 整条气泡（不拆块、不显示过程）
@@ -150,7 +152,7 @@ final class BotConversationModel {
     func update(surfaces nextSurfaces: [BotSurface]) {
         guard surfaces != nextSurfaces else { return }
         surfaces = nextSurfaces
-        displayRows = Self.flatten(preparedItems, surfaces: surfaces)
+        displayRows = Self.flatten(preparedItems, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0)
     }
 
     /// 展开更早一页历史消息
@@ -281,7 +283,7 @@ final class BotConversationModel {
             case .user(let task):
                 let filePaths = Self.localTokenPaths(in: task.segments)
                 let cachedReachable = MediaAssetCache.shared.cachedReachablePaths(from: filePaths)
-                let textFragments = task.senderBotId == nil
+                let textFragments = (task.senderBotId == nil && !task.isSystemMessage)
                     ? Self.extractUserTextFragments(prompt: task.userFacingPrompt, segments: task.segments)
                     : []
                 let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments)
@@ -344,7 +346,7 @@ final class BotConversationModel {
 
         if preparedItems != immediateItems {
             preparedItems = immediateItems
-            displayRows = Self.flatten(immediateItems, surfaces: surfaces)
+            displayRows = Self.flatten(immediateItems, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0)
         }
 
         publishArrivedReplyIfReady(pendingItemIds: Set(pendingJobs.map(\.itemId)))
@@ -462,7 +464,7 @@ final class BotConversationModel {
 
         if changed {
             preparedItems = updated
-            displayRows = Self.flatten(updated, surfaces: surfaces)
+            displayRows = Self.flatten(updated, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0)
         }
         publishArrivedReplyIfReady(pendingItemIds: [])
     }
@@ -475,20 +477,19 @@ final class BotConversationModel {
     }
 
     /// 将预编译条目展平为细粒度行（保持与原排版像素级一致的间距），并插入内联 A2UI 交互卡片
-    private static func flatten(_ items: [PreparedTranscriptItem], surfaces: [BotSurface]) -> [TranscriptDisplayRow] {
+    private static func flatten(
+        _ items: [PreparedTranscriptItem],
+        surfaces: [BotSurface],
+        hasHiddenHistory: Bool = false
+    ) -> [TranscriptDisplayRow] {
         var rows: [TranscriptDisplayRow] = []
         rows.reserveCapacity(items.count * 3)
 
-        let inlineSurfaces = surfaces
-            .filter { $0.mode == .interactive || $0.status != .active }
-            .sorted { $0.createdAt < $1.createdAt }
-        let inlineById = Dictionary(uniqueKeysWithValues: inlineSurfaces.map { ($0.id, $0) })
-        var surfacesByTaskId: [String: [BotSurface]] = [:]
-        for surface in inlineSurfaces {
-            if let taskId = surface.taskId {
-                surfacesByTaskId[taskId, default: []].append(surface)
-            }
-        }
+        let placement = TranscriptSurfacePlacement.plan(
+            items: items.map(\.timelineItem),
+            surfaces: surfaces,
+            hasHiddenHistory: hasHiddenHistory
+        )
         var emittedSurfaceIds = Set<String>()
 
         func appendSurfaces(_ list: [BotSurface], bottomPadding: CGFloat) {
@@ -501,7 +502,11 @@ final class BotConversationModel {
             }
         }
 
-        for item in items {
+        if !placement.leading.isEmpty {
+            appendSurfaces(placement.leading, bottomPadding: DS.Spacing.lg)
+        }
+
+        for (index, item) in items.enumerated() {
             let timeline = item.timelineItem
             let entryBottom: CGFloat = switch timeline.bottomSpacing {
             case .sm: DS.Spacing.sm
@@ -533,6 +538,12 @@ final class BotConversationModel {
                         kind: .botPill(senderBotId: senderId, isReply: task.fromBotId == nil, text: task.userFacingPrompt),
                         bottomPadding: entryBottom
                     ))
+                } else if task.isSystemMessage {
+                    rows.append(TranscriptDisplayRow(
+                        id: item.id,
+                        kind: .systemMessage(text: task.userFacingPrompt, date: task.createdAt),
+                        bottomPadding: entryBottom
+                    ))
                 } else {
                     rows.append(TranscriptDisplayRow(
                         id: item.id,
@@ -547,7 +558,7 @@ final class BotConversationModel {
                         bottomPadding: entryBottom
                     ))
                 }
-                if task.reply == nil, let linked = surfacesByTaskId[task.id], !linked.isEmpty {
+                if task.reply == nil, let linked = placement.byTaskId[task.id], !linked.isEmpty {
                     appendSurfaces(linked, bottomPadding: entryBottom)
                 }
 
@@ -590,86 +601,85 @@ final class BotConversationModel {
                         kind: .replyActions(replyId: item.id, taskId: task.id, text: reply.text, date: reply.createdAt, isIndented: true),
                         bottomPadding: entryBottom
                     ))
-                    continue
-                }
-
-                if quote != nil || !steps.isEmpty {
-                    rows.append(TranscriptDisplayRow(
-                        id: "\(item.id)-hdr",
-                        kind: .replyHeader(
-                            replyId: item.id,
-                            taskId: task.id,
-                            quote: quote,
-                            steps: steps,
-                            startedAt: task.createdAt,
-                            finishedAt: reply.createdAt
-                        ),
-                        bottomPadding: DS.Spacing.sm
-                    ))
-                }
-
-                if !item.markdownBlocks.isEmpty {
-                    let lastBlockIdx = item.markdownBlocks.count - 1
-                    for (idx, block) in item.markdownBlocks.enumerated() {
-                        let isLastBlock = idx == lastBlockIdx
-                        let pad: CGFloat = isLastBlock
-                            ? ((hasAttachments || showsActions) ? DS.Spacing.md : entryBottom)
-                            : MarkdownView.blockSpacing
+                } else {
+                    if quote != nil || !steps.isEmpty {
                         rows.append(TranscriptDisplayRow(
-                            id: "\(item.id)-b\(idx)",
-                            kind: .replyBlock(replyId: item.id, block: block, imagePixelSizes: item.imagePixelSizes),
+                            id: "\(item.id)-hdr",
+                            kind: .replyHeader(
+                                replyId: item.id,
+                                taskId: task.id,
+                                quote: quote,
+                                steps: steps,
+                                startedAt: task.createdAt,
+                                finishedAt: reply.createdAt
+                            ),
+                            bottomPadding: DS.Spacing.sm
+                        ))
+                    }
+
+                    if !item.markdownBlocks.isEmpty {
+                        let lastBlockIdx = item.markdownBlocks.count - 1
+                        for (idx, block) in item.markdownBlocks.enumerated() {
+                            let isLastBlock = idx == lastBlockIdx
+                            let pad: CGFloat = isLastBlock
+                                ? ((hasAttachments || showsActions) ? DS.Spacing.md : entryBottom)
+                                : MarkdownView.blockSpacing
+                            rows.append(TranscriptDisplayRow(
+                                id: "\(item.id)-b\(idx)",
+                                kind: .replyBlock(replyId: item.id, block: block, imagePixelSizes: item.imagePixelSizes),
+                                bottomPadding: pad
+                            ))
+                        }
+                    } else if !reply.text.isEmpty {
+                        let pad: CGFloat = (hasAttachments || showsActions) ? DS.Spacing.md : entryBottom
+                        rows.append(TranscriptDisplayRow(
+                            id: "\(item.id)-txt",
+                            kind: .replyFallbackText(replyId: item.id, text: reply.text),
                             bottomPadding: pad
                         ))
                     }
-                } else if !reply.text.isEmpty {
-                    let pad: CGFloat = (hasAttachments || showsActions) ? DS.Spacing.md : entryBottom
-                    rows.append(TranscriptDisplayRow(
-                        id: "\(item.id)-txt",
-                        kind: .replyFallbackText(replyId: item.id, text: reply.text),
-                        bottomPadding: pad
-                    ))
-                }
 
-                if hasAttachments {
-                    rows.append(TranscriptDisplayRow(
-                        id: "\(item.id)-att",
-                        kind: .replyAttachments(
-                            replyId: item.id,
-                            items: item.attachments,
-                            imagePixelSizes: item.imagePixelSizes,
-                            fileSubtitles: item.fileSubtitles
-                        ),
-                        bottomPadding: showsActions ? DS.Spacing.md : entryBottom
-                    ))
-                }
+                    if hasAttachments {
+                        rows.append(TranscriptDisplayRow(
+                            id: "\(item.id)-att",
+                            kind: .replyAttachments(
+                                replyId: item.id,
+                                items: item.attachments,
+                                imagePixelSizes: item.imagePixelSizes,
+                                fileSubtitles: item.fileSubtitles
+                            ),
+                            bottomPadding: showsActions ? DS.Spacing.md : entryBottom
+                        ))
+                    }
 
-                if !isPost {
-                    var linked = surfacesByTaskId[task.id] ?? []
-                    for sid in reply.surfaceIds ?? [] {
-                        if let found = inlineById[sid], !linked.contains(where: { $0.id == sid }) {
-                            linked.append(found)
+                    if !isPost {
+                        var linked = placement.byTaskId[task.id] ?? []
+                        for sid in reply.surfaceIds ?? [] {
+                            if let found = placement.inlineById[sid], !linked.contains(where: { $0.id == sid }) {
+                                linked.append(found)
+                            }
+                        }
+                        if !linked.isEmpty {
+                            appendSurfaces(linked, bottomPadding: showsActions ? DS.Spacing.md : entryBottom)
                         }
                     }
-                    if !linked.isEmpty {
-                        appendSurfaces(linked, bottomPadding: showsActions ? DS.Spacing.md : entryBottom)
-                    }
-                }
 
-                if showsActions {
-                    rows.append(TranscriptDisplayRow(
-                        id: "\(item.id)-act",
-                        kind: .replyActions(
-                            replyId: item.id,
-                            taskId: task.id,
-                            text: reply.text,
-                            date: reply.createdAt,
-                            isIndented: false
-                        ),
-                        bottomPadding: entryBottom
-                    ))
-                }
-                if task.reply == nil, let linked = surfacesByTaskId[task.id], !linked.isEmpty {
-                    appendSurfaces(linked, bottomPadding: entryBottom)
+                    if showsActions {
+                        rows.append(TranscriptDisplayRow(
+                            id: "\(item.id)-act",
+                            kind: .replyActions(
+                                replyId: item.id,
+                                taskId: task.id,
+                                text: reply.text,
+                                date: reply.createdAt,
+                                isIndented: false
+                            ),
+                            bottomPadding: entryBottom
+                        ))
+                    }
+                    if task.reply == nil, let linked = placement.byTaskId[task.id], !linked.isEmpty {
+                        appendSurfaces(linked, bottomPadding: entryBottom)
+                    }
                 }
 
             case .notice(let task):
@@ -679,11 +689,11 @@ final class BotConversationModel {
                     bottomPadding: entryBottom
                 ))
             }
-        }
 
-        // 未绑定到当前可见任务的独立交互卡片追加在时间线末尾
-        let unlinked = inlineSurfaces.filter { !emittedSurfaceIds.contains($0.id) }
-        appendSurfaces(unlinked, bottomPadding: DS.Spacing.lg)
+            if let chronologicalSurfaces = placement.afterItemIndex[index], !chronologicalSurfaces.isEmpty {
+                appendSurfaces(chronologicalSurfaces, bottomPadding: DS.Spacing.lg)
+            }
+        }
 
         return rows
     }

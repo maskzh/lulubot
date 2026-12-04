@@ -814,6 +814,9 @@ private struct FlatTranscriptRowView: View, Equatable {
         case .botPill(_, let isReply, let text):
             BotMessagePill(sender: senderBot, isReply: isReply, text: text)
 
+        case .systemMessage(let text, let date):
+            SystemMessageRow(text: text, date: date)
+
         case .userMessage(let prompt, let segments, let date, let imSource, let reachableFilePaths, let attributedTexts):
             UserMessageView(
                 prompt: prompt,

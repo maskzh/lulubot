@@ -232,4 +232,124 @@ struct TranscriptTimelineTests {
         // 不存在的任务返回 nil
         #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .userMessage(taskId: "missing"), in: tasks, currentLimit: 20, pageSize: 20) == nil)
     }
+
+    @Test("A2UI 卡片回调任务识别为系统消息，且兼容未写入 isSystemEvent 的历史持久化记录")
+    func systemEventMessageRecognitionAndBackwardCompatibility() throws {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 新记录显式设置 isSystemEvent = true
+        let newCallback = DispatchTask(
+            botId: "b1",
+            botName: "Bot",
+            prompt: "[A2UI 卡片回调 surface_id=s1] 用户触发了动作「submit」",
+            displayPrompt: "卡片操作：确认发布 · submit",
+            inboxDirPath: "/tmp/inbox",
+            createdAt: base,
+            status: .completed,
+            isSystemEvent: true
+        )
+        #expect(newCallback.isSystemMessage == true)
+
+        // 历史记录未设置 isSystemEvent，但 prompt 匹配 A2UI 卡片回调前缀
+        let legacyJSON = """
+        {
+          "id": "legacy-cb-1",
+          "botId": "b1",
+          "botName": "Bot",
+          "prompt": "[A2UI 卡片回调 surface_id=s1] 用户触发了动作「approve」",
+          "displayPrompt": "Card action: Deploy · approve",
+          "inboxDirPath": "/tmp/inbox",
+          "createdAt": "2025-01-01T00:00:00Z",
+          "status": "completed"
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decodedLegacy = try decoder.decode(DispatchTask.self, from: Data(legacyJSON.utf8))
+        #expect(decodedLegacy.isSystemEvent == false)
+        #expect(decodedLegacy.isSystemMessage == true)
+
+        // 普通用户消息不是系统消息
+        let normalUser = Self.makeTask(prompt: "帮我看下卡片操作日志", createdAt: base)
+        #expect(normalUser.isSystemMessage == false)
+    }
+
+    @Test("A2UI 卡片排布：taskId == nil 的历史已提交卡片按时间顺序插入，不粘在时间线最末尾")
+    func unlinkedSurfacePlacedChronologically() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var t1 = Self.makeTask(prompt: "第一轮问题", createdAt: base)
+        t1.reply = TaskReply(text: "第一轮回复", createdAt: base.addingTimeInterval(10))
+        var t2 = Self.makeTask(prompt: "第二轮问题", createdAt: base.addingTimeInterval(60))
+        t2.reply = TaskReply(text: "第二轮回复", createdAt: base.addingTimeInterval(70))
+
+        let items = TranscriptTimelineItem.build(for: [t1, t2])
+        // 索引：0=u-t1(0s), 1=r-t1(10s), 2=u-t2(60s), 3=r-t2(70s)
+        #expect(items.count == 4)
+
+        let historicalSubmittedCard = BotSurface(
+            id: "surf-old-unlinked",
+            botId: "b1",
+            taskId: nil,
+            mode: .blocking,
+            status: .resolved,
+            title: "历史问卷",
+            components: [],
+            createdAt: base.addingTimeInterval(20)
+        )
+
+        let placement = TranscriptSurfacePlacement.plan(items: items, surfaces: [historicalSubmittedCard])
+        #expect(placement.leading.isEmpty)
+        #expect(placement.afterItemIndex[1]?.map(\.id) == ["surf-old-unlinked"])
+        #expect(placement.afterItemIndex[3] == nil)
+    }
+
+    @Test("A2UI 卡片排布：taskId != nil 但对应任务不在当前可见窗口时，不泄露到时间线最末尾")
+    func orphanLinkedSurfaceDoesNotLeakToBottom() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var visibleTask = Self.makeTask(prompt: "最新问题", createdAt: base.addingTimeInterval(100))
+        visibleTask.reply = TaskReply(text: "最新回复", createdAt: base.addingTimeInterval(110))
+
+        let items = TranscriptTimelineItem.build(for: [visibleTask])
+
+        let hiddenTaskCard = BotSurface(
+            id: "surf-hidden-task",
+            botId: "b1",
+            taskId: "task-not-in-visible-window",
+            mode: .interactive,
+            status: .active,
+            title: "更早分页卡片",
+            components: [],
+            createdAt: base.addingTimeInterval(10)
+        )
+        let preResetUnlinkedCard = BotSurface(
+            id: "surf-pre-reset-unlinked",
+            botId: "b1",
+            taskId: nil,
+            mode: .blocking,
+            status: .resolved,
+            title: "重置前独立卡片",
+            components: [],
+            createdAt: base.addingTimeInterval(10)
+        )
+
+        // 场景 A：存在未加载更早分页（hasHiddenHistory = true）
+        let pagedPlacement = TranscriptSurfacePlacement.plan(
+            items: items,
+            surfaces: [hiddenTaskCard, preResetUnlinkedCard],
+            hasHiddenHistory: true
+        )
+        #expect(pagedPlacement.leading.isEmpty)
+        #expect(pagedPlacement.afterItemIndex.isEmpty)
+
+        // 场景 B：当前窗口以 reset 分割线开头，早于窗口起点的独立卡片与孤立 taskId 卡片均不泄露
+        let reset = Self.makeTask(prompt: "", status: .contextReset, createdAt: base.addingTimeInterval(50))
+        let resetItems = TranscriptTimelineItem.build(for: [reset, visibleTask])
+        let resetPlacement = TranscriptSurfacePlacement.plan(
+            items: resetItems,
+            surfaces: [hiddenTaskCard, preResetUnlinkedCard],
+            hasHiddenHistory: false
+        )
+        #expect(resetPlacement.leading.isEmpty)
+        #expect(resetPlacement.afterItemIndex.isEmpty)
+    }
 }

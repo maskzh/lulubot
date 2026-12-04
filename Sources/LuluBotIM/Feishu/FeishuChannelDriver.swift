@@ -88,12 +88,20 @@ public actor FeishuChannelDriver: IMChannelDriver {
     }
 
     public func sendCard(_ surface: BotSurface, to target: IMReplyTarget) async throws -> String {
-        let cardJSON = try A2UIFeishuTranslator.translateToJSON(surface)
+        let api = self.api
+        let imageKeys = await FeishuLocalImageResolver.resolveSurfaceImageKeys(for: surface) { fileURL in
+            try await api.uploadImage(fileURL: fileURL)
+        }
+        let cardJSON = try A2UIFeishuTranslator.translateToJSON(surface, resolvedImageKeys: imageKeys)
         return try await api.sendInteractiveCard(cardJSON: cardJSON, to: target)
     }
 
     public func updateCard(messageId: String, surface: BotSurface) async throws {
-        let cardJSON = try A2UIFeishuTranslator.translateToJSON(surface)
+        let api = self.api
+        let imageKeys = await FeishuLocalImageResolver.resolveSurfaceImageKeys(for: surface) { fileURL in
+            try await api.uploadImage(fileURL: fileURL)
+        }
+        let cardJSON = try A2UIFeishuTranslator.translateToJSON(surface, resolvedImageKeys: imageKeys)
         try await api.updateInteractiveCard(messageId: messageId, cardJSON: cardJSON)
     }
 

@@ -352,6 +352,7 @@ public final class BotStore: @unchecked Sendable {
         senderBotId: String? = nil,
         imSource: IMMessageSource? = nil,
         groupId: String? = nil,
+        isSystemEvent: Bool = false,
         context: ContextEnvelope
     ) throws -> DispatchTask {
         let taskId = DispatchTask.makeTaskId()
@@ -368,7 +369,8 @@ public final class BotStore: @unchecked Sendable {
             imSource: imSource,
             groupId: groupId,
             inboxDirPath: inboxDir.path,
-            status: .queued
+            status: .queued,
+            isSystemEvent: isSystemEvent
         )
         try upsertTask(task)
         return task
