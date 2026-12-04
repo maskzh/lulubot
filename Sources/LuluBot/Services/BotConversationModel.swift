@@ -839,7 +839,12 @@ final class BotConversationModel {
                 let blocks = MarkdownCache.parseAndStyle(markdown, codePointSize: codePointSize)
                 let inlineURLs = ImagePixelSize.localImageURLs(in: blocks)
                 let inlineSet = Set(inlineURLs.map(\.standardizedFileURL))
-                let attachments = MediaReferenceExtractor.extract(from: markdown, excludingURLs: inlineSet)
+                let linkedFileURLs = MarkdownDocument.linkedLocalFileURLs(in: blocks)
+                let attachments = MediaReferenceExtractor.extract(
+                    from: markdown,
+                    excludingURLs: inlineSet,
+                    excludingLinkedFileURLs: linkedFileURLs
+                )
                 let allImages = Set(inlineURLs + attachments.filter { $0.kind == .image && $0.url.isFileURL }.map(\.url))
                 var pixelSizes: [String: CGSize] = [:]
                 for url in allImages {

@@ -62,7 +62,7 @@ public struct MediaReference: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
-/// 从 Bot 的 Markdown 回复中提取可展示的本地媒体/文件引用（排除已在正文中内联展示的独立图片）
+/// 从 Bot 的 Markdown 回复中提取可展示的本地媒体/文件引用（排除已在正文中内联展示的独立图片与已链接的普通文件）
 public enum MediaReferenceExtractor {
     private static let markdownLinkPattern = #"(!?)\[([^\]]*)\]\(([^)\s]+)\)"#
     private static let inlineCodePathPattern = #"`((?:~|/)[^`\n]+)`"#
@@ -71,10 +71,12 @@ public enum MediaReferenceExtractor {
     public static func extract(
         from markdown: String,
         excludingURLs: Set<URL> = [],
+        excludingLinkedFileURLs: Set<URL> = [],
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> [MediaReference] {
         var results: [MediaReference] = []
         var seen = Set(excludingURLs.map { $0.standardizedFileURL.absoluteString })
+        let linkedFileSet = Set(excludingLinkedFileURLs.map { $0.standardizedFileURL.absoluteString })
 
         func appendLocal(path rawPath: String, preferredTitle: String?) {
             let expanded = (rawPath as NSString).expandingTildeInPath
@@ -87,8 +89,10 @@ public enum MediaReferenceExtractor {
             if isDir.boolValue { return }
 
             let url = URL(fileURLWithPath: cleaned).standardizedFileURL
-            guard seen.insert(url.absoluteString).inserted else { return }
             let kind = MediaFileClassifier.kind(forPath: cleaned)
+            // 正文已渲染为可点击链接的普通文件不再重复生成底部卡片；媒体文件仍保留预览块
+            if kind == .file, linkedFileSet.contains(url.absoluteString) { return }
+            guard seen.insert(url.absoluteString).inserted else { return }
             let title = (preferredTitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
                 ?? url.lastPathComponent
             results.append(MediaReference(kind: kind, title: title, url: url))
