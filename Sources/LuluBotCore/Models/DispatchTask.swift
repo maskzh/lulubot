@@ -110,6 +110,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var postReplies: [TaskReply]
     /// Agent 用不带 task_id 的 post 主动发的消息（如定时任务结果）：没有用户消息，正文就是 reply
     public var isProactive: Bool
+    /// 是否为系统事件触发的任务（如 A2UI 交互卡片回调），在对话流中渲染为居中弱化系统消息而非用户气泡
+    public var isSystemEvent: Bool
     /// 任务过程中的动作记录（App 在任务进行中按 Agent 实时动作追加）
     public var steps: [TaskStep]
     /// 最近一条消息送进终端时 herdr 的 turn；turn 超过它且回到空闲即本轮结束（nil：尚未送达）
@@ -120,7 +122,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, imSource, groupId, inboxDirPath, createdAt, completedAt
-        case status, followUps, reply, postReplies, isProactive, steps, awaitTurnAfter, replyReminded, errorMessage
+        case status, followUps, reply, postReplies, isProactive, isSystemEvent, steps, awaitTurnAfter, replyReminded, errorMessage
     }
 
     public init(
@@ -142,6 +144,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         reply: TaskReply? = nil,
         postReplies: [TaskReply] = [],
         isProactive: Bool = false,
+        isSystemEvent: Bool = false,
         steps: [TaskStep] = [],
         awaitTurnAfter: Int? = nil,
         replyReminded: Bool = false,
@@ -165,6 +168,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.reply = reply
         self.postReplies = postReplies
         self.isProactive = isProactive
+        self.isSystemEvent = isSystemEvent
         self.steps = steps
         self.awaitTurnAfter = awaitTurnAfter
         self.replyReminded = replyReminded
@@ -176,6 +180,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
 
     /// 单个任务最多保留的过程步数（超出后丢弃最早的，避免记录无限增长）
     public static let maxSteps = 200
+    /// 兼容旧版持久化记录的 A2UI 卡片回调 prompt 前缀
+    public static let surfaceCallbackPromptPrefix = "[A2UI 卡片回调 "
 
     /// 根据 Bot 终端的 herdr 状态判断本轮是否结束
     public func turnProgress(with status: BotRuntimeStatus, now: Date = Date()) -> TaskTurnProgress {
@@ -194,6 +200,11 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     /// 聊天气泡中展示的用户消息
     public var userFacingPrompt: String {
         displayPrompt ?? prompt
+    }
+
+    /// 是否应在对话流中渲染为系统消息（兼容历史未写入 isSystemEvent 的 A2UI 卡片回调记录）
+    public var isSystemMessage: Bool {
+        isSystemEvent || prompt.hasPrefix(Self.surfaceCallbackPromptPrefix)
     }
 
     /// 读取投递时落盘的上下文（选中文字、截图、附件）
@@ -283,6 +294,7 @@ extension DispatchTask {
                 ?? legacy.decodeIfPresent([TaskReply].self, forKey: .replies)?.first,
             postReplies: try c.decodeIfPresent([TaskReply].self, forKey: .postReplies) ?? [],
             isProactive: try c.decodeIfPresent(Bool.self, forKey: .isProactive) ?? false,
+            isSystemEvent: try c.decodeIfPresent(Bool.self, forKey: .isSystemEvent) ?? false,
             steps: try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? [],
             awaitTurnAfter: try c.decodeIfPresent(Int.self, forKey: .awaitTurnAfter),
             replyReminded: try c.decodeIfPresent(Bool.self, forKey: .replyReminded) ?? false,

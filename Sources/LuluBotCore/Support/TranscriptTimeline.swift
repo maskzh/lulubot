@@ -261,3 +261,74 @@ public enum TranscriptJumpResolver {
         }
     }
 }
+
+/// 计算内联 A2UI 卡片在对话时间线中的归属位置（纯逻辑，供 BotConversationModel 与单测共用）
+public struct TranscriptSurfacePlacement: Equatable, Sendable {
+    /// 插在首个可见时间线条目之前的未绑定独立卡片
+    public let leading: [BotSurface]
+    /// 按时间线条目下标索引，紧跟在该条目之后插入的未绑定独立卡片
+    public let afterItemIndex: [Int: [BotSurface]]
+    /// 按任务 ID 索引的内联可见卡片
+    public let byTaskId: [String: [BotSurface]]
+    /// 所有内联可见卡片按 ID 索引（供 reply.surfaceIds 查找）
+    public let inlineById: [String: BotSurface]
+
+    public static func plan(
+        items: [TranscriptTimelineItem],
+        surfaces: [BotSurface],
+        hasHiddenHistory: Bool = false
+    ) -> TranscriptSurfacePlacement {
+        let inlineSurfaces = surfaces
+            .filter { $0.mode == .interactive || $0.status != .active }
+            .sorted { $0.createdAt < $1.createdAt }
+        let inlineById = Dictionary(uniqueKeysWithValues: inlineSurfaces.map { ($0.id, $0) })
+
+        var byTaskId: [String: [BotSurface]] = [:]
+        for surface in inlineSurfaces {
+            if let taskId = surface.taskId {
+                byTaskId[taskId, default: []].append(surface)
+            }
+        }
+
+        var replyReferencedIds = Set<String>()
+        for item in items {
+            if case .reply(_, let reply, _, let postIndex) = item.entry, postIndex == nil {
+                for sid in reply.surfaceIds ?? [] {
+                    replyReferencedIds.insert(sid)
+                }
+            }
+        }
+
+        let earliestVisibleDate = items.first?.entry.date
+        let hasReset = items.contains { $0.entry.isReset }
+
+        var leading: [BotSurface] = []
+        var afterItemIndex: [Int: [BotSurface]] = [:]
+
+        for surface in inlineSurfaces {
+            // 绑定了 taskId 的卡片只随对应可见任务渲染；任务不在当前窗口时绝不泄露到末尾
+            guard surface.taskId == nil else { continue }
+            guard !replyReferencedIds.contains(surface.id) else { continue }
+
+            // 存在未加载更早分页或重置分割线时，早于可见窗口起点的独立卡片不强行挂入
+            if let earliest = earliestVisibleDate,
+               (hasHiddenHistory || hasReset),
+               surface.createdAt < earliest {
+                continue
+            }
+
+            if let insertAfter = items.lastIndex(where: { $0.entry.date <= surface.createdAt }) {
+                afterItemIndex[insertAfter, default: []].append(surface)
+            } else {
+                leading.append(surface)
+            }
+        }
+
+        return TranscriptSurfacePlacement(
+            leading: leading,
+            afterItemIndex: afterItemIndex,
+            byTaskId: byTaskId,
+            inlineById: inlineById
+        )
+    }
+}
