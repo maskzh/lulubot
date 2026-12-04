@@ -53,6 +53,8 @@ public final class BotEngine {
     /// 各任务「空闲确认期」结束后的复查（herdr 不会在确认期结束时再推事件）
     var turnSettleChecks: [String: Task<Void, Never>] = [:]
     var eventsProcess: Process?
+    /// 已停止：事件跟随进程退出后不再重连
+    var isStopped = false
     var hasInitializedSurfaces = false
     var knownBlockingSurfaceIds: Set<String> = []
     var hasLoadedInitialRuntimeStates = false
@@ -109,10 +111,16 @@ public final class BotEngine {
         startScheduleLoop()
     }
 
-    /// 彻底退出：停掉 IM、定时任务与 herdr-core
-    public func shutdown() {
+    /// server 退出前停下自己拉起的后台工作：定时任务循环与 herdr 事件跟随进程（不动 herdr-core 里的 Bot）
+    public func stop() {
+        isStopped = true
         scheduleLoopTask?.cancel()
         eventsProcess?.terminate()
+    }
+
+    /// 彻底退出：停掉 IM、定时任务与 herdr-core
+    public func shutdown() {
+        stop()
         let manager = imManager
         Task { await manager.stopAll() }
         runtime.stopServer()

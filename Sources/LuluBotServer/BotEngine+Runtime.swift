@@ -22,7 +22,8 @@ extension BotEngine {
             onTermination: { [weak self] in
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(1))
-                    self?.startFollowingEvents()
+                    guard let self, !self.isStopped else { return }
+                    self.startFollowingEvents()
                 }
             }
         )

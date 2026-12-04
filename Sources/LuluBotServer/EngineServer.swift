@@ -108,7 +108,7 @@ public final class EngineServer {
             case .snapshot: return .snapshot(engine.snapshot)
             case .refreshBotStates: await engine.refreshBotStates()
             case .reload: engine.storeDidChange()
-            case .stopServer: break
+            case .stopServer: engine.stop()
             case .shutdown: engine.shutdown()
 
             case .updateFeatureSettings(let settings): engine.updateFeatureSettings(settings)

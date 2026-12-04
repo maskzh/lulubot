@@ -78,3 +78,34 @@ struct BotEngineTests {
         #expect(engine.schedules.isEmpty)
     }
 }
+
+@MainActor
+@Suite("BotEngine 退出")
+struct BotEngineStopTests {
+    @Test("server 退出前 stop：结束 herdr 事件跟随进程且不再重连，herdr-core 照常运行")
+    func stopTerminatesEventFollower() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // 假的 hc：events 一直挂着，其余子命令立即返回
+        let hc = root.appendingPathComponent("fake-hc")
+        try "#!/bin/sh\n[ \"$1\" = events ] && exec sleep 30\necho '{}'\n".write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        let dispatcher = BotDispatcher(
+            store: store,
+            runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []),
+            helpers: LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: "/opt/ai-memory")
+        )
+        let engine = BotEngine(store: store, dispatcher: dispatcher)
+        engine.start()
+        let follower = try #require(engine.eventsProcess)
+        #expect(follower.isRunning)
+
+        engine.stop()
+        try await Task.sleep(for: .milliseconds(1500))
+
+        #expect(!follower.isRunning)
+        #expect(engine.eventsProcess?.isRunning != true)
+    }
+}

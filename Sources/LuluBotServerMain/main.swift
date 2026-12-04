@@ -28,6 +28,15 @@ DistributedNotificationCenter.default().addObserver(
     MainActor.assumeIsolated { engine.activityDidChange(botId: botId) }
 }
 
+// 收到 SIGTERM（注销、手动结束）时先停下事件跟随与定时循环再退出
+signal(SIGTERM, SIG_IGN)
+let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+termination.setEventHandler {
+    MainActor.assumeIsolated { engine.stop() }
+    exit(0)
+}
+termination.resume()
+
 do {
     try server.start()
     print("lulubot-server 已启动（\(EngineProtocol.socketURL(store: engine.store).path)）")
