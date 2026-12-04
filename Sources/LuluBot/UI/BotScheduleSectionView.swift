@@ -8,21 +8,114 @@ struct BotScheduleSectionView: View {
 
     /// 状态圆点直径（与子 Agent 行状态点一致）
     private static let statusDotSize: CGFloat = 7
+    /// 后台定时会话状态胶囊内的状态点直径
+    private static let sessionBadgeDotSize: CGFloat = 6
+    /// 后台定时会话状态胶囊浅底不透明度
+    private static let sessionBadgeFillOpacity: Double = 0.14
 
     var body: some View {
         let items = state.schedules(for: bot)
-        if !items.isEmpty {
+        let sessionStatus = state.scheduleSessionStatus(of: bot)
+        let onlineSessionStatus = sessionStatus.flatMap { $0.state == .offline ? nil : $0 }
+        if !items.isEmpty || onlineSessionStatus != nil {
             Divider()
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                Text(L("定时任务（\(items.count)）", "Scheduled Tasks (\(items.count))"))
+                HStack(spacing: DS.Spacing.sm) {
+                    Text(
+                        items.isEmpty
+                            ? L("定时任务", "Scheduled Tasks")
+                            : L("定时任务（\(items.count)）", "Scheduled Tasks (\(items.count))")
+                    )
                     .font(DS.Typography.sectionHeader)
                     .foregroundStyle(.secondary)
+
+                    Spacer(minLength: DS.Spacing.xs)
+
+                    if let onlineSessionStatus {
+                        scheduleSessionStatusControl(status: onlineSessionStatus)
+                    }
+                }
 
                 ForEach(items) { schedule in
                     scheduleRow(schedule)
                 }
             }
         }
+    }
+
+    private func scheduleSessionStatusControl(status: BotRuntimeStatus) -> some View {
+        let badge = sessionBadgePresentation(for: status)
+        let terminalHelp = badge == nil
+            ? L("定时任务后台会话已就绪，点击查看终端", "Background schedule session ready, click to open terminal")
+            : L("在终端中查看后台定时会话", "Open Schedule Session in Terminal")
+        return HStack(spacing: DS.Spacing.xs) {
+            if let badge {
+                HStack(spacing: DS.Spacing.xs) {
+                    Circle()
+                        .fill(badge.dotColor)
+                        .frame(width: Self.sessionBadgeDotSize, height: Self.sessionBadgeDotSize)
+                    Text(badge.label)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(badge.textColor)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, DS.Spacing.sm)
+                .padding(.vertical, 2)
+                .background(badge.fillColor, in: Capsule())
+                .help(sessionTooltipText(for: status, label: badge.label))
+            }
+
+            BotPopoverRowActionButton(
+                systemName: "terminal",
+                accessibilityLabel: L("在终端中查看后台定时会话", "Open Schedule Session in Terminal"),
+                help: terminalHelp
+            ) {
+                state.openScheduleSessionInTerminal(for: bot)
+            }
+        }
+    }
+
+    private func sessionBadgePresentation(for status: BotRuntimeStatus) -> (label: String, dotColor: Color, textColor: Color, fillColor: AnyShapeStyle)? {
+        if status.state == .blocked {
+            return (
+                label: L("需确认", "Needs Input"),
+                dotColor: .orange,
+                textColor: .orange,
+                fillColor: AnyShapeStyle(Color.orange.opacity(Self.sessionBadgeFillOpacity))
+            )
+        }
+        if ScheduleAlertTracker.normalizedErrorMessage(from: status) != nil {
+            return (
+                label: L("异常", "Error"),
+                dotColor: .red,
+                textColor: .red,
+                fillColor: AnyShapeStyle(Color.red.opacity(Self.sessionBadgeFillOpacity))
+            )
+        }
+        switch status.state {
+        case .working, .running:
+            return (
+                label: L("执行中", "Running"),
+                dotColor: BrandTheme.accent,
+                textColor: BrandTheme.accent,
+                fillColor: AnyShapeStyle(BrandTheme.subtleTintFill)
+            )
+        case .idle, .blocked, .offline:
+            return nil
+        }
+    }
+
+    private func sessionTooltipText(for status: BotRuntimeStatus, label: String) -> String {
+        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName)
+        var lines = [L("后台定时会话（\(sessionName)）：\(label)", "Schedule Session (\(sessionName)): \(label)")]
+        if let blocked = status.blocked?.message?.trimmingCharacters(in: .whitespacesAndNewlines), !blocked.isEmpty {
+            lines.append(blocked)
+        } else if let error = ScheduleAlertTracker.normalizedErrorMessage(from: status) {
+            lines.append(error)
+        } else if let message = status.message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+            lines.append(message)
+        }
+        return lines.joined(separator: "\n")
     }
 
     private func scheduleRow(_ schedule: BotSchedule) -> some View {
@@ -91,9 +184,13 @@ struct BotScheduleSectionView: View {
 
     private func subtitle(for schedule: BotSchedule) -> String {
         var parts: [String] = []
+        if isFailed(schedule) {
+            parts.append(L("失败", "Failed"))
+        }
         switch schedule.kind {
         case .cron(let expr):
             parts.append(expr)
+            parts.append(sessionModeShortLabel(schedule.sessionMode))
             if !schedule.enabled {
                 parts.append(L("已暂停", "Paused"))
             } else if let next = schedule.nextFireAt {
@@ -103,18 +200,26 @@ struct BotScheduleSectionView: View {
             }
         case .once(let date):
             parts.append(L("单次 ", "Once ") + shortTime(date))
+            parts.append(sessionModeShortLabel(schedule.sessionMode))
             if !schedule.enabled {
                 parts.append(L("已暂停", "Paused"))
             }
         }
-        if isFailed(schedule) {
-            parts.append(L("失败", "Failed"))
-        }
         return parts.joined(separator: " · ")
     }
 
+    private func sessionModeShortLabel(_ mode: ScheduleSessionMode) -> String {
+        switch mode {
+        case .isolated: return L("独立会话", "Isolated")
+        case .main: return L("主会话", "Main")
+        }
+    }
+
     private func tooltipText(for schedule: BotSchedule) -> String {
-        var lines: [String] = [schedule.name, subtitle(for: schedule)]
+        let modeLine = schedule.sessionMode == .isolated
+            ? L("会话模式：独立后台会话", "Session: Isolated Background")
+            : L("会话模式：主会话", "Session: Main Conversation")
+        var lines: [String] = [schedule.name, subtitle(for: schedule), modeLine]
         if let maxRuns = schedule.maxRuns {
             lines.append(L("已执行 \(schedule.fireCount)/\(maxRuns) 次", "\(schedule.fireCount)/\(maxRuns) runs"))
         } else {

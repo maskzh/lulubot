@@ -10,6 +10,7 @@ extension BotCollaboration {
         cron: String? = nil,
         delaySeconds: Int? = nil,
         fireAt: String? = nil,
+        sessionMode: String? = nil,
         maxRuns: Int? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
@@ -21,6 +22,7 @@ extension BotCollaboration {
         if let maxRuns, maxRuns < 1 {
             throw Failure.invalid("max_runs 必须是大于 0 的整数")
         }
+        let parsedSessionMode = try Self.parseSessionMode(sessionMode)
 
         let trimmedCron = cron?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let trimmedFireAt = fireAt?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -69,6 +71,7 @@ extension BotCollaboration {
             name: trimmedName,
             kind: kind,
             prompt: trimmedPrompt,
+            sessionMode: parsedSessionMode,
             enabled: true,
             createdAt: now,
             nextFireAt: nextFireAt,
@@ -80,15 +83,28 @@ extension BotCollaboration {
         return "已创建定时任务：\n\(Self.formatScheduleDetail(schedule))"
     }
 
-    /// 列出当前 Bot 的定时任务
-    public func scheduleList(includeDisabled: Bool = true) -> String {
+    /// 列出当前 Bot 的定时任务；传入 `id` 返回单个任务详情（含完整 `prompt`），`includePrompt` 为 `true` 时列表项附带完整 `prompt`
+    public func scheduleList(
+        id: String? = nil,
+        includeDisabled: Bool = true,
+        includePrompt: Bool = false
+    ) throws -> String {
+        if let trimmedId = id?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+            guard let existing = dispatcher.store.schedule(id: trimmedId) else {
+                throw Failure.invalid("未找到定时任务「\(trimmedId)」，请先用 schedule_list 查看")
+            }
+            guard existing.botId == caller.id else {
+                throw Failure.invalid("定时任务「\(trimmedId)」不属于当前 Bot，无权查看")
+            }
+            return Self.formatScheduleDetail(existing, includePrompt: true)
+        }
         let items = dispatcher.store.schedules(for: caller.id).filter { includeDisabled || $0.enabled }
         guard !items.isEmpty else {
             return includeDisabled
                 ? "当前「\(caller.name)」还没有定时任务。"
                 : "当前「\(caller.name)」没有已启用的定时任务。"
         }
-        return items.map(Self.formatScheduleSummary).joined(separator: "\n")
+        return items.map { Self.formatScheduleSummary($0, includePrompt: includePrompt) }.joined(separator: "\n")
     }
 
     /// 更新当前 Bot 的指定定时任务（权限隔离：仅可修改自己的任务）
@@ -254,11 +270,36 @@ extension BotCollaboration {
         }
     }
 
-    private static func formatScheduleDetail(_ schedule: BotSchedule) -> String {
+    private static func parseSessionMode(_ raw: String?) throws -> ScheduleSessionMode? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().nilIfEmpty else {
+            return nil
+        }
+        guard let mode = ScheduleSessionMode(rawValue: trimmed) else {
+            throw Failure.invalid("session_mode 无效，请传入 isolated 或 main")
+        }
+        return mode
+    }
+
+    private static func formatSessionMode(_ mode: ScheduleSessionMode) -> String {
+        switch mode {
+        case .isolated: return "isolated（独立后台会话）"
+        case .main: return "main（主会话）"
+        }
+    }
+
+    private static func formatSessionModeShort(_ mode: ScheduleSessionMode) -> String {
+        switch mode {
+        case .isolated: return "独立会话"
+        case .main: return "主会话"
+        }
+    }
+
+    private static func formatScheduleDetail(_ schedule: BotSchedule, includePrompt: Bool = false) -> String {
         var lines = [
             "- id: \(schedule.id)",
             "- name: \(schedule.name)",
             "- status: \(schedule.enabled ? "已启用" : "已暂停")",
+            "- session_mode: \(formatSessionMode(schedule.sessionMode))",
             "- rule: \(formatRule(schedule.kind))",
             "- next_fire_at: \(schedule.nextFireAt.map(formatLocalDate) ?? "无")"
         ]
@@ -276,14 +317,17 @@ extension BotCollaboration {
             }
             lines.append("- last_fired_at: \(formatLocalDate(lastFiredAt))（\(statusDesc)）")
         }
+        if includePrompt {
+            lines.append("- prompt:\n\(schedule.prompt)")
+        }
         return lines.joined(separator: "\n")
     }
 
-    private static func formatScheduleSummary(_ schedule: BotSchedule) -> String {
+    private static func formatScheduleSummary(_ schedule: BotSchedule, includePrompt: Bool = false) -> String {
         let stateTag = schedule.enabled ? "已启用" : "已暂停"
         let runsText = schedule.maxRuns.map { "\(schedule.fireCount)/\($0)" } ?? "\(schedule.fireCount)"
         let nextText = schedule.nextFireAt.map { "下次 \(formatLocalDate($0))" } ?? "无下次触发"
-        var extras = [stateTag, formatRule(schedule.kind), nextText, "已执行 \(runsText) 次"]
+        var extras = [stateTag, formatSessionModeShort(schedule.sessionMode), formatRule(schedule.kind), nextText, "已执行 \(runsText) 次"]
         if let lastFiredAt = schedule.lastFiredAt {
             switch schedule.lastStatus {
             case .failed(let msg):
@@ -292,7 +336,13 @@ extension BotCollaboration {
                 extras.append("上次 \(formatLocalDate(lastFiredAt))")
             }
         }
-        return "- [\(schedule.id)] \(schedule.name)（\(extras.joined(separator: " · "))）"
+        let summary = "- [\(schedule.id)] \(schedule.name)（\(extras.joined(separator: " · "))）"
+        guard includePrompt else { return summary }
+        let indentedPrompt = schedule.prompt
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { "  \($0)" }
+            .joined(separator: "\n")
+        return "\(summary)\n  prompt:\n\(indentedPrompt)"
     }
 }
 

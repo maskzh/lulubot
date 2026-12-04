@@ -11,6 +11,9 @@ enum AppNotificationKind: Sendable {
     case question(title: String)
     case blocked(prompt: BotBlockedPrompt?)
     case subagentBlocked(subagentName: String, message: String?)
+    case scheduleFailed(scheduleId: String, scheduleName: String, reason: String)
+    case scheduleSessionBlocked(prompt: BotBlockedPrompt?)
+    case scheduleSessionError(message: String)
 }
 
 /// 负责 macOS 原生通知权限、焦点抑制（正在看该对话时不打扰）、同 Bot 合并与点击跳转
@@ -216,6 +219,49 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: L("子 Agent「\(subagentName)」等待处理", "Subagent \"\(subagentName)\" needs attention"),
                 body: body.isEmpty ? L("请打开对话或终端查看子 Agent 状态", "Open chat or Terminal to inspect subagent") : body,
+                playSound: playSound
+            )
+
+        case .scheduleFailed(let scheduleId, let scheduleName, let reason):
+            let body = plainPreview(from: reason, limit: 140)
+            return NotificationPayload(
+                identifier: "lulubot.\(key).schedule.\(scheduleId)",
+                threadIdentifier: thread,
+                botId: key,
+                title: bot.name,
+                subtitle: L("定时任务「\(scheduleName)」触发失败", "Schedule \"\(scheduleName)\" Failed"),
+                body: body.isEmpty ? L("请打开详情查看定时任务状态", "Open details to inspect schedule status") : body,
+                playSound: playSound
+            )
+
+        case .scheduleSessionBlocked(let prompt):
+            let subtitle: String
+            switch prompt?.kind {
+            case .permission: subtitle = L("后台定时会话等待批准操作", "Schedule Session Needs Permission")
+            case .auth: subtitle = L("后台定时会话需要登录或授权", "Schedule Session Sign-in Required")
+            case .question: subtitle = L("后台定时会话等待你回应", "Schedule Session Needs Reply")
+            case .unknown, nil: subtitle = L("后台定时会话等待处理", "Schedule Session Needs Attention")
+            }
+            let body = plainPreview(from: prompt?.message ?? "", limit: 140)
+            return NotificationPayload(
+                identifier: "lulubot.\(key).schedule.session",
+                threadIdentifier: thread,
+                botId: key,
+                title: bot.name,
+                subtitle: subtitle,
+                body: body.isEmpty ? L("请打开后台定时会话终端确认后继续", "Open the schedule session terminal to continue") : body,
+                playSound: playSound
+            )
+
+        case .scheduleSessionError(let message):
+            let body = plainPreview(from: message, limit: 140)
+            return NotificationPayload(
+                identifier: "lulubot.\(key).schedule.session",
+                threadIdentifier: thread,
+                botId: key,
+                title: bot.name,
+                subtitle: L("后台定时会话异常", "Schedule Session Error"),
+                body: body.isEmpty ? L("请打开后台定时会话终端排查原因", "Open the schedule session terminal to inspect") : body,
                 playSound: playSound
             )
         }

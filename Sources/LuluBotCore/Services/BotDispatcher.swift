@@ -64,6 +64,20 @@ public struct BotDispatcher: Sendable {
         try markConversationStartedIfNeeded(for: bot)
     }
 
+    /// 定时任务独立后台会话（已记下 Agent 会话 id 即视为有对话可恢复）
+    public func scheduleSession(of bot: Bot) -> Bot {
+        let name = Bot.scheduleSessionName(base: bot.herdrSessionName)
+        return bot.scheduleSession(hasConversation: store.loadAgentSessions()[name] != nil)
+    }
+
+    /// 按定时任务的会话模式解析实际投递的目标会话
+    public func targetSession(for schedule: BotSchedule, of bot: Bot) -> Bot {
+        switch schedule.sessionMode {
+        case .main: return bot
+        case .isolated: return scheduleSession(of: bot)
+        }
+    }
+
     /// 任务所在的会话：群任务用该 Bot 在这个群里的独立会话（已记下 Agent 会话 id 即视为有对话可恢复），否则是单聊会话
     public func session(of bot: Bot, groupId: String?) -> Bot {
         guard let groupId else { return bot }
@@ -118,13 +132,14 @@ public struct BotDispatcher: Sendable {
         }
     }
 
-    /// 启动时实际恢复的会话：记下了 Agent 会话 id 就按 id 恢复；没记下而同一工作目录里已有该 Bot 的群会话时，
-    /// agy / Codex 的「恢复最近一次」可能接到群会话上，改为全新启动（Claude Code 始终按 id 恢复，不受影响）
+    /// 启动时实际恢复的会话：记下了 Agent 会话 id 就按 id 恢复；没记下而同一工作目录里已有该 Bot 的群会话或定时后台会话时，
+    /// agy / Codex 的「恢复最近一次」可能接到其他会话上，改为全新启动（Claude Code 始终按 id 恢复，不受影响）
     static func resolvedLaunch(bot: Bot, integration: AgentIntegration, sessions: [String: String]) -> (bot: Bot, conversationId: String?) {
         if let conversationId = sessions[bot.herdrSessionName] { return (bot, conversationId) }
         let groupPrefix = Bot.groupSessionName(base: bot.herdrSessionName, groupId: "")
+        let scheduleName = Bot.scheduleSessionName(base: bot.herdrSessionName)
         guard bot.hasConversation, integration != .claudeCode,
-              sessions.keys.contains(where: { $0.hasPrefix(groupPrefix) }) else { return (bot, nil) }
+              sessions.keys.contains(where: { $0.hasPrefix(groupPrefix) || $0 == scheduleName }) else { return (bot, nil) }
         var fresh = bot
         fresh.hasConversation = false
         return (fresh, nil)

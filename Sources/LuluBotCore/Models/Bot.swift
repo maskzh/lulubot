@@ -323,7 +323,7 @@ extension Bot {
     }
 }
 
-// MARK: - 群会话
+// MARK: - 群会话与定时任务后台会话
 
 extension Bot {
     /// 启动 Agent 时带上的环境变量：值是该会话的 herdr 终端名，钩子据此把 Agent 自己的会话 id 记到对应终端
@@ -334,7 +334,7 @@ extension Bot {
     public func groupSession(groupId: String, hasConversation: Bool) -> Bot {
         var session = self
         session.herdrSessionName = Self.groupSessionName(base: herdrSessionName, groupId: groupId)
-        session.sessionId = Self.derivedSessionId(botId: id, groupId: groupId)
+        session.sessionId = Self.derivedSessionId(botId: id, scope: groupId)
         session.hasConversation = hasConversation
         return session
     }
@@ -347,9 +347,29 @@ extension Bot {
     /// 群会话终端名里群 id 前缀的位数
     static let groupSessionIdLength = 6
 
-    /// 由 Bot 与群确定的固定 UUID（Claude Code 的 `--session-id` 需要 UUID；同一群里重启后仍能恢复同一会话）
-    static func derivedSessionId(botId: String, groupId: String) -> String {
-        var bytes = Array(Insecure.MD5.hash(data: Data("\(botId)/\(groupId)".utf8)))
+    /// 该 Bot 专用的定时任务独立后台会话：Bot id、工作目录、记忆与 MCP 身份不变，只换 herdr 终端与 Agent 会话，与主会话彻底解耦
+    /// - hasConversation：该定时任务后台会话是否已记下 Agent 会话 id（之后按 id 恢复）
+    public func scheduleSession(hasConversation: Bool) -> Bot {
+        var session = self
+        session.herdrSessionName = Self.scheduleSessionName(base: herdrSessionName)
+        session.sessionId = Self.derivedSessionId(botId: id, scope: Self.scheduleSessionScope)
+        session.hasConversation = hasConversation
+        return session
+    }
+
+    /// 定时任务独立后台会话的终端名：`<Bot 终端名>-sched`
+    public static func scheduleSessionName(base: String) -> String {
+        "\(base)\(scheduleSessionSuffix)"
+    }
+
+    /// 定时任务独立后台会话的终端名后缀
+    static let scheduleSessionSuffix = "-sched"
+    /// 定时任务独立后台会话派生 UUID 的作用域标识
+    private static let scheduleSessionScope = "schedule"
+
+    /// 由 Bot 与作用域确定的固定 UUID（Claude Code 的 `--session-id` 需要 UUID；同一作用域重启后仍能恢复同一会话）
+    static func derivedSessionId(botId: String, scope: String) -> String {
+        var bytes = Array(Insecure.MD5.hash(data: Data("\(botId)/\(scope)".utf8)))
         // 标成 RFC 4122 第 3 版（基于名字的 MD5）UUID
         bytes[6] = (bytes[6] & 0x0F) | 0x30
         bytes[8] = (bytes[8] & 0x3F) | 0x80

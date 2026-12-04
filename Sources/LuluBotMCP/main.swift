@@ -236,6 +236,7 @@ default:
                 "cron": string.merging(["description": "标准 5 段 Cron 表达式（分 时 日 月 周，按本机时区计算，如 \"0 9 * * 1-5\"）；与 delay_seconds / fire_at 三选一"]) { $1 },
                 "delay_seconds": integer.merging(["description": "相对当前时间的延迟秒数（一次性任务）；与 cron / fire_at 三选一"]) { $1 },
                 "fire_at": string.merging(["description": "一次性触发的绝对时间（ISO-8601，如 \"2026-12-05T09:00:00+08:00\"）；与 cron / delay_seconds 三选一"]) { $1 },
+                "session_mode": ["type": "string", "enum": ["isolated", "main"], "description": "可选，执行会话模式：isolated（独立后台会话，cron 默认，不干扰主会话）或 main（主会话，一次性任务默认，可感知当前对话上下文）"],
                 "max_runs": integer.merging(["description": "可选，最大触发次数，达到后自动暂停"]) { $1 }
             ],
             required: ["name", "prompt"],
@@ -246,19 +247,26 @@ default:
                     cron: text(args, "cron"),
                     delaySeconds: intArg(args, "delay_seconds"),
                     fireAt: text(args, "fire_at"),
+                    sessionMode: text(args, "session_mode"),
                     maxRuns: intArg(args, "max_runs")
                 )
             }
         ),
         MCPTool(
             name: "schedule_list",
-            description: "列出当前 Bot 的全部 LuluBot 原生定时任务及其启用状态、触发规则、下次与上次执行时间。",
+            description: "列出当前 Bot 的全部 LuluBot 原生定时任务及其启用状态、触发规则、下次与上次执行时间；传入 id 可查看单个任务详情（含完整 prompt），或设 include_prompt=true 在列表中附带完整 prompt。",
             properties: [
-                "include_disabled": boolean.merging(["description": "是否包含已暂停的定时任务，默认 true"]) { $1 }
+                "id": string.merging(["description": "可选，指定定时任务 ID，返回该任务详情与完整 prompt"]) { $1 },
+                "include_disabled": boolean.merging(["description": "是否包含已暂停的定时任务，默认 true（指定 id 时忽略）"]) { $1 },
+                "include_prompt": boolean.merging(["description": "是否在列表中附带每个任务的完整 prompt，默认 false（指定 id 时始终包含）"]) { $1 }
             ],
             required: [],
             handler: { args in
-                collab.scheduleList(includeDisabled: boolArg(args, "include_disabled") ?? true)
+                try collab.scheduleList(
+                    id: text(args, "id"),
+                    includeDisabled: boolArg(args, "include_disabled") ?? true,
+                    includePrompt: boolArg(args, "include_prompt") ?? false
+                )
             }
         ),
         MCPTool(

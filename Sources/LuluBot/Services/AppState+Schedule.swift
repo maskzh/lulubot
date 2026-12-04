@@ -3,6 +3,14 @@ import LuluBotCore
 
 // MARK: - 原生托管定时任务调度与管理
 
+/// 定时任务与后台定时会话的聚合告警级别（用于顶栏胶囊警示着色）
+enum ScheduleAlertLevel: Equatable {
+    /// 存在失败的定时任务或后台定时会话等待确认
+    case warning
+    /// 后台定时会话上报异常错误
+    case error
+}
+
 extension AppState {
     /// 定时任务到期检查周期（秒）：同时兜底同步 schedules.json 的外部变更
     private static let scheduleCheckIntervalSeconds: Double = 5
@@ -17,6 +25,57 @@ extension AppState {
         schedules.reduce(0) { count, item in
             count + (item.botId == bot.id && item.enabled ? 1 : 0)
         }
+    }
+
+    /// 指定 Bot 定时任务独立后台会话（`-sched`）的当前运行态
+    func scheduleSessionStatus(of bot: Bot) -> BotRuntimeStatus? {
+        scheduleSessionStatuses[bot.id]
+    }
+
+    /// 聚合判断该 Bot 的定时任务或 `-sched` 会话是否存在需要感知的异常
+    func scheduleAlertLevel(for bot: Bot) -> ScheduleAlertLevel? {
+        let sessionStatus = scheduleSessionStatuses[bot.id]
+        if ScheduleAlertTracker.normalizedErrorMessage(from: sessionStatus) != nil {
+            return .error
+        }
+        if sessionStatus?.state == .blocked {
+            return .warning
+        }
+        let hasFailedSchedule = schedules.contains { item in
+            guard item.botId == bot.id else { return false }
+            if case .failed = item.lastStatus { return true }
+            return false
+        }
+        return hasFailedSchedule ? .warning : nil
+    }
+
+    /// 顶栏胶囊 Tooltip 中展示的定时任务异常补充提示
+    func scheduleAlertSummary(for bot: Bot) -> String? {
+        var parts: [String] = []
+        let sessionStatus = scheduleSessionStatuses[bot.id]
+        if sessionStatus?.state == .blocked {
+            parts.append(L("后台定时会话等待确认", "Schedule session needs input"))
+        } else if ScheduleAlertTracker.normalizedErrorMessage(from: sessionStatus) != nil {
+            parts.append(L("后台定时会话异常", "Schedule session error"))
+        }
+        let failedCount = schedules.reduce(0) { count, item in
+            guard item.botId == bot.id, case .failed = item.lastStatus else { return count }
+            return count + 1
+        }
+        if failedCount > 0 {
+            parts.append(L("\(failedCount) 个定时任务触发失败", "\(failedCount) scheduled task(s) failed"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// 在系统终端中 attach 到该 Bot 的 `-sched` 后台定时会话（用于排查 blocked / error）
+    func openScheduleSessionInTerminal(for bot: Bot) {
+        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName)
+        let title = L(
+            "\(L10n.appName) · \(bot.name) 定时会话（关闭窗口不中断后台）",
+            "\(L10n.appName) · \(bot.name) Schedule Session (Closing keeps background running)"
+        )
+        captureService.openTerminal(running: runtime.attachShellCommand(forTerminal: sessionName), title: title)
     }
 
     /// 从 schedules.json 同步最新定时任务列表
@@ -119,22 +178,38 @@ extension AppState {
 
     /// 删除定时任务
     func deleteSchedule(_ schedule: BotSchedule) {
+        schedulePromptTracker.remove(scheduleId: schedule.id, botId: schedule.botId)
+        scheduleAlertTracker.remove(scheduleId: schedule.id)
         _ = try? store.deleteSchedule(id: schedule.id)
         reloadSchedulesFromStore()
     }
 
-    /// 后台投递定时任务触发消息到目标 Bot 会话（不创建 DispatchTask，不在对话流中伪造用户气泡）
+    /// 停掉 Bot 的定时任务独立后台会话并清除记下的会话 id（删 Bot、切换 Agent 时调用）
+    func stopScheduleSession(of bot: Bot) {
+        let session = bot.scheduleSession(hasConversation: false)
+        let name = session.herdrSessionName
+        scheduleSessionStatuses.removeValue(forKey: bot.id)
+        try? store.removeAgentSessions { $0 == name }
+        let runtime = runtime
+        Task.detached {
+            runtime.stop(bot: session)
+        }
+    }
+
+    /// 后台投递定时任务触发消息到目标会话（isolated 走独立后台会话，main 走主会话；不创建 DispatchTask，不在对话流中伪造用户气泡）
     private func deliverScheduledTrigger(for schedule: BotSchedule, to bot: Bot, showBannerOnError: Bool) {
-        let message = BotSchedule.formatTriggerMessage(for: schedule)
+        let message = schedulePromptTracker.triggerMessage(for: schedule, bot: bot)
+        let deliveryGeneration = schedulePromptTracker.generation(for: bot.id, sessionMode: schedule.sessionMode)
         let dispatcher = dispatcher
+        let targetSession = dispatcher.targetSession(for: schedule, of: bot)
         let scheduleId = schedule.id
         let scheduleName = schedule.name
-        let terminalName = bot.herdrSessionName
+        let terminalName = targetSession.herdrSessionName
 
         Task.detached { [weak self] in
             var deliveryError: String?
             do {
-                try await dispatcher.deliverDirectMessage(message, to: bot)
+                try await dispatcher.deliverDirectMessage(message, to: targetSession)
             } catch {
                 deliveryError = error.localizedDescription
             }
@@ -152,7 +227,26 @@ extension AppState {
                             "触发定时任务「\(scheduleName)」失败：\(deliveryError)",
                             "Failed to trigger \"\(scheduleName)\": \(deliveryError)"
                         )
+                    } else if self.scheduleAlertTracker.recordDeliveryFailure(
+                        scheduleId: scheduleId,
+                        message: deliveryError
+                    ) {
+                        self.notifications.notify(
+                            .scheduleFailed(
+                                scheduleId: scheduleId,
+                                scheduleName: scheduleName,
+                                reason: deliveryError
+                            ),
+                            bot: bot
+                        )
                     }
+                } else {
+                    self.scheduleAlertTracker.recordDeliverySuccess(scheduleId: scheduleId)
+                    self.schedulePromptTracker.markDelivered(
+                        for: schedule,
+                        bot: bot,
+                        expectedGeneration: deliveryGeneration
+                    )
                 }
             }
             await self?.refreshBotStates(terminalName: terminalName)

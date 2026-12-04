@@ -495,7 +495,9 @@ private struct BotChatPanelContent: View {
                                     status: state.status(of: bot),
                                     agentName: state.agent(for: bot)?.name,
                                     activeSubagentCount: state.subagents(for: bot).count,
-                                    enabledScheduleCount: state.enabledScheduleCount(for: bot)
+                                    enabledScheduleCount: state.enabledScheduleCount(for: bot),
+                                    scheduleAlertLevel: state.scheduleAlertLevel(for: bot),
+                                    scheduleAlertSummary: state.scheduleAlertSummary(for: bot)
                                 )
                             case .group(let group):
                                 GroupSessionHeader(

@@ -318,8 +318,12 @@ struct BotSessionHeader: View {
     let agentName: String?
     var activeSubagentCount: Int = 0
     var enabledScheduleCount: Int = 0
+    var scheduleAlertLevel: ScheduleAlertLevel? = nil
+    var scheduleAlertSummary: String? = nil
 
     private static let avatarSize: CGFloat = 24
+    /// 告警胶囊浅底不透明度
+    private static let alertBadgeFillOpacity: Double = 0.14
 
     var body: some View {
         HStack(spacing: DS.Spacing.md) {
@@ -332,17 +336,19 @@ struct BotSessionHeader: View {
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
                 .fixedSize()
-            if enabledScheduleCount > 0 {
+            if enabledScheduleCount > 0 || scheduleAlertLevel != nil {
                 HStack(spacing: 3) {
-                    Image(systemName: "clock.fill")
+                    Image(systemName: enabledScheduleCount > 0 ? "clock.fill" : "clock.badge.exclamationmark.fill")
                         .font(.caption2.weight(.semibold))
-                    Text("\(enabledScheduleCount)")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
+                    if enabledScheduleCount > 0 {
+                        Text("\(enabledScheduleCount)")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                    }
                 }
-                .foregroundStyle(BrandTheme.accent)
+                .foregroundStyle(scheduleBadgeForeground)
                 .padding(.horizontal, DS.Spacing.sm)
                 .padding(.vertical, 2)
-                .background(BrandTheme.subtleTintFill, in: Capsule())
+                .background(scheduleBadgeBackground, in: Capsule())
             }
             if activeSubagentCount > 0 {
                 HStack(spacing: 3) {
@@ -361,10 +367,29 @@ struct BotSessionHeader: View {
         .help(helpText)
     }
 
+    private var scheduleBadgeForeground: Color {
+        switch scheduleAlertLevel {
+        case .error: return .red
+        case .warning: return .orange
+        case nil: return BrandTheme.accent
+        }
+    }
+
+    private var scheduleBadgeBackground: AnyShapeStyle {
+        switch scheduleAlertLevel {
+        case .error: return AnyShapeStyle(Color.red.opacity(Self.alertBadgeFillOpacity))
+        case .warning: return AnyShapeStyle(Color.orange.opacity(Self.alertBadgeFillOpacity))
+        case nil: return AnyShapeStyle(BrandTheme.subtleTintFill)
+        }
+    }
+
     private var helpText: String {
         var parts = [agentName, statusText].compactMap { $0 }
         if enabledScheduleCount > 0 {
             parts.append(L("\(enabledScheduleCount) 个定时任务已启用", "\(enabledScheduleCount) scheduled tasks enabled"))
+        }
+        if let scheduleAlertSummary, !scheduleAlertSummary.isEmpty {
+            parts.append(scheduleAlertSummary)
         }
         if activeSubagentCount > 0 {
             parts.append(L("\(activeSubagentCount) 个子 Agent 运行中", "\(activeSubagentCount) active subagents"))

@@ -93,6 +93,12 @@ final class AppState {
     @ObservationIgnored var scheduleLoopTask: Task<Void, Never>?
     /// 正在投递中的定时任务 ID 集合（防止重入重复触发）
     @ObservationIgnored var firingScheduleIds: Set<String> = []
+    /// 各 Bot 当前会话已下发定时任务的签名缓存（按 botId + sessionMode 隔离）
+    @ObservationIgnored var schedulePromptTracker = SchedulePromptTracker()
+    /// 定时任务投递失败提醒去重与状态追踪
+    @ObservationIgnored var scheduleAlertTracker = ScheduleAlertTracker()
+    /// 各 Bot 定时任务独立后台会话的运行态快照（仅在值变化时更新，驱动详情弹框与顶栏异常警示）
+    var scheduleSessionStatuses: [String: BotRuntimeStatus] = [:]
 
     var tasks: [DispatchTask] = []
     /// 按 Bot 预索引的最近历史记录（O(1) 查询，避免滚动/打字时反复过滤反转）
@@ -394,6 +400,7 @@ final class AppState {
         let botsChanged = bots != nextBots
         if botsChanged {
             bots = nextBots
+            schedulePromptTracker.sync(bots: nextBots)
             syncIMChannels()
         }
         let nextAgents = store.loadAgents()
@@ -520,11 +527,13 @@ final class AppState {
         guard !bot.isLead else { return }
         runtime.stop(bot: bot)
         stopGroupSessions(of: bot) { _ in true }
+        stopScheduleSession(of: bot)
         botStatuses.removeValue(forKey: bot.id)
         sessionTitles.removeValue(forKey: bot.id)
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id, postNotification: false)
         subagentsByBot.removeValue(forKey: bot.id)
+        schedulePromptTracker.clear(botId: bot.id)
         try? store.deleteBot(id: bot.id)
         reloadFromStore()
     }
@@ -555,9 +564,12 @@ final class AppState {
         updated.sessionId = UUID().uuidString.lowercased()
         updated.hasConversation = false
         try? store.upsertBot(updated)
-        // 新话题只针对单聊会话；换 Agent 后各群会话的记录也作废
+        // 新话题只针对单聊主会话；换 Agent 后群会话与定时任务独立后台会话也一并停掉并作废
         try? store.removeAgentSessions { $0 == updated.herdrSessionName }
-        if newAgent != nil { stopGroupSessions(of: updated) { _ in true } }
+        if newAgent != nil {
+            stopGroupSessions(of: updated) { _ in true }
+            stopScheduleSession(of: updated)
+        }
         if newAgent != nil {
             try? dispatcher.prepareWorkspace(for: updated)
         }
@@ -568,6 +580,8 @@ final class AppState {
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id, postNotification: false)
         subagentsByBot.removeValue(forKey: bot.id)
+        // 重置主会话只清 main 缓存（不影响独立后台定时会话）；切换 Agent 清全部模式缓存
+        schedulePromptTracker.clear(botId: bot.id, sessionMode: newAgent == nil ? .main : nil)
         notifications.clearNotifications(for: bot.id)
         reloadFromStore()
         if let newAgent {
@@ -710,11 +724,59 @@ final class AppState {
             name.hasPrefix("sub-") || subagentsByBot.values.contains { $0.contains { $0.address == name } }
         } ?? false
         let matchedBots = terminalName.map { name in bots.filter { $0.herdrSessionName == name || botStatuses[$0.id]?.address == name } } ?? []
+        let matchedScheduleBots = terminalName.map { name in
+            bots.filter { Bot.scheduleSessionName(base: $0.herdrSessionName) == name || scheduleSessionStatuses[$0.id]?.address == name }
+        } ?? []
+        let isScheduleSessionName = terminalName != nil && !matchedScheduleBots.isEmpty
         let groupSessions = runningGroupSessions().filter { terminalName == nil || $0.session.herdrSessionName == terminalName }
         let isGroupSessionName = terminalName != nil && !groupSessions.isEmpty
-        let shouldRefreshBots = !isSubagentName && !isGroupSessionName
-        let shouldRefreshSubagents = terminalName == nil || isSubagentName || (matchedBots.isEmpty && !isGroupSessionName)
+        let shouldRefreshBots = !isSubagentName && !isGroupSessionName && !isScheduleSessionName
+        let shouldRefreshSubagents = terminalName == nil || isSubagentName || (matchedBots.isEmpty && !isGroupSessionName && !isScheduleSessionName)
         let runtime = runtime
+        // 定时任务独立后台会话状态独立追踪，不污染主会话状态点与标题；离线或重启时仅清 isolated 缓存
+        let scheduleTargets: [Bot] = if isScheduleSessionName {
+            matchedScheduleBots
+        } else if terminalName == nil {
+            bots.filter { bot in
+                scheduleSessionStatuses[bot.id] != nil
+                    || schedules.contains { $0.botId == bot.id && $0.sessionMode == .isolated }
+            }
+        } else {
+            []
+        }
+        if !scheduleTargets.isEmpty {
+            let shouldNotifyTransition = hasLoadedInitialRuntimeStates
+            await withTaskGroup(of: (String, BotRuntimeStatus).self) { group in
+                for bot in scheduleTargets {
+                    let session = bot.scheduleSession(hasConversation: false)
+                    group.addTask { (bot.id, await runtime.queryStatus(for: session)) }
+                }
+                for await (botId, snapshot) in group {
+                    var status = snapshot
+                    status.title = nil
+                    let previousStatus = scheduleSessionStatuses[botId]
+                    let previousState = previousStatus?.state
+                    if scheduleSessionStatuses[botId] != status {
+                        scheduleSessionStatuses[botId] = status
+                    }
+                    let wentOffline = previousState != nil && previousState != .offline && status.state == .offline
+                    let terminalReplaced = previousStatus?.address != nil && status.address != nil && previousStatus?.address != status.address
+                    if wentOffline || terminalReplaced {
+                        schedulePromptTracker.clear(botId: botId, sessionMode: .isolated)
+                    }
+                    if shouldNotifyTransition,
+                       let alert = ScheduleAlertTracker.sessionAlertTransition(from: previousStatus, to: status),
+                       let bot = bots.first(where: { $0.id == botId }) {
+                        switch alert {
+                        case .blocked(let prompt):
+                            notifications.notify(.scheduleSessionBlocked(prompt: prompt), bot: bot)
+                        case .error(let message):
+                            notifications.notify(.scheduleSessionError(message: message), bot: bot)
+                        }
+                    }
+                }
+            }
+        }
         // 群会话只用来判定群任务的结束，不影响 Bot 的状态点与过程
         await withTaskGroup(of: (String, String, BotRuntimeStatus).self) { group in
             for (session, groupId) in groupSessions {
@@ -738,8 +800,14 @@ final class AppState {
                     var status = snapshot
                     if sessionTitles[botId] != status.title { sessionTitles[botId] = status.title }
                     status.title = nil
-                    let previousState = botStatuses[botId]?.state
+                    let previousStatus = botStatuses[botId]
+                    let previousState = previousStatus?.state
                     if botStatuses[botId] != status { botStatuses[botId] = status }
+                    let wentOffline = previousState != nil && previousState != .offline && status.state == .offline
+                    let terminalReplaced = previousStatus?.address != nil && status.address != nil && previousStatus?.address != status.address
+                    if wentOffline || terminalReplaced {
+                        schedulePromptTracker.clear(botId: botId, sessionMode: .main)
+                    }
                     recordProcessStep(botId: botId)
                     settlePendingTasks(botId: botId, status: status)
                     if shouldNotifyTransition,
