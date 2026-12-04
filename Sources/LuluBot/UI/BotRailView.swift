@@ -107,8 +107,7 @@ struct BotRail: View {
                 SidebarBotItem(
                     bot: bot,
                     state: state.status(of: bot).state,
-                    isSelected: bot.id == state.selectedTarget?.id,
-                    enabledScheduleCount: state.enabledScheduleCount(for: bot)
+                    isSelected: bot.id == state.selectedTarget?.id
                 )
             case .group(let group):
                 SidebarGroupItem(
@@ -215,7 +214,6 @@ struct SidebarBotItem: View {
     let bot: Bot
     let state: BotRuntimeState
     let isSelected: Bool
-    var enabledScheduleCount: Int = 0
 
     private static let ringWidth: CGFloat = DS.Stroke.selectionRing
     private static let ringGap: CGFloat = DS.Spacing.xxs
@@ -235,10 +233,6 @@ struct SidebarBotItem: View {
             .overlay(alignment: .bottomTrailing) {
                 BotStatusBadge(state: state, avatarSize: size, isLead: bot.isLead)
                     .offset(x: -Self.ringInset, y: -Self.ringInset)
-            }
-            .overlay(alignment: .bottomLeading) {
-                BotScheduleBadge(count: enabledScheduleCount, avatarSize: size)
-                    .offset(x: Self.ringInset, y: -Self.ringInset)
             }
             .contentShape(Circle())
             // 悬停时选中圈位置露出一圈浅底，放在鹿角留白之前保证与头像同心

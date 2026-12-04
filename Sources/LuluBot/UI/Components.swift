@@ -218,42 +218,6 @@ struct BotStatusBadge: View {
     }
 }
 
-/// 头像左下角的定时任务角标：当 Bot 有已启用的定时任务时显示，位于左下 45° 圆周上，与右下角状态/Lead 徽标及顶部鹿角互不遮挡
-struct BotScheduleBadge: View {
-    let count: Int
-    let avatarSize: CGFloat
-
-    /// 角标外径占头像直径的比例
-    private static let badgeRatio: CGFloat = 0.34
-    /// 角标最小外径（保证小头像上图标清晰可辨）
-    private static let minBadgeSize: CGFloat = 13
-    /// 内部时钟图标占角标外径的比例
-    private static let iconScale: CGFloat = 0.62
-
-    private var badgeSize: CGFloat { max(Self.minBadgeSize, avatarSize * Self.badgeRatio) }
-
-    var body: some View {
-        if count > 0 {
-            ZStack {
-                Circle().fill(.regularMaterial)
-                Image(systemName: "clock.fill")
-                    .font(.system(size: badgeSize * Self.iconScale, weight: .semibold))
-                    .foregroundStyle(BrandTheme.accent)
-            }
-            .frame(width: badgeSize, height: badgeSize)
-            .offset(edgeOffset)
-            .accessibilityLabel(L("\(count) 个定时任务已启用", "\(count) scheduled tasks enabled"))
-        }
-    }
-
-    /// 以 bottomLeading 对齐叠在头像上时，让圆心落在头像左下 45° 的圆周上
-    private var edgeOffset: CGSize {
-        let radius = avatarSize / 2
-        let inset = badgeSize / 2 - radius * (1 - 1 / 2.squareRoot())
-        return CGSize(width: -inset, height: inset)
-    }
-}
-
 /// 五角星（尖角朝上，内外半径比取标准五角星）
 private struct StarShape: Shape {
     /// 内凹点半径占外接圆半径的比例

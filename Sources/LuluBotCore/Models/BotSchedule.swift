@@ -192,13 +192,16 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         lastStatus = .triggered
     }
 
+    /// 原生定时任务主动推送的标准来源前缀（界面渲染时按当前语言本地化为「定时任务」/「Scheduled Task」）
+    public static let proactiveLabelPrefix = "定时任务"
+
     /// 生成投递给 Bot 会话的定时任务触发消息
     public static func formatTriggerMessage(for schedule: BotSchedule) -> String {
         """
         [lulubot-schedule id=\(schedule.id) name=\(schedule.name)]
         \(schedule.prompt)
 
-        （说明：这是 LuluBot 定时任务触发，无须调用 reply；如需向用户汇报，请调用 post 并传入 label: "定时任务 · \(schedule.name)"，不传 task_id；若无新内容需要汇报，保持静默即可。）
+        （说明：这是 LuluBot 定时任务触发，无须调用 reply；如需向用户汇报，请调用 post 并传入 label: "\(proactiveLabelPrefix) · \(schedule.name)"，不传 task_id；若无新内容需要汇报，保持静默即可。）
         """
     }
 }

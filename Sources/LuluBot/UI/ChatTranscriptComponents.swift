@@ -130,10 +130,7 @@ struct ProactiveMessageHeader: View {
     ]
 
     private var displayTitle: String {
-        if let label, !label.isEmpty {
-            return label
-        }
-        return L("主动推送", "Proactive")
+        DispatchTask.localizedProactiveLabel(label)
     }
 
     private var symbolName: String {

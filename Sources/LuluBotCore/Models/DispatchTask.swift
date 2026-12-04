@@ -182,6 +182,10 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public static let maxSteps = 200
     /// 兼容旧版持久化记录的 A2UI 卡片回调 prompt 前缀
     public static let surfaceCallbackPromptPrefix = "[A2UI 卡片回调 "
+    /// 主动推送来源标签中可识别的定时任务中英文前缀（渲染时按当前语言统一本地化）
+    private static let scheduleLabelPrefixes = [BotSchedule.proactiveLabelPrefix, "Scheduled Task"]
+    /// 定时任务前缀与任务名称之间允许的分隔符
+    private static let scheduleLabelSeparators: Set<Character> = ["·", ":", "：", "-", "—", "|"]
 
     /// 根据 Bot 终端的 herdr 状态判断本轮是否结束
     public func turnProgress(with status: BotRuntimeStatus, now: Date = Date()) -> TaskTurnProgress {
@@ -238,6 +242,34 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
             reply: TaskReply(text: text, createdAt: date),
             label: trimmed.isEmpty ? "" : trimmed
         )
+    }
+
+    /// 主动推送来源标签的本地化展示文本：空标签回落为「主动推送」/「Proactive」，定时任务前缀按当前语言实时切换
+    public static func localizedProactiveLabel(_ rawLabel: String?, language: ResolvedLanguage? = nil) -> String {
+        let pick: (String, String) -> String = { zh, en in
+            if let language {
+                return language == .en ? en : zh
+            }
+            return L(zh, en)
+        }
+        guard let trimmed = rawLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return pick("主动推送", "Proactive")
+        }
+        for prefix in scheduleLabelPrefixes {
+            guard let range = trimmed.range(of: prefix, options: [.anchored, .caseInsensitive]) else {
+                continue
+            }
+            let remainder = trimmed[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if remainder.isEmpty {
+                return pick("定时任务", "Scheduled Task")
+            }
+            if let first = remainder.first, scheduleLabelSeparators.contains(first) {
+                let taskName = remainder.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+                let localizedPrefix = pick("定时任务", "Scheduled Task")
+                return taskName.isEmpty ? localizedPrefix : "\(localizedPrefix) · \(taskName)"
+            }
+        }
+        return trimmed
     }
 
     /// 构造一条「已开启新话题」分割线记录（不占用 inbox 目录）

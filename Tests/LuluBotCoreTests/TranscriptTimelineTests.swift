@@ -151,6 +151,37 @@ struct TranscriptTimelineTests {
         #expect(normalRoundTripped.isProactive == false)
     }
 
+    @Test("主动推送胶囊标签支持中英双语本地化与定时任务前缀实时切换")
+    func localizedProactiveLabelBilingual() {
+        // 1. 空标签默认回落
+        for empty in [nil, "", "   "] as [String?] {
+            #expect(DispatchTask.localizedProactiveLabel(empty, language: .zhHans) == "主动推送")
+            #expect(DispatchTask.localizedProactiveLabel(empty, language: .en) == "Proactive")
+        }
+
+        // 2. 纯「定时任务」/「Scheduled Task」前缀（含大小写与尾随空分隔符）
+        for bare in ["定时任务", "Scheduled Task", "scheduled task", "定时任务 · ", "Scheduled Task: "] {
+            #expect(DispatchTask.localizedProactiveLabel(bare, language: .zhHans) == "定时任务")
+            #expect(DispatchTask.localizedProactiveLabel(bare, language: .en) == "Scheduled Task")
+        }
+
+        // 3. 带任务名的中文/英文前缀（支持常见分隔符）
+        for zhVariant in ["定时任务 · 早报", "定时任务·早报", "定时任务：早报", "定时任务: 早报", "定时任务 - 早报"] {
+            #expect(DispatchTask.localizedProactiveLabel(zhVariant, language: .zhHans) == "定时任务 · 早报")
+            #expect(DispatchTask.localizedProactiveLabel(zhVariant, language: .en) == "Scheduled Task · 早报")
+        }
+        for enVariant in ["Scheduled Task · Daily Digest", "scheduled task: Daily Digest", "Scheduled Task - Daily Digest"] {
+            #expect(DispatchTask.localizedProactiveLabel(enVariant, language: .zhHans) == "定时任务 · Daily Digest")
+            #expect(DispatchTask.localizedProactiveLabel(enVariant, language: .en) == "Scheduled Task · Daily Digest")
+        }
+
+        // 4. 非定时任务前缀或无分隔符的自定义短语原样保留
+        for custom in ["飞书轮询", "GitHub Webhook", "定时任务汇总", "Scheduled Tasks Overview"] {
+            #expect(DispatchTask.localizedProactiveLabel(custom, language: .zhHans) == custom)
+            #expect(DispatchTask.localizedProactiveLabel(custom, language: .en) == custom)
+        }
+    }
+
     @Test("ImagePixelSize.fitSize：小图不放大，大图按宽高比严格收敛在边界内")
     func imageFitSizeContract() {
         // 小图（200×100 px @2x = 100×50 pt）：保持 100×50，不拉伸到 360×260

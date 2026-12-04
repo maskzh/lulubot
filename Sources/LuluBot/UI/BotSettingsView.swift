@@ -73,9 +73,6 @@ struct BotInfoPopover: View {
                     .overlay(alignment: .bottomTrailing) {
                         BotStatusBadge(state: runtime, avatarSize: Self.avatarSize, isLead: bot.isLead)
                     }
-                    .overlay(alignment: .bottomLeading) {
-                        BotScheduleBadge(count: state.enabledScheduleCount(for: bot), avatarSize: Self.avatarSize)
-                    }
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     HStack(spacing: DS.Spacing.sm) {
                         Text(bot.name)

@@ -460,6 +460,8 @@ struct LuluBotCoreTests {
         #expect(L("通用", "General") == "通用")
         #expect(SystemPermission.accessibility.title == "辅助功能")
         #expect(BotRuntimeState.working.title == "工作中")
+        #expect(DispatchTask.localizedProactiveLabel("定时任务 · 早报") == "定时任务 · 早报")
+        #expect(DispatchTask.localizedProactiveLabel("Scheduled Task · Daily") == "定时任务 · Daily")
 
         L10n.preferredLanguage = .english
         #expect(L10n.appName == "LuluBot")
@@ -468,6 +470,8 @@ struct LuluBotCoreTests {
         #expect(L("通用", "General") == "General")
         #expect(SystemPermission.accessibility.title == "Accessibility")
         #expect(BotRuntimeState.working.title == "Working")
+        #expect(DispatchTask.localizedProactiveLabel("定时任务 · 早报") == "Scheduled Task · 早报")
+        #expect(DispatchTask.localizedProactiveLabel("Scheduled Task · Daily") == "Scheduled Task · Daily")
         #expect(KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first?.title == "Window & Global")
 
         // 旧版 features.json 未含 language 字段时应兼容默认 .system
