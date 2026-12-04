@@ -82,17 +82,7 @@ final class TranscriptSmoothScroller {
 
     /// 滚到指定行顶部（避开顶部安全区，可选附加顶部留白）；若行尚未在 NSTableView 实例化或行数未同步，返回 false 供安全回退
     func scrollToRowTop(location: TranscriptTableRowLocation, topMargin: CGFloat = 0, animated: Bool) -> Bool {
-        guard let scrollView,
-              let tableView = scrollView.documentView as? NSTableView,
-              tableView.numberOfRows == location.expectedTotalRows,
-              location.rowIndex >= 0,
-              location.rowIndex < tableView.numberOfRows,
-              tableView.rowView(atRow: location.rowIndex, makeIfNecessary: false) != nil else {
-            return false
-        }
-        let rowRect = tableView.rect(ofRow: location.rowIndex)
-        guard rowRect.height > 0,
-              let metrics = viewportMetrics(for: scrollView),
+        guard let (scrollView, rowRect, metrics) = resolvedRowGeometry(for: location),
               let targetY = TranscriptScrollGeometry.rowTopOriginY(
                   rowMinY: rowRect.minY,
                   rowMaxY: rowRect.maxY,
@@ -103,6 +93,39 @@ final class TranscriptSmoothScroller {
         }
         scroll(scrollView, toY: targetY, animated: animated)
         return true
+    }
+
+    /// 滚到指定行垂直居中于可视安全区；若行尚未在 NSTableView 实例化或行数未同步，返回 false 供安全回退
+    func scrollToRowCenter(location: TranscriptTableRowLocation, animated: Bool) -> Bool {
+        guard let (scrollView, rowRect, metrics) = resolvedRowGeometry(for: location),
+              let targetY = TranscriptScrollGeometry.rowCenterOriginY(
+                  rowMinY: rowRect.minY,
+                  rowMaxY: rowRect.maxY,
+                  metrics: metrics
+              ) else {
+            return false
+        }
+        scroll(scrollView, toY: targetY, animated: animated)
+        return true
+    }
+
+    private func resolvedRowGeometry(
+        for location: TranscriptTableRowLocation
+    ) -> (NSScrollView, NSRect, ScrollViewportMetrics)? {
+        guard let scrollView,
+              let tableView = scrollView.documentView as? NSTableView,
+              tableView.numberOfRows == location.expectedTotalRows,
+              location.rowIndex >= 0,
+              location.rowIndex < tableView.numberOfRows,
+              tableView.rowView(atRow: location.rowIndex, makeIfNecessary: false) != nil else {
+            return nil
+        }
+        let rowRect = tableView.rect(ofRow: location.rowIndex)
+        guard rowRect.height > 0,
+              let metrics = viewportMetrics(for: scrollView) else {
+            return nil
+        }
+        return (scrollView, rowRect, metrics)
     }
 
     /// 立即取消正在进行的程序平滑滚动并定格在当前帧（供显式跳转回退 proxy.scrollTo 前清理旧动画）

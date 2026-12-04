@@ -352,4 +352,37 @@ struct TranscriptTimelineTests {
         #expect(resetPlacement.leading.isEmpty)
         #expect(resetPlacement.afterItemIndex.isEmpty)
     }
+
+    @Test("JumpHighlightTracker：触发、重复跳转同一目标递增版本号及超时自动复位")
+    @MainActor
+    func jumpHighlightTrackerFlashAndAutoClear() async throws {
+        let tracker = JumpHighlightTracker(holdDuration: .milliseconds(80))
+        #expect(tracker.highlightedTarget == nil)
+        #expect(tracker.pulseRevision == 0)
+
+        let userTarget = TranscriptJumpTarget.userMessage(taskId: "t1")
+        tracker.flash(userTarget)
+        #expect(tracker.highlightedTarget == userTarget)
+        #expect(tracker.pulseRevision == 1)
+
+        // 在超时前重复跳转到同一目标：版本号继续递增且重新计时，不会被第一次定时器提前清空
+        try await Task.sleep(for: .milliseconds(45))
+        tracker.flash(userTarget)
+        #expect(tracker.highlightedTarget == userTarget)
+        #expect(tracker.pulseRevision == 2)
+
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(tracker.highlightedTarget == userTarget)
+
+        // 切换到另一目标：更新目标并递增版本号
+        let replyTarget = TranscriptJumpTarget.reply(taskId: "t1")
+        tracker.flash(replyTarget)
+        #expect(tracker.highlightedTarget == replyTarget)
+        #expect(tracker.pulseRevision == 3)
+
+        // 超过保持时长后自动复位为 nil，版本号保持不变避免误触发二次动画
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(tracker.highlightedTarget == nil)
+        #expect(tracker.pulseRevision == 3)
+    }
 }
