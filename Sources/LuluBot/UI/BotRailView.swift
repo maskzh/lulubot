@@ -1,5 +1,6 @@
 import AppKit
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 // MARK: - 左侧 Bot 头像栏

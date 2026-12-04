@@ -1,6 +1,7 @@
 import AppKit
 import LuluBotCore
 import Observation
+import LuluBotDesign
 import SwiftUI
 
 /// 高性能对话记录（主窗口与 Bot 独立窗口共用同一套实现）：
@@ -1104,10 +1105,4 @@ extension ContextAttachment.Kind {
     var symbol: String {
         MediaFileClassifier.symbol(for: self)
     }
-}
-
-@MainActor
-func copyToPasteboard(_ text: String) {
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(text, forType: .string)
 }

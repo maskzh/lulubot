@@ -1,29 +1,33 @@
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import LuluBotCore
 import SwiftUI
 
 /// Markdown 富文本渲染：块级结构来自 MarkdownDocument，行内样式交给 SwiftUI Text
-struct MarkdownView: View, Equatable {
+public struct MarkdownView: View, Equatable {
     let blocks: [MarkdownBlock]
     let imagePixelSizes: [String: CGSize]
     var chatFontSize: ChatFontSize = .medium
 
     /// 块与块之间的垂直间距
-    static let blockSpacing: CGFloat = 10
+    public static let blockSpacing: CGFloat = 10
 
-    init(_ markdown: String, imagePixelSizes: [String: CGSize] = [:], chatFontSize: ChatFontSize = .medium) {
+    public init(_ markdown: String, imagePixelSizes: [String: CGSize] = [:], chatFontSize: ChatFontSize = .medium) {
         blocks = MarkdownCache.blocks(for: markdown, codePointSize: chatFontSize.codePointSize)
         self.imagePixelSizes = imagePixelSizes
         self.chatFontSize = chatFontSize
     }
 
-    init(blocks: [MarkdownBlock], imagePixelSizes: [String: CGSize] = [:], chatFontSize: ChatFontSize = .medium) {
+    public init(blocks: [MarkdownBlock], imagePixelSizes: [String: CGSize] = [:], chatFontSize: ChatFontSize = .medium) {
         self.blocks = blocks
         self.imagePixelSizes = imagePixelSizes
         self.chatFontSize = chatFontSize
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: Self.blockSpacing) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
@@ -36,24 +40,24 @@ struct MarkdownView: View, Equatable {
 
 /// 解析结果缓存（同时预渲染行内代码样式，避免每次滚动/悬停重复遍历 AttributedString runs）
 @MainActor
-enum MarkdownCache {
+public enum MarkdownCache {
     /// 最多缓存的文档数（覆盖多个 Bot 历史回复与过程说明）
     private static let capacity = 512
     private static var storage = BoundedCache<String, [MarkdownBlock]>(capacity: capacity)
 
-    static func cachedBlocks(for markdown: String) -> [MarkdownBlock]? {
+    public static func cachedBlocks(for markdown: String) -> [MarkdownBlock]? {
         storage[markdown]
     }
 
-    static func store(_ blocks: [MarkdownBlock], for markdown: String) {
+    public static func store(_ blocks: [MarkdownBlock], for markdown: String) {
         storage[markdown] = blocks
     }
 
-    static func invalidateAll() {
+    public static func invalidateAll() {
         storage = BoundedCache<String, [MarkdownBlock]>(capacity: capacity)
     }
 
-    static func blocks(for markdown: String, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> [MarkdownBlock] {
+    public static func blocks(for markdown: String, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> [MarkdownBlock] {
         if let cached = storage[markdown] { return cached }
         let parsed = parseAndStyle(markdown, codePointSize: codePointSize)
         storage[markdown] = parsed
@@ -61,7 +65,7 @@ enum MarkdownCache {
     }
 
     /// 后台线程可直接调用的纯解析 + 预着色函数
-    nonisolated static func parseAndStyle(_ markdown: String, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> [MarkdownBlock] {
+    public nonisolated static func parseAndStyle(_ markdown: String, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> [MarkdownBlock] {
         MarkdownDocument.parse(markdown).map { prestyle($0, codePointSize: codePointSize) }
     }
 
@@ -89,15 +93,21 @@ enum MarkdownCache {
     }
 }
 
-struct MarkdownBlockView: View, Equatable {
+public struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
     let imagePixelSizes: [String: CGSize]
     var chatFontSize: ChatFontSize = .medium
 
+    public init(block: MarkdownBlock, imagePixelSizes: [String: CGSize], chatFontSize: ChatFontSize = .medium) {
+        self.block = block
+        self.imagePixelSizes = imagePixelSizes
+        self.chatFontSize = chatFontSize
+    }
+
     /// 正文行距
     private static let lineSpacing: CGFloat = 3
 
-    var body: some View {
+    public var body: some View {
         switch block {
         case .paragraph(let text):
             Text(text)
@@ -112,7 +122,7 @@ struct MarkdownBlockView: View, Equatable {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .image(let alt, let url):
-            InlineMarkdownImageView(alt: alt, url: url, pixelSize: imagePixelSizes[url.path])
+            MarkdownImageRendering.view(alt: alt, url: url, pixelSize: imagePixelSizes[url.path])
         case .codeBlock(let language, let code):
             CodeBlockView(language: language, code: code, chatFontSize: chatFontSize)
         case .blockQuote(let children):
@@ -136,13 +146,47 @@ struct MarkdownBlockView: View, Equatable {
 }
 
 /// 行内代码：等宽字体 + 浅色底，其余样式由 SwiftUI 按 inlinePresentationIntent 渲染
-nonisolated func styledInline(_ text: AttributedString, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> AttributedString {
+public nonisolated func styledInline(_ text: AttributedString, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> AttributedString {
     var result = text
     for run in result.runs where run.inlinePresentationIntent?.contains(.code) == true {
         result[run.range].font = .system(size: codePointSize, design: .monospaced)
-        result[run.range].backgroundColor = Color(nsColor: .quaternaryLabelColor).opacity(0.5)
+        result[run.range].backgroundColor = inlineCodeBackground.opacity(0.5)
     }
     return result
+}
+
+/// 行内代码底色（系统四级标签色）
+private nonisolated let inlineCodeBackground: Color = {
+    #if canImport(AppKit)
+    Color(nsColor: .quaternaryLabelColor)
+    #else
+    Color(uiColor: .quaternaryLabel)
+    #endif
+}()
+
+/// Markdown 里的图片：各端按自己的方式加载（Mac 读本机 / 远程文件），App 启动时注册；未注册时显示替代文字
+@MainActor
+public enum MarkdownImageRendering {
+    public static var render: ((_ alt: String, _ url: URL, _ pixelSize: CGSize?) -> AnyView)?
+
+    static func view(alt: String, url: URL, pixelSize: CGSize?) -> AnyView {
+        render?(alt, url, pixelSize) ?? AnyView(
+            Label(alt.isEmpty ? url.lastPathComponent : alt, systemImage: "photo")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        )
+    }
+}
+
+/// 复制文本到系统剪贴板
+@MainActor
+public func copyToPasteboard(_ text: String) {
+    #if canImport(AppKit)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    #else
+    UIPasteboard.general.string = text
+    #endif
 }
 
 // MARK: - 列表
@@ -211,6 +255,12 @@ private struct CodeBlockView: View {
     private static let cornerRadius: CGFloat = DS.Radius.sm
     /// 「已复制」提示持续时间
     private static let copiedFeedbackDuration: Duration = .seconds(1.5)
+    /// 复制按钮是否悬停才出现（触屏没有悬停，常显）
+    #if os(macOS)
+    private static let revealsCopyOnHover = true
+    #else
+    private static let revealsCopyOnHover = false
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -232,7 +282,7 @@ private struct CodeBlockView: View {
                 }
                 .buttonStyle(.borderless)
                 .hoverTextButton()
-                .opacity(isHovering || copied ? 1 : 0)
+                .opacity(isHovering || copied || !Self.revealsCopyOnHover ? 1 : 0)
             }
             .padding(.horizontal, 10)
             .frame(height: 26)
@@ -353,6 +403,7 @@ private extension MarkdownColumnAlignment {
     }
 }
 
+#if os(macOS)
 /// 仅消费横向滚轮的轻量水平滚动容器：SwiftUI List 内嵌 ScrollView(.horizontal) 在 macOS 上会截断纵向滚轮，
 /// 此容器在内容未超宽或主导方向为纵向时直接把滚轮事件透传给外层 List，鼠标停在表格/代码块上也可顺滑纵向滚动
 private struct HorizontalPassthroughScrollView<Content: View>: NSViewRepresentable {
@@ -431,3 +482,17 @@ private final class PassthroughHorizontalNSScrollView<Content: View>: NSScrollVi
         super.scrollWheel(with: event)
     }
 }
+#else
+/// 触屏上直接用系统横向滚动
+private struct HorizontalPassthroughScrollView<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) { content }
+    }
+}
+#endif

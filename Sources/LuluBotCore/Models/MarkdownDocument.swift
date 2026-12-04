@@ -42,6 +42,27 @@ public enum MarkdownDocument {
         return Document(parsing: markdown, options: .disableSmartOpts).blockChildren.compactMap(block)
     }
 
+    /// 纯文本预览（列表副标题等单行摘要）：去掉 Markdown 标记，各块按空格连成一行
+    public static func plainPreview(_ markdown: String) -> String {
+        func texts(_ blocks: [MarkdownBlock]) -> [String] {
+            blocks.flatMap { block -> [String] in
+                switch block {
+                case .paragraph(let text), .heading(_, let text): return [String(text.characters)]
+                case .image(let alt, _): return [alt]
+                case .codeBlock(_, let code): return [code]
+                case .blockQuote(let children): return texts(children)
+                case .list(_, _, let items): return items.flatMap { texts($0.blocks) }
+                case .table(_, let header, let rows): return (header + rows.flatMap { $0 }).map { String($0.characters) }
+                case .thematicBreak: return []
+                }
+            }
+        }
+        return texts(parse(markdown))
+            .joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
+
     /// 从已解析的 Markdown 块中收集所有已标注为本地文件链接的规范化 URL
     public static func linkedLocalFileURLs(in blocks: [MarkdownBlock]) -> Set<URL> {
         var urls = Set<URL>()

@@ -1,4 +1,5 @@
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 // MARK: - 统一「更多」下拉菜单（主窗口与独立窗口共用，⌘K）

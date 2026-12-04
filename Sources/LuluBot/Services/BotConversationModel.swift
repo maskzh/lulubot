@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import LuluBotCore
 import Observation
+import LuluBotDesign
 import SwiftUI
 
 /// 缓存回复文本的媒体引用提取结果（由后台预编译管线填充，视图热路径零正则与磁盘 I/O）

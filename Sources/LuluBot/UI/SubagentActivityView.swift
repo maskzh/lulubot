@@ -1,4 +1,5 @@
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 // MARK: - 思考加载指示器（流光状态文字 + 可选真实进度 + 耗时 + 下属子 Agent 面板）

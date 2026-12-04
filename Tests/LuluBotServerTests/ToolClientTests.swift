@@ -104,6 +104,31 @@ struct ToolClientTests {
         #expect(invoked.first?.botId == bot.id)
     }
 
+    @Test("移动端：拉快照、收事件，但不承接 Mac 系统能力（只有移动端在线时立即报错）")
+    func mobileSubscribesWithoutMacInvoke() async throws {
+        let (server, bot, cleanup) = try makeServer()
+        defer { cleanup() }
+        var snapshotBots: [Bot] = []
+        var invoked = 0
+        let mobile = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .mobile)
+        mobile.onSnapshot = { snapshotBots = $0.bots }
+        mobile.onInvoke = { request in
+            invoked += 1
+            return SystemActionResponse(id: request.id, ok: true, output: "")
+        }
+        mobile.start()
+        let tool = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .tool)
+        tool.start()
+        #expect(await mobile.waitUntilReady(timeout: .seconds(3)))
+        #expect(await tool.waitUntilReady(timeout: .seconds(3)))
+        #expect(snapshotBots.contains { $0.id == bot.id })
+
+        await #expect(throws: EngineClient.ClientError.self) {
+            try await tool.request(.mcpCall(botId: bot.id, tool: "clipboard_read", arguments: "{}"))
+        }
+        #expect(invoked == 0)
+    }
+
     @Test("钩子上报经 server 推进 Bot 的实时过程并推给 App")
     func hookUpdatesActivity() async throws {
         let (server, bot, cleanup) = try makeServer()

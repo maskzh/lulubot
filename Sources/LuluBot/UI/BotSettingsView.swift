@@ -1,5 +1,6 @@
 import AppKit
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 /// 精简 Bot 信息向下弹出框：点击顶部当前 Bot 胶囊展开，编辑名称/简介与查看基础信息，操作收纳到「更多」菜单

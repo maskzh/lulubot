@@ -1,5 +1,6 @@
 import AppKit
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 /// 底部输入区：全部 `@` 上下文、附件、工具、技能与 Bot 均以原子化微胶囊直接内联在输入框中，零割裂

@@ -2,6 +2,7 @@ import AVFoundation
 import LuluBotCore
 import AppKit
 import QuickLookUI
+import LuluBotDesign
 import SwiftUI
 
 // MARK: - macOS 官方快速查看（QLPreviewPanel）

@@ -11,6 +11,22 @@ struct LuluBotCoreTests {
         return dir
     }
 
+    @Test("Markdown 纯文本预览：去掉标记，多块合成一行")
+    func markdownPlainPreview() {
+        let markdown = """
+        ## 今天的安排
+
+        1. **10:00** 产品评审
+        2. 发 `0.6.2` 的[说明](https://example.com)
+
+        ```bash
+        lulubot status
+        ```
+        """
+        #expect(MarkdownDocument.plainPreview(markdown) == "今天的安排 10:00 产品评审 发 0.6.2 的说明 lulubot status")
+        #expect(MarkdownDocument.plainPreview("  ") == "")
+    }
+
     @Test("BotStore 初始化内置收件箱 Skill 并能发现技能")
     func bootstrapAndSkillDiscovery() throws {
         let root = try makeTempDir()

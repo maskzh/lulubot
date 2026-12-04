@@ -1,5 +1,6 @@
 import AppKit
 import QuickLookUI
+import LuluBotDesign
 import SwiftUI
 
 /// 统一管理所有窗口的 macOS 27 原生工具栏与浮动层级配置（一处定义，彻底杜绝红绿灯位置与顶栏高度不一致）

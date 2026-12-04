@@ -1,6 +1,7 @@
 import LuluBotCore
 import AppKit
 import Carbon
+import LuluBotDesign
 import SwiftUI
 
 /// 主窗口全局唤起快捷键录制（支持录制与一键取消）

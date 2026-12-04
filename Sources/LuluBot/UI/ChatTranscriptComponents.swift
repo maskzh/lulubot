@@ -1,6 +1,7 @@
 import AppKit
 import LuluBotCore
 import Observation
+import LuluBotDesign
 import SwiftUI
 
 /// 跨扁平块共享单条回复的悬停态：鼠标划过同一条回复的任意块时仅叶子 ReplyActionBar 响应，正文块零重算

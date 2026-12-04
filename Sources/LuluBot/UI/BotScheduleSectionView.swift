@@ -1,4 +1,5 @@
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 /// Bot 详情弹框中的原生定时任务区块（视觉对齐运行中子 Agent 区块）

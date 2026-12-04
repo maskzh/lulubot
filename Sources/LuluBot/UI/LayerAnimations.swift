@@ -1,85 +1,10 @@
 import AppKit
+import LuluBotDesign
 import SwiftUI
 
 // 常驻循环动画统一用 Core Animation 实现：动画在渲染服务器里跑，不经过 SwiftUI。
 // SwiftUI 的逐帧动画（TimelineView(.animation)、repeatForever）会让整个窗口（长对话、可交互玻璃）每帧更新，
-// Bot 工作时主线程占用约 50%，滚动不跟手。
-
-/// 工作中状态圆点的呼吸动画（明暗与大小同步起伏）
-struct BreathingDot: NSViewRepresentable {
-    let color: Color
-    /// 一次完整呼吸（亮 → 暗 → 亮）的时长（秒）
-    let period: TimeInterval
-    let minOpacity: Float
-    let minScale: CGFloat
-    /// 相位偏移（秒）：多个圆点错开呼吸，形成依次跳动的效果
-    var phaseOffset: TimeInterval = 0
-
-    func makeNSView(context: Context) -> BreathingDotView {
-        BreathingDotView()
-    }
-
-    func updateNSView(_ view: BreathingDotView, context: Context) {
-        view.configure(color: NSColor(color), period: period, minOpacity: minOpacity, minScale: minScale, phaseOffset: phaseOffset)
-    }
-}
-
-final class BreathingDotView: NSView {
-    private let dot = CALayer()
-    private var color = NSColor.clear
-    private var animation: CAAnimationGroup?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.addSublayer(dot)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func configure(color: NSColor, period: TimeInterval, minOpacity: Float, minScale: CGFloat, phaseOffset: TimeInterval = 0) {
-        self.color = color
-        applyColor()
-        guard animation?.duration != period / 2 else { return }
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 1
-        opacity.toValue = minOpacity
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 1
-        scale.toValue = minScale
-        let group = CAAnimationGroup()
-        group.animations = [opacity, scale]
-        // 半个周期由亮到暗，自动反向回到亮
-        group.duration = period / 2
-        group.autoreverses = true
-        group.repeatCount = .infinity
-        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        group.isRemovedOnCompletion = false
-        group.timeOffset = phaseOffset
-        animation = group
-        dot.add(group, forKey: "breath")
-    }
-
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        dot.frame = bounds
-        dot.cornerRadius = min(bounds.width, bounds.height) / 2
-        CATransaction.commit()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColor()
-    }
-
-    private func applyColor() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            dot.backgroundColor = color.cgColor
-        }
-    }
-}
+// Bot 工作时主线程占用约 50%，滚动不跟手。呼吸圆点 BreathingDot 在 LuluBotDesign（Mac 与 iOS 共用）。
 
 /// 扫光状态文字：底字为次要色，一道高光从左向右循环扫过字形
 struct ShimmerLabel: NSViewRepresentable {

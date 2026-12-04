@@ -251,7 +251,7 @@ public final class EngineClient {
     }
 
     private func finishHandshake() async {
-        if kind == .app {
+        if kind.subscribes {
             // 先补发，补不上再拉快照
             var resumed = false
             if let cursor, case .ok = await sendDirect(.resume(cursor)) { resumed = true }

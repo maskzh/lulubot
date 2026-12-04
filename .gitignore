@@ -3,6 +3,8 @@
 dist/
 .DS_Store
 *.xcodeproj
+# iOS 端的 Xcode 工程需要入库
+!Apps/iOS/LuluBotiOS.xcodeproj/
 *.xcworkspace
 xcuserdata/
 DerivedData/

@@ -4,7 +4,7 @@ import Foundation
 public enum ProcessRunner {
     /// macOS GUI 应用默认 PATH 极短，统一补充常见开发者工具路径
     public static var searchPaths: [String] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = NSHomeDirectory()
         let extra = [
             "\(home)/.local/bin",
             "\(home)/.local/share/mise/shims",
@@ -50,6 +50,10 @@ public enum ProcessRunner {
         timeout: TimeInterval = 15,
         extraEnvironment: [String: String] = [:]
     ) throws -> String {
+        #if os(iOS)
+        // iOS 不能启动子进程（iOS 端只连远程 server，不执行本机命令）
+        throw RuntimeExecutionError.binaryNotFound(executable)
+        #else
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -100,6 +104,7 @@ public enum ProcessRunner {
             )
         }
         return stdout
+        #endif
     }
 
     /// 异步在后台线程执行子进程，避免阻塞主线程

@@ -1,4 +1,5 @@
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 // MARK: - 覆盖输入框的浮动交互面板

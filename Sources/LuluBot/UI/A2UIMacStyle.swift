@@ -4,6 +4,7 @@ import BasicCatalog
 import BasicCatalogSwiftUI
 import LuluBotCore
 import OrderedJSON
+import LuluBotDesign
 import SwiftUI
 
 // MARK: - A2UI macOS 桌面级排版与尺寸常量

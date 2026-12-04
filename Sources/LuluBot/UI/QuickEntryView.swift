@@ -1,5 +1,6 @@
 import AppKit
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 import UniformTypeIdentifiers
 

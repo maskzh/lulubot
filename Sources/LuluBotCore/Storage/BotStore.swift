@@ -53,7 +53,7 @@ public final class BotStore: @unchecked Sendable {
         let envRoot = ProcessInfo.processInfo.environment[Self.homeEnvName].map { URL(fileURLWithPath: $0, isDirectory: true) }
         let resolvedRoot = rootURL
             ?? envRoot
-            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(Self.defaultRootFolderName, isDirectory: true)
+            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent(Self.defaultRootFolderName, isDirectory: true)
         self.rootURL = resolvedRoot
         self.botsFileURL = resolvedRoot.appendingPathComponent("bots.json")
         self.agentsFileURL = resolvedRoot.appendingPathComponent("agents.json")
@@ -310,7 +310,7 @@ public final class BotStore: @unchecked Sendable {
 
     /// 用户级 Skills 目录：Claude Code 读取 ~/.claude/skills，其余 Agent 读取 ~/.agents/skills
     public static func userSkillsDir(for agent: ExternalAgent?) -> URL {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         let relative = agent?.integration == .claudeCode ? ".claude/skills" : ".agents/skills"
         return home.appendingPathComponent(relative, isDirectory: true)
     }

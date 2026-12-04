@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import LuluBotCore
 import Observation
+import LuluBotDesign
 import SwiftUI
 
 /// 菜单栏原生菜单图标缓存（将 SwiftUI BotAvatar、应用图标与系统符号渲染为 16×16pt @2x NSImage，确保 NSMenuItem 原生展示）

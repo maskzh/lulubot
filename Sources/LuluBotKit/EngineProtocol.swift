@@ -2,10 +2,14 @@ import Foundation
 import LuluBotCore
 import LuluBotIM
 
-/// 客户端类型：App 拉快照、收事件并提供 Mac 系统能力；工具类（lulubot-mcp、钩子、lulubot CLI）只发请求
+/// 客户端类型：App 拉快照、收事件并提供 Mac 系统能力；移动端只拉快照、收事件；工具类（lulubot-mcp、钩子、lulubot CLI）只发请求
 public enum ClientKind: String, Codable, Sendable {
     case app
+    case mobile
     case tool
+
+    /// 是否拉快照并订阅事件
+    public var subscribes: Bool { self != .tool }
 }
 
 /// 事件流位置：epoch 标识 server 进程，seq 为事件序号

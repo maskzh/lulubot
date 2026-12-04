@@ -4,7 +4,8 @@ import PackageDescription
 let package = Package(
     name: "LuluBot",
     platforms: [
-        .macOS(.v26)
+        .macOS(.v26),
+        .iOS("27.0")
     ],
     products: [
         .library(
@@ -18,6 +19,16 @@ let package = Package(
         .library(
             name: "LuluBotKit",
             targets: ["LuluBotKit"]
+        ),
+        // Mac 与 iOS 客户端共用的引擎状态镜像与连接会话
+        .library(
+            name: "LuluBotClient",
+            targets: ["LuluBotClient"]
+        ),
+        // Mac 与 iOS 共用的一套设计规范（SwiftUI）
+        .library(
+            name: "LuluBotDesign",
+            targets: ["LuluBotDesign"]
         ),
         .library(
             name: "LuluBotServer",
@@ -82,6 +93,16 @@ let package = Package(
             path: "Sources/LuluBotKit"
         ),
         .target(
+            name: "LuluBotClient",
+            dependencies: ["LuluBotCore", "LuluBotIM", "LuluBotKit"],
+            path: "Sources/LuluBotClient"
+        ),
+        .target(
+            name: "LuluBotDesign",
+            dependencies: ["LuluBotCore"],
+            path: "Sources/LuluBotDesign"
+        ),
+        .target(
             name: "LuluBotServer",
             dependencies: [
                 "LuluBotCore",
@@ -105,6 +126,8 @@ let package = Package(
                 "LuluBotCore",
                 "LuluBotIM",
                 "LuluBotKit",
+                "LuluBotClient",
+                "LuluBotDesign",
                 .product(name: "A2UISwiftUI", package: "a2ui"),
                 .product(name: "BasicCatalogSwiftUI", package: "a2ui")
             ],
@@ -134,6 +157,11 @@ let package = Package(
             name: "LuluBotIMTests",
             dependencies: ["LuluBotIM", "LuluBotCore"],
             path: "Tests/LuluBotIMTests"
+        ),
+        .testTarget(
+            name: "LuluBotClientTests",
+            dependencies: ["LuluBotClient", "LuluBotKit", "LuluBotCore"],
+            path: "Tests/LuluBotClientTests"
         ),
         .testTarget(
             name: "LuluBotServerTests",

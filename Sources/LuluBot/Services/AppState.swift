@@ -1,5 +1,7 @@
 import AppKit
+import LuluBotClient
 import LuluBotCore
+import LuluBotDesign
 import LuluBotIM
 import LuluBotKit
 import Foundation
@@ -24,8 +26,6 @@ struct ComposerDraft: Equatable, Sendable {
 @MainActor
 @Observable
 final class AppState {
-    /// 聊天窗口中每个 Bot 展示的最近消息条数
-    private static let visibleHistoryLimit = 50
     /// 上次选中的 Bot ID（崩溃/重启后回到原对话）
     private static let selectedBotIdDefaultsKey = "LuluBotSelectedBotId"
     /// 已置顶的独立 Bot 窗口集合（仅作用于独立窗口，通过 UserDefaults 跨重启持久化）
@@ -33,14 +33,13 @@ final class AppState {
     /// 各 Bot 独立窗口的窗口材质（botId → WindowMaterial.rawValue，通过 UserDefaults 跨重启持久化）
     private static let windowMaterialsDefaultsKey = "LuluBotWindowMaterials"
 
-    /// lulubot-server 客户端：业务状态与操作都经它往返
-    @ObservationIgnored private(set) var client: EngineClient
-    /// 是否连接远程 server
-    private(set) var isRemote = false
-    /// 远程连接状态（nil 为连接中或本机）
-    private(set) var remoteConnected: Bool?
-    /// 远程握手被拒的原因
-    var remoteRejection: String?
+    /// 到 lulubot-server 的连接与引擎状态镜像（与 iOS 共用）
+    let session: EngineSession
+    var client: EngineClient { session.client }
+    var isRemote: Bool { session.isRemote }
+    var remoteConnected: Bool? { session.remoteConnected }
+    var remoteRejection: String? { session.remoteRejection }
+    private var mirror: EngineMirror { session.mirror }
     /// 只读访问本机数据（发现技能等）；写入一律经 server
     let store = BotStore()
     /// 只用于生成 attach 命令（在终端 / Rex 中打开会话）
@@ -50,41 +49,31 @@ final class AppState {
     let systemService = MacSystemService()
     let notifications = AppNotificationService()
 
-    // MARK: 引擎状态镜像（只由 `apply(_:)` 写入）
+    // MARK: 引擎状态镜像（只读转发，写入见 `EngineMirror`）
 
-    var bots: [Bot] = []
-    var agents: [ExternalAgent] = [] {
-        didSet { if agents != oldValue { refreshInstalledAgents() } }
-    }
+    var bots: [Bot] { mirror.bots }
+    var agents: [ExternalAgent] { mirror.agents }
     /// 已安装的 Agent id：后台探测后写入，界面只读这个集合（判断 alias / 函数要启动登录 shell，不能在主线程做）
     private(set) var installedAgentIds: Set<String> = []
     /// 群聊列表（见 `AppState+Group.swift`）
-    var groups: [BotGroup] = []
-    /// 侧栏会话（Bot 与群聊混排）保存的顺序
-    var railOrder: [String] = []
-    var tasks: [DispatchTask] = []
-    /// Bot 通过 render_card 创建的 A2UI 交互卡片列表
-    var surfaces: [BotSurface] = []
-    /// 所有 Bot 的原生托管定时任务列表
-    var schedules: [BotSchedule] = []
-    /// herdr 上报的各 Bot 会话状态
-    var botStatuses: [String: BotRuntimeStatus] = [:]
-    var sessionTitles: [String: String] = [:]
-    /// 钩子上报的各 Bot 实时过程活动（用于补充未报 OSC 7501 `msg` 的思考态提示）
-    var botActivities: [String: BotActivity] = [:]
-    /// 各 Bot 当前运行中的子 Agent 终端列表（key 为 Bot.id）
-    var subagentsByBot: [String: [SubagentTerminalInfo]] = [:]
-    /// 各 Bot 定时任务独立后台会话的运行态快照（驱动详情弹框与顶栏异常警示）
-    var scheduleSessionStatuses: [String: BotRuntimeStatus] = [:]
-    /// 各 Bot IM 渠道的实时连接状态
-    var imStatuses: [IMChannelKey: IMConnectionState] = [:]
-    var featureSettings = FeatureSettings()
-    var sharedSkills: [String] = []
+    var groups: [BotGroup] { mirror.groups }
+    var railOrder: [String] { mirror.railOrder }
+    var tasks: [DispatchTask] { mirror.tasks }
+    var surfaces: [BotSurface] { mirror.surfaces }
+    var schedules: [BotSchedule] { mirror.schedules }
+    var botStatuses: [String: BotRuntimeStatus] { mirror.botStatuses }
+    var sessionTitles: [String: String] { mirror.sessionTitles }
+    var botActivities: [String: BotActivity] { mirror.botActivities }
+    var subagentsByBot: [String: [SubagentTerminalInfo]] { mirror.subagentsByBot }
+    var scheduleSessionStatuses: [String: BotRuntimeStatus] { mirror.scheduleSessionStatuses }
+    var imStatuses: [IMChannelKey: IMConnectionState] { mirror.imStatuses }
+    var featureSettings: FeatureSettings { mirror.featureSettings }
+    var sharedSkills: [String] { mirror.sharedSkills }
 
     // MARK: 客户端状态
 
     /// 已拿到 server 的首份快照（之前不判断是否需要引导，避免启动时闪过引导页）
-    var hasLoadedSnapshot = false
+    var hasLoadedSnapshot: Bool { mirror.hasLoadedSnapshot }
     var selectedBotId: String?
     /// 主窗口当前打开的群聊（为空时显示选中的 Bot）
     var selectedGroupId: String?
@@ -92,12 +81,10 @@ final class AppState {
     var isRecordingHotKey = false
     /// 注册失败的全局快捷键集合（被系统或其他 App 占用）
     var unavailableHotKeys: Set<HotKeyCombo> = []
-    /// 工具文案最短展示时长到期时递增，驱动思考态刷新回「思考中」
-    var activityDisplayTick = 0
-    /// 按 Bot 预索引的最近历史记录（O(1) 查询，避免滚动/打字时反复过滤反转）
-    private(set) var tasksByBot: [String: [DispatchTask]] = [:]
     /// 按 Bot 细粒度隔离的对话模型：后台其他 Bot 更新绝不触发当前对话重算；主窗口与独立窗口共享同一份预编译数据
     @ObservationIgnored var conversationModels: [String: BotConversationModel] = [:]
+    /// 渲染缓存对应的设置（语言、字号变化时让缓存失效）
+    @ObservationIgnored private var renderedSettings = FeatureSettings()
     /// 缓存各 Bot 的可用技能列表（Bot 或共享技能变化与打开 @ 菜单时刷新，视图渲染期零磁盘 I/O）
     var cachedSkillsByBot: [String: [String]] = [:]
 
@@ -195,49 +182,11 @@ final class AppState {
 
     // MARK: - 派生状态查询
 
-    func subagents(for bot: Bot) -> [SubagentTerminalInfo] {
-        subagentsByBot[bot.id] ?? []
-    }
-
-    func pendingBlockingSurfaces(for bot: Bot) -> [BotSurface] {
-        surfaces.filter { $0.botId == bot.id && $0.mode == .blocking && $0.status == .active }
-    }
-
-    func surfaces(for botId: String) -> [BotSurface] {
-        surfaces.filter { $0.botId == botId }
-    }
-
-    func surface(id: String) -> BotSurface? {
-        surfaces.first { $0.id == id }
-    }
-
-    func status(of bot: Bot) -> BotRuntimeStatus {
-        let reported = botStatuses[bot.id] ?? .offline
-        // 只要存在进行中的任务，立即反映为 working（0ms 响应，不等 herdr 轮询回传），同时保留 herdr 遥测字段
-        let pendingTasks = tasks.filter { $0.botId == bot.id && $0.status.isPending }
-        let agent = agent(for: bot)
-        var activity: BotActivity?
-        if !pendingTasks.isEmpty, reported.state != .offline, reported.state != .blocked,
-           let fresh = freshActivity(for: bot.id, earliestPendingAt: pendingTasks.map(\.createdAt).min()) {
-            _ = activityDisplayTick
-            activity = fresh
-        }
-        return reported.resolving(
-            hasPendingTasks: !pendingTasks.isEmpty,
-            agentIntegration: agent?.integration,
-            agentName: agent?.name,
-            activity: activity
-        )
-    }
-
-    private func freshActivity(for botId: String, earliestPendingAt: Date?) -> BotActivity? {
-        guard let activity = botActivities[botId] else { return nil }
-        guard Date().timeIntervalSince(activity.updatedAt) <= BotActivityBridge.staleThresholdSeconds else { return nil }
-        if let earliestPendingAt, activity.updatedAt < earliestPendingAt.addingTimeInterval(-1) {
-            return nil
-        }
-        return activity
-    }
+    func subagents(for bot: Bot) -> [SubagentTerminalInfo] { mirror.subagents(for: bot) }
+    func pendingBlockingSurfaces(for bot: Bot) -> [BotSurface] { mirror.pendingBlockingSurfaces(for: bot) }
+    func surfaces(for botId: String) -> [BotSurface] { mirror.surfaces(for: botId) }
+    func surface(id: String) -> BotSurface? { mirror.surface(id: id) }
+    func status(of bot: Bot) -> BotRuntimeStatus { mirror.status(of: bot) }
 
     var effectiveFeatures: EffectiveFeatures {
         EffectiveFeatures.evaluate(
@@ -259,17 +208,15 @@ final class AppState {
         bots.first { $0.id == selectedBotId } ?? bots.first
     }
 
-    /// 指定 Bot 的最近对话记录（O(1) 预索引读取，供主窗口与独立 Bot 窗口各自独立渲染）
-    func tasks(for botId: String) -> [DispatchTask] {
-        tasksByBot[botId] ?? []
-    }
+    /// 指定会话的最近对话记录（O(1) 预索引读取，供主窗口与独立 Bot 窗口各自独立渲染）
+    func tasks(for botId: String) -> [DispatchTask] { mirror.tasks(for: botId) }
 
     /// 获取指定 Bot 独立的对话模型（主窗口与 Bot 独立窗口共享同一份后台预编译数据）
     func conversationModel(for botId: String) -> BotConversationModel {
         if let existing = conversationModels[botId] { return existing }
         let model = BotConversationModel(botId: botId)
         model.invalidateLocalizedCache(chatFontSize: featureSettings.chatFontSize)
-        model.update(tasks: tasksByBot[botId] ?? [])
+        model.update(tasks: tasks(for: botId))
         model.update(surfaces: surfaces(for: botId))
         conversationModels[botId] = model
         return model
@@ -277,17 +224,9 @@ final class AppState {
 
     var isHerdrAvailable: Bool { runtime.isAvailable() }
 
-    func agent(for bot: Bot) -> ExternalAgent? {
-        agents.first { $0.id == bot.agentId }
-    }
-
-    func agent(for id: String) -> ExternalAgent? {
-        agents.first { $0.id == id }
-    }
-
-    var activeTaskCount: Int {
-        tasks.filter { $0.status.isPending }.count
-    }
+    func agent(for bot: Bot) -> ExternalAgent? { mirror.agent(for: bot) }
+    func agent(for id: String) -> ExternalAgent? { mirror.agent(for: id) }
+    var activeTaskCount: Int { mirror.activeTaskCount }
 
     var bundledHerdrCoreVersion: String? {
         let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Herdr Core.app/Contents/Info.plist")
@@ -301,10 +240,19 @@ final class AppState {
         client: EngineClient? = nil,
         captureService: ContextCaptureService = ContextCaptureService()
     ) {
-        self.client = client ?? Self.makeClient()
+        session = EngineSession(client: client ?? Self.makeClient())
         self.captureService = captureService
         selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
-        attach(self.client)
+        session.onEvent = { [weak self] event, changed in self?.handle(event, changed: changed) }
+        // Bot 经 server 调用 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
+        session.onInvoke = { [weak self] request in
+            guard let self else { return SystemActionResponse(id: request.id, ok: false, output: "LuluBot 正在退出") }
+            let response = await self.systemService.execute(request: request, settings: self.featureSettings)
+            self.permissions.refresh()
+            return response
+        }
+        RemoteFiles.shared.reset(client: session.isRemote ? session.client : nil)
+        session.start()
     }
 
     /// 按设置创建客户端
@@ -316,35 +264,8 @@ final class AppState {
     /// 切换 server，nil 为本机
     func switchServer(address: String?) {
         RemoteServerSettings.address = address
-        client.stop()
-        client = Self.makeClient()
-        hasLoadedSnapshot = false
-        attach(client)
-    }
-
-    private func attach(_ client: EngineClient) {
-        isRemote = client.endpoint.isRemote
-        remoteConnected = nil
-        remoteRejection = nil
-        RemoteFiles.shared.reset(client: isRemote ? client : nil)
-        client.onRejected = { [weak self] reason in
-            self?.remoteRejection = reason
-            self?.remoteConnected = false
-        }
-        client.onConnectionChange = { [weak self] connected in
-            guard let self, self.isRemote else { return }
-            self.remoteConnected = connected
-        }
-        client.onSnapshot = { [weak self] snapshot in self?.apply(snapshot) }
-        client.onEvent = { [weak self] event in self?.apply(event) }
-        // Bot 经 server 调用 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
-        client.onInvoke = { [weak self] request in
-            guard let self else { return SystemActionResponse(id: request.id, ok: false, output: "LuluBot 正在退出") }
-            let response = await self.systemService.execute(request: request, settings: self.featureSettings)
-            self.permissions.refresh()
-            return response
-        }
-        client.start()
+        session.replaceClient(Self.makeClient())
+        RemoteFiles.shared.reset(client: session.isRemote ? session.client : nil)
     }
 
     /// 发出不需要结果的操作，失败时提示
@@ -358,110 +279,60 @@ final class AppState {
         }
     }
 
-    /// （重新）连上 server 后的全量状态
-    private func apply(_ snapshot: EngineSnapshot) {
-        apply(.featureSettings(snapshot.featureSettings))
-        apply(.agents(snapshot.agents))
-        apply(.bots(snapshot.bots))
-        apply(.groups(snapshot.groups))
-        apply(.railOrder(snapshot.railOrder))
-        apply(.tasks(snapshot.tasks))
-        apply(.surfaces(snapshot.surfaces))
-        apply(.schedules(snapshot.schedules))
-        apply(.botStatuses(snapshot.botStatuses))
-        apply(.sessionTitles(snapshot.sessionTitles))
-        apply(.botActivities(snapshot.botActivities))
-        apply(.subagents(snapshot.subagentsByBot))
-        apply(.scheduleSessionStatuses(snapshot.scheduleSessionStatuses))
-        apply(.imStatuses(snapshot.imStatuses))
-        apply(.sharedSkills(snapshot.sharedSkills))
-        hasLoadedSnapshot = true
-    }
-
-    private func apply(_ event: EngineEvent) {
+    /// 引擎事件写入镜像之后：Mac 端的派生缓存、选中项修正、通知与提示
+    private func handle(_ event: EngineEvent, changed: Bool) {
+        switch event {
+        case .notify(let kind, let botId, let conversationId):
+            guard let bot = bots.first(where: { $0.id == botId }) else { return }
+            notifications.notify(kind, bot: bot, conversationId: conversationId)
+            return
+        case .clearNotifications(let botId):
+            notifications.clearNotifications(for: botId)
+            return
+        case .toast(let message):
+            statusBanner = message
+            return
+        default:
+            break
+        }
+        guard changed else { return }
         switch event {
         case .bots(let next):
-            guard bots != next else { return }
-            bots = next
             if selectedBotId == nil || !next.contains(where: { $0.id == selectedBotId }) {
                 selectedBotId = next.first?.id
             }
             rebuildSkillCache()
-        case .agents(let next):
-            if agents != next { agents = next }
+        case .agents:
+            refreshInstalledAgents()
         case .groups(let next):
-            if groups != next { groups = next }
             if let selectedGroupId, !next.contains(where: { $0.id == selectedGroupId }) {
                 self.selectedGroupId = nil
             }
-        case .railOrder(let next):
-            if railOrder != next { railOrder = next }
-        case .tasks(let next):
-            guard tasks != next else { return }
-            tasks = next
-            rebuildTaskIndex(from: next)
+        case .tasks:
+            // 每个模型只在自己的任务变化时重算，保持跨 Bot 零联动刷新
+            for (botId, model) in conversationModels {
+                model.update(tasks: tasks(for: botId))
+            }
         case .taskSteps(let updated):
-            guard tasks.mergeSteps(from: updated) else { return }
-            let key = updated.groupId ?? updated.botId
-            tasksByBot[key]?.mergeSteps(from: updated)
-            conversationModels[key]?.update(tasks: tasksByBot[key] ?? [])
-        case .surfaces(let next):
-            guard surfaces != next else { return }
-            let affectedBotIds = Set(surfaces.map(\.botId)).union(next.map(\.botId))
-            surfaces = next
-            for botId in affectedBotIds {
-                conversationModels[botId]?.update(surfaces: surfaces(for: botId))
+            conversationModels[updated.conversationId]?.update(tasks: tasks(for: updated.conversationId))
+        case .surfaces:
+            for (botId, model) in conversationModels {
+                model.update(surfaces: surfaces(for: botId))
             }
-        case .schedules(let next):
-            if schedules != next { schedules = next }
-        case .botStatuses(let next):
-            if botStatuses != next { botStatuses = next }
-        case .sessionTitles(let next):
-            if sessionTitles != next { sessionTitles = next }
-        case .botActivities(let next):
-            applyActivities(next)
-        case .subagents(let next):
-            if subagentsByBot != next { subagentsByBot = next }
-        case .scheduleSessionStatuses(let next):
-            if scheduleSessionStatuses != next { scheduleSessionStatuses = next }
-        case .imStatuses(let next):
-            if imStatuses != next { imStatuses = next }
         case .featureSettings(let next):
-            applyFeatureSettings(next)
-        case .sharedSkills(let next):
-            guard sharedSkills != next else { return }
-            sharedSkills = next
+            applyRenderSettings(next)
+        case .sharedSkills:
             rebuildSkillCache()
-        case .notify(let kind, let botId, let conversationId):
-            guard let bot = bots.first(where: { $0.id == botId }) else { return }
-            notifications.notify(kind, bot: bot, conversationId: conversationId)
-        case .clearNotifications(let botId):
-            notifications.clearNotifications(for: botId)
-        case .toast(let message):
-            statusBanner = message
+        default:
+            break
         }
     }
 
-    /// 刚结束的工具文案保留到最短展示时长后，再刷新回「思考中」
-    private func applyActivities(_ next: [String: BotActivity]) {
-        guard botActivities != next else { return }
-        let previous = botActivities
-        botActivities = next
-        for (botId, latest) in next where previous[botId] != latest && latest.kind == .thinking && latest.previousKind != nil {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(BotActivityBridge.minimumToolDisplaySeconds))
-                guard let self, self.botActivities[botId] == latest else { return }
-                self.activityDisplayTick &+= 1
-            }
-        }
-    }
-
-    private func applyFeatureSettings(_ next: FeatureSettings) {
-        guard featureSettings != next else { return }
-        let languageChanged = featureSettings.language != next.language
-        let fontSizeChanged = featureSettings.chatFontSize != next.chatFontSize
-        L10n.preferredLanguage = next.language
-        featureSettings = next
+    /// 语言或字号变化时让渲染缓存失效
+    private func applyRenderSettings(_ next: FeatureSettings) {
+        let languageChanged = renderedSettings.language != next.language
+        let fontSizeChanged = renderedSettings.chatFontSize != next.chatFontSize
+        renderedSettings = next
         if fontSizeChanged {
             MarkdownCache.invalidateAll()
         }
@@ -469,27 +340,6 @@ final class AppState {
             for model in conversationModels.values {
                 model.invalidateLocalizedCache(chatFontSize: next.chatFontSize)
             }
-        }
-    }
-
-    private func rebuildTaskIndex(from allTasks: [DispatchTask]) {
-        var grouped: [String: [DispatchTask]] = [:]
-        // 按会话索引：单聊按 Bot，群聊任务（用户发言与成员任务）按群
-        for task in allTasks {
-            let key = task.groupId ?? task.botId
-            var bucket = grouped[key] ?? []
-            if bucket.count < Self.visibleHistoryLimit {
-                bucket.append(task)
-                grouped[key] = bucket
-            }
-        }
-        for (botId, list) in grouped {
-            grouped[botId] = list.reversed()
-        }
-        tasksByBot = grouped
-        // 只通知实际发生变化的 BotConversationModel，保持跨 Bot 零联动刷新
-        for (botId, model) in conversationModels {
-            model.update(tasks: grouped[botId] ?? [])
         }
     }
 
@@ -531,7 +381,7 @@ final class AppState {
 
     func updateFeatureSettings(_ settings: FeatureSettings) {
         // 先改本地镜像，设置界面立即生效
-        apply(.featureSettings(settings))
+        handle(.featureSettings(settings), changed: mirror.apply(.featureSettings(settings)))
         send(.updateFeatureSettings(settings))
     }
 

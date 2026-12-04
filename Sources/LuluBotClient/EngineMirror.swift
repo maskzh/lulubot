@@ -1,0 +1,234 @@
+import Foundation
+import LuluBotCore
+import LuluBotIM
+import LuluBotKit
+import Observation
+
+/// 引擎状态镜像：只由 server 推来的快照与事件写入，Mac 与 iOS 共用；平台副作用（预编译、通知等）由持有方在事件写入后处理
+@MainActor
+@Observable
+public final class EngineMirror {
+    /// 每个会话保留的最近消息条数
+    public static let visibleHistoryLimit = 50
+
+    public private(set) var bots: [Bot] = []
+    public private(set) var agents: [ExternalAgent] = []
+    public private(set) var groups: [BotGroup] = []
+    /// 侧栏会话（Bot 与群聊混排）保存的顺序
+    public private(set) var railOrder: [String] = []
+    /// 全部任务（新的在前）
+    public private(set) var tasks: [DispatchTask] = []
+    /// Bot 通过 render_card 创建的 A2UI 交互卡片
+    public private(set) var surfaces: [BotSurface] = []
+    public private(set) var schedules: [BotSchedule] = []
+    /// herdr 上报的各 Bot 会话状态
+    public private(set) var botStatuses: [String: BotRuntimeStatus] = [:]
+    public private(set) var sessionTitles: [String: String] = [:]
+    /// 钩子上报的各 Bot 实时过程活动
+    public private(set) var botActivities: [String: BotActivity] = [:]
+    /// 各 Bot 运行中的子 Agent 终端
+    public private(set) var subagentsByBot: [String: [SubagentTerminalInfo]] = [:]
+    /// 各 Bot 定时任务独立后台会话的运行态
+    public private(set) var scheduleSessionStatuses: [String: BotRuntimeStatus] = [:]
+    public private(set) var imStatuses: [IMChannelKey: IMConnectionState] = [:]
+    public private(set) var featureSettings = FeatureSettings()
+    public private(set) var sharedSkills: [String] = []
+
+    /// 已拿到当前 server 的首份快照
+    public internal(set) var hasLoadedSnapshot = false
+    /// 按会话（单聊为 Bot id，群聊为群 id）索引的最近任务，旧的在前
+    public private(set) var tasksByConversation: [String: [DispatchTask]] = [:]
+    /// 工具文案最短展示时长到期时递增，驱动思考态刷新回「思考中」
+    public private(set) var activityDisplayTick = 0
+
+    public init() {}
+
+    /// 写入一个事件，返回镜像是否变化（通知、提示类事件不改镜像，返回 false）
+    @discardableResult
+    public func apply(_ event: EngineEvent) -> Bool {
+        switch event {
+        case .bots(let next):
+            guard bots != next else { return false }
+            bots = next
+        case .agents(let next):
+            guard agents != next else { return false }
+            agents = next
+        case .groups(let next):
+            guard groups != next else { return false }
+            groups = next
+        case .railOrder(let next):
+            guard railOrder != next else { return false }
+            railOrder = next
+        case .tasks(let next):
+            guard tasks != next else { return false }
+            tasks = next
+            tasksByConversation = Self.index(next)
+        case .taskSteps(let updated):
+            guard tasks.mergeSteps(from: updated) else { return false }
+            tasksByConversation[updated.conversationId]?.mergeSteps(from: updated)
+        case .surfaces(let next):
+            guard surfaces != next else { return false }
+            surfaces = next
+        case .schedules(let next):
+            guard schedules != next else { return false }
+            schedules = next
+        case .botStatuses(let next):
+            guard botStatuses != next else { return false }
+            botStatuses = next
+        case .sessionTitles(let next):
+            guard sessionTitles != next else { return false }
+            sessionTitles = next
+        case .botActivities(let next):
+            guard botActivities != next else { return false }
+            applyActivities(next)
+        case .subagents(let next):
+            guard subagentsByBot != next else { return false }
+            subagentsByBot = next
+        case .scheduleSessionStatuses(let next):
+            guard scheduleSessionStatuses != next else { return false }
+            scheduleSessionStatuses = next
+        case .imStatuses(let next):
+            guard imStatuses != next else { return false }
+            imStatuses = next
+        case .featureSettings(let next):
+            guard featureSettings != next else { return false }
+            L10n.preferredLanguage = next.language
+            featureSettings = next
+        case .sharedSkills(let next):
+            guard sharedSkills != next else { return false }
+            sharedSkills = next
+        case .notify, .clearNotifications, .toast:
+            return false
+        }
+        return true
+    }
+
+    /// 侧栏拖拽时先改本地镜像（server 落盘后会推回同样的结果）
+    public func arrangeRailLocally(_ arranged: [String], pinned: Set<String>) {
+        let rank = Dictionary(arranged.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        railOrder = arranged
+        bots = bots.map { bot in
+            var updated = bot
+            updated.isPinned = pinned.contains(bot.id)
+            return updated
+        }
+        .sorted { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
+        groups = groups.map { group in
+            var updated = group
+            updated.isPinned = pinned.contains(group.id)
+            return updated
+        }
+    }
+
+    // MARK: - 查询
+
+    /// 会话的最近任务（旧的在前）
+    public func tasks(for conversationId: String) -> [DispatchTask] {
+        tasksByConversation[conversationId] ?? []
+    }
+
+    public func surfaces(for botId: String) -> [BotSurface] {
+        surfaces.filter { $0.botId == botId }
+    }
+
+    public func surface(id: String) -> BotSurface? {
+        surfaces.first { $0.id == id }
+    }
+
+    public func pendingBlockingSurfaces(for bot: Bot) -> [BotSurface] {
+        surfaces.filter { $0.botId == bot.id && $0.mode == .blocking && $0.status == .active }
+    }
+
+    public func subagents(for bot: Bot) -> [SubagentTerminalInfo] {
+        subagentsByBot[bot.id] ?? []
+    }
+
+    public func agent(for bot: Bot) -> ExternalAgent? {
+        agent(for: bot.agentId)
+    }
+
+    public func agent(for id: String) -> ExternalAgent? {
+        agents.first { $0.id == id }
+    }
+
+    public var activeTaskCount: Int {
+        tasks.filter { $0.status.isPending }.count
+    }
+
+    /// 侧栏会话 id：Bot 与群聊混排（置顶在前，按保存的顺序）
+    public var railIds: [String] {
+        BotStore.railOrder(bots: bots, groups: groups, saved: railOrder)
+    }
+
+    /// Bot 的展示状态：有进行中任务时立即显示为工作中，并补上钩子上报的实时动作
+    public func status(of bot: Bot) -> BotRuntimeStatus {
+        let reported = botStatuses[bot.id] ?? .offline
+        let pendingTasks = tasks.filter { $0.botId == bot.id && $0.status.isPending }
+        let agent = agent(for: bot)
+        var activity: BotActivity?
+        if !pendingTasks.isEmpty, reported.state != .offline, reported.state != .blocked,
+           let fresh = freshActivity(for: bot.id, earliestPendingAt: pendingTasks.map(\.createdAt).min()) {
+            _ = activityDisplayTick
+            activity = fresh
+        }
+        return reported.resolving(
+            hasPendingTasks: !pendingTasks.isEmpty,
+            agentIntegration: agent?.integration,
+            agentName: agent?.name,
+            activity: activity
+        )
+    }
+
+    // MARK: - 内部
+
+    private func freshActivity(for botId: String, earliestPendingAt: Date?) -> BotActivity? {
+        guard let activity = botActivities[botId] else { return nil }
+        guard Date().timeIntervalSince(activity.updatedAt) <= BotActivityBridge.staleThresholdSeconds else { return nil }
+        if let earliestPendingAt, activity.updatedAt < earliestPendingAt.addingTimeInterval(-1) {
+            return nil
+        }
+        return activity
+    }
+
+    /// 刚结束的工具文案保留到最短展示时长后，再刷新回「思考中」
+    private func applyActivities(_ next: [String: BotActivity]) {
+        let previous = botActivities
+        botActivities = next
+        for (botId, latest) in next where previous[botId] != latest && latest.kind == .thinking && latest.previousKind != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(BotActivityBridge.minimumToolDisplaySeconds))
+                guard let self, self.botActivities[botId] == latest else { return }
+                self.activityDisplayTick &+= 1
+            }
+        }
+    }
+
+    /// 按会话分组，每组保留最近若干条并按时间正序
+    static func index(_ tasks: [DispatchTask]) -> [String: [DispatchTask]] {
+        var grouped: [String: [DispatchTask]] = [:]
+        for task in tasks {
+            let key = task.conversationId
+            if grouped[key, default: []].count < visibleHistoryLimit {
+                grouped[key, default: []].append(task)
+            }
+        }
+        return grouped.mapValues { $0.reversed() }
+    }
+}
+
+extension DispatchTask {
+    /// 所属会话：群聊任务按群，其余按 Bot
+    public var conversationId: String { groupId ?? botId }
+}
+
+extension EngineSnapshot {
+    /// 按事件拆开，与增量事件走同一写入路径
+    public var events: [EngineEvent] {
+        [
+            .featureSettings(featureSettings), .agents(agents), .bots(bots), .groups(groups), .railOrder(railOrder),
+            .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .botStatuses(botStatuses),
+            .sessionTitles(sessionTitles), .botActivities(botActivities), .subagents(subagentsByBot),
+            .scheduleSessionStatuses(scheduleSessionStatuses), .imStatuses(imStatuses), .sharedSkills(sharedSkills)
+        ]
+    }
+}

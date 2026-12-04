@@ -1,5 +1,6 @@
 import AppKit
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 /// 用户已发送消息气泡（与输入框 1:1 对齐的纯 SwiftUI 内联微胶囊：悬停提示详情，点按交由系统 Quick Look / 浏览器打开）

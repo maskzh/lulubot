@@ -1,6 +1,7 @@
 import AppKit
 import LuluBotCore
 import QuickLookUI
+import LuluBotDesign
 import SwiftUI
 
 /// 原生 AppKit 富媒体内联输入框（对齐 Apple Messages + Cursor 体验）：

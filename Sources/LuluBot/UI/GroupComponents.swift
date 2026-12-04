@@ -1,4 +1,5 @@
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 // MARK: - 群头像

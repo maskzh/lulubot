@@ -1,5 +1,6 @@
 import AppKit
 import LuluBotCore
+import LuluBotDesign
 import Foundation
 
 /// 输入框内的原子化微胶囊标签附件（单字符 `\u{FFFC}`：支持一次 Backspace 整块删除、原生 ⌘Z 撤销、悬停显示摘要）

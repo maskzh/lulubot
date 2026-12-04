@@ -3,6 +3,7 @@ import A2UISwiftUI
 import BasicCatalog
 import BasicCatalogSwiftUI
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 /// 管理单个 BotSurface 对应的官方 A2UI MessageProcessor 与 SurfaceViewModel 生命周期

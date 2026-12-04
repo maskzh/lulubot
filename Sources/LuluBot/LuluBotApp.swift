@@ -1,5 +1,6 @@
 import AppKit
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 /// LuluBot 应用入口：菜单栏 + 浮动聊天主面板 + 复用 ManagedWindow 承载的应用设置与 Bot 详情
@@ -48,6 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isQuittingCompletely = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MarkdownImageRendering.render = { alt, url, pixelSize in
+            AnyView(InlineMarkdownImageView(alt: alt, url: url, pixelSize: pixelSize))
+        }
         NSApp.setActivationPolicy(.accessory)
         setupMenuBar()
         // 系统关机 / 注销时允许直接退出

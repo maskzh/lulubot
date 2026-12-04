@@ -1,6 +1,7 @@
 import AppKit
 import LuluBotCore
 import QuartzCore
+import LuluBotDesign
 import SwiftUI
 
 /// 列表行在底层 NSTableView 中的定位信息（用于精准读取行矩形并校验表状态同步）

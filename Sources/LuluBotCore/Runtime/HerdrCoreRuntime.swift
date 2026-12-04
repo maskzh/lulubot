@@ -372,6 +372,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         attachShellCommand(forTerminal: bot.herdrSessionName)
     }
 
+    #if !os(iOS)
     /// 订阅 LuluBot 终端的状态变化：每有一行事件就回调一次涉及的终端名（无法识别时为 nil）
     public func followEvents(
         onEvent: @escaping @Sendable (String?) -> Void,
@@ -418,6 +419,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
             return nil
         }
     }
+    #endif
 
     // MARK: - 解析
 
@@ -437,7 +439,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     }
 
     /// herdr 上报 MCP 表单请求时的提示前缀（如「MCP input: elicit」）
-    static let mcpFormMessagePrefix = "MCP input:"
+    public static let mcpFormMessagePrefix = "MCP input:"
 
     private static func parseTerminalStatus(from record: [String: Any]) -> BotRuntimeStatus {
         var status = parseTerminalState(from: record)

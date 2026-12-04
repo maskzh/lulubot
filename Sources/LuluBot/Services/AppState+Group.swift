@@ -85,19 +85,7 @@ extension AppState {
         let arranged = ordered.filter(pinned.contains) + ordered.filter { !pinned.contains($0) }
         guard arranged != railTargets.map(\.id) || pinned != Set(railTargets.filter(isPinned).map(\.id)) else { return }
         // 拖动时实时调用：先改本地镜像，再交给 server 落盘
-        let rank = Dictionary(arranged.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        railOrder = arranged
-        bots = bots.map { bot in
-            var updated = bot
-            updated.isPinned = pinned.contains(bot.id)
-            return updated
-        }
-        .sorted { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
-        groups = groups.map { group in
-            var updated = group
-            updated.isPinned = pinned.contains(group.id)
-            return updated
-        }
+        session.mirror.arrangeRailLocally(arranged, pinned: pinned)
         send(.arrangeRail(arranged, pinned: pinned))
     }
 

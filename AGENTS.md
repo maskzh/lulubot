@@ -9,13 +9,16 @@
 | Target | 路径 | 职责 |
 | --- | --- | --- |
 | `LuluBotCore` | `Sources/LuluBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime` / `RexLauncher`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator`）、Mac 系统能力调用的请求 / 结果（`SystemActionRequest` / `SystemActionResponse`）、工作区注入（`WorkspaceProvisioner`） |
-| `LuluBotKit` | `Sources/LuluBotKit/` | server 与客户端共用的协议（`EngineRequest` / `EngineReply` / `EngineEvent` / `EngineSnapshot`）、SwiftNIO 传输（`FrameTransport`：本机 unix socket 一行一个 JSON，远程 WebSocket `/v1` 一帧一个 JSON）与客户端 `EngineClient`（连接、断线重连并按事件位置补发；App 类客户端拉起 / 替换本机 server、拉快照、收事件并执行 Mac 系统能力，工具类客户端只发请求；远程连接可读写 server 上的文件） |
+| `LuluBotKit` | `Sources/LuluBotKit/` | server 与客户端共用的协议（`EngineRequest` / `EngineReply` / `EngineEvent` / `EngineSnapshot`）、SwiftNIO 传输（`FrameTransport`：本机 unix socket 一行一个 JSON，远程 WebSocket `/v1` 一帧一个 JSON）与客户端 `EngineClient`（连接、断线重连并按事件位置补发；App 类客户端拉起 / 替换本机 server、拉快照、收事件并执行 Mac 系统能力，移动类客户端（`mobile`，iOS）只拉快照、收事件，不承接 Mac 系统能力，工具类客户端只发请求；远程连接可读写 server 上的文件） |
 | `LuluBotServer` | `Sources/LuluBotServer/` | 业务引擎 `BotEngine`：herdr 事件跟随与状态同步、任务生命周期（投递 / 结束判定 / 转交）、群聊、定时任务、IM、卡片；MCP 工具表 `MCPToolbox`（以调用方 Bot 的身份在 server 内执行）；`EngineServer` 在 `~/.lulubot/server.sock`（及 `--listen` 的远程 WebSocket，不鉴权，只应监听私网地址）上对外服务，并把 Mac 系统能力调用转给在线的 App（拆分设计见 `docs/server-client.md`）。本模块与 Core / IM / Kit 不得引入 Apple 专属框架，须能用 Static Linux SDK 编译（`scripts/linux/build.sh`，CI 见 `.github/workflows/linux.yml`） |
+| `LuluBotClient` | `Sources/LuluBotClient/` | Mac 与 iOS 共用的客户端状态层，零 UI 框架依赖：`EngineMirror`（引擎状态镜像：按会话索引的任务、卡片、子 Agent、Bot 运行状态，事件合并与变化判定）、`EngineSession`（持有 `EngineClient` 与镜像，管理连接状态、快照应用与切换服务器） |
+| `LuluBotDesign` | `Sources/LuluBotDesign/` | Mac 与 iOS 共用的 SwiftUI 设计系统：`BrandTheme` / `DS.*` 令牌、通用修饰符、头像、状态徽标、`BreathingDot`、`MarkdownView` / `MarkdownCache`（Mac 专属的内联图片经 `MarkdownImageRendering.render` 注入） |
 | `lulubot-server` | `Sources/LuluBotServerMain/` | 常驻后台进程入口，托管 `BotEngine` 与 `EngineServer`；`--listen 地址:端口` 开启远程连接（Linux 部署见 `docs/deploy-linux.md`） |
-| `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` 只镜像引擎事件并转发操作，自身只持有草稿、上下文采集、窗口与通知等客户端状态）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
+| `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` 只镜像引擎事件并转发操作，自身只持有草稿、上下文采集、窗口与通知等客户端状态）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、Mac 专属设计扩展（`DesignSystem.swift`）、对话与设置视图 |
+| `LuluBotiOS` | `Apps/iOS/` | iOS 27 原生 App（Xcode 工程，引用本仓库 SwiftPM 包）：只连接远程 server（`ws://地址:端口/v1`），Bot 列表、对话、发送 / 停止 / 重试、权限与单行提问作答；卡片与附件图片引导到 Mac 处理；状态在 `MobileState`，镜像与连接复用 `LuluBotClient`，视图复用 `LuluBotDesign` |
 | `lulubot-mcp` | `Sources/LuluBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server，是 server 的工具类客户端：`serve` 识别调用方后把 `tools/list`、`tools/call` 转给 server，`memory` 封装内置 `ai-memory`，`hook` 把钩子载荷上报给 server |
 | `lulubot` | `Sources/LuluBotCLI/` | 命令行客户端（`status` / `tasks` / `send`）；SwiftPM 产物名 `lulubot-cli`，打包为 `Contents/Helpers/lulubot`（避开大小写不敏感文件系统上的 `LuluBot`） |
-| `LuluBotCoreTests` | `Tests/LuluBotCoreTests/` | Swift Testing 单元测试套件 |
+| `LuluBotCoreTests` / `LuluBotServerTests` / `LuluBotClientTests` | `Tests/` | Swift Testing 单元测试套件 |
 
 **单文件规模约定**：单个 `.swift` 文件尽量保持在 ~500 行以内；职责分化时按领域拆文件或 `extension` 文件（如 `AppState+Dispatch.swift`、`SubagentActivityView.swift`），避免重新长出巨石文件。
 
@@ -23,7 +26,7 @@
 
 ## 2. 设计系统与 macOS 27 HIG 硬性红线
 
-所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBot/UI/DesignSystem.swift`（`BrandTheme` / `WindowLayout` / `DS.*`），新增 UI 禁止散落魔法数字。
+所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBotDesign/`（`BrandTheme` / `DS.*`，Mac 与 iOS 共用一套规范）；`Sources/LuluBot/UI/DesignSystem.swift` 只放 Mac 专属部分（`WindowLayout`、`nsAccent` / `nsColor` 等 AppKit 桥接）。新增 UI 禁止散落魔法数字，两端都能用的组件放进 `LuluBotDesign`。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
    - 品牌色只通过 `BrandTheme` 的语义令牌使用，界面里不直接写颜色值；浅色变体用系统分级样式从 `accent` 派生（`quaternary` / `secondary`，与系统带色控件同一算法），不写死不透明度：
@@ -102,7 +105,7 @@
    - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；鹿鹿不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。
 5. **高性能渲染**
    - 对话数据经 `BotConversationModel` 后台预编译为不可变 `PreparedTranscriptItem`（Markdown 解析、附件提取、内联与附件图片头尺寸、文件可达性与属性全在后台线程完成），主线程渲染热路径（滚动、打字、悬停）严禁磁盘 I/O 与同步解析；按 Bot 细粒度隔离，后台其他 Bot 更新零联动刷新；历史轮次通过 `ReplyEntryView` / `CompletedReplyView` / `UserMessageView` / `MarkdownView` 实现 `Equatable` 隔离，回复悬停态仅由叶子 `ReplyActionBar` 观察。内联图片与附件图片共用 `ImagePixelSize.fitSize` 确定尺寸，加载前后行高严格一致。
-   - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LayerAnimations.swift` 的 `BreathingDot` / `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
+   - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LuluBotDesign/BreathingDot.swift` 与 `LayerAnimations.swift` 的 `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
 
 ---
 
@@ -144,6 +147,9 @@ cp -R dist/LuluBot.app /Applications/LuluBot.app
 open -a /Applications/LuluBot.app
 sleep 1
 pgrep -l LuluBot
+
+# 4. iOS 端（Xcode 工程引用仓库根的 SwiftPM 包；真机需在 Xcode 里为 LuluBotiOS target 选签名 Team）
+xcodebuild -project Apps/iOS/LuluBotiOS.xcodeproj -scheme LuluBotiOS -destination 'generic/platform=iOS Simulator' build
 ```
 
 - 签名证书存于专用钥匙串（`scripts/signing-env.sh` 定义路径），由 `scripts/create-signing-cert.sh` 纯命令行创建，`build-app.sh` 签名前自动解锁，远程访问也不会弹窗；私钥丢失只能换新证书，所有用户升级时要重新授权，务必备份 `~/.config/lulubot/` 里的 p12 与口令。

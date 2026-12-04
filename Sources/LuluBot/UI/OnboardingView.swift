@@ -1,5 +1,6 @@
 import AppKit
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 /// 首次启动引导：品牌欢迎 + 选择驱动的 Agent，创建 Lead「鹿鹿」后进入对话

@@ -3,15 +3,20 @@ import SwiftUI
 
 /// 鹿鹿角色头像（图形定义见 FawnFacePainter）：与其他 Bot 同尺寸的浅品牌色圆底，脖子底边落在圆底下沿，
 /// 下半身按圆裁切，上半身（鹿角、耳朵、吻部）不裁，鹿角略伸出圆的上沿
-struct LuluAvatar: View {
+public struct LuluAvatar: View {
     let size: CGFloat
     /// true：鹿角伸出圆形；false：整个角色缩进头像位（玻璃控件内、渲染成位图时用，伸出的部分会被盖住或裁掉）
     var overflows = true
 
+    public init(size: CGFloat, overflows: Bool = true) {
+        self.size = size
+        self.overflows = overflows
+    }
+
     /// 圆底直径折合的网格格数：鹿鹿 28 行比圆底略高，鹿角伸出上沿约 2%
     private static let circleCells: CGFloat = 27.5
 
-    var body: some View {
+    public var body: some View {
         if overflows {
             badge
         } else {
@@ -80,7 +85,56 @@ struct LuluAvatar: View {
     private static let fittedScale: CGFloat = 0.86
 
     /// 鹿角伸出圆底顶部的高度，布局时据此预留空间
-    static func rise(for size: CGFloat) -> CGFloat {
+    public static func rise(for size: CGFloat) -> CGFloat {
         size * (CGFloat(FawnFacePainter.rows) / circleCells - 1)
+    }
+}
+
+/// Bot 头像：鹿鹿角色、自定义图片（由各端加载后传入）、emoji，或名字首字
+public struct BotAvatarView: View {
+    let bot: Bot
+    let size: CGFloat
+    let overflows: Bool
+    /// 自定义头像图片（头像为图片路径时由调用方加载）
+    let image: Image?
+
+    public init(bot: Bot, size: CGFloat, overflows: Bool = true, image: Image? = nil) {
+        self.bot = bot
+        self.size = size
+        self.overflows = overflows
+        self.image = image
+    }
+
+    public var body: some View {
+        if bot.usesLuluAvatar {
+            LuluAvatar(size: size, overflows: overflows)
+        } else {
+            circleAvatar
+        }
+    }
+
+    private var circleAvatar: some View {
+        Group {
+            if let image {
+                image
+                    .resizable()
+                    .scaledToFill()
+            } else if let emoji = bot.avatar, !emoji.hasPrefix("/") {
+                Circle()
+                    .fill(.fill.secondary)
+                    .overlay { Text(emoji).font(.system(size: size * 0.56)) }
+            } else {
+                Circle()
+                    .fill(BrandTheme.accent.gradient)
+                    .overlay {
+                        Text(String(bot.name.prefix(1)).uppercased())
+                            .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
+                            .foregroundStyle(BrandTheme.onAccent)
+                    }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
     }
 }

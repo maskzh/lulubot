@@ -1,5 +1,6 @@
 import LuluBotCore
 import LuluBotIM
+import LuluBotDesign
 import SwiftUI
 
 /// Bot 详情弹框中的 IM 渠道行：默认轻量只读态，点击编辑图标后就地展开配置态

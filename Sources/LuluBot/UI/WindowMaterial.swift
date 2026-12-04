@@ -1,5 +1,6 @@
 import LuluBotCore
 import AppKit
+import LuluBotDesign
 import SwiftUI
 
 /// Bot 独立窗口的窗口材质（「更多」菜单切换，按 Bot 记忆）
