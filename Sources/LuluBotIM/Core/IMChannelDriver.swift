@@ -2,7 +2,7 @@ import Foundation
 import LuluBotCore
 
 /// 单个 IM 渠道的连接运行态
-public enum IMConnectionState: Equatable, Sendable {
+public enum IMConnectionState: Codable, Equatable, Sendable {
     case disconnected
     case connecting
     case connected(botDisplayName: String?)
@@ -219,7 +219,7 @@ public struct IMOutgoingMessage: Equatable, Sendable {
 }
 
 /// 凭据连通性测试结果
-public struct IMTestResult: Equatable, Sendable {
+public struct IMTestResult: Codable, Equatable, Sendable {
     public let botDisplayName: String?
     public let detail: String
 

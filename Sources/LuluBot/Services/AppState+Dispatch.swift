@@ -1,4 +1,5 @@
 import LuluBotCore
+import LuluBotKit
 import Foundation
 
 // MARK: - 任务投递、回写、Bot 交互回应与系统能力桥接
@@ -25,12 +26,12 @@ extension AppState {
         context: [String: A2UIValue]?,
         data: [String: A2UIValue]?
     ) {
-        engine.submitSurfaceAction(surface, actionName: actionName, context: context, data: data)
+        send(.submitSurfaceAction(surface, actionName: actionName, context: context, data: data))
     }
 
-    func dismissSurface(_ surface: BotSurface) { engine.dismissSurface(surface) }
-    func answerBlocked(_ bot: Bot, text: String) { engine.answerBlocked(bot, text: text) }
-    func respondToPermission(_ bot: Bot, allow: Bool) { engine.respondToPermission(bot, allow: allow) }
+    func dismissSurface(_ surface: BotSurface) { send(.dismissSurface(surface)) }
+    func answerBlocked(_ bot: Bot, text: String) { send(.answerBlocked(bot, text: text)) }
+    func respondToPermission(_ bot: Bot, allow: Bool) { send(.respondToPermission(bot, allow: allow)) }
 
     // MARK: - 任务投递
 
@@ -89,19 +90,20 @@ extension AppState {
 
         isDispatching = true
         statusBanner = nil
-        do {
-            try engine.dispatchUserMessage(
-                to: bot,
-                prompt: effectivePrompt,
-                displayPrompt: displayPrompt,
-                segments: trimmed.isEmpty ? nil : trimmed,
-                context: envelope
-            )
-            clearDraft(for: bot.id, revision: currentDraft.revision)
+        Task { @MainActor in
+            do {
+                try await client.request(.dispatchUserMessage(
+                    bot,
+                    prompt: effectivePrompt,
+                    displayPrompt: displayPrompt,
+                    segments: trimmed.isEmpty ? nil : trimmed,
+                    context: envelope
+                ))
+                clearDraft(for: bot.id, revision: currentDraft.revision)
+            } catch {
+                statusBanner = L("投递失败：\(error.localizedDescription)", "Delivery failed: \(error.localizedDescription)")
+            }
             isDispatching = false
-        } catch {
-            isDispatching = false
-            statusBanner = L("投递失败：\(error.localizedDescription)", "Delivery failed: \(error.localizedDescription)")
         }
     }
 
@@ -113,11 +115,11 @@ extension AppState {
     }
 
     /// 重新投递失败或已停止的任务（复用原 inbox 与上下文）
-    func retryTask(_ task: DispatchTask) { engine.retryTask(task) }
+    func retryTask(_ task: DispatchTask) { send(.retryTask(task)) }
 
     /// 停止当前任务（并中断运行中的 Agent）
-    func cancelTask(_ task: DispatchTask) { engine.cancelTask(task) }
+    func cancelTask(_ task: DispatchTask) { send(.cancelTask(task)) }
 
     /// 停止对话里所有进行中的任务（群聊为全部成员）
-    func stopConversation(_ conversationId: String) { engine.stopConversation(conversationId) }
+    func stopConversation(_ conversationId: String) { send(.stopConversation(conversationId)) }
 }

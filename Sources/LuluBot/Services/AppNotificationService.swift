@@ -1,5 +1,5 @@
 import LuluBotCore
-import LuluBotServer
+import LuluBotKit
 import AppKit
 import Foundation
 import Observation

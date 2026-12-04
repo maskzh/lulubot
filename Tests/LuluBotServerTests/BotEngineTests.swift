@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import LuluBotCore
+import LuluBotKit
 @testable import LuluBotServer
 
 @MainActor

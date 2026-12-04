@@ -1,5 +1,6 @@
 import Foundation
 import LuluBotCore
+import LuluBotKit
 
 // MARK: - 交互卡片、任务投递与结束判定
 

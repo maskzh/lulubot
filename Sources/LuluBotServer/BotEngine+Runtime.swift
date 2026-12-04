@@ -1,5 +1,6 @@
 import Foundation
 import LuluBotCore
+import LuluBotKit
 
 // MARK: - herdr-core 事件流、会话状态与编码子 Agent 同步
 

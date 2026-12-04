@@ -1,5 +1,6 @@
 import Foundation
 import LuluBotCore
+import LuluBotKit
 import LuluBotIM
 
 /// 鹿鹿的业务引擎：`~/.lulubot` 的唯一编排者，负责 herdr 事件跟随、任务生命周期、群聊、定时任务、IM 与卡片。

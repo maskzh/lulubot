@@ -2,7 +2,7 @@ import Foundation
 import LuluBotCore
 
 /// Bot 与其 IM 渠道的联合键
-public struct IMChannelKey: Hashable, Sendable {
+public struct IMChannelKey: Codable, Hashable, Sendable {
     public let botId: String
     public let channelId: String
 

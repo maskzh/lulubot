@@ -1,5 +1,6 @@
 import Foundation
 import LuluBotCore
+import LuluBotKit
 import LuluBotIM
 
 // MARK: - IM 渠道生命周期、入站投递与回复回传

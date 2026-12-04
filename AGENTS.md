@@ -9,7 +9,9 @@
 | Target | 路径 | 职责 |
 | --- | --- | --- |
 | `LuluBotCore` | `Sources/LuluBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime` / `RexLauncher`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator` / `SystemActionBridge`）、工作区注入（`WorkspaceProvisioner`） |
-| `LuluBotServer` | `Sources/LuluBotServer/` | 业务引擎 `BotEngine`：herdr 事件跟随与状态同步、任务生命周期（投递 / 结束判定 / 转交）、群聊、定时任务、IM、卡片；状态变化一律经 `EngineEvent` 推给客户端（拆分设计见 `docs/server-client.md`） |
+| `LuluBotKit` | `Sources/LuluBotKit/` | server 与客户端共用的协议（`EngineRequest` / `EngineReply` / `EngineEvent` / `EngineSnapshot`，一行一个 JSON）与客户端 `EngineClient`（连接、拉起 / 替换 server、断线重连） |
+| `LuluBotServer` | `Sources/LuluBotServer/` | 业务引擎 `BotEngine`：herdr 事件跟随与状态同步、任务生命周期（投递 / 结束判定 / 转交）、群聊、定时任务、IM、卡片；`EngineServer` 在 `~/.lulubot/server.sock` 上对外服务（拆分设计见 `docs/server-client.md`） |
+| `lulubot-server` | `Sources/LuluBotServerMain/` | 常驻后台进程入口，托管 `BotEngine` 与 `EngineServer` |
 | `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` 只镜像引擎事件并转发操作，自身只持有草稿、上下文采集、窗口与通知等客户端状态）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
 | `lulubot-mcp` | `Sources/LuluBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server（`serve` 协作/编排/Mac 工具，`memory` 封装内置 `ai-memory`） |
 | `LuluBotCoreTests` | `Tests/LuluBotCoreTests/` | Swift Testing 单元测试套件 |
@@ -76,7 +78,8 @@
 
 1. **进程解耦与崩溃恢复（`herdr-core`）**
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=lulubot`）中，`LuluBot` 主进程崩溃、强杀或升级重编不中断任何终端。
-   - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）与系统关机 / 注销才彻底退出，并在 `applicationWillTerminate` 里 `hc server stop` 停掉 herdr-core。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
+   - 业务编排在常驻进程 `lulubot-server`（`Contents/MacOS/lulubot-server`）中：App 连不上 `server.sock` 时以独立会话拉起它（App 崩溃、强杀不影响任务推进、IM 与定时任务），握手发现构建标识不一致时请旧 server 自行退出（`stopServer`，不动 herdr-core）再拉起新版本；server 输出写入 `~/.lulubot/server.log`。
+   - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），server 与 herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）先请 server `shutdown`（停 IM、定时任务并 `hc server stop`）并等它应答，再退出 App。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
    - `BotEngine.start()` 与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()`（`refreshBotStates()` 同时判定进行中任务是否结束）；`AppState` 启动时补扫 `processPendingSystemActions()`。
    - 业务编排只写在 `BotEngine`，`AppState` 不直接改业务状态；`BotEngine` 不依赖 AppKit / SwiftUI。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
@@ -93,7 +96,7 @@
 4. **重置上下文与身份隔离**
    - 外部 Agent 会话使用 `bot.effectiveSessionId`（重置上下文时轮换 `bot.sessionId` 为新 UUID 并将 `hasConversation = false`），而 MCP 身份与记忆命名空间始终绑定 `bot.id` 与 `bot.memoryNamespace`，确保重置上下文不丢长期记忆与聊天记录。
    - 新建 Bot 的工作目录、herdr 会话名、记忆命名空间统一为 `bot-<id 前 6 位>`，不含名字（改名不移动目录：会话记录按目录路径存，移动就恢复不了）；只有引导创建的内置鹿鹿用 `lulu`（会话名 `bot-lulu`）。
-   - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；鹿鹿不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。鹿鹿启动时清掉继承来的 `CLAUDECODE` / `CLAUDE_CODE_*`（从 Claude Code 终端里 open 鹿鹿时会带进来，Bot 里的 Claude 会自认子会话、不保存对话记录）。
+   - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；鹿鹿不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。
 5. **高性能渲染**
    - 对话数据经 `BotConversationModel` 后台预编译为不可变 `PreparedTranscriptItem`（Markdown 解析、附件提取、内联与附件图片头尺寸、文件可达性与属性全在后台线程完成），主线程渲染热路径（滚动、打字、悬停）严禁磁盘 I/O 与同步解析；按 Bot 细粒度隔离，后台其他 Bot 更新零联动刷新；历史轮次通过 `ReplyEntryView` / `CompletedReplyView` / `UserMessageView` / `MarkdownView` 实现 `Equatable` 隔离，回复悬停态仅由叶子 `ReplyActionBar` 观察。内联图片与附件图片共用 `ImagePixelSize.fitSize` 确定尺寸，加载前后行高严格一致。
    - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LayerAnimations.swift` 的 `BreathingDot` / `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。

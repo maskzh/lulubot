@@ -15,9 +15,6 @@ struct LuluBotApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// 必须先于 appState 初始化（存储属性按声明顺序初始化）：清掉启动者带进来的 Agent 会话身份，
-    /// 否则 herdr 与 Bot 终端都会继承，Bot 里的 Claude 自认子会话、不保存对话记录
-    private let droppedInheritedAgentSession: Void = LoginShell.inheritedAgentSessionKeys().forEach { unsetenv($0) }
     let appState = AppState()
     private let hotKeyManager = HotKeyManager()
     private var statusBarController: StatusBarController?
@@ -192,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         NotificationCenter.default.post(name: .debugLoadAllTurns, object: nil)
                     // 验收滚动位置：重读任务记录（模拟新消息到达）/ 导出当前滚动位置
                     case "reload-tasks":
-                        self.appState.engine.storeDidChange()
+                        self.appState.send(.reload)
                     case let r where r.hasPrefix("wheel-"):
                         ScrollBenchmark.wheel(in: self.chatPanel, deltaY: Int32(r.dropFirst(6)) ?? 0)
                     case let r where r.hasPrefix("scroll-frac-"):
@@ -224,8 +221,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 菜单栏「退出」：彻底退出，连同 herdr-core 中的 Bot 一起停止
     func quitCompletely() {
+        guard !isQuittingCompletely else { return }
         isQuittingCompletely = true
-        NSApp.terminate(nil)
+        // 等 server 停掉 IM、定时任务与 herdr-core 并应答后再退出
+        Task { @MainActor in
+            await appState.client.shutdownServer()
+            NSApp.terminate(nil)
+        }
     }
 
     /// ⌘Q、程序坞「退出」只退出主应用：收起窗口回到菜单栏常驻，herdr-core 中的 Bot 继续运行
@@ -239,8 +241,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeyManager.unregister()
         menuBarHelperProcess?.terminate()
         menuBarHelperProcess = nil
-        // 只有彻底退出才会走到这里
-        appState.engine.shutdown()
     }
 
     // MARK: - 独立菜单栏 Helper（纯 .accessory，确保全屏 Space 可展开；开发态回退进程内 StatusBarController）

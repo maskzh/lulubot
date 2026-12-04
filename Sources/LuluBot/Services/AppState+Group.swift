@@ -1,5 +1,6 @@
 import Foundation
 import LuluBotCore
+import LuluBotKit
 
 /// 对话对象：单个 Bot 或群聊。群聊与单聊共用同一套对话面板、对话流、输入框与独立窗口，
 /// 会话 id（草稿、上下文、对话模型、窗口的键）单聊是 Bot id，群聊是群 id
@@ -83,7 +84,21 @@ extension AppState {
     func arrangeRail(_ ordered: [String], pinned: Set<String>) {
         let arranged = ordered.filter(pinned.contains) + ordered.filter { !pinned.contains($0) }
         guard arranged != railTargets.map(\.id) || pinned != Set(railTargets.filter(isPinned).map(\.id)) else { return }
-        engine.arrangeRail(arranged, pinned: pinned)
+        // 拖动时实时调用：先改本地镜像，再交给 server 落盘
+        let rank = Dictionary(arranged.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        railOrder = arranged
+        bots = bots.map { bot in
+            var updated = bot
+            updated.isPinned = pinned.contains(bot.id)
+            return updated
+        }
+        .sorted { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
+        groups = groups.map { group in
+            var updated = group
+            updated.isPinned = pinned.contains(group.id)
+            return updated
+        }
+        send(.arrangeRail(arranged, pinned: pinned))
     }
 
     /// 置顶 / 取消置顶：置顶的排到置顶区末尾，取消置顶的排到非置顶区开头
@@ -105,16 +120,20 @@ extension AppState {
     }
 
     func createGroup(name: String, memberIds: [String]) {
-        do {
-            selectGroup(try engine.createGroup(name: name, memberIds: memberIds))
-        } catch {
-            statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
+        Task { @MainActor in
+            do {
+                if case .group(let group) = try await client.request(.createGroup(name: name, memberIds: memberIds)) {
+                    selectGroup(group)
+                }
+            } catch {
+                statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
+            }
         }
     }
 
-    func deleteGroup(_ group: BotGroup) { engine.deleteGroup(group) }
-    func renameGroup(_ group: BotGroup, to name: String) { engine.renameGroup(group, to: name) }
-    func removeMember(_ bot: Bot, from group: BotGroup) { engine.removeMember(bot, from: group) }
+    func deleteGroup(_ group: BotGroup) { send(.deleteGroup(group)) }
+    func renameGroup(_ group: BotGroup, to name: String) { send(.renameGroup(group, name: name)) }
+    func removeMember(_ bot: Bot, from group: BotGroup) { send(.removeMember(bot, group: group)) }
 
     /// 发送群输入框里的草稿（内联标签、附件、截图与单聊一致，@ 成员即点名）
     func dispatchGroupDraft(_ group: BotGroup) {
@@ -124,16 +143,18 @@ extension AppState {
         let envelope = contextEnvelope(for: group.id)
         guard trimmed.hasContent || envelope.hasPayload else { return }
         let text = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            try engine.postGroupMessage(
-                groupId: group.id,
-                prompt: text.isEmpty ? L("请看附带的内容", "Please check the attached content") : text,
-                segments: trimmed.isEmpty ? nil : trimmed,
-                context: envelope
-            )
-            clearDraft(for: group.id, revision: currentDraft.revision)
-        } catch {
-            statusBanner = L("发送失败：\(error.localizedDescription)", "Send failed: \(error.localizedDescription)")
+        Task { @MainActor in
+            do {
+                try await client.request(.postGroupMessage(
+                    groupId: group.id,
+                    prompt: text.isEmpty ? L("请看附带的内容", "Please check the attached content") : text,
+                    segments: trimmed.isEmpty ? nil : trimmed,
+                    context: envelope
+                ))
+                clearDraft(for: group.id, revision: currentDraft.revision)
+            } catch {
+                statusBanner = L("发送失败：\(error.localizedDescription)", "Send failed: \(error.localizedDescription)")
+            }
         }
     }
 }

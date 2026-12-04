@@ -75,7 +75,7 @@ extension AppState {
         captureService.openTerminal(running: runtime.attachShellCommand(forTerminal: sessionName), title: title)
     }
 
-    func runScheduleNow(_ schedule: BotSchedule) { engine.runScheduleNow(schedule) }
-    func toggleScheduleEnabled(_ schedule: BotSchedule) { engine.toggleScheduleEnabled(schedule) }
-    func deleteSchedule(_ schedule: BotSchedule) { engine.deleteSchedule(schedule) }
+    func runScheduleNow(_ schedule: BotSchedule) { send(.runScheduleNow(schedule)) }
+    func toggleScheduleEnabled(_ schedule: BotSchedule) { send(.toggleScheduleEnabled(schedule)) }
+    func deleteSchedule(_ schedule: BotSchedule) { send(.deleteSchedule(schedule)) }
 }

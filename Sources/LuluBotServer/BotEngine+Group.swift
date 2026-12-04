@@ -1,5 +1,6 @@
 import Foundation
 import LuluBotCore
+import LuluBotKit
 
 // MARK: - 群聊与侧栏顺序
 

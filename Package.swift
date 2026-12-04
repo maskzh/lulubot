@@ -16,8 +16,16 @@ let package = Package(
             targets: ["LuluBotIM"]
         ),
         .library(
+            name: "LuluBotKit",
+            targets: ["LuluBotKit"]
+        ),
+        .library(
             name: "LuluBotServer",
             targets: ["LuluBotServer"]
+        ),
+        .executable(
+            name: "lulubot-server",
+            targets: ["LuluBotServerMain"]
         ),
         .executable(
             name: "LuluBot",
@@ -53,16 +61,26 @@ let package = Package(
             path: "Sources/LuluBotIM"
         ),
         .target(
-            name: "LuluBotServer",
+            name: "LuluBotKit",
             dependencies: ["LuluBotCore", "LuluBotIM"],
+            path: "Sources/LuluBotKit"
+        ),
+        .target(
+            name: "LuluBotServer",
+            dependencies: ["LuluBotCore", "LuluBotIM", "LuluBotKit"],
             path: "Sources/LuluBotServer"
+        ),
+        .executableTarget(
+            name: "LuluBotServerMain",
+            dependencies: ["LuluBotCore", "LuluBotKit", "LuluBotServer"],
+            path: "Sources/LuluBotServerMain"
         ),
         .executableTarget(
             name: "LuluBot",
             dependencies: [
                 "LuluBotCore",
                 "LuluBotIM",
-                "LuluBotServer",
+                "LuluBotKit",
                 .product(name: "A2UISwiftUI", package: "a2ui"),
                 .product(name: "BasicCatalogSwiftUI", package: "a2ui")
             ],
@@ -90,7 +108,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LuluBotServerTests",
-            dependencies: ["LuluBotServer", "LuluBotCore"],
+            dependencies: ["LuluBotServer", "LuluBotKit", "LuluBotCore"],
             path: "Tests/LuluBotServerTests"
         )
     ]

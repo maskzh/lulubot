@@ -1,7 +1,7 @@
 import AppKit
 import LuluBotCore
 import LuluBotIM
-import LuluBotServer
+import LuluBotKit
 import Foundation
 import Observation
 
@@ -33,9 +33,12 @@ final class AppState {
     /// 各 Bot 独立窗口的窗口材质（botId → WindowMaterial.rawValue，通过 UserDefaults 跨重启持久化）
     private static let windowMaterialsDefaultsKey = "LuluBotWindowMaterials"
 
-    @ObservationIgnored let engine: BotEngine
-    var store: BotStore { engine.store }
-    var runtime: HerdrCoreRuntime { engine.runtime }
+    /// lulubot-server 客户端：业务状态与操作都经它往返
+    @ObservationIgnored let client: EngineClient
+    /// 只读访问本机数据（发现技能等）；写入一律经 server
+    let store = BotStore()
+    /// 只用于生成 attach 命令（在终端 / Rex 中打开会话）
+    let runtime = HerdrCoreRuntime()
     let captureService: ContextCaptureService
     let permissions = PermissionCenter()
     let systemService = MacSystemService()
@@ -71,6 +74,8 @@ final class AppState {
 
     // MARK: 客户端状态
 
+    /// 已拿到 server 的首份快照（之前不判断是否需要引导，避免启动时闪过引导页）
+    var hasLoadedSnapshot = false
     var selectedBotId: String?
     /// 主窗口当前打开的群聊（为空时显示选中的 Bot）
     var selectedGroupId: String?
@@ -284,43 +289,59 @@ final class AppState {
     // MARK: - 初始化与引擎事件镜像
 
     init(
-        engine: BotEngine = BotEngine(),
+        client: EngineClient = EngineClient(),
         captureService: ContextCaptureService = ContextCaptureService()
     ) {
-        self.engine = engine
+        self.client = client
         self.captureService = captureService
-        self.systemBridge = SystemActionBridge(store: engine.store)
+        self.systemBridge = SystemActionBridge(store: store)
+        selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
 
-        engine.onEvent = { [weak self] event in self?.apply(event) }
-        engine.start()
-        let savedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
-        if let savedBotId, bots.contains(where: { $0.id == savedBotId }) {
-            selectedBotId = savedBotId
-        }
+        client.onSnapshot = { [weak self] snapshot in self?.apply(snapshot) }
+        client.onEvent = { [weak self] event in self?.apply(event) }
+        client.start()
 
-        // lulubot-mcp 在其他进程中写入任务或 Bot 时同步刷新
-        DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name(BotStore.changedNotificationName), object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.engine.storeDidChange() }
-        }
         // lulubot-mcp 请求执行 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name(SystemActionBridge.requestNotificationName), object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in await self?.processPendingSystemActions() }
         }
-        // 钩子上报 Bot 实时过程活动
-        DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name(BotActivityBridge.changedNotificationName), object: nil, queue: .main
-        ) { [weak self] notification in
-            let changedBotId = notification.object as? String
-            Task { @MainActor in self?.engine.activityDidChange(botId: changedBotId) }
-        }
         // 补扫崩溃/重启期间可能滞留的 Mac 系统能力请求
         Task { @MainActor [weak self] in
             await self?.processPendingSystemActions()
         }
+    }
+
+    /// 发出不需要结果的操作，失败时提示
+    func send(_ request: EngineRequest) {
+        Task { @MainActor [weak self] in
+            do {
+                try await self?.client.request(request)
+            } catch {
+                self?.statusBanner = error.localizedDescription
+            }
+        }
+    }
+
+    /// （重新）连上 server 后的全量状态
+    private func apply(_ snapshot: EngineSnapshot) {
+        apply(.featureSettings(snapshot.featureSettings))
+        apply(.agents(snapshot.agents))
+        apply(.bots(snapshot.bots))
+        apply(.groups(snapshot.groups))
+        apply(.railOrder(snapshot.railOrder))
+        apply(.tasks(snapshot.tasks))
+        apply(.surfaces(snapshot.surfaces))
+        apply(.schedules(snapshot.schedules))
+        apply(.botStatuses(snapshot.botStatuses))
+        apply(.sessionTitles(snapshot.sessionTitles))
+        apply(.botActivities(snapshot.botActivities))
+        apply(.subagents(snapshot.subagentsByBot))
+        apply(.scheduleSessionStatuses(snapshot.scheduleSessionStatuses))
+        apply(.imStatuses(snapshot.imStatuses))
+        apply(.sharedSkills(snapshot.sharedSkills))
+        hasLoadedSnapshot = true
     }
 
     private func apply(_ event: EngineEvent) {
@@ -475,37 +496,41 @@ final class AppState {
     }
 
     func updateFeatureSettings(_ settings: FeatureSettings) {
-        engine.updateFeatureSettings(settings)
+        // 先改本地镜像，设置界面立即生效
+        apply(.featureSettings(settings))
+        send(.updateFeatureSettings(settings))
     }
 
     // MARK: - Bot 与外部 Agent 生命周期
 
-    func updateBot(_ bot: Bot) { engine.updateBot(bot) }
-    func deleteBot(_ bot: Bot) { engine.deleteBot(bot) }
-    func resetBotContext(_ bot: Bot) { engine.resetBotContext(bot) }
-    func switchBotAgent(_ bot: Bot, to agent: ExternalAgent) { engine.switchBotAgent(bot, to: agent) }
-    func makeLead(_ bot: Bot) { engine.makeLead(bot) }
-    func updateAgent(_ agent: ExternalAgent) { engine.updateAgent(agent) }
-    func removeAgent(_ agent: ExternalAgent) { engine.removeAgent(agent) }
+    func updateBot(_ bot: Bot) { send(.updateBot(bot)) }
+    func deleteBot(_ bot: Bot) { send(.deleteBot(bot)) }
+    func resetBotContext(_ bot: Bot) { send(.resetBotContext(bot)) }
+    func switchBotAgent(_ bot: Bot, to agent: ExternalAgent) { send(.switchBotAgent(bot, agent: agent)) }
+    func makeLead(_ bot: Bot) { send(.makeLead(bot)) }
+    func updateAgent(_ agent: ExternalAgent) { send(.updateAgent(agent)) }
+    func removeAgent(_ agent: ExternalAgent) { send(.removeAgent(agent)) }
 
-    /// 首次启动：还没有任何 Bot 时显示引导页
-    var needsOnboarding: Bool { bots.isEmpty }
+    /// 首次启动：拿到快照后仍没有任何 Bot 时显示引导页
+    var needsOnboarding: Bool { hasLoadedSnapshot && bots.isEmpty }
 
     /// 首次启动引导：用选中的 Agent 创建 Lead「鹿鹿 / Lulu」并进入对话
     func createLead(agent: ExternalAgent) {
-        do {
-            selectBot(try engine.createLead(agent: agent))
-        } catch {
-            statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
-        }
+        createAndSelect(.createLead(agent: agent))
     }
 
     /// 用选中的 Agent 直接创建 Bot 并切换过去
     func createBot(agent: ExternalAgent) {
-        do {
-            selectBot(try engine.createBot(agent: agent))
-        } catch {
-            statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
+        createAndSelect(.createBot(agent: agent))
+    }
+
+    private func createAndSelect(_ request: EngineRequest) {
+        Task { @MainActor in
+            do {
+                if case .bot(let bot) = try await client.request(request) { selectBot(bot) }
+            } catch {
+                statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -546,11 +571,11 @@ final class AppState {
 
     /// 立即向 herdr 拉一次全量状态（打开面板时刷新）
     func refreshBotStates() async {
-        await engine.refreshBotStates()
+        _ = try? await client.request(.refreshBotStates)
     }
 
     func stopSubagent(_ subagent: SubagentTerminalInfo) {
-        engine.stopSubagent(name: subagent.name)
+        send(.stopSubagent(name: subagent.name))
     }
 
     func openAttachInTerminal(for bot: Bot) {

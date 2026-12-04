@@ -1,0 +1,134 @@
+import Foundation
+import LuluBotCore
+import LuluBotIM
+
+/// 客户端向 lulubot-server 发起的操作（一一对应 `BotEngine` 的公开方法）
+public enum EngineRequest: Codable, Sendable {
+    /// 握手：交换协议版本与构建标识，客户端据此决定是否替换旧版本 server
+    case hello(protocolVersion: Int, build: String)
+    case snapshot
+    case refreshBotStates
+    /// 重读全部数据并重新判定进行中任务（调试与外部改动后的兜底）
+    case reload
+    /// 只退出 server 进程（替换新版本时用），herdr-core 与 Bot 照常运行
+    case stopServer
+    /// 彻底退出：停掉 IM、定时任务与 herdr-core 后退出（菜单栏「退出鹿鹿」）
+    case shutdown
+
+    case updateFeatureSettings(FeatureSettings)
+    case updateBot(Bot)
+    case deleteBot(Bot)
+    case resetBotContext(Bot)
+    case switchBotAgent(Bot, agent: ExternalAgent)
+    case createLead(agent: ExternalAgent)
+    case makeLead(Bot)
+    case createBot(agent: ExternalAgent)
+    case updateAgent(ExternalAgent)
+    case removeAgent(ExternalAgent)
+    case stopSubagent(name: String)
+
+    case answerBlocked(Bot, text: String)
+    case respondToPermission(Bot, allow: Bool)
+    case submitSurfaceAction(BotSurface, actionName: String, context: [String: A2UIValue]?, data: [String: A2UIValue]?)
+    case dismissSurface(BotSurface)
+
+    case dispatchUserMessage(Bot, prompt: String, displayPrompt: String, segments: [MessageSegment]?, context: ContextEnvelope)
+    case retryTask(DispatchTask)
+    case cancelTask(DispatchTask)
+    case stopConversation(String)
+
+    case arrangeRail([String], pinned: Set<String>)
+    case createGroup(name: String, memberIds: [String])
+    case deleteGroup(BotGroup)
+    case renameGroup(BotGroup, name: String)
+    case removeMember(Bot, group: BotGroup)
+    case postGroupMessage(groupId: String, prompt: String, segments: [MessageSegment]?, context: ContextEnvelope)
+
+    case runScheduleNow(BotSchedule)
+    case toggleScheduleEnabled(BotSchedule)
+    case deleteSchedule(BotSchedule)
+
+    case updateIMChannel(IMChannelConfig, bot: Bot)
+    case removeIMChannel(id: String, bot: Bot)
+    case testIMConnection(IMChannelConfig)
+}
+
+/// lulubot-server 对请求的应答
+public enum EngineReply: Codable, Sendable {
+    case ok
+    case hello(protocolVersion: Int, build: String)
+    case snapshot(EngineSnapshot)
+    case bot(Bot)
+    case group(BotGroup)
+    case imTest(IMTestResult)
+    case failure(String)
+}
+
+/// 客户端 → server 的一帧
+public struct ClientFrame: Codable, Sendable {
+    public let id: Int
+    public let request: EngineRequest
+
+    public init(id: Int, request: EngineRequest) {
+        self.id = id
+        self.request = request
+    }
+}
+
+/// server → 客户端的一帧：请求应答或广播事件
+public enum ServerFrame: Codable, Sendable {
+    case reply(id: Int, EngineReply)
+    case event(EngineEvent)
+}
+
+public enum EngineProtocol {
+    /// 协议版本：不兼容的变更时递增，版本不一致的连接直接拒绝
+    public static let version = 1
+
+    /// 本机 unix socket 路径（`~/.lulubot/server.sock`，随 `LULUBOT_HOME` 隔离）
+    public static func socketURL(store: BotStore = BotStore()) -> URL {
+        store.rootURL.appendingPathComponent("server.sock")
+    }
+
+    /// server 日志路径
+    public static func logURL(store: BotStore = BotStore()) -> URL {
+        store.rootURL.appendingPathComponent("server.log")
+    }
+
+    /// 可执行文件的构建标识（文件大小 + 修改时间）：升级后变化，客户端据此替换仍在运行的旧版本 server
+    public static func buildId(of url: URL) -> String {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attributes[.size] as? Int,
+              let modified = attributes[.modificationDate] as? Date else { return "unknown" }
+        return "\(size)-\(Int(modified.timeIntervalSince1970))"
+    }
+
+    /// 与 App 同目录的 server 可执行文件（App 包内为 `Contents/MacOS/lulubot-server`，开发态为构建产物目录）
+    public static func bundledServerURL(executableURL: URL? = Bundle.main.executableURL) -> URL? {
+        executableURL?.deletingLastPathComponent().appendingPathComponent("lulubot-server")
+    }
+}
+
+/// 一行一个 JSON 的帧编解码（unix socket 与后续 WebSocket 共用）
+public struct FrameCodec: Sendable {
+    public init() {}
+
+    public func encode<T: Encodable>(_ value: T) throws -> Data {
+        var data = try JSONEncoder().encode(value)
+        data.append(0x0A)
+        return data
+    }
+
+    /// 从缓冲区切出所有完整的行并解码，剩余的半行留在缓冲区
+    public func decodeLines<T: Decodable>(_ type: T.Type, from buffer: inout Data) -> [T] {
+        var values: [T] = []
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            let line = buffer[buffer.startIndex..<newline]
+            buffer.removeSubrange(buffer.startIndex...newline)
+            if let value = try? JSONDecoder().decode(type, from: line) {
+                values.append(value)
+            }
+        }
+        return values
+    }
+}

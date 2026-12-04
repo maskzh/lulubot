@@ -197,9 +197,9 @@ JSON-RPC 2.0 风格：
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
 | **0. 抽引擎** | 新增 `LuluBotServer`，把 `AppState` 中归属 server 的逻辑下沉为 `BotEngine`，App 进程内直接调用，`AppState` 只镜像引擎事件；补齐引擎单测 | 行为零变化；`swift test` 全绿 |
-| **1. 起 server** | `lulubot-server` 托管 `BotEngine`；unix socket + 协议 + 快照 / 增量；App 改为客户端；附件 `files.*`；Mac 能力提供者；App 负责拉起与版本替换 | App 崩溃 / 强杀不影响任务推进与 IM、定时任务；重连后状态一致；真机验收全部 UI 路径 |
-| **2. MCP 与 CLI** | `lulubot-mcp` 与钩子改走 API；移除 `DistributedNotificationCenter` 与文件桥；`lulubot` CLI | 全部 MCP 工具与钩子回归；`lulubot status` / `send` 可用 |
-| **3. 远程与 Linux** | WebSocket 监听、配对鉴权、事件补发；去掉 Core / IM / Server 中的 Apple 专有依赖（CryptoKit、`OSAllocatedUnfairLock`、`DistributedNotificationCenter`、CoreGraphics / ImageIO 界面辅助）并拆出 `LuluBotKit`；飞书长连接换 SwiftNIO WebSocket；Linux 静态构建、CI 编译校验与部署文档 | Linux 上跑 server + herdr + Agent，Mac App 远程连接完成一轮完整对话、IM、定时任务 |
+| **1. 起 server** | `lulubot-server` 托管 `BotEngine`；unix socket（先用 Network.framework）+ 协议 + 快照 / 增量（重连即重拉快照）；App 改为客户端；App 负责拉起与版本替换 | App 崩溃 / 强杀不影响任务推进与 IM、定时任务；重连后状态一致；真机验收全部 UI 路径 |
+| **2. MCP 与 CLI** | `lulubot-mcp` 与钩子改走 API；Mac 能力提供者（`mac.invoke` 反向调用）替换文件桥；移除 `DistributedNotificationCenter`；`lulubot` CLI | 全部 MCP 工具与钩子回归；`lulubot status` / `send` 可用 |
+| **3. 远程与 Linux** | WebSocket 监听、配对鉴权、事件补发、附件 `files.*`；传输层换 SwiftNIO；去掉 Core / IM / Server 中的 Apple 专有依赖（CryptoKit、`OSAllocatedUnfairLock`、`DistributedNotificationCenter`、CoreGraphics / ImageIO 界面辅助）并拆出 `LuluBotKit`；飞书长连接换 SwiftNIO WebSocket；Linux 静态构建、CI 编译校验与部署文档 | Linux 上跑 server + herdr + Agent，Mac App 远程连接完成一轮完整对话、IM、定时任务 |
 | 4. 移动端 | 基于 `LuluBotKit` 的 iOS 客户端 | 另行设计 |
 
 ---

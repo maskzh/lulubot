@@ -9,6 +9,7 @@ CONFIG="${1:-release}"
 echo "Building ${APP_NAME} (${CONFIG})..."
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product LuluBot
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-mcp
+swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-server
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-menubar
 
 BIN_DIR="$(swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --show-bin-path)"
@@ -20,6 +21,8 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/LuluBot"
 # 注入给各 Agent 的 LuluBot MCP（协作工具与 memory 包装）
 cp "${BIN_DIR}/lulubot-mcp" "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
+# 常驻后台的业务服务（由 App 拉起，App 退出后继续运行）
+cp "${BIN_DIR}/lulubot-server" "${APP_BUNDLE}/Contents/MacOS/lulubot-server"
 cp "${ROOT_DIR}/AppBundle/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 cp "${ROOT_DIR}/AppBundle/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
 # 本地化资源（让 Finder / Dock / Spotlight / 权限面板在中文系统显示「鹿鹿」、英文系统显示「LuluBot」）
@@ -86,6 +89,7 @@ else
 fi
 # 附带的可执行文件需先单独签名，再签整个 App
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.mcp "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
+"${SIGN[@]}" --identifier com.maskzh.LuluBot.server "${APP_BUNDLE}/Contents/MacOS/lulubot-server"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.menubar "${MENUBAR_APP}"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.memory "${APP_BUNDLE}/Contents/Helpers/ai-memory"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot "${APP_BUNDLE}"

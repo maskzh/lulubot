@@ -1,6 +1,7 @@
 import Foundation
 import LuluBotCore
 import LuluBotIM
+import LuluBotKit
 
 // MARK: - IM 渠道配置与连接状态
 
@@ -10,10 +11,13 @@ extension AppState {
         imStatuses[IMChannelKey(botId: botId, channelId: channelId)] ?? .disconnected
     }
 
-    func updateIMChannel(_ config: IMChannelConfig, for bot: Bot) { engine.updateIMChannel(config, for: bot) }
-    func removeIMChannel(id channelId: String, for bot: Bot) { engine.removeIMChannel(id: channelId, for: bot) }
+    func updateIMChannel(_ config: IMChannelConfig, for bot: Bot) { send(.updateIMChannel(config, bot: bot)) }
+    func removeIMChannel(id channelId: String, for bot: Bot) { send(.removeIMChannel(id: channelId, bot: bot)) }
 
     func testIMConnection(_ config: IMChannelConfig) async throws -> IMTestResult {
-        try await engine.testIMConnection(config)
+        guard case .imTest(let result) = try await client.request(.testIMConnection(config)) else {
+            throw EngineClient.ClientError.failure(L("测试结果无效", "Invalid test result"))
+        }
+        return result
     }
 }
