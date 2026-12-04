@@ -229,6 +229,66 @@ public struct IMTestResult: Equatable, Sendable {
     }
 }
 
+/// 归一化后的 IM 交互卡片回调事件（如飞书 card.action.trigger）
+public struct IMCardActionEvent: Equatable, Sendable {
+    public let channelId: String
+    public let channelKind: IMChannelKind
+    public let surfaceId: String
+    public let botId: String
+    public let actionName: String
+    public let mode: BotSurface.Mode?
+    public let context: [String: A2UIValue]?
+    /// 用户提交的表单数据（已还原为标准 A2UI 数据字典）
+    public let formData: [String: A2UIValue]?
+    public let messageId: String
+    public let chatId: String
+    public let operatorOpenId: String
+
+    public init(
+        channelId: String,
+        channelKind: IMChannelKind,
+        surfaceId: String,
+        botId: String,
+        actionName: String,
+        mode: BotSurface.Mode? = nil,
+        context: [String: A2UIValue]? = nil,
+        formData: [String: A2UIValue]? = nil,
+        messageId: String,
+        chatId: String,
+        operatorOpenId: String
+    ) {
+        self.channelId = channelId
+        self.channelKind = channelKind
+        self.surfaceId = surfaceId
+        self.botId = botId
+        self.actionName = actionName
+        self.mode = mode
+        self.context = context
+        self.formData = formData
+        self.messageId = messageId
+        self.chatId = chatId
+        self.operatorOpenId = operatorOpenId
+    }
+}
+
+/// IM 卡片回调的即时响应（用于在飞书 3 秒 ACK 内返回 toast 与可选原地更新卡片）
+public struct IMCardActionResponse: Equatable, Sendable {
+    public let toastType: String
+    public let toastContent: String
+    /// 需要随 ACK 原地刷新的最新卡片快照（可选）
+    public let updatedSurface: BotSurface?
+
+    public init(
+        toastType: String = "info",
+        toastContent: String,
+        updatedSurface: BotSurface? = nil
+    ) {
+        self.toastType = toastType
+        self.toastContent = toastContent
+        self.updatedSurface = updatedSurface
+    }
+}
+
 /// 驱动向管理器上报的事件
 public enum IMDriverEvent: Sendable {
     case stateChanged(IMConnectionState)
@@ -238,9 +298,24 @@ public enum IMDriverEvent: Sendable {
 /// 单个 IM 平台接入驱动协议（每个 Bot 的每个已启用渠道对应一个驱动实例）
 public protocol IMChannelDriver: Sendable {
     var kind: IMChannelKind { get }
-    func start(onEvent: @escaping @Sendable (IMDriverEvent) -> Void) async
+    func start(
+        onEvent: @escaping @Sendable (IMDriverEvent) -> Void,
+        onCardAction: (@Sendable (IMCardActionEvent) async -> IMCardActionResponse?)?
+    ) async
     func stop() async
     func sendReply(_ message: IMOutgoingMessage, to target: IMReplyTarget) async throws
+    func sendCard(_ surface: BotSurface, to target: IMReplyTarget) async throws -> String
+    func updateCard(messageId: String, surface: BotSurface) async throws
+}
+
+public extension IMChannelDriver {
+    func sendCard(_ surface: BotSurface, to target: IMReplyTarget) async throws -> String {
+        throw IMChannelError.unsupportedChannel(kind)
+    }
+
+    func updateCard(messageId: String, surface: BotSurface) async throws {
+        throw IMChannelError.unsupportedChannel(kind)
+    }
 }
 
 /// IM 模块通用错误

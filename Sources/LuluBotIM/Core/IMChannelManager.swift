@@ -63,6 +63,7 @@ public actor IMChannelManager {
 
     private var onStateChange: (@Sendable (IMChannelKey, IMConnectionState) -> Void)?
     private var onIncomingMessage: (@Sendable (String, IMIncomingMessage) -> Void)?
+    private var onCardAction: (@Sendable (String, IMCardActionEvent) async -> IMCardActionResponse?)?
 
     public init(factory: any IMDriverFactory = DefaultIMDriverFactory()) {
         self.factory = factory
@@ -71,10 +72,12 @@ public actor IMChannelManager {
     /// 注册全局回调（在 AppState 初始化时绑定）
     public func configureHandlers(
         onStateChange: @escaping @Sendable (IMChannelKey, IMConnectionState) -> Void,
-        onIncomingMessage: @escaping @Sendable (String, IMIncomingMessage) -> Void
+        onIncomingMessage: @escaping @Sendable (String, IMIncomingMessage) -> Void,
+        onCardAction: (@Sendable (String, IMCardActionEvent) async -> IMCardActionResponse?)? = nil
     ) {
         self.onStateChange = onStateChange
         self.onIncomingMessage = onIncomingMessage
+        self.onCardAction = onCardAction
     }
 
     /// 按当前所有 Bot 的配置全量对齐渠道运行态：新增/变更重启、禁用/删除停止、无变化保持不断线
@@ -103,10 +106,16 @@ public actor IMChannelManager {
                 let driver = try factory.makeDriver(botId: key.botId, config: config)
                 activeChannels[key] = ActiveChannel(config: config, driver: driver)
                 updateState(.connecting, for: key)
-                await driver.start { [weak self] event in
-                    guard let self else { return }
-                    Task { await self.handleDriverEvent(event, for: key) }
-                }
+                await driver.start(
+                    onEvent: { [weak self] event in
+                        guard let self else { return }
+                        Task { await self.handleDriverEvent(event, for: key) }
+                    },
+                    onCardAction: { [weak self] action in
+                        guard let self else { return nil }
+                        return await self.handleCardAction(action, for: key)
+                    }
+                )
             } catch {
                 updateState(.failed(error.localizedDescription), for: key)
             }
@@ -128,6 +137,24 @@ public actor IMChannelManager {
             IMOutgoingMessage(markdown: markdown),
             to: IMReplyTarget(source: source)
         )
+    }
+
+    /// 将 A2UI 卡片发送到对应 IM 会话，返回平台卡片消息 ID
+    public func sendCard(botId: String, source: IMMessageSource, surface: BotSurface) async throws -> String {
+        let key = IMChannelKey(botId: botId, channelId: source.channelId)
+        guard let active = activeChannels[key] else {
+            throw IMChannelError.driverNotConnected(botId: botId, channelId: source.channelId)
+        }
+        return try await active.driver.sendCard(surface, to: IMReplyTarget(source: source))
+    }
+
+    /// 原地更新已发送的 IM 交互卡片
+    public func updateCard(botId: String, channelId: String, messageId: String, surface: BotSurface) async throws {
+        let key = IMChannelKey(botId: botId, channelId: channelId)
+        guard let active = activeChannels[key] else {
+            throw IMChannelError.driverNotConnected(botId: botId, channelId: channelId)
+        }
+        try await active.driver.updateCard(messageId: messageId, surface: surface)
     }
 
     /// 查询所有渠道当前连接状态快照
@@ -161,6 +188,11 @@ public actor IMChannelManager {
             guard deduplicator.insertIfNew(dedupKey) else { return }
             onIncomingMessage?(key.botId, message)
         }
+    }
+
+    private func handleCardAction(_ action: IMCardActionEvent, for key: IMChannelKey) async -> IMCardActionResponse? {
+        guard activeChannels[key] != nil else { return nil }
+        return await onCardAction?(key.botId, action)
     }
 
     private func updateState(_ state: IMConnectionState, for key: IMChannelKey) {

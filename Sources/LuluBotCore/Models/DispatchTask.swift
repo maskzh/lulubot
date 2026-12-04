@@ -49,10 +49,13 @@ public struct TaskFollowUp: Codable, Equatable, Sendable, Identifiable {
 public struct TaskReply: Codable, Equatable, Sendable {
     public let text: String
     public let createdAt: Date
+    /// 关联的 A2UI 交互卡片 Surface ID 列表（可选，兼容旧 tasks.json）
+    public var surfaceIds: [String]?
 
-    public init(text: String, createdAt: Date = Date()) {
+    public init(text: String, createdAt: Date = Date(), surfaceIds: [String]? = nil) {
         self.text = text
         self.createdAt = createdAt
+        self.surfaceIds = surfaceIds
     }
 }
 

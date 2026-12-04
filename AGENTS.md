@@ -115,7 +115,7 @@
    - 可兼容：合并而不覆盖用户已有的钩子，重复准备不叠加；各 Agent 载荷归一到统一的活动模型。
    - 异常处理：`lulubot-mcp` 缺失或上报失败时静默放行；钩子配置文件无法解析时不覆盖、跳过钩子，照常投递——钩子失败绝不影响 Agent 执行与任务投递。
 3. **Bot 终端无人值守，交互点能在 App 内处理就处理，不能则引导到终端**：
-   - 提问走 `ask_user`（Claude Code 禁用 `AskUserQuestion`）；计划审批没有意义，禁用 `EnterPlanMode` / `ExitPlanMode`。
+   - 提问走 `render_card`（Claude Code 禁用 `AskUserQuestion`）；计划审批没有意义，禁用 `EnterPlanMode` / `ExitPlanMode`。
    - herdr `blocked`：`permission` 在卡片上允许 / 拒绝（↩ / esc），单行 `question` 直接作答；MCP 表单（`MCP input:` 前缀）、`auth`、`unknown` 引导「在终端中处理」。
    - Bot 会话设置 `GIT_TERMINAL_PROMPT=0`、`GIT_EDITOR=true`，说明中要求不运行需要交互输入的命令。
 

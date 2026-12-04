@@ -109,6 +109,129 @@ public enum FeishuEventParser {
         )
     }
 
+    /// 飞书卡片回调事件类型常量
+    public static let cardActionEventType = "card.action.trigger"
+
+    /// 判断事件载荷是否为飞书卡片交互回调（card.action.trigger）
+    public static func isCardActionEvent(_ eventData: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: eventData) as? [String: Any],
+              let header = root["header"] as? [String: Any] else {
+            return false
+        }
+        return header["event_type"] as? String == cardActionEventType
+    }
+
+    /// 解析飞书长连接卡片回调（card.action.trigger），提取按钮载荷与表单值并还原为标准 A2UI 数据字典
+    public static func parseCardAction(eventData: Data, channelId: String) -> IMCardActionEvent? {
+        guard let root = try? JSONSerialization.jsonObject(with: eventData) as? [String: Any],
+              let header = root["header"] as? [String: Any],
+              header["event_type"] as? String == cardActionEventType,
+              let event = root["event"] as? [String: Any],
+              let action = event["action"] as? [String: Any],
+              let value = action["value"] as? [String: Any] else {
+            return nil
+        }
+
+        guard let surfaceId = value[A2UIFeishuTranslator.callbackKeySurfaceId] as? String, !surfaceId.isEmpty,
+              let botId = value[A2UIFeishuTranslator.callbackKeyBotId] as? String, !botId.isEmpty,
+              let actionName = value[A2UIFeishuTranslator.callbackKeyAction] as? String, !actionName.isEmpty else {
+            return nil
+        }
+
+        let mode = (value[A2UIFeishuTranslator.callbackKeyMode] as? String)
+            .flatMap(BotSurface.Mode.init(rawValue:))
+
+        var context: [String: A2UIValue]?
+        if let rawContext = value[A2UIFeishuTranslator.callbackKeyContext] as? [String: Any],
+           !rawContext.isEmpty,
+           case .object(let converted) = A2UIValue(foundationObject: rawContext) {
+            context = converted
+        }
+
+        var formData: [String: A2UIValue]?
+        if let rawForm = action["form_value"] as? [String: Any], !rawForm.isEmpty {
+            let restored = restoreFormData(from: rawForm)
+            if !restored.isEmpty {
+                formData = restored
+            }
+        }
+
+        let eventContext = event["context"] as? [String: Any]
+        let messageId = (eventContext?["open_message_id"] as? String)
+            ?? (event["open_message_id"] as? String)
+            ?? ""
+        let chatId = (eventContext?["open_chat_id"] as? String)
+            ?? (event["open_chat_id"] as? String)
+            ?? ""
+        let operatorObj = event["operator"] as? [String: Any]
+        let operatorOpenId = (operatorObj?["open_id"] as? String)
+            ?? (operatorObj?["user_id"] as? String)
+            ?? ""
+
+        return IMCardActionEvent(
+            channelId: channelId,
+            channelKind: .feishu,
+            surfaceId: surfaceId,
+            botId: botId,
+            actionName: actionName,
+            mode: mode,
+            context: context,
+            formData: formData,
+            messageId: messageId,
+            chatId: chatId,
+            operatorOpenId: operatorOpenId
+        )
+    }
+
+    /// 将 IMCardActionResponse 编码为飞书卡片回调 ACK 的业务响应 JSON（包含 toast 与可选 raw card 2.0）
+    public static func encodeCardActionResponse(_ response: IMCardActionResponse) -> Data? {
+        var payload: [String: Any] = [
+            "toast": [
+                "type": response.toastType,
+                "content": response.toastContent
+            ]
+        ]
+        if let surface = response.updatedSurface {
+            payload["card"] = [
+                "type": "raw",
+                "data": A2UIFeishuTranslator.translateToObject(surface)
+            ]
+        }
+        return try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+    }
+
+    /// 将飞书 form_value 扁平字典还原为标准 A2UI 数据字典（支持 "a/b" 路径展开为嵌套对象）
+    private static func restoreFormData(from formValue: [String: Any]) -> [String: A2UIValue] {
+        var root: [String: A2UIValue] = [:]
+        for (rawKey, rawVal) in formValue {
+            guard let converted = A2UIValue(foundationObject: rawVal) else { continue }
+            let segments = rawKey.split(separator: "/").map(String.init)
+            guard !segments.isEmpty else { continue }
+            insertValue(converted, at: segments, into: &root)
+        }
+        return root
+    }
+
+    private static func insertValue(
+        _ value: A2UIValue,
+        at segments: [String],
+        into dict: inout [String: A2UIValue]
+    ) {
+        guard let head = segments.first else { return }
+        if segments.count == 1 {
+            dict[head] = value
+            return
+        }
+        var child: [String: A2UIValue]
+        if case .object(let existing) = dict[head] {
+            child = existing
+        } else {
+            child = [:]
+        }
+        insertValue(value, at: Array(segments.dropFirst()), into: &child)
+        dict[head] = .object(child)
+    }
+
     private static func isBotMentioned(mentions: [[String: Any]], botOpenId: String) -> Bool {
         guard !mentions.isEmpty else { return false }
         if botOpenId.isEmpty {

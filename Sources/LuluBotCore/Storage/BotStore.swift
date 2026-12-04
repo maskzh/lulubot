@@ -4,7 +4,10 @@ import Foundation
 public final class BotStore: @unchecked Sendable {
     private static let defaultRootFolderName = ".lulubot"
     public static let builtinInboxSkillName = "lulubot-inbox"
+    /// 最多持久化的历史任务数
     private static let maxPersistedTasks = 200
+    /// 最多持久化的历史交互卡片数（活跃卡片始终保留）
+    private static let maxPersistedSurfaces = 200
     /// 自定义数据目录的环境变量
     public static let homeEnvName = "LULUBOT_HOME"
     /// 跨进程（App 与 lulubot-mcp）数据变更通知
@@ -22,8 +25,8 @@ public final class BotStore: @unchecked Sendable {
     /// Bot 图片头像目录
     public let avatarsDirURL: URL
     public let tasksFileURL: URL
-    /// 待作答的 ask_user 问卷
-    public let questionsFileURL: URL
+    /// Bot 通过 render_card 创建的 A2UI 交互卡片表面
+    public let surfacesFileURL: URL
     public let featureSettingsFileURL: URL
     public let sharedDirURL: URL
     public let sharedMCPsFileURL: URL
@@ -57,7 +60,7 @@ public final class BotStore: @unchecked Sendable {
         self.memoryHomeURL = resolvedRoot.appendingPathComponent("memory-home", isDirectory: true)
         self.avatarsDirURL = resolvedRoot.appendingPathComponent("avatars", isDirectory: true)
         self.tasksFileURL = resolvedRoot.appendingPathComponent("tasks.json")
-        self.questionsFileURL = resolvedRoot.appendingPathComponent("questions.json")
+        self.surfacesFileURL = resolvedRoot.appendingPathComponent("surfaces.json")
         self.featureSettingsFileURL = resolvedRoot.appendingPathComponent("features.json")
         self.sharedDirURL = resolvedRoot.appendingPathComponent("shared", isDirectory: true)
         self.sharedMCPsFileURL = sharedDirURL.appendingPathComponent("mcps.json")
@@ -157,7 +160,13 @@ public final class BotStore: @unchecked Sendable {
     }
 
     public func deleteBot(id: String) throws {
-        try withLock { try writeJSON(loadBots().filter { $0.id != id }, to: botsFileURL) }
+        try withLock {
+            try writeJSON(loadBots().filter { $0.id != id }, to: botsFileURL)
+            let remainingSurfaces = loadSurfaces().filter { $0.botId != id }
+            if fileManager.fileExists(atPath: surfacesFileURL.path) {
+                try writeJSON(remainingSurfaces, to: surfacesFileURL)
+            }
+        }
     }
 
     /// 按给定顺序与置顶集合重排 Bot：置顶的排在前面，各自保持给定顺序；未列出的 Bot 按原顺序留在末尾
@@ -424,7 +433,13 @@ public final class BotStore: @unchecked Sendable {
         var didSet = false
         try updateTask(id: taskId) { task in
             guard task.reply == nil else { return }
-            task.reply = TaskReply(text: text)
+            let linkedSurfaceIds = loadSurfaces()
+                .filter { $0.taskId == taskId }
+                .map(\.id)
+            task.reply = TaskReply(
+                text: text,
+                surfaceIds: linkedSurfaceIds.isEmpty ? nil : linkedSurfaceIds
+            )
             didSet = true
         }
         return didSet
@@ -548,27 +563,61 @@ public final class BotStore: @unchecked Sendable {
         try fileManager.copyItem(at: source, to: destination)
     }
 
-    // MARK: - ask_user 问卷
+    // MARK: - A2UI 交互卡片（BotSurface）
 
-    public func loadQuestions() -> [BotQuestion] {
-        readJSON([BotQuestion].self, from: questionsFileURL, default: [])
+    /// 逐条解码持久化卡片列表，避免单条损坏影响整体读取
+    public func loadSurfaces() -> [BotSurface] {
+        readJSON(LossyArray<BotSurface>.self, from: surfacesFileURL, default: LossyArray(elements: [])).elements
     }
 
-    public func addQuestion(_ question: BotQuestion) throws {
-        try withLock { try writeJSON(loadQuestions() + [question], to: questionsFileURL) }
+    public func surface(id: String) -> BotSurface? {
+        loadSurfaces().first { $0.id == id }
     }
 
-    public func answerQuestion(id: String, answers: [[String]]) throws {
+    public func upsertSurface(_ surface: BotSurface) throws {
         try withLock {
-            var questions = loadQuestions()
-            guard let index = questions.firstIndex(where: { $0.id == id }) else { return }
-            questions[index].answers = answers
-            try writeJSON(questions, to: questionsFileURL)
+            var surfaces = loadSurfaces()
+            if let index = surfaces.firstIndex(where: { $0.id == surface.id }) {
+                surfaces[index] = surface
+            } else {
+                surfaces.append(surface)
+            }
+            try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL)
         }
     }
 
-    public func removeQuestion(id: String) throws {
-        try withLock { try writeJSON(loadQuestions().filter { $0.id != id }, to: questionsFileURL) }
+    /// 在文件锁内读取最新卡片并原地修改，返回更新后的卡片
+    @discardableResult
+    public func updateSurface(id: String, _ mutate: (inout BotSurface) -> Void) throws -> BotSurface? {
+        try withLock {
+            var surfaces = loadSurfaces()
+            guard let index = surfaces.firstIndex(where: { $0.id == id }) else { return nil }
+            mutate(&surfaces[index])
+            surfaces[index].updatedAt = Date()
+            try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL)
+            return surfaces[index]
+        }
+    }
+
+    public func removeSurface(id: String) throws {
+        try withLock {
+            try writeJSON(loadSurfaces().filter { $0.id != id }, to: surfacesFileURL)
+        }
+    }
+
+    /// 保留所有活跃卡片，已结束卡片按更新时间保留最近上限条
+    private static func prunedSurfaces(_ surfaces: [BotSurface]) -> [BotSurface] {
+        guard surfaces.count > maxPersistedSurfaces else { return surfaces }
+        let activeIds = Set(surfaces.filter { $0.status == .active }.map(\.id))
+        let sortedFinishedIds = Set(
+            surfaces
+                .filter { $0.status != .active }
+                .sorted { $0.updatedAt > $1.updatedAt }
+                .prefix(max(0, maxPersistedSurfaces - activeIds.count))
+                .map(\.id)
+        )
+        let keepIds = activeIds.union(sortedFinishedIds)
+        return surfaces.filter { keepIds.contains($0.id) }
     }
 
     /// 逐条解码：单条记录损坏只跳过它，不会让整个历史读成空（随后的写入会把历史清空）

@@ -152,43 +152,59 @@ default:
             }
         ),
         MCPTool(
-            name: "ask_user",
-            description: "需要用户做决定或补充信息时向用户提问（替代你自带的提问工具）。问题会显示在 LuluBot 对话中，可提供选项（用户也可以自由输入）；调用会等待用户作答后返回答案。一次可问多个相关问题。",
+            name: "render_card",
+            description: "在 LuluBot 中渲染或原地更新一张 A2UI v1.0 交互卡片（替代提问工具）。支持两种模式：blocking（默认非此项，需显式传入）会在底部浮出并阻塞等待用户点击操作后返回动作与表单数据；interactive（默认）立即返回 surface_id 并在消息流中持续可交互，用户点击按钮后会回调给你，可传同一 surface_id 原地更新卡片。",
             properties: [
-                "questions": [
+                "surface_id": string.merging(["description": "可选。传入已有 surface_id 时原地更新该卡片；不传则自动生成新 ID"]) { $1 },
+                "task_id": string.merging(["description": "可选。关联的任务 ID，卡片会随该任务展示在对话流中"]) { $1 },
+                "title": string.merging(["description": "可选。卡片标题，用于面板头部与系统通知"]) { $1 },
+                "mode": [
+                    "type": "string",
+                    "enum": ["blocking", "interactive"],
+                    "description": "交互模式：blocking 阻塞等待用户作答；interactive 立即返回并在消息流中展示（默认 interactive）"
+                ],
+                "components": [
                     "type": "array",
-                    "items": [
-                        "type": "object",
-                        "properties": [
-                            "question": ["type": "string", "description": "完整的问题"],
-                            "header": ["type": "string", "description": "很短的标签，如「频道」"],
-                            "options": [
-                                "type": "array",
-                                "description": "2–4 个可选项",
-                                "items": [
-                                    "type": "object",
-                                    "properties": ["label": ["type": "string"], "description": ["type": "string"]],
-                                    "required": ["label"]
-                                ]
-                            ],
-                            "multiSelect": ["type": "boolean", "description": "是否可多选"]
-                        ],
-                        "required": ["question"]
-                    ]
+                    "description": "标准 A2UI v1.0 Basic Catalog 组件数组，必须包含 id=\"root\" 的根组件（支持 Column、Row、Card、Text、Button、ChoicePicker、TextField、CheckBox、Slider、DateTimeInput、Divider、Tabs、List、Icon、Image 等）",
+                    "items": ["type": "object"]
+                ],
+                "data": [
+                    "type": "object",
+                    "description": "可选。A2UI 初始数据模型（JSON 对象），供组件通过 {\"@path\": \"/key\"} 绑定读写"
                 ]
             ],
-            required: ["questions"],
+            required: ["components"],
             handler: { args in
-                let raw = args["questions"] as? [[String: Any]] ?? []
-                let items = raw.compactMap { item -> BotQuestion.Item? in
-                    guard let question = (item["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty else { return nil }
-                    let options = (item["options"] as? [[String: Any]] ?? []).compactMap { option -> BotQuestion.Option? in
-                        guard let label = option["label"] as? String, !label.isEmpty else { return nil }
-                        return BotQuestion.Option(label: label, description: option["description"] as? String)
-                    }
-                    return BotQuestion.Item(question: question, header: item["header"] as? String, options: options, multiSelect: item["multiSelect"] as? Bool ?? false)
+                guard let rawComponents = args["components"] as? [[String: Any]] else {
+                    throw BotCollaboration.Failure.invalid("缺少必填参数 components（须为 A2UI 组件对象数组）")
                 }
-                return try await collab.askUser(items: items)
+                let components: [[String: A2UIValue]] = try rawComponents.map { dict in
+                    guard case .object(let converted) = A2UIValue(foundationObject: dict) else {
+                        throw BotCollaboration.Failure.invalid("components 中包含无法序列化的字段")
+                    }
+                    return converted
+                }
+                let data: [String: A2UIValue]?
+                if let rawData = args["data"] as? [String: Any] {
+                    guard case .object(let converted) = A2UIValue(foundationObject: rawData) else {
+                        throw BotCollaboration.Failure.invalid("data 包含无法序列化的字段")
+                    }
+                    data = converted
+                } else {
+                    data = nil
+                }
+                let modeRaw = text(args, "mode") ?? BotSurface.Mode.interactive.rawValue
+                guard let mode = BotSurface.Mode(rawValue: modeRaw) else {
+                    throw BotCollaboration.Failure.invalid("不支持的 mode：\(modeRaw)，仅支持 blocking 或 interactive")
+                }
+                return try await collab.renderCard(
+                    surfaceId: text(args, "surface_id"),
+                    taskId: text(args, "task_id"),
+                    title: text(args, "title"),
+                    mode: mode,
+                    components: components,
+                    data: data
+                )
             }
         ),
         MCPTool(

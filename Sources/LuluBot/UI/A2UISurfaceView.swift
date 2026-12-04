@@ -1,0 +1,361 @@
+import A2UICore
+import A2UISwiftUI
+import BasicCatalog
+import BasicCatalogSwiftUI
+import LuluBotCore
+import SwiftUI
+
+/// 管理单个 BotSurface 对应的官方 A2UI MessageProcessor 与 SurfaceViewModel 生命周期
+@MainActor
+final class A2UISurfaceController: ObservableObject {
+    @Published private(set) var viewModel: SurfaceViewModel?
+    @Published private(set) var renderError: String?
+
+    var onAction: ((String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void)?
+
+    private var processor: MessageProcessor?
+    private let actionBridge = SurfaceActionBridge()
+    private var loadedSurfaceId: String?
+    private var loadedUpdatedAt: Date?
+    private var loadedComponents: [[String: A2UIValue]]?
+    private var loadedData: [String: A2UIValue]?
+
+    init() {
+        actionBridge.onEvent = { [weak self] surfaceID, name, context in
+            guard let self else { return }
+            let currentData = self.processor?.getRendererDataModel(surfaceID: surfaceID)
+                .flatMap { A2UIValue.decodeObject(from: $0) }
+            self.onAction?(name, context, currentData)
+        }
+        actionBridge.onError = { [weak self] message in
+            self?.renderError = message
+        }
+    }
+
+    /// 当卡片内容或更新时间变化时重建官方 SurfaceViewModel；用户本地交互期间不重建以保留输入状态
+    func sync(surface: BotSurface) {
+        if loadedSurfaceId == surface.id,
+           loadedUpdatedAt == surface.updatedAt,
+           loadedComponents == surface.components,
+           loadedData == surface.data,
+           viewModel != nil {
+            return
+        }
+
+        processor?.dispose()
+        renderError = nil
+
+        let nextProcessor = MessageProcessor(
+            catalogs: [BasicCatalog.makeCatalog(version: .v10)],
+            actionHandler: actionBridge,
+            validationConfig: ValidationConfig(protocolVersion: .v10)
+        )
+        processor = nextProcessor
+
+        do {
+            let envelopeData = try surface.makeCreateSurfaceEnvelopeData()
+            let messages = try AgentToRendererMessage.parseAll(from: envelopeData, protocolVersion: .v10)
+            nextProcessor.process(messages: messages)
+            viewModel = nextProcessor.surfaceGroupModel[surface.id]
+            if viewModel == nil, renderError == nil {
+                renderError = L("卡片渲染失败：未生成视图模型", "Card render failed: missing surface model")
+            }
+        } catch {
+            viewModel = nil
+            renderError = error.localizedDescription
+        }
+
+        loadedSurfaceId = surface.id
+        loadedUpdatedAt = surface.updatedAt
+        loadedComponents = surface.components
+        loadedData = surface.data
+    }
+
+    func teardown() {
+        processor?.dispose()
+        processor = nil
+        viewModel = nil
+    }
+}
+
+/// 将官方 A2UICore 的 ActionHandling 回调桥接到主线程闭包
+private final class SurfaceActionBridge: ActionHandling, @unchecked Sendable {
+    var onEvent: (@MainActor (String, String, [String: A2UIValue]?) -> Void)?
+    var onError: (@MainActor (String) -> Void)?
+
+    func handle(action: ResolvedAction, from surfaceID: String) {
+        guard case .event(let name, let rawContext, _) = action.identity else { return }
+        let context = rawContext.flatMap { A2UIValue.decodeObject(from: $0) }
+        Task { @MainActor [weak self] in
+            self?.onEvent?(surfaceID, name, context)
+        }
+    }
+
+    func handle(error: RendererError, from surfaceID: String) {
+        let message = error.readableMessage
+        Task { @MainActor [weak self] in
+            self?.onError?(message)
+        }
+    }
+}
+
+/// 官方 A2UISwiftUI.Surface 的薄封装，用于底部阻塞面板与对话流内联卡片共用渲染
+struct A2UISurfaceView: View {
+    let surface: BotSurface
+    var isInteractive: Bool = true
+    /// 是否按内容自适应宽度（对话流内联卡片启用，底部 Dock 保持撑满）
+    var fitContentWidth: Bool = false
+    let onAction: (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
+
+    @StateObject private var controller = A2UISurfaceController()
+
+    var body: some View {
+        // 使用实体 VStack 而非透明 Group，确保初始 viewModel 为 nil 时 onAppear 仍会触发
+        VStack(alignment: .leading, spacing: 0) {
+            if let vm = controller.viewModel, vm.rootNode != nil {
+                LuluA2UICatalog.makeSurface(viewModel: vm)
+                    .a2uiButtonStyle(LuluA2UIButtonStyle())
+                    .a2uiTextFieldStyle(LuluA2UITextFieldStyle())
+                    .a2uiCardStyle(LuluA2UICardStyle())
+                    .environment(\.luluA2UIFitContentWidth, fitContentWidth)
+                    .frame(maxWidth: fitContentWidth ? nil : .infinity, alignment: .leading)
+                    .disabled(!isInteractive)
+                    .opacity(isInteractive ? 1 : 0.85)
+            } else if let error = controller.renderError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: A2UIMacMetrics.bodyFontSize))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: fitContentWidth ? nil : .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: fitContentWidth ? nil : .infinity, alignment: .leading)
+        .tint(BrandTheme.accent)
+        .onAppear {
+            controller.onAction = onAction
+            controller.sync(surface: surface)
+        }
+        .onChange(of: surface) { _, next in
+            controller.onAction = onAction
+            controller.sync(surface: next)
+        }
+        .onDisappear {
+            controller.teardown()
+        }
+    }
+}
+
+/// 对话流中的内联 A2UI 卡片视图（blocking 活跃态、interactive 持续可交互、resolved / dismissed 只读留痕统一共用）
+struct InlineA2UISurfaceCard: View {
+    let surface: BotSurface
+    /// blocking 活跃卡片右上角关闭（不回答）回调，nil 时不显示关闭按钮
+    var onDismiss: (() -> Void)? = nil
+    let onAction: (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Header 与分割线及正文区的纵向间距
+    private static let sectionSpacing: CGFloat = 10
+    /// 状态角标字号
+    private static let badgeFontSize: CGFloat = 11
+    /// 状态角标图标字号
+    private static let badgeIconSize: CGFloat = 10
+    /// 右上角紧凑关闭按钮热区直径
+    private static let dismissButtonSize: CGFloat = 22
+    /// 右上角关闭图标字号
+    private static let dismissIconFontSize: CGFloat = 10.5
+    /// 原地更新判定阈值（秒），避免创建与更新同秒误判
+    private static let updatedBadgeThreshold: TimeInterval = 1
+
+    private var isInteractive: Bool {
+        surface.status == .active
+    }
+
+    private var showsDismissButton: Bool {
+        surface.mode == .blocking && surface.status == .active && onDismiss != nil
+    }
+
+    private var hasHeader: Bool {
+        (surface.title?.isEmpty == false) || statusBadge != nil || showsDismissButton
+    }
+
+    /// 扣除左右内边距后的内容最小宽度
+    private var minContentWidth: CGFloat {
+        max(0, A2UIMacMetrics.inlineCardMinWidth - A2UIMacMetrics.inlineCardPaddingH * 2)
+    }
+
+    /// 扣除左右内边距后的内容最大宽度
+    private var maxContentWidth: CGFloat {
+        max(minContentWidth, A2UIMacMetrics.inlineCardMaxWidth - A2UIMacMetrics.inlineCardPaddingH * 2)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: A2UIMacMetrics.inlineCardCornerRadius, style: .continuous)
+        InlineCardSectionLayout(
+            hasHeader: hasHeader,
+            minWidth: minContentWidth,
+            maxWidth: maxContentWidth,
+            spacing: Self.sectionSpacing
+        ) {
+            if hasHeader {
+                headerRow
+                Rectangle()
+                    .fill(headerDividerColor)
+                    .frame(height: 1)
+            }
+            A2UISurfaceView(
+                surface: surface,
+                isInteractive: isInteractive,
+                fitContentWidth: true,
+                onAction: onAction
+            )
+        }
+        .padding(.horizontal, A2UIMacMetrics.inlineCardPaddingH)
+        .padding(.vertical, A2UIMacMetrics.inlineCardPaddingV)
+        .background(cardSurfaceFill, in: shape)
+        .hairlineBorder(cornerRadius: A2UIMacMetrics.inlineCardCornerRadius, color: cardBorderColor)
+        .frame(alignment: .leading)
+    }
+
+    /// 干净轻盈的表面底色（与 SubagentActivityPanel 等原生面板统一，亮/暗双模式无灰晕）
+    private var cardSurfaceFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.045) : Color.primary.opacity(0.028)
+    }
+
+    /// 精致 1px 细描边
+    private var cardBorderColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.10) : DS.Stroke.subtleBorder
+    }
+
+    private var headerDividerColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.09) : A2UIMacMetrics.headerDividerColor
+    }
+
+    private var headerRow: some View {
+        HStack(alignment: .center, spacing: DS.Spacing.sm) {
+            if let title = surface.title, !title.isEmpty {
+                Text(title)
+                    .font(.system(size: A2UIMacMetrics.headerTitleSize, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: DS.Spacing.md)
+            if let badge = statusBadge {
+                HStack(spacing: DS.Spacing.xs) {
+                    Image(systemName: badge.symbol)
+                        .font(.system(size: Self.badgeIconSize, weight: .semibold))
+                    Text(badge.label)
+                        .font(.system(size: Self.badgeFontSize, weight: .medium))
+                }
+                .foregroundStyle(badge.color)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(badge.background, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(badge.borderColor, lineWidth: DS.Stroke.thin)
+                }
+            } else if showsDismissButton, let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: Self.dismissIconFontSize, weight: .medium))
+                        .frame(width: Self.dismissButtonSize, height: Self.dismissButtonSize)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .hoverIconButton()
+                .help(L("不回答", "Dismiss"))
+                .accessibilityLabel(L("不回答", "Dismiss"))
+            }
+        }
+    }
+
+    private var statusBadge: (label: String, symbol: String, color: Color, background: Color, borderColor: Color)? {
+        switch surface.status {
+        case .active:
+            if surface.updatedAt.timeIntervalSince(surface.createdAt) > Self.updatedBadgeThreshold {
+                return (
+                    L("已更新", "Updated"),
+                    "arrow.triangle.2.circlepath",
+                    .secondary,
+                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055),
+                    colorScheme == .dark ? Color.white.opacity(0.12) : Color.primary.opacity(0.08)
+                )
+            }
+            return nil
+        case .resolved:
+            let label: String
+            if let actionName = surface.lastAction?.name, !actionName.isEmpty {
+                label = L("已提交 · \(actionName)", "Submitted · \(actionName)")
+            } else {
+                label = L("已提交", "Submitted")
+            }
+            return (
+                label,
+                "checkmark.circle.fill",
+                BrandTheme.accent,
+                BrandTheme.accent.opacity(colorScheme == .dark ? 0.18 : 0.12),
+                BrandTheme.accent.opacity(colorScheme == .dark ? 0.30 : 0.22)
+            )
+        case .dismissed:
+            return (
+                L("已取消", "Dismissed"),
+                "xmark.circle.fill",
+                .secondary,
+                colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055),
+                colorScheme == .dark ? Color.white.opacity(0.12) : Color.primary.opacity(0.08)
+            )
+        }
+    }
+}
+
+/// 内联卡片自适应宽度布局：先按正文内容自然尺寸确定宽度（钳制在 [minWidth, maxWidth]），再让 Header 与分割线精准对齐该宽度
+private struct InlineCardSectionLayout: Layout {
+    let hasHeader: Bool
+    let minWidth: CGFloat
+    let maxWidth: CGFloat
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let availableMax = min(proposal.width ?? maxWidth, maxWidth)
+        let effectiveMin = min(minWidth, availableMax)
+
+        if hasHeader, subviews.count == 3 {
+            let header = subviews[0]
+            let divider = subviews[1]
+            let content = subviews[2]
+
+            let contentIdeal = content.sizeThatFits(ProposedViewSize(width: availableMax, height: nil))
+            let headerIdeal = header.sizeThatFits(.unspecified)
+            let fittedWidth = min(
+                availableMax,
+                max(effectiveMin, contentIdeal.width, min(headerIdeal.width, availableMax))
+            )
+
+            let finalProposal = ProposedViewSize(width: fittedWidth, height: nil)
+            let headerSize = header.sizeThatFits(finalProposal)
+            let dividerSize = divider.sizeThatFits(finalProposal)
+            let contentSize = content.sizeThatFits(finalProposal)
+            let totalHeight = headerSize.height + spacing + dividerSize.height + spacing + contentSize.height
+            return CGSize(width: fittedWidth, height: totalHeight)
+        }
+
+        let content = subviews[0]
+        let contentIdeal = content.sizeThatFits(ProposedViewSize(width: availableMax, height: nil))
+        let fittedWidth = min(availableMax, max(effectiveMin, contentIdeal.width))
+        let contentSize = content.sizeThatFits(ProposedViewSize(width: fittedWidth, height: nil))
+        return CGSize(width: fittedWidth, height: contentSize.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        let itemProposal = ProposedViewSize(width: bounds.width, height: nil)
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(itemProposal)
+            subview.place(at: CGPoint(x: bounds.minX, y: y), proposal: itemProposal)
+            y += size.height
+            if index < subviews.count - 1 {
+                y += spacing
+            }
+        }
+    }
+}

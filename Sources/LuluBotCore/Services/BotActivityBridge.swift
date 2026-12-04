@@ -395,7 +395,7 @@ public enum AgentHookHandler {
         if lower == "system_open" || lower.hasSuffix("_system_open") {
             return BotActivity(botId: botId, kind: .openingTarget, updatedAt: now)
         }
-        if lower == "ask_user" || lower.hasSuffix("_ask_user") {
+        if lower == "render_card" || lower.hasSuffix("_render_card") {
             return BotActivity(botId: botId, kind: .askingUser, updatedAt: now)
         }
         if ["list_bots", "send_message", "create_bot", "update_bot", "delete_bot", "update_profile"].contains(lower) {

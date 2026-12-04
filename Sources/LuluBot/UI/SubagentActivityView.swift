@@ -5,7 +5,7 @@ import SwiftUI
 
 /// 极简无框思考态：一行流光短文案 + 淡色耗时（固定 24pt 高度，零抖动）
 /// - 文案来源优先级：OSC 7501 说明 → agy hook 活动 → herdr 前台子命令 → 「思考中」
-/// - 授权 / 提问由输入框位置的浮动面板（BotInteractionDock）承载，这里只提示「等待你确认」
+/// - OSC 7501 授权 / 提问由输入框位置的浮动面板（BotInteractionDock）承载；blocking A2UI 卡片直接内联在「等待你确认」正下方
 struct AssistantThinkingView: View {
     @Bindable var state: AppState
     let bot: Bot
@@ -13,7 +13,8 @@ struct AssistantThinkingView: View {
 
     var body: some View {
         let status = state.status(of: bot)
-        let isWaitingForUser = status.state == .blocked || !state.pendingQuestions(for: bot).isEmpty
+        let blockingSurfaces = state.pendingBlockingSurfaces(for: bot)
+        let isWaitingForUser = status.state == .blocked || !blockingSurfaces.isEmpty
         let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : statusLabel(for: status)
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
@@ -37,8 +38,19 @@ struct AssistantThinkingView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(bot.name) \(label)")
 
+            ForEach(blockingSurfaces) { surface in
+                InlineA2UISurfaceCard(
+                    surface: surface,
+                    onDismiss: { state.dismissSurface(surface) }
+                ) { actionName, context, data in
+                    state.submitSurfaceAction(surface, actionName: actionName, context: context, data: data)
+                }
+                .id(surface.id)
+            }
+
             SubagentActivityPanel(state: state, bot: bot)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func statusLabel(for status: BotRuntimeStatus) -> String {
@@ -86,8 +98,9 @@ private struct ShimmeringStatusText: View {
                 .lineLimit(1)
         } else {
             // AppKit 视图没有文字基线，按字体下沉量对齐到同行文字的基线
+            let descender = ShimmerLabel.font.descender
             ShimmerLabel(text: text)
-                .alignmentGuide(.firstTextBaseline) { $0.height + ShimmerLabel.font.descender }
+                .alignmentGuide(.firstTextBaseline) { $0.height + descender }
         }
     }
 }

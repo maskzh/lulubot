@@ -20,6 +20,11 @@ extension AppState {
                     Task { @MainActor [weak self] in
                         self?.handleIncomingIMMessage(message, forBotId: botId)
                     }
+                },
+                onCardAction: { [weak self] botId, event in
+                    await MainActor.run { [weak self] in
+                        self?.handleIncomingIMCardAction(event, forBotId: botId)
+                    }
                 }
             )
             await manager.sync(bots: initialBots)
@@ -145,6 +150,204 @@ extension AppState {
         let notice = L("处理失败：\(reason)", "Failed: \(reason)")
         Task {
             try? await manager.sendReply(botId: task.botId, source: source, markdown: notice)
+        }
+    }
+
+    // MARK: - A2UI 交互卡片出站同步与飞书回调双端联动
+
+    /// 监听 surfaces 变更，自动向 IM 渠道发送新卡片或原地 PATCH 更新已有卡片
+    func syncSurfacesToIM(_ currentSurfaces: [BotSurface], isInitialLoad: Bool) {
+        for surface in currentSurfaces {
+            guard let source = surface.imSource else { continue }
+
+            if let messageId = surface.imMessageId, !messageId.isEmpty {
+                if isInitialLoad {
+                    // 首次加载时记录历史卡片的 updatedAt，避免启动即全量 PATCH
+                    syncedIMSurfaceUpdatedAt[surface.id] = surface.updatedAt
+                    continue
+                }
+                if let lastSynced = syncedIMSurfaceUpdatedAt[surface.id], surface.updatedAt <= lastSynced {
+                    continue
+                }
+                syncedIMSurfaceUpdatedAt[surface.id] = surface.updatedAt
+                patchSurfaceToIM(surface, source: source, messageId: messageId)
+            } else if surface.status == .active {
+                guard !sendingIMSurfaceIds.contains(surface.id) else { continue }
+                sendingIMSurfaceIds.insert(surface.id)
+                sendNewSurfaceToIM(surface, source: source)
+            }
+        }
+    }
+
+    private func sendNewSurfaceToIM(_ surface: BotSurface, source: IMMessageSource) {
+        let manager = imManager
+        let snapshotUpdatedAt = surface.updatedAt
+        Task { [weak self] in
+            do {
+                let messageId = try await manager.sendCard(botId: surface.botId, source: source, surface: surface)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.sendingIMSurfaceIds.remove(surface.id)
+                    if let updated = try? self.store.updateSurface(id: surface.id, { current in
+                        current.imMessageId = messageId
+                    }) {
+                        self.syncedIMSurfaceUpdatedAt[surface.id] = updated.updatedAt
+                        BotStore.postChanged()
+                        self.reloadSurfacesFromStore()
+                        // 若发送期间卡片内容或状态已变更，补发一次 PATCH
+                        if updated.updatedAt > snapshotUpdatedAt,
+                           updated.status != surface.status
+                            || updated.components != surface.components
+                            || updated.data != surface.data {
+                            self.patchSurfaceToIM(updated, source: source, messageId: messageId)
+                        }
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.sendingIMSurfaceIds.remove(surface.id)
+                    self?.statusBanner = L(
+                        "发送\(source.channelKind.displayName)卡片失败：\(error.localizedDescription)",
+                        "Failed to send \(source.channelKind.displayName) card: \(error.localizedDescription)"
+                    )
+                }
+            }
+        }
+    }
+
+    private func patchSurfaceToIM(_ surface: BotSurface, source: IMMessageSource, messageId: String) {
+        let manager = imManager
+        Task { [weak self] in
+            do {
+                try await manager.updateCard(
+                    botId: surface.botId,
+                    channelId: source.channelId,
+                    messageId: messageId,
+                    surface: surface
+                )
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.statusBanner = L(
+                        "更新\(source.channelKind.displayName)卡片失败：\(error.localizedDescription)",
+                        "Failed to update \(source.channelKind.displayName) card: \(error.localizedDescription)"
+                    )
+                }
+            }
+        }
+    }
+
+    /// 处理飞书卡片回调（card.action.trigger）：在 3 秒 ACK 预算内完成落盘与双端联动
+    func handleIncomingIMCardAction(
+        _ event: IMCardActionEvent,
+        forBotId botId: String
+    ) -> IMCardActionResponse? {
+        guard let surface = store.surface(id: event.surfaceId), surface.botId == botId else {
+            return IMCardActionResponse(toastType: "warning", toastContent: "卡片已失效")
+        }
+
+        guard surface.status == .active else {
+            let notice = surface.status == .resolved ? "该卡片已提交" : "该卡片已取消"
+            return IMCardActionResponse(toastType: "info", toastContent: notice, updatedSurface: surface)
+        }
+
+        let mergedData = Self.mergeFormData(
+            event.formData,
+            into: surface.data,
+            components: surface.components
+        )
+        let record = SurfaceActionRecord(
+            name: event.actionName,
+            context: event.context,
+            data: mergedData ?? event.formData
+        )
+
+        do {
+            guard let updated = try store.updateSurface(id: surface.id, { current in
+                current.lastAction = record
+                if let mergedData { current.data = mergedData }
+                if current.imMessageId == nil, !event.messageId.isEmpty {
+                    current.imMessageId = event.messageId
+                }
+                if current.mode == .blocking {
+                    current.status = .resolved
+                }
+            }) else {
+                return IMCardActionResponse(toastType: "warning", toastContent: "卡片已失效")
+            }
+
+            // 飞书侧已由本次 ACK 刷新或触发，记录 updatedAt 避免重复 PATCH
+            syncedIMSurfaceUpdatedAt[updated.id] = updated.updatedAt
+            BotStore.postChanged()
+            reloadSurfacesFromStore()
+            notifications.clearNotifications(for: updated.botId)
+
+            if updated.mode == .blocking {
+                return IMCardActionResponse(
+                    toastType: "success",
+                    toastContent: "已提交（\(event.actionName)）",
+                    updatedSurface: updated
+                )
+            }
+
+            // interactive 卡片：携带原 imSource 向对应 Bot 投递结构化回调任务
+            if let bot = bots.first(where: { $0.id == updated.botId }) {
+                let callbackSource = updated.imSource ?? IMMessageSource(
+                    channelId: event.channelId,
+                    channelKind: event.channelKind,
+                    chatId: event.chatId,
+                    messageId: event.messageId,
+                    chatType: .direct
+                )
+                dispatchInteractiveSurfaceCallback(
+                    surface: updated,
+                    record: record,
+                    to: bot,
+                    imSource: callbackSource
+                )
+            }
+            return IMCardActionResponse(toastType: "info", toastContent: "已收到，处理中")
+        } catch {
+            return IMCardActionResponse(toastType: "error", toastContent: "提交失败，请重试")
+        }
+    }
+
+    /// 将飞书表单提交数据合并到 Surface 既有 dataModel，并将单选 ChoicePicker 的 String 值归一化为单元素数组
+    private static func mergeFormData(
+        _ incoming: [String: A2UIValue]?,
+        into existing: [String: A2UIValue]?,
+        components: [[String: A2UIValue]]
+    ) -> [String: A2UIValue]? {
+        guard let incoming, !incoming.isEmpty else { return existing }
+        let choicePickerPaths = Set(components.compactMap { comp -> String? in
+            guard case .string("ChoicePicker") = comp["component"],
+                  case .object(let valObj) = comp["value"],
+                  case .string(let path) = valObj["@path"] else {
+                return nil
+            }
+            return path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        })
+
+        var merged = existing ?? [:]
+        deepMerge(incoming, into: &merged, prefix: "", choicePickerPaths: choicePickerPaths)
+        return merged
+    }
+
+    private static func deepMerge(
+        _ source: [String: A2UIValue],
+        into target: inout [String: A2UIValue],
+        prefix: String,
+        choicePickerPaths: Set<String>
+    ) {
+        for (key, value) in source {
+            let fullPath = prefix.isEmpty ? key : "\(prefix)/\(key)"
+            if case .object(let srcDict) = value, case .object(var dstDict) = target[key] {
+                deepMerge(srcDict, into: &dstDict, prefix: fullPath, choicePickerPaths: choicePickerPaths)
+                target[key] = .object(dstDict)
+            } else if choicePickerPaths.contains(fullPath), case .string(let single) = value {
+                target[key] = .array([.string(single)])
+            } else {
+                target[key] = value
+            }
         }
     }
 }
