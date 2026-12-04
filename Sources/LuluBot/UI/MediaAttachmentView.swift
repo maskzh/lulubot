@@ -19,7 +19,7 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
 
     /// 本地文件直接弹出系统 Quick Look；网页链接交由默认浏览器打开
     func preview(url: URL, isLocal: Bool = false) {
-        // 远程模式下先把 server 上的文件下载到本机缓存
+        // 远程时先下载到本机
         if url.isFileURL, RemoteFiles.shared.isRemote, !isLocal {
             Task { if let local = await RemoteFiles.shared.fetch(url) { self.preview(url: local, isLocal: true) } }
             return

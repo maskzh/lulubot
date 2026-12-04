@@ -278,7 +278,7 @@ struct SettingsView: View {
     }
 }
 
-/// 运行时与后台服务：herdr-core 版本；后台服务地址留空连本机 server，填 `地址:端口` 回车连远程 server（Linux 上 `lulubot-server --listen` 启动）
+/// 运行时与后台服务
 private struct RuntimeServerSection: View {
     @Bindable var state: AppState
     @State private var address = RemoteServerSettings.address ?? ""
@@ -305,7 +305,7 @@ private struct RuntimeServerSection: View {
         }
     }
 
-    /// 回车生效：留空回到本机，地址无效时不切换
+    /// 留空回本机，无效地址忽略
     private func apply() {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {

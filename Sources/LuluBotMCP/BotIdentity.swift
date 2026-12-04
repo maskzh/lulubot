@@ -40,7 +40,7 @@ enum BotIdentity {
         try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/\(pid)/cwd")
     }
 
-    /// `/proc/<pid>/stat` 形如 `pid (comm) state ppid ...`，comm 里可能有空格，从最后一个右括号之后解析
+    /// 从 `/proc/<pid>/stat` 解析 ppid
     private static func parentPid(of pid: pid_t) -> pid_t {
         guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
               let close = stat.lastIndex(of: ")") else { return 0 }

@@ -1,6 +1,4 @@
-# lulubot-server 的 systemd 服务示例：复制到 /etc/systemd/system/ 后
-#   systemctl daemon-reload && systemctl enable --now lulubot-server
-# --listen 不鉴权：只绑定内网 / Tailscale 地址，绝不能暴露到公网
+# lulubot-server 的 systemd 服务；--listen 不鉴权，只绑私网地址
 [Unit]
 Description=LuluBot server
 After=network-online.target tailscaled.service
@@ -10,12 +8,12 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=/root
-# /opt/lulubot/bin 放 lulubot-server、lulubot-mcp、lulubot、hc（herdr-core）与 ai-memory
+# 可执行文件目录
 Environment=PATH=/opt/lulubot/bin:/root/.local/bin:/root/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
 ExecStart=/opt/lulubot/bin/lulubot-server --listen 100.64.0.1:7788
 Restart=on-failure
 RestartSec=3
-# 停服务时只停 server，herdr-core 与其中的 Agent 会话继续运行（与 macOS 上的行为一致）
+# 只停 server，herdr-core 继续运行
 KillMode=process
 
 [Install]

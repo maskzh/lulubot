@@ -223,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func quitCompletely() {
         guard !isQuittingCompletely else { return }
         isQuittingCompletely = true
-        // 等 server 停掉 IM、定时任务与 herdr-core 并应答后再退出；远程 server 由服务器自己托管，只断开连接
+        // 等 server 停止后再退出；远程时只断开
         Task { @MainActor in
             if appState.isRemote {
                 appState.client.stop()

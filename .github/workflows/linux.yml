@@ -1,4 +1,4 @@
-# Linux 编译检查：用 Static Linux SDK 构建 lulubot-server / lulubot-mcp / lulubot，确保核心模块不引入 Apple 专属依赖
+# Linux 编译检查
 name: linux
 
 on:

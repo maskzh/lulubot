@@ -4,9 +4,9 @@ import LuluBotCore
 import LuluBotKit
 import Synchronization
 
-/// 远程 server 的连接设置：地址存 UserDefaults，没有地址即连本机 server
+/// 远程 server 地址设置，为空连本机
 enum RemoteServerSettings {
-    /// 远程 server 地址（host:port）的 UserDefaults 键
+    /// 远程地址的 UserDefaults 键
     static let addressDefaultsKey = "remoteServerAddress"
 
     static var address: String? {
@@ -19,29 +19,29 @@ enum RemoteServerSettings {
     }
 }
 
-/// 远程模式下 server 上的文件：按需下载到本机缓存后再预览、打开或在访达中显示；本机模式原样使用
+/// 远程模式下按需下载 server 上的文件
 @MainActor
 @Observable
 final class RemoteFiles {
     static let shared = RemoteFiles()
 
-    /// 远程模式下用于下载文件的客户端（本机模式为 nil）
+    /// 下载用的客户端（本机为 nil）
     @ObservationIgnored weak var client: EngineClient?
-    /// 有文件下载完成时递增，视图据此重新加载
+    /// 下载完成时递增
     private(set) var revision = 0
     @ObservationIgnored private var downloading: [String: Task<URL?, Never>] = [:]
-    /// 是否远程模式（供后台线程上的存在性检查读取）
+    /// 是否远程模式
     private nonisolated static let remoteFlag = Mutex(false)
 
     var isRemote: Bool { client != nil }
 
-    /// 缓存目录：按 server 上的完整路径镜像，保持文件名不变
+    /// 缓存目录，镜像 server 路径
     private var cacheRoot: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("LuluBot/remote", isDirectory: true)
     }
 
-    /// server 路径对应的本机文件；远程模式下必要时先下载
+    /// 本机文件，必要时先下载
     func fetch(_ url: URL) async -> URL? {
         guard url.isFileURL else { return url }
         guard let client else { return url }
@@ -60,14 +60,14 @@ final class RemoteFiles {
         return await task.value
     }
 
-    /// 已下载到本机的文件（不触发下载）；本机模式原样返回
+    /// 已下载的本机文件
     func cached(_ path: String) -> String? {
         guard isRemote else { return path }
         let local = cacheRoot.appendingPathComponent(path).path
         return FileManager.default.fileExists(atPath: local) ? local : nil
     }
 
-    /// 文件是否存在：远程模式下无法廉价检查，视为存在
+    /// 文件是否存在（远程视为存在）
     nonisolated static func exists(_ path: String) -> Bool {
         remoteFlag.withLock { $0 } || FileManager.default.fileExists(atPath: path)
     }

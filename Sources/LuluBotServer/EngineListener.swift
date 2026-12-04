@@ -5,8 +5,7 @@ import NIOHTTP1
 import NIOPosix
 import NIOWebSocket
 
-/// lulubot-server 的监听：本机 unix socket（一行一个 JSON）与可选的远程 WebSocket（`/v1`，一帧一个 JSON）。
-/// 新连接在主线程上交给 `onAccept`
+/// 监听 unix socket 与可选的 WebSocket
 enum EngineListener {
     typealias Accept = @MainActor @Sendable (FrameConnection) -> Void
 
@@ -48,7 +47,7 @@ enum EngineListener {
     }
 }
 
-/// 不是 WebSocket 升级的普通 HTTP 请求：回 426 后断开
+/// 普通 HTTP 请求回 426
 final class PlainHTTPRejecter: ChannelInboundHandler, RemovableChannelHandler, Sendable {
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart

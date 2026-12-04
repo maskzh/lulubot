@@ -35,11 +35,11 @@ final class AppState {
 
     /// lulubot-server 客户端：业务状态与操作都经它往返
     @ObservationIgnored private(set) var client: EngineClient
-    /// 是否连接远程 server（远程时 attach 终端、访达定位工作区等本机操作不可用，文件经 server 存取）
+    /// 是否连接远程 server
     private(set) var isRemote = false
-    /// 远程连接状态：nil 为连接中或本机模式，true 已连上，false 已断开
+    /// 远程连接状态（nil 为连接中或本机）
     private(set) var remoteConnected: Bool?
-    /// 远程握手被拒的原因（如协议版本不一致）
+    /// 远程握手被拒的原因
     var remoteRejection: String?
     /// 只读访问本机数据（发现技能等）；写入一律经 server
     let store = BotStore()
@@ -303,13 +303,13 @@ final class AppState {
         attach(self.client)
     }
 
-    /// 按连接设置创建客户端：设置了远程地址时连远程 server，否则连本机
+    /// 按设置创建客户端
     private static func makeClient() -> EngineClient {
         guard let endpoint = RemoteServerSettings.endpoint else { return EngineClient() }
         return EngineClient(endpoint: endpoint, kind: .app)
     }
 
-    /// 切换连接目标：address 为 nil 时回到本机 server
+    /// 切换 server，nil 为本机
     func switchServer(address: String?) {
         RemoteServerSettings.address = address
         client.stop()

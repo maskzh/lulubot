@@ -5,7 +5,7 @@ import BasicCatalog
 import Foundation
 
 /// 使用官方 A2UICore + BasicCatalog (v1.0) 对卡片组件树与数据模型做严格结构校验。
-/// 官方 A2UICore 依赖 Combine，Linux 上不可用，只做根组件存在性的基础校验（渲染端仍会做完整校验）
+/// Linux 上无 A2UICore，只校验根组件
 public enum A2UISurfaceValidator {
     /// 校验失败时返回的详细错误
     public struct ValidationFailure: Error, LocalizedError, Sendable {

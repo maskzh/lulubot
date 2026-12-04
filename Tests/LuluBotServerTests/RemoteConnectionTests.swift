@@ -9,7 +9,7 @@ import Testing
 struct RemoteConnectionTests {
     private let helpers = LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: "/opt/ai-memory")
 
-    /// 临时数据目录 + 一个 Bot + 同时监听 unix socket 与本机随机端口 WebSocket 的 server
+    /// 带一个 Bot、同时监听 WebSocket 的临时 server
     private func makeServer() throws -> (EngineServer, Bot, EngineEndpoint, () -> Void) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let socketURL = URL(fileURLWithPath: "/tmp/lulubot-test-\(UUID().uuidString.prefix(8)).sock")

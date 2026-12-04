@@ -4,8 +4,7 @@ import LuluBotKit
 import LuluBotServer
 
 // lulubot-server：常驻后台，托管 BotEngine 并在 ~/.lulubot/server.sock 上服务各客户端
-//   lulubot-server [--listen 地址:端口]   启动（--listen 时同时接受远程 App 的 WebSocket 连接）
-// --listen 不鉴权，只绑定私网（如 Tailscale）地址
+//   lulubot-server [--listen 地址:端口]（不鉴权，只绑私网地址）
 setvbuf(stdout, nil, _IOLBF, 0)
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -37,7 +36,7 @@ let server = EngineServer(
     listenAddress: listenAddress
 )
 
-// 收到 SIGTERM（注销、手动结束、systemctl stop）时先停下事件跟随与定时循环再退出
+// SIGTERM 时先停下再退出
 signal(SIGTERM, SIG_IGN)
 let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 termination.setEventHandler {

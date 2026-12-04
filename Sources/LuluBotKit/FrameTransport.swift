@@ -6,23 +6,23 @@ import NIOHTTP1
 import NIOPosix
 import NIOWebSocket
 
-/// lulubot-server 的连接地址：本机 unix socket，或远程 WebSocket（`ws://<host>:<port>/v1`）
+/// server 地址：unix socket 或 WebSocket
 public enum EngineEndpoint: Codable, Equatable, Sendable {
     case unix(path: String)
     case webSocket(host: String, port: Int)
 
     /// WebSocket 握手路径
     public static let webSocketPath = "/v1"
-    /// 单帧 JSON 的上限（快照、附件分块都在其内）
+    /// 单帧上限
     package static let maxFrameSize = 64 << 20
 
-    /// 是否为远程连接（文件经 `readFile` / `uploadFile` 存取）
+    /// 是否远程连接
     public var isRemote: Bool {
         if case .webSocket = self { return true }
         return false
     }
 
-    /// 解析 `ws://host:port`（端口缺省为 `defaultPort`）
+    /// 解析 `host:port`
     public static func webSocket(parsing text: String, defaultPort: Int) -> EngineEndpoint? {
         var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let range = rest.range(of: "://") { rest = String(rest[range.upperBound...]) }
@@ -43,12 +43,11 @@ public enum EngineEndpoint: Codable, Equatable, Sendable {
     }
 }
 
-/// 一条与对端的连接：一帧一个 JSON（unix socket 上按行分隔，WebSocket 上一帧一条）。
-/// 收帧与断开回调都在主线程上，按到达顺序投递
+/// 一条帧连接，回调在主线程
 @MainActor
 public final class FrameConnection {
     private let channel: Channel
-    /// 是否经 WebSocket 远程连入 / 连出
+    /// 是否 WebSocket 连接
     public nonisolated let isRemote: Bool
     private var onFrame: ((Data) -> Void)?
     private var onClose: (() -> Void)?
@@ -62,7 +61,7 @@ public final class FrameConnection {
         self.isRemote = isRemote
     }
 
-    /// 开始接收：之前到达的帧立即补发；已断开时立即回调 `onClose`
+    /// 开始接收
     public func start(onFrame: @escaping (Data) -> Void, onClose: @escaping () -> Void) {
         self.onFrame = onFrame
         self.onClose = onClose
@@ -81,7 +80,7 @@ public final class FrameConnection {
         send(encoded: data)
     }
 
-    /// 发送已编码好的一帧（广播时只编码一次）
+    /// 发送已编码的帧
     package func send(encoded data: Data) {
         guard !isClosed else { return }
         channel.writeAndFlush(ByteBuffer(data: data), promise: nil)
@@ -119,7 +118,7 @@ public final class FrameConnection {
         }
     }
 
-    /// 连接到 server（unix socket 或 WebSocket），握手完成后返回
+    /// 连接 server
     public nonisolated static func connect(to endpoint: EngineEndpoint) async throws -> FrameConnection {
         let group = MultiThreadedEventLoopGroup.singleton
         switch endpoint {
@@ -145,7 +144,7 @@ public final class FrameConnection {
                         }
                     }
                 )
-                // 升级完成后移除发请求的处理器，之后的入站数据都是 WebSocket 帧
+                // 升级完成，移除请求处理器
                 let config: NIOHTTPClientUpgradeConfiguration = (upgraders: [upgrader], completionHandler: { _ in
                     channel.pipeline.removeHandler(requester, promise: nil)
                 })
@@ -168,7 +167,7 @@ package enum FrameHandlers {
         [ByteToMessageHandler(LineFrameDecoder()), LineFrameEncoder(), FrameBridge(connection: connection)]
     }
 
-    /// WebSocket：一帧一个 JSON（客户端发出的帧需加掩码）
+    /// WebSocket 帧
     package static func webSocketFramed(_ connection: FrameConnection, isClient: Bool) -> [ChannelHandler] {
         [
             NIOWebSocketFrameAggregator(
@@ -186,7 +185,7 @@ package enum FrameHandlers {
     }
 }
 
-/// 把收到的帧与断开事件按顺序转到主线程
+/// 把帧转到主线程
 final class FrameBridge: ChannelInboundHandler, Sendable {
     typealias InboundIn = ByteBuffer
 
@@ -240,7 +239,7 @@ final class LineFrameEncoder: ChannelOutboundHandler, Sendable {
     }
 }
 
-/// WebSocket 帧与 JSON 帧互转；回应 ping，收到关闭帧即断开
+/// WebSocket 帧编解码
 final class WebSocketFrameCodec: ChannelDuplexHandler, Sendable {
     typealias InboundIn = WebSocketFrame
     typealias InboundOut = ByteBuffer
@@ -276,7 +275,7 @@ final class WebSocketFrameCodec: ChannelDuplexHandler, Sendable {
     }
 }
 
-/// 连上后发出 WebSocket 升级请求；对方不升级（普通 HTTP 应答）时判定失败
+/// 发起 WebSocket 升级
 final class WebSocketUpgradeRequester: ChannelInboundHandler, RemovableChannelHandler, Sendable {
     typealias InboundIn = HTTPClientResponsePart
     typealias OutboundOut = HTTPClientRequestPart
@@ -302,7 +301,7 @@ final class WebSocketUpgradeRequester: ChannelInboundHandler, RemovableChannelHa
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        // 升级成功时本处理器会被移除，能读到普通应答说明对方拒绝了升级
+        // 读到普通应答即升级失败
         promise.fail(FrameConnection.ConnectError.upgradeRejected)
         context.close(promise: nil)
     }

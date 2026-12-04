@@ -2,9 +2,7 @@ import Foundation
 import LuluBotCore
 
 /// lulubot-server 的客户端：连接、握手、发请求，断线自动重连。
-/// App 类客户端拉快照、收事件并执行 Mac 系统能力；连本机时（带 serverURL）还负责拉起 / 替换 server。
-/// 工具类客户端（lulubot-mcp、钩子、CLI）不拉起也不替换 server，握手被拒即停止。
-/// 远程连接（WebSocket）不拉起也不替换 server，握手被拒即停止
+/// 连接 lulubot-server 的客户端；只有本机 App 客户端负责拉起 / 替换 server
 @MainActor
 public final class EngineClient {
     public enum ClientError: LocalizedError {
@@ -30,18 +28,18 @@ public final class EngineClient {
     private let serverURL: URL?
     private let kind: ClientKind
 
-    /// 每次重连后拿不到补发时的全量状态
+    /// 无法补发时的全量状态
     public var onSnapshot: ((EngineSnapshot) -> Void)?
     public var onEvent: ((EngineEvent) -> Void)?
     /// 执行 server 转来的 Mac 系统能力调用（仅 App）
     public var onInvoke: ((SystemActionRequest) async -> SystemActionResponse)?
-    /// 握手被拒（如协议版本不一致），之后不再重连
+    /// 握手被拒，不再重连
     public var onRejected: ((String) -> Void)?
-    /// 连接状态变化（握手完成为 true，断开为 false）
+    /// 连接状态变化
     public var onConnectionChange: ((Bool) -> Void)?
 
     private var connection: FrameConnection?
-    /// 每次发起连接递增，丢弃过期的连接结果
+    /// 连接代次，丢弃过期结果
     private var generation = 0
     public private(set) var isReady = false
     private var nextId = 0
@@ -49,7 +47,7 @@ public final class EngineClient {
     /// 握手完成前发起的请求
     private var outbox: [ClientFrame] = []
     private var retryDelay = initialRetryDelay
-    /// 已收到的事件位置，重连时据此补发
+    /// 已收到的事件位置
     private var cursor: EventCursor?
     /// 本次运行已拉起过 server（连不上时只拉起一次，之后只重试连接）
     private var hasLaunchedServer = false
@@ -66,7 +64,7 @@ public final class EngineClient {
         kind: ClientKind = .app
     ) {
         self.endpoint = endpoint
-        // 远程 server 由远端自己管理，不拉起也不替换
+        // 远程 server 不由本机管理
         self.serverURL = endpoint.isRemote ? nil : serverURL
         self.kind = kind
     }
@@ -95,7 +93,7 @@ public final class EngineClient {
         connect()
     }
 
-    /// 断开且不再重连（切换连接目标时用）
+    /// 断开且不再重连
     public func stop() {
         isStopped = true
         generation += 1
@@ -129,7 +127,7 @@ public final class EngineClient {
 
     // MARK: - 远程文件
 
-    /// 读取 server 上的文件全部内容
+    /// 读取 server 上的文件
     public func readFile(path: String) async throws -> Data {
         var data = Data()
         while true {
@@ -141,7 +139,7 @@ public final class EngineClient {
         }
     }
 
-    /// 把本机文件上传到 server，返回它在 server 上的路径
+    /// 上传文件，返回 server 上的路径
     public func upload(fileURL: URL) async throws -> String {
         let data = try Data(contentsOf: fileURL)
         let uploadId = UUID().uuidString
@@ -221,7 +219,7 @@ public final class EngineClient {
         case .reply(0, .failure(let message)):
             NSLog("lulubot-server 拒绝连接：%@", message)
             if serverURL == nil {
-                // 工具类与远程客户端不替换 server，被拒即停止
+                // 被拒即停止
                 isStopped = true
                 connection?.close()
                 onRejected?(message)
@@ -242,7 +240,7 @@ public final class EngineClient {
         connection?.send(ClientFrame(id: 0, request: .stopServer))
     }
 
-    /// 握手后、放行普通请求前直接发出的请求
+    /// 握手阶段直接发出的请求
     private func sendDirect(_ request: EngineRequest) async -> EngineReply? {
         nextId += 1
         let id = nextId
@@ -254,7 +252,7 @@ public final class EngineClient {
 
     private func finishHandshake() async {
         if kind == .app {
-            // 先尝试从上次的位置补发事件，补不上（server 重启、离线太久）再拉全量
+            // 先补发，补不上再拉快照
             var resumed = false
             if let cursor, case .ok = await sendDirect(.resume(cursor)) { resumed = true }
             if !resumed {
@@ -331,7 +329,7 @@ public final class EngineClient {
         let path = serverURL.path
         let argv: [UnsafeMutablePointer<CChar>?] = [strdup(path), nil]
         defer { argv.forEach { free($0) } }
-        // 继承当前进程环境（Swift 6 下全局 environ 不是并发安全的，改从 ProcessInfo 复制）
+        // 继承当前环境
         let envp: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { envp.forEach { free($0) } }
         let status = posix_spawn(&pid, path, &actions, &attributes, argv, envp)

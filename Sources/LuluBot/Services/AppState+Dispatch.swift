@@ -95,8 +95,7 @@ extension AppState {
         }
     }
 
-    /// 远程 server 读不到本机文件：先把截图与附件上传，把上下文里的路径换成 server 上的路径
-    /// （内联标签按 contextKey 由 server 落盘时一并改写）
+    /// 远程时先上传附件，换成 server 上的路径
     func uploadForServer(_ envelope: ContextEnvelope, segments: [MessageSegment]?) async throws -> (ContextEnvelope, [MessageSegment]?) {
         guard isRemote else { return (envelope, segments) }
         var context = envelope
@@ -105,7 +104,7 @@ extension AppState {
         }
         for index in context.attachments.indices where context.attachments[index].kind != .url {
             context.attachments[index].pathOrURL = try await client.upload(fileURL: URL(fileURLWithPath: context.attachments[index].pathOrURL))
-            // 上传目录每次 server 启动都会清空，落盘时需拷进 inbox
+            // 上传目录会清空，需拷进 inbox
             context.attachments[index].isTemporary = true
         }
         return (context, segments)

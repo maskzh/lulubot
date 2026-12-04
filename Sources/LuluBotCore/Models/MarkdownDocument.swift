@@ -1,4 +1,4 @@
-// 仅供 App 渲染：Linux 版 Foundation 没有 NSDataDetector / InlinePresentationIntent，server 不需要
+// 仅 App 使用，Linux 不可用
 #if canImport(Darwin)
 import Foundation
 import Markdown

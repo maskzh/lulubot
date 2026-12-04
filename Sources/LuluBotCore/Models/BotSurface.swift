@@ -57,7 +57,7 @@ public enum A2UIValue: Codable, Equatable, Sendable {
         case is NSNull:
             self = .null
         case let number as NSNumber:
-            // JSON 布尔值的 objCType 为 "c"（macOS 与 Linux 一致；JSON 数字不会解析成 char）
+            // JSON 布尔值的 objCType 为 "c"
             if String(cString: number.objCType) == "c" {
                 self = .bool(number.boolValue)
             } else if number.doubleValue.rounded() == number.doubleValue,
@@ -202,7 +202,7 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
         )
     }
 
-    /// A2UI v1.0 基础组件目录的标识（与 BasicCatalog 的 `V10BasicCatalog.catalogURI` 一致，Linux 上不引入 BasicCatalog）
+    /// A2UI v1.0 基础组件目录标识（同 `V10BasicCatalog.catalogURI`）
     public static let basicCatalogURI = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 
     /// 构造标准 A2UI v1.0 `createSurface` 线协议 JSON（校验与 SwiftUI 渲染共用）

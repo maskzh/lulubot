@@ -8,7 +8,7 @@ public enum ClientKind: String, Codable, Sendable {
     case tool
 }
 
-/// 事件流位置：epoch 标识 server 进程（重启即变），seq 为该进程内递增的事件序号
+/// 事件流位置：epoch 标识 server 进程，seq 为事件序号
 public struct EventCursor: Codable, Equatable, Sendable {
     public let epoch: String
     public let seq: Int
@@ -39,7 +39,7 @@ public enum EngineRequest: Codable, Sendable {
     case hello(protocolVersion: Int, build: String, client: ClientKind)
     /// 拉全量快照并开始订阅事件
     case snapshot
-    /// 断线重连后从该位置补发错过的事件并继续订阅；补不上时应答失败，客户端改拉快照
+    /// 从该位置补发事件并订阅
     case resume(EventCursor)
     case refreshBotStates
     /// 重读全部数据并重新判定进行中任务（调试与外部改动后的兜底）
@@ -95,9 +95,9 @@ public enum EngineRequest: Codable, Sendable {
     /// App 回传 server 转来的 Mac 系统能力调用结果
     case macResult(SystemActionResponse)
 
-    /// 远程客户端读 server 上的文件（分块），应答 `.fileChunk`
+    /// 分块读文件
     case readFile(path: String, offset: Int, length: Int)
-    /// 远程客户端把本机文件分块上传到 server，最后一块应答 `.text(server 上的路径)`
+    /// 分块上传文件，最后一块应答路径
     case uploadFile(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool)
 }
 

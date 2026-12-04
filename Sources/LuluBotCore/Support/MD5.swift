@@ -1,6 +1,6 @@
 import Foundation
 
-/// 纯 Swift 的 MD5（RFC 1321）：只用于派生固定会话 UUID，不作安全用途；不依赖 CryptoKit，可在 Linux 上运行
+/// 纯 Swift MD5，用于派生会话 UUID（非安全用途）
 enum MD5 {
     /// 每轮的循环左移位数
     private static let shifts: [UInt32] = [

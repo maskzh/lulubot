@@ -6,7 +6,7 @@ import LuluBotCore
 extension AppState {
     var isRexInstalled: Bool { rexAppURL != nil }
 
-    /// 远程 server 上的会话无法在本机终端里 attach：给出提示并返回 false
+    /// 远程时无法 attach，提示并返回 false
     func ensureLocalSession() -> Bool {
         guard isRemote else { return true }
         statusBanner = L("已连接远程 server，请 ssh 到服务器后用 hc attach 查看会话", "Connected to a remote server; ssh to it and use hc attach to view the session")

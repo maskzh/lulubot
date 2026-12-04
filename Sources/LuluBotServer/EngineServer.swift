@@ -3,8 +3,7 @@ import LuluBotCore
 import LuluBotKit
 import NIOCore
 
-/// 在本机 unix socket（及可选的远程 WebSocket）上对外提供 `BotEngine`：处理请求、把引擎事件广播给订阅的客户端，
-/// 并把 Bot 调用的 Mac 系统能力转给最近连上的 App 执行
+/// 对外提供 `BotEngine`：处理请求、广播事件，Mac 系统能力转给 App 执行
 @MainActor
 public final class EngineServer {
     public enum ServerError: LocalizedError {
@@ -24,14 +23,14 @@ public final class EngineServer {
 
     public let engine: BotEngine
     let socketURL: URL
-    /// 远程 WebSocket 监听地址（nil 时只监听本机 unix socket）
+    /// WebSocket 监听地址
     private let listenAddress: (host: String, port: Int)?
     private let build: String
     private var listeners: [Channel] = []
     private var clients: [ObjectIdentifier: FrameConnection] = [:]
     /// 已握手客户端的类型
     private var clientKinds: [ObjectIdentifier: ClientKind] = [:]
-    /// 拉过快照或补发过事件、接收事件广播的客户端
+    /// 订阅事件的客户端
     private var subscribers: Set<ObjectIdentifier> = []
     private var eventLog = EventLog()
     /// 在线的 App（Mac 系统能力提供者），最近连上的在最后
@@ -46,17 +45,17 @@ public final class EngineServer {
         self.listenAddress = listenAddress
     }
 
-    /// 实际监听的 WebSocket 端口（监听 0 号端口时由系统分配）
+    /// 实际监听的 WebSocket 端口
     var webSocketPort: Int? { listenAddress == nil ? nil : listeners.last?.localAddress?.port }
 
-    /// 远程客户端上传的文件目录（每次启动清空）
+    /// 上传目录（启动时清空）
     var uploadsURL: URL { engine.store.rootURL.appendingPathComponent("uploads", isDirectory: true) }
 
     /// 开始监听并启动引擎（同一路径上已有 server 在运行时抛错）
     public func start() throws {
         let path = socketURL.path
         if Self.isServing(path: path) { throw ServerError.alreadyRunning(path) }
-        // 全新机器上数据目录可能还不存在
+        // 数据目录可能不存在
         try FileManager.default.createDirectory(at: socketURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let accept: EngineListener.Accept = { [weak self] connection in self?.accept(connection) }
         listeners.append(try EngineListener.bindUnix(path: path, onAccept: accept))
@@ -78,7 +77,7 @@ public final class EngineServer {
             onFrame: { [weak self, weak client] data in
                 guard let self, let client else { return }
                 guard let frame = try? JSONDecoder().decode(ClientFrame.self, from: data) else {
-                    // 远程连接发来无法识别的数据直接断开
+                    // 无法识别即断开
                     if client.isRemote { client.close() }
                     return
                 }
@@ -106,14 +105,14 @@ public final class EngineServer {
 
     private func handle(_ frame: ClientFrame, from client: FrameConnection) {
         let key = ObjectIdentifier(client)
-        // 握手、快照与补发在主线程上同步处理：订阅与快照之间不会漏掉或多出事件
+        // 同步处理，保证订阅不漏事件
         if case .hello(let version, _, let kind) = frame.request {
             let reply = hello(version: version, kind: kind, from: client)
             client.send(ServerFrame.reply(id: frame.id, reply))
             if case .failure = reply, client.isRemote { client.close() }
             return
         }
-        // 远程连接须先握手（校验协议版本）
+        // 远程连接须先握手
         guard clientKinds[key] != nil || !client.isRemote else {
             client.send(ServerFrame.reply(id: frame.id, .failure("未握手")))
             client.close()
@@ -229,7 +228,7 @@ public final class EngineServer {
         }
     }
 
-    /// 校验协议版本并登记客户端（远程连接不鉴权，只应监听私网地址）
+    /// 校验协议版本并登记客户端
     private func hello(version: Int, kind: ClientKind, from client: FrameConnection) -> EngineReply {
         guard version == EngineProtocol.version else {
             return .failure("协议版本不一致：server \(EngineProtocol.version)，客户端 \(version)")
@@ -253,9 +252,9 @@ public final class EngineServer {
         return .fileChunk(data, totalSize: totalSize)
     }
 
-    /// 写入一块上传的数据；最后一块写完返回文件在 server 上的路径
+    /// 写入上传分块，最后一块返回路径
     private func receiveUpload(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool) throws -> String? {
-        // 只取文件名部分，防止越出上传目录
+        // 只取文件名，防止越界
         let safeId = uploadId.filter { $0.isLetter || $0.isNumber || $0 == "-" }
         let safeName = (name as NSString).lastPathComponent
         guard !safeId.isEmpty, !safeName.isEmpty, safeName != "..", safeName != "." else { throw ToolError("上传文件名不合法") }
