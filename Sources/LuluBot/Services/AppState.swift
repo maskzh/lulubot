@@ -87,6 +87,12 @@ final class AppState {
     var subagentsByBot: [String: [SubagentTerminalInfo]] = [:]
     /// Bot 通过 render_card 创建的 A2UI 交互卡片列表
     var surfaces: [BotSurface] = []
+    /// 所有 Bot 的原生托管定时任务列表
+    var schedules: [BotSchedule] = []
+    /// 后台定时任务检查循环
+    @ObservationIgnored var scheduleLoopTask: Task<Void, Never>?
+    /// 正在投递中的定时任务 ID 集合（防止重入重复触发）
+    @ObservationIgnored var firingScheduleIds: Set<String> = []
 
     var tasks: [DispatchTask] = []
     /// 按 Bot 预索引的最近历史记录（O(1) 查询，避免滚动/打字时反复过滤反转）
@@ -370,6 +376,8 @@ final class AppState {
         startFollowingEvents()
         // 按当前 Bot 配置启动已启用的 IM 渠道（如飞书长连接）
         startIMChannels()
+        // 启动原生定时任务调度循环
+        startScheduleLoop()
     }
 
     /// 轻量刷新任务列表（热路径：投递/完成/取消时免扫描 skills/agents/features 磁盘）
@@ -400,6 +408,7 @@ final class AppState {
         reloadTasksFromStore()
         reloadGroupsFromStore()
         reloadSurfacesFromStore()
+        reloadSchedulesFromStore()
         let nextSkills = store.listSharedSkills()
         let skillsChanged = sharedSkills != nextSkills
         if skillsChanged { sharedSkills = nextSkills }

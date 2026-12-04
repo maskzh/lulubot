@@ -107,7 +107,8 @@ struct BotRail: View {
                 SidebarBotItem(
                     bot: bot,
                     state: state.status(of: bot).state,
-                    isSelected: bot.id == state.selectedTarget?.id
+                    isSelected: bot.id == state.selectedTarget?.id,
+                    enabledScheduleCount: state.enabledScheduleCount(for: bot)
                 )
             case .group(let group):
                 SidebarGroupItem(
@@ -214,6 +215,7 @@ struct SidebarBotItem: View {
     let bot: Bot
     let state: BotRuntimeState
     let isSelected: Bool
+    var enabledScheduleCount: Int = 0
 
     private static let ringWidth: CGFloat = DS.Stroke.selectionRing
     private static let ringGap: CGFloat = DS.Spacing.xxs
@@ -229,10 +231,14 @@ struct SidebarBotItem: View {
                     Circle().strokeBorder(BrandTheme.accent, lineWidth: Self.ringWidth)
                 }
             }
-            // 徽标绘制在选中环之上；挂在外框上后反向偏移留白，保持以头像右下角定位、位置不变
+            // 徽标绘制在选中环之上；挂在外框上后反向偏移留白，保持以头像圆周定位、位置不变
             .overlay(alignment: .bottomTrailing) {
                 BotStatusBadge(state: state, avatarSize: size, isLead: bot.isLead)
                     .offset(x: -Self.ringInset, y: -Self.ringInset)
+            }
+            .overlay(alignment: .bottomLeading) {
+                BotScheduleBadge(count: enabledScheduleCount, avatarSize: size)
+                    .offset(x: Self.ringInset, y: -Self.ringInset)
             }
             .contentShape(Circle())
             // 悬停时选中圈位置露出一圈浅底，放在鹿角留白之前保证与头像同心
@@ -311,12 +317,13 @@ struct NewBotAgentPopover: View {
 
 // MARK: - 顶部当前 Bot 信息胶囊
 
-/// 工具栏居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 活跃子 Agent 计数
+/// 工具栏居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 已启用定时任务 / 活跃子 Agent 计数
 struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
     let agentName: String?
     var activeSubagentCount: Int = 0
+    var enabledScheduleCount: Int = 0
 
     private static let avatarSize: CGFloat = 24
 
@@ -331,6 +338,18 @@ struct BotSessionHeader: View {
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
                 .fixedSize()
+            if enabledScheduleCount > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "clock.fill")
+                        .font(.caption2.weight(.semibold))
+                    Text("\(enabledScheduleCount)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                }
+                .foregroundStyle(BrandTheme.accent)
+                .padding(.horizontal, DS.Spacing.sm)
+                .padding(.vertical, 2)
+                .background(BrandTheme.subtleTintFill, in: Capsule())
+            }
             if activeSubagentCount > 0 {
                 HStack(spacing: 3) {
                     Image(systemName: "cpu")
@@ -350,6 +369,9 @@ struct BotSessionHeader: View {
 
     private var helpText: String {
         var parts = [agentName, statusText].compactMap { $0 }
+        if enabledScheduleCount > 0 {
+            parts.append(L("\(enabledScheduleCount) 个定时任务已启用", "\(enabledScheduleCount) scheduled tasks enabled"))
+        }
         if activeSubagentCount > 0 {
             parts.append(L("\(activeSubagentCount) 个子 Agent 运行中", "\(activeSubagentCount) active subagents"))
         }

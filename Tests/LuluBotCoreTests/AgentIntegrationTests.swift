@@ -188,9 +188,10 @@ struct AgentIntegrationTests {
         #expect(leadText.contains("可先用 `post` 简短回应"))
         // 其他 Bot 发来的请求不要调用 post
         #expect(leadText.contains("其他 Bot 发来的请求不要调用 `post`"))
-        // 定时任务：结果用不带 task_id 的 post 发给用户，规则写进记忆、新会话按需重建
+        // 定时任务：优先使用原生 schedule_* 工具，触发消息格式清晰，结果用不带 task_id 的 post 汇报
+        #expect(leadText.contains("schedule_create"))
+        #expect(leadText.contains("[lulubot-schedule id=<id> name=<name>]"))
         #expect(leadText.contains("不带 `task_id` 的 `post`"))
-        #expect(leadText.contains("新会话启动后检查记忆"))
         #expect(!BotInstructions.render(BotInstructions.defaultTemplate, for: worker).contains("create_bot"))
         #expect(!leadText.contains("{{"))
 
