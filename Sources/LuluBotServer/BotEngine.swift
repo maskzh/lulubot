@@ -78,6 +78,10 @@ public final class BotEngine {
         self.store = store
         self.dispatcher = dispatcher ?? BotDispatcher(store: store)
         self.activityBridge = BotActivityBridge(store: store)
+        // Bot 工具（reply / post / 卡片 / 定时任务 / 子 Agent）在后台写入数据后同步刷新
+        store.onChange = { [weak self] in
+            Task { @MainActor in self?.storeDidChange() }
+        }
     }
 
     public var snapshot: EngineSnapshot {
@@ -140,7 +144,7 @@ public final class BotEngine {
 
     // MARK: - 持久化同步
 
-    /// 其他进程改动数据后（如 Agent 回复、Bot 间投递）：刷新数据并重新判定进行中任务
+    /// Bot 工具改动数据后（如 Agent 回复、Bot 间投递）：刷新数据并重新判定进行中任务
     public func storeDidChange() {
         reloadFromStore()
         completeRepliedTasks()
@@ -222,7 +226,7 @@ public final class BotEngine {
         botStatuses.removeValue(forKey: bot.id)
         sessionTitles.removeValue(forKey: bot.id)
         botActivities.removeValue(forKey: bot.id)
-        activityBridge.clear(botId: bot.id, postNotification: false)
+        activityBridge.clear(botId: bot.id)
         subagentsByBot.removeValue(forKey: bot.id)
         schedulePromptTracker.clear(botId: bot.id)
         try? store.deleteBot(id: bot.id)
@@ -267,7 +271,7 @@ public final class BotEngine {
         botStatuses[bot.id] = .offline
         sessionTitles.removeValue(forKey: bot.id)
         botActivities.removeValue(forKey: bot.id)
-        activityBridge.clear(botId: bot.id, postNotification: false)
+        activityBridge.clear(botId: bot.id)
         subagentsByBot.removeValue(forKey: bot.id)
         // 重置主会话只清 main 缓存（不影响独立后台定时会话）；切换 Agent 清全部模式缓存
         schedulePromptTracker.clear(botId: bot.id, sessionMode: newAgent == nil ? .main : nil)

@@ -45,7 +45,6 @@ extension BotEngine {
                     current.status = .resolved
                 }
             }
-            BotStore.postChanged()
             reloadSurfacesFromStore()
             emit(.clearNotifications(botId: surface.botId))
         } catch {
@@ -65,7 +64,6 @@ extension BotEngine {
         _ = try? store.updateSurface(id: surface.id) { current in
             current.status = .dismissed
         }
-        BotStore.postChanged()
         reloadSurfacesFromStore()
         emit(.clearNotifications(botId: surface.botId))
     }
@@ -378,7 +376,7 @@ extension BotEngine {
     private func clearWorkingBadgeIfIdle(botId: String) {
         guard !tasks.contains(where: { $0.botId == botId && $0.status.isPending }) else { return }
         botActivities.removeValue(forKey: botId)
-        activityBridge.clear(botId: botId, postNotification: false)
+        activityBridge.clear(botId: botId)
         if var existing = botStatuses[botId], existing.state == .working {
             existing.state = .idle
             botStatuses[botId] = existing

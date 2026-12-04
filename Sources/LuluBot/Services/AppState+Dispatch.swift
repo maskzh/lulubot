@@ -2,22 +2,9 @@ import LuluBotCore
 import LuluBotKit
 import Foundation
 
-// MARK: - 任务投递、回写、Bot 交互回应与系统能力桥接
+// MARK: - 任务投递与 Bot 交互回应
 
 extension AppState {
-    /// 并发执行来自 lulubot-mcp 的 Mac 系统能力调用（避免单个权限弹窗阻塞其他工具）
-    func processPendingSystemActions() async {
-        let requests = systemBridge.consumePendingRequests()
-        for request in requests {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let response = await self.systemService.execute(request: request, settings: self.featureSettings)
-                self.systemBridge.writeResponse(response)
-                self.permissions.refresh()
-            }
-        }
-    }
-
     // MARK: - Bot 的交互卡片与授权
 
     func submitSurfaceAction(

@@ -527,7 +527,6 @@ struct AgentIntegrationTests {
         {"hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"read_file","args":{"Path":"/ws/inbox/20261129/context.json"}}}
         """#.utf8)
         let readContext = AgentHookHandler.process(inputData: readContextInput, botId: botId, now: now)
-        #expect(readContext.stdoutJSON == #"{"decision":"allow"}"#)
         #expect(readContext.activity?.kind == .readingContext)
         L10n.preferredLanguage = .zhHans
         #expect(readContext.activity?.localizedMessage == "读取上下文")
@@ -567,7 +566,6 @@ struct AgentIntegrationTests {
         // 内部 checklist 工具不覆盖状态
         let stepsInput = Data(#"{"hookEventName":"PreToolUse","toolCall":{"name":"update_steps","args":{}}}"#.utf8)
         let stepsOutcome = AgentHookHandler.process(inputData: stepsInput, botId: botId, now: now)
-        #expect(stepsOutcome.stdoutJSON == #"{"decision":"allow"}"#)
         #expect(stepsOutcome.activity == nil && !stepsOutcome.shouldClear)
 
         // 回合状态机：新回合 → 思考中；工具 → 步骤 +1；工具结束 → 思考中并带上一步；回合中途 PreInvocation 不改动；Stop 清除
@@ -601,22 +599,21 @@ struct AgentIntegrationTests {
         )
         #expect(staleStart.activity?.kind == .thinking)
         let stop = AgentHookHandler.process(inputData: Data(#"{"hookEventName":"Stop"}"#.utf8), botId: botId, previous: tool2.activity, now: now)
-        #expect(stop.stdoutJSON == "{}" && stop.shouldClear && stop.activity == nil)
+        #expect(stop.shouldClear && stop.activity == nil)
 
         // 异常输入 fail-open
         let invalid = AgentHookHandler.process(inputData: Data("not-json".utf8), botId: botId, now: now)
-        #expect(invalid.stdoutJSON == #"{"decision":"allow"}"#, "无法解析的载荷也必须放行（agy 钩子 fail-closed）")
-        #expect(invalid.activity == nil)
+        #expect(invalid.activity == nil && !invalid.shouldClear, "无法解析的载荷视为无事发生")
 
         // BotActivityBridge 原子读写与清理
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let bridge = BotActivityBridge(activityDirURL: root.appendingPathComponent("activity", isDirectory: true))
         let sample = try #require(editOutcome.activity)
-        bridge.write(sample, postNotification: false)
+        bridge.write(sample)
         #expect(bridge.load(botId: botId) == sample)
         #expect(bridge.loadAll()[botId] == sample)
-        bridge.clear(botId: botId, postNotification: false)
+        bridge.clear(botId: botId)
         #expect(bridge.load(botId: botId) == nil)
 
         // attachShellCommand 追加 ; exit 以便 ⌃\ 断开后自动退出 shell

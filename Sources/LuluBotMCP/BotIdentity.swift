@@ -1,33 +1,20 @@
-import LuluBotCore
 import Darwin
 import Foundation
 
-/// 识别调用方是哪个 Bot：优先读 MCP 配置里的 LULUBOT_BOT_ID，否则沿父进程链匹配工作目录
+/// 调用方识别线索：沿父进程链收集各祖先进程的工作目录，交给 server 匹配 Bot 工作区
 /// （agy 的插件是全局的，只能靠启动它的 Agent 所在目录识别）
 enum BotIdentity {
     /// 沿父进程链向上查找的最大层数
     private static let maxAncestorDepth = 8
 
-    static func resolve(in bots: [Bot], environment: [String: String] = ProcessInfo.processInfo.environment) -> Bot? {
-        if let id = environment["LULUBOT_BOT_ID"], let bot = bots.first(where: { $0.id == id }) {
-            return bot
-        }
+    static func ancestorDirectories() -> [String] {
+        var directories: [String] = []
         var pid = getppid()
         for _ in 0..<maxAncestorDepth where pid > 1 {
-            if let cwd = workingDirectory(of: pid), let bot = match(cwd: cwd, in: bots) {
-                return bot
-            }
+            if let cwd = workingDirectory(of: pid) { directories.append(cwd) }
             pid = parentPid(of: pid)
         }
-        return nil
-    }
-
-    static func match(cwd: String, in bots: [Bot]) -> Bot? {
-        let normalized = URL(fileURLWithPath: cwd).standardizedFileURL.resolvingSymlinksInPath().path
-        return bots.first { bot in
-            let ws = URL(fileURLWithPath: bot.workspacePath).standardizedFileURL.resolvingSymlinksInPath().path
-            return normalized == ws || normalized.hasPrefix(ws + "/")
-        }
+        return directories
     }
 
     private static func workingDirectory(of pid: pid_t) -> String? {

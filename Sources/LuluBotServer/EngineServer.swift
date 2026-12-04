@@ -3,7 +3,8 @@ import LuluBotCore
 import LuluBotKit
 import Network
 
-/// 在本机 unix socket 上对外提供 `BotEngine`：处理请求、把引擎事件广播给所有客户端
+/// 在本机 unix socket 上对外提供 `BotEngine`：处理请求、把引擎事件广播给 App 客户端，
+/// 并把 Bot 调用的 Mac 系统能力转给最近连上的 App 执行
 @MainActor
 public final class EngineServer {
     public enum ServerError: LocalizedError {
@@ -18,13 +19,21 @@ public final class EngineServer {
 
     /// 回复后再退出进程的等待时间（让应答写出去）
     private static let exitDelay: Duration = .milliseconds(100)
+    /// 等待 App 执行 Mac 系统能力的上限（含系统授权弹窗）
+    private static let macInvokeTimeout: Duration = .seconds(60)
 
     public let engine: BotEngine
-    private let socketURL: URL
+    let socketURL: URL
     private let build: String
     private let codec = FrameCodec()
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: FrameConnection] = [:]
+    /// 已握手客户端的类型（只向 App 广播事件）
+    private var clientKinds: [ObjectIdentifier: ClientKind] = [:]
+    /// 在线的 App（Mac 系统能力提供者），最近连上的在最后
+    private var macProviders: [ObjectIdentifier] = []
+    /// 转给 App 执行、等待回传的 Mac 系统能力调用（请求 id → 提供者与等待方）
+    private var pendingMacCalls: [String: (provider: ObjectIdentifier, continuation: CheckedContinuation<String, Error>)] = [:]
 
     public init(engine: BotEngine, socketURL: URL, build: String) {
         self.engine = engine
@@ -74,15 +83,43 @@ public final class EngineServer {
                     self.handle(frame, from: client)
                 }
             },
-            onClose: { [weak self] in self?.clients.removeValue(forKey: key) }
+            onClose: { [weak self] in self?.clientClosed(key) }
         )
     }
 
+    private func clientClosed(_ key: ObjectIdentifier) {
+        clients.removeValue(forKey: key)
+        clientKinds.removeValue(forKey: key)
+        macProviders.removeAll { $0 == key }
+        for (id, call) in pendingMacCalls where call.provider == key {
+            pendingMacCalls.removeValue(forKey: id)
+            call.continuation.resume(throwing: ToolError("LuluBot 主应用已断开，请重试"))
+        }
+    }
+
     private func broadcast(_ frame: ServerFrame) {
-        for client in clients.values { client.send(frame) }
+        for (key, client) in clients where clientKinds[key] == .app { client.send(frame) }
     }
 
     private func handle(_ frame: ClientFrame, from client: FrameConnection) {
+        let key = ObjectIdentifier(client)
+        switch frame.request {
+        case .hello(_, _, let kind):
+            clientKinds[key] = kind
+            if kind == .app {
+                macProviders.removeAll { $0 == key }
+                macProviders.append(key)
+            }
+        case .macResult(let response):
+            guard let call = pendingMacCalls.removeValue(forKey: response.id) else { break }
+            if response.ok {
+                call.continuation.resume(returning: response.output)
+            } else {
+                call.continuation.resume(throwing: ToolError(response.output))
+            }
+        default:
+            break
+        }
         Task { @MainActor in
             let reply = await perform(frame.request)
             client.send(ServerFrame.reply(id: frame.id, reply))
@@ -100,7 +137,7 @@ public final class EngineServer {
     private func perform(_ request: EngineRequest) async -> EngineReply {
         do {
             switch request {
-            case .hello(let version, _):
+            case .hello(let version, _, _):
                 guard version == EngineProtocol.version else {
                     return .failure("协议版本不一致：server \(EngineProtocol.version)，客户端 \(version)")
                 }
@@ -150,10 +187,52 @@ public final class EngineServer {
             case .updateIMChannel(let config, let bot): engine.updateIMChannel(config, for: bot)
             case .removeIMChannel(let id, let bot): engine.removeIMChannel(id: id, for: bot)
             case .testIMConnection(let config): return .imTest(try await engine.testIMConnection(config))
+
+            case .mcpSession(let botId, let cwds):
+                guard let caller = engine.resolveCaller(botId: botId, cwds: cwds) else { return .mcpSession(nil) }
+                let toolbox = MCPToolbox(caller: caller, dispatcher: engine.dispatcher, agentIds: engine.agents.map(\.id)) { _ in "" }
+                return .mcpSession(MCPSession(caller: caller, instructions: toolbox.instructions, tools: toolbox.listingJSON))
+            case .mcpCall(let botId, let tool, let arguments):
+                return .text(try await callTool(botId: botId, tool: tool, arguments: arguments))
+            case .hook(let botId, let sessionKey, let payload):
+                engine.handleHook(botId: botId, sessionKey: sessionKey, payload: payload)
+            case .macResult:
+                break
             }
             return .ok
         } catch {
             return .failure(error.localizedDescription)
+        }
+    }
+
+    /// 在后台以调用方身份执行 MCP 工具（工具里有同步的 herdr 调用与长时间等待，不能占住主线程）
+    private func callTool(botId: String, tool: String, arguments: String) async throws -> String {
+        guard let caller = engine.bots.first(where: { $0.id == botId }) else { throw ToolError("找不到 Bot：\(botId)") }
+        let dispatcher = engine.dispatcher
+        let agentIds = engine.agents.map(\.id)
+        let invokeMac: @Sendable (SystemActionRequest) async throws -> String = { [weak self] request in
+            guard let self else { throw ToolError("lulubot-server 正在退出") }
+            return try await self.invokeMac(request)
+        }
+        return try await Task.detached {
+            try await MCPToolbox(caller: caller, dispatcher: dispatcher, agentIds: agentIds, invokeMac: invokeMac)
+                .call(tool, arguments: arguments)
+        }.value
+    }
+
+    /// 把 Mac 系统能力调用转给最近连上的 App 执行并等待结果
+    func invokeMac(_ request: SystemActionRequest) async throws -> String {
+        guard let provider = macProviders.last, let client = clients[provider] else {
+            throw ToolError("LuluBot 主应用未连接，无法使用 Mac 系统能力，请确认 LuluBot 已打开")
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            pendingMacCalls[request.id] = (provider, continuation)
+            client.send(ServerFrame.invoke(request))
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: Self.macInvokeTimeout)
+                self?.pendingMacCalls.removeValue(forKey: request.id)?
+                    .continuation.resume(throwing: ToolError("LuluBot 主应用未响应，请确认 LuluBot 已打开并在菜单栏运行"))
+            }
         }
     }
 

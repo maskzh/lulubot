@@ -52,7 +52,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 | `LuluBotKit` | macOS / iOS / Linux | 共享模型（`Bot` / `DispatchTask` / `BotSurface` / `BotSchedule` / `BotGroup` / `FeatureSettings` …）、协议消息定义、客户端 SDK（连接、请求、事件订阅、断线重连） |
 | `LuluBotServer` | macOS / Linux | `BotEngine` 与全部编排逻辑、`BotStore`、`HerdrCoreRuntime`、`WorkspaceProvisioner`、IM（由 `LuluBotIM` 并入或作为其依赖）、传输层 |
 | `lulubot-server` | macOS / Linux | 可执行入口：参数解析、监听、信号处理 |
-| `lulubot` | macOS / Linux | CLI 客户端：`server start/stop/status`、`status`、`send`、`bots`、`tasks` 等 |
+| `lulubot` | macOS / Linux | CLI 客户端：`status`、`tasks`、`send`（SwiftPM 产物名 `lulubot-cli`，打包为 `Contents/Helpers/lulubot`，避开大小写不敏感文件系统上的 `LuluBot`） |
 | `lulubot-mcp` | macOS / Linux | 注入 Agent 的 MCP Server，改为 server 的客户端 |
 | `LuluBot`（App） | macOS | UI、草稿与上下文采集、快捷键、窗口、通知展示、Mac 能力提供者 |
 | `LuluBotMenuBar` | macOS | 菜单栏 Helper（不变，状态改从 App 获取） |
@@ -186,8 +186,8 @@ JSON-RPC 2.0 风格：
 ## 7. 数据与并发
 
 - server 是 `~/.lulubot` 的唯一写者，内存状态为准、写盘为持久化；`BotStore` 的跨进程文件锁在迁移完成后只作为过渡保护。
-- 过渡期（第 1 阶段）`lulubot-mcp` 仍直接写 store：server 用文件监听（Linux inotify / macOS FSEvents 经统一封装）替代 `storeChanged` 广播来感知变更；第 2 阶段 MCP 改走 API 后移除。
-- 钩子活动（`progress-hook.sh` → `lulubot-mcp hook`）第 2 阶段改为调用 `hook.activity`；入口脚本仍只依赖 `/bin/sh` 与 `cat`，server 不可达时静默放行（钩子失败绝不影响 Agent 执行）。
+- 第 1 阶段 `lulubot-mcp` 仍直接写 store，server 靠 `storeChanged` 广播感知；第 2 阶段起 MCP 工具在 server 内执行，写入后经 `BotStore.onChange` 刷新，广播已移除。
+- 钩子活动（`progress-hook.sh` → `lulubot-mcp hook`）上报给 server（`hook` 请求）；入口脚本仍只依赖 `/bin/sh` 与 `cat`，server 不可达时静默放行（钩子失败绝不影响 Agent 执行）。
 - 持久化模型新增字段继续一律可缺省解码。
 
 ---
@@ -201,6 +201,15 @@ JSON-RPC 2.0 风格：
 | **2. MCP 与 CLI** | `lulubot-mcp` 与钩子改走 API；Mac 能力提供者（`mac.invoke` 反向调用）替换文件桥；移除 `DistributedNotificationCenter`；`lulubot` CLI | 全部 MCP 工具与钩子回归；`lulubot status` / `send` 可用 |
 | **3. 远程与 Linux** | WebSocket 监听、配对鉴权、事件补发、附件 `files.*`；传输层换 SwiftNIO；去掉 Core / IM / Server 中的 Apple 专有依赖（CryptoKit、`OSAllocatedUnfairLock`、`DistributedNotificationCenter`、CoreGraphics / ImageIO 界面辅助）并拆出 `LuluBotKit`；飞书长连接换 SwiftNIO WebSocket；Linux 静态构建、CI 编译校验与部署文档 | Linux 上跑 server + herdr + Agent，Mac App 远程连接完成一轮完整对话、IM、定时任务 |
 | 4. 移动端 | 基于 `LuluBotKit` 的 iOS 客户端 | 另行设计 |
+
+### 8.1 阶段 2 落地说明
+
+- **客户端分两类**（`hello` 带 `client`）：`app` 拉快照、收事件、提供 Mac 系统能力，可拉起 / 替换 server；`tool`（`lulubot-mcp`、钩子、`lulubot` CLI）只发请求，不拉起也不替换 server，握手被拒即停止。
+- **MCP 工具整体搬进 server**（`LuluBotServer/MCPToolbox.swift`）：`lulubot-mcp serve` 把父进程链上的工作目录与 `LULUBOT_BOT_ID` 发给 server 识别调用方（`mcpSession`），拿到工具清单后只做 stdio 协议转换，`tools/call` 转成 `mcpCall`；工具在后台任务中执行，不占 server 主线程。
+- **Mac 系统能力**：server 以 `invoke` 帧转给最近连上的 App，App 以 `macResult` 回传；App 不在线立即报错，60 秒无应答超时。替换了 `~/.lulubot/bridge/` 文件 + 分布式通知的实现。
+- **进程间不再用 `DistributedNotificationCenter`**：`storeChanged`、`activityChanged`、`systemActionRequest` 均已移除；App 与菜单栏 Helper 之间的界面通道保持不变。
+- **协议形态**：沿用第 1 阶段的 Codable 枚举（`EngineRequest` / `EngineReply` / `ServerFrame`），JSON-RPC 风格的方法名留到第 3 阶段接入 WebSocket 时再定；协议版本升为 2。
+- 旧的 `agy-hook` 兼容入口已删除。
 
 ---
 

@@ -35,6 +35,11 @@ let package = Package(
             name: "lulubot-mcp",
             targets: ["LuluBotMCP"]
         ),
+        // 命令行客户端：macOS 文件系统不区分大小写，产物名避开 App 的 LuluBot，打包时改名为 Contents/Helpers/lulubot
+        .executable(
+            name: "lulubot-cli",
+            targets: ["LuluBotCLI"]
+        ),
         .executable(
             name: "lulubot-menubar",
             targets: ["LuluBotMenuBar"]
@@ -87,8 +92,13 @@ let package = Package(
             path: "Sources/LuluBot"
         ),
         .executableTarget(
+            name: "LuluBotCLI",
+            dependencies: ["LuluBotCore", "LuluBotKit"],
+            path: "Sources/LuluBotCLI"
+        ),
+        .executableTarget(
             name: "LuluBotMCP",
-            dependencies: ["LuluBotCore"],
+            dependencies: ["LuluBotCore", "LuluBotKit"],
             path: "Sources/LuluBotMCP"
         ),
         .executableTarget(

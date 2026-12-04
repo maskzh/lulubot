@@ -2,10 +2,30 @@ import Foundation
 import LuluBotCore
 import LuluBotIM
 
+/// 客户端类型：App 拉快照、收事件并提供 Mac 系统能力；工具类（lulubot-mcp、钩子、lulubot CLI）只发请求
+public enum ClientKind: String, Codable, Sendable {
+    case app
+    case tool
+}
+
+/// lulubot-mcp 识别出的调用方 Bot 及其可用工具
+public struct MCPSession: Codable, Sendable {
+    public let caller: Bot
+    public let instructions: String
+    /// MCP `tools/list` 返回的 tools 数组（JSON 文本）
+    public let tools: String
+
+    public init(caller: Bot, instructions: String, tools: String) {
+        self.caller = caller
+        self.instructions = instructions
+        self.tools = tools
+    }
+}
+
 /// 客户端向 lulubot-server 发起的操作（一一对应 `BotEngine` 的公开方法）
 public enum EngineRequest: Codable, Sendable {
     /// 握手：交换协议版本与构建标识，客户端据此决定是否替换旧版本 server
-    case hello(protocolVersion: Int, build: String)
+    case hello(protocolVersion: Int, build: String, client: ClientKind)
     case snapshot
     case refreshBotStates
     /// 重读全部数据并重新判定进行中任务（调试与外部改动后的兜底）
@@ -51,6 +71,15 @@ public enum EngineRequest: Codable, Sendable {
     case updateIMChannel(IMChannelConfig, bot: Bot)
     case removeIMChannel(id: String, bot: Bot)
     case testIMConnection(IMChannelConfig)
+
+    /// lulubot-mcp 启动时识别调用方：优先按 botId，否则按父进程链上的工作目录匹配 Bot 工作区
+    case mcpSession(botId: String?, cwds: [String])
+    /// 以该 Bot 的身份执行一个 MCP 工具（arguments 为 JSON 对象文本），应答 `.text`
+    case mcpCall(botId: String, tool: String, arguments: String)
+    /// Agent 生命周期钩子上报（payload 为钩子 stdin 原文，sessionKey 为该终端的会话键）
+    case hook(botId: String, sessionKey: String?, payload: Data)
+    /// App 回传 server 转来的 Mac 系统能力调用结果
+    case macResult(SystemActionResponse)
 }
 
 /// lulubot-server 对请求的应答
@@ -61,6 +90,9 @@ public enum EngineReply: Codable, Sendable {
     case bot(Bot)
     case group(BotGroup)
     case imTest(IMTestResult)
+    /// 未识别出调用方时为 nil（如用户在 Bot 工作区之外自己运行 Agent）
+    case mcpSession(MCPSession?)
+    case text(String)
     case failure(String)
 }
 
@@ -75,15 +107,16 @@ public struct ClientFrame: Codable, Sendable {
     }
 }
 
-/// server → 客户端的一帧：请求应答或广播事件
+/// server → 客户端的一帧：请求应答、广播事件，或请 App 执行 Mac 系统能力（以 `macResult` 回传）
 public enum ServerFrame: Codable, Sendable {
     case reply(id: Int, EngineReply)
     case event(EngineEvent)
+    case invoke(SystemActionRequest)
 }
 
 public enum EngineProtocol {
     /// 协议版本：不兼容的变更时递增，版本不一致的连接直接拒绝
-    public static let version = 1
+    public static let version = 2
 
     /// 本机 unix socket 路径（`~/.lulubot/server.sock`，随 `LULUBOT_HOME` 隔离）
     public static func socketURL(store: BotStore = BotStore()) -> URL {

@@ -14,20 +14,6 @@ let server = EngineServer(
     build: EngineProtocol.buildId(of: executableURL)
 )
 
-// lulubot-mcp 在其他进程中写入任务或 Bot 时同步刷新
-DistributedNotificationCenter.default().addObserver(
-    forName: Notification.Name(BotStore.changedNotificationName), object: nil, queue: .main
-) { _ in
-    MainActor.assumeIsolated { engine.storeDidChange() }
-}
-// 钩子上报 Bot 实时过程活动
-DistributedNotificationCenter.default().addObserver(
-    forName: Notification.Name(BotActivityBridge.changedNotificationName), object: nil, queue: .main
-) { notification in
-    let botId = notification.object as? String
-    MainActor.assumeIsolated { engine.activityDidChange(botId: botId) }
-}
-
 // 收到 SIGTERM（注销、手动结束）时先停下事件跟随与定时循环再退出
 signal(SIGTERM, SIG_IGN)
 let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)

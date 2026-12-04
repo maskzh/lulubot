@@ -10,8 +10,6 @@ public final class BotStore: @unchecked Sendable {
     private static let maxPersistedSurfaces = 200
     /// 自定义数据目录的环境变量
     public static let homeEnvName = "LULUBOT_HOME"
-    /// 跨进程（App 与 lulubot-mcp）数据变更通知
-    public static let changedNotificationName = "com.maskzh.LuluBot.storeChanged"
 
     public let rootURL: URL
     public let botsFileURL: URL
@@ -46,6 +44,8 @@ public final class BotStore: @unchecked Sendable {
     private let fileManager: FileManager
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    /// Bot 工具（reply / post / 定时任务 / 子 Agent 等）写入数据后的回调，server 据此刷新状态并推给客户端
+    public var onChange: (@Sendable () -> Void)?
 
     public init(rootURL: URL? = nil, fileManager: FileManager = .default) {
         self.fileManager = fileManager
@@ -109,11 +109,9 @@ public final class BotStore: @unchecked Sendable {
         return try body()
     }
 
-    /// 通知其他进程数据已变化
-    public static func postChanged() {
-        DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name(changedNotificationName), object: nil, userInfo: nil, deliverImmediately: true
-        )
+    /// 通知数据已变化
+    public func notifyChanged() {
+        onChange?()
     }
 
     /// 确保基础目录结构与默认共享能力已初始化

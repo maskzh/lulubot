@@ -180,7 +180,6 @@ extension BotEngine {
                         current.imMessageId = messageId
                     }) {
                         self.syncedIMSurfaceUpdatedAt[surface.id] = updated.updatedAt
-                        BotStore.postChanged()
                         self.reloadSurfacesFromStore()
                         // 若发送期间卡片内容或状态已变更，补发一次 PATCH
                         if updated.updatedAt > snapshotUpdatedAt,
@@ -265,7 +264,6 @@ extension BotEngine {
 
             // 飞书侧已由本次 ACK 刷新或触发，记录 updatedAt 避免重复 PATCH
             syncedIMSurfaceUpdatedAt[updated.id] = updated.updatedAt
-            BotStore.postChanged()
             reloadSurfacesFromStore()
             emit(.clearNotifications(botId: updated.botId))
 

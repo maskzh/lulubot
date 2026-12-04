@@ -43,7 +43,6 @@ final class AppState {
     let permissions = PermissionCenter()
     let systemService = MacSystemService()
     let notifications = AppNotificationService()
-    let systemBridge: SystemActionBridge
 
     // MARK: 引擎状态镜像（只由 `apply(_:)` 写入）
 
@@ -294,23 +293,18 @@ final class AppState {
     ) {
         self.client = client
         self.captureService = captureService
-        self.systemBridge = SystemActionBridge(store: store)
         selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
 
         client.onSnapshot = { [weak self] snapshot in self?.apply(snapshot) }
         client.onEvent = { [weak self] event in self?.apply(event) }
+        // Bot 经 server 调用 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
+        client.onInvoke = { [weak self] request in
+            guard let self else { return SystemActionResponse(id: request.id, ok: false, output: "LuluBot 正在退出") }
+            let response = await self.systemService.execute(request: request, settings: self.featureSettings)
+            self.permissions.refresh()
+            return response
+        }
         client.start()
-
-        // lulubot-mcp 请求执行 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
-        DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name(SystemActionBridge.requestNotificationName), object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in await self?.processPendingSystemActions() }
-        }
-        // 补扫崩溃/重启期间可能滞留的 Mac 系统能力请求
-        Task { @MainActor [weak self] in
-            await self?.processPendingSystemActions()
-        }
     }
 
     /// 发出不需要结果的操作，失败时提示

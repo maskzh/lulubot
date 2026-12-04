@@ -78,7 +78,7 @@ extension BotCollaboration {
             maxRuns: maxRuns
         )
         try dispatcher.store.upsertSchedule(schedule)
-        BotStore.postChanged()
+        dispatcher.store.notifyChanged()
 
         return "已创建定时任务：\n\(Self.formatScheduleDetail(schedule))"
     }
@@ -212,7 +212,7 @@ extension BotCollaboration {
         }) else {
             throw Failure.invalid("未找到定时任务「\(trimmedId)」")
         }
-        BotStore.postChanged()
+        dispatcher.store.notifyChanged()
 
         return "已更新定时任务：\n\(Self.formatScheduleDetail(updated))"
     }
@@ -228,7 +228,7 @@ extension BotCollaboration {
             throw Failure.invalid("定时任务「\(trimmedId)」不属于当前 Bot，无权删除")
         }
         try dispatcher.store.deleteSchedule(id: trimmedId)
-        BotStore.postChanged()
+        dispatcher.store.notifyChanged()
         return "已删除定时任务「\(existing.name)」（\(existing.id)）。"
     }
 

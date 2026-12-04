@@ -10,6 +10,7 @@ echo "Building ${APP_NAME} (${CONFIG})..."
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product LuluBot
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-mcp
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-server
+swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-cli
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-menubar
 
 BIN_DIR="$(swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --show-bin-path)"
@@ -38,6 +39,8 @@ xcrun actool "${ROOT_DIR}/AppBundle/Assets.xcassets" --compile "${APP_BUNDLE}/Co
 HC_DIR="$("${ROOT_DIR}/scripts/fetch-herdr-core.sh")"
 mkdir -p "${APP_BUNDLE}/Contents/Helpers" "${APP_BUNDLE}/Contents/Resources/herdr-core"
 cp -R "${HC_DIR}/Herdr Core.app" "${APP_BUNDLE}/Contents/Helpers/"
+# 命令行客户端（Contents/MacOS 里有 LuluBot，大小写不敏感的文件系统上不能再放 lulubot）
+cp "${BIN_DIR}/lulubot-cli" "${APP_BUNDLE}/Contents/Helpers/lulubot"
 cp "${HC_DIR}/LICENSE" "${HC_DIR}/THIRD-PARTY-NOTICES" "${APP_BUNDLE}/Contents/Resources/herdr-core/"
 
 # 内置独立菜单栏 Helper（纯 LSUIElement / .accessory，确保全屏 Space 下菜单栏 100% 稳定展开）
@@ -90,6 +93,7 @@ fi
 # 附带的可执行文件需先单独签名，再签整个 App
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.mcp "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.server "${APP_BUNDLE}/Contents/MacOS/lulubot-server"
+"${SIGN[@]}" --identifier com.maskzh.LuluBot.cli "${APP_BUNDLE}/Contents/Helpers/lulubot"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.menubar "${MENUBAR_APP}"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.memory "${APP_BUNDLE}/Contents/Helpers/ai-memory"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot "${APP_BUNDLE}"

@@ -91,9 +91,8 @@ public struct BotActivity: Codable, Equatable, Sendable {
     }
 }
 
-/// 跨进程实时过程活动通道：hook 进程原子写入 `~/.lulubot/activity/<botId>.json` 并发送分布式通知，App 零轮询即时刷新
+/// 实时过程活动的持久化：server 处理钩子上报后原子写入 `~/.lulubot/activity/<botId>.json`，重启后据此恢复
 public final class BotActivityBridge: @unchecked Sendable {
-    public static let changedNotificationName = "com.maskzh.LuluBot.activityChanged"
     /// 工具动作的最短展示时长：读写文件等工具往往只有几十毫秒，工具结束后仍保留其文案这么久，避免一闪而过
     public static let minimumToolDisplaySeconds: TimeInterval = 1.2
     /// 超过该时长未更新的残留活动不再展示（防止异常退出遗留旧文案）
@@ -128,26 +127,16 @@ public final class BotActivityBridge: @unchecked Sendable {
         return activityDirURL.appendingPathComponent("\(name).json")
     }
 
-    public func write(_ activity: BotActivity, postNotification: Bool = true) {
+    public func write(_ activity: BotActivity) {
         let url = fileURL(for: activity.botId)
         try? fileManager.createDirectory(at: activityDirURL, withIntermediateDirectories: true)
         if let data = try? encoder.encode(activity) {
             try? data.write(to: url, options: .atomic)
         }
-        if postNotification {
-            Self.postChanged(botId: activity.botId)
-        }
     }
 
-    public func clear(botId: String, postNotification: Bool = true) {
-        let url = fileURL(for: botId)
-        let existed = fileManager.fileExists(atPath: url.path)
-        if existed {
-            try? fileManager.removeItem(at: url)
-        }
-        if postNotification && existed {
-            Self.postChanged(botId: botId)
-        }
+    public func clear(botId: String) {
+        try? fileManager.removeItem(at: fileURL(for: botId))
     }
 
     public func load(botId: String) -> BotActivity? {
@@ -171,34 +160,21 @@ public final class BotActivityBridge: @unchecked Sendable {
         }
         return result
     }
-
-    public static func postChanged(botId: String) {
-        DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name(changedNotificationName),
-            object: botId,
-            userInfo: nil,
-            deliverImmediately: true
-        )
-    }
 }
 
 /// 统一解析各 Agent 生命周期钩子 stdin 载荷（agy camelCase / Claude Code snake_case 自动识别），
 /// 归一为同一套工具名与活动状态机，避免按 Agent 写多套展示逻辑。解析失败一律视为无事发生（fail-open）。
 public enum AgentHookHandler {
     public struct Outcome: Equatable, Sendable {
-        /// 仅供旧版直接调用 `agy-hook` 的配置使用；统一入口脚本自行回写放行结果
-        public var stdoutJSON: String
         public var activity: BotActivity?
         public var shouldClear: Bool
 
-        public init(stdoutJSON: String, activity: BotActivity? = nil, shouldClear: Bool = false) {
-            self.stdoutJSON = stdoutJSON
+        public init(activity: BotActivity? = nil, shouldClear: Bool = false) {
             self.activity = activity
             self.shouldClear = shouldClear
         }
     }
 
-    private static let allowJSON = #"{"decision":"allow"}"#
     /// 文案细节（文件名、命令）的最大长度
     static let detailMaxLength = 60
     /// 命令摘要保留的最多词数（如 `swift build -c release`）
@@ -211,7 +187,7 @@ public enum AgentHookHandler {
     /// - Stop → 回合结束，清除
     public static func process(inputData: Data, botId: String, previous: BotActivity? = nil, now: Date = Date()) -> Outcome {
         guard let json = try? JSONSerialization.jsonObject(with: inputData) as? [String: Any] else {
-            return Outcome(stdoutJSON: allowJSON)
+            return Outcome()
         }
         let current = previous.flatMap { now.timeIntervalSince($0.updatedAt) <= BotActivityBridge.staleThresholdSeconds ? $0 : nil }
         let step = current?.step ?? 0
@@ -219,13 +195,13 @@ public enum AgentHookHandler {
         switch event.name {
         case "PreToolUse":
             guard var activity = parseToolActivity(event.toolCall, botId: botId, now: now) else {
-                return Outcome(stdoutJSON: allowJSON)
+                return Outcome()
             }
             activity.step = step + 1
-            return Outcome(stdoutJSON: allowJSON, activity: activity)
+            return Outcome(activity: activity)
         case "PostToolUse":
             guard let finished = parseToolActivity(event.toolCall, botId: botId, now: now) else {
-                return Outcome(stdoutJSON: "{}")
+                return Outcome()
             }
             let thinking = BotActivity(
                 botId: botId,
@@ -235,16 +211,16 @@ public enum AgentHookHandler {
                 previousDetail: finished.detail,
                 updatedAt: now
             )
-            return Outcome(stdoutJSON: "{}", activity: thinking)
+            return Outcome(activity: thinking)
         case "PreInvocation":
-            guard current == nil else { return Outcome(stdoutJSON: "{}") }
-            return Outcome(stdoutJSON: "{}", activity: BotActivity(botId: botId, kind: .thinking, step: 0, updatedAt: now))
+            guard current == nil else { return Outcome() }
+            return Outcome(activity: BotActivity(botId: botId, kind: .thinking, step: 0, updatedAt: now))
         case "UserPromptSubmit":
-            return Outcome(stdoutJSON: "{}", activity: BotActivity(botId: botId, kind: .thinking, step: 0, updatedAt: now))
+            return Outcome(activity: BotActivity(botId: botId, kind: .thinking, step: 0, updatedAt: now))
         case "Stop":
-            return Outcome(stdoutJSON: "{}", shouldClear: true)
+            return Outcome(shouldClear: true)
         default:
-            return Outcome(stdoutJSON: allowJSON)
+            return Outcome()
         }
     }
 

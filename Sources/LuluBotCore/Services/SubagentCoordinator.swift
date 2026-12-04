@@ -67,7 +67,7 @@ public struct SubagentCoordinator: Sendable {
             trustPrompt: agent.startupTrustPrompt
         )
         try await runtime.dispatchInitialTask(name: terminalName, message: trimmedTask, cwd: resolvedCwd)
-        BotStore.postChanged()
+        store.notifyChanged()
 
         return """
         已启动编码子 Agent：
@@ -211,7 +211,7 @@ public struct SubagentCoordinator: Sendable {
         let trimmedId = id.trimmingCharacters(in: .whitespacesAndNewlines)
         _ = try await verifyOwnership(id: trimmedId)
         runtime.stopTerminal(name: trimmedId)
-        BotStore.postChanged()
+        store.notifyChanged()
         return "已停止并清理子 Agent「\(trimmedId)」。"
     }
 

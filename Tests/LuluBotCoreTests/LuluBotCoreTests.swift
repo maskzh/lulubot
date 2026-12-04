@@ -188,35 +188,6 @@ struct LuluBotCoreTests {
         #expect(extracted.map(\.referenceName) == ["memory", "calendar", "Writer"])
     }
 
-    @Test("SystemActionBridge 跨进程请求与响应闭环")
-    func systemActionBridgeRoundTrip() async throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lulubot-bridge-test-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let bridge = SystemActionBridge(bridgeDirURL: dir)
-        let responder = Task {
-            for _ in 0..<40 {
-                let pending = bridge.consumePendingRequests()
-                if let req = pending.first {
-                    #expect(req.action == "reminders_list")
-                    #expect(req.arguments["query"] == "买菜")
-                    bridge.writeResponse(SystemActionResponse(id: req.id, ok: true, output: "- [ ] 买菜"))
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(25))
-            }
-        }
-
-        let output = try await bridge.invoke(
-            action: "reminders_list",
-            arguments: ["query": "买菜"],
-            timeout: .seconds(3)
-        )
-        await responder.value
-        #expect(output == "- [ ] 买菜")
-    }
-
     @Test("MessageSegment 与 InlineToken 持久化并自动重映射临时附件路径")
     func inlineTokenPersistenceAndPathRemapping() throws {
         let dir = FileManager.default.temporaryDirectory

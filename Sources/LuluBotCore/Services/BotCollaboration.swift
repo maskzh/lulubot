@@ -57,7 +57,7 @@ public struct BotCollaboration: Sendable {
         )
         task.status = .running
         try store.upsertTask(task)
-        BotStore.postChanged()
+        store.notifyChanged()
         do {
             try await dispatcher.deliver(task: task, to: target)
         } catch {
@@ -66,10 +66,10 @@ public struct BotCollaboration: Sendable {
                 $0.completedAt = Date()
                 $0.errorMessage = error.localizedDescription
             }
-            BotStore.postChanged()
+            store.notifyChanged()
             throw error
         }
-        BotStore.postChanged()
+        store.notifyChanged()
         return "已发给「\(target.name)」。它完成后，结论会作为新消息转交给你。"
     }
 
@@ -106,7 +106,7 @@ public struct BotCollaboration: Sendable {
             try WorkspaceProvisioner.writeCustomInstructions(instructions, for: bot, agent: agent)
         }
         try dispatcher.prepareWorkspace(for: bot)
-        BotStore.postChanged()
+        store.notifyChanged()
         return "已更新：\(bot.name)\(bot.summary.map { " — \($0)" } ?? "")"
     }
 
@@ -229,7 +229,7 @@ public struct BotCollaboration: Sendable {
                 }
             }
         }
-        BotStore.postChanged()
+        store.notifyChanged()
 
         if mode == .interactive {
             return Self.encodeCardJSON([
@@ -278,7 +278,7 @@ public struct BotCollaboration: Sendable {
                 current.status = .dismissed
             }
         }
-        BotStore.postChanged()
+        store.notifyChanged()
         return "用户未在规定时间内响应交互卡片（已超时）。请按你的判断继续。"
     }
 
@@ -306,7 +306,7 @@ public struct BotCollaboration: Sendable {
                 botId: caller.id, botName: caller.name, prompt: "", groupId: groupId, inboxDirPath: "",
                 status: .completed, reply: TaskReply(text: body)
             ))
-            BotStore.postChanged()
+            store.notifyChanged()
             let name = store.loadGroups().first { $0.id == groupId }?.name ?? ""
             return "已作为新发言发到群聊「\(name)」。"
         }
@@ -319,7 +319,7 @@ public struct BotCollaboration: Sendable {
         guard task.status.isPending else { throw Failure.invalid("任务 \(taskId) 已停止") }
         guard !body.isEmpty else { throw Failure.invalid("回复不能为空") }
         guard try store.setReply(toTask: taskId, text: body) else { return Self.alreadyRepliedMessage }
-        BotStore.postChanged()
+        store.notifyChanged()
         if let groupId = task.groupId {
             let name = store.loadGroups().first { $0.id == groupId }?.name ?? ""
             return "已发到群聊「\(name)」，所有成员都能看到。不需要再次调用 reply。"
@@ -337,7 +337,7 @@ public struct BotCollaboration: Sendable {
         guard let taskId else {
             guard !body.isEmpty else { throw Failure.invalid("内容不能为空") }
             try store.upsertTask(DispatchTask.proactiveMessage(for: caller, text: body, label: label))
-            BotStore.postChanged()
+            store.notifyChanged()
             return "已发给用户。"
         }
         guard let task = store.loadTasks().first(where: { $0.id == taskId }) else {
@@ -351,7 +351,7 @@ public struct BotCollaboration: Sendable {
         guard try store.appendPost(toTask: taskId, text: body) else {
             throw Failure.invalid("任务 \(taskId) 已结束（已 reply 或已停止），post 不会再显示")
         }
-        BotStore.postChanged()
+        store.notifyChanged()
         return "已显示给用户。最终 reply 中不要重复已说过的内容。"
     }
 
@@ -366,9 +366,9 @@ public struct BotCollaboration: Sendable {
         )
         task.status = .running
         try store.upsertTask(task)
-        BotStore.postChanged()
+        store.notifyChanged()
         try await dispatcher.deliver(task: task, to: requester)
-        BotStore.postChanged()
+        store.notifyChanged()
     }
 
     /// 同一任务再次调用 reply 时的返回
@@ -382,7 +382,7 @@ public struct BotCollaboration: Sendable {
         guard !trimmed.isEmpty else { throw Failure.invalid("名字不能为空") }
         guard !store.loadBots().contains(where: { $0.name == trimmed }) else { throw Failure.invalid("已存在同名 Bot") }
         let bot = try dispatcher.createBot(name: trimmed, summary: summary, agentId: agentId, instructions: instructions)
-        BotStore.postChanged()
+        store.notifyChanged()
         return "已创建「\(bot.name)」，工作目录 \(bot.workspacePath)"
     }
 
@@ -398,7 +398,7 @@ public struct BotCollaboration: Sendable {
             try WorkspaceProvisioner.writeCustomInstructions(instructions, for: bot, agent: agent)
         }
         try dispatcher.prepareWorkspace(for: bot)
-        BotStore.postChanged()
+        store.notifyChanged()
         return "已更新「\(bot.name)」"
     }
 
@@ -411,7 +411,7 @@ public struct BotCollaboration: Sendable {
         dispatcher.runtime.stop(bot: scheduleSession)
         try? store.removeAgentSessions { $0 == bot.herdrSessionName || $0 == scheduleSession.herdrSessionName }
         try store.deleteBot(id: bot.id)
-        BotStore.postChanged()
+        store.notifyChanged()
         return "已删除「\(bot.name)」（工作目录保留在磁盘上）"
     }
 

@@ -1,0 +1,43 @@
+import Foundation
+import LuluBotCore
+
+// MARK: - lulubot-mcp 与钩子：识别调用方、上报实时过程
+
+extension BotEngine {
+    /// 识别调用方 Bot：优先按 botId（MCP 配置里的 LULUBOT_BOT_ID），否则按工作目录匹配 Bot 工作区
+    /// （agy 的插件是全局的，只能靠启动它的 Agent 所在目录识别）
+    public func resolveCaller(botId: String?, cwds: [String]) -> Bot? {
+        if let botId, let bot = bots.first(where: { $0.id == botId }) { return bot }
+        for cwd in cwds {
+            if let bot = Self.bot(matchingCwd: cwd, in: bots) { return bot }
+        }
+        return nil
+    }
+
+    static func bot(matchingCwd cwd: String, in bots: [Bot]) -> Bot? {
+        let normalized = URL(fileURLWithPath: cwd).standardizedFileURL.resolvingSymlinksInPath().path
+        return bots.first { bot in
+            let workspace = URL(fileURLWithPath: bot.workspacePath).standardizedFileURL.resolvingSymlinksInPath().path
+            return normalized == workspace || normalized.hasPrefix(workspace + "/")
+        }
+    }
+
+    /// Agent 生命周期钩子：记下该终端里 Agent 自己的会话 id（之后按 id 恢复），并推进 Bot 的实时过程活动。
+    /// 没带会话键的视为单聊终端；群会话的过程不展示，也不能覆盖单聊会话的活动
+    public func handleHook(botId: String, sessionKey: String?, payload: Data) {
+        let mainSessionName = bots.first { $0.id == botId }?.herdrSessionName
+        let key = sessionKey ?? mainSessionName ?? ""
+        if !key.isEmpty, let conversationId = AgentHookHandler.conversationId(inputData: payload) {
+            try? store.recordAgentSession(terminal: key, conversationId: conversationId)
+        }
+        let isGroupSession = !key.isEmpty && mainSessionName.map { $0 != key } == true
+        guard !botId.isEmpty, !isGroupSession else { return }
+        let outcome = AgentHookHandler.process(inputData: payload, botId: botId, previous: activityBridge.load(botId: botId))
+        if outcome.shouldClear {
+            activityBridge.clear(botId: botId)
+        } else if let activity = outcome.activity {
+            activityBridge.write(activity)
+        }
+        activityDidChange(botId: botId)
+    }
+}

@@ -59,15 +59,6 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
         let dnc = DistributedNotificationCenter.default()
         dnc.addObserver(
-            forName: Notification.Name(BotStore.changedNotificationName),
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.reloadStore()
-            }
-        }
-        dnc.addObserver(
             forName: Notification.Name(MenuBarIPC.stateNotificationName),
             object: nil,
             queue: .main
