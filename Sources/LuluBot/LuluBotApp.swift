@@ -28,6 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 各 Bot 的独立聊天窗口（双击主窗口头像或从菜单栏点击 Bot 时打开，按 botId 复用）
     private var botPanels: [String: FloatingPanel] = [:]
     private let settingsNav = SettingsNavigationState()
+    /// 协调系统通知点击与 `applicationShouldHandleReopen` 竞态，防止跳转独立窗口时误弹主窗口
+    private var reopenCoordinator = ReopenNotificationCoordinator()
+    private var pendingReopenTask: Task<Void, Never>?
 
     private static let mainPanelAutosaveName = "LuluBotMainPanelFrame"
     private static let settingsWindowAutosaveName = "LuluBotSettingsWindowFrame"
@@ -71,7 +74,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.appState.notifications.clearNotifications(for: botId)
             let prefersStandalone = self.appState.featureSettings.notificationOpensIn == .standaloneWindow
-            if self.appState.target(for: botId) != nil, prefersStandalone || self.botPanels[botId]?.isVisible == true {
+            let opensStandalone = self.appState.target(for: botId) != nil
+                && (prefersStandalone || self.botPanels[botId]?.isVisible == true)
+            let effect = self.reopenCoordinator.handleNotificationClick(
+                opensStandaloneWindow: opensStandalone,
+                now: Date()
+            )
+            if effect.cancelledPendingReopen {
+                self.pendingReopenTask?.cancel()
+                self.pendingReopenTask = nil
+            }
+            if effect.shouldDismissMainWindow {
+                self.chatPanel?.orderOut(nil)
+            }
+            if opensStandalone {
                 self.openWindow(for: botId)
             } else {
                 self.appState.focusConversation(for: botId)
@@ -294,10 +310,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 点程序坞图标且没有可见窗口时打开主窗口
+    /// 当前是否存在任何可见窗口（主窗口、设置窗口或任意 Bot 独立窗口）
+    private var hasAnyVisibleWindow: Bool {
+        if chatPanel?.isVisible == true { return true }
+        if settingsWindow.window?.isVisible == true { return true }
+        return botPanels.values.contains(where: \.isVisible)
+    }
+
+    private func cancelPendingReopen() {
+        reopenCoordinator.cancelPendingReopen()
+        pendingReopenTask?.cancel()
+        pendingReopenTask = nil
+    }
+
+    /// 点程序坞图标且没有可见窗口时打开主窗口；延迟极短窗口以避开点击系统通知触发的同步 reopen 竞态
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { presentChatPanel(captureContext: false, activateKeyboard: true) }
-        return true
+        let decision = reopenCoordinator.handleReopen(
+            hasVisibleWindows: flag || hasAnyVisibleWindow,
+            now: Date()
+        )
+        switch decision {
+        case .ignore:
+            return true
+        case .deferMainWindow(let token, let delay):
+            pendingReopenTask?.cancel()
+            pendingReopenTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, !Task.isCancelled else { return }
+                self.pendingReopenTask = nil
+                if self.reopenCoordinator.completeDeferredReopen(
+                    token: token,
+                    hasVisibleWindows: self.hasAnyVisibleWindow,
+                    now: Date()
+                ) {
+                    self.presentChatPanel(captureContext: false, activateKeyboard: true)
+                }
+            }
+            return true
+        }
     }
 
     /// 打开主窗口或设置时作为常规应用出现在程序坞（鹿鹿不只是菜单栏应用）；Bot 独立窗口是轻量浮窗，不进程序坞
@@ -307,6 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 退出主应用：收起所有窗口并离开程序坞，只留菜单栏
     private func retreatToMenuBar() {
+        cancelPendingReopen()
         chatPanel?.orderOut(nil)
         botPanels.values.forEach { $0.orderOut(nil) }
         settingsWindow.close()
@@ -678,6 +729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentChatPanel(captureContext: Bool, activateKeyboard: Bool) {
+        cancelPendingReopen()
         enterDock()
         let panel = chatPanel ?? makeChatPanel()
         chatPanel = panel
