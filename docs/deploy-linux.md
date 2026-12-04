@@ -57,7 +57,7 @@ journalctl -u lulubot-server -f
 /opt/lulubot/bin/lulubot-server revoke <id|all>
 ```
 
-在 Mac 的 LuluBot：设置 → 通用 →「后台服务」，填入 `地址:端口` 与配对码后点「连接」。令牌保存在钥匙串，之后自动重连；「改回本机」切回 Mac 上的 server。
+在 Mac 的 LuluBot：设置 → 通用 →「运行时与后台服务」，填入 `地址:端口` 与配对码后点「连接」。令牌保存在钥匙串，之后自动重连；「改回本机」切回 Mac 上的 server。
 
 ## 6. 远程模式下的差异
 

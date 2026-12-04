@@ -80,7 +80,7 @@
 1. **进程解耦与崩溃恢复（`herdr-core`）**
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=lulubot`）中，`LuluBot` 主进程崩溃、强杀或升级重编不中断任何终端。
    - 业务编排在常驻进程 `lulubot-server`（`Contents/MacOS/lulubot-server`）中：App 连不上 `server.sock` 时以独立会话拉起它（App 崩溃、强杀不影响任务推进、IM 与定时任务），握手发现构建标识不一致时请旧 server 自行退出（`stopServer`，不动 herdr-core）再拉起新版本；server 输出写入 `~/.lulubot/server.log`。
-   - 远程模式（设置 →「后台服务」填 `地址:端口` 与配对码；地址存 UserDefaults，令牌存钥匙串）：App 不拉起、不替换、不关闭远程 server，「退出 鹿鹿」只断开连接；server 上的文件（图片、附件、头像）经 `RemoteFiles` 按需下载到 `~/Library/Caches/LuluBot/remote/` 后再预览 / 打开，发送前截图与附件先上传到 server 的 `~/.lulubot/uploads/`（每次 server 启动清空，落盘时拷进 inbox）；在终端 / Rex 中 attach 与访达定位工作区不可用。
+   - 远程模式（设置 → 通用 →「运行时与后台服务」填 `地址:端口` 与配对码；地址存 UserDefaults，令牌存钥匙串）：App 不拉起、不替换、不关闭远程 server，「退出 鹿鹿」只断开连接；server 上的文件（图片、附件、头像）经 `RemoteFiles` 按需下载到 `~/Library/Caches/LuluBot/remote/` 后再预览 / 打开，发送前截图与附件先上传到 server 的 `~/.lulubot/uploads/`（每次 server 启动清空，落盘时拷进 inbox）；在终端 / Rex 中 attach 与访达定位工作区不可用。
    - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），server 与 herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）先请 server `shutdown`（停 IM、定时任务并 `hc server stop`）并等它应答，再退出 App。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
    - `BotEngine.start()` 与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - server 是 `~/.lulubot` 的唯一写者：Bot 工具（reply / post / 卡片 / 定时任务 / 子 Agent）与钩子都经 socket 在 server 内执行，写入后经 `BotStore.onChange` 刷新并推给 App；进程间不再用 `DistributedNotificationCenter`（只剩 App 与菜单栏 Helper 之间的界面通道）。Mac 系统能力（日历、提醒事项、备忘录、快捷指令、剪贴板、打开应用）由 server 以 `invoke` 帧转给最近连上的 App 执行，App 不在线时立即报错。

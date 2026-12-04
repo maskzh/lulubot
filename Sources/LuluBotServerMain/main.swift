@@ -23,7 +23,7 @@ case "pair":
     do {
         let code = try auth.createPairingCode()
         print("配对码：\(code)（\(Int(ServerAuth.pairingCodeLifetime / 60)) 分钟内有效，用一次即失效）")
-        print("在 LuluBot 设置 → 通用 →「后台服务」中填入 server 地址与此配对码")
+        print("在 LuluBot 设置 → 通用 →「运行时与后台服务」中填入 server 地址与此配对码")
     } catch {
         fail("生成配对码失败：\(error.localizedDescription)")
     }

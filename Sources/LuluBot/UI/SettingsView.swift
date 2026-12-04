@@ -169,15 +169,7 @@ struct SettingsView: View {
                 }
             }
 
-            Section(L("运行时", "Runtime")) {
-                LabeledContent(
-                    "herdr-core",
-                    value: state.bundledHerdrCoreVersion.map { L("内置 v\($0)", "Bundled v\($0)") }
-                        ?? (state.isHerdrAvailable ? L("本机安装", "Installed") : L("本地单次执行", "Local"))
-                )
-            }
-
-            RemoteServerSection(state: state)
+            RuntimeServerSection(state: state)
 
             Section {
                 ForEach(SystemPermission.allCases) { permission in
@@ -286,8 +278,8 @@ struct SettingsView: View {
     }
 }
 
-/// 连接本机 server 或远程 server（Linux 上 `lulubot-server --listen` 启动，`lulubot-server pair` 生成配对码）
-private struct RemoteServerSection: View {
+/// 运行时与后台服务：herdr-core 版本，连接本机 server 或远程 server（Linux 上 `lulubot-server --listen` 启动，`lulubot-server pair` 生成配对码）
+private struct RuntimeServerSection: View {
     @Bindable var state: AppState
     @State private var address = RemoteServerSettings.address ?? ""
     @State private var pairingCode = ""
@@ -298,7 +290,12 @@ private struct RemoteServerSection: View {
 
     var body: some View {
         Section {
-            LabeledContent(L("当前", "Current")) {
+            LabeledContent(
+                "herdr-core",
+                value: state.bundledHerdrCoreVersion.map { L("内置 v\($0)", "Bundled v\($0)") }
+                    ?? (state.isHerdrAvailable ? L("本机安装", "Installed") : L("本地单次执行", "Local"))
+            )
+            LabeledContent(L("后台服务", "Server")) {
                 Text(statusText)
                     .foregroundStyle(state.remoteConnected == false ? .red : .secondary)
             }
@@ -319,7 +316,7 @@ private struct RemoteServerSection: View {
                 .disabled(!isValidAddress)
             }
         } header: {
-            Text(L("后台服务", "Server"))
+            Text(L("运行时与后台服务", "Runtime & Server"))
         } footer: {
             Text(L("在服务器上运行 lulubot-server pair 获取配对码。远程模式下文件预览会先下载到本机。", "Run lulubot-server pair on the server to get a pairing code. Files are downloaded before preview in remote mode."))
         }
