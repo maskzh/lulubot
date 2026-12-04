@@ -39,7 +39,7 @@ final class AppState {
     private(set) var isRemote = false
     /// 远程连接状态：nil 为连接中或本机模式，true 已连上，false 已断开
     private(set) var remoteConnected: Bool?
-    /// 远程握手被拒的原因（令牌失效、配对码错误等）
+    /// 远程握手被拒的原因（如协议版本不一致）
     var remoteRejection: String?
     /// 只读访问本机数据（发现技能等）；写入一律经 server
     let store = BotStore()
@@ -297,28 +297,23 @@ final class AppState {
         client: EngineClient? = nil,
         captureService: ContextCaptureService = ContextCaptureService()
     ) {
-        self.client = client ?? Self.makeClient(pairingCode: nil)
+        self.client = client ?? Self.makeClient()
         self.captureService = captureService
         selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
         attach(self.client)
     }
 
-    /// 按连接设置创建客户端：设置了远程地址时连远程 server（凭令牌，首次凭配对码），否则连本机
-    private static func makeClient(pairingCode: String?) -> EngineClient {
-        guard let address = RemoteServerSettings.address, let endpoint = RemoteServerSettings.endpoint else { return EngineClient() }
-        let credential: Credential? = pairingCode.map { .pairing(code: $0, deviceName: Host.current().localizedName ?? "Mac") }
-            ?? RemoteServerSettings.token(for: address).map { .token($0) }
-        return EngineClient(endpoint: endpoint, kind: .app, credential: credential)
+    /// 按连接设置创建客户端：设置了远程地址时连远程 server，否则连本机
+    private static func makeClient() -> EngineClient {
+        guard let endpoint = RemoteServerSettings.endpoint else { return EngineClient() }
+        return EngineClient(endpoint: endpoint, kind: .app)
     }
 
-    /// 切换连接目标：address 为 nil 时回到本机 server；首次连远程需配对码
-    func switchServer(address: String?, pairingCode: String?) {
-        if let address, RemoteServerSettings.address != address {
-            RemoteServerSettings.setToken(nil, for: address)
-        }
+    /// 切换连接目标：address 为 nil 时回到本机 server
+    func switchServer(address: String?) {
         RemoteServerSettings.address = address
         client.stop()
-        client = Self.makeClient(pairingCode: pairingCode)
+        client = Self.makeClient()
         hasLoadedSnapshot = false
         attach(client)
     }
@@ -328,9 +323,6 @@ final class AppState {
         remoteConnected = nil
         remoteRejection = nil
         RemoteFiles.shared.reset(client: isRemote ? client : nil)
-        if let address = RemoteServerSettings.address, isRemote {
-            client.onTokenIssued = { RemoteServerSettings.setToken($0, for: address) }
-        }
         client.onRejected = { [weak self] reason in
             self?.remoteRejection = reason
             self?.remoteConnected = false

@@ -8,12 +8,6 @@ public enum ClientKind: String, Codable, Sendable {
     case tool
 }
 
-/// 远程客户端握手时的凭据：首次用配对码换令牌，之后凭令牌连接（本机 unix socket 不需要）
-public enum Credential: Codable, Sendable {
-    case token(String)
-    case pairing(code: String, deviceName: String)
-}
-
 /// 事件流位置：epoch 标识 server 进程（重启即变），seq 为该进程内递增的事件序号
 public struct EventCursor: Codable, Equatable, Sendable {
     public let epoch: String
@@ -41,8 +35,8 @@ public struct MCPSession: Codable, Sendable {
 
 /// 客户端向 lulubot-server 发起的操作（一一对应 `BotEngine` 的公开方法）
 public enum EngineRequest: Codable, Sendable {
-    /// 握手：交换协议版本与构建标识，客户端据此决定是否替换旧版本 server；远程连接须带凭据
-    case hello(protocolVersion: Int, build: String, client: ClientKind, credential: Credential?)
+    /// 握手：交换协议版本与构建标识，客户端据此决定是否替换旧版本 server
+    case hello(protocolVersion: Int, build: String, client: ClientKind)
     /// 拉全量快照并开始订阅事件
     case snapshot
     /// 断线重连后从该位置补发错过的事件并继续订阅；补不上时应答失败，客户端改拉快照
@@ -110,8 +104,7 @@ public enum EngineRequest: Codable, Sendable {
 /// lulubot-server 对请求的应答
 public enum EngineReply: Codable, Sendable {
     case ok
-    /// issuedToken：用配对码握手成功时新发的令牌，客户端需保存
-    case hello(protocolVersion: Int, build: String, issuedToken: String?)
+    case hello(protocolVersion: Int, build: String)
     case snapshot(EngineSnapshot, cursor: EventCursor)
     case fileChunk(Data, totalSize: Int)
     case bot(Bot)

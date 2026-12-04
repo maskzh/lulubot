@@ -16,7 +16,7 @@ public enum EngineEndpoint: Codable, Equatable, Sendable {
     /// 单帧 JSON 的上限（快照、附件分块都在其内）
     package static let maxFrameSize = 64 << 20
 
-    /// 是否为远程连接（需要配对鉴权，文件经 `files.*` 存取）
+    /// 是否为远程连接（文件经 `readFile` / `uploadFile` 存取）
     public var isRemote: Bool {
         if case .webSocket = self { return true }
         return false

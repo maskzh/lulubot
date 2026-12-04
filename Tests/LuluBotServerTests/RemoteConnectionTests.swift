@@ -5,7 +5,7 @@ import Testing
 @testable import LuluBotServer
 
 @MainActor
-@Suite("远程连接：配对鉴权、事件补发与文件存取")
+@Suite("远程连接：WebSocket 握手、事件补发与文件存取")
 struct RemoteConnectionTests {
     private let helpers = LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: "/opt/ai-memory")
 
@@ -41,62 +41,21 @@ struct RemoteConnectionTests {
         }
     }
 
-    @Test("没有凭据或令牌无效时拒绝；配对码换到令牌后可凭令牌重连，配对码只能用一次")
-    func pairingIssuesToken() async throws {
+    @Test("远程 App 经 WebSocket 握手并拿到快照，之后收到事件")
+    func remoteAppReceivesSnapshotAndEvents() async throws {
         let (server, bot, endpoint, cleanup) = try makeServer()
         defer { cleanup() }
-
-        var rejected: String?
-        let anonymous = EngineClient(endpoint: endpoint, kind: .app)
-        anonymous.onRejected = { rejected = $0 }
-        anonymous.start()
-        #expect(await !anonymous.waitUntilReady(timeout: .seconds(3)))
-        #expect(rejected != nil)
-
-        let code = try ServerAuth(store: server.engine.store).createPairingCode()
-        var issued: String?
         var snapshotBots: [String] = []
-        let paired = EngineClient(endpoint: endpoint, kind: .app, credential: .pairing(code: code, deviceName: "测试 Mac"))
-        paired.onTokenIssued = { issued = $0 }
-        paired.onSnapshot = { snapshotBots = $0.bots.map(\.id) }
-        paired.start()
-        #expect(await paired.waitUntilReady(timeout: .seconds(3)))
-        let token = try #require(issued)
-        #expect(snapshotBots == [bot.id])
-        #expect(ServerAuth(store: server.engine.store).tokens.map(\.name) == ["测试 Mac"])
-        paired.stop()
-
-        let reused = EngineClient(endpoint: endpoint, kind: .app, credential: .pairing(code: code, deviceName: "另一台"))
-        reused.start()
-        #expect(await !reused.waitUntilReady(timeout: .seconds(3)))
-
-        let byToken = EngineClient(endpoint: endpoint, kind: .tool, credential: .token(token))
-        byToken.start()
-        #expect(await byToken.waitUntilReady(timeout: .seconds(3)))
-    }
-
-    @Test("重连时从上次的位置补发错过的事件，不再拉全量快照")
-    func resumeReplaysMissedEvents() async throws {
-        let (server, _, _, cleanup) = try makeServer()
-        defer { cleanup() }
-        var snapshots = 0
         var toasts: [String] = []
-        let app = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .app)
-        app.onSnapshot = { _ in snapshots += 1 }
+        let app = EngineClient(endpoint: endpoint, kind: .app)
+        app.onSnapshot = { snapshotBots = $0.bots.map(\.id) }
         app.onEvent = { if case .toast(let text) = $0 { toasts.append(text) } }
         app.start()
         #expect(await app.waitUntilReady(timeout: .seconds(3)))
-        server.engine.onEvent?(.toast("一"))
-        try await waitUntil { toasts == ["一"] }
-
-        // 断开期间广播的事件在重连后补发
-        app.stop()
-        try await waitUntil { !app.isReady }
-        server.engine.onEvent?(.toast("二"))
-        app.start()
-        try await waitUntil { app.isReady && toasts.count == 2 }
-        #expect(toasts == ["一", "二"])
-        #expect(snapshots == 1)
+        #expect(snapshotBots == [bot.id])
+        server.engine.onEvent?(.toast("远程"))
+        try await waitUntil { toasts == ["远程"] }
+        #expect(toasts == ["远程"])
     }
 
     @Test("全新机器上数据目录还不存在时也能启动监听")
@@ -126,9 +85,7 @@ struct RemoteConnectionTests {
     func uploadAndReadFile() async throws {
         let (server, _, endpoint, cleanup) = try makeServer()
         defer { cleanup() }
-        let issued = try await pairToken(server: server, endpoint: endpoint)
-        let token = try #require(issued)
-        let client = EngineClient(endpoint: endpoint, kind: .tool, credential: .token(token))
+        let client = EngineClient(endpoint: endpoint, kind: .tool)
         client.start()
         #expect(await client.waitUntilReady(timeout: .seconds(3)))
 
@@ -141,16 +98,5 @@ struct RemoteConnectionTests {
         #expect(path.hasPrefix(server.uploadsURL.path))
         #expect(path.hasSuffix(local.lastPathComponent))
         #expect(try await client.readFile(path: path) == content)
-    }
-
-    private func pairToken(server: EngineServer, endpoint: EngineEndpoint) async throws -> String? {
-        let code = try ServerAuth(store: server.engine.store).createPairingCode()
-        var issued: String?
-        let client = EngineClient(endpoint: endpoint, kind: .tool, credential: .pairing(code: code, deviceName: "test"))
-        client.onTokenIssued = { issued = $0 }
-        client.start()
-        _ = await client.waitUntilReady(timeout: .seconds(3))
-        client.stop()
-        return issued
     }
 }

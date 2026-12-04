@@ -278,15 +278,10 @@ struct SettingsView: View {
     }
 }
 
-/// 运行时与后台服务：herdr-core 版本，连接本机 server 或远程 server（Linux 上 `lulubot-server --listen` 启动，`lulubot-server pair` 生成配对码）
+/// 运行时与后台服务：herdr-core 版本；后台服务地址留空连本机 server，填 `地址:端口` 回车连远程 server（Linux 上 `lulubot-server --listen` 启动）
 private struct RuntimeServerSection: View {
     @Bindable var state: AppState
     @State private var address = RemoteServerSettings.address ?? ""
-    @State private var pairingCode = ""
-
-    private var isValidAddress: Bool {
-        EngineEndpoint.webSocket(parsing: address, defaultPort: EngineProtocol.defaultPort) != nil
-    }
 
     var body: some View {
         Section {
@@ -295,41 +290,38 @@ private struct RuntimeServerSection: View {
                 value: state.bundledHerdrCoreVersion.map { L("内置 v\($0)", "Bundled v\($0)") }
                     ?? (state.isHerdrAvailable ? L("本机安装", "Installed") : L("本地单次执行", "Local"))
             )
-            LabeledContent(L("后台服务", "Server")) {
-                Text(statusText)
-                    .foregroundStyle(state.remoteConnected == false ? .red : .secondary)
-            }
-            TextField(L("远程地址", "Remote Address"), text: $address, prompt: Text(verbatim: "100.64.0.1:\(EngineProtocol.defaultPort)"))
-            TextField(L("配对码", "Pairing Code"), text: $pairingCode, prompt: Text(L("首次连接或令牌失效时填写", "Needed for first connection")))
-            HStack {
-                Spacer()
-                if state.isRemote {
-                    Button(L("改回本机", "Use This Mac")) {
-                        state.switchServer(address: nil, pairingCode: nil)
-                    }
+            TextField(L("后台服务", "Server"), text: $address, prompt: Text(L("本机", "This Mac")))
+                .onSubmit(apply)
+            if state.isRemote {
+                LabeledContent(L("状态", "Status")) {
+                    Text(statusText)
+                        .foregroundStyle(state.remoteConnected == false ? .red : .secondary)
                 }
-                Button(L("连接", "Connect")) {
-                    let code = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
-                    state.switchServer(address: address.trimmingCharacters(in: .whitespacesAndNewlines), pairingCode: code.isEmpty ? nil : code)
-                    pairingCode = ""
-                }
-                .disabled(!isValidAddress)
             }
         } header: {
             Text(L("运行时与后台服务", "Runtime & Server"))
         } footer: {
-            Text(L("在服务器上运行 lulubot-server pair 获取配对码。远程模式下文件预览会先下载到本机。", "Run lulubot-server pair on the server to get a pairing code. Files are downloaded before preview in remote mode."))
+            Text(L("留空使用本机；填写远程 server 的 地址:端口 后回车连接。远程连接不做鉴权，服务器只应监听 Tailscale 等私网地址。", "Leave empty to use this Mac; enter a remote server's host:port and press Return. Remote connections are not authenticated; only listen on a private address such as Tailscale."))
         }
     }
 
+    /// 回车生效：留空回到本机，地址无效时不切换
+    private func apply() {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if state.isRemote { state.switchServer(address: nil) }
+            return
+        }
+        guard EngineEndpoint.webSocket(parsing: trimmed, defaultPort: EngineProtocol.defaultPort) != nil else { return }
+        state.switchServer(address: trimmed)
+    }
+
     private var statusText: String {
-        guard state.isRemote else { return L("本机", "This Mac") }
-        let address = RemoteServerSettings.address ?? ""
-        if let reason = state.remoteRejection { return L("\(address) 拒绝连接：\(reason)", "\(address) refused: \(reason)") }
+        if let reason = state.remoteRejection { return L("被拒绝：\(reason)", "Refused: \(reason)") }
         switch state.remoteConnected {
-        case true?: return L("已连接 \(address)", "Connected to \(address)")
-        case false?: return L("与 \(address) 的连接已断开，正在重连", "Disconnected from \(address), reconnecting")
-        case nil: return L("正在连接 \(address)", "Connecting to \(address)")
+        case true?: return L("已连接", "Connected")
+        case false?: return L("连接已断开，正在重连", "Disconnected, reconnecting")
+        case nil: return L("正在连接", "Connecting")
         }
     }
 }

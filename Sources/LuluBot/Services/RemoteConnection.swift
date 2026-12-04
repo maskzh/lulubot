@@ -2,15 +2,12 @@ import AppKit
 import Foundation
 import LuluBotCore
 import LuluBotKit
-import Security
 import Synchronization
 
-/// 远程 server 的连接设置：地址存 UserDefaults，令牌存钥匙串；没有地址即连本机 server
+/// 远程 server 的连接设置：地址存 UserDefaults，没有地址即连本机 server
 enum RemoteServerSettings {
-    /// 远程 server 地址（ws://host:port）的 UserDefaults 键
+    /// 远程 server 地址（host:port）的 UserDefaults 键
     static let addressDefaultsKey = "remoteServerAddress"
-    /// 钥匙串中保存令牌的服务名
-    private static let keychainService = "com.maskzh.LuluBot.remote-token"
 
     static var address: String? {
         get { UserDefaults.standard.string(forKey: addressDefaultsKey).flatMap { $0.isEmpty ? nil : $0 } }
@@ -19,26 +16,6 @@ enum RemoteServerSettings {
 
     static var endpoint: EngineEndpoint? {
         address.flatMap { EngineEndpoint.webSocket(parsing: $0, defaultPort: EngineProtocol.defaultPort) }
-    }
-
-    static func token(for address: String) -> String? {
-        var query = baseQuery(address)
-        query[kSecReturnData as String] = true
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    static func setToken(_ token: String?, for address: String) {
-        SecItemDelete(baseQuery(address) as CFDictionary)
-        guard let token else { return }
-        var item = baseQuery(address)
-        item[kSecValueData as String] = Data(token.utf8)
-        SecItemAdd(item as CFDictionary, nil)
-    }
-
-    private static func baseQuery(_ address: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService, kSecAttrAccount as String: address]
     }
 }
 

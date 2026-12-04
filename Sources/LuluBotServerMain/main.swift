@@ -5,9 +5,7 @@ import LuluBotServer
 
 // lulubot-server：常驻后台，托管 BotEngine 并在 ~/.lulubot/server.sock 上服务各客户端
 //   lulubot-server [--listen 地址:端口]   启动（--listen 时同时接受远程 App 的 WebSocket 连接）
-//   lulubot-server pair                  生成远程配对码
-//   lulubot-server tokens                列出已配对设备
-//   lulubot-server revoke <id|all>       吊销已配对设备
+// --listen 不鉴权，只绑定私网（如 Tailscale）地址
 setvbuf(stdout, nil, _IOLBF, 0)
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -17,34 +15,8 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-let auth = ServerAuth(store: BotStore())
-switch arguments.first {
-case "pair":
-    do {
-        let code = try auth.createPairingCode()
-        print("配对码：\(code)（\(Int(ServerAuth.pairingCodeLifetime / 60)) 分钟内有效，用一次即失效）")
-        print("在 LuluBot 设置 → 通用 →「运行时与后台服务」中填入 server 地址与此配对码")
-    } catch {
-        fail("生成配对码失败：\(error.localizedDescription)")
-    }
-    exit(0)
-case "tokens":
-    let formatter = ISO8601DateFormatter()
-    for token in auth.tokens { print("\(token.id)  \(token.name)  \(formatter.string(from: token.createdAt))") }
-    if auth.tokens.isEmpty { print("暂无已配对设备") }
-    exit(0)
-case "revoke":
-    guard arguments.count > 1 else { fail("用法：lulubot-server revoke <id|all>") }
-    do {
-        print("已吊销 \(try auth.revoke(id: arguments[1])) 个设备")
-    } catch {
-        fail("吊销失败：\(error.localizedDescription)")
-    }
-    exit(0)
-case nil, "--listen":
-    break
-default:
-    fail("用法：lulubot-server [--listen 地址:端口] | pair | tokens | revoke <id|all>")
+guard arguments.isEmpty || arguments.first == "--listen" else {
+    fail("用法：lulubot-server [--listen 地址:端口]")
 }
 
 var listenAddress: (host: String, port: Int)?

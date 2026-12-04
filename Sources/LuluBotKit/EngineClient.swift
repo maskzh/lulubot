@@ -4,7 +4,7 @@ import LuluBotCore
 /// lulubot-server 的客户端：连接、握手、发请求，断线自动重连。
 /// App 类客户端拉快照、收事件并执行 Mac 系统能力；连本机时（带 serverURL）还负责拉起 / 替换 server。
 /// 工具类客户端（lulubot-mcp、钩子、CLI）不拉起也不替换 server，握手被拒即停止。
-/// 远程连接（WebSocket）凭配对码 / 令牌握手，被拒即停止，不拉起也不替换 server
+/// 远程连接（WebSocket）不拉起也不替换 server，握手被拒即停止
 @MainActor
 public final class EngineClient {
     public enum ClientError: LocalizedError {
@@ -29,17 +29,13 @@ public final class EngineClient {
     public let endpoint: EngineEndpoint
     private let serverURL: URL?
     private let kind: ClientKind
-    /// 远程握手凭据：配对成功后自动换成新发的令牌
-    public var credential: Credential?
 
     /// 每次重连后拿不到补发时的全量状态
     public var onSnapshot: ((EngineSnapshot) -> Void)?
     public var onEvent: ((EngineEvent) -> Void)?
     /// 执行 server 转来的 Mac 系统能力调用（仅 App）
     public var onInvoke: ((SystemActionRequest) async -> SystemActionResponse)?
-    /// 远程配对成功、server 发来新令牌（调用方需持久化）
-    public var onTokenIssued: ((String) -> Void)?
-    /// 握手被拒（令牌失效、配对码错误、协议版本不一致等），之后不再重连
+    /// 握手被拒（如协议版本不一致），之后不再重连
     public var onRejected: ((String) -> Void)?
     /// 连接状态变化（握手完成为 true，断开为 false）
     public var onConnectionChange: ((Bool) -> Void)?
@@ -67,14 +63,12 @@ public final class EngineClient {
     public init(
         endpoint: EngineEndpoint = .unix(path: EngineProtocol.socketURL().path),
         serverURL: URL? = EngineProtocol.bundledServerURL(),
-        kind: ClientKind = .app,
-        credential: Credential? = nil
+        kind: ClientKind = .app
     ) {
         self.endpoint = endpoint
         // 远程 server 由远端自己管理，不拉起也不替换
         self.serverURL = endpoint.isRemote ? nil : serverURL
         self.kind = kind
-        self.credential = credential
     }
 
     public convenience init(socketURL: URL, serverURL: URL?, kind: ClientKind = .app) {
@@ -200,8 +194,7 @@ public final class EngineClient {
 
     /// 握手与控制帧固定用 id 0，普通请求从 1 开始
     private func handshake() {
-        let credential = endpoint.isRemote ? credential : nil
-        connection?.send(ClientFrame(id: 0, request: .hello(protocolVersion: EngineProtocol.version, build: expectedBuild, client: kind, credential: credential)))
+        connection?.send(ClientFrame(id: 0, request: .hello(protocolVersion: EngineProtocol.version, build: expectedBuild, client: kind)))
     }
 
     private var expectedBuild: String {
@@ -219,14 +212,10 @@ public final class EngineClient {
                     ?? SystemActionResponse(id: request.id, ok: false, output: "该客户端不提供 Mac 系统能力")
                 _ = try? await self.request(.macResult(response))
             }
-        case .reply(0, .hello(_, let build, let issuedToken)):
+        case .reply(0, .hello(_, let build)):
             if build != expectedBuild, serverURL != nil, !hasReplacedServer {
                 replaceServer()
                 return
-            }
-            if let issuedToken {
-                credential = .token(issuedToken)
-                onTokenIssued?(issuedToken)
             }
             Task { await self.finishHandshake() }
         case .reply(0, .failure(let message)):

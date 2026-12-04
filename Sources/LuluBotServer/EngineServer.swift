@@ -27,7 +27,6 @@ public final class EngineServer {
     /// 远程 WebSocket 监听地址（nil 时只监听本机 unix socket）
     private let listenAddress: (host: String, port: Int)?
     private let build: String
-    private let auth: ServerAuth
     private var listeners: [Channel] = []
     private var clients: [ObjectIdentifier: FrameConnection] = [:]
     /// 已握手客户端的类型
@@ -45,7 +44,6 @@ public final class EngineServer {
         self.socketURL = socketURL
         self.build = build
         self.listenAddress = listenAddress
-        auth = ServerAuth(store: engine.store)
     }
 
     /// 实际监听的 WebSocket 端口（监听 0 号端口时由系统分配）
@@ -109,15 +107,15 @@ public final class EngineServer {
     private func handle(_ frame: ClientFrame, from client: FrameConnection) {
         let key = ObjectIdentifier(client)
         // 握手、快照与补发在主线程上同步处理：订阅与快照之间不会漏掉或多出事件
-        if case .hello(let version, _, let kind, let credential) = frame.request {
-            let reply = hello(version: version, kind: kind, credential: credential, from: client)
+        if case .hello(let version, _, let kind) = frame.request {
+            let reply = hello(version: version, kind: kind, from: client)
             client.send(ServerFrame.reply(id: frame.id, reply))
             if case .failure = reply, client.isRemote { client.close() }
             return
         }
-        // 远程连接须先握手成功
+        // 远程连接须先握手（校验协议版本）
         guard clientKinds[key] != nil || !client.isRemote else {
-            client.send(ServerFrame.reply(id: frame.id, .failure("未通过鉴权")))
+            client.send(ServerFrame.reply(id: frame.id, .failure("未握手")))
             client.close()
             return
         }
@@ -231,22 +229,10 @@ public final class EngineServer {
         }
     }
 
-    /// 校验版本与凭据，登记客户端；本机 unix socket 不需要凭据
-    private func hello(version: Int, kind: ClientKind, credential: Credential?, from client: FrameConnection) -> EngineReply {
+    /// 校验协议版本并登记客户端（远程连接不鉴权，只应监听私网地址）
+    private func hello(version: Int, kind: ClientKind, from client: FrameConnection) -> EngineReply {
         guard version == EngineProtocol.version else {
             return .failure("协议版本不一致：server \(EngineProtocol.version)，客户端 \(version)")
-        }
-        var issuedToken: String?
-        if client.isRemote {
-            switch credential {
-            case .token(let token) where auth.isValid(token: token):
-                break
-            case .pairing(let code, let deviceName):
-                guard let token = auth.redeem(code: code, deviceName: deviceName) else { return .failure("配对码错误或已过期") }
-                issuedToken = token
-            default:
-                return .failure("令牌无效或已吊销，请重新配对")
-            }
         }
         let key = ObjectIdentifier(client)
         clientKinds[key] = kind
@@ -254,7 +240,7 @@ public final class EngineServer {
             macProviders.removeAll { $0 == key }
             macProviders.append(key)
         }
-        return .hello(protocolVersion: EngineProtocol.version, build: build, issuedToken: issuedToken)
+        return .hello(protocolVersion: EngineProtocol.version, build: build)
     }
 
     /// 读 server 上文件的一段

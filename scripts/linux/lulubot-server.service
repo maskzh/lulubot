@@ -1,6 +1,6 @@
 # lulubot-server 的 systemd 服务示例：复制到 /etc/systemd/system/ 后
 #   systemctl daemon-reload && systemctl enable --now lulubot-server
-# --listen 只绑定内网 / Tailscale 地址，不要暴露到公网
+# --listen 不鉴权：只绑定内网 / Tailscale 地址，绝不能暴露到公网
 [Unit]
 Description=LuluBot server
 After=network-online.target tailscaled.service

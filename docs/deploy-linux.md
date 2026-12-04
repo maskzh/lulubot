@@ -45,19 +45,15 @@ systemctl daemon-reload && systemctl enable --now lulubot-server
 journalctl -u lulubot-server -f
 ```
 
-- `--listen` 只绑定私网地址（推荐 Tailscale，流量已加密）；server 不实现 TLS，暴露到公网须由反向代理加 TLS。
+- `--listen` 只绑定私网地址（推荐 Tailscale，流量已加密）；远程连接不鉴权、不加密，绝不能暴露到公网。
 - `KillMode=process`：重启 server 不影响 herdr-core 中运行的 Bot。
 - 数据目录为该用户的 `~/.lulubot`（可用 `LULUBOT_HOME` 改到别处）。
 
-## 5. 配对
+## 5. 连接
 
-```sh
-/opt/lulubot/bin/lulubot-server pair      # 生成 8 位配对码，10 分钟内有效，用一次即失效
-/opt/lulubot/bin/lulubot-server tokens    # 已配对设备
-/opt/lulubot/bin/lulubot-server revoke <id|all>
-```
+在 Mac 的 LuluBot：设置 → 通用 →「运行时与后台服务」，在「后台服务」填入 `地址:端口` 后回车连接，之后自动重连；清空后回车切回 Mac 上的 server。
 
-在 Mac 的 LuluBot：设置 → 通用 →「运行时与后台服务」，填入 `地址:端口` 与配对码后点「连接」。令牌保存在钥匙串，之后自动重连；「改回本机」切回 Mac 上的 server。
+远程连接不做鉴权：能访问到监听地址的设备都能连上并操作 Bot，因此 `--listen` 只能绑定 Tailscale 等仅自己可达的私网地址。
 
 ## 6. 远程模式下的差异
 
