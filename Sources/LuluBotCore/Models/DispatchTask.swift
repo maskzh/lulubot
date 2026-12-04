@@ -108,8 +108,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var reply: TaskReply?
     /// Agent 通过带 task_id 的 post 发来的过程说明（显示为普通回复，不结束任务、不通知、不转交）
     public var postReplies: [TaskReply]
-    /// Agent 用不带 task_id 的 post 主动发的消息（如定时任务结果）：没有用户消息，正文就是 reply
-    public var isProactive: Bool
+    /// 主动推送消息的来源或定时任务名称：非 nil 表示不带 task_id 的主动消息（空字符串表示无自定义标签），nil 表示普通任务
+    public var label: String?
     /// 是否为系统事件触发的任务（如 A2UI 交互卡片回调），在对话流中渲染为居中弱化系统消息而非用户气泡
     public var isSystemEvent: Bool
     /// 任务过程中的动作记录（App 在任务进行中按 Agent 实时动作追加）
@@ -122,7 +122,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, imSource, groupId, inboxDirPath, createdAt, completedAt
-        case status, followUps, reply, postReplies, isProactive, isSystemEvent, steps, awaitTurnAfter, replyReminded, errorMessage
+        case status, followUps, reply, postReplies, label, isSystemEvent, steps, awaitTurnAfter, replyReminded, errorMessage
     }
 
     public init(
@@ -143,7 +143,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         followUps: [TaskFollowUp] = [],
         reply: TaskReply? = nil,
         postReplies: [TaskReply] = [],
-        isProactive: Bool = false,
+        label: String? = nil,
         isSystemEvent: Bool = false,
         steps: [TaskStep] = [],
         awaitTurnAfter: Int? = nil,
@@ -167,7 +167,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.followUps = followUps
         self.reply = reply
         self.postReplies = postReplies
-        self.isProactive = isProactive
+        self.label = label
         self.isSystemEvent = isSystemEvent
         self.steps = steps
         self.awaitTurnAfter = awaitTurnAfter
@@ -197,6 +197,9 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         return remaining > 0 ? .settling(remaining) : .ended
     }
 
+    /// 是否为 Bot 主动推送消息（由单一持久化字段 label 是否非 nil 判定）
+    public var isProactive: Bool { label != nil }
+
     /// 聊天气泡中展示的用户消息
     public var userFacingPrompt: String {
         displayPrompt ?? prompt
@@ -222,8 +225,9 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
 
     /// 构造一条 Bot 主动消息记录：没有用户消息与 inbox 目录，以「已有回复的进行中任务」写入，
     /// 由 App 按最终 reply 的逻辑立即完成并通知
-    public static func proactiveMessage(for bot: Bot, text: String, at date: Date = Date()) -> DispatchTask {
-        DispatchTask(
+    public static func proactiveMessage(for bot: Bot, text: String, label: String? = nil, at date: Date = Date()) -> DispatchTask {
+        let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return DispatchTask(
             id: "post-\(makeTaskId())",
             botId: bot.id,
             botName: bot.name,
@@ -232,7 +236,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
             createdAt: date,
             status: .running,
             reply: TaskReply(text: text, createdAt: date),
-            isProactive: true
+            label: trimmed.isEmpty ? "" : trimmed
         )
     }
 
@@ -293,7 +297,7 @@ extension DispatchTask {
             reply: try c.decodeIfPresent(TaskReply.self, forKey: .reply)
                 ?? legacy.decodeIfPresent([TaskReply].self, forKey: .replies)?.first,
             postReplies: try c.decodeIfPresent([TaskReply].self, forKey: .postReplies) ?? [],
-            isProactive: try c.decodeIfPresent(Bool.self, forKey: .isProactive) ?? false,
+            label: try c.decodeIfPresent(String.self, forKey: .label),
             isSystemEvent: try c.decodeIfPresent(Bool.self, forKey: .isSystemEvent) ?? false,
             steps: try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? [],
             awaitTurnAfter: try c.decodeIfPresent(Int.self, forKey: .awaitTurnAfter),

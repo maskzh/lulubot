@@ -106,6 +106,51 @@ struct TranscriptTimelineTests {
         }
     }
 
+    @Test("DispatchTask.proactiveMessage 以单一 label 字段标记主动推送并支持往返编解码")
+    func proactiveLabelFactoryAndCodable() throws {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let bot = Bot(id: "b1", name: "Bot", agentId: "p", workspacePath: "/tmp/b")
+
+        let labeled = DispatchTask.proactiveMessage(for: bot, text: "收到 2 条新消息", label: "  飞书轮询  ", at: base)
+        #expect(labeled.isProactive == true)
+        #expect(labeled.label == "飞书轮询")
+
+        let blankLabel = DispatchTask.proactiveMessage(for: bot, text: "提醒", label: "   ", at: base)
+        #expect(blankLabel.isProactive == true)
+        #expect(blankLabel.label == "")
+
+        let defaultLabel = DispatchTask.proactiveMessage(for: bot, text: "早报", at: base)
+        #expect(defaultLabel.isProactive == true)
+        #expect(defaultLabel.label == "")
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        // 编码只写 label，不写 isProactive；往返编解码保持一致
+        let encoded = try encoder.encode(labeled)
+        let jsonObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(jsonObject["label"] as? String == "飞书轮询")
+        #expect(jsonObject["isProactive"] == nil)
+        let roundTripped = try decoder.decode(DispatchTask.self, from: encoded)
+        #expect(roundTripped == labeled)
+        #expect(roundTripped.label == "飞书轮询")
+        #expect(roundTripped.isProactive == true)
+
+        // 空字符串 label 往返编解码仍保持主动推送语义
+        let emptyEncoded = try encoder.encode(defaultLabel)
+        let emptyRoundTripped = try decoder.decode(DispatchTask.self, from: emptyEncoded)
+        #expect(emptyRoundTripped.label == "")
+        #expect(emptyRoundTripped.isProactive == true)
+
+        // 普通任务缺省 label 解码为 nil
+        let normal = DispatchTask(botId: "b1", botName: "Bot", prompt: "你好", inboxDirPath: "/tmp/in", createdAt: base)
+        let normalRoundTripped = try decoder.decode(DispatchTask.self, from: try encoder.encode(normal))
+        #expect(normalRoundTripped.label == nil)
+        #expect(normalRoundTripped.isProactive == false)
+    }
+
     @Test("ImagePixelSize.fitSize：小图不放大，大图按宽高比严格收敛在边界内")
     func imageFitSizeContract() {
         // 小图（200×100 px @2x = 100×50 pt）：保持 100×50，不拉伸到 360×260
@@ -203,7 +248,7 @@ struct TranscriptTimelineTests {
             inboxDirPath: "/tmp",
             createdAt: base.addingTimeInterval(500),
             status: .completed,
-            isProactive: true
+            label: ""
         )
         proactive.reply = TaskReply(text: "定时播报", createdAt: base.addingTimeInterval(500))
         let noReply = DispatchTask(

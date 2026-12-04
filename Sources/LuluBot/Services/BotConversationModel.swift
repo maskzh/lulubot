@@ -59,6 +59,18 @@ private struct PreparedTranscriptItem: Identifiable, Equatable {
 
 /// 扁平化的单行列表渲染项：将长回复按顶层 Markdown 块拆分为细粒度 List 行，避免滚入长回复时单帧实例化整棵子树
 struct TranscriptDisplayRow: Identifiable, Equatable {
+    /// 主动推送消息在扁平多行中的位置，用于绘制连续且首尾圆角闭合的左侧竖条
+    enum ProactiveBarPosition: Equatable {
+        /// 单行（首尾均圆角）
+        case single
+        /// 首行（顶部圆角，底部延伸覆盖行间距）
+        case first
+        /// 中间行（上下无圆角，连续覆盖行间距）
+        case middle
+        /// 末行（顶部衔接上行，底部圆角且不延伸到与下条消息的空隙）
+        case last
+    }
+
     enum Kind: Equatable {
         case timeSeparator(date: Date, isFirst: Bool)
         case reset(date: Date)
@@ -66,6 +78,8 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         /// 系统事件消息（如 A2UI 交互卡片回调）：居中弱化样式，不渲染为用户气泡
         case systemMessage(text: String, date: Date)
         case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
+        /// 主动推送 / 定时任务回复的顶部来源标签行
+        case proactiveHeader(replyId: String, label: String?)
         case replyHeader(replyId: String, taskId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
         /// 群聊成员的发言：头像 + 名字 + 整条气泡（不拆块、不显示过程）
         case groupReply(replyId: String, senderBotId: String, blocks: [MarkdownBlock], fallbackText: String, attachments: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
@@ -81,7 +95,8 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         /// 属于某条回复的行返回该回复 ID
         var replyId: String? {
             switch self {
-            case .replyHeader(let id, _, _, _, _, _),
+            case .proactiveHeader(let id, _),
+                 .replyHeader(let id, _, _, _, _, _),
                  .groupReply(let id, _, _, _, _, _, _),
                  .replyBlock(let id, _, _),
                  .replyFallbackText(let id, _),
@@ -97,6 +112,8 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
     let id: String
     let kind: Kind
     let bottomPadding: CGFloat
+    /// 主动推送消息的左侧竖条位置（nil 表示普通消息）
+    var proactiveBar: ProactiveBarPosition? = nil
 }
 
 /// 单个 Bot 独立的对话状态模型：
@@ -602,6 +619,15 @@ final class BotConversationModel {
                         bottomPadding: entryBottom
                     ))
                 } else {
+                    let replyRowStart = rows.count
+                    let isProactiveReply = task.isProactive && !isPost
+                    if isProactiveReply {
+                        rows.append(TranscriptDisplayRow(
+                            id: "\(item.id)-proactive",
+                            kind: .proactiveHeader(replyId: item.id, label: task.label),
+                            bottomPadding: DS.Spacing.sm
+                        ))
+                    }
                     if quote != nil || !steps.isEmpty {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-hdr",
@@ -650,6 +676,22 @@ final class BotConversationModel {
                             ),
                             bottomPadding: showsActions ? DS.Spacing.md : entryBottom
                         ))
+                    }
+
+                    // 左侧竖条仅覆盖可见内容行（不含内联卡片与悬停才显示的操作栏），使竖条在正文/附件底部干净收口
+                    if isProactiveReply, rows.count > replyRowStart {
+                        let lastIndex = rows.count - 1
+                        for rowIndex in replyRowStart...lastIndex {
+                            if replyRowStart == lastIndex {
+                                rows[rowIndex].proactiveBar = .single
+                            } else if rowIndex == replyRowStart {
+                                rows[rowIndex].proactiveBar = .first
+                            } else if rowIndex == lastIndex {
+                                rows[rowIndex].proactiveBar = .last
+                            } else {
+                                rows[rowIndex].proactiveBar = .middle
+                            }
+                        }
                     }
 
                     if !isPost {

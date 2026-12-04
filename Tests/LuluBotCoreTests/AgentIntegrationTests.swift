@@ -942,6 +942,12 @@ struct AgentIntegrationTests {
 
         await #expect(throws: BotCollaboration.Failure.self) { try await tools.post(taskId: nil, text: " ") }
         #expect(store.loadTasks().filter(\.isProactive).count == 1)
+
+        let labeledResult = try await tools.post(taskId: nil, text: "发现 1 条审批待办", label: "飞书轮询")
+        #expect(labeledResult.contains("已发给用户"))
+        let labeledMessage = try #require(store.loadTasks().first { $0.isProactive && $0.id != message.id })
+        #expect(labeledMessage.label == "飞书轮询")
+        #expect(labeledMessage.reply?.text == "发现 1 条审批待办")
     }
 
     @Test("任务记录：postReplies 以 postReplies 键持久化，主动消息标记随记录保存")

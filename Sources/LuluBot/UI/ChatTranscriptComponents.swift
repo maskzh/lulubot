@@ -119,6 +119,77 @@ struct BotMessagePill: View {
     }
 }
 
+/// 主动推送 / 定时任务回复的顶部来源标签行
+struct ProactiveMessageHeader: View {
+    let label: String?
+
+    /// 识别定时 / 轮询类主动推送的关键词（统一转小写匹配）
+    private static let scheduleKeywords = [
+        "定时", "周期", "轮询", "早报", "日报", "周报", "提醒",
+        "cron", "schedule", "timer", "poll", "digest", "daily", "weekly"
+    ]
+
+    private var displayTitle: String {
+        if let label, !label.isEmpty {
+            return label
+        }
+        return L("主动推送", "Proactive")
+    }
+
+    private var symbolName: String {
+        Self.symbol(for: label)
+    }
+
+    static func symbol(for label: String?) -> String {
+        guard let label, !label.isEmpty else { return "bell.badge" }
+        let lowered = label.lowercased()
+        return scheduleKeywords.contains(where: { lowered.contains($0) }) ? "clock" : "bell.badge"
+    }
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            Image(systemName: symbolName)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(BrandTheme.accent.opacity(DS.Proactive.headerIconOpacity))
+            Text(displayTitle)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, DS.Proactive.badgeHorizontalPadding)
+        .padding(.vertical, DS.Proactive.badgeVerticalPadding)
+        .background(BrandTheme.subtleTintFill, in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 主动推送消息的左侧品牌色竖条（Callout 风格，跨扁平多行无缝衔接并在首尾形成圆角端帽）
+struct ProactiveCalloutModifier: ViewModifier {
+    let position: TranscriptDisplayRow.ProactiveBarPosition?
+
+    func body(content: Content) -> some View {
+        if let position {
+            let topRadius: CGFloat = (position == .first || position == .single) ? DS.Proactive.barCornerRadius : 0
+            let bottomRadius: CGFloat = (position == .last || position == .single) ? DS.Proactive.barCornerRadius : 0
+            content
+                .padding(.leading, DS.Proactive.contentIndent)
+                .overlay(alignment: .leading) {
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: topRadius,
+                        bottomLeadingRadius: bottomRadius,
+                        bottomTrailingRadius: bottomRadius,
+                        topTrailingRadius: topRadius,
+                        style: .continuous
+                    )
+                    .fill(DS.Proactive.barColor)
+                    .frame(width: DS.Proactive.barWidth)
+                }
+        } else {
+            content
+        }
+    }
+}
+
 struct ReplyQuoteLabel: View {
     let quote: String
     let onTap: () -> Void

@@ -189,6 +189,24 @@ enum DS {
         static let sheetHeaderVerticalPadding: CGFloat = Spacing.xl
     }
 
+    /// 主动推送 / 定时任务回复的 Callout 样式规范
+    enum Proactive {
+        /// 左侧品牌色竖条宽度
+        static let barWidth: CGFloat = 2.5
+        /// 左侧竖条首尾端帽圆角半径
+        static let barCornerRadius: CGFloat = barWidth / 2
+        /// 左侧竖条填充色（克制的半透明品牌色）
+        static let barColor: Color = BrandTheme.accent.opacity(0.40)
+        /// 主动推送内容相对左缘的缩进（含竖条宽度与间距）
+        static let contentIndent: CGFloat = Spacing.xl
+        /// 顶部来源标签图标不透明度（略柔和，避免喧宾夺主）
+        static let headerIconOpacity: Double = 0.85
+        /// 顶部来源标签胶囊水平内边距
+        static let badgeHorizontalPadding: CGFloat = Spacing.md
+        /// 顶部来源标签胶囊垂直内边距
+        static let badgeVerticalPadding: CGFloat = 2.5
+    }
+
     /// 跨 SwiftUI 与 AppKit 的统一语义色映射（消除输入框、已发送气泡、@ 菜单三处重复定义）
     enum SemanticColor {
         static func color(for kind: InlineToken.Kind) -> Color {
