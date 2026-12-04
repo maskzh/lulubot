@@ -47,46 +47,32 @@ struct BotScheduleSectionView: View {
 
             Spacer(minLength: DS.Spacing.xs)
 
-            actionButton(
-                systemName: schedule.enabled ? "pause.circle" : "play.circle",
-                accessibilityLabel: schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"),
-                help: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")
-            ) {
-                state.toggleScheduleEnabled(schedule)
-            }
+            HStack(spacing: BotPopoverRowActionButton.spacing) {
+                BotPopoverRowActionButton(
+                    systemName: schedule.enabled ? "pause.circle" : "play.circle",
+                    accessibilityLabel: schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"),
+                    help: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")
+                ) {
+                    state.toggleScheduleEnabled(schedule)
+                }
 
-            actionButton(
-                systemName: "bolt",
-                accessibilityLabel: L("立即执行", "Run Now"),
-                help: L("立即执行", "Run Now")
-            ) {
-                state.runScheduleNow(schedule)
-            }
+                BotPopoverRowActionButton(
+                    systemName: "bolt",
+                    accessibilityLabel: L("立即执行", "Run Now"),
+                    help: L("立即执行", "Run Now")
+                ) {
+                    state.runScheduleNow(schedule)
+                }
 
-            actionButton(
-                systemName: "trash",
-                accessibilityLabel: L("删除定时任务", "Delete Schedule"),
-                help: L("删除", "Delete")
-            ) {
-                state.deleteSchedule(schedule)
+                BotPopoverRowActionButton(
+                    systemName: "trash",
+                    accessibilityLabel: L("删除定时任务", "Delete Schedule"),
+                    help: L("删除", "Delete")
+                ) {
+                    state.deleteSchedule(schedule)
+                }
             }
         }
-    }
-
-    private func actionButton(
-        systemName: String,
-        accessibilityLabel: String,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.subheadline)
-        }
-        .buttonStyle(.borderless)
-        .hoverTextButton()
-        .accessibilityLabel(accessibilityLabel)
-        .help(help)
     }
 
     private func isFailed(_ schedule: BotSchedule) -> Bool {
@@ -164,5 +150,31 @@ struct BotScheduleSectionView: View {
             return L("昨天 \(time)", "Yesterday \(time)")
         }
         return date.formatted(Date.FormatStyle().month(.twoDigits).day(.twoDigits).hour().minute().locale(locale))
+    }
+}
+
+/// Bot 详情弹框行尾操作按钮（固定等宽尺寸，保证定时任务与运行中子 Agent 等多区块竖直对齐）
+struct BotPopoverRowActionButton: View {
+    /// 操作按钮组内相邻按钮间距
+    static let spacing: CGFloat = DS.Spacing.xs
+    /// 单个操作按钮固定宽高（确保窄/宽 SF Symbol 中心点逐像素竖直对齐）
+    static let size: CGFloat = 20
+
+    let systemName: String
+    let accessibilityLabel: String
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.subheadline)
+                .frame(width: Self.size, height: Self.size, alignment: .center)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .hoverTextButton()
+        .accessibilityLabel(accessibilityLabel)
+        .help(help)
     }
 }

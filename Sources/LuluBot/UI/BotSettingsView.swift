@@ -198,35 +198,31 @@ struct BotInfoPopover: View {
                                     .lineLimit(1)
                             }
                             Spacer(minLength: DS.Spacing.xs)
-                            Button {
-                                state.openSubagentInTerminal(sub)
-                            } label: {
-                                Image(systemName: "terminal")
-                                    .font(.subheadline)
-                            }
-                            .buttonStyle(.borderless)
-                            .hoverTextButton()
-                            .help(L("在终端中查看", "Open in Terminal"))
-                            if state.isRexInstalled {
-                                Button {
-                                    state.openSubagentInRex(sub)
-                                } label: {
-                                    Image(systemName: "apple.terminal.on.rectangle")
-                                        .font(.subheadline)
+                            HStack(spacing: BotPopoverRowActionButton.spacing) {
+                                BotPopoverRowActionButton(
+                                    systemName: "terminal",
+                                    accessibilityLabel: L("在终端中查看", "Open in Terminal"),
+                                    help: L("在终端中查看", "Open in Terminal")
+                                ) {
+                                    state.openSubagentInTerminal(sub)
                                 }
-                                .buttonStyle(.borderless)
-                                .hoverTextButton()
-                                .help(L("在 Rex 中查看", "Open in Rex"))
+                                if state.isRexInstalled {
+                                    BotPopoverRowActionButton(
+                                        systemName: "apple.terminal.on.rectangle",
+                                        accessibilityLabel: L("在 Rex 中查看", "Open in Rex"),
+                                        help: L("在 Rex 中查看", "Open in Rex")
+                                    ) {
+                                        state.openSubagentInRex(sub)
+                                    }
+                                }
+                                BotPopoverRowActionButton(
+                                    systemName: "stop.circle",
+                                    accessibilityLabel: L("停止子 Agent", "Stop Subagent"),
+                                    help: L("停止子 Agent", "Stop Subagent")
+                                ) {
+                                    state.stopSubagent(sub)
+                                }
                             }
-                            Button {
-                                state.stopSubagent(sub)
-                            } label: {
-                                Image(systemName: "stop.circle")
-                                    .font(.subheadline)
-                            }
-                            .buttonStyle(.borderless)
-                            .hoverTextButton()
-                            .help(L("停止子 Agent", "Stop Subagent"))
                         }
                     }
                 }
