@@ -76,6 +76,13 @@ cp "${AM_DIR}/ai-memory" "${APP_BUNDLE}/Contents/Helpers/ai-memory"
 mkdir -p "${APP_BUNDLE}/Contents/Resources/ai-memory"
 printf '%s\n' "ai-memory 0.10.0 — Apache License 2.0" "https://github.com/alphaonedev/ai-memory-mcp" > "${APP_BUNDLE}/Contents/Resources/ai-memory/NOTICE"
 
+# release 包去掉本地符号表，体积约减半
+if [[ "${CONFIG}" == "release" ]]; then
+  strip -x "${APP_BUNDLE}/Contents/MacOS/LuluBot" "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp" \
+    "${APP_BUNDLE}/Contents/MacOS/lulubot-server" "${APP_BUNDLE}/Contents/Helpers/lulubot" \
+    "${MENUBAR_APP}/Contents/MacOS/lulubot-menubar"
+fi
+
 # 优先使用专用签名钥匙串里的固定签名身份（scripts/create-signing-cert.sh 创建，不弹系统窗口），否则 ad-hoc 签名。
 # ad-hoc 签名每次构建 cdhash 都会变化，系统会让辅助功能/屏幕录制授权失效。
 # 不使用 --deep，避免覆盖内置 Herdr Core.app 的官方签名。
