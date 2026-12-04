@@ -226,6 +226,77 @@ default:
             required: ["bot", "message"],
             handler: { try await collab.sendMessage(to: try requiredText($0, "bot"), message: try requiredText($0, "message")) }
         ),
+        // MARK: - 原生托管定时任务
+        MCPTool(
+            name: "schedule_create",
+            description: "为当前 Bot 创建一条 LuluBot 原生托管定时任务（跨 Agent 通用、重启持久化并在界面可见）。cron、delay_seconds、fire_at 三选一；触发时会发送 [lulubot-schedule id=... name=...] 消息，无须 reply，需要汇报时调用不带 task_id 的 post 并传入 label。",
+            properties: [
+                "name": string.merging(["description": "任务名称（展示在界面和 post 的 label 中）"]) { $1 },
+                "prompt": string.merging(["description": "到期触发时发送给当前 Bot 的指令内容"]) { $1 },
+                "cron": string.merging(["description": "标准 5 段 Cron 表达式（分 时 日 月 周，按本机时区计算，如 \"0 9 * * 1-5\"）；与 delay_seconds / fire_at 三选一"]) { $1 },
+                "delay_seconds": integer.merging(["description": "相对当前时间的延迟秒数（一次性任务）；与 cron / fire_at 三选一"]) { $1 },
+                "fire_at": string.merging(["description": "一次性触发的绝对时间（ISO-8601，如 \"2026-12-05T09:00:00+08:00\"）；与 cron / delay_seconds 三选一"]) { $1 },
+                "max_runs": integer.merging(["description": "可选，最大触发次数，达到后自动暂停"]) { $1 }
+            ],
+            required: ["name", "prompt"],
+            handler: { args in
+                try collab.scheduleCreate(
+                    name: try requiredText(args, "name"),
+                    prompt: try requiredText(args, "prompt"),
+                    cron: text(args, "cron"),
+                    delaySeconds: intArg(args, "delay_seconds"),
+                    fireAt: text(args, "fire_at"),
+                    maxRuns: intArg(args, "max_runs")
+                )
+            }
+        ),
+        MCPTool(
+            name: "schedule_list",
+            description: "列出当前 Bot 的全部 LuluBot 原生定时任务及其启用状态、触发规则、下次与上次执行时间。",
+            properties: [
+                "include_disabled": boolean.merging(["description": "是否包含已暂停的定时任务，默认 true"]) { $1 }
+            ],
+            required: [],
+            handler: { args in
+                collab.scheduleList(includeDisabled: boolArg(args, "include_disabled") ?? true)
+            }
+        ),
+        MCPTool(
+            name: "schedule_update",
+            description: "修改当前 Bot 指定的原生定时任务（名称、指令、触发规则、启用/暂停状态或最大次数）；修改触发规则或重新启用时自动重算下次触发时间。",
+            properties: [
+                "id": string.merging(["description": "定时任务 ID（如 sched-daily-a1b2）"]) { $1 },
+                "name": string.merging(["description": "可选，新的任务名称"]) { $1 },
+                "prompt": string.merging(["description": "可选，新的触发指令内容"]) { $1 },
+                "cron": string.merging(["description": "可选，新的 5 段 Cron 表达式（与 fire_at 互斥）"]) { $1 },
+                "fire_at": string.merging(["description": "可选，新的一次性触发时间 ISO-8601（与 cron 互斥）"]) { $1 },
+                "enabled": boolean.merging(["description": "可选，启用（true）或暂停（false）"]) { $1 },
+                "max_runs": integer.merging(["description": "可选，新的最大触发次数"]) { $1 }
+            ],
+            required: ["id"],
+            handler: { args in
+                try collab.scheduleUpdate(
+                    id: try requiredText(args, "id"),
+                    name: text(args, "name"),
+                    prompt: text(args, "prompt"),
+                    cron: text(args, "cron"),
+                    fireAt: text(args, "fire_at"),
+                    enabled: boolArg(args, "enabled"),
+                    maxRuns: intArg(args, "max_runs")
+                )
+            }
+        ),
+        MCPTool(
+            name: "schedule_delete",
+            description: "删除当前 Bot 指定的原生定时任务。",
+            properties: [
+                "id": string.merging(["description": "定时任务 ID"]) { $1 }
+            ],
+            required: ["id"],
+            handler: { args in
+                try collab.scheduleDelete(id: try requiredText(args, "id"))
+            }
+        ),
         // MARK: - 编码子 Agent 编排（herdr-core）
         MCPTool(
             name: "subagent_start",
@@ -565,7 +636,7 @@ default:
 
     await MCPServer(
         name: "lulubot",
-        instructions: "你是 LuluBot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 post 告诉用户进展；用 list_bots / send_message 与其他 Bot 协作；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。",
+        instructions: "你是 LuluBot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 post 告诉用户进展；用 list_bots / send_message 与其他 Bot 协作；用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。",
         tools: tools
     ).run()
 }

@@ -27,6 +27,8 @@ public final class BotStore: @unchecked Sendable {
     public let tasksFileURL: URL
     /// Bot 通过 render_card 创建的 A2UI 交互卡片表面
     public let surfacesFileURL: URL
+    /// Bot 原生托管定时任务列表
+    public let schedulesFileURL: URL
     public let featureSettingsFileURL: URL
     public let sharedDirURL: URL
     public let sharedMCPsFileURL: URL
@@ -61,6 +63,7 @@ public final class BotStore: @unchecked Sendable {
         self.avatarsDirURL = resolvedRoot.appendingPathComponent("avatars", isDirectory: true)
         self.tasksFileURL = resolvedRoot.appendingPathComponent("tasks.json")
         self.surfacesFileURL = resolvedRoot.appendingPathComponent("surfaces.json")
+        self.schedulesFileURL = resolvedRoot.appendingPathComponent("schedules.json")
         self.featureSettingsFileURL = resolvedRoot.appendingPathComponent("features.json")
         self.sharedDirURL = resolvedRoot.appendingPathComponent("shared", isDirectory: true)
         self.sharedMCPsFileURL = sharedDirURL.appendingPathComponent("mcps.json")
@@ -165,6 +168,10 @@ public final class BotStore: @unchecked Sendable {
             let remainingSurfaces = loadSurfaces().filter { $0.botId != id }
             if fileManager.fileExists(atPath: surfacesFileURL.path) {
                 try writeJSON(remainingSurfaces, to: surfacesFileURL)
+            }
+            let remainingSchedules = loadSchedules().filter { $0.botId != id }
+            if fileManager.fileExists(atPath: schedulesFileURL.path) {
+                try writeJSON(remainingSchedules, to: schedulesFileURL)
             }
         }
     }
@@ -690,6 +697,57 @@ public final class BotStore: @unchecked Sendable {
             try writeJSON(loadGroups().filter { $0.id != id }, to: groupsFileURL)
             try writeJSON(loadTasks().filter { $0.groupId != id }, to: tasksFileURL)
             try? fileManager.removeItem(at: groupsDataDirURL.appendingPathComponent(id, isDirectory: true))
+        }
+    }
+
+    // MARK: - 原生定时任务（BotSchedule）
+
+    /// 逐条解码持久化定时任务列表，避免单条损坏影响整体读取
+    public func loadSchedules() -> [BotSchedule] {
+        readJSON(LossyArray<BotSchedule>.self, from: schedulesFileURL, default: LossyArray(elements: [])).elements
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    public func schedules(for botId: String) -> [BotSchedule] {
+        loadSchedules().filter { $0.botId == botId }
+    }
+
+    public func schedule(id: String) -> BotSchedule? {
+        loadSchedules().first { $0.id == id }
+    }
+
+    public func upsertSchedule(_ schedule: BotSchedule) throws {
+        try withLock {
+            var schedules = loadSchedules()
+            if let idx = schedules.firstIndex(where: { $0.id == schedule.id }) {
+                schedules[idx] = schedule
+            } else {
+                schedules.append(schedule)
+            }
+            try writeJSON(schedules, to: schedulesFileURL)
+        }
+    }
+
+    /// 在文件锁内读取最新定时任务并原地修改，返回更新后的记录
+    @discardableResult
+    public func updateSchedule(id: String, _ mutate: (inout BotSchedule) -> Void) throws -> BotSchedule? {
+        try withLock {
+            var schedules = loadSchedules()
+            guard let idx = schedules.firstIndex(where: { $0.id == id }) else { return nil }
+            mutate(&schedules[idx])
+            try writeJSON(schedules, to: schedulesFileURL)
+            return schedules[idx]
+        }
+    }
+
+    @discardableResult
+    public func deleteSchedule(id: String) throws -> Bool {
+        try withLock {
+            let schedules = loadSchedules()
+            let remaining = schedules.filter { $0.id != id }
+            guard remaining.count != schedules.count else { return false }
+            try writeJSON(remaining, to: schedulesFileURL)
+            return true
         }
     }
 }

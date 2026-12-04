@@ -57,6 +57,13 @@ public struct BotDispatcher: Sendable {
         try await send(WorkspaceProvisioner.formatReplyReminder(for: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
     }
 
+    /// 直接向 Bot 会话投递消息（按需拉起会话，不关联 DispatchTask，用于原生定时任务触发）
+    public func deliverDirectMessage(_ message: String, to bot: Bot) async throws {
+        try await ensureAgentSession(for: bot)
+        _ = try await runtime.dispatch(to: bot, message: message)
+        try markConversationStartedIfNeeded(for: bot)
+    }
+
     /// 任务所在的会话：群任务用该 Bot 在这个群里的独立会话（已记下 Agent 会话 id 即视为有对话可恢复），否则是单聊会话
     public func session(of bot: Bot, groupId: String?) -> Bot {
         guard let groupId else { return bot }
@@ -65,6 +72,20 @@ public struct BotDispatcher: Sendable {
     }
 
     private func send(_ message: String, forTask taskId: String, to bot: Bot) async throws {
+        try await ensureAgentSession(for: bot)
+        let sentTurn = try await runtime.dispatch(to: bot, message: message)
+        let baseline: Int
+        if let sentTurn {
+            baseline = sentTurn
+        } else {
+            baseline = await runtime.queryStatus(for: bot).turn ?? 0
+        }
+        try store.updateTask(id: taskId) { $0.awaitTurnAfter = baseline }
+        try markConversationStartedIfNeeded(for: bot)
+    }
+
+    /// 确保目标 Bot 的工作区与 herdr 会话就绪（恢复失败时自动回退全新启动）
+    private func ensureAgentSession(for bot: Bot) async throws {
         guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
         guard agent.isInstalledRechecked else { throw DispatchError.agentNotInstalled(agent.name) }
         try prepareWorkspace(for: bot)
@@ -86,15 +107,10 @@ public struct BotDispatcher: Sendable {
                 buildId: helpers.buildId
             )
         }
-        let sentTurn = try await runtime.dispatch(to: bot, message: message)
-        let baseline: Int
-        if let sentTurn {
-            baseline = sentTurn
-        } else {
-            baseline = await runtime.queryStatus(for: bot).turn ?? 0
-        }
-        try store.updateTask(id: taskId) { $0.awaitTurnAfter = baseline }
-        // 群会话是否有对话以记下的会话 id 为准，不写到 Bot 上
+    }
+
+    /// 群会话是否有对话以记下的会话 id 为准，单聊首次投递后标记 Bot 已有对话
+    private func markConversationStartedIfNeeded(for bot: Bot) throws {
         if !bot.hasConversation, var latest = store.loadBots().first(where: { $0.id == bot.id }),
            latest.herdrSessionName == bot.herdrSessionName {
             latest.hasConversation = true
