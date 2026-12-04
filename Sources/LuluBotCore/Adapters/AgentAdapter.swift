@@ -122,7 +122,7 @@ public enum WorkspaceProvisioner {
 
     /// 本轮结束却没有调用 reply 时的提醒（沿用原 task_id）
     public static func formatReplyReminder(for task: DispatchTask) -> String {
-        "[lulubot-inbox task=\(task.id) 提醒] 你结束了本轮工作，但没有调用 reply，用户看不到你的任何回复。请用 lulubot 的 reply 工具（task_id=\(task.id)）把结论回复给用户；如果需要用户决定，用 ask_user 提问。"
+        "[lulubot-inbox task=\(task.id) 提醒] 你结束了本轮工作，但没有调用 reply，用户看不到你的任何回复。请用 lulubot 的 reply 工具（task_id=\(task.id)）把结论回复给用户；如果需要用户决定，用 render_card（mode=\"blocking\"）发起交互卡片。"
     }
 
     private static func inboxLine(header: String, contextId: String, inboxDirPath: String, prompt: String) -> String {

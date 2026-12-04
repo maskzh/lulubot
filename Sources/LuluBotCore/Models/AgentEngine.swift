@@ -100,8 +100,8 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         if integration == .codex {
             argv += Self.codexMCPArguments(helpers.mcpServers(botId: bot.id))
         }
-        // ask_user 会一直等到用户作答，放宽 MCP 工具调用的超时
-        let timeoutSeconds = Int(BotCollaboration.askUserTimeout.components.seconds)
+        // render_card blocking 模式会一直等到用户作答，放宽 MCP 工具调用的超时
+        let timeoutSeconds = Int(BotCollaboration.renderCardTimeout.components.seconds)
         var extraEnv = Self.nonInteractiveEnvironment + ["\(Bot.sessionKeyEnvName)=\(bot.herdrSessionName)"]
         switch integration {
         case .codex:
@@ -205,7 +205,7 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             return ["--settings", json]
         case .claudeCode:
-            // 提问统一走 lulubot 的 ask_user（在 LuluBot 界面作答）；计划审批在卡片上看不到计划内容，一并禁用
+            // 交互提问统一走 lulubot 的 render_card（在 LuluBot 界面作答）；计划审批在卡片上看不到计划内容，一并禁用
             return ["--allowedTools"] + LuluBotHelpers.mcpServerNames.map { "mcp__\($0)" }
                 + ["--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
         }

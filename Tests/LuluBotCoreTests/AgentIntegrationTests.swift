@@ -93,7 +93,7 @@ struct AgentIntegrationTests {
         let claude = ExternalAgent(id: "c", name: "C", command: ["/bin/claude", "--session-id", "{bot_id}"],
                                    resumeCommand: ["/bin/claude", "--resume", "{bot_id}"], integration: .claudeCode)
         // LuluBot 自己的 MCP 工具预先放行，reply 不会停在确认弹窗
-        // 提问统一走 ask_user：禁用自带提问与计划审批工具，并放宽 MCP 调用超时
+        // 交互提问统一走 render_card：禁用自带提问与计划审批工具，并放宽 MCP 调用超时
         let claudeAllow = ["--allowedTools", "mcp__lulubot", "mcp__memory", "--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
         let claudeTimeout = nonInteractive + ["MCP_TOOL_TIMEOUT=1800000"]
         #expect(claude.launchCommand(for: bot, helpers: helpers) == ["/usr/bin/env"] + claudeTimeout + ["/bin/claude", "--resume", "b1"] + claudeAllow)
@@ -178,7 +178,7 @@ struct AgentIntegrationTests {
 
         // 默认模板包含关键约定；Lead 段落只给 Lead
         let leadText = BotInstructions.render(BotInstructions.defaultTemplate, for: lead)
-        for key in ["reply", "post", "ask_user", "task_id", "使用 memory 来管理记忆", "bot-lulu", "拿不准时写记忆", "create_bot"] {
+        for key in ["reply", "post", "render_card", "task_id", "使用 memory 来管理记忆", "bot-lulu", "拿不准时写记忆", "create_bot"] {
             #expect(leadText.contains(key), "默认模板缺少 \(key)")
         }
         // 不再抑制过程说明：关键节点可用 post 告诉用户进展；旧工具名 progress 不再出现
@@ -1239,41 +1239,64 @@ struct AgentIntegrationTests {
         #expect(Set(sessions).count == sessions.count)
     }
 
-    @Test("ask_user：问卷写入 LuluBot，用户在界面作答后返回给 Agent；用户忽略时告知 Agent")
-    func askUserRoundTrip() async throws {
+    @Test("render_card blocking：卡片写入 surfaces.json，用户作答后返回动作并保留记录；用户取消时告知 Agent")
+    func renderCardBlockingRoundTrip() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = BotStore(rootURL: root.appendingPathComponent("home"))
         let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
         let bot = try dispatcher.createBot(name: "Writer", summary: nil, agentId: "codex", instructions: nil)
         let tools = BotCollaboration(dispatcher: dispatcher, caller: bot)
-        let items = [
-            BotQuestion.Item(question: "发到哪个频道？", header: "频道", options: [.init(label: "#release"), .init(label: "#general")], multiSelect: false),
-            BotQuestion.Item(question: "要抄送谁？", header: nil, options: [.init(label: "PM"), .init(label: "QA")], multiSelect: true)
+        let components: [[String: A2UIValue]] = [
+            ["id": .string("root"), "component": .string("Column"), "children": .array([.string("label"), .string("btn")])],
+            ["id": .string("label"), "component": .string("Text"), "text": .string("发到哪个频道？")],
+            ["id": .string("btn"), "component": .string("Button"), "child": .string("btn_text"), "action": .object(["event": .object(["name": .string("confirm")])])],
+            ["id": .string("btn_text"), "component": .string("Text"), "text": .string("确认")]
         ]
 
-        async let reply = tools.askUser(items: items, pollInterval: .milliseconds(20), timeout: .seconds(5))
-        var pending: BotQuestion?
+        async let reply = tools.renderCard(
+            title: "选择频道",
+            mode: .blocking,
+            components: components,
+            data: ["channel": .string("#release")],
+            pollInterval: .milliseconds(20),
+            timeout: .seconds(5)
+        )
+        var pending: BotSurface?
         for _ in 0..<100 where pending == nil {
             try await Task.sleep(for: .milliseconds(20))
-            pending = store.loadQuestions().first { $0.botId == bot.id }
+            pending = store.loadSurfaces().first { $0.botId == bot.id && $0.status == .active }
         }
-        let question = try #require(pending)
-        #expect(question.items.count == 2)
-        try store.answerQuestion(id: question.id, answers: [["#release"], ["PM", "QA"]])
+        let surface = try #require(pending)
+        #expect(surface.mode == .blocking)
+        #expect(surface.title == "选择频道")
+        _ = try store.updateSurface(id: surface.id) { current in
+            current.status = .resolved
+            current.data = ["channel": .string("#general")]
+            current.lastAction = SurfaceActionRecord(name: "confirm", data: ["channel": .string("#general")])
+        }
         let text = try await reply
-        #expect(text.contains("发到哪个频道？") && text.contains("#release"))
-        #expect(text.contains("PM、QA"))
-        #expect(store.loadQuestions().isEmpty)
+        #expect(text.contains("\"status\":\"resolved\""))
+        #expect(text.contains("\"name\":\"confirm\""))
+        #expect(text.contains("#general"))
+        // 已提交的 blocking 卡片应保留在 surfaces.json 以便消息流留痕
+        let retained = store.surface(id: surface.id)
+        #expect(retained?.status == .resolved)
 
-        async let ignored = tools.askUser(items: [items[0]], pollInterval: .milliseconds(20), timeout: .seconds(5))
-        var second: BotQuestion?
+        async let dismissed = tools.renderCard(
+            title: "二次确认",
+            mode: .blocking,
+            components: components,
+            pollInterval: .milliseconds(20),
+            timeout: .seconds(5)
+        )
+        var second: BotSurface?
         for _ in 0..<100 where second == nil {
             try await Task.sleep(for: .milliseconds(20))
-            second = store.loadQuestions().first
+            second = store.loadSurfaces().first { $0.botId == bot.id && $0.status == .active }
         }
-        try store.removeQuestion(id: try #require(second).id)
-        #expect(try await ignored.contains("用户没有回答"))
+        _ = try store.updateSurface(id: try #require(second).id) { $0.status = .dismissed }
+        #expect(try await dismissed.contains("用户取消了交互卡片"))
     }
 
     @Test("Bot 可以更新自己的名字、简介与头像（emoji 或图片，图片复制到 LuluBot 目录）")

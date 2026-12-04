@@ -38,7 +38,10 @@ public actor FeishuChannelDriver: IMChannelDriver {
         self.wsClient = FeishuWebSocketClient(api: api, session: session)
     }
 
-    public func start(onEvent: @escaping @Sendable (IMDriverEvent) -> Void) async {
+    public func start(
+        onEvent: @escaping @Sendable (IMDriverEvent) -> Void,
+        onCardAction: (@Sendable (IMCardActionEvent) async -> IMCardActionResponse?)? = nil
+    ) async {
         // 启动前预取一次机器人 open_id，供群聊 @Bot 精准匹配
         if let info = try? await api.fetchBotInfo(), !info.openId.isEmpty {
             cachedBotOpenId = info.openId
@@ -51,6 +54,10 @@ public actor FeishuChannelDriver: IMChannelDriver {
             onEventPayload: { [weak self] payload in
                 guard let self else { return }
                 Task { await self.handleEventPayload(payload, onEvent: onEvent) }
+            },
+            onCardPayload: { [weak self] payload in
+                guard let self else { return nil }
+                return await self.handleCardPayload(payload, onCardAction: onCardAction)
             }
         )
     }
@@ -78,6 +85,28 @@ public actor FeishuChannelDriver: IMChannelDriver {
             }
         }
         try await api.sendMarkdownReply(message.markdown, to: target)
+    }
+
+    public func sendCard(_ surface: BotSurface, to target: IMReplyTarget) async throws -> String {
+        let cardJSON = try A2UIFeishuTranslator.translateToJSON(surface)
+        return try await api.sendInteractiveCard(cardJSON: cardJSON, to: target)
+    }
+
+    public func updateCard(messageId: String, surface: BotSurface) async throws {
+        let cardJSON = try A2UIFeishuTranslator.translateToJSON(surface)
+        try await api.updateInteractiveCard(messageId: messageId, cardJSON: cardJSON)
+    }
+
+    private func handleCardPayload(
+        _ payload: Data,
+        onCardAction: (@Sendable (IMCardActionEvent) async -> IMCardActionResponse?)?
+    ) async -> Data? {
+        guard let event = FeishuEventParser.parseCardAction(eventData: payload, channelId: channelId),
+              let onCardAction,
+              let response = await onCardAction(event) else {
+            return nil
+        }
+        return FeishuEventParser.encodeCardActionResponse(response)
     }
 
     private func handleEventPayload(

@@ -45,14 +45,18 @@ final class AppState {
     @ObservationIgnored let imManager = IMChannelManager()
     /// 各 Bot IM 渠道的实时连接状态
     var imStatuses: [IMChannelKey: IMConnectionState] = [:]
+    /// 已同步到 IM 渠道的卡片最后更新时间（surfaceId → updatedAt），用于 PATCH 去重
+    @ObservationIgnored var syncedIMSurfaceUpdatedAt: [String: Date] = [:]
+    /// 正在执行首次 IM 卡片发送的 surfaceId 集合，防止并发重复发送
+    @ObservationIgnored var sendingIMSurfaceIds: Set<String> = []
 
     let dispatcher: BotDispatcher
     var runtime: HerdrCoreRuntime { dispatcher.runtime }
     /// 各任务「空闲确认期」结束后的复查（herdr 不会在确认期结束时再推事件）
     @ObservationIgnored var turnSettleChecks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var eventsProcess: Process?
-    @ObservationIgnored private var hasInitializedQuestions = false
-    @ObservationIgnored var knownPendingQuestionIds: Set<String> = []
+    @ObservationIgnored var hasInitializedSurfaces = false
+    @ObservationIgnored var knownBlockingSurfaceIds: Set<String> = []
     @ObservationIgnored private var hasLoadedInitialRuntimeStates = false
     @ObservationIgnored private var hasLoadedInitialSubagents = false
     @ObservationIgnored private var refreshingSubagents = false
@@ -81,14 +85,14 @@ final class AppState {
     var activityDisplayTick = 0
     /// 各 Bot 当前运行中的子 Agent 终端列表（key 为 Bot.id）
     var subagentsByBot: [String: [SubagentTerminalInfo]] = [:]
-    /// Bot 通过 ask_user 发起、等待作答的问卷
-    var questions: [BotQuestion] = []
+    /// Bot 通过 render_card 创建的 A2UI 交互卡片列表
+    var surfaces: [BotSurface] = []
 
     var tasks: [DispatchTask] = []
     /// 按 Bot 预索引的最近历史记录（O(1) 查询，避免滚动/打字时反复过滤反转）
     private(set) var tasksByBot: [String: [DispatchTask]] = [:]
     /// 按 Bot 细粒度隔离的对话模型：后台其他 Bot 更新绝不触发当前对话重算；主窗口与独立窗口共享同一份预编译数据
-    @ObservationIgnored private var conversationModels: [String: BotConversationModel] = [:]
+    @ObservationIgnored var conversationModels: [String: BotConversationModel] = [:]
     var sharedSkills: [String] = []
     /// 缓存各 Bot 的可用技能列表（全量 reloadFromStore 与打开 @ 菜单时刷新，视图渲染期零磁盘 I/O）
     var cachedSkillsByBot: [String: [String]] = [:]
@@ -192,8 +196,16 @@ final class AppState {
         subagentsByBot[bot.id] ?? []
     }
 
-    func pendingQuestions(for bot: Bot) -> [BotQuestion] {
-        questions.filter { $0.botId == bot.id && $0.answers == nil }
+    func pendingBlockingSurfaces(for bot: Bot) -> [BotSurface] {
+        surfaces.filter { $0.botId == bot.id && $0.mode == .blocking && $0.status == .active }
+    }
+
+    func surfaces(for botId: String) -> [BotSurface] {
+        surfaces.filter { $0.botId == botId }
+    }
+
+    func surface(id: String) -> BotSurface? {
+        surfaces.first { $0.id == id }
     }
 
     func status(of bot: Bot) -> BotRuntimeStatus {
@@ -255,6 +267,7 @@ final class AppState {
         let model = BotConversationModel(botId: botId)
         model.invalidateLocalizedCache(chatFontSize: featureSettings.chatFontSize)
         model.update(tasks: tasksByBot[botId] ?? [])
+        model.update(surfaces: surfaces(for: botId))
         conversationModels[botId] = model
         return model
     }
@@ -302,8 +315,8 @@ final class AppState {
             try? dispatcher.prepareWorkspace(for: bot)
         }
         botActivities = activityBridge.loadAll()
-        knownPendingQuestionIds = Set(questions.filter { $0.answers == nil }.map(\.id))
-        hasInitializedQuestions = true
+        knownBlockingSurfaceIds = Set(surfaces.filter { $0.mode == .blocking && $0.status == .active }.map(\.id))
+        hasInitializedSurfaces = true
         let savedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
         if let savedBotId, bots.contains(where: { $0.id == savedBotId }) {
             selectedBotId = savedBotId
@@ -386,20 +399,7 @@ final class AppState {
         }
         reloadTasksFromStore()
         reloadGroupsFromStore()
-        let nextQuestions = store.loadQuestions()
-        if questions != nextQuestions {
-            questions = nextQuestions
-            let pending = nextQuestions.filter { $0.answers == nil }
-            if hasInitializedQuestions {
-                for question in pending where !knownPendingQuestionIds.contains(question.id) {
-                    if let bot = bots.first(where: { $0.id == question.botId }) {
-                        let firstPrompt = question.items.first?.question ?? ""
-                        notifications.notify(.question(title: firstPrompt), bot: bot)
-                    }
-                }
-            }
-            knownPendingQuestionIds = Set(pending.map(\.id))
-        }
+        reloadSurfacesFromStore()
         let nextSkills = store.listSharedSkills()
         let skillsChanged = sharedSkills != nextSkills
         if skillsChanged { sharedSkills = nextSkills }

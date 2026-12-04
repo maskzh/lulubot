@@ -130,40 +130,166 @@ public struct BotCollaboration: Sendable {
         return destination.path
     }
 
-    /// ask_user 等待用户作答的最长时间
-    public static let askUserTimeout: Duration = .seconds(30 * 60)
-    /// ask_user 检查是否已作答的间隔
-    public static let askUserPollInterval: Duration = .milliseconds(500)
+    /// render_card blocking 模式等待用户作答的最长时间（30 分钟）
+    public static let renderCardTimeout: Duration = .seconds(30 * 60)
+    /// render_card blocking 模式轮询状态变化的间隔（500 毫秒）
+    public static let renderCardPollInterval: Duration = .milliseconds(500)
 
-    /// 向用户提问并等待作答：问卷显示在 LuluBot 对话中，作答后返回给 Agent
-    public func askUser(
-        items: [BotQuestion.Item],
-        pollInterval: Duration = Self.askUserPollInterval,
-        timeout: Duration = Self.askUserTimeout
+    /// 渲染或原地更新一张 A2UI 交互卡片：
+    /// - interactive：校验并落盘后立即返回 `{ surface_id, status }`，在消息流中持续可交互
+    /// - blocking：校验并落盘后阻塞轮询（500ms，上限 30 分钟）直到 resolved / dismissed，保留记录以便消息流留痕
+    public func renderCard(
+        surfaceId: String? = nil,
+        taskId: String? = nil,
+        title: String? = nil,
+        mode: BotSurface.Mode = .interactive,
+        components: [[String: A2UIValue]],
+        data: [String: A2UIValue]? = nil,
+        pollInterval: Duration = Self.renderCardPollInterval,
+        timeout: Duration = Self.renderCardTimeout
     ) async throws -> String {
-        guard !items.isEmpty, items.allSatisfy({ !$0.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-            throw Failure.invalid("至少需要一个问题")
+        let trimmedSurfaceId = surfaceId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedSurfaceId = (trimmedSurfaceId?.isEmpty == false ? trimmedSurfaceId! : UUID().uuidString.lowercased())
+
+        let trimmedTaskId = taskId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var resolvedTaskId = (trimmedTaskId?.isEmpty == false ? trimmedTaskId : nil)
+        var linkedTask: DispatchTask?
+        if let explicitTaskId = resolvedTaskId {
+            guard let task = store.loadTasks().first(where: { $0.id == explicitTaskId }) else {
+                throw Failure.invalid("没有找到任务 \(explicitTaskId)")
+            }
+            guard task.botId == caller.id else {
+                throw Failure.invalid("任务 \(explicitTaskId) 不属于你")
+            }
+            linkedTask = task
+        } else {
+            // 未传 task_id 时自动关联当前 Bot 正在运行的带 imSource 任务，避免飞书任务漏发卡片
+            linkedTask = store.loadTasks()
+                .filter { $0.botId == caller.id && $0.status == .running && $0.imSource != nil }
+                .max(by: { $0.createdAt < $1.createdAt })
+            if let linkedTask {
+                resolvedTaskId = linkedTask.id
+            }
         }
-        let question = BotQuestion(botId: caller.id, items: items)
-        try store.addQuestion(question)
+
+        do {
+            try await A2UISurfaceValidator.validate(
+                surfaceId: resolvedSurfaceId,
+                components: components,
+                data: data
+            )
+        } catch {
+            throw Failure.invalid(error.localizedDescription)
+        }
+
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = (trimmedTitle?.isEmpty == false ? trimmedTitle : nil)
+        let now = Date()
+
+        let surface: BotSurface
+        if var existing = store.surface(id: resolvedSurfaceId) {
+            guard existing.botId == caller.id else {
+                throw Failure.invalid("卡片 \(resolvedSurfaceId) 不属于当前 Bot")
+            }
+            existing.components = components
+            if let data { existing.data = data }
+            if let resolvedTitle { existing.title = resolvedTitle }
+            if let resolvedTaskId { existing.taskId = resolvedTaskId }
+            if let imSource = linkedTask?.imSource { existing.imSource = imSource }
+            existing.mode = mode
+            existing.status = .active
+            existing.updatedAt = now
+            surface = existing
+        } else {
+            surface = BotSurface(
+                id: resolvedSurfaceId,
+                botId: caller.id,
+                taskId: resolvedTaskId,
+                imSource: linkedTask?.imSource,
+                mode: mode,
+                status: .active,
+                title: resolvedTitle,
+                components: components,
+                data: data,
+                createdAt: now,
+                updatedAt: now
+            )
+        }
+
+        try store.upsertSurface(surface)
+        // 若关联任务已存在回复，同步把 surfaceId 记入 TaskReply.surfaceIds
+        if let resolvedTaskId {
+            _ = try? store.updateTask(id: resolvedTaskId) { task in
+                guard var reply = task.reply else { return }
+                var ids = reply.surfaceIds ?? []
+                if !ids.contains(surface.id) {
+                    ids.append(surface.id)
+                    reply.surfaceIds = ids
+                    task.reply = reply
+                }
+            }
+        }
         BotStore.postChanged()
+
+        if mode == .interactive {
+            return Self.encodeCardJSON([
+                "surface_id": .string(surface.id),
+                "status": .string(surface.status.rawValue)
+            ])
+        }
+
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: pollInterval)
-            guard let current = store.loadQuestions().first(where: { $0.id == question.id }) else {
-                return "用户没有回答，关闭了这个问题。请按你的判断继续，或换个方式再问。"
+            guard let current = store.surface(id: surface.id) else {
+                return "用户取消了交互卡片（未作答）。请按你的判断继续，或换个方式询问。"
             }
-            if let answers = current.answers {
-                try? store.removeQuestion(id: question.id)
-                BotStore.postChanged()
-                return zip(items, answers).enumerated().map { index, pair in
-                    "\(index + 1). \(pair.0.question)\n回答：\(pair.1.isEmpty ? "（未选择）" : pair.1.joined(separator: "、"))"
-                }.joined(separator: "\n")
+            switch current.status {
+            case .active:
+                continue
+            case .dismissed:
+                return "用户取消了交互卡片（未作答）。请按你的判断继续，或换个方式询问。"
+            case .resolved:
+                var payload: [String: A2UIValue] = [
+                    "surface_id": .string(current.id),
+                    "status": .string(current.status.rawValue)
+                ]
+                if let action = current.lastAction {
+                    var actionObj: [String: A2UIValue] = [
+                        "name": .string(action.name)
+                    ]
+                    if let context = action.context {
+                        actionObj["context"] = .object(context)
+                    }
+                    if let actionData = action.data {
+                        actionObj["data"] = .object(actionData)
+                    }
+                    payload["action"] = .object(actionObj)
+                }
+                if let data = current.data {
+                    payload["data"] = .object(data)
+                }
+                return Self.encodeCardJSON(payload)
             }
         }
-        try? store.removeQuestion(id: question.id)
+
+        _ = try? store.updateSurface(id: surface.id) { current in
+            if current.status == .active {
+                current.status = .dismissed
+            }
+        }
         BotStore.postChanged()
-        return "用户没有回答（已超时）。请按你的判断继续。"
+        return "用户未在规定时间内响应交互卡片（已超时）。请按你的判断继续。"
+    }
+
+    private static func encodeCardJSON(_ object: [String: A2UIValue]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(object),
+              let text = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return text
     }
 
     /// 回复某个任务的结论（一个任务只回复一次），LuluBot 随即完成任务并展示给用户

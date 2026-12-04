@@ -17,26 +17,111 @@ extension AppState {
         }
     }
 
-    // MARK: - 处理 Bot 的提问与授权
+    // MARK: - 处理 Bot 的交互卡片与授权
 
-    /// 提交 ask_user 问卷的回答（等待中的 lulubot-mcp 读取后返回给 Agent）
-    func answerQuestion(_ question: BotQuestion, answers: [[String]]) {
-        do {
-            try store.answerQuestion(id: question.id, answers: answers)
-            questions = store.loadQuestions()
-            knownPendingQuestionIds = Set(questions.filter { $0.answers == nil }.map(\.id))
-            notifications.clearNotifications(for: question.botId)
-        } catch {
-            statusBanner = L("提交失败：\(error.localizedDescription)", "Submit failed: \(error.localizedDescription)")
+    /// 从持久化存储刷新所有 BotSurface，通知新到达的 blocking 卡片并同步各 Bot 对话模型
+    func reloadSurfacesFromStore() {
+        let nextSurfaces = store.loadSurfaces()
+        guard surfaces != nextSurfaces else { return }
+        let affectedBotIds = Set(surfaces.map(\.botId)).union(nextSurfaces.map(\.botId))
+        surfaces = nextSurfaces
+        let pendingBlocking = nextSurfaces.filter { $0.mode == .blocking && $0.status == .active }
+        if hasInitializedSurfaces {
+            for surface in pendingBlocking where !knownBlockingSurfaceIds.contains(surface.id) {
+                if let bot = bots.first(where: { $0.id == surface.botId }) {
+                    let title = surface.title ?? L("交互卡片", "Interactive Card")
+                    notifications.notify(.question(title: title), bot: bot)
+                }
+            }
         }
+        knownBlockingSurfaceIds = Set(pendingBlocking.map(\.id))
+        for botId in affectedBotIds {
+            conversationModels[botId]?.update(surfaces: surfaces(for: botId))
+        }
+        syncSurfacesToIM(nextSurfaces, isInitialLoad: !hasInitializedSurfaces)
     }
 
-    /// 不回答，关闭问卷（Agent 会收到「用户没有回答」）
-    func dismissQuestion(_ question: BotQuestion) {
-        try? store.removeQuestion(id: question.id)
-        questions = store.loadQuestions()
-        knownPendingQuestionIds = Set(questions.filter { $0.answers == nil }.map(\.id))
-        notifications.clearNotifications(for: question.botId)
+    /// 提交 A2UI 卡片上的用户交互动作：
+    /// - blocking：标记 resolved 并记录 lastAction/data，等待中的 lulubot-mcp 随即返回并保留记录留痕
+    /// - interactive：记录 lastAction/data 并向对应 Bot 投递结构化回调任务
+    func submitSurfaceAction(
+        _ surface: BotSurface,
+        actionName: String,
+        context: [String: A2UIValue]?,
+        data: [String: A2UIValue]?
+    ) {
+        let record = SurfaceActionRecord(name: actionName, context: context, data: data)
+        do {
+            _ = try store.updateSurface(id: surface.id) { current in
+                current.lastAction = record
+                if let data { current.data = data }
+                if current.mode == .blocking {
+                    current.status = .resolved
+                }
+            }
+            BotStore.postChanged()
+            reloadSurfacesFromStore()
+            notifications.clearNotifications(for: surface.botId)
+        } catch {
+            statusBanner = L("提交失败：\(error.localizedDescription)", "Submit failed: \(error.localizedDescription)")
+            return
+        }
+
+        guard surface.mode == .interactive,
+              let bot = bots.first(where: { $0.id == surface.botId }) else {
+            return
+        }
+        dispatchInteractiveSurfaceCallback(surface: surface, record: record, to: bot)
+    }
+
+    /// 取消/不回答交互卡片（blocking 卡片返回取消提示并保留留痕）
+    func dismissSurface(_ surface: BotSurface) {
+        _ = try? store.updateSurface(id: surface.id) { current in
+            current.status = .dismissed
+        }
+        BotStore.postChanged()
+        reloadSurfacesFromStore()
+        notifications.clearNotifications(for: surface.botId)
+    }
+
+    /// 将 interactive 卡片的按钮点击包装成结构化回调任务投递给对应 Bot
+    func dispatchInteractiveSurfaceCallback(
+        surface: BotSurface,
+        record: SurfaceActionRecord,
+        to bot: Bot,
+        imSource: IMMessageSource? = nil
+    ) {
+        var payload: [String: A2UIValue] = [
+            "surface_id": .string(surface.id),
+            "action": .string(record.name)
+        ]
+        if let context = record.context {
+            payload["context"] = .object(context)
+        }
+        if let data = record.data {
+            payload["data"] = .object(data)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let payloadJSON = (try? encoder.encode(payload))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let prompt = "[A2UI 卡片回调 surface_id=\(surface.id)] 用户触发了动作「\(record.name)」，回调数据：\n```json\n\(payloadJSON)\n```\n如需更新卡片展示，请调用 render_card 并传入相同的 surface_id；完成后用 reply 回复用户。"
+        let cardTitle = surface.title ?? surface.id
+        let displayPrompt = L("卡片操作：\(cardTitle) · \(record.name)", "Card action: \(cardTitle) · \(record.name)")
+
+        do {
+            let task = try store.writeInboxBundle(
+                for: bot,
+                prompt: prompt,
+                displayPrompt: displayPrompt,
+                imSource: imSource,
+                context: ContextEnvelope()
+            )
+            reloadTasksFromStore()
+            deliver(task: task, to: bot)
+        } catch {
+            statusBanner = L("卡片回调投递失败：\(error.localizedDescription)", "Card callback failed: \(error.localizedDescription)")
+        }
     }
 
     /// 回答 Bot 的提问

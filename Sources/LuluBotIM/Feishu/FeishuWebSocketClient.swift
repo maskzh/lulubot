@@ -9,6 +9,8 @@ public actor FeishuWebSocketClient {
     private static let maxReconnectDelay: TimeInterval = 60
     /// 未完成分片缓存的最长保留时间（秒）
     private static let chunkTimeoutSeconds: TimeInterval = 15
+    /// 卡片回调处理超时上限（秒），预留余量确保在飞书 3 秒限制内发出 ACK
+    public static let cardCallbackTimeoutSeconds: TimeInterval = 2.5
 
     private struct ChunkBucket {
         let total: Int
@@ -32,12 +34,17 @@ public actor FeishuWebSocketClient {
     /// 启动后台长连接循环（自动重连，直至调用 stop）
     public func start(
         onStateChange: @escaping @Sendable (IMConnectionState) -> Void,
-        onEventPayload: @escaping @Sendable (Data) -> Void
+        onEventPayload: @escaping @Sendable (Data) -> Void,
+        onCardPayload: (@Sendable (Data) async -> Data?)? = nil
     ) {
         guard isStopped else { return }
         isStopped = false
         runTask = Task { [weak self] in
-            await self?.connectionLoop(onStateChange: onStateChange, onEventPayload: onEventPayload)
+            await self?.connectionLoop(
+                onStateChange: onStateChange,
+                onEventPayload: onEventPayload,
+                onCardPayload: onCardPayload
+            )
         }
     }
 
@@ -55,7 +62,8 @@ public actor FeishuWebSocketClient {
 
     private func connectionLoop(
         onStateChange: @escaping @Sendable (IMConnectionState) -> Void,
-        onEventPayload: @escaping @Sendable (Data) -> Void
+        onEventPayload: @escaping @Sendable (Data) -> Void,
+        onCardPayload: (@Sendable (Data) async -> Data?)?
     ) async {
         var backoff = Self.initialReconnectDelay
 
@@ -75,7 +83,7 @@ public actor FeishuWebSocketClient {
                 backoff = Self.initialReconnectDelay
 
                 startPingLoop(socket: socket, serviceId: serviceId, interval: endpoint.pingIntervalSeconds)
-                try await receiveLoop(socket: socket, onEventPayload: onEventPayload)
+                try await receiveLoop(socket: socket, onEventPayload: onEventPayload, onCardPayload: onCardPayload)
             } catch {
                 if isStopped || Task.isCancelled { break }
                 onStateChange(.failed(error.localizedDescription))
@@ -121,7 +129,8 @@ public actor FeishuWebSocketClient {
 
     private func receiveLoop(
         socket: URLSessionWebSocketTask,
-        onEventPayload: @escaping @Sendable (Data) -> Void
+        onEventPayload: @escaping @Sendable (Data) -> Void,
+        onCardPayload: (@Sendable (Data) async -> Data?)?
     ) async throws {
         while !isStopped && !Task.isCancelled {
             let message = try await socket.receive()
@@ -135,36 +144,102 @@ public actor FeishuWebSocketClient {
                 continue
             }
             guard let frame = try? FeishuFrame.decode(from: binary) else { continue }
-            await handleFrame(frame, on: socket, onEventPayload: onEventPayload)
+            await handleFrame(frame, on: socket, onEventPayload: onEventPayload, onCardPayload: onCardPayload)
         }
     }
 
     private func handleFrame(
         _ frame: FeishuFrame,
         on socket: URLSessionWebSocketTask,
-        onEventPayload: @escaping @Sendable (Data) -> Void
+        onEventPayload: @escaping @Sendable (Data) -> Void,
+        onCardPayload: (@Sendable (Data) async -> Data?)?
     ) async {
-        // 控制帧（如 pong）：无需业务处理
-        if frame.method == FeishuFrame.methodControl {
-            return
+        guard let result = await processDataFrame(frame, onCardPayload: onCardPayload) else { return }
+        try? await socket.send(.data(result.ackFrame.encode()))
+        if let eventPayload = result.eventPayload {
+            onEventPayload(eventPayload)
         }
-        guard frame.method == FeishuFrame.methodData else { return }
+    }
+
+    /// 处理单个数据帧（支持 event 与 card 帧），返回待发回的 ACK 帧及（普通事件时）重组后的完整载荷
+    public func processDataFrame(
+        _ frame: FeishuFrame,
+        onCardPayload: (@Sendable (Data) async -> Data?)? = nil,
+        cardTimeoutSeconds: TimeInterval = FeishuWebSocketClient.cardCallbackTimeoutSeconds
+    ) async -> (ackFrame: FeishuFrame, eventPayload: Data?)? {
+        if frame.method == FeishuFrame.methodControl {
+            return nil
+        }
+        guard frame.method == FeishuFrame.methodData else { return nil }
 
         let msgType = frame.headerValue(for: FeishuFrame.headerType)
-        guard msgType == FeishuFrame.typeEvent else { return }
+        guard msgType == FeishuFrame.typeEvent || msgType == FeishuFrame.typeCard else { return nil }
 
         let startedAt = Date()
-        let fullPayload = reassemblePayload(for: frame)
+        // 分片未收齐时不提前回执，待收齐完整载荷后再统一判定事件类型与回执（对齐 oapi-sdk-go/ws）
+        guard let fullPayload = reassemblePayload(for: frame) else {
+            return nil
+        }
 
-        // 无论是否分片收齐，先尽快回执 ACK，避免飞书 3 秒超时重试
+        // 飞书长连接下发 card.action.trigger 时帧头 type 实际为 "event"，同时兼容显式 "card" 帧
+        let isCardAction = msgType == FeishuFrame.typeCard
+            || FeishuEventParser.isCardActionEvent(fullPayload)
+
+        if !isCardAction {
+            // 普通事件立即回 {"code":200}，避免飞书 3 秒超时重试
+            let ackFrame = Self.makeAckFrame(from: frame, responseData: nil, startedAt: startedAt)
+            return (ackFrame, fullPayload)
+        }
+
+        guard let onCardPayload else {
+            let ackFrame = Self.makeAckFrame(from: frame, responseData: nil, startedAt: startedAt)
+            return (ackFrame, nil)
+        }
+
+        let responseData = await Self.runWithTimeout(seconds: cardTimeoutSeconds) {
+            await onCardPayload(fullPayload)
+        }
+        let ackFrame = Self.makeAckFrame(from: frame, responseData: responseData, startedAt: startedAt)
+        return (ackFrame, nil)
+    }
+
+    /// 构造飞书长连接 ACK 帧载荷（遵循 oapi-sdk-go/ws Response 结构：无业务数据时 {"code":200}，有数据时 data 为 base64）
+    public static func encodeAckPayload(responseData: Data?) -> Data {
+        guard let responseData, !responseData.isEmpty else {
+            return Data("{\"code\":200}".utf8)
+        }
+        let payload: [String: Any] = [
+            "code": 200,
+            "data": responseData.base64EncodedString()
+        ]
+        return (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
+            ?? Data("{\"code\":200}".utf8)
+    }
+
+    private static func makeAckFrame(from frame: FeishuFrame, responseData: Data?, startedAt: Date) -> FeishuFrame {
         let elapsedMs = max(0, Int(Date().timeIntervalSince(startedAt) * 1000))
         var ackFrame = frame
         ackFrame.headers.append(FeishuFrameHeader(key: FeishuFrame.headerBizRT, value: "\(elapsedMs)"))
-        ackFrame.payload = Data("{\"code\":200}".utf8)
-        try? await socket.send(.data(ackFrame.encode()))
+        ackFrame.payload = encodeAckPayload(responseData: responseData)
+        return ackFrame
+    }
 
-        if let fullPayload {
-            onEventPayload(fullPayload)
+    /// 在给定时间预算内执行异步卡片回调处理器，超时立即返回 nil 以保证 3 秒内回执
+    private static func runWithTimeout(
+        seconds: TimeInterval,
+        operation: @escaping @Sendable () async -> Data?
+    ) async -> Data? {
+        await withTaskGroup(of: Data?.self) { group in
+            group.addTask {
+                await operation()
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(max(0.05, seconds)))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
         }
     }
 

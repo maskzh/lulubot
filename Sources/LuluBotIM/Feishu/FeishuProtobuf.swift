@@ -35,6 +35,8 @@ public struct FeishuFrame: Equatable, Sendable {
     public static let typePong = "pong"
     /// 消息类型：事件推送
     public static let typeEvent = "event"
+    /// 消息类型：交互卡片回调
+    public static let typeCard = "card"
 
     public var seqId: UInt64
     public var logId: UInt64

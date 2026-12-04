@@ -387,8 +387,13 @@ private struct ChatTranscriptBody: View {
     /// 已展开的长用户消息行 ID
     @State private var expandedUserMessageRowIds: Set<String> = []
 
+    private var hasPendingBlockingSurfaces: Bool {
+        guard let bot = target.bot else { return false }
+        return !state.pendingBlockingSurfaces(for: bot).isEmpty
+    }
+
     var body: some View {
-        if model.displayRows.isEmpty && model.hiddenCount == 0 && model.pendingStartDate == nil {
+        if model.displayRows.isEmpty && model.hiddenCount == 0 && model.pendingStartDate == nil && !hasPendingBlockingSurfaces {
             emptyState
         } else {
             ScrollViewReader { proxy in
@@ -441,10 +446,18 @@ private struct ChatTranscriptBody: View {
                             return false
                         }()
 
+                        let surfaceForRow: BotSurface? = {
+                            if case .a2uiSurface(let surfaceId) = row.kind {
+                                return state.surface(id: surfaceId)
+                            }
+                            return nil
+                        }()
+
                         rowContainer(topPadding: isFirst ? DS.Spacing.md : 0) {
                             FlatTranscriptRowView(
                                 row: row,
                                 senderBot: senderBot,
+                                surface: surfaceForRow,
                                 mentionNames: { if case .groupReply = row.kind { return state.bots.map(\.name) } else { return [] } }(),
                                 language: L10n.resolved,
                                 chatFontSize: state.featureSettings.chatFontSize,
@@ -479,6 +492,9 @@ private struct ChatTranscriptBody: View {
                                 },
                                 onMissingFile: { title in
                                     state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted")
+                                },
+                                onSurfaceAction: { surface, actionName, context, data in
+                                    state.submitSurfaceAction(surface, actionName: actionName, context: context, data: data)
                                 }
                             )
                             .equatable()
@@ -518,6 +534,23 @@ private struct ChatTranscriptBody: View {
                             .padding(.bottom, DS.Spacing.section)
                         }
                         .id("__thinking__")
+                    } else if let bot = target.bot, !state.pendingBlockingSurfaces(for: bot).isEmpty {
+                        rowContainer {
+                            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                                ForEach(state.pendingBlockingSurfaces(for: bot)) { surface in
+                                    InlineA2UISurfaceCard(
+                                        surface: surface,
+                                        onDismiss: { state.dismissSurface(surface) }
+                                    ) { actionName, context, data in
+                                        state.submitSurfaceAction(surface, actionName: actionName, context: context, data: data)
+                                    }
+                                    .id(surface.id)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, DS.Spacing.section)
+                        }
+                        .id("__blocking_surfaces__")
                     } else if let bot = target.bot, !state.subagents(for: bot).isEmpty {
                         rowContainer {
                             SubagentActivityPanel(state: state, bot: bot)
@@ -633,7 +666,7 @@ private struct ChatTranscriptBody: View {
         }
         let trailingStatusCount: Int = {
             switch target {
-            case .bot(let bot): return (model.pendingStartDate != nil || !state.subagents(for: bot).isEmpty) ? 1 : 0
+            case .bot(let bot): return (model.pendingStartDate != nil || !state.pendingBlockingSurfaces(for: bot).isEmpty || !state.subagents(for: bot).isEmpty) ? 1 : 0
             case .group(let group): return state.busyMembers(of: group).isEmpty ? 0 : 1
             }
         }()
@@ -714,6 +747,8 @@ private struct JumpToBottomOverlay: View {
 private struct FlatTranscriptRowView: View, Equatable {
     let row: TranscriptDisplayRow
     let senderBot: Bot?
+    /// 内联 A2UI 卡片数据（仅 `.a2uiSurface` 行有）
+    let surface: BotSurface?
     /// 群发言里要高亮的 @ 名字（仅群聊发言行有）
     let mentionNames: [String]
     let language: ResolvedLanguage
@@ -728,10 +763,12 @@ private struct FlatTranscriptRowView: View, Equatable {
     let onQuoteReply: (String, String) -> Void
     let onJumpToTarget: (TranscriptJumpTarget) -> Void
     let onMissingFile: (String) -> Void
+    let onSurfaceAction: (BotSurface, String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
 
     nonisolated static func == (lhs: FlatTranscriptRowView, rhs: FlatTranscriptRowView) -> Bool {
         lhs.row == rhs.row
             && lhs.senderBot == rhs.senderBot
+            && lhs.surface == rhs.surface
             && lhs.mentionNames == rhs.mentionNames
             && lhs.language == rhs.language
             && lhs.chatFontSize == rhs.chatFontSize
@@ -879,6 +916,14 @@ private struct FlatTranscriptRowView: View, Equatable {
                     GroupReplySender(bot: senderBot)
                 }
                 TaskStatusFooter(task: task) { onRetryTask(task) }
+            }
+
+        case .a2uiSurface:
+            if let surface {
+                InlineA2UISurfaceCard(surface: surface) { actionName, context, data in
+                    onSurfaceAction(surface, actionName, context, data)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

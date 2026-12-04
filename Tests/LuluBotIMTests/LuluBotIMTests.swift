@@ -795,11 +795,18 @@ private actor MockIMDriver: IMChannelDriver {
     var startCount = 0
     var stopCount = 0
     var sentReplies: [(IMOutgoingMessage, IMReplyTarget)] = []
+    var sentCards: [(BotSurface, IMReplyTarget)] = []
+    var updatedCards: [(String, BotSurface)] = []
     private var handler: (@Sendable (IMDriverEvent) -> Void)?
+    private var cardActionHandler: (@Sendable (IMCardActionEvent) async -> IMCardActionResponse?)?
 
-    func start(onEvent: @escaping @Sendable (IMDriverEvent) -> Void) async {
+    func start(
+        onEvent: @escaping @Sendable (IMDriverEvent) -> Void,
+        onCardAction: (@Sendable (IMCardActionEvent) async -> IMCardActionResponse?)?
+    ) async {
         startCount += 1
         handler = onEvent
+        cardActionHandler = onCardAction
         onEvent(.stateChanged(.connected(botDisplayName: "MockBot")))
     }
 
@@ -807,14 +814,28 @@ private actor MockIMDriver: IMChannelDriver {
         stopCount += 1
         handler?(.stateChanged(.disconnected))
         handler = nil
+        cardActionHandler = nil
     }
 
     func sendReply(_ message: IMOutgoingMessage, to target: IMReplyTarget) async throws {
         sentReplies.append((message, target))
     }
 
+    func sendCard(_ surface: BotSurface, to target: IMReplyTarget) async throws -> String {
+        sentCards.append((surface, target))
+        return "om_mock_card_\(sentCards.count)"
+    }
+
+    func updateCard(messageId: String, surface: BotSurface) async throws {
+        updatedCards.append((messageId, surface))
+    }
+
     func emit(_ event: IMDriverEvent) {
         handler?(event)
+    }
+
+    func emitCardAction(_ action: IMCardActionEvent) async -> IMCardActionResponse? {
+        await cardActionHandler?(action)
     }
 }
 

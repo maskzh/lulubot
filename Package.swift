@@ -29,12 +29,18 @@ let package = Package(
         )
     ],
     dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-markdown.git", from: "0.9.0")
+        .package(url: "https://github.com/swiftlang/swift-markdown.git", from: "0.9.0"),
+        // 锁定 A2UI 官方 Swift 渲染器 v0.13.0+swift 对应提交
+        .package(url: "https://github.com/a2ui-project/a2ui.git", revision: "f30d0c1bf36cdb69e6ed3ed412c17737b7b8575f")
     ],
     targets: [
         .target(
             name: "LuluBotCore",
-            dependencies: [.product(name: "Markdown", package: "swift-markdown")],
+            dependencies: [
+                .product(name: "Markdown", package: "swift-markdown"),
+                .product(name: "A2UISwiftCore", package: "a2ui"),
+                .product(name: "BasicCatalog", package: "a2ui")
+            ],
             path: "Sources/LuluBotCore"
         ),
         .target(
@@ -44,7 +50,12 @@ let package = Package(
         ),
         .executableTarget(
             name: "LuluBot",
-            dependencies: ["LuluBotCore", "LuluBotIM"],
+            dependencies: [
+                "LuluBotCore",
+                "LuluBotIM",
+                .product(name: "A2UISwiftUI", package: "a2ui"),
+                .product(name: "BasicCatalogSwiftUI", package: "a2ui")
+            ],
             path: "Sources/LuluBot"
         ),
         .executableTarget(

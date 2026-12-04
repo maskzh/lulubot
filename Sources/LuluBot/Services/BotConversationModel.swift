@@ -73,6 +73,8 @@ struct TranscriptDisplayRow: Identifiable, Equatable {
         /// isIndented：群聊里与气泡左缘对齐（让出头像位）
         case replyActions(replyId: String, taskId: String, text: String, date: Date, isIndented: Bool)
         case notice(task: DispatchTask)
+        /// 内联 A2UI 交互卡片（interactive 卡片及已提交/已取消的 blocking 卡片留痕）
+        case a2uiSurface(surfaceId: String)
 
         /// 属于某条回复的行返回该回复 ID
         var replyId: String? {
@@ -108,6 +110,7 @@ final class BotConversationModel {
     let botId: String
 
     @ObservationIgnored private var tasks: [DispatchTask] = []
+    @ObservationIgnored private var surfaces: [BotSurface] = []
     @ObservationIgnored private var visibleTurnLimit: Int = initialVisibleTurnLimit
     @ObservationIgnored private var preparedItems: [PreparedTranscriptItem] = []
     @ObservationIgnored private var chatFontSize: ChatFontSize = .medium
@@ -141,6 +144,13 @@ final class BotConversationModel {
         guard tasks != nextTasks else { return }
         tasks = nextTasks
         rebuildPreparedItems(detectsArrival: detectsArrival)
+    }
+
+    /// 当该 Bot 的交互卡片列表发生变化时更新展示行
+    func update(surfaces nextSurfaces: [BotSurface]) {
+        guard surfaces != nextSurfaces else { return }
+        surfaces = nextSurfaces
+        displayRows = Self.flatten(preparedItems, surfaces: surfaces)
     }
 
     /// 展开更早一页历史消息
@@ -334,7 +344,7 @@ final class BotConversationModel {
 
         if preparedItems != immediateItems {
             preparedItems = immediateItems
-            displayRows = Self.flatten(immediateItems)
+            displayRows = Self.flatten(immediateItems, surfaces: surfaces)
         }
 
         publishArrivedReplyIfReady(pendingItemIds: Set(pendingJobs.map(\.itemId)))
@@ -452,7 +462,7 @@ final class BotConversationModel {
 
         if changed {
             preparedItems = updated
-            displayRows = Self.flatten(updated)
+            displayRows = Self.flatten(updated, surfaces: surfaces)
         }
         publishArrivedReplyIfReady(pendingItemIds: [])
     }
@@ -464,10 +474,32 @@ final class BotConversationModel {
         }
     }
 
-    /// 将预编译条目展平为细粒度行（保持与原排版像素级一致的间距）
-    private static func flatten(_ items: [PreparedTranscriptItem]) -> [TranscriptDisplayRow] {
+    /// 将预编译条目展平为细粒度行（保持与原排版像素级一致的间距），并插入内联 A2UI 交互卡片
+    private static func flatten(_ items: [PreparedTranscriptItem], surfaces: [BotSurface]) -> [TranscriptDisplayRow] {
         var rows: [TranscriptDisplayRow] = []
         rows.reserveCapacity(items.count * 3)
+
+        let inlineSurfaces = surfaces
+            .filter { $0.mode == .interactive || $0.status != .active }
+            .sorted { $0.createdAt < $1.createdAt }
+        let inlineById = Dictionary(uniqueKeysWithValues: inlineSurfaces.map { ($0.id, $0) })
+        var surfacesByTaskId: [String: [BotSurface]] = [:]
+        for surface in inlineSurfaces {
+            if let taskId = surface.taskId {
+                surfacesByTaskId[taskId, default: []].append(surface)
+            }
+        }
+        var emittedSurfaceIds = Set<String>()
+
+        func appendSurfaces(_ list: [BotSurface], bottomPadding: CGFloat) {
+            for surface in list where emittedSurfaceIds.insert(surface.id).inserted {
+                rows.append(TranscriptDisplayRow(
+                    id: "surface-\(surface.id)",
+                    kind: .a2uiSurface(surfaceId: surface.id),
+                    bottomPadding: bottomPadding
+                ))
+            }
+        }
 
         for item in items {
             let timeline = item.timelineItem
@@ -514,6 +546,9 @@ final class BotConversationModel {
                         ),
                         bottomPadding: entryBottom
                     ))
+                }
+                if task.reply == nil, let linked = surfacesByTaskId[task.id], !linked.isEmpty {
+                    appendSurfaces(linked, bottomPadding: entryBottom)
                 }
 
             case .followUp(let task, let followUp):
@@ -608,6 +643,18 @@ final class BotConversationModel {
                     ))
                 }
 
+                if !isPost {
+                    var linked = surfacesByTaskId[task.id] ?? []
+                    for sid in reply.surfaceIds ?? [] {
+                        if let found = inlineById[sid], !linked.contains(where: { $0.id == sid }) {
+                            linked.append(found)
+                        }
+                    }
+                    if !linked.isEmpty {
+                        appendSurfaces(linked, bottomPadding: showsActions ? DS.Spacing.md : entryBottom)
+                    }
+                }
+
                 if showsActions {
                     rows.append(TranscriptDisplayRow(
                         id: "\(item.id)-act",
@@ -621,6 +668,9 @@ final class BotConversationModel {
                         bottomPadding: entryBottom
                     ))
                 }
+                if task.reply == nil, let linked = surfacesByTaskId[task.id], !linked.isEmpty {
+                    appendSurfaces(linked, bottomPadding: entryBottom)
+                }
 
             case .notice(let task):
                 rows.append(TranscriptDisplayRow(
@@ -630,6 +680,11 @@ final class BotConversationModel {
                 ))
             }
         }
+
+        // 未绑定到当前可见任务的独立交互卡片追加在时间线末尾
+        let unlinked = inlineSurfaces.filter { !emittedSurfaceIds.contains($0.id) }
+        appendSurfaces(unlinked, bottomPadding: DS.Spacing.lg)
+
         return rows
     }
 

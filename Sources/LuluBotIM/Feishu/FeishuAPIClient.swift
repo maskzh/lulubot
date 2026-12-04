@@ -204,6 +204,46 @@ public actor FeishuAPIClient {
         }
     }
 
+    /// 发送交互卡片（有原消息时引用回复，否则发往对应会话），返回新消息的 message_id
+    public func sendInteractiveCard(cardJSON: String, to target: IMReplyTarget) async throws -> String {
+        let messageId: String
+        if !target.replyToMessageId.isEmpty {
+            messageId = try await replyMessage(
+                messageId: target.replyToMessageId,
+                msgType: "interactive",
+                content: cardJSON
+            )
+        } else {
+            messageId = try await sendMessage(
+                chatId: target.chatId,
+                msgType: "interactive",
+                content: cardJSON
+            )
+        }
+        guard !messageId.isEmpty else {
+            throw IMChannelError.apiError(code: -1, message: "missing message_id")
+        }
+        return messageId
+    }
+
+    /// 原地更新已发送的交互卡片内容（PATCH /open-apis/im/v1/messages/:message_id）
+    public func updateInteractiveCard(messageId: String, cardJSON: String) async throws {
+        let token = try await tenantAccessToken()
+        let encodedId = messageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? messageId
+        let url = try endpointURL("/open-apis/im/v1/messages/\(encodedId)")
+        var request = URLRequest(url: url, timeoutInterval: Self.requestTimeoutSeconds)
+        request.httpMethod = "PATCH"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "content": cardJSON
+        ])
+
+        let (data, _) = try await perform(request)
+        let json = try parseJSONObject(data)
+        try ensureSuccess(json)
+    }
+
     /// 下载消息中的图片资源到临时目录
     public func downloadImage(messageId: String, imageKey: String) async throws -> URL {
         let token = try await tenantAccessToken()
@@ -288,7 +328,8 @@ public actor FeishuAPIClient {
         try ensureSuccess(json)
     }
 
-    private func replyMessage(messageId: String, msgType: String, content: String) async throws {
+    @discardableResult
+    private func replyMessage(messageId: String, msgType: String, content: String) async throws -> String {
         let token = try await tenantAccessToken()
         let encodedId = messageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? messageId
         let url = try endpointURL("/open-apis/im/v1/messages/\(encodedId)/reply")
@@ -304,9 +345,12 @@ public actor FeishuAPIClient {
         let (data, _) = try await perform(request)
         let json = try parseJSONObject(data)
         try ensureSuccess(json)
+        let payload = json["data"] as? [String: Any]
+        return payload?["message_id"] as? String ?? ""
     }
 
-    private func sendMessage(chatId: String, msgType: String, content: String) async throws {
+    @discardableResult
+    private func sendMessage(chatId: String, msgType: String, content: String) async throws -> String {
         let token = try await tenantAccessToken()
         let url = try endpointURL("/open-apis/im/v1/messages?receive_id_type=chat_id")
         var request = URLRequest(url: url, timeoutInterval: Self.requestTimeoutSeconds)
@@ -322,6 +366,8 @@ public actor FeishuAPIClient {
         let (data, _) = try await perform(request)
         let json = try parseJSONObject(data)
         try ensureSuccess(json)
+        let payload = json["data"] as? [String: Any]
+        return payload?["message_id"] as? String ?? ""
     }
 
     private func endpointURL(_ path: String) throws -> URL {
