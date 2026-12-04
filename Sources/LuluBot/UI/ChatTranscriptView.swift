@@ -61,8 +61,6 @@ private final class TranscriptScrollController {
     private static let appearSettleWindow: TimeInterval = 0.8
     /// 行高缓存上限，避免极长对话无限增长
     private static let maxCachedRowHeights = 512
-    /// 显式跳转定位到行顶部时相对顶部安全区的额外呼吸留白
-    private static let jumpTopMargin: CGFloat = DS.Spacing.md
 
     private var engine = TranscriptScrollEngine()
     private let smoothScroller = TranscriptSmoothScroller()
@@ -231,7 +229,7 @@ private final class TranscriptScrollController {
 
         let action = engine.beginJumpToRow(initialRowId)
         syncScrollAway(scrollAway)
-        guard case .toRowTop(let rowId, let animated) = action else { return }
+        guard case .toRowCenter(let rowId, let animated) = action else { return }
 
         if didExpandHistory {
             smoothScroller.cancelActiveAnimation()
@@ -268,21 +266,20 @@ private final class TranscriptScrollController {
         onLanded: @escaping () -> Void
     ) {
         if let location = rowLocationProvider?(rowId),
-           smoothScroller.scrollToRowTop(location: location, topMargin: Self.jumpTopMargin, animated: animated) {
+           smoothScroller.scrollToRowCenter(location: location, animated: animated) {
             onLanded()
             return
         }
 
-        // 目标行尚未在 NSTableView 实例化或总行数未同步：先由 proxy.scrollTo 触发实例化并靠近，再在下一帧微调避开顶栏安全区
+        // 目标行尚未在 NSTableView 实例化或总行数未同步：先由 proxy.scrollTo 触发实例化并靠近视口中心，再在下一帧微调对齐
         smoothScroller.cancelActiveAnimation()
-        proxy.scrollTo(rowId, anchor: .top)
+        proxy.scrollTo(rowId, anchor: .center)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.jumpGeneration == generation else { return }
             let currentRowId = resolveRowId() ?? rowId
             if let location = self.rowLocationProvider?(currentRowId) {
-                _ = self.smoothScroller.scrollToRowTop(
+                _ = self.smoothScroller.scrollToRowCenter(
                     location: location,
-                    topMargin: Self.jumpTopMargin,
                     animated: animated
                 )
             }
@@ -355,12 +352,12 @@ private final class TranscriptScrollController {
                 return
             }
             proxy.scrollTo(firstRowId, anchor: .top)
-        case .toRowTop(let rowId, let animated):
+        case .toRowCenter(let rowId, let animated):
             if let location = rowLocationProvider?(rowId),
-               smoothScroller.scrollToRowTop(location: location, topMargin: Self.jumpTopMargin, animated: animated) {
+               smoothScroller.scrollToRowCenter(location: location, animated: animated) {
                 return
             }
-            proxy.scrollTo(rowId, anchor: .top)
+            proxy.scrollTo(rowId, anchor: .center)
         }
     }
 }
@@ -776,22 +773,39 @@ private struct FlatTranscriptRowView: View, Equatable {
             && lhs.isUserMessageExpanded == rhs.isUserMessageExpanded
     }
 
+    private var pulseStyle: TranscriptJumpPulseModifier.Style {
+        if case .userMessage = row.kind {
+            return .userBubble
+        }
+        return .leadingMessage
+    }
+
     var body: some View {
         // 属于某条回复的扁平行携带统一 replyId，把悬停热区覆盖到含 bottomPadding 的整行，跨块移动零缝隙
         if let replyId = row.kind.replyId {
             rowBody
-                .background {
-                    TranscriptJumpHighlightBackground(rowId: row.id, replyId: replyId, tracker: highlightTracker)
-                }
+                .modifier(
+                    TranscriptJumpPulseModifier(
+                        rowId: row.id,
+                        replyId: replyId,
+                        style: pulseStyle,
+                        tracker: highlightTracker
+                    )
+                )
                 .padding(.bottom, row.bottomPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onHover { hoverTracker.setHovering($0, rowId: row.id, replyId: replyId) }
         } else {
             rowBody
-                .background {
-                    TranscriptJumpHighlightBackground(rowId: row.id, replyId: nil, tracker: highlightTracker)
-                }
+                .modifier(
+                    TranscriptJumpPulseModifier(
+                        rowId: row.id,
+                        replyId: nil,
+                        style: pulseStyle,
+                        tracker: highlightTracker
+                    )
+                )
                 .padding(.bottom, row.bottomPadding)
         }
     }
@@ -932,33 +946,143 @@ private struct FlatTranscriptRowView: View, Equatable {
     }
 }
 
-/// 跳转定位后的短暂聚焦底衬（独立叶子视图观察 JumpHighlightTracker，不破坏外层 Equatable 隔离）
-private struct TranscriptJumpHighlightBackground: View {
-    let rowId: String
-    let replyId: String?
-    var tracker: JumpHighlightTracker
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// 跳转脉冲关键帧状态
+private struct JumpPulseKeyframes {
+    /// 缩放比例（仅右对齐用户气泡使用）
+    var scale: CGFloat = 1
+    /// 水平轻推偏移（仅左对齐助手回复使用）
+    var offsetX: CGFloat = 0
+    /// 呼吸不透明度（左对齐助手回复与减弱动态效果模式使用）
+    var opacity: Double = 1
+    /// 轻柔提亮幅度（仅右对齐用户气泡使用）
+    var brightness: Double = 0
+    /// 品牌色光晕不透明度（仅右对齐用户气泡使用）
+    var glowOpacity: Double = 0
+}
 
-    /// 高亮底衬水平外扩，让文字边缘留出呼吸空间
-    private static let horizontalOutset: CGFloat = 8
-    /// 高亮底衬垂直外扩
-    private static let verticalOutset: CGFloat = 4
-
-    private var isHighlighted: Bool {
-        tracker.highlightedTarget?.matches(rowId: rowId, replyId: replyId) ?? false
+/// 跳转定位后的消息本体双拍轻弹脉冲（独立观察 JumpHighlightTracker，不破坏外层 Equatable 隔离）
+private struct TranscriptJumpPulseModifier: ViewModifier {
+    /// 脉冲样式：区分右对齐用户气泡与左对齐助手回复
+    enum Style {
+        case userBubble
+        case leadingMessage
     }
 
-    var body: some View {
-        RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
-            .fill(BrandTheme.subtleTintFill)
-            .padding(.horizontal, -Self.horizontalOutset)
-            .padding(.vertical, -Self.verticalOutset)
-            .opacity(isHighlighted ? 1 : 0)
-            .allowsHitTesting(false)
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: isHighlighted ? JumpHighlightTracker.fadeInDuration : JumpHighlightTracker.fadeOutDuration),
-                value: isHighlighted
-            )
+    /// 第一拍上扬时长（秒）
+    private static let firstBeatRiseDuration: TimeInterval = 0.14
+    /// 第一拍回落时长（秒）
+    private static let firstBeatSettleDuration: TimeInterval = 0.20
+    /// 第二拍上扬时长（秒）
+    private static let secondBeatRiseDuration: TimeInterval = 0.12
+    /// 第二拍回落时长（秒）
+    private static let secondBeatSettleDuration: TimeInterval = 0.26
+
+    /// 用户气泡第一拍放大比例
+    private static let userFirstScale: CGFloat = 1.03
+    /// 用户气泡第一拍轻微回弹比例
+    private static let userSettleScale: CGFloat = 0.996
+    /// 用户气泡第二拍放大比例
+    private static let userSecondScale: CGFloat = 1.016
+    /// 用户气泡第一拍提亮幅度
+    private static let userFirstBrightness: Double = 0.15
+    /// 用户气泡两拍间保持的轻提亮幅度
+    private static let userMidBrightness: Double = 0.04
+    /// 用户气泡第二拍提亮幅度
+    private static let userSecondBrightness: Double = 0.10
+    /// 用户气泡第一拍光晕不透明度
+    private static let userFirstGlowOpacity: Double = 0.32
+    /// 用户气泡两拍间光晕不透明度
+    private static let userMidGlowOpacity: Double = 0.10
+    /// 用户气泡第二拍光晕不透明度
+    private static let userSecondGlowOpacity: Double = 0.20
+    /// 用户气泡光晕模糊半径
+    private static let userGlowRadius: CGFloat = 8
+
+    /// 左对齐消息第一拍水平轻推距离
+    private static let leadingFirstOffsetX: CGFloat = 4
+    /// 左对齐消息第二拍水平轻推距离
+    private static let leadingSecondOffsetX: CGFloat = 2
+    /// 左对齐消息第一拍呼吸不透明度
+    private static let leadingFirstOpacity: Double = 0.55
+    /// 左对齐消息第二拍呼吸不透明度
+    private static let leadingSecondOpacity: Double = 0.78
+
+    /// 减弱动态效果模式下的第一拍不透明度
+    private static let reduceMotionFirstOpacity: Double = 0.60
+    /// 减弱动态效果模式下的第二拍不透明度
+    private static let reduceMotionSecondOpacity: Double = 0.80
+
+    let rowId: String
+    let replyId: String?
+    let style: Style
+    var tracker: JumpHighlightTracker
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 仅当本行命中跳转目标时递增，驱动单次关键帧动画（自动清除高亮时不变，避免二次触发）
+    @State private var pulseTrigger: UInt64 = 0
+
+    func body(content: Content) -> some View {
+        let glowRadius = Self.userGlowRadius
+        content
+            .keyframeAnimator(initialValue: JumpPulseKeyframes(), trigger: pulseTrigger) { view, value in
+                view
+                    .scaleEffect(value.scale, anchor: .trailing)
+                    .offset(x: value.offsetX)
+                    .opacity(value.opacity)
+                    .brightness(value.brightness)
+                    .shadow(
+                        color: value.glowOpacity > 0 ? BrandTheme.accent.opacity(value.glowOpacity) : .clear,
+                        radius: value.glowOpacity > 0 ? glowRadius : 0
+                    )
+            } keyframes: { _ in
+                let isUserBubble = !reduceMotion && style == .userBubble
+                let isLeadingMessage = !reduceMotion && style == .leadingMessage
+                let firstOpacity = reduceMotion
+                    ? Self.reduceMotionFirstOpacity
+                    : (isLeadingMessage ? Self.leadingFirstOpacity : 1)
+                let secondOpacity = reduceMotion
+                    ? Self.reduceMotionSecondOpacity
+                    : (isLeadingMessage ? Self.leadingSecondOpacity : 1)
+
+                KeyframeTrack(\.scale) {
+                    CubicKeyframe(isUserBubble ? Self.userFirstScale : 1, duration: Self.firstBeatRiseDuration)
+                    SpringKeyframe(isUserBubble ? Self.userSettleScale : 1, duration: Self.firstBeatSettleDuration, spring: .snappy)
+                    CubicKeyframe(isUserBubble ? Self.userSecondScale : 1, duration: Self.secondBeatRiseDuration)
+                    SpringKeyframe(1, duration: Self.secondBeatSettleDuration, spring: .snappy)
+                }
+                KeyframeTrack(\.offsetX) {
+                    CubicKeyframe(isLeadingMessage ? Self.leadingFirstOffsetX : 0, duration: Self.firstBeatRiseDuration)
+                    SpringKeyframe(0, duration: Self.firstBeatSettleDuration, spring: .snappy)
+                    CubicKeyframe(isLeadingMessage ? Self.leadingSecondOffsetX : 0, duration: Self.secondBeatRiseDuration)
+                    SpringKeyframe(0, duration: Self.secondBeatSettleDuration, spring: .snappy)
+                }
+                KeyframeTrack(\.opacity) {
+                    CubicKeyframe(firstOpacity, duration: Self.firstBeatRiseDuration)
+                    CubicKeyframe(1, duration: Self.firstBeatSettleDuration)
+                    CubicKeyframe(secondOpacity, duration: Self.secondBeatRiseDuration)
+                    CubicKeyframe(1, duration: Self.secondBeatSettleDuration)
+                }
+                KeyframeTrack(\.brightness) {
+                    CubicKeyframe(isUserBubble ? Self.userFirstBrightness : 0, duration: Self.firstBeatRiseDuration)
+                    CubicKeyframe(isUserBubble ? Self.userMidBrightness : 0, duration: Self.firstBeatSettleDuration)
+                    CubicKeyframe(isUserBubble ? Self.userSecondBrightness : 0, duration: Self.secondBeatRiseDuration)
+                    CubicKeyframe(0, duration: Self.secondBeatSettleDuration)
+                }
+                KeyframeTrack(\.glowOpacity) {
+                    CubicKeyframe(isUserBubble ? Self.userFirstGlowOpacity : 0, duration: Self.firstBeatRiseDuration)
+                    CubicKeyframe(isUserBubble ? Self.userMidGlowOpacity : 0, duration: Self.firstBeatSettleDuration)
+                    CubicKeyframe(isUserBubble ? Self.userSecondGlowOpacity : 0, duration: Self.secondBeatRiseDuration)
+                    CubicKeyframe(0, duration: Self.secondBeatSettleDuration)
+                }
+            }
+            .onChange(of: tracker.pulseRevision, initial: true) { _, revision in
+                guard revision > 0,
+                      pulseTrigger != revision,
+                      tracker.highlightedTarget?.matches(rowId: rowId, replyId: replyId) == true else {
+                    return
+                }
+                pulseTrigger = revision
+            }
     }
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// 对话时间线条目：一个任务展开为主消息、补充（插话）、各条回复、失败 / 停止提示，统一按时间排列。
 /// 条目没有紧跟在同一任务之后时（中间插入了别的任务），回复带上原消息引用。
@@ -207,6 +208,40 @@ public enum TranscriptJumpTarget: Equatable, Hashable, Sendable {
             return rowId == entryId
         case .reply:
             return replyId == entryId
+        }
+    }
+}
+
+/// 跳转定位后的短暂聚焦脉冲状态：仅由行脉冲修饰器独立观察，正文块零重算
+@MainActor
+@Observable
+public final class JumpHighlightTracker {
+    /// 默认高亮保持时长，覆盖延迟挂载行接续动画并在此后自动复位
+    public static let defaultHoldDuration: Duration = .milliseconds(800)
+
+    /// 当前高亮的跳转目标（超时后自动复位为 nil）
+    public private(set) var highlightedTarget: TranscriptJumpTarget?
+    /// 自增脉冲版本号：重复跳转到同一目标时递增，确保动画可再次触发
+    public private(set) var pulseRevision: UInt64 = 0
+
+    @ObservationIgnored private let holdDuration: Duration
+    @ObservationIgnored private var clearTask: Task<Void, Never>?
+
+    public init(holdDuration: Duration = JumpHighlightTracker.defaultHoldDuration) {
+        self.holdDuration = holdDuration
+    }
+
+    public func flash(_ target: TranscriptJumpTarget) {
+        clearTask?.cancel()
+        highlightedTarget = target
+        pulseRevision &+= 1
+        let revision = pulseRevision
+        let duration = holdDuration
+        clearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, let self, self.pulseRevision == revision else { return }
+            self.highlightedTarget = nil
+            self.clearTask = nil
         }
     }
 }

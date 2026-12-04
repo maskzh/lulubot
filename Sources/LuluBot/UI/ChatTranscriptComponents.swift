@@ -119,31 +119,6 @@ struct BotMessagePill: View {
     }
 }
 
-/// 跳转定位后的短暂聚焦高亮状态：仅由行背景叶子视图观察，正文块零重算
-@MainActor
-@Observable
-final class JumpHighlightTracker {
-    /// 高亮保持时长（秒）
-    private static let holdDuration: Duration = .milliseconds(900)
-    /// 高亮淡入时长（秒）
-    static let fadeInDuration: Double = 0.15
-    /// 高亮淡出时长（秒）
-    static let fadeOutDuration: Double = 0.35
-
-    private(set) var highlightedTarget: TranscriptJumpTarget?
-    @ObservationIgnored private var clearTask: Task<Void, Never>?
-
-    func flash(_ target: TranscriptJumpTarget) {
-        clearTask?.cancel()
-        highlightedTarget = target
-        clearTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.holdDuration)
-            guard !Task.isCancelled, let self else { return }
-            self.highlightedTarget = nil
-        }
-    }
-}
-
 struct ReplyQuoteLabel: View {
     let quote: String
     let onTap: () -> Void

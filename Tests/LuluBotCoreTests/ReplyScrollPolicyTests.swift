@@ -517,7 +517,7 @@ struct TranscriptScrollGeometryTests {
 
         // 点击引用跳转到历史行（同时模拟展开历史导致 contentHeight 增大）
         let jumpAction = engine.beginJumpToRow("u-old")
-        #expect(jumpAction == .toRowTop(rowId: "u-old", animated: true))
+        #expect(jumpAction == .toRowCenter(rowId: "u-old", animated: true))
         #expect(engine.mode == .idle)
         #expect(engine.isUserReadingHistory)
 
@@ -564,5 +564,22 @@ struct TranscriptScrollGeometryTests {
         #expect(TranscriptScrollGeometry.rowTopOriginY(rowMinY: 900, rowMaxY: 1100, metrics: metrics, topMargin: 8) == 828)
         // 最顶行：0 - 64 - 8 = -72，夹紧到 -64
         #expect(TranscriptScrollGeometry.rowTopOriginY(rowMinY: 0, rowMaxY: 80, metrics: metrics, topMargin: 8) == -64)
+    }
+
+    @Test("行居中对齐按可视安全区中心计算并正确夹紧边界")
+    func rowCenterOriginClamping() {
+        let metrics = ScrollViewportMetrics(
+            documentHeight: 2000,
+            clipHeight: 600,
+            insetTop: 60,
+            insetBottom: 80,
+            isFlipped: true
+        )
+        // 可视安全区中心相对 origin 为 (600 + 60 - 80) / 2 = 290；行中心 1000 -> originY = 710
+        #expect(TranscriptScrollGeometry.rowCenterOriginY(rowMinY: 980, rowMaxY: 1020, metrics: metrics) == 710)
+        // 顶部附近夹紧到 -insetTop = -60
+        #expect(TranscriptScrollGeometry.rowCenterOriginY(rowMinY: 0, rowMaxY: 40, metrics: metrics) == -60)
+        // 底部附近夹紧到 2000 - 600 + 80 = 1480
+        #expect(TranscriptScrollGeometry.rowCenterOriginY(rowMinY: 1960, rowMaxY: 2000, metrics: metrics) == 1480)
     }
 }

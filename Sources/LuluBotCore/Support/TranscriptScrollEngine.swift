@@ -30,7 +30,7 @@ public enum TranscriptScrollAction: Equatable, Sendable {
     case none
     case toBottom(animated: Bool)
     case toReplyTop(replyId: String, animated: Bool)
-    case toRowTop(rowId: String, animated: Bool)
+    case toRowCenter(rowId: String, animated: Bool)
 }
 
 /// 对话流统一滚动状态机（单一真相源）：
@@ -108,7 +108,7 @@ public struct TranscriptScrollEngine: Sendable {
     public mutating func beginJumpToRow(_ rowId: String) -> TranscriptScrollAction {
         mode = .idle
         isUserReadingHistory = true
-        return .toRowTop(rowId: rowId, animated: true)
+        return .toRowCenter(rowId: rowId, animated: true)
     }
 
     /// 新回复预编译完成到达：若用户未在翻看历史，则切入回复跟踪模式并返回 true
@@ -321,6 +321,26 @@ public enum TranscriptScrollGeometry {
             rawY = rowMinY - metrics.insetTop - topMargin
         } else {
             rawY = rowMaxY - (metrics.clipHeight - metrics.insetTop - topMargin)
+        }
+        return min(max(rawY, range.lowerBound), range.upperBound)
+    }
+
+    /// 计算将指定行垂直居中到可视安全区时的目标 bounds.origin.y（扣除上下 inset 并夹紧边界）
+    public static func rowCenterOriginY(
+        rowMinY: CGFloat,
+        rowMaxY: CGFloat,
+        metrics: ScrollViewportMetrics
+    ) -> CGFloat? {
+        guard rowMinY.isFinite, rowMaxY.isFinite,
+              let range = originRange(for: metrics) else {
+            return nil
+        }
+        let rowMidY = (rowMinY + rowMaxY) / 2
+        let rawY: CGFloat
+        if metrics.isFlipped {
+            rawY = rowMidY - (metrics.clipHeight + metrics.insetTop - metrics.insetBottom) / 2
+        } else {
+            rawY = rowMidY - (metrics.clipHeight + metrics.insetBottom - metrics.insetTop) / 2
         }
         return min(max(rawY, range.lowerBound), range.upperBound)
     }
