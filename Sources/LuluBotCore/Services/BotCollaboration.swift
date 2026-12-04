@@ -332,11 +332,11 @@ public struct BotCollaboration: Sendable {
 
     /// 不结束任务的消息。带 task_id：任务进行中的过程说明，原样显示为一条回复，任务照常进行（不通知、不转交其他 Bot）；
     /// 不带 task_id：没有任务时主动告诉用户的事（如定时任务结果），显示为一条 Bot 消息并通知，不影响任何任务
-    public func post(taskId: String?, text: String) async throws -> String {
+    public func post(taskId: String?, text: String, label: String? = nil) async throws -> String {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let taskId else {
             guard !body.isEmpty else { throw Failure.invalid("内容不能为空") }
-            try store.upsertTask(DispatchTask.proactiveMessage(for: caller, text: body))
+            try store.upsertTask(DispatchTask.proactiveMessage(for: caller, text: body, label: label))
             BotStore.postChanged()
             return "已发给用户。"
         }

@@ -780,6 +780,11 @@ private struct FlatTranscriptRowView: View, Equatable {
         return .leadingMessage
     }
 
+    /// 主动推送的非末行需把行间距包进左侧竖条内，使多行竖条连续无断缝；末行间距在竖条外，避免拖出空隙
+    private var extendsBarThroughBottomPadding: Bool {
+        row.proactiveBar == .first || row.proactiveBar == .middle
+    }
+
     var body: some View {
         // 属于某条回复的扁平行携带统一 replyId，把悬停热区覆盖到含 bottomPadding 的整行，跨块移动零缝隙
         if let replyId = row.kind.replyId {
@@ -792,7 +797,9 @@ private struct FlatTranscriptRowView: View, Equatable {
                         tracker: highlightTracker
                     )
                 )
-                .padding(.bottom, row.bottomPadding)
+                .padding(.bottom, extendsBarThroughBottomPadding ? row.bottomPadding : 0)
+                .modifier(ProactiveCalloutModifier(position: row.proactiveBar))
+                .padding(.bottom, extendsBarThroughBottomPadding ? 0 : row.bottomPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onHover { hoverTracker.setHovering($0, rowId: row.id, replyId: replyId) }
@@ -873,6 +880,9 @@ private struct FlatTranscriptRowView: View, Equatable {
                 }
                 .textSelection(.enabled)
             }
+
+        case .proactiveHeader(_, let label):
+            ProactiveMessageHeader(label: label)
 
         case .replyHeader(let replyId, let taskId, let quote, let steps, let startedAt, let finishedAt):
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {

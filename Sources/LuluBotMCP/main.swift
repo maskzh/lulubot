@@ -129,12 +129,17 @@ default:
         ),
         MCPTool(
             name: "post",
-            description: "不结束任务的消息。带 task_id：任务进行中的过程说明（刚完成什么、接下来做什么，一两句话，不写结论，只在关键节点调用；收到补充时可简短回应）。不带 task_id：没有任务时主动告诉用户的事，如定时任务的结果。要交付任务结论、结束任务时用 reply。其他 Bot 发来的请求不要调用。",
-            properties: ["task_id": string, "text": string],
+            description: "不结束任务的消息。带 task_id：任务进行中的过程说明（刚完成什么、接下来做什么，一两句话，不写结论，只在关键节点调用；收到补充时可简短回应）。不带 task_id：没有任务时主动告诉用户的事，如定时任务的结果，可用 label 标明来源或定时任务名称。要交付任务结论、结束任务时用 reply。其他 Bot 发来的请求不要调用。",
+            properties: [
+                "task_id": string,
+                "text": string,
+                "label": string.merging(["description": "可选，仅在不传 task_id 的主动推送时生效，用于标明来源或定时任务名称（如「定时任务」「飞书轮询」）"]) { $1 }
+            ],
             required: ["text"],
             handler: { args in
                 let taskId = text(args, "task_id").flatMap { $0.isEmpty ? nil : $0 }
-                return try await collab.post(taskId: taskId, text: try requiredText(args, "text"))
+                let label = text(args, "label").flatMap { $0.isEmpty ? nil : $0 }
+                return try await collab.post(taskId: taskId, text: try requiredText(args, "text"), label: label)
             }
         ),
         MCPTool(
