@@ -301,7 +301,7 @@ private struct RuntimeServerSection: View {
         } header: {
             Text(L("运行时与后台服务", "Runtime & Server"))
         } footer: {
-            Text(L("留空使用本机；填写远程 server 的 地址:端口 后回车连接。远程连接不做鉴权，服务器只应监听 Tailscale 等私网地址。", "Leave empty to use this Mac; enter a remote server's host:port and press Return. Remote connections are not authenticated; only listen on a private address such as Tailscale."))
+            Text(L("留空使用本机，或填写远程 地址:端口", "Leave empty for this Mac, or enter a remote host:port"))
         }
     }
 
