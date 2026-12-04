@@ -297,7 +297,7 @@ private struct SubagentActivityRow: View {
                 } label: {
                     Image(systemName: "terminal")
                         .font(.subheadline)
-                        .frame(width: 22, height: 22)
+                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -311,7 +311,7 @@ private struct SubagentActivityRow: View {
                     } label: {
                         Image(systemName: "apple.terminal.on.rectangle")
                             .font(.subheadline)
-                            .frame(width: 22, height: 22)
+                            .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -325,7 +325,7 @@ private struct SubagentActivityRow: View {
                 } label: {
                     Image(systemName: "stop.circle")
                         .font(.subheadline)
-                        .frame(width: 22, height: 22)
+                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)

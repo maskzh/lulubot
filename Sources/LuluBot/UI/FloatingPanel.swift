@@ -72,7 +72,7 @@ final class ManagedWindow<Content: View> {
 
         let controller = NSHostingController(rootView: rootView)
         controller.sizingOptions = []
-        let window = NSWindow(contentViewController: controller)
+        let window = FocusReleasingWindow(contentViewController: controller)
         window.styleMask = styleMask
         window.title = title
         WindowChrome.apply(
@@ -94,10 +94,28 @@ final class ManagedWindow<Content: View> {
 
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        // AppKit 打开窗口时会自动聚焦第一个输入框，这里清掉
+        DispatchQueue.main.async { window.makeFirstResponder(nil) }
     }
 
     func close() {
         window?.close()
+    }
+}
+
+/// 点击输入框以外的地方时结束编辑（AppKit 默认点空白处输入框不失焦，光标一直闪）
+final class FocusReleasingWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, firstResponder is NSText,
+           !isTextInput(contentView?.superview?.hitTest(event.locationInWindow)) {
+            makeFirstResponder(nil)
+        }
+        super.sendEvent(event)
+    }
+
+    private func isTextInput(_ view: NSView?) -> Bool {
+        guard let view else { return false }
+        return sequence(first: view, next: \.superview).contains { $0 is NSText || $0 is NSTextField }
     }
 }
 

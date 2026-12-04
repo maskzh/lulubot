@@ -95,15 +95,11 @@ struct QuickCommandMenuPopover: View {
     @ViewBuilder
     private func rowView(for entry: Entry, index: Int) -> some View {
         let isHighlighted = index == clampedIndex
-        let isDestructive: Bool = {
-            if case .delete = entry { return true }
-            return false
-        }()
         Button {
             perform(entry)
         } label: {
             rowContent(for: entry)
-                .popoverRowSurface(isSelected: isHighlighted, isDestructive: isDestructive)
+                .popoverRowSurface(isSelected: isHighlighted)
         }
         .buttonStyle(.plain)
         .onHover { hovering in

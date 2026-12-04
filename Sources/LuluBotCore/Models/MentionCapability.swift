@@ -317,3 +317,16 @@ public enum MentionParser {
         return items
     }
 }
+
+extension Array where Element == MentionItem {
+    /// `@` 菜单可选位置：从 index（越界按循环折回）起沿 step 方向找第一个可用项（含起点）；全部不可用返回 nil
+    public func availableMentionIndex(from index: Int, step: Int) -> Int? {
+        guard !isEmpty else { return nil }
+        let direction = step < 0 ? -1 : 1
+        for offset in 0..<count {
+            let candidate = ((index + offset * direction) % count + count) % count
+            if self[candidate].isAvailable { return candidate }
+        }
+        return nil
+    }
+}

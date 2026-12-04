@@ -257,6 +257,22 @@ struct LuluBotCoreTests {
         #expect(Date().timeIntervalSince(start) < 3)
     }
 
+    @Test("@ 菜单选择跳过不可用项：从起点按方向循环找第一个可用项，全部不可用返回 nil")
+    func mentionSelectionSkipsUnavailable() {
+        func item(_ id: String, _ available: Bool) -> MentionItem {
+            MentionItem(id: id, category: .tool, title: id, subtitle: "", symbol: "", referenceName: id, isAvailable: available)
+        }
+        let items = [item("a", false), item("b", true), item("c", false), item("d", true)]
+        #expect(items.availableMentionIndex(from: 0, step: 1) == 1)
+        #expect(items.availableMentionIndex(from: 1, step: 1) == 1)
+        #expect(items.availableMentionIndex(from: 2, step: 1) == 3)
+        #expect(items.availableMentionIndex(from: 4, step: 1) == 1)
+        #expect(items.availableMentionIndex(from: 0, step: -1) == 3)
+        #expect(items.availableMentionIndex(from: 2, step: -1) == 1)
+        #expect([item("x", false)].availableMentionIndex(from: 0, step: 1) == nil)
+        #expect([MentionItem]().availableMentionIndex(from: 0, step: 1) == nil)
+    }
+
     @Test("KeyboardShortcutMatcher 统一处理 ⌃N/⌃P 导航、⌃J/⌃W/⌃U 编辑、⌘U/⌘K/⌘L/⌘./⌘W 窗口快捷键与中文标点")
     func keyboardShortcutGovernance() {
         let K = KeyboardShortcutMatcher.KeyCode.self

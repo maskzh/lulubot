@@ -25,6 +25,8 @@ struct ChatComposerView: View {
     @State private var isHoveringAddArea = false
     @State private var addMenuMonitor = PopoverEventMonitor()
     @State private var mentionSelectedIndex = 0
+    /// 键盘移动 @ 菜单选中项的次数：只有键盘移动才滚动到选中项，悬停不滚动（避免边缘行来回抖）
+    @State private var mentionKeyboardRevision = 0
     @State private var suppressedMentionKey: String?
     /// 输入框是否持有焦点：失焦时 `@` 菜单收起
     @State private var isTextFocused = false
@@ -117,7 +119,8 @@ struct ChatComposerView: View {
                     MentionMenuView(
                         items: filteredMentions,
                         bots: state.bots,
-                        selectedIndex: clampedMentionIndex,
+                        selectedIndex: selectedMentionIndex,
+                        scrollRevision: mentionKeyboardRevision,
                         onHover: { mentionSelectedIndex = $0 },
                         onSelect: applyMention
                     )
@@ -255,7 +258,7 @@ struct ChatComposerView: View {
                 onMentionMoveUp: { shiftMention(-1) },
                 onMentionMoveDown: { shiftMention(1) },
                 onMentionConfirm: {
-                    if !filteredMentions.isEmpty { applyMention(filteredMentions[clampedMentionIndex]) }
+                    if let index = selectedMentionIndex { applyMention(filteredMentions[index]) }
                 },
                 onMentionDismiss: { suppressedMentionKey = draftPlainKey },
                 onPasteMediaFromClipboard: { state.attachFromClipboard(for: target?.id, includePlainText: false) },
@@ -321,15 +324,17 @@ struct ChatComposerView: View {
 
     // MARK: - `@` 菜单
 
-    private var clampedMentionIndex: Int {
-        guard !filteredMentions.isEmpty else { return 0 }
-        return min(max(mentionSelectedIndex, 0), filteredMentions.count - 1)
+    /// 当前选中项：不可用项不能选中，落在不可用项上时顺延到下一个可用项
+    private var selectedMentionIndex: Int? {
+        let clamped = min(max(mentionSelectedIndex, 0), max(filteredMentions.count - 1, 0))
+        return filteredMentions.availableMentionIndex(from: clamped, step: 1)
     }
 
     private func shiftMention(_ delta: Int) {
-        let count = filteredMentions.count
-        guard count > 0 else { return }
-        mentionSelectedIndex = (clampedMentionIndex + delta + count) % count
+        guard let current = selectedMentionIndex,
+              let next = filteredMentions.availableMentionIndex(from: current + delta, step: delta) else { return }
+        mentionSelectedIndex = next
+        mentionKeyboardRevision += 1
     }
 
     private func applyMention(_ item: MentionItem) {
@@ -364,10 +369,10 @@ private struct ComposerPopoverBadge: View {
 
 /// `+` 菜单项枚举（菜单展示与键盘上下选择共用同一数据源）
 private enum AddMenuItem: Int, CaseIterable, Identifiable {
-    case screenshot
     case chooseFiles
     case clipboard
     case selection
+    case screenshot
 
     var id: Int { rawValue }
 
@@ -450,7 +455,9 @@ private struct AddContextMenuRow: View {
 private struct MentionMenuView: View {
     let items: [MentionItem]
     let bots: [Bot]
-    let selectedIndex: Int
+    let selectedIndex: Int?
+    /// 键盘移动选中项时递增，触发滚动到选中项
+    let scrollRevision: Int
     let onHover: (Int) -> Void
     let onSelect: (MentionItem) -> Void
 
@@ -501,17 +508,25 @@ private struct MentionMenuView: View {
                                         .padding(.top, index == 0 ? DS.Spacing.xs : DS.Spacing.xxs)
                                         .padding(.bottom, DS.Spacing.xs)
                                 }
-                                row(item, selected: index == selectedIndex)
-                                    .id(index)
-                                    .onHover { if $0 { onHover(index) } }
-                                    .onTapGesture { onSelect(item) }
+                                Button { onSelect(item) } label: {
+                                    row(item, selected: index == selectedIndex)
+                                }
+                                .buttonStyle(.plain)
+                                // 不可用项不能点选、不随悬停高亮
+                                .disabled(!item.isAvailable)
+                                .id(index)
+                                .onHover { if $0, item.isAvailable { onHover(index) } }
                             }
                         }
                         .padding(DS.Popover.containerPadding)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredContentHeight = $0 }
                     }
                     .frame(height: resolvedScrollHeight)
-                    .onChange(of: selectedIndex) { _, index in proxy.scrollTo(index) }
+                    // 内容不超宽，禁止横向弹性回弹（触控板横扫时内容不左右晃）
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .onChange(of: scrollRevision) { _, _ in
+                        if let selectedIndex { proxy.scrollTo(selectedIndex) }
+                    }
                 }
             }
         }

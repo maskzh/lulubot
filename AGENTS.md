@@ -30,7 +30,7 @@
      - `accent`（实心品牌色）：主按钮、用户消息气泡、选中外环、首字头像底色、勾选/已授权等确认图标、光标；
      - `onAccent`：实心品牌色上的文字与图标（白色）；
      - `subtleTintFill`（浅品牌色，`accent.quaternary`，与系统带色按钮底色一致）：悬停高亮与页签选中底（`DS.Surface.tabPillFill`）、Lead 标签底衬；
-     - `selectionTintFill`（浅色外观为 `quaternary`，深色外观为 `tertiary`，保证暗色下的辨识度）：浮动菜单行与列表选项的选中态（`DS.Surface.selectionFill`）；
+     - `selectionTintFill`（浅色外观为 `quaternary`，深色外观为 `tertiary`，保证暗色下的辨识度）：列表选项的选中态（引导页 Agent 行）；
      - `focusRing`（`accent.secondary`）：自绘控件（如问卷「其他」行）的聚焦描边。
    - **系统控件的聚焦环 / 开关 / 默认按钮颜色由 App 强调色统一**：`AppBundle/Assets.xcassets` 的 `AccentColor`（Info.plist `NSAccentColorName`，`build-app.sh` 用 actool 编译）与 `BrandTheme.accent` 同值。输入框直接用系统 `.roundedBorder`，不要自绘聚焦环；开启键盘导航时所有可聚焦控件的系统焦点环也随之为品牌色。
    - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
@@ -58,15 +58,15 @@
 7. **当前 Bot 快捷键家族（固定最大公约数，不开放自定义）**
    - `⌥⌘O`：在新窗口 / 主窗口中打开；`⌥⌘T`：在终端中打开会话；`⌥⌘R`：在 Rex 中打开会话（仅安装 Rex 时出现入口，失败回退终端）；`⌥⌘N`：开启新话题；`⌥⌘P`：独立窗口置于最前 / 取消置顶；`⌘K`：更多菜单；`⌘U`：添加菜单；`⌘/`：快捷键一览；`⌘,`：应用设置；`⌘L`：聚焦输入框；`⌘.`：停止当前回复。
 8. **交互状态规范（悬停 / 按下 / 禁用 / 焦点 / 选中）**
-   - 基准：侧栏底部「快捷键 / 应用设置」按钮。悬停浅底统一 `DS.Surface.hoverFill`（= `subtleTintFill`，系统分级样式，深浅色自适应；只在 SwiftUI 里用，不要转成 `CGColor` 塞进 CALayer），过渡 `DS.Motion.hover`（0.12s 淡入淡出）。共享入口在 `DesignSystem.swift`，新增可点击元素按类套用，禁止内联 `@State isHovering` 重写。
+   - 悬停浅底：整行 / 胶囊 / 标签 / 头像统一 `DS.Surface.hoverFill`（= `subtleTintFill`，系统分级样式，深浅色自适应），过渡 `DS.Motion.hover`（0.12s 淡入淡出）；图标按钮同系统用中性 `DS.Surface.iconHoverFill`（`.fill.tertiary`），即时出现不做淡入。只在 SwiftUI 里用，不要转成 `CGColor` 塞进 CALayer。共享入口在 `DesignSystem.swift`，新增可点击元素按类套用，禁止内联 `@State isHovering` 重写。
    - 通用：按下、禁用沿用 `.buttonStyle(.plain)` / 系统样式自带表现（禁用时不显示悬停）；键盘焦点用系统焦点环（品牌色，见第 1 条）；光标保持箭头，只有链接类（消息里可打开的微胶囊）用 `.pointerStyle(.link)`。
 
    | 类别 | 示例 | 悬停 | 选中 | 共享入口 |
    | --- | --- | --- | --- | --- |
-   | 图标按钮 | 侧栏快捷键 / 设置、卡片与面板的终端 / 停止 / 拷贝、文件卡片「在访达中显示」 | 圆形浅底 + 前景 secondary→primary（标签显式前景色优先）；标签须有固定方形热区（22–36pt） | — | `.hoverIconButton()` |
-   | 文字按钮 / 行内小图标 | 「查看终端内容」「过程 · N 步」折叠、「不回答」、重试、代码块复制、无固定热区的小图标（Bot 信息浮层、快捷键槽位清除、弹窗关闭） | 只提亮前景 secondary→primary，不加底 | — | `.hoverTextButton()` |
-   | 可点击整行 / 胶囊 / 标签 / 头像 | 问卷选项行（`DS.Radius.sm`）、引导页 Agent 行、设置分页标签（`Capsule`）、Bot 间消息胶囊、「加载更早消息」、侧栏 Bot 头像（`Circle`） | 按元素自身形状铺浅底，不改前景 | 选中用各自既有样式（`selectionFill` / `tabPillFill` / 品牌色外环），选中时不叠加悬停底 | `.hoverRow(in:isSelected:)` |
-   | 浮动菜单行 | 新建 Bot、`⌘K`、`+`、`@` 菜单 | 悬停即移动高亮（与键盘选中同一态） | `DS.Surface.selectionFill` | `.popoverRowSurface(...)` + `PopoverEventMonitor` |
+   | 图标按钮 | 侧栏快捷键 / 设置、卡片与面板的终端 / 停止 / 拷贝、文件卡片「在访达中显示」、Bot 信息浮层的编辑 / 完成 / 定时任务操作、子 Agent 行操作、重试 | 圆形中性灰底（即时）+ 前景 secondary→primary（标签显式前景色优先）；标签须有固定方形热区，行内小图标统一 `DS.Control.smallIconButtonSize`（22pt），侧栏、卡片等大场景 24–36pt | — | `.hoverIconButton()` |
+   | 文字按钮 / 行内小图标 | 「查看终端内容」「过程 · N 步」折叠、「不回答」、代码块复制、嵌在输入框内的小图标（显示密码、快捷键槽位清除）、弹窗关闭 | 只提亮前景 secondary→primary，不加底 | — | `.hoverTextButton()` |
+   | 可点击整行 / 胶囊 / 标签 / 头像 | 问卷选项行（`DS.Radius.sm`）、引导页 Agent 行、设置分页标签（`Capsule`）、Bot 间消息胶囊、「加载更早消息」、侧栏 Bot 头像（`Circle`） | 按元素自身形状铺浅底，不改前景 | 选中用各自既有样式（`selectionTintFill` / `tabPillFill` / 品牌色外环），选中时不叠加悬停底 | `.hoverRow(in:isSelected:)` |
+   | 浮动菜单行 | 新建 Bot、`⌘K`、`+`、`@` 菜单 | 悬停即移动高亮（与键盘选中同一态） | 中性浅灰 `DS.Surface.menuHighlightFill`（删除行同样灰底、红字） | `.popoverRowSurface(isSelected:)` + `PopoverEventMonitor` |
    | Liquid Glass 按钮 | 侧栏 `+`、输入框 `+` / 停止、顶栏 Bot 胶囊、顶栏更多、独立窗口顶栏置顶 / 更多（玻璃胶囊内）、回到底部、权限警示 | 玻璃按钮（含放在玻璃胶囊 / 容器里的按钮）不加自绘悬停，只用 `.glassEffect(.regular.interactive())` 的按下反馈 | — | — |
    | 输入胶囊 | 底部输入框 `field` | 交互玻璃（见第 2 条），按下放大反馈，不加自绘悬停；聚焦只由文字光标体现 | — | — |
    | 媒体 / 文件卡片 | 图片、视频、文件、音频卡片 | 描边 `DS.Stroke.hoverBorder`，按需浮现操作图标 | — | `.hairlineBorder(color:)` |
@@ -80,7 +80,7 @@
 1. **进程解耦与崩溃恢复（`herdr-core`）**
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=lulubot`）中，`LuluBot` 主进程崩溃、强杀或升级重编不中断任何终端。
    - 业务编排在常驻进程 `lulubot-server`（`Contents/MacOS/lulubot-server`）中：App 连不上 `server.sock` 时以独立会话拉起它（App 崩溃、强杀不影响任务推进、IM 与定时任务），握手发现构建标识不一致时请旧 server 自行退出（`stopServer`，不动 herdr-core）再拉起新版本；server 输出写入 `~/.lulubot/server.log`。
-   - 远程模式（设置 → 通用 →「运行时与后台服务」填 `地址:端口`，存 UserDefaults）：App 不拉起、不替换、不关闭远程 server，「退出 鹿鹿」只断开连接；server 上的文件（图片、附件、头像）经 `RemoteFiles` 按需下载到 `~/Library/Caches/LuluBot/remote/` 后再预览 / 打开，发送前截图与附件先上传到 server 的 `~/.lulubot/uploads/`（每次 server 启动清空，落盘时拷进 inbox）；在终端 / Rex 中 attach 与访达定位工作区不可用。
+   - 远程模式（设置 → 通用 →「运行时」填 `地址:端口`，存 UserDefaults）：App 不拉起、不替换、不关闭远程 server，「退出 鹿鹿」只断开连接；server 上的文件（图片、附件、头像）经 `RemoteFiles` 按需下载到 `~/Library/Caches/LuluBot/remote/` 后再预览 / 打开，发送前截图与附件先上传到 server 的 `~/.lulubot/uploads/`（每次 server 启动清空，落盘时拷进 inbox）；在终端 / Rex 中 attach 与访达定位工作区不可用。
    - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），server 与 herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）先请 server `shutdown`（停 IM、定时任务并 `hc server stop`）并等它应答，再退出 App。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
    - `BotEngine.start()` 与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - server 是 `~/.lulubot` 的唯一写者：Bot 工具（reply / post / 卡片 / 定时任务 / 子 Agent）与钩子都经 socket 在 server 内执行，写入后经 `BotStore.onChange` 刷新并推给 App；进程间不再用 `DistributedNotificationCenter`（只剩 App 与菜单栏 Helper 之间的界面通道）。Mac 系统能力（日历、提醒事项、备忘录、快捷指令、剪贴板、打开应用）由 server 以 `invoke` 帧转给最近连上的 App 执行，App 不在线时立即报错。

@@ -158,9 +158,11 @@ struct BotInfoPopover: View {
                     } label: {
                         Image(systemName: "folder")
                             .font(.subheadline)
+                            .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
-                    .hoverTextButton()
+                    .buttonStyle(.plain)
+                    .hoverIconButton()
                     .accessibilityLabel(L("在访达中显示", "Reveal in Finder"))
                     .help(L("在访达中显示", "Reveal in Finder"))
                     // 远程工作区不在本机
@@ -259,7 +261,7 @@ struct BotInfoPopover: View {
                 .foregroundStyle(.secondary)
             Spacer(minLength: DS.Spacing.xs)
             if editingField == .agent {
-                let choices = state.agents.filter { $0.isInstalled || $0.id == bot.agentId }
+                let choices = state.agents.filter { state.isAgentInstalled($0) || $0.id == bot.agentId }
                 Picker("", selection: Binding(
                     get: { bot.agentId },
                     set: { nextId in
@@ -287,9 +289,11 @@ struct BotInfoPopover: View {
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.subheadline)
+                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
-                .hoverTextButton()
+                .buttonStyle(.plain)
+                .hoverIconButton()
                 .accessibilityLabel(L("完成", "Done"))
                 .help(L("完成", "Done"))
             } else {
@@ -303,13 +307,16 @@ struct BotInfoPopover: View {
                 } label: {
                     Image(systemName: "pencil")
                         .font(.subheadline)
+                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
-                .hoverTextButton()
+                .buttonStyle(.plain)
+                .hoverIconButton()
                 .accessibilityLabel(L("切换 Agent", "Switch Agent"))
                 .help(L("切换 Agent", "Switch Agent"))
             }
         }
+        .frame(minHeight: DS.Control.editableRowMinHeight)
     }
 
     /// 全局快捷键行：默认只读展示当前快捷键，进入编辑态后再加载录制控件
@@ -328,9 +335,11 @@ struct BotInfoPopover: View {
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.subheadline)
+                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
-                .hoverTextButton()
+                .buttonStyle(.plain)
+                .hoverIconButton()
                 .accessibilityLabel(L("完成", "Done"))
                 .help(L("完成", "Done"))
             } else {
@@ -351,13 +360,16 @@ struct BotInfoPopover: View {
                 } label: {
                     Image(systemName: "pencil")
                         .font(.subheadline)
+                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
-                .hoverTextButton()
+                .buttonStyle(.plain)
+                .hoverIconButton()
                 .accessibilityLabel(L("编辑全局快捷键", "Edit Global Shortcut"))
                 .help(L("编辑全局快捷键", "Edit Global Shortcut"))
             }
         }
+        .frame(minHeight: DS.Control.editableRowMinHeight)
     }
 
     private func profileRow(_ field: ProfileField, label: String, placeholder: String, text: Binding<String>) -> some View {
@@ -366,13 +378,8 @@ struct BotInfoPopover: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             if editingField == field {
-                TextField(placeholder, text: text, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.callout)
-                    .lineLimit(1...2)
+                profileTextField(placeholder: placeholder, text: text)
                     .focused($focusedField, equals: field)
-                    // 输入框边框向外扩，文字位置与只读态一致
-                    .padding(.horizontal, -DS.Spacing.sm)
                     .onSubmit { finishEditing(field) }
                     // 弹框里输入框刚出现时还没挂到窗口上，下一轮再聚焦才能生效
                     .onAppear { DispatchQueue.main.async { focusedField = field } }
@@ -380,31 +387,50 @@ struct BotInfoPopover: View {
                         if focused != field { finishEditing(field) }
                     }
             } else {
-                HStack(spacing: DS.Spacing.sm) {
-                    let value = text.wrappedValue
-                    Text(value.isEmpty ? placeholder : value)
-                        .font(.callout)
-                        .foregroundStyle(value.isEmpty ? .tertiary : .primary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                    Spacer(minLength: DS.Spacing.xs)
-                    Button {
-                        if let editing = editingField { finishEditing(editing) }
-                        editingField = field
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.subheadline)
-                    }
-                    .buttonStyle(.borderless)
-                    .hoverTextButton()
-                    .accessibilityLabel(L("编辑\(label)", "Edit \(label)"))
-                    .help(L("编辑\(label)", "Edit \(label)"))
+                // 垫一个隐藏的同款输入框占位，只读态与编辑态高度严格一致，切换不抖动
+                ZStack {
+                    profileTextField(placeholder: placeholder, text: text).hidden()
+                    profileReadOnly(field, label: label, placeholder: placeholder, text: text)
                 }
-                // 与输入框上下内边距一致，切换编辑态时高度不变
-                .padding(.vertical, DS.Spacing.xs)
             }
         }
+    }
+
+    /// 名称 / 简介只读态：文字 + 编辑按钮
+    private func profileReadOnly(_ field: ProfileField, label: String, placeholder: String, text: Binding<String>) -> some View {
+        HStack(spacing: DS.Spacing.sm) {
+            let value = text.wrappedValue
+            Text(value.isEmpty ? placeholder : value)
+                .font(.callout)
+                .foregroundStyle(value.isEmpty ? .tertiary : .primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Spacer(minLength: DS.Spacing.xs)
+            Button {
+                if let editing = editingField { finishEditing(editing) }
+                editingField = field
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.subheadline)
+                    .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .hoverIconButton()
+            .accessibilityLabel(L("编辑\(label)", "Edit \(label)"))
+            .help(L("编辑\(label)", "Edit \(label)"))
+        }
+    }
+
+    /// 名称 / 简介输入框（编辑态使用，只读态隐藏占位）
+    private func profileTextField(placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text, axis: .vertical)
+            .textFieldStyle(.roundedBorder)
+            .font(.callout)
+            .lineLimit(1...2)
+            // 输入框边框向外扩，文字位置与只读态一致
+            .padding(.horizontal, -DS.Spacing.sm)
     }
 
     /// 结束某个字段的编辑：保存并回到只读（只收起自己，不影响刚切换过去的另一个字段）

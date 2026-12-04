@@ -263,7 +263,7 @@ struct BotPopoverRowActionButton: View {
     /// 操作按钮组内相邻按钮间距
     static let spacing: CGFloat = DS.Spacing.xs
     /// 单个操作按钮固定宽高（确保窄/宽 SF Symbol 中心点逐像素竖直对齐）
-    static let size: CGFloat = 20
+    static let size: CGFloat = DS.Control.smallIconButtonSize
 
     let systemName: String
     let accessibilityLabel: String
@@ -275,10 +275,10 @@ struct BotPopoverRowActionButton: View {
             Image(systemName: systemName)
                 .font(.subheadline)
                 .frame(width: Self.size, height: Self.size, alignment: .center)
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
-        .buttonStyle(.borderless)
-        .hoverTextButton()
+        .buttonStyle(.plain)
+        .hoverIconButton()
         .accessibilityLabel(accessibilityLabel)
         .help(help)
     }

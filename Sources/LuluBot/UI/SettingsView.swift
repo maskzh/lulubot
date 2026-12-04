@@ -70,7 +70,6 @@ struct SettingsView: View {
                 .ignoresSafeArea(.container, edges: .top)
         }
         .background(.windowBackground)
-        .tint(BrandTheme.accent)
         .toolbar(removing: .title)
         .onAppear {
             state.permissions.beginMonitoring()
@@ -118,7 +117,7 @@ struct SettingsView: View {
 
     private var generalForm: some View {
         Form {
-            Section(L("通用与快捷键", "General & Shortcuts")) {
+            Section(L("通用", "General")) {
                 Picker(L("语言", "Language"), selection: Binding(
                     get: { state.featureSettings.language },
                     set: { nextLang in
@@ -169,8 +168,6 @@ struct SettingsView: View {
                 }
             }
 
-            RuntimeServerSection(state: state)
-
             Section {
                 ForEach(SystemPermission.allCases) { permission in
                     PermissionRow(permission: permission, permissions: state.permissions)
@@ -181,6 +178,8 @@ struct SettingsView: View {
             } footer: {
                 Text(L("若系统设置中已开启仍显示未授权，点按「重置」后重新开启。", "If already enabled in System Settings but still shown as ungranted, click Reset and re-enable."))
             }
+
+            RuntimeServerSection(state: state)
         }
         .formStyle(.grouped)
     }
@@ -299,7 +298,7 @@ private struct RuntimeServerSection: View {
                 }
             }
         } header: {
-            Text(L("运行时与后台服务", "Runtime & Server"))
+            Text(L("运行时", "Runtime"))
         } footer: {
             Text(L("留空使用本机，或填写远程 地址:端口", "Leave empty for this Mac, or enter a remote host:port"))
         }
@@ -486,7 +485,7 @@ private struct ExternalAgentsForm: View {
     /// 未安装的内置 Agent 不显示；自己添加或改过配置的始终显示，便于修正命令
     private var visibleAgents: [ExternalAgent] {
         state.agents.filter { agent in
-            agent.isInstalled || !ExternalAgent.builtins.contains(agent)
+            state.isAgentInstalled(agent) || !ExternalAgent.builtins.contains(agent)
         }
     }
 }
@@ -543,9 +542,10 @@ private struct ExternalAgentSection: View {
                 AgentBrandIcon(agent: agent, size: 18)
                 Text(agent.name)
                 Spacer()
-                Text(version ?? (agent.isInstalled ? L("已安装", "Installed") : L("未找到 \(agent.executableName)", "\(agent.executableName) not found")))
+                let isInstalled = state.isAgentInstalled(agent)
+                Text(version ?? (isInstalled ? L("已安装", "Installed") : L("未找到 \(agent.executableName)", "\(agent.executableName) not found")))
                     .font(.subheadline)
-                    .foregroundStyle(agent.isInstalled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.orange))
+                    .foregroundStyle(isInstalled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.orange))
             }
         } footer: {
             Text(resumeNote + L("命令在你的登录 shell 中运行，可使用 alias 与函数。", "Commands run in your login shell, so aliases and functions work."))

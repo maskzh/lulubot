@@ -53,7 +53,11 @@ final class AppState {
     // MARK: 引擎状态镜像（只由 `apply(_:)` 写入）
 
     var bots: [Bot] = []
-    var agents: [ExternalAgent] = []
+    var agents: [ExternalAgent] = [] {
+        didSet { if agents != oldValue { refreshInstalledAgents() } }
+    }
+    /// 已安装的 Agent id：后台探测后写入，界面只读这个集合（判断 alias / 函数要启动登录 shell，不能在主线程做）
+    private(set) var installedAgentIds: Set<String> = []
     /// 群聊列表（见 `AppState+Group.swift`）
     var groups: [BotGroup] = []
     /// 侧栏会话（Bot 与群聊混排）保存的顺序
@@ -616,5 +620,29 @@ final class AppState {
             "\(L10n.appName) · \(bot.name) (Closing keeps background running)"
         )
         captureService.openTerminal(running: runtime.attachShellCommand(for: bot), title: title)
+    }
+}
+
+// MARK: - Agent 安装状态
+
+extension AppState {
+    func isAgentInstalled(_ agent: ExternalAgent) -> Bool {
+        installedAgentIds.contains(agent.id)
+    }
+
+    /// 刷新已安装 Agent：PATH 里能找到的立即算已安装（只查文件），其余在后台用登录 shell 探测；
+    /// recheck 绕过探测缓存（引导页「重新检测」）
+    func refreshInstalledAgents(recheck: Bool = false) {
+        let snapshot = agents
+        let liveIds = Set(snapshot.map(\.id))
+        let onPath = snapshot.filter { $0.executablePath != nil }.map(\.id)
+        installedAgentIds = installedAgentIds.intersection(liveIds).union(onPath)
+        Task {
+            let ids = await Task.detached(priority: .userInitiated) {
+                Set(snapshot.filter { recheck ? $0.isInstalledRechecked : $0.isInstalled }.map(\.id))
+            }.value
+            guard agents == snapshot else { return }
+            installedAgentIds = ids
+        }
     }
 }

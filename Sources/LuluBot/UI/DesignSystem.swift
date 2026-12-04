@@ -124,11 +124,13 @@ enum DS {
 
     /// 表面高亮底色（遵循 macOS 27 Liquid Glass 轻半透明中性选态）
     enum Surface {
-        static let selectionFill = BrandTheme.selectionTintFill
-        static let destructiveSelectionFill: Color = .red.opacity(0.14)
+        /// 浮动菜单行高亮（新建 Bot、⌘K、+、@）：中性浅灰，删除行也一样
+        static let menuHighlightFill = AnyShapeStyle(.fill.tertiary)
         static let tabPillFill = BrandTheme.subtleTintFill
-        /// 可点击元素悬停浅底（与侧边栏底部快捷键 / 设置按钮同一底色）
+        /// 可点击元素悬停浅底（整行、胶囊、标签、头像）
         static let hoverFill = BrandTheme.subtleTintFill
+        /// 图标按钮悬停浅底：中性灰，同系统图标按钮
+        static let iconHoverFill = AnyShapeStyle(.fill.tertiary)
     }
 
     /// 标准动效曲线（搭配 `resolve(_:reduceMotion:)` 完整尊重系统「减弱动态效果」）
@@ -167,10 +169,14 @@ enum DS {
 
     /// 标准控件尺寸规范
     enum Control {
+        /// 行内小图标按钮（Bot 详情浮层、子 Agent 行、文件行等）的统一圆形热区直径
+        static let smallIconButtonSize: CGFloat = 22
         /// 快捷键录制槽位尺寸
         static let hotKeyMinWidth: CGFloat = 112
         static let hotKeyMaxWidth: CGFloat = 132
         static let hotKeyHeight: CGFloat = 26
+        /// Bot 信息浮层单行可编辑项（Agent、全局快捷键）的最小行高：取编辑态最高控件（快捷键槽位），切换编辑态不抖动
+        static let editableRowMinHeight: CGFloat = hotKeyHeight
         /// 输入框内发送/停止圆形按钮（26pt 置入 36pt 胶囊：上/下/右均为 5pt，13 + 5 = 18 严格同心）
         static let composerButtonSize: CGFloat = 26
         static let composerButtonInset: CGFloat = (WindowLayout.controlHeight - composerButtonSize) / 2
@@ -337,11 +343,9 @@ struct ShortcutKeycap: View {
 }
 
 extension View {
-    /// 统一浮动菜单项行背景与热区（同心 10pt 圆角 + 轻半透明中性/警示高亮）
-    func popoverRowSurface(isSelected: Bool, isDestructive: Bool = false) -> some View {
-        let fill: AnyShapeStyle = isSelected
-            ? (isDestructive ? AnyShapeStyle(DS.Surface.destructiveSelectionFill) : DS.Surface.selectionFill)
-            : AnyShapeStyle(.clear)
+    /// 统一浮动菜单项行背景与热区（同心 10pt 圆角 + 中性浅灰高亮）
+    func popoverRowSurface(isSelected: Bool) -> some View {
+        let fill: AnyShapeStyle = isSelected ? DS.Surface.menuHighlightFill : AnyShapeStyle(.clear)
         let shape = RoundedRectangle(cornerRadius: DS.Popover.rowCornerRadius, style: .continuous)
         return self
             .padding(.horizontal, DS.Popover.rowHorizontalPadding)
@@ -371,6 +375,10 @@ private struct HoverHighlightModifier: ViewModifier {
     let shape: AnyShape?
     let brightensForeground: Bool
     let isActive: Bool
+    /// 悬停底色
+    var fill: AnyShapeStyle = DS.Surface.hoverFill
+    /// 是否淡入淡出（图标按钮同系统即时出现）
+    var animated = true
 
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
@@ -381,11 +389,15 @@ private struct HoverHighlightModifier: ViewModifier {
             .modifier(BrightenedForeground(isEnabled: brightensForeground, isHighlighted: isHighlighted))
             .background {
                 if isHighlighted, let shape {
-                    shape.fill(DS.Surface.hoverFill)
+                    shape.fill(fill)
                 }
             }
             .onHover { hovering in
-                withAnimation(DS.Motion.hover) { isHovering = hovering }
+                if animated {
+                    withAnimation(DS.Motion.hover) { isHovering = hovering }
+                } else {
+                    isHovering = hovering
+                }
             }
     }
 }
@@ -405,9 +417,12 @@ private struct BrightenedForeground: ViewModifier {
 
 /// 悬停规范的三个入口，对应 AGENTS.md「交互状态规范」各类元素，新增可点击元素直接套用
 extension View {
-    /// 图标按钮（工具按钮、卡片操作、侧栏底部按钮）：悬停圆形浅底 + 前景提亮；标签需有固定方形热区
+    /// 图标按钮（工具按钮、卡片操作、侧栏底部按钮）：悬停即时铺圆形中性灰底 + 前景提亮（同系统）；标签需有固定方形热区
     func hoverIconButton() -> some View {
-        modifier(HoverHighlightModifier(shape: AnyShape(Circle()), brightensForeground: true, isActive: true))
+        modifier(HoverHighlightModifier(
+            shape: AnyShape(Circle()), brightensForeground: true, isActive: true,
+            fill: DS.Surface.iconHoverFill, animated: false
+        ))
     }
 
     /// 文字按钮、折叠开关、无固定热区的行内小图标：悬停只把前景由 secondary 提亮为 primary

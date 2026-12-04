@@ -404,10 +404,11 @@ struct TaskStatusFooter: View {
             Button(action: onRetry) {
                 Image(systemName: "arrow.clockwise")
                     .fontWeight(.medium)
-                    .contentShape(Rectangle())
+                    .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .hoverTextButton()
+            .hoverIconButton()
             .accessibilityLabel(L("重试", "Retry"))
             .help(L("重新发送", "Resend"))
         }

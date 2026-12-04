@@ -29,7 +29,7 @@ struct QuickEntryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var installedAgents: [ExternalAgent] {
-        state.agents.filter(\.isInstalled)
+        state.agents.filter(state.isAgentInstalled)
     }
 
     /// 至少有 2 个 Bot 才能建群
@@ -71,7 +71,8 @@ struct QuickEntryView: View {
         .overlay {
             GeometryReader { container in
                 if isNewBotMenuPresented {
-                    let menuX = WindowLayout.railWidth + WindowLayout.popoverSpacing
+                    // 紧贴「+」按钮右缘弹出，与其他浮动菜单同样的间距
+                    let menuX = newBotButtonFrame.maxX + WindowLayout.popoverSpacing
                     let rawY = newBotButtonFrame.minY
                     let maxY = max(WindowLayout.edgeVerticalInset, container.size.height - WindowLayout.edgeVerticalInset - newBotMenuSize.height)
                     let menuY = min(max(rawY, WindowLayout.edgeVerticalInset), maxY)

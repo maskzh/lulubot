@@ -637,9 +637,11 @@ private struct AudioPlayerCard: View {
                 } label: {
                     Image(systemName: "folder")
                         .font(.subheadline)
+                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .hoverTextButton()
+                .hoverIconButton()
                 .help(L("在访达中显示", "Reveal in Finder"))
             }
         }

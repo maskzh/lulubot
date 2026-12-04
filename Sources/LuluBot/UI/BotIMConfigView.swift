@@ -74,9 +74,11 @@ struct BotIMSectionView: View {
             } label: {
                 Image(systemName: "pencil")
                     .font(.subheadline)
+                    .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                    .contentShape(Circle())
             }
-            .buttonStyle(.borderless)
-            .hoverTextButton()
+            .buttonStyle(.plain)
+            .hoverIconButton()
             .accessibilityLabel(L("配置飞书", "Configure Feishu"))
             .help(L("配置飞书", "Configure Feishu"))
         }

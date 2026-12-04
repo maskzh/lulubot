@@ -16,11 +16,8 @@ struct OnboardingView: View {
     private static let agentIconSize: CGFloat = 26
 
     @State private var selectedAgentId: String?
-    /// 本机已安装的 Agent（进入页面与「重新检测」时扫描一次，避免每次重绘都查找可执行文件）
-    @State private var installedAgentIds: Set<String> = []
-
     private var selectedAgent: ExternalAgent? {
-        let installed = state.agents.filter { installedAgentIds.contains($0.id) }
+        let installed = state.agents.filter(state.isAgentInstalled)
         return installed.first { $0.id == selectedAgentId } ?? installed.first
     }
 
@@ -34,7 +31,6 @@ struct OnboardingView: View {
         .padding(DS.Spacing.section)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.windowBackground)
-        .onAppear(perform: detectAgents)
     }
 
     private var hero: some View {
@@ -62,7 +58,7 @@ struct OnboardingView: View {
     private var agentList: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             ForEach(state.agents) { agent in
-                let isInstalled = installedAgentIds.contains(agent.id)
+                let isInstalled = state.isAgentInstalled(agent)
                 Button {
                     selectedAgentId = agent.id
                 } label: {
@@ -94,7 +90,7 @@ struct OnboardingView: View {
                 .opacity(isInstalled ? 1 : 0.5)
             }
 
-            if installedAgentIds.isEmpty {
+            if state.installedAgentIds.isEmpty {
                 HStack(spacing: DS.Spacing.sm) {
                     Text(L(
                         "没有检测到已安装的 Agent，安装 Claude Code、Codex 或 Antigravity 后重新检测。",
@@ -104,7 +100,7 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Button(L("重新检测", "Check Again"), action: detectAgents)
+                    Button(L("重新检测", "Check Again")) { state.refreshInstalledAgents(recheck: true) }
                         .controlSize(.small)
                 }
                 .padding(.horizontal, DS.Spacing.lg)
@@ -127,9 +123,5 @@ struct OnboardingView: View {
         .tint(BrandTheme.accent)
         .keyboardShortcut(.defaultAction)
         .disabled(selectedAgent == nil)
-    }
-
-    private func detectAgents() {
-        installedAgentIds = Set(state.agents.filter(\.isInstalled).map(\.id))
     }
 }
