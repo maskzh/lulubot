@@ -12,7 +12,12 @@ private enum AvatarImageCache {
 
     static func image(at path: String) -> NSImage? {
         if let cached = cache[path] { return cached }
-        guard let loaded = NSImage(contentsOfFile: path) else { return nil }
+        // 远程模式下头像在 server 上：先后台下载，下载完成后视图随 RemoteFiles.revision 刷新
+        guard let local = RemoteFiles.shared.cached(path) else {
+            Task { await RemoteFiles.shared.fetch(URL(fileURLWithPath: path)) }
+            return nil
+        }
+        guard let loaded = NSImage(contentsOfFile: local) else { return nil }
         cache[path] = loaded
         return loaded
     }
@@ -35,7 +40,8 @@ struct BotAvatar: View {
 
     private var circleAvatar: some View {
         Group {
-            if let path = bot.avatar, path.hasPrefix("/"), let image = AvatarImageCache.image(at: path) {
+            // 读取 revision：远程头像下载完成后重新渲染
+            if let path = bot.avatar, path.hasPrefix("/"), RemoteFiles.shared.revision >= 0, let image = AvatarImageCache.image(at: path) {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()

@@ -1,8 +1,11 @@
+#if canImport(A2UICore)
 import A2UICore
 import BasicCatalog
+#endif
 import Foundation
 
-/// 使用官方 A2UICore + BasicCatalog (v1.0) 对卡片组件树与数据模型做严格结构校验
+/// 使用官方 A2UICore + BasicCatalog (v1.0) 对卡片组件树与数据模型做严格结构校验。
+/// 官方 A2UICore 依赖 Combine，Linux 上不可用，只做根组件存在性的基础校验（渲染端仍会做完整校验）
 public enum A2UISurfaceValidator {
     /// 校验失败时返回的详细错误
     public struct ValidationFailure: Error, LocalizedError, Sendable {
@@ -36,6 +39,7 @@ public enum A2UISurfaceValidator {
             throw ValidationFailure("A2UI 载荷序列化失败：\(error.localizedDescription)")
         }
 
+        #if canImport(A2UICore)
         let messages: [AgentToRendererMessage]
         do {
             messages = try AgentToRendererMessage.parseAll(from: envelopeData, protocolVersion: .v10)
@@ -66,8 +70,16 @@ public enum A2UISurfaceValidator {
             let detail = errors.joined(separator: "；")
             throw ValidationFailure("A2UI 组件校验失败：\(detail)")
         }
+        #else
+        _ = envelopeData
+        guard components.contains(where: { $0["id"] == .string("root") }) else {
+            throw ValidationFailure("未能解析出 id=\"root\" 的根组件，请确认 components 中存在 id 为 \"root\" 的有效组件。")
+        }
+        #endif
     }
 }
+
+#if canImport(A2UICore)
 
 private final class ValidationErrorCollector: ActionHandling, @unchecked Sendable {
     var messages: [String] = []
@@ -90,3 +102,4 @@ extension RendererError {
         }
     }
 }
+#endif

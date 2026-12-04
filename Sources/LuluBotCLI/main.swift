@@ -50,7 +50,7 @@ client.start()
 guard await client.waitUntilReady(timeout: connectTimeout) else {
     fail("无法连接 lulubot-server，请先打开 LuluBot")
 }
-guard case .snapshot(let snapshot) = try await client.request(.snapshot) else {
+guard case .snapshot(let snapshot, _) = try await client.request(.snapshot) else {
     fail("lulubot-server 没有返回状态")
 }
 

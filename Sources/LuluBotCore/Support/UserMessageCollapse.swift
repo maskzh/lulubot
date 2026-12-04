@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 
 /// 长用户消息的折叠规划结果：折叠态仅渲染前段预览，避免超长文本触发主线程全量排版

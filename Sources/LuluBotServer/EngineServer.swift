@@ -1,9 +1,9 @@
 import Foundation
 import LuluBotCore
 import LuluBotKit
-import Network
+import NIOCore
 
-/// 在本机 unix socket 上对外提供 `BotEngine`：处理请求、把引擎事件广播给 App 客户端，
+/// 在本机 unix socket（及可选的远程 WebSocket）上对外提供 `BotEngine`：处理请求、把引擎事件广播给订阅的客户端，
 /// 并把 Bot 调用的 Mac 系统能力转给最近连上的 App 执行
 @MainActor
 public final class EngineServer {
@@ -24,64 +24,67 @@ public final class EngineServer {
 
     public let engine: BotEngine
     let socketURL: URL
+    /// 远程 WebSocket 监听地址（nil 时只监听本机 unix socket）
+    private let listenAddress: (host: String, port: Int)?
     private let build: String
-    private let codec = FrameCodec()
-    private var listener: NWListener?
+    private let auth: ServerAuth
+    private var listeners: [Channel] = []
     private var clients: [ObjectIdentifier: FrameConnection] = [:]
-    /// 已握手客户端的类型（只向 App 广播事件）
+    /// 已握手客户端的类型
     private var clientKinds: [ObjectIdentifier: ClientKind] = [:]
+    /// 拉过快照或补发过事件、接收事件广播的客户端
+    private var subscribers: Set<ObjectIdentifier> = []
+    private var eventLog = EventLog()
     /// 在线的 App（Mac 系统能力提供者），最近连上的在最后
     private var macProviders: [ObjectIdentifier] = []
     /// 转给 App 执行、等待回传的 Mac 系统能力调用（请求 id → 提供者与等待方）
     private var pendingMacCalls: [String: (provider: ObjectIdentifier, continuation: CheckedContinuation<String, Error>)] = [:]
 
-    public init(engine: BotEngine, socketURL: URL, build: String) {
+    public init(engine: BotEngine, socketURL: URL, build: String, listenAddress: (host: String, port: Int)? = nil) {
         self.engine = engine
         self.socketURL = socketURL
         self.build = build
+        self.listenAddress = listenAddress
+        auth = ServerAuth(store: engine.store)
     }
+
+    /// 实际监听的 WebSocket 端口（监听 0 号端口时由系统分配）
+    var webSocketPort: Int? { listenAddress == nil ? nil : listeners.last?.localAddress?.port }
+
+    /// 远程客户端上传的文件目录（每次启动清空）
+    var uploadsURL: URL { engine.store.rootURL.appendingPathComponent("uploads", isDirectory: true) }
 
     /// 开始监听并启动引擎（同一路径上已有 server 在运行时抛错）
     public func start() throws {
         let path = socketURL.path
         if Self.isServing(path: path) { throw ServerError.alreadyRunning(path) }
-        try? FileManager.default.removeItem(at: socketURL)
-
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .unix(path: path)
-        let listener = try NWListener(using: parameters)
-        listener.newConnectionHandler = { [weak self] connection in
-            MainActor.assumeIsolated { self?.accept(connection) }
+        // 全新机器上数据目录可能还不存在
+        try FileManager.default.createDirectory(at: socketURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let accept: EngineListener.Accept = { [weak self] connection in self?.accept(connection) }
+        listeners.append(try EngineListener.bindUnix(path: path, onAccept: accept))
+        // 只允许当前用户连接
+        chmod(path, 0o600)
+        if let listenAddress {
+            listeners.append(try EngineListener.bindWebSocket(host: listenAddress.host, port: listenAddress.port, onAccept: accept))
         }
-        listener.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                // socket 文件在监听就绪时才创建，只允许当前用户连接
-                chmod(path, 0o600)
-            case .failed(let error):
-                NSLog("lulubot-server 监听失败：%@", error.localizedDescription)
-                exit(1)
-            default:
-                break
-            }
-        }
-        listener.start(queue: .main)
-        self.listener = listener
+        try? FileManager.default.removeItem(at: uploadsURL)
 
-        engine.onEvent = { [weak self] event in self?.broadcast(.event(event)) }
+        engine.onEvent = { [weak self] event in self?.broadcast(event) }
         engine.start()
     }
 
-    private func accept(_ connection: NWConnection) {
-        let client = FrameConnection(connection: connection)
+    private func accept(_ client: FrameConnection) {
         let key = ObjectIdentifier(client)
         clients[key] = client
         client.start(
-            onData: { [weak self, weak client] buffer in
+            onFrame: { [weak self, weak client] data in
                 guard let self, let client else { return }
-                for frame in self.codec.decodeLines(ClientFrame.self, from: &buffer) {
-                    self.handle(frame, from: client)
+                guard let frame = try? JSONDecoder().decode(ClientFrame.self, from: data) else {
+                    // 远程连接发来无法识别的数据直接断开
+                    if client.isRemote { client.close() }
+                    return
                 }
+                self.handle(frame, from: client)
             },
             onClose: { [weak self] in self?.clientClosed(key) }
         )
@@ -90,6 +93,7 @@ public final class EngineServer {
     private func clientClosed(_ key: ObjectIdentifier) {
         clients.removeValue(forKey: key)
         clientKinds.removeValue(forKey: key)
+        subscribers.remove(key)
         macProviders.removeAll { $0 == key }
         for (id, call) in pendingMacCalls where call.provider == key {
             pendingMacCalls.removeValue(forKey: id)
@@ -97,19 +101,40 @@ public final class EngineServer {
         }
     }
 
-    private func broadcast(_ frame: ServerFrame) {
-        for (key, client) in clients where clientKinds[key] == .app { client.send(frame) }
+    private func broadcast(_ event: EngineEvent) {
+        guard let data = eventLog.append(event) else { return }
+        for key in subscribers { clients[key]?.send(encoded: data) }
     }
 
     private func handle(_ frame: ClientFrame, from client: FrameConnection) {
         let key = ObjectIdentifier(client)
+        // 握手、快照与补发在主线程上同步处理：订阅与快照之间不会漏掉或多出事件
+        if case .hello(let version, _, let kind, let credential) = frame.request {
+            let reply = hello(version: version, kind: kind, credential: credential, from: client)
+            client.send(ServerFrame.reply(id: frame.id, reply))
+            if case .failure = reply, client.isRemote { client.close() }
+            return
+        }
+        // 远程连接须先握手成功
+        guard clientKinds[key] != nil || !client.isRemote else {
+            client.send(ServerFrame.reply(id: frame.id, .failure("未通过鉴权")))
+            client.close()
+            return
+        }
         switch frame.request {
-        case .hello(_, _, let kind):
-            clientKinds[key] = kind
-            if kind == .app {
-                macProviders.removeAll { $0 == key }
-                macProviders.append(key)
+        case .snapshot:
+            client.send(ServerFrame.reply(id: frame.id, .snapshot(engine.snapshot, cursor: eventLog.cursor)))
+            subscribers.insert(key)
+            return
+        case .resume(let cursor):
+            guard let missed = eventLog.events(after: cursor) else {
+                client.send(ServerFrame.reply(id: frame.id, .failure("事件位置已过期")))
+                return
             }
+            for data in missed { client.send(encoded: data) }
+            client.send(ServerFrame.reply(id: frame.id, .ok))
+            subscribers.insert(key)
+            return
         case .macResult(let response):
             guard let call = pendingMacCalls.removeValue(forKey: response.id) else { break }
             if response.ok {
@@ -126,7 +151,7 @@ public final class EngineServer {
             switch frame.request {
             case .stopServer, .shutdown:
                 try? await Task.sleep(for: Self.exitDelay)
-                try? FileManager.default.removeItem(at: socketURL)
+                        try? FileManager.default.removeItem(at: socketURL)
                 exit(0)
             default:
                 break
@@ -137,12 +162,7 @@ public final class EngineServer {
     private func perform(_ request: EngineRequest) async -> EngineReply {
         do {
             switch request {
-            case .hello(let version, _, _):
-                guard version == EngineProtocol.version else {
-                    return .failure("协议版本不一致：server \(EngineProtocol.version)，客户端 \(version)")
-                }
-                return .hello(protocolVersion: EngineProtocol.version, build: build)
-            case .snapshot: return .snapshot(engine.snapshot)
+            case .hello, .snapshot, .resume: break
             case .refreshBotStates: await engine.refreshBotStates()
             case .reload: engine.storeDidChange()
             case .stopServer: engine.stop()
@@ -198,11 +218,72 @@ public final class EngineServer {
                 engine.handleHook(botId: botId, sessionKey: sessionKey, payload: payload)
             case .macResult:
                 break
+            case .readFile(let path, let offset, let length):
+                return try readFile(path: path, offset: offset, length: length)
+            case .uploadFile(let uploadId, let name, let offset, let data, let isLast):
+                if let path = try receiveUpload(uploadId: uploadId, name: name, offset: offset, data: data, isLast: isLast) {
+                    return .text(path)
+                }
             }
             return .ok
         } catch {
             return .failure(error.localizedDescription)
         }
+    }
+
+    /// 校验版本与凭据，登记客户端；本机 unix socket 不需要凭据
+    private func hello(version: Int, kind: ClientKind, credential: Credential?, from client: FrameConnection) -> EngineReply {
+        guard version == EngineProtocol.version else {
+            return .failure("协议版本不一致：server \(EngineProtocol.version)，客户端 \(version)")
+        }
+        var issuedToken: String?
+        if client.isRemote {
+            switch credential {
+            case .token(let token) where auth.isValid(token: token):
+                break
+            case .pairing(let code, let deviceName):
+                guard let token = auth.redeem(code: code, deviceName: deviceName) else { return .failure("配对码错误或已过期") }
+                issuedToken = token
+            default:
+                return .failure("令牌无效或已吊销，请重新配对")
+            }
+        }
+        let key = ObjectIdentifier(client)
+        clientKinds[key] = kind
+        if kind == .app {
+            macProviders.removeAll { $0 == key }
+            macProviders.append(key)
+        }
+        return .hello(protocolVersion: EngineProtocol.version, build: build, issuedToken: issuedToken)
+    }
+
+    /// 读 server 上文件的一段
+    private func readFile(path: String, offset: Int, length: Int) throws -> EngineReply {
+        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+        defer { try? handle.close() }
+        let totalSize = Int(try handle.seekToEnd())
+        try handle.seek(toOffset: UInt64(min(max(offset, 0), totalSize)))
+        let data = try handle.read(upToCount: min(max(length, 0), EngineClient.fileChunkSize)) ?? Data()
+        return .fileChunk(data, totalSize: totalSize)
+    }
+
+    /// 写入一块上传的数据；最后一块写完返回文件在 server 上的路径
+    private func receiveUpload(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool) throws -> String? {
+        // 只取文件名部分，防止越出上传目录
+        let safeId = uploadId.filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        let safeName = (name as NSString).lastPathComponent
+        guard !safeId.isEmpty, !safeName.isEmpty, safeName != "..", safeName != "." else { throw ToolError("上传文件名不合法") }
+        let directory = uploadsURL.appendingPathComponent(safeId, isDirectory: true)
+        let fileURL = directory.appendingPathComponent(safeName)
+        if offset == 0 {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: fileURL.path, contents: nil)
+        }
+        let handle = try FileHandle(forWritingTo: fileURL)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        try handle.write(contentsOf: data)
+        return isLast ? fileURL.path : nil
     }
 
     /// 在后台以调用方身份执行 MCP 工具（工具里有同步的 herdr 调用与长时间等待，不能占住主线程）

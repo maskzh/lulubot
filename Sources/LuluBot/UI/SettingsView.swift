@@ -1,4 +1,5 @@
 import LuluBotCore
+import LuluBotKit
 import SwiftUI
 import UserNotifications
 
@@ -176,6 +177,8 @@ struct SettingsView: View {
                 )
             }
 
+            RemoteServerSection(state: state)
+
             Section {
                 ForEach(SystemPermission.allCases) { permission in
                     PermissionRow(permission: permission, permissions: state.permissions)
@@ -280,6 +283,57 @@ struct SettingsView: View {
             }
         }
         .disabled(!status.isAvailable)
+    }
+}
+
+/// 连接本机 server 或远程 server（Linux 上 `lulubot-server --listen` 启动，`lulubot-server pair` 生成配对码）
+private struct RemoteServerSection: View {
+    @Bindable var state: AppState
+    @State private var address = RemoteServerSettings.address ?? ""
+    @State private var pairingCode = ""
+
+    private var isValidAddress: Bool {
+        EngineEndpoint.webSocket(parsing: address, defaultPort: EngineProtocol.defaultPort) != nil
+    }
+
+    var body: some View {
+        Section {
+            LabeledContent(L("当前", "Current")) {
+                Text(statusText)
+                    .foregroundStyle(state.remoteConnected == false ? .red : .secondary)
+            }
+            TextField(L("远程地址", "Remote Address"), text: $address, prompt: Text(verbatim: "100.64.0.1:\(EngineProtocol.defaultPort)"))
+            TextField(L("配对码", "Pairing Code"), text: $pairingCode, prompt: Text(L("首次连接或令牌失效时填写", "Needed for first connection")))
+            HStack {
+                Spacer()
+                if state.isRemote {
+                    Button(L("改回本机", "Use This Mac")) {
+                        state.switchServer(address: nil, pairingCode: nil)
+                    }
+                }
+                Button(L("连接", "Connect")) {
+                    let code = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
+                    state.switchServer(address: address.trimmingCharacters(in: .whitespacesAndNewlines), pairingCode: code.isEmpty ? nil : code)
+                    pairingCode = ""
+                }
+                .disabled(!isValidAddress)
+            }
+        } header: {
+            Text(L("后台服务", "Server"))
+        } footer: {
+            Text(L("在服务器上运行 lulubot-server pair 获取配对码。远程模式下文件预览会先下载到本机。", "Run lulubot-server pair on the server to get a pairing code. Files are downloaded before preview in remote mode."))
+        }
+    }
+
+    private var statusText: String {
+        guard state.isRemote else { return L("本机", "This Mac") }
+        let address = RemoteServerSettings.address ?? ""
+        if let reason = state.remoteRejection { return L("\(address) 拒绝连接：\(reason)", "\(address) refused: \(reason)") }
+        switch state.remoteConnected {
+        case true?: return L("已连接 \(address)", "Connected to \(address)")
+        case false?: return L("与 \(address) 的连接已断开，正在重连", "Disconnected from \(address), reconnecting")
+        case nil: return L("正在连接 \(address)", "Connecting to \(address)")
+        }
     }
 }
 

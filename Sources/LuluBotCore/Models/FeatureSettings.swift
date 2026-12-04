@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 
 /// 对话内容区字号档位（仅作用于消息正文、Markdown 标题/代码块/表格，不缩放窗口控件与侧栏）

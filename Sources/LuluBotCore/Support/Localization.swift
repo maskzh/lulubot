@@ -1,5 +1,5 @@
 import Foundation
-import os
+import Synchronization
 
 /// 应用界面语言选项（默认跟随 macOS 系统语言，支持首期简体中文与英语即时切换）
 public enum AppLanguage: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -26,7 +26,7 @@ public enum ResolvedLanguage: String, Equatable, Sendable {
 
 /// 全局轻量本地化中心（线程安全，供 LuluBotCore 与 LuluBot 共用）
 public enum L10n {
-    private static let lock = OSAllocatedUnfairLock<AppLanguage>(initialState: .system)
+    private static let lock = Mutex<AppLanguage>(.system)
 
     public static var preferredLanguage: AppLanguage {
         get { lock.withLock { $0 } }

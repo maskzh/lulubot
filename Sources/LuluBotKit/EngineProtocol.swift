@@ -8,6 +8,23 @@ public enum ClientKind: String, Codable, Sendable {
     case tool
 }
 
+/// 远程客户端握手时的凭据：首次用配对码换令牌，之后凭令牌连接（本机 unix socket 不需要）
+public enum Credential: Codable, Sendable {
+    case token(String)
+    case pairing(code: String, deviceName: String)
+}
+
+/// 事件流位置：epoch 标识 server 进程（重启即变），seq 为该进程内递增的事件序号
+public struct EventCursor: Codable, Equatable, Sendable {
+    public let epoch: String
+    public let seq: Int
+
+    public init(epoch: String, seq: Int) {
+        self.epoch = epoch
+        self.seq = seq
+    }
+}
+
 /// lulubot-mcp 识别出的调用方 Bot 及其可用工具
 public struct MCPSession: Codable, Sendable {
     public let caller: Bot
@@ -24,9 +41,12 @@ public struct MCPSession: Codable, Sendable {
 
 /// 客户端向 lulubot-server 发起的操作（一一对应 `BotEngine` 的公开方法）
 public enum EngineRequest: Codable, Sendable {
-    /// 握手：交换协议版本与构建标识，客户端据此决定是否替换旧版本 server
-    case hello(protocolVersion: Int, build: String, client: ClientKind)
+    /// 握手：交换协议版本与构建标识，客户端据此决定是否替换旧版本 server；远程连接须带凭据
+    case hello(protocolVersion: Int, build: String, client: ClientKind, credential: Credential?)
+    /// 拉全量快照并开始订阅事件
     case snapshot
+    /// 断线重连后从该位置补发错过的事件并继续订阅；补不上时应答失败，客户端改拉快照
+    case resume(EventCursor)
     case refreshBotStates
     /// 重读全部数据并重新判定进行中任务（调试与外部改动后的兜底）
     case reload
@@ -80,13 +100,20 @@ public enum EngineRequest: Codable, Sendable {
     case hook(botId: String, sessionKey: String?, payload: Data)
     /// App 回传 server 转来的 Mac 系统能力调用结果
     case macResult(SystemActionResponse)
+
+    /// 远程客户端读 server 上的文件（分块），应答 `.fileChunk`
+    case readFile(path: String, offset: Int, length: Int)
+    /// 远程客户端把本机文件分块上传到 server，最后一块应答 `.text(server 上的路径)`
+    case uploadFile(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool)
 }
 
 /// lulubot-server 对请求的应答
 public enum EngineReply: Codable, Sendable {
     case ok
-    case hello(protocolVersion: Int, build: String)
-    case snapshot(EngineSnapshot)
+    /// issuedToken：用配对码握手成功时新发的令牌，客户端需保存
+    case hello(protocolVersion: Int, build: String, issuedToken: String?)
+    case snapshot(EngineSnapshot, cursor: EventCursor)
+    case fileChunk(Data, totalSize: Int)
     case bot(Bot)
     case group(BotGroup)
     case imTest(IMTestResult)
@@ -110,13 +137,16 @@ public struct ClientFrame: Codable, Sendable {
 /// server → 客户端的一帧：请求应答、广播事件，或请 App 执行 Mac 系统能力（以 `macResult` 回传）
 public enum ServerFrame: Codable, Sendable {
     case reply(id: Int, EngineReply)
-    case event(EngineEvent)
+    case event(EngineEvent, seq: Int)
     case invoke(SystemActionRequest)
 }
 
 public enum EngineProtocol {
     /// 协议版本：不兼容的变更时递增，版本不一致的连接直接拒绝
-    public static let version = 2
+    public static let version = 3
+
+    /// 远程 WebSocket 的默认端口
+    public static let defaultPort = 7788
 
     /// 本机 unix socket 路径（`~/.lulubot/server.sock`，随 `LULUBOT_HOME` 隔离）
     public static func socketURL(store: BotStore = BotStore()) -> URL {
@@ -139,29 +169,5 @@ public enum EngineProtocol {
     /// 与 App 同目录的 server 可执行文件（App 包内为 `Contents/MacOS/lulubot-server`，开发态为构建产物目录）
     public static func bundledServerURL(executableURL: URL? = Bundle.main.executableURL) -> URL? {
         executableURL?.deletingLastPathComponent().appendingPathComponent("lulubot-server")
-    }
-}
-
-/// 一行一个 JSON 的帧编解码（unix socket 与后续 WebSocket 共用）
-public struct FrameCodec: Sendable {
-    public init() {}
-
-    public func encode<T: Encodable>(_ value: T) throws -> Data {
-        var data = try JSONEncoder().encode(value)
-        data.append(0x0A)
-        return data
-    }
-
-    /// 从缓冲区切出所有完整的行并解码，剩余的半行留在缓冲区
-    public func decodeLines<T: Decodable>(_ type: T.Type, from buffer: inout Data) -> [T] {
-        var values: [T] = []
-        while let newline = buffer.firstIndex(of: 0x0A) {
-            let line = buffer[buffer.startIndex..<newline]
-            buffer.removeSubrange(buffer.startIndex...newline)
-            if let value = try? JSONDecoder().decode(type, from: line) {
-                values.append(value)
-            }
-        }
-        return values
     }
 }

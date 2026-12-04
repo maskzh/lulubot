@@ -211,6 +211,17 @@ JSON-RPC 2.0 风格：
 - **协议形态**：沿用第 1 阶段的 Codable 枚举（`EngineRequest` / `EngineReply` / `ServerFrame`），JSON-RPC 风格的方法名留到第 3 阶段接入 WebSocket 时再定；协议版本升为 2。
 - 旧的 `agy-hook` 兼容入口已删除。
 
+### 8.2 阶段 3 落地说明
+
+- **传输**：`LuluBotKit/FrameTransport.swift` 基于 SwiftNIO，同一套 `FrameConnection` 承载 unix socket（一行一个 JSON）与 WebSocket（`/v1`，一帧一个 JSON），收帧与断开在主线程按序回调；Network.framework 已移除。非升级的 HTTP 请求回 426。
+- **协议 v3**：消息仍是 Codable 枚举（未改成 JSON-RPC 方法名，iOS 客户端同样基于 `LuluBotKit`，没有必要）。`hello` 带 `Credential`（`token` 或 `pairing(code, deviceName)`），配对成功时应答 `issuedToken`；远程连接未握手成功前的任何请求都会被拒并断开，本机 unix socket 免凭据。
+- **事件补发**：事件帧带 `seq`，server 以 `EventLog`（8 MB 字节预算的已编码帧）保留最近事件；`snapshot` 应答附 `EventCursor{epoch, seq}`，重连先发 `resume(cursor)`，补不上（server 重启或已丢弃）再拉快照。快照 / 补发与订阅在主线程同步完成，不漏不重。
+- **文件**：`readFile(path, offset, length)` 分块读 server 上的文件；`uploadFile` 分块上传到 `~/.lulubot/uploads/<id>/`（server 启动清空），附件标为临时文件，投递时由 `BotStore` 拷进 inbox 并按 `contextKey` 改写内联标签路径。
+- **鉴权存储**：`~/.lulubot/server/auth.json`（0600），配对码 8 位、10 分钟有效、一次性；`lulubot-server pair / tokens / revoke`。令牌只在握手时校验，吊销对已建立的连接要等它重连才生效。
+- **Linux**：Core / IM / Kit / Server 去掉 CryptoKit（自带 MD5）、`OSAllocatedUnfairLock`、CoreGraphics / ImageIO、`proc_pidinfo`（改读 `/proc`）；A2UI 官方库依赖 Combine，只在 macOS 引入，Linux 上 `render_card` 只校验根组件；Markdown 富文本与链接识别仅供 App，Linux 上不编译。飞书长连接沿用 `URLSessionWebSocketTask`（FoundationNetworking），未换 NIO。
+- **构建**：Static Linux SDK 必须配 swift.org 官方工具链（Xcode 自带编译器不兼容），产物完全静态链接（去符号后约 66 MB）；`scripts/linux/build.sh`，CI 见 `.github/workflows/linux.yml`，部署见 `docs/deploy-linux.md`。
+- **App 远程模式**：见 AGENTS.md 3.1；远程会话的终端 attach 需 ssh 到服务器执行 `hc attach`（第 9 节第 5 条的结论）。
+
 ---
 
 ## 9. 风险与未决问题

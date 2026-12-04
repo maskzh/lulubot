@@ -892,7 +892,7 @@ final class BotConversationModel {
             case .userMessage(let itemId, let paths, let textFragments):
                 var updates: [String: Bool] = [:]
                 for path in Set(paths) {
-                    updates[path] = FileManager.default.fileExists(atPath: path)
+                    updates[path] = RemoteFiles.exists(path)
                 }
                 var attributed: [String: AttributedString] = [:]
                 for text in Set(textFragments) {

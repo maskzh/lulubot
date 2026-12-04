@@ -1,4 +1,3 @@
-import BasicCatalog
 import Foundation
 
 /// 通用可编解码的 A2UI JSON 值，用于在 BotSurface、MCP 参数与官方 A2UICore 之间无损传递载荷
@@ -58,7 +57,8 @@ public enum A2UIValue: Codable, Equatable, Sendable {
         case is NSNull:
             self = .null
         case let number as NSNumber:
-            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+            // JSON 布尔值的 objCType 为 "c"（macOS 与 Linux 一致；JSON 数字不会解析成 char）
+            if String(cString: number.objCType) == "c" {
                 self = .bool(number.boolValue)
             } else if number.doubleValue.rounded() == number.doubleValue,
                       let intVal = Int(exactly: number.doubleValue) {
@@ -202,6 +202,9 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
         )
     }
 
+    /// A2UI v1.0 基础组件目录的标识（与 BasicCatalog 的 `V10BasicCatalog.catalogURI` 一致，Linux 上不引入 BasicCatalog）
+    public static let basicCatalogURI = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+
     /// 构造标准 A2UI v1.0 `createSurface` 线协议 JSON（校验与 SwiftUI 渲染共用）
     public static func makeCreateSurfaceEnvelopeData(
         surfaceId: String,
@@ -210,7 +213,7 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
     ) throws -> Data {
         var createSurface: [String: A2UIValue] = [
             "surfaceId": .string(surfaceId),
-            "catalogId": .string(V10BasicCatalog.catalogURI),
+            "catalogId": .string(BotSurface.basicCatalogURI),
             "sendDataModel": .bool(true),
             "components": .array(components.map { .object($0) })
         ]

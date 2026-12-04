@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import LuluBotCore
 
 /// 飞书机器人自身元信息（GET /open-apis/bot/v3/info）

@@ -1,3 +1,5 @@
+// 仅供 App 渲染：Linux 版 Foundation 没有 NSDataDetector / InlinePresentationIntent，server 不需要
+#if canImport(Darwin)
 import Foundation
 
 /// 文本中识别出的可交互实体（预留扩展点，后续可按需增加日期、工单号等）
@@ -312,3 +314,4 @@ public enum TextEntityDetector {
         ch.isLetter || ch.isNumber || ch == "_" || !ch.isASCII
     }
 }
+#endif

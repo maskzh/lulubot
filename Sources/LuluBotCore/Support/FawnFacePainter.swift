@@ -1,3 +1,4 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
 
 /// 鹿鹿形象的唯一图形定义：像素风侧脸小鹿（鹿角、耳朵、大眼、腮红、脖子），看向右边。
@@ -116,3 +117,4 @@ public enum FawnFacePainter {
         draw(grid, in: ctx, rect: rect) { palette.color($0) }
     }
 }
+#endif

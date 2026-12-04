@@ -330,7 +330,7 @@ private struct SentInlinePillView: View {
             if let url = rawURL {
                 Button {
                     // 点击交互时才实时核验一次磁盘存在性
-                    let existsNow = token.kind == .url || FileManager.default.fileExists(atPath: url.path)
+                    let existsNow = token.kind == .url || RemoteFiles.exists(url.path)
                     if existsNow {
                         QuickLookPresenter.shared.preview(url: url)
                     } else {
@@ -363,10 +363,10 @@ private struct SentInlinePillView: View {
                         QuickLookPresenter.shared.preview(url: url)
                     }
                     Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") {
-                        NSWorkspace.shared.open(url)
+                        RemoteFiles.shared.open(url)
                     }
                     Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                        RemoteFiles.shared.reveal(url)
                     }
                 } else if !url.isFileURL {
                     Button(L("在浏览器中打开", "Open in Browser"), systemImage: "safari") {

@@ -34,7 +34,13 @@ final class AppState {
     private static let windowMaterialsDefaultsKey = "LuluBotWindowMaterials"
 
     /// lulubot-server 客户端：业务状态与操作都经它往返
-    @ObservationIgnored let client: EngineClient
+    @ObservationIgnored private(set) var client: EngineClient
+    /// 是否连接远程 server（远程时 attach 终端、访达定位工作区等本机操作不可用，文件经 server 存取）
+    private(set) var isRemote = false
+    /// 远程连接状态：nil 为连接中或本机模式，true 已连上，false 已断开
+    private(set) var remoteConnected: Bool?
+    /// 远程握手被拒的原因（令牌失效、配对码错误等）
+    var remoteRejection: String?
     /// 只读访问本机数据（发现技能等）；写入一律经 server
     let store = BotStore()
     /// 只用于生成 attach 命令（在终端 / Rex 中打开会话）
@@ -288,13 +294,51 @@ final class AppState {
     // MARK: - 初始化与引擎事件镜像
 
     init(
-        client: EngineClient = EngineClient(),
+        client: EngineClient? = nil,
         captureService: ContextCaptureService = ContextCaptureService()
     ) {
-        self.client = client
+        self.client = client ?? Self.makeClient(pairingCode: nil)
         self.captureService = captureService
         selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
+        attach(self.client)
+    }
 
+    /// 按连接设置创建客户端：设置了远程地址时连远程 server（凭令牌，首次凭配对码），否则连本机
+    private static func makeClient(pairingCode: String?) -> EngineClient {
+        guard let address = RemoteServerSettings.address, let endpoint = RemoteServerSettings.endpoint else { return EngineClient() }
+        let credential: Credential? = pairingCode.map { .pairing(code: $0, deviceName: Host.current().localizedName ?? "Mac") }
+            ?? RemoteServerSettings.token(for: address).map { .token($0) }
+        return EngineClient(endpoint: endpoint, kind: .app, credential: credential)
+    }
+
+    /// 切换连接目标：address 为 nil 时回到本机 server；首次连远程需配对码
+    func switchServer(address: String?, pairingCode: String?) {
+        if let address, RemoteServerSettings.address != address {
+            RemoteServerSettings.setToken(nil, for: address)
+        }
+        RemoteServerSettings.address = address
+        client.stop()
+        client = Self.makeClient(pairingCode: pairingCode)
+        hasLoadedSnapshot = false
+        attach(client)
+    }
+
+    private func attach(_ client: EngineClient) {
+        isRemote = client.endpoint.isRemote
+        remoteConnected = nil
+        remoteRejection = nil
+        RemoteFiles.shared.reset(client: isRemote ? client : nil)
+        if let address = RemoteServerSettings.address, isRemote {
+            client.onTokenIssued = { RemoteServerSettings.setToken($0, for: address) }
+        }
+        client.onRejected = { [weak self] reason in
+            self?.remoteRejection = reason
+            self?.remoteConnected = false
+        }
+        client.onConnectionChange = { [weak self] connected in
+            guard let self, self.isRemote else { return }
+            self.remoteConnected = connected
+        }
         client.onSnapshot = { [weak self] snapshot in self?.apply(snapshot) }
         client.onEvent = { [weak self] event in self?.apply(event) }
         // Bot 经 server 调用 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
@@ -556,6 +600,7 @@ final class AppState {
     // MARK: - 编码子 Agent 与终端
 
     func openSubagentInTerminal(_ subagent: SubagentTerminalInfo) {
+        guard ensureLocalSession() else { return }
         let title = L(
             "\(L10n.appName) · \(subagent.name)（关闭窗口不中断后台）",
             "\(L10n.appName) · \(subagent.name) (Closing keeps background running)"
@@ -573,6 +618,7 @@ final class AppState {
     }
 
     func openAttachInTerminal(for bot: Bot) {
+        guard ensureLocalSession() else { return }
         let title = L(
             "\(L10n.appName) · \(bot.name)（关闭窗口不中断后台）",
             "\(L10n.appName) · \(bot.name) (Closing keeps background running)"

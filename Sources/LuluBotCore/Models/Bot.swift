@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 public extension String {
@@ -369,7 +368,7 @@ extension Bot {
 
     /// 由 Bot 与作用域确定的固定 UUID（Claude Code 的 `--session-id` 需要 UUID；同一作用域重启后仍能恢复同一会话）
     static func derivedSessionId(botId: String, scope: String) -> String {
-        var bytes = Array(Insecure.MD5.hash(data: Data("\(botId)/\(scope)".utf8)))
+        var bytes = MD5.hash(Data("\(botId)/\(scope)".utf8))
         // 标成 RFC 4122 第 3 版（基于名字的 MD5）UUID
         bytes[6] = (bytes[6] & 0x0F) | 0x30
         bytes[8] = (bytes[8] & 0x3F) | 0x80

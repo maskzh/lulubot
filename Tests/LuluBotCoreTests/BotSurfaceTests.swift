@@ -1,3 +1,4 @@
+import BasicCatalog
 import Foundation
 import Testing
 @testable import LuluBotCore
@@ -80,6 +81,17 @@ struct BotSurfaceTests {
 
         try store.deleteBot(id: bot.id)
         #expect(store.loadSurfaces().isEmpty)
+    }
+
+    @Test("JSONSerialization 解析出的布尔值与 0 / 1 数字区分开")
+    func foundationBooleansStayBooleans() throws {
+        let object = try JSONSerialization.jsonObject(with: Data(#"{"on":true,"one":1,"zero":0,"pi":1.5}"#.utf8))
+        #expect(A2UIValue(foundationObject: object) == .object(["on": .bool(true), "one": .int(1), "zero": .int(0), "pi": .double(1.5)]))
+    }
+
+    @Test("内置的基础组件目录标识与官方 BasicCatalog 一致")
+    func basicCatalogURIMatchesLibrary() {
+        #expect(BotSurface.basicCatalogURI == V10BasicCatalog.catalogURI)
     }
 
     @Test("A2UISurfaceValidator 校验合法与非法 A2UI v1.0 组件树")

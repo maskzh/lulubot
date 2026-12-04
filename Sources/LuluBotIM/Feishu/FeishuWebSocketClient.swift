@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import LuluBotCore
 
 /// 飞书 WebSocket 长连接客户端（对齐 oapi-sdk-go/ws 协议：建连、心跳、分片重组、即时 ACK 与指数退避重连）

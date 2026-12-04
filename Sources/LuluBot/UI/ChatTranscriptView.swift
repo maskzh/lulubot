@@ -29,6 +29,10 @@ struct ChatTranscriptView: View {
         guard url.isFileURL else {
             return .systemAction
         }
+        if RemoteFiles.shared.isRemote {
+            QuickLookPresenter.shared.preview(url: url)
+            return .handled
+        }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             let name = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent

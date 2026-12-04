@@ -47,6 +47,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-markdown.git", from: "0.9.0"),
+        // 跨平台网络：unix socket 与远程 WebSocket（替代仅限 Apple 的 Network.framework）
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.99.0"),
         // 锁定 A2UI 官方 Swift 渲染器 v0.13.0+swift 对应提交
         .package(url: "https://github.com/a2ui-project/a2ui.git", revision: "f30d0c1bf36cdb69e6ed3ed412c17737b7b8575f")
     ],
@@ -55,8 +57,9 @@ let package = Package(
             name: "LuluBotCore",
             dependencies: [
                 .product(name: "Markdown", package: "swift-markdown"),
-                .product(name: "A2UISwiftCore", package: "a2ui"),
-                .product(name: "BasicCatalog", package: "a2ui")
+                // 官方 A2UICore 依赖 Combine，只在 macOS 上引入（Linux 上卡片只做基础校验）
+                .product(name: "A2UISwiftCore", package: "a2ui", condition: .when(platforms: [.macOS])),
+                .product(name: "BasicCatalog", package: "a2ui", condition: .when(platforms: [.macOS]))
             ],
             path: "Sources/LuluBotCore"
         ),
@@ -67,12 +70,28 @@ let package = Package(
         ),
         .target(
             name: "LuluBotKit",
-            dependencies: ["LuluBotCore", "LuluBotIM"],
+            dependencies: [
+                "LuluBotCore",
+                "LuluBotIM",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOWebSocket", package: "swift-nio"),
+                .product(name: "NIOFoundationCompat", package: "swift-nio")
+            ],
             path: "Sources/LuluBotKit"
         ),
         .target(
             name: "LuluBotServer",
-            dependencies: ["LuluBotCore", "LuluBotIM", "LuluBotKit"],
+            dependencies: [
+                "LuluBotCore",
+                "LuluBotIM",
+                "LuluBotKit",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOWebSocket", package: "swift-nio")
+            ],
             path: "Sources/LuluBotServer"
         ),
         .executableTarget(
@@ -108,7 +127,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LuluBotCoreTests",
-            dependencies: ["LuluBotCore"],
+            dependencies: ["LuluBotCore", .product(name: "BasicCatalog", package: "a2ui")],
             path: "Tests/LuluBotCoreTests"
         ),
         .testTarget(

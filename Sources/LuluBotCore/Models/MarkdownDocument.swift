@@ -1,3 +1,5 @@
+// 仅供 App 渲染：Linux 版 Foundation 没有 NSDataDetector / InlinePresentationIntent，server 不需要
+#if canImport(Darwin)
 import Foundation
 import Markdown
 
@@ -215,3 +217,4 @@ public enum MarkdownDocument {
         }
     }
 }
+#endif

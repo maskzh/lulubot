@@ -145,11 +145,12 @@ extension AppState {
         let text = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
             do {
+                let (context, segments) = try await uploadForServer(envelope, segments: trimmed.isEmpty ? nil : trimmed)
                 try await client.request(.postGroupMessage(
                     groupId: group.id,
                     prompt: text.isEmpty ? L("请看附带的内容", "Please check the attached content") : text,
-                    segments: trimmed.isEmpty ? nil : trimmed,
-                    context: envelope
+                    segments: segments,
+                    context: context
                 ))
                 clearDraft(for: group.id, revision: currentDraft.revision)
             } catch {

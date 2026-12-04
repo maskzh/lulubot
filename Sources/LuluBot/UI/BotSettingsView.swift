@@ -163,6 +163,8 @@ struct BotInfoPopover: View {
                     .hoverTextButton()
                     .accessibilityLabel(L("在访达中显示", "Reveal in Finder"))
                     .help(L("在访达中显示", "Reveal in Finder"))
+                    // 远程 server 的工作区不在本机
+                    .disabled(state.isRemote)
                 }
             }
 

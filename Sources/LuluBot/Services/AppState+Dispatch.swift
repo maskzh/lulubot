@@ -79,12 +79,13 @@ extension AppState {
         statusBanner = nil
         Task { @MainActor in
             do {
+                let (context, segments) = try await uploadForServer(envelope, segments: trimmed.isEmpty ? nil : trimmed)
                 try await client.request(.dispatchUserMessage(
                     bot,
                     prompt: effectivePrompt,
                     displayPrompt: displayPrompt,
-                    segments: trimmed.isEmpty ? nil : trimmed,
-                    context: envelope
+                    segments: segments,
+                    context: context
                 ))
                 clearDraft(for: bot.id, revision: currentDraft.revision)
             } catch {
@@ -92,6 +93,22 @@ extension AppState {
             }
             isDispatching = false
         }
+    }
+
+    /// 远程 server 读不到本机文件：先把截图与附件上传，把上下文里的路径换成 server 上的路径
+    /// （内联标签按 contextKey 由 server 落盘时一并改写）
+    func uploadForServer(_ envelope: ContextEnvelope, segments: [MessageSegment]?) async throws -> (ContextEnvelope, [MessageSegment]?) {
+        guard isRemote else { return (envelope, segments) }
+        var context = envelope
+        if let path = context.screenshotTempPath {
+            context.screenshotTempPath = try await client.upload(fileURL: URL(fileURLWithPath: path))
+        }
+        for index in context.attachments.indices where context.attachments[index].kind != .url {
+            context.attachments[index].pathOrURL = try await client.upload(fileURL: URL(fileURLWithPath: context.attachments[index].pathOrURL))
+            // 上传目录每次 server 启动都会清空，落盘时需拷进 inbox
+            context.attachments[index].isTemporary = true
+        }
+        return (context, segments)
     }
 
     func clearDraft(for botId: String, revision: Int) {

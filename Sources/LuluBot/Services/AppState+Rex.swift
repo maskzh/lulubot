@@ -6,7 +6,15 @@ import LuluBotCore
 extension AppState {
     var isRexInstalled: Bool { rexAppURL != nil }
 
+    /// 远程 server 上的会话无法在本机终端里 attach：给出提示并返回 false
+    func ensureLocalSession() -> Bool {
+        guard isRemote else { return true }
+        statusBanner = L("已连接远程 server，请 ssh 到服务器后用 hc attach 查看会话", "Connected to a remote server; ssh to it and use hc attach to view the session")
+        return false
+    }
+
     func openInRex(for bot: Bot) {
+        guard ensureLocalSession() else { return }
         openInRex(owner: bot, terminalName: bot.herdrSessionName) { [weak self] in
             self?.openAttachInTerminal(for: bot)
         }
@@ -14,6 +22,7 @@ extension AppState {
 
     /// 子 Agent 进所属 Bot 的 Rex session；找不到所属 Bot 时直接用终端
     func openSubagentInRex(_ subagent: SubagentTerminalInfo) {
+        guard ensureLocalSession() else { return }
         guard let owner = bots.first(where: { $0.herdrSessionName == subagent.parentSessionName }) else {
             openSubagentInTerminal(subagent)
             return

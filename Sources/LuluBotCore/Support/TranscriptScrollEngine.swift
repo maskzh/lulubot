@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 
 /// 滚动容器单帧几何快照（由单次 onScrollGeometryChange 原子采样，消除多回调竞态）

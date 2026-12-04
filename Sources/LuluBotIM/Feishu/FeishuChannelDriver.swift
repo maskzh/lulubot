@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import LuluBotCore
 
 /// 飞书 IM 渠道驱动：封装长连接接收、消息解析、图片/文件附件下载、处理中表情反馈与 Markdown 回复回传

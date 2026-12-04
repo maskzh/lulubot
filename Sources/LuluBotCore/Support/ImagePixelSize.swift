@@ -1,6 +1,7 @@
-import CoreGraphics
 import Foundation
+#if canImport(ImageIO)
 import ImageIO
+#endif
 
 /// 图片显示尺寸（只读文件头不解码）：对话里的图片在加载前按精确显示尺寸占位，行高不随加载变化
 public enum ImagePixelSize {
@@ -37,14 +38,19 @@ public enum ImagePixelSize {
 
     /// 本地图片的显示尺寸；非本地文件、不存在或不是图片时返回 nil
     public static func read(at url: URL) -> CGSize? {
+        #if canImport(ImageIO)
         guard url.isFileURL,
               let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
         return oriented(width: width, height: height, orientation: properties[kCGImagePropertyOrientation] as? Int ?? 1)
+        #else
+        return nil
+        #endif
     }
 
+    #if canImport(Darwin)
     /// Markdown 正文里的本地图片地址（含引用与列表内嵌套）
     public static func localImageURLs(in markdown: String) -> [URL] {
         localImageURLs(in: MarkdownDocument.parse(markdown))
@@ -61,4 +67,5 @@ public enum ImagePixelSize {
             }
         }
     }
+    #endif
 }

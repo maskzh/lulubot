@@ -9,9 +9,9 @@
 | Target | 路径 | 职责 |
 | --- | --- | --- |
 | `LuluBotCore` | `Sources/LuluBotCore/` | 零 AppKit/SwiftUI 依赖的纯业务逻辑：模型（`Bot` / `ExternalAgent` / `DispatchTask` / `InlineToken` / `KeyboardShortcuts` / `MarkdownDocument`）、存储（`BotStore`）、运行时（`HerdrCoreRuntime` / `RexLauncher`）、调度与协作（`BotDispatcher` / `BotCollaboration` / `SubagentCoordinator`）、Mac 系统能力调用的请求 / 结果（`SystemActionRequest` / `SystemActionResponse`）、工作区注入（`WorkspaceProvisioner`） |
-| `LuluBotKit` | `Sources/LuluBotKit/` | server 与客户端共用的协议（`EngineRequest` / `EngineReply` / `EngineEvent` / `EngineSnapshot`，一行一个 JSON）与客户端 `EngineClient`（连接、断线重连；App 类客户端拉起 / 替换 server、拉快照、收事件并执行 Mac 系统能力，工具类客户端只发请求） |
-| `LuluBotServer` | `Sources/LuluBotServer/` | 业务引擎 `BotEngine`：herdr 事件跟随与状态同步、任务生命周期（投递 / 结束判定 / 转交）、群聊、定时任务、IM、卡片；MCP 工具表 `MCPToolbox`（以调用方 Bot 的身份在 server 内执行）；`EngineServer` 在 `~/.lulubot/server.sock` 上对外服务，并把 Mac 系统能力调用转给在线的 App（拆分设计见 `docs/server-client.md`） |
-| `lulubot-server` | `Sources/LuluBotServerMain/` | 常驻后台进程入口，托管 `BotEngine` 与 `EngineServer` |
+| `LuluBotKit` | `Sources/LuluBotKit/` | server 与客户端共用的协议（`EngineRequest` / `EngineReply` / `EngineEvent` / `EngineSnapshot`）、SwiftNIO 传输（`FrameTransport`：本机 unix socket 一行一个 JSON，远程 WebSocket `/v1` 一帧一个 JSON）与客户端 `EngineClient`（连接、断线重连并按事件位置补发；App 类客户端拉起 / 替换本机 server、拉快照、收事件并执行 Mac 系统能力，工具类客户端只发请求；远程连接凭配对码 / 令牌握手，可读写 server 上的文件） |
+| `LuluBotServer` | `Sources/LuluBotServer/` | 业务引擎 `BotEngine`：herdr 事件跟随与状态同步、任务生命周期（投递 / 结束判定 / 转交）、群聊、定时任务、IM、卡片；MCP 工具表 `MCPToolbox`（以调用方 Bot 的身份在 server 内执行）；`EngineServer` 在 `~/.lulubot/server.sock`（及 `--listen` 的远程 WebSocket，配对鉴权见 `ServerAuth`）上对外服务，并把 Mac 系统能力调用转给在线的 App（拆分设计见 `docs/server-client.md`）。本模块与 Core / IM / Kit 不得引入 Apple 专属框架，须能用 Static Linux SDK 编译（`scripts/linux/build.sh`，CI 见 `.github/workflows/linux.yml`） |
+| `lulubot-server` | `Sources/LuluBotServerMain/` | 常驻后台进程入口，托管 `BotEngine` 与 `EngineServer`；`--listen 地址:端口` 开启远程连接，`pair` / `tokens` / `revoke` 管理配对设备（Linux 部署见 `docs/deploy-linux.md`） |
 | `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` 只镜像引擎事件并转发操作，自身只持有草稿、上下文采集、窗口与通知等客户端状态）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、设计系统（`DesignSystem.swift`）、对话与设置视图 |
 | `lulubot-mcp` | `Sources/LuluBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server，是 server 的工具类客户端：`serve` 识别调用方后把 `tools/list`、`tools/call` 转给 server，`memory` 封装内置 `ai-memory`，`hook` 把钩子载荷上报给 server |
 | `lulubot` | `Sources/LuluBotCLI/` | 命令行客户端（`status` / `tasks` / `send`）；SwiftPM 产物名 `lulubot-cli`，打包为 `Contents/Helpers/lulubot`（避开大小写不敏感文件系统上的 `LuluBot`） |
@@ -80,6 +80,7 @@
 1. **进程解耦与崩溃恢复（`herdr-core`）**
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=lulubot`）中，`LuluBot` 主进程崩溃、强杀或升级重编不中断任何终端。
    - 业务编排在常驻进程 `lulubot-server`（`Contents/MacOS/lulubot-server`）中：App 连不上 `server.sock` 时以独立会话拉起它（App 崩溃、强杀不影响任务推进、IM 与定时任务），握手发现构建标识不一致时请旧 server 自行退出（`stopServer`，不动 herdr-core）再拉起新版本；server 输出写入 `~/.lulubot/server.log`。
+   - 远程模式（设置 →「后台服务」填 `地址:端口` 与配对码；地址存 UserDefaults，令牌存钥匙串）：App 不拉起、不替换、不关闭远程 server，「退出 鹿鹿」只断开连接；server 上的文件（图片、附件、头像）经 `RemoteFiles` 按需下载到 `~/Library/Caches/LuluBot/remote/` 后再预览 / 打开，发送前截图与附件先上传到 server 的 `~/.lulubot/uploads/`（每次 server 启动清空，落盘时拷进 inbox）；在终端 / Rex 中 attach 与访达定位工作区不可用。
    - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），server 与 herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）先请 server `shutdown`（停 IM、定时任务并 `hc server stop`）并等它应答，再退出 App。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
    - `BotEngine.start()` 与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - server 是 `~/.lulubot` 的唯一写者：Bot 工具（reply / post / 卡片 / 定时任务 / 子 Agent）与钩子都经 socket 在 server 内执行，写入后经 `BotStore.onChange` 刷新并推给 App；进程间不再用 `DistributedNotificationCenter`（只剩 App 与菜单栏 Helper 之间的界面通道）。Mac 系统能力（日历、提醒事项、备忘录、快捷指令、剪贴板、打开应用）由 server 以 `invoke` 帧转给最近连上的 App 执行，App 不在线时立即报错。

@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 /// 收到回复时的滚动目标
 public enum ReplyScrollTarget: Equatable, Sendable {

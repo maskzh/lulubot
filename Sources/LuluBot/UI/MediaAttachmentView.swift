@@ -18,7 +18,12 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
     }
 
     /// 本地文件直接弹出系统 Quick Look；网页链接交由默认浏览器打开
-    func preview(url: URL) {
+    func preview(url: URL, isLocal: Bool = false) {
+        // 远程模式下先把 server 上的文件下载到本机缓存
+        if url.isFileURL, RemoteFiles.shared.isRemote, !isLocal {
+            Task { if let local = await RemoteFiles.shared.fetch(url) { self.preview(url: local, isLocal: true) } }
+            return
+        }
         guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
             NSWorkspace.shared.open(url)
             return
@@ -132,7 +137,7 @@ final class MediaAssetCache {
         guard url.isFileURL else { return nil }
         let key = url.path as NSString
         if let hit = imageCache.object(forKey: key) { return hit }
-        let path = url.path
+        guard let path = await RemoteFiles.shared.fetch(url)?.path else { return nil }
         let loaded: NSImage? = await Task.detached(priority: .utility) {
             guard FileManager.default.fileExists(atPath: path),
                   let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else {
@@ -347,11 +352,11 @@ private struct ImageThumbnailCard: View {
         .help(item.title)
         .contextMenu {
             Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") {
-                NSWorkspace.shared.open(item.url)
+                RemoteFiles.shared.open(item.url)
             }
             if item.url.isFileURL {
                 Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                    RemoteFiles.shared.reveal(item.url)
                 }
             }
         }
@@ -444,10 +449,10 @@ struct InlineMarkdownImageView: View {
             .buttonStyle(.plain)
             .onHover { isHovering = $0 }
             .contextMenu {
-                Button(L("打开", "Open"), systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(url) }
+                Button(L("打开", "Open"), systemImage: "arrow.up.forward.square") { RemoteFiles.shared.open(url) }
                 if url.isFileURL {
                     Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                        RemoteFiles.shared.reveal(url)
                     }
                 }
             }
@@ -560,7 +565,7 @@ private struct VideoPreviewCard: View {
             Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square", action: onPlay)
             if item.url.isFileURL {
                 Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                    RemoteFiles.shared.reveal(item.url)
                 }
             }
         }
@@ -628,7 +633,7 @@ private struct AudioPlayerCard: View {
 
             if isHovering, item.url.isFileURL {
                 Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                    RemoteFiles.shared.reveal(item.url)
                 } label: {
                     Image(systemName: "folder")
                         .font(.subheadline)
@@ -736,7 +741,7 @@ private struct FileAttachmentCard: View {
 
             if item.url.isFileURL {
                 Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                    RemoteFiles.shared.reveal(item.url)
                 } label: {
                     Image(systemName: "folder")
                         .font(.subheadline)
@@ -761,10 +766,10 @@ private struct FileAttachmentCard: View {
         .help(item.url.path)
         .contextMenu {
             Button(L("快速查看", "Quick Look"), systemImage: "eye") { QuickLookPresenter.shared.preview(url: item.url) }
-            Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(item.url) }
+            Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") { RemoteFiles.shared.open(item.url) }
             if item.url.isFileURL {
                 Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                    RemoteFiles.shared.reveal(item.url)
                 }
             }
             Button(L("拷贝路径", "Copy Path"), systemImage: "doc.on.doc") { copyToPasteboard(item.url.path) }
