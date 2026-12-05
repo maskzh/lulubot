@@ -45,9 +45,7 @@ public struct BotSessionHeader: View {
 
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
-            // 胶囊在玻璃容器内，伸出的部分会被玻璃盖住，鹿鹿整个缩进头像位
-            BotAvatar(bot: bot, size: Self.avatarSize, overflows: false)
-                .botStatusBadge(state: status.state, avatarSize: Self.avatarSize, isLead: bot.isLead)
+            BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
             Text(bot.name)
                 .font(.body.weight(.semibold))
                 .lineLimit(1)

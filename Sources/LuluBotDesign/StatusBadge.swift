@@ -27,8 +27,7 @@ private struct BotStatusBadgeModifier: ViewModifier {
         content
             .mask {
                 ZStack {
-                    // 向外放大，不裁掉伸出头像位的鹿角、耳朵
-                    Rectangle().padding(-badge.avatarSize)
+                    Rectangle()
                     Color.clear.overlay(alignment: .bottomTrailing) {
                         badge.cutout
                             .offset(x: -inset, y: -inset)
@@ -60,6 +59,12 @@ struct BotStatusBadge: View {
     private static let starScale: CGFloat = 1.2
     /// 星标角的圆润程度（同色描边宽度，占星标直径）
     private static let starRounding: CGFloat = 0.1
+    /// 星标配色仿 ⭐ emoji：上浅下深的金黄渐变（不用品牌色）
+    private static let starFill = LinearGradient(
+        colors: [Color(red: 1.0, green: 0.85, blue: 0.2), Color(red: 1.0, green: 0.68, blue: 0.0)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
     /// 工作中呼吸一个周期的时长（秒）
     private static let breathPeriod: TimeInterval = 1.6
     /// 呼吸时圆点最暗的不透明度
@@ -104,12 +109,13 @@ struct BotStatusBadge: View {
     /// 星形距外框的留白：容下圆角描边与镂空
     private var starPadding: CGFloat { starSize * Self.starRounding / 2 + cutoutWidth }
 
-    /// Lead 星标：焦糖色圆角五角星
+    /// Lead 星标：金黄色圆角五角星
     private var star: some View {
         ZStack {
-            StarShape().fill(BrandTheme.accent)
-            StarShape().stroke(BrandTheme.accent, style: StrokeStyle(lineWidth: starSize * Self.starRounding, lineJoin: .round))
+            StarShape().fill()
+            StarShape().stroke(style: StrokeStyle(lineWidth: starSize * Self.starRounding, lineJoin: .round))
         }
+        .foregroundStyle(Self.starFill)
         .padding(starPadding)
         .frame(width: starSize, height: starSize)
     }

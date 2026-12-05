@@ -2,29 +2,24 @@ import LuluBotCore
 import SwiftUI
 
 /// 鹿鹿角色头像（图形定义见 FawnFacePainter）：与其他 Bot 同尺寸的浅品牌色圆底，脖子底边落在圆底下沿，
-/// 下半身按圆裁切，上半身（鹿角、耳朵、吻部）不裁，鹿角略伸出圆的上沿
+/// 下半身按圆裁切，上半身（鹿角、耳朵、吻部）不裁；整只按底边略缩，鹿角不伸出头像位（玻璃控件、位图里都不会被盖住或裁掉）
 public struct LuluAvatar: View {
     let size: CGFloat
-    /// true：鹿角伸出圆形；false：整个角色缩进头像位（玻璃控件内、渲染成位图时用，伸出的部分会被盖住或裁掉）
-    var overflows = true
 
-    public init(size: CGFloat, overflows: Bool = true) {
+    public init(size: CGFloat) {
         self.size = size
-        self.overflows = overflows
     }
 
     /// 圆底直径折合的网格格数：鹿鹿 28 行比圆底略高，鹿角伸出上沿约 2%
     private static let circleCells: CGFloat = 27.5
 
     public var body: some View {
-        if overflows {
-            badge
-        } else {
-            fitted
-        }
+        // 鹿角伸出圆底上沿的那一点高度收回来：整体按底边缩到头像位内
+        character.scaleEffect(size / (size + Self.rise(for: size)), anchor: .bottom)
     }
 
-    private var badge: some View {
+    /// 圆底与头像位重合、鹿角伸出上沿的原始画法
+    private var character: some View {
         let cell = size / Self.circleCells
         let rise = Self.rise(for: size)
         let circle = CGRect(x: 0, y: rise, width: size, height: size)
@@ -59,33 +54,8 @@ public struct LuluAvatar: View {
         .accessibilityHidden(true)
     }
 
-    /// 圆底与伸出版一致，整只鹿按网格高度缩进圆内（水平按重心居中），超出圆的部分裁掉
-    private var fitted: some View {
-        let inner = size * Self.fittedScale
-        let cell = inner / CGFloat(FawnFacePainter.rows)
-        return ZStack {
-            Circle()
-                .fill(BrandTheme.subtleTintFill)
-            Canvas { context, _ in
-                context.withCGContext { ctx in
-                    FawnFacePainter.drawCharacter(in: ctx, rect: CGRect(
-                        x: size / 2 - FawnFacePainter.centroidX * cell, y: size - inner,
-                        width: CGFloat(FawnFacePainter.columns) * cell, height: inner
-                    ))
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    /// 缩进版鹿鹿占头像直径的比例（底边贴住圆底，鹿角留在圆内）
-    private static let fittedScale: CGFloat = 0.86
-
     /// 鹿角伸出圆底顶部的高度，布局时据此预留空间
-    public static func rise(for size: CGFloat) -> CGFloat {
+    private static func rise(for size: CGFloat) -> CGFloat {
         size * (CGFloat(FawnFacePainter.rows) / circleCells - 1)
     }
 }
@@ -94,20 +64,18 @@ public struct LuluAvatar: View {
 public struct BotAvatarView: View {
     let bot: Bot
     let size: CGFloat
-    let overflows: Bool
     /// 自定义头像图片（头像为图片路径时由调用方加载）
     let image: Image?
 
-    public init(bot: Bot, size: CGFloat, overflows: Bool = true, image: Image? = nil) {
+    public init(bot: Bot, size: CGFloat, image: Image? = nil) {
         self.bot = bot
         self.size = size
-        self.overflows = overflows
         self.image = image
     }
 
     public var body: some View {
         if bot.usesLuluAvatar {
-            LuluAvatar(size: size, overflows: overflows)
+            LuluAvatar(size: size)
         } else {
             circleAvatar
         }
@@ -145,21 +113,26 @@ public enum BotAvatarImages {
     public static var load: ((String) -> Image?)?
 }
 
-/// Bot 圆形头像：图片、emoji，或品牌色底的首字
+/// Bot 头像（Mac 与 iOS 所有 Bot 头像都用它）：鹿鹿角色、图片、emoji，或品牌色底的首字；
+/// 传入 status 时右下角带徽标：处理中 / 等待处理显示状态圆点，其余时候 Lead 显示星标
 public struct BotAvatar: View {
     let bot: Bot
     var size: CGFloat = 28
-    /// 鹿鹿角色头像是否允许耳朵、鹿角伸出头像位（玻璃控件内、渲染成位图时需关闭，否则会被盖住或裁掉）
-    var overflows = true
+    var status: BotRuntimeState?
 
-    public init(bot: Bot, size: CGFloat = 28, overflows: Bool = true) {
+    public init(bot: Bot, size: CGFloat = 28, status: BotRuntimeState? = nil) {
         self.bot = bot
         self.size = size
-        self.overflows = overflows
+        self.status = status
     }
 
     public var body: some View {
         let image = bot.avatar.flatMap { path in path.hasPrefix("/") ? BotAvatarImages.load?(path) : nil }
-        BotAvatarView(bot: bot, size: size, overflows: overflows, image: image)
+        if let status {
+            BotAvatarView(bot: bot, size: size, image: image)
+                .botStatusBadge(state: status, avatarSize: size, isLead: bot.isLead)
+        } else {
+            BotAvatarView(bot: bot, size: size, image: image)
+        }
     }
 }

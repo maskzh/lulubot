@@ -228,10 +228,8 @@ struct SidebarBotItem: View {
             // 徽标绘制在选中环之上（连同选中环一起镂空）；挂在外框上后向内收回留白，保持以头像圆周定位
             .botStatusBadge(state: state, avatarSize: size, isLead: bot.isLead, inset: Self.ringInset)
             .contentShape(Circle())
-            // 悬停时选中圈位置露出一圈浅底，放在鹿角留白之前保证与头像同心
+            // 悬停时选中圈位置露出一圈浅底
             .hoverRow(in: Circle(), isSelected: isSelected)
-            // 鹿鹿的鹿角伸出头顶，为它预留空间，避免与上一项重叠或被滚动区裁掉
-            .padding(.top, bot.usesLuluAvatar ? LuluAvatar.rise(for: size) - Self.ringInset : 0)
     }
 }
 

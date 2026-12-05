@@ -42,7 +42,7 @@ private enum MenuBarItemIconCache {
         if let cached = botAvatarCache[key] { return cached }
         if botAvatarCache.count > 64 { botAvatarCache.removeAll(keepingCapacity: true) }
 
-        let renderer = ImageRenderer(content: BotAvatar(bot: bot, size: iconSize, overflows: false))
+        let renderer = ImageRenderer(content: BotAvatar(bot: bot, size: iconSize))
         renderer.scale = 2.0
         if let cgImage = renderer.cgImage {
             let img = NSImage(cgImage: cgImage, size: NSSize(width: iconSize, height: iconSize))

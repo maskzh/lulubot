@@ -4,13 +4,16 @@ import SwiftUI
 // 群聊的头像、顶部胶囊、成员发言气泡与「正在输入」（Mac 与 iOS 共用）
 
 /// 群头像：最多 4 位成员拼成圆形宫格（2 人左右对半错位、3 人一大两小、4 人田字格），成员之间用底色细缝分开
+/// 传入 isBusy 时右下角带状态徽标（有成员在处理时为工作中），与 Bot 头像同一套
 public struct GroupAvatar: View {
     let members: [Bot]
     let size: CGFloat
+    var isBusy: Bool?
 
-    public init(members: [Bot], size: CGFloat) {
+    public init(members: [Bot], size: CGFloat, isBusy: Bool? = nil) {
         self.members = members
         self.size = size
+        self.isBusy = isBusy
     }
 
     /// 最多显示的成员数
@@ -25,11 +28,19 @@ public struct GroupAvatar: View {
     ]
 
     public var body: some View {
+        if let isBusy {
+            grid.botStatusBadge(state: isBusy ? .working : .idle, avatarSize: size)
+        } else {
+            grid
+        }
+    }
+
+    private var grid: some View {
         let shown = Array(members.prefix(Self.maxShown))
-        Group {
+        return Group {
             if shown.count <= 1 {
                 if let bot = shown.first {
-                    BotAvatar(bot: bot, size: size, overflows: false)
+                    BotAvatar(bot: bot, size: size)
                 } else {
                     Circle().fill(.quaternary)
                 }
@@ -38,8 +49,9 @@ public struct GroupAvatar: View {
                 ZStack {
                     Circle().fill(.quaternary)
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, bot in
-                        BotAvatar(bot: bot, size: memberSize, overflows: false)
-                            .overlay { Circle().strokeBorder(.background, lineWidth: max(1, size * Self.gapRatio)) }
+                        // 分隔细缝垫在成员头像下面，鹿鹿的鹿角照常盖在上面，与单独头像一致
+                        BotAvatar(bot: bot, size: memberSize)
+                            .background { Circle().fill(.background).padding(-max(1, size * Self.gapRatio)) }
                             .offset(x: layout.offsets[index].x * size, y: layout.offsets[index].y * size)
                     }
                 }
@@ -67,8 +79,7 @@ public struct GroupSessionHeader: View {
 
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
-            GroupAvatar(members: members, size: Self.avatarSize)
-                .botStatusBadge(state: busyCount > 0 ? .working : .idle, avatarSize: Self.avatarSize)
+            GroupAvatar(members: members, size: Self.avatarSize, isBusy: busyCount > 0)
             Text(group.name)
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
@@ -104,7 +115,7 @@ public struct GroupTypingRow: View {
 
     public var body: some View {
         HStack(alignment: .bottom, spacing: GroupBubbleStyle.avatarSpacing) {
-            BotAvatar(bot: bot, size: Self.avatarSize, overflows: false)
+            BotAvatar(bot: bot, size: Self.avatarSize)
             HStack(spacing: DS.Spacing.xs) {
                 ForEach(0..<3, id: \.self) { index in
                     BreathingDot(
@@ -142,7 +153,7 @@ public struct GroupReplyBubble<Content: View>: View {
 
     public var body: some View {
         HStack(alignment: .bottom, spacing: GroupBubbleStyle.avatarSpacing) {
-            BotAvatar(bot: bot, size: GroupBubbleStyle.avatarSize, overflows: false)
+            BotAvatar(bot: bot, size: GroupBubbleStyle.avatarSize)
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                 Text(bot.name)
                     .font(.caption.weight(.semibold))

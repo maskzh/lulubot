@@ -162,8 +162,7 @@ struct BotListView: View {
             subtitle: subtitle(for: bot, status: status),
             date: lastActivity(of: bot.id)
         ) {
-            BotAvatar(bot: bot, size: Self.avatarSize)
-                .botStatusBadge(state: status.state, avatarSize: Self.avatarSize, isLead: bot.isLead)
+            BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
         }
     }
 
@@ -175,8 +174,7 @@ struct BotListView: View {
             subtitle: groupSubtitle(group, members: members, busy: busy.map(\.bot)),
             date: lastActivity(of: group.id)
         ) {
-            GroupAvatar(members: members, size: Self.avatarSize)
-                .botStatusBadge(state: busy.isEmpty ? .idle : .working, avatarSize: Self.avatarSize)
+            GroupAvatar(members: members, size: Self.avatarSize, isBusy: !busy.isEmpty)
         }
     }
 

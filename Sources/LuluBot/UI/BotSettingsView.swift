@@ -70,8 +70,7 @@ struct BotInfoPopover: View {
         return VStack(alignment: .leading, spacing: 14) {
             // 顶部身份区：头像 + 名称 + Agent/状态/Lead 标记
             HStack(spacing: DS.Spacing.xl) {
-                BotAvatar(bot: bot, size: Self.avatarSize)
-                    .botStatusBadge(state: runtime, avatarSize: Self.avatarSize, isLead: bot.isLead)
+                BotAvatar(bot: bot, size: Self.avatarSize, status: runtime)
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     HStack(spacing: DS.Spacing.sm) {
                         Text(bot.name)

@@ -38,8 +38,7 @@ struct ConversationDetailView: View {
         return Form {
             Section {
                 VStack(spacing: DS.Spacing.md) {
-                    BotAvatar(bot: bot, size: DS.Avatar.xl * 2)
-                        .botStatusBadge(state: status.state, avatarSize: DS.Avatar.xl * 2, isLead: bot.isLead)
+                    BotAvatar(bot: bot, size: DS.Avatar.xl * 2, status: status.state)
                     Text(status.state.title)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)

@@ -88,7 +88,7 @@ public struct BotMessagePill: View {
         Button { isDetailPresented.toggle() } label: {
             HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
                 if let sender {
-                    BotAvatar(bot: sender, size: Self.avatarSize, overflows: false)
+                    BotAvatar(bot: sender, size: Self.avatarSize)
                         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + capHeight / 2 }
                 }
                 Text("\(Text(senderName).fontWeight(.medium).foregroundStyle(.primary))\(Text(" \(verb)" + L("：", ": ")).foregroundStyle(.secondary))\(Text(text).foregroundStyle(.secondary))")
@@ -116,7 +116,7 @@ public struct BotMessagePill: View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack(spacing: DS.Spacing.sm) {
                 if let sender {
-                    BotAvatar(bot: sender, size: Self.detailAvatarSize, overflows: false)
+                    BotAvatar(bot: sender, size: Self.detailAvatarSize)
                 }
                 Text(senderName).font(.headline)
                 Text(verb).font(.subheadline).foregroundStyle(.secondary)

@@ -410,7 +410,7 @@ public struct GroupReplySender: View {
 
     public var body: some View {
         HStack(spacing: DS.Spacing.sm) {
-            BotAvatar(bot: bot, size: Self.avatarSize, overflows: false)
+            BotAvatar(bot: bot, size: Self.avatarSize)
             Text(bot.name)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)

@@ -21,8 +21,8 @@ struct SidebarGroupItem: View {
                     Circle().strokeBorder(BrandTheme.accent, lineWidth: DS.Stroke.selectionRing)
                 }
             }
-            .botStatusBadge(state: isBusy ? .working : .idle, avatarSize: size)
-                    .offset(x: -SidebarBotItem.ringInset, y: -SidebarBotItem.ringInset)
+            // 徽标绘制在选中环之上（连同选中环一起镂空），与 Bot 条目同一位置
+            .botStatusBadge(state: isBusy ? .working : .idle, avatarSize: size, inset: SidebarBotItem.ringInset)
             .contentShape(Circle())
             .hoverRow(in: Circle(), isSelected: isSelected)
     }
@@ -82,8 +82,7 @@ struct GroupInfoPopover: View {
             VStack(spacing: DS.Spacing.xxs) {
                 ForEach(members) { bot in
                     HStack(spacing: DS.Spacing.md) {
-                        BotAvatar(bot: bot, size: Self.memberAvatarSize, overflows: false)
-                            .botStatusBadge(state: state.status(of: bot).state, avatarSize: Self.memberAvatarSize)
+                        BotAvatar(bot: bot, size: Self.memberAvatarSize, status: state.status(of: bot).state)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(bot.name)
                                 .font(.callout)
@@ -213,7 +212,7 @@ struct NewGroupSheet: View {
             }
         } label: {
             HStack(spacing: DS.Spacing.md) {
-                BotAvatar(bot: bot, size: Self.rowAvatarSize, overflows: false)
+                BotAvatar(bot: bot, size: Self.rowAvatarSize)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(bot.name)
                         .font(.body)
