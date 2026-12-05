@@ -25,7 +25,7 @@ struct ChatView: View {
     @State private var expandedUserMessageRowIds: Set<String> = []
     /// 正在快速查看的文件（已从 server 下载到本机）
     @State private var previewURL: URL?
-    /// 是否跟随底部：程序滚到底部时置为 true，用户拖动时取消，停下后按是否在底部重新判定
+    /// 是否钉住底部：用户拖动时取消，停下后按是否在底部重新判定；钉住时内容变高由排版直接保持贴底，不用再发滚动
     @State private var isFollowingBottom = true
     /// 最近一次滚动几何是否在底部附近（滚动停下时用来重新判定跟随）
     @State private var isNearBottom = true
@@ -93,19 +93,16 @@ struct ChatView: View {
                 .padding(.horizontal, DS.Spacing.xxl)
                 .padding(.top, DS.Spacing.md)
             }
-            .defaultScrollAnchor(.bottom)
+            // 打开时停在底部；钉住底部时，各行陆续量出高度、新消息到达都在同一次排版里保持贴底（不靠事后补滚，不会一顿一顿）。
+            // 翻看历史时不钉，免得底部变高把正在看的内容挤走
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(isFollowingBottom ? .bottom : nil, for: .sizeChanges)
             // 同「信息」App：顶部导航与底部输入框都不铺底色，内容滚到下面时用系统柔和虚化过渡
             .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-            // 图片下载完成、卡片渲染完成等让内容变高时：原本在底部就继续贴住底部
-            .onScrollGeometryChange(for: TranscriptScrollState.self) { geometry in
-                TranscriptScrollState(
-                    contentHeight: geometry.contentSize.height,
-                    isNearBottom: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - Self.nearBottomThreshold
-                )
-            } action: { old, new in
-                isNearBottom = new.isNearBottom
-                // 滚到底部的动画途中卡片才排好版时，old 已不在底部附近，靠跟随状态继续贴底
-                if new.contentHeight > old.contentHeight, old.isNearBottom || isFollowingBottom { scrollToBottom(proxy) }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - Self.nearBottomThreshold
+            } action: { _, nearBottom in
+                isNearBottom = nearBottom
             }
             .onScrollPhaseChange { _, phase in
                 switch phase {
@@ -122,8 +119,17 @@ struct ChatView: View {
             })
             .quickLookPreview($previewURL)
             .scrollDismissesKeyboard(.interactively)
+            // 自己发消息、点重试时回到底部
             .onChange(of: model.latestUserKey) { scrollToBottom(proxy) }
-            .onChange(of: model.arrivedReplyId) { scrollToBottom(proxy) }
+            // 收到回复（同 Mac）：在底部时把回复第一行对齐到顶部；回复不足一屏时滚动被内容末尾夹住，自然停在底部，
+            // 超过一屏则从回复开头读起，不用先量高度。翻看历史时不打扰
+            .onChange(of: model.arrivedReplyId) { _, replyId in
+                guard isFollowingBottom, let replyId,
+                      let firstRowId = model.displayRows.first(where: { $0.scrollReplyId == replyId })?.id else { return }
+                // 先解除钉底，免得排版把位置又拉回底部；滚动停下后按是否在底部重新判定
+                isFollowingBottom = false
+                withAnimation(DS.Motion.standard) { proxy.scrollTo(firstRowId, anchor: .top) }
+            }
             .onChange(of: model.pendingCount) { old, new in
                 if new > old { scrollToBottom(proxy) }
             }
@@ -467,11 +473,6 @@ struct ChatView: View {
     }
 }
 
-/// 消息流的滚动状态：内容高度与是否停在底部附近
-private struct TranscriptScrollState: Equatable {
-    var contentHeight: CGFloat
-    var isNearBottom: Bool
-}
 
 private extension View {
     /// 同「信息」App：长按回复弹出拷贝 / 引用，菜单标题为回复时间；不是回复的行不加菜单
