@@ -734,9 +734,9 @@ final class MacSystemService: NSObject {
         var errorDescription: String? {
             switch self {
             case .disabled(let name):
-                return "用户在 LuluBot 设置中关闭了「\(name)」能力。"
+                return "用户在 Lulu Bot 设置中关闭了「\(name)」能力。"
             case .permissionDenied(let name, _):
-                return "未授予 LuluBot 访问「\(name)」的系统权限，请在 LuluBot 设置 → 通用 → 系统权限（或 macOS 系统设置 → 隐私与安全性）中开启。"
+                return "未授予 Lulu Bot 访问「\(name)」的系统权限，请在 Lulu Bot 设置 → 通用 → 系统权限（或 macOS 系统设置 → 隐私与安全性）中开启。"
             case .invalid(let msg):
                 return msg
             }

@@ -65,7 +65,7 @@ struct RootView: View {
                     ContentUnavailableView(
                         L("未连接服务器", "Not Connected"),
                         systemImage: "server.rack",
-                        description: Text(L("填写电脑上鹿鹿的地址后即可使用", "Enter the address of LuluBot on your computer to get started"))
+                        description: Text(L("填写电脑上 \(L10n.appName) 的地址后即可使用", "Enter the address of \(L10n.appName) on your computer to get started"))
                     )
                     .navigationTitle(L10n.appName)
                     .toolbarTitleDisplayMode(.inlineLarge)

@@ -47,8 +47,8 @@ enum ProgressHookInstaller {
         }
         let script = """
         #!/bin/sh
-        # 鹿鹿（Lulu）自动生成：Agent 实时过程状态钩子。请勿手动修改，鹿鹿启动时会重新生成。
-        # 始终立即放行并退出；状态上报在后台异步执行，任何异常（如鹿鹿已移动或卸载）都不会影响 Agent。
+        # Lulu Bot 自动生成：Agent 实时过程状态钩子。请勿手动修改，Lulu Bot 启动时会重新生成。
+        # 始终立即放行并退出；状态上报在后台异步执行，任何异常（如 Lulu Bot 已移动或卸载）都不会影响 Agent。
         mcp=\(shellQuoted(helpers.mcpPath))
         payload=$(cat 2>/dev/null)
         if [ -x "$mcp" ]; then

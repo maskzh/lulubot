@@ -46,7 +46,7 @@ cask "${CASK_TOKEN}" do
 
   url "https://github.com/${TAP_REPO}/releases/download/${CASK_TOKEN}-v#{version}/${APP_NAME}.zip"
   name "${APP_NAME}"
-  name "鹿鹿"
+  name "Lulu Bot"
   desc "Menu bar hub that runs coding agents as personal bots"
   homepage "https://github.com/${TAP_REPO}"
 

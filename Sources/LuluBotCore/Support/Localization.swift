@@ -52,10 +52,8 @@ public enum L10n {
         }
     }
 
-    /// 当前语言对应的应用显示名称（简体中文：鹿鹿；English：LuluBot）
-    public static var appName: String {
-        L("鹿鹿", "LuluBot")
-    }
+    /// 品牌名：各语言统一，不做本地化
+    public static let appName = "Lulu Bot"
 
     /// 当前生效语言对应的 Locale（供日期、时间格式化使用）
     public static var locale: Locale {

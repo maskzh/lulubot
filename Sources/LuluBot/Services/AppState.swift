@@ -229,7 +229,7 @@ final class AppState {
         session.mentionCatalog = { [weak self] in self?.buildMentionCatalog(for: $0) ?? [] }
         // Bot 经 server 调用 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
         session.onInvoke = { [weak self] request in
-            guard let self else { return SystemActionResponse(id: request.id, ok: false, output: "LuluBot 正在退出") }
+            guard let self else { return SystemActionResponse(id: request.id, ok: false, output: "Lulu Bot 正在退出") }
             let response = await self.systemService.execute(request: request, settings: self.featureSettings)
             self.permissions.refresh()
             return response

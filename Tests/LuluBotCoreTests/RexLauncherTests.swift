@@ -40,12 +40,12 @@ struct RexLauncherTests {
         #expect(RexLauncher.cliPath(appURL: app) == cli.path)
     }
 
-    @Test("session 名带 LuluBot 前缀，命令参数直接运行 attach（不经 shell）")
+    @Test("session 名带 Lulu Bot 前缀，命令参数直接运行 attach（不经 shell）")
     func buildsArguments() {
-        #expect(RexLauncher.sessionLabel(botName: "鹿鹿") == "LuluBot · 鹿鹿")
+        #expect(RexLauncher.sessionLabel(botName: "Lulu") == "Lulu Bot · Lulu")
         let command = ["/usr/bin/env", "HC_SESSION=lulubot", "/x/hc", "attach", "bot-lulu"]
-        #expect(RexLauncher.newSessionArguments(label: "LuluBot · 鹿鹿", tabName: "bot-lulu", command: command) == [
-            "new", "LuluBot · 鹿鹿", "--window", "bot-lulu", "--shell=none", "--json", "--",
+        #expect(RexLauncher.newSessionArguments(label: "Lulu Bot · Lulu", tabName: "bot-lulu", command: command) == [
+            "new", "Lulu Bot · Lulu", "--window", "bot-lulu", "--shell=none", "--json", "--",
             "/usr/bin/env", "HC_SESSION=lulubot", "/x/hc", "attach", "bot-lulu"
         ])
         #expect(RexLauncher.selectArguments(clientId: "client:c", tab: RexTab(sessionId: "session:s", windowId: "window:w")) == [

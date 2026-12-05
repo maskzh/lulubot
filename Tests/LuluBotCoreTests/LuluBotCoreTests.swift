@@ -518,7 +518,7 @@ struct LuluBotCoreTests {
         #expect(!bot(nil).usesLuluAvatar)
     }
 
-    @Test("多语言解析、鹿鹿 / LuluBot 双语应用名与配置兼容解码")
+    @Test("多语言解析、品牌名各语言统一为 Lulu Bot、配置兼容解码")
     func localizationResolutionAndBilingualStrings() throws {
         let original = L10n.preferredLanguage
         defer { L10n.preferredLanguage = original }
@@ -530,8 +530,8 @@ struct LuluBotCoreTests {
         #expect(L10n.resolve(.english, systemLanguages: ["zh-Hans-CN"]) == .en)
 
         L10n.preferredLanguage = .zhHans
-        #expect(L10n.appName == "鹿鹿")
-        #expect(Bot.defaultLeadName == "鹿鹿")
+        #expect(L10n.appName == "Lulu Bot")
+        #expect(Bot.defaultLeadName == "Lulu")
         #expect(L("通用", "General") == "通用")
         #expect(SystemPermission.accessibility.title == "辅助功能")
         #expect(BotRuntimeState.working.title == "工作中")
@@ -539,8 +539,8 @@ struct LuluBotCoreTests {
         #expect(DispatchTask.localizedProactiveLabel("Scheduled Task · Daily") == "定时任务 · Daily")
 
         L10n.preferredLanguage = .english
-        #expect(L10n.appName == "LuluBot")
-        // 默认 Lead 名字：英文 Lulu，不随应用名变化
+        #expect(L10n.appName == "Lulu Bot")
+        // 默认 Lead 名字：各语言都是 Lulu
         #expect(Bot.defaultLeadName == "Lulu")
         #expect(L("通用", "General") == "General")
         #expect(SystemPermission.accessibility.title == "Accessibility")

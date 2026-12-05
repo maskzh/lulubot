@@ -26,7 +26,7 @@ cp "${BIN_DIR}/lulubot-mcp" "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
 cp "${BIN_DIR}/lulubot-server" "${APP_BUNDLE}/Contents/MacOS/lulubot-server"
 cp "${ROOT_DIR}/AppBundle/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 cp "${ROOT_DIR}/AppBundle/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
-# 本地化资源（让 Finder / Dock / Spotlight / 权限面板在中文系统显示「鹿鹿」、英文系统显示「LuluBot」）
+# 本地化资源（Finder / Dock / Spotlight / 权限面板的显示名统一为「Lulu Bot」，权限说明按系统语言显示）
 cp -R "${ROOT_DIR}/AppBundle/Localization/zh-Hans.lproj" "${APP_BUNDLE}/Contents/Resources/"
 cp -R "${ROOT_DIR}/AppBundle/Localization/en.lproj" "${APP_BUNDLE}/Contents/Resources/"
 # App 强调色（Info.plist 的 NSAccentColorName）：系统强调色为「多色」时，焦点环、开关、默认按钮等系统绘制的控件统一用品牌色，

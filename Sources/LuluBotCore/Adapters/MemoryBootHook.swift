@@ -44,8 +44,8 @@ public enum MemoryBootHook {
         // 原始字符串：脚本内容（含 awk 的 JSON 转义）原样写出，避免 Swift 再转义一层
         let script = #"""
         #!/bin/sh
-        # 鹿鹿（Lulu）自动生成：会话开始时召回本 Bot 的记忆。请勿手动修改，鹿鹿启动时会重新生成。
-        # 任何异常（如鹿鹿已移动或卸载、记忆库缺失）都静默空输出，不影响会话启动。
+        # Lulu Bot 自动生成：会话开始时召回本 Bot 的记忆。请勿手动修改，Lulu Bot 启动时会重新生成。
+        # 任何异常（如 Lulu Bot 已移动或卸载、记忆库缺失）都静默空输出，不影响会话启动。
         mode="$1"
         emit() {
           if [ "$mode" = agy ]; then

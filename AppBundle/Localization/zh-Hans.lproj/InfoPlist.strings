@@ -1,6 +1,6 @@
-"CFBundleDisplayName" = "鹿鹿";
-"CFBundleName" = "鹿鹿";
-"NSAppleEventsUsageDescription" = "鹿鹿需要与「终端」「备忘录」等系统应用通信，以打开会话并按你的指令读写笔记。";
-"NSCalendarsFullAccessUsageDescription" = "鹿鹿需要访问「日历」，以便 Bot 按你的指令查询与创建日程安排。";
-"NSRemindersFullAccessUsageDescription" = "鹿鹿需要访问「提醒事项」，以便 Bot 按你的指令查看、新建与完成待办。";
-"NSScreenCaptureUsageDescription" = "鹿鹿需要屏幕录制权限以框选截取屏幕区域交给 Bot。";
+"CFBundleDisplayName" = "Lulu Bot";
+"CFBundleName" = "Lulu Bot";
+"NSAppleEventsUsageDescription" = "Lulu Bot 需要与「终端」「备忘录」等系统应用通信，以打开会话并按你的指令读写笔记。";
+"NSCalendarsFullAccessUsageDescription" = "Lulu Bot 需要访问「日历」，以便 Bot 按你的指令查询与创建日程安排。";
+"NSRemindersFullAccessUsageDescription" = "Lulu Bot 需要访问「提醒事项」，以便 Bot 按你的指令查看、新建与完成待办。";
+"NSScreenCaptureUsageDescription" = "Lulu Bot 需要屏幕录制权限以框选截取屏幕区域交给 Bot。";

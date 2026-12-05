@@ -26,14 +26,14 @@ struct ServerSettingsView: View {
                     }
                 }
             } header: {
-                Text(L("鹿鹿后台服务", "LuluBot Server"))
+                Text(L("\(L10n.appName) 后台服务", "\(L10n.appName) Server"))
             } footer: {
                 if isInvalid {
                     Text(L("地址格式不对，例如 192.168.1.10:\(EngineProtocol.defaultPort)", "Invalid address, e.g. 192.168.1.10:\(EngineProtocol.defaultPort)"))
                         .foregroundStyle(.red)
                 } else {
                     Text(L(
-                        "在电脑上的鹿鹿打开 设置 → 运行时 →「远程访问」，再填电脑的 Tailscale 地址；端口默认 \(EngineProtocol.defaultPort)。",
+                        "在电脑上的 \(L10n.appName) 打开 设置 → 运行时 →「远程访问」，再填电脑的 Tailscale 地址；端口默认 \(EngineProtocol.defaultPort)。",
                         "On your computer, turn on Settings → Runtime → Remote Access in LuluBot, then enter its Tailscale address. The default port is \(EngineProtocol.defaultPort)."
                     ))
                 }

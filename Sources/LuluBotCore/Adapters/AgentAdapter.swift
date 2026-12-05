@@ -89,7 +89,7 @@ public enum WorkspaceProvisioner {
     ) throws {
         let dir = pluginsDir.appendingPathComponent(LuluBotHelpers.agyPluginName, isDirectory: true)
         try writeJSON(
-            ["name": LuluBotHelpers.agyPluginName, "version": "1.0.0", "description": "LuluBot：Bot 协作、回传结果、过程状态与 memory"],
+            ["name": LuluBotHelpers.agyPluginName, "version": "1.0.0", "description": "Lulu Bot：Bot 协作、回传结果、过程状态与 memory"],
             to: dir.appendingPathComponent("plugin.json"),
             fileManager: fileManager
         )

@@ -1,5 +1,7 @@
 # LuluBot 工程与设计规范（AGENTS.md）
 
+> 品牌名统一为 **Lulu Bot**（各语言相同，不做本地化，代码里用 `L10n.appName`），不再使用中文名「鹿鹿」；代码标识符、文件与 bundle 名仍是 `LuluBot`。
+
 本文档供在本仓库（`/Users/test/Workspaces/maskzh/lulubot`）中进行研发、重构与自迭代的开发者及编码 Agent（Claude Code / Codex / AGY 等）共同遵守。
 
 ---
@@ -57,12 +59,12 @@
      - `focusRing`（`accent.secondary`）：自绘控件（如问卷「其他」行）的聚焦描边。
    - **系统控件的聚焦环 / 开关 / 默认按钮颜色由 App 强调色统一**：`AppBundle/Assets.xcassets` 的 `AccentColor`（Info.plist `NSAccentColorName`，`build-app.sh` 用 actool 编译）与 `BrandTheme.accent` 同值。输入框直接用系统 `.roundedBorder`，不要自绘聚焦环；开启键盘导航时所有可聚焦控件的系统焦点环也随之为品牌色。
    - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
-   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角是鹿鹿角色自带的，不作为 Lead 标记贴到其他头像上（Lead 身份由头像右下角的焦糖色圆角五角星标记，与运行状态圆点共用同一位置：工作中 / 待处理时显示状态点，其余时候显示星标；见 `BotStatusBadge`）；斑点（`FawnSpots`，呼应应用图标上的斑点：大小深浅不一、左右不对称的散落斑点，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
-   - 鹿鹿形象（像素风侧脸小鹿：鹿角、耳朵、大眼、腮红、脖子，看向右；26×28 像素网格，逐格硬边绘制、不做插值与抗锯齿）唯一图形定义在 `FawnFacePainter.swift`，App 内鹿鹿角色头像（`LuluAvatar`，`Bot.luluAvatar` 标识，与其他 Bot 同尺寸的浅品牌色 `subtleTintFill` 圆底，焦糖鹿脖子底边落在圆底下沿，鹿角略伸出圆的上沿）、应用图标（焦糖底白鹿配奶白斑点）与菜单栏模板图标（`MenuBarIcon`，@2x 一格一像素、@1x 手工简化，眼睛镂空）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
+   - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角是 Lulu 角色自带的，不作为 Lead 标记贴到其他头像上（Lead 身份由头像右下角仿 ⭐ 的金黄色圆角五角星标记，不用品牌色，与运行状态圆点共用同一位置：工作中 / 待处理时显示状态点，其余时候显示星标。头像与徽标只有一套实现：`BotAvatar(bot:size:status:)` / `GroupAvatar(members:size:isBusy:)` 传状态即带徽标，徽标从头像上真镂空一圈；只有侧栏（徽标压在选中环上）与子 Agent 行（Agent 品牌图标）直接用 `.botStatusBadge`）；斑点（`FawnSpots`，呼应应用图标上的斑点：大小深浅不一、左右不对称的散落斑点，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
+   - Lulu 形象（像素风侧脸小鹿：鹿角、耳朵、大眼、腮红、脖子，看向右；26×28 像素网格，逐格硬边绘制、不做插值与抗锯齿）唯一图形定义在 `FawnFacePainter.swift`，App 内 Lulu 角色头像（`LuluAvatar`，`Bot.luluAvatar` 标识，与其他 Bot 同尺寸的浅品牌色 `subtleTintFill` 圆底，焦糖鹿脖子底边落在圆底下沿；整只按底边略缩，鹿角不伸出头像位也不被裁，玻璃控件、群头像、位图里都同一画法）、应用图标（焦糖底白鹿配奶白斑点）与菜单栏模板图标（`MenuBarIcon`，@2x 一格一像素、@1x 手工简化，眼睛镂空）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
 2. **Liquid Glass 控件隔离规范**
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
    - Bot 独立窗口支持「窗口材质」（`WindowMaterial`：不透明 / 玻璃 / 磨砂，「更多」菜单切换，按 Bot 存 UserDefaults）：独立窗口本身透明，底色统一由 `WindowMaterialBackground` 绘制；独立窗口内不要再铺 `.windowBackground` 等不透明底色。主窗口与独立窗口的聊天区上下边缘都只用系统滚动边缘效果（`scrollEdgeEffectStyle(.soft)`；顶栏与输入框都用 `safeAreaBar` 挂载，系统才会在其下加效果），不要再自绘渐隐。
-   - 需要伸出玻璃控件、叠在玻璃之上的装饰必须画在 `GlassEffectContainer` **之外**：容器内的内容会被合成进玻璃而被盖住，按下时还会被裁切。顶部胶囊在玻璃内，鹿鹿头像用 `overflows: false` 整个缩进头像位。离屏截图画不出玻璃，这类效果必须真机验收。
+   - 需要伸出玻璃控件、叠在玻璃之上的装饰必须画在 `GlassEffectContainer` **之外**：容器内的内容会被合成进玻璃而被盖住，按下时还会被裁切。离屏截图画不出玻璃，这类效果必须真机验收。
    - 输入胶囊 `field` 使用交互玻璃 `.glassEffect(.regular.interactive(), in: ...)`：点击有按下放大反馈（同「信息」App 输入框），已真机验收悬停、聚焦均无玻璃折射色漂移。
    - 单行输入胶囊高度固定 `WindowLayout.controlHeight`（`36pt`），圆角 `DS.Radius.bubble`（`18pt`），内部发送按钮 `26pt`、上下右边距 `5pt`（`13 + 5 = 18` 严格同心）；`NSTextView.textContainerInset = .zero` 并动态计算垂直内边距确保单行严格垂直居中。
 3. **浮动菜单统一使用 `PopoverEventMonitor`**
@@ -121,8 +123,8 @@
 1. **进程解耦与崩溃恢复（`herdr-core`）**
    - 所有 Bot（`bot-*`）与编码子 Agent（`sub-*`）均托管在独立常驻守护进程 `herdr-core`（`HC_SESSION=lulubot`）中，`LuluBot` 主进程崩溃、强杀或升级重编不中断任何终端。
    - 业务编排在常驻进程 `lulubot-server`（`Contents/MacOS/lulubot-server`）中：App 连不上 `server.sock` 时以独立会话拉起它（App 崩溃、强杀不影响任务推进、IM 与定时任务），握手发现构建标识不一致时请旧 server 自行退出（`stopServer`，不动 herdr-core）再拉起新版本；server 输出写入 `~/.lulubot/server.log`。
-   - 远程模式（设置 → 通用 →「运行时」填 `地址:端口`，存 UserDefaults）：App 不拉起、不替换、不关闭远程 server，「退出 鹿鹿」只断开连接；server 上的文件（图片、附件、头像）经 `RemoteFiles` 按需下载到 `~/Library/Caches/LuluBot/remote/` 后再预览 / 打开，发送前截图与附件先上传到 server 的 `~/.lulubot/uploads/`（每次 server 启动清空，落盘时拷进 inbox）；在终端 / Rex 中 attach 与访达定位工作区不可用。
-   - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），server 与 herdr-core 中的 Bot 继续运行；菜单栏「退出 鹿鹿」（`quitCompletely`）先请 server `shutdown`（停 IM、定时任务并 `hc server stop`）并等它应答，再退出 App。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
+   - 远程模式（设置 → 通用 →「运行时」填 `地址:端口`，存 UserDefaults）：App 不拉起、不替换、不关闭远程 server，「退出 Lulu Bot」只断开连接；server 上的文件（图片、附件、头像）经 `RemoteFiles` 按需下载到 `~/Library/Caches/LuluBot/remote/` 后再预览 / 打开，发送前截图与附件先上传到 server 的 `~/.lulubot/uploads/`（每次 server 启动清空，落盘时拷进 inbox）；在终端 / Rex 中 attach 与访达定位工作区不可用。
+   - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），server 与 herdr-core 中的 Bot 继续运行；菜单栏「退出 Lulu Bot」（`quitCompletely`）先请 server `shutdown`（停 IM、定时任务并 `hc server stop`）并等它应答，再退出 App。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
    - `BotEngine.start()` 与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - server 是 `~/.lulubot` 的唯一写者：Bot 工具（reply / post / 卡片 / 定时任务 / 子 Agent）与钩子都经 socket 在 server 内执行，写入后经 `BotStore.onChange` 刷新并推给 App；进程间不再用 `DistributedNotificationCenter`（只剩 App 与菜单栏 Helper 之间的界面通道）。Mac 系统能力（日历、提醒事项、备忘录、快捷指令、剪贴板、打开应用）由 server 以 `invoke` 帧转给最近连上的 App 执行，App 不在线时立即报错。
    - 业务编排只写在 `BotEngine`，`AppState` 不直接改业务状态；`BotEngine` 不依赖 AppKit / SwiftUI。
@@ -139,8 +141,8 @@
    - `ExternalAgent.subagentLaunchCommand(cwd:)` 启动子 Agent 时**严禁**向目标 Git 仓库写入 `.mcp.json`、`CLAUDE.md`、`AGENTS.md` 或 `.agents/`，且必须剥离主 Bot 的 `--session-id` / `--resume` 参数。
 4. **重置上下文与身份隔离**
    - 外部 Agent 会话使用 `bot.effectiveSessionId`（重置上下文时轮换 `bot.sessionId` 为新 UUID 并将 `hasConversation = false`），而 MCP 身份与记忆命名空间始终绑定 `bot.id` 与 `bot.memoryNamespace`，确保重置上下文不丢长期记忆与聊天记录。
-   - 新建 Bot 的工作目录、herdr 会话名、记忆命名空间统一为 `bot-<id 前 6 位>`，不含名字（改名不移动目录：会话记录按目录路径存，移动就恢复不了）；只有引导创建的内置鹿鹿用 `lulu`（会话名 `bot-lulu`）。
-   - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；鹿鹿不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。
+   - 新建 Bot 的工作目录、herdr 会话名、记忆命名空间统一为 `bot-<id 前 6 位>`，不含名字（改名不移动目录：会话记录按目录路径存，移动就恢复不了）；只有引导创建的内置 Lulu 用 `lulu`（会话名 `bot-lulu`）。
+   - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；Lulu Bot 不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。
 5. **高性能渲染**
    - 对话数据经 `BotConversationModel` 后台预编译为不可变 `PreparedTranscriptItem`（Markdown 解析、附件提取、内联与附件图片头尺寸、文件可达性与属性全在后台线程完成），主线程渲染热路径（滚动、打字、悬停）严禁磁盘 I/O 与同步解析；按 Bot 细粒度隔离，后台其他 Bot 更新零联动刷新；历史轮次通过 `ReplyEntryView` / `CompletedReplyView` / `UserMessageView` / `MarkdownView` 实现 `Equatable` 隔离，回复悬停态仅由叶子 `HoverReplyActionBar` 观察。内联图片与附件图片共用 `ImagePixelSize.fitSize` 确定尺寸，加载前后行高严格一致。
    - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LuluBotDesign/BreathingDot.swift` 与 `LayerAnimations.swift` 的 `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
@@ -150,8 +152,8 @@
 ## 4. 用户环境与钩子注入原则
 
 1. **不改动用户级的 Agent 目录或文件**（`~/.claude*`、`~/.claude.json`、`~/.codex`、`~/.gemini`、`~/.agents` 等）。确有必要时必须先与用户确认，并在此处记录。
-   - 用户可以自己改 Bot 的 `AGENTS.md`（托管块以外）、在 Bot 目录里加技能和 MCP 等 Agent 自身支持的能力：鹿鹿只管理自己写入的部分——托管块、`.mcp.json` 中的内置与共享 MCP（其余服务原样保留）、技能目录里指向共享技能目录的软链（用户的目录、软链与同名技能一律不动），JSON 配置一律合并写入。
-   - Bot 运行约定（指令文件托管块）的正文只维护在 `BotInstructions.defaultTemplate`（Markdown 模板，`{{变量}}` 与 `{{#开关}}…{{/开关}}` 条件段落，变量与开关分别在 `variables(for:)` / `flags(for:)` 里加）；`WorkspaceProvisioner` 只负责渲染后写入托管块，不要在代码里拼接约定文本。本机可放 `~/.lulubot/shared/bot-instructions.md` 覆盖默认模板（重启鹿鹿后所有 Bot 生效）。
+   - 用户可以自己改 Bot 的 `AGENTS.md`（托管块以外）、在 Bot 目录里加技能和 MCP 等 Agent 自身支持的能力：Lulu Bot 只管理自己写入的部分——托管块、`.mcp.json` 中的内置与共享 MCP（其余服务原样保留）、技能目录里指向共享技能目录的软链（用户的目录、软链与同名技能一律不动），JSON 配置一律合并写入。
+   - Bot 运行约定（指令文件托管块）的正文只维护在 `BotInstructions.defaultTemplate`（Markdown 模板，`{{变量}}` 与 `{{#开关}}…{{/开关}}` 条件段落，变量与开关分别在 `variables(for:)` / `flags(for:)` 里加）；`WorkspaceProvisioner` 只负责渲染后写入托管块，不要在代码里拼接约定文本。本机可放 `~/.lulubot/shared/bot-instructions.md` 覆盖默认模板（重启 Lulu Bot 后所有 Bot 生效）。
    - Bot 指令文件统一为工作区根目录的 `AGENTS.md`（`instructionsFileName`）：Claude Code 的工作区设置写入 `"instructionFiles": "claude-md-or-agents-md"`（没有 CLAUDE.md 时读 AGENTS.md）。
    - 所有注入都落在 Bot 自己的工作目录：Claude Code `.claude/settings.local.json`、`.mcp.json`；Codex `.codex/hooks.json`；agy `.agents/plugins/lulubot`；共用入口脚本 `.lulubot/progress-hook.sh`。
    - 记忆召回（`MemoryBootHook`）：Claude Code / Codex / agy 的 `SessionStart` 调用 `.lulubot/memory-boot.sh`（agy 带参数 `agy`，输出 `injectSteps` 系统消息 JSON，任何情况都输出合法 JSON），以独立 HOME 执行内置 `ai-memory boot --quiet --namespace <bot.memoryNamespace>`，召回结果注入会话上下文。记忆库不存在、本 Bot 无记忆（boot 会回退到全局记忆，所有 Bot 共用一个库会串记忆）、ai-memory 缺失时一律静默空输出（agy 输出 `{}`）。

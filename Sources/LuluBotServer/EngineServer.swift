@@ -143,7 +143,7 @@ public final class EngineServer {
         macProviders.removeAll { $0 == key }
         for (id, call) in pendingMacCalls where call.provider == key {
             pendingMacCalls.removeValue(forKey: id)
-            call.continuation.resume(throwing: ToolError("LuluBot 主应用已断开，请重试"))
+            call.continuation.resume(throwing: ToolError("Lulu Bot 主应用已断开，请重试"))
         }
     }
 
@@ -339,7 +339,7 @@ public final class EngineServer {
     /// 把 Mac 系统能力调用转给最近连上的 App 执行并等待结果
     func invokeMac(_ request: SystemActionRequest) async throws -> String {
         guard let provider = macProviders.last, let client = clients[provider] else {
-            throw ToolError("LuluBot 主应用未连接，无法使用 Mac 系统能力，请确认 LuluBot 已打开")
+            throw ToolError("Lulu Bot 主应用未连接，无法使用 Mac 系统能力，请确认 Lulu Bot 已打开")
         }
         return try await withCheckedThrowingContinuation { continuation in
             pendingMacCalls[request.id] = (provider, continuation)
@@ -347,7 +347,7 @@ public final class EngineServer {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: Self.macInvokeTimeout)
                 self?.pendingMacCalls.removeValue(forKey: request.id)?
-                    .continuation.resume(throwing: ToolError("LuluBot 主应用未响应，请确认 LuluBot 已打开并在菜单栏运行"))
+                    .continuation.resume(throwing: ToolError("Lulu Bot 主应用未响应，请确认 Lulu Bot 已打开并在菜单栏运行"))
             }
         }
     }

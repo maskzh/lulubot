@@ -11,7 +11,7 @@ public final class EngineClient {
 
         public var errorDescription: String? {
             switch self {
-            case .disconnected: return L("与鹿鹿后台服务的连接已断开", "Lost connection to the LuluBot server")
+            case .disconnected: return L("与 \(L10n.appName) 后台服务的连接已断开", "Lost connection to the \(L10n.appName) server")
             case .failure(let message): return message
             }
         }
@@ -290,7 +290,7 @@ public final class EngineClient {
             handshakeDrops += 1
             if handshakeDrops >= Self.maxHandshakeDrops {
                 isStopped = true
-                onRejected?(L("server 不认识这个客户端，可能版本过旧，请升级电脑上的鹿鹿", "The server didn't accept this client; it may be outdated. Update LuluBot on your computer."))
+                onRejected?(L("server 不认识这个客户端，可能版本过旧，请升级电脑上的 \(L10n.appName)", "The server didn't accept this client; it may be outdated. Update \(L10n.appName) on your computer."))
             }
         }
         if isReady { onConnectionChange?(false) }

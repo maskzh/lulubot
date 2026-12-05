@@ -123,7 +123,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "render_card",
-                description: "在 LuluBot 中渲染或原地更新一张 A2UI v1.0 交互卡片（替代提问工具）。支持两种模式：blocking（默认非此项，需显式传入）会在底部浮出并阻塞等待用户点击操作后返回动作与表单数据；interactive（默认）立即返回 surface_id 并在消息流中持续可交互，用户点击按钮后会回调给你，可传同一 surface_id 原地更新卡片。",
+                description: "在 Lulu Bot 中渲染或原地更新一张 A2UI v1.0 交互卡片（替代提问工具）。支持两种模式：blocking（默认非此项，需显式传入）会在底部浮出并阻塞等待用户点击操作后返回动作与表单数据；interactive（默认）立即返回 surface_id 并在消息流中持续可交互，用户点击按钮后会回调给你，可传同一 surface_id 原地更新卡片。",
                 properties: [
                     "surface_id": string.merging(["description": "可选。传入已有 surface_id 时原地更新该卡片；不传则自动生成新 ID"]) { $1 },
                     "task_id": string.merging(["description": "可选。关联的任务 ID，卡片会随该任务展示在对话流中"]) { $1 },
@@ -179,7 +179,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "list_bots",
-                description: "列出 LuluBot 中的所有 Bot：名字、使用的 Agent、当前状态与职责简介。",
+                description: "列出 Lulu Bot 中的所有 Bot：名字、使用的 Agent、当前状态与职责简介。",
                 properties: [:],
                 required: [],
                 handler: { _ in await collab.listBots() }
@@ -194,7 +194,7 @@ struct MCPToolbox {
             // MARK: - 原生托管定时任务
             MCPTool(
                 name: "schedule_create",
-                description: "为当前 Bot 创建一条 LuluBot 原生托管定时任务（跨 Agent 通用、重启持久化并在界面可见）。cron、delay_seconds、fire_at 三选一；触发时会发送 [lulubot-schedule id=... name=...] 消息，无须 reply，需要汇报时调用不带 task_id 的 post 并传入 label。",
+                description: "为当前 Bot 创建一条 Lulu Bot 原生托管定时任务（跨 Agent 通用、重启持久化并在界面可见）。cron、delay_seconds、fire_at 三选一；触发时会发送 [lulubot-schedule id=... name=...] 消息，无须 reply，需要汇报时调用不带 task_id 的 post 并传入 label。",
                 properties: [
                     "name": string.merging(["description": "任务名称（展示在界面和 post 的 label 中）"]) { $1 },
                     "prompt": string.merging(["description": "到期触发时发送给当前 Bot 的指令内容"]) { $1 },
@@ -219,7 +219,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "schedule_list",
-                description: "列出当前 Bot 的全部 LuluBot 原生定时任务及其启用状态、触发规则、下次与上次执行时间；传入 id 可查看单个任务详情（含完整 prompt），或设 include_prompt=true 在列表中附带完整 prompt。",
+                description: "列出当前 Bot 的全部 Lulu Bot 原生定时任务及其启用状态、触发规则、下次与上次执行时间；传入 id 可查看单个任务详情（含完整 prompt），或设 include_prompt=true 在列表中附带完整 prompt。",
                 properties: [
                     "id": string.merging(["description": "可选，指定定时任务 ID，返回该任务详情与完整 prompt"]) { $1 },
                     "include_disabled": boolean.merging(["description": "是否包含已暂停的定时任务，默认 true（指定 id 时忽略）"]) { $1 },
@@ -273,7 +273,7 @@ struct MCPToolbox {
             // MARK: - 编码子 Agent 编排（herdr-core）
             MCPTool(
                 name: "subagent_start",
-                description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子 Agent（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 LuluBot 配置文件）。启动后用 subagent_wait 等待其完成。",
+                description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子 Agent（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。启动后用 subagent_wait 等待其完成。",
                 properties: [
                     "cwd": string.merging(["description": "目标代码仓库或工作目录路径（支持 ~）"]) { $1 },
                     "task": string.merging(["description": "派发给子 Agent 的清晰编码/排查/评审任务说明（包含范围与验收标准）"]) { $1 },
@@ -566,7 +566,7 @@ struct MCPToolbox {
             ]
         }
         self.tools = tools
-        self.instructions = "你是 LuluBot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 post 告诉用户进展；用 list_bots / send_message 与其他 Bot 协作；用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。"
+        self.instructions = "你是 Lulu Bot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 post 告诉用户进展；用 list_bots / send_message 与其他 Bot 协作；用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。"
     }
 
     /// tools/list 的 tools 数组（JSON 文本）

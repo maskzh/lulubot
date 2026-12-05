@@ -18,7 +18,7 @@ public enum RexLauncher {
     /// Rex CLI 在 App 包内的相对路径（不在 PATH 中）
     static let cliRelativePath = "Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
     /// Rex session 名前缀
-    static let sessionLabelPrefix = "LuluBot · "
+    static let sessionLabelPrefix = "\(L10n.appName) · "
     /// 单次 Rex CLI 调用的超时（秒），超时视为失败并回退到终端
     public static let commandTimeout: TimeInterval = 10
 
