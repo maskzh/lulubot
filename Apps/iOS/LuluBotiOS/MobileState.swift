@@ -45,11 +45,13 @@ final class MobileState {
     /// 重新连接：回到前台时后台连接可能已被系统回收，换新连接重新拉快照
     func connect() {
         guard let endpoint = Self.endpoint(for: address) else {
+            RemoteFiles.shared.reset(client: nil)
             session?.client.stop()
             session = nil
             return
         }
         let client = EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile)
+        RemoteFiles.shared.reset(client: client)
         if let session {
             session.replaceClient(client)
             return
@@ -73,6 +75,16 @@ final class MobileState {
             show(L("发送失败：\(error.localizedDescription)", "Failed to send: \(error.localizedDescription)"))
             return false
         }
+    }
+
+    /// 新建 Bot，成功时返回它
+    func createBot(agent: ExternalAgent) async -> Bot? {
+        do {
+            if case .bot(let bot) = try await session?.request(.createBot(agent: agent)) { return bot }
+        } catch {
+            show(L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)"))
+        }
+        return nil
     }
 
     /// 发出不需要结果的操作，失败时提示

@@ -15,6 +15,10 @@ struct ChatView: View {
     @State private var isSending = false
     /// 已展开「过程」折叠的回复 ID
     @State private var expandedProcessReplyIds: Set<String> = []
+    /// 是否停在消息流底部附近
+    @State private var isNearBottom = true
+    /// 正在快速查看的文件（已从 server 下载到本机）
+    @State private var previewURL: URL?
 
     /// 对话正文字号：取与 Mac 默认相同的档位（字号设置只在 Mac 上提供）
     static let chatFontSize: ChatFontSize = .medium
@@ -22,6 +26,8 @@ struct ChatView: View {
     private static let composerTextLeading: CGFloat = 14 * DS.platformScale
     /// 输入框文字与发送按钮间距（与 Mac 输入框 6pt 同比）
     private static let composerSpacing: CGFloat = 6 * DS.platformScale
+    /// 距底部多少以内算停在底部
+    private static let nearBottomThreshold: CGFloat = 80
     /// 消息流底部锚点
     private static let bottomAnchor = "bottom"
     /// 思考态与面板行的 ID
@@ -31,8 +37,8 @@ struct ChatView: View {
         self.state = state
         self.session = session
         self.botId = botId
-        // 文件都在 server 上，手机无法探测，一律视为存在
-        let model = BotConversationModel(botId: botId, fileExists: { _ in true })
+        // 文件都在 server 上，与 Mac 远程模式一致视为存在，用到时再下载
+        let model = BotConversationModel(botId: botId, fileExists: RemoteFiles.exists)
         model.invalidateLocalizedCache(chatFontSize: Self.chatFontSize)
         _model = State(initialValue: model)
     }
@@ -78,6 +84,22 @@ struct ChatView: View {
                 .padding(.top, DS.Spacing.md)
             }
             .defaultScrollAnchor(.bottom)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - Self.nearBottomThreshold
+            } action: { _, near in
+                isNearBottom = near
+            }
+            // 远程图片下载完成后行高变大：原本在底部就继续贴住底部
+            .onChange(of: RemoteFiles.shared.revision) {
+                if isNearBottom { scrollToBottom(proxy) }
+            }
+            // 正文里的文件链接指向 server 上的路径：下载后快速查看
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.isFileURL else { return .systemAction }
+                Task { previewURL = await RemoteFiles.shared.fetch(url) }
+                return .handled
+            })
+            .quickLookPreview($previewURL)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: model.latestUserKey) { scrollToBottom(proxy) }
             .onChange(of: model.arrivedReplyId) { scrollToBottom(proxy) }
@@ -178,14 +200,14 @@ struct ChatView: View {
         }
     }
 
-    /// iOS 版本的平台行：用户消息、附件与交互卡片（文件在 server 上，引导到电脑查看）
+    /// iOS 版本的平台行：用户消息、附件（从 server 下载）与交互卡片（引导到电脑查看）
     @ViewBuilder
     private func iOSRow(_ row: TranscriptDisplayRow) -> some View {
         switch row.kind {
         case .userMessage(let prompt, let segments, _, _, _, let attributedTexts):
             UserMessageBubble(text: (segments?.hasContent == true ? segments?.plainText : nil) ?? prompt, attributedTexts: attributedTexts, chatFontSize: Self.chatFontSize)
         case .replyAttachments(_, let items, _, _):
-            caption(L("\(items.count) 个附件，请在电脑上查看", "\(items.count) attachments; view them on your computer"), systemImage: "paperclip")
+            RemoteAttachmentList(items: items)
         case .replyActions:
             Color.clear.frame(height: ReplyActionBarStyle.iconBoxSize)
         case .a2uiSurface:

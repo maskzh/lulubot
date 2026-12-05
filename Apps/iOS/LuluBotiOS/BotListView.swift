@@ -24,6 +24,13 @@ struct BotListView: View {
         #endif
     }
 
+    /// 新建 Bot 可选的 Agent：手机无法探测 server 上装了哪些，优先列出已有 Bot 在用的（一定可用），还没有 Bot 时列出全部
+    private var creatableAgents: [ExternalAgent] {
+        let usedIds = Set(mirror.bots.map(\.agentId))
+        let used = mirror.agents.filter { usedIds.contains($0.id) }
+        return used.isEmpty ? mirror.agents : used
+    }
+
     private var bots: [Bot] {
         let byId = Dictionary(mirror.bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return mirror.railIds.compactMap { byId[$0] }
@@ -47,15 +54,28 @@ struct BotListView: View {
                     ContentUnavailableView(
                         L("还没有 Bot", "No Bots Yet"),
                         systemImage: "person.crop.circle.badge.plus",
-                        description: Text(L("在电脑上的鹿鹿里创建 Bot 后会出现在这里", "Bots created in LuluBot on your computer appear here"))
+                        description: Text(L("点右上角 + 新建一个 Bot", "Tap + to create a Bot"))
                     )
                 }
             }
             .navigationTitle(L10n.appName)
+            .toolbarTitleDisplayMode(.inlineLarge)
             .navigationDestination(for: String.self) { botId in
                 ChatView(state: state, session: session, botId: botId)
             }
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Section(L("新建 Bot", "New Bot")) {
+                            ForEach(creatableAgents) { agent in
+                                Button(agent.name) { create(agent: agent) }
+                            }
+                        }
+                    } label: {
+                        Label(L("新建 Bot", "New Bot"), systemImage: "plus")
+                    }
+                    .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isShowingSettings = true
@@ -69,6 +89,12 @@ struct BotListView: View {
                     ServerSettingsView(state: state)
                 }
             }
+        }
+    }
+
+    private func create(agent: ExternalAgent) {
+        Task {
+            if let bot = await state.createBot(agent: agent) { path.append(bot.id) }
         }
     }
 
@@ -99,7 +125,7 @@ struct BotListView: View {
     private func row(_ bot: Bot) -> some View {
         let status = mirror.status(of: bot)
         return HStack(spacing: DS.Spacing.xl) {
-            BotAvatarView(bot: bot, size: Self.avatarSize)
+            BotAvatar(bot: bot, size: Self.avatarSize)
                 .overlay(alignment: .bottomTrailing) {
                     BotStatusBadge(state: status.state, avatarSize: Self.avatarSize, isLead: bot.isLead)
                 }

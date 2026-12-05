@@ -8,6 +8,10 @@ struct LuluBotiOSApp: App {
     /// 是否进过后台（回到前台时据此重连）
     @State private var wasInBackground = false
 
+    init() {
+        RemoteMedia.register()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView(state: state)
