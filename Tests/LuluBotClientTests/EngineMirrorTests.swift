@@ -59,6 +59,16 @@ struct EngineMirrorTests {
         #expect(mirror.busyMembers(of: group).map(\.bot.id) == ["b", "a"])
     }
 
+    @Test("按会话取成员：单聊是 Bot 自己，群聊是群成员")
+    func membersOfTarget() {
+        let mirror = EngineMirror()
+        let a = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let b = Bot(id: "b", name: "B", agentId: "codex", workspacePath: "/tmp/b")
+        mirror.apply(.bots([a, b]))
+        #expect(mirror.members(of: ChatTarget.bot(a)).map(\.id) == ["a"])
+        #expect(mirror.members(of: ChatTarget.group(BotGroup(id: "g", name: "群", memberIds: ["b", "a"]))).map(\.id) == ["b", "a"])
+    }
+
     @Test("有进行中任务时 Bot 立即显示为工作中")
     func pendingTaskShowsWorking() {
         let mirror = EngineMirror()

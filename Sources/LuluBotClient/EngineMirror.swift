@@ -284,4 +284,12 @@ extension EngineMirror {
         if let bot = bots.first(where: { $0.id == id }) { return .bot(bot) }
         return groups.first { $0.id == id }.map(ChatTarget.group)
     }
+
+    /// 会话里的 Bot：单聊就是它自己，群聊是群成员
+    public func members(of target: ChatTarget) -> [Bot] {
+        switch target {
+        case .bot(let bot): [bot]
+        case .group(let group): members(of: group)
+        }
+    }
 }

@@ -458,21 +458,35 @@ private struct BotChatPanelContent: View {
             .safeAreaBar(edge: .bottom, spacing: 0) {
                 // 授权 / 提问时以浮动面板覆盖输入框，处理完成前不能继续输入（草稿保存在 AppState，收起后原样恢复）
                 let pendingBot = interactionBot(for: target)
+                let blockingSurfaces = state.members(of: target).flatMap(state.pendingBlockingSurfaces(for:))
                 Group {
                     if let pendingBot {
                         BotInteractionDock(state: state, bot: pendingBot)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
-                        ChatComposerView(
-                            state: state,
-                            target: target,
-                            addMenuToggleTrigger: addMenuToggleTrigger,
-                            onRegionScreenshot: onRegionScreenshot
-                        )
-                        .transition(.opacity)
+                        // 等待作答的卡片以玻璃浮层盖在输入框上；输入框始终保留（草稿、焦点不受影响），被盖住时不可点
+                        ZStack(alignment: .bottom) {
+                            ChatComposerView(
+                                state: state,
+                                target: target,
+                                addMenuToggleTrigger: addMenuToggleTrigger,
+                                onRegionScreenshot: onRegionScreenshot
+                            )
+                            .opacity(blockingSurfaces.isEmpty ? 1 : 0)
+                            .allowsHitTesting(blockingSurfaces.isEmpty)
+                            if !blockingSurfaces.isEmpty {
+                                BotInteractionDock.frame(
+                                    BlockingSurfaceDock(surfaces: blockingSurfaces) { state.dismissSurface($0) } onAction: { surface, name, context, data in
+                                        state.submitSurfaceAction(surface, actionName: name, context: context, data: data)
+                                    }
+                                )
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            }
+                        }
                     }
                 }
                 .animation(DS.Motion.standard, value: pendingBot?.id)
+                .animation(DS.Motion.standard, value: blockingSurfaces.map(\.id))
             }
             .navigationTitle(target.name)
         } else {

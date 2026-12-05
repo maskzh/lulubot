@@ -6,7 +6,7 @@ import SwiftUI
 
 /// 极简无框思考态：一行流光短文案 + 淡色耗时（固定 24pt 高度，零抖动）
 /// - 文案来源优先级：OSC 7501 说明 → agy hook 活动 → herdr 前台子命令 → 「思考中」
-/// - OSC 7501 授权 / 提问由输入框位置的浮动面板（BotInteractionDock）承载；blocking A2UI 卡片直接内联在「等待你确认」正下方
+/// - OSC 7501 授权 / 提问与 blocking A2UI 卡片都由覆盖输入框的玻璃浮层承载，这里只显示「等待你确认」
 struct AssistantThinkingView: View {
     @Bindable var state: AppState
     let bot: Bot
@@ -14,23 +14,12 @@ struct AssistantThinkingView: View {
 
     var body: some View {
         let status = state.status(of: bot)
-        let blockingSurfaces = state.pendingBlockingSurfaces(for: bot)
-        let isWaitingForUser = status.state == .blocked || !blockingSurfaces.isEmpty
+        let isWaitingForUser = status.state == .blocked || !state.pendingBlockingSurfaces(for: bot).isEmpty
         let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : status.thinkingLabel(agentName: state.agent(for: bot)?.name)
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(bot.name) \(label)")
-
-            ForEach(blockingSurfaces) { surface in
-                InlineA2UISurfaceCard(
-                    surface: surface,
-                    onDismiss: { state.dismissSurface(surface) }
-                ) { actionName, context, data in
-                    state.submitSurfaceAction(surface, actionName: actionName, context: context, data: data)
-                }
-                .id(surface.id)
-            }
 
             SubagentActivityPanel(state: state, bot: bot)
         }

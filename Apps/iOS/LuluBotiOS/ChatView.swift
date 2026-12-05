@@ -119,7 +119,20 @@ struct ChatView: View {
                         state.perform(.respondToPermission(bot, allow: true))
                     }
                 }
-                composer(target)
+                // 等待作答的卡片以玻璃浮层盖在输入框上（同 Mac，滑入淡入自下而上）；输入框始终保留，被盖住时不可点
+                let blockingSurfaces = mirror.members(of: target).flatMap(mirror.pendingBlockingSurfaces(for:))
+                ZStack(alignment: .bottom) {
+                    composer(target)
+                        .opacity(blockingSurfaces.isEmpty ? 1 : 0)
+                        .allowsHitTesting(blockingSurfaces.isEmpty)
+                    if !blockingSurfaces.isEmpty {
+                        BlockingSurfaceDock(surfaces: blockingSurfaces) { state.perform(.dismissSurface($0)) } onAction: { surface, name, context, data in
+                            state.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(DS.Motion.standard, value: blockingSurfaces.map(\.id))
             }
             .padding(.horizontal, DS.Spacing.xxl)
             .padding(.bottom, DS.Spacing.md)
@@ -176,17 +189,6 @@ struct ChatView: View {
             if let startedAt = model.pendingStartDate {
                 thinkingRow(bot, startedAt: startedAt)
                     .id(Self.thinkingRowId)
-            } else if !mirror.pendingBlockingSurfaces(for: bot).isEmpty {
-                VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                    ForEach(mirror.pendingBlockingSurfaces(for: bot)) { surface in
-                        InlineA2UISurfaceCard(surface: surface, onDismiss: { state.perform(.dismissSurface(surface)) }) { name, context, data in
-                            state.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, DS.Spacing.section)
-                .id(Self.thinkingRowId)
             }
         }
     }

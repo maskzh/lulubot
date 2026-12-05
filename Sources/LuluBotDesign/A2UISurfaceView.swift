@@ -146,17 +146,26 @@ struct A2UISurfaceView: View {
 
 /// 对话流中的内联 A2UI 卡片视图（blocking 活跃态、interactive 持续可交互、resolved / dismissed 只读留痕统一共用）
 public struct InlineA2UISurfaceCard: View {
+    /// 卡片外观：消息流里是实心底 + 细描边；放进玻璃浮层时不画底，由浮层提供玻璃
+    public enum Chrome {
+        case inline
+        case bare
+    }
+
     let surface: BotSurface
+    var chrome: Chrome = .inline
     /// blocking 活跃卡片右上角关闭（不回答）回调，nil 时不显示关闭按钮
     var onDismiss: (() -> Void)? = nil
     let onAction: (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
 
     public init(
         surface: BotSurface,
+        chrome: Chrome = .inline,
         onDismiss: (() -> Void)? = nil,
         onAction: @escaping (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
     ) {
         self.surface = surface
+        self.chrome = chrome
         self.onDismiss = onDismiss
         self.onAction = onAction
     }
@@ -188,14 +197,14 @@ public struct InlineA2UISurfaceCard: View {
         (surface.title?.isEmpty == false) || statusBadge != nil || showsDismissButton
     }
 
-    /// 扣除左右内边距后的内容最小宽度
+    /// 扣除左右内边距后的内容最小宽度（放进浮层时撑满浮层，与输入区同宽）
     private var minContentWidth: CGFloat {
-        max(0, A2UIMetrics.inlineCardMinWidth - A2UIMetrics.inlineCardPaddingH * 2)
+        chrome == .bare ? .infinity : max(0, A2UIMetrics.inlineCardMinWidth - A2UIMetrics.inlineCardPaddingH * 2)
     }
 
     /// 扣除左右内边距后的内容最大宽度
     private var maxContentWidth: CGFloat {
-        max(minContentWidth, A2UIMetrics.inlineCardMaxWidth - A2UIMetrics.inlineCardPaddingH * 2)
+        chrome == .bare ? .infinity : max(minContentWidth, A2UIMetrics.inlineCardMaxWidth - A2UIMetrics.inlineCardPaddingH * 2)
     }
 
     public var body: some View {
@@ -219,11 +228,7 @@ public struct InlineA2UISurfaceCard: View {
                 onAction: onAction
             )
         }
-        .padding(.horizontal, A2UIMetrics.inlineCardPaddingH)
-        .padding(.vertical, A2UIMetrics.inlineCardPaddingV)
-        .background(cardSurfaceFill, in: shape)
-        .hairlineBorder(cornerRadius: A2UIMetrics.inlineCardCornerRadius, color: cardBorderColor)
-        .frame(alignment: .leading)
+        .modifier(InlineCardChrome(chrome: chrome, shape: shape, fill: cardSurfaceFill, border: cardBorderColor))
     }
 
     /// 干净轻盈的表面底色（与 SubagentActivityPanel 等原生面板统一，亮/暗双模式无灰晕）
@@ -367,5 +372,63 @@ private struct InlineCardSectionLayout: Layout {
                 y += spacing
             }
         }
+    }
+}
+
+/// 按外观给卡片加内边距、底色与描边（bare 由外层玻璃浮层负责）
+private struct InlineCardChrome: ViewModifier {
+    let chrome: InlineA2UISurfaceCard.Chrome
+    let shape: RoundedRectangle
+    let fill: Color
+    let border: Color
+
+    func body(content: Content) -> some View {
+        switch chrome {
+        case .inline:
+            content
+                .padding(.horizontal, A2UIMetrics.inlineCardPaddingH)
+                .padding(.vertical, A2UIMetrics.inlineCardPaddingV)
+                .background(fill, in: shape)
+                .hairlineBorder(cornerRadius: A2UIMetrics.inlineCardCornerRadius, color: border)
+        case .bare:
+            content
+        }
+    }
+}
+
+/// 等待用户作答的 blocking 卡片：以 Liquid Glass 浮层叠在输入框正上方（输入框保留，仍可直接打字回复）；
+/// 作答或关闭后卡片转为 resolved / dismissed，回到消息流按时间线内联显示
+public struct BlockingSurfaceDock: View {
+    let surfaces: [BotSurface]
+    let onDismiss: (BotSurface) -> Void
+    let onAction: (BotSurface, String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
+
+    public init(
+        surfaces: [BotSurface],
+        onDismiss: @escaping (BotSurface) -> Void,
+        onAction: @escaping (BotSurface, String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
+    ) {
+        self.surfaces = surfaces
+        self.onDismiss = onDismiss
+        self.onAction = onAction
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.Spacing.section) {
+                ForEach(surfaces) { surface in
+                    InlineA2UISurfaceCard(surface: surface, chrome: .bare, onDismiss: { onDismiss(surface) }) { name, context, data in
+                        onAction(surface, name, context, data)
+                    }
+                    .id(surface.id)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(DS.Spacing.xxl)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: DS.Control.interactionPanelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
     }
 }

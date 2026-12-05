@@ -537,23 +537,6 @@ private struct ChatTranscriptBody: View {
                             .padding(.bottom, DS.Spacing.section)
                         }
                         .id("__thinking__")
-                    } else if let bot = target.bot, !state.pendingBlockingSurfaces(for: bot).isEmpty {
-                        rowContainer {
-                            VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                                ForEach(state.pendingBlockingSurfaces(for: bot)) { surface in
-                                    InlineA2UISurfaceCard(
-                                        surface: surface,
-                                        onDismiss: { state.dismissSurface(surface) }
-                                    ) { actionName, context, data in
-                                        state.submitSurfaceAction(surface, actionName: actionName, context: context, data: data)
-                                    }
-                                    .id(surface.id)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, DS.Spacing.section)
-                        }
-                        .id("__blocking_surfaces__")
                     } else if let bot = target.bot, !state.subagents(for: bot).isEmpty {
                         rowContainer {
                             SubagentActivityPanel(state: state, bot: bot)

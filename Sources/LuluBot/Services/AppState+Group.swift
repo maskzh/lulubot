@@ -21,12 +21,7 @@ extension AppState {
     }
 
     /// 对话里的 Bot：单聊是它自己，群聊是群成员（已删除的 Bot 跳过）
-    func members(of target: ChatTarget) -> [Bot] {
-        switch target {
-        case .bot(let bot): return [bot]
-        case .group(let group): return session.mirror.members(of: group)
-        }
-    }
+    func members(of target: ChatTarget) -> [Bot] { session.mirror.members(of: target) }
 
     /// 群里正在处理的成员及其最早的进行中任务开始时间（按开始先后）
     func busyMembers(of group: BotGroup) -> [(bot: Bot, startedAt: Date)] {
