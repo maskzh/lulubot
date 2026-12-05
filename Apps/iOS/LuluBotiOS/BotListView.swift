@@ -58,6 +58,8 @@ struct BotListView: View {
                 }
             }
             .listStyle(.plain)
+            // 同对话页：顶部导航不铺底色，内容滚到下面时用系统柔和虚化过渡
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .overlay {
                 if mirror.hasLoadedSnapshot, targets.isEmpty {
                     ContentUnavailableView(
