@@ -77,6 +77,17 @@ struct RemoteConnectionTests {
         #expect(rejection != nil)
     }
 
+    @Test("server 没在监听时连接直接报错，不留下未完成的握手结果")
+    func connectRefusedFailsCleanly() async throws {
+        // 先占一个空闲端口再关掉，确保没人监听
+        let listener = try EngineListener.bindWebSocket(host: "127.0.0.1", port: 0) { _ in }
+        let port = try #require(listener.localAddress?.port)
+        try await listener.close().get()
+        await #expect(throws: (any Error).self) {
+            _ = try await FrameConnection.connect(to: .webSocket(host: "127.0.0.1", port: port))
+        }
+    }
+
     @Test("全新机器上数据目录还不存在时也能启动监听")
     func startsWithoutDataDirectory() async throws {
         let root = URL(fileURLWithPath: "/tmp/lulubot-fresh-\(UUID().uuidString.prefix(8))", isDirectory: true)

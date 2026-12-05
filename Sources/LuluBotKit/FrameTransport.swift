@@ -152,7 +152,14 @@ public final class FrameConnection {
                     channel.pipeline.addHandler(requester)
                 }
             }
-            let channel = try await bootstrap.connect(host: host, port: port).get()
+            let channel: Channel
+            do {
+                channel = try await bootstrap.connect(host: host, port: port).get()
+            } catch {
+                // 连不上（如 server 未启动）也要了结握手结果，否则 NIO 视为泄漏
+                promise.fail(error)
+                throw error
+            }
             channel.closeFuture.whenComplete { _ in promise.fail(ConnectError.upgradeRejected) }
             return try await promise.futureResult.get()
         }
