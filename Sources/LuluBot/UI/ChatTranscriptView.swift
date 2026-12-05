@@ -785,11 +785,6 @@ private struct FlatTranscriptRowView: View, Equatable {
         return .leadingMessage
     }
 
-    /// 主动推送的非末行需把行间距包进左侧竖条内，使多行竖条连续无断缝；末行间距在竖条外，避免拖出空隙
-    private var extendsBarThroughBottomPadding: Bool {
-        row.proactiveBar == .first || row.proactiveBar == .middle
-    }
-
     var body: some View {
         // 属于某条回复的扁平行携带统一 replyId，把悬停热区覆盖到含 bottomPadding 的整行，跨块移动零缝隙
         if let replyId = row.kind.replyId {
@@ -802,9 +797,7 @@ private struct FlatTranscriptRowView: View, Equatable {
                         tracker: highlightTracker
                     )
                 )
-                .padding(.bottom, extendsBarThroughBottomPadding ? row.bottomPadding : 0)
-                .modifier(ProactiveCalloutModifier(position: row.proactiveBar))
-                .padding(.bottom, extendsBarThroughBottomPadding ? 0 : row.bottomPadding)
+                .transcriptRowSpacing(row)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onHover { hoverTracker.setHovering($0, rowId: row.id, replyId: replyId) }
@@ -818,31 +811,28 @@ private struct FlatTranscriptRowView: View, Equatable {
                         tracker: highlightTracker
                     )
                 )
-                .padding(.bottom, row.bottomPadding)
+                .transcriptRowSpacing(row)
         }
     }
 
-    @ViewBuilder
     private var rowBody: some View {
+        TranscriptRowBody(
+            row: row,
+            senderBot: senderBot,
+            chatFontSize: chatFontSize,
+            isProcessExpanded: isProcessExpanded,
+            onToggleProcess: onToggleProcess,
+            onRetryTask: onRetryTask,
+            onJumpToTarget: onJumpToTarget
+        ) {
+            macRow
+        }
+    }
+
+    /// 依赖 Mac 能力的行：带内联胶囊的用户消息、群聊发言、附件（Quick Look）、交互卡片与悬停操作栏
+    @ViewBuilder
+    private var macRow: some View {
         switch row.kind {
-        case .timeSeparator(let date, let isFirst):
-            Text(ChatTimeFormat.separator(date))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.top, isFirst ? DS.Spacing.xs : DS.Spacing.md)
-                .padding(.bottom, DS.Spacing.xl)
-
-        case .reset(let date):
-            ContextResetDivider(date: date)
-                .padding(.vertical, 14)
-
-        case .botPill(_, let isReply, let text):
-            BotMessagePill(sender: senderBot, isReply: isReply, text: text)
-
-        case .systemMessage(let text, let date):
-            SystemMessageRow(text: text, date: date)
-
         case .userMessage(let prompt, let segments, let date, let imSource, let reachableFilePaths, let attributedTexts):
             UserMessageView(
                 prompt: prompt,
@@ -886,41 +876,6 @@ private struct FlatTranscriptRowView: View, Equatable {
                 .textSelection(.enabled)
             }
 
-        case .proactiveHeader(_, let label):
-            ProactiveMessageHeader(label: label)
-
-        case .replyHeader(let replyId, let taskId, let quote, let steps, let startedAt, let finishedAt):
-            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-                if let quote {
-                    ReplyQuoteLabel(quote: quote) {
-                        onJumpToTarget(.userMessage(taskId: taskId))
-                    }
-                }
-                if !steps.isEmpty {
-                    TaskProcessDisclosure(
-                        steps: steps,
-                        startedAt: startedAt,
-                        finishedAt: finishedAt,
-                        isExpanded: isProcessExpanded,
-                        onToggle: { onToggleProcess(replyId) }
-                    )
-                }
-            }
-
-        case .replyBlock(_, let block, let imagePixelSizes):
-            MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
-                .equatable()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-
-        case .replyFallbackText(_, let text):
-            Text(text)
-                .font(.system(size: chatFontSize.bodyPointSize))
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-
         case .replyAttachments(_, let items, let imagePixelSizes, let fileSubtitles):
             MediaAttachmentGallery(
                 items: items,
@@ -940,16 +895,6 @@ private struct FlatTranscriptRowView: View, Equatable {
             )
             .padding(.leading, isIndented ? GroupBubbleStyle.contentIndent : 0)
 
-        case .notice(let task):
-            // 群聊里标明是哪位成员的状态
-            HStack(spacing: DS.Spacing.sm) {
-                Spacer(minLength: 0)
-                if let senderBot {
-                    GroupReplySender(bot: senderBot)
-                }
-                TaskStatusFooter(task: task) { onRetryTask(task) }
-            }
-
         case .a2uiSurface:
             if let surface {
                 InlineA2UISurfaceCard(surface: surface) { actionName, context, data in
@@ -957,6 +902,9 @@ private struct FlatTranscriptRowView: View, Equatable {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+        default:
+            EmptyView()
         }
     }
 }

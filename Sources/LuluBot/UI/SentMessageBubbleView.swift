@@ -23,12 +23,6 @@ struct UserMessageView: View, Equatable {
 
     /// 气泡圆角（与输入框胶囊同曲率）
     static let bubbleRadius: CGFloat = DS.Radius.bubble
-    /// 气泡左侧最小留白，保证用户消息靠右对齐
-    private static let leadingInset: CGFloat = 80
-    /// 气泡内容水平内边距
-    private static let horizontalPadding: CGFloat = 13
-    /// 气泡内容垂直内边距
-    private static let verticalPadding: CGFloat = 9
     /// 折叠态底部柔和渐隐遮罩高度
     private static let collapseFadeHeight: CGFloat = 44
     /// 展开/收起按钮与内容区的顶部间距
@@ -107,12 +101,7 @@ struct UserMessageView: View, Equatable {
                     .padding(.top, Self.collapseToggleTopSpacing)
                 }
             }
-            .padding(.horizontal, Self.horizontalPadding)
-            .padding(.vertical, Self.verticalPadding)
-            .background(
-                BrandTheme.userBubbleFill,
-                in: RoundedRectangle(cornerRadius: Self.bubbleRadius, style: .continuous)
-            )
+            .userBubbleSurface()
             .overlay(alignment: .topLeading) {
                 if let imSource {
                     IMChannelStickerBadge(kind: imSource.channelKind)
@@ -127,7 +116,7 @@ struct UserMessageView: View, Equatable {
                 // 无论当前是否处于折叠/预览截断态，拷贝始终输出完整原文
                 Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
             }
-            .padding(.leading, Self.leadingInset)
+            .padding(.leading, UserBubbleStyle.leadingInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
@@ -323,7 +312,7 @@ private struct SentInlinePillView: View {
         guard let url = rawURL else { return false }
         if token.kind == .url { return true }
         if let reachableFilePaths { return reachableFilePaths.contains(url.path) }
-        return MediaAssetCache.shared.cachedReachablePaths(from: [url.path]).reachable.contains(url.path)
+        return MediaMetadataCache.shared.cachedReachablePaths(from: [url.path]).reachable.contains(url.path)
     }
 
     var body: some View {
@@ -335,7 +324,7 @@ private struct SentInlinePillView: View {
                     if existsNow {
                         QuickLookPresenter.shared.preview(url: url)
                     } else {
-                        MediaAssetCache.shared.storeReachability(false, forPath: url.path)
+                        MediaMetadataCache.shared.storeReachability(false, forPath: url.path)
                         onMissingFile(token.title)
                     }
                 } label: {

@@ -16,28 +16,11 @@ struct AssistantThinkingView: View {
         let status = state.status(of: bot)
         let blockingSurfaces = state.pendingBlockingSurfaces(for: bot)
         let isWaitingForUser = status.state == .blocked || !blockingSurfaces.isEmpty
-        let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : statusLabel(for: status)
+        let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : status.thinkingLabel(agentName: state.agent(for: bot)?.name)
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
-                if isWaitingForUser {
-                    Text(label)
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                } else {
-                    ShimmeringStatusText(text: label)
-                        .id(label)
-                        .transition(.opacity)
-                }
-                if let progress = status.progress, !isWaitingForUser {
-                    MiniProgressPill(progress: progress)
-                }
-                ElapsedTimerBadge(since: startedAt)
-            }
-            .frame(height: 24, alignment: .leading)
-            .animation(.easeInOut(duration: 0.2), value: label)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(bot.name) \(label)")
+            ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(bot.name) \(label)")
 
             ForEach(blockingSurfaces) { surface in
                 InlineA2UISurfaceCard(
@@ -52,104 +35,6 @@ struct AssistantThinkingView: View {
             SubagentActivityPanel(state: state, bot: bot)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func statusLabel(for status: BotRuntimeStatus) -> String {
-        switch status.state {
-        case .working:
-            if let msg = status.message?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
-                return Self.humanizedStatusMessage(msg)
-            }
-            if let cmd = status.foregroundCommand {
-                return L("运行 \(cmd)", "Running \(cmd)")
-            }
-            return L("思考中", "Thinking")
-        case .offline:
-            return L("启动 \(state.agent(for: bot)?.name ?? "Agent")", "Starting \(state.agent(for: bot)?.name ?? "Agent")")
-        case .running:
-            if let cmd = status.foregroundCommand {
-                return L("运行 \(cmd)", "Running \(cmd)")
-            }
-            return L("思考中", "Thinking")
-        case .idle, .blocked:
-            return L("思考中", "Thinking")
-        }
-    }
-
-    /// 隐藏内部 inbox/context.json 路径实现细节，仅针对读上下文替换为自然提示
-    private static func humanizedStatusMessage(_ raw: String) -> String {
-        let lower = raw.lowercased()
-        if lower.contains("inbox/") && lower.contains("context.json") {
-            return L("读取上下文", "Reading context")
-        }
-        return raw
-    }
-}
-
-/// 极简扫光状态文字（浅色/深色模式自适应单色高光，完整尊重「减弱动态效果」）；扫光由 Core Animation 驱动，避免整窗逐帧更新
-private struct ShimmeringStatusText: View {
-    let text: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        if reduceMotion {
-            Text(text)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        } else {
-            // AppKit 视图没有文字基线，按字体下沉量对齐到同行文字的基线
-            let descender = ShimmerLabel.font.descender
-            ShimmerLabel(text: text)
-                .alignmentGuide(.firstTextBaseline) { $0.height + descender }
-        }
-    }
-}
-
-/// 极简进度胶囊（仅在 Agent 通过 OSC 7501 主动上报 progress 0..100 时出现）
-private struct MiniProgressPill: View {
-    let progress: Int
-
-    var body: some View {
-        HStack(spacing: 5) {
-            ProgressView(value: Double(progress), total: 100)
-                .progressViewStyle(.linear)
-                .frame(width: 44)
-                .tint(BrandTheme.accent)
-            Text("\(progress)%")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// 独立 1 秒周期耗时计数（超过 3 秒后淡入，等宽数字零水平抖动）
-private struct ElapsedTimerBadge: View {
-    let since: Date
-
-    var body: some View {
-        TimelineView(.periodic(from: since, by: 1)) { context in
-            let seconds = max(0, Int(context.date.timeIntervalSince(since)))
-            if seconds >= 3 {
-                ElapsedLabel(seconds: seconds)
-            }
-        }
-    }
-
-}
-
-private struct ElapsedLabel: View {
-    let seconds: Int
-
-    var body: some View {
-        Text(formatted)
-            .font(.subheadline.monospacedDigit())
-            .foregroundStyle(.tertiary)
-    }
-
-    private var formatted: String {
-        if seconds < 60 { return "\(seconds)s" }
-        return "\(seconds / 60)m \(String(format: "%02d", seconds % 60))s"
     }
 }
 

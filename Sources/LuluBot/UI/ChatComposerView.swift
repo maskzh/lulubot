@@ -283,43 +283,10 @@ struct ChatComposerView: View {
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.fieldRadius))
     }
 
-    @ViewBuilder
     private var sendOrStopButton: some View {
-        let size = DS.Control.composerButtonSize
-        if !canSubmit, let pendingTask {
-            Button {
-                if let group = target?.group { state.stopConversation(group.id) } else { state.cancelTask(pendingTask) }
-            } label: {
-                Image(systemName: "stop.fill")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .frame(width: size, height: size)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel(L("停止", "Stop"))
-            .help(L("停止 (⌘.)", "Stop (⌘.)"))
-        } else if canSubmit {
-            Button(action: submit) {
-                Image(systemName: "arrow.up")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: size, height: size)
-                    .background(BrandTheme.accent, in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("发送", "Send"))
-            .help(L("发送 (↩)", "Send (↩)"))
-        } else {
-            Image(systemName: "arrow.up")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(.primary.opacity(0.28))
-                .frame(width: size, height: size)
-                .background(.primary.opacity(0.08), in: Circle())
-                .accessibilityLabel(L("发送", "Send"))
-                .help(L("发送 (↩)", "Send (↩)"))
+        ComposerSendButton(canSubmit: canSubmit, canStop: pendingTask != nil, onSubmit: submit) {
+            guard let pendingTask else { return }
+            if let group = target?.group { state.stopConversation(group.id) } else { state.cancelTask(pendingTask) }
         }
     }
 

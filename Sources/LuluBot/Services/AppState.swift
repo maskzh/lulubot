@@ -214,7 +214,7 @@ final class AppState {
     /// 获取指定 Bot 独立的对话模型（主窗口与 Bot 独立窗口共享同一份后台预编译数据）
     func conversationModel(for botId: String) -> BotConversationModel {
         if let existing = conversationModels[botId] { return existing }
-        let model = BotConversationModel(botId: botId)
+        let model = BotConversationModel(botId: botId, fileExists: RemoteFiles.exists)
         model.invalidateLocalizedCache(chatFontSize: featureSettings.chatFontSize)
         model.update(tasks: tasks(for: botId))
         model.update(surfaces: surfaces(for: botId))

@@ -138,3 +138,28 @@ public struct BotAvatarView: View {
         .accessibilityHidden(true)
     }
 }
+
+/// 自定义头像图片的加载入口：各端在启动时注册（Mac 读本机或远程缓存文件），未注册或加载不到时显示首字
+@MainActor
+public enum BotAvatarImages {
+    public static var load: ((String) -> Image?)?
+}
+
+/// Bot 圆形头像：图片、emoji，或品牌色底的首字
+public struct BotAvatar: View {
+    let bot: Bot
+    var size: CGFloat = 28
+    /// 鹿鹿角色头像是否允许耳朵、鹿角伸出头像位（玻璃控件内、渲染成位图时需关闭，否则会被盖住或裁掉）
+    var overflows = true
+
+    public init(bot: Bot, size: CGFloat = 28, overflows: Bool = true) {
+        self.bot = bot
+        self.size = size
+        self.overflows = overflows
+    }
+
+    public var body: some View {
+        let image = bot.avatar.flatMap { path in path.hasPrefix("/") ? BotAvatarImages.load?(path) : nil }
+        BotAvatarView(bot: bot, size: size, overflows: overflows, image: image)
+    }
+}

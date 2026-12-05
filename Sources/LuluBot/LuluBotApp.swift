@@ -52,6 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MarkdownImageRendering.render = { alt, url, pixelSize in
             AnyView(InlineMarkdownImageView(alt: alt, url: url, pixelSize: pixelSize))
         }
+        // 读 RemoteFiles.revision：远程头像下载完成后重新渲染
+        BotAvatarImages.load = { path in
+            RemoteFiles.shared.revision >= 0 ? AvatarImageCache.image(at: path).map(Image.init(nsImage:)) : nil
+        }
         NSApp.setActivationPolicy(.accessory)
         setupMenuBar()
         // 系统关机 / 注销时允许直接退出

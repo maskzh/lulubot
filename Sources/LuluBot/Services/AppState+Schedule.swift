@@ -1,15 +1,8 @@
 import Foundation
 import LuluBotCore
+import LuluBotDesign
 
 // MARK: - 原生托管定时任务调度与管理
-
-/// 定时任务与后台定时会话的聚合告警级别（用于顶栏胶囊警示着色）
-enum ScheduleAlertLevel: Equatable {
-    /// 存在失败的定时任务或后台定时会话等待确认
-    case warning
-    /// 后台定时会话上报异常错误
-    case error
-}
 
 extension AppState {
     /// 查询指定 Bot 的全部定时任务

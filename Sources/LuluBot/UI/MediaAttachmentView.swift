@@ -74,12 +74,7 @@ final class MediaAssetCache {
 
     private let imageCache = NSCache<NSString, NSImage>()
     private var videoThumbnails: [String: VideoPreviewInfo] = [:]
-    private var fileSubtitleCache: [String: String] = [:]
     private var fileIconCache: [String: NSImage] = [:]
-    /// 本地文件可达性缓存（后台探测写入，视图层零 fileExists）
-    private var reachabilityCache = BoundedCache<String, Bool>(capacity: reachabilityCapacity)
-    /// 图片显示尺寸（只存宽高，条目很小）：图片加载前按精确尺寸占位
-    private var imageSizes = BoundedCache<String, CGSize>(capacity: imageSizeCapacity)
 
     struct VideoPreviewInfo {
         let thumbnail: NSImage?
@@ -88,10 +83,6 @@ final class MediaAssetCache {
 
     /// 缩略图缓存的解码字节上限（按像素字节计费，避免大量截图时无上限增长）
     private static let imageCacheByteLimit = 48 * 1024 * 1024
-    /// 图片尺寸缓存的条目上限
-    private static let imageSizeCapacity = 4096
-    /// 文件可达性缓存的条目上限
-    private static let reachabilityCapacity = 4096
 
     private init() {
         imageCache.totalCostLimit = Self.imageCacheByteLimit
@@ -99,39 +90,6 @@ final class MediaAssetCache {
 
     func cachedImage(for url: URL) -> NSImage? {
         imageCache.object(forKey: url.path as NSString)
-    }
-
-    func cachedImageSize(for url: URL) -> CGSize? {
-        imageSizes[url.path]
-    }
-
-    func storeImageSize(_ size: CGSize, forPath path: String) {
-        imageSizes[path] = size
-    }
-
-    func cachedReachablePaths(from paths: [String]) -> (reachable: Set<String>, uncached: [String]) {
-        var reachable: Set<String> = []
-        var uncached: [String] = []
-        for path in paths {
-            if let exists = reachabilityCache[path] {
-                if exists { reachable.insert(path) }
-            } else {
-                uncached.append(path)
-            }
-        }
-        return (reachable, uncached)
-    }
-
-    func storeReachability(_ exists: Bool, forPath path: String) {
-        reachabilityCache[path] = exists
-    }
-
-    func cachedFileSubtitle(for url: URL) -> String? {
-        fileSubtitleCache["\(L10n.resolved.rawValue):\(url.path)"]
-    }
-
-    func storeFileSubtitle(_ subtitle: String, forPath path: String) {
-        fileSubtitleCache["\(L10n.resolved.rawValue):\(path)"] = subtitle
     }
 
     func loadImage(for url: URL, maxPixelSize: CGFloat = 640) async -> NSImage? {
@@ -158,7 +116,9 @@ final class MediaAssetCache {
         if let loaded {
             let cost = loaded.representations.first.map { $0.pixelsWide * $0.pixelsHigh * 4 } ?? 0
             imageCache.setObject(loaded, forKey: key, cost: cost)
-            if imageSizes[url.path] == nil { imageSizes[url.path] = loaded.size }
+            if MediaMetadataCache.shared.cachedImageSize(for: url) == nil {
+                MediaMetadataCache.shared.storeImageSize(loaded.size, forPath: url.path)
+            }
         }
         return loaded
     }
@@ -292,7 +252,7 @@ private struct ImageThumbnailCard: View {
 
     private var resolvedSingleSize: CGSize? {
         guard !compact else { return nil }
-        let raw = pixelSize ?? MediaAssetCache.shared.cachedImageSize(for: item.url)
+        let raw = pixelSize ?? MediaMetadataCache.shared.cachedImageSize(for: item.url)
         return raw.map { ImagePixelSize.fitSize(pixelSize: $0, maxWidth: Self.singleMaxWidth, maxHeight: Self.singleMaxHeight) }
     }
 
@@ -395,7 +355,7 @@ struct InlineMarkdownImageView: View {
 
     private var resolvedDisplaySize: CGSize? {
         guard url.isFileURL else { return nil }
-        let raw = pixelSize ?? MediaAssetCache.shared.cachedImageSize(for: url)
+        let raw = pixelSize ?? MediaMetadataCache.shared.cachedImageSize(for: url)
         return raw.map { ImagePixelSize.fitSize(pixelSize: $0, maxWidth: Self.maxWidth, maxHeight: Self.maxHeight) }
     }
 
@@ -731,7 +691,7 @@ private struct FileAttachmentCard: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Text(precomputedSubtitle ?? MediaAssetCache.shared.cachedFileSubtitle(for: item.url) ?? fallbackSubtitle)
+                        Text(precomputedSubtitle ?? MediaMetadataCache.shared.cachedFileSubtitle(for: item.url) ?? fallbackSubtitle)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

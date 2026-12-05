@@ -8,7 +8,7 @@ import SwiftUI
 
 /// 缓存本地头像图片，避免视图刷新时反复读盘解码
 @MainActor
-private enum AvatarImageCache {
+enum AvatarImageCache {
     private static var cache: [String: NSImage] = [:]
 
     static func image(at path: String) -> NSImage? {
@@ -21,22 +21,6 @@ private enum AvatarImageCache {
         guard let loaded = NSImage(contentsOfFile: local) else { return nil }
         cache[path] = loaded
         return loaded
-    }
-}
-
-/// Bot 圆形头像：图片、emoji，或品牌色底的首字
-struct BotAvatar: View {
-    let bot: Bot
-    var size: CGFloat = 28
-    /// 鹿鹿角色头像是否允许耳朵、鹿角伸出头像位（玻璃控件内、渲染成位图时需关闭，否则会被盖住或裁掉）
-    var overflows = true
-
-    var body: some View {
-        // 下载完成后重新渲染
-        let image = bot.avatar.flatMap { path in
-            path.hasPrefix("/") && RemoteFiles.shared.revision >= 0 ? AvatarImageCache.image(at: path) : nil
-        }
-        BotAvatarView(bot: bot, size: size, overflows: overflows, image: image.map(Image.init(nsImage:)))
     }
 }
 
@@ -163,22 +147,6 @@ struct FawnSpots: View {
 }
 
 
-
-/// 聊天中的时间显示规则（对齐「信息」App）
-enum ChatTimeFormat {
-    /// 两条消息间隔超过该时长时插入时间分隔
-    static let separatorGap: TimeInterval = 30 * 60
-
-    /// 对话内时间分隔：「今天 14:32」/「Today 2:32 PM」
-    static func separator(_ date: Date) -> String {
-        let calendar = Calendar.current
-        let locale = L10n.locale
-        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
-        if calendar.isDateInToday(date) { return L("今天 \(time)", "Today \(time)") }
-        if calendar.isDateInYesterday(date) { return L("昨天 \(time)", "Yesterday \(time)") }
-        return date.formatted(Date.FormatStyle().month().day().weekday(.wide).hour().minute().locale(locale))
-    }
-}
 
 /// 统一自动换行的流式布局（媒体卡片组与气泡内联微胶囊混排共用；超宽子视图自动按容器宽折行不溢出）
 struct FlowLayout: Layout {

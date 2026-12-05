@@ -3,55 +3,82 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 与单个 Bot 的对话：消息流 + 等待处理面板 + 输入框
+/// 与单个 Bot 的对话：行模型（BotConversationModel）与行渲染（TranscriptRowBody）与 Mac 共用，
+/// 这里只放 iOS 的滚动容器、用户消息与附件 / 卡片的占位、等待处理面板和输入框
 struct ChatView: View {
     @Bindable var state: MobileState
     let session: EngineSession
     let botId: String
 
+    @State private var model: BotConversationModel
     @State private var draft = ""
     @State private var isSending = false
-    @FocusState private var isComposerFocused: Bool
+    /// 已展开「过程」折叠的回复 ID
+    @State private var expandedProcessReplyIds: Set<String> = []
 
     /// 对话正文字号：手机阅读距离比电脑近、系统正文更大，固定取最大一档（电脑端的字号设置只作用于 Mac）
     static let chatFontSize: ChatFontSize = .extraLarge
     /// 消息流底部锚点
     private static let bottomAnchor = "bottom"
+    /// 思考态与面板行的 ID
+    private static let thinkingRowId = "__thinking__"
+
+    init(state: MobileState, session: EngineSession, botId: String) {
+        self.state = state
+        self.session = session
+        self.botId = botId
+        // 文件都在 server 上，手机无法探测，一律视为存在
+        let model = BotConversationModel(botId: botId, fileExists: { _ in true })
+        model.invalidateLocalizedCache(chatFontSize: Self.chatFontSize)
+        _model = State(initialValue: model)
+    }
 
     private var mirror: EngineMirror { session.mirror }
     private var bot: Bot? { mirror.bots.first { $0.id == botId } }
-    private var tasks: [DispatchTask] { mirror.tasks(for: botId) }
 
     var body: some View {
         if let bot {
             conversation(bot)
+                .onAppear { syncModel(bot) }
+                .onChange(of: mirror.tasks(for: botId)) { model.update(tasks: $1) }
+                .onChange(of: mirror.surfaces(for: botId)) { model.update(surfaces: $1) }
         } else {
             ContentUnavailableView(L("Bot 已删除", "Bot Deleted"), systemImage: "person.crop.circle.badge.xmark")
         }
+    }
+
+    private func syncModel(_ bot: Bot) {
+        model.update(tasks: mirror.tasks(for: botId))
+        model.update(surfaces: mirror.surfaces(for: botId))
     }
 
     private func conversation(_ bot: Bot) -> some View {
         let status = mirror.status(of: bot)
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: DS.Spacing.section) {
-                    ForEach(tasks) { task in
-                        TaskMessageView(
-                            task: task,
-                            senderName: task.senderBotId.flatMap { id in mirror.bots.first { $0.id == id }?.name },
-                            status: task.status.isPending ? status : nil,
-                            onRetry: { state.perform(.retryTask(task)) }
-                        )
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if model.hiddenCount > 0 {
+                        loadMoreButton
+                    }
+                    ForEach(model.displayRows) { row in
+                        rowView(row, proxy: proxy)
+                            .id(row.id)
+                    }
+                    if let startedAt = model.pendingStartDate {
+                        thinkingRow(bot, status: status, startedAt: startedAt)
+                            .id(Self.thinkingRowId)
                     }
                     Color.clear.frame(height: 1).id(Self.bottomAnchor)
                 }
                 .padding(.horizontal, DS.Spacing.xxl)
-                .padding(.vertical, DS.Spacing.xl)
+                .padding(.top, DS.Spacing.md)
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: scrollKey) {
-                withAnimation(DS.Motion.standard) { proxy.scrollTo(Self.bottomAnchor, anchor: .bottom) }
+            .onChange(of: model.latestUserKey) { scrollToBottom(proxy) }
+            .onChange(of: model.arrivedReplyId) { scrollToBottom(proxy) }
+            .onChange(of: model.pendingCount) { old, new in
+                if new > old { scrollToBottom(proxy) }
             }
         }
         .safeAreaBar(edge: .bottom) {
@@ -67,65 +94,136 @@ struct ChatView: View {
                 }
                 composer(bot)
             }
-            .padding(.horizontal, DS.Spacing.xl)
+            .padding(.horizontal, DS.Spacing.xxl)
             .padding(.bottom, DS.Spacing.md)
         }
-        .navigationTitle(bot.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text(bot.name).font(.headline)
-                    Text(status.state.title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                BotSessionHeader(
+                    bot: bot,
+                    status: status,
+                    agentName: mirror.agent(for: bot)?.name,
+                    activeSubagentCount: mirror.subagents(for: bot).count
+                )
+                .padding(.horizontal, DS.Spacing.lg)
+                .frame(height: DS.Control.capsuleHeight)
+                .glassEffect(.regular, in: .capsule)
             }
         }
     }
 
-    /// 最后一条消息有变化时滚到底部
-    private var scrollKey: [String] {
-        guard let last = tasks.last else { return [] }
-        return [last.id, "\(last.followUps.count)", "\(last.postReplies.count)", last.reply?.text ?? "", last.status.rawValue]
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        withAnimation(DS.Motion.standard) { proxy.scrollTo(Self.bottomAnchor, anchor: .bottom) }
     }
 
+    private var loadMoreButton: some View {
+        Button {
+            model.loadMore()
+        } label: {
+            Label(
+                L("加载更早的 \(model.hiddenCount) 条消息", "Load \(model.hiddenCount) earlier messages"),
+                systemImage: "clock.arrow.circlepath"
+            )
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, DS.Spacing.xl)
+            .padding(.vertical, 5)
+            .background(.fill.tertiary, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 14)
+    }
+
+    private func rowView(_ row: TranscriptDisplayRow, proxy: ScrollViewProxy) -> some View {
+        TranscriptRowBody(
+            row: row,
+            senderBot: senderBot(for: row),
+            chatFontSize: Self.chatFontSize,
+            isProcessExpanded: row.kind.replyId.map(expandedProcessReplyIds.contains) ?? false,
+            onToggleProcess: { replyId in
+                withAnimation(DS.Motion.quick) {
+                    if expandedProcessReplyIds.contains(replyId) {
+                        expandedProcessReplyIds.remove(replyId)
+                    } else {
+                        expandedProcessReplyIds.insert(replyId)
+                    }
+                }
+            },
+            onRetryTask: { state.perform(.retryTask($0)) },
+            onJumpToTarget: { target in
+                guard let resolved = model.revealAndResolveRowId(for: target) else { return }
+                withAnimation(DS.Motion.standard) { proxy.scrollTo(resolved.rowId, anchor: .center) }
+            }
+        ) {
+            iOSRow(row)
+        }
+        .transcriptRowSpacing(row)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func senderBot(for row: TranscriptDisplayRow) -> Bot? {
+        switch row.kind {
+        case .botPill(let senderId, _, _), .groupReply(_, let senderId, _, _, _, _, _):
+            return mirror.bots.first { $0.id == senderId }
+        case .notice(let task) where task.isGroupMemberTask:
+            return mirror.bots.first { $0.id == task.botId }
+        default:
+            return nil
+        }
+    }
+
+    /// iOS 版本的平台行：用户消息、附件与交互卡片（文件在 server 上，引导到电脑查看）
+    @ViewBuilder
+    private func iOSRow(_ row: TranscriptDisplayRow) -> some View {
+        switch row.kind {
+        case .userMessage(let prompt, let segments, _, _, _, let attributedTexts):
+            UserMessageBubble(text: (segments?.hasContent == true ? segments?.plainText : nil) ?? prompt, attributedTexts: attributedTexts, chatFontSize: Self.chatFontSize)
+        case .replyAttachments(_, let items, _, _):
+            caption(L("\(items.count) 个附件，请在电脑上查看", "\(items.count) attachments; view them on your computer"), systemImage: "paperclip")
+        case .replyActions:
+            Color.clear.frame(height: ReplyActionBarStyle.iconBoxSize)
+        case .a2uiSurface:
+            caption(L("交互卡片，请在电脑上查看", "Interactive card; view it on your computer"), systemImage: "rectangle.on.rectangle")
+        default:
+            EmptyView()
+        }
+    }
+
+    private func thinkingRow(_ bot: Bot, status: BotRuntimeStatus, startedAt: Date) -> some View {
+        let isWaitingForUser = status.state == .blocked || !mirror.pendingBlockingSurfaces(for: bot).isEmpty
+        let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : status.thinkingLabel(agentName: mirror.agent(for: bot)?.name)
+        return ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, DS.Spacing.section)
+    }
+
+    private func caption(_ text: String, systemImage: String) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+    }
+
+    /// 与 Mac 输入框同一外观：玻璃胶囊（单行 36pt）+ 右侧发送 / 停止按钮，上下右边距一致
     private func composer(_ bot: Bot) -> some View {
-        let pending = tasks.last { $0.status.isPending }
+        let pending = mirror.tasks(for: botId).last { $0.status.isPending }
         let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
-        return HStack(alignment: .bottom, spacing: DS.Spacing.md) {
+        return HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
             TextField(L("发消息给 \(bot.name)", "Message \(bot.name)"), text: $draft, axis: .vertical)
                 .lineLimit(1...6)
-                .focused($isComposerFocused)
                 .padding(.vertical, DS.Spacing.md)
                 .padding(.leading, DS.Spacing.xl)
-            if canSend || pending == nil {
-                Button {
-                    send(to: bot)
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.body.weight(.semibold))
-                        .frame(width: DS.Control.composerButtonSize, height: DS.Control.composerButtonSize)
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.circle)
-                .disabled(!canSend)
-                .accessibilityLabel(L("发送", "Send"))
-            } else if let pending {
-                Button {
-                    state.perform(.cancelTask(pending))
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.footnote)
-                        .frame(width: DS.Control.composerButtonSize, height: DS.Control.composerButtonSize)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel(L("停止", "Stop"))
+            ComposerSendButton(canSubmit: canSend, canStop: pending != nil) {
+                send(to: bot)
+            } onStop: {
+                if let pending { state.perform(.cancelTask(pending)) }
             }
+            .frame(height: DS.Control.capsuleHeight)
+            .padding(.trailing, DS.Control.composerButtonInset)
         }
-        .padding(DS.Control.composerButtonInset)
-        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: DS.Radius.bubble, style: .continuous))
+        .frame(minHeight: DS.Control.capsuleHeight)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
     }
 
     private func notice(_ text: String, systemImage: String) -> some View {
@@ -146,6 +244,34 @@ struct ChatView: View {
             if !(await state.send(text, to: bot)) { draft = text }
             isSending = false
         }
+    }
+}
+
+/// 用户消息气泡：与 Mac 同一外观（userBubbleSurface），链接由行模型预先标注
+private struct UserMessageBubble: View {
+    let text: String
+    let attributedTexts: [String: AttributedString]
+    let chatFontSize: ChatFontSize
+
+    var body: some View {
+        Group {
+            if let attributed = attributedTexts[text] {
+                Text(attributed).tint(BrandTheme.onAccent)
+            } else {
+                Text(text)
+            }
+        }
+        .font(.system(size: chatFontSize.bodyPointSize))
+        .foregroundStyle(BrandTheme.onAccent)
+        .lineSpacing(3)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+        .userBubbleSurface()
+        .contextMenu {
+            Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
+        }
+        .padding(.leading, UserBubbleStyle.leadingInset)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 

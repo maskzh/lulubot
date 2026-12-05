@@ -369,22 +369,6 @@ struct NewGroupSheet: View {
     }
 }
 
-/// 群聊里成员发言上方的发言人：小头像 + 名字
-struct GroupReplySender: View {
-    let bot: Bot
-
-    private static let avatarSize: CGFloat = 20
-
-    var body: some View {
-        HStack(spacing: DS.Spacing.sm) {
-            BotAvatar(bot: bot, size: Self.avatarSize, overflows: false)
-            Text(bot.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
 /// 群聊成员发言气泡（类 iMessage 群聊）：左侧头像贴底，上方名字，正文整条放进气泡；与「正在输入」气泡同一底色
 struct GroupReplyBubble<Content: View>: View {
     let bot: Bot
