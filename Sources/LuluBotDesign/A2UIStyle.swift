@@ -51,7 +51,7 @@ enum A2UIMetrics {
     static let h5FontSize: CGFloat = DS.FontSize.md
 
     /// 紧凑桌面按钮字号
-    static let buttonFontSize: CGFloat = DS.FontSize.md
+    static let buttonFontSize: CGFloat = DS.FontSize.base
 
     /// 单层通透输入框连续圆角
     static let textFieldCornerRadius: CGFloat = DS.Radius.md
@@ -340,6 +340,9 @@ private struct LuluA2UIButton: View {
                     .environment(\.luluA2UIInsideButton, true)
                     .font(.system(size: A2UIMetrics.buttonFontSize, weight: .medium))
                     .lineLimit(1)
+                    // 比系统 regular 按钮稍大一圈，又不超过输入框高度
+                    .padding(.horizontal, DS.Spacing.xs)
+                    .padding(.vertical, DS.Spacing.xxs)
             }
         }
     }
@@ -835,8 +838,27 @@ private struct LuluA2UIColumn: View {
     }
 
     var body: some View {
+        if justify == "start" {
+            // 常规竖排：按钮 / 按钮行统一贴右侧
+            ActionTrailingColumnLayout(alignment: horizontalAlignment, spacing: A2UIMetrics.columnSpacing) {
+                ForEach(Array(children.enumerated()), id: \.element.id) { index, childNode in
+                    let isAction = isActionRow(childNode)
+                    ComponentNodeView(node: childNode)
+                        .frame(maxWidth: shouldStretch ? .infinity : nil, alignment: isAction ? .trailing : childAlignment)
+                        .padding(.top, extraTopSpacing(for: childNode, at: index))
+                        .layoutValue(key: IsActionRow.self, value: isAction)
+                }
+            }
+            .frame(maxWidth: shouldStretch ? .infinity : nil, alignment: frameAlignment)
+            .a2uiAccessibilityElement(for: node, children: .contain)
+        } else {
+            distributedBody
+        }
+    }
+
+    private var distributedBody: some View {
         let renderedChildren = children
-        VStack(alignment: horizontalAlignment, spacing: isDistributed ? 0 : A2UIMetrics.columnSpacing) {
+        return VStack(alignment: horizontalAlignment, spacing: isDistributed ? 0 : A2UIMetrics.columnSpacing) {
             if justify == "end" || justify == "center" || justify == "spaceAround" || justify == "spaceEvenly" {
                 Spacer(minLength: 0)
             }
@@ -861,21 +883,16 @@ private struct LuluA2UIColumn: View {
 
     /// 按钮或按钮行位于非首行时，与上方表单/正文区拉开至 12pt 清晰呼吸间隔
     private func extraTopSpacing(for child: Node, at index: Int) -> CGFloat {
-        guard index > 0, !isDistributed else { return 0 }
-        if child.type == "Button" {
-            return A2UIMetrics.actionRowExtraTopSpacing
-        }
-        if child.type == "Row" {
-            let rowChildren = child.renderedChildren(
-                for: "children",
-                in: catalogs,
-                defaultCatalogID: defaultCatalogID
-            )
-            if !rowChildren.isEmpty, rowChildren.allSatisfy({ $0.type == "Button" }) {
-                return A2UIMetrics.actionRowExtraTopSpacing
-            }
-        }
-        return 0
+        guard index > 0, !isDistributed, isActionRow(child) else { return 0 }
+        return A2UIMetrics.actionRowExtraTopSpacing
+    }
+
+    /// 操作区：单个按钮，或只含按钮的一行
+    private func isActionRow(_ child: Node) -> Bool {
+        if child.type == "Button" { return true }
+        guard child.type == "Row" else { return false }
+        let rowChildren = child.renderedChildren(for: "children", in: catalogs, defaultCatalogID: defaultCatalogID)
+        return !rowChildren.isEmpty && rowChildren.allSatisfy { $0.type == "Button" }
     }
 
     private var horizontalAlignment: HorizontalAlignment {
@@ -929,3 +946,42 @@ private struct LuluA2UIDivider: View {
     }
 }
 
+
+/// 标记 Column 子项是否为操作区（按钮 / 按钮行）
+private struct IsActionRow: LayoutValueKey {
+    static let defaultValue = false
+}
+
+/// 卡片 Column 的竖排布局：不限宽测量时报自然宽度（不撑大内联卡片），定宽后有操作区则撑满；
+/// 操作区贴右边缘，其余按 Column 对齐方式摆放
+private struct ActionTrailingColumnLayout: Layout {
+    let alignment: HorizontalAlignment
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) }
+        let height = sizes.map(\.height).reduce(0, +) + spacing * CGFloat(max(sizes.count - 1, 0))
+        let natural = sizes.map(\.width).max() ?? 0
+        // 有操作区时撑满给定宽度，按钮才能贴到卡片右边缘；不限宽测量时仍报自然宽度
+        let hasAction = subviews.contains { $0[IsActionRow.self] }
+        if hasAction, let width = proposal.width, width.isFinite { return CGSize(width: max(width, natural), height: height) }
+        return CGSize(width: natural, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            let x: CGFloat
+            if subview[IsActionRow.self] || alignment == .trailing {
+                x = bounds.maxX - size.width
+            } else if alignment == .center {
+                x = bounds.midX - size.width / 2
+            } else {
+                x = bounds.minX
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: size.width, height: size.height))
+            y += size.height + spacing
+        }
+    }
+}
