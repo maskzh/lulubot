@@ -282,7 +282,6 @@ struct SettingsView: View {
 private struct RuntimeServerSection: View {
     @Bindable var state: AppState
     @State private var address = RemoteServerSettings.address ?? ""
-    @State private var listenAddress = ""
 
     var body: some View {
         Section {
@@ -299,27 +298,23 @@ private struct RuntimeServerSection: View {
                         .foregroundStyle(state.remoteConnected == false ? .red : .secondary)
                 }
             } else {
-                TextField(L("远程访问", "Remote Access"), text: $listenAddress, prompt: Text(L("关闭", "Off")))
-                    .onSubmit(applyListen)
+                Toggle(L("远程访问", "Remote Access"), isOn: Binding(
+                    get: { state.featureSettings.enableRemoteAccess },
+                    set: { isOn in
+                        var updated = state.featureSettings
+                        updated.enableRemoteAccess = isOn
+                        state.updateFeatureSettings(updated)
+                    }
+                ))
             }
         } header: {
             Text(L("运行时", "Runtime"))
         } footer: {
             Text(L(
-                "后台服务：留空使用本机，或填写远程 地址:端口。远程访问：让手机等设备连接本机，填写监听的 地址:端口；不鉴权，只能填 Tailscale 等私网地址。",
-                "Server: leave empty for this Mac, or enter a remote host:port. Remote Access: let your phone connect to this Mac by entering a host:port to listen on. There is no authentication, so only use a private address such as Tailscale."
+                "后台服务：留空使用本机，或填写远程 地址:端口。远程访问：打开后手机可经 Tailscale 连接本机（端口 \(EngineProtocol.defaultPort)），不鉴权，只监听本机与 Tailscale 地址。",
+                "Server: leave empty for this Mac, or enter a remote host:port. Remote Access: lets your phone connect to this Mac over Tailscale (port \(EngineProtocol.defaultPort)). There is no authentication; it only listens on this Mac and its Tailscale address."
             ))
         }
-        .onAppear { listenAddress = state.featureSettings.remoteListenAddress }
-    }
-
-    /// 保存远程访问监听地址（server 随即开关监听）；无效地址忽略
-    private func applyListen() {
-        let trimmed = listenAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.isEmpty || EngineEndpoint.webSocket(parsing: trimmed, defaultPort: EngineProtocol.defaultPort) != nil else { return }
-        var updated = state.featureSettings
-        updated.remoteListenAddress = trimmed
-        state.updateFeatureSettings(updated)
     }
 
     /// 留空回本机，无效地址忽略

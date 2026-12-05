@@ -2,6 +2,7 @@ import Foundation
 import LuluBotCore
 import LuluBotKit
 import NIOCore
+import NIOPosix
 
 /// 对外提供 `BotEngine`：处理请求、广播事件，Mac 系统能力转给 App 执行
 @MainActor
@@ -25,8 +26,12 @@ public final class EngineServer {
     let socketURL: URL
     /// 启动参数 `--listen` 指定的 WebSocket 监听地址（优先于设置里的远程访问地址）
     private let listenAddress: (host: String, port: Int)?
-    /// 当前 WebSocket 监听及其地址（随远程访问设置开关）
-    private var webSocketListener: (address: String, channel: Channel)?
+    /// `--listen` 的 WebSocket 监听
+    private var webSocketListener: Channel?
+    /// 远程访问开关打开时的 WebSocket 监听（回环 + Tailscale 地址）
+    private var remoteAccessListeners: [Channel] = []
+    /// 远程访问监听的端口
+    private let remoteAccessPort: Int
     private let build: String
     private var listeners: [Channel] = []
     private var clients: [ObjectIdentifier: FrameConnection] = [:]
@@ -40,15 +45,22 @@ public final class EngineServer {
     /// 转给 App 执行、等待回传的 Mac 系统能力调用（请求 id → 提供者与等待方）
     private var pendingMacCalls: [String: (provider: ObjectIdentifier, continuation: CheckedContinuation<String, Error>)] = [:]
 
-    public init(engine: BotEngine, socketURL: URL, build: String, listenAddress: (host: String, port: Int)? = nil) {
+    public init(
+        engine: BotEngine,
+        socketURL: URL,
+        build: String,
+        listenAddress: (host: String, port: Int)? = nil,
+        remoteAccessPort: Int = EngineProtocol.defaultPort
+    ) {
         self.engine = engine
+        self.remoteAccessPort = remoteAccessPort
         self.socketURL = socketURL
         self.build = build
         self.listenAddress = listenAddress
     }
 
     /// 实际监听的 WebSocket 端口
-    var webSocketPort: Int? { webSocketListener?.channel.localAddress?.port }
+    var webSocketPort: Int? { (webSocketListener ?? remoteAccessListeners.first)?.localAddress?.port }
 
     /// 上传目录（启动时清空）
     var uploadsURL: URL { engine.store.rootURL.appendingPathComponent("uploads", isDirectory: true) }
@@ -64,33 +76,46 @@ public final class EngineServer {
         // 只允许当前用户连接
         chmod(path, 0o600)
         if let listenAddress {
-            let channel = try EngineListener.bindWebSocket(host: listenAddress.host, port: listenAddress.port, onAccept: accept)
-            webSocketListener = ("\(listenAddress.host):\(listenAddress.port)", channel)
+            webSocketListener = try EngineListener.bindWebSocket(host: listenAddress.host, port: listenAddress.port, onAccept: accept)
         }
         try? FileManager.default.removeItem(at: uploadsURL)
 
         engine.onEvent = { [weak self] event in self?.broadcast(event) }
         engine.start()
-        applyRemoteListenSetting()
+        applyRemoteAccessSetting()
     }
 
-    /// 按设置里的远程访问地址开关 WebSocket 监听（`--listen` 启动时以参数为准，不受设置影响）
-    private func applyRemoteListenSetting() {
+    /// 按远程访问开关在本机回环与 Tailscale 地址上开关 WebSocket 监听（`--listen` 启动时以参数为准，不受开关影响）。
+    /// 回环给 sing-box 等用户态 Tailscale 转发进来；系统 Tailscale 的 100.x 地址在本机网卡上，直接监听
+    private func applyRemoteAccessSetting() {
         guard listenAddress == nil else { return }
-        let address = engine.featureSettings.remoteListenAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard address != webSocketListener?.address else { return }
-        webSocketListener?.channel.close(promise: nil)
-        webSocketListener = nil
-        guard !address.isEmpty else { return }
-        guard case .webSocket(let host, let port)? = EngineEndpoint.webSocket(parsing: address, defaultPort: EngineProtocol.defaultPort) else {
-            engine.onEvent?(.toast(L("远程访问地址无效：\(address)", "Invalid remote access address: \(address)")))
-            return
-        }
+        let enabled = engine.featureSettings.enableRemoteAccess
+        guard enabled != !remoteAccessListeners.isEmpty else { return }
+        for channel in remoteAccessListeners { channel.close(promise: nil) }
+        remoteAccessListeners = []
+        guard enabled else { return }
+        let accept: EngineListener.Accept = { [weak self] in self?.accept($0) }
         do {
-            let channel = try EngineListener.bindWebSocket(host: host, port: port, onAccept: { [weak self] in self?.accept($0) })
-            webSocketListener = (address, channel)
+            remoteAccessListeners.append(try EngineListener.bindWebSocket(host: "127.0.0.1", port: remoteAccessPort, onAccept: accept))
         } catch {
             engine.onEvent?(.toast(L("远程访问监听失败：\(error.localizedDescription)", "Remote access failed to listen: \(error.localizedDescription)")))
+            return
+        }
+        for host in Self.tailnetAddresses() {
+            if let channel = try? EngineListener.bindWebSocket(host: host, port: remoteAccessPort, onAccept: accept) {
+                remoteAccessListeners.append(channel)
+            }
+        }
+    }
+
+    /// 本机网卡上的 Tailscale 地址（100.64.0.0/10）
+    private static func tailnetAddresses() -> [String] {
+        let devices = (try? System.enumerateDevices()) ?? []
+        return devices.compactMap { device in
+            guard case .v4(let v4)? = device.address else { return nil }
+            let octets = withUnsafeBytes(of: v4.address.sin_addr.s_addr) { Array($0) }
+            guard octets[0] == 100, (64...127).contains(octets[1]) else { return nil }
+            return octets.map(String.init).joined(separator: ".")
         }
     }
 
@@ -123,7 +148,7 @@ public final class EngineServer {
     }
 
     private func broadcast(_ event: EngineEvent) {
-        if case .featureSettings = event { applyRemoteListenSetting() }
+        if case .featureSettings = event { applyRemoteAccessSetting() }
         guard let data = eventLog.append(event) else { return }
         for key in subscribers { clients[key]?.send(encoded: data) }
     }

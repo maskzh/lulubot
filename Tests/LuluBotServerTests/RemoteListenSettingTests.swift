@@ -5,9 +5,9 @@ import Testing
 @testable import LuluBotServer
 
 @MainActor
-@Suite("远程访问设置：Mac 上改设置即开关 WebSocket 监听，无需重启 server")
+@Suite("远程访问开关：Mac 上打开即在本机回环与 Tailscale 地址监听，无需重启 server")
 struct RemoteListenSettingTests {
-    @Test("设置监听地址后可远程连接，清空后关闭监听")
+    @Test("打开后可经 127.0.0.1 远程连接，关闭后停止监听")
     func settingTogglesListener() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let socketURL = URL(fileURLWithPath: "/tmp/lulubot-test-\(UUID().uuidString.prefix(8)).sock")
@@ -22,21 +22,22 @@ struct RemoteListenSettingTests {
             runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []),
             helpers: LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: "/opt/ai-memory")
         )
-        let server = EngineServer(engine: BotEngine(store: store, dispatcher: dispatcher), socketURL: socketURL, build: "test")
+        // 用随机高位端口，避免与本机正在运行的 server（7788）冲突
+        let port = Int.random(in: 40000...60000)
+        let server = EngineServer(engine: BotEngine(store: store, dispatcher: dispatcher), socketURL: socketURL, build: "test", remoteAccessPort: port)
         try server.start()
         #expect(server.webSocketPort == nil)
 
         var settings = server.engine.featureSettings
-        // 地址解析不接受 0 端口，取一个随机高位端口
-        settings.remoteListenAddress = "127.0.0.1:\(Int.random(in: 40000...60000))"
+        settings.enableRemoteAccess = true
         server.engine.updateFeatureSettings(settings)
-        let port = try #require(server.webSocketPort)
+        #expect(server.webSocketPort == port)
         let client = EngineClient(endpoint: .webSocket(host: "127.0.0.1", port: port), kind: .mobile)
         client.start()
         defer { client.stop() }
         #expect(await client.waitUntilReady(timeout: .seconds(3)))
 
-        settings.remoteListenAddress = ""
+        settings.enableRemoteAccess = false
         server.engine.updateFeatureSettings(settings)
         #expect(server.webSocketPort == nil)
     }
