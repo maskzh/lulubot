@@ -58,6 +58,25 @@ struct RemoteConnectionTests {
         #expect(toasts == ["远程"])
     }
 
+    @Test("旧版 server 读不懂握手直接断开：远程客户端停止重连并给出原因")
+    func handshakeDroppedByOldServerIsReported() async throws {
+        // 模拟旧版 server：收到任何帧（握手）都直接断开
+        let listener = try EngineListener.bindWebSocket(host: "127.0.0.1", port: 0) { connection in
+            connection.start(onFrame: { _ in connection.close() }, onClose: {})
+        }
+        defer { listener.close(promise: nil) }
+        let port = try #require(listener.localAddress?.port)
+        var rejection: String?
+        let client = EngineClient(endpoint: .webSocket(host: "127.0.0.1", port: port), kind: .mobile)
+        client.onRejected = { rejection = $0 }
+        client.start()
+        defer { client.stop() }
+        for _ in 0..<250 where rejection == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(rejection != nil)
+    }
+
     @Test("全新机器上数据目录还不存在时也能启动监听")
     func startsWithoutDataDirectory() async throws {
         let root = URL(fileURLWithPath: "/tmp/lulubot-fresh-\(UUID().uuidString.prefix(8))", isDirectory: true)

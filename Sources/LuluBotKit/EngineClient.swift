@@ -21,6 +21,8 @@ public final class EngineClient {
     private static let initialRetryDelay: Double = 0.2
     /// 重连等待上限（秒）
     private static let maxRetryDelay: Double = 2
+    /// 远程 server 连续多少次在握手应答前断开，就判定它读不懂握手（版本过旧）而停止重连
+    private static let maxHandshakeDrops = 3
     /// 远程读写文件的分块大小
     package static let fileChunkSize = 4 << 20
 
@@ -54,6 +56,10 @@ public final class EngineClient {
     /// 本次运行已替换过旧版本 server（避免构建标识对不上时反复替换）
     private var hasReplacedServer = false
     private var isStopped = false
+    /// 已发出握手、还没收到应答
+    private var awaitingHello = false
+    /// 远程 server 连续在握手应答前断开的次数
+    private var handshakeDrops = 0
     /// 等待首次握手完成的调用方
     private var readyWaiters: [Int: CheckedContinuation<Bool, Never>] = [:]
     private var nextWaiterId = 0
@@ -192,6 +198,7 @@ public final class EngineClient {
 
     /// 握手与控制帧固定用 id 0，普通请求从 1 开始
     private func handshake() {
+        awaitingHello = true
         connection?.send(ClientFrame(id: 0, request: .hello(protocolVersion: EngineProtocol.version, build: expectedBuild, client: kind)))
     }
 
@@ -211,12 +218,15 @@ public final class EngineClient {
                 _ = try? await self.request(.macResult(response))
             }
         case .reply(0, .hello(_, let build)):
+            awaitingHello = false
+            handshakeDrops = 0
             if build != expectedBuild, serverURL != nil, !hasReplacedServer {
                 replaceServer()
                 return
             }
             Task { await self.finishHandshake() }
         case .reply(0, .failure(let message)):
+            awaitingHello = false
             NSLog("lulubot-server 拒绝连接：%@", message)
             if serverURL == nil {
                 // 被拒即停止
@@ -275,6 +285,14 @@ public final class EngineClient {
 
     private func connectionLost() {
         connection = nil
+        if awaitingHello, serverURL == nil {
+            awaitingHello = false
+            handshakeDrops += 1
+            if handshakeDrops >= Self.maxHandshakeDrops {
+                isStopped = true
+                onRejected?(L("server 不认识这个客户端，可能版本过旧，请升级电脑上的鹿鹿", "The server didn't accept this client; it may be outdated. Update LuluBot on your computer."))
+            }
+        }
         if isReady { onConnectionChange?(false) }
         isReady = false
         // 已发出未应答的请求无法确认结果，直接失败；未发出的留在 outbox 等重连后补发
