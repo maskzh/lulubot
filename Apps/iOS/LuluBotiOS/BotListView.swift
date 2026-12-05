@@ -97,19 +97,13 @@ struct BotListView: View {
                     }
                     .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isShowingSettings = true
-                    } label: {
-                        Label(L("服务器", "Server"), systemImage: "server.rack")
-                    }
-                }
-                // 编辑收进同组的「…」菜单；编辑中换成「完成」
+                // 服务器与编辑收进同组的「…」菜单；编辑中换成「完成」
                 ToolbarItem(placement: .topBarTrailing) {
                     if editMode.isEditing {
                         Button(L("完成", "Done"), systemImage: "checkmark", role: .confirm) { editMode = .inactive }
                     } else {
                         Menu {
+                            Button(L("服务器", "Server"), systemImage: "server.rack") { isShowingSettings = true }
                             Button(L("编辑", "Edit"), systemImage: "arrow.up.arrow.down") { editMode = .active }
                                 .disabled(targets.isEmpty)
                         } label: {
