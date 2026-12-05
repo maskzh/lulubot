@@ -34,13 +34,12 @@ enum RemoteMedia {
     }
 }
 
-/// server 上的图片：下载完成前显示占位，点击从缩略图放大进入全屏预览
+/// server 上的图片：下载完成前显示占位，点击用快速查看打开
 struct RemoteImageView: View {
     let url: URL
     let alt: String
 
-    @State private var preview: ImagePreviewItem?
-    @Namespace private var zoomNamespace
+    @State private var previewURL: URL?
 
     var body: some View {
         // 读 revision：下载完成后刷新
@@ -65,17 +64,8 @@ struct RemoteImageView: View {
             }
         }
         .contentShape(Rectangle())
-        .matchedTransitionSource(id: url, in: zoomNamespace)
-        .onTapGesture {
-            Task {
-                guard let local = await RemoteFiles.shared.fetch(url), let image = UIImage(contentsOfFile: local.path) else { return }
-                preview = ImagePreviewItem(url: local, image: image)
-            }
-        }
-        .fullScreenCover(item: $preview) { item in
-            ImagePreview(item: item)
-                .navigationTransition(.zoom(sourceID: url, in: zoomNamespace))
-        }
+        .onTapGesture { Task { previewURL = await RemoteFiles.shared.fetch(url) } }
+        .quickLookPreview($previewURL)
     }
 
     private func displaySize(of image: UIImage) -> CGSize {

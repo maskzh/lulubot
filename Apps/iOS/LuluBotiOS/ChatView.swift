@@ -25,6 +25,8 @@ struct ChatView: View {
     @State private var expandedUserMessageRowIds: Set<String> = []
     /// 正在快速查看的文件（已从 server 下载到本机）
     @State private var previewURL: URL?
+    /// 消息列的内容宽度（长按预览整条回复时按它排版）
+    @State private var rowWidth: CGFloat = 0
     /// 滚动状态（与 Mac 共用）
     @State private var scrollState = TranscriptScrollState()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -74,7 +76,9 @@ struct ChatView: View {
                     let replySources = model.replySources
                     ForEach(model.displayRows) { row in
                         rowView(row, proxy: proxy)
-                            .replyMenu(row.kind.replyId.flatMap { replySources[$0] }) { source in
+                            .replyMenu(row.kind.replyId.flatMap { replySources[$0] }) {
+                                replyPreview(replyId: row.kind.replyId, proxy: proxy)
+                            } onQuote: { source in
                                 if drafts.quoteReply(taskId: source.taskId, text: source.text, for: conversationId) { isComposerFocused = true }
                             }
                             .id(row.id)
@@ -82,6 +86,7 @@ struct ChatView: View {
                     tailRow(target)
                     Color.clear.frame(height: 1).id(TranscriptScrollState.bottomAnchorId)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
                 // 系统字号变化时整体重建，各行按新字号排版
                 .id(dynamicTypeSize)
                 .padding(.horizontal, DS.Spacing.xxl)
@@ -193,6 +198,18 @@ struct ChatView: View {
                     .id(Self.thinkingRowId)
             }
         }
+    }
+
+    /// 长按时抬起的预览：整条回复（属于它的各个分块按原样拼起来），与拷贝 / 引用的范围一致
+    private func replyPreview(replyId: String?, proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(model.displayRows.filter { $0.kind.replyId != nil && $0.kind.replyId == replyId }) { row in
+                rowView(row, proxy: proxy)
+            }
+        }
+        .frame(width: rowWidth, alignment: .leading)
+        .padding(DS.Spacing.xl)
+        .background(.background)
     }
 
     private func rowView(_ row: TranscriptDisplayRow, proxy: ScrollViewProxy) -> some View {
@@ -435,7 +452,11 @@ struct ChatView: View {
 private extension View {
     /// 同「信息」App：长按回复弹出拷贝 / 引用，菜单标题为回复时间；不是回复的行不加菜单
     @ViewBuilder
-    func replyMenu(_ source: ReplySource?, onQuote: @escaping (ReplySource) -> Void) -> some View {
+    func replyMenu<Preview: View>(
+        _ source: ReplySource?,
+        @ViewBuilder preview: @escaping () -> Preview,
+        onQuote: @escaping (ReplySource) -> Void
+    ) -> some View {
         if let source {
             contextMenu {
                 Section(source.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale))) {
@@ -444,6 +465,8 @@ private extension View {
                         Button(L("引用", "Quote"), systemImage: InlineToken.quoteSymbol) { onQuote(source) }
                     }
                 }
+            } preview: {
+                preview()
             }
         } else {
             self
