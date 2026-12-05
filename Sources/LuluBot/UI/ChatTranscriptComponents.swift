@@ -49,7 +49,7 @@ struct ReplyActionBar: View {
 
     @State private var copied = false
     private static let copiedFeedbackDuration: Duration = .seconds(1.5)
-    private static let iconBoxSize = ReplyActionBarStyle.iconBoxSize
+    private static let iconBoxSize = DS.Control.replyActionSize
 
     var body: some View {
         HStack(spacing: DS.Spacing.xs) {

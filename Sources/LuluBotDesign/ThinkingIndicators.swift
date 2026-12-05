@@ -57,8 +57,6 @@ public struct ThinkingStatusLine: View {
         self.startedAt = startedAt
     }
 
-    /// 行高
-    private static let height: CGFloat = 24 * DS.platformScale
 
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
@@ -77,7 +75,7 @@ public struct ThinkingStatusLine: View {
             }
             ElapsedTimerBadge(since: startedAt)
         }
-        .frame(height: Self.height, alignment: .leading)
+        .frame(height: DS.Layout.indicatorRowHeight, alignment: .leading)
         .animation(.easeInOut(duration: 0.2), value: label)
     }
 }
@@ -110,14 +108,12 @@ public struct MiniProgressPill: View {
         self.progress = progress
     }
 
-    /// 进度条宽度
-    private static let barWidth: CGFloat = 44 * DS.platformScale
 
     public var body: some View {
-        HStack(spacing: 5 * DS.platformScale) {
+        HStack(spacing: DS.Spacing.xs) {
             ProgressView(value: Double(progress), total: 100)
                 .progressViewStyle(.linear)
-                .frame(width: Self.barWidth)
+                .frame(width: DS.Layout.progressBarWidth)
                 .tint(BrandTheme.accent)
             Text("\(progress)%")
                 .font(.caption2.monospacedDigit())

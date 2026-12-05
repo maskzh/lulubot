@@ -35,12 +35,12 @@ struct LuluBotiOSApp: App {
     }
 }
 
-/// 系统字阶相对用户设置下调一档（默认 Large→Medium，正文 17→16pt），与 DS.platformScale 配套；
+/// 系统字阶相对用户设置下调一档（默认 Large→Medium，正文 17→16pt），与 ChatFontSize.platformScale 配套；
 /// 同时按下调后的正文字号算出对话字号缩放，消息正文也跟随用户的字号设置
 private struct OneStepSmallerType: ViewModifier {
     @Environment(\.dynamicTypeSize) private var size
 
-    /// 默认字号（Medium）下的系统正文字号，DS.platformScale 以它为基准
+    /// 默认字号（Medium）下的系统正文字号，平台倍率以它为基准
     private static let baseBodyPointSize: CGFloat = 16
 
     func body(content: Content) -> some View {

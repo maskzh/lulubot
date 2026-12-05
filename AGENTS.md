@@ -15,7 +15,7 @@
 | `LuluBotDesign` | `Sources/LuluBotDesign/` | Mac 与 iOS 共用的 SwiftUI 设计系统与聊天页：`BrandTheme` / `DS.*` 令牌、通用修饰符、头像（自定义图片经 `BotAvatarImages.load` 由各端注入）、状态徽标、`BreathingDot` / `ShimmerLabel` 思考态、`MarkdownView` / `MarkdownCache`（Mac 专属的内联图片经 `MarkdownImageRendering.render` 注入）；聊天页的行模型 `BotConversationModel`（任务 → 时间线 → 扁平行，后台预编译）与行渲染 `TranscriptRowBody`（时间分隔、Bot 间胶囊、引用、过程折叠、失败重试等），顶部 `BotSessionHeader`、用户气泡 `userBubbleSurface`、`ComposerSendButton`；群聊 `GroupAvatar` / `GroupSessionHeader` / `GroupReplyBubble` / `GroupTypingRow`；A2UI 交互卡片 `InlineA2UISurfaceCard`（依赖 a2ui 的 SwiftUI 渲染库）。依赖平台能力的行（带内联胶囊的用户消息、附件、悬停操作栏）由各端以 platformRow 提供 |
 | `lulubot-server` | `Sources/LuluBotServerMain/` | 常驻后台进程入口，托管 `BotEngine` 与 `EngineServer`；`--listen 地址:端口` 开启远程连接（Linux 部署见 `docs/deploy-linux.md`） |
 | `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` 只镜像引擎事件并转发操作，自身只持有草稿、上下文采集、窗口与通知等客户端状态）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、Mac 专属设计扩展（`DesignSystem.swift`）、对话与设置视图 |
-| `LuluBotiOS` | `Apps/iOS/` | iOS 26+ 原生 App（Xcode 工程，引用本仓库 SwiftPM 包）：只连接远程 server（`ws://地址:端口/v1`），Bot 列表（含新建 Bot）与服务器设置为 iOS 独立设计；聊天页与 Mac 共用 `LuluBotDesign` 的行模型、行渲染与外框组件，群聊气泡与 A2UI 交互卡片同样共用；iOS 只提供滚动容器、用户消息、附件与图片（经 `RemoteFiles` 下载后快速查看）、等待处理面板和输入框（可附照片 / 文件，先上传再发送）；尺寸按 `DS.platformScale`（16/13）与 Mac 同比，字阶相对用户设置下调一档，对话字号随系统字号缩放（`ChatFontSize.textScale`）；状态在 `MobileState`，镜像与连接复用 `LuluBotClient` |
+| `LuluBotiOS` | `Apps/iOS/` | iOS 26+ 原生 App（Xcode 工程，引用本仓库 SwiftPM 包）：只连接远程 server（`ws://地址:端口/v1`），Bot 列表（含新建 Bot）与服务器设置为 iOS 独立设计；聊天页与 Mac 共用 `LuluBotDesign` 的行模型、行渲染与外框组件，群聊气泡与 A2UI 交互卡片同样共用；iOS 只提供滚动容器、用户消息、附件与图片（经 `RemoteFiles` 下载后快速查看）、等待处理面板和输入框（可附照片 / 文件，先上传再发送）；尺寸经 DS 令牌按平台倍率（16/13）与 Mac 同比，字阶相对用户设置下调一档，对话字号随系统字号缩放（`ChatFontSize.textScale`）；状态在 `MobileState`，镜像与连接复用 `LuluBotClient` |
 | `lulubot-mcp` | `Sources/LuluBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server，是 server 的工具类客户端：`serve` 识别调用方后把 `tools/list`、`tools/call` 转给 server，`memory` 封装内置 `ai-memory`，`hook` 把钩子载荷上报给 server |
 | `lulubot` | `Sources/LuluBotCLI/` | 命令行客户端（`status` / `tasks` / `send`）；SwiftPM 产物名 `lulubot-cli`，打包为 `Contents/Helpers/lulubot`（避开大小写不敏感文件系统上的 `LuluBot`） |
 | `LuluBotCoreTests` / `LuluBotServerTests` / `LuluBotClientTests` | `Tests/` | Swift Testing 单元测试套件 |
@@ -27,6 +27,19 @@
 ## 2. 设计系统与 macOS 27 HIG 硬性红线
 
 所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBotDesign/`（`BrandTheme` / `DS.*`，Mac 与 iOS 共用一套规范）；`Sources/LuluBot/UI/DesignSystem.swift` 只放 Mac 专属部分（`WindowLayout`、`nsAccent` / `nsColor` 等 AppKit 桥接）。新增 UI 禁止散落魔法数字，两端都能用的组件放进 `LuluBotDesign`。
+
+**尺寸令牌与平台倍率（类似 Tailwind 的档位表）**：
+- 令牌一律按 Mac 点数书写，iOS 的平台倍率（`ChatFontSize.platformScale`，16/13）只在 `DesignTokens.swift` 的私有 `pt()` 里换算一次。组件（`LuluBotDesign`、`Sources/LuluBot/UI`、`Apps/iOS`）**禁止**引用 `platformScale`，也不写 `数字 * 倍率`。`DesignTokenUsageTests` 会扫描源码拦截违规。
+- 组件只引用具名令牌：
+  - 间距用 `DS.Spacing`（2/4/6/8/10/12/16/20）；
+  - 圆角用 `DS.Radius`；
+  - 头像用 `DS.Avatar`（16/20/24/28）；
+  - 卡片、角标等需要精确字号的地方用 `DS.FontSize`（11/11.5/12.5/13/14/16），其余用系统语义字号；
+  - 行距用 `DS.Typography.lineSpacing` / `codeLineSpacing`；
+  - 气泡用 `DS.Bubble`；
+  - 控件尺寸用 `DS.Control`；
+  - 内容宽高上限与少量专用尺寸用 `DS.Layout`。
+- 不在档位上的数值就近取档（如 3→2、5→4），确实需要新尺寸时先在 `DesignTokens.swift` 加具名令牌，再在组件里引用。组件内部可以起别名（如 `A2UIMetrics`），但取值必须来自 DS。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
    - 品牌色只通过 `BrandTheme` 的语义令牌使用，界面里不直接写颜色值；浅色变体用系统分级样式从 `accent` 派生（`quaternary` / `secondary`，与系统带色控件同一算法），不写死不透明度：

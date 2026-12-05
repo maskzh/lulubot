@@ -63,7 +63,7 @@ public struct GroupSessionHeader: View {
         self.busyCount = busyCount
     }
 
-    private static let avatarSize: CGFloat = 24 * DS.platformScale
+    private static let avatarSize: CGFloat = DS.Avatar.md
 
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
@@ -99,14 +99,10 @@ public struct GroupTypingRow: View {
     }
 
     private static var avatarSize: CGFloat { GroupBubbleStyle.avatarSize }
-    /// 圆点直径
-    private static let dotSize: CGFloat = 7 * DS.platformScale
     /// 一次完整呼吸的时长（秒）
     private static let period: TimeInterval = 1.2
     /// 相邻圆点的相位差（秒）
     private static let phaseStep: TimeInterval = 0.2
-    /// 气泡内边距
-    private static let bubblePadding = EdgeInsets(top: 10 * DS.platformScale, leading: 14 * DS.platformScale, bottom: 10 * DS.platformScale, trailing: 14 * DS.platformScale)
 
     public var body: some View {
         HStack(alignment: .bottom, spacing: GroupBubbleStyle.avatarSpacing) {
@@ -120,10 +116,11 @@ public struct GroupTypingRow: View {
                         minScale: 0.7,
                         phaseOffset: Self.period - Double(index) * Self.phaseStep
                     )
-                    .frame(width: Self.dotSize, height: Self.dotSize)
+                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
                 }
             }
-            .padding(Self.bubblePadding)
+            .padding(.horizontal, DS.Bubble.horizontalPadding)
+                .padding(.vertical, DS.Bubble.verticalPadding)
             .background(GroupBubbleStyle.fill, in: Capsule())
             Spacer(minLength: 0)
         }
@@ -144,10 +141,6 @@ public struct GroupReplyBubble<Content: View>: View {
         self.content = content()
     }
 
-    /// 气泡右侧最小留白，与用户气泡的左侧留白对称
-    private static var trailingInset: CGFloat { 80 * DS.platformScale }
-    /// 气泡内边距
-    private static var bubblePadding: EdgeInsets { EdgeInsets(top: 9 * DS.platformScale, leading: 14 * DS.platformScale, bottom: 9 * DS.platformScale, trailing: 14 * DS.platformScale) }
 
     public var body: some View {
         HStack(alignment: .bottom, spacing: GroupBubbleStyle.avatarSpacing) {
@@ -160,10 +153,11 @@ public struct GroupReplyBubble<Content: View>: View {
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
                     content
                 }
-                .padding(Self.bubblePadding)
+                .padding(.horizontal, DS.Bubble.horizontalPadding)
+                .padding(.vertical, DS.Bubble.verticalPadding)
                 .background(GroupBubbleStyle.fill, in: RoundedRectangle(cornerRadius: DS.Radius.bubble, style: .continuous))
             }
-            Spacer(minLength: Self.trailingInset)
+            Spacer(minLength: DS.Bubble.sideInset)
         }
     }
 }
@@ -173,7 +167,7 @@ public enum GroupBubbleStyle {
     /// 气泡底色
     public static let fill = AnyShapeStyle(.quaternary.opacity(0.6))
     /// 头像直径
-    public static let avatarSize: CGFloat = 28 * DS.platformScale
+    public static let avatarSize: CGFloat = DS.Avatar.lg
     /// 头像与气泡的间距
     public static let avatarSpacing: CGFloat = DS.Spacing.sm
     /// 气泡（及其下方操作栏）相对行首的缩进：头像 + 间距

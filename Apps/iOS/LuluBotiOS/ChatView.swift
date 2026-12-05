@@ -29,10 +29,6 @@ struct ChatView: View {
 
     /// 对话正文字号：取与 Mac 默认相同的档位（字号设置只在 Mac 上提供）
     static let chatFontSize: ChatFontSize = .medium
-    /// 输入框文字左边距（与 Mac 输入框 14pt 同比）
-    private static let composerTextLeading: CGFloat = 14 * DS.platformScale
-    /// 输入框各元素间距（与 Mac 输入框 6pt 同比）
-    private static let composerSpacing: CGFloat = 6 * DS.platformScale
     /// 距底部多少以内算停在底部
     private static let nearBottomThreshold: CGFloat = 80
     /// 消息流底部锚点
@@ -285,7 +281,7 @@ struct ChatView: View {
         case .replyAttachments(_, let items, _, _):
             RemoteAttachmentList(items: items)
         case .replyActions:
-            Color.clear.frame(height: ReplyActionBarStyle.iconBoxSize)
+            Color.clear.frame(height: DS.Control.replyActionSize)
         case .a2uiSurface(let surfaceId):
             if let surface = mirror.surface(id: surfaceId) {
                 InlineA2UISurfaceCard(surface: surface) { name, context, data in
@@ -317,14 +313,14 @@ struct ChatView: View {
             if !attachments.isEmpty {
                 attachmentChips
             }
-            HStack(alignment: .bottom, spacing: Self.composerSpacing) {
+            HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
                 addMenu
-                HStack(alignment: .bottom, spacing: Self.composerSpacing) {
+                HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
                     TextField(L("发消息给 \(target.name)", "Message \(target.name)"), text: $draft, axis: .vertical)
                         .lineLimit(1...6)
                         .padding(.vertical, DS.Control.composerButtonInset)
                         .frame(minHeight: DS.Control.capsuleHeight)
-                        .padding(.leading, Self.composerTextLeading)
+                        .padding(.leading, DS.Control.composerTextInset)
                     ComposerSendButton(canSubmit: hasContent && !isSending, canStop: pending != nil) {
                         send(to: target)
                     } onStop: {
@@ -466,7 +462,7 @@ private struct UserMessageBubble: View {
         .contextMenu {
             Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
         }
-        .padding(.leading, UserBubbleStyle.leadingInset)
+        .padding(.leading, DS.Bubble.sideInset)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }

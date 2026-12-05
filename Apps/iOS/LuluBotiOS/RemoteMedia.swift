@@ -39,13 +39,6 @@ struct RemoteImageView: View {
     let url: URL
     let alt: String
 
-    /// 图片最大显示宽度（与 Mac 同比）
-    private static let maxWidth: CGFloat = 360 * DS.platformScale
-    /// 图片最大显示高度（与 Mac 同比）
-    private static let maxHeight: CGFloat = 260 * DS.platformScale
-    /// 占位高度
-    private static let placeholderHeight: CGFloat = 120 * DS.platformScale
-
     @State private var previewURL: URL?
 
     var body: some View {
@@ -61,8 +54,8 @@ struct RemoteImageView: View {
             } else {
                 RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                     .fill(.fill.tertiary)
-                    .frame(maxWidth: Self.maxWidth)
-                    .frame(height: Self.placeholderHeight)
+                    .frame(maxWidth: DS.Layout.imageMaxWidth)
+                    .frame(height: DS.Layout.imagePlaceholderHeight)
                     .overlay {
                         Label(alt.isEmpty ? url.lastPathComponent : alt, systemImage: "photo")
                             .font(.subheadline)
@@ -75,14 +68,8 @@ struct RemoteImageView: View {
         .quickLookPreview($previewURL)
     }
 
-    /// 与 Mac 同一规则（小图不放大、大图等比收进上限），尺寸按平台倍率同比
     private func displaySize(of image: UIImage) -> CGSize {
-        let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
-        return ImagePixelSize.fitSize(
-            pixelSize: CGSize(width: pixels.width * DS.platformScale, height: pixels.height * DS.platformScale),
-            maxWidth: Self.maxWidth,
-            maxHeight: Self.maxHeight
-        )
+        DS.Layout.imageDisplaySize(pixelSize: CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale))
     }
 }
 

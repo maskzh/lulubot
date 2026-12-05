@@ -56,21 +56,15 @@ public struct BotMessagePill: View {
     }
 
     /// 胶囊内发送方头像直径
-    private static let avatarSize: CGFloat = 16 * DS.platformScale
+    private static let avatarSize: CGFloat = DS.Avatar.xs
     /// 浮层内发送方头像直径
-    private static let detailAvatarSize: CGFloat = 22 * DS.platformScale
+    private static let detailAvatarSize: CGFloat = DS.Avatar.sm
     /// 胶囊正文（.subheadline）的大写字母高度，用于头像与文字垂直居中
     #if canImport(AppKit)
     private static let textCapHeight = NSFont.preferredFont(forTextStyle: .subheadline).capHeight
     #else
     private static let textCapHeight = UIFont.preferredFont(forTextStyle: .subheadline).capHeight
     #endif
-    /// 胶囊最大宽度，避免长消息铺满整行
-    private static let maxWidth: CGFloat = 480 * DS.platformScale
-    /// 全文浮层宽度
-    private static let detailWidth: CGFloat = 360 * DS.platformScale
-    /// 全文浮层正文最大高度，超出滚动
-    private static let detailMaxTextHeight: CGFloat = 320 * DS.platformScale
 
     private var senderName: String { sender?.name ?? L("已删除的 Bot", "Deleted Bot") }
     private var verb: String { isReply ? L("回复", "replied") : L("请求", "requested") }
@@ -88,10 +82,10 @@ public struct BotMessagePill: View {
             }
             .font(.subheadline)
             .padding(.horizontal, DS.Spacing.lg)
-            .padding(.vertical, 5 * DS.platformScale)
+            .padding(.vertical, DS.Spacing.xs)
             .background(.fill.tertiary, in: Capsule())
             .hoverRow(in: Capsule())
-            .frame(maxWidth: Self.maxWidth)
+            .frame(maxWidth: DS.Layout.capsuleMaxWidth)
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
@@ -126,11 +120,11 @@ public struct BotMessagePill: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: Self.detailMaxTextHeight)
+            .frame(maxHeight: DS.Layout.popoverMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(DS.Spacing.lg)
-        .frame(width: Self.detailWidth)
+        .frame(width: DS.Layout.popoverWidth)
     }
 }
 
@@ -222,7 +216,7 @@ public struct TaskProcessDisclosure: View {
     }
 
     /// 折叠箭头占位宽度，展开后的竖线对齐到箭头中心
-    private static let chevronWidth: CGFloat = 10 * DS.platformScale
+    private static let chevronWidth: CGFloat = DS.Spacing.lg
     /// 步骤列表左侧竖线宽度
     private static let ruleWidth: CGFloat = 1
 
@@ -312,10 +306,6 @@ public struct SystemMessageRow: View {
         self.date = date
     }
 
-    /// 胶囊最大宽度，避免长文案铺满整行
-    private static let maxWidth: CGFloat = 480 * DS.platformScale
-    /// 胶囊垂直内边距
-    private static let verticalPadding: CGFloat = 4 * DS.platformScale
 
     public var body: some View {
         let timeStr = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale))
@@ -329,13 +319,13 @@ public struct SystemMessageRow: View {
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, DS.Spacing.md)
-        .padding(.vertical, Self.verticalPadding)
+        .padding(.vertical, DS.Spacing.xs)
         .background(.fill.quaternary, in: Capsule())
         .overlay {
             Capsule()
                 .strokeBorder(DS.Stroke.subtleBorder, lineWidth: DS.Stroke.hairline)
         }
-        .frame(maxWidth: Self.maxWidth)
+        .frame(maxWidth: DS.Layout.capsuleMaxWidth)
         .frame(maxWidth: .infinity)
         .help(timeStr)
         .accessibilityElement(children: .combine)

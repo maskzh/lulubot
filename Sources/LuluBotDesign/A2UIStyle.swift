@@ -6,75 +6,75 @@ import LuluBotCore
 import OrderedJSON
 import SwiftUI
 
-// MARK: - A2UI 卡片排版与尺寸常量（Mac 与 iOS 共用，iOS 按 DS.platformScale 同比放大）
+// MARK: - A2UI 卡片排版与尺寸常量（Mac 与 iOS 共用，取值来自 DS 令牌）
 
 /// A2UI 卡片的统一视觉度量（严格对齐 LuluBot 暖棕极简风格与信息层级）
 enum A2UIMetrics {
     /// 卡片 Header 主标题字号（始终大于正文，确保视觉头重脚轻消除）
-    static let headerTitleSize: CGFloat = 14 * DS.platformScale
+    static let headerTitleSize: CGFloat = DS.FontSize.lg
     /// 卡片 Header 副标题字号
-    static let headerSubtitleSize: CGFloat = 11.5 * DS.platformScale
+    static let headerSubtitleSize: CGFloat = DS.FontSize.sm
     /// 卡片 Header 与 Body 之间的极淡分割线颜色
     static let headerDividerColor: Color = .primary.opacity(0.07)
     /// 卡片内联最小宽度（确保短卡片紧凑且标题与角标不拥挤）
-    static let inlineCardMinWidth: CGFloat = 260 * DS.platformScale
+    static let inlineCardMinWidth: CGFloat = DS.Layout.cardMinWidth
     /// 卡片内联最大宽度（长文本与表单优雅延展至上限，告别右侧大面积留白）
-    static let inlineCardMaxWidth: CGFloat = 460 * DS.platformScale
+    static let inlineCardMaxWidth: CGFloat = DS.Layout.cardMaxWidth
     /// 内联卡片连续圆角（对齐 macOS 26/27 Liquid Glass 大圆角）
     static let inlineCardCornerRadius: CGFloat = DS.Radius.popover
     /// 内联卡片水平内边距
-    static let inlineCardPaddingH: CGFloat = 15 * DS.platformScale
+    static let inlineCardPaddingH: CGFloat = DS.Spacing.xxl
     /// 内联卡片垂直内边距
-    static let inlineCardPaddingV: CGFloat = 13 * DS.platformScale
+    static let inlineCardPaddingV: CGFloat = DS.Spacing.xl
 
     /// 正文字号（舒适桌面阅读）
-    static let bodyFontSize: CGFloat = 13 * DS.platformScale
+    static let bodyFontSize: CGFloat = DS.FontSize.base
     /// 正文行距
-    static let bodyLineSpacing: CGFloat = 3 * DS.platformScale
+    static let bodyLineSpacing: CGFloat = DS.Typography.lineSpacing
     /// 正文前景色不透明度（避免纯黑刺眼，与主标题拉开权重）
     static let bodyForegroundOpacity: Double = 0.88
     /// 辅助说明 / caption 字号
-    static let captionFontSize: CGFloat = 11.5 * DS.platformScale
+    static let captionFontSize: CGFloat = DS.FontSize.sm
     /// 表单字段 label 字号
-    static let fieldLabelFontSize: CGFloat = 11.5 * DS.platformScale
+    static let fieldLabelFontSize: CGFloat = DS.FontSize.sm
     /// 表单 label 与下方控件的紧贴间距
-    static let fieldLabelSpacing: CGFloat = 5 * DS.platformScale
+    static let fieldLabelSpacing: CGFloat = DS.Spacing.xs
     /// h1 标题字号
-    static let h1FontSize: CGFloat = 16 * DS.platformScale
+    static let h1FontSize: CGFloat = DS.FontSize.xl
     /// h2 标题字号
-    static let h2FontSize: CGFloat = 14.5 * DS.platformScale
+    static let h2FontSize: CGFloat = DS.FontSize.lg
     /// h3 标题字号
-    static let h3FontSize: CGFloat = 13.5 * DS.platformScale
+    static let h3FontSize: CGFloat = DS.FontSize.base
     /// h4 标题字号
-    static let h4FontSize: CGFloat = 13 * DS.platformScale
+    static let h4FontSize: CGFloat = DS.FontSize.base
     /// h5 标题字号
-    static let h5FontSize: CGFloat = 12.5 * DS.platformScale
+    static let h5FontSize: CGFloat = DS.FontSize.md
 
     /// 紧凑桌面按钮字号
-    static let buttonFontSize: CGFloat = 12.5 * DS.platformScale
+    static let buttonFontSize: CGFloat = DS.FontSize.md
 
     /// 单层通透输入框连续圆角
     static let textFieldCornerRadius: CGFloat = DS.Radius.md
     /// 单层输入框水平内边距
-    static let textFieldPaddingH: CGFloat = 10 * DS.platformScale
+    static let textFieldPaddingH: CGFloat = DS.Spacing.lg
     /// 单层输入框垂直内边距
-    static let textFieldPaddingV: CGFloat = 6 * DS.platformScale
+    static let textFieldPaddingV: CGFloat = DS.Spacing.sm
 
     /// ChoicePicker 选项行间距
-    static let choiceRowSpacing: CGFloat = 5 * DS.platformScale
+    static let choiceRowSpacing: CGFloat = DS.Spacing.xs
     /// ChoicePicker / CheckBox 单选与复选图标尺寸
-    static let choiceIconSize: CGFloat = 14 * DS.platformScale
+    static let choiceIconSize: CGFloat = DS.FontSize.lg
     /// ChoicePicker 选项图标与文案间距
-    static let choiceIconTextSpacing: CGFloat = 8 * DS.platformScale
+    static let choiceIconTextSpacing: CGFloat = DS.Spacing.md
     /// ChoicePicker 选项行垂直内边距
-    static let choiceRowPaddingV: CGFloat = 4 * DS.platformScale
+    static let choiceRowPaddingV: CGFloat = DS.Spacing.xs
     /// ChoicePicker 选项行水平内边距（配合胶囊悬停底视觉柔和）
-    static let choiceRowPaddingH: CGFloat = 8 * DS.platformScale
+    static let choiceRowPaddingH: CGFloat = DS.Spacing.md
 
     /// Column 默认子项纵向间距（区分不同控件组）
-    static let columnSpacing: CGFloat = 10 * DS.platformScale
+    static let columnSpacing: CGFloat = DS.Spacing.lg
     /// 操作按钮行与上方表单/正文区的额外间距（加上默认 10pt 共 12pt）
-    static let actionRowExtraTopSpacing: CGFloat = 2 * DS.platformScale
+    static let actionRowExtraTopSpacing: CGFloat = DS.Spacing.xxs
 }
 
 // MARK: - 按钮内文本环境标记
@@ -587,14 +587,14 @@ private struct LuluA2UIChoicePicker: View {
                 let searchShape = RoundedRectangle(cornerRadius: A2UIMetrics.textFieldCornerRadius, style: .continuous)
                 HStack(spacing: DS.Spacing.sm) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12 * DS.platformScale))
+                        .font(.system(size: DS.FontSize.md))
                         .foregroundStyle(.secondary)
                     TextField(L("搜索选项", "Search options"), text: $filterText)
                         .textFieldStyle(.plain)
                         .font(.system(size: A2UIMetrics.bodyFontSize))
                 }
                 .padding(.horizontal, A2UIMetrics.textFieldPaddingH)
-                .padding(.vertical, 5 * DS.platformScale)
+                .padding(.vertical, DS.Spacing.xs)
                 .background(
                     Color.primary.opacity(0.06),
                     in: searchShape
@@ -671,8 +671,8 @@ private struct LuluA2UIChoicePicker: View {
                 Button(action: { toggleSelection(option.value) }) {
                     Text(option.label)
                         .font(.system(size: A2UIMetrics.buttonFontSize, weight: isSelected ? .medium : .regular))
-                        .padding(.horizontal, 10 * DS.platformScale)
-                        .padding(.vertical, 5 * DS.platformScale)
+                        .padding(.horizontal, DS.Spacing.lg)
+                        .padding(.vertical, DS.Spacing.xs)
                         .background(
                             isSelected
                                 ? BrandTheme.accent
@@ -721,8 +721,8 @@ private struct ChoiceOptionAccessibility: ViewModifier {
 
 /// Chips 流式换行布局
 private struct CompactFlowLayout: Layout {
-    var spacing: CGFloat = 6 * DS.platformScale
-    var lineSpacing: CGFloat = 6 * DS.platformScale
+    var spacing: CGFloat = DS.Spacing.sm
+    var lineSpacing: CGFloat = DS.Spacing.sm
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         compute(maxWidth: proposal.width ?? .infinity, subviews: subviews).size
@@ -789,7 +789,7 @@ private struct LuluA2UICheckBox: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.vertical, 2 * DS.platformScale)
+                .padding(.vertical, DS.Spacing.xxs)
                 .contentShape(rowShape)
             }
             .buttonStyle(.plain)
@@ -924,7 +924,7 @@ private struct LuluA2UIDivider: View {
             Rectangle()
                 .fill(A2UIMetrics.headerDividerColor)
                 .frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)
-                .padding(.vertical, 2 * DS.platformScale)
+                .padding(.vertical, DS.Spacing.xxs)
         }
     }
 }

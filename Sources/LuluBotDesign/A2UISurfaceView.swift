@@ -164,15 +164,15 @@ public struct InlineA2UISurfaceCard: View {
     @Environment(\.colorScheme) private var colorScheme
 
     /// Header 与分割线及正文区的纵向间距
-    private static let sectionSpacing: CGFloat = 10 * DS.platformScale
+    private static let sectionSpacing: CGFloat = DS.Spacing.lg
     /// 状态角标字号
-    private static let badgeFontSize: CGFloat = 11 * DS.platformScale
+    private static let badgeFontSize: CGFloat = DS.FontSize.xs
     /// 状态角标图标字号
-    private static let badgeIconSize: CGFloat = 10 * DS.platformScale
+    private static let badgeIconSize: CGFloat = DS.FontSize.xs
     /// 右上角紧凑关闭按钮热区直径
-    private static let dismissButtonSize: CGFloat = 22 * DS.platformScale
+    private static let dismissButtonSize: CGFloat = DS.Control.smallIconButtonSize
     /// 右上角关闭图标字号
-    private static let dismissIconFontSize: CGFloat = 10.5 * DS.platformScale
+    private static let dismissIconFontSize: CGFloat = DS.FontSize.xs
     /// 原地更新判定阈值（秒），避免创建与更新同秒误判
     private static let updatedBadgeThreshold: TimeInterval = 1
 
@@ -257,8 +257,8 @@ public struct InlineA2UISurfaceCard: View {
                         .font(.system(size: Self.badgeFontSize, weight: .medium))
                 }
                 .foregroundStyle(badge.color)
-                .padding(.horizontal, 8 * DS.platformScale)
-                .padding(.vertical, 3 * DS.platformScale)
+                .padding(.horizontal, DS.Spacing.md)
+                .padding(.vertical, DS.Spacing.xxs)
                 .background(badge.background, in: Capsule())
                 .overlay {
                     Capsule().strokeBorder(badge.borderColor, lineWidth: DS.Stroke.thin)

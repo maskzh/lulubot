@@ -117,7 +117,7 @@ struct UserMessageView: View, Equatable {
                 // 无论当前是否处于折叠/预览截断态，拷贝始终输出完整原文
                 Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
             }
-            .padding(.leading, UserBubbleStyle.leadingInset)
+            .padding(.leading, DS.Bubble.sideInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
