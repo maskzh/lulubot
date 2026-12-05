@@ -331,6 +331,7 @@ private struct InlineCardSectionLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard !subviews.isEmpty else { return .zero }
+        // 先按不限宽量出内容的自然宽度（含操作区的 Column 只在定宽后才撑满），再收进上限
         let availableMax = min(proposal.width ?? maxWidth, maxWidth)
         let effectiveMin = min(minWidth, availableMax)
 
@@ -339,7 +340,7 @@ private struct InlineCardSectionLayout: Layout {
             let divider = subviews[1]
             let content = subviews[2]
 
-            let contentIdeal = content.sizeThatFits(ProposedViewSize(width: availableMax, height: nil))
+            let contentIdeal = content.sizeThatFits(.unspecified)
             let headerIdeal = header.sizeThatFits(.unspecified)
             let fittedWidth = min(
                 availableMax,
@@ -355,7 +356,7 @@ private struct InlineCardSectionLayout: Layout {
         }
 
         let content = subviews[0]
-        let contentIdeal = content.sizeThatFits(ProposedViewSize(width: availableMax, height: nil))
+        let contentIdeal = content.sizeThatFits(.unspecified)
         let fittedWidth = min(availableMax, max(effectiveMin, contentIdeal.width))
         let contentSize = content.sizeThatFits(ProposedViewSize(width: fittedWidth, height: nil))
         return CGSize(width: fittedWidth, height: contentSize.height)
