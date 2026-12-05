@@ -86,7 +86,7 @@ public enum DS {
         /// 群聊气泡旁的发言者
         public static let lg: CGFloat = pt(28)
         /// iOS 会话列表
-        public static let xl: CGFloat = pt(40)
+        public static let xl: CGFloat = pt(44)
     }
 
     /// 固定点数字号阶梯：仅用于需要精确字号的紧凑元素（卡片、角标），其余一律用系统语义字号
