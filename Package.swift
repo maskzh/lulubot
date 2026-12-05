@@ -5,7 +5,7 @@ let package = Package(
     name: "LuluBot",
     platforms: [
         .macOS(.v26),
-        .iOS("27.0")
+        .iOS(.v26)
     ],
     products: [
         .library(
