@@ -10,6 +10,8 @@
 	<string>LuluBot</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.maskzh.LuluBot</string>
 	<key>CFBundleInfoDictionaryVersion</key>

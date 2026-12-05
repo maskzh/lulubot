@@ -1,10 +1,13 @@
 // 绘制鹿鹿应用图标（1024×1024）：焦糖底上的白色像素鹿鹿与奶白斑点，图形定义与 App 共用 FawnFacePainter。
 // 默认按 macOS 图标网格（圆角方形 + 阴影）；带 --ios 时铺满整张画布、不留透明边与阴影（圆角由系统裁切，透明处会被填成黑色）。
+// 带 --layer 时只画斑点与鹿鹿、底透明，作暗色图标的前景层：暗色模式下由系统垫上与 Apple 自家图标一致的黑底。
 // 由 scripts/make-app-icon.sh 与 Sources/LuluBot/UI/FawnFacePainter.swift 一起编译运行
 import AppKit
 
 /// 是否生成 iOS 图标
-let isIOS = CommandLine.arguments.contains("--ios")
+let isIOS = CommandLine.arguments.contains("--ios") || CommandLine.arguments.contains("--layer")
+/// 是否只生成透明底的前景层（布局同 iOS 铺满）
+let isLayer = CommandLine.arguments.contains("--layer")
 /// 画布边长
 let canvas: CGFloat = 1024
 /// 图标本体：macOS 图标网格 824×824，四周留 100；iOS 铺满
@@ -25,7 +28,7 @@ let spots: [(x: Int, y: Int, large: Bool)] = [
     (16, -9, false), (37, -9, false), (2, -9, false), (49, -9, false),
 ]
 
-let output = CommandLine.arguments.dropFirst().first { $0 != "--ios" } ?? "AppBundle/AppIcon.png"
+let output = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") } ?? "AppBundle/AppIcon.png"
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 guard let ctx = CGContext(
     data: nil, width: Int(canvas), height: Int(canvas), bitsPerComponent: 8, bytesPerRow: 0,
@@ -39,9 +42,11 @@ ctx.scaleBy(x: 1, y: -1)
 let bodyPath = CGPath(roundedRect: body, cornerWidth: bodyRadius, cornerHeight: bodyRadius, transform: nil)
 ctx.saveGState()
 if !isIOS { ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gray: 0, alpha: 0.28)) }
-ctx.addPath(bodyPath)
-ctx.setFillColor(FawnFacePainter.fur)
-ctx.fillPath()
+if !isLayer {
+    ctx.addPath(bodyPath)
+    ctx.setFillColor(FawnFacePainter.fur)
+    ctx.fillPath()
+}
 ctx.restoreGState()
 ctx.saveGState()
 ctx.addPath(bodyPath)

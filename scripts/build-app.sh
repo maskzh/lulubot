@@ -30,9 +30,10 @@ cp "${ROOT_DIR}/AppBundle/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIco
 cp -R "${ROOT_DIR}/AppBundle/Localization/zh-Hans.lproj" "${APP_BUNDLE}/Contents/Resources/"
 cp -R "${ROOT_DIR}/AppBundle/Localization/en.lproj" "${APP_BUNDLE}/Contents/Resources/"
 # App 强调色（Info.plist 的 NSAccentColorName）：系统强调色为「多色」时，焦点环、开关、默认按钮等系统绘制的控件统一用品牌色，
-# 否则开启键盘导航后到处是系统蓝色聚焦环。需要 Xcode 的 actool
-xcrun actool "${ROOT_DIR}/AppBundle/Assets.xcassets" --compile "${APP_BUNDLE}/Contents/Resources" \
-  --platform macosx --minimum-deployment-target 26.0 --output-format human-readable-text \
+# 否则开启键盘导航后到处是系统蓝色聚焦环。需要 Xcode 的 actool。
+# 同时编译 AppIcon.icon（Info.plist 的 CFBundleIconName）：暗色模式下系统换成黑底图标；上面的 AppIcon.icns 留给旧系统
+xcrun actool "${ROOT_DIR}/AppBundle/Assets.xcassets" "${ROOT_DIR}/AppBundle/AppIcon.icon" --compile "${APP_BUNDLE}/Contents/Resources" \
+  --app-icon AppIcon --platform macosx --minimum-deployment-target 26.0 --output-format human-readable-text \
   --output-partial-info-plist "$(mktemp)" > /dev/null
 
 # 内置 herdr-core：保留 Herdr 官方签名，许可证随包附带
