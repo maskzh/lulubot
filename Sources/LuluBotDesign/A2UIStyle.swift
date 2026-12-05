@@ -306,7 +306,7 @@ private struct LuluA2UIButton: View {
 
     var body: some View {
         styledButton
-            .controlSize(.large)
+            .controlSize(.regular)
             .disabled(isDisabled)
             .accessibilityIdentifier("a2ui-\(node.id)")
             .transformPreference(A2UIAccessibleTextKey.self) { text in
