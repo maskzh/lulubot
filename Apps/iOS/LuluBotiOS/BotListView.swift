@@ -86,7 +86,14 @@ struct BotListView: View {
                     Menu {
                         Section(L("新建 Bot", "New Bot")) {
                             ForEach(creatableAgents) { agent in
-                                Button(agent.name) { create(agent: agent) }
+                                Button { create(agent: agent) } label: {
+                                    Label {
+                                        Text(agent.name)
+                                    } icon: {
+                                        // 菜单默认把图标染成单色，品牌图标保留原色
+                                        Image(AgentBrandIcon.imageName(for: agent)).renderingMode(.original)
+                                    }
+                                }
                             }
                         }
                         if mirror.bots.count >= BotGroup.minMembers {

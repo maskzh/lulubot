@@ -193,8 +193,18 @@ struct ChatView: View {
                 .id(Self.thinkingRowId)
             }
         case .bot(let bot):
+            // 与 Mac 一致：思考态下方挂正在运行的子 Agent；没有进行中任务时子 Agent 仍在跑也照常显示
+            let subagents = mirror.subagents(for: bot)
             if let startedAt = model.pendingStartDate {
-                thinkingRow(bot, startedAt: startedAt)
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    thinkingRow(bot, startedAt: startedAt)
+                    subagentPanel(subagents)
+                }
+                .padding(.bottom, DS.Spacing.section)
+                .id(Self.thinkingRowId)
+            } else if !subagents.isEmpty {
+                subagentPanel(subagents)
+                    .padding(.bottom, DS.Spacing.section)
                     .id(Self.thinkingRowId)
             }
         }
@@ -303,7 +313,14 @@ struct ChatView: View {
         let label = status.thinkingLabel(agentName: mirror.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
         return ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, DS.Spacing.section)
+    }
+
+    private func subagentPanel(_ subagents: [SubagentTerminalInfo]) -> some View {
+        SubagentActivityPanel(
+            subagents: subagents,
+            agent: { mirror.agent(for: $0) },
+            onStop: { session.perform(.stopSubagent(name: $0.name)) }
+        ) { _ in EmptyView() }
     }
 
     // MARK: - 输入框

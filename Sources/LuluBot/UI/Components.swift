@@ -4,9 +4,6 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-// Agent 品牌图标来自 LobeHub Icons（MIT License）：https://github.com/lobehub/lobe-icons
-// 使用 claudecode-color / antigravity-color 彩色 SVG 与 codex 单色 SVG 转出的矢量 PDF。
-
 /// 缓存本地头像图片，避免视图刷新时反复读盘解码
 @MainActor
 enum AvatarImageCache {
@@ -22,67 +19,6 @@ enum AvatarImageCache {
         guard let loaded = NSImage(contentsOfFile: local) else { return nil }
         cache[path] = loaded
         return loaded
-    }
-}
-
-
-/// 外部 Agent 品牌图标（LobeHub Icons 官方矢量标识）
-struct AgentBrandIcon: View {
-    let agent: ExternalAgent
-    var size: CGFloat = 22
-
-    var body: some View {
-        switch brandKind {
-        case .claude:
-            Image("AgentClaudeCode")
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-                .frame(width: size, height: size)
-
-        case .codex:
-            // 单色云朵按模板图渲染，深色模式自动取主色（白），浅色模式取黑
-            Image("AgentCodex")
-                .renderingMode(.template)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-                .frame(width: size, height: size)
-                .foregroundStyle(.primary)
-
-        case .antigravity:
-            Image("AgentAntigravity")
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-                .frame(width: size, height: size)
-
-        case .generic:
-            ZStack {
-                Circle()
-                    .fill(BrandTheme.accent.opacity(0.16))
-                Image(systemName: "terminal")
-                    .font(.system(size: size * 0.46, weight: .semibold))
-                    .foregroundStyle(BrandTheme.accent)
-            }
-            .frame(width: size, height: size)
-        }
-    }
-
-    private enum BrandKind {
-        case claude, codex, antigravity, generic
-    }
-
-    private var brandKind: BrandKind {
-        let key = "\(agent.id) \(agent.name)".lowercased()
-        if key.contains("claude") { return .claude }
-        if key.contains("codex") || key.contains("openai") { return .codex }
-        if key.contains("agy") || key.contains("antigravity") { return .antigravity }
-        switch agent.integration {
-        case .claudeCode: return .claude
-        case .codex: return .codex
-        case .agy: return .antigravity
-        }
     }
 }
 

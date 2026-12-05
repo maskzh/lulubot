@@ -524,7 +524,7 @@ private struct ChatTranscriptBody: View {
                         .id("__thinking__")
                     } else if let bot = target.bot, !state.subagents(for: bot).isEmpty {
                         rowContainer {
-                            SubagentActivityPanel(state: state, bot: bot)
+                            SubagentPanel(state: state, bot: bot)
                                 .padding(.bottom, DS.Spacing.section)
                         }
                         .id("__subagents__")
