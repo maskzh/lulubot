@@ -76,7 +76,7 @@ struct BotListView: View {
                             }
                         }
                     } label: {
-                        Label(L("新建 Bot", "New Bot"), systemImage: "square.and.pencil")
+                        Label(L("新建 Bot", "New Bot"), systemImage: "plus")
                     }
                     .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
                 }
@@ -188,7 +188,7 @@ struct BotListView: View {
     }
 }
 
-/// 会话列表的一行（同「信息」App）：头像、名称与右上角时间，下方两行预览
+/// 会话列表的一行（同「信息」App）：头像、名称与右上角时间，下方一行预览
 private struct ConversationRow<Avatar: View>: View {
     let title: String
     let subtitle: String
@@ -216,7 +216,7 @@ private struct ConversationRow<Avatar: View>: View {
                 Text(subtitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: true)
+                    .lineLimit(1)
             }
         }
         .padding(.vertical, DS.Spacing.xxs)
