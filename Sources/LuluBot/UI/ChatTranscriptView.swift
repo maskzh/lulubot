@@ -404,23 +404,7 @@ private struct ChatTranscriptBody: View {
                 List {
                     if model.hiddenCount > 0 {
                         rowContainer(topPadding: DS.Spacing.md) {
-                            Button {
-                                model.loadMore()
-                            } label: {
-                                Label(
-                                    L("加载更早的 \(model.hiddenCount) 条消息", "Load \(model.hiddenCount) earlier messages"),
-                                    systemImage: "clock.arrow.circlepath"
-                                )
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, DS.Spacing.xl)
-                                .padding(.vertical, 5)
-                                .background(.fill.tertiary, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .hoverRow(in: Capsule())
-                            .frame(maxWidth: .infinity)
-                            .padding(.bottom, 14)
+                            LoadEarlierButton(hiddenCount: model.hiddenCount) { model.loadMore() }
                         }
                         .id("__load_more__")
                     }
@@ -839,22 +823,11 @@ private struct FlatTranscriptRowView: View, Equatable {
         case .groupReply(_, _, let blocks, let fallbackText, let attachments, let imagePixelSizes, let fileSubtitles):
             if let senderBot {
                 GroupReplyBubble(bot: senderBot) {
-                    if blocks.isEmpty {
-                        Text(fallbackText)
-                            .font(.system(size: chatFontSize.bodyPointSize))
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        VStack(alignment: .leading, spacing: MarkdownView.blockSpacing) {
-                            ForEach(Array(MentionHighlight.apply(blocks, names: mentionNames).enumerated()), id: \.offset) { _, block in
-                                MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
-                                    .equatable()
-                            }
+                    GroupReplyContent(blocks: blocks, fallbackText: fallbackText, mentionNames: mentionNames, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize) {
+                        if !attachments.isEmpty {
+                            MediaAttachmentGallery(items: attachments, alignment: .leading, imagePixelSizes: imagePixelSizes, fileSubtitles: fileSubtitles)
+                                .equatable()
                         }
-                    }
-                    if !attachments.isEmpty {
-                        MediaAttachmentGallery(items: attachments, alignment: .leading, imagePixelSizes: imagePixelSizes, fileSubtitles: fileSubtitles)
-                            .equatable()
                     }
                 }
                 .textSelection(.enabled)

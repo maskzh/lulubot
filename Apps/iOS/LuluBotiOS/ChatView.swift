@@ -82,7 +82,7 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if model.hiddenCount > 0 {
-                        loadMoreButton
+                        LoadEarlierButton(hiddenCount: model.hiddenCount) { model.loadMore() }
                     }
                     ForEach(model.displayRows) { row in
                         rowView(row, proxy: proxy)
@@ -219,25 +219,6 @@ struct ChatView: View {
         withAnimation(DS.Motion.standard) { proxy.scrollTo(Self.bottomAnchor, anchor: .bottom) }
     }
 
-    private var loadMoreButton: some View {
-        Button {
-            model.loadMore()
-        } label: {
-            Label(
-                L("加载更早的 \(model.hiddenCount) 条消息", "Load \(model.hiddenCount) earlier messages"),
-                systemImage: "clock.arrow.circlepath"
-            )
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, DS.Spacing.xl)
-            .padding(.vertical, DS.Spacing.xs)
-            .background(.fill.tertiary, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
-        .padding(.bottom, DS.Spacing.xl)
-    }
-
     private func rowView(_ row: TranscriptDisplayRow, proxy: ScrollViewProxy) -> some View {
         TranscriptRowBody(
             row: row,
@@ -308,19 +289,10 @@ struct ChatView: View {
         case .groupReply(_, _, let blocks, let fallbackText, let items, let imagePixelSizes, _):
             if let sender = senderBot(for: row) {
                 GroupReplyBubble(bot: sender) {
-                    if blocks.isEmpty {
-                        Text(fallbackText)
-                            .font(.system(size: Self.chatFontSize.bodyPointSize))
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        VStack(alignment: .leading, spacing: MarkdownView.blockSpacing) {
-                            ForEach(Array(MentionHighlight.apply(blocks, names: mirror.bots.map(\.name)).enumerated()), id: \.offset) { _, block in
-                                MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: Self.chatFontSize)
-                            }
+                    GroupReplyContent(blocks: blocks, fallbackText: fallbackText, mentionNames: mirror.bots.map(\.name), imagePixelSizes: imagePixelSizes, chatFontSize: Self.chatFontSize) {
+                        if !items.isEmpty {
+                            RemoteAttachmentList(items: items)
                         }
-                    }
-                    if !items.isEmpty {
-                        RemoteAttachmentList(items: items)
                     }
                 }
                 .textSelection(.enabled)

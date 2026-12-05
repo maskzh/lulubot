@@ -439,3 +439,29 @@ public struct ReplyActionBar: View {
         .buttonStyle(.plain)
     }
 }
+
+/// 消息流顶部「加载更早的 N 条消息」胶囊按钮（Mac 与 iOS 共用）
+public struct LoadEarlierButton: View {
+    let hiddenCount: Int
+    let action: () -> Void
+
+    public init(hiddenCount: Int, action: @escaping () -> Void) {
+        self.hiddenCount = hiddenCount
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Label(L("加载更早的 \(hiddenCount) 条消息", "Load \(hiddenCount) earlier messages"), systemImage: "clock.arrow.circlepath")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, DS.Spacing.xl)
+                .padding(.vertical, DS.Spacing.xs)
+                .background(.fill.tertiary, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .hoverRow(in: Capsule())
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, DS.Spacing.xl)
+    }
+}

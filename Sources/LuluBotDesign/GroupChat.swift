@@ -220,3 +220,46 @@ public enum MentionHighlight {
     }
 }
 
+
+/// 群成员发言气泡里的内容（Mac 与 iOS 共用）：Markdown 正文（高亮 @ 的成员名），没有正文块时显示纯文本；附件区由各端提供
+public struct GroupReplyContent<Attachments: View>: View {
+    let blocks: [MarkdownBlock]
+    let fallbackText: String
+    let mentionNames: [String]
+    let imagePixelSizes: [String: CGSize]
+    let chatFontSize: ChatFontSize
+    let attachments: Attachments
+
+    public init(
+        blocks: [MarkdownBlock],
+        fallbackText: String,
+        mentionNames: [String],
+        imagePixelSizes: [String: CGSize],
+        chatFontSize: ChatFontSize,
+        @ViewBuilder attachments: () -> Attachments
+    ) {
+        self.blocks = blocks
+        self.fallbackText = fallbackText
+        self.mentionNames = mentionNames
+        self.imagePixelSizes = imagePixelSizes
+        self.chatFontSize = chatFontSize
+        self.attachments = attachments()
+    }
+
+    public var body: some View {
+        if blocks.isEmpty {
+            Text(fallbackText)
+                .font(.system(size: chatFontSize.bodyPointSize))
+                .lineSpacing(DS.Typography.lineSpacing)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: MarkdownView.blockSpacing) {
+                ForEach(Array(MentionHighlight.apply(blocks, names: mentionNames).enumerated()), id: \.offset) { _, block in
+                    MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
+                        .equatable()
+                }
+            }
+        }
+        attachments
+    }
+}
