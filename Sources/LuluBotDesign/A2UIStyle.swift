@@ -51,7 +51,7 @@ enum A2UIMetrics {
     static let h5FontSize: CGFloat = DS.FontSize.md
 
     /// 紧凑桌面按钮字号
-    static let buttonFontSize: CGFloat = DS.FontSize.base
+    static let buttonFontSize: CGFloat = DS.FontSize.md
 
     /// 单层通透输入框连续圆角
     static let textFieldCornerRadius: CGFloat = DS.Radius.md
@@ -306,7 +306,7 @@ private struct LuluA2UIButton: View {
 
     var body: some View {
         styledButton
-            .controlSize(.regular)
+            .controlSize(.large)
             .disabled(isDisabled)
             .accessibilityIdentifier("a2ui-\(node.id)")
             .transformPreference(A2UIAccessibleTextKey.self) { text in
@@ -340,9 +340,6 @@ private struct LuluA2UIButton: View {
                     .environment(\.luluA2UIInsideButton, true)
                     .font(.system(size: A2UIMetrics.buttonFontSize, weight: .medium))
                     .lineLimit(1)
-                    // 比系统 regular 按钮稍大一圈，又不超过输入框高度
-                    .padding(.horizontal, DS.Spacing.xs)
-                    .padding(.vertical, DS.Spacing.xxs)
             }
         }
     }
