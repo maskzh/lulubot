@@ -10,6 +10,7 @@ struct BotListView: View {
     @State private var isShowingSettings = false
     @State private var isShowingNewGroup = false
     @State private var path = Self.debugInitialPath
+    @State private var editMode = EditMode.inactive
 
     private static var avatarSize: CGFloat { DS.Avatar.xl }
 
@@ -81,10 +82,6 @@ struct BotListView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    EditButton()
-                        .disabled(targets.isEmpty)
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Section(L("新建 Bot", "New Bot")) {
@@ -107,7 +104,21 @@ struct BotListView: View {
                         Label(L("服务器", "Server"), systemImage: "server.rack")
                     }
                 }
+                // 编辑收进同组的「…」菜单；编辑中换成「完成」
+                ToolbarItem(placement: .topBarTrailing) {
+                    if editMode.isEditing {
+                        Button(L("完成", "Done"), systemImage: "checkmark", role: .confirm) { editMode = .inactive }
+                    } else {
+                        Menu {
+                            Button(L("编辑", "Edit"), systemImage: "arrow.up.arrow.down") { editMode = .active }
+                                .disabled(targets.isEmpty)
+                        } label: {
+                            Label(L("更多", "More"), systemImage: "ellipsis")
+                        }
+                    }
+                }
             }
+            .environment(\.editMode, $editMode)
             .sheet(isPresented: $isShowingSettings) {
                 NavigationStack {
                     ServerSettingsView(state: state)
@@ -219,7 +230,7 @@ private struct ConversationRow<Avatar: View>: View {
     var body: some View {
         HStack(spacing: DS.Spacing.xl) {
             avatar
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
                     Text(title)
                         .font(.body.weight(.semibold))
