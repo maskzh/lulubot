@@ -22,10 +22,10 @@ public enum ChatFontSize: String, Codable, CaseIterable, Identifiable, Sendable 
     public var id: String { rawValue }
 
     #if os(iOS)
-    /// iOS 系统字阶整体是 Mac 的 17/13（正文 13→17pt），对话字号同比放大，与 DS.platformScale 一致
-    private static let platformScale: CGFloat = 17.0 / 13.0
+    /// 平台尺寸倍率：iOS 字阶整体下调一档后（正文 16pt）是 Mac（正文 13pt）的 16/13，iOS 上字号与尺寸同比放大（DS.platformScale 取此值）
+    public static let platformScale: CGFloat = 16.0 / 13.0
     #else
-    private static let platformScale: CGFloat = 1
+    public static let platformScale: CGFloat = 1
     #endif
 
     /// Mac 上的正文字号（各档基准）

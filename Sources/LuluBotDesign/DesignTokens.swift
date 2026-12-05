@@ -39,12 +39,8 @@ public struct SelectionTintStyle: ShapeStyle {
 // MARK: - 统一设计系统 Token（对齐 Liquid Glass 与同心圆角规范）
 
 public enum DS {
-    /// 平台尺寸倍率：iOS 系统字阶整体是 Mac 的 17/13（正文 13→17pt），iOS 上间距、圆角、控件尺寸同比放大，两端比例一致
-    #if os(iOS)
-    public static let platformScale: CGFloat = 17.0 / 13.0
-    #else
-    public static let platformScale: CGFloat = 1
-    #endif
+    /// 平台尺寸倍率：iOS 上间距、圆角、控件尺寸与字号同比放大，两端比例一致（定义见 ChatFontSize.platformScale）
+    public static let platformScale: CGFloat = ChatFontSize.platformScale
 
     /// 连续圆角阶梯（所有圆角均使用 `.continuous` 曲率，满足外圆角 = 内圆角 + 内边距的同心关系）
     public enum Radius {

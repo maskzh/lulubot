@@ -12,6 +12,7 @@ struct LuluBotiOSApp: App {
         WindowGroup {
             RootView(state: state)
                 .tint(BrandTheme.accent)
+                .modifier(OneStepSmallerType())
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -25,6 +26,17 @@ struct LuluBotiOSApp: App {
                 break
             }
         }
+    }
+}
+
+/// 系统字阶相对用户设置下调一档（默认 Large→Medium，正文 17→16pt），与 DS.platformScale 配套；仍跟随用户字号设置
+private struct OneStepSmallerType: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        let all = DynamicTypeSize.allCases
+        let index = all.firstIndex(of: size) ?? 0
+        return content.dynamicTypeSize(all[max(index - 1, 0)])
     }
 }
 
