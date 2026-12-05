@@ -100,7 +100,6 @@ struct BotListView: View {
                     }
                     .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
                 }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isShowingSettings = true
