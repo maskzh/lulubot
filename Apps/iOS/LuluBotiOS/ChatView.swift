@@ -25,18 +25,12 @@ struct ChatView: View {
     @State private var expandedUserMessageRowIds: Set<String> = []
     /// 正在快速查看的文件（已从 server 下载到本机）
     @State private var previewURL: URL?
-    /// 是否钉住底部：用户拖动时取消，停下后按是否在底部重新判定；钉住时内容变高由排版直接保持贴底，不用再发滚动
-    @State private var isFollowingBottom = true
-    /// 最近一次滚动几何是否在底部附近（滚动停下时用来重新判定跟随）
-    @State private var isNearBottom = true
+    /// 滚动状态（与 Mac 共用）
+    @State private var scrollState = TranscriptScrollState()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 对话正文字号：取与 Mac 默认相同的档位（字号设置只在 Mac 上提供）
     static let chatFontSize = ChatFontSize.mobile
-    /// 距底部多少以内算停在底部
-    private static let nearBottomThreshold: CGFloat = 80
-    /// 消息流底部锚点
-    private static let bottomAnchor = "bottom"
     /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_DETAIL 让打开的会话直接进入详细信息（截图验收用）
     private static var debugShowsDetail: Bool {
         #if DEBUG
@@ -86,31 +80,16 @@ struct ChatView: View {
                             .id(row.id)
                     }
                     tailRow(target)
-                    Color.clear.frame(height: 1).id(Self.bottomAnchor)
+                    Color.clear.frame(height: 1).id(TranscriptScrollState.bottomAnchorId)
                 }
                 // 系统字号变化时整体重建，各行按新字号排版
                 .id(dynamicTypeSize)
                 .padding(.horizontal, DS.Spacing.xxl)
                 .padding(.top, DS.Spacing.md)
             }
-            // 打开时停在底部；钉住底部时，各行陆续量出高度、新消息到达都在同一次排版里保持贴底（不靠事后补滚，不会一顿一顿）。
-            // 翻看历史时不钉，免得底部变高把正在看的内容挤走
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(isFollowingBottom ? .bottom : nil, for: .sizeChanges)
+            .transcriptScrolling(scrollState, model: model, proxy: proxy)
             // 同「信息」App：顶部导航与底部输入框都不铺底色，内容滚到下面时用系统柔和虚化过渡
             .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - Self.nearBottomThreshold
-            } action: { _, nearBottom in
-                isNearBottom = nearBottom
-            }
-            .onScrollPhaseChange { _, phase in
-                switch phase {
-                case .tracking, .interacting: isFollowingBottom = false
-                case .idle: isFollowingBottom = isNearBottom
-                default: break
-                }
-            }
             // 正文里的文件链接指向 server 上的路径：下载后快速查看
             .environment(\.openURL, OpenURLAction { url in
                 guard url.isFileURL else { return .systemAction }
@@ -119,20 +98,7 @@ struct ChatView: View {
             })
             .quickLookPreview($previewURL)
             .scrollDismissesKeyboard(.interactively)
-            // 自己发消息、点重试时回到底部
-            .onChange(of: model.latestUserKey) { scrollToBottom(proxy) }
-            // 收到回复（同 Mac）：在底部时把回复第一行对齐到顶部；回复不足一屏时滚动被内容末尾夹住，自然停在底部，
-            // 超过一屏则从回复开头读起，不用先量高度。翻看历史时不打扰
-            .onChange(of: model.arrivedReplyId) { _, replyId in
-                guard isFollowingBottom, let replyId,
-                      let firstRowId = model.displayRows.first(where: { $0.scrollReplyId == replyId })?.id else { return }
-                // 先解除钉底，免得排版把位置又拉回底部；滚动停下后按是否在底部重新判定
-                isFollowingBottom = false
-                withAnimation(DS.Motion.standard) { proxy.scrollTo(firstRowId, anchor: .top) }
-            }
-            .onChange(of: model.pendingCount) { old, new in
-                if new > old { scrollToBottom(proxy) }
-            }
+            .overlay(alignment: .bottom) { TranscriptJumpToBottomButton(state: scrollState, proxy: proxy) }
         }
         .safeAreaBar(edge: .bottom) {
             // 等待处理的授权 / 提问与等待作答的卡片，都以玻璃浮层盖在输入框上（同 Mac，滑入淡入自下而上）；输入框始终保留，被盖住时不可点
@@ -229,11 +195,6 @@ struct ChatView: View {
         }
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        isFollowingBottom = true
-        withAnimation(DS.Motion.standard) { proxy.scrollTo(Self.bottomAnchor, anchor: .bottom) }
-    }
-
     private func rowView(_ row: TranscriptDisplayRow, proxy: ScrollViewProxy) -> some View {
         TranscriptRowBody(
             row: row,
@@ -250,10 +211,7 @@ struct ChatView: View {
                 }
             },
             onRetryTask: { session.perform(.retryTask($0)) },
-            onJumpToTarget: { target in
-                guard let resolved = model.revealAndResolveRowId(for: target) else { return }
-                withAnimation(DS.Motion.standard) { proxy.scrollTo(resolved.rowId, anchor: .center) }
-            }
+            onJumpToTarget: { scrollState.jump(to: $0, model: model, proxy: proxy) }
         ) {
             iOSRow(row, proxy: proxy)
         }
@@ -296,10 +254,7 @@ struct ChatView: View {
                         }
                     }
                 },
-                onJumpToQuote: { taskId in
-                    guard let resolved = model.revealAndResolveRowId(for: .reply(taskId: taskId)) else { return }
-                    withAnimation(DS.Motion.standard) { proxy.scrollTo(resolved.rowId, anchor: .center) }
-                }
+                onJumpToQuote: { scrollState.jump(to: .reply(taskId: $0), model: model, proxy: proxy) }
             )
         case .groupReply(_, _, let blocks, let fallbackText, let items, let imagePixelSizes, _):
             if let sender = senderBot(for: row) {
@@ -356,31 +311,34 @@ struct ChatView: View {
             if !tokens.isEmpty {
                 tokenChips(tokens)
             }
-            HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                addMenu
+            // 同「信息」App：「+」与输入框放进同一个玻璃容器，按住时两块玻璃互相黏连融合
+            GlassEffectContainer(spacing: DS.Spacing.sm) {
                 HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                    TextField(L("发消息给 \(target.name)", "Message \(target.name)"), text: Binding(
-                        get: { drafts.editableText(for: conversationId) },
-                        set: { drafts.setEditableText($0, for: conversationId) }
-                    ), axis: .vertical)
-                        .focused($isComposerFocused)
-                        .lineLimit(1...6)
-                        .padding(.vertical, DS.Control.composerButtonInset)
-                        .frame(minHeight: DS.Control.capsuleHeight)
-                        .padding(.leading, DS.Control.composerTextInset)
-                    ComposerSendButton(canSubmit: drafts.hasContent(for: conversationId) && !session.sendingConversationIds.contains(conversationId), canStop: pending != nil) {
-                        send(to: target)
-                    } onStop: {
-                        if let group = target.group {
-                            session.perform(.stopConversation(group.id))
-                        } else if let pending {
-                            session.perform(.cancelTask(pending))
+                    addMenu
+                    HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+                        TextField(L("发消息给 \(target.name)", "Message \(target.name)"), text: Binding(
+                            get: { drafts.editableText(for: conversationId) },
+                            set: { drafts.setEditableText($0, for: conversationId) }
+                        ), axis: .vertical)
+                            .focused($isComposerFocused)
+                            .lineLimit(1...6)
+                            .padding(.vertical, DS.Control.composerButtonInset)
+                            .frame(minHeight: DS.Control.capsuleHeight)
+                            .padding(.leading, DS.Control.composerTextInset)
+                        ComposerSendButton(canSubmit: drafts.hasContent(for: conversationId) && !session.sendingConversationIds.contains(conversationId), canStop: pending != nil) {
+                            send(to: target)
+                        } onStop: {
+                            if let group = target.group {
+                                session.perform(.stopConversation(group.id))
+                            } else if let pending {
+                                session.perform(.cancelTask(pending))
+                            }
                         }
+                        .frame(height: DS.Control.capsuleHeight)
+                        .padding(.trailing, DS.Control.composerButtonInset)
                     }
-                    .frame(height: DS.Control.capsuleHeight)
-                    .padding(.trailing, DS.Control.composerButtonInset)
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
                 }
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
             }
         }
         .animation(DS.Motion.quick, value: mentionQuery != nil)
