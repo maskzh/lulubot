@@ -163,6 +163,8 @@ private struct LuluA2UITextFieldBody: View {
 
             configuration.field
                 .textFieldStyle(.plain)
+                // 聚焦描边由下方自绘，关掉系统聚焦效果（Mac 上会在框内再叠一层深色矩形）
+                .focusEffectDisabled()
                 .focused($isFocused)
                 .font(.system(size: A2UIMetrics.bodyFontSize))
                 .padding(.horizontal, A2UIMetrics.textFieldPaddingH)

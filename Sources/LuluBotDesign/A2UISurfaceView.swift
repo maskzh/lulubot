@@ -185,8 +185,9 @@ public struct InlineA2UISurfaceCard: View {
     /// 原地更新判定阈值（秒），避免创建与更新同秒误判
     private static let updatedBadgeThreshold: TimeInterval = 1
 
+    /// 已提交、等 Bot 处理时整张卡片禁用，避免重复提交
     private var isInteractive: Bool {
-        surface.status == .active
+        surface.status == .active && !surface.isAwaitingBot
     }
 
     private var showsDismissButton: Bool {
@@ -256,8 +257,10 @@ public struct InlineA2UISurfaceCard: View {
             Spacer(minLength: DS.Spacing.md)
             if let badge = statusBadge {
                 HStack(spacing: DS.Spacing.xs) {
-                    Image(systemName: badge.symbol)
-                        .font(.system(size: Self.badgeIconSize, weight: .semibold))
+                    if let symbol = badge.symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: Self.badgeIconSize, weight: .semibold))
+                    }
                     Text(badge.label)
                         .font(.system(size: Self.badgeFontSize, weight: .medium))
                 }
@@ -284,7 +287,7 @@ public struct InlineA2UISurfaceCard: View {
     }
 
     /// 「已提交」角标：动作名是给 Bot 看的标识，不展示给用户
-    private var submittedBadge: (label: String, symbol: String, color: Color, background: Color, borderColor: Color) {
+    private var submittedBadge: (label: String, symbol: String?, color: Color, background: Color, borderColor: Color) {
         (
             L("已提交", "Submitted"),
             "checkmark.circle.fill",
@@ -294,7 +297,7 @@ public struct InlineA2UISurfaceCard: View {
         )
     }
 
-    private var statusBadge: (label: String, symbol: String, color: Color, background: Color, borderColor: Color)? {
+    private var statusBadge: (label: String, symbol: String?, color: Color, background: Color, borderColor: Color)? {
         switch surface.status {
         case .active:
             if surface.isAwaitingBot {
@@ -303,7 +306,7 @@ public struct InlineA2UISurfaceCard: View {
             if surface.updatedAt.timeIntervalSince(surface.createdAt) > Self.updatedBadgeThreshold {
                 return (
                     L("已更新", "Updated"),
-                    "arrow.triangle.2.circlepath",
+                    nil,
                     .secondary,
                     colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055),
                     colorScheme == .dark ? Color.white.opacity(0.12) : Color.primary.opacity(0.08)
