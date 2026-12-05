@@ -68,9 +68,7 @@ public struct GroupSessionHeader: View {
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
             GroupAvatar(members: members, size: Self.avatarSize)
-                .overlay(alignment: .bottomTrailing) {
-                    BotStatusBadge(state: busyCount > 0 ? .working : .idle, avatarSize: Self.avatarSize)
-                }
+                .botStatusBadge(state: busyCount > 0 ? .working : .idle, avatarSize: Self.avatarSize)
             Text(group.name)
                 .font(.body.weight(.semibold))
                 .lineLimit(1)

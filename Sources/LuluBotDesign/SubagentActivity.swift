@@ -143,9 +143,7 @@ private struct SubagentActivityRow<Actions: View>: View {
     var body: some View {
         HStack(spacing: DS.Spacing.lg) {
             AgentBrandIcon(agent: matchedAgent, size: 20)
-                .overlay(alignment: .bottomTrailing) {
-                    BotStatusBadge(state: subagent.status.state, avatarSize: 20, showsIdleState: true)
-                }
+                .botStatusBadge(state: subagent.status.state, avatarSize: 20, showsIdleState: true)
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(spacing: DS.Spacing.sm) {

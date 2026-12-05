@@ -225,11 +225,8 @@ struct SidebarBotItem: View {
                     Circle().strokeBorder(BrandTheme.accent, lineWidth: Self.ringWidth)
                 }
             }
-            // 徽标绘制在选中环之上；挂在外框上后反向偏移留白，保持以头像圆周定位、位置不变
-            .overlay(alignment: .bottomTrailing) {
-                BotStatusBadge(state: state, avatarSize: size, isLead: bot.isLead)
-                    .offset(x: -Self.ringInset, y: -Self.ringInset)
-            }
+            // 徽标绘制在选中环之上（连同选中环一起镂空）；挂在外框上后向内收回留白，保持以头像圆周定位
+            .botStatusBadge(state: state, avatarSize: size, isLead: bot.isLead, inset: Self.ringInset)
             .contentShape(Circle())
             // 悬停时选中圈位置露出一圈浅底，放在鹿角留白之前保证与头像同心
             .hoverRow(in: Circle(), isSelected: isSelected)

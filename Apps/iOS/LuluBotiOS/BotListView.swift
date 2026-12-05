@@ -163,9 +163,7 @@ struct BotListView: View {
             date: lastActivity(of: bot.id)
         ) {
             BotAvatar(bot: bot, size: Self.avatarSize)
-                .overlay(alignment: .bottomTrailing) {
-                    BotStatusBadge(state: status.state, avatarSize: Self.avatarSize, isLead: bot.isLead)
-                }
+                .botStatusBadge(state: status.state, avatarSize: Self.avatarSize, isLead: bot.isLead)
         }
     }
 
@@ -178,9 +176,7 @@ struct BotListView: View {
             date: lastActivity(of: group.id)
         ) {
             GroupAvatar(members: members, size: Self.avatarSize)
-                .overlay(alignment: .bottomTrailing) {
-                    BotStatusBadge(state: busy.isEmpty ? .idle : .working, avatarSize: Self.avatarSize)
-                }
+                .botStatusBadge(state: busy.isEmpty ? .idle : .working, avatarSize: Self.avatarSize)
         }
     }
 

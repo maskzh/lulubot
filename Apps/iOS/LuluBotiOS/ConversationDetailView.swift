@@ -39,9 +39,7 @@ struct ConversationDetailView: View {
             Section {
                 VStack(spacing: DS.Spacing.md) {
                     BotAvatar(bot: bot, size: DS.Avatar.xl * 2)
-                        .overlay(alignment: .bottomTrailing) {
-                            BotStatusBadge(state: status.state, avatarSize: DS.Avatar.xl * 2, isLead: bot.isLead)
-                        }
+                        .botStatusBadge(state: status.state, avatarSize: DS.Avatar.xl * 2, isLead: bot.isLead)
                     Text(status.state.title)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)

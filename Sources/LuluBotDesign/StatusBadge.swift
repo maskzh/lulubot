@@ -1,30 +1,63 @@
 import LuluBotCore
 import SwiftUI
 
-/// 头像右下角的徽标：处理中（呼吸）/ 等待处理时显示状态圆点，其余时候 Lead 显示星标（两者共用同一位置）
-public struct BotStatusBadge: View {
+extension View {
+    /// 头像右下角的徽标（Mac 与 iOS 所有头像共用）：处理中（呼吸）/ 等待处理时显示状态圆点，其余时候 Lead 显示星标。
+    /// 徽标周围从头像上真正镂空一圈（透出背后的任何背景），位置与描边在各处一致；
+    /// inset：头像外面还包了一圈（如侧栏选中环）时，向内收回的距离，保持以头像圆周定位
+    public func botStatusBadge(
+        state: BotRuntimeState,
+        avatarSize: CGFloat,
+        isLead: Bool = false,
+        showsIdleState: Bool = false,
+        inset: CGFloat = 0
+    ) -> some View {
+        modifier(BotStatusBadgeModifier(
+            badge: BotStatusBadge(state: state, avatarSize: avatarSize, isLead: isLead, showsIdleState: showsIdleState),
+            inset: inset
+        ))
+    }
+}
+
+private struct BotStatusBadgeModifier: ViewModifier {
+    let badge: BotStatusBadge
+    let inset: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .mask {
+                ZStack {
+                    // 向外放大，不裁掉伸出头像位的鹿角、耳朵
+                    Rectangle().padding(-badge.avatarSize)
+                    Color.clear.overlay(alignment: .bottomTrailing) {
+                        badge.cutout
+                            .offset(x: -inset, y: -inset)
+                            .blendMode(.destinationOut)
+                    }
+                }
+                .compositingGroup()
+            }
+            .overlay(alignment: .bottomTrailing) {
+                badge.offset(x: -inset, y: -inset)
+            }
+    }
+}
+
+/// 徽标本体（只画圆点或星标；镂空由 botStatusBadge 在头像上完成）
+struct BotStatusBadge: View {
     let state: BotRuntimeState
     let avatarSize: CGFloat
-    var isLead = false
-    var showsIdleState = false
-
-    public init(state: BotRuntimeState, avatarSize: CGFloat, isLead: Bool = false, showsIdleState: Bool = false) {
-        self.state = state
-        self.avatarSize = avatarSize
-        self.isLead = isLead
-        self.showsIdleState = showsIdleState
-    }
+    let isLead: Bool
+    let showsIdleState: Bool
 
     /// 状态圆点直径占头像的比例
     private static let dotRatio: CGFloat = 0.28
     /// 状态圆点最小直径（小头像上也看得清）
     private static let minDotSize: CGFloat = 8
-    /// 镂空描边占徽标直径的比例（大小头像视觉一致）
+    /// 镂空宽度占圆点直径的比例（圆点与星标共用，大小头像视觉一致）
     private static let cutoutRatio: CGFloat = 0.16
     /// Lead 星标外接圆直径相对状态圆点的倍数（星形面积小，略放大才与圆点视觉等重）
     private static let starScale: CGFloat = 1.2
-    /// 星标镂空描边宽度（pt）：细细一圈，与背景分开即可
-    private static let starCutout: CGFloat = 1.5
     /// 星标角的圆润程度（同色描边宽度，占星标直径）
     private static let starRounding: CGFloat = 0.1
     /// 工作中呼吸一个周期的时长（秒）
@@ -37,49 +70,61 @@ public struct BotStatusBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var dotSize: CGFloat { max(Self.minDotSize, avatarSize * Self.dotRatio) }
+    private var cutoutWidth: CGFloat { dotSize * Self.cutoutRatio }
+    private var starSize: CGFloat { dotSize * Self.starScale }
+    private var showsDot: Bool { showsIdleState || state == .working || state == .blocked }
 
-    public var body: some View {
-        if showsIdleState || state == .working || state == .blocked {
+    var body: some View {
+        if showsDot {
             dot.offset(edgeOffset(for: dotSize))
         } else if isLead {
-            star.offset(edgeOffset(for: dotSize * Self.starScale))
+            star.offset(edgeOffset(for: starSize))
+                .accessibilityLabel("Lead")
         }
     }
 
-    /// Lead 星标：焦糖色圆角五角星，外圈一道细镂空
+    /// 要从头像上镂空的形状：圆点为整个徽标圆，星标为向外扩出镂空宽度的星形
+    @ViewBuilder
+    var cutout: some View {
+        if showsDot {
+            Circle()
+                .frame(width: dotSize, height: dotSize)
+                .offset(edgeOffset(for: dotSize))
+        } else if isLead {
+            ZStack {
+                StarShape().fill()
+                StarShape().stroke(style: StrokeStyle(lineWidth: starSize * Self.starRounding + cutoutWidth * 2, lineJoin: .round))
+            }
+            .padding(starPadding)
+            .frame(width: starSize, height: starSize)
+            .offset(edgeOffset(for: starSize))
+        }
+    }
+
+    /// 星形距外框的留白：容下圆角描边与镂空
+    private var starPadding: CGFloat { starSize * Self.starRounding / 2 + cutoutWidth }
+
+    /// Lead 星标：焦糖色圆角五角星
     private var star: some View {
-        let size = dotSize * Self.starScale
-        let rounding = StrokeStyle(lineWidth: size * Self.starRounding, lineJoin: .round)
-        return ZStack {
-            StarShape()
-                .stroke(.regularMaterial, style: StrokeStyle(lineWidth: size * Self.starRounding + Self.starCutout * 2, lineJoin: .round))
+        ZStack {
             StarShape().fill(BrandTheme.accent)
-            StarShape().stroke(BrandTheme.accent, style: rounding)
+            StarShape().stroke(BrandTheme.accent, style: StrokeStyle(lineWidth: starSize * Self.starRounding, lineJoin: .round))
         }
-        .padding(size * Self.starRounding / 2 + Self.starCutout)
-        .frame(width: size, height: size)
-        .accessibilityLabel("Lead")
+        .padding(starPadding)
+        .frame(width: starSize, height: starSize)
     }
 
+    /// 镂空圈内的彩色圆点；工作中缓慢呼吸（明暗与大小起伏），用 Core Animation，避免整窗逐帧更新
     private var dot: some View {
-        ZStack {
-            Circle().fill(.regularMaterial)
-            // 工作中：圆点在镂空圈内缓慢呼吸（明暗与大小起伏），不越出徽标范围；用 Core Animation，避免整窗逐帧更新
+        Group {
             if state == .working, !reduceMotion {
                 BreathingDot(color: state.color, period: Self.breathPeriod, minOpacity: Float(Self.breathMinOpacity), minScale: Self.breathMinScale)
-                    .padding(dotSize * Self.cutoutRatio)
             } else {
-                innerDot
+                Circle().fill(state.color)
             }
         }
+        .padding(cutoutWidth)
         .frame(width: dotSize, height: dotSize)
-    }
-
-    /// 镂空圈内的彩色实心圆
-    private var innerDot: some View {
-        Circle()
-            .fill(state.color)
-            .padding(dotSize * Self.cutoutRatio)
     }
 
     /// 徽标以 bottomTrailing 对齐叠在头像上时，让其圆心落在头像右下 45° 的圆周上

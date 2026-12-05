@@ -21,10 +21,8 @@ struct SidebarGroupItem: View {
                     Circle().strokeBorder(BrandTheme.accent, lineWidth: DS.Stroke.selectionRing)
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
-                BotStatusBadge(state: isBusy ? .working : .idle, avatarSize: size)
+            .botStatusBadge(state: isBusy ? .working : .idle, avatarSize: size)
                     .offset(x: -SidebarBotItem.ringInset, y: -SidebarBotItem.ringInset)
-            }
             .contentShape(Circle())
             .hoverRow(in: Circle(), isSelected: isSelected)
     }
@@ -85,9 +83,7 @@ struct GroupInfoPopover: View {
                 ForEach(members) { bot in
                     HStack(spacing: DS.Spacing.md) {
                         BotAvatar(bot: bot, size: Self.memberAvatarSize, overflows: false)
-                            .overlay(alignment: .bottomTrailing) {
-                                BotStatusBadge(state: state.status(of: bot).state, avatarSize: Self.memberAvatarSize)
-                            }
+                            .botStatusBadge(state: state.status(of: bot).state, avatarSize: Self.memberAvatarSize)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(bot.name)
                                 .font(.callout)
