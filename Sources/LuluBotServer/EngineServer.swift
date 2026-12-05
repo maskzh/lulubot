@@ -23,8 +23,10 @@ public final class EngineServer {
 
     public let engine: BotEngine
     let socketURL: URL
-    /// WebSocket 监听地址
+    /// 启动参数 `--listen` 指定的 WebSocket 监听地址（优先于设置里的远程访问地址）
     private let listenAddress: (host: String, port: Int)?
+    /// 当前 WebSocket 监听及其地址（随远程访问设置开关）
+    private var webSocketListener: (address: String, channel: Channel)?
     private let build: String
     private var listeners: [Channel] = []
     private var clients: [ObjectIdentifier: FrameConnection] = [:]
@@ -46,7 +48,7 @@ public final class EngineServer {
     }
 
     /// 实际监听的 WebSocket 端口
-    var webSocketPort: Int? { listenAddress == nil ? nil : listeners.last?.localAddress?.port }
+    var webSocketPort: Int? { webSocketListener?.channel.localAddress?.port }
 
     /// 上传目录（启动时清空）
     var uploadsURL: URL { engine.store.rootURL.appendingPathComponent("uploads", isDirectory: true) }
@@ -62,12 +64,34 @@ public final class EngineServer {
         // 只允许当前用户连接
         chmod(path, 0o600)
         if let listenAddress {
-            listeners.append(try EngineListener.bindWebSocket(host: listenAddress.host, port: listenAddress.port, onAccept: accept))
+            let channel = try EngineListener.bindWebSocket(host: listenAddress.host, port: listenAddress.port, onAccept: accept)
+            webSocketListener = ("\(listenAddress.host):\(listenAddress.port)", channel)
         }
         try? FileManager.default.removeItem(at: uploadsURL)
 
         engine.onEvent = { [weak self] event in self?.broadcast(event) }
         engine.start()
+        applyRemoteListenSetting()
+    }
+
+    /// 按设置里的远程访问地址开关 WebSocket 监听（`--listen` 启动时以参数为准，不受设置影响）
+    private func applyRemoteListenSetting() {
+        guard listenAddress == nil else { return }
+        let address = engine.featureSettings.remoteListenAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard address != webSocketListener?.address else { return }
+        webSocketListener?.channel.close(promise: nil)
+        webSocketListener = nil
+        guard !address.isEmpty else { return }
+        guard case .webSocket(let host, let port)? = EngineEndpoint.webSocket(parsing: address, defaultPort: EngineProtocol.defaultPort) else {
+            engine.onEvent?(.toast(L("远程访问地址无效：\(address)", "Invalid remote access address: \(address)")))
+            return
+        }
+        do {
+            let channel = try EngineListener.bindWebSocket(host: host, port: port, onAccept: { [weak self] in self?.accept($0) })
+            webSocketListener = (address, channel)
+        } catch {
+            engine.onEvent?(.toast(L("远程访问监听失败：\(error.localizedDescription)", "Remote access failed to listen: \(error.localizedDescription)")))
+        }
     }
 
     private func accept(_ client: FrameConnection) {
@@ -99,6 +123,7 @@ public final class EngineServer {
     }
 
     private func broadcast(_ event: EngineEvent) {
+        if case .featureSettings = event { applyRemoteListenSetting() }
         guard let data = eventLog.append(event) else { return }
         for key in subscribers { clients[key]?.send(encoded: data) }
     }

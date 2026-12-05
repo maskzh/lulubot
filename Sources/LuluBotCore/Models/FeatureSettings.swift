@@ -132,6 +132,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var chatFontSize: ChatFontSize
     /// 点开应用通知时打开的窗口
     public var notificationOpensIn: NotificationOpenTarget
+    /// 远程访问的监听地址（`地址:端口`，空为关闭）；不鉴权，只能填 Tailscale 等私网地址或 127.0.0.1（由 sing-box 等转发）
+    public var remoteListenAddress: String
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -147,7 +149,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         disableQuickEntryHotKey: Bool = false,
         language: AppLanguage = .system,
         chatFontSize: ChatFontSize = .medium,
-        notificationOpensIn: NotificationOpenTarget = .mainWindow
+        notificationOpensIn: NotificationOpenTarget = .mainWindow,
+        remoteListenAddress: String = ""
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableClipboardFallback = enableClipboardFallback
@@ -163,6 +166,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.language = language
         self.chatFontSize = chatFontSize
         self.notificationOpensIn = notificationOpensIn
+        self.remoteListenAddress = remoteListenAddress
     }
 
     public init(from decoder: Decoder) throws {
@@ -181,6 +185,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         chatFontSize = try c.decodeIfPresent(ChatFontSize.self, forKey: .chatFontSize) ?? .medium
         notificationOpensIn = try c.decodeIfPresent(NotificationOpenTarget.self, forKey: .notificationOpensIn) ?? .mainWindow
+        remoteListenAddress = try c.decodeIfPresent(String.self, forKey: .remoteListenAddress) ?? ""
     }
 }
 
