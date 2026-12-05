@@ -108,6 +108,11 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
 
     private let bundledHCPath: String?
     private let hcCandidatePaths: [String]?
+    /// 正在代为确认启动信任提示的终端：期间的阻塞不提醒用户
+    private let autoConfirming = NSLock()
+    private var autoConfirmingTerminals: Set<String> = []
+    /// 代为确认结束（无论成败）时回调终端名，供重新判定是否需要提醒
+    public var onAutoConfirmEnded: (@Sendable (String) -> Void)?
 
     public init(
         bundledHCPath: String? = HerdrCoreRuntime.defaultBundledHCPath(),
@@ -130,6 +135,11 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
             return explicit.first { fileManager.isExecutableFile(atPath: $0) }
         }
         return ProcessRunner.findExecutable("hc", fileManager: fileManager)
+    }
+
+    /// 是否正在代为确认该终端的启动信任提示
+    public func isAutoConfirming(_ terminalName: String) -> Bool {
+        autoConfirming.withLock { autoConfirmingTerminals.contains(terminalName) }
     }
 
     public func isAvailable() -> Bool {
@@ -644,6 +654,15 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
 
     /// 等到 Agent 上报 idle / blocked 或退出；不上报状态的程序等满时限
     private func waitUntilReady(terminalName: String, trustPrompt: StartupTrustPrompt?) async {
+        if trustPrompt != nil {
+            autoConfirming.withLock { _ = autoConfirmingTerminals.insert(terminalName) }
+        }
+        defer {
+            if trustPrompt != nil {
+                autoConfirming.withLock { _ = autoConfirmingTerminals.remove(terminalName) }
+                onAutoConfirmEnded?(terminalName)
+            }
+        }
         let deadline = Date().addingTimeInterval(Self.sessionReadyWaitSeconds)
         var trustAttempts = 0
         var unreportedSince: Date?

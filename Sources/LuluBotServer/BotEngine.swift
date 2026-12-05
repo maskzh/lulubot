@@ -58,6 +58,8 @@ public final class BotEngine {
     var hasInitializedSurfaces = false
     var knownBlockingSurfaceIds: Set<String> = []
     var hasLoadedInitialRuntimeStates = false
+    /// Bot 与编码子 Agent 的阻塞提醒判定（代为处理中、Agent 自己在等待时不提醒）
+    var blockedAlerts = BlockedAlertTracker()
     var hasLoadedInitialSubagents = false
     var refreshingSubagents = false
     var needsSubagentRefresh = false

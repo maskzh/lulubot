@@ -73,6 +73,35 @@ public struct BotBlockedPrompt: Codable, Equatable, Sendable {
     }
 }
 
+/// 阻塞提醒判定：只提醒真正需要用户处理的阻塞，同一次阻塞只提醒一次。
+/// 鹿鹿正在代为确认（启动时的目录信任）或 Agent 自己在等待（如 Antigravity 上报的登录）时先不打扰，处理不掉才提醒
+public struct BlockedAlertTracker: Sendable {
+    /// Agent 自己在等待的登录（auth）阻塞，超过该时长仍未恢复才提醒（秒）
+    public static let selfResolvingGrace: TimeInterval = 30
+
+    /// 已提醒过、仍处于同一次阻塞的终端
+    private var alerted: Set<String> = []
+
+    public init() {}
+
+    /// 本次状态是否需要提醒用户
+    public mutating func shouldAlert(terminal: String, status: BotRuntimeStatus, autoConfirming: Bool, now: Date = Date()) -> Bool {
+        guard status.state == .blocked else {
+            alerted.remove(terminal)
+            return false
+        }
+        guard !autoConfirming, Self.recheckDelay(for: status, now: now) == nil else { return false }
+        return alerted.insert(terminal).inserted
+    }
+
+    /// 登录阻塞仍在宽限期内时，距到期还有多久（到期需再查一次状态）；其余情况为 nil
+    public static func recheckDelay(for status: BotRuntimeStatus, now: Date = Date()) -> TimeInterval? {
+        guard status.state == .blocked, status.blocked?.kind == .auth else { return nil }
+        let remaining = selfResolvingGrace - now.timeIntervalSince(status.statusSince ?? now)
+        return remaining > 0 ? remaining : nil
+    }
+}
+
 /// 一次状态查询的完整结果（直接映射 herdr-core 终端快照与 OSC 7501 字段）
 public struct BotRuntimeStatus: Codable, Equatable, Sendable {
     /// herdr 事件流使用的终端地址

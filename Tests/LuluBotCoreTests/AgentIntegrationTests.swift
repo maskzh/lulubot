@@ -1171,6 +1171,65 @@ struct AgentIntegrationTests {
         #expect(await runtime.queryStatus(for: bot).state == .idle)
     }
 
+    @Test("代为确认启动信任提示期间标记为自动处理中，结束后回调终端名以便重新判定是否通知")
+    func marksAutoConfirmingDuringStartupTrust() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, _) = try makeFakeHC(in: root)
+        FileManager.default.createFile(atPath: root.appendingPathComponent("trust").path, contents: nil)
+        let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
+        let bot = Bot(name: "C", agentId: "claude-code", workspacePath: root.path)
+        let ended = NamesBox()
+        runtime.onAutoConfirmEnded = { name in ended.append(name) }
+
+        let observer = Task {
+            // 信任提示出现后、按键前（等待提示稳定期间）应处于自动处理中
+            while !FileManager.default.fileExists(atPath: root.appendingPathComponent("started").path) {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try await Task.sleep(for: .milliseconds(300))
+            return runtime.isAutoConfirming("bot-c")
+        }
+        try await runtime.ensureSession(for: bot, command: ["/bin/claude"], trustPrompt: ExternalAgent.claudeCode.startupTrustPrompt)
+        #expect(try await observer.value)
+        #expect(!runtime.isAutoConfirming("bot-c"))
+        #expect(ended.names == ["bot-c"])
+    }
+
+    @Test("阻塞提醒：同一次阻塞只提醒一次；代为确认期间不提醒，确认失败（仍阻塞）后才提醒")
+    func blockedAlertTracker() {
+        var tracker = BlockedAlertTracker()
+        func alert(_ terminal: String, _ status: BotRuntimeStatus, auto: Bool = false, now: Date = Date()) -> Bool {
+            tracker.shouldAlert(terminal: terminal, status: status, autoConfirming: auto, now: now)
+        }
+        let question = BotRuntimeStatus(state: .blocked, blocked: BotBlockedPrompt(kind: .question, message: nil))
+        #expect(!alert("a", question, auto: true))
+        #expect(alert("a", question))
+        #expect(!alert("a", question))
+        #expect(!alert("a", BotRuntimeStatus(state: .idle)))
+        #expect(alert("a", question))
+        #expect(alert("b", question))
+    }
+
+    @Test("阻塞提醒：Agent 自己在等待的登录（auth）宽限期内不提醒，到期仍阻塞才提醒并给出复查时间")
+    func blockedAlertTrackerAuthGrace() {
+        var tracker = BlockedAlertTracker()
+        func alert(_ terminal: String, _ status: BotRuntimeStatus, auto: Bool = false, now: Date = Date()) -> Bool {
+            tracker.shouldAlert(terminal: terminal, status: status, autoConfirming: auto, now: now)
+        }
+        let now = Date()
+        var auth = BotRuntimeStatus(state: .blocked, blocked: BotBlockedPrompt(kind: .auth, message: "Signing in"))
+        auth.statusSince = now.addingTimeInterval(-5)
+        #expect(!alert("a", auth, now: now))
+        #expect(BlockedAlertTracker.recheckDelay(for: auth, now: now) == BlockedAlertTracker.selfResolvingGrace - 5)
+        let later = now.addingTimeInterval(BlockedAlertTracker.selfResolvingGrace)
+        #expect(alert("a", auth, now: later))
+        #expect(BlockedAlertTracker.recheckDelay(for: auth, now: later) == nil)
+        // 宽限期内自行恢复：始终不提醒
+        #expect(!alert("b", auth, now: now))
+        #expect(!alert("b", BotRuntimeStatus(state: .idle), now: now))
+    }
+
     @Test("herdr 报错展示给用户时只保留可读信息，不暴露完整命令")
     func readableRuntimeErrors() {
         let finished = RuntimeExecutionError.commandFailed("/x/herdr-core send bot-a [lulubot-inbox task=1] 很长的消息", 11,
@@ -1342,4 +1401,12 @@ struct AgentIntegrationTests {
         #expect(FileManager.default.fileExists(atPath: saved.avatar ?? ""))
         #expect(saved.summary == "润色中文稿件")
     }
+}
+
+/// 跨线程收集回调参数（测试用）
+private final class NamesBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String] = []
+    var names: [String] { lock.withLock { storage } }
+    func append(_ name: String) { lock.withLock { storage.append(name) } }
 }

@@ -27,6 +27,10 @@ extension BotEngine {
                 }
             }
         )
+        // 代为确认启动信任提示结束后重新判定：确认失败仍阻塞的才提醒
+        runtime.onAutoConfirmEnded = { [weak self] name in
+            Task { @MainActor in await self?.refreshBotStates(terminalName: name) }
+        }
         // 启动及重连时立即做一次全量恢复：从 herdr-core 拉取所有 Bot 与运行中子 Agent 状态
         Task { @MainActor [weak self] in
             await self?.refreshBotStates()
@@ -125,10 +129,9 @@ extension BotEngine {
                     }
                     recordProcessStep(botId: botId)
                     settlePendingTasks(botId: botId, status: status)
-                    if shouldNotifyTransition,
-                       previousState != .blocked,
-                       status.state == .blocked,
-                       let bot = bots.first(where: { $0.id == botId }) {
+                    if let bot = bots.first(where: { $0.id == botId }),
+                       shouldAlertBlocked(terminal: bot.herdrSessionName, status: status),
+                       shouldNotifyTransition {
                         notify(.blocked(prompt: status.blocked), bot: bot)
                     }
                 }
@@ -204,10 +207,14 @@ extension BotEngine {
         if subagentsByBot != nextMap {
             subagentsByBot = nextMap
         }
-        if shouldNotifyTransition {
-            for (botId, items) in nextMap {
-                guard let bot = bots.first(where: { $0.id == botId }) else { continue }
-                for item in items where item.status.state == .blocked && previousSnapshots[item.name]?.status.state != .blocked {
+        // 已结束的子 Agent 不再出现，清掉其提醒记录
+        for name in previousSnapshots.keys where !nextMap.values.contains(where: { $0.contains { $0.name == name } }) {
+            _ = shouldAlertBlocked(terminal: name, status: BotRuntimeStatus(state: .offline))
+        }
+        for (botId, items) in nextMap {
+            guard let bot = bots.first(where: { $0.id == botId }) else { continue }
+            for item in items where shouldAlertBlocked(terminal: item.name, status: item.status) {
+                if shouldNotifyTransition {
                     notify(
                         .subagentBlocked(
                             subagentName: item.name,
@@ -219,6 +226,17 @@ extension BotEngine {
             }
         }
         hasLoadedInitialSubagents = true
+    }
+
+    /// 阻塞是否需要提醒用户；Agent 自己在等待的登录到期时再查一次，仍阻塞才提醒
+    private func shouldAlertBlocked(terminal: String, status: BotRuntimeStatus) -> Bool {
+        if let delay = BlockedAlertTracker.recheckDelay(for: status) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                await self?.refreshBotStates(terminalName: terminal)
+            }
+        }
+        return blockedAlerts.shouldAlert(terminal: terminal, status: status, autoConfirming: runtime.isAutoConfirming(terminal))
     }
 
     public func stopSubagent(name: String) {
