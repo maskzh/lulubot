@@ -37,9 +37,6 @@ struct BotListView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                if session.remoteConnected != true {
-                    connectionRow
-                }
                 ForEach(targets) { target in
                     NavigationLink(value: target.id) {
                         switch target {
@@ -63,6 +60,8 @@ struct BotListView: View {
                 }
             }
             .navigationTitle(L10n.appName)
+            // 同「邮件」的同步状态：连接异常时写在标题下方，正常时不显示
+            .navigationSubtitle(connectionSubtitle)
             .toolbarTitleDisplayMode(.inlineLarge)
             .navigationDestination(for: String.self) { id in
                 ChatView(state: state, session: session, conversationId: id)
@@ -103,28 +102,13 @@ struct BotListView: View {
         }
     }
 
-    private var connectionRow: some View {
-        HStack(spacing: DS.Spacing.lg) {
-            if session.remoteRejection == nil {
-                ProgressView()
-            } else {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-            }
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(connectionTitle)
-                Text(state.address)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+    private var connectionSubtitle: String {
+        if let reason = session.remoteRejection { return L("无法连接：\(reason)", "Can't connect: \(reason)") }
+        switch session.remoteConnected {
+        case true: return ""
+        case false: return L("连接已断开，正在重连…", "Disconnected, reconnecting…")
+        case nil: return L("正在连接…", "Connecting…")
         }
-    }
-
-    private var connectionTitle: String {
-        if let reason = session.remoteRejection { return L("被拒绝：\(reason)", "Refused: \(reason)") }
-        return session.remoteConnected == false
-            ? L("连接已断开，正在重连", "Disconnected, reconnecting")
-            : L("正在连接", "Connecting")
     }
 
     private func row(_ bot: Bot) -> some View {
