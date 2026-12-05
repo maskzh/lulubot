@@ -39,36 +39,43 @@ public struct SelectionTintStyle: ShapeStyle {
 // MARK: - 统一设计系统 Token（对齐 Liquid Glass 与同心圆角规范）
 
 public enum DS {
+    /// 平台尺寸倍率：iOS 系统字阶整体是 Mac 的 17/13（正文 13→17pt），iOS 上间距、圆角、控件尺寸同比放大，两端比例一致
+    #if os(iOS)
+    public static let platformScale: CGFloat = 17.0 / 13.0
+    #else
+    public static let platformScale: CGFloat = 1
+    #endif
+
     /// 连续圆角阶梯（所有圆角均使用 `.continuous` 曲率，满足外圆角 = 内圆角 + 内边距的同心关系）
     public enum Radius {
         /// 键帽、微标签
-        public static let xs: CGFloat = 6
+        public static let xs: CGFloat = 6 * platformScale
         /// 代码块、表格、快捷键槽位、问卷选项行
-        public static let sm: CGFloat = 8
+        public static let sm: CGFloat = 8 * platformScale
         /// 浮动菜单项行（与 popover 16pt - padding 6pt = 10pt 严格同心）
-        public static let md: CGFloat = 10
+        public static let md: CGFloat = 10 * platformScale
         /// 卡片、紧凑图片、快捷键分组、拖拽高亮框
-        public static let lg: CGFloat = 12
+        public static let lg: CGFloat = 12 * platformScale
         /// 单图 / 视频卡片
-        public static let xl: CGFloat = 14
+        public static let xl: CGFloat = 14 * platformScale
         /// 所有 Liquid Glass 浮动菜单外框（+ / @ / ⌘K）
-        public static let popover: CGFloat = 16
+        public static let popover: CGFloat = 16 * platformScale
         /// 覆盖输入框的授权 / 提问浮动面板（16pt 内边距 + 内部 4pt 圆角元素保持视觉同心）
-        public static let panel: CGFloat = 20
+        public static let panel: CGFloat = 20 * platformScale
         /// 用户对话气泡（与单行 36pt 输入框胶囊严格同曲率 18pt）
         public static let bubble: CGFloat = Control.capsuleHeight / 2
     }
 
     /// 统一间距阶梯（4pt 主基准，辅以微调 2pt / 6pt / 10pt）
     public enum Spacing {
-        public static let xxs: CGFloat = 2
-        public static let xs: CGFloat = 4
-        public static let sm: CGFloat = 6
-        public static let md: CGFloat = 8
-        public static let lg: CGFloat = 10
-        public static let xl: CGFloat = 12
-        public static let xxl: CGFloat = 16
-        public static let section: CGFloat = 20
+        public static let xxs: CGFloat = 2 * platformScale
+        public static let xs: CGFloat = 4 * platformScale
+        public static let sm: CGFloat = 6 * platformScale
+        public static let md: CGFloat = 8 * platformScale
+        public static let lg: CGFloat = 10 * platformScale
+        public static let xl: CGFloat = 12 * platformScale
+        public static let xxl: CGFloat = 16 * platformScale
+        public static let section: CGFloat = 20 * platformScale
     }
 
     /// 细描边与焦点环规范
@@ -125,35 +132,35 @@ public enum DS {
         public static let rowCornerRadius: CGFloat = Radius.md
         public static let rowHorizontalPadding: CGFloat = Spacing.md
         public static let rowVerticalPadding: CGFloat = Spacing.sm
-        public static let iconSize: CGFloat = 28
+        public static let iconSize: CGFloat = 28 * platformScale
         public static let iconTextSpacing: CGFloat = Spacing.lg
     }
 
     /// 标准控件尺寸规范
     public enum Control {
         /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）
-        public static let capsuleHeight: CGFloat = 36
+        public static let capsuleHeight: CGFloat = 36 * platformScale
         /// 行内小图标按钮（Bot 详情浮层、子 Agent 行、文件行等）的统一圆形热区直径
-        public static let smallIconButtonSize: CGFloat = 22
+        public static let smallIconButtonSize: CGFloat = 22 * platformScale
         /// 快捷键录制槽位尺寸
-        public static let hotKeyMinWidth: CGFloat = 112
-        public static let hotKeyMaxWidth: CGFloat = 132
-        public static let hotKeyHeight: CGFloat = 26
+        public static let hotKeyMinWidth: CGFloat = 112 * platformScale
+        public static let hotKeyMaxWidth: CGFloat = 132 * platformScale
+        public static let hotKeyHeight: CGFloat = 26 * platformScale
         /// Bot 信息浮层单行可编辑项（Agent、全局快捷键）的最小行高：取编辑态最高控件（快捷键槽位），切换编辑态不抖动
         public static let editableRowMinHeight: CGFloat = hotKeyHeight
         /// 输入框内发送/停止圆形按钮（26pt 置入 36pt 胶囊：上/下/右均为 5pt，13 + 5 = 18 严格同心）
-        public static let composerButtonSize: CGFloat = 26
+        public static let composerButtonSize: CGFloat = 26 * platformScale
         public static let composerButtonInset: CGFloat = (Control.capsuleHeight - composerButtonSize) / 2
         /// 顶部设置分页胶囊内单个标签尺寸（28pt 置入 36pt 胶囊：上/下/左右均为 4pt，14 + 4 = 18 严格同心）
-        public static let tabItemWidth: CGFloat = 40
-        public static let tabItemHeight: CGFloat = 28
+        public static let tabItemWidth: CGFloat = 40 * platformScale
+        public static let tabItemHeight: CGFloat = 28 * platformScale
         public static let tabBarHorizontalPadding: CGFloat = (Control.capsuleHeight - tabItemHeight) / 2
         /// 「回到底部」圆形玻璃按钮直径（比 36pt 输入区按钮小一号，视觉轻盈不抢焦点）
-        public static let jumpToBottomSize: CGFloat = 28
+        public static let jumpToBottomSize: CGFloat = 28 * platformScale
         /// 授权 / 提问浮动面板：标题图标容器、内容区与整体最大高度（超出滚动，避免遮挡对话）
-        public static let interactionIconSize: CGFloat = 28
-        public static let interactionDetailMaxHeight: CGFloat = 160
-        public static let interactionPanelMaxHeight: CGFloat = 380
+        public static let interactionIconSize: CGFloat = 28 * platformScale
+        public static let interactionDetailMaxHeight: CGFloat = 160 * platformScale
+        public static let interactionPanelMaxHeight: CGFloat = 380 * platformScale
         /// 弹窗标题栏内边距
         public static let sheetHeaderHorizontalPadding: CGFloat = Spacing.xxl
         public static let sheetHeaderVerticalPadding: CGFloat = Spacing.xl
@@ -162,7 +169,7 @@ public enum DS {
     /// 主动推送 / 定时任务回复的 Callout 样式规范
     public enum Proactive {
         /// 左侧品牌色竖条宽度
-        public static let barWidth: CGFloat = 2.5
+        public static let barWidth: CGFloat = 2.5 * platformScale
         /// 左侧竖条首尾端帽圆角半径
         public static let barCornerRadius: CGFloat = barWidth / 2
         /// 左侧竖条填充色（克制的半透明品牌色）
@@ -174,7 +181,7 @@ public enum DS {
         /// 顶部来源标签胶囊水平内边距
         public static let badgeHorizontalPadding: CGFloat = Spacing.md
         /// 顶部来源标签胶囊垂直内边距
-        public static let badgeVerticalPadding: CGFloat = 2.5
+        public static let badgeVerticalPadding: CGFloat = 2.5 * platformScale
     }
 
     /// 跨 SwiftUI 与 AppKit 的统一语义色映射（消除输入框、已发送气泡、@ 菜单三处重复定义）

@@ -398,7 +398,7 @@ public struct GroupReplySender: View {
         self.bot = bot
     }
 
-    private static let avatarSize: CGFloat = 20
+    private static let avatarSize: CGFloat = 20 * DS.platformScale
 
     public var body: some View {
         HStack(spacing: DS.Spacing.sm) {
@@ -452,7 +452,7 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
     }
 
     /// 新话题分割线上下留白
-    private static var resetVerticalPadding: CGFloat { 14 }
+    private static var resetVerticalPadding: CGFloat { 14 * DS.platformScale }
 
     public var body: some View {
         switch row.kind {
@@ -499,7 +499,7 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
         case .replyFallbackText(_, let text):
             Text(text)
                 .font(.system(size: chatFontSize.bodyPointSize))
-                .lineSpacing(3)
+                .lineSpacing(3 * DS.platformScale)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)

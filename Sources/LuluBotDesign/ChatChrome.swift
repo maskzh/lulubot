@@ -39,7 +39,7 @@ public struct BotSessionHeader: View {
         self.scheduleAlertSummary = scheduleAlertSummary
     }
 
-    private static let avatarSize: CGFloat = 24
+    private static let avatarSize: CGFloat = 24 * DS.platformScale
     /// 告警胶囊浅底不透明度
     private static let alertBadgeFillOpacity: Double = 0.14
 
@@ -55,7 +55,7 @@ public struct BotSessionHeader: View {
                 .lineLimit(1)
                 .fixedSize()
             if enabledScheduleCount > 0 || scheduleAlertLevel != nil {
-                HStack(spacing: 3) {
+                HStack(spacing: 3 * DS.platformScale) {
                     Image(systemName: enabledScheduleCount > 0 ? "clock.fill" : "clock.badge.exclamationmark.fill")
                         .font(.caption2.weight(.semibold))
                     if enabledScheduleCount > 0 {
@@ -65,11 +65,11 @@ public struct BotSessionHeader: View {
                 }
                 .foregroundStyle(scheduleBadgeForeground)
                 .padding(.horizontal, DS.Spacing.sm)
-                .padding(.vertical, 2)
+                .padding(.vertical, 2 * DS.platformScale)
                 .background(scheduleBadgeBackground, in: Capsule())
             }
             if activeSubagentCount > 0 {
-                HStack(spacing: 3) {
+                HStack(spacing: 3 * DS.platformScale) {
                     Image(systemName: "cpu")
                         .font(.caption2.weight(.semibold))
                     Text("\(activeSubagentCount)")
@@ -77,7 +77,7 @@ public struct BotSessionHeader: View {
                 }
                 .foregroundStyle(BrandTheme.accent)
                 .padding(.horizontal, DS.Spacing.sm)
-                .padding(.vertical, 2)
+                .padding(.vertical, 2 * DS.platformScale)
                 .background(BrandTheme.subtleTintFill, in: Capsule())
             }
         }
@@ -129,17 +129,17 @@ public struct BotSessionHeader: View {
 /// 回复下方操作栏（拷贝、引用、时间）的尺寸
 public enum ReplyActionBarStyle {
     /// 图标按钮边长，也是操作栏的高度（Mac 悬停才显示但始终占位，iOS 同高留白，两端回复间距一致）
-    public static let iconBoxSize: CGFloat = 20
+    public static let iconBoxSize: CGFloat = 20 * DS.platformScale
 }
 
 /// 用户消息气泡的尺寸
 public enum UserBubbleStyle {
     /// 气泡左侧最小留白，保证用户消息靠右对齐
-    public static let leadingInset: CGFloat = 80
+    public static let leadingInset: CGFloat = 80 * DS.platformScale
     /// 气泡内容水平内边距
-    public static let horizontalPadding: CGFloat = 13
+    public static let horizontalPadding: CGFloat = 13 * DS.platformScale
     /// 气泡内容垂直内边距
-    public static let verticalPadding: CGFloat = 9
+    public static let verticalPadding: CGFloat = 9 * DS.platformScale
 }
 
 extension View {

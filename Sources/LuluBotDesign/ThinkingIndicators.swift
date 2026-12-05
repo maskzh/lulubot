@@ -58,7 +58,7 @@ public struct ThinkingStatusLine: View {
     }
 
     /// 行高
-    private static let height: CGFloat = 24
+    private static let height: CGFloat = 24 * DS.platformScale
 
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
@@ -111,10 +111,10 @@ public struct MiniProgressPill: View {
     }
 
     /// 进度条宽度
-    private static let barWidth: CGFloat = 44
+    private static let barWidth: CGFloat = 44 * DS.platformScale
 
     public var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 5 * DS.platformScale) {
             ProgressView(value: Double(progress), total: 100)
                 .progressViewStyle(.linear)
                 .frame(width: Self.barWidth)

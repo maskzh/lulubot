@@ -22,32 +22,39 @@ public enum ChatFontSize: String, Codable, CaseIterable, Identifiable, Sendable 
     public var id: String { rawValue }
 
     #if os(iOS)
-    /// iOS 系统字阶整体比 Mac 大 4pt（正文 13→17），正文同步上移，保持与时间、标题等系统样式的比例
-    private static let platformOffset: CGFloat = 4
+    /// iOS 系统字阶整体是 Mac 的 17/13（正文 13→17pt），对话字号同比放大，与 DS.platformScale 一致
+    private static let platformScale: CGFloat = 17.0 / 13.0
     #else
-    private static let platformOffset: CGFloat = 0
+    private static let platformScale: CGFloat = 1
     #endif
 
-    public var bodyPointSize: CGFloat {
-        let base: CGFloat
+    /// Mac 上的正文字号（各档基准）
+    private var macBodyPointSize: CGFloat {
         switch self {
-        case .small: base = Self.smallBodyPt
-        case .medium: base = Self.mediumBodyPt
-        case .large: base = Self.largeBodyPt
-        case .extraLarge: base = Self.extraLargeBodyPt
+        case .small: Self.smallBodyPt
+        case .medium: Self.mediumBodyPt
+        case .large: Self.largeBodyPt
+        case .extraLarge: Self.extraLargeBodyPt
         }
-        return base + Self.platformOffset
+    }
+
+    private static func scaled(_ macPointSize: CGFloat) -> CGFloat {
+        (macPointSize * platformScale).rounded()
+    }
+
+    public var bodyPointSize: CGFloat {
+        Self.scaled(macBodyPointSize)
     }
 
     public var codePointSize: CGFloat {
-        bodyPointSize + Self.codeSizeOffset
+        Self.scaled(macBodyPointSize + Self.codeSizeOffset)
     }
 
     public func headingPointSize(level: Int) -> CGFloat {
         switch level {
-        case 1: return bodyPointSize + Self.h1Offset
-        case 2: return bodyPointSize + Self.h2Offset
-        case 3: return bodyPointSize + Self.h3Offset
+        case 1: return Self.scaled(macBodyPointSize + Self.h1Offset)
+        case 2: return Self.scaled(macBodyPointSize + Self.h2Offset)
+        case 3: return Self.scaled(macBodyPointSize + Self.h3Offset)
         default: return bodyPointSize
         }
     }

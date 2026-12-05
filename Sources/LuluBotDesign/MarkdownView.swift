@@ -13,7 +13,7 @@ public struct MarkdownView: View, Equatable {
     var chatFontSize: ChatFontSize = .medium
 
     /// 块与块之间的垂直间距
-    public static let blockSpacing: CGFloat = 10
+    public static let blockSpacing: CGFloat = 10 * DS.platformScale
 
     public init(_ markdown: String, imagePixelSizes: [String: CGSize] = [:], chatFontSize: ChatFontSize = .medium) {
         blocks = MarkdownCache.blocks(for: markdown, codePointSize: chatFontSize.codePointSize)
@@ -105,7 +105,7 @@ public struct MarkdownBlockView: View, Equatable {
     }
 
     /// 正文行距
-    private static let lineSpacing: CGFloat = 3
+    private static let lineSpacing: CGFloat = 3 * DS.platformScale
 
     public var body: some View {
         switch block {
@@ -118,7 +118,7 @@ public struct MarkdownBlockView: View, Equatable {
         case .heading(let level, let text):
             Text(text)
                 .font(.system(size: chatFontSize.headingPointSize(level: level), weight: .semibold))
-                .padding(.top, level <= 2 ? 6 : 2)
+                .padding(.top, (level <= 2 ? 6 : 2) * DS.platformScale)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .image(let alt, let url):
@@ -126,10 +126,10 @@ public struct MarkdownBlockView: View, Equatable {
         case .codeBlock(let language, let code):
             CodeBlockView(language: language, code: code, chatFontSize: chatFontSize)
         case .blockQuote(let children):
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 10 * DS.platformScale) {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(.tertiary)
-                    .frame(width: 3)
+                    .frame(width: 3 * DS.platformScale)
                 MarkdownView(blocks: children, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
                     .foregroundStyle(.secondary)
             }
@@ -140,7 +140,7 @@ public struct MarkdownBlockView: View, Equatable {
             TableBlockView(alignments: alignments, header: header, rows: rows, chatFontSize: chatFontSize)
         case .thematicBreak:
             Divider()
-                .padding(.vertical, 4)
+                .padding(.vertical, 4 * DS.platformScale)
         }
     }
 }
@@ -199,16 +199,16 @@ private struct ListBlockView: View {
     let chatFontSize: ChatFontSize
 
     /// 有序列表序号列宽（容纳两位数序号与句点）
-    private static let orderedMarkerWidth: CGFloat = 22
+    private static let orderedMarkerWidth: CGFloat = 22 * DS.platformScale
     /// 无序列表与任务列表标记列宽
-    private static let bulletMarkerWidth: CGFloat = 14
+    private static let bulletMarkerWidth: CGFloat = 14 * DS.platformScale
     /// 列表项之间的间距
-    private static let itemSpacing: CGFloat = 5
+    private static let itemSpacing: CGFloat = 5 * DS.platformScale
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.itemSpacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6 * DS.platformScale) {
                     marker(index: index, item: item)
                         .font(.system(size: chatFontSize.bodyPointSize))
                     VStack(alignment: .leading, spacing: Self.itemSpacing) {
@@ -284,18 +284,18 @@ private struct CodeBlockView: View {
                 .hoverTextButton()
                 .opacity(isHovering || copied || !Self.revealsCopyOnHover ? 1 : 0)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 26)
+            .padding(.horizontal, 10 * DS.platformScale)
+            .frame(height: 26 * DS.platformScale)
 
             Divider()
 
             HorizontalPassthroughScrollView {
                 Text(code)
                     .font(.system(size: chatFontSize.codePointSize, design: .monospaced))
-                    .lineSpacing(2)
+                    .lineSpacing(2 * DS.platformScale)
                     .fixedSize()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 10 * DS.platformScale)
+                    .padding(.vertical, 8 * DS.platformScale)
             }
         }
         .background(.quinary, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
@@ -318,7 +318,7 @@ private struct TableBlockView: View {
     /// 表格圆角
     private static let cornerRadius: CGFloat = DS.Radius.sm
     /// 单元格最大宽度，超出换行
-    private static let maxCellWidth: CGFloat = 320
+    private static let maxCellWidth: CGFloat = 320 * DS.platformScale
 
     var body: some View {
         HorizontalPassthroughScrollView {
@@ -357,8 +357,8 @@ private struct TableBlockView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
             .frame(minWidth: 60, maxWidth: Self.maxCellWidth, alignment: alignment.frameAlignment)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10 * DS.platformScale)
+            .padding(.vertical, 6 * DS.platformScale)
             .gridColumnAlignment(alignment.horizontalAlignment)
     }
 }

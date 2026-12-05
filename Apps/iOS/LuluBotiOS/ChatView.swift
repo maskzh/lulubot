@@ -18,6 +18,10 @@ struct ChatView: View {
 
     /// 对话正文字号：取与 Mac 默认相同的档位（字号设置只在 Mac 上提供）
     static let chatFontSize: ChatFontSize = .medium
+    /// 输入框文字左边距（与 Mac 输入框 14pt 同比）
+    private static let composerTextLeading: CGFloat = 14 * DS.platformScale
+    /// 输入框文字与发送按钮间距（与 Mac 输入框 6pt 同比）
+    private static let composerSpacing: CGFloat = 6 * DS.platformScale
     /// 消息流底部锚点
     private static let bottomAnchor = "bottom"
     /// 思考态与面板行的 ID
@@ -205,15 +209,16 @@ struct ChatView: View {
             .foregroundStyle(.secondary)
     }
 
-    /// 与 Mac 输入框同一外观：玻璃胶囊（单行 36pt）+ 右侧发送 / 停止按钮，上下右边距一致
+    /// 与 Mac 输入框同一几何：玻璃胶囊（单行高 = capsuleHeight）+ 右侧发送 / 停止按钮，上下右边距一致
     private func composer(_ bot: Bot) -> some View {
         let pending = mirror.tasks(for: botId).last { $0.status.isPending }
         let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
-        return HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+        return HStack(alignment: .bottom, spacing: Self.composerSpacing) {
             TextField(L("发消息给 \(bot.name)", "Message \(bot.name)"), text: $draft, axis: .vertical)
                 .lineLimit(1...6)
-                .padding(.vertical, DS.Spacing.md)
-                .padding(.leading, DS.Spacing.xl)
+                .padding(.vertical, DS.Control.composerButtonInset)
+                .frame(minHeight: DS.Control.capsuleHeight)
+                .padding(.leading, Self.composerTextLeading)
             ComposerSendButton(canSubmit: canSend, canStop: pending != nil) {
                 send(to: bot)
             } onStop: {
@@ -222,7 +227,6 @@ struct ChatView: View {
             .frame(height: DS.Control.capsuleHeight)
             .padding(.trailing, DS.Control.composerButtonInset)
         }
-        .frame(minHeight: DS.Control.capsuleHeight)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
     }
 
