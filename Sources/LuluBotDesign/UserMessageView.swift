@@ -265,7 +265,7 @@ private struct SentMessageContentView: View {
         .foregroundStyle(BrandTheme.onAccent)
         .lineSpacing(3)
         .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
+        .chatTextSelection()
     }
 
     var body: some View {

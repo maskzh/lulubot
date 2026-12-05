@@ -11,7 +11,7 @@ public enum RuntimeExecutionError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .binaryNotFound(let name):
-            return "未找到可执行文件 `\(name)`，请先安装或在 PATH 中配置"
+            return L("未找到 `\(name)`，请安装或加入 PATH", "`\(name)` not found; install it or add to PATH")
         case .commandFailed(let cmd, _, let stderr):
             // 只给出子命令与 herdr 的可读信息，完整命令（含投递内容）不展示给用户
             let error = (try? JSONSerialization.jsonObject(with: Data(stderr.utf8)) as? [String: Any])?["error"] as? [String: Any]

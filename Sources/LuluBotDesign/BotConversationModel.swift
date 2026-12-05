@@ -73,10 +73,17 @@ public final class BotConversationModel {
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
 
-    public init(botId: String, fileExists: @escaping @Sendable (String) -> Bool) {
+    /// 回复下方是否常驻操作栏行（见 `TranscriptRowBuilder.rows`）
+    @ObservationIgnored private let showsReplyActions: Bool
+
+    public init(botId: String, fileExists: @escaping @Sendable (String) -> Bool, showsReplyActions: Bool = true) {
         self.botId = botId
         self.fileExists = fileExists
+        self.showsReplyActions = showsReplyActions
     }
+
+    /// 按回复 ID 索引的回复原文（iOS 长按菜单的拷贝 / 引用用）
+    public var replySources: [String: ReplySource] { TranscriptRowBuilder.replySources(preparedItems) }
 
     /// 当该 Bot 的任务数组发生变化时更新（相同则直接跳过，零触发）
     public func update(tasks nextTasks: [DispatchTask]) {
@@ -91,7 +98,7 @@ public final class BotConversationModel {
     public func update(surfaces nextSurfaces: [BotSurface]) {
         guard surfaces != nextSurfaces else { return }
         surfaces = nextSurfaces
-        displayRows = TranscriptRowBuilder.rows(preparedItems, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0)
+        displayRows = TranscriptRowBuilder.rows(preparedItems, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0, showsReplyActions: showsReplyActions)
     }
 
     /// 展开更早一页历史消息
@@ -285,7 +292,7 @@ public final class BotConversationModel {
 
         if preparedItems != immediateItems {
             preparedItems = immediateItems
-            displayRows = TranscriptRowBuilder.rows(immediateItems, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0)
+            displayRows = TranscriptRowBuilder.rows(immediateItems, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0, showsReplyActions: showsReplyActions)
         }
 
         publishArrivedReplyIfReady(pendingItemIds: Set(pendingJobs.map(\.itemId)))
@@ -404,7 +411,7 @@ public final class BotConversationModel {
 
         if changed {
             preparedItems = updated
-            displayRows = TranscriptRowBuilder.rows(updated, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0)
+            displayRows = TranscriptRowBuilder.rows(updated, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0, showsReplyActions: showsReplyActions)
         }
         publishArrivedReplyIfReady(pendingItemIds: [])
     }

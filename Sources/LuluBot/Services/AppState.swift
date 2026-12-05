@@ -221,7 +221,7 @@ final class AppState {
         captureService: ContextCaptureService = ContextCaptureService()
     ) {
         session = EngineSession(client: client ?? Self.makeClient())
-        conversationModels = ConversationModels(mirror: session.mirror, chatFontSize: session.mirror.featureSettings.chatFontSize)
+        conversationModels = ConversationModels(mirror: session.mirror, chatFontSize: session.mirror.featureSettings.chatFontSize, showsReplyActions: true)
         self.captureService = captureService
         selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
         session.onEvent = { [weak self] event, changed in self?.handle(event, changed: changed) }

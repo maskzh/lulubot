@@ -112,10 +112,13 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
 /// 对话行构建：把预编译条目按统一间距展平成细粒度行，并插入内联交互卡片（Mac 与 iOS 共用）
 public enum TranscriptRowBuilder {
     /// 将预编译条目展平为细粒度行（保持与原排版像素级一致的间距），并插入内联 A2UI 交互卡片
+    /// - Parameter showsReplyActions: 回复下方是否常驻操作栏行（Mac 悬停显示，占位；iOS 改为长按菜单，不占位）。
+    ///   占位时正文与操作栏之间留 `md`、操作栏后留条目间隔；不占位时回复最后一行直接留条目间隔
     public static func rows(
         _ items: [PreparedTranscriptItem],
         surfaces: [BotSurface],
-        hasHiddenHistory: Bool = false
+        hasHiddenHistory: Bool = false,
+        showsReplyActions: Bool = true
     ) -> [TranscriptDisplayRow] {
         var rows: [TranscriptDisplayRow] = []
         rows.reserveCapacity(items.count * 3)
@@ -214,8 +217,10 @@ public enum TranscriptRowBuilder {
             case .reply(let task, let reply, let quote, let postIndex):
                 let isPost = postIndex != nil
                 let steps = isPost ? [] : task.steps
-                let showsActions = !isPost
+                let showsActions = !isPost && showsReplyActions
                 let hasAttachments = !item.attachments.isEmpty
+                // 不占位操作栏时，正式回复收尾即任务结束，直接留任务间隔（与 Mac 操作栏区块之后的观感一致）
+                let entryBottom = (showsReplyActions || isPost) ? entryBottom : DS.Spacing.section
 
                 if task.isGroupMemberTask {
                     rows.append(TranscriptDisplayRow(
@@ -229,13 +234,15 @@ public enum TranscriptRowBuilder {
                             imagePixelSizes: item.imagePixelSizes,
                             fileSubtitles: item.fileSubtitles
                         ),
-                        bottomPadding: DS.Spacing.xs
+                        bottomPadding: showsActions ? DS.Spacing.xs : entryBottom
                     ))
-                    rows.append(TranscriptDisplayRow(
-                        id: "\(item.id)-act",
-                        kind: .replyActions(replyId: item.id, taskId: task.id, text: reply.text, date: reply.createdAt, isIndented: true),
-                        bottomPadding: entryBottom
-                    ))
+                    if showsActions {
+                        rows.append(TranscriptDisplayRow(
+                            id: "\(item.id)-act",
+                            kind: .replyActions(replyId: item.id, taskId: task.id, text: reply.text, date: reply.createdAt, isIndented: true),
+                            bottomPadding: entryBottom
+                        ))
+                    }
                 } else {
                     let replyRowStart = rows.count
                     let isProactiveReply = task.isProactive && !isPost
@@ -494,7 +501,7 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
             MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
                 .equatable()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+                .chatTextSelection()
 
         case .replyFallbackText(_, let text):
             Text(text)
@@ -502,7 +509,7 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
                 .lineSpacing(DS.Typography.lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+                .chatTextSelection()
 
         case .notice(let task):
             // 群聊里标明是哪位成员的状态
@@ -517,5 +524,25 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
         case .userMessage, .groupReply, .replyAttachments, .replyActions, .a2uiSurface:
             platformRow()
         }
+    }
+}
+
+/// 一条回复的原文出处（拷贝、引用用）
+public struct ReplySource: Equatable {
+    public let taskId: String
+    public let text: String
+    public let date: Date
+}
+
+extension TranscriptRowBuilder {
+    /// 按回复 ID 索引回复原文（拷贝、引用用）；补发的回复（post）没有操作，不收录
+    public static func replySources(_ items: [PreparedTranscriptItem]) -> [String: ReplySource] {
+        var result: [String: ReplySource] = [:]
+        for item in items {
+            if case .reply(let task, let reply, _, nil) = item.timelineItem.entry {
+                result[item.id] = ReplySource(taskId: task.id, text: reply.text, date: reply.createdAt)
+            }
+        }
+        return result
     }
 }

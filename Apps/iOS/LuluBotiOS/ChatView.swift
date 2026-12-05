@@ -73,8 +73,12 @@ struct ChatView: View {
                     if model.hiddenCount > 0 {
                         LoadEarlierButton(hiddenCount: model.hiddenCount) { model.loadMore() }
                     }
+                    let replySources = model.replySources
                     ForEach(model.displayRows) { row in
                         rowView(row, proxy: proxy)
+                            .replyMenu(row.kind.replyId.flatMap { replySources[$0] }) { source in
+                                if drafts.quoteReply(taskId: source.taskId, text: source.text, for: conversationId) { isComposerFocused = true }
+                            }
                             .id(row.id)
                     }
                     tailRow(target)
@@ -284,14 +288,9 @@ struct ChatView: View {
                         }
                     }
                 }
-                .textSelection(.enabled)
             }
         case .replyAttachments(_, let items, _, _):
             RemoteAttachmentList(items: items)
-        case .replyActions(_, let taskId, let text, let date, let isIndented):
-            ReplyActionBar(text: text, date: date, isIndented: isIndented) {
-                if drafts.quoteReply(taskId: taskId, text: text, for: conversationId) { isComposerFocused = true }
-            }
         case .a2uiSurface(let surfaceId):
             if let surface = mirror.surface(id: surfaceId) {
                 InlineA2UISurfaceCard(surface: surface) { name, context, data in
@@ -456,4 +455,23 @@ struct ChatView: View {
 private struct TranscriptScrollState: Equatable {
     var contentHeight: CGFloat
     var isNearBottom: Bool
+}
+
+private extension View {
+    /// 同「信息」App：长按回复弹出拷贝 / 引用，菜单标题为回复时间；不是回复的行不加菜单
+    @ViewBuilder
+    func replyMenu(_ source: ReplySource?, onQuote: @escaping (ReplySource) -> Void) -> some View {
+        if let source {
+            contextMenu {
+                Section(source.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale))) {
+                    Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(source.text) }
+                    if !source.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button(L("引用", "Quote"), systemImage: InlineToken.quoteSymbol) { onQuote(source) }
+                    }
+                }
+            }
+        } else {
+            self
+        }
+    }
 }

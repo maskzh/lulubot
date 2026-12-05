@@ -157,7 +157,7 @@ public struct GroupReplyBubble<Content: View>: View {
                 .padding(.vertical, DS.Bubble.verticalPadding)
                 .background(GroupBubbleStyle.fill, in: RoundedRectangle(cornerRadius: DS.Radius.bubble, style: .continuous))
             }
-            Spacer(minLength: DS.Bubble.sideInset)
+            Spacer(minLength: DS.Bubble.groupTrailingInset)
         }
     }
 }

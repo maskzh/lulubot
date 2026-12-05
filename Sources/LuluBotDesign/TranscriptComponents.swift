@@ -351,6 +351,8 @@ public struct SystemMessageRow: View {
 public struct TaskStatusFooter: View {
     let task: DispatchTask
     let onRetry: () -> Void
+    /// 错误文案为保持一行允许缩小到的最小比例
+    private static let minimumTextScale: CGFloat = 0.7
 
     public init(task: DispatchTask, onRetry: @escaping () -> Void) {
         self.task = task
@@ -362,10 +364,13 @@ public struct TaskStatusFooter: View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
             Image(systemName: failed ? "exclamationmark.circle.fill" : "stop.circle")
                 .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
-            Text(failed ? (task.errorMessage ?? L("投递失败", "Delivery failed")) : L("已停止", "Stopped"))
+            let message = failed ? (task.errorMessage ?? L("投递失败", "Delivery failed")) : L("已停止", "Stopped")
+            // 状态行固定一行：过长时先缩小字号，仍放不下再截断，悬停可看全文
+            Text(message)
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                .minimumScaleFactor(Self.minimumTextScale)
+                .help(message)
                 .textSelection(.enabled)
             Button(action: onRetry) {
                 Image(systemName: "arrow.clockwise")
@@ -383,7 +388,7 @@ public struct TaskStatusFooter: View {
     }
 }
 
-/// 回复下方的操作栏：拷贝、引用与完成时间（Mac 悬停显示，iOS 常显）
+/// 回复下方的操作栏：拷贝、引用与完成时间（Mac 悬停显示；iOS 不显示，改为长按菜单）
 public struct ReplyActionBar: View {
     let text: String
     let date: Date

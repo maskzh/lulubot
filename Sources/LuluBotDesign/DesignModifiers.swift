@@ -101,6 +101,16 @@ private struct BrightenedForeground: ViewModifier {
 
 /// 悬停规范的三个入口，对应 AGENTS.md「交互状态规范」各类元素，新增可点击元素直接套用
 extension View {
+    /// 对话正文的文字选择：Mac 可拖选；iOS 同「信息」App 不做选择，长按弹出拷贝 / 引用菜单
+    @ViewBuilder
+    public func chatTextSelection() -> some View {
+        #if os(macOS)
+        textSelection(.enabled)
+        #else
+        self
+        #endif
+    }
+
     /// 图标按钮（工具按钮、卡片操作、侧栏底部按钮）：悬停即时铺圆形中性灰底 + 前景提亮（同系统）；标签需有固定方形热区
     public func hoverIconButton() -> some View {
         modifier(HoverHighlightModifier(

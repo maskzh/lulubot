@@ -10,16 +10,19 @@ public final class ConversationModels {
     private var models: [String: BotConversationModel] = [:]
     /// 当前排版字号（语言或字号变化时让预编译缓存失效）
     private var chatFontSize: ChatFontSize
+    /// 回复下方是否常驻操作栏（Mac 是，iOS 改为长按菜单）
+    private let showsReplyActions: Bool
 
-    public init(mirror: EngineMirror, chatFontSize: ChatFontSize) {
+    public init(mirror: EngineMirror, chatFontSize: ChatFontSize, showsReplyActions: Bool) {
         self.mirror = mirror
         self.chatFontSize = chatFontSize
+        self.showsReplyActions = showsReplyActions
     }
 
     public func model(for conversationId: String) -> BotConversationModel {
         if let existing = models[conversationId] { return existing }
         // 远程时文件在 server 上，视为存在、用到时再下载
-        let model = BotConversationModel(botId: conversationId, fileExists: RemoteFiles.exists)
+        let model = BotConversationModel(botId: conversationId, fileExists: RemoteFiles.exists, showsReplyActions: showsReplyActions)
         model.invalidateLocalizedCache(chatFontSize: chatFontSize)
         model.update(tasks: mirror.tasks(for: conversationId))
         model.update(surfaces: mirror.surfaces(for: conversationId))

@@ -93,7 +93,7 @@ struct BotListView: View {
                             }
                         }
                         if mirror.bots.count >= BotGroup.minMembers {
-                            Button(L("新建群聊", "New Group"), systemImage: "person.3") { isShowingNewGroup = true }
+                            Button(L("新建群聊", "New Group"), systemImage: "person.2.fill") { isShowingNewGroup = true }
                         }
                     } label: {
                         Label(L("新建 Bot", "New Bot"), systemImage: "plus")

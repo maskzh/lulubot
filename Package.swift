@@ -167,7 +167,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LuluBotClientTests",
-            dependencies: ["LuluBotClient", "LuluBotKit", "LuluBotCore"],
+            dependencies: ["LuluBotClient", "LuluBotKit", "LuluBotCore", "LuluBotDesign"],
             path: "Tests/LuluBotClientTests"
         ),
         .testTarget(

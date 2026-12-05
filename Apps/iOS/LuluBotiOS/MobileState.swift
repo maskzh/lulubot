@@ -54,7 +54,7 @@ final class MobileState {
             return
         }
         let session = EngineSession(client: client)
-        let models = ConversationModels(mirror: session.mirror, chatFontSize: ChatFontSize.mobile)
+        let models = ConversationModels(mirror: session.mirror, chatFontSize: ChatFontSize.mobile, showsReplyActions: false)
         session.onEvent = { event, changed in
             if changed { models.apply(event) }
         }
