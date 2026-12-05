@@ -51,9 +51,10 @@ private struct OneStepSmallerType: ViewModifier {
     }
 }
 
-/// 未配置服务器时先填地址，之后进入 Bot 列表
+/// Bot 列表；未配置服务器时停在空列表并弹出「服务器」设置（与列表右上角的入口是同一个弹框）
 struct RootView: View {
     @Bindable var state: MobileState
+    @State private var isShowingServer = false
 
     var body: some View {
         Group {
@@ -61,8 +62,25 @@ struct RootView: View {
                 BotListView(state: state, session: session)
             } else {
                 NavigationStack {
-                    ServerSettingsView(state: state)
+                    ContentUnavailableView(
+                        L("未连接服务器", "Not Connected"),
+                        systemImage: "server.rack",
+                        description: Text(L("填写电脑上鹿鹿的地址后即可使用", "Enter the address of LuluBot on your computer to get started"))
+                    )
+                    .navigationTitle(L10n.appName)
+                    .toolbarTitleDisplayMode(.inlineLarge)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { isShowingServer = true } label: {
+                                Label(L("服务器", "Server"), systemImage: "server.rack")
+                            }
+                        }
+                    }
                 }
+                .sheet(isPresented: $isShowingServer) {
+                    NavigationStack { ServerSettingsView(state: state) }
+                }
+                .onAppear { isShowingServer = true }
             }
         }
         .overlay(alignment: .top) {

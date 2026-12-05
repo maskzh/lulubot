@@ -33,8 +33,8 @@ struct ServerSettingsView: View {
                         .foregroundStyle(.red)
                 } else {
                     Text(L(
-                        "在电脑上用 lulubot-server --listen 开启远程连接；端口默认 \(EngineProtocol.defaultPort)。server 不做鉴权，只应在私网（如 Tailscale）中访问。",
-                        "Start lulubot-server with --listen on your computer; the default port is \(EngineProtocol.defaultPort). The server has no authentication, so only reach it over a private network such as Tailscale."
+                        "在电脑上的鹿鹿打开 设置 → 运行时 →「远程访问」，再填电脑的 Tailscale 地址；端口默认 \(EngineProtocol.defaultPort)。",
+                        "On your computer, turn on Settings → Runtime → Remote Access in LuluBot, then enter its Tailscale address. The default port is \(EngineProtocol.defaultPort)."
                     ))
                 }
             }

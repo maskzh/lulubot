@@ -90,6 +90,8 @@ struct ChatView: View {
                 .padding(.top, DS.Spacing.md)
             }
             .defaultScrollAnchor(.bottom)
+            // 同「信息」App：顶部导航与底部输入框都不铺底色，内容滚到下面时用系统柔和虚化过渡
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
             // 图片下载完成、卡片渲染完成等让内容变高时：原本在底部就继续贴住底部
             .onScrollGeometryChange(for: TranscriptScrollState.self) { geometry in
                 TranscriptScrollState(
