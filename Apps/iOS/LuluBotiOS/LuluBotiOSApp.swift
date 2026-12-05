@@ -17,7 +17,6 @@ struct LuluBotiOSApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(state: state)
-                .tint(BrandTheme.accent)
                 .modifier(OneStepSmallerType())
         }
         .onChange(of: scenePhase) { _, phase in

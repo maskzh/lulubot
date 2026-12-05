@@ -350,6 +350,8 @@ struct ChatView: View {
                 .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
                 .contentShape(Circle())
         }
+        // Menu 标签默认染成 App 强调色（品牌色），中性玻璃按钮改回主前景色
+        .tint(.primary)
         .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(L("添加内容", "Add Content"))
     }
