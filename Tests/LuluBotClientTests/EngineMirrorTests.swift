@@ -16,6 +16,16 @@ struct EngineMirrorTests {
         return task
     }
 
+    @Test("新建 Bot 可选的 Agent：按 server 探测到已安装的列出；旧 server 没报时退回已有 Bot 在用的")
+    func creatableAgentsFollowServerInstalled() {
+        let mirror = EngineMirror()
+        mirror.apply(.agents([.claudeCode, .codex, .agy]))
+        mirror.apply(.bots([Bot(name: "L", agentId: "agy", workspacePath: "/tmp/l")]))
+        #expect(mirror.creatableAgents.map(\.id) == ["agy"])
+        mirror.apply(.installedAgents(["claude-code", "agy"]))
+        #expect(mirror.creatableAgents.map(\.id) == ["claude-code", "agy"])
+    }
+
     @Test("任务按会话索引：单聊按 Bot、群聊按群，组内旧的在前")
     func indexesTasksByConversation() {
         let mirror = EngineMirror()

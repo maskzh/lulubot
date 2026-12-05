@@ -13,6 +13,8 @@ public final class EngineMirror {
 
     public private(set) var bots: [Bot] = []
     public private(set) var agents: [ExternalAgent] = []
+    /// server 探测到已安装的 Agent id；旧版 server 不报时为 nil
+    public private(set) var installedAgentIds: Set<String>?
     public private(set) var groups: [BotGroup] = []
     /// 侧栏会话（Bot 与群聊混排）保存的顺序
     public private(set) var railOrder: [String] = []
@@ -53,6 +55,9 @@ public final class EngineMirror {
         case .agents(let next):
             guard agents != next else { return false }
             agents = next
+        case .installedAgents(let next):
+            guard installedAgentIds != Set(next) else { return false }
+            installedAgentIds = Set(next)
         case .groups(let next):
             guard groups != next else { return false }
             groups = next
@@ -137,6 +142,14 @@ public final class EngineMirror {
 
     public func pendingBlockingSurfaces(for bot: Bot) -> [BotSurface] {
         surfaces.filter { $0.botId == bot.id && $0.mode == .blocking && $0.status == .active }
+    }
+
+    /// 新建 Bot 可选的 Agent：按 server 探测到已安装的列出；旧版 server 不报时退回已有 Bot 在用的（一定可用），还没有 Bot 时列出全部
+    public var creatableAgents: [ExternalAgent] {
+        if let installedAgentIds { return agents.filter { installedAgentIds.contains($0.id) } }
+        let usedIds = Set(bots.map(\.agentId))
+        let used = agents.filter { usedIds.contains($0.id) }
+        return used.isEmpty ? agents : used
     }
 
     public func subagents(for bot: Bot) -> [SubagentTerminalInfo] {
@@ -243,7 +256,7 @@ extension EngineSnapshot {
             .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .botStatuses(botStatuses),
             .sessionTitles(sessionTitles), .botActivities(botActivities), .subagents(subagentsByBot),
             .scheduleSessionStatuses(scheduleSessionStatuses), .imStatuses(imStatuses), .sharedSkills(sharedSkills)
-        ]
+        ] + (installedAgentIds.map { [.installedAgents($0)] } ?? [])
     }
 }
 

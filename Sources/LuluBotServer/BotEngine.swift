@@ -24,6 +24,8 @@ public final class BotEngine {
 
     public internal(set) var bots: [Bot] = [] { didSet { emit(.bots(bots)) } }
     public internal(set) var agents: [ExternalAgent] = [] { didSet { emit(.agents(agents)) } }
+    /// 本机已安装的 Agent id（手机新建 Bot 时据此列出可选 Agent）
+    public internal(set) var installedAgentIds: [String] = [] { didSet { emit(.installedAgents(installedAgentIds)) } }
     public internal(set) var groups: [BotGroup] = [] { didSet { emit(.groups(groups)) } }
     /// 侧栏会话（Bot 与群聊混排）保存的顺序
     public internal(set) var railOrder: [String] = [] { didSet { emit(.railOrder(railOrder)) } }
@@ -92,7 +94,7 @@ public final class BotEngine {
             surfaces: surfaces, schedules: schedules, botStatuses: botStatuses, sessionTitles: sessionTitles,
             botActivities: botActivities, subagentsByBot: subagentsByBot,
             scheduleSessionStatuses: scheduleSessionStatuses, imStatuses: imStatuses,
-            featureSettings: featureSettings, sharedSkills: sharedSkills
+            featureSettings: featureSettings, sharedSkills: sharedSkills, installedAgentIds: installedAgentIds
         )
     }
 
@@ -183,8 +185,13 @@ public final class BotEngine {
             agents = nextAgents
             // PATH 里找不到的命令可能是 shell alias / 函数：后台先探测好，读取「是否已安装」时不用等 shell
             let shellNames = nextAgents.filter { $0.executablePath == nil }.map(\.executableName)
-            if !shellNames.isEmpty {
-                Task.detached(priority: .utility) { LoginShell.refresh(shellNames) }
+            Task.detached(priority: .utility) { [weak self] in
+                if !shellNames.isEmpty { LoginShell.refresh(shellNames) }
+                let installed = nextAgents.filter(\.isInstalled).map(\.id)
+                await MainActor.run {
+                    guard let self, self.installedAgentIds != installed else { return }
+                    self.installedAgentIds = installed
+                }
             }
         }
         reloadTasksFromStore()

@@ -31,13 +31,16 @@ public struct EngineSnapshot: Codable, Sendable {
     public var imStatuses: [IMChannelKey: IMConnectionState]
     public var featureSettings: FeatureSettings
     public var sharedSkills: [String]
+    /// server 所在机器上已安装的 Agent id（旧版 server 没有）
+    public var installedAgentIds: [String]?
 
     public init(
         bots: [Bot], agents: [ExternalAgent], groups: [BotGroup], railOrder: [String], tasks: [DispatchTask],
         surfaces: [BotSurface], schedules: [BotSchedule], botStatuses: [String: BotRuntimeStatus],
         sessionTitles: [String: String], botActivities: [String: BotActivity],
         subagentsByBot: [String: [SubagentTerminalInfo]], scheduleSessionStatuses: [String: BotRuntimeStatus],
-        imStatuses: [IMChannelKey: IMConnectionState], featureSettings: FeatureSettings, sharedSkills: [String]
+        imStatuses: [IMChannelKey: IMConnectionState], featureSettings: FeatureSettings, sharedSkills: [String],
+        installedAgentIds: [String]? = nil
     ) {
         self.bots = bots
         self.agents = agents
@@ -54,6 +57,7 @@ public struct EngineSnapshot: Codable, Sendable {
         self.imStatuses = imStatuses
         self.featureSettings = featureSettings
         self.sharedSkills = sharedSkills
+        self.installedAgentIds = installedAgentIds
     }
 }
 
@@ -61,6 +65,8 @@ public struct EngineSnapshot: Codable, Sendable {
 public enum EngineEvent: Codable, Sendable {
     case bots([Bot])
     case agents([ExternalAgent])
+    /// server 所在机器上已安装的 Agent id（手机无法自己探测）
+    case installedAgents([String])
     case groups([BotGroup])
     case railOrder([String])
     case tasks([DispatchTask])

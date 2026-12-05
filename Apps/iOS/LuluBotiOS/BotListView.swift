@@ -25,12 +25,7 @@ struct BotListView: View {
         #endif
     }
 
-    /// 新建 Bot 可选的 Agent：手机无法探测 server 上装了哪些，优先列出已有 Bot 在用的（一定可用），还没有 Bot 时列出全部
-    private var creatableAgents: [ExternalAgent] {
-        let usedIds = Set(mirror.bots.map(\.agentId))
-        let used = mirror.agents.filter { usedIds.contains($0.id) }
-        return used.isEmpty ? mirror.agents : used
-    }
+    private var creatableAgents: [ExternalAgent] { mirror.creatableAgents }
 
     private var targets: [ChatTarget] {
         mirror.railIds.compactMap(mirror.target(for:))
