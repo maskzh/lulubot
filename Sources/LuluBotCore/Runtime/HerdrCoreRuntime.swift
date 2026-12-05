@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 运行时执行错误
@@ -70,7 +71,17 @@ public struct SubagentTerminalInfo: Codable, Equatable, Sendable, Identifiable {
 /// 基于 herdr-core（hc）的 Agent 会话运行时：状态完全来自 herdr（程序上报的 OSC 7501），
 /// 以独立 HC_SESSION 与用户自己的 hc 会话隔离
 public final class HerdrCoreRuntime: @unchecked Sendable {
-    public static let coreSessionName = "lulubot"
+    /// 默认数据目录使用的 herdr 会话空间名
+    static let defaultCoreSessionName = "lulubot"
+    public static let coreSessionName = coreSessionName(environment: ProcessInfo.processInfo.environment)
+
+    /// herdr 会话空间按数据目录区分：herdr-core 常驻且终端继承它启动时的环境，
+    /// 共用时自定义目录（测试实例）拉起的 herdr-core 会把 LULUBOT_HOME 带进默认目录 Bot 的终端，让其 MCP 连错 server
+    static func coreSessionName(environment: [String: String]) -> String {
+        guard let home = environment[BotStore.homeEnvName], !home.isEmpty else { return defaultCoreSessionName }
+        let digest = SHA256.hash(data: Data(home.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+        return "\(defaultCoreSessionName)-\(digest)"
+    }
     static let bundledHCRelativePath = "Contents/Helpers/Herdr Core.app/Contents/MacOS/herdr-core"
     /// LuluBot 启动的终端都带此标签，便于订阅事件
     public static let terminalLabel = "lulubot=1"

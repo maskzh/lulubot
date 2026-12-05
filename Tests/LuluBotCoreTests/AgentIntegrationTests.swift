@@ -663,6 +663,16 @@ struct AgentIntegrationTests {
         #expect(parse("not json").state == .offline)
     }
 
+    @Test("运行时：自定义数据目录用独立的 herdr 会话空间，不与默认目录的鹿鹿共用 herdr-core")
+    func coreSessionNameIsolatedByHome() {
+        #expect(HerdrCoreRuntime.coreSessionName(environment: [:]) == "lulubot")
+        #expect(HerdrCoreRuntime.coreSessionName(environment: ["LULUBOT_HOME": ""]) == "lulubot")
+        let test = HerdrCoreRuntime.coreSessionName(environment: ["LULUBOT_HOME": "/tmp/lulubot-ios-test"])
+        #expect(test != "lulubot")
+        #expect(test == HerdrCoreRuntime.coreSessionName(environment: ["LULUBOT_HOME": "/tmp/lulubot-ios-test"]))
+        #expect(test != HerdrCoreRuntime.coreSessionName(environment: ["LULUBOT_HOME": "/tmp/other"]))
+    }
+
     @Test("运行时：鹿鹿完全退出时停止 herdr-core（只停鹿鹿自己的会话空间，失败不重启重试）")
     func runtimeStopServerOnQuit() throws {
         let root = try makeTempDir()
