@@ -490,7 +490,7 @@ private struct ChatTranscriptBody: View {
                                 scrollController.updateRowHeight(
                                     height,
                                     for: row.id,
-                                    replyId: row.kind.replyId,
+                                    replyId: row.scrollReplyId,
                                     scrollAway: scrollAway,
                                     proxy: proxy,
                                     bottomAnchorId: Self.bottomAnchorId
@@ -588,7 +588,7 @@ private struct ChatTranscriptBody: View {
                 }
                 .onChange(of: model.arrivedReplyId) { _, replyId in
                     guard let replyId else { return }
-                    let rowIds = model.displayRows.filter { $0.kind.replyId == replyId }.map(\.id)
+                    let rowIds = model.displayRows.filter { $0.scrollReplyId == replyId }.map(\.id)
                     scrollController.handleArrivedReply(
                         replyId,
                         rowIds: rowIds,

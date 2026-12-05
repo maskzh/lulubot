@@ -161,7 +161,8 @@ public final class BotConversationModel {
         }
         hiddenCount = max(0, tasks.count - displayed.count)
 
-        let pending = displayed.filter { $0.status.isPending }
+        // 已写入回复、只等 Agent 本轮收尾的任务不算思考中：回复（及其卡片）已经展示，不该再挂「思考中」
+        let pending = displayed.filter { $0.status.isPending && $0.reply == nil }
         pendingCount = pending.count
         pendingStartDate = pending.min(by: { $0.createdAt < $1.createdAt })?.createdAt
         // 新发送的消息（新任务或插话）都会改变它，用来触发滚底；Bot 主动消息不是用户发送的，不滚底

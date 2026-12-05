@@ -25,6 +25,10 @@ struct ChatView: View {
     @State private var expandedUserMessageRowIds: Set<String> = []
     /// 正在快速查看的文件（已从 server 下载到本机）
     @State private var previewURL: URL?
+    /// 是否跟随底部：程序滚到底部时置为 true，用户拖动时取消，停下后按是否在底部重新判定
+    @State private var isFollowingBottom = true
+    /// 最近一次滚动几何是否在底部附近（滚动停下时用来重新判定跟随）
+    @State private var isNearBottom = true
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 对话正文字号：取与 Mac 默认相同的档位（字号设置只在 Mac 上提供）
@@ -99,7 +103,16 @@ struct ChatView: View {
                     isNearBottom: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - Self.nearBottomThreshold
                 )
             } action: { old, new in
-                if new.contentHeight > old.contentHeight, old.isNearBottom { scrollToBottom(proxy) }
+                isNearBottom = new.isNearBottom
+                // 滚到底部的动画途中卡片才排好版时，old 已不在底部附近，靠跟随状态继续贴底
+                if new.contentHeight > old.contentHeight, old.isNearBottom || isFollowingBottom { scrollToBottom(proxy) }
+            }
+            .onScrollPhaseChange { _, phase in
+                switch phase {
+                case .tracking, .interacting: isFollowingBottom = false
+                case .idle: isFollowingBottom = isNearBottom
+                default: break
+                }
             }
             // 正文里的文件链接指向 server 上的路径：下载后快速查看
             .environment(\.openURL, OpenURLAction { url in
@@ -211,6 +224,7 @@ struct ChatView: View {
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        isFollowingBottom = true
         withAnimation(DS.Motion.standard) { proxy.scrollTo(Self.bottomAnchor, anchor: .bottom) }
     }
 

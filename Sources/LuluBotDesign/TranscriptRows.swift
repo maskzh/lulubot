@@ -98,6 +98,11 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
     public let bottomPadding: CGFloat
     /// 主动推送消息的左侧竖条位置（nil 表示普通消息）
     public var proactiveBar: ProactiveBarPosition? = nil
+    /// 挂在某条回复下的卡片所属回复 ID：不算回复正文（长按不出复制菜单），但收到回复时与正文一起参与滚动定位
+    public var anchorReplyId: String? = nil
+
+    /// 收到回复时参与滚动定位的回复 ID：回复正文行与挂在它下面的卡片
+    public var scrollReplyId: String? { kind.replyId ?? anchorReplyId }
 
     public init(id: String, kind: Kind, bottomPadding: CGFloat, proactiveBar: ProactiveBarPosition? = nil) {
         self.id = id
@@ -128,13 +133,15 @@ public enum TranscriptRowBuilder {
         )
         var emittedSurfaceIds = Set<String>()
 
-        func appendSurfaces(_ list: [BotSurface], bottomPadding: CGFloat) {
+        func appendSurfaces(_ list: [BotSurface], bottomPadding: CGFloat, anchorReplyId: String? = nil) {
             for surface in list where emittedSurfaceIds.insert(surface.id).inserted {
-                rows.append(TranscriptDisplayRow(
+                var row = TranscriptDisplayRow(
                     id: "surface-\(surface.id)",
                     kind: .a2uiSurface(surfaceId: surface.id),
                     bottomPadding: bottomPadding
-                ))
+                )
+                row.anchorReplyId = anchorReplyId
+                rows.append(row)
             }
         }
 
@@ -321,7 +328,7 @@ public enum TranscriptRowBuilder {
                             }
                         }
                         if !linked.isEmpty {
-                            appendSurfaces(linked, bottomPadding: showsActions ? DS.Spacing.md : entryBottom)
+                            appendSurfaces(linked, bottomPadding: showsActions ? DS.Spacing.md : entryBottom, anchorReplyId: item.id)
                         }
                     }
 

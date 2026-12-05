@@ -71,10 +71,8 @@ final class A2UISurfaceController: ObservableObject {
         loadedData = surface.data
     }
 
-    func teardown() {
+    isolated deinit {
         processor?.dispose()
-        processor = nil
-        viewModel = nil
     }
 }
 
@@ -107,10 +105,27 @@ struct A2UISurfaceView: View {
     var fitContentWidth: Bool = false
     let onAction: (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
 
-    @StateObject private var controller = A2UISurfaceController()
+    /// 创建视图时就建好视图模型：首帧即为卡片实际高度，滚动经过懒加载的卡片时不会先 0 高再撑开而抖动
+    @StateObject private var controller: A2UISurfaceController
+
+    init(
+        surface: BotSurface,
+        isInteractive: Bool = true,
+        fitContentWidth: Bool = false,
+        onAction: @escaping (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
+    ) {
+        self.surface = surface
+        self.isInteractive = isInteractive
+        self.fitContentWidth = fitContentWidth
+        self.onAction = onAction
+        _controller = StateObject(wrappedValue: {
+            let controller = A2UISurfaceController()
+            controller.sync(surface: surface)
+            return controller
+        }())
+    }
 
     var body: some View {
-        // 使用实体 VStack 而非透明 Group，确保初始 viewModel 为 nil 时 onAppear 仍会触发
         VStack(alignment: .leading, spacing: 0) {
             if let vm = controller.viewModel, vm.rootNode != nil {
                 LuluA2UICatalog.makeSurface(viewModel: vm)
@@ -130,16 +145,10 @@ struct A2UISurfaceView: View {
         }
         .frame(maxWidth: fitContentWidth ? nil : .infinity, alignment: .leading)
         .tint(BrandTheme.accent)
-        .onAppear {
-            controller.onAction = onAction
-            controller.sync(surface: surface)
-        }
+        .onAppear { controller.onAction = onAction }
         .onChange(of: surface) { _, next in
             controller.onAction = onAction
             controller.sync(surface: next)
-        }
-        .onDisappear {
-            controller.teardown()
         }
     }
 }

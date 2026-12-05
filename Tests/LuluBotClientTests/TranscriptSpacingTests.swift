@@ -61,4 +61,27 @@ struct TranscriptSpacingTests {
         #expect(!model.displayRows.contains { $0.id == "u-cb" })
         #expect(model.displayRows.contains { $0.kind.replyId == "r-cb" })
     }
+
+    @Test("已写入回复、只等本轮收尾的任务不再显示思考态")
+    func repliedRunningTaskIsNotThinking() {
+        var task = completedTask("t1", at: 0)
+        task.status = .running
+        let model = BotConversationModel(botId: "a", fileExists: { _ in true })
+        model.update(tasks: [task])
+        #expect(model.pendingStartDate == nil)
+        #expect(model.pendingCount == 0)
+    }
+
+    @Test("挂在回复下的卡片算作该回复的一部分，收到回复时一起参与滚动定位")
+    func replyCardFollowsReplyScroll() {
+        var task = completedTask("t1", at: 0)
+        task.reply?.surfaceIds = ["s1"]
+        let card = BotSurface(id: "s1", botId: "a", taskId: "t1", mode: .interactive, status: .active, title: "卡片", components: [])
+        let model = BotConversationModel(botId: "a", fileExists: { _ in true }, showsReplyActions: false)
+        model.update(tasks: [task])
+        model.update(surfaces: [card])
+        let cardRow = model.displayRows.first { $0.id == "surface-s1" }
+        #expect(cardRow?.scrollReplyId == "r-t1")
+        #expect(cardRow?.kind.replyId == nil)
+    }
 }
