@@ -387,11 +387,14 @@ public struct TaskStatusFooter: View {
 public struct ReplyActionBar: View {
     let text: String
     let date: Date
+    /// 群聊回复：与气泡左缘对齐（让开头像）
+    let isIndented: Bool
     let onQuote: () -> Void
 
-    public init(text: String, date: Date, onQuote: @escaping () -> Void) {
+    public init(text: String, date: Date, isIndented: Bool, onQuote: @escaping () -> Void) {
         self.text = text
         self.date = date
+        self.isIndented = isIndented
         self.onQuote = onQuote
     }
 
@@ -437,6 +440,7 @@ public struct ReplyActionBar: View {
                 .padding(.leading, DS.Spacing.xs)
         }
         .buttonStyle(.plain)
+        .padding(.leading, isIndented ? GroupBubbleStyle.contentIndent : 0)
     }
 }
 

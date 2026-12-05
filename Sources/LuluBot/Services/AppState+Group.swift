@@ -53,15 +53,9 @@ extension AppState {
         panelFocusRevision += 1
     }
 
-    func createGroup(name: String, memberIds: [String]) {
+    func createGroup(_ draft: GroupDraft) {
         Task { @MainActor in
-            do {
-                if case .group(let group) = try await client.request(.createGroup(name: name, memberIds: memberIds)) {
-                    selectGroup(group)
-                }
-            } catch {
-                statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
-            }
+            if let group = await session.createGroup(draft) { selectGroup(group) }
         }
     }
 
@@ -69,14 +63,8 @@ extension AppState {
     func renameGroup(_ group: BotGroup, to name: String) { send(.renameGroup(group, name: name)) }
     func removeMember(_ bot: Bot, from group: BotGroup) { send(.removeMember(bot, group: group)) }
 
-    /// 发送群输入框里的草稿（内联标签、附件、截图与单聊一致，@ 成员即点名）
+    /// 发送群输入框里的草稿（与 iOS 共用 `EngineSession.submitDraft`）
     func dispatchGroupDraft(_ group: BotGroup) {
-        Task { @MainActor in
-            do {
-                try await session.sendDraft(to: .group(group))
-            } catch {
-                statusBanner = L("发送失败：\(error.localizedDescription)", "Send failed: \(error.localizedDescription)")
-            }
-        }
+        Task { await session.submitDraft(to: .group(group)) }
     }
 }

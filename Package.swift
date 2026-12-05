@@ -101,6 +101,8 @@ let package = Package(
             name: "LuluBotDesign",
             dependencies: [
                 "LuluBotCore",
+                "LuluBotKit",
+                "LuluBotClient",
                 // 对话里的 A2UI 交互卡片两端共用同一套渲染
                 .product(name: "A2UISwiftUI", package: "a2ui"),
                 .product(name: "BasicCatalogSwiftUI", package: "a2ui")

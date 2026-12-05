@@ -6,7 +6,6 @@ import SwiftUI
 /// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 为资料、Agent、Lead、新话题、定时任务、子 Agent 与删除；
 /// 群为名称、成员与删除。数据与判断全部来自共享的 `EngineMirror`，操作即 server 请求，与 Mac 一致
 struct ConversationDetailView: View {
-    let state: MobileState
     let session: EngineSession
     let conversationId: String
 
@@ -64,15 +63,15 @@ struct ConversationDetailView: View {
                         if mirror.switchingAgentEndsConversation(bot) {
                             pendingAgent = agent
                         } else {
-                            state.perform(.switchBotAgent(bot, agent: agent))
+                            session.perform(.switchBotAgent(bot, agent: agent))
                         }
                     }
                 )) {
                     ForEach(mirror.agents) { Text($0.name).tag($0.id) }
                 }
-                Button(L("开启新话题", "New Topic")) { state.perform(.resetBotContext(bot)) }
+                Button(L("开启新话题", "New Topic")) { session.perform(.resetBotContext(bot)) }
                 if !bot.isLead {
-                    Button(L("设为 Lead", "Set as Lead")) { state.perform(.makeLead(bot)) }
+                    Button(L("设为 Lead", "Set as Lead")) { session.perform(.makeLead(bot)) }
                 }
             } footer: {
                 Text(L("新话题会结束当前会话，聊天记录、长期记忆与工作目录均会保留。", "A new topic ends the current session. Chat history, long-term memory, and workspace files are preserved."))
@@ -87,7 +86,7 @@ struct ConversationDetailView: View {
                     ForEach(subagents) { subagent in
                         LabeledContent(subagent.name, value: subagent.status.state.title)
                             .swipeActions {
-                                Button(L("停止", "Stop"), role: .destructive) { state.perform(.stopSubagent(name: subagent.name)) }
+                                Button(L("停止", "Stop"), role: .destructive) { session.perform(.stopSubagent(name: subagent.name)) }
                             }
                     }
                 }
@@ -107,12 +106,12 @@ struct ConversationDetailView: View {
             titleVisibility: .visible
         ) {
             Button(L("切换并开启新话题", "Switch & Start New Topic")) {
-                if let pendingAgent { state.perform(.switchBotAgent(bot, agent: pendingAgent)) }
+                if let pendingAgent { session.perform(.switchBotAgent(bot, agent: pendingAgent)) }
             }
         }
         .confirmationDialog(L("删除「\(bot.name)」？", "Delete \"\(bot.name)\"?"), isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button(L("删除", "Delete"), role: .destructive) {
-                state.perform(.deleteBot(bot))
+                session.perform(.deleteBot(bot))
                 dismiss()
             }
         }
@@ -133,20 +132,20 @@ struct ConversationDetailView: View {
             }
         }
         .swipeActions(edge: .trailing) {
-            Button(L("删除", "Delete"), role: .destructive) { state.perform(.deleteSchedule(schedule)) }
-            Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")) { state.perform(.toggleScheduleEnabled(schedule)) }
+            Button(L("删除", "Delete"), role: .destructive) { session.perform(.deleteSchedule(schedule)) }
+            Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")) { session.perform(.toggleScheduleEnabled(schedule)) }
                 .tint(.orange)
         }
         .swipeActions(edge: .leading) {
-            Button(L("立即执行", "Run Now")) { state.perform(.runScheduleNow(schedule)) }
+            Button(L("立即执行", "Run Now")) { session.perform(.runScheduleNow(schedule)) }
                 .tint(BrandTheme.accent)
         }
         .contextMenu {
-            Button(L("立即执行", "Run Now"), systemImage: "bolt") { state.perform(.runScheduleNow(schedule)) }
+            Button(L("立即执行", "Run Now"), systemImage: "bolt") { session.perform(.runScheduleNow(schedule)) }
             Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable"), systemImage: schedule.enabled ? "pause" : "play") {
-                state.perform(.toggleScheduleEnabled(schedule))
+                session.perform(.toggleScheduleEnabled(schedule))
             }
-            Button(L("删除", "Delete"), systemImage: "trash", role: .destructive) { state.perform(.deleteSchedule(schedule)) }
+            Button(L("删除", "Delete"), systemImage: "trash", role: .destructive) { session.perform(.deleteSchedule(schedule)) }
         } preview: {
             Text(schedule.statusDetail).padding()
         }
@@ -155,7 +154,7 @@ struct ConversationDetailView: View {
     private func saveProfile(_ bot: Bot) {
         guard let current = mirror.bots.first(where: { $0.id == bot.id }) else { return }
         if let updated = current.updatingProfile(name: nameInput, summary: summaryInput) {
-            state.perform(.updateBot(updated))
+            session.perform(.updateBot(updated))
         } else if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             nameInput = current.name
         }
@@ -188,7 +187,7 @@ struct ConversationDetailView: View {
                         BotAvatar(bot: bot, size: DS.Avatar.lg)
                     }
                     .swipeActions {
-                        Button(L("移除", "Remove"), role: .destructive) { state.perform(.removeMember(bot, group: group)) }
+                        Button(L("移除", "Remove"), role: .destructive) { session.perform(.removeMember(bot, group: group)) }
                     }
                 }
             } header: {
@@ -204,7 +203,7 @@ struct ConversationDetailView: View {
         .onDisappear { renameGroup(group) }
         .confirmationDialog(L("删除「\(group.name)」？", "Delete \"\(group.name)\"?"), isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button(L("删除", "Delete"), role: .destructive) {
-                state.perform(.deleteGroup(group))
+                session.perform(.deleteGroup(group))
                 dismiss()
             }
         }
@@ -216,7 +215,7 @@ struct ConversationDetailView: View {
         if name.isEmpty {
             nameInput = current.name
         } else if name != current.name {
-            state.perform(.renameGroup(current, name: name))
+            session.perform(.renameGroup(current, name: name))
         }
     }
 }

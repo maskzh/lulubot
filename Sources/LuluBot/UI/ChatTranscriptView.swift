@@ -847,10 +847,10 @@ private struct FlatTranscriptRowView: View, Equatable {
                 replyId: replyId,
                 text: text,
                 date: date,
+                isIndented: isIndented,
                 hoverTracker: hoverTracker,
                 onQuote: { onQuoteReply(taskId, text) }
             )
-            .padding(.leading, isIndented ? GroupBubbleStyle.contentIndent : 0)
 
         case .a2uiSurface:
             if let surface {

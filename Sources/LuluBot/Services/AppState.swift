@@ -68,8 +68,8 @@ final class AppState {
     var isRecordingHotKey = false
     /// 注册失败的全局快捷键集合（被系统或其他 App 占用）
     var unavailableHotKeys: Set<HotKeyCombo> = []
-    /// 按 Bot 细粒度隔离的对话模型：后台其他 Bot 更新绝不触发当前对话重算；主窗口与独立窗口共享同一份预编译数据
-    @ObservationIgnored var conversationModels: [String: BotConversationModel] = [:]
+    /// 各会话的对话模型（与 iOS 共用 `ConversationModels`）
+    @ObservationIgnored let conversationModels: ConversationModels
     /// 渲染缓存对应的设置（语言、字号变化时让缓存失效）
     @ObservationIgnored private var renderedSettings = FeatureSettings()
     /// 缓存各 Bot 的可用技能列表（Bot 或共享技能变化与打开 @ 菜单时刷新，视图渲染期零磁盘 I/O）
@@ -79,13 +79,12 @@ final class AppState {
     var drafts: ComposerDrafts { session.drafts }
     var isCapturingContext: Bool = false
     var isCapturingScreenshot: Bool = false
-    var isDispatching: Bool = false
 
-    /// 轻量瞬态提示（Toast）：赋值后自动淡出消失，不常驻界面
+    /// 轻量瞬态提示（与 iOS 共用 `EngineSession.toast`，赋值后自动消失）
     var statusBanner: String? {
-        didSet { scheduleToastDismissIfNeeded() }
+        get { session.toast }
+        set { session.toast = newValue }
     }
-    @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
 
     /// 已安装的 Rex（含可用 CLI）的 App 路径，启动时探测一次；为 nil 时不显示「在 Rex 中打开」
     let rexAppURL: URL? = {
@@ -200,13 +199,7 @@ final class AppState {
 
     /// 获取指定 Bot 独立的对话模型（主窗口与 Bot 独立窗口共享同一份后台预编译数据）
     func conversationModel(for botId: String) -> BotConversationModel {
-        if let existing = conversationModels[botId] { return existing }
-        let model = BotConversationModel(botId: botId, fileExists: RemoteFiles.exists)
-        model.invalidateLocalizedCache(chatFontSize: featureSettings.chatFontSize)
-        model.update(tasks: tasks(for: botId))
-        model.update(surfaces: surfaces(for: botId))
-        conversationModels[botId] = model
-        return model
+        conversationModels.model(for: botId)
     }
 
     var isHerdrAvailable: Bool { runtime.isAvailable() }
@@ -228,9 +221,12 @@ final class AppState {
         captureService: ContextCaptureService = ContextCaptureService()
     ) {
         session = EngineSession(client: client ?? Self.makeClient())
+        conversationModels = ConversationModels(mirror: session.mirror, chatFontSize: session.mirror.featureSettings.chatFontSize)
         self.captureService = captureService
         selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
         session.onEvent = { [weak self] event, changed in self?.handle(event, changed: changed) }
+        // Mac 的 @ 目录带本机扫描到的 Bot 专属技能
+        session.mentionCatalog = { [weak self] in self?.buildMentionCatalog(for: $0) ?? [] }
         // Bot 经 server 调用 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
         session.onInvoke = { [weak self] request in
             guard let self else { return SystemActionResponse(id: request.id, ok: false, output: "LuluBot 正在退出") }
@@ -238,7 +234,6 @@ final class AppState {
             self.permissions.refresh()
             return response
         }
-        RemoteFiles.shared.reset(client: session.isRemote ? session.client : nil)
         session.start()
     }
 
@@ -252,19 +247,10 @@ final class AppState {
     func switchServer(address: String?) {
         RemoteServerSettings.address = address
         session.replaceClient(Self.makeClient())
-        RemoteFiles.shared.reset(client: session.isRemote ? session.client : nil)
     }
 
-    /// 发出不需要结果的操作，失败时提示
-    func send(_ request: EngineRequest) {
-        Task { @MainActor [weak self] in
-            do {
-                try await self?.client.request(request)
-            } catch {
-                self?.statusBanner = error.localizedDescription
-            }
-        }
-    }
+    /// 发出不需要结果的操作，失败时提示（与 iOS 共用 `EngineSession.perform`）
+    func send(_ request: EngineRequest) { session.perform(request) }
 
     /// 引擎事件写入镜像之后：Mac 端的派生缓存、选中项修正、通知与提示
     private func handle(_ event: EngineEvent, changed: Bool) {
@@ -276,13 +262,13 @@ final class AppState {
         case .clearNotifications(let botId):
             notifications.clearNotifications(for: botId)
             return
-        case .toast(let message):
-            statusBanner = message
+        case .toast:
             return
         default:
             break
         }
         guard changed else { return }
+        conversationModels.apply(event)
         switch event {
         case .bots(let next):
             if selectedBotId == nil || !next.contains(where: { $0.id == selectedBotId }) {
@@ -294,17 +280,6 @@ final class AppState {
         case .groups(let next):
             if let selectedGroupId, !next.contains(where: { $0.id == selectedGroupId }) {
                 self.selectedGroupId = nil
-            }
-        case .tasks:
-            // 每个模型只在自己的任务变化时重算，保持跨 Bot 零联动刷新
-            for (botId, model) in conversationModels {
-                model.update(tasks: tasks(for: botId))
-            }
-        case .taskSteps(let updated):
-            conversationModels[updated.conversationId]?.update(tasks: tasks(for: updated.conversationId))
-        case .surfaces:
-            for (botId, model) in conversationModels {
-                model.update(surfaces: surfaces(for: botId))
             }
         case .featureSettings(let next):
             applyRenderSettings(next)
@@ -324,9 +299,7 @@ final class AppState {
             MarkdownCache.invalidateAll()
         }
         if languageChanged || fontSizeChanged {
-            for model in conversationModels.values {
-                model.invalidateLocalizedCache(chatFontSize: next.chatFontSize)
-            }
+            conversationModels.invalidateRendering(chatFontSize: next.chatFontSize)
         }
     }
 
@@ -354,17 +327,6 @@ final class AppState {
         updateFeatureSettings(updated)
     }
 
-
-    private func scheduleToastDismissIfNeeded() {
-        toastDismissTask?.cancel()
-        toastDismissTask = nil
-        guard let message = statusBanner else { return }
-        toastDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2.6))
-            guard !Task.isCancelled, self?.statusBanner == message else { return }
-            self?.statusBanner = nil
-        }
-    }
 
     func updateFeatureSettings(_ settings: FeatureSettings) {
         // 先改本地镜像，设置界面立即生效
@@ -397,11 +359,7 @@ final class AppState {
 
     private func createAndSelect(_ request: EngineRequest) {
         Task { @MainActor in
-            do {
-                if case .bot(let bot) = try await client.request(request) { selectBot(bot) }
-            } catch {
-                statusBanner = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
-            }
+            if let bot = await session.createBot(request) { selectBot(bot) }
         }
     }
 

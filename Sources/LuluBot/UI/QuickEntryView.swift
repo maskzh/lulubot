@@ -156,9 +156,9 @@ struct QuickEntryView: View {
         .sheet(isPresented: $isNewGroupSheetPresented) {
             NewGroupSheet(
                 bots: state.bots,
-                onCreate: { name, memberIds in
+                onCreate: { draft in
                     isNewGroupSheetPresented = false
-                    state.createGroup(name: name, memberIds: memberIds)
+                    state.createGroup(draft)
                 },
                 onCancel: { isNewGroupSheetPresented = false }
             )

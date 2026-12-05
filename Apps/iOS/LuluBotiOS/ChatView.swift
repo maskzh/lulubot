@@ -8,13 +8,12 @@ import UniformTypeIdentifiers
 /// 与单个 Bot 或群的对话：行模型（BotConversationModel）、行渲染（TranscriptRowBody）、群聊气泡与交互卡片与 Mac 共用，
 /// 这里只放 iOS 的滚动容器、用户消息、附件、等待处理面板和输入框
 struct ChatView: View {
-    @Bindable var state: MobileState
     let session: EngineSession
     /// 会话 id：单聊为 Bot id，群聊为群 id
     let conversationId: String
 
-    @State private var model: BotConversationModel
-    @State private var isSending = false
+    /// 对话模型缓存（与 Mac 共用）
+    let models: ConversationModels
     @FocusState private var isComposerFocused: Bool
     @State private var isShowingDetail = Self.debugShowsDetail
     @State private var isPhotoPickerPresented = false
@@ -29,7 +28,7 @@ struct ChatView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 对话正文字号：取与 Mac 默认相同的档位（字号设置只在 Mac 上提供）
-    static let chatFontSize: ChatFontSize = .medium
+    static let chatFontSize = ChatFontSize.mobile
     /// 距底部多少以内算停在底部
     private static let nearBottomThreshold: CGFloat = 80
     /// 消息流底部锚点
@@ -45,15 +44,13 @@ struct ChatView: View {
     /// 思考态与面板行的 ID
     private static let thinkingRowId = "__thinking__"
 
-    init(state: MobileState, session: EngineSession, conversationId: String) {
-        self.state = state
+    init(session: EngineSession, models: ConversationModels, conversationId: String) {
         self.session = session
+        self.models = models
         self.conversationId = conversationId
-        // 文件都在 server 上，与 Mac 远程模式一致视为存在，用到时再下载
-        let model = BotConversationModel(botId: conversationId, fileExists: RemoteFiles.exists)
-        model.invalidateLocalizedCache(chatFontSize: Self.chatFontSize)
-        _model = State(initialValue: model)
     }
+
+    private var model: BotConversationModel { models.model(for: conversationId) }
 
     private var mirror: EngineMirror { session.mirror }
     /// 草稿、附件与引用存在共享的 `ComposerDrafts`（与 Mac 同一套逻辑）
@@ -62,19 +59,11 @@ struct ChatView: View {
     var body: some View {
         if let target = mirror.target(for: conversationId) {
             conversation(target)
-                .onAppear(perform: syncModel)
-                .onChange(of: mirror.tasks(for: conversationId)) { model.update(tasks: $1) }
-                .onChange(of: mirror.surfaces(for: conversationId)) { model.update(surfaces: $1) }
                 // 系统字号变化：代码块等预编译内容按新字号重建
-                .onChange(of: dynamicTypeSize) { model.invalidateLocalizedCache(chatFontSize: Self.chatFontSize) }
+                .onChange(of: dynamicTypeSize) { models.invalidateRendering(chatFontSize: Self.chatFontSize) }
         } else {
             ContentUnavailableView(L("会话已删除", "Conversation Deleted"), systemImage: "person.crop.circle.badge.xmark")
         }
-    }
-
-    private func syncModel() {
-        model.update(tasks: mirror.tasks(for: conversationId))
-        model.update(surfaces: mirror.surfaces(for: conversationId))
     }
 
     private func conversation(_ target: ChatTarget) -> some View {
@@ -134,13 +123,13 @@ struct ChatView: View {
                         bot: blockedBot,
                         prompt: mirror.status(of: blockedBot).blocked,
                         agentName: mirror.agent(for: blockedBot)?.name,
-                        onRespond: { state.perform(.respondToPermission(blockedBot, allow: $0)) },
-                        onAnswer: { state.perform(.answerBlocked(blockedBot, text: $0)) }
+                        onRespond: { session.perform(.respondToPermission(blockedBot, allow: $0)) },
+                        onAnswer: { session.perform(.answerBlocked(blockedBot, text: $0)) }
                     ))
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if !blockingSurfaces.isEmpty {
-                    BlockingSurfaceDock(surfaces: blockingSurfaces) { state.perform(.dismissSurface($0)) } onAction: { surface, name, context, data in
-                        state.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
+                    BlockingSurfaceDock(surfaces: blockingSurfaces) { session.perform(.dismissSurface($0)) } onAction: { surface, name, context, data in
+                        session.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -166,7 +155,7 @@ struct ChatView: View {
             }
         }
         .navigationDestination(isPresented: $isShowingDetail) {
-            ConversationDetailView(state: state, session: session, conversationId: conversationId)
+            ConversationDetailView(session: session, conversationId: conversationId)
         }
         .photosPicker(isPresented: $isPhotoPickerPresented, selection: $photoItems, matching: .any(of: [.images, .videos]))
         .onChange(of: photoItems) { _, items in
@@ -234,7 +223,7 @@ struct ChatView: View {
                     }
                 }
             },
-            onRetryTask: { state.perform(.retryTask($0)) },
+            onRetryTask: { session.perform(.retryTask($0)) },
             onJumpToTarget: { target in
                 guard let resolved = model.revealAndResolveRowId(for: target) else { return }
                 withAnimation(DS.Motion.standard) { proxy.scrollTo(resolved.rowId, anchor: .center) }
@@ -299,14 +288,14 @@ struct ChatView: View {
             }
         case .replyAttachments(_, let items, _, _):
             RemoteAttachmentList(items: items)
-        case .replyActions(_, let taskId, let text, let date, _):
-            ReplyActionBar(text: text, date: date) {
+        case .replyActions(_, let taskId, let text, let date, let isIndented):
+            ReplyActionBar(text: text, date: date, isIndented: isIndented) {
                 if drafts.quoteReply(taskId: taskId, text: text, for: conversationId) { isComposerFocused = true }
             }
         case .a2uiSurface(let surfaceId):
             if let surface = mirror.surface(id: surfaceId) {
                 InlineA2UISurfaceCard(surface: surface) { name, context, data in
-                    state.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
+                    session.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -358,13 +347,13 @@ struct ChatView: View {
                         .padding(.vertical, DS.Control.composerButtonInset)
                         .frame(minHeight: DS.Control.capsuleHeight)
                         .padding(.leading, DS.Control.composerTextInset)
-                    ComposerSendButton(canSubmit: drafts.hasContent(for: conversationId) && !isSending, canStop: pending != nil) {
+                    ComposerSendButton(canSubmit: drafts.hasContent(for: conversationId) && !session.sendingConversationIds.contains(conversationId), canStop: pending != nil) {
                         send(to: target)
                     } onStop: {
                         if let group = target.group {
-                            state.perform(.stopConversation(group.id))
+                            session.perform(.stopConversation(group.id))
                         } else if let pending {
-                            state.perform(.cancelTask(pending))
+                            session.perform(.cancelTask(pending))
                         }
                     }
                     .frame(height: DS.Control.capsuleHeight)
@@ -459,11 +448,7 @@ struct ChatView: View {
     }
 
     private func send(to target: ChatTarget) {
-        isSending = true
-        Task {
-            await state.sendDraft(to: target)
-            isSending = false
-        }
+        Task { await session.submitDraft(to: target) }
     }
 }
 

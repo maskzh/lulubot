@@ -66,7 +66,7 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) {
-            if let toast = state.toast {
+            if let toast = state.session?.toast {
                 Text(toast)
                     .font(.subheadline)
                     .padding(.horizontal, DS.Spacing.xxl)
@@ -76,6 +76,6 @@ struct RootView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(DS.Motion.standard, value: state.toast)
+        .animation(DS.Motion.standard, value: state.session?.toast)
     }
 }

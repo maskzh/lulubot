@@ -23,25 +23,13 @@ extension AppState {
 
     // MARK: - 任务投递
 
+    /// 发送单聊草稿（与 iOS 共用 `EngineSession.submitDraft`）
     func dispatchDraft(for targetBot: Bot? = nil) {
         guard let bot = targetBot ?? selectedBot else {
             statusBanner = L("请先创建一个 Bot", "Create a Bot first")
             return
         }
-        guard drafts.hasContent(for: bot.id) else {
-            statusBanner = L("请输入指令或附加内容", "Enter a message or attach content")
-            return
-        }
-        isDispatching = true
-        statusBanner = nil
-        Task { @MainActor in
-            do {
-                try await session.sendDraft(to: .bot(bot), mentionCatalog: buildMentionCatalog(for: bot))
-            } catch {
-                statusBanner = L("投递失败：\(error.localizedDescription)", "Delivery failed: \(error.localizedDescription)")
-            }
-            isDispatching = false
-        }
+        Task { await session.submitDraft(to: .bot(bot)) }
     }
 
     /// 重新投递失败或已停止的任务（复用原 inbox 与上下文）

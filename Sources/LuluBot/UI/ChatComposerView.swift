@@ -62,8 +62,8 @@ struct ChatComposerView: View {
     }
 
     private var canSubmit: Bool {
-        guard target != nil, !state.isDispatching else { return false }
-        return currentDraft.segments.hasContent || state.contextEnvelope(for: target?.id).hasPayload
+        guard let target, !state.session.sendingConversationIds.contains(target.id) else { return false }
+        return state.drafts.hasContent(for: target.id)
     }
 
     var body: some View {

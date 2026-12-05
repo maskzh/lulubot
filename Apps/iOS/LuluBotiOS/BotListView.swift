@@ -58,7 +58,7 @@ struct BotListView: View {
                 .onMove { source, destination in
                     var order = targets.map(\.id)
                     order.move(fromOffsets: source, toOffset: destination)
-                    if let request = mirror.arrangeRail(order, pinned: mirror.pinnedRailIds) { state.perform(request) }
+                    if let request = mirror.arrangeRail(order, pinned: mirror.pinnedRailIds) { session.perform(request) }
                 }
             }
             .listStyle(.plain)
@@ -76,7 +76,9 @@ struct BotListView: View {
             .navigationSubtitle(connectionSubtitle)
             .toolbarTitleDisplayMode(.inlineLarge)
             .navigationDestination(for: String.self) { id in
-                ChatView(state: state, session: session, conversationId: id)
+                if let models = state.conversationModels {
+                    ChatView(session: session, models: models, conversationId: id)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -117,7 +119,7 @@ struct BotListView: View {
                     NewGroupForm(bots: mirror.bots) { draft in
                         isShowingNewGroup = false
                         Task {
-                            if let group = await state.createGroup(draft) { path.append(group.id) }
+                            if let group = await session.createGroup(draft) { path.append(group.id) }
                         }
                     }
                 }
@@ -128,13 +130,13 @@ struct BotListView: View {
     private func pinButton(_ target: ChatTarget) -> some View {
         let pinned = mirror.isPinned(target.id)
         return Button(pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"), systemImage: pinned ? "pin.slash" : "pin") {
-            if let request = mirror.togglePin(target.id) { state.perform(request) }
+            if let request = mirror.togglePin(target.id) { session.perform(request) }
         }
     }
 
     private func create(agent: ExternalAgent) {
         Task {
-            if let bot = await state.createBot(agent: agent) { path.append(bot.id) }
+            if let bot = await session.createBot(.createBot(agent: agent)) { path.append(bot.id) }
         }
     }
 

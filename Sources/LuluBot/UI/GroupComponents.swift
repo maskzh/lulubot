@@ -137,7 +137,7 @@ struct GroupInfoPopover: View {
 /// 新建群聊：顶部群头像实时预览 + 群名（留空用成员名），下方整行可点的成员列表（右侧勾选圆），选 2–6 个
 struct NewGroupSheet: View {
     let bots: [Bot]
-    let onCreate: (String, [String]) -> Void
+    let onCreate: (GroupDraft) -> Void
     let onCancel: () -> Void
 
     @State private var draft = GroupDraft()
@@ -198,7 +198,7 @@ struct NewGroupSheet: View {
                 Button(L("取消", "Cancel"), action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Button(L("创建", "Create")) {
-                    onCreate(draft.name, draft.memberIds)
+                    onCreate(draft)
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!draft.isValid)

@@ -17,6 +17,16 @@ public final class EngineSession {
     public private(set) var remoteConnected: Bool?
     /// 远程握手被拒的原因
     public private(set) var remoteRejection: String?
+    /// 轻提示（操作失败、server 推来的提示），赋值后自动消失
+    public var toast: String? {
+        didSet { scheduleToastDismiss() }
+    }
+    @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
+    /// 正在发送草稿的会话（期间禁用发送按钮，防止重复发送）
+    public private(set) var sendingConversationIds: Set<String> = []
+
+    /// 提示自动消失的时长
+    private static let toastDuration: Duration = .seconds(2.6)
 
     /// 事件写入镜像后回调（changed：镜像是否变化；通知、提示类事件恒为 false）；快照按事件拆开逐个回调
     @ObservationIgnored public var onEvent: ((EngineEvent, _ changed: Bool) -> Void)?
@@ -25,6 +35,7 @@ public final class EngineSession {
 
     public init(client: EngineClient) {
         self.client = client
+        mentionCatalog = { [unowned mirror] in mirror.mentionCatalog(for: $0) }
     }
 
     /// 开始连接（回调设置好之后调用）
@@ -45,8 +56,70 @@ public final class EngineSession {
         try await client.request(request)
     }
 
+    /// 发出不需要结果的操作，失败时提示（Mac 与 iOS 的所有按钮操作都走这里）
+    public func perform(_ request: EngineRequest) {
+        Task { [weak self] in
+            do {
+                try await self?.request(request)
+            } catch {
+                self?.toast = error.localizedDescription
+            }
+        }
+    }
+
+    /// 新建 Bot（`.createBot` / `.createLead`），成功时返回它，失败时提示
+    public func createBot(_ request: EngineRequest) async -> Bot? {
+        do {
+            if case .bot(let bot) = try await self.request(request) { return bot }
+        } catch {
+            toast = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
+        }
+        return nil
+    }
+
+    /// 新建群聊，成功时返回它，失败时提示
+    public func createGroup(_ draft: GroupDraft) async -> BotGroup? {
+        do {
+            if case .group(let group) = try await request(.createGroup(name: draft.name, memberIds: draft.memberIds)) { return group }
+        } catch {
+            toast = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
+        }
+        return nil
+    }
+
+    /// 发送会话草稿：没有内容时提示，发送中不重复发送，失败时提示并保留草稿
+    public func submitDraft(to target: ChatTarget) async {
+        guard !sendingConversationIds.contains(target.id) else { return }
+        guard drafts.hasContent(for: target.id) else {
+            toast = L("请输入指令或附加内容", "Enter a message or attach content")
+            return
+        }
+        sendingConversationIds.insert(target.id)
+        defer { sendingConversationIds.remove(target.id) }
+        do {
+            try await sendDraft(to: target, mentionCatalog: mentionCatalog(target))
+        } catch {
+            toast = L("发送失败：\(error.localizedDescription)", "Failed to send: \(error.localizedDescription)")
+        }
+    }
+
+    /// 单聊 @ 目录（Mac 用本机扫描到的 Bot 专属技能，iOS 用共享技能）
+    @ObservationIgnored public var mentionCatalog: (ChatTarget) -> [MentionItem] = { _ in [] }
+
+    private func scheduleToastDismiss() {
+        toastDismissTask?.cancel()
+        guard let message = toast else { return }
+        toastDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.toastDuration)
+            guard !Task.isCancelled, self?.toast == message else { return }
+            self?.toast = nil
+        }
+    }
+
     private func attach(_ client: EngineClient) {
         isRemote = client.endpoint.isRemote
+        // 远程时文件在 server 上，按需下载；本机直接读
+        RemoteFiles.shared.reset(client: isRemote ? client : nil)
         remoteConnected = nil
         remoteRejection = nil
         client.onRejected = { [weak self] reason in
@@ -71,6 +144,7 @@ public final class EngineSession {
     }
 
     private func handle(_ event: EngineEvent) {
+        if case .toast(let message) = event { toast = message }
         let changed = mirror.apply(event)
         onEvent?(event, changed)
     }
