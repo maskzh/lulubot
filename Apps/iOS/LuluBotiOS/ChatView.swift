@@ -16,8 +16,8 @@ struct ChatView: View {
     /// 已展开「过程」折叠的回复 ID
     @State private var expandedProcessReplyIds: Set<String> = []
 
-    /// 对话正文字号：手机阅读距离比电脑近、系统正文更大，固定取最大一档（电脑端的字号设置只作用于 Mac）
-    static let chatFontSize: ChatFontSize = .extraLarge
+    /// 对话正文字号：取与 Mac 默认相同的档位（字号设置只在 Mac 上提供）
+    static let chatFontSize: ChatFontSize = .medium
     /// 消息流底部锚点
     private static let bottomAnchor = "bottom"
     /// 思考态与面板行的 ID

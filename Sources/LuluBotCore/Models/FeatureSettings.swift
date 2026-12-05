@@ -21,13 +21,22 @@ public enum ChatFontSize: String, Codable, CaseIterable, Identifiable, Sendable 
 
     public var id: String { rawValue }
 
+    #if os(iOS)
+    /// iOS 系统字阶整体比 Mac 大 4pt（正文 13→17），正文同步上移，保持与时间、标题等系统样式的比例
+    private static let platformOffset: CGFloat = 4
+    #else
+    private static let platformOffset: CGFloat = 0
+    #endif
+
     public var bodyPointSize: CGFloat {
+        let base: CGFloat
         switch self {
-        case .small: return Self.smallBodyPt
-        case .medium: return Self.mediumBodyPt
-        case .large: return Self.largeBodyPt
-        case .extraLarge: return Self.extraLargeBodyPt
+        case .small: base = Self.smallBodyPt
+        case .medium: base = Self.mediumBodyPt
+        case .large: base = Self.largeBodyPt
+        case .extraLarge: base = Self.extraLargeBodyPt
         }
+        return base + Self.platformOffset
     }
 
     public var codePointSize: CGFloat {
