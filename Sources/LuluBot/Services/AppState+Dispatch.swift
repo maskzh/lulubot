@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import LuluBotKit
 import Foundation
@@ -27,94 +28,20 @@ extension AppState {
             statusBanner = L("请先创建一个 Bot", "Create a Bot first")
             return
         }
-        let currentDraft = draft(for: bot.id)
-        let trimmed = Self.trimmedSegments(currentDraft.segments)
-        let envelope = contextEnvelope(for: bot.id)
-        guard trimmed.hasContent || envelope.hasPayload else {
+        guard drafts.hasContent(for: bot.id) else {
             statusBanner = L("请输入指令或附加内容", "Enter a message or attach content")
             return
         }
-
-        let displayPrompt = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // 汇总内联能力/技能/Bot 标签（以及手动敲入的纯文本 @ 引用），生成结构化能力提示
-        let catalog = buildMentionCatalog(for: bot)
-        let hintByRef = Dictionary(catalog.compactMap { item in item.agentHint.map { (item.referenceName, $0) } }, uniquingKeysWith: { first, _ in first })
-        var seenHints = Set<String>()
-        var prefixes: [String] = []
-        func appendHint(_ hint: String) {
-            if seenHints.insert(hint).inserted { prefixes.append(hint) }
-        }
-        for token in trimmed.inlineTokens {
-            guard let ref = token.referenceName else { continue }
-            if let custom = hintByRef[ref] {
-                appendHint(custom)
-            } else {
-                switch token.kind {
-                case .skill: appendHint("使用技能 \(ref)")
-                case .bot: appendHint("与 Bot「\(ref)」协作（send_message）")
-                case .reminders, .calendar, .notes, .shortcuts, .memory, .tool:
-                    appendHint("使用工具 \(ref)")
-                default: break
-                }
-            }
-        }
-        let plainMentions = MentionParser.extractMentions(in: displayPrompt, catalog: catalog)
-        for item in plainMentions {
-            if let custom = item.agentHint {
-                appendHint(custom)
-            } else {
-                switch item.category {
-                case .skill: appendHint("使用技能 \(item.referenceName)")
-                case .tool: appendHint("使用工具 \(item.referenceName)")
-                case .bot: appendHint("与 Bot「\(item.referenceName)」协作（send_message）")
-                }
-            }
-        }
-
-        let basePrompt = displayPrompt.isEmpty ? "请分析附带的上下文内容并给出简明结论。" : displayPrompt
-        let effectivePrompt = prefixes.isEmpty ? basePrompt : "[\(prefixes.joined(separator: "、"))] \(basePrompt)"
-
         isDispatching = true
         statusBanner = nil
         Task { @MainActor in
             do {
-                let (context, segments) = try await uploadForServer(envelope, segments: trimmed.isEmpty ? nil : trimmed)
-                try await client.request(.dispatchUserMessage(
-                    bot,
-                    prompt: effectivePrompt,
-                    displayPrompt: displayPrompt,
-                    segments: segments,
-                    context: context
-                ))
-                clearDraft(for: bot.id, revision: currentDraft.revision)
+                try await session.sendDraft(to: .bot(bot), mentionCatalog: buildMentionCatalog(for: bot))
             } catch {
                 statusBanner = L("投递失败：\(error.localizedDescription)", "Delivery failed: \(error.localizedDescription)")
             }
             isDispatching = false
         }
-    }
-
-    /// 远程时先上传附件，换成 server 上的路径
-    func uploadForServer(_ envelope: ContextEnvelope, segments: [MessageSegment]?) async throws -> (ContextEnvelope, [MessageSegment]?) {
-        guard isRemote else { return (envelope, segments) }
-        var context = envelope
-        if let path = context.screenshotTempPath {
-            context.screenshotTempPath = try await client.upload(fileURL: URL(fileURLWithPath: path))
-        }
-        for index in context.attachments.indices where context.attachments[index].kind != .url {
-            context.attachments[index].pathOrURL = try await client.upload(fileURL: URL(fileURLWithPath: context.attachments[index].pathOrURL))
-            // 上传目录会清空，需拷进 inbox
-            context.attachments[index].isTemporary = true
-        }
-        return (context, segments)
-    }
-
-    func clearDraft(for botId: String, revision: Int) {
-        var cleared = ComposerDraft(botKey: botId, segments: [], revision: revision + 1)
-        cleared.botKey = botId
-        draftsByBot[botId] = cleared
-        contextsByBot[botId] = ContextEnvelope()
     }
 
     /// 重新投递失败或已停止的任务（复用原 inbox 与上下文）

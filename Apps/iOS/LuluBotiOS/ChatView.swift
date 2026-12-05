@@ -14,10 +14,8 @@ struct ChatView: View {
     let conversationId: String
 
     @State private var model: BotConversationModel
-    @State private var draft = ""
     @State private var isSending = false
-    /// 待发送的附件（已拷到本机临时目录）
-    @State private var attachments: [ContextAttachment] = []
+    @FocusState private var isComposerFocused: Bool
     @State private var isPhotoPickerPresented = false
     @State private var isFileImporterPresented = false
     @State private var photoItems: [PhotosPickerItem] = []
@@ -47,6 +45,8 @@ struct ChatView: View {
     }
 
     private var mirror: EngineMirror { session.mirror }
+    /// 草稿、附件与引用存在共享的 `ComposerDrafts`（与 Mac 同一套逻辑）
+    private var drafts: ComposerDrafts { session.drafts }
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
@@ -140,10 +140,17 @@ struct ChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                header(target)
-                    .padding(.horizontal, DS.Spacing.lg)
-                    .frame(height: DS.Control.capsuleHeight)
-                    .glassEffect(.regular, in: .capsule)
+                Menu {
+                    if let bot = target.bot {
+                        Button(L("开启新话题", "New Topic"), systemImage: "plus.bubble") { state.perform(.resetBotContext(bot)) }
+                    }
+                } label: {
+                    header(target)
+                        .padding(.horizontal, DS.Spacing.lg)
+                        .frame(height: DS.Control.capsuleHeight)
+                        .glassEffect(.regular, in: .capsule)
+                }
+                .tint(.primary)
             }
         }
         .photosPicker(isPresented: $isPhotoPickerPresented, selection: $photoItems, matching: .any(of: [.images, .videos]))
@@ -282,8 +289,10 @@ struct ChatView: View {
             }
         case .replyAttachments(_, let items, _, _):
             RemoteAttachmentList(items: items)
-        case .replyActions:
-            Color.clear.frame(height: DS.Control.replyActionSize)
+        case .replyActions(_, let taskId, let text, let date, _):
+            ReplyActionBar(text: text, date: date) {
+                if drafts.quoteReply(taskId: taskId, text: text, for: conversationId) { isComposerFocused = true }
+            }
         case .a2uiSurface(let surfaceId):
             if let surface = mirror.surface(id: surfaceId) {
                 InlineA2UISurfaceCard(surface: surface) { name, context, data in
@@ -307,23 +316,39 @@ struct ChatView: View {
 
     // MARK: - 输入框
 
-    /// 与 Mac 输入框同一几何：左侧玻璃「+」+ 玻璃胶囊（单行高 = capsuleHeight）+ 右侧发送 / 停止按钮，上下右边距一致
+    /// 与 Mac 输入框同一几何：左侧玻璃「+」+ 玻璃胶囊（单行高 = capsuleHeight）+ 右侧发送 / 停止按钮，上下右边距一致；
+    /// 引用、附件、@ 的胶囊排在输入框上方，@ 菜单与 Mac 同一组件
     private func composer(_ target: ChatTarget) -> some View {
         let pending = mirror.tasks(for: conversationId).last { $0.status.isPending }
-        let hasContent = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        let tokens = drafts.draft(for: conversationId).segments.inlineTokens
+        let mentionQuery = isComposerFocused ? drafts.draft(for: conversationId).activeMentionQuery?.query : nil
         return VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            if !attachments.isEmpty {
-                attachmentChips
+            if let mentionQuery {
+                MentionMenuView(
+                    items: MentionParser.filter(mirror.mentionCatalog(for: target), query: mentionQuery),
+                    bots: mirror.bots,
+                    selectedIndex: nil,
+                    scrollRevision: 0,
+                    onHover: { _ in },
+                    onSelect: { drafts.insertInlineToken(InlineToken.fromMention($0), replacingActiveQuery: true, for: conversationId) }
+                )
+            }
+            if !tokens.isEmpty {
+                tokenChips(tokens)
             }
             HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
                 addMenu
                 HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                    TextField(L("发消息给 \(target.name)", "Message \(target.name)"), text: $draft, axis: .vertical)
+                    TextField(L("发消息给 \(target.name)", "Message \(target.name)"), text: Binding(
+                        get: { drafts.editableText(for: conversationId) },
+                        set: { drafts.setEditableText($0, for: conversationId) }
+                    ), axis: .vertical)
+                        .focused($isComposerFocused)
                         .lineLimit(1...6)
                         .padding(.vertical, DS.Control.composerButtonInset)
                         .frame(minHeight: DS.Control.capsuleHeight)
                         .padding(.leading, DS.Control.composerTextInset)
-                    ComposerSendButton(canSubmit: hasContent && !isSending, canStop: pending != nil) {
+                    ComposerSendButton(canSubmit: drafts.hasContent(for: conversationId) && !isSending, canStop: pending != nil) {
                         send(to: target)
                     } onStop: {
                         if let group = target.group {
@@ -338,6 +363,7 @@ struct ChatView: View {
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
             }
         }
+        .animation(DS.Motion.quick, value: mentionQuery != nil)
     }
 
     /// 与 Mac 输入框左侧同款的圆形玻璃「+」：添加照片或文件
@@ -358,17 +384,18 @@ struct ChatView: View {
         .accessibilityLabel(L("添加内容", "Add Content"))
     }
 
-    private var attachmentChips: some View {
+    /// 草稿里的胶囊（引用、附件、@）：点 × 移除，载荷随之清理
+    private func tokenChips(_ tokens: [InlineToken]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: DS.Spacing.sm) {
-                ForEach(attachments) { item in
+                ForEach(tokens) { token in
                     HStack(spacing: DS.Spacing.xs) {
-                        Image(systemName: MediaFileClassifier.symbol(for: item.kind, path: item.pathOrURL))
-                            .foregroundStyle(DS.SemanticColor.color(for: InlineToken.fromAttachment(item).kind))
-                        Text(item.displayName)
+                        Image(systemName: token.symbol)
+                            .foregroundStyle(DS.SemanticColor.color(for: token.kind))
+                        Text(token.title)
                             .lineLimit(1)
                         Button {
-                            removeAttachment(item)
+                            drafts.removeInlineToken(id: token.id, for: conversationId)
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
@@ -405,9 +432,9 @@ struct ChatView: View {
             let type = item.supportedContentTypes.first
             let ext = type?.preferredFilenameExtension ?? "jpg"
             let isVideo = type?.conforms(to: .movie) ?? false
-            let url = stagingURL(named: "\(isVideo ? "video" : "photo")-\(attachments.count + 1).\(ext)")
+            let url = stagingURL(named: "\(isVideo ? "video" : "photo").\(ext)")
             guard (try? data.write(to: url)) != nil else { continue }
-            attachments.append(ContextAttachment(kind: isVideo ? .video : .image, displayName: url.lastPathComponent, pathOrURL: url.path, isTemporary: true))
+            drafts.addAttachment(ContextAttachment(kind: isVideo ? .video : .image, displayName: url.lastPathComponent, pathOrURL: url.path, isTemporary: true), for: conversationId)
         }
     }
 
@@ -417,27 +444,14 @@ struct ChatView: View {
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
             let url = stagingURL(named: source.lastPathComponent)
             guard (try? FileManager.default.copyItem(at: source, to: url)) != nil else { continue }
-            attachments.append(ContextAttachment(kind: MediaFileClassifier.kind(forPath: url.path), displayName: source.lastPathComponent, pathOrURL: url.path, isTemporary: true))
+            drafts.addAttachment(ContextAttachment(kind: MediaFileClassifier.kind(forPath: url.path), displayName: source.lastPathComponent, pathOrURL: url.path, isTemporary: true), for: conversationId)
         }
     }
 
-    private func removeAttachment(_ item: ContextAttachment) {
-        attachments.removeAll { $0.id == item.id }
-        try? FileManager.default.removeItem(atPath: item.pathOrURL)
-    }
-
     private func send(to target: ChatTarget) {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pendingAttachments = attachments
-        guard !text.isEmpty || !pendingAttachments.isEmpty else { return }
         isSending = true
-        draft = ""
-        attachments = []
         Task {
-            if !(await state.send(text, attachments: pendingAttachments, to: target)) {
-                draft = text
-                attachments = pendingAttachments
-            }
+            await state.sendDraft(to: target)
             isSending = false
         }
     }

@@ -85,22 +85,9 @@ extension AppState {
 
     /// 发送群输入框里的草稿（内联标签、附件、截图与单聊一致，@ 成员即点名）
     func dispatchGroupDraft(_ group: BotGroup) {
-        let currentDraft = draft(for: group.id)
-        // 手打的「@名字」也转成 Bot 标签，与从菜单选的 @ 显示一致
-        let trimmed = GroupChat.tokenizingMentions(in: Self.trimmedSegments(currentDraft.segments), bots: bots)
-        let envelope = contextEnvelope(for: group.id)
-        guard trimmed.hasContent || envelope.hasPayload else { return }
-        let text = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
             do {
-                let (context, segments) = try await uploadForServer(envelope, segments: trimmed.isEmpty ? nil : trimmed)
-                try await client.request(.postGroupMessage(
-                    groupId: group.id,
-                    prompt: text.isEmpty ? L("请看附带的内容", "Please check the attached content") : text,
-                    segments: segments,
-                    context: context
-                ))
-                clearDraft(for: group.id, revision: currentDraft.revision)
+                try await session.sendDraft(to: .group(group))
             } catch {
                 statusBanner = L("发送失败：\(error.localizedDescription)", "Send failed: \(error.localizedDescription)")
             }

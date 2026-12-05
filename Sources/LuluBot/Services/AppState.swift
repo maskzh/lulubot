@@ -7,19 +7,6 @@ import LuluBotKit
 import Foundation
 import Observation
 
-/// 单个 Bot 输入框的结构化草稿（纯文本与原子化内联标签按顺序交替；revision 仅在程序化改写时递增，打字不触发重排）
-struct ComposerDraft: Equatable, Sendable {
-    var botKey: String = ""
-    var segments: [MessageSegment] = []
-    var revision: Int = 0
-
-    /// 光标在末尾时的活跃 `@query`（仅检查最后一段纯文本）
-    var activeMentionQuery: (range: Range<String.Index>, query: String)? {
-        guard case .text(let tail) = segments.last else { return nil }
-        return MentionParser.activeQuery(in: tail)
-    }
-}
-
 /// 界面状态层：镜像 `BotEngine` 推来的业务状态，持有草稿、上下文采集、窗口与通知等纯客户端状态，并把用户操作转给引擎
 /// - 草稿与上下文采集见 `AppState+DraftAndContext.swift`
 /// - 投递与交互响应见 `AppState+Dispatch.swift`
@@ -88,8 +75,8 @@ final class AppState {
     /// 缓存各 Bot 的可用技能列表（Bot 或共享技能变化与打开 @ 菜单时刷新，视图渲染期零磁盘 I/O）
     var cachedSkillsByBot: [String: [String]] = [:]
 
-    var draftsByBot: [String: ComposerDraft] = [:]
-    var contextsByBot: [String: ContextEnvelope] = [:]
+    /// 各会话的输入草稿与待发送上下文（与 iOS 共用）
+    var drafts: ComposerDrafts { session.drafts }
     var isCapturingContext: Bool = false
     var isCapturingScreenshot: Bool = false
     var isDispatching: Bool = false

@@ -107,6 +107,10 @@ public enum DS {
         public static let popoverWidth: CGFloat = pt(360)
         /// 浮层正文最大高度，超出滚动
         public static let popoverMaxHeight: CGFloat = pt(320)
+        /// 输入框 `@` 菜单最大宽度
+        public static let mentionMenuWidth: CGFloat = pt(316)
+        /// 输入框 `@` 菜单最大高度，超出滚动
+        public static let mentionMenuMaxHeight: CGFloat = pt(360)
         /// 交互卡片最小宽度
         public static let cardMinWidth: CGFloat = pt(260)
         /// 交互卡片最大宽度

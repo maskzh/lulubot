@@ -382,3 +382,60 @@ public struct TaskStatusFooter: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+/// 回复下方的操作栏：拷贝、引用与完成时间（Mac 悬停显示，iOS 常显）
+public struct ReplyActionBar: View {
+    let text: String
+    let date: Date
+    let onQuote: () -> Void
+
+    public init(text: String, date: Date, onQuote: @escaping () -> Void) {
+        self.text = text
+        self.date = date
+        self.onQuote = onQuote
+    }
+
+    @State private var copied = false
+    private static let copiedFeedbackDuration: Duration = .seconds(1.5)
+    private static let iconBoxSize = DS.Control.replyActionSize
+
+    public var body: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            Button {
+                copyToPasteboard(text)
+                copied = true
+                Task {
+                    try? await Task.sleep(for: Self.copiedFeedbackDuration)
+                    copied = false
+                }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.subheadline.weight(copied ? .semibold : .regular))
+                    .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                    .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
+                    .contentShape(Circle())
+            }
+            .hoverIconButton()
+            .help(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
+
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button(action: onQuote) {
+                    Image(systemName: InlineToken.quoteSymbol)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
+                        .contentShape(Circle())
+                }
+                .hoverIconButton()
+                .accessibilityLabel(L("引用", "Quote"))
+                .help(L("引用", "Quote"))
+            }
+
+            Text(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))
+                .font(.subheadline)
+                .foregroundStyle(.tertiary)
+                .padding(.leading, DS.Spacing.xs)
+        }
+        .buttonStyle(.plain)
+    }
+}

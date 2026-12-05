@@ -14,184 +14,52 @@ extension AppState {
 
     func draft(for botId: String?) -> ComposerDraft {
         guard let botId else { return ComposerDraft() }
-        return draftsByBot[botId] ?? ComposerDraft(botKey: botId)
+        return drafts.draft(for: botId)
     }
 
     func setDraftPlainText(_ text: String, for botId: String?) {
         guard let id = botId ?? selectedBot?.id else { return }
-        var current = draftsByBot[id] ?? ComposerDraft(botKey: id)
-        current.botKey = id
-        current.segments = text.isEmpty ? [] : [.text(text)]
-        current.revision += 1
-        draftsByBot[id] = current
-        pruneUnusedContext(keeping: [], for: id)
+        drafts.setPlainText(text, for: id)
     }
 
-    /// 编辑器打字或 Backspace 删除后回写片段（不递增 revision 避免光标跳动；同步清理已被删掉的内联上下文）
+    /// 编辑器打字或 Backspace 删除后回写片段
     func syncDraftFromEditor(_ segments: [MessageSegment], for botId: String?) {
         guard let id = botId ?? selectedBot?.id else { return }
-        var current = draftsByBot[id] ?? ComposerDraft(botKey: id)
-        current.botKey = id
-        if current.segments != segments {
-            current.segments = segments
-            draftsByBot[id] = current
-        }
-        let activeKeys = Set(segments.inlineTokens.compactMap(\.contextKey))
-        pruneUnusedContext(keeping: activeKeys, for: id)
+        drafts.syncFromEditor(segments, for: id)
     }
 
     /// 在末尾插入纯文本触发符
     func appendTextTrigger(_ text: String, for botId: String?) {
         guard let id = botId ?? selectedBot?.id else { return }
-        var current = draftsByBot[id] ?? ComposerDraft(botKey: id)
-        current.botKey = id
-        let needsSpace: Bool = {
-            guard let last = current.segments.last else { return false }
-            switch last {
-            case .token: return true
-            case .text(let s): return !s.isEmpty && !s.hasSuffix(" ") && !s.hasSuffix("\n")
-            }
-        }()
-        current.segments = Self.coalesced(current.segments + [.text((needsSpace ? " " : "") + text)])
-        current.revision += 1
-        draftsByBot[id] = current
+        drafts.appendTextTrigger(text, for: id)
     }
 
     /// 移除末尾正在输入的 `@query`（在执行框选截图/日程/提醒等上下文采集前调用）
     func removeActiveMentionQuery(for botId: String?) {
         guard let id = botId ?? selectedBot?.id else { return }
-        var current = draftsByBot[id] ?? ComposerDraft(botKey: id)
-        guard case .text(var tail) = current.segments.last,
-              let match = MentionParser.activeQuery(in: tail) else { return }
-        tail.removeSubrange(match.range)
-        current.segments.removeLast()
-        if !tail.isEmpty { current.segments.append(.text(tail)) }
-        current.botKey = id
-        current.revision += 1
-        draftsByBot[id] = current
+        drafts.removeActiveMentionQuery(for: id)
     }
 
     /// 插入原子化内联 `@` 胶囊（同 contextKey 已存在时原地替换，避免重复叠加）
     func insertInlineToken(_ token: InlineToken, replacingActiveQuery: Bool = false, for botId: String?) {
         guard let id = botId ?? selectedBot?.id else { return }
-        var current = draftsByBot[id] ?? ComposerDraft(botKey: id)
-        current.botKey = id
-
-        if replacingActiveQuery, case .text(var tail) = current.segments.last,
-           let match = MentionParser.activeQuery(in: tail) {
-            tail.removeSubrange(match.range)
-            current.segments.removeLast()
-            if !tail.isEmpty { current.segments.append(.text(tail)) }
-        }
-
-        // 若同一 contextKey（如重复截图/选区）已在输入框内，直接就地更新
-        if let key = token.contextKey,
-           let existingIndex = current.segments.firstIndex(where: {
-               if case .token(let existing) = $0 { return existing.contextKey == key }
-               return false
-           }) {
-            current.segments[existingIndex] = .token(token)
-            current.revision += 1
-            draftsByBot[id] = current
-            return
-        }
-
-        var next = current.segments
-        if let last = next.last {
-            switch last {
-            case .token:
-                next.append(.text(" "))
-            case .text(let s) where !s.isEmpty && !s.hasSuffix(" ") && !s.hasSuffix("\n"):
-                next.append(.text(" "))
-            default:
-                break
-            }
-        }
-        next.append(.token(token))
-        next.append(.text(" "))
-        current.segments = Self.coalesced(next)
-        current.revision += 1
-        draftsByBot[id] = current
-    }
-
-    private func pruneUnusedContext(keeping activeKeys: Set<String>, for botId: String) {
-        guard var env = contextsByBot[botId], env.hasPayload else { return }
-        if env.prune(keeping: activeKeys) {
-            contextsByBot[botId] = env
-        }
+        drafts.insertInlineToken(token, replacingActiveQuery: replacingActiveQuery, for: id)
     }
 
     /// 将整条历史回复作为引用胶囊插入当前 Bot 草稿并聚焦输入框
     func quoteReply(taskId: String, text: String, for botId: String? = nil) {
-        let resolvedBotId = botId ?? selectedBot?.id
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let id = resolvedBotId else { return }
-        var targetQuote: QuotedMessage?
-        updateContext(for: id) { env in
-            if let existing = env.quotedMessages.first(where: { $0.taskId == taskId && $0.text == trimmed }) {
-                targetQuote = existing
-            } else {
-                let quote = QuotedMessage(taskId: taskId, text: trimmed)
-                env.quotedMessages.append(quote)
-                targetQuote = quote
-            }
-        }
-        guard let quote = targetQuote else { return }
-        insertInlineToken(InlineToken.fromQuote(quote), for: id)
+        guard let id = botId ?? selectedBot?.id, drafts.quoteReply(taskId: taskId, text: text, for: id) else { return }
         bumpFocus(for: id)
-    }
-
-    static func coalesced(_ segments: [MessageSegment]) -> [MessageSegment] {
-        var result: [MessageSegment] = []
-        for segment in segments {
-            switch segment {
-            case .text(let s):
-                guard !s.isEmpty else { continue }
-                if case .text(let prev) = result.last {
-                    result[result.count - 1] = .text(prev + s)
-                } else {
-                    result.append(.text(s))
-                }
-            case .token(let t):
-                result.append(.token(t))
-            }
-        }
-        return result
-    }
-
-    static func trimmedSegments(_ segments: [MessageSegment]) -> [MessageSegment] {
-        var list = coalesced(segments)
-        while case .text(let first) = list.first {
-            let trimmed = String(first.drop(while: { $0.isWhitespace || $0.isNewline }))
-            if trimmed.isEmpty {
-                list.removeFirst()
-            } else {
-                list[0] = .text(trimmed)
-                break
-            }
-        }
-        while case .text(let last) = list.last {
-            let trimmed = String(last.reversed().drop(while: { $0.isWhitespace || $0.isNewline }).reversed())
-            if trimmed.isEmpty {
-                list.removeLast()
-            } else {
-                list[list.count - 1] = .text(trimmed)
-                break
-            }
-        }
-        return list
     }
 
     func contextEnvelope(for botId: String?) -> ContextEnvelope {
         guard let botId else { return ContextEnvelope() }
-        return contextsByBot[botId] ?? ContextEnvelope()
+        return drafts.context(for: botId)
     }
 
     func updateContext(for botId: String?, _ mutate: (inout ContextEnvelope) -> Void) {
         guard let id = botId ?? selectedBot?.id else { return }
-        var env = contextsByBot[id] ?? ContextEnvelope()
-        mutate(&env)
-        contextsByBot[id] = env
+        drafts.updateContext(for: id, mutate)
     }
 
     func focusRevision(for botId: String?) -> Int {
@@ -208,27 +76,13 @@ extension AppState {
 
     // MARK: - `@` 能力目录与桌面上下文采集
 
-    /// 群聊的 @ 菜单只列 Bot 与上下文（技能、工具属于单个 Bot，群里不提供）；@ 群外 Bot 即拉它进群
+    /// @ 菜单目录（与 iOS 共用 `EngineMirror.mentionCatalog`）；Mac 用本机扫描到的 Bot 专属技能
     func buildMentionCatalog(for target: ChatTarget?) -> [MentionItem] {
-        guard case .group = target else { return buildMentionCatalog(for: target?.bot) }
-        return MentionParser.buildCatalog(
-            settings: featureSettings,
-            skills: [],
-            extraTools: [],
-            bots: bots.map { ($0.name, $0.summary) }
-        )
+        session.mirror.mentionCatalog(for: target, botSkills: target?.bot.flatMap { cachedSkillsByBot[$0.id] })
     }
 
     func buildMentionCatalog(for targetBot: Bot? = nil) -> [MentionItem] {
-        let activeBot = targetBot ?? selectedBot
-        let skills = activeBot.flatMap { cachedSkillsByBot[$0.id] }
-            ?? sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) }
-        return MentionParser.buildCatalog(
-            settings: featureSettings,
-            skills: skills,
-            extraTools: activeBot?.enabledMCPs ?? [],
-            bots: bots.filter { $0.id != activeBot?.id }.map { ($0.name, $0.summary) }
-        )
+        buildMentionCatalog(for: (targetBot ?? selectedBot).map(ChatTarget.bot))
     }
 
     /// 通过原生系统文件选择器添加文件、图片或目录到当前对话输入框

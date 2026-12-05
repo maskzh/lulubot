@@ -39,56 +39,16 @@ final class ReplyHoverTracker {
     }
 }
 
-/// 回复下方的操作栏：拷贝、引用与完成时间（仅本叶子观察 hoverTracker，悬停任意块零正文重算）
-struct ReplyActionBar: View {
+/// 只观察 hoverTracker 的叶子：悬停时显示共享的回复操作栏，正文块零重算
+struct HoverReplyActionBar: View {
     let replyId: String
     let text: String
     let date: Date
     var hoverTracker: ReplyHoverTracker
     let onQuote: () -> Void
 
-    @State private var copied = false
-    private static let copiedFeedbackDuration: Duration = .seconds(1.5)
-    private static let iconBoxSize = DS.Control.replyActionSize
-
     var body: some View {
-        HStack(spacing: DS.Spacing.xs) {
-            Button {
-                copyToPasteboard(text)
-                copied = true
-                Task {
-                    try? await Task.sleep(for: Self.copiedFeedbackDuration)
-                    copied = false
-                }
-            } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.subheadline.weight(copied ? .semibold : .regular))
-                    .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
-                    .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
-                    .contentShape(Circle())
-            }
-            .hoverIconButton()
-            .help(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
-
-            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button(action: onQuote) {
-                    Image(systemName: InlineToken.quoteSymbol)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
-                        .contentShape(Circle())
-                }
-                .hoverIconButton()
-                .accessibilityLabel(L("引用", "Quote"))
-                .help(L("引用", "Quote"))
-            }
-
-            Text(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
-                .padding(.leading, DS.Spacing.xs)
-        }
-        .buttonStyle(.plain)
-        .opacity(hoverTracker.hoveredReplyId == replyId ? 1 : 0)
+        ReplyActionBar(text: text, date: date, onQuote: onQuote)
+            .opacity(hoverTracker.hoveredReplyId == replyId ? 1 : 0)
     }
 }

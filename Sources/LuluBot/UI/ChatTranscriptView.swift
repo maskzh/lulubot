@@ -870,7 +870,7 @@ private struct FlatTranscriptRowView: View, Equatable {
             .equatable()
 
         case .replyActions(let replyId, let taskId, let text, let date, let isIndented):
-            ReplyActionBar(
+            HoverReplyActionBar(
                 replyId: replyId,
                 text: text,
                 date: date,

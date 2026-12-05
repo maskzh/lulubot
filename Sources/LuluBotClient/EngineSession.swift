@@ -8,6 +8,8 @@ import Observation
 @Observable
 public final class EngineSession {
     public let mirror = EngineMirror()
+    /// 各会话的输入草稿（换 server 时保留）
+    public let drafts = ComposerDrafts()
     @ObservationIgnored public private(set) var client: EngineClient
     /// 是否连接远程 server
     public private(set) var isRemote = false

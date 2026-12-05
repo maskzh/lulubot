@@ -293,3 +293,21 @@ extension EngineMirror {
         }
     }
 }
+
+extension EngineMirror {
+    /// 输入框 @ 菜单目录（Mac 与 iOS 共用）：群聊只列 Bot（技能、工具属于单个 Bot，@ 群外 Bot 即拉它进群）；
+    /// 单聊列能力、技能与其他 Bot
+    /// - Parameter botSkills: 该 Bot 专属技能（Mac 本机扫描），缺省用共享技能
+    public func mentionCatalog(for target: ChatTarget?, botSkills: [String]? = nil) -> [MentionItem] {
+        if case .group = target {
+            return MentionParser.buildCatalog(settings: featureSettings, skills: [], extraTools: [], bots: bots.map { ($0.name, $0.summary) })
+        }
+        let bot = target?.bot
+        return MentionParser.buildCatalog(
+            settings: featureSettings,
+            skills: botSkills ?? sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) },
+            extraTools: bot?.enabledMCPs ?? [],
+            bots: bots.filter { $0.id != bot?.id }.map { ($0.name, $0.summary) }
+        )
+    }
+}
