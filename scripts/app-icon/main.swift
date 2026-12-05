@@ -1,15 +1,18 @@
-// 绘制鹿鹿应用图标（1024×1024 macOS 图标网格）：焦糖圆角方形底上的白色像素鹿鹿与奶白斑点，图形定义与 App 共用 FawnFacePainter。
+// 绘制鹿鹿应用图标（1024×1024）：焦糖底上的白色像素鹿鹿与奶白斑点，图形定义与 App 共用 FawnFacePainter。
+// 默认按 macOS 图标网格（圆角方形 + 阴影）；带 --ios 时铺满整张画布、不留透明边与阴影（圆角由系统裁切，透明处会被填成黑色）。
 // 由 scripts/make-app-icon.sh 与 Sources/LuluBot/UI/FawnFacePainter.swift 一起编译运行
 import AppKit
 
+/// 是否生成 iOS 图标
+let isIOS = CommandLine.arguments.contains("--ios")
 /// 画布边长
 let canvas: CGFloat = 1024
-/// 图标本体：macOS 图标网格 824×824，四周留 100
-let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-/// 图标本体圆角
-let bodyRadius: CGFloat = 185
-/// 鹿鹿每格边长（px）：取整数保证像素格等大，四周留出斑点带
-let cell: CGFloat = 20
+/// 图标本体：macOS 图标网格 824×824，四周留 100；iOS 铺满
+let body = isIOS ? CGRect(x: 0, y: 0, width: canvas, height: canvas) : CGRect(x: 100, y: 100, width: 824, height: 824)
+/// 图标本体圆角（iOS 由系统裁切）
+let bodyRadius: CGFloat = isIOS ? 0 : 185
+/// 鹿鹿每格边长（px）：取整数保证像素格等大，四周留出斑点带；iOS 本体更大，按约 1024/824 放大到 24
+let cell: CGFloat = isIOS ? 24 : 20
 /// 斑点像素边长（半格）
 let spotPixel = cell / 2
 /// 斑点形状：去角的竖椭圆，两种尺寸（4×4、4×5 个斑点像素）
@@ -22,7 +25,7 @@ let spots: [(x: Int, y: Int, large: Bool)] = [
     (16, -9, false), (37, -9, false), (2, -9, false), (49, -9, false),
 ]
 
-let output = CommandLine.arguments.dropFirst().first ?? "AppBundle/AppIcon.png"
+let output = CommandLine.arguments.dropFirst().first { $0 != "--ios" } ?? "AppBundle/AppIcon.png"
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 guard let ctx = CGContext(
     data: nil, width: Int(canvas), height: Int(canvas), bitsPerComponent: 8, bytesPerRow: 0,
@@ -35,7 +38,7 @@ ctx.scaleBy(x: 1, y: -1)
 // 底板阴影，再在焦糖圆角方形内画斑点与白色鹿鹿
 let bodyPath = CGPath(roundedRect: body, cornerWidth: bodyRadius, cornerHeight: bodyRadius, transform: nil)
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gray: 0, alpha: 0.28))
+if !isIOS { ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gray: 0, alpha: 0.28)) }
 ctx.addPath(bodyPath)
 ctx.setFillColor(FawnFacePainter.fur)
 ctx.fillPath()
