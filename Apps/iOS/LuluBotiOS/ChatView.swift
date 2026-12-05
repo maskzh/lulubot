@@ -22,6 +22,8 @@ struct ChatView: View {
     @State private var photoItems: [PhotosPickerItem] = []
     /// 已展开「过程」折叠的回复 ID
     @State private var expandedProcessReplyIds: Set<String> = []
+    /// 已展开的长用户消息行 ID
+    @State private var expandedUserMessageRowIds: Set<String> = []
     /// 正在快速查看的文件（已从 server 下载到本机）
     @State private var previewURL: URL?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -119,30 +121,32 @@ struct ChatView: View {
             }
         }
         .safeAreaBar(edge: .bottom) {
-            VStack(spacing: DS.Spacing.md) {
-                if let bot = target.bot, mirror.status(of: bot).state == .blocked {
-                    let status = mirror.status(of: bot)
-                    BlockedPanel(prompt: status.blocked, message: status.message) { answer in
-                        state.perform(answer.map { .answerBlocked(bot, text: $0) } ?? .respondToPermission(bot, allow: false))
-                    } onAllow: {
-                        state.perform(.respondToPermission(bot, allow: true))
+            // 等待处理的授权 / 提问与等待作答的卡片，都以玻璃浮层盖在输入框上（同 Mac，滑入淡入自下而上）；输入框始终保留，被盖住时不可点
+            let blockedBot = target.bot.flatMap { mirror.status(of: $0).state == .blocked ? $0 : nil }
+            let blockingSurfaces = mirror.members(of: target).flatMap(mirror.pendingBlockingSurfaces(for:))
+            let isCovered = blockedBot != nil || !blockingSurfaces.isEmpty
+            ZStack(alignment: .bottom) {
+                composer(target)
+                    .opacity(isCovered ? 0 : 1)
+                    .allowsHitTesting(!isCovered)
+                if let blockedBot {
+                    BlockedPromptDock(BlockedPromptCard(
+                        bot: blockedBot,
+                        prompt: mirror.status(of: blockedBot).blocked,
+                        agentName: mirror.agent(for: blockedBot)?.name,
+                        onRespond: { state.perform(.respondToPermission(blockedBot, allow: $0)) },
+                        onAnswer: { state.perform(.answerBlocked(blockedBot, text: $0)) }
+                    ))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if !blockingSurfaces.isEmpty {
+                    BlockingSurfaceDock(surfaces: blockingSurfaces) { state.perform(.dismissSurface($0)) } onAction: { surface, name, context, data in
+                        state.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
                     }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                // 等待作答的卡片以玻璃浮层盖在输入框上（同 Mac，滑入淡入自下而上）；输入框始终保留，被盖住时不可点
-                let blockingSurfaces = mirror.members(of: target).flatMap(mirror.pendingBlockingSurfaces(for:))
-                ZStack(alignment: .bottom) {
-                    composer(target)
-                        .opacity(blockingSurfaces.isEmpty ? 1 : 0)
-                        .allowsHitTesting(blockingSurfaces.isEmpty)
-                    if !blockingSurfaces.isEmpty {
-                        BlockingSurfaceDock(surfaces: blockingSurfaces) { state.perform(.dismissSurface($0)) } onAction: { surface, name, context, data in
-                            state.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
-                        }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-                .animation(DS.Motion.standard, value: blockingSurfaces.map(\.id))
             }
+            .animation(DS.Motion.standard, value: blockedBot?.id)
+            .animation(DS.Motion.standard, value: blockingSurfaces.map(\.id))
             .padding(.horizontal, DS.Spacing.xxl)
             .padding(.bottom, DS.Spacing.md)
         }
@@ -255,7 +259,7 @@ struct ChatView: View {
                 withAnimation(DS.Motion.standard) { proxy.scrollTo(resolved.rowId, anchor: .center) }
             }
         ) {
-            iOSRow(row)
+            iOSRow(row, proxy: proxy)
         }
         .transcriptRowSpacing(row)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -274,10 +278,33 @@ struct ChatView: View {
 
     /// iOS 版本的平台行：用户消息、群成员发言、附件（从 server 下载）与交互卡片
     @ViewBuilder
-    private func iOSRow(_ row: TranscriptDisplayRow) -> some View {
+    private func iOSRow(_ row: TranscriptDisplayRow, proxy: ScrollViewProxy) -> some View {
         switch row.kind {
-        case .userMessage(let prompt, let segments, _, _, _, let attributedTexts):
-            UserMessageBubble(text: (segments?.hasContent == true ? segments?.plainText : nil) ?? prompt, attributedTexts: attributedTexts, chatFontSize: Self.chatFontSize)
+        case .userMessage(let prompt, let segments, let date, let imSource, let reachableFilePaths, let attributedTexts):
+            // 与 Mac 同一个气泡：内联引用 / 附件胶囊、长消息折叠、IM 来源角标
+            UserMessageView(
+                prompt: prompt,
+                segments: segments,
+                date: date,
+                imSource: imSource,
+                chatFontSize: Self.chatFontSize,
+                reachableFilePaths: reachableFilePaths,
+                attributedTexts: attributedTexts,
+                isExpanded: expandedUserMessageRowIds.contains(row.id),
+                onToggleExpanded: {
+                    withAnimation(DS.Motion.quick) {
+                        if expandedUserMessageRowIds.contains(row.id) {
+                            expandedUserMessageRowIds.remove(row.id)
+                        } else {
+                            expandedUserMessageRowIds.insert(row.id)
+                        }
+                    }
+                },
+                onJumpToQuote: { taskId in
+                    guard let resolved = model.revealAndResolveRowId(for: .reply(taskId: taskId)) else { return }
+                    withAnimation(DS.Motion.standard) { proxy.scrollTo(resolved.rowId, anchor: .center) }
+                }
+            )
         case .groupReply(_, _, let blocks, let fallbackText, let items, let imagePixelSizes, _):
             if let sender = senderBot(for: row) {
                 GroupReplyBubble(bot: sender) {
@@ -318,8 +345,8 @@ struct ChatView: View {
 
     private func thinkingRow(_ bot: Bot, startedAt: Date) -> some View {
         let status = mirror.status(of: bot)
-        let isWaitingForUser = status.state == .blocked || !mirror.pendingBlockingSurfaces(for: bot).isEmpty
-        let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : status.thinkingLabel(agentName: mirror.agent(for: bot)?.name)
+        let isWaitingForUser = mirror.isWaitingForUser(bot)
+        let label = status.thinkingLabel(agentName: mirror.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
         return ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, DS.Spacing.section)
@@ -465,100 +492,6 @@ struct ChatView: View {
             await state.sendDraft(to: target)
             isSending = false
         }
-    }
-}
-
-/// 用户消息气泡：与 Mac 同一外观（userBubbleSurface），链接由行模型预先标注
-private struct UserMessageBubble: View {
-    let text: String
-    let attributedTexts: [String: AttributedString]
-    let chatFontSize: ChatFontSize
-
-    var body: some View {
-        Group {
-            if let attributed = attributedTexts[text] {
-                Text(attributed).tint(BrandTheme.onAccent)
-            } else {
-                Text(text)
-            }
-        }
-        .font(.system(size: chatFontSize.bodyPointSize))
-        .foregroundStyle(BrandTheme.onAccent)
-        .lineSpacing(3)
-        .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
-        .userBubbleSurface()
-        .contextMenu {
-            Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
-        }
-        .padding(.leading, DS.Bubble.sideInset)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-}
-
-/// Agent 停下来等待处理：权限请求可直接允许 / 拒绝，单行提问可直接作答，其余引导到电脑上处理
-private struct BlockedPanel: View {
-    let prompt: BotBlockedPrompt?
-    let message: String?
-    /// 作答（nil 表示拒绝权限请求）
-    let onAnswer: (String?) -> Void
-    let onAllow: () -> Void
-
-    @State private var answer = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.lg) {
-            Label(title, systemImage: "hand.raised.fill")
-                .font(.headline)
-                .foregroundStyle(.orange)
-            if let detail = prompt?.message ?? message, !detail.isEmpty {
-                Text(detail)
-                    .font(.subheadline)
-                    .lineLimit(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            switch prompt?.kind {
-            case .permission?:
-                HStack {
-                    Button(L("拒绝", "Deny"), role: .destructive) { onAnswer(nil) }
-                        .buttonStyle(.bordered)
-                    Spacer()
-                    Button(L("允许", "Allow"), action: onAllow)
-                        .buttonStyle(.borderedProminent)
-                }
-            case .question? where !(prompt?.message?.hasPrefix(HerdrCoreRuntime.mcpFormMessagePrefix) ?? false):
-                HStack {
-                    TextField(L("回答", "Answer"), text: $answer)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(submit)
-                    Button(L("发送", "Send"), action: submit)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(answer.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            default:
-                Text(L("需要在电脑上的终端里处理", "Handle this in the terminal on your computer"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(DS.Spacing.xxl)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
-    }
-
-    private var title: String {
-        switch prompt?.kind {
-        case .permission?: return L("请求权限", "Permission Request")
-        case .question?: return L("需要回答", "Question")
-        case .auth?: return L("需要登录", "Sign-in Required")
-        default: return L("等待处理", "Needs Attention")
-        }
-    }
-
-    private func submit() {
-        let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        onAnswer(text)
-        answer = ""
     }
 }
 

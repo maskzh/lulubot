@@ -11,6 +11,11 @@ import SwiftUI
 
 extension BotRuntimeStatus {
     /// 思考态文案：Agent 上报的说明 → 前台子命令 → 「思考中」
+    /// 思考态一行的文案：等用户处理时为「等待你确认」，否则为思考中的动作
+    public func thinkingLabel(agentName: String?, isWaitingForUser: Bool) -> String {
+        isWaitingForUser ? L("等待你确认", "Waiting for you") : thinkingLabel(agentName: agentName)
+    }
+
     public func thinkingLabel(agentName: String?) -> String {
         switch state {
         case .working:

@@ -1,11 +1,8 @@
-import AppKit
-import LuluBotClient
 import LuluBotCore
-import LuluBotDesign
 import SwiftUI
 
 /// 用户已发送消息气泡（与输入框 1:1 对齐的纯 SwiftUI 内联微胶囊：悬停提示详情，点按交由系统 Quick Look / 浏览器打开）
-struct UserMessageView: View, Equatable {
+public struct UserMessageView: View, Equatable {
     let prompt: String
     let segments: [MessageSegment]?
     let date: Date
@@ -19,8 +16,33 @@ struct UserMessageView: View, Equatable {
     /// 长消息是否处于展开态
     var isExpanded: Bool = false
     var onToggleExpanded: () -> Void = {}
-    var onMissingFile: (String) -> Void = { _ in }
     var onJumpToQuote: (String) -> Void = { _ in }
+
+    public init(
+        prompt: String,
+        segments: [MessageSegment]?,
+        date: Date,
+        imSource: IMMessageSource? = nil,
+        language: ResolvedLanguage = L10n.resolved,
+        chatFontSize: ChatFontSize = .medium,
+        reachableFilePaths: Set<String>? = nil,
+        attributedTexts: [String: AttributedString] = [:],
+        isExpanded: Bool = false,
+        onToggleExpanded: @escaping () -> Void = {},
+        onJumpToQuote: @escaping (String) -> Void = { _ in }
+    ) {
+        self.prompt = prompt
+        self.segments = segments
+        self.date = date
+        self.imSource = imSource
+        self.language = language
+        self.chatFontSize = chatFontSize
+        self.reachableFilePaths = reachableFilePaths
+        self.attributedTexts = attributedTexts
+        self.isExpanded = isExpanded
+        self.onToggleExpanded = onToggleExpanded
+        self.onJumpToQuote = onJumpToQuote
+    }
 
     /// 气泡圆角（与输入框胶囊同曲率）
     static let bubbleRadius: CGFloat = DS.Radius.bubble
@@ -31,7 +53,7 @@ struct UserMessageView: View, Equatable {
 
     @State private var measuredContentHeight: CGFloat?
 
-    nonisolated static func == (lhs: UserMessageView, rhs: UserMessageView) -> Bool {
+    nonisolated public static func == (lhs: UserMessageView, rhs: UserMessageView) -> Bool {
         lhs.prompt == rhs.prompt
             && lhs.segments == rhs.segments
             && lhs.date == rhs.date
@@ -48,7 +70,7 @@ struct UserMessageView: View, Equatable {
         return prompt.isEmpty ? [] : [.text(prompt)]
     }
 
-    var body: some View {
+    public var body: some View {
         let resolved = effectiveSegments
         if resolved.hasContent {
             let collapsePlan = UserMessageCollapse.makePlan(for: resolved)
@@ -65,7 +87,6 @@ struct UserMessageView: View, Equatable {
                     chatFontSize: chatFontSize,
                     reachableFilePaths: reachableFilePaths,
                     attributedTexts: attributedTexts,
-                    onMissingFile: onMissingFile,
                     onJumpToQuote: onJumpToQuote
                 )
                 .fixedSize(horizontal: false, vertical: true)
@@ -189,7 +210,6 @@ private struct SentMessageContentView: View {
     let chatFontSize: ChatFontSize
     let reachableFilePaths: Set<String>?
     let attributedTexts: [String: AttributedString]
-    let onMissingFile: (String) -> Void
     let onJumpToQuote: (String) -> Void
 
     private enum LineItem: Identifiable {
@@ -265,7 +285,6 @@ private struct SentMessageContentView: View {
                                     SentInlinePillView(
                                         token: token,
                                         reachableFilePaths: reachableFilePaths,
-                                        onMissingFile: onMissingFile,
                                         onJumpToQuote: onJumpToQuote
                                     )
                                 case .text(_, let value):
@@ -280,14 +299,15 @@ private struct SentMessageContentView: View {
     }
 }
 
-/// 已发送气泡内的单个原子微胶囊：与输入框 1:1 视觉一致；点击附件调用 macOS 官方 Quick Look（QLPreviewPanel），链接交由默认浏览器打开
+/// 已发送气泡内的单个原子微胶囊：与输入框 1:1 视觉一致；点按经环境 `openURL` 打开（各端在那里决定 Quick Look、下载或交给浏览器）
 private struct SentInlinePillView: View {
     let token: InlineToken
     let reachableFilePaths: Set<String>?
-    let onMissingFile: (String) -> Void
     let onJumpToQuote: (String) -> Void
 
     @State private var isHoveringPill = false
+    @Environment(\.openURL) private var openURL
+    @Environment(\.fileLocationActions) private var fileLocationActions
 
     /// 气泡是实心品牌色，微胶囊统一用白色前景，不再按类型着色
     private var tint: Color { BrandTheme.onAccent }
@@ -320,19 +340,12 @@ private struct SentInlinePillView: View {
         Group {
             if let url = rawURL {
                 Button {
-                    // 点击交互时才实时核验一次磁盘存在性
-                    let existsNow = token.kind == .url || RemoteFiles.exists(url.path)
-                    if existsNow {
-                        QuickLookPresenter.shared.preview(url: url)
-                    } else {
-                        MediaMetadataCache.shared.storeReachability(false, forPath: url.path)
-                        onMissingFile(token.title)
-                    }
+                    openURL(url)
                 } label: {
                     pillBody
                 }
                 .buttonStyle(.plain)
-                .pointerStyle(.link)
+                .linkPointer()
             } else if let taskId = quoteTaskId {
                 Button {
                     onJumpToQuote(taskId)
@@ -340,7 +353,7 @@ private struct SentInlinePillView: View {
                     pillBody
                 }
                 .buttonStyle(.plain)
-                .pointerStyle(.link)
+                .linkPointer()
             } else {
                 pillBody
             }
@@ -350,19 +363,17 @@ private struct SentInlinePillView: View {
         .contextMenu {
             if let url = rawURL {
                 if url.isFileURL, isReachableURL {
-                    Button(L("快速查看", "Quick Look"), systemImage: "eye") {
-                        QuickLookPresenter.shared.preview(url: url)
-                    }
-                    Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") {
-                        RemoteFiles.shared.open(url)
-                    }
-                    Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                        RemoteFiles.shared.reveal(url)
+                    Button(L("快速查看", "Quick Look"), systemImage: "eye") { openURL(url) }
+                    if let fileLocationActions {
+                        Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") {
+                            fileLocationActions.open(url)
+                        }
+                        Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
+                            fileLocationActions.reveal(url)
+                        }
                     }
                 } else if !url.isFileURL {
-                    Button(L("在浏览器中打开", "Open in Browser"), systemImage: "safari") {
-                        NSWorkspace.shared.open(url)
-                    }
+                    Button(L("在浏览器中打开", "Open in Browser"), systemImage: "safari") { openURL(url) }
                 }
                 Button(L("拷贝路径", "Copy Path"), systemImage: "doc.on.doc") {
                     copyToPasteboard(url.isFileURL ? url.path : url.absoluteString)
@@ -390,5 +401,54 @@ private struct SentInlinePillView: View {
                 .strokeBorder(tint.opacity(0.32), lineWidth: DS.Stroke.hairline)
         }
         .contentShape(Capsule())
+    }
+}
+
+/// 文件的「在默认应用中打开 / 在访达中显示」：只有 Mac 注入，iOS 不提供
+public struct FileLocationActions: Sendable {
+    public let open: @MainActor @Sendable (URL) -> Void
+    public let reveal: @MainActor @Sendable (URL) -> Void
+
+    public init(open: @escaping @MainActor @Sendable (URL) -> Void, reveal: @escaping @MainActor @Sendable (URL) -> Void) {
+        self.open = open
+        self.reveal = reveal
+    }
+}
+
+extension EnvironmentValues {
+    @Entry public var fileLocationActions: FileLocationActions?
+}
+
+extension View {
+    /// 可点元素的指针样式（仅 Mac 有指针）
+    @ViewBuilder
+    func linkPointer() -> some View {
+        #if os(macOS)
+        pointerStyle(.link)
+        #else
+        self
+        #endif
+    }
+}
+
+/// 外部 IM 渠道品牌图标（矢量 Assets）
+public struct IMChannelBrandIcon: View {
+    let kind: IMChannelKind
+    var size: CGFloat = 14
+
+    public init(kind: IMChannelKind, size: CGFloat = 14) {
+        self.kind = kind
+        self.size = size
+    }
+
+    public var body: some View {
+        switch kind {
+        case .feishu:
+            Image("IMFeishu")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
+        }
     }
 }

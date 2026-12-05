@@ -14,8 +14,8 @@ struct AssistantThinkingView: View {
 
     var body: some View {
         let status = state.status(of: bot)
-        let isWaitingForUser = status.state == .blocked || !state.pendingBlockingSurfaces(for: bot).isEmpty
-        let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : status.thinkingLabel(agentName: state.agent(for: bot)?.name)
+        let isWaitingForUser = state.mirror.isWaitingForUser(bot)
+        let label = status.thinkingLabel(agentName: state.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
                 .accessibilityElement(children: .combine)

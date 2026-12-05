@@ -376,3 +376,10 @@ extension EngineMirror {
         return arrangeRail(order, pinned: pinned)
     }
 }
+
+extension EngineMirror {
+    /// Bot 是否停下来等用户处理（授权 / 提问，或等待作答的卡片）
+    public func isWaitingForUser(_ bot: Bot) -> Bool {
+        status(of: bot).state == .blocked || !pendingBlockingSurfaces(for: bot).isEmpty
+    }
+}

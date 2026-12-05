@@ -24,6 +24,7 @@ struct ChatTranscriptView: View {
             .environment(\.openURL, OpenURLAction { url in
                 handleOpenURL(url)
             })
+            .environment(\.fileLocationActions, FileLocationActions(open: { RemoteFiles.shared.open($0) }, reveal: { RemoteFiles.shared.reveal($0) }))
     }
 
     /// 统一处理对话流中的链接点击：file:// 走 Quick Look / Finder，缺失给轻提示，其余交系统默认打开
@@ -829,7 +830,6 @@ private struct FlatTranscriptRowView: View, Equatable {
                 attributedTexts: attributedTexts,
                 isExpanded: isUserMessageExpanded,
                 onToggleExpanded: { onToggleUserMessageExpanded(row.id) },
-                onMissingFile: onMissingFile,
                 onJumpToQuote: { taskId in
                     onJumpToTarget(.reply(taskId: taskId))
                 }
