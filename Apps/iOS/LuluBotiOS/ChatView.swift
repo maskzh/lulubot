@@ -16,6 +16,7 @@ struct ChatView: View {
     @State private var model: BotConversationModel
     @State private var isSending = false
     @FocusState private var isComposerFocused: Bool
+    @State private var isShowingDetail = Self.debugShowsDetail
     @State private var isPhotoPickerPresented = false
     @State private var isFileImporterPresented = false
     @State private var photoItems: [PhotosPickerItem] = []
@@ -31,6 +32,14 @@ struct ChatView: View {
     private static let nearBottomThreshold: CGFloat = 80
     /// 消息流底部锚点
     private static let bottomAnchor = "bottom"
+    /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_DETAIL 让打开的会话直接进入详细信息（截图验收用）
+    private static var debugShowsDetail: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_OPEN_DETAIL"] != nil
+        #else
+        false
+        #endif
+    }
     /// 思考态与面板行的 ID
     private static let thinkingRowId = "__thinking__"
 
@@ -140,18 +149,20 @@ struct ChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Menu {
-                    if let bot = target.bot {
-                        Button(L("开启新话题", "New Topic"), systemImage: "plus.bubble") { state.perform(.resetBotContext(bot)) }
-                    }
+                // 同「信息」App：点顶部头像进入详细信息
+                Button {
+                    isShowingDetail = true
                 } label: {
                     header(target)
                         .padding(.horizontal, DS.Spacing.lg)
                         .frame(height: DS.Control.capsuleHeight)
-                        .glassEffect(.regular, in: .capsule)
+                        .glassEffect(.regular.interactive(), in: .capsule)
                 }
-                .tint(.primary)
+                .buttonStyle(.plain)
             }
+        }
+        .navigationDestination(isPresented: $isShowingDetail) {
+            ConversationDetailView(state: state, session: session, conversationId: conversationId)
         }
         .photosPicker(isPresented: $isPhotoPickerPresented, selection: $photoItems, matching: .any(of: [.images, .videos]))
         .onChange(of: photoItems) { _, items in

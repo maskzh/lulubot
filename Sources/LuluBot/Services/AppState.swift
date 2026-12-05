@@ -26,7 +26,7 @@ final class AppState {
     var isRemote: Bool { session.isRemote }
     var remoteConnected: Bool? { session.remoteConnected }
     var remoteRejection: String? { session.remoteRejection }
-    private var mirror: EngineMirror { session.mirror }
+    var mirror: EngineMirror { session.mirror }
     /// 只读访问本机数据（发现技能等）；写入一律经 server
     let store = BotStore()
     /// 只用于生成 attach 命令（在终端 / Rex 中打开会话）

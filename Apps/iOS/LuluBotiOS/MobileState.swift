@@ -85,6 +85,16 @@ final class MobileState {
         return nil
     }
 
+    /// 新建群聊，成功时返回它
+    func createGroup(_ draft: GroupDraft) async -> BotGroup? {
+        do {
+            if case .group(let group) = try await session?.request(.createGroup(name: draft.name, memberIds: draft.memberIds)) { return group }
+        } catch {
+            show(L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)"))
+        }
+        return nil
+    }
+
     /// 发出不需要结果的操作，失败时提示
     func perform(_ request: EngineRequest) {
         Task {

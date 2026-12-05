@@ -78,7 +78,7 @@ extension AppState {
 
     /// @ 菜单目录（与 iOS 共用 `EngineMirror.mentionCatalog`）；Mac 用本机扫描到的 Bot 专属技能
     func buildMentionCatalog(for target: ChatTarget?) -> [MentionItem] {
-        session.mirror.mentionCatalog(for: target, botSkills: target?.bot.flatMap { cachedSkillsByBot[$0.id] })
+        mirror.mentionCatalog(for: target, botSkills: target?.bot.flatMap { cachedSkillsByBot[$0.id] })
     }
 
     func buildMentionCatalog(for targetBot: Bot? = nil) -> [MentionItem] {

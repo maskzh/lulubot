@@ -311,3 +311,68 @@ extension EngineMirror {
         )
     }
 }
+
+extension EngineMirror {
+    /// 该 Bot 的全部定时任务
+    public func schedules(for bot: Bot) -> [BotSchedule] {
+        schedules.filter { $0.botId == bot.id }
+    }
+
+    /// 切换 Agent 会结束现有会话（已有对话或会话在线），需先让用户确认
+    public func switchingAgentEndsConversation(_ bot: Bot) -> Bool {
+        bot.hasConversation || status(of: bot).state != .offline
+    }
+}
+
+extension Bot {
+    /// 按编辑后的名称与简介生成新资料；名称为空或没有变化时返回 nil
+    public func updatingProfile(name: String, summary: String) -> Bot? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextSummary = summary.isEmpty ? nil : summary
+        guard !name.isEmpty, name != self.name || nextSummary != self.summary else { return nil }
+        var updated = self
+        updated.name = name
+        updated.summary = nextSummary
+        return updated
+    }
+}
+
+extension EngineMirror {
+    /// 会话是否置顶
+    public func isPinned(_ id: String) -> Bool {
+        bots.first { $0.id == id }?.isPinned ?? groups.first { $0.id == id }?.isPinned ?? false
+    }
+
+    /// 当前置顶的会话
+    public var pinnedRailIds: Set<String> {
+        Set(railIds.filter(isPinned))
+    }
+
+    /// 按给定顺序与置顶集合重排（置顶在前）：先改本地镜像（拖动时实时生效），返回交给 server 落盘的请求；没有变化时返回 nil
+    public func arrangeRail(_ ordered: [String], pinned: Set<String>) -> EngineRequest? {
+        let arranged = ordered.filter(pinned.contains) + ordered.filter { !pinned.contains($0) }
+        guard arranged != railIds || pinned != pinnedRailIds else { return nil }
+        arrangeRailLocally(arranged, pinned: pinned)
+        return .arrangeRail(arranged, pinned: pinned)
+    }
+
+    /// 置顶 / 取消置顶：置顶的排到置顶区末尾，取消置顶的排到非置顶区开头
+    public func togglePin(_ id: String) -> EngineRequest? {
+        var pinned = pinnedRailIds
+        var order = railIds.filter { $0 != id }
+        if pinned.contains(id) { pinned.remove(id) } else { pinned.insert(id) }
+        order.insert(id, at: order.filter(pinned.contains).count)
+        return arrangeRail(order, pinned: pinned)
+    }
+
+    /// 拖动换位：把 id 挪到 targetId 的位置，并随目标所在分区置顶或取消置顶
+    public func moveRail(_ id: String, onto targetId: String) -> EngineRequest? {
+        var order = railIds
+        guard id != targetId, let from = order.firstIndex(of: id), let to = order.firstIndex(of: targetId) else { return nil }
+        var pinned = pinnedRailIds
+        if isPinned(targetId) { pinned.insert(id) } else { pinned.remove(id) }
+        order.insert(order.remove(at: from), at: to)
+        return arrangeRail(order, pinned: pinned)
+    }
+}

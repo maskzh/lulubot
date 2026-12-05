@@ -170,14 +170,8 @@ private struct RailDropDelegate: DropDelegate {
     @Binding var draggingId: String?
 
     func dropEntered(info: DropInfo) {
-        var order = state.railTargets.map(\.id)
-        guard let id = draggingId, id != target.id,
-              let from = order.firstIndex(of: id),
-              let to = order.firstIndex(of: target.id) else { return }
-        var pinned = Set(state.railTargets.filter(state.isPinned).map(\.id))
-        if state.isPinned(target) { pinned.insert(id) } else { pinned.remove(id) }
-        order.insert(order.remove(at: from), at: to)
-        withAnimation(DS.Motion.quick) { state.arrangeRail(order, pinned: pinned) }
+        guard let id = draggingId else { return }
+        withAnimation(DS.Motion.quick) { state.moveRail(id, onto: target) }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {

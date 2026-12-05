@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
@@ -139,9 +140,7 @@ struct NewGroupSheet: View {
     let onCreate: (String, [String]) -> Void
     let onCancel: () -> Void
 
-    @State private var name = ""
-    /// 按勾选先后排列（决定群头像与默认群名的顺序）
-    @State private var selectedIds: [String] = []
+    @State private var draft = GroupDraft()
 
     /// 弹窗宽度
     private static let sheetWidth: CGFloat = 400
@@ -155,25 +154,18 @@ struct NewGroupSheet: View {
     private static let checkSize: CGFloat = 20
 
     private var selectedBots: [Bot] {
-        selectedIds.compactMap { id in bots.first { $0.id == id } }
-    }
-
-    private var isValid: Bool {
-        (BotGroup.minMembers...BotGroup.maxMembers).contains(selectedIds.count)
+        draft.memberIds.compactMap { id in bots.first { $0.id == id } }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xl) {
             HStack(spacing: DS.Spacing.xl) {
                 GroupAvatar(members: selectedBots, size: Self.previewSize)
-                    .animation(DS.Motion.quick, value: selectedIds)
+                    .animation(DS.Motion.quick, value: draft.memberIds)
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     Text(L("新建群聊", "New Group"))
                         .font(.headline)
-                    TextField(
-                        selectedBots.isEmpty ? L("群名（可选）", "Group name (optional)") : GroupChat.defaultName(memberIds: selectedIds, bots: bots),
-                        text: $name
-                    )
+                    TextField(draft.namePlaceholder(bots: bots), text: $draft.name)
                     .textFieldStyle(.roundedBorder)
                 }
             }
@@ -184,7 +176,7 @@ struct NewGroupSheet: View {
                         .font(DS.Typography.sectionHeader)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text(L("已选 \(selectedIds.count) 个，最多 \(BotGroup.maxMembers) 个", "\(selectedIds.count) selected, up to \(BotGroup.maxMembers)"))
+                    Text(L("已选 \(draft.memberIds.count) 个，最多 \(BotGroup.maxMembers) 个", "\(draft.memberIds.count) selected, up to \(BotGroup.maxMembers)"))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -206,10 +198,10 @@ struct NewGroupSheet: View {
                 Button(L("取消", "Cancel"), action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Button(L("创建", "Create")) {
-                    onCreate(name, selectedIds)
+                    onCreate(draft.name, draft.memberIds)
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!isValid)
+                .disabled(!draft.isValid)
             }
         }
         .padding(DS.Spacing.xxl)
@@ -217,11 +209,11 @@ struct NewGroupSheet: View {
     }
 
     private func memberRow(_ bot: Bot) -> some View {
-        let isSelected = selectedIds.contains(bot.id)
-        let isDisabled = !isSelected && selectedIds.count >= BotGroup.maxMembers
+        let isSelected = draft.isSelected(bot.id)
+        let isDisabled = !draft.canToggle(bot.id)
         return Button {
             withAnimation(DS.Motion.quick) {
-                if isSelected { selectedIds.removeAll { $0 == bot.id } } else { selectedIds.append(bot.id) }
+                draft.toggle(bot.id)
             }
         } label: {
             HStack(spacing: DS.Spacing.md) {

@@ -269,8 +269,7 @@ struct BotInfoPopover: View {
                         guard nextId != bot.agentId,
                               let target = choices.first(where: { $0.id == nextId }) else { return }
                         editingField = nil
-                        let hasActiveOrHistory = bot.hasConversation || state.status(of: bot).state != .offline
-                        if hasActiveOrHistory {
+                        if state.mirror.switchingAgentEndsConversation(bot) {
                             pendingSwitchAgent = target
                         } else {
                             state.switchBotAgent(bot, to: target)
@@ -473,17 +472,11 @@ struct BotInfoPopover: View {
 
     private func saveProfile() {
         guard let bot else { return }
-        let name = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let summary = summaryInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
+        if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             nameInput = bot.name
             return
         }
-        guard name != bot.name || (summary.isEmpty ? nil : summary) != bot.summary else { return }
-        var updated = bot
-        updated.name = name
-        updated.summary = summary.isEmpty ? nil : summary
-        state.updateBot(updated)
+        if let updated = bot.updatingProfile(name: nameInput, summary: summaryInput) { state.updateBot(updated) }
     }
 
     private func skillBinding(_ skill: String, for bot: Bot) -> Binding<Bool> {

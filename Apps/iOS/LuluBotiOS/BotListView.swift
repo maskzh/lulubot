@@ -8,6 +8,7 @@ struct BotListView: View {
     @Bindable var state: MobileState
     let session: EngineSession
     @State private var isShowingSettings = false
+    @State private var isShowingNewGroup = false
     @State private var path = Self.debugInitialPath
 
     private static var avatarSize: CGFloat { DS.Avatar.xl }
@@ -47,6 +48,17 @@ struct BotListView: View {
                     // 同「信息」App：箭头跟在右上角时间后面，不单独占一列；列表顶部不画分隔线
                     .navigationLinkIndicatorVisibility(.hidden)
                     .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
+                    // 同「信息」App：右滑置顶，长按菜单也能置顶
+                    .swipeActions(edge: .leading) {
+                        pinButton(target).tint(.yellow)
+                    }
+                    .contextMenu { pinButton(target) }
+                }
+                // 编辑模式下拖动排序（置顶的仍排在前面，与 Mac 侧栏同一规则）
+                .onMove { source, destination in
+                    var order = targets.map(\.id)
+                    order.move(fromOffsets: source, toOffset: destination)
+                    if let request = mirror.arrangeRail(order, pinned: mirror.pinnedRailIds) { state.perform(request) }
                 }
             }
             .listStyle(.plain)
@@ -67,12 +79,19 @@ struct BotListView: View {
                 ChatView(state: state, session: session, conversationId: id)
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    EditButton()
+                        .disabled(targets.isEmpty)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Section(L("新建 Bot", "New Bot")) {
                             ForEach(creatableAgents) { agent in
                                 Button(agent.name) { create(agent: agent) }
                             }
+                        }
+                        if mirror.bots.count >= BotGroup.minMembers {
+                            Button(L("新建群聊", "New Group"), systemImage: "person.3") { isShowingNewGroup = true }
                         }
                     } label: {
                         Label(L("新建 Bot", "New Bot"), systemImage: "plus")
@@ -93,6 +112,23 @@ struct BotListView: View {
                     ServerSettingsView(state: state)
                 }
             }
+            .sheet(isPresented: $isShowingNewGroup) {
+                NavigationStack {
+                    NewGroupForm(bots: mirror.bots) { draft in
+                        isShowingNewGroup = false
+                        Task {
+                            if let group = await state.createGroup(draft) { path.append(group.id) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pinButton(_ target: ChatTarget) -> some View {
+        let pinned = mirror.isPinned(target.id)
+        return Button(pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"), systemImage: pinned ? "pin.slash" : "pin") {
+            if let request = mirror.togglePin(target.id) { state.perform(request) }
         }
     }
 
@@ -204,5 +240,59 @@ private struct ConversationRow<Avatar: View>: View {
             }
         }
         .padding(.vertical, DS.Spacing.xxs)
+    }
+}
+
+/// 新建群聊（同「信息」App 新建群组的选人表单）：群名与成员勾选，状态与 Mac 共用 `GroupDraft`
+private struct NewGroupForm: View {
+    let bots: [Bot]
+    let onCreate: (GroupDraft) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = GroupDraft()
+
+    var body: some View {
+        Form {
+            Section {
+                TextField(draft.namePlaceholder(bots: bots), text: $draft.name)
+            }
+            Section {
+                ForEach(bots) { bot in
+                    Button {
+                        draft.toggle(bot.id)
+                    } label: {
+                        HStack {
+                            Label {
+                                Text(bot.name).foregroundStyle(.primary)
+                            } icon: {
+                                BotAvatar(bot: bot, size: DS.Avatar.lg)
+                            }
+                            Spacer()
+                            if draft.isSelected(bot.id) {
+                                Image(systemName: "checkmark")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(.tint)
+                            }
+                        }
+                    }
+                    .disabled(!draft.canToggle(bot.id))
+                }
+            } header: {
+                Text(L("成员", "Members"))
+            } footer: {
+                Text(L("选 \(BotGroup.minMembers)–\(BotGroup.maxMembers) 个", "Choose \(BotGroup.minMembers)–\(BotGroup.maxMembers)"))
+            }
+        }
+        .navigationTitle(L("新建群聊", "New Group"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(L("取消", "Cancel"), role: .cancel) { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(L("创建", "Create"), role: .confirm) { onCreate(draft) }
+                    .disabled(!draft.isValid)
+            }
+        }
     }
 }

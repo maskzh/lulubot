@@ -69,6 +69,25 @@ struct EngineMirrorTests {
         #expect(mirror.members(of: ChatTarget.group(BotGroup(id: "g", name: "群", memberIds: ["b", "a"]))).map(\.id) == ["b", "a"])
     }
 
+    @Test("置顶排到置顶区末尾、取消置顶排到非置顶区开头；拖进置顶区即置顶；没变化不发请求")
+    func pinAndMoveRail() {
+        let mirror = EngineMirror()
+        mirror.apply(.bots(["a", "b", "c"].map { Bot(id: $0, name: $0, agentId: "codex", workspacePath: "/tmp/\($0)") }))
+        mirror.apply(.groups([BotGroup(id: "g", name: "群", memberIds: ["a"])]))
+        let start = mirror.railIds
+        #expect(mirror.togglePin("c") != nil)
+        #expect(mirror.railIds.first == "c")
+        #expect(mirror.togglePin("g") != nil)
+        #expect(Array(mirror.railIds.prefix(2)) == ["c", "g"])
+        #expect(mirror.togglePin("c") != nil)
+        #expect(mirror.railIds.first == "g")
+        #expect(mirror.railIds[1] == "c")
+        #expect(mirror.moveRail("a", onto: "g") != nil)
+        #expect(mirror.pinnedRailIds == ["a", "g"])
+        #expect(mirror.arrangeRail(mirror.railIds, pinned: mirror.pinnedRailIds) == nil)
+        #expect(Set(mirror.railIds) == Set(start))
+    }
+
     @Test("有进行中任务时 Bot 立即显示为工作中")
     func pendingTaskShowsWorking() {
         let mirror = EngineMirror()

@@ -33,30 +33,16 @@ extension AppState {
         BotStore.railOrder(bots: bots, groups: groups, saved: railOrder).compactMap(target(for:))
     }
 
-    func isPinned(_ target: ChatTarget) -> Bool {
-        switch target {
-        case .bot(let bot): return bot.isPinned
-        case .group(let group): return group.isPinned
-        }
-    }
+    func isPinned(_ target: ChatTarget) -> Bool { session.mirror.isPinned(target.id) }
 
-    /// 按给定的侧栏顺序与置顶集合重排（拖拽换位、置顶切换共用）
-    func arrangeRail(_ ordered: [String], pinned: Set<String>) {
-        let arranged = ordered.filter(pinned.contains) + ordered.filter { !pinned.contains($0) }
-        guard arranged != railTargets.map(\.id) || pinned != Set(railTargets.filter(isPinned).map(\.id)) else { return }
-        // 拖动时实时调用：先改本地镜像，再交给 server 落盘
-        session.mirror.arrangeRailLocally(arranged, pinned: pinned)
-        send(.arrangeRail(arranged, pinned: pinned))
-    }
-
-    /// 置顶 / 取消置顶：置顶的排到置顶区末尾，取消置顶的排到非置顶区开头
+    /// 置顶 / 取消置顶（逻辑与 iOS 共用 `EngineMirror.togglePin`）
     func togglePin(_ target: ChatTarget) {
-        var pinned = Set(railTargets.filter(isPinned).map(\.id))
-        var order = railTargets.map(\.id).filter { $0 != target.id }
-        let wasPinned = pinned.contains(target.id)
-        if wasPinned { pinned.remove(target.id) } else { pinned.insert(target.id) }
-        order.insert(target.id, at: order.filter { pinned.contains($0) && $0 != target.id }.count)
-        arrangeRail(order, pinned: pinned)
+        if let request = session.mirror.togglePin(target.id) { send(request) }
+    }
+
+    /// 拖动换位：拖过其他会话时实时换位，拖进另一分区即随之置顶或取消置顶
+    func moveRail(_ id: String, onto target: ChatTarget) {
+        if let request = session.mirror.moveRail(id, onto: target.id) { send(request) }
     }
 
     func selectGroup(_ group: BotGroup) {

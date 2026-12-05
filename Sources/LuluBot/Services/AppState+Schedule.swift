@@ -7,7 +7,7 @@ import LuluBotDesign
 extension AppState {
     /// 查询指定 Bot 的全部定时任务
     func schedules(for bot: Bot) -> [BotSchedule] {
-        schedules.filter { $0.botId == bot.id }
+        session.mirror.schedules(for: bot)
     }
 
     /// 指定 Bot 当前已启用的定时任务数（驱动头像与顶栏角标）
