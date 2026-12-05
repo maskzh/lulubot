@@ -10,8 +10,7 @@ struct BotListView: View {
     @State private var isShowingSettings = false
     @State private var path = Self.debugInitialPath
 
-    /// 列表头像直径
-    private static let avatarSize: CGFloat = 44
+    private static var avatarSize: CGFloat { DS.Avatar.xl }
 
     private var mirror: EngineMirror { session.mirror }
 
@@ -48,9 +47,12 @@ struct BotListView: View {
                         case .group(let group): row(group)
                         }
                     }
+                    // 同「信息」App：箭头跟在右上角时间后面，不单独占一列；列表顶部不画分隔线
+                    .navigationLinkIndicatorVisibility(.hidden)
+                    .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
                 }
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .overlay {
                 if mirror.hasLoadedSnapshot, targets.isEmpty {
                     ContentUnavailableView(
@@ -74,10 +76,11 @@ struct BotListView: View {
                             }
                         }
                     } label: {
-                        Label(L("新建 Bot", "New Bot"), systemImage: "plus")
+                        Label(L("新建 Bot", "New Bot"), systemImage: "square.and.pencil")
                     }
                     .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
                 }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isShowingSettings = true
@@ -126,43 +129,36 @@ struct BotListView: View {
 
     private func row(_ bot: Bot) -> some View {
         let status = mirror.status(of: bot)
-        return HStack(spacing: DS.Spacing.xl) {
+        return ConversationRow(
+            title: bot.name,
+            subtitle: subtitle(for: bot, status: status),
+            date: lastActivity(of: bot.id)
+        ) {
             BotAvatar(bot: bot, size: Self.avatarSize)
                 .overlay(alignment: .bottomTrailing) {
                     BotStatusBadge(state: status.state, avatarSize: Self.avatarSize, isLead: bot.isLead)
                 }
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(bot.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(subtitle(for: bot, status: status))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
         }
-        .padding(.vertical, DS.Spacing.xs)
     }
 
     private func row(_ group: BotGroup) -> some View {
         let members = mirror.members(of: group)
         let busy = mirror.busyMembers(of: group)
-        return HStack(spacing: DS.Spacing.xl) {
+        return ConversationRow(
+            title: group.name,
+            subtitle: groupSubtitle(group, members: members, busy: busy.map(\.bot)),
+            date: lastActivity(of: group.id)
+        ) {
             GroupAvatar(members: members, size: Self.avatarSize)
                 .overlay(alignment: .bottomTrailing) {
                     BotStatusBadge(state: busy.isEmpty ? .idle : .working, avatarSize: Self.avatarSize)
                 }
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(group.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(groupSubtitle(group, members: members, busy: busy.map(\.bot)))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
         }
-        .padding(.vertical, DS.Spacing.xs)
+    }
+
+    /// 会话最近一次动静：最后一条消息的回复时间，没有回复时取发出时间
+    private func lastActivity(of conversationId: String) -> Date? {
+        mirror.tasks(for: conversationId).last.map { $0.reply?.createdAt ?? $0.createdAt }
     }
 
     /// 有成员在回应时显示谁在回应，否则显示最近一条发言（带发言人）
@@ -189,5 +185,40 @@ struct BotListView: View {
             return latest?.userFacingPrompt ?? bot.summary ?? ""
         }
         return MarkdownDocument.plainPreview(text)
+    }
+}
+
+/// 会话列表的一行（同「信息」App）：头像、名称与右上角时间，下方两行预览
+private struct ConversationRow<Avatar: View>: View {
+    let title: String
+    let subtitle: String
+    let date: Date?
+    @ViewBuilder let avatar: Avatar
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.xl) {
+            avatar
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: DS.Spacing.md)
+                    if let date {
+                        Text(ChatTimeFormat.listStamp(date))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2, reservesSpace: true)
+            }
+        }
+        .padding(.vertical, DS.Spacing.xxs)
     }
 }

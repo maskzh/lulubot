@@ -19,6 +19,20 @@ public enum ChatTimeFormat {
         if calendar.isDateInYesterday(date) { return L("昨天 \(time)", "Yesterday \(time)") }
         return date.formatted(Date.FormatStyle().month().day().weekday(.wide).hour().minute().locale(locale))
     }
+
+    /// 会话列表右上角的最近时间：今天显示时刻，昨天显示「昨天」，一周内显示星期，更早显示日期
+    public static func listStamp(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        let locale = L10n.locale
+        if calendar.isDateInToday(date) {
+            return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
+        }
+        if calendar.isDateInYesterday(date) { return L("昨天", "Yesterday") }
+        if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day, days < 7 {
+            return date.formatted(Date.FormatStyle().weekday(.wide).locale(locale))
+        }
+        return date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
+    }
 }
 
 /// 对话内的时间分隔行
