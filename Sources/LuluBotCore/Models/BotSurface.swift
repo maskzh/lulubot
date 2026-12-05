@@ -229,6 +229,28 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
         return try encoder.encode(envelope)
     }
 
+    /// interactive 卡片已提交、Bot 还没重新渲染：卡片自身显示「已提交」作为交互反馈（Bot 重新 render_card 时清掉 lastAction）
+    public var isAwaitingBot: Bool {
+        mode == .interactive && status == .active && lastAction != nil
+    }
+
+    /// 把 `{"path": "/x"}` 写法的数据绑定统一成本渲染器认的 `{"@path": "/x"}`（A2UI 文档写的是 path，Bot 常照抄；
+    /// 不统一时校验会拒绝，Bot 只好改传字面量，控件就无法编辑）
+    public static func normalizingBindings(_ components: [[String: A2UIValue]]) -> [[String: A2UIValue]] {
+        func normalize(_ value: A2UIValue) -> A2UIValue {
+            switch value {
+            case .object(let object):
+                if object.count == 1, case .string(let path)? = object["path"] { return .object(["@path": .string(path)]) }
+                return .object(object.mapValues(normalize))
+            case .array(let items):
+                return .array(items.map(normalize))
+            default:
+                return value
+            }
+        }
+        return components.map { $0.mapValues(normalize) }
+    }
+
     /// 构造当前 Surface 对应的标准 A2UI v1.0 `createSurface` 线协议 JSON
     public func makeCreateSurfaceEnvelopeData() throws -> Data {
         try Self.makeCreateSurfaceEnvelopeData(surfaceId: id, components: components, data: data)

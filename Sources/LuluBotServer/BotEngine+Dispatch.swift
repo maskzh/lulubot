@@ -89,7 +89,7 @@ extension BotEngine {
         encoder.outputFormatting = [.sortedKeys]
         let payloadJSON = (try? encoder.encode(payload))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        let prompt = "[A2UI 卡片回调 surface_id=\(surface.id)] 用户触发了动作「\(record.name)」，回调数据：\n```json\n\(payloadJSON)\n```\n如需更新卡片展示，请调用 render_card 并传入相同的 surface_id；完成后用 reply 回复用户。"
+        let prompt = "[A2UI 卡片回调 surface_id=\(surface.id)] 用户触发了动作「\(record.name)」，回调数据：\n```json\n\(payloadJSON)\n```\n如需更新卡片展示，请调用 render_card 并传入相同的 surface_id，卡片里只写用户关心的结果（不要回显动作名、回调数据或「已收到回调」之类的技术细节）；完成后用 reply 回复用户。"
         let cardTitle = surface.title ?? surface.id
         let displayPrompt = L("卡片操作：\(cardTitle) · \(record.name)", "Card action: \(cardTitle) · \(record.name)")
 

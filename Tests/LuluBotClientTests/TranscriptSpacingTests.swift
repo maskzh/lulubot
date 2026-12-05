@@ -47,4 +47,18 @@ struct TranscriptSpacingTests {
         #expect(model.replySources.values.map(\.text) == ["回复 t1"])
         #expect(model.replySources.values.map(\.taskId) == ["t1"])
     }
+
+    @Test("卡片回调（系统事件）不在对话流里显示成系统消息，交互反馈由卡片自身给出")
+    func surfaceCallbackHasNoSystemRow() {
+        var callback = DispatchTask(
+            id: "cb", botId: "a", botName: "A", prompt: "\(DispatchTask.surfaceCallbackPromptPrefix)surface_id=s1] …",
+            displayPrompt: "卡片操作：发布单 · deploy", inboxDirPath: "/tmp/cb", createdAt: Date(timeIntervalSince1970: 20), isSystemEvent: true
+        )
+        callback.status = .completed
+        callback.reply = TaskReply(text: "已处理", createdAt: Date(timeIntervalSince1970: 21))
+        let model = BotConversationModel(botId: "a", fileExists: { _ in true })
+        model.update(tasks: [completedTask("t1", at: 0), callback])
+        #expect(!model.displayRows.contains { $0.id == "u-cb" })
+        #expect(model.displayRows.contains { $0.kind.replyId == "r-cb" })
+    }
 }

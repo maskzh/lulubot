@@ -310,43 +310,6 @@ public struct ContextResetDivider: View {
     }
 }
 
-/// 系统事件消息（如 A2UI 交互卡片回调）：居中弱化胶囊，不渲染为用户气泡
-public struct SystemMessageRow: View {
-    let text: String
-    let date: Date
-
-    public init(text: String, date: Date) {
-        self.text = text
-        self.date = date
-    }
-
-
-    public var body: some View {
-        let timeStr = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale))
-        HStack(spacing: DS.Spacing.xs) {
-            Image(systemName: "hand.tap")
-                .font(.caption2)
-            Text(text)
-                .font(.caption)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, DS.Spacing.md)
-        .padding(.vertical, DS.Spacing.xs)
-        .background(.fill.quaternary, in: Capsule())
-        .overlay {
-            Capsule()
-                .strokeBorder(DS.Stroke.subtleBorder, lineWidth: DS.Stroke.hairline)
-        }
-        .frame(maxWidth: DS.Layout.capsuleMaxWidth)
-        .frame(maxWidth: .infinity)
-        .help(timeStr)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(text), \(timeStr)")
-    }
-}
-
 /// 任务失败 / 已停止的状态行：右对齐紧贴用户消息，重试就在旁边
 public struct TaskStatusFooter: View {
     let task: DispatchTask

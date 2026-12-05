@@ -61,8 +61,6 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         case timeSeparator(date: Date, isFirst: Bool)
         case reset(date: Date)
         case botPill(senderBotId: String, isReply: Bool, text: String)
-        /// 系统事件消息（如 A2UI 交互卡片回调）：居中弱化样式，不渲染为用户气泡
-        case systemMessage(text: String, date: Date)
         case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
         /// 主动推送 / 定时任务回复的顶部来源标签行
         case proactiveHeader(replyId: String, label: String?)
@@ -177,11 +175,7 @@ public enum TranscriptRowBuilder {
                         bottomPadding: entryBottom
                     ))
                 } else if task.isSystemMessage {
-                    rows.append(TranscriptDisplayRow(
-                        id: item.id,
-                        kind: .systemMessage(text: task.userFacingPrompt, date: task.createdAt),
-                        bottomPadding: entryBottom
-                    ))
+                    // 卡片回调只投递给 Bot，不在对话流里占一行：交互反馈由卡片自身的「已提交」给出
                 } else {
                     rows.append(TranscriptDisplayRow(
                         id: item.id,
@@ -472,9 +466,6 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
 
         case .botPill(_, let isReply, let text):
             BotMessagePill(sender: senderBot, isReply: isReply, text: text)
-
-        case .systemMessage(let text, let date):
-            SystemMessageRow(text: text, date: date)
 
         case .proactiveHeader(_, let label):
             ProactiveMessageHeader(label: label)

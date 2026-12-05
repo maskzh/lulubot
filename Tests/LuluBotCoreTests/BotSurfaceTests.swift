@@ -178,6 +178,26 @@ struct BotSurfaceTests {
         #expect(stored.data == ["env": .array([.string("prod")])])
     }
 
+    @Test("interactive 卡片提交后等待 Bot 处理，Bot 用同一 surface_id 重新渲染即结束等待")
+    func interactiveCardAwaitsBotAfterSubmit() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
+        let collab = BotCollaboration(dispatcher: dispatcher, caller: bot)
+        let raw = try await collab.renderCard(mode: .interactive, components: validComponents(), data: ["env": .array([.string("staging")])])
+        let surfaceId = try #require(try JSONDecoder().decode([String: String].self, from: Data(raw.utf8))["surface_id"])
+        #expect(store.surface(id: surfaceId)?.isAwaitingBot == false)
+
+        // 用户提交（与 BotEngine.submitSurfaceAction 写入一致）
+        _ = try store.updateSurface(id: surfaceId) { $0.lastAction = SurfaceActionRecord(name: "deploy") }
+        #expect(store.surface(id: surfaceId)?.isAwaitingBot == true)
+
+        _ = try await collab.renderCard(surfaceId: surfaceId, mode: .interactive, components: validComponents(label: "已发布"))
+        #expect(store.surface(id: surfaceId)?.isAwaitingBot == false)
+    }
+
     @Test("render_card blocking 模式超时自动标记 dismissed 并返回提示")
     func renderCardBlockingTimeout() async throws {
         let root = try makeTempDir()
@@ -266,5 +286,18 @@ struct BotSurfaceTests {
         let explicitSurface = try #require(store.surface(id: explicitSurfaceId))
         #expect(explicitSurface.taskId == runningTask.id)
         #expect(explicitSurface.imSource == feishuSource)
+    }
+
+    @Test("数据绑定写成 {\"path\": …}（A2UI 文档写法）时统一成 @path，校验通过且控件可编辑")
+    func plainPathBindingIsNormalized() async throws {
+        let components: [[String: A2UIValue]] = [
+            ["id": .string("root"), "component": .string("Column"), "children": .array([.string("note")])],
+            ["id": .string("note"), "component": .string("TextField"), "label": .string("备注"), "value": .object(["path": .string("/note")])],
+        ]
+        let normalized = BotSurface.normalizingBindings(components)
+        #expect(normalized[1]["value"] == .object(["@path": .string("/note")]))
+        // 只有单个 path 键的对象才是绑定，其余原样保留
+        #expect(normalized[0] == components[0])
+        try await A2UISurfaceValidator.validate(surfaceId: "path-key", components: normalized, data: ["note": .string("")])
     }
 }

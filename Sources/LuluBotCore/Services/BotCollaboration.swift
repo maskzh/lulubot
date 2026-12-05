@@ -172,6 +172,7 @@ public struct BotCollaboration: Sendable {
             }
         }
 
+        let components = BotSurface.normalizingBindings(components)
         do {
             try await A2UISurfaceValidator.validate(
                 surfaceId: resolvedSurfaceId,
@@ -198,6 +199,8 @@ public struct BotCollaboration: Sendable {
             if let imSource = linkedTask?.imSource { existing.imSource = imSource }
             existing.mode = mode
             existing.status = .active
+            // Bot 已按提交结果重新渲染，结束「已提交」等待态
+            if mode == .interactive { existing.lastAction = nil }
             existing.updatedAt = now
             surface = existing
         } else {

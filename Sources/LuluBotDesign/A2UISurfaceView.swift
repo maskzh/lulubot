@@ -283,9 +283,23 @@ public struct InlineA2UISurfaceCard: View {
         }
     }
 
+    /// 「已提交」角标：动作名是给 Bot 看的标识，不展示给用户
+    private var submittedBadge: (label: String, symbol: String, color: Color, background: Color, borderColor: Color) {
+        (
+            L("已提交", "Submitted"),
+            "checkmark.circle.fill",
+            BrandTheme.accent,
+            BrandTheme.accent.opacity(colorScheme == .dark ? 0.18 : 0.12),
+            BrandTheme.accent.opacity(colorScheme == .dark ? 0.30 : 0.22)
+        )
+    }
+
     private var statusBadge: (label: String, symbol: String, color: Color, background: Color, borderColor: Color)? {
         switch surface.status {
         case .active:
+            if surface.isAwaitingBot {
+                return submittedBadge
+            }
             if surface.updatedAt.timeIntervalSince(surface.createdAt) > Self.updatedBadgeThreshold {
                 return (
                     L("已更新", "Updated"),
@@ -297,19 +311,7 @@ public struct InlineA2UISurfaceCard: View {
             }
             return nil
         case .resolved:
-            let label: String
-            if let actionName = surface.lastAction?.name, !actionName.isEmpty {
-                label = L("已提交 · \(actionName)", "Submitted · \(actionName)")
-            } else {
-                label = L("已提交", "Submitted")
-            }
-            return (
-                label,
-                "checkmark.circle.fill",
-                BrandTheme.accent,
-                BrandTheme.accent.opacity(colorScheme == .dark ? 0.18 : 0.12),
-                BrandTheme.accent.opacity(colorScheme == .dark ? 0.30 : 0.22)
-            )
+            return submittedBadge
         case .dismissed:
             return (
                 L("已取消", "Dismissed"),
