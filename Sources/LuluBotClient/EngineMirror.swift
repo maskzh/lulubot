@@ -151,6 +151,20 @@ public final class EngineMirror {
         agents.first { $0.id == id }
     }
 
+    /// 群成员（按群里的顺序，已删除的 Bot 略过）
+    public func members(of group: BotGroup) -> [Bot] {
+        group.memberIds.compactMap { id in bots.first { $0.id == id } }
+    }
+
+    /// 群里正在处理的成员及其最早的进行中任务开始时间（按开始先后）
+    public func busyMembers(of group: BotGroup) -> [(bot: Bot, startedAt: Date)] {
+        let pending = tasks(for: group.id).filter { $0.isGroupMemberTask && $0.status.isPending }
+        return members(of: group).compactMap { bot in
+            pending.filter { $0.botId == bot.id }.map(\.createdAt).min().map { (bot, $0) }
+        }
+        .sorted { $0.startedAt < $1.startedAt }
+    }
+
     public var activeTaskCount: Int {
         tasks.filter { $0.status.isPending }.count
     }
@@ -230,5 +244,44 @@ extension EngineSnapshot {
             .sessionTitles(sessionTitles), .botActivities(botActivities), .subagents(subagentsByBot),
             .scheduleSessionStatuses(scheduleSessionStatuses), .imStatuses(imStatuses), .sharedSkills(sharedSkills)
         ]
+    }
+}
+
+/// 对话对象：单个 Bot 或群聊。群聊与单聊共用同一套对话面板、对话流、输入框与独立窗口，
+/// 会话 id（草稿、上下文、对话模型、窗口的键）单聊是 Bot id，群聊是群 id
+public enum ChatTarget: Equatable, Identifiable {
+    case bot(Bot)
+    case group(BotGroup)
+
+    public var id: String {
+        switch self {
+        case .bot(let bot): return bot.id
+        case .group(let group): return group.id
+        }
+    }
+
+    public var name: String {
+        switch self {
+        case .bot(let bot): return bot.name
+        case .group(let group): return group.name
+        }
+    }
+
+    public var bot: Bot? {
+        if case .bot(let bot) = self { return bot }
+        return nil
+    }
+
+    public var group: BotGroup? {
+        if case .group(let group) = self { return group }
+        return nil
+    }
+}
+
+extension EngineMirror {
+    /// 按会话 id 找对话对象（Bot 或群）
+    public func target(for id: String) -> ChatTarget? {
+        if let bot = bots.first(where: { $0.id == id }) { return .bot(bot) }
+        return groups.first { $0.id == id }.map(ChatTarget.group)
     }
 }

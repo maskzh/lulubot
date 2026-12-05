@@ -1,37 +1,7 @@
 import Foundation
+import LuluBotClient
 import LuluBotCore
 import LuluBotKit
-
-/// 对话对象：单个 Bot 或群聊。群聊与单聊共用同一套对话面板、对话流、输入框与独立窗口，
-/// 会话 id（草稿、上下文、对话模型、窗口的键）单聊是 Bot id，群聊是群 id
-enum ChatTarget: Equatable, Identifiable {
-    case bot(Bot)
-    case group(BotGroup)
-
-    var id: String {
-        switch self {
-        case .bot(let bot): return bot.id
-        case .group(let group): return group.id
-        }
-    }
-
-    var name: String {
-        switch self {
-        case .bot(let bot): return bot.name
-        case .group(let group): return group.name
-        }
-    }
-
-    var bot: Bot? {
-        if case .bot(let bot) = self { return bot }
-        return nil
-    }
-
-    var group: BotGroup? {
-        if case .group(let group) = self { return group }
-        return nil
-    }
-}
 
 // MARK: - 群聊：创建、发言、投递与收尾
 
@@ -47,25 +17,20 @@ extension AppState {
 
     /// 按会话 id 找对话对象（Bot 或群）
     func target(for id: String) -> ChatTarget? {
-        if let bot = bots.first(where: { $0.id == id }) { return .bot(bot) }
-        return groups.first { $0.id == id }.map(ChatTarget.group)
+        session.mirror.target(for: id)
     }
 
     /// 对话里的 Bot：单聊是它自己，群聊是群成员（已删除的 Bot 跳过）
     func members(of target: ChatTarget) -> [Bot] {
         switch target {
         case .bot(let bot): return [bot]
-        case .group(let group): return group.memberIds.compactMap { id in bots.first { $0.id == id } }
+        case .group(let group): return session.mirror.members(of: group)
         }
     }
 
     /// 群里正在处理的成员及其最早的进行中任务开始时间（按开始先后）
     func busyMembers(of group: BotGroup) -> [(bot: Bot, startedAt: Date)] {
-        let pending = tasks.filter { $0.groupId == group.id && $0.isGroupMemberTask && $0.status.isPending }
-        return members(of: .group(group)).compactMap { bot in
-            pending.filter { $0.botId == bot.id }.map(\.createdAt).min().map { (bot, $0) }
-        }
-        .sorted { $0.startedAt < $1.startedAt }
+        session.mirror.busyMembers(of: group)
     }
 
     /// 侧栏会话：Bot 与群聊混排（置顶在前，按拖拽保存的顺序）

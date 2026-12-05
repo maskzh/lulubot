@@ -66,10 +66,40 @@ final class MobileState {
 
     // MARK: - 操作
 
-    /// 给 Bot 发消息；进行中的任务会由 server 并入为补充
-    func send(_ text: String, to bot: Bot) async -> Bool {
+    /// 发消息给 Bot 或群：附件先上传到 server，换成 server 上的路径（与 Mac 远程模式一致）；进行中的任务会由 server 并入为补充
+    func send(_ text: String, attachments: [ContextAttachment], to target: ChatTarget) async -> Bool {
+        guard let session else { return false }
         do {
-            try await session?.request(.dispatchUserMessage(bot, prompt: text, displayPrompt: text, segments: nil, context: ContextEnvelope()))
+            var context = ContextEnvelope()
+            var tokens: [MessageSegment] = []
+            for var item in attachments {
+                item.pathOrURL = try await session.client.upload(fileURL: URL(fileURLWithPath: item.pathOrURL))
+                // 上传目录会清空，需拷进 inbox
+                item.isTemporary = true
+                context.attachments.append(item)
+                tokens.append(.token(InlineToken.fromAttachment(item)))
+            }
+            var segments: [MessageSegment] = tokens + (text.isEmpty ? [] : [.text(text)])
+            switch target {
+            case .bot(let bot):
+                try await session.request(.dispatchUserMessage(
+                    bot,
+                    prompt: text.isEmpty ? L("请分析附带的上下文内容并给出简明结论。", "Please analyze the attached context and give a concise conclusion.") : text,
+                    displayPrompt: text,
+                    segments: tokens.isEmpty ? nil : segments,
+                    context: context
+                ))
+            case .group(let group):
+                // 手打的「@名字」转成 Bot 标签，与 Mac 群输入框一致
+                segments = GroupChat.tokenizingMentions(in: segments, bots: session.mirror.bots)
+                try await session.request(.postGroupMessage(
+                    groupId: group.id,
+                    prompt: text.isEmpty ? L("请看附带的内容", "Please check the attached content") : text,
+                    segments: segments,
+                    context: context
+                ))
+            }
+            for item in attachments { try? FileManager.default.removeItem(atPath: item.pathOrURL) }
             return true
         } catch {
             show(L("发送失败：\(error.localizedDescription)", "Failed to send: \(error.localizedDescription)"))

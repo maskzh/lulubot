@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// Bot 列表：按侧栏顺序（置顶在前）排列，显示运行状态与最近一条回复
+/// 会话列表：Bot 与群聊按侧栏顺序（置顶在前）混排，显示运行状态与最近一条回复
 struct BotListView: View {
     @Bindable var state: MobileState
     let session: EngineSession
@@ -31,9 +31,8 @@ struct BotListView: View {
         return used.isEmpty ? mirror.agents : used
     }
 
-    private var bots: [Bot] {
-        let byId = Dictionary(mirror.bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return mirror.railIds.compactMap { byId[$0] }
+    private var targets: [ChatTarget] {
+        mirror.railIds.compactMap(mirror.target(for:))
     }
 
     var body: some View {
@@ -42,15 +41,18 @@ struct BotListView: View {
                 if session.remoteConnected != true {
                     connectionRow
                 }
-                ForEach(bots) { bot in
-                    NavigationLink(value: bot.id) {
-                        row(bot)
+                ForEach(targets) { target in
+                    NavigationLink(value: target.id) {
+                        switch target {
+                        case .bot(let bot): row(bot)
+                        case .group(let group): row(group)
+                        }
                     }
                 }
             }
             .listStyle(.insetGrouped)
             .overlay {
-                if mirror.hasLoadedSnapshot, bots.isEmpty {
+                if mirror.hasLoadedSnapshot, targets.isEmpty {
                     ContentUnavailableView(
                         L("还没有 Bot", "No Bots Yet"),
                         systemImage: "person.crop.circle.badge.plus",
@@ -60,8 +62,8 @@ struct BotListView: View {
             }
             .navigationTitle(L10n.appName)
             .toolbarTitleDisplayMode(.inlineLarge)
-            .navigationDestination(for: String.self) { botId in
-                ChatView(state: state, session: session, botId: botId)
+            .navigationDestination(for: String.self) { id in
+                ChatView(state: state, session: session, conversationId: id)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -140,6 +142,41 @@ struct BotListView: View {
             }
         }
         .padding(.vertical, DS.Spacing.xs)
+    }
+
+    private func row(_ group: BotGroup) -> some View {
+        let members = mirror.members(of: group)
+        let busy = mirror.busyMembers(of: group)
+        return HStack(spacing: DS.Spacing.xl) {
+            GroupAvatar(members: members, size: Self.avatarSize)
+                .overlay(alignment: .bottomTrailing) {
+                    BotStatusBadge(state: busy.isEmpty ? .idle : .working, avatarSize: Self.avatarSize)
+                }
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                Text(group.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(groupSubtitle(group, members: members, busy: busy.map(\.bot)))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, DS.Spacing.xs)
+    }
+
+    /// 有成员在回应时显示谁在回应，否则显示最近一条发言（带发言人）
+    private func groupSubtitle(_ group: BotGroup, members: [Bot], busy: [Bot]) -> String {
+        if !busy.isEmpty {
+            return L("\(busy.map(\.name).joined(separator: "、")) 正在回应", "\(busy.map(\.name).joined(separator: ", ")) responding")
+        }
+        guard let latest = mirror.tasks(for: group.id).last else {
+            return members.map(\.name).joined(separator: "、")
+        }
+        if let text = latest.reply?.text, latest.isGroupMemberTask {
+            return "\(latest.botName)：" + MarkdownDocument.plainPreview(text)
+        }
+        return latest.userFacingPrompt
     }
 
     /// 工作中 / 等待处理时显示状态说明，否则显示最近一条回复

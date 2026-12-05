@@ -43,6 +43,22 @@ struct EngineMirrorTests {
         #expect(!mirror.apply(.toast("已触发")))
     }
 
+    @Test("群成员按群里顺序且跳过已删除的 Bot；正在回应的成员按开始先后排列")
+    func groupMembersAndBusyMembers() {
+        let mirror = EngineMirror()
+        let a = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let b = Bot(id: "b", name: "B", agentId: "codex", workspacePath: "/tmp/b")
+        let group = BotGroup(id: "g", name: "群", memberIds: ["b", "gone", "a"])
+        mirror.apply(.bots([a, b]))
+        mirror.apply(.tasks([
+            task("g3", bot: "a", group: "g", status: .running, at: 3),
+            task("g2", bot: "b", group: "g", status: .running, at: 2),
+            task("g1", bot: "a", group: "g", at: 1)
+        ]))
+        #expect(mirror.members(of: group).map(\.id) == ["b", "a"])
+        #expect(mirror.busyMembers(of: group).map(\.bot.id) == ["b", "a"])
+    }
+
     @Test("有进行中任务时 Bot 立即显示为工作中")
     func pendingTaskShowsWorking() {
         let mirror = EngineMirror()

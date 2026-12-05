@@ -1,30 +1,37 @@
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// 与单个 Bot 的对话：行模型（BotConversationModel）与行渲染（TranscriptRowBody）与 Mac 共用，
-/// 这里只放 iOS 的滚动容器、用户消息与附件 / 卡片的占位、等待处理面板和输入框
+/// 与单个 Bot 或群的对话：行模型（BotConversationModel）、行渲染（TranscriptRowBody）、群聊气泡与交互卡片与 Mac 共用，
+/// 这里只放 iOS 的滚动容器、用户消息、附件、等待处理面板和输入框
 struct ChatView: View {
     @Bindable var state: MobileState
     let session: EngineSession
-    let botId: String
+    /// 会话 id：单聊为 Bot id，群聊为群 id
+    let conversationId: String
 
     @State private var model: BotConversationModel
     @State private var draft = ""
     @State private var isSending = false
+    /// 待发送的附件（已拷到本机临时目录）
+    @State private var attachments: [ContextAttachment] = []
+    @State private var isPhotoPickerPresented = false
+    @State private var isFileImporterPresented = false
+    @State private var photoItems: [PhotosPickerItem] = []
     /// 已展开「过程」折叠的回复 ID
     @State private var expandedProcessReplyIds: Set<String> = []
-    /// 是否停在消息流底部附近
-    @State private var isNearBottom = true
     /// 正在快速查看的文件（已从 server 下载到本机）
     @State private var previewURL: URL?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 对话正文字号：取与 Mac 默认相同的档位（字号设置只在 Mac 上提供）
     static let chatFontSize: ChatFontSize = .medium
     /// 输入框文字左边距（与 Mac 输入框 14pt 同比）
     private static let composerTextLeading: CGFloat = 14 * DS.platformScale
-    /// 输入框文字与发送按钮间距（与 Mac 输入框 6pt 同比）
+    /// 输入框各元素间距（与 Mac 输入框 6pt 同比）
     private static let composerSpacing: CGFloat = 6 * DS.platformScale
     /// 距底部多少以内算停在底部
     private static let nearBottomThreshold: CGFloat = 80
@@ -33,38 +40,38 @@ struct ChatView: View {
     /// 思考态与面板行的 ID
     private static let thinkingRowId = "__thinking__"
 
-    init(state: MobileState, session: EngineSession, botId: String) {
+    init(state: MobileState, session: EngineSession, conversationId: String) {
         self.state = state
         self.session = session
-        self.botId = botId
+        self.conversationId = conversationId
         // 文件都在 server 上，与 Mac 远程模式一致视为存在，用到时再下载
-        let model = BotConversationModel(botId: botId, fileExists: RemoteFiles.exists)
+        let model = BotConversationModel(botId: conversationId, fileExists: RemoteFiles.exists)
         model.invalidateLocalizedCache(chatFontSize: Self.chatFontSize)
         _model = State(initialValue: model)
     }
 
     private var mirror: EngineMirror { session.mirror }
-    private var bot: Bot? { mirror.bots.first { $0.id == botId } }
 
     var body: some View {
-        if let bot {
-            conversation(bot)
-                .onAppear { syncModel(bot) }
-                .onChange(of: mirror.tasks(for: botId)) { model.update(tasks: $1) }
-                .onChange(of: mirror.surfaces(for: botId)) { model.update(surfaces: $1) }
+        if let target = mirror.target(for: conversationId) {
+            conversation(target)
+                .onAppear(perform: syncModel)
+                .onChange(of: mirror.tasks(for: conversationId)) { model.update(tasks: $1) }
+                .onChange(of: mirror.surfaces(for: conversationId)) { model.update(surfaces: $1) }
+                // 系统字号变化：代码块等预编译内容按新字号重建
+                .onChange(of: dynamicTypeSize) { model.invalidateLocalizedCache(chatFontSize: Self.chatFontSize) }
         } else {
-            ContentUnavailableView(L("Bot 已删除", "Bot Deleted"), systemImage: "person.crop.circle.badge.xmark")
+            ContentUnavailableView(L("会话已删除", "Conversation Deleted"), systemImage: "person.crop.circle.badge.xmark")
         }
     }
 
-    private func syncModel(_ bot: Bot) {
-        model.update(tasks: mirror.tasks(for: botId))
-        model.update(surfaces: mirror.surfaces(for: botId))
+    private func syncModel() {
+        model.update(tasks: mirror.tasks(for: conversationId))
+        model.update(surfaces: mirror.surfaces(for: conversationId))
     }
 
-    private func conversation(_ bot: Bot) -> some View {
-        let status = mirror.status(of: bot)
-        return ScrollViewReader { proxy in
+    private func conversation(_ target: ChatTarget) -> some View {
+        ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if model.hiddenCount > 0 {
@@ -74,24 +81,23 @@ struct ChatView: View {
                         rowView(row, proxy: proxy)
                             .id(row.id)
                     }
-                    if let startedAt = model.pendingStartDate {
-                        thinkingRow(bot, status: status, startedAt: startedAt)
-                            .id(Self.thinkingRowId)
-                    }
+                    tailRow(target)
                     Color.clear.frame(height: 1).id(Self.bottomAnchor)
                 }
+                // 系统字号变化时整体重建，各行按新字号排版
+                .id(dynamicTypeSize)
                 .padding(.horizontal, DS.Spacing.xxl)
                 .padding(.top, DS.Spacing.md)
             }
             .defaultScrollAnchor(.bottom)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - Self.nearBottomThreshold
-            } action: { _, near in
-                isNearBottom = near
-            }
-            // 远程图片下载完成后行高变大：原本在底部就继续贴住底部
-            .onChange(of: RemoteFiles.shared.revision) {
-                if isNearBottom { scrollToBottom(proxy) }
+            // 图片下载完成、卡片渲染完成等让内容变高时：原本在底部就继续贴住底部
+            .onScrollGeometryChange(for: TranscriptScrollState.self) { geometry in
+                TranscriptScrollState(
+                    contentHeight: geometry.contentSize.height,
+                    isNearBottom: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - Self.nearBottomThreshold
+                )
+            } action: { old, new in
+                if new.contentHeight > old.contentHeight, old.isNearBottom { scrollToBottom(proxy) }
             }
             // 正文里的文件链接指向 server 上的路径：下载后快速查看
             .environment(\.openURL, OpenURLAction { url in
@@ -109,16 +115,15 @@ struct ChatView: View {
         }
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: DS.Spacing.md) {
-                if status.state == .blocked {
+                if let bot = target.bot, mirror.status(of: bot).state == .blocked {
+                    let status = mirror.status(of: bot)
                     BlockedPanel(prompt: status.blocked, message: status.message) { answer in
                         state.perform(answer.map { .answerBlocked(bot, text: $0) } ?? .respondToPermission(bot, allow: false))
                     } onAllow: {
                         state.perform(.respondToPermission(bot, allow: true))
                     }
-                } else if !mirror.pendingBlockingSurfaces(for: bot).isEmpty {
-                    notice(L("有一张卡片等待作答，请在电脑上的鹿鹿里处理", "A card is waiting for your answer in LuluBot on your computer"), systemImage: "rectangle.and.pencil.and.ellipsis")
                 }
-                composer(bot)
+                composer(target)
             }
             .padding(.horizontal, DS.Spacing.xxl)
             .padding(.bottom, DS.Spacing.md)
@@ -126,15 +131,66 @@ struct ChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                BotSessionHeader(
-                    bot: bot,
-                    status: status,
-                    agentName: mirror.agent(for: bot)?.name,
-                    activeSubagentCount: mirror.subagents(for: bot).count
-                )
-                .padding(.horizontal, DS.Spacing.lg)
-                .frame(height: DS.Control.capsuleHeight)
-                .glassEffect(.regular, in: .capsule)
+                header(target)
+                    .padding(.horizontal, DS.Spacing.lg)
+                    .frame(height: DS.Control.capsuleHeight)
+                    .glassEffect(.regular, in: .capsule)
+            }
+        }
+        .photosPicker(isPresented: $isPhotoPickerPresented, selection: $photoItems, matching: .any(of: [.images, .videos]))
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            Task { await addPhotos(items) }
+        }
+        .fileImporter(isPresented: $isFileImporterPresented, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { addFiles(urls) }
+        }
+    }
+
+    @ViewBuilder
+    private func header(_ target: ChatTarget) -> some View {
+        switch target {
+        case .bot(let bot):
+            BotSessionHeader(
+                bot: bot,
+                status: mirror.status(of: bot),
+                agentName: mirror.agent(for: bot)?.name,
+                activeSubagentCount: mirror.subagents(for: bot).count
+            )
+        case .group(let group):
+            GroupSessionHeader(group: group, members: mirror.members(of: group), busyCount: mirror.busyMembers(of: group).count)
+        }
+    }
+
+    /// 时间线末尾（与 Mac 一致）：群聊为正在回应的成员，单聊为思考态，没有进行中任务时为等待作答的卡片
+    @ViewBuilder
+    private func tailRow(_ target: ChatTarget) -> some View {
+        switch target {
+        case .group(let group):
+            let busy = mirror.busyMembers(of: group)
+            if !busy.isEmpty {
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    ForEach(busy, id: \.bot.id) { GroupTypingRow(bot: $0.bot) }
+                }
+                .padding(.bottom, DS.Spacing.section)
+                .id(Self.thinkingRowId)
+            }
+        case .bot(let bot):
+            if let startedAt = model.pendingStartDate {
+                thinkingRow(bot, startedAt: startedAt)
+                    .id(Self.thinkingRowId)
+            } else if !mirror.pendingBlockingSurfaces(for: bot).isEmpty {
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    ForEach(mirror.pendingBlockingSurfaces(for: bot)) { surface in
+                        InlineA2UISurfaceCard(surface: surface, onDismiss: { state.perform(.dismissSurface(surface)) }) { name, context, data in
+                            state.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, DS.Spacing.section)
+                .id(Self.thinkingRowId)
             }
         }
     }
@@ -154,12 +210,12 @@ struct ChatView: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .padding(.horizontal, DS.Spacing.xl)
-            .padding(.vertical, 5)
+            .padding(.vertical, DS.Spacing.xs)
             .background(.fill.tertiary, in: Capsule())
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
-        .padding(.bottom, 14)
+        .padding(.bottom, DS.Spacing.xl)
     }
 
     private func rowView(_ row: TranscriptDisplayRow, proxy: ScrollViewProxy) -> some View {
@@ -200,24 +256,50 @@ struct ChatView: View {
         }
     }
 
-    /// iOS 版本的平台行：用户消息、附件（从 server 下载）与交互卡片（引导到电脑查看）
+    /// iOS 版本的平台行：用户消息、群成员发言、附件（从 server 下载）与交互卡片
     @ViewBuilder
     private func iOSRow(_ row: TranscriptDisplayRow) -> some View {
         switch row.kind {
         case .userMessage(let prompt, let segments, _, _, _, let attributedTexts):
             UserMessageBubble(text: (segments?.hasContent == true ? segments?.plainText : nil) ?? prompt, attributedTexts: attributedTexts, chatFontSize: Self.chatFontSize)
+        case .groupReply(_, _, let blocks, let fallbackText, let items, let imagePixelSizes, _):
+            if let sender = senderBot(for: row) {
+                GroupReplyBubble(bot: sender) {
+                    if blocks.isEmpty {
+                        Text(fallbackText)
+                            .font(.system(size: Self.chatFontSize.bodyPointSize))
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        VStack(alignment: .leading, spacing: MarkdownView.blockSpacing) {
+                            ForEach(Array(MentionHighlight.apply(blocks, names: mirror.bots.map(\.name)).enumerated()), id: \.offset) { _, block in
+                                MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: Self.chatFontSize)
+                            }
+                        }
+                    }
+                    if !items.isEmpty {
+                        RemoteAttachmentList(items: items)
+                    }
+                }
+                .textSelection(.enabled)
+            }
         case .replyAttachments(_, let items, _, _):
             RemoteAttachmentList(items: items)
         case .replyActions:
             Color.clear.frame(height: ReplyActionBarStyle.iconBoxSize)
-        case .a2uiSurface:
-            caption(L("交互卡片，请在电脑上查看", "Interactive card; view it on your computer"), systemImage: "rectangle.on.rectangle")
+        case .a2uiSurface(let surfaceId):
+            if let surface = mirror.surface(id: surfaceId) {
+                InlineA2UISurfaceCard(surface: surface) { name, context, data in
+                    state.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         default:
             EmptyView()
         }
     }
 
-    private func thinkingRow(_ bot: Bot, status: BotRuntimeStatus, startedAt: Date) -> some View {
+    private func thinkingRow(_ bot: Bot, startedAt: Date) -> some View {
+        let status = mirror.status(of: bot)
         let isWaitingForUser = status.state == .blocked || !mirror.pendingBlockingSurfaces(for: bot).isEmpty
         let label = isWaitingForUser ? L("等待你确认", "Waiting for you") : status.thinkingLabel(agentName: mirror.agent(for: bot)?.name)
         return ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
@@ -225,49 +307,137 @@ struct ChatView: View {
             .padding(.bottom, DS.Spacing.section)
     }
 
-    private func caption(_ text: String, systemImage: String) -> some View {
-        Label(text, systemImage: systemImage)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-    }
+    // MARK: - 输入框
 
-    /// 与 Mac 输入框同一几何：玻璃胶囊（单行高 = capsuleHeight）+ 右侧发送 / 停止按钮，上下右边距一致
-    private func composer(_ bot: Bot) -> some View {
-        let pending = mirror.tasks(for: botId).last { $0.status.isPending }
-        let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
-        return HStack(alignment: .bottom, spacing: Self.composerSpacing) {
-            TextField(L("发消息给 \(bot.name)", "Message \(bot.name)"), text: $draft, axis: .vertical)
-                .lineLimit(1...6)
-                .padding(.vertical, DS.Control.composerButtonInset)
-                .frame(minHeight: DS.Control.capsuleHeight)
-                .padding(.leading, Self.composerTextLeading)
-            ComposerSendButton(canSubmit: canSend, canStop: pending != nil) {
-                send(to: bot)
-            } onStop: {
-                if let pending { state.perform(.cancelTask(pending)) }
+    /// 与 Mac 输入框同一几何：左侧玻璃「+」+ 玻璃胶囊（单行高 = capsuleHeight）+ 右侧发送 / 停止按钮，上下右边距一致
+    private func composer(_ target: ChatTarget) -> some View {
+        let pending = mirror.tasks(for: conversationId).last { $0.status.isPending }
+        let hasContent = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        return VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            if !attachments.isEmpty {
+                attachmentChips
             }
-            .frame(height: DS.Control.capsuleHeight)
-            .padding(.trailing, DS.Control.composerButtonInset)
+            HStack(alignment: .bottom, spacing: Self.composerSpacing) {
+                addMenu
+                HStack(alignment: .bottom, spacing: Self.composerSpacing) {
+                    TextField(L("发消息给 \(target.name)", "Message \(target.name)"), text: $draft, axis: .vertical)
+                        .lineLimit(1...6)
+                        .padding(.vertical, DS.Control.composerButtonInset)
+                        .frame(minHeight: DS.Control.capsuleHeight)
+                        .padding(.leading, Self.composerTextLeading)
+                    ComposerSendButton(canSubmit: hasContent && !isSending, canStop: pending != nil) {
+                        send(to: target)
+                    } onStop: {
+                        if let group = target.group {
+                            state.perform(.stopConversation(group.id))
+                        } else if let pending {
+                            state.perform(.cancelTask(pending))
+                        }
+                    }
+                    .frame(height: DS.Control.capsuleHeight)
+                    .padding(.trailing, DS.Control.composerButtonInset)
+                }
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
+            }
         }
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
     }
 
-    private func notice(_ text: String, systemImage: String) -> some View {
-        Label(text, systemImage: systemImage)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(DS.Spacing.xl)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+    /// 与 Mac 输入框左侧同款的圆形玻璃「+」：添加照片或文件
+    private var addMenu: some View {
+        Menu {
+            Button(L("照片", "Photos"), systemImage: "photo.on.rectangle") { isPhotoPickerPresented = true }
+            Button(L("文件", "Files"), systemImage: "folder") { isFileImporterPresented = true }
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
+                .contentShape(Circle())
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(L("添加内容", "Add Content"))
     }
 
-    private func send(to bot: Bot) {
+    private var attachmentChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: DS.Spacing.sm) {
+                ForEach(attachments) { item in
+                    HStack(spacing: DS.Spacing.xs) {
+                        Image(systemName: MediaFileClassifier.symbol(for: item.kind, path: item.pathOrURL))
+                            .foregroundStyle(DS.SemanticColor.color(for: InlineToken.fromAttachment(item).kind))
+                        Text(item.displayName)
+                            .lineLimit(1)
+                        Button {
+                            removeAttachment(item)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L("移除", "Remove"))
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, DS.Spacing.lg)
+                    .padding(.vertical, DS.Spacing.sm)
+                    .glassEffect(.regular, in: .capsule)
+                }
+            }
+        }
+        .scrollClipDisabled()
+    }
+
+    // MARK: - 附件
+
+    /// 本机暂存待上传附件的目录
+    private static var stagingDirectory: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("LuluBotUploads", isDirectory: true)
+    }
+
+    private func stagingURL(named name: String) -> URL {
+        let directory = Self.stagingDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent(name)
+    }
+
+    private func addPhotos(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+            let type = item.supportedContentTypes.first
+            let ext = type?.preferredFilenameExtension ?? "jpg"
+            let isVideo = type?.conforms(to: .movie) ?? false
+            let url = stagingURL(named: "\(isVideo ? "video" : "photo")-\(attachments.count + 1).\(ext)")
+            guard (try? data.write(to: url)) != nil else { continue }
+            attachments.append(ContextAttachment(kind: isVideo ? .video : .image, displayName: url.lastPathComponent, pathOrURL: url.path, isTemporary: true))
+        }
+    }
+
+    private func addFiles(_ urls: [URL]) {
+        for source in urls {
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+            let url = stagingURL(named: source.lastPathComponent)
+            guard (try? FileManager.default.copyItem(at: source, to: url)) != nil else { continue }
+            attachments.append(ContextAttachment(kind: MediaFileClassifier.kind(forPath: url.path), displayName: source.lastPathComponent, pathOrURL: url.path, isTemporary: true))
+        }
+    }
+
+    private func removeAttachment(_ item: ContextAttachment) {
+        attachments.removeAll { $0.id == item.id }
+        try? FileManager.default.removeItem(atPath: item.pathOrURL)
+    }
+
+    private func send(to target: ChatTarget) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let pendingAttachments = attachments
+        guard !text.isEmpty || !pendingAttachments.isEmpty else { return }
         isSending = true
         draft = ""
+        attachments = []
         Task {
-            if !(await state.send(text, to: bot)) { draft = text }
+            if !(await state.send(text, attachments: pendingAttachments, to: target)) {
+                draft = text
+                attachments = pendingAttachments
+            }
             isSending = false
         }
     }
@@ -365,4 +535,10 @@ private struct BlockedPanel: View {
         onAnswer(text)
         answer = ""
     }
+}
+
+/// 消息流的滚动状态：内容高度与是否停在底部附近
+private struct TranscriptScrollState: Equatable {
+    var contentHeight: CGFloat
+    var isNearBottom: Bool
 }

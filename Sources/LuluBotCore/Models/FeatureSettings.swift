@@ -28,6 +28,9 @@ public enum ChatFontSize: String, Codable, CaseIterable, Identifiable, Sendable 
     public static let platformScale: CGFloat = 1
     #endif
 
+    /// 系统字号设置带来的对话字号缩放（iOS 随「更大字体」设置在主线程更新，Mac 恒为 1）
+    nonisolated(unsafe) public static var textScale: CGFloat = 1
+
     /// Mac 上的正文字号（各档基准）
     private var macBodyPointSize: CGFloat {
         switch self {
@@ -39,7 +42,7 @@ public enum ChatFontSize: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 
     private static func scaled(_ macPointSize: CGFloat) -> CGFloat {
-        (macPointSize * platformScale).rounded()
+        (macPointSize * platformScale * textScale).rounded()
     }
 
     public var bodyPointSize: CGFloat {

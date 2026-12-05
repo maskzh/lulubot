@@ -3,7 +3,6 @@ import A2UISwiftUI
 import BasicCatalog
 import BasicCatalogSwiftUI
 import LuluBotCore
-import LuluBotDesign
 import SwiftUI
 
 /// 管理单个 BotSurface 对应的官方 A2UI MessageProcessor 与 SurfaceViewModel 生命周期
@@ -124,7 +123,7 @@ struct A2UISurfaceView: View {
                     .opacity(isInteractive ? 1 : 0.85)
             } else if let error = controller.renderError {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.system(size: A2UIMacMetrics.bodyFontSize))
+                    .font(.system(size: A2UIMetrics.bodyFontSize))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: fitContentWidth ? nil : .infinity, alignment: .leading)
             }
@@ -146,24 +145,34 @@ struct A2UISurfaceView: View {
 }
 
 /// 对话流中的内联 A2UI 卡片视图（blocking 活跃态、interactive 持续可交互、resolved / dismissed 只读留痕统一共用）
-struct InlineA2UISurfaceCard: View {
+public struct InlineA2UISurfaceCard: View {
     let surface: BotSurface
     /// blocking 活跃卡片右上角关闭（不回答）回调，nil 时不显示关闭按钮
     var onDismiss: (() -> Void)? = nil
     let onAction: (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
 
+    public init(
+        surface: BotSurface,
+        onDismiss: (() -> Void)? = nil,
+        onAction: @escaping (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
+    ) {
+        self.surface = surface
+        self.onDismiss = onDismiss
+        self.onAction = onAction
+    }
+
     @Environment(\.colorScheme) private var colorScheme
 
     /// Header 与分割线及正文区的纵向间距
-    private static let sectionSpacing: CGFloat = 10
+    private static let sectionSpacing: CGFloat = 10 * DS.platformScale
     /// 状态角标字号
-    private static let badgeFontSize: CGFloat = 11
+    private static let badgeFontSize: CGFloat = 11 * DS.platformScale
     /// 状态角标图标字号
-    private static let badgeIconSize: CGFloat = 10
+    private static let badgeIconSize: CGFloat = 10 * DS.platformScale
     /// 右上角紧凑关闭按钮热区直径
-    private static let dismissButtonSize: CGFloat = 22
+    private static let dismissButtonSize: CGFloat = 22 * DS.platformScale
     /// 右上角关闭图标字号
-    private static let dismissIconFontSize: CGFloat = 10.5
+    private static let dismissIconFontSize: CGFloat = 10.5 * DS.platformScale
     /// 原地更新判定阈值（秒），避免创建与更新同秒误判
     private static let updatedBadgeThreshold: TimeInterval = 1
 
@@ -181,16 +190,16 @@ struct InlineA2UISurfaceCard: View {
 
     /// 扣除左右内边距后的内容最小宽度
     private var minContentWidth: CGFloat {
-        max(0, A2UIMacMetrics.inlineCardMinWidth - A2UIMacMetrics.inlineCardPaddingH * 2)
+        max(0, A2UIMetrics.inlineCardMinWidth - A2UIMetrics.inlineCardPaddingH * 2)
     }
 
     /// 扣除左右内边距后的内容最大宽度
     private var maxContentWidth: CGFloat {
-        max(minContentWidth, A2UIMacMetrics.inlineCardMaxWidth - A2UIMacMetrics.inlineCardPaddingH * 2)
+        max(minContentWidth, A2UIMetrics.inlineCardMaxWidth - A2UIMetrics.inlineCardPaddingH * 2)
     }
 
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: A2UIMacMetrics.inlineCardCornerRadius, style: .continuous)
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: A2UIMetrics.inlineCardCornerRadius, style: .continuous)
         InlineCardSectionLayout(
             hasHeader: hasHeader,
             minWidth: minContentWidth,
@@ -210,10 +219,10 @@ struct InlineA2UISurfaceCard: View {
                 onAction: onAction
             )
         }
-        .padding(.horizontal, A2UIMacMetrics.inlineCardPaddingH)
-        .padding(.vertical, A2UIMacMetrics.inlineCardPaddingV)
+        .padding(.horizontal, A2UIMetrics.inlineCardPaddingH)
+        .padding(.vertical, A2UIMetrics.inlineCardPaddingV)
         .background(cardSurfaceFill, in: shape)
-        .hairlineBorder(cornerRadius: A2UIMacMetrics.inlineCardCornerRadius, color: cardBorderColor)
+        .hairlineBorder(cornerRadius: A2UIMetrics.inlineCardCornerRadius, color: cardBorderColor)
         .frame(alignment: .leading)
     }
 
@@ -228,14 +237,14 @@ struct InlineA2UISurfaceCard: View {
     }
 
     private var headerDividerColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.09) : A2UIMacMetrics.headerDividerColor
+        colorScheme == .dark ? Color.white.opacity(0.09) : A2UIMetrics.headerDividerColor
     }
 
     private var headerRow: some View {
         HStack(alignment: .center, spacing: DS.Spacing.sm) {
             if let title = surface.title, !title.isEmpty {
                 Text(title)
-                    .font(.system(size: A2UIMacMetrics.headerTitleSize, weight: .semibold))
+                    .font(.system(size: A2UIMetrics.headerTitleSize, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
             }
@@ -248,8 +257,8 @@ struct InlineA2UISurfaceCard: View {
                         .font(.system(size: Self.badgeFontSize, weight: .medium))
                 }
                 .foregroundStyle(badge.color)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 8 * DS.platformScale)
+                .padding(.vertical, 3 * DS.platformScale)
                 .background(badge.background, in: Capsule())
                 .overlay {
                     Capsule().strokeBorder(badge.borderColor, lineWidth: DS.Stroke.thin)

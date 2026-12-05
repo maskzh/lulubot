@@ -68,9 +68,9 @@ let package = Package(
             name: "LuluBotCore",
             dependencies: [
                 .product(name: "Markdown", package: "swift-markdown"),
-                // 官方 A2UICore 依赖 Combine，只在 macOS 上引入（Linux 上卡片只做基础校验）
-                .product(name: "A2UISwiftCore", package: "a2ui", condition: .when(platforms: [.macOS])),
-                .product(name: "BasicCatalog", package: "a2ui", condition: .when(platforms: [.macOS]))
+                // 官方 A2UICore 依赖 Combine，只在 Apple 平台引入（Linux 上卡片只做基础校验）
+                .product(name: "A2UISwiftCore", package: "a2ui", condition: .when(platforms: [.macOS, .iOS])),
+                .product(name: "BasicCatalog", package: "a2ui", condition: .when(platforms: [.macOS, .iOS]))
             ],
             path: "Sources/LuluBotCore"
         ),
@@ -99,7 +99,12 @@ let package = Package(
         ),
         .target(
             name: "LuluBotDesign",
-            dependencies: ["LuluBotCore"],
+            dependencies: [
+                "LuluBotCore",
+                // 对话里的 A2UI 交互卡片两端共用同一套渲染
+                .product(name: "A2UISwiftUI", package: "a2ui"),
+                .product(name: "BasicCatalogSwiftUI", package: "a2ui")
+            ],
             path: "Sources/LuluBotDesign"
         ),
         .target(

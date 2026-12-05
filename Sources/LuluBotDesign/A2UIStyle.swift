@@ -4,78 +4,77 @@ import BasicCatalog
 import BasicCatalogSwiftUI
 import LuluBotCore
 import OrderedJSON
-import LuluBotDesign
 import SwiftUI
 
-// MARK: - A2UI macOS 桌面级排版与尺寸常量
+// MARK: - A2UI 卡片排版与尺寸常量（Mac 与 iOS 共用，iOS 按 DS.platformScale 同比放大）
 
-/// A2UI 卡片在 macOS 桌面端的统一视觉度量（严格对齐 LuluBot 暖棕极简风格与信息层级）
-enum A2UIMacMetrics {
+/// A2UI 卡片的统一视觉度量（严格对齐 LuluBot 暖棕极简风格与信息层级）
+enum A2UIMetrics {
     /// 卡片 Header 主标题字号（始终大于正文，确保视觉头重脚轻消除）
-    static let headerTitleSize: CGFloat = 14
+    static let headerTitleSize: CGFloat = 14 * DS.platformScale
     /// 卡片 Header 副标题字号
-    static let headerSubtitleSize: CGFloat = 11.5
+    static let headerSubtitleSize: CGFloat = 11.5 * DS.platformScale
     /// 卡片 Header 与 Body 之间的极淡分割线颜色
     static let headerDividerColor: Color = .primary.opacity(0.07)
     /// 卡片内联最小宽度（确保短卡片紧凑且标题与角标不拥挤）
-    static let inlineCardMinWidth: CGFloat = 260
+    static let inlineCardMinWidth: CGFloat = 260 * DS.platformScale
     /// 卡片内联最大宽度（长文本与表单优雅延展至上限，告别右侧大面积留白）
-    static let inlineCardMaxWidth: CGFloat = 460
+    static let inlineCardMaxWidth: CGFloat = 460 * DS.platformScale
     /// 内联卡片连续圆角（对齐 macOS 26/27 Liquid Glass 大圆角）
     static let inlineCardCornerRadius: CGFloat = DS.Radius.popover
     /// 内联卡片水平内边距
-    static let inlineCardPaddingH: CGFloat = 15
+    static let inlineCardPaddingH: CGFloat = 15 * DS.platformScale
     /// 内联卡片垂直内边距
-    static let inlineCardPaddingV: CGFloat = 13
+    static let inlineCardPaddingV: CGFloat = 13 * DS.platformScale
 
     /// 正文字号（舒适桌面阅读）
-    static let bodyFontSize: CGFloat = 13
+    static let bodyFontSize: CGFloat = 13 * DS.platformScale
     /// 正文行距
-    static let bodyLineSpacing: CGFloat = 3
+    static let bodyLineSpacing: CGFloat = 3 * DS.platformScale
     /// 正文前景色不透明度（避免纯黑刺眼，与主标题拉开权重）
     static let bodyForegroundOpacity: Double = 0.88
     /// 辅助说明 / caption 字号
-    static let captionFontSize: CGFloat = 11.5
+    static let captionFontSize: CGFloat = 11.5 * DS.platformScale
     /// 表单字段 label 字号
-    static let fieldLabelFontSize: CGFloat = 11.5
+    static let fieldLabelFontSize: CGFloat = 11.5 * DS.platformScale
     /// 表单 label 与下方控件的紧贴间距
-    static let fieldLabelSpacing: CGFloat = 5
+    static let fieldLabelSpacing: CGFloat = 5 * DS.platformScale
     /// h1 标题字号
-    static let h1FontSize: CGFloat = 16
+    static let h1FontSize: CGFloat = 16 * DS.platformScale
     /// h2 标题字号
-    static let h2FontSize: CGFloat = 14.5
+    static let h2FontSize: CGFloat = 14.5 * DS.platformScale
     /// h3 标题字号
-    static let h3FontSize: CGFloat = 13.5
+    static let h3FontSize: CGFloat = 13.5 * DS.platformScale
     /// h4 标题字号
-    static let h4FontSize: CGFloat = 13
+    static let h4FontSize: CGFloat = 13 * DS.platformScale
     /// h5 标题字号
-    static let h5FontSize: CGFloat = 12.5
+    static let h5FontSize: CGFloat = 12.5 * DS.platformScale
 
     /// 紧凑桌面按钮字号
-    static let buttonFontSize: CGFloat = 12.5
+    static let buttonFontSize: CGFloat = 12.5 * DS.platformScale
 
     /// 单层通透输入框连续圆角
     static let textFieldCornerRadius: CGFloat = DS.Radius.md
     /// 单层输入框水平内边距
-    static let textFieldPaddingH: CGFloat = 10
+    static let textFieldPaddingH: CGFloat = 10 * DS.platformScale
     /// 单层输入框垂直内边距
-    static let textFieldPaddingV: CGFloat = 6
+    static let textFieldPaddingV: CGFloat = 6 * DS.platformScale
 
     /// ChoicePicker 选项行间距
-    static let choiceRowSpacing: CGFloat = 5
+    static let choiceRowSpacing: CGFloat = 5 * DS.platformScale
     /// ChoicePicker / CheckBox 单选与复选图标尺寸
-    static let choiceIconSize: CGFloat = 14
+    static let choiceIconSize: CGFloat = 14 * DS.platformScale
     /// ChoicePicker 选项图标与文案间距
-    static let choiceIconTextSpacing: CGFloat = 8
+    static let choiceIconTextSpacing: CGFloat = 8 * DS.platformScale
     /// ChoicePicker 选项行垂直内边距
-    static let choiceRowPaddingV: CGFloat = 4
+    static let choiceRowPaddingV: CGFloat = 4 * DS.platformScale
     /// ChoicePicker 选项行水平内边距（配合胶囊悬停底视觉柔和）
-    static let choiceRowPaddingH: CGFloat = 8
+    static let choiceRowPaddingH: CGFloat = 8 * DS.platformScale
 
     /// Column 默认子项纵向间距（区分不同控件组）
-    static let columnSpacing: CGFloat = 10
+    static let columnSpacing: CGFloat = 10 * DS.platformScale
     /// 操作按钮行与上方表单/正文区的额外间距（加上默认 10pt 共 12pt）
-    static let actionRowExtraTopSpacing: CGFloat = 2
+    static let actionRowExtraTopSpacing: CGFloat = 2 * DS.platformScale
 }
 
 // MARK: - 按钮内文本环境标记
@@ -110,7 +109,7 @@ private struct LuluA2UIButtonBody: View {
     var body: some View {
         let label = configuration.label
             .environment(\.luluA2UIInsideButton, true)
-            .font(.system(size: A2UIMacMetrics.buttonFontSize, weight: .medium))
+            .font(.system(size: A2UIMetrics.buttonFontSize, weight: .medium))
             .lineLimit(1)
 
         switch configuration.variant {
@@ -154,20 +153,20 @@ private struct LuluA2UITextFieldBody: View {
     private static let errorBorderWidth: CGFloat = 1.25
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: A2UIMacMetrics.textFieldCornerRadius, style: .continuous)
-        VStack(alignment: .leading, spacing: A2UIMacMetrics.fieldLabelSpacing) {
+        let shape = RoundedRectangle(cornerRadius: A2UIMetrics.textFieldCornerRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: A2UIMetrics.fieldLabelSpacing) {
             if let label = configuration.label {
                 label
-                    .font(.system(size: A2UIMacMetrics.fieldLabelFontSize, weight: .medium))
+                    .font(.system(size: A2UIMetrics.fieldLabelFontSize, weight: .medium))
                     .foregroundStyle(configuration.hasError ? Color.red : Color.secondary)
             }
 
             configuration.field
                 .textFieldStyle(.plain)
                 .focused($isFocused)
-                .font(.system(size: A2UIMacMetrics.bodyFontSize))
-                .padding(.horizontal, A2UIMacMetrics.textFieldPaddingH)
-                .padding(.vertical, A2UIMacMetrics.textFieldPaddingV)
+                .font(.system(size: A2UIMetrics.bodyFontSize))
+                .padding(.horizontal, A2UIMetrics.textFieldPaddingH)
+                .padding(.vertical, A2UIMetrics.textFieldPaddingV)
                 .background {
                     ZStack {
                         shape.fill(.ultraThinMaterial)
@@ -339,7 +338,7 @@ private struct LuluA2UIButton: View {
             if let childNode {
                 ComponentNodeView(node: childNode)
                     .environment(\.luluA2UIInsideButton, true)
-                    .font(.system(size: A2UIMacMetrics.buttonFontSize, weight: .medium))
+                    .font(.system(size: A2UIMetrics.buttonFontSize, weight: .medium))
                     .lineLimit(1)
             }
         }
@@ -371,7 +370,7 @@ private struct LuluA2UIText: View {
     private var renderedContent: some View {
         if isInsideButton {
             Text(Self.inlineMarkdown(textContent))
-                .font(.system(size: A2UIMacMetrics.buttonFontSize, weight: .medium))
+                .font(.system(size: A2UIMetrics.buttonFontSize, weight: .medium))
         } else {
             switch variant {
             case "h1", "h2", "h3", "h4", "h5":
@@ -383,7 +382,7 @@ private struct LuluA2UIText: View {
                     .accessibilityHeading(Self.headingLevel(level))
             case "caption":
                 Text(Self.inlineMarkdown(textContent))
-                    .font(.system(size: A2UIMacMetrics.captionFontSize))
+                    .font(.system(size: A2UIMetrics.captionFontSize))
                     .foregroundStyle(.secondary)
                     .lineSpacing(2)
             default:
@@ -400,17 +399,17 @@ private struct LuluA2UIText: View {
             .filter { !$0.isEmpty }
         if paragraphs.count <= 1 {
             Text(Self.inlineMarkdown(paragraphs.first ?? raw))
-                .font(.system(size: A2UIMacMetrics.bodyFontSize))
-                .foregroundStyle(.primary.opacity(A2UIMacMetrics.bodyForegroundOpacity))
-                .lineSpacing(A2UIMacMetrics.bodyLineSpacing)
+                .font(.system(size: A2UIMetrics.bodyFontSize))
+                .foregroundStyle(.primary.opacity(A2UIMetrics.bodyForegroundOpacity))
+                .lineSpacing(A2UIMetrics.bodyLineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                 ForEach(paragraphs.indices, id: \.self) { index in
                     Text(Self.inlineMarkdown(paragraphs[index]))
-                        .font(.system(size: A2UIMacMetrics.bodyFontSize))
-                        .foregroundStyle(.primary.opacity(A2UIMacMetrics.bodyForegroundOpacity))
-                        .lineSpacing(A2UIMacMetrics.bodyLineSpacing)
+                        .font(.system(size: A2UIMetrics.bodyFontSize))
+                        .foregroundStyle(.primary.opacity(A2UIMetrics.bodyForegroundOpacity))
+                        .lineSpacing(A2UIMetrics.bodyLineSpacing)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -419,11 +418,11 @@ private struct LuluA2UIText: View {
 
     private static func headingFont(level: Int) -> Font {
         switch level {
-        case 1: return .system(size: A2UIMacMetrics.h1FontSize, weight: .semibold)
-        case 2: return .system(size: A2UIMacMetrics.h2FontSize, weight: .semibold)
-        case 3: return .system(size: A2UIMacMetrics.h3FontSize, weight: .semibold)
-        case 4: return .system(size: A2UIMacMetrics.h4FontSize, weight: .semibold)
-        default: return .system(size: A2UIMacMetrics.h5FontSize, weight: .semibold)
+        case 1: return .system(size: A2UIMetrics.h1FontSize, weight: .semibold)
+        case 2: return .system(size: A2UIMetrics.h2FontSize, weight: .semibold)
+        case 3: return .system(size: A2UIMetrics.h3FontSize, weight: .semibold)
+        case 4: return .system(size: A2UIMetrics.h4FontSize, weight: .semibold)
+        default: return .system(size: A2UIMetrics.h5FontSize, weight: .semibold)
         }
     }
 
@@ -577,27 +576,27 @@ private struct LuluA2UIChoicePicker: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: A2UIMacMetrics.fieldLabelSpacing) {
+        VStack(alignment: .leading, spacing: A2UIMetrics.fieldLabelSpacing) {
             if !labelText.isEmpty {
                 Text(labelText)
-                    .font(.system(size: A2UIMacMetrics.fieldLabelFontSize, weight: .medium))
+                    .font(.system(size: A2UIMetrics.fieldLabelFontSize, weight: .medium))
                     .foregroundStyle(hasError ? Color.red : Color.secondary)
             }
 
             if isFilterable {
-                let searchShape = RoundedRectangle(cornerRadius: A2UIMacMetrics.textFieldCornerRadius, style: .continuous)
+                let searchShape = RoundedRectangle(cornerRadius: A2UIMetrics.textFieldCornerRadius, style: .continuous)
                 HStack(spacing: DS.Spacing.sm) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
+                        .font(.system(size: 12 * DS.platformScale))
                         .foregroundStyle(.secondary)
                     TextField(L("搜索选项", "Search options"), text: $filterText)
                         .textFieldStyle(.plain)
-                        .font(.system(size: A2UIMacMetrics.bodyFontSize))
+                        .font(.system(size: A2UIMetrics.bodyFontSize))
                 }
-                .padding(.horizontal, A2UIMacMetrics.textFieldPaddingH)
-                .padding(.vertical, 5)
+                .padding(.horizontal, A2UIMetrics.textFieldPaddingH)
+                .padding(.vertical, 5 * DS.platformScale)
                 .background(
-                    colorScheme == .dark ? Color.white.opacity(0.06) : Color(nsColor: .textBackgroundColor).opacity(0.85),
+                    Color.primary.opacity(0.06),
                     in: searchShape
                 )
                 .overlay {
@@ -622,22 +621,22 @@ private struct LuluA2UIChoicePicker: View {
 
     private var compactListView: some View {
         let rowShape = Capsule()
-        return VStack(alignment: .leading, spacing: A2UIMacMetrics.choiceRowSpacing) {
+        return VStack(alignment: .leading, spacing: A2UIMetrics.choiceRowSpacing) {
             ForEach(filteredOptions) { option in
                 let isSelected = selectedValues.contains(option.value)
                 Button(action: { toggleSelection(option.value) }) {
-                    HStack(alignment: .center, spacing: A2UIMacMetrics.choiceIconTextSpacing) {
+                    HStack(alignment: .center, spacing: A2UIMetrics.choiceIconTextSpacing) {
                         Image(
                             systemName: variant == "mutuallyExclusive"
                                 ? (isSelected ? "largecircle.fill.circle" : "circle")
                                 : (isSelected ? "checkmark.square.fill" : "square")
                         )
-                        .font(.system(size: A2UIMacMetrics.choiceIconSize, weight: .regular))
+                        .font(.system(size: A2UIMetrics.choiceIconSize, weight: .regular))
                         .foregroundStyle(isSelected ? BrandTheme.accent : Color.secondary.opacity(0.65))
                         .accessibilityHidden(true)
 
                         Text(option.label)
-                            .font(.system(size: A2UIMacMetrics.bodyFontSize))
+                            .font(.system(size: A2UIMetrics.bodyFontSize))
                             .foregroundStyle(.primary.opacity(0.90))
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -645,8 +644,8 @@ private struct LuluA2UIChoicePicker: View {
                             Spacer(minLength: 0)
                         }
                     }
-                    .padding(.horizontal, A2UIMacMetrics.choiceRowPaddingH)
-                    .padding(.vertical, A2UIMacMetrics.choiceRowPaddingV)
+                    .padding(.horizontal, A2UIMetrics.choiceRowPaddingH)
+                    .padding(.vertical, A2UIMetrics.choiceRowPaddingV)
                     .contentShape(rowShape)
                 }
                 .buttonStyle(.plain)
@@ -662,7 +661,7 @@ private struct LuluA2UIChoicePicker: View {
             }
         }
         // 抵消选项行左侧微内边距，使图标左缘与上方 label 严格对齐
-        .padding(.leading, -A2UIMacMetrics.choiceRowPaddingH)
+        .padding(.leading, -A2UIMetrics.choiceRowPaddingH)
     }
 
     private var chipsView: some View {
@@ -671,9 +670,9 @@ private struct LuluA2UIChoicePicker: View {
                 let isSelected = selectedValues.contains(option.value)
                 Button(action: { toggleSelection(option.value) }) {
                     Text(option.label)
-                        .font(.system(size: A2UIMacMetrics.buttonFontSize, weight: isSelected ? .medium : .regular))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .font(.system(size: A2UIMetrics.buttonFontSize, weight: isSelected ? .medium : .regular))
+                        .padding(.horizontal, 10 * DS.platformScale)
+                        .padding(.vertical, 5 * DS.platformScale)
                         .background(
                             isSelected
                                 ? BrandTheme.accent
@@ -722,8 +721,8 @@ private struct ChoiceOptionAccessibility: ViewModifier {
 
 /// Chips 流式换行布局
 private struct CompactFlowLayout: Layout {
-    var spacing: CGFloat = 6
-    var lineSpacing: CGFloat = 6
+    var spacing: CGFloat = 6 * DS.platformScale
+    var lineSpacing: CGFloat = 6 * DS.platformScale
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         compute(maxWidth: proposal.width ?? .infinity, subviews: subviews).size
@@ -777,20 +776,20 @@ private struct LuluA2UICheckBox: View {
         let rowShape = RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             Button(action: { isOn.wrappedValue.toggle() }) {
-                HStack(alignment: .firstTextBaseline, spacing: A2UIMacMetrics.choiceIconTextSpacing) {
+                HStack(alignment: .firstTextBaseline, spacing: A2UIMetrics.choiceIconTextSpacing) {
                     Image(systemName: isOn.wrappedValue ? "checkmark.square.fill" : "square")
-                        .font(.system(size: A2UIMacMetrics.choiceIconSize, weight: .regular))
+                        .font(.system(size: A2UIMetrics.choiceIconSize, weight: .regular))
                         .foregroundStyle(isOn.wrappedValue ? BrandTheme.accent : Color.secondary.opacity(0.65))
                         .accessibilityHidden(true)
 
                     if !labelText.isEmpty {
                         Text(labelText)
-                            .font(.system(size: A2UIMacMetrics.bodyFontSize))
+                            .font(.system(size: A2UIMetrics.bodyFontSize))
                             .foregroundStyle(!node.isValid ? Color.red : Color.primary.opacity(0.90))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 2 * DS.platformScale)
                 .contentShape(rowShape)
             }
             .buttonStyle(.plain)
@@ -837,7 +836,7 @@ private struct LuluA2UIColumn: View {
 
     var body: some View {
         let renderedChildren = children
-        VStack(alignment: horizontalAlignment, spacing: isDistributed ? 0 : A2UIMacMetrics.columnSpacing) {
+        VStack(alignment: horizontalAlignment, spacing: isDistributed ? 0 : A2UIMetrics.columnSpacing) {
             if justify == "end" || justify == "center" || justify == "spaceAround" || justify == "spaceEvenly" {
                 Spacer(minLength: 0)
             }
@@ -864,7 +863,7 @@ private struct LuluA2UIColumn: View {
     private func extraTopSpacing(for child: Node, at index: Int) -> CGFloat {
         guard index > 0, !isDistributed else { return 0 }
         if child.type == "Button" {
-            return A2UIMacMetrics.actionRowExtraTopSpacing
+            return A2UIMetrics.actionRowExtraTopSpacing
         }
         if child.type == "Row" {
             let rowChildren = child.renderedChildren(
@@ -873,7 +872,7 @@ private struct LuluA2UIColumn: View {
                 defaultCatalogID: defaultCatalogID
             )
             if !rowChildren.isEmpty, rowChildren.allSatisfy({ $0.type == "Button" }) {
-                return A2UIMacMetrics.actionRowExtraTopSpacing
+                return A2UIMetrics.actionRowExtraTopSpacing
             }
         }
         return 0
@@ -919,13 +918,14 @@ private struct LuluA2UIDivider: View {
     var body: some View {
         if axis == "vertical" {
             Rectangle()
-                .fill(A2UIMacMetrics.headerDividerColor)
+                .fill(A2UIMetrics.headerDividerColor)
                 .frame(width: 1)
         } else {
             Rectangle()
-                .fill(A2UIMacMetrics.headerDividerColor)
+                .fill(A2UIMetrics.headerDividerColor)
                 .frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)
-                .padding(.vertical, 2)
+                .padding(.vertical, 2 * DS.platformScale)
         }
     }
 }
+
