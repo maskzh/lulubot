@@ -129,4 +129,17 @@ struct RemoteConnectionTests {
         #expect(path.hasSuffix(local.lastPathComponent))
         #expect(try await client.readFile(path: path) == content)
     }
+
+    @Test("地址解析：IP:端口走明文；https / wss 前缀或不带端口的 ts.net 域名走加密，默认 443")
+    func parsesSecureAddresses() {
+        let port = EngineProtocol.defaultPort
+        #expect(EngineEndpoint.webSocket(parsing: "100.119.10.97:7788", defaultPort: port) == .webSocket(host: "100.119.10.97", port: 7788))
+        #expect(EngineEndpoint.webSocket(parsing: "100.119.10.97", defaultPort: port) == .webSocket(host: "100.119.10.97", port: port))
+        #expect(EngineEndpoint.webSocket(parsing: "lulubot.tail1.ts.net", defaultPort: port) == .secureWebSocket(host: "lulubot.tail1.ts.net", port: 443))
+        #expect(EngineEndpoint.webSocket(parsing: "lulubot.tail1.ts.net:7788", defaultPort: port) == .webSocket(host: "lulubot.tail1.ts.net", port: 7788))
+        #expect(EngineEndpoint.webSocket(parsing: "https://lulubot.example.com", defaultPort: port) == .secureWebSocket(host: "lulubot.example.com", port: 443))
+        #expect(EngineEndpoint.webSocket(parsing: "wss://lulubot.example.com:8443/v1", defaultPort: port) == .secureWebSocket(host: "lulubot.example.com", port: 8443))
+        #expect(EngineEndpoint.webSocket(parsing: "ws://mac.local", defaultPort: port) == .webSocket(host: "mac.local", port: port))
+        #expect(EngineEndpoint.secureWebSocket(host: "a.ts.net", port: 443).isRemote)
+    }
 }

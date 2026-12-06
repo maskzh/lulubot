@@ -102,6 +102,16 @@ struct BotListView: View {
                     Button(L("服务器", "Server"), systemImage: "server.rack") { isShowingSettings = true }
                 }
             }
+            // 拿到快照后把会话交给分享与控制中心
+            .onChange(of: mirror.hasLoadedSnapshot) { _, loaded in
+                if loaded { ConversationShortcuts.save(mirror) }
+            }
+            // 控制中心点了某个 Bot：直接进入它的对话
+            .onChange(of: NavigationRequest.shared.conversationId, initial: true) { _, id in
+                guard let id else { return }
+                path = [id]
+                NavigationRequest.shared.conversationId = nil
+            }
             .sheet(isPresented: $isShowingSettings) {
                 NavigationStack {
                     ServerSettingsView(state: state)

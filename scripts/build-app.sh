@@ -77,6 +77,9 @@ cp "${AM_DIR}/ai-memory" "${APP_BUNDLE}/Contents/Helpers/ai-memory"
 mkdir -p "${APP_BUNDLE}/Contents/Resources/ai-memory"
 printf '%s\n' "ai-memory 0.10.0 — Apache License 2.0" "https://github.com/alphaonedev/ai-memory-mcp" > "${APP_BUNDLE}/Contents/Resources/ai-memory/NOTICE"
 
+# 独立 Tailscale 节点的辅助进程（Go，见 docs/tailnet.md），-s -w 去掉符号与调试信息
+(cd "${ROOT_DIR}/Tools/tailnet" && mise exec -- go build -trimpath -ldflags "-s -w" -o "${APP_BUNDLE}/Contents/Helpers/lulubot-tailnet" .)
+
 # release 包去掉本地符号表，体积约减半
 if [[ "${CONFIG}" == "release" ]]; then
   strip -x "${APP_BUNDLE}/Contents/MacOS/LuluBot" "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp" \
@@ -103,6 +106,7 @@ fi
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.server "${APP_BUNDLE}/Contents/MacOS/lulubot-server"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.cli "${APP_BUNDLE}/Contents/Helpers/lulubot"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.menubar "${MENUBAR_APP}"
+"${SIGN[@]}" --identifier com.maskzh.LuluBot.tailnet "${APP_BUNDLE}/Contents/Helpers/lulubot-tailnet"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.memory "${APP_BUNDLE}/Contents/Helpers/ai-memory"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot "${APP_BUNDLE}"
 

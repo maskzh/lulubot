@@ -230,6 +230,21 @@ final class AppState {
         // Bot 经 server 调用 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
         session.onInvoke = { [weak self] request in
             guard let self else { return SystemActionResponse(id: request.id, ok: false, output: "Lulu Bot 正在退出") }
+            // 手机端请求在本机用 Rex 打开会话
+            if request.action == SystemActionRequest.openInRexAction {
+                guard let bot = self.bots.first(where: { $0.id == request.botId }) else {
+                    return SystemActionResponse(id: request.id, ok: false, output: L("找不到这个 Bot", "Bot not found"))
+                }
+                guard let name = request.arguments[SystemActionRequest.subagentArgument] else {
+                    self.openInRex(for: bot)
+                    return SystemActionResponse(id: request.id, ok: true, output: "")
+                }
+                guard let subagent = self.session.mirror.subagents(for: bot).first(where: { $0.name == name }) else {
+                    return SystemActionResponse(id: request.id, ok: false, output: L("子 Agent 已结束", "Subagent has ended"))
+                }
+                self.openSubagentInRex(subagent)
+                return SystemActionResponse(id: request.id, ok: true, output: "")
+            }
             let response = await self.systemService.execute(request: request, settings: self.featureSettings)
             self.permissions.refresh()
             return response

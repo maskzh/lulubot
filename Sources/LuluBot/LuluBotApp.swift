@@ -155,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case "settings-general": self.showSettings(section: .general)
                     case "settings-capabilities": self.showSettings(section: .capabilities)
                     case "settings-agents": self.showSettings(section: .agents)
+                    case "settings-server": self.showSettings(section: .server)
                     case let r where r.hasPrefix("select-"):
                         self.appState.selectedBotId = self.appState.bots.first { $0.name == r.dropFirst(7) }?.id
                     case let r where r.hasPrefix("draft-"):
@@ -545,6 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let section: SettingsSection? = switch query["section"]?.lowercased() {
             case "agents": .agents
             case "capabilities": .capabilities
+            case "server": .server
             case "general": .general
             default: nil
             }

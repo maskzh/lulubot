@@ -104,6 +104,29 @@ struct ToolClientTests {
         #expect(invoked.first?.botId == bot.id)
     }
 
+    @Test("手机端「用 Rex 打开」（Bot 或子 Agent）经 server 转给在线的 Mac App 执行")
+    func openInRexForwardsToMacApp() async throws {
+        let (server, bot, cleanup) = try makeServer()
+        defer { cleanup() }
+        var invoked: [SystemActionRequest] = []
+        let app = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .app)
+        app.onInvoke = { request in
+            invoked.append(request)
+            return SystemActionResponse(id: request.id, ok: true, output: "")
+        }
+        app.start()
+        #expect(await app.waitUntilReady(timeout: .seconds(3)))
+        let phone = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .mobile)
+        phone.start()
+        #expect(await phone.waitUntilReady(timeout: .seconds(3)))
+
+        try await phone.request(.openInRex(bot, subagentName: nil))
+        try await phone.request(.openInRex(bot, subagentName: "worker"))
+        #expect(invoked.map(\.action) == [SystemActionRequest.openInRexAction, SystemActionRequest.openInRexAction])
+        #expect(invoked.map(\.botId) == [bot.id, bot.id])
+        #expect(invoked.map { $0.arguments[SystemActionRequest.subagentArgument] } == [nil, "worker"])
+    }
+
     @Test("移动端：拉快照、收事件，但不承接 Mac 系统能力（只有移动端在线时立即报错）")
     func mobileSubscribesWithoutMacInvoke() async throws {
         let (server, bot, cleanup) = try makeServer()

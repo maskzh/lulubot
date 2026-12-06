@@ -32,6 +32,10 @@ public final class EngineServer {
     private var remoteAccessListeners: [Channel] = []
     /// 远程访问监听的端口
     private let remoteAccessPort: Int
+    /// 远程访问监听当前对应的方式（nil 为未监听）
+    private var remoteAccessListenMethod: RemoteAccessMethod?
+    /// 远程访问选「独立 Tailscale 节点」时托管的辅助进程
+    let tailnet: TailnetNode
     private let build: String
     private var listeners: [Channel] = []
     private var clients: [ObjectIdentifier: FrameConnection] = [:]
@@ -50,9 +54,12 @@ public final class EngineServer {
         socketURL: URL,
         build: String,
         listenAddress: (host: String, port: Int)? = nil,
-        remoteAccessPort: Int = EngineProtocol.defaultPort
+        remoteAccessPort: Int = EngineProtocol.defaultPort,
+        // 测试注入假的辅助进程；缺省按安装位置查找
+        tailnetExecutableURL: URL? = nil
     ) {
         self.engine = engine
+        tailnet = TailnetNode(executableURL: tailnetExecutableURL ?? TailnetNode.defaultExecutableURL, stateDirectory: engine.store.rootURL.appendingPathComponent("tailnet", isDirectory: true))
         self.remoteAccessPort = remoteAccessPort
         self.socketURL = socketURL
         self.build = build
@@ -85,15 +92,22 @@ public final class EngineServer {
         applyRemoteAccessSetting()
     }
 
-    /// 按远程访问开关在本机回环与 Tailscale 地址上开关 WebSocket 监听（`--listen` 启动时以参数为准，不受开关影响）。
-    /// 回环给 sing-box 等用户态 Tailscale 转发进来；系统 Tailscale 的 100.x 地址在本机网卡上，直接监听
+    /// 按远程访问开关与方式开关 WebSocket 监听与独立节点（`--listen` 启动时以参数为准，不受开关影响）。
+    /// 回环给 sing-box 等用户态 Tailscale 或独立节点转发进来；本机 VPN 方式另在网卡上的 Tailscale 100.x 地址直接监听
     private func applyRemoteAccessSetting() {
         guard listenAddress == nil else { return }
-        let enabled = engine.featureSettings.enableRemoteAccess
-        guard enabled != !remoteAccessListeners.isEmpty else { return }
+        let settings = engine.featureSettings
+        let method = settings.enableRemoteAccess ? settings.remoteAccessMethod : nil
+        tailnet.apply(method == .tailnetNode ? TailnetNode.Config(
+            hostname: settings.tailnetHostname.isEmpty ? FeatureSettings.defaultTailnetHostname : settings.tailnetHostname,
+            tags: settings.tailnetTags,
+            targetPort: remoteAccessPort
+        ) : nil)
+        guard method != remoteAccessListenMethod else { return }
         for channel in remoteAccessListeners { channel.close(promise: nil) }
         remoteAccessListeners = []
-        guard enabled else { return }
+        remoteAccessListenMethod = method
+        guard let method else { return }
         let accept: EngineListener.Accept = { [weak self] in self?.accept($0) }
         do {
             remoteAccessListeners.append(try EngineListener.bindWebSocket(host: "127.0.0.1", port: remoteAccessPort, onAccept: accept))
@@ -101,6 +115,7 @@ public final class EngineServer {
             engine.onEvent?(.toast(L("远程访问监听失败：\(error.localizedDescription)", "Remote access failed to listen: \(error.localizedDescription)")))
             return
         }
+        guard method == .localVPN else { return }
         for host in Self.tailnetAddresses() {
             if let channel = try? EngineListener.bindWebSocket(host: host, port: remoteAccessPort, onAccept: accept) {
                 remoteAccessListeners.append(channel)
@@ -137,6 +152,9 @@ public final class EngineServer {
     }
 
     private func clientClosed(_ key: ObjectIdentifier) {
+        if let client = clients[key], client.isRemote, let kind = clientKinds[key] {
+            print("远程客户端断开：\(kind.rawValue)，来自 \(client.peer)")
+        }
         clients.removeValue(forKey: key)
         clientKinds.removeValue(forKey: key)
         subscribers.remove(key)
@@ -156,8 +174,15 @@ public final class EngineServer {
     private func handle(_ frame: ClientFrame, from client: FrameConnection) {
         let key = ObjectIdentifier(client)
         // 同步处理，保证订阅不漏事件
-        if case .hello(let version, _, let kind) = frame.request {
+        if case .hello(let version, let clientBuild, let kind) = frame.request {
             let reply = hello(version: version, kind: kind, from: client)
+            if client.isRemote {
+                if case .failure(let reason) = reply {
+                    print("远程客户端握手被拒：\(kind.rawValue)，构建 \(clientBuild)，来自 \(client.peer)：\(reason)")
+                } else {
+                    print("远程客户端已连接：\(kind.rawValue)，构建 \(clientBuild)，来自 \(client.peer)")
+                }
+            }
             client.send(ServerFrame.reply(id: frame.id, reply))
             if case .failure = reply, client.isRemote { client.close() }
             return
@@ -226,6 +251,16 @@ public final class EngineServer {
             case .updateAgent(let agent): engine.updateAgent(agent)
             case .removeAgent(let agent): engine.removeAgent(agent)
             case .stopSubagent(let name): engine.stopSubagent(name: name)
+            case .tailnetStatus: return .tailnetStatus(tailnet.status)
+            case .tailnetLogout:
+                tailnet.logout()
+                return .ok
+            case .openInRex(let bot, let subagentName):
+                _ = try await invokeMac(SystemActionRequest(
+                    action: SystemActionRequest.openInRexAction,
+                    arguments: subagentName.map { [SystemActionRequest.subagentArgument: $0] } ?? [:],
+                    botId: bot.id, botName: bot.name
+                ))
 
             case .answerBlocked(let bot, let text): engine.answerBlocked(bot, text: text)
             case .respondToPermission(let bot, let allow): engine.respondToPermission(bot, allow: allow)

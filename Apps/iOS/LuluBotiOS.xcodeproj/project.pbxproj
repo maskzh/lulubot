@@ -11,16 +11,71 @@
 		1B0000000000000000000102 /* LuluBotDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000202 /* LuluBotDesign */; };
 		1B0000000000000000000103 /* LuluBotKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000203 /* LuluBotKit */; };
 		1B0000000000000000000104 /* LuluBotCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000204 /* LuluBotCore */; };
+		1B0000000000000000000B01 /* LuluBotShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1B0000000000000000000302 /* LuluBotShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		1B0000000000000000000B02 /* LuluBotWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1B0000000000000000000303 /* LuluBotWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		1B0000000000000000000B11 /* LuluBotClient in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000C11 /* LuluBotClient */; };
+		1B0000000000000000000B12 /* LuluBotDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000C12 /* LuluBotDesign */; };
+		1B0000000000000000000B13 /* LuluBotKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000C13 /* LuluBotKit */; };
+		1B0000000000000000000B14 /* LuluBotCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000C14 /* LuluBotCore */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		1B0000000000000000000E01 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1B0000000000000000000801 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1B0000000000000000000711;
+			remoteInfo = LuluBotShare;
+		};
+		1B0000000000000000000E02 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1B0000000000000000000801 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1B0000000000000000000721;
+			remoteInfo = LuluBotWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1B0000000000000000000704 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				1B0000000000000000000B01 /* LuluBotShare.appex in Embed Foundation Extensions */,
+				1B0000000000000000000B02 /* LuluBotWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		1B0000000000000000000301 /* LuluBotiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LuluBotiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1B0000000000000000000302 /* LuluBotShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LuluBotShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		1B0000000000000000000303 /* LuluBotWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LuluBotWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		1B0000000000000000000401 /* LuluBotiOS */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = LuluBotiOS;
+			sourceTree = "<group>";
+		};
+		1B0000000000000000000402 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		1B0000000000000000000403 /* LuluBotShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LuluBotShare;
+			sourceTree = "<group>";
+		};
+		1B0000000000000000000404 /* LuluBotWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LuluBotWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -37,6 +92,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1B0000000000000000000502 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B0000000000000000000B11 /* LuluBotClient in Frameworks */,
+				1B0000000000000000000B12 /* LuluBotDesign in Frameworks */,
+				1B0000000000000000000B13 /* LuluBotKit in Frameworks */,
+				1B0000000000000000000B14 /* LuluBotCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1B0000000000000000000503 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -44,6 +117,9 @@
 			isa = PBXGroup;
 			children = (
 				1B0000000000000000000401 /* LuluBotiOS */,
+				1B0000000000000000000402 /* Shared */,
+				1B0000000000000000000403 /* LuluBotShare */,
+				1B0000000000000000000404 /* LuluBotWidgets */,
 				1B0000000000000000000602 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -52,6 +128,8 @@
 			isa = PBXGroup;
 			children = (
 				1B0000000000000000000301 /* LuluBotiOS.app */,
+				1B0000000000000000000302 /* LuluBotShare.appex */,
+				1B0000000000000000000303 /* LuluBotWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -66,13 +144,17 @@
 				1B0000000000000000000702 /* Sources */,
 				1B0000000000000000000501 /* Frameworks */,
 				1B0000000000000000000703 /* Resources */,
+				1B0000000000000000000704 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				1B0000000000000000000D01 /* PBXTargetDependency */,
+				1B0000000000000000000D02 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				1B0000000000000000000401 /* LuluBotiOS */,
+				1B0000000000000000000402 /* Shared */,
 			);
 			name = LuluBotiOS;
 			packageProductDependencies = (
@@ -84,6 +166,56 @@
 			productName = LuluBotiOS;
 			productReference = 1B0000000000000000000301 /* LuluBotiOS.app */;
 			productType = "com.apple.product-type.application";
+		};
+		1B0000000000000000000711 /* LuluBotShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1B0000000000000000000903 /* Build configuration list for PBXNativeTarget "LuluBotShare" */;
+			buildPhases = (
+				1B0000000000000000000712 /* Sources */,
+				1B0000000000000000000502 /* Frameworks */,
+				1B0000000000000000000713 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				1B0000000000000000000402 /* Shared */,
+				1B0000000000000000000403 /* LuluBotShare */,
+			);
+			name = LuluBotShare;
+			packageProductDependencies = (
+				1B0000000000000000000C11 /* LuluBotClient */,
+				1B0000000000000000000C12 /* LuluBotDesign */,
+				1B0000000000000000000C13 /* LuluBotKit */,
+				1B0000000000000000000C14 /* LuluBotCore */,
+			);
+			productName = LuluBotShare;
+			productReference = 1B0000000000000000000302 /* LuluBotShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		1B0000000000000000000721 /* LuluBotWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1B0000000000000000000904 /* Build configuration list for PBXNativeTarget "LuluBotWidgets" */;
+			buildPhases = (
+				1B0000000000000000000722 /* Sources */,
+				1B0000000000000000000503 /* Frameworks */,
+				1B0000000000000000000723 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				1B0000000000000000000402 /* Shared */,
+				1B0000000000000000000404 /* LuluBotWidgets */,
+			);
+			name = LuluBotWidgets;
+			packageProductDependencies = (
+			);
+			productName = LuluBotWidgets;
+			productReference = 1B0000000000000000000303 /* LuluBotWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -114,12 +246,28 @@
 			projectRoot = "";
 			targets = (
 				1B0000000000000000000701 /* LuluBotiOS */,
+				1B0000000000000000000711 /* LuluBotShare */,
+				1B0000000000000000000721 /* LuluBotWidgets */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		1B0000000000000000000703 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1B0000000000000000000713 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1B0000000000000000000723 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -136,7 +284,34 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1B0000000000000000000712 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1B0000000000000000000722 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1B0000000000000000000D01 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1B0000000000000000000711 /* LuluBotShare */;
+			targetProxy = 1B0000000000000000000E01 /* PBXContainerItemProxy */;
+		};
+		1B0000000000000000000D02 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1B0000000000000000000721 /* LuluBotWidgets */;
+			targetProxy = 1B0000000000000000000E02 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		1B0000000000000000000911 /* Debug */ = {
@@ -184,10 +359,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/LuluBotiOS.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/LuluBotiOS-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Lulu Bot";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你电脑上的 Lulu Bot 后台服务（lulubot-server）";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -213,10 +390,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/LuluBotiOS.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/LuluBotiOS-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Lulu Bot";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你电脑上的 Lulu Bot 后台服务（lulubot-server）";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -231,6 +410,106 @@
 				MARKETING_VERSION = 0.6.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.maskzh.LuluBot.iOS;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		1B0000000000000000000931 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/LuluBotShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/LuluBotShare-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Lulu Bot";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你电脑上的 Lulu Bot 后台服务（lulubot-server）";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.6.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maskzh.LuluBot.iOS.Share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1B0000000000000000000932 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/LuluBotShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/LuluBotShare-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Lulu Bot";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你电脑上的 Lulu Bot 后台服务（lulubot-server）";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.6.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maskzh.LuluBot.iOS.Share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		1B0000000000000000000941 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/LuluBotWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/LuluBotWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Lulu Bot";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你电脑上的 Lulu Bot 后台服务（lulubot-server）";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.6.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maskzh.LuluBot.iOS.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1B0000000000000000000942 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/LuluBotWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/LuluBotWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Lulu Bot";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你电脑上的 Lulu Bot 后台服务（lulubot-server）";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.6.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maskzh.LuluBot.iOS.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -258,6 +537,24 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		1B0000000000000000000903 /* Build configuration list for PBXNativeTarget "LuluBotShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1B0000000000000000000931 /* Debug */,
+				1B0000000000000000000932 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1B0000000000000000000904 /* Build configuration list for PBXNativeTarget "LuluBotWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1B0000000000000000000941 /* Debug */,
+				1B0000000000000000000942 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -281,6 +578,22 @@
 			productName = LuluBotKit;
 		};
 		1B0000000000000000000204 /* LuluBotCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LuluBotCore;
+		};
+		1B0000000000000000000C11 /* LuluBotClient */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LuluBotClient;
+		};
+		1B0000000000000000000C12 /* LuluBotDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LuluBotDesign;
+		};
+		1B0000000000000000000C13 /* LuluBotKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LuluBotKit;
+		};
+		1B0000000000000000000C14 /* LuluBotCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LuluBotCore;
 		};

@@ -33,8 +33,8 @@ struct ServerSettingsView: View {
                         .foregroundStyle(.red)
                 } else {
                     Text(L(
-                        "在电脑上的 \(L10n.appName) 打开 设置 → 运行时 →「远程访问」，再填电脑的 Tailscale 地址；端口默认 \(EngineProtocol.defaultPort)。",
-                        "On your computer, turn on Settings → Runtime → Remote Access in LuluBot, then enter its Tailscale address. The default port is \(EngineProtocol.defaultPort)."
+                        "在电脑上的 \(L10n.appName) 打开 设置 → 运行时 →「远程访问」。选独立 Tailscale 节点时直接填节点域名（如 lulubot.xxx.ts.net，走 HTTPS）；否则填电脑的 Tailscale 地址，端口默认 \(EngineProtocol.defaultPort)。",
+                        "On your computer, turn on Settings → Runtime → Remote Access in LuluBot. With its own Tailscale node, enter the node's domain (e.g. lulubot.xxx.ts.net, over HTTPS); otherwise enter the computer's Tailscale address. The default port is \(EngineProtocol.defaultPort)."
                     ))
                 }
             }

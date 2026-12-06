@@ -134,6 +134,15 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var notificationOpensIn: NotificationOpenTarget
     /// 远程访问：打开后 server 在本机回环与 Tailscale 地址上监听，手机可经 Tailscale 连接（不鉴权）
     public var enableRemoteAccess: Bool
+    /// 远程访问方式
+    public var remoteAccessMethod: RemoteAccessMethod
+    /// 独立 Tailscale 节点的机器名（地址为 `<机器名>.<tailnet>.ts.net`）
+    public var tailnetHostname: String
+    /// 独立 Tailscale 节点要打的 tag（为空不打；需在 ACL 的 tagOwners 中声明）
+    public var tailnetTags: [String]
+
+    /// 独立 Tailscale 节点的默认机器名
+    public static let defaultTailnetHostname = "lulubot"
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -150,7 +159,10 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         language: AppLanguage = .system,
         chatFontSize: ChatFontSize = .medium,
         notificationOpensIn: NotificationOpenTarget = .mainWindow,
-        enableRemoteAccess: Bool = false
+        enableRemoteAccess: Bool = false,
+        remoteAccessMethod: RemoteAccessMethod = .localVPN,
+        tailnetHostname: String = FeatureSettings.defaultTailnetHostname,
+        tailnetTags: [String] = []
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableClipboardFallback = enableClipboardFallback
@@ -167,6 +179,9 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.chatFontSize = chatFontSize
         self.notificationOpensIn = notificationOpensIn
         self.enableRemoteAccess = enableRemoteAccess
+        self.remoteAccessMethod = remoteAccessMethod
+        self.tailnetHostname = tailnetHostname
+        self.tailnetTags = tailnetTags
     }
 
     public init(from decoder: Decoder) throws {
@@ -186,6 +201,9 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         chatFontSize = try c.decodeIfPresent(ChatFontSize.self, forKey: .chatFontSize) ?? .medium
         notificationOpensIn = try c.decodeIfPresent(NotificationOpenTarget.self, forKey: .notificationOpensIn) ?? .mainWindow
         enableRemoteAccess = try c.decodeIfPresent(Bool.self, forKey: .enableRemoteAccess) ?? false
+        remoteAccessMethod = try c.decodeIfPresent(RemoteAccessMethod.self, forKey: .remoteAccessMethod) ?? .localVPN
+        tailnetHostname = try c.decodeIfPresent(String.self, forKey: .tailnetHostname) ?? Self.defaultTailnetHostname
+        tailnetTags = try c.decodeIfPresent([String].self, forKey: .tailnetTags) ?? []
     }
 }
 

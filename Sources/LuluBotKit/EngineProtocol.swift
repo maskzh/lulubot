@@ -64,6 +64,12 @@ public enum EngineRequest: Codable, Sendable {
     case updateAgent(ExternalAgent)
     case removeAgent(ExternalAgent)
     case stopSubagent(name: String)
+    /// 查询独立 Tailscale 节点的状态（应答 `.tailnetStatus`；只有新版客户端会问，不走广播以免旧客户端解码失败）
+    case tailnetStatus
+    /// 独立 Tailscale 节点退出登录（应答 `.ok`）
+    case tailnetLogout
+    /// 在 Mac 上用 Rex 打开 Bot 或它的子 Agent 的会话（server 转给在线的 App 执行）
+    case openInRex(Bot, subagentName: String?)
 
     case answerBlocked(Bot, text: String)
     case respondToPermission(Bot, allow: Bool)
@@ -117,6 +123,7 @@ public enum EngineReply: Codable, Sendable {
     /// 未识别出调用方时为 nil（如用户在 Bot 工作区之外自己运行 Agent）
     case mcpSession(MCPSession?)
     case text(String)
+    case tailnetStatus(TailnetStatus)
     case failure(String)
 }
 

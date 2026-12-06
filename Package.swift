@@ -60,6 +60,8 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-markdown.git", from: "0.9.0"),
         // 跨平台网络：unix socket 与远程 WebSocket（替代仅限 Apple 的 Network.framework）
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.99.0"),
+        // Apple 平台上的 TLS（wss://）：走 Network.framework 与系统证书信任，不引入 BoringSSL
+        .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.25.0"),
         // 锁定 A2UI 官方 Swift 渲染器 v0.13.0+swift 对应提交
         .package(url: "https://github.com/a2ui-project/a2ui.git", revision: "f30d0c1bf36cdb69e6ed3ed412c17737b7b8575f")
     ],
@@ -88,7 +90,8 @@ let package = Package(
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
                 .product(name: "NIOWebSocket", package: "swift-nio"),
-                .product(name: "NIOFoundationCompat", package: "swift-nio")
+                .product(name: "NIOFoundationCompat", package: "swift-nio"),
+                .product(name: "NIOTransportServices", package: "swift-nio-transport-services", condition: .when(platforms: [.macOS, .iOS]))
             ],
             path: "Sources/LuluBotKit"
         ),

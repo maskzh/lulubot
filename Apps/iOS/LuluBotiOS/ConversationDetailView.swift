@@ -84,6 +84,14 @@ struct ConversationDetailView: View {
                         LabeledContent(subagent.name, value: subagent.status.state.title)
                             .swipeActions {
                                 Button(L("停止", "Stop"), role: .destructive) { session.perform(.stopSubagent(name: subagent.name)) }
+                                Button(L("用 Rex 打开", "Open in Rex"), systemImage: "apple.terminal.on.rectangle") {
+                                    session.openInRex(bot, subagentName: subagent.name)
+                                }
+                            }
+                            .contextMenu {
+                                Button(L("用 Rex 打开", "Open in Rex"), systemImage: "apple.terminal.on.rectangle") {
+                                    session.openInRex(bot, subagentName: subagent.name)
+                                }
                             }
                     }
                 }

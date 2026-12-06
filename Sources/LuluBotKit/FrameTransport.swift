@@ -5,41 +5,69 @@ import NIOFoundationCompat
 import NIOHTTP1
 import NIOPosix
 import NIOWebSocket
+#if canImport(Network)
+import Network
+import NIOTransportServices
+#endif
 
-/// server 地址：unix socket 或 WebSocket
+/// server 地址：unix socket、WebSocket 或加密 WebSocket
 public enum EngineEndpoint: Codable, Equatable, Sendable {
     case unix(path: String)
     case webSocket(host: String, port: Int)
+    /// 加密 WebSocket（wss://），如 tailnet 节点的 `*.ts.net` 地址；仅 Apple 平台支持
+    case secureWebSocket(host: String, port: Int)
 
     /// WebSocket 握手路径
     public static let webSocketPath = "/v1"
+    /// 加密连接的默认端口
+    public static let secureDefaultPort = 443
+    /// 不写端口时默认走加密连接的域名后缀（tailnet 节点的 MagicDNS 名）
+    static let secureHostSuffix = ".ts.net"
     /// 单帧上限
     package static let maxFrameSize = 64 << 20
 
     /// 是否远程连接
     public var isRemote: Bool {
-        if case .webSocket = self { return true }
-        return false
+        switch self {
+        case .webSocket, .secureWebSocket: return true
+        case .unix: return false
+        }
     }
 
-    /// 解析 `host:port`
+    /// 解析 `host:port`：`https://` / `wss://` 前缀或不带端口的 `*.ts.net` 域名走加密连接（默认 443），其余走明文（默认 defaultPort）
     public static func webSocket(parsing text: String, defaultPort: Int) -> EngineEndpoint? {
         var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let range = rest.range(of: "://") { rest = String(rest[range.upperBound...]) }
-        if let slash = rest.firstIndex(of: "/") { rest = String(rest[..<slash]) }
-        guard !rest.isEmpty else { return nil }
-        if rest.hasPrefix("[") {
-            // IPv6：[addr]:port
-            guard let close = rest.firstIndex(of: "]") else { return nil }
-            let host = String(rest[rest.index(after: rest.startIndex)..<close])
-            let portText = rest[rest.index(after: close)...].drop { $0 == ":" }
-            return .webSocket(host: host, port: Int(portText) ?? defaultPort)
+        var scheme: String?
+        if let range = rest.range(of: "://") {
+            scheme = rest[..<range.lowerBound].lowercased()
+            rest = String(rest[range.upperBound...])
         }
-        let parts = rest.split(separator: ":", maxSplits: 1).map(String.init)
+        if let slash = rest.firstIndex(of: "/") { rest = String(rest[..<slash]) }
+        guard let (host, port) = hostAndPort(rest) else { return nil }
+        if let port { guard (1...65535).contains(port) else { return nil } }
+        let isSecure = scheme == "https" || scheme == "wss"
+            || (scheme == nil && port == nil && host.lowercased().hasSuffix(secureHostSuffix))
+        return isSecure
+            ? .secureWebSocket(host: host, port: port ?? secureDefaultPort)
+            : .webSocket(host: host, port: port ?? defaultPort)
+    }
+
+    /// 拆出主机与显式端口（IPv6 写作 `[addr]:port`）；端口写了但不是数字时返回 nil
+    private static func hostAndPort(_ text: String) -> (String, Int?)? {
+        guard !text.isEmpty else { return nil }
+        if text.hasPrefix("[") {
+            guard let close = text.firstIndex(of: "]") else { return nil }
+            let host = String(text[text.index(after: text.startIndex)..<close])
+            let portText = text[text.index(after: close)...].drop { $0 == ":" }
+            if portText.isEmpty { return (host, nil) }
+            guard let port = Int(portText) else { return nil }
+            return (host, port)
+        }
+        let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
         guard let host = parts.first, !host.isEmpty else { return nil }
-        let port = parts.count > 1 ? Int(parts[1]) : defaultPort
-        guard let port, (1...65535).contains(port) else { return nil }
-        return .webSocket(host: host, port: port)
+        guard parts.count > 1 else { return (host, nil) }
+        guard let port = Int(parts[1]) else { return nil }
+        return (host, port)
     }
 }
 
@@ -49,6 +77,8 @@ public final class FrameConnection {
     private let channel: Channel
     /// 是否 WebSocket 连接
     public nonisolated let isRemote: Bool
+    /// 对端地址（日志用）
+    public nonisolated let peer: String
     private var onFrame: ((Data) -> Void)?
     private var onClose: (() -> Void)?
     /// `start` 之前到达的帧
@@ -59,6 +89,7 @@ public final class FrameConnection {
     package nonisolated init(channel: Channel, isRemote: Bool) {
         self.channel = channel
         self.isRemote = isRemote
+        self.peer = channel.remoteAddress.map { "\($0.ipAddress ?? "?"):\($0.port ?? 0)" } ?? "?"
     }
 
     /// 开始接收
@@ -110,10 +141,12 @@ public final class FrameConnection {
 
     public enum ConnectError: LocalizedError {
         case upgradeRejected
+        case secureUnsupported
 
         public var errorDescription: String? {
             switch self {
             case .upgradeRejected: return L("对方不是 lulubot-server 或拒绝了连接", "The peer is not a lulubot-server or refused the connection")
+            case .secureUnsupported: return L("当前平台不支持加密连接（wss://）", "Secure connections (wss://) are not supported on this platform")
             }
         }
     }
@@ -133,36 +166,64 @@ public final class FrameConnection {
         case .webSocket(let host, let port):
             let promise = group.next().makePromise(of: FrameConnection.self)
             let bootstrap = ClientBootstrap(group: group).channelInitializer { channel in
-                let requester = WebSocketUpgradeRequester(host: host, port: port, promise: promise)
-                let upgrader = NIOWebSocketClientUpgrader(
-                    requestKey: FrameHandlers.webSocketKey(),
-                    maxFrameSize: EngineEndpoint.maxFrameSize,
-                    upgradePipelineHandler: { channel, _ in
-                        let connection = FrameConnection(channel: channel, isRemote: true)
-                        return channel.pipeline.addHandlers(FrameHandlers.webSocketFramed(connection, isClient: true)).map {
-                            promise.succeed(connection)
-                        }
-                    }
-                )
-                // 升级完成，移除请求处理器
-                let config: NIOHTTPClientUpgradeConfiguration = (upgraders: [upgrader], completionHandler: { _ in
-                    channel.pipeline.removeHandler(requester, promise: nil)
-                })
-                return channel.pipeline.addHTTPClientHandlers(withClientUpgrade: config).flatMap {
-                    channel.pipeline.addHandler(requester)
+                upgradeToWebSocket(channel, host: host, port: port, promise: promise)
+            }
+            return try await finishUpgrade(promise) { try await bootstrap.connect(host: host, port: port).get() }
+        case .secureWebSocket(let host, let port):
+            #if canImport(Network)
+            let tlsGroup = NIOTSEventLoopGroup.singleton
+            let promise = tlsGroup.next().makePromise(of: FrameConnection.self)
+            // 证书按系统信任校验（tailnet 节点的 *.ts.net 证书由 Let's Encrypt 签发）
+            let bootstrap = NIOTSConnectionBootstrap(group: tlsGroup)
+                .tlsOptions(NWProtocolTLS.Options())
+                .channelInitializer { channel in
+                    upgradeToWebSocket(channel, host: host, port: port, promise: promise)
+                }
+            return try await finishUpgrade(promise) { try await bootstrap.connect(host: host, port: port).get() }
+            #else
+            throw ConnectError.secureUnsupported
+            #endif
+        }
+    }
+
+    /// 在 HTTP 连接上发起 WebSocket 升级，升级成功后换成帧管道并兑现 promise
+    private nonisolated static func upgradeToWebSocket(
+        _ channel: Channel, host: String, port: Int, promise: EventLoopPromise<FrameConnection>
+    ) -> EventLoopFuture<Void> {
+        let requester = WebSocketUpgradeRequester(host: host, port: port, promise: promise)
+        let upgrader = NIOWebSocketClientUpgrader(
+            requestKey: FrameHandlers.webSocketKey(),
+            maxFrameSize: EngineEndpoint.maxFrameSize,
+            upgradePipelineHandler: { channel, _ in
+                let connection = FrameConnection(channel: channel, isRemote: true)
+                return channel.pipeline.addHandlers(FrameHandlers.webSocketFramed(connection, isClient: true)).map {
+                    promise.succeed(connection)
                 }
             }
-            let channel: Channel
-            do {
-                channel = try await bootstrap.connect(host: host, port: port).get()
-            } catch {
-                // 连不上（如 server 未启动）也要了结握手结果，否则 NIO 视为泄漏
-                promise.fail(error)
-                throw error
-            }
-            channel.closeFuture.whenComplete { _ in promise.fail(ConnectError.upgradeRejected) }
-            return try await promise.futureResult.get()
+        )
+        // 升级完成，移除请求处理器
+        let config: NIOHTTPClientUpgradeConfiguration = (upgraders: [upgrader], completionHandler: { _ in
+            channel.pipeline.removeHandler(requester, promise: nil)
+        })
+        return channel.pipeline.addHTTPClientHandlers(withClientUpgrade: config).flatMap {
+            channel.pipeline.addHandler(requester)
         }
+    }
+
+    /// 建连并等待升级结果
+    private nonisolated static func finishUpgrade(
+        _ promise: EventLoopPromise<FrameConnection>, connect: () async throws -> Channel
+    ) async throws -> FrameConnection {
+        let channel: Channel
+        do {
+            channel = try await connect()
+        } catch {
+            // 连不上（如 server 未启动）也要了结握手结果，否则 NIO 视为泄漏
+            promise.fail(error)
+            throw error
+        }
+        channel.closeFuture.whenComplete { _ in promise.fail(ConnectError.upgradeRejected) }
+        return try await promise.futureResult.get()
     }
 }
 

@@ -23,6 +23,8 @@ struct LuluBotiOSApp: App {
             switch phase {
             case .background:
                 wasInBackground = true
+                // 会话名称、头像可能有变，更新给分享与控制中心
+                if let mirror = state.mirror, mirror.hasLoadedSnapshot { ConversationShortcuts.save(mirror) }
             case .active where wasInBackground:
                 // 挂起期间系统可能已断开连接，回到前台直接换新连接
                 wasInBackground = false

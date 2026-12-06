@@ -9,9 +9,6 @@ import Observation
 @MainActor
 @Observable
 final class MobileState {
-    /// 服务器地址的 UserDefaults 键
-    private static let addressDefaultsKey = "serverAddress"
-
     private(set) var address: String
     private(set) var session: EngineSession?
     /// 各会话的对话模型（与 Mac 共用，换 server 重连时保留）
@@ -20,7 +17,7 @@ final class MobileState {
     var mirror: EngineMirror? { session?.mirror }
 
     init() {
-        address = UserDefaults.standard.string(forKey: Self.addressDefaultsKey) ?? ""
+        address = SharedStore.serverAddress
         connect()
     }
 
@@ -34,7 +31,8 @@ final class MobileState {
     func updateAddress(_ next: String) -> Bool {
         let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.endpoint(for: trimmed) != nil else { return false }
-        UserDefaults.standard.set(trimmed, forKey: Self.addressDefaultsKey)
+        // 存进共享存储，分享扩展也用它连 server
+        SharedStore.serverAddress = trimmed
         address = trimmed
         connect()
         return true

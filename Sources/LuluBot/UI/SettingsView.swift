@@ -8,6 +8,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case general
     case agents
     case capabilities
+    case server
 
     var id: String { rawValue }
 
@@ -16,6 +17,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return L("通用", "General")
         case .agents: return L("外部 Agent", "Agents")
         case .capabilities: return L("能力", "Capabilities")
+        case .server: return L("服务", "Server")
         }
     }
 
@@ -24,6 +26,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "gearshape"
         case .agents: return "terminal"
         case .capabilities: return "at"
+        case .server: return "network"
         }
     }
 
@@ -32,6 +35,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "gearshape.fill"
         case .agents: return "terminal.fill"
         case .capabilities: return "at"
+        case .server: return "network"
         }
     }
 }
@@ -59,6 +63,9 @@ struct SettingsView: View {
                 ExternalAgentsForm(state: state)
             case .capabilities:
                 capabilitiesForm
+            case .server:
+                Form { RuntimeServerSection(state: state) }
+                    .formStyle(.grouped)
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
@@ -179,8 +186,6 @@ struct SettingsView: View {
             } footer: {
                 Text(L("若系统设置中已开启仍显示未授权，点按「重置」后重新开启。", "If already enabled in System Settings but still shown as ungranted, click Reset and re-enable."))
             }
-
-            RuntimeServerSection(state: state)
         }
         .formStyle(.grouped)
     }
@@ -278,7 +283,7 @@ struct SettingsView: View {
     }
 }
 
-/// 运行时与后台服务
+/// 服务页：运行时、后台服务与远程访问
 private struct RuntimeServerSection: View {
     @Bindable var state: AppState
     @State private var address = RemoteServerSettings.address ?? ""
@@ -297,23 +302,15 @@ private struct RuntimeServerSection: View {
                     Text(statusText)
                         .foregroundStyle(state.remoteConnected == false ? .red : .secondary)
                 }
-            } else {
-                Toggle(L("远程访问", "Remote Access"), isOn: Binding(
-                    get: { state.featureSettings.enableRemoteAccess },
-                    set: { isOn in
-                        var updated = state.featureSettings
-                        updated.enableRemoteAccess = isOn
-                        state.updateFeatureSettings(updated)
-                    }
-                ))
             }
         } header: {
             Text(L("运行时", "Runtime"))
         } footer: {
-            Text(L(
-                "后台服务：留空使用本机，或填写远程 地址:端口。远程访问：打开后手机可经 Tailscale 连接本机（端口 \(EngineProtocol.defaultPort)），不鉴权，只监听本机与 Tailscale 地址。",
-                "Server: leave empty for this Mac, or enter a remote host:port. Remote Access: lets your phone connect to this Mac over Tailscale (port \(EngineProtocol.defaultPort)). There is no authentication; it only listens on this Mac and its Tailscale address."
-            ))
+            Text(L("留空使用本机，或填写远程 地址:端口。", "Leave empty for this Mac, or enter a remote host:port."))
+        }
+        // 连远程 server 时本机不提供远程访问
+        if !state.isRemote {
+            RemoteAccessSections(state: state)
         }
     }
 

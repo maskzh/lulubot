@@ -149,6 +149,16 @@ struct ChatView: View {
                 }
                 .buttonStyle(.plain)
             }
+            // 群聊没有终端会话，只给单聊
+            if let bot = target.bot {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button(L("用 Rex 打开", "Open in Rex"), systemImage: "apple.terminal.on.rectangle") { session.openInRex(bot) }
+                    } label: {
+                        Label(L("更多", "More"), systemImage: "ellipsis")
+                    }
+                }
+            }
         }
         .navigationDestination(isPresented: $isShowingDetail) {
             ConversationDetailView(session: session, conversationId: conversationId)
@@ -461,6 +471,8 @@ struct ChatView: View {
     }
 
     private func send(to target: ChatTarget) {
+        // 登记到系统，分享面板顶部会推荐这个会话
+        ConversationShortcuts.donate(target, mirror: mirror)
         Task { await session.submitDraft(to: target) }
     }
 }
