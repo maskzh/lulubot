@@ -21,15 +21,29 @@ struct BotRail: View {
 
     /// 头像直径（配合 99pt 侧栏，含 4pt 描边外径 58pt，左右各留 20.5pt 与红绿灯 20pt 边距对齐）
     static var avatarSize: CGFloat { WindowLayout.railAvatarSize }
+    /// 置顶会话与其余会话之间分隔线的宽度
+    private static let pinnedDividerWidth: CGFloat = 28
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 正在拖动排序的会话
     @State private var draggingId: String?
+
+    /// 开头连续置顶之后的第一个会话（分隔线画在它前面）
+    private var firstUnpinnedId: String? {
+        state.railTargets.first { !state.isPinned($0) }?.id
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: DS.Spacing.lg) {
-                    ForEach(state.railTargets) { railItem($0) }
+                    ForEach(state.railTargets) { target in
+                        // 开头连续置顶的会话之后画一条分隔线
+                        if target.id == firstUnpinnedId, target.id != state.railTargets.first?.id {
+                            Divider()
+                                .frame(width: Self.pinnedDividerWidth)
+                        }
+                        railItem(target)
+                    }
 
                     GlassEffectContainer {
                         Button(action: onToggleNewBotMenu) {
