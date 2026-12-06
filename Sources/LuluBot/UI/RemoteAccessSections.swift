@@ -4,7 +4,7 @@ import LuluBotDesign
 import LuluBotKit
 import SwiftUI
 
-/// 服务页的远程访问：独立 Tailscale 节点（状态、连接详情、退出登录），信息结构参照 Rex；机器名固定为「电脑名-lulubot」，tag 等由用户在 Tailscale 后台调整
+/// 服务页的远程访问：独立 Tailscale 节点（状态、连接详情、退出登录，同在一个分组），信息结构参照 Rex；机器名固定为「电脑名-lulubot」，tag 等由用户在 Tailscale 后台调整
 struct RemoteAccessSections: View {
     @Bindable var state: AppState
     @State private var status: TailnetStatus = .starting
@@ -22,15 +22,16 @@ struct RemoteAccessSections: View {
                         Task { _ = try? await state.session.request(.tailnetLogout) }
                     }
                 } message: {
-                    Text(L("节点会从 tailnet 移除，需重新登录后手机才能连接。", "The node leaves your tailnet; sign in again before your phone can connect."))
+                    Text(L("退出后手机将无法连接，需重新登录。", "Your phone can't connect until you sign in again."))
                 }
-            Toggle(isOn: Binding(get: { usesNode }, set: setRemoteAccess)) {
-                Text(L("使用独立 Tailscale 节点", "Use Own Tailscale Node"))
-                Text(L("Lulu Bot 以自己的设备加入 tailnet，手机填域名即经 HTTPS 连接；谁能访问由 tailnet ACL 决定。",
-                       "Lulu Bot joins your tailnet as its own device; your phone connects over HTTPS by its domain, and your tailnet ACL decides who can connect."))
+            if usesNode, case .running(let info) = status {
+                TailnetConnectionRows(info: info)
             }
         } header: {
             Text("Tailscale")
+        } footer: {
+            Text(L("手机通过 Tailscale 连接这台 Mac，访问权限由 tailnet ACL 控制。",
+                   "Your phone connects to this Mac over Tailscale. Access is set by your tailnet ACL."))
         }
         .task(id: usesNode) {
             guard usesNode else { return }
@@ -40,13 +41,6 @@ struct RemoteAccessSections: View {
             }
         }
 
-        if usesNode {
-            if case .running(let info) = status {
-                Section(L("连接", "Connection")) {
-                    TailnetConnectionRows(info: info)
-                }
-            }
-        }
     }
 
     /// 节点卡片：图标、状态标题与域名（或登录 / 出错信息）
@@ -72,14 +66,8 @@ struct RemoteAccessSections: View {
                 Button(L("登录", "Sign In")) {
                     if let url = URL(string: authURL) { NSWorkspace.shared.open(url) }
                 }
-            case .running(let info):
-                Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(info.dnsName, forType: .string)
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                Button(L("退出登录…", "Sign Out…")) { confirmsLogout = true }
+            case .running:
+                Button(L("退出登录", "Sign Out")) { confirmsLogout = true }
             default:
                 EmptyView()
             }
@@ -94,10 +82,4 @@ struct RemoteAccessSections: View {
     private var cardTitle: String { usesNode ? status.title : L("未使用独立节点", "Own Node Off") }
 
     private var cardSubtitle: String? { usesNode ? status.subtitle : nil }
-
-    private func setRemoteAccess(_ enabled: Bool) {
-        var updated = settings
-        updated.enableRemoteAccess = enabled
-        state.updateFeatureSettings(updated)
-    }
 }

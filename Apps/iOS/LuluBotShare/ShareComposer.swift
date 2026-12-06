@@ -1,20 +1,15 @@
 import Foundation
 import Intents
-import LuluBotClient
 import LuluBotCore
 import LuluBotKit
 import Observation
+import UIKit
 import UniformTypeIdentifiers
 
-/// 分享扩展的状态：读取分享进来的文字与文件，连上 server 后走与 App 相同的 `sendDraft` 发出
+/// 分享扩展的状态：读取分享进来的文字与文件，写入共享队列后立即拉起主 App 发出（分享扩展是独立进程，没有内置 Tailscale 节点）
 @MainActor
 @Observable
 final class ShareComposer {
-    /// 等待连上 server 并拿到快照的最长时间
-    private static let connectTimeout: Duration = .seconds(15)
-    /// 检查快照是否到达的间隔
-    private static let pollInterval: Duration = .milliseconds(100)
-
     let conversations = SharedStore.conversations()
     var selectedId: String?
     var text = ""
@@ -23,9 +18,12 @@ final class ShareComposer {
     private(set) var isSending = false
     var errorMessage: String?
     @ObservationIgnored private let context: NSExtensionContext?
+    /// 拉起主 App 的回调（由 ShareViewController 通过 responder 链调用 UIApplication.open）
+    @ObservationIgnored private let openHostApp: (URL) -> Void
 
-    init(context: NSExtensionContext?) {
+    init(context: NSExtensionContext?, openHostApp: @escaping (URL) -> Void = { _ in }) {
         self.context = context
+        self.openHostApp = openHostApp
         // 从分享面板顶部的推荐会话进来时，系统带上登记时的会话 ID
         selectedId = (context?.intent as? INSendMessageIntent)?.conversationIdentifier
     }
@@ -54,41 +52,53 @@ final class ShareComposer {
 
     func send() async {
         guard let selected else { return }
-        guard let endpoint = EngineEndpoint.webSocket(parsing: SharedStore.serverAddress, defaultPort: EngineProtocol.defaultPort) else {
+        guard EngineEndpoint.webSocket(parsing: SharedStore.serverAddress, defaultPort: EngineProtocol.defaultPort) != nil else {
             errorMessage = L("请先在 \(L10n.appName) 里设置服务器", "Set up the server in \(L10n.appName) first")
             return
         }
         isSending = true
         defer { isSending = false }
-        let session = EngineSession(client: EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile))
-        session.start()
-        defer { session.client.stop() }
-        let deadline = ContinuousClock.now.advanced(by: Self.connectTimeout)
-        while !session.mirror.hasLoadedSnapshot {
-            if let reason = session.remoteRejection {
-                errorMessage = L("无法连接：\(reason)", "Can't connect: \(reason)")
+
+        var packed: [PendingShareAttachment] = []
+        for item in attachments {
+            guard let attachment = Self.packAttachment(item) else {
+                errorMessage = L("「\(item.displayName)」体积过大，请直接在 \(L10n.appName) 内添加发送", "\"\(item.displayName)\" is too large to share here. Attach it directly in \(L10n.appName).")
                 return
             }
-            guard ContinuousClock.now < deadline else {
-                errorMessage = L("连不上服务器", "Can't reach the server")
-                return
-            }
-            try? await Task.sleep(for: Self.pollInterval)
+            packed.append(attachment)
         }
-        guard let target = session.mirror.target(for: selected.id) else {
-            errorMessage = L("「\(selected.name)」已被删除", "\(selected.name) has been deleted")
+
+        let pending = PendingShare(
+            id: UUID().uuidString,
+            conversationId: selected.id,
+            text: text,
+            attachments: packed
+        )
+        guard SharedStore.enqueuePendingShare(pending) else {
+            errorMessage = L("无法暂存分享内容，请直接在 \(L10n.appName) 内发送", "Could not queue shared content. Send it directly in \(L10n.appName).")
             return
         }
-        session.drafts.setEditableText(text, for: target.id)
-        for item in attachments { session.drafts.addAttachment(item, for: target.id) }
-        do {
-            try await session.sendDraft(to: target)
-        } catch {
-            errorMessage = L("发送失败：\(error.localizedDescription)", "Failed to send: \(error.localizedDescription)")
-            return
+        await MessageDonation.donateAndWait(selected)
+        if let url = PendingShareConfig.openURL(for: selected.id) {
+            openHostApp(url)
         }
-        MessageDonation.donate(selected)
         context?.completeRequest(returningItems: nil)
+    }
+
+    /// 把临时附件读入内存供共享钥匙串传递；超限图片自动压缩为 JPEG，仍超限则返回 nil
+    private static func packAttachment(_ item: ContextAttachment) -> PendingShareAttachment? {
+        let url = URL(fileURLWithPath: item.pathOrURL)
+        guard let raw = try? Data(contentsOf: url) else { return nil }
+        if raw.count <= PendingShareConfig.maxAttachmentBytes {
+            return PendingShareAttachment(kindRawValue: item.kind.rawValue, displayName: item.displayName, data: raw)
+        }
+        if item.kind == .image, let image = UIImage(data: raw),
+           let compressed = image.jpegData(compressionQuality: PendingShareConfig.imageCompressionQuality),
+           compressed.count <= PendingShareConfig.maxAttachmentBytes {
+            let base = url.deletingPathExtension().lastPathComponent
+            return PendingShareAttachment(kindRawValue: ContextAttachment.Kind.image.rawValue, displayName: "\(base).jpg", data: compressed)
+        }
+        return nil
     }
 
     func cancel() {

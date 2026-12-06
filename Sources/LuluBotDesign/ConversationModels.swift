@@ -17,6 +17,7 @@ public final class ConversationModels {
         self.mirror = mirror
         self.chatFontSize = chatFontSize
         self.showsReplyActions = showsReplyActions
+        prewarm(mirror.railIds)
     }
 
     public func model(for conversationId: String) -> BotConversationModel {
@@ -30,15 +31,30 @@ public final class ConversationModels {
         return model
     }
 
-    /// 镜像变化后同步到已打开过的会话（每个模型只在自己的数据变化时重算）
+    /// 提前建好各会话的模型与卡片控制器：第一次进入会话时已是正式内容，初次定位到底部才准（同再次进入）
+    public func prewarm(_ conversationIds: [String]) {
+        for id in conversationIds { _ = model(for: id) }
+        let surfaces = conversationIds.flatMap { mirror.surfaces(for: $0) }
+        A2UISurfaceControllerCache.prewarm(surfaces)
+    }
+
+    /// 镜像变化后同步到各会话（自动为新会话预编译，每个模型只在自己的数据变化时重算）
     public func apply(_ event: EngineEvent) {
         switch event {
+        case .bots, .groups:
+            prewarm(mirror.railIds)
         case .tasks:
+            prewarm(mirror.railIds)
             for (id, model) in models { model.update(tasks: mirror.tasks(for: id)) }
+        case .tasksChanged(let delta):
+            // 有删除时不知道原属哪个会话，全部刷新；否则只刷新改动涉及的会话
+            let affected = delta.removedIds.isEmpty ? Set(delta.upserted.map(\.conversationId)) : Set(models.keys)
+            for id in affected { models[id]?.update(tasks: mirror.tasks(for: id)) }
         case .taskSteps(let updated):
             models[updated.conversationId]?.update(tasks: mirror.tasks(for: updated.conversationId))
         case .surfaces:
             for (id, model) in models { model.update(surfaces: mirror.surfaces(for: id)) }
+            A2UISurfaceControllerCache.prewarm(mirror.railIds.flatMap { mirror.surfaces(for: $0) })
         default:
             break
         }

@@ -202,16 +202,9 @@ final class AppState {
         conversationModels.model(for: botId)
     }
 
-    var isHerdrAvailable: Bool { runtime.isAvailable() }
-
     func agent(for bot: Bot) -> ExternalAgent? { mirror.agent(for: bot) }
     func agent(for id: String) -> ExternalAgent? { mirror.agent(for: id) }
     var activeTaskCount: Int { mirror.activeTaskCount }
-
-    var bundledHerdrCoreVersion: String? {
-        let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Herdr Core.app/Contents/Info.plist")
-        return (NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"]) as? String
-    }
 
 
     // MARK: - 初始化与引擎事件镜像
@@ -220,7 +213,8 @@ final class AppState {
         client: EngineClient? = nil,
         captureService: ContextCaptureService = ContextCaptureService()
     ) {
-        session = EngineSession(client: client ?? Self.makeClient())
+        // 只有正式连接本机 server 时用本地缓存（注入客户端的场景不读写缓存）
+        session = EngineSession(client: client ?? Self.makeClient(), cache: client == nil ? .standard : nil)
         conversationModels = ConversationModels(mirror: session.mirror, chatFontSize: session.mirror.featureSettings.chatFontSize, showsReplyActions: true)
         self.captureService = captureService
         selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
@@ -252,16 +246,9 @@ final class AppState {
         session.start()
     }
 
-    /// 按设置创建客户端
+    /// 连本机 server（连接远程 server 暂不开放）
     private static func makeClient() -> EngineClient {
-        guard let endpoint = RemoteServerSettings.endpoint else { return EngineClient() }
-        return EngineClient(endpoint: endpoint, kind: .app)
-    }
-
-    /// 切换 server，nil 为本机
-    func switchServer(address: String?) {
-        RemoteServerSettings.address = address
-        session.replaceClient(Self.makeClient())
+        EngineClient()
     }
 
     /// 发出不需要结果的操作，失败时提示（与 iOS 共用 `EngineSession.perform`）
@@ -278,6 +265,12 @@ final class AppState {
             notifications.clearNotifications(for: botId)
             return
         case .toast:
+            return
+        case .featureSettings(let next) where !isRemote && !next.enableRemoteAccess:
+            // 本机 server 的独立 Tailscale 节点一律开启（设置里不开放开关），只要登录就能被手机连
+            var enabled = next
+            enabled.enableRemoteAccess = true
+            updateFeatureSettings(enabled)
             return
         default:
             break

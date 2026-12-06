@@ -595,12 +595,13 @@ public final class BotStore: @unchecked Sendable {
 
     /// 在文件锁内读取最新卡片并原地修改，返回更新后的卡片
     @discardableResult
-    public func updateSurface(id: String, _ mutate: (inout BotSurface) -> Void) throws -> BotSurface? {
+    /// touch 为 false 时不刷新 updatedAt（只改 IM 附加信息，客户端不应显示「已更新」）
+    public func updateSurface(id: String, touch: Bool = true, _ mutate: (inout BotSurface) -> Void) throws -> BotSurface? {
         try withLock {
             var surfaces = loadSurfaces()
             guard let index = surfaces.firstIndex(where: { $0.id == id }) else { return nil }
             mutate(&surfaces[index])
-            surfaces[index].updatedAt = Date()
+            if touch { surfaces[index].updatedAt = Date() }
             try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL)
             return surfaces[index]
         }

@@ -204,6 +204,11 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     /// 是否为 Bot 主动推送消息（由单一持久化字段 label 是否非 nil 判定）
     public var isProactive: Bool { label != nil }
 
+    /// 用户本人发的消息（不是 Bot 之间转来、IM 渠道发来、主动推送 / 定时任务，也不是群聊分给成员的子任务）
+    public var isUserMessage: Bool {
+        senderBotId == nil && fromBotId == nil && imSource == nil && !isProactive && !isGroupMemberTask
+    }
+
     /// 聊天气泡中展示的用户消息
     public var userFacingPrompt: String {
         displayPrompt ?? prompt

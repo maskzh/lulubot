@@ -64,7 +64,7 @@ struct SettingsView: View {
             case .capabilities:
                 capabilitiesForm
             case .server:
-                Form { RuntimeServerSection(state: state) }
+                Form { RemoteAccessSections(state: state) }
                     .formStyle(.grouped)
             }
         }
@@ -280,58 +280,6 @@ struct SettingsView: View {
             }
         }
         .disabled(!status.isAvailable)
-    }
-}
-
-/// 服务页：运行时、后台服务与远程访问
-private struct RuntimeServerSection: View {
-    @Bindable var state: AppState
-    @State private var address = RemoteServerSettings.address ?? ""
-
-    var body: some View {
-        Section {
-            LabeledContent(
-                "herdr-core",
-                value: state.bundledHerdrCoreVersion.map { L("内置 v\($0)", "Bundled v\($0)") }
-                    ?? (state.isHerdrAvailable ? L("本机安装", "Installed") : L("本地单次执行", "Local"))
-            )
-            TextField(L("后台服务", "Server"), text: $address, prompt: Text(L("本机", "This Mac")))
-                .onSubmit(apply)
-            if state.isRemote {
-                LabeledContent(L("状态", "Status")) {
-                    Text(statusText)
-                        .foregroundStyle(state.remoteConnected == false ? .red : .secondary)
-                }
-            }
-        } header: {
-            Text(L("运行时", "Runtime"))
-        } footer: {
-            Text(L("留空使用本机，或填写远程 地址:端口。", "Leave empty for this Mac, or enter a remote host:port."))
-        }
-        // 连远程 server 时本机不提供远程访问
-        if !state.isRemote {
-            RemoteAccessSections(state: state)
-        }
-    }
-
-    /// 留空回本机，无效地址忽略
-    private func apply() {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            if state.isRemote { state.switchServer(address: nil) }
-            return
-        }
-        guard EngineEndpoint.webSocket(parsing: trimmed, defaultPort: EngineProtocol.defaultPort) != nil else { return }
-        state.switchServer(address: trimmed)
-    }
-
-    private var statusText: String {
-        if let reason = state.remoteRejection { return L("被拒绝：\(reason)", "Refused: \(reason)") }
-        switch state.remoteConnected {
-        case true?: return L("已连接", "Connected")
-        case false?: return L("连接已断开，正在重连", "Disconnected, reconnecting")
-        case nil: return L("正在连接", "Connecting")
-        }
     }
 }
 

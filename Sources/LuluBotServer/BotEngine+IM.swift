@@ -116,6 +116,18 @@ extension BotEngine {
         guard let source = task.imSource,
               let replyText = task.reply?.text,
               !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // 回复引用了已发到该会话的卡片：结论并进卡片原地更新，飞书里只留一条消息
+        if let card = BotSurface.imReplyCard(for: task, in: store.loadSurfaces()),
+           let merged = try? store.updateSurface(id: card.id, touch: false, { $0.imReplyText = replyText }) {
+            // 已发出的卡片直接 PATCH；还没发出的由卡片同步带着结论一起发
+            if let messageId = merged.imMessageId, !messageId.isEmpty, let cardSource = merged.imSource {
+                patchSurfaceToIM(merged, source: cardSource, messageId: messageId)
+            }
+            reloadSurfacesFromStore()
+            let manager = imManager
+            Task { await manager.finishReply(botId: task.botId, source: source) }
+            return
+        }
         let manager = imManager
         Task { [weak self] in
             do {
@@ -182,10 +194,11 @@ extension BotEngine {
                         self.syncedIMSurfaceUpdatedAt[surface.id] = updated.updatedAt
                         self.reloadSurfacesFromStore()
                         // 若发送期间卡片内容或状态已变更，补发一次 PATCH
-                        if updated.updatedAt > snapshotUpdatedAt,
-                           updated.status != surface.status
-                            || updated.components != surface.components
-                            || updated.data != surface.data {
+                        if updated.updatedAt > snapshotUpdatedAt
+                            && (updated.status != surface.status
+                                || updated.components != surface.components
+                                || updated.data != surface.data)
+                            || updated.imReplyText != surface.imReplyText {
                             self.patchSurfaceToIM(updated, source: source, messageId: messageId)
                         }
                     }

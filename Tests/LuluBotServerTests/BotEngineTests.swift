@@ -43,7 +43,11 @@ struct BotEngineTests {
         }
         #expect(replied)
         let pushedCompleted = events.contains {
-            if case .tasks(let list) = $0 { list.contains { $0.id == task.id && $0.status == .completed } } else { false }
+            switch $0 {
+            case .tasks(let list): list.contains { $0.id == task.id && $0.status == .completed }
+            case .tasksChanged(let delta): delta.upserted.contains { $0.id == task.id && $0.status == .completed }
+            default: false
+            }
         }
         #expect(pushedCompleted)
     }

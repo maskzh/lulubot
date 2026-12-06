@@ -149,6 +149,8 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
     /// 标准 A2UI 数据模型（可选）
     public var data: [String: A2UIValue]?
     public var lastAction: SurfaceActionRecord?
+    /// 引用本卡片的任务回复结论：只用于 IM，飞书把它并进卡片顶部，不再单独发一条文字
+    public var imReplyText: String?
     public let createdAt: Date
     public var updatedAt: Date
 
@@ -164,6 +166,7 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
         components: [[String: A2UIValue]],
         data: [String: A2UIValue]? = nil,
         lastAction: SurfaceActionRecord? = nil,
+        imReplyText: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -178,6 +181,7 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
         self.components = components
         self.data = data
         self.lastAction = lastAction
+        self.imReplyText = imReplyText
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -197,6 +201,7 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
             components: try c.decodeIfPresent([[String: A2UIValue]].self, forKey: .components) ?? [],
             data: try c.decodeIfPresent([String: A2UIValue].self, forKey: .data),
             lastAction: try c.decodeIfPresent(SurfaceActionRecord.self, forKey: .lastAction),
+            imReplyText: try c.decodeIfPresent(String.self, forKey: .imReplyText),
             createdAt: createdAt,
             updatedAt: try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
         )
@@ -249,6 +254,14 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
             }
         }
         return components.map { $0.mapValues(normalize) }
+    }
+
+    /// 任务回复要并进的 IM 卡片：回复引用的、发往同一 IM 会话的最后一张；没有时为 nil（回复单独发）
+    public static func imReplyCard(for task: DispatchTask, in surfaces: [BotSurface]) -> BotSurface? {
+        guard let source = task.imSource, let ids = task.reply?.surfaceIds else { return nil }
+        return ids.reversed().lazy
+            .compactMap { id in surfaces.first { $0.id == id } }
+            .first { $0.imSource?.channelId == source.channelId && $0.imSource?.chatId == source.chatId }
     }
 
     /// 给漏标 `"@catalogId"` 的扩展组件（Table / Chart）补上扩展组件库标识（不补时校验只会报「基础库里没有该组件」，Bot 难以自行改对）

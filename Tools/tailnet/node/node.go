@@ -4,9 +4,11 @@ package node
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"tailscale.com/client/local"
@@ -111,4 +113,39 @@ func ServeLoopback(dial Dialer, target string, useTLS bool) (net.Listener, error
 		}
 	}()
 	return ln, nil
+}
+
+// LoopbackProxies 按「目标 + 是否 TLS」复用回环转发口；iOS 锁屏挂起后系统会让监听失效，回到前台时 Reset 全部关掉，下次按需重开
+type LoopbackProxies struct {
+	mu        sync.Mutex
+	listeners map[string]net.Listener
+}
+
+// Port 返回到 target 的转发口端口，没有时新开一个
+func (p *LoopbackProxies) Port(dial Dialer, target string, useTLS bool) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := fmt.Sprintf("%s:%t", target, useTLS)
+	if ln, ok := p.listeners[key]; ok {
+		return ln.Addr().(*net.TCPAddr).Port, nil
+	}
+	ln, err := ServeLoopback(dial, target, useTLS)
+	if err != nil {
+		return 0, err
+	}
+	if p.listeners == nil {
+		p.listeners = map[string]net.Listener{}
+	}
+	p.listeners[key] = ln
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+// Reset 关闭全部转发口
+func (p *LoopbackProxies) Reset() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key, ln := range p.listeners {
+		ln.Close()
+		delete(p.listeners, key)
+	}
 }

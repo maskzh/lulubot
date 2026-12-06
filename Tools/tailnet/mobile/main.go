@@ -29,7 +29,7 @@ var (
 	hostname string
 	status   = map[string]any{"state": "disabled"}
 	// proxies 按「目标:是否 TLS」复用回环转发口
-	proxies = map[string]net.Listener{}
+	proxies node.LoopbackProxies
 )
 
 func main() {}
@@ -107,19 +107,21 @@ func LuluTailnetProxy(host *C.char, port C.int, useTLS C.int) C.int {
 		return 0
 	}
 	target := net.JoinHostPort(C.GoString(host), fmt.Sprint(int(port)))
-	key := fmt.Sprintf("%s:%d", target, int(useTLS))
-	if ln, ok := proxies[key]; ok {
-		return C.int(ln.Addr().(*net.TCPAddr).Port)
-	}
-	ln, err := node.ServeLoopback(srv.Dial, target, useTLS != 0)
+	localPort, err := proxies.Port(srv.Dial, target, useTLS != 0)
 	if err != nil {
 		return 0
 	}
-	proxies[key] = ln
-	return C.int(ln.Addr().(*net.TCPAddr).Port)
+	return C.int(localPort)
 }
 
-// LuluTailnetPeers 返回 tailnet 里其他设备的 JSON 数组（name、dnsName、address、online），节点未运行时为空数组；调用方用 LuluTailnetFree 释放
+// LuluTailnetResetProxies 关闭全部回环转发口：锁屏挂起后系统会让监听失效，App 回到前台时调用，下次连接按需重开
+//
+//export LuluTailnetResetProxies
+func LuluTailnetResetProxies() {
+	proxies.Reset()
+}
+
+// LuluTailnetPeers 返回 tailnet 里其他设备的 JSON 数组（name、dnsName、address、online、os、direct、relay），节点未运行时为空数组；调用方用 LuluTailnetFree 释放
 //
 //export LuluTailnetPeers
 func LuluTailnetPeers() *C.char {
@@ -131,7 +133,11 @@ func LuluTailnetPeers() *C.char {
 		if lc, err := s.LocalClient(); err == nil {
 			if status, err := lc.Status(context.Background()); err == nil {
 				for _, peer := range status.Peer {
-					item := map[string]any{"name": peer.HostName, "dnsName": strings.TrimSuffix(peer.DNSName, "."), "online": peer.Online}
+					item := map[string]any{
+						"name": peer.HostName, "dnsName": strings.TrimSuffix(peer.DNSName, "."), "online": peer.Online,
+						// 系统、是否点对点直连、所在中继区域，供列表第二行展示
+						"os": peer.OS, "direct": peer.CurAddr != "", "relay": peer.Relay,
+					}
 					for _, ip := range peer.TailscaleIPs {
 						if ip.Is4() {
 							item["address"] = ip.String()
@@ -156,10 +162,7 @@ func startLocked() {
 }
 
 func stopLocked() {
-	for key, ln := range proxies {
-		ln.Close()
-		delete(proxies, key)
-	}
+	proxies.Reset()
 	if srv != nil {
 		srv.Close()
 		srv = nil

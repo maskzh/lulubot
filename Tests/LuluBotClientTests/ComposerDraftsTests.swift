@@ -59,4 +59,17 @@ struct ComposerDraftsTests {
         #expect(drafts.editableText(for: "g1").trimmingCharacters(in: .whitespaces) == "问一下")
         #expect(drafts.context(for: "g1").quotedMessages.count == 1)
     }
+
+    @Test("纯文本模式（iOS 胶囊另行展示）添加附件或引用时，输入框不额外追加空格")
+    func separateChipsModeDoesNotAppendSpaces() {
+        let drafts = ComposerDrafts(separatesInlineTokensWithSpace: false)
+        let item = ContextAttachment(kind: .image, displayName: "photo.jpg", pathOrURL: "/tmp/photo.jpg")
+        drafts.addAttachment(item, for: "b1")
+        #expect(drafts.editableText(for: "b1") == "")
+        drafts.quoteReply(taskId: "t1", text: "原回复", for: "b1")
+        #expect(drafts.editableText(for: "b1") == "")
+        drafts.setEditableText("看看这张图", for: "b1")
+        drafts.addAttachment(ContextAttachment(kind: .image, displayName: "photo2.jpg", pathOrURL: "/tmp/photo2.jpg"), for: "b1")
+        #expect(drafts.editableText(for: "b1") == "看看这张图")
+    }
 }

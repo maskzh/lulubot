@@ -1,5 +1,6 @@
 import Foundation
 import LuluBotCore
+import os
 
 /// lulubot-server 的客户端：连接、握手、发请求，断线自动重连。
 /// 连接 lulubot-server 的客户端；只有本机 App 客户端负责拉起 / 替换 server
@@ -60,6 +61,16 @@ public final class EngineClient {
     private var awaitingHello = false
     /// 远程 server 连续在握手应答前断开的次数
     private var handshakeDrops = 0
+    /// 本轮开始连接的时间，握手完成时记录耗时
+    private var connectStartedAt: ContinuousClock.Instant?
+    /// 握手耗时写系统日志，排查连接慢用（`log show --predicate 'category == "client"'`）
+    private let logger = Logger(subsystem: "com.maskzh.LuluBot", category: "client")
+    /// 进后台时主动断开了（不对外报断开，回前台 reconnect 后按宽限期处理）
+    private var isPaused = false
+    /// 主动重连的宽限期截止时间：之前连不上不报断开（网络、tailnet 刚恢复），过了仍连不上才报
+    private var quietReconnectDeadline: ContinuousClock.Instant?
+    /// 主动重连后不报断开的宽限期（覆盖网络刚恢复时的前几次重连）
+    public static let quietReconnectGrace: Duration = .seconds(3)
     /// 等待首次握手完成的调用方
     private var readyWaiters: [Int: CheckedContinuation<Bool, Never>] = [:]
     private var nextWaiterId = 0
@@ -94,9 +105,50 @@ public final class EngineClient {
         }
     }
 
+    /// 当前事件位置（与镜像数据同步推进，存本地缓存用）
+    public var eventCursor: EventCursor? { cursor }
+
+    /// 从本地缓存的事件位置补发（连接前调用；补不上时 server 照常发快照）
+    public func resume(from cursor: EventCursor) {
+        self.cursor = cursor
+    }
+
     public func start() {
         isStopped = false
         connect()
+    }
+
+    /// 立即重连（回到前台、tailnet 刚上线）：丢掉当前连接马上重连，按事件位置补发、不重拉快照；
+    /// 原本已连上时不对外报断开，重连失败才报
+    public func reconnect() {
+        guard !isStopped else { return }
+        if isReady || isPaused || quietReconnectDeadline != nil {
+            quietReconnectDeadline = .now + Self.quietReconnectGrace
+        }
+        isPaused = false
+        dropConnectionQuietly()
+        retryDelay = Self.initialRetryDelay
+        connect()
+    }
+
+    /// 进后台时调用：安静地断开，不对外报断开、不自动重连（挂起期间连接本来也会失效），回前台调 reconnect 按事件位置补发
+    public func pause() {
+        guard !isStopped else { return }
+        isPaused = true
+        // 丢弃进行中的连接尝试与排队的重连
+        generation += 1
+        dropConnectionQuietly()
+    }
+
+    /// 断开当前连接，不走断线流程（不报断开、不排重连）
+    private func dropConnectionQuietly() {
+        if let stale = connection {
+            connection = nil
+            stale.close()
+        }
+        isReady = false
+        awaitingHello = false
+        failSentRequests()
     }
 
     /// 断开且不再重连
@@ -168,6 +220,7 @@ public final class EngineClient {
         guard !isStopped else { return }
         generation += 1
         let current = generation
+        if connectStartedAt == nil { connectStartedAt = .now }
         let endpoint = endpoint
         Task { @MainActor [weak self] in
             let result: Result<FrameConnection, Error>
@@ -261,9 +314,9 @@ public final class EngineClient {
     }
 
     private func finishHandshake() async {
+        var resumed = false
         if kind.subscribes {
             // 先补发，补不上再拉快照
-            var resumed = false
             if let cursor, case .ok = await sendDirect(.resume(cursor)) { resumed = true }
             if !resumed {
                 guard case .snapshot(let snapshot, let cursor) = await sendDirect(.snapshot) else { return }
@@ -272,6 +325,11 @@ public final class EngineClient {
             }
         }
         isReady = true
+        quietReconnectDeadline = nil
+        if let started = connectStartedAt {
+            logger.notice("已连上 \(String(describing: self.endpoint), privacy: .public)，用时 \(String(describing: ContinuousClock.now - started), privacy: .public)\(resumed ? "（补发）" : "（快照）", privacy: .public)")
+            connectStartedAt = nil
+        }
         onConnectionChange?(true)
         let waiters = readyWaiters.values
         readyWaiters.removeAll()
@@ -293,13 +351,17 @@ public final class EngineClient {
                 onRejected?(L("server 不认识这个客户端，可能版本过旧，请升级电脑上的 \(L10n.appName)", "The server didn't accept this client; it may be outdated. Update \(L10n.appName) on your computer."))
             }
         }
-        if isReady { onConnectionChange?(false) }
-        isReady = false
-        // 已发出未应答的请求无法确认结果，直接失败；未发出的留在 outbox 等重连后补发
-        let sentIds = isStopped ? Set(pending.keys) : Set(pending.keys).subtracting(outbox.map(\.id))
-        for id in sentIds {
-            pending.removeValue(forKey: id)?.resume(throwing: ClientError.disconnected)
+        if let deadline = quietReconnectDeadline {
+            // 主动重连的宽限期内不报断开，过了仍连不上才报
+            if ContinuousClock.now >= deadline {
+                quietReconnectDeadline = nil
+                onConnectionChange?(false)
+            }
+        } else if isReady {
+            onConnectionChange?(false)
         }
+        isReady = false
+        failSentRequests()
         guard !isStopped else {
             outbox.removeAll()
             let waiters = readyWaiters.values
@@ -313,9 +375,20 @@ public final class EngineClient {
         }
         let delay = retryDelay
         retryDelay = min(retryDelay * 2, Self.maxRetryDelay)
+        let current = generation
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            self?.connect()
+            // 等待期间已经主动重连过的，不再重复连接
+            guard let self, self.generation == current else { return }
+            self.connect()
+        }
+    }
+
+    /// 已发出未应答的请求无法确认结果，直接失败；未发出的留在 outbox 等重连后补发
+    private func failSentRequests() {
+        let sentIds = isStopped ? Set(pending.keys) : Set(pending.keys).subtracting(outbox.map(\.id))
+        for id in sentIds {
+            pending.removeValue(forKey: id)?.resume(throwing: ClientError.disconnected)
         }
     }
 

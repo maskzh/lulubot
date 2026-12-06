@@ -147,7 +147,10 @@ public enum ServerFrame: Codable, Sendable {
 
 public enum EngineProtocol {
     /// 协议版本：不兼容的变更时递增，版本不一致的连接直接拒绝
-    public static let version = 4
+    public static let version = 5
+
+    /// 每个会话推给客户端的最近消息条数（更早的客户端从不显示，不推）
+    public static let historyLimitPerConversation = 50
 
     /// 远程 WebSocket 的默认端口
     public static let defaultPort = 7788

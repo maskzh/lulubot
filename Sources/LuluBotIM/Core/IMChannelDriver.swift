@@ -306,9 +306,13 @@ public protocol IMChannelDriver: Sendable {
     func sendReply(_ message: IMOutgoingMessage, to target: IMReplyTarget) async throws
     func sendCard(_ surface: BotSurface, to target: IMReplyTarget) async throws -> String
     func updateCard(messageId: String, surface: BotSurface) async throws
+    /// 回复结束但不单独发文字时（结论并进卡片），收尾「处理中」提示
+    func finishReply(to target: IMReplyTarget) async
 }
 
 public extension IMChannelDriver {
+    func finishReply(to target: IMReplyTarget) async {}
+
     func sendCard(_ surface: BotSurface, to target: IMReplyTarget) async throws -> String {
         throw IMChannelError.unsupportedChannel(kind)
     }

@@ -201,6 +201,8 @@ public struct BotCollaboration: Sendable {
             existing.status = .active
             // Bot 已按提交结果重新渲染，结束「已提交」等待态
             if mode == .interactive { existing.lastAction = nil }
+            // 卡片内容已换，上一轮并进来的回复结论不再适用，等本轮回复重新并入
+            existing.imReplyText = nil
             existing.updatedAt = now
             surface = existing
         } else {

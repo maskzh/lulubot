@@ -18,17 +18,29 @@ struct LuluBotiOSApp: App {
         WindowGroup {
             RootView(state: state)
                 .modifier(OneStepSmallerType())
+                .onOpenURL { url in
+                    if let conversationId = PendingShareConfig.conversationId(from: url) {
+                        NavigationRequest.shared.conversationId = conversationId
+                        state.flushPendingShares()
+                    }
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
                 wasInBackground = true
+                // 进后台可能被系统杀掉，立即写本地缓存，下次冷启动直接显示
+                state.session?.saveCache()
+                // 挂起期间连接本来也会失效：主动安静断开，回前台再重连，不闪「已断开」
+                state.session?.client.pause()
                 // 会话名称、头像可能有变，更新给分享与控制中心
                 if let mirror = state.mirror, mirror.hasLoadedSnapshot { ConversationShortcuts.save(mirror) }
             case .active where wasInBackground:
                 // 挂起期间系统可能已断开连接，回到前台直接换新连接
                 wasInBackground = false
+                state.tailnet.resume()
                 state.connect()
+                state.flushPendingShares()
             default:
                 break
             }
@@ -67,7 +79,7 @@ struct RootView: View {
                     ContentUnavailableView(
                         L("未连接服务器", "Not Connected"),
                         systemImage: "server.rack",
-                        description: Text(L("填写电脑上 \(L10n.appName) 的地址后即可使用", "Enter the address of \(L10n.appName) on your computer to get started"))
+                        description: Text(L("在服务器设置里选择一台电脑。", "Choose a computer in Server settings."))
                     )
                     .navigationTitle(L10n.appName)
                     .toolbarTitleDisplayMode(.inlineLarge)
@@ -97,5 +109,12 @@ struct RootView: View {
             }
         }
         .animation(DS.Motion.standard, value: state.session?.toast)
+        // 连上 server 且快照就绪后自动发出分享扩展排队的待发送消息
+        .onChange(of: state.session?.remoteConnected, initial: true) { _, connected in
+            if connected == true { state.flushPendingShares() }
+        }
+        .onChange(of: state.mirror?.hasLoadedSnapshot, initial: true) { _, loaded in
+            if loaded == true { state.flushPendingShares() }
+        }
     }
 }

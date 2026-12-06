@@ -27,14 +27,20 @@ public final class EngineSession {
 
     /// 提示自动消失的时长
     private static let toastDuration: Duration = .seconds(2.6)
+    /// 数据变化后最多每隔这么久写一次本地缓存（回复流式更新时不频繁写盘）
+    private static let cacheSaveInterval: Duration = .seconds(5)
+    /// 本地缓存（nil 为不缓存，如分享扩展）
+    @ObservationIgnored private let cache: SnapshotCache?
+    @ObservationIgnored private var cacheSaveTask: Task<Void, Never>?
 
     /// 事件写入镜像后回调（changed：镜像是否变化；通知、提示类事件恒为 false）；快照按事件拆开逐个回调
     @ObservationIgnored public var onEvent: ((EngineEvent, _ changed: Bool) -> Void)?
     /// 执行 server 转来的 Mac 系统能力调用（仅 Mac App）
     @ObservationIgnored public var onInvoke: ((SystemActionRequest) async -> SystemActionResponse)?
 
-    public init(client: EngineClient) {
+    public init(client: EngineClient, cache: SnapshotCache? = nil) {
         self.client = client
+        self.cache = cache
         mentionCatalog = { [unowned mirror] in mirror.mentionCatalog(for: $0) }
     }
 
@@ -116,7 +122,36 @@ public final class EngineSession {
         }
     }
 
+    /// 立即写本地缓存（App 进入后台时调用）
+    public func saveCache() {
+        cacheSaveTask?.cancel()
+        cacheSaveTask = nil
+        guard let cache, mirror.hasLoadedSnapshot, let cursor = client.eventCursor else { return }
+        let entry = SnapshotCache.Entry(snapshot: mirror.snapshot(), cursor: cursor)
+        let endpoint = client.endpoint
+        Task.detached(priority: .utility) { cache.save(entry, for: endpoint) }
+    }
+
+    /// 数据变化后过一会儿写缓存，期间的变化合并成一次
+    private func scheduleCacheSave() {
+        guard cache != nil, cacheSaveTask == nil else { return }
+        cacheSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.cacheSaveInterval)
+            guard !Task.isCancelled else { return }
+            self?.saveCache()
+        }
+    }
+
+    /// 连接前先载入这台 server 的缓存：列表立即可见，客户端从缓存的事件位置补发
+    private func restoreCache(for client: EngineClient) {
+        guard let entry = cache?.load(for: client.endpoint) else { return }
+        for event in entry.snapshot.events { handle(event) }
+        mirror.hasLoadedSnapshot = true
+        client.resume(from: entry.cursor)
+    }
+
     private func attach(_ client: EngineClient) {
+        restoreCache(for: client)
         isRemote = client.endpoint.isRemote
         // 远程时文件在 server 上，按需下载；本机直接读
         RemoteFiles.shared.reset(client: isRemote ? client : nil)
@@ -146,6 +181,7 @@ public final class EngineSession {
     private func handle(_ event: EngineEvent) {
         if case .toast(let message) = event { toast = message }
         let changed = mirror.apply(event)
+        if changed { scheduleCacheSave() }
         onEvent?(event, changed)
     }
 }

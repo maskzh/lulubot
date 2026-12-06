@@ -8,8 +8,8 @@ import Observation
 @MainActor
 @Observable
 public final class EngineMirror {
-    /// 每个会话保留的最近消息条数
-    public static let visibleHistoryLimit = 50
+    /// 每个会话保留的最近消息条数（与 server 推送窗口一致）
+    public static let visibleHistoryLimit = EngineProtocol.historyLimitPerConversation
 
     public private(set) var bots: [Bot] = []
     public private(set) var agents: [ExternalAgent] = []
@@ -45,6 +45,23 @@ public final class EngineMirror {
 
     public init() {}
 
+    /// 每个会话里用户最近发的一条消息 id（iOS 分享推荐据此向系统登记会话）
+    public var latestUserMessageIds: [String: String] {
+        tasksByConversation.compactMapValues { $0.last(where: \.isUserMessage)?.id }
+    }
+
+    /// 当前数据导出为快照（存本地缓存用，载入时与 server 快照走同一路径）
+    public func snapshot() -> EngineSnapshot {
+        EngineSnapshot(
+            bots: bots, agents: agents, groups: groups, railOrder: railOrder, tasks: tasks,
+            surfaces: surfaces, schedules: schedules, botStatuses: botStatuses,
+            sessionTitles: sessionTitles, botActivities: botActivities,
+            subagentsByBot: subagentsByBot, scheduleSessionStatuses: scheduleSessionStatuses,
+            imStatuses: imStatuses, featureSettings: featureSettings, sharedSkills: sharedSkills,
+            installedAgentIds: installedAgentIds.map { $0.sorted() }
+        )
+    }
+
     /// 写入一个事件，返回镜像是否变化（通知、提示类事件不改镜像，返回 false）
     @discardableResult
     public func apply(_ event: EngineEvent) -> Bool {
@@ -65,6 +82,11 @@ public final class EngineMirror {
             guard railOrder != next else { return false }
             railOrder = next
         case .tasks(let next):
+            guard tasks != next else { return false }
+            tasks = next
+            tasksByConversation = Self.index(next)
+        case .tasksChanged(let delta):
+            let next = delta.applied(to: tasks)
             guard tasks != next else { return false }
             tasks = next
             tasksByConversation = Self.index(next)
@@ -241,11 +263,6 @@ public final class EngineMirror {
         }
         return grouped.mapValues { $0.reversed() }
     }
-}
-
-extension DispatchTask {
-    /// 所属会话：群聊任务按群，其余按 Bot
-    public var conversationId: String { groupId ?? botId }
 }
 
 extension EngineSnapshot {

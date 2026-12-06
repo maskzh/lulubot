@@ -46,7 +46,14 @@ struct ToolClientTests {
 
         var appTasks: [DispatchTask] = []
         let app = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .app)
-        app.onEvent = { if case .tasks(let tasks) = $0 { appTasks = tasks } }
+        app.onSnapshot = { appTasks = $0.tasks }
+        app.onEvent = {
+            switch $0 {
+            case .tasks(let tasks): appTasks = tasks
+            case .tasksChanged(let delta): appTasks = delta.applied(to: appTasks)
+            default: break
+            }
+        }
         app.start()
         var toolEvents = 0
         let tool = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .tool)

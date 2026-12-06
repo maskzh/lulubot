@@ -74,20 +74,22 @@ public actor FeishuChannelDriver: IMChannelDriver {
     }
 
     public func sendReply(_ message: IMOutgoingMessage, to target: IMReplyTarget) async throws {
-        defer {
-            let pending = takePendingReactions(forChatId: target.chatId, replyToMessageId: target.replyToMessageId)
-            if !pending.isEmpty {
-                let api = self.api
-                Task {
-                    for item in pending {
-                        if let reactionId = await item.reactionIdTask.value {
-                            try? await api.deleteReaction(messageId: item.messageId, reactionId: reactionId)
-                        }
-                    }
+        defer { finishReply(to: target) }
+        try await api.sendMarkdownReply(message.markdown, to: target)
+    }
+
+    /// 撤掉用户消息上「处理中」的表情（回复结论并进卡片、不单独发文字时也要调用）
+    public func finishReply(to target: IMReplyTarget) {
+        let pending = takePendingReactions(forChatId: target.chatId, replyToMessageId: target.replyToMessageId)
+        guard !pending.isEmpty else { return }
+        let api = self.api
+        Task {
+            for item in pending {
+                if let reactionId = await item.reactionIdTask.value {
+                    try? await api.deleteReaction(messageId: item.messageId, reactionId: reactionId)
                 }
             }
         }
-        try await api.sendMarkdownReply(message.markdown, to: target)
     }
 
     public func sendCard(_ surface: BotSurface, to target: IMReplyTarget) async throws -> String {

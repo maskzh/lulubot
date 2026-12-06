@@ -12,6 +12,8 @@ public enum TailnetDefaults {
     public static let helperRestartDelay: Duration = .seconds(5)
     /// 设置页开着时查询节点状态的间隔
     public static let statusPollInterval: Duration = .seconds(2)
+    /// iOS 内置节点启动中查询状态的间隔（尽快发现上线，立即连 server）
+    public static let startingPollInterval: Duration = .milliseconds(500)
     /// 探测单台设备上后台服务的时限
     public static let probeTimeout: Duration = .seconds(5)
 }
@@ -63,7 +65,7 @@ public enum TailnetStatus: Codable, Equatable, Sendable {
     /// 节点卡片副标题：运行中为域名，出错为原因
     public var subtitle: String? {
         switch self {
-        case .needsLogin: return L("在浏览器中批准节点加入 tailnet", "Approve the node in your browser")
+        case .needsLogin: return L("在浏览器中完成登录", "Finish signing in in your browser")
         case .running(let info): return info.dnsName
         case .failed(let message): return message
         case .disabled, .starting: return nil
@@ -102,14 +104,39 @@ public struct TailnetPeer: Decodable, Equatable, Sendable, Identifiable {
     public var dnsName: String
     public var address: String?
     public var online: Bool
+    /// 对方系统（macOS、iOS 等）
+    public var os: String?
+    /// 是否点对点直连（否则经 DERP 中继）
+    public var direct: Bool?
+    /// 对方所在的 DERP 中继区域
+    public var relay: String?
 
     public var id: String { dnsName }
 
-    public init(name: String, dnsName: String, address: String? = nil, online: Bool) {
+    public init(name: String, dnsName: String, address: String? = nil, online: Bool, os: String? = nil, direct: Bool? = nil, relay: String? = nil) {
         self.name = name
         self.dnsName = dnsName
         self.address = address
         self.online = online
+        self.os = os
+        self.direct = direct
+        self.relay = relay
+    }
+
+    /// 列表第二行：系统 · 地址 · 直连或经哪个中继，缺的项跳过，全缺时为 nil
+    public var detail: String? {
+        let path: String? = switch direct {
+        case true?: L("直连", "Direct")
+        case false?: relay.map { L("经 \($0) 中继", "Relayed via \($0)") }
+        case nil: nil
+        }
+        let parts = [os, address, path].compactMap { $0?.isEmpty == false ? $0 : nil }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    /// 还没选过服务端、且只找到一台时自动选它（第一次用不必知道要点选）
+    public static func autoSelected(from servers: [TailnetPeer], currentAddress: String) -> TailnetPeer? {
+        guard currentAddress.trimmingCharacters(in: .whitespaces).isEmpty, servers.count == 1 else { return nil }
+        return servers.first
     }
 }
 

@@ -105,17 +105,23 @@
      - 根视图禁止 `.tint(BrandTheme.accent)`；
      - 工具栏按钮、输入框「+」等中性玻璃按钮一律用主前景色。`Menu` 的标签会被 App 强调色染成品牌色，要显式加 `.tint(.primary)`；
      - 品牌色只用在发送按钮、用户气泡、卡片主按钮这类主操作上。
+     - `Button` 里的 `.primary` / `.secondary` 是相对按钮前景（即品牌色）的分级，要中性色必须显式写 `Color.primary` / `Color.secondary`；中性的带框按钮用系统 `.bordered` + `.tint(.gray)`，文字 `Color.primary`，深浅色自动适配。
    - **图标**：按含义选 SF Symbol，不借用其他 App 的语义。新建用 `plus`，不用 `square.and.pencil`（那是「写新消息」）。工具栏里几个按钮用 `ToolbarSpacer` 分开，各自是独立的圆形玻璃按钮。
    - **会话列表**（同「信息」）：
      - `.listStyle(.plain)` 通栏白底，第一行上方不画分隔线；
      - 行内依次是头像（`DS.Avatar.xl`，垂直居中）、加粗的名称，右上角放最近时间（`ChatTimeFormat.listStamp`）和小箭头（隐藏系统的 `NavigationLink` 箭头）；
      - 下方是**一行**灰色预览，超出截断。
    - **状态与异常**：
-     - 连接、同步这类全局状态写在标题下方的 `navigationSubtitle`，正常时不显示；
+     - 连接状态画在首页右上角的服务器按钮上（正常为服务器图标、连接中转圈、断开或被拒绝为警示图标，工具栏统一单色、不另加状态色；各状态图标放进同一固定外框，切换时不抖动），不用 `navigationSubtitle`；还没拿到首份快照时在中间显示 `ContentUnavailableView` 空状态（连接中只写「正在连接」与地址，不放图标和转圈；断开 / 被拒绝时给「服务器设置」入口）；同一台 server 重连走 `EngineClient.reconnect()` 按事件位置补发，列表不清空、不闪加载；
      - **禁止**把状态、错误伪装成列表行塞进内容区，也不额外加横幅；
      - 一次性的操作结果用顶部 toast；
      - 需要用户处理的问题，放在对应设置页里说明。
    - **标题**：`toolbarTitleDisplayMode(.inlineLarge)`，大标题和右侧按钮在同一行。
+   - **服务器设置**（对照「设置 › 蓝牙」，Mac「服务」页同结构）：
+     - Tailscale 一个分组：节点卡片（状态标题 + 第二行域名，`lineLimit(1)` + `minimumScaleFactor` 保证显示全），登录 / 退出登录放卡片右侧，连接详情行跟在同一分组；内置 Tailscale 一直开启，不给开关，不放复制按钮；
+     - 服务端列表：每行标题是完整 tailnet 地址（系统文字色），第二行是「系统 · 地址 · 直连 / 经某中继」；当前那台右侧用一个实心图标同时表示选中与连接状态（绿勾已连接、转圈连接中、橙色感叹号重连中、红色感叹号被拒绝且第二行写原因），不再另写状态文字，也不把状态做成单独的行；
+     - 查找手动触发：分组标题右侧放灰色刷新图标（`.borderless`），查找中换成小号转圈；进入页面、回到前台都不自动查找，只在从未选过服务端时自动找一次。
+   - **说明文字**（分组脚注、确认框）：一句话写清结果或下一步，不解释实现细节（VPN、HTTPS、节点机制）；中英文意思一致、长度相当。
 
 ---
 
@@ -146,6 +152,7 @@
    - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；Lulu Bot 不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。
 5. **高性能渲染**
    - 对话数据经 `BotConversationModel` 后台预编译为不可变 `PreparedTranscriptItem`（Markdown 解析、附件提取、内联与附件图片头尺寸、文件可达性与属性全在后台线程完成），主线程渲染热路径（滚动、打字、悬停）严禁磁盘 I/O 与同步解析；按 Bot 细粒度隔离，后台其他 Bot 更新零联动刷新；历史轮次通过 `ReplyEntryView` / `CompletedReplyView` / `UserMessageView` / `MarkdownView` 实现 `Equatable` 隔离，回复悬停态仅由叶子 `HoverReplyActionBar` 观察。内联图片与附件图片共用 `ImagePixelSize.fitSize` 确定尺寸，加载前后行高严格一致。
+   - **推送与缓存（Mac 与 iOS 共用）**：server 推给客户端的任务只走每个会话最近 `EngineProtocol.historyLimitPerConversation` 条的窗口（客户端从不显示更早的）；任务变化推 `.tasksChanged(TaskDelta)` 只带改动的条目，表达不了增量时才推整个窗口，禁止再整表推送；同一台 server 重连用 `EngineClient.reconnect()` 按事件位置补发；`EngineSession` 带 `SnapshotCache` 时按 server 地址把镜像与事件位置一起存盘，冷启动先显示缓存再补发（分享扩展不缓存）。改事件格式要递增 `EngineProtocol.version`。
    - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LuluBotDesign/BreathingDot.swift` 与 `LayerAnimations.swift` 的 `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
 
 ---

@@ -284,8 +284,9 @@ public enum TranscriptRowBuilder {
                         }
                     } else if !reply.text.isEmpty {
                         let pad: CGFloat = (hasAttachments || showsActions) ? DS.Spacing.md : entryBottom
+                        // 与预编译后的第一块同 ID：回填时原地更新，不整批换行（换行会让钉底的滚动位置停在空白处）
                         rows.append(TranscriptDisplayRow(
-                            id: "\(item.id)-txt",
+                            id: "\(item.id)-b0",
                             kind: .replyFallbackText(replyId: item.id, text: reply.text),
                             bottomPadding: pad
                         ))

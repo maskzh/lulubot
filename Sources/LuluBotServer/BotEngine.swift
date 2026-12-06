@@ -29,7 +29,18 @@ public final class BotEngine {
     public internal(set) var groups: [BotGroup] = [] { didSet { emit(.groups(groups)) } }
     /// 侧栏会话（Bot 与群聊混排）保存的顺序
     public internal(set) var railOrder: [String] = [] { didSet { emit(.railOrder(railOrder)) } }
-    public internal(set) var tasks: [DispatchTask] = [] { didSet { if !isMergingSteps { emit(.tasks(tasks)) } } }
+    /// 变化时只推窗口内（每个会话最近若干条）改动的任务，表达不了增量时才推整个窗口
+    public internal(set) var tasks: [DispatchTask] = [] {
+        didSet {
+            guard !isMergingSteps else { return }
+            let window = tasks.recentPerConversation()
+            if let delta = TaskDelta.between(oldValue.recentPerConversation(), window) {
+                if !delta.isEmpty { emit(.tasksChanged(delta)) }
+            } else {
+                emit(.tasks(window))
+            }
+        }
+    }
     /// Bot 通过 render_card 创建的 A2UI 交互卡片列表
     public internal(set) var surfaces: [BotSurface] = [] { didSet { emit(.surfaces(surfaces)) } }
     /// 所有 Bot 的原生托管定时任务列表
@@ -90,7 +101,7 @@ public final class BotEngine {
 
     public var snapshot: EngineSnapshot {
         EngineSnapshot(
-            bots: bots, agents: agents, groups: groups, railOrder: railOrder, tasks: tasks,
+            bots: bots, agents: agents, groups: groups, railOrder: railOrder, tasks: tasks.recentPerConversation(),
             surfaces: surfaces, schedules: schedules, botStatuses: botStatuses, sessionTitles: sessionTitles,
             botActivities: botActivities, subagentsByBot: subagentsByBot,
             scheduleSessionStatuses: scheduleSessionStatuses, imStatuses: imStatuses,

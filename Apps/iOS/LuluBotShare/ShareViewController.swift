@@ -7,7 +7,9 @@ import UIKit
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
-        let composer = ShareComposer(context: extensionContext)
+        let composer = ShareComposer(context: extensionContext) { [weak self] url in
+            self?.openHostApp(url)
+        }
         let host = UIHostingController(rootView: ShareComposeView(composer: composer))
         addChild(host)
         host.view.frame = view.bounds
@@ -15,6 +17,18 @@ final class ShareViewController: UIViewController {
         view.addSubview(host.view)
         host.didMove(toParent: self)
         Task { await composer.load() }
+    }
+
+    /// 沿响应链找到宿主 UIApplication 并打开自定义 URL Scheme 拉起主 App
+    private func openHostApp(_ url: URL) {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let application = current as? UIApplication {
+                application.open(url, options: [:], completionHandler: nil)
+                return
+            }
+            responder = current.next
+        }
     }
 }
 

@@ -335,4 +335,17 @@ struct A2UIFeishuTranslatorTests {
         #expect(values.count == 2)
         #expect(values[1]["value"] as? Double == 1)
     }
+
+    @Test("卡片带回复结论时，结论放在卡片最上面，下面一条分隔线后接原有内容")
+    func putsReplyTextOnTop() throws {
+        var surface = BotSurface(
+            id: "surf-reply", botId: "bot-1", mode: .interactive, status: .active,
+            components: [["id": .string("root"), "component": .string("Text"), "text": .string("正文")]]
+        )
+        surface.imReplyText = "**结论**：一切正常"
+        let elements = try #require((A2UIFeishuTranslator.translateToObject(surface)["body"] as? [String: Any])?["elements"] as? [[String: Any]])
+        #expect(elements.map { $0["tag"] as? String } == ["markdown", "hr", "markdown"])
+        #expect(elements[0]["content"] as? String == "**结论**：一切正常")
+        #expect(elements[2]["content"] as? String == "正文")
+    }
 }

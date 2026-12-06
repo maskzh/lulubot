@@ -28,8 +28,12 @@ public struct ComposerDraft: Equatable, Sendable {
 public final class ComposerDrafts {
     public private(set) var drafts: [String: ComposerDraft] = [:]
     public private(set) var contexts: [String: ContextEnvelope] = [:]
+    /// 插入胶囊时是否在前后补空格（Mac 胶囊嵌在文字流里需补空格；iOS 胶囊另行展示在上方，不补空格）
+    @ObservationIgnored public var separatesInlineTokensWithSpace: Bool
 
-    public init() {}
+    public init(separatesInlineTokensWithSpace: Bool = true) {
+        self.separatesInlineTokensWithSpace = separatesInlineTokensWithSpace
+    }
 
     public func draft(for id: String) -> ComposerDraft {
         drafts[id] ?? ComposerDraft(botKey: id)
@@ -106,9 +110,9 @@ public final class ComposerDrafts {
                 return
             }
             var next = current.segments
-            if Self.needsSpace(after: next.last) { next.append(.text(" ")) }
+            if separatesInlineTokensWithSpace, Self.needsSpace(after: next.last) { next.append(.text(" ")) }
             next.append(.token(token))
-            next.append(.text(" "))
+            if separatesInlineTokensWithSpace { next.append(.text(" ")) }
             current.segments = Self.coalesced(next)
         }
     }

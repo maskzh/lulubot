@@ -19,10 +19,11 @@ public final class RemoteFiles {
 
     public var isRemote: Bool { client != nil }
 
-    /// 缓存目录，镜像 server 路径
-    private var cacheRoot: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    /// 缓存目录：按 server 地址分开，目录内镜像 server 路径（头像、附件文件名都带时间或任务 id，同路径不会换内容）
+    var cacheRoot: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("LuluBot/remote", isDirectory: true)
+        return client.map { base.appendingPathComponent($0.endpoint.cacheKey, isDirectory: true) } ?? base
     }
 
     /// 本机文件，必要时先下载
@@ -56,12 +57,11 @@ public final class RemoteFiles {
         remoteFlag.withLock { $0 } || FileManager.default.fileExists(atPath: path)
     }
 
-    /// 切换连接目标时清掉旧缓存
+    /// 换连接：缓存按 server 地址分目录，不清空，冷启动和重连都直接用已下载的文件
     public func reset(client: EngineClient?) {
         self.client = client
         Self.remoteFlag.withLock { $0 = client != nil }
         downloading.removeAll()
-        try? FileManager.default.removeItem(at: cacheRoot)
         revision += 1
     }
 }

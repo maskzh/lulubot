@@ -7,20 +7,20 @@ import os
 import UIKit
 
 /// 内置 Tailscale（参照 Rex）：App 自带 tailnet 节点，不装 Tailscale、不开 VPN 也能连 tailnet 上的 server。
-/// 开启后连 tailnet 地址（`*.ts.net`、100.64.0.0/10）改走节点在本机开的转发口，其余地址照常直连
+/// 一直开启（设置里不开放开关），登录后连 tailnet 地址（`*.ts.net`、100.64.0.0/10）改走节点在本机开的转发口，其余地址照常直连
 @MainActor
 @Observable
 final class BuiltInTailnet {
-    private(set) var isEnabled: Bool
-    private(set) var status: TailnetStatus = .disabled
+    private(set) var status: TailnetStatus = .starting
     /// tailnet 上探测到的可用后台服务
     private(set) var servers: [TailnetPeer] = []
     private(set) var isDiscovering = false
+    /// tailnet 上全部设备的当前信息（系统、连接路径等），随状态轮询刷新，列表第二行用
+    private(set) var peers: [TailnetPeer] = []
     /// 节点刚上线时回调（用于立即重连 server，不等退避）
     @ObservationIgnored var onRunning: (() -> Void)?
-
-    /// 开关的存储键
-    private static let enabledKey = "builtInTailnet"
+    /// 每次查找到可用后台服务后回调（用于第一次使用时自动选上唯一的一台）
+    @ObservationIgnored var onDiscovered: (([TailnetPeer]) -> Void)?
     /// 节点名：设备名-lulubot（没有设备名授权时系统只给「iPhone」）
     private static var hostname: String { TailnetHostname.make(deviceName: UIDevice.current.name) }
 
@@ -29,21 +29,13 @@ final class BuiltInTailnet {
     @ObservationIgnored private let logger = Logger(subsystem: "com.maskzh.LuluBot.iOS", category: "tailnet")
 
     init() {
-        isEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
         FrameConnection.tunnel = { host, port, secure in
             // 节点没启动时库返回 0，照常直连
             guard EngineEndpoint.isTailnetHost(host) else { return nil }
             let localPort = withMutableCString(host) { LuluTailnetProxy($0, Int32(port), secure ? 1 : 0) }
             return localPort > 0 ? Int(localPort) : nil
         }
-        if isEnabled { start() }
-    }
-
-    func setEnabled(_ enabled: Bool) {
-        guard enabled != isEnabled else { return }
-        isEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
-        enabled ? start() : stop()
+        start()
     }
 
     /// 退出登录：节点从 tailnet 移除，随后重新启动等待登录
@@ -52,19 +44,22 @@ final class BuiltInTailnet {
         Task.detached { LuluTailnetLogout() }
     }
 
+    /// 回到前台时调用：锁屏挂起后本机转发口已被系统作废，全部关掉，下次连接按需重开
+    func resume() {
+        LuluTailnetResetProxies()
+    }
+
     /// 探测 tailnet 上在线设备的 443，能完成握手的就是可用的后台服务
     func discover() async {
         guard case .running = status, !isDiscovering else { return }
         isDiscovering = true
         defer { isDiscovering = false }
-        guard let pointer = LuluTailnetPeers() else { return }
-        let json = String(cString: pointer)
-        LuluTailnetFree(pointer)
-        let peers = ((try? JSONDecoder().decode([TailnetPeer].self, from: Data(json.utf8))) ?? []).filter(\.online)
+        let peers = Self.loadPeers().filter(\.online)
         logger.notice("内置 Tailscale：在线设备 \(peers.map(\.name).joined(separator: ", "), privacy: .public)")
         let endpoints = peers.map { EngineEndpoint.secureWebSocket(host: $0.dnsName, port: EngineEndpoint.secureDefaultPort) }
         let reachable = await ServerProbe.reachable(endpoints, timeout: TailnetDefaults.probeTimeout)
         servers = peers.filter { peer in reachable.contains(.secureWebSocket(host: peer.dnsName, port: EngineEndpoint.secureDefaultPort)) }
+        onDiscovered?(servers)
     }
 
     private func start() {
@@ -77,20 +72,24 @@ final class BuiltInTailnet {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 self?.refresh()
-                try? await Task.sleep(for: TailnetDefaults.statusPollInterval)
+                let isRunning = if case .running? = self?.status { true } else { false }
+                try? await Task.sleep(for: isRunning ? TailnetDefaults.statusPollInterval : TailnetDefaults.startingPollInterval)
             }
         }
     }
 
-    private func stop() {
-        pollTask?.cancel()
-        pollTask = nil
-        LuluTailnetStop()
-        status = .disabled
-        servers = []
+    /// 读节点里的设备列表（本机状态，不走网络）
+    private static func loadPeers() -> [TailnetPeer] {
+        guard let pointer = LuluTailnetPeers() else { return [] }
+        defer { LuluTailnetFree(pointer) }
+        return (try? JSONDecoder().decode([TailnetPeer].self, from: Data(String(cString: pointer).utf8))) ?? []
     }
 
     private func refresh() {
+        if case .running = status {
+            let next = Self.loadPeers()
+            if next != peers { peers = next }
+        }
         guard let pointer = LuluTailnetStatus() else { return }
         defer { LuluTailnetFree(pointer) }
         guard let next = TailnetStatus(statusLine: String(cString: pointer)), next != status else { return }
@@ -99,7 +98,6 @@ final class BuiltInTailnet {
         logger.notice("内置 Tailscale：\(String(describing: next), privacy: .public)")
         if case .running = next, !wasRunning {
             onRunning?()
-            Task { await discover() }
         }
     }
 }

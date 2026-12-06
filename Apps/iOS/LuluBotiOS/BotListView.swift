@@ -12,6 +12,8 @@ struct BotListView: View {
     @State private var path = Self.debugInitialPath
 
     private static var avatarSize: CGFloat { DS.Avatar.xl }
+    /// 服务器按钮图标的固定尺寸：各状态图标宽窄不一，统一外框避免切换状态时按钮抖动
+    private static let serverIconSize: CGFloat = 24
 
     private var mirror: EngineMirror { session.mirror }
 
@@ -58,7 +60,9 @@ struct BotListView: View {
             // 同对话页：顶部导航不铺底色，内容滚到下面时用系统柔和虚化过渡
             .scrollEdgeEffectStyle(.soft, for: .top)
             .overlay {
-                if mirror.hasLoadedSnapshot, targets.isEmpty {
+                if !mirror.hasLoadedSnapshot, targets.isEmpty {
+                    connectionPlaceholder
+                } else if mirror.hasLoadedSnapshot, targets.isEmpty {
                     ContentUnavailableView(
                         L("还没有 Bot", "No Bots Yet"),
                         systemImage: "person.crop.circle.badge.plus",
@@ -67,8 +71,6 @@ struct BotListView: View {
                 }
             }
             .navigationTitle(L10n.appName)
-            // 同「邮件」的同步状态：连接异常时写在标题下方，正常时不显示
-            .navigationSubtitle(connectionSubtitle)
             .toolbarTitleDisplayMode(.inlineLarge)
             .navigationDestination(for: String.self) { id in
                 if let models = state.conversationModels {
@@ -99,11 +101,12 @@ struct BotListView: View {
                     .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("服务器", "Server"), systemImage: "server.rack") { isShowingSettings = true }
+                    // 连接状态直接画在服务器按钮上：正常为服务器图标，连接中转圈，异常为警示图标
+                    Button { isShowingSettings = true } label: { serverButtonLabel }
                 }
             }
-            // 拿到快照后把会话交给分享与控制中心
-            .onChange(of: mirror.hasLoadedSnapshot) { _, loaded in
+            // 拿到快照（含冷启动本地缓存）后把会话交给分享与控制中心
+            .onChange(of: mirror.hasLoadedSnapshot, initial: true) { _, loaded in
                 if loaded { ConversationShortcuts.save(mirror) }
             }
             // 控制中心点了某个 Bot：直接进入它的对话
@@ -143,12 +146,58 @@ struct BotListView: View {
         }
     }
 
-    private var connectionSubtitle: String {
-        if let reason = session.remoteRejection { return L("无法连接：\(reason)", "Can't connect: \(reason)") }
+    /// 服务器按钮的状态：图标与无障碍说明
+    private var serverStatus: (symbol: String, title: String) {
+        if let reason = session.remoteRejection {
+            return ("exclamationmark.triangle.fill", L("无法连接：\(reason)", "Can't connect: \(reason)"))
+        }
         switch session.remoteConnected {
-        case true: return ""
-        case false: return L("连接已断开，正在重连…", "Disconnected, reconnecting…")
-        case nil: return L("正在连接…", "Connecting…")
+        case true?: return ("server.rack", L("服务器", "Server"))
+        case false?: return ("exclamationmark.triangle.fill", L("连接已断开，正在重连", "Disconnected, reconnecting"))
+        case nil: return ("server.rack", L("正在连接", "Connecting"))
+        }
+    }
+
+    /// 正常为服务器图标，连接中转圈，断开或被拒绝为警示图标（工具栏统一单色）；各状态同一尺寸
+    private var serverButtonLabel: some View {
+        let status = serverStatus
+        // 不用 Label：工具栏里图标不是图片（转圈）时会改显示文字标题；文字只作读屏说明
+        return Group {
+            if session.remoteConnected == nil, session.remoteRejection == nil {
+                ProgressView()
+            } else {
+                Image(systemName: status.symbol)
+            }
+        }
+        .frame(width: Self.serverIconSize, height: Self.serverIconSize)
+        .accessibilityLabel(status.title)
+    }
+
+    /// 还没拿到首份快照时的居中空状态：连接中、断开重连或被拒绝，异常时给出去服务器设置的入口
+    @ViewBuilder
+    private var connectionPlaceholder: some View {
+        if let reason = session.remoteRejection {
+            ContentUnavailableView {
+                Label(L("无法连接", "Can't Connect"), systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(reason)
+            } actions: {
+                Button(L("服务器设置", "Server Settings")) { isShowingSettings = true }
+            }
+        } else if session.remoteConnected == false {
+            ContentUnavailableView {
+                Label(L("连接已断开", "Disconnected"), systemImage: "wifi.exclamationmark")
+            } description: {
+                Text(L("正在重新连接 \(state.address)", "Reconnecting to \(state.address)"))
+            } actions: {
+                Button(L("服务器设置", "Server Settings")) { isShowingSettings = true }
+            }
+        } else {
+            ContentUnavailableView {
+                Text(L("正在连接", "Connecting"))
+            } description: {
+                Text(state.address)
+            }
         }
     }
 

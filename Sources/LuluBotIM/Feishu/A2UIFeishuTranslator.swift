@@ -82,7 +82,7 @@ public enum A2UIFeishuTranslator {
             }
         }
 
-        let bodyElements: [[String: Any]]
+        var bodyElements: [[String: Any]]
         if shouldWrapForm {
             bodyElements = [[
                 "tag": "form",
@@ -91,6 +91,10 @@ public enum A2UIFeishuTranslator {
             ]]
         } else {
             bodyElements = elements
+        }
+        // 任务回复结论并进卡片：放在最上面，与桌面端「结论在上、卡片在下」一致
+        if let replyText = surface.imReplyText?.trimmingCharacters(in: .whitespacesAndNewlines), !replyText.isEmpty {
+            bodyElements = [["tag": "markdown", "content": replyText], ["tag": "hr"]] + bodyElements
         }
 
         var card: [String: Any] = [

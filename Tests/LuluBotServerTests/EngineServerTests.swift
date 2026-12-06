@@ -35,10 +35,17 @@ struct EngineServerTests {
         let client = EngineClient(socketURL: socketURL, serverURL: nil)
         var latestTasks: [DispatchTask] = []
         client.onEvent = { event in
-            if case .tasks(let tasks) = event { latestTasks = tasks }
+            switch event {
+            case .tasks(let tasks): latestTasks = tasks
+            case .tasksChanged(let delta): latestTasks = delta.applied(to: latestTasks)
+            default: break
+            }
         }
         let snapshot = await withCheckedContinuation { continuation in
-            client.onSnapshot = { continuation.resume(returning: $0) }
+            client.onSnapshot = { snapshot in
+                latestTasks = snapshot.tasks
+                continuation.resume(returning: snapshot)
+            }
             client.start()
         }
         #expect(snapshot.bots.map(\.id) == [bot.id])

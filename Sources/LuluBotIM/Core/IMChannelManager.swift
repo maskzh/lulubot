@@ -139,6 +139,11 @@ public actor IMChannelManager {
         )
     }
 
+    /// 回复已并进卡片、不再单独发文字时，收尾该会话的「处理中」提示
+    public func finishReply(botId: String, source: IMMessageSource) async {
+        await activeChannels[IMChannelKey(botId: botId, channelId: source.channelId)]?.driver.finishReply(to: IMReplyTarget(source: source))
+    }
+
     /// 将 A2UI 卡片发送到对应 IM 会话，返回平台卡片消息 ID
     public func sendCard(botId: String, source: IMMessageSource, surface: BotSurface) async throws -> String {
         let key = IMChannelKey(botId: botId, channelId: source.channelId)

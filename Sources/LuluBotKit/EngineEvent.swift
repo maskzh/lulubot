@@ -70,6 +70,8 @@ public enum EngineEvent: Codable, Sendable {
     case groups([BotGroup])
     case railOrder([String])
     case tasks([DispatchTask])
+    /// 只带变化的任务（免整表推送，表达不了时 server 退回 `.tasks`）
+    case tasksChanged(TaskDelta)
     /// 只追加了过程步骤的任务（免整表替换）
     case taskSteps(DispatchTask)
     case surfaces([BotSurface])
@@ -86,4 +88,55 @@ public enum EngineEvent: Codable, Sendable {
     case clearNotifications(botId: String)
     /// 轻量提示（操作失败、已触发等）
     case toast(String)
+}
+
+/// 任务列表的增量：改动的任务原位替换，新任务按 server 顺序插在最前（server 新的在前），删掉的按 id 移除
+public struct TaskDelta: Codable, Equatable, Sendable {
+    public var upserted: [DispatchTask]
+    public var removedIds: [String]
+
+    public init(upserted: [DispatchTask], removedIds: [String]) {
+        self.upserted = upserted
+        self.removedIds = removedIds
+    }
+
+    public var isEmpty: Bool { upserted.isEmpty && removedIds.isEmpty }
+
+    /// 从 old 变到 new 的增量；合并结果与 new 顺序不一致（如重排）时表达不了，返回 nil，由调用方推整份
+    public static func between(_ old: [DispatchTask], _ new: [DispatchTask]) -> TaskDelta? {
+        let oldById = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let newIds = Set(new.map(\.id))
+        let delta = TaskDelta(
+            upserted: new.filter { oldById[$0.id] != $0 },
+            removedIds: old.map(\.id).filter { !newIds.contains($0) }
+        )
+        return delta.applied(to: old).map(\.id) == new.map(\.id) ? delta : nil
+    }
+
+    /// 合并到现有任务列表
+    public func applied(to tasks: [DispatchTask]) -> [DispatchTask] {
+        let removed = Set(removedIds)
+        var pending = Dictionary(upserted.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        let kept = tasks.compactMap { task -> DispatchTask? in
+            guard !removed.contains(task.id) else { return nil }
+            return pending.removeValue(forKey: task.id) ?? task
+        }
+        return upserted.filter { pending[$0.id] != nil } + kept
+    }
+}
+
+extension DispatchTask {
+    /// 所属会话：群聊任务按群，其余按 Bot
+    public var conversationId: String { groupId ?? botId }
+}
+
+extension Array where Element == DispatchTask {
+    /// 每个会话只留最近 limit 条，保持原顺序（server 新的在前）；推给客户端的任务都走这个窗口
+    public func recentPerConversation(limit: Int = EngineProtocol.historyLimitPerConversation) -> [DispatchTask] {
+        var counts: [String: Int] = [:]
+        return filter { task in
+            counts[task.conversationId, default: 0] += 1
+            return counts[task.conversationId]! <= limit
+        }
+    }
 }

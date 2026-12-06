@@ -127,3 +127,29 @@ struct EngineMirrorTests {
         #expect(mirror.status(of: bot).state == .working)
     }
 }
+
+@MainActor
+@Suite("分享推荐：每个会话里用户最近发的一条消息")
+struct LatestUserMessageTests {
+    private func task(_ id: String, bot: String = "a", at seconds: TimeInterval, configure: (inout DispatchTask) -> Void = { _ in }) -> DispatchTask {
+        var task = DispatchTask(
+            id: id, botId: bot, botName: bot, prompt: id, groupId: nil,
+            inboxDirPath: "/tmp/\(id)", createdAt: Date(timeIntervalSince1970: seconds)
+        )
+        configure(&task)
+        return task
+    }
+
+    @Test("只算用户本人发的：跳过 Bot 之间的消息、飞书消息与主动推送；取每个会话最新的一条")
+    func picksLatestUserAuthoredTask() {
+        let mirror = EngineMirror()
+        mirror.apply(.tasks([
+            task("bot-msg", at: 5) { $0.senderBotId = "b" },
+            task("proactive", at: 4) { $0.label = "定时任务 · 日报" },
+            task("mine-new", at: 3),
+            task("mine-old", at: 1),
+            task("b-mine", bot: "b", at: 2)
+        ]))
+        #expect(mirror.latestUserMessageIds == ["a": "mine-new", "b": "b-mine"])
+    }
+}

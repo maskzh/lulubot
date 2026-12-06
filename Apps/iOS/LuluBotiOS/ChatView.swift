@@ -69,7 +69,9 @@ struct ChatView: View {
     private func conversation(_ target: ChatTarget) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                // 用 VStack 而非 LazyVStack：首次最多显示 20 轮且已后台预编译；
+                // iOS 26 上 LazyVStack 配合 defaultScrollAnchor(.bottom) 在含超高卡片/表格时估算偏移会错乱导致首屏空白
+                VStack(alignment: .leading, spacing: 0) {
                     if model.hiddenCount > 0 {
                         LoadEarlierButton(hiddenCount: model.hiddenCount) { model.loadMore() }
                     }
@@ -355,10 +357,11 @@ struct ChatView: View {
             if !tokens.isEmpty {
                 tokenChips(tokens)
             }
-            // 同「信息」App：「+」与输入框放进同一个玻璃容器，按住时两块玻璃互相黏连融合
+            // 同「信息」App：「+」与输入框放进同一个玻璃容器保留黏连融合；.glassEffect 放在 Menu 的 label 内并提高 Menu 层级，避免展开菜单压在输入框上时穿透
             GlassEffectContainer(spacing: DS.Spacing.sm) {
                 HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
                     addMenu
+                        .zIndex(1)
                     HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
                         TextField(L("发消息给 \(target.name)", "Message \(target.name)"), text: Binding(
                             get: { drafts.editableText(for: conversationId) },
@@ -399,10 +402,10 @@ struct ChatView: View {
                 .foregroundStyle(.primary)
                 .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
                 .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
         }
         // Menu 标签默认染成 App 强调色（品牌色），中性玻璃按钮改回主前景色
         .tint(.primary)
-        .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(L("添加内容", "Add Content"))
     }
 

@@ -1,22 +1,23 @@
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
-import UIKit
 
-/// 内置 Tailscale 的节点卡片与开关（信息结构参照 Rex）
+/// 内置 Tailscale 的节点卡片（信息结构参照 Rex；一直开启，不提供开关）
 struct BuiltInTailnetSection: View {
     @Bindable var tailnet: BuiltInTailnet
     @Environment(\.openURL) private var openURL
+    @State private var confirmsLogout = false
 
     var body: some View {
         Section {
-            if tailnet.isEnabled { nodeCard }
-            Toggle(isOn: Binding(get: { tailnet.isEnabled }, set: tailnet.setEnabled)) {
-                Text(L("使用内置 Tailscale", "Use Built-in Tailscale"))
-                Text(L("不装 Tailscale、不开 VPN，也能连 tailnet 上的电脑。", "Reach your tailnet without the Tailscale app's VPN."))
+            nodeCard
+            if case .running(let info) = tailnet.status {
+                TailnetConnectionRows(info: info)
             }
         } header: {
             Text("Tailscale")
+        } footer: {
+            Text(L("已内置 Tailscale，无需安装 App 或开启 VPN。", "Tailscale is built in. No app or VPN needed."))
         }
     }
 
@@ -35,21 +36,31 @@ struct BuiltInTailnetSection: View {
                     Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        // 域名较长时缩小字号，保证整行显示完整
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                 }
             }
             Spacer()
-            switch tailnet.status {
-            case .needsLogin(let authURL):
+            if case .needsLogin(let authURL) = tailnet.status {
                 Button(L("登录", "Sign In")) {
                     if let url = URL(string: authURL) { openURL(url) }
                 }
                 .buttonStyle(.bordered)
-            case .running(let info):
-                Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { UIPasteboard.general.string = info.dnsName }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-            default:
-                EmptyView()
+            } else if case .running = tailnet.status {
+                // 与 Mac 一致：退出登录放在节点卡片右侧，系统中性样式（灰底、文字随明暗切换，不用品牌色）
+                Button { confirmsLogout = true } label: {
+                    Text(L("退出登录", "Sign Out")).foregroundStyle(Color.primary)
+                }
+                .buttonStyle(.bordered)
+                .tint(.gray)
+                // 居中的确认框（confirmationDialog 在 iOS 26 会变成带箭头的气泡）
+                .alert(L("退出 Tailscale 登录？", "Sign out of Tailscale?"), isPresented: $confirmsLogout) {
+                    Button(L("退出登录", "Sign Out"), role: .destructive) { tailnet.logout() }
+                    Button(L("取消", "Cancel"), role: .cancel) {}
+                } message: {
+                    Text(L("退出后需重新登录才能连接电脑。", "Sign in again to reconnect to your computer."))
+                }
             }
         }
     }
@@ -57,28 +68,5 @@ struct BuiltInTailnetSection: View {
     private var isFailed: Bool {
         if case .failed = tailnet.status { return true }
         return false
-    }
-}
-
-/// 内置 Tailscale 运行中时的连接详情与退出登录
-struct BuiltInTailnetDetailSections: View {
-    @Bindable var tailnet: BuiltInTailnet
-    @State private var confirmsLogout = false
-
-    var body: some View {
-        if tailnet.isEnabled, case .running(let info) = tailnet.status {
-            Section(L("连接", "Connection")) {
-                TailnetConnectionRows(info: info)
-            }
-            Section {
-                Button(L("退出登录…", "Sign Out…"), role: .destructive) { confirmsLogout = true }
-                    .frame(maxWidth: .infinity)
-                    .confirmationDialog(L("退出 Tailscale 登录？", "Sign out of Tailscale?"), isPresented: $confirmsLogout, titleVisibility: .visible) {
-                        Button(L("退出登录", "Sign Out"), role: .destructive) { tailnet.logout() }
-                    } message: {
-                        Text(L("本机会从 tailnet 移除，需重新登录后才能连 tailnet 上的电脑。", "This device leaves your tailnet; sign in again to reach computers on it."))
-                    }
-            }
-        }
     }
 }

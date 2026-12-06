@@ -58,6 +58,68 @@ struct RemoteConnectionTests {
         #expect(toasts == ["远程"])
     }
 
+    @Test("立即重连（回到前台）：按事件位置补发不重拉快照，也不对外报断开，之后照常收事件")
+    func reconnectResumesWithoutSnapshotOrDisconnect() async throws {
+        let (server, _, endpoint, cleanup) = try makeServer()
+        defer { cleanup() }
+        var snapshots = 0
+        var changes: [Bool] = []
+        var toasts: [String] = []
+        let app = EngineClient(endpoint: endpoint, kind: .app)
+        app.onSnapshot = { _ in snapshots += 1 }
+        app.onConnectionChange = { changes.append($0) }
+        app.onEvent = { if case .toast(let text) = $0 { toasts.append(text) } }
+        app.start()
+        #expect(await app.waitUntilReady(timeout: .seconds(3)))
+        app.reconnect()
+        #expect(await app.waitUntilReady(timeout: .seconds(3)))
+        server.engine.onEvent?(.toast("重连后"))
+        try await waitUntil { toasts == ["重连后"] }
+        #expect(toasts == ["重连后"])
+        #expect(snapshots == 1)
+        #expect(!changes.contains(false))
+    }
+
+    @Test("进后台安静断开、回前台立即重连：不对外报断开，按事件位置补发")
+    func pauseAndReconnectStayQuiet() async throws {
+        let (server, _, endpoint, cleanup) = try makeServer()
+        defer { cleanup() }
+        var snapshots = 0
+        var changes: [Bool] = []
+        var toasts: [String] = []
+        let app = EngineClient(endpoint: endpoint, kind: .app)
+        app.onSnapshot = { _ in snapshots += 1 }
+        app.onConnectionChange = { changes.append($0) }
+        app.onEvent = { if case .toast(let text) = $0 { toasts.append(text) } }
+        app.start()
+        #expect(await app.waitUntilReady(timeout: .seconds(3)))
+        app.pause()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!app.isReady)
+        app.reconnect()
+        #expect(await app.waitUntilReady(timeout: .seconds(3)))
+        server.engine.onEvent?(.toast("回前台"))
+        try await waitUntil { toasts == ["回前台"] }
+        #expect(snapshots == 1)
+        #expect(!changes.contains(false))
+    }
+
+    @Test("回前台重连后短时间内连不上不报断开（网络刚恢复），超过宽限期仍连不上才报")
+    func reconnectFailuresReportedAfterGrace() async throws {
+        var changes: [Bool] = []
+        // 没有任何服务监听的地址，连接立即被拒
+        let app = EngineClient(endpoint: .webSocket(host: "127.0.0.1", port: 1), kind: .app)
+        app.onConnectionChange = { changes.append($0) }
+        app.start()
+        app.pause()
+        app.reconnect()
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(!changes.contains(false))
+        try await Task.sleep(for: EngineClient.quietReconnectGrace + .seconds(2))
+        #expect(changes.last == false)
+        app.stop()
+    }
+
     @Test("旧版 server 读不懂握手直接断开：远程客户端停止重连并给出原因")
     func handshakeDroppedByOldServerIsReported() async throws {
         // 模拟旧版 server：收到任何帧（握手）都直接断开

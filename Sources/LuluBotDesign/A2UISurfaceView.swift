@@ -97,6 +97,46 @@ private final class SurfaceActionBridge: ActionHandling, @unchecked Sendable {
     }
 }
 
+/// 按卡片 ID 缓存复用 A2UISurfaceController（Mac 与 iOS 共用）：
+/// 避免每次进入含多张卡片的会话时在主线程重复重建 MessageProcessor 与 Schema 校验；配合预热做到进入即零延迟
+@MainActor
+enum A2UISurfaceControllerCache {
+    /// 最多缓存的卡片控制器数量（超出按 LRU 淘汰）
+    private static let capacity = 64
+    private static var storage = BoundedCache<String, A2UISurfaceController>(capacity: capacity)
+    private static var prewarmTask: Task<Void, Never>?
+
+    /// 取得并同步卡片对应的控制器（命中且内容未变时直接复用，零开销）
+    static func controller(for surface: BotSurface) -> A2UISurfaceController {
+        if let existing = storage[surface.id] {
+            existing.sync(surface: surface)
+            return existing
+        }
+        let created = A2UISurfaceController()
+        created.sync(surface: surface)
+        storage[surface.id] = created
+        return created
+    }
+
+    /// 供测试确认指定卡片是否已预热进缓存
+    static func hasCachedController(for surfaceId: String) -> Bool {
+        storage[surfaceId] != nil
+    }
+
+    /// 后台空闲时在主线程逐张预建卡片控制器，避免一次性阻塞首帧
+    static func prewarm(_ surfaces: [BotSurface]) {
+        guard !surfaces.isEmpty else { return }
+        prewarmTask?.cancel()
+        prewarmTask = Task(priority: .utility) { @MainActor in
+            for surface in surfaces {
+                guard !Task.isCancelled else { return }
+                _ = controller(for: surface)
+                await Task.yield()
+            }
+        }
+    }
+}
+
 /// 官方 A2UISwiftUI.Surface 的薄封装，用于底部阻塞面板与对话流内联卡片共用渲染
 struct A2UISurfaceView: View {
     let surface: BotSurface
@@ -105,8 +145,8 @@ struct A2UISurfaceView: View {
     var fitContentWidth: Bool = false
     let onAction: (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
 
-    /// 创建视图时就建好视图模型：首帧即为卡片实际高度，滚动经过懒加载的卡片时不会先 0 高再撑开而抖动
-    @StateObject private var controller: A2UISurfaceController
+    /// 从共享缓存取得控制器：首帧即为卡片实际高度，且再次进入同一会话时零重建开销
+    @ObservedObject private var controller: A2UISurfaceController
 
     init(
         surface: BotSurface,
@@ -118,11 +158,9 @@ struct A2UISurfaceView: View {
         self.isInteractive = isInteractive
         self.fitContentWidth = fitContentWidth
         self.onAction = onAction
-        _controller = StateObject(wrappedValue: {
-            let controller = A2UISurfaceController()
-            controller.sync(surface: surface)
-            return controller
-        }())
+        let cached = A2UISurfaceControllerCache.controller(for: surface)
+        cached.onAction = onAction
+        _controller = ObservedObject(wrappedValue: cached)
     }
 
     var body: some View {
@@ -207,14 +245,23 @@ public struct InlineA2UISurfaceCard: View {
         (surface.title?.isEmpty == false) || statusBadge != nil || showsDismissButton
     }
 
-    /// 扣除左右内边距后的内容最小宽度（放进浮层时撑满浮层，与输入区同宽）
+    /// 是否按内容自适应宽度（Mac 内联卡片自适应，iOS 窄屏与底部浮层始终撑满可用宽度）
+    private var fitsContentWidth: Bool {
+        #if os(iOS)
+        false
+        #else
+        chrome != .bare
+        #endif
+    }
+
+    /// 扣除左右内边距后的内容最小宽度（撑满模式与容器同宽）
     private var minContentWidth: CGFloat {
-        chrome == .bare ? .infinity : max(0, A2UIMetrics.inlineCardMinWidth - A2UIMetrics.inlineCardPaddingH * 2)
+        fitsContentWidth ? max(0, A2UIMetrics.inlineCardMinWidth - A2UIMetrics.inlineCardPaddingH * 2) : .infinity
     }
 
     /// 扣除左右内边距后的内容最大宽度
     private var maxContentWidth: CGFloat {
-        chrome == .bare ? .infinity : max(minContentWidth, A2UIMetrics.inlineCardMaxWidth - A2UIMetrics.inlineCardPaddingH * 2)
+        fitsContentWidth ? max(minContentWidth, A2UIMetrics.inlineCardMaxWidth - A2UIMetrics.inlineCardPaddingH * 2) : .infinity
     }
 
     public var body: some View {
@@ -234,7 +281,7 @@ public struct InlineA2UISurfaceCard: View {
             A2UISurfaceView(
                 surface: surface,
                 isInteractive: isInteractive,
-                fitContentWidth: true,
+                fitContentWidth: fitsContentWidth,
                 onAction: onAction
             )
         }
@@ -354,12 +401,18 @@ private struct InlineCardSectionLayout: Layout {
             let divider = subviews[1]
             let content = subviews[2]
 
-            let contentIdeal = content.sizeThatFits(.unspecified)
-            let headerIdeal = header.sizeThatFits(.unspecified)
-            let fittedWidth = min(
-                availableMax,
-                max(effectiveMin, contentIdeal.width, min(headerIdeal.width, availableMax))
-            )
+            let fittedWidth: CGFloat
+            if effectiveMin >= availableMax {
+                // 撑满可用宽度（iOS 窄屏 / 底部浮层）：跳过 .unspecified 试探测量，避免整棵卡片树排版两遍
+                fittedWidth = availableMax
+            } else {
+                let contentIdeal = content.sizeThatFits(.unspecified)
+                let headerIdeal = header.sizeThatFits(.unspecified)
+                fittedWidth = min(
+                    availableMax,
+                    max(effectiveMin, contentIdeal.width, min(headerIdeal.width, availableMax))
+                )
+            }
 
             let finalProposal = ProposedViewSize(width: fittedWidth, height: nil)
             let headerSize = header.sizeThatFits(finalProposal)
@@ -370,8 +423,13 @@ private struct InlineCardSectionLayout: Layout {
         }
 
         let content = subviews[0]
-        let contentIdeal = content.sizeThatFits(.unspecified)
-        let fittedWidth = min(availableMax, max(effectiveMin, contentIdeal.width))
+        let fittedWidth: CGFloat
+        if effectiveMin >= availableMax {
+            fittedWidth = availableMax
+        } else {
+            let contentIdeal = content.sizeThatFits(.unspecified)
+            fittedWidth = min(availableMax, max(effectiveMin, contentIdeal.width))
+        }
         let contentSize = content.sizeThatFits(ProposedViewSize(width: fittedWidth, height: nil))
         return CGSize(width: fittedWidth, height: contentSize.height)
     }

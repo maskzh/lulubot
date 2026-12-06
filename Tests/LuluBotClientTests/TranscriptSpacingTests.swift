@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import LuluBotCore
 @testable import LuluBotDesign
+import LuluBotClient
 
 @MainActor
 @Suite("对话留白：回复操作栏占位只在显示它的平台生效")
@@ -83,5 +84,78 @@ struct TranscriptSpacingTests {
         let cardRow = model.displayRows.first { $0.id == "surface-s1" }
         #expect(cardRow?.scrollReplyId == "r-t1")
         #expect(cardRow?.kind.replyId == nil)
+    }
+}
+
+@MainActor
+@Suite("回复正文占位行与预编译后的块行身份一致")
+struct TranscriptPlaceholderRowTests {
+    @Test("冷缓存的纯文本占位行与第一块同 ID：回填后原地更新，不整批换行导致滚动位置错乱")
+    func placeholderKeepsFirstBlockId() throws {
+        var task = DispatchTask(
+            id: "t1", botId: "a", botName: "A", prompt: "问题",
+            inboxDirPath: "/tmp/t1", createdAt: Date(timeIntervalSince1970: 0)
+        )
+        task.status = .completed
+        let text = "第一段\n\n第二段"
+        task.reply = TaskReply(text: text, createdAt: Date(timeIntervalSince1970: 1))
+        let timeline = TranscriptTimelineItem.build(for: [task])
+        let reply = try #require(timeline.first { $0.entry.isReply })
+        func replyRowIds(blocks: [MarkdownBlock]) -> [String] {
+            let items = timeline.map { item in
+                PreparedTranscriptItem(
+                    timelineItem: item, markdownBlocks: item.id == reply.id ? blocks : [], attachments: [],
+                    imagePixelSizes: [:], reachableFilePaths: [], fileSubtitles: [:], userAttributedTexts: [:], isFullyPrepared: true
+                )
+            }
+            return TranscriptRowBuilder.rows(items, surfaces: [], showsReplyActions: false)
+                .filter { $0.kind.replyId == reply.id }.map(\.id)
+        }
+        let placeholder = replyRowIds(blocks: [])
+        let prepared = replyRowIds(blocks: MarkdownCache.blocks(for: text))
+        #expect(placeholder.count == 1)
+        #expect(prepared.count == 2)
+        #expect(prepared.first == placeholder.first)
+    }
+}
+
+
+@MainActor
+@Suite("会话内容提前预编译")
+struct ConversationPrewarmTests {
+    @Test("预热后第一次进入拿到的就是已在后台预编译的同一个模型，回复已是正式块行")
+    func prewarmPreparesBeforeFirstOpen() async throws {
+        let mirror = EngineMirror()
+        mirror.apply(.bots([Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")]))
+        var task = DispatchTask(id: "w1", botId: "a", botName: "A", prompt: "问题", groupId: nil, inboxDirPath: "/tmp/w1", createdAt: Date(timeIntervalSince1970: 1))
+        task.status = .completed
+        // 每次用不同正文，避开全局 Markdown 缓存
+        task.reply = TaskReply(text: "预热测试 \(UUID().uuidString)\n\n第二段", createdAt: Date(timeIntervalSince1970: 2))
+        mirror.apply(.tasks([task]))
+        let models = ConversationModels(mirror: mirror, chatFontSize: .medium, showsReplyActions: false)
+        models.prewarm(["a"])
+        try await Task.sleep(for: .milliseconds(300))
+        let rows = models.model(for: "a").displayRows.filter { $0.kind.replyId != nil }
+        #expect(rows.count == 2)
+        #expect(rows.allSatisfy { if case .replyBlock = $0.kind { true } else { false } })
+    }
+
+    @Test("收到会话或任务事件后自动预热（Mac 与 iOS 共用，无需各端单独触发）")
+    func applyEventAutoPrewarmsConversations() async throws {
+        let mirror = EngineMirror()
+        let models = ConversationModels(mirror: mirror, chatFontSize: .medium, showsReplyActions: true)
+        let bots = [Bot(id: "b", name: "B", agentId: "codex", workspacePath: "/tmp/b")]
+        mirror.apply(.bots(bots))
+        models.apply(.bots(bots))
+        var task = DispatchTask(id: "w2", botId: "b", botName: "B", prompt: "问题", groupId: nil, inboxDirPath: "/tmp/w2", createdAt: Date(timeIntervalSince1970: 1))
+        task.status = .completed
+        task.reply = TaskReply(text: "自动预热 \(UUID().uuidString)\n\n第二段", createdAt: Date(timeIntervalSince1970: 2))
+        mirror.apply(.tasks([task]))
+        models.apply(.tasks([task]))
+        try await Task.sleep(for: .milliseconds(300))
+        let blockRows = models.model(for: "b").displayRows.filter {
+            if case .replyBlock = $0.kind { true } else { false }
+        }
+        #expect(blockRows.count == 2)
     }
 }
