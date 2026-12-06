@@ -155,9 +155,9 @@
    - 用户可以自己改 Bot 的 `AGENTS.md`（托管块以外）、在 Bot 目录里加技能和 MCP 等 Agent 自身支持的能力：Lulu Bot 只管理自己写入的部分——托管块、`.mcp.json` 中的内置与共享 MCP（其余服务原样保留）、技能目录里指向共享技能目录的软链（用户的目录、软链与同名技能一律不动），JSON 配置一律合并写入。
    - Bot 运行约定（指令文件托管块）的正文只维护在 `BotInstructions.defaultTemplate`（Markdown 模板，`{{变量}}` 与 `{{#开关}}…{{/开关}}` 条件段落，变量与开关分别在 `variables(for:)` / `flags(for:)` 里加）；`WorkspaceProvisioner` 只负责渲染后写入托管块，不要在代码里拼接约定文本。本机可放 `~/.lulubot/shared/bot-instructions.md` 覆盖默认模板（重启 Lulu Bot 后所有 Bot 生效）。
    - Bot 指令文件统一为工作区根目录的 `AGENTS.md`（`instructionsFileName`）：Claude Code 的工作区设置写入 `"instructionFiles": "claude-md-or-agents-md"`（没有 CLAUDE.md 时读 AGENTS.md）。
-   - 所有注入都落在 Bot 自己的工作目录：Claude Code `.claude/settings.local.json`、`.mcp.json`；Codex `.codex/hooks.json`；agy `.agents/plugins/lulubot`；共用入口脚本 `.lulubot/progress-hook.sh`。
+   - 所有注入都落在 Bot 自己的工作目录：Claude Code `.claude/settings.local.json`、`.mcp.json`；Codex `.codex/hooks.json`；agy `.agents/plugins/lulubot`；Pi `.pi/mcp.json`（鹿鹿的 MCP 设 `exposure: direct` 与长超时）与 `.pi/extensions/lulubot-progress.ts`（Pi 没有命令式钩子，由扩展把生命周期事件按 Claude Code 钩子格式转给入口脚本）；共用入口脚本 `.lulubot/progress-hook.sh`。Pi 自己上报 OSC 7501（启动时设 `PI_PROGRAM_STATUS=1`），`msg` 是会话标题，与 agy 一样不展示。
    - 记忆召回（`MemoryBootHook`）：Claude Code / Codex / agy 的 `SessionStart` 调用 `.lulubot/memory-boot.sh`（agy 带参数 `agy`，输出 `injectSteps` 系统消息 JSON，任何情况都输出合法 JSON），以独立 HOME 执行内置 `ai-memory boot --quiet --namespace <bot.memoryNamespace>`，召回结果注入会话上下文。记忆库不存在、本 Bot 无记忆（boot 会回退到全局记忆，所有 Bot 共用一个库会串记忆）、ai-memory 缺失时一律静默空输出（agy 输出 `{}`）。
-   - 需要改变 Agent 行为的设置一律用只对本次会话生效的启动参数：Codex `-c`（MCP、目录信任、`features.codex_hooks`），agy `--settings`，Claude Code `--allowedTools` 等。
+   - 需要改变 Agent 行为的设置一律用只对本次会话生效的启动参数：Codex `-c`（MCP、目录信任、`features.codex_hooks`），agy `--settings`，Pi `--approve`（只对本次信任工作目录），Claude Code `--allowedTools` 等。Pi 的记忆召回暂未接入（memory MCP 照常可用）。
    - 读取用户目录只读（如列出 `~/.agents/skills`）。
    - 已确认的例外：Claude Code 启动时的「信任此目录」确认由运行时代为按下，Claude 会把 Bot 工作目录的信任记录写入它自己的配置（用户已授权）。
 2. **钩子注入遵循高性能、不阻塞、可兼容、异常处理**：

@@ -8,6 +8,8 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
     case codex
     /// 插件 `<工作区>/.agents/plugins/lulubot`；信任通过 `--settings` 传入（不落盘）
     case agy
+    /// 工作区 `.pi/mcp.json` 与 `.pi/extensions`；信任通过 `--approve` 只对本次生效（不落盘）
+    case pi
 
     public var id: String { rawValue }
 
@@ -16,6 +18,7 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
         case .claudeCode: return L("Claude Code 兼容", "Claude Code Compatible")
         case .codex: return L("Codex 兼容", "Codex Compatible")
         case .agy: return L("Antigravity 兼容", "Antigravity Compatible")
+        case .pi: return L("Pi 兼容", "Pi Compatible")
         }
     }
 
@@ -109,13 +112,15 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
             // 工作区 .codex/hooks.json 里的过程钩子需要打开钩子功能（只对本次会话生效）
             argv += ["-c", "features.codex_hooks=true"]
         case .claudeCode: extraEnv.append("MCP_TOOL_TIMEOUT=\(timeoutSeconds * 1000)")
+        // Pi 默认等终端确认支持后才上报 OSC 7501，这里直接打开，不依赖探测
+        case .pi: extraEnv.append("PI_PROGRAM_STATUS=1")
         case .agy: break
         }
         return ["/usr/bin/env"] + extraEnv + argv
     }
 
     /// 把「恢复最近一次」换成「恢复指定会话」：agy 的 `--continue` / `-c` → `--conversation <id>`，codex 的 `--last` → `<id>`；
-    /// Claude Code 本来就按 `{bot_id}` 恢复，模板里没有对应参数时原样返回
+    /// Claude Code / Pi 本来就按 `{bot_id}` 恢复，模板里没有对应参数时原样返回
     static func resuming(_ template: [String], conversationId: String, integration: AgentIntegration) -> [String] {
         let latestFlags: Set<String>
         let replacement: [String]
@@ -126,7 +131,7 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         case .codex:
             latestFlags = ["--last"]
             replacement = [conversationId]
-        case .claudeCode:
+        case .claudeCode, .pi:
             return template
         }
         return template.flatMap { latestFlags.contains($0) ? replacement : [$0] }
@@ -175,6 +180,8 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
             let json = (try? JSONSerialization.data(withJSONObject: settings, options: [.withoutEscapingSlashes, .sortedKeys]))
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             return ["--settings", json]
+        case .pi:
+            return ["--approve"]
         case .claudeCode:
             return []
         }
@@ -208,6 +215,9 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
             // 交互提问统一走 lulubot 的 render_card（在 LuluBot 界面作答）；计划审批在卡片上看不到计划内容，一并禁用
             return ["--allowedTools"] + LuluBotHelpers.mcpServerNames.map { "mcp__\($0)" }
                 + ["--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
+        case .pi:
+            // 只对本次信任工作目录：加载工作区 .pi/mcp.json 与过程扩展，不写 Pi 的信任记录
+            return ["--approve"]
         }
     }
 
@@ -267,7 +277,16 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         isBuiltin: true
     )
 
-    public static let builtins: [ExternalAgent] = [.claudeCode, .codex, .agy]
+    public static let pi = ExternalAgent(
+        id: "pi",
+        name: "Pi",
+        // --session-id：该目录下有这个 ID 的会话就恢复，没有就新建，启动与恢复共用
+        command: ["pi", "--session-id", "{bot_id}"],
+        integration: .pi,
+        isBuiltin: true
+    )
+
+    public static let builtins: [ExternalAgent] = [.claudeCode, .codex, .agy, .pi]
 }
 
 /// App 内置的辅助程序位置

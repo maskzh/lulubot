@@ -175,8 +175,8 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
     ) -> BotRuntimeStatus {
         if state == .blocked { return self }
         var resolved = self
-        // agy 的 OSC 7501 status.msg 持续上报的是整个会话的固定标题（如 "Simple Greeting"），并非当前步骤文案，仅保留状态不展示该文案
-        if agentIntegration == .agy {
+        // agy 与 Pi 的 OSC 7501 status.msg 持续上报的是整个会话的标题（如 "Simple Greeting"），并非当前步骤文案，仅保留状态不展示该文案
+        if agentIntegration == .agy || agentIntegration == .pi {
             resolved.message = nil
         }
         guard hasPendingTasks else { return resolved }

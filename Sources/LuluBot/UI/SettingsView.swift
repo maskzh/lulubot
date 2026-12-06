@@ -581,6 +581,9 @@ private struct ExternalAgentSection: View {
         case .codex:
             return L("恢复命令里的 --last 会换成该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时沿用 --last。",
                      "--last in the resume command is replaced with the recorded session ID, so direct and group chats each resume their own; until one is recorded, --last is used. ")
+        case .pi:
+            return L("{bot_id} 会替换为会话 ID（单聊与各群聊各一个），--session-id 按它恢复，没有就新建，启动与恢复共用一条命令。",
+                     "{bot_id} is replaced with the session ID (one for the direct chat and one per group); --session-id resumes it or creates it, so launch and resume share one command. ")
         case .agy:
             return L("恢复命令里的 --continue / -c 会换成 --conversation 加该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时沿用 --continue。",
                      "--continue / -c in the resume command is replaced with --conversation and the recorded session ID, so direct and group chats each resume their own; until one is recorded, --continue is used. ")

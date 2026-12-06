@@ -107,6 +107,59 @@ enum ProgressHookInstaller {
         return settings
     }
 
+    /// Pi 过程扩展在 Bot 工作区内的相对路径（项目扩展，随 `--approve` 加载）
+    static let piExtensionRelativePath = ".pi/extensions/lulubot-progress.ts"
+
+    /// Pi 没有命令式钩子：写一个工作区扩展，把生命周期事件按 Claude Code 钩子格式（snake_case）转给同一个入口脚本。
+    /// 工具名换成 Claude Code 的名字，复用同一套解析；上报异步、出错静默，不影响 Pi
+    static func writePiExtension(workspace: URL, fileManager: FileManager = .default) throws {
+        let source = """
+        // Lulu Bot 自动生成：把 Pi 的生命周期事件转给过程钩子脚本。请勿手动修改，Lulu Bot 启动时会重新生成。
+        import { spawn } from "node:child_process";
+
+        const SCRIPT = \(jsonString(scriptURL(workspace: workspace).path));
+        const TOOL_NAMES: Record<string, string> = { read: "Read", edit: "Edit", write: "Write", bash: "Bash", grep: "Grep", find: "Glob", ls: "LS" };
+
+        export default function (pi: any) {
+          const args = new Map<string, unknown>();
+          const report = (payload: Record<string, unknown>, ctx: any) => {
+            try {
+              const child = spawn(SCRIPT, [], { stdio: ["pipe", "ignore", "ignore"], detached: true });
+              child.on("error", () => {});
+              child.stdin.on("error", () => {});
+              child.stdin.end(JSON.stringify({ session_id: ctx?.sessionManager?.getSessionId?.(), ...payload }));
+              child.unref();
+            } catch {}
+          };
+          const tool = (name: string) => TOOL_NAMES[name] ?? name;
+          pi.on("before_agent_start", (_event: any, ctx: any) => { report({ hook_event_name: "UserPromptSubmit" }, ctx); });
+          pi.on("tool_execution_start", (event: any, ctx: any) => {
+            args.set(event.toolCallId, event.args ?? {});
+            report({ hook_event_name: "PreToolUse", tool_name: tool(event.toolName), tool_input: event.args ?? {} }, ctx);
+          });
+          pi.on("tool_execution_end", (event: any, ctx: any) => {
+            const input = args.get(event.toolCallId) ?? {};
+            args.delete(event.toolCallId);
+            report({ hook_event_name: "PostToolUse", tool_name: tool(event.toolName), tool_input: input }, ctx);
+          });
+          pi.on("agent_settled", (_event: any, ctx: any) => { report({ hook_event_name: "Stop" }, ctx); });
+        }
+
+        """
+        let url = workspace.appendingPathComponent(piExtensionRelativePath)
+        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if (try? String(contentsOf: url, encoding: .utf8)) != source {
+            try source.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// 字符串的 JSON（亦即 TypeScript）字面量
+    private static func jsonString(_ value: String) -> String {
+        (try? JSONSerialization.data(withJSONObject: [value], options: [.withoutEscapingSlashes]))
+            .flatMap { String(data: $0, encoding: .utf8) }
+            .map { String($0.dropFirst().dropLast()) } ?? "\"\""
+    }
+
     /// 识别由鹿鹿写入的钩子分组（按入口脚本路径特征）
     private static func isOurs(_ group: [String: Any]) -> Bool {
         let handlers = group["hooks"] as? [[String: Any]] ?? []

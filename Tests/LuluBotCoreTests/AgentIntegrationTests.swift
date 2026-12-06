@@ -105,6 +105,43 @@ struct AgentIntegrationTests {
         #expect(Array(args.prefix(5)) == ["/usr/bin/env"] + nonInteractive + ["/bin/agy"])
         #expect(args[args.count - 2] == "--settings")
         #expect(args.last == #"{"permissions":{"allow":["mcp(lulubot_lulubot/*)","mcp(lulubot_memory/*)"]},"trustedWorkspaces":["/ws/a"]}"#)
+
+        // Pi：按 {bot_id} 建立或恢复会话（启动与恢复同一条命令）；--approve 只对本次信任工作目录（加载 .pi 下的 MCP 与扩展），
+        // 并强制上报 OSC 7501 状态
+        let pi = ExternalAgent.pi
+        let piArgs = ["/usr/bin/env"] + nonInteractive + ["PI_PROGRAM_STATUS=1", "pi", "--session-id", "b1", "--approve"]
+        #expect(pi.launchCommand(for: bot, helpers: helpers) == piArgs)
+        bot.hasConversation = true
+        #expect(pi.launchCommand(for: bot, helpers: helpers, conversationId: "other") == piArgs)
+        // 编码子 Agent：不绑定 Bot 会话，只信任目标目录
+        #expect(pi.subagentLaunchCommand(cwd: "/repo") == ["pi", "--approve"])
+    }
+
+    @Test("Pi 接入：MCP 写在工作区 .pi/mcp.json（鹿鹿的工具直接暴露、放宽超时，保留用户的服务），过程钩子走工作区扩展")
+    func piInjection() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ws = root.appendingPathComponent("ws")
+        let mcpURL = ws.appendingPathComponent(".pi/mcp.json")
+        try FileManager.default.createDirectory(at: mcpURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try #"{"mcpServers":{"mine":{"command":"x"}}}"#.write(to: mcpURL, atomically: true, encoding: .utf8)
+        let bot = Bot(name: "P", agentId: "pi", workspacePath: ws.path)
+        try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: .pi, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
+
+        let config = try JSONSerialization.jsonObject(with: Data(contentsOf: mcpURL)) as? [String: Any]
+        let servers = config?["mcpServers"] as? [String: [String: Any]]
+        #expect(servers?["mine"]?["command"] as? String == "x")
+        #expect(servers?["lulubot"]?["args"] as? [String] == ["serve"])
+        #expect((servers?["lulubot"]?["env"] as? [String: String])?["LULUBOT_BOT_ID"] == bot.id)
+        #expect(servers?["lulubot"]?["exposure"] as? String == "direct")
+        #expect(servers?["lulubot"]?["timeout"] as? Int == 1800)
+        #expect(servers?["memory"]?["exposure"] as? String == "direct")
+
+        let ext = try String(contentsOf: ws.appendingPathComponent(".pi/extensions/lulubot-progress.ts"), encoding: .utf8)
+        #expect(ext.contains(ws.appendingPathComponent(".lulubot/progress-hook.sh").path))
+        #expect(ext.contains("PreToolUse") && ext.contains("PostToolUse") && ext.contains("Stop"))
+        #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent(".lulubot/progress-hook.sh").path))
+        #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent("AGENTS.md").path))
     }
 
     @Test("内置 Agent 默认使用 auto 权限模式，入口命令可被用户配置覆盖")
@@ -112,7 +149,7 @@ struct AgentIntegrationTests {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = BotStore(rootURL: root)
-        #expect(store.loadAgents().map(\.id) == ["claude-code", "codex", "agy"])
+        #expect(store.loadAgents().map(\.id) == ["claude-code", "codex", "agy", "pi"])
         #expect(ExternalAgent.claudeCode.command.contains("auto"))
         // 自动批准交给用户自己的 codex 配置（如 alias），内置再加会与 alias 重复，codex 直接报错退出
         #expect(!ExternalAgent.codex.command.contains("--approve-for-me"))
@@ -133,7 +170,7 @@ struct AgentIntegrationTests {
         var claude = ExternalAgent.claudeCode
         claude.command = ["/opt/claude"]
         try store.saveAgents(store.loadAgents().map { $0.id == claude.id ? claude : $0 })
-        #expect(store.loadAgents().map(\.id) == ["claude-code", "codex", "agy"])
+        #expect(store.loadAgents().map(\.id) == ["claude-code", "codex", "agy", "pi"])
     }
 
     // MARK: - MCP 与信任注入

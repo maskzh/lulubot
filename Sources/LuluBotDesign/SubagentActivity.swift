@@ -2,7 +2,8 @@ import LuluBotCore
 import SwiftUI
 
 // Agent 品牌图标来自 LobeHub Icons（MIT License）：https://github.com/lobehub/lobe-icons
-// 使用 claudecode-color / antigravity-color / codex-color 彩色 SVG 转出的矢量 PDF（codex 去掉了白色底板，与另两个一致）。
+// 使用 claudecode-color / antigravity-color / codex-color 彩色 SVG 转出的矢量 PDF（codex 去掉了白色底板，与另两个一致）；
+// Pi 在 lobehub 只有单色版，按其几何用 Pi 官方三色（珊瑚、蓝、黄）绘制。
 
 /// 外部 Agent 品牌图标（LobeHub Icons 官方矢量标识）
 public struct AgentBrandIcon: View {
@@ -32,6 +33,7 @@ public struct AgentBrandIcon: View {
         case .claudeCode: return "AgentClaudeCode"
         case .codex: return "AgentCodex"
         case .agy: return "AgentAntigravity"
+        case .pi: return "AgentPi"
         }
     }
 }

@@ -63,6 +63,24 @@ public enum WorkspaceProvisioner {
                 pluginsDir: workspace.appendingPathComponent(".agents/plugins"),
                 fileManager: fileManager
             )
+        case .pi:
+            // 鹿鹿的工具直接暴露给模型（默认的 codemode 要写脚本才能调用），并放宽超时以等 render_card 作答
+            let ownNames = Set(helpers.mcpServers(botId: bot.id).keys)
+            let timeoutSeconds = Int(BotCollaboration.renderCardTimeout.components.seconds)
+            try mergeMCPServers(
+                servers,
+                managedNames: ownNames.union(sharedMCPs.map(\.name)),
+                into: workspace.appendingPathComponent(".pi/mcp.json"),
+                fileManager: fileManager
+            ) { name, spec in
+                var entry = spec.jsonObject
+                if ownNames.contains(name) {
+                    entry["exposure"] = "direct"
+                    entry["timeout"] = timeoutSeconds
+                }
+                return entry
+            }
+            try ProgressHookInstaller.writePiExtension(workspace: workspace, fileManager: fileManager)
         }
 
         try linkSharedSkills(
@@ -177,11 +195,17 @@ public enum WorkspaceProvisioner {
         }
     }
 
-    /// 合并 Claude Code 的 .mcp.json：只替换鹿鹿管理的服务（内置与共享 MCP，取消勾选的移除），用户自己加的服务与其他字段原样保留
-    private static func mergeMCPServers(_ servers: [String: MCPServerSpec], managedNames: Set<String>, into url: URL, fileManager: FileManager) throws {
+    /// 合并 Claude Code 的 .mcp.json / Pi 的 .pi/mcp.json：只替换鹿鹿管理的服务（内置与共享 MCP，取消勾选的移除），用户自己加的服务与其他字段原样保留
+    private static func mergeMCPServers(
+        _ servers: [String: MCPServerSpec],
+        managedNames: Set<String>,
+        into url: URL,
+        fileManager: FileManager,
+        entry: (String, MCPServerSpec) -> [String: Any] = { $1.jsonObject }
+    ) throws {
         var config = (try? readJSONObject(at: url, fileManager: fileManager)) ?? [:]
         var merged = (config["mcpServers"] as? [String: Any] ?? [:]).filter { !managedNames.contains($0.key) }
-        for (name, spec) in servers { merged[name] = spec.jsonObject }
+        for (name, spec) in servers { merged[name] = entry(name, spec) }
         config["mcpServers"] = merged
         try writeJSON(config, to: url, fileManager: fileManager)
     }

@@ -564,7 +564,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     static func summarizeForegroundCommand(foreground: [String: Any]?) -> String? {
         guard let foreground else { return nil }
         let ignoredBinaries: Set<String> = [
-            "claude", "codex", "agy", "antigravity", "antigravity-cli",
+            "claude", "codex", "agy", "antigravity", "antigravity-cli", "pi",
             "node", "bun", "deno",
             "sh", "bash", "zsh", "fish", "nu", "env", "login"
         ]
