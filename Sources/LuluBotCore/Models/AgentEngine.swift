@@ -13,6 +13,12 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
 
     public var id: String { rawValue }
 
+    /// 不认识的接入方式（新版 server 新增的 Agent）按 Codex 兼容解码：旧客户端不能因为一个 Agent 让整个快照解码失败、反复断连
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = AgentIntegration(rawValue: raw) ?? .codex
+    }
+
     public var title: String {
         switch self {
         case .claudeCode: return L("Claude Code 兼容", "Claude Code Compatible")

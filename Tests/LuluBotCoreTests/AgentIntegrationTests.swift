@@ -144,6 +144,14 @@ struct AgentIntegrationTests {
         #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent("AGENTS.md").path))
     }
 
+    @Test("新版 server 带来不认识的接入方式时照样解码（旧客户端不能因此整个快照解码失败、反复断连）")
+    func decodesUnknownIntegration() throws {
+        let json = #"{"id":"x","name":"X","command":["x"],"integration":"future-agent","isBuiltin":true}"#
+        let agent = try JSONDecoder().decode(ExternalAgent.self, from: Data(json.utf8))
+        #expect(agent.id == "x")
+        #expect(try JSONDecoder().decode(AgentIntegration.self, from: Data(#""pi""#.utf8)) == .pi)
+    }
+
     @Test("内置 Agent 默认使用 auto 权限模式，入口命令可被用户配置覆盖")
     func agentOverrides() throws {
         let root = try makeTempDir()
