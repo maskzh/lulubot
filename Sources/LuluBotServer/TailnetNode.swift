@@ -6,15 +6,10 @@ import LuluBotCore
 final class TailnetNode {
     struct Config: Equatable {
         var hostname: String
-        var tags: [String]
         /// 转发目标：本机回环 WebSocket 监听的端口
         var targetPort: Int
     }
 
-    /// 辅助进程的文件名
-    static let executableName = "lulubot-tailnet"
-    /// 辅助进程意外退出后重启的等待时间
-    static let restartDelay: Duration = .seconds(5)
 
     private(set) var status: TailnetStatus = .disabled
     private let executableURL: URL?
@@ -38,8 +33,8 @@ final class TailnetNode {
     static var defaultExecutableURL: URL? {
         guard let directory = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent() else { return nil }
         return [
-            directory.deletingLastPathComponent().appendingPathComponent("Helpers/\(executableName)"),
-            directory.appendingPathComponent(executableName)
+            directory.deletingLastPathComponent().appendingPathComponent("Helpers/\(TailnetDefaults.helperExecutableName)"),
+            directory.appendingPathComponent(TailnetDefaults.helperExecutableName)
         ].first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
@@ -55,22 +50,11 @@ final class TailnetNode {
         launch()
     }
 
-    /// 解析辅助进程输出的一行状态 JSON，无法识别时返回 nil
+    /// 解析辅助进程输出的一行状态 JSON（启动前的 disabled / starting 不由辅助进程报告），无法识别时返回 nil
     nonisolated static func status(fromLine line: String) -> TailnetStatus? {
-        guard let data = line.data(using: .utf8),
-              let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let state = fields["state"] as? String else { return nil }
-        switch state {
-        case "needsLogin": return (fields["authURL"] as? String).map { .needsLogin(authURL: $0) }
-        case "running":
-            guard let dnsName = fields["dnsName"] as? String else { return nil }
-            let relay = (fields["relay"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let keyExpiry = (fields["keyExpiry"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
-            return .running(TailnetNodeInfo(
-                dnsName: dnsName, address: fields["address"] as? String, keyExpiry: keyExpiry, relay: relay, peerCount: fields["peers"] as? Int
-            ))
-        case "error": return .failed(fields["message"] as? String ?? "")
-        default: return nil
+        switch TailnetStatus(statusLine: line) {
+        case .disabled?, .starting?, nil: return nil
+        case let status?: return status
         }
     }
 
@@ -95,19 +79,16 @@ final class TailnetNode {
     private func launch() {
         guard let config else { return }
         guard let executableURL, FileManager.default.isExecutableFile(atPath: executableURL.path) else {
-            status = .failed(L("找不到 \(Self.executableName)", "\(Self.executableName) not found"))
+            status = .failed(L("找不到 \(TailnetDefaults.helperExecutableName)", "\(TailnetDefaults.helperExecutableName) not found"))
             return
         }
         try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
         let process = Process()
         process.executableURL = executableURL
-        // 节点另在同一端口提供明文连接，兼容用 IP:端口 连接的旧客户端
-        var arguments = [
+        process.arguments = [
             "--state-dir", stateDirectory.path, "--hostname", config.hostname,
-            "--target", "127.0.0.1:\(config.targetPort)", "--plain-port", "\(config.targetPort)"
+            "--target", "127.0.0.1:\(config.targetPort)"
         ]
-        if !config.tags.isEmpty { arguments += ["--tags", config.tags.joined(separator: ",")] }
-        process.arguments = arguments
         let output = Pipe()
         let input = Pipe()
         process.standardOutput = output
@@ -145,12 +126,12 @@ final class TailnetNode {
             return
         }
         if case .failed = status {} else {
-            status = .failed(L("\(Self.executableName) 已退出（\(code)）", "\(Self.executableName) exited (\(code))"))
+            status = .failed(L("\(TailnetDefaults.helperExecutableName) 已退出（\(code)）", "\(TailnetDefaults.helperExecutableName) exited (\(code))"))
         }
         // 意外退出：稍后按当前配置重启
         let expected = config
         restartTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.restartDelay)
+            try? await Task.sleep(for: TailnetDefaults.helperRestartDelay)
             guard !Task.isCancelled, let self, self.process == nil, self.config == expected else { return }
             self.launch()
         }

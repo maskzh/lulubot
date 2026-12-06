@@ -77,6 +77,35 @@ struct RemoteConnectionTests {
         #expect(rejection != nil)
     }
 
+    @Test("设置了 tunnel 时 tailnet 地址改走它给的本机转发口（加密地址也明文连转发口），其余地址直连")
+    func tunnelRedirectsTailnetHosts() async throws {
+        let (_, _, endpoint, cleanup) = try makeServer()
+        defer { cleanup() }
+        guard case .webSocket(_, let serverPort) = endpoint else { return }
+        var asked: [String] = []
+        FrameConnection.tunnel = { host, port, secure in
+            guard host == "lulubot.tunnel-test.ts.net" else { return nil }
+            asked.append("\(host):\(port):\(secure)")
+            return serverPort
+        }
+        defer { FrameConnection.tunnel = nil }
+        let connection = try await FrameConnection.connect(to: .secureWebSocket(host: "lulubot.tunnel-test.ts.net", port: 443))
+        connection.close()
+        #expect(asked == ["lulubot.tunnel-test.ts.net:443:true"])
+    }
+
+    @Test("探测后台服务：只留下能完成握手的地址，保持原顺序；连不上的不拖住结果")
+    func probesReachableServers() async throws {
+        let (_, _, live, cleanup) = try makeServer()
+        defer { cleanup() }
+        let listener = try EngineListener.bindWebSocket(host: "127.0.0.1", port: 0) { _ in }
+        let closedPort = try #require(listener.localAddress?.port)
+        try await listener.close().get()
+        let dead = EngineEndpoint.webSocket(host: "127.0.0.1", port: closedPort)
+        let reachable = await ServerProbe.reachable([dead, live], timeout: .seconds(3))
+        #expect(reachable == [live])
+    }
+
     @Test("server 没在监听时连接直接报错，不留下未完成的握手结果")
     func connectRefusedFailsCleanly() async throws {
         // 先占一个空闲端口再关掉，确保没人监听
@@ -128,6 +157,18 @@ struct RemoteConnectionTests {
         #expect(path.hasPrefix(server.uploadsURL.path))
         #expect(path.hasSuffix(local.lastPathComponent))
         #expect(try await client.readFile(path: path) == content)
+    }
+
+    @Test("tailnet 地址：ts.net 域名与 100.64.0.0/10 的 IPv4，其余不是")
+    func recognizesTailnetHosts() {
+        #expect(EngineEndpoint.isTailnetHost("lulubot.tail4911d8.ts.net"))
+        #expect(EngineEndpoint.isTailnetHost("LULUBOT.TAIL1.TS.NET"))
+        #expect(EngineEndpoint.isTailnetHost("100.96.107.116"))
+        #expect(EngineEndpoint.isTailnetHost("100.127.0.1"))
+        #expect(!EngineEndpoint.isTailnetHost("100.128.0.1"))
+        #expect(!EngineEndpoint.isTailnetHost("100.63.0.1"))
+        #expect(!EngineEndpoint.isTailnetHost("192.168.1.10"))
+        #expect(!EngineEndpoint.isTailnetHost("example.com"))
     }
 
     @Test("地址解析：IP:端口走明文；https / wss 前缀或不带端口的 ts.net 域名走加密，默认 443")

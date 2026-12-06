@@ -28,13 +28,11 @@ public final class EngineServer {
     private let listenAddress: (host: String, port: Int)?
     /// `--listen` 的 WebSocket 监听
     private var webSocketListener: Channel?
-    /// 远程访问开关打开时的 WebSocket 监听（回环 + Tailscale 地址）
-    private var remoteAccessListeners: [Channel] = []
+    /// 远程访问开关打开时的回环 WebSocket 监听（独立节点转发进来）
+    private var remoteAccessListener: Channel?
     /// 远程访问监听的端口
     private let remoteAccessPort: Int
-    /// 远程访问监听当前对应的方式（nil 为未监听）
-    private var remoteAccessListenMethod: RemoteAccessMethod?
-    /// 远程访问选「独立 Tailscale 节点」时托管的辅助进程
+    /// 远程访问打开时托管的独立 Tailscale 节点
     let tailnet: TailnetNode
     private let build: String
     private var listeners: [Channel] = []
@@ -67,7 +65,7 @@ public final class EngineServer {
     }
 
     /// 实际监听的 WebSocket 端口
-    var webSocketPort: Int? { (webSocketListener ?? remoteAccessListeners.first)?.localAddress?.port }
+    var webSocketPort: Int? { (webSocketListener ?? remoteAccessListener)?.localAddress?.port }
 
     /// 上传目录（启动时清空）
     var uploadsURL: URL { engine.store.rootURL.appendingPathComponent("uploads", isDirectory: true) }
@@ -92,45 +90,34 @@ public final class EngineServer {
         applyRemoteAccessSetting()
     }
 
-    /// 按远程访问开关与方式开关 WebSocket 监听与独立节点（`--listen` 启动时以参数为准，不受开关影响）。
-    /// 回环给 sing-box 等用户态 Tailscale 或独立节点转发进来；本机 VPN 方式另在网卡上的 Tailscale 100.x 地址直接监听
+    /// 节点名：电脑名-lulubot（Linux 取主机名）
+    private static var defaultTailnetHostname: String {
+        #if os(macOS)
+        TailnetHostname.thisMac
+        #else
+        TailnetHostname.make(deviceName: ProcessInfo.processInfo.hostName)
+        #endif
+    }
+
+    /// 按远程访问开关启停回环监听与独立节点（`--listen` 启动时以参数为准，不受开关影响）
     private func applyRemoteAccessSetting() {
         guard listenAddress == nil else { return }
         let settings = engine.featureSettings
-        let method = settings.enableRemoteAccess ? settings.remoteAccessMethod : nil
-        tailnet.apply(method == .tailnetNode ? TailnetNode.Config(
-            hostname: settings.tailnetHostname.isEmpty ? FeatureSettings.defaultTailnetHostname : settings.tailnetHostname,
-            tags: settings.tailnetTags,
+        let enabled = settings.enableRemoteAccess
+        tailnet.apply(enabled ? TailnetNode.Config(
+            hostname: Self.defaultTailnetHostname,
             targetPort: remoteAccessPort
         ) : nil)
-        guard method != remoteAccessListenMethod else { return }
-        for channel in remoteAccessListeners { channel.close(promise: nil) }
-        remoteAccessListeners = []
-        remoteAccessListenMethod = method
-        guard let method else { return }
-        let accept: EngineListener.Accept = { [weak self] in self?.accept($0) }
+        guard enabled != (remoteAccessListener != nil) else { return }
+        remoteAccessListener?.close(promise: nil)
+        remoteAccessListener = nil
+        guard enabled else { return }
         do {
-            remoteAccessListeners.append(try EngineListener.bindWebSocket(host: "127.0.0.1", port: remoteAccessPort, onAccept: accept))
+            remoteAccessListener = try EngineListener.bindWebSocket(
+                host: "127.0.0.1", port: remoteAccessPort, onAccept: { [weak self] in self?.accept($0) }
+            )
         } catch {
             engine.onEvent?(.toast(L("远程访问监听失败：\(error.localizedDescription)", "Remote access failed to listen: \(error.localizedDescription)")))
-            return
-        }
-        guard method == .localVPN else { return }
-        for host in Self.tailnetAddresses() {
-            if let channel = try? EngineListener.bindWebSocket(host: host, port: remoteAccessPort, onAccept: accept) {
-                remoteAccessListeners.append(channel)
-            }
-        }
-    }
-
-    /// 本机网卡上的 Tailscale 地址（100.64.0.0/10）
-    private static func tailnetAddresses() -> [String] {
-        let devices = (try? System.enumerateDevices()) ?? []
-        return devices.compactMap { device in
-            guard case .v4(let v4)? = device.address else { return nil }
-            let octets = withUnsafeBytes(of: v4.address.sin_addr.s_addr) { Array($0) }
-            guard octets[0] == 100, (64...127).contains(octets[1]) else { return nil }
-            return octets.map(String.init).joined(separator: ".")
         }
     }
 

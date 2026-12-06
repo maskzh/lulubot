@@ -11,6 +11,8 @@ import Observation
 final class MobileState {
     private(set) var address: String
     private(set) var session: EngineSession?
+    /// 内置 Tailscale（开启后连 tailnet 地址走 App 自带的节点）
+    let tailnet = BuiltInTailnet()
     /// 各会话的对话模型（与 Mac 共用，换 server 重连时保留）
     @ObservationIgnored private(set) var conversationModels: ConversationModels?
 
@@ -18,6 +20,8 @@ final class MobileState {
 
     init() {
         address = SharedStore.serverAddress
+        // 节点刚上线时立即重连，不等重连退避
+        tailnet.onRunning = { [weak self] in self?.connect() }
         connect()
     }
 

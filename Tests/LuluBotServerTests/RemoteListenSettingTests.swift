@@ -5,7 +5,7 @@ import Testing
 @testable import LuluBotServer
 
 @MainActor
-@Suite("远程访问开关：Mac 上打开即在本机回环与 Tailscale 地址监听，无需重启 server")
+@Suite("远程访问开关：Mac 上打开即在本机回环监听（供独立节点转发），无需重启 server")
 struct RemoteListenSettingTests {
     @Test("打开后可经 127.0.0.1 远程连接，关闭后停止监听")
     func settingTogglesListener() async throws {

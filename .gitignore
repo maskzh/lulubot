@@ -9,3 +9,4 @@ dist/
 xcuserdata/
 DerivedData/
 /.build-linux
+Apps/iOS/Frameworks/

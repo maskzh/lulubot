@@ -21,8 +21,6 @@ public enum EngineEndpoint: Codable, Equatable, Sendable {
     public static let webSocketPath = "/v1"
     /// 加密连接的默认端口
     public static let secureDefaultPort = 443
-    /// 不写端口时默认走加密连接的域名后缀（tailnet 节点的 MagicDNS 名）
-    static let secureHostSuffix = ".ts.net"
     /// 单帧上限
     package static let maxFrameSize = 64 << 20
 
@@ -46,10 +44,17 @@ public enum EngineEndpoint: Codable, Equatable, Sendable {
         guard let (host, port) = hostAndPort(rest) else { return nil }
         if let port { guard (1...65535).contains(port) else { return nil } }
         let isSecure = scheme == "https" || scheme == "wss"
-            || (scheme == nil && port == nil && host.lowercased().hasSuffix(secureHostSuffix))
+            || (scheme == nil && port == nil && host.lowercased().hasSuffix(TailnetDefaults.magicDNSSuffix))
         return isSecure
             ? .secureWebSocket(host: host, port: port ?? secureDefaultPort)
             : .webSocket(host: host, port: port ?? defaultPort)
+    }
+
+    /// 是否 tailnet 地址：MagicDNS 域名（`*.ts.net`）或 Tailscale 的 CGNAT 段 100.64.0.0/10
+    public static func isTailnetHost(_ host: String) -> Bool {
+        if host.lowercased().hasSuffix(TailnetDefaults.magicDNSSuffix) { return true }
+        let octets = host.split(separator: ".").compactMap { UInt8($0) }
+        return octets.count == 4 && octets[0] == 100 && (64...127).contains(octets[1])
     }
 
     /// 拆出主机与显式端口（IPv6 写作 `[addr]:port`）；端口写了但不是数字时返回 nil
@@ -151,6 +156,10 @@ public final class FrameConnection {
         }
     }
 
+    /// 远程地址改道：返回本机回环转发口的端口时改为明文连它（如 iOS 内置 tailnet，TLS 由转发口完成），返回 nil 时直连。
+    /// 参数为原地址的主机、端口与是否加密；App 启动时设置一次
+    public nonisolated(unsafe) static var tunnel: ((_ host: String, _ port: Int, _ secure: Bool) -> Int?)?
+
     /// 连接 server
     public nonisolated static func connect(to endpoint: EngineEndpoint) async throws -> FrameConnection {
         let group = MultiThreadedEventLoopGroup.singleton
@@ -163,6 +172,26 @@ public final class FrameConnection {
             let connection = FrameConnection(channel: channel, isRemote: false)
             try await channel.pipeline.addHandlers(FrameHandlers.lineFramed(connection)).get()
             return connection
+        case .webSocket(let host, let port), .secureWebSocket(let host, let port):
+            let secure = if case .secureWebSocket = endpoint { true } else { false }
+            guard let localPort = tunnel?(host, port, secure) else {
+                return try await connectDirect(to: endpoint)
+            }
+            // 经本机转发口：明文连回环，Host 头保持原地址
+            let promise = group.next().makePromise(of: FrameConnection.self)
+            let bootstrap = ClientBootstrap(group: group).channelInitializer { channel in
+                upgradeToWebSocket(channel, host: host, port: port, promise: promise)
+            }
+            return try await finishUpgrade(promise) { try await bootstrap.connect(host: "127.0.0.1", port: localPort).get() }
+        }
+    }
+
+    /// 直连 WebSocket 地址
+    private nonisolated static func connectDirect(to endpoint: EngineEndpoint) async throws -> FrameConnection {
+        let group = MultiThreadedEventLoopGroup.singleton
+        switch endpoint {
+        case .unix:
+            return try await connect(to: endpoint)
         case .webSocket(let host, let port):
             let promise = group.next().makePromise(of: FrameConnection.self)
             let bootstrap = ClientBootstrap(group: group).channelInitializer { channel in

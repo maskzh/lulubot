@@ -61,14 +61,14 @@ struct TailnetNodeTests {
         let (script, dir) = try makeFakeHelper()
         defer { try? FileManager.default.removeItem(at: dir) }
         let node = TailnetNode(executableURL: script, stateDirectory: dir.appendingPathComponent("state"))
-        node.apply(TailnetNode.Config(hostname: "lulubot", tags: ["tag:lulubot"], targetPort: 7788))
+        node.apply(TailnetNode.Config(hostname: "lulubot", targetPort: 7788))
         try await waitUntil { node.status == .running(runningInfo) }
         #expect(node.status == .running(runningInfo))
         let args = try String(contentsOf: dir.appendingPathComponent("args"), encoding: .utf8)
         #expect(args.contains("--hostname lulubot"))
-        #expect(args.contains("--tags tag:lulubot"))
+        #expect(!args.contains("--tags"))
         #expect(args.contains("--target 127.0.0.1:7788"))
-        #expect(args.contains("--plain-port 7788"))
+        #expect(!args.contains("--plain-port"))
         #expect(args.contains("--state-dir \(dir.appendingPathComponent("state").path)"))
 
         node.apply(nil)
@@ -82,7 +82,7 @@ struct TailnetNodeTests {
         let (script, dir) = try makeFakeHelper()
         defer { try? FileManager.default.removeItem(at: dir) }
         let node = TailnetNode(executableURL: script, stateDirectory: dir.appendingPathComponent("state"))
-        node.apply(TailnetNode.Config(hostname: "lulubot", tags: [], targetPort: 7788))
+        node.apply(TailnetNode.Config(hostname: "lulubot", targetPort: 7788))
         try await waitUntil { node.status == .running(runningInfo) }
         node.logout()
         let launches = dir.appendingPathComponent("launches")
@@ -97,14 +97,14 @@ struct TailnetNodeTests {
     @Test("找不到辅助进程时报告失败")
     func missingHelperFails() {
         let node = TailnetNode(executableURL: nil, stateDirectory: FileManager.default.temporaryDirectory)
-        node.apply(TailnetNode.Config(hostname: "lulubot", tags: [], targetPort: 7788))
+        node.apply(TailnetNode.Config(hostname: "lulubot", targetPort: 7788))
         guard case .failed = node.status else {
             Issue.record("应为失败：\(node.status)")
             return
         }
     }
 
-    @Test("远程访问选独立节点：只在回环上监听并托管节点，客户端可查询节点状态")
+    @Test("远程访问打开：在回环上监听并托管节点，客户端可查询节点状态")
     func serverRunsNodeForRemoteAccess() async throws {
         let (script, dir) = try makeFakeHelper()
         let root = dir.appendingPathComponent("home", isDirectory: true)
@@ -129,7 +129,6 @@ struct TailnetNodeTests {
         try server.start()
         var settings = server.engine.featureSettings
         settings.enableRemoteAccess = true
-        settings.remoteAccessMethod = .tailnetNode
         server.engine.updateFeatureSettings(settings)
         #expect(server.webSocketPort == port)
 
