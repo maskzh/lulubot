@@ -186,8 +186,8 @@ final class MacSystemService: NSObject {
         }
 
         let rawReminders: [ReminderSnapshot] = await withCheckedContinuation { continuation in
-            eventStore.fetchReminders(matching: predicate) { items in
-                let snapshots = (items ?? []).map { item in
+            Self.fetchReminders(in: eventStore, matching: predicate, resuming: continuation) { items in
+                items.map { item in
                     ReminderSnapshot(
                         id: item.calendarItemIdentifier,
                         title: item.title ?? "（无标题）",
@@ -198,7 +198,6 @@ final class MacSystemService: NSObject {
                         notes: item.notes
                     )
                 }
-                continuation.resume(returning: snapshots)
             }
         }
 
@@ -288,6 +287,19 @@ final class MacSystemService: NSObject {
         return summary
     }
 
+    /// 查询提醒并在 EventKit 的回调里转成可跨线程的结果。回调在后台队列执行，闭包必须写在非主线程隔离的上下文里：
+    /// 写在 @MainActor 方法内会被推断为主线程隔离，Swift 6 运行时检查到在后台队列执行就直接崩溃
+    nonisolated private static func fetchReminders<T: Sendable>(
+        in store: EKEventStore,
+        matching predicate: NSPredicate,
+        resuming continuation: CheckedContinuation<T, Never>,
+        transform: @escaping @Sendable ([EKReminder]) -> T
+    ) {
+        store.fetchReminders(matching: predicate) { items in
+            continuation.resume(returning: transform(items ?? []))
+        }
+    }
+
     private func completeReminder(id: String?, title: String?) async throws -> String {
         try await ensureRemindersAccess()
         guard id != nil || title != nil else {
@@ -300,11 +312,10 @@ final class MacSystemService: NSObject {
         } else if let title {
             let predicate = eventStore.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
             let matchedId: String? = await withCheckedContinuation { continuation in
-                eventStore.fetchReminders(matching: predicate) { list in
-                    let items = list ?? []
+                Self.fetchReminders(in: eventStore, matching: predicate, resuming: continuation) { items in
                     let found = items.first { ($0.title ?? "").localizedCaseInsensitiveCompare(title) == .orderedSame }
                         ?? items.first { ($0.title ?? "").localizedCaseInsensitiveContains(title) }
-                    continuation.resume(returning: found?.calendarItemIdentifier)
+                    return found?.calendarItemIdentifier
                 }
             }
             if let matchedId {
