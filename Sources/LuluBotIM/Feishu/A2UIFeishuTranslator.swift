@@ -24,6 +24,8 @@ public enum A2UIFeishuTranslator {
     ]
     /// 根组件固定标识
     private static let rootComponentId = "root"
+    /// 飞书表格每页行数（超出分页）
+    private static let tablePageSize = 10
 
     /// 将 BotSurface 转译为飞书 Card JSON 2.0 字典（可选传入已上传的本地图片「原始 url -> image_key」映射）
     public static func translateToObject(
@@ -240,6 +242,10 @@ public enum A2UIFeishuTranslator {
                 return translateDateTimeInput(comp, id: id)
             case "Button":
                 return translateButton(comp, id: id)
+            case LuluA2UIExtensions.table:
+                return translateTable(comp)
+            case LuluA2UIExtensions.chart:
+                return translateChart(comp)
             default:
                 return []
             }
@@ -520,6 +526,57 @@ public enum A2UIFeishuTranslator {
             return [button]
         }
 
+        /// 表格 → 飞书 table：列名按顺序编号为 c0、c1…（Agent 给的 key 可能不是合法字段名），单元格一律按文本展示
+        private func translateTable(_ comp: [String: A2UIValue]) -> [[String: Any]] {
+            guard let table = A2UITable(columns: resolveValue(comp["columns"]), rows: resolveValue(comp["rows"])) else { return [] }
+            let columns: [[String: Any]] = table.columns.enumerated().map { index, column in
+                [
+                    "name": "c\(index)",
+                    "display_name": column.label,
+                    "data_type": "text",
+                    "horizontal_align": column.alignment.feishuAlign
+                ]
+            }
+            let rows: [[String: Any]] = table.rows.map { cells in
+                Dictionary(uniqueKeysWithValues: cells.enumerated().map { ("c\($0.offset)", $0.element as Any) })
+            }
+            return [[
+                "tag": "table",
+                "page_size": A2UIFeishuTranslator.tablePageSize,
+                "header_style": ["bold": true, "background_style": "grey"],
+                "columns": columns,
+                "rows": rows
+            ]]
+        }
+
+        /// 图表 → 飞书 chart（VChart 规格）：多系列时柱状按系列分组、折线按系列分线
+        private func translateChart(_ comp: [String: A2UIValue]) -> [[String: Any]] {
+            guard let chart = A2UIChart(type: resolveValue(comp["type"]), title: resolveValue(comp["title"]), data: resolveValue(comp["chartData"])),
+                  !chart.points.isEmpty else { return [] }
+            let hasSeries = chart.points.contains { $0.series != nil }
+            let values: [[String: Any]] = chart.points.map { point in
+                var value: [String: Any] = ["label": point.label, "value": point.value]
+                if let series = point.series { value["series"] = series }
+                return value
+            }
+            var spec: [String: Any] = ["type": chart.kind.rawValue, "data": ["values": values]]
+            switch chart.kind {
+            case .pie:
+                spec["categoryField"] = "label"
+                spec["valueField"] = "value"
+                spec["legends"] = ["visible": true]
+            case .bar, .line:
+                spec["xField"] = hasSeries && chart.kind == .bar ? ["label", "series"] : "label"
+                spec["yField"] = "value"
+                if hasSeries {
+                    spec["seriesField"] = "series"
+                    spec["legends"] = ["visible": true]
+                }
+            }
+            if let title = chart.title { spec["title"] = ["text": title] }
+            return [["tag": "chart", "chart_spec": spec]]
+        }
+
         // MARK: - 值解析与绑定辅助
 
         private func resolveValue(_ value: A2UIValue?) -> A2UIValue? {
@@ -727,5 +784,16 @@ public enum A2UIFeishuTranslator {
             return name
         }
         return nil
+    }
+}
+
+private extension A2UITable.Alignment {
+    /// 飞书表格列的水平对齐取值
+    var feishuAlign: String {
+        switch self {
+        case .start: return "left"
+        case .center: return "center"
+        case .end: return "right"
+        }
     }
 }

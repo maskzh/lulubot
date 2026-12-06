@@ -285,4 +285,54 @@ struct A2UIFeishuTranslatorTests {
         #expect(!dismissedJSON.contains("\"tag\":\"button\""))
         #expect(dismissedJSON.contains("已取消"))
     }
+
+    @Test("表格转成飞书 table（列按顺序编号、行取绑定数据），图表转成飞书 chart（多系列分组）")
+    func translatesTableAndChart() throws {
+        let components: [[String: A2UIValue]] = [
+            ["id": .string("root"), "component": .string("Column"), "children": .array([.string("t"), .string("c")])],
+            [
+                "id": .string("t"), "component": .string("Table"),
+                "columns": .array([
+                    .object(["key": .string("name"), "label": .string("服务")]),
+                    .object(["key": .string("p99"), "label": .string("P99"), "align": .string("end")])
+                ]),
+                "rows": .object(["@path": .string("/rows")])
+            ],
+            [
+                "id": .string("c"), "component": .string("Chart"), "type": .string("bar"), "title": .string("每日发布"),
+                "chartData": .array([
+                    .object(["label": .string("周一"), "value": .int(3), "series": .string("成功")]),
+                    .object(["label": .string("周一"), "value": .int(1), "series": .string("失败")])
+                ])
+            ]
+        ]
+        let surface = BotSurface(
+            id: "surf-data", botId: "bot-1", mode: .interactive, status: .active, components: components,
+            data: ["rows": .array([.object(["name": .string("api"), "p99": .double(120)])])]
+        )
+
+        let card = A2UIFeishuTranslator.translateToObject(surface)
+        let elements = try #require((card["body"] as? [String: Any])?["elements"] as? [[String: Any]])
+
+        let table = elements[0]
+        #expect(table["tag"] as? String == "table")
+        let columns = try #require(table["columns"] as? [[String: Any]])
+        #expect(columns.map { $0["display_name"] as? String } == ["服务", "P99"])
+        #expect(columns.map { $0["horizontal_align"] as? String } == ["left", "right"])
+        let rows = try #require(table["rows"] as? [[String: Any]])
+        #expect(rows.count == 1)
+        #expect(rows[0]["c0"] as? String == "api")
+        #expect(rows[0]["c1"] as? String == "120")
+
+        let chart = elements[1]
+        #expect(chart["tag"] as? String == "chart")
+        let spec = try #require(chart["chart_spec"] as? [String: Any])
+        #expect(spec["type"] as? String == "bar")
+        #expect(spec["seriesField"] as? String == "series")
+        #expect(spec["xField"] as? [String] == ["label", "series"])
+        #expect((spec["title"] as? [String: Any])?["text"] as? String == "每日发布")
+        let values = try #require((spec["data"] as? [String: Any])?["values"] as? [[String: Any]])
+        #expect(values.count == 2)
+        #expect(values[1]["value"] as? Double == 1)
+    }
 }

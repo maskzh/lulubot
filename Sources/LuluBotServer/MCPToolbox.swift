@@ -123,7 +123,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "render_card",
-                description: "在 Lulu Bot 中渲染或原地更新一张 A2UI v1.0 交互卡片（替代提问工具）。支持两种模式：blocking（默认非此项，需显式传入）会在底部浮出并阻塞等待用户点击操作后返回动作与表单数据；interactive（默认）立即返回 surface_id 并在消息流中持续可交互，用户点击按钮后会回调给你，可传同一 surface_id 原地更新卡片。",
+                description: "在 Lulu Bot 中渲染或原地更新一张 A2UI v1.0 卡片：向用户提问、收集表单（替代提问工具），或用表格、图表展示结构化结果。支持两种模式：blocking（默认非此项，需显式传入）会在底部浮出并阻塞等待用户点击操作后返回动作与表单数据；interactive（默认）立即返回 surface_id 并在消息流中持续可交互，用户点击按钮后会回调给你，可传同一 surface_id 原地更新卡片。",
                 properties: [
                     "surface_id": string.merging(["description": "可选。传入已有 surface_id 时原地更新该卡片；不传则自动生成新 ID"]) { $1 },
                     "task_id": string.merging(["description": "可选。关联的任务 ID，卡片会随该任务展示在对话流中"]) { $1 },
@@ -135,7 +135,7 @@ struct MCPToolbox {
                     ],
                     "components": [
                         "type": "array",
-                        "description": "标准 A2UI v1.0 Basic Catalog 组件数组，必须包含 id=\"root\" 的根组件（支持 Column、Row、Card、Text、Button、ChoicePicker、TextField、CheckBox、Slider、DateTimeInput、Divider、Tabs、List、Icon、Image 等）",
+                        "description": "标准 A2UI v1.0 Basic Catalog 组件数组，必须包含 id=\"root\" 的根组件（支持 Column、Row、Card、Text、Button、ChoicePicker、TextField、CheckBox、Slider、DateTimeInput、Divider、Tabs、List、Icon、Image 等），另有 Lulu Bot 扩展的 Table（columns + rows）与 Chart（type 为 bar / line / pie，chartData 为 {label, value, series?} 数组）",
                         "items": ["type": "object"]
                     ],
                     "data": [

@@ -25,6 +25,8 @@ public enum BrandTheme {
     public static let focusRing = AnyShapeStyle(accent.secondary)
     /// 问卷/强调卡片细描边
     public static let cardAccentBorder = accent.opacity(0.40)
+    /// 卡片图表的系列配色：首个系列用品牌色，其余取与之协调的系统色（系统色自动适配深色外观）
+    public static let chartPalette: [Color] = [accent, .teal, .indigo, .orange, .pink, .mint, .gray]
 }
 
 /// 列表选中底的外观自适应样式（见 BrandTheme.selectionTintFill）
@@ -115,6 +117,8 @@ public enum DS {
         public static let cardMinWidth: CGFloat = pt(260)
         /// 交互卡片最大宽度
         public static let cardMaxWidth: CGFloat = pt(460)
+        /// 交互卡片里图表的绘图区高度
+        public static let chartHeight: CGFloat = pt(180)
         /// Markdown 表格单元格最大宽度
         public static let tableCellMaxWidth: CGFloat = pt(320)
         /// Markdown 代码块标题栏高度

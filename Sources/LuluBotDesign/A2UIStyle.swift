@@ -266,7 +266,7 @@ enum LuluA2UICatalog {
     static func makeSurface(viewModel: SurfaceViewModel) -> Surface {
         Surface(
             viewModel: viewModel,
-            catalogs: allCatalogs,
+            catalogs: allCatalogs + [LuluA2UIExtensionCatalog.catalog],
             defaultCatalogID: viewModel.defaultCatalogID
                 ?? BasicCatalog.catalogURI(version: viewModel.protocolVersion)
         )

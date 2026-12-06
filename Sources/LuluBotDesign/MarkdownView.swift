@@ -305,7 +305,8 @@ private struct CodeBlockView: View {
 
 // MARK: - 表格
 
-private struct TableBlockView: View {
+/// Markdown 表格，A2UI 卡片里的 Table 组件也用它，两处表格外观一致
+struct TableBlockView: View {
     let alignments: [MarkdownColumnAlignment]
     let header: [AttributedString]
     let rows: [[AttributedString]]

@@ -4,7 +4,7 @@ import BasicCatalog
 #endif
 import Foundation
 
-/// 使用官方 A2UICore + BasicCatalog (v1.0) 对卡片组件树与数据模型做严格结构校验。
+/// 使用官方 A2UICore + BasicCatalog (v1.0) 及 Lulu Bot 扩展组件库对卡片组件树与数据模型做严格结构校验。
 /// Linux 上无 A2UICore，只校验根组件
 public enum A2UISurfaceValidator {
     /// 校验失败时返回的详细错误
@@ -50,7 +50,7 @@ public enum A2UISurfaceValidator {
         let errors: [String] = await MainActor.run {
             let collector = ValidationErrorCollector()
             let processor = MessageProcessor(
-                catalogs: [BasicCatalog.makeCatalog(version: .v10)],
+                catalogs: [BasicCatalog.makeCatalog(version: .v10), LuluA2UIExtensions.schemaCatalog],
                 actionHandler: collector,
                 validationConfig: ValidationConfig(protocolVersion: .v10)
             )

@@ -251,6 +251,18 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
         return components.map { $0.mapValues(normalize) }
     }
 
+    /// 给漏标 `"@catalogId"` 的扩展组件（Table / Chart）补上扩展组件库标识（不补时校验只会报「基础库里没有该组件」，Bot 难以自行改对）
+    public static func taggingExtensionComponents(_ components: [[String: A2UIValue]]) -> [[String: A2UIValue]] {
+        let extensionNames: Set<String> = [LuluA2UIExtensions.table, LuluA2UIExtensions.chart]
+        return components.map { component in
+            guard component["@catalogId"] == nil,
+                  case .string(let name)? = component["component"], extensionNames.contains(name) else { return component }
+            var tagged = component
+            tagged["@catalogId"] = .string(LuluA2UIExtensions.catalogId)
+            return tagged
+        }
+    }
+
     /// 构造当前 Surface 对应的标准 A2UI v1.0 `createSurface` 线协议 JSON
     public func makeCreateSurfaceEnvelopeData() throws -> Data {
         try Self.makeCreateSurfaceEnvelopeData(surfaceId: id, components: components, data: data)

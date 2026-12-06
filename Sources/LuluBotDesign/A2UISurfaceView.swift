@@ -46,7 +46,7 @@ final class A2UISurfaceController: ObservableObject {
         renderError = nil
 
         let nextProcessor = MessageProcessor(
-            catalogs: [BasicCatalog.makeCatalog(version: .v10)],
+            catalogs: [BasicCatalog.makeCatalog(version: .v10), LuluA2UIExtensions.schemaCatalog],
             actionHandler: actionBridge,
             validationConfig: ValidationConfig(protocolVersion: .v10)
         )
