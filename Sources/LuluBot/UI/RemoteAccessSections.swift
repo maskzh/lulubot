@@ -10,13 +10,20 @@ struct RemoteAccessSections: View {
     @State private var status: TailnetStatus = .starting
     @State private var confirmsLogout = false
 
-
     private var settings: FeatureSettings { state.featureSettings }
     private var usesNode: Bool { settings.enableRemoteAccess }
 
     var body: some View {
         Section {
             nodeCard
+                .confirmationDialog(L("退出 Tailscale 登录？", "Sign out of Tailscale?"), isPresented: $confirmsLogout) {
+                    Button(L("退出登录", "Sign Out"), role: .destructive) {
+                        status = .starting
+                        Task { _ = try? await state.session.request(.tailnetLogout) }
+                    }
+                } message: {
+                    Text(L("节点会从 tailnet 移除，需重新登录后手机才能连接。", "The node leaves your tailnet; sign in again before your phone can connect."))
+                }
             Toggle(isOn: Binding(get: { usesNode }, set: setRemoteAccess)) {
                 Text(L("使用独立 Tailscale 节点", "Use Own Tailscale Node"))
                 Text(L("Lulu Bot 以自己的设备加入 tailnet，手机填域名即经 HTTPS 连接；谁能访问由 tailnet ACL 决定。",
@@ -37,18 +44,6 @@ struct RemoteAccessSections: View {
             if case .running(let info) = status {
                 Section(L("连接", "Connection")) {
                     TailnetConnectionRows(info: info)
-                }
-                Section {
-                    Button(L("退出登录…", "Sign Out…"), role: .destructive) { confirmsLogout = true }
-                        .frame(maxWidth: .infinity)
-                        .confirmationDialog(L("退出 Tailscale 登录？", "Sign out of Tailscale?"), isPresented: $confirmsLogout) {
-                            Button(L("退出登录", "Sign Out"), role: .destructive) {
-                                status = .starting
-                                Task { _ = try? await state.session.request(.tailnetLogout) }
-                            }
-                        } message: {
-                            Text(L("节点会从 tailnet 移除，需重新登录后手机才能连接。", "The node leaves your tailnet; sign in again before your phone can connect."))
-                        }
                 }
             }
         }
@@ -84,6 +79,7 @@ struct RemoteAccessSections: View {
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
+                Button(L("退出登录…", "Sign Out…")) { confirmsLogout = true }
             default:
                 EmptyView()
             }
