@@ -388,6 +388,20 @@ extension EngineMirror {
         order.insert(order.remove(at: from), at: to)
         return arrangeRail(order, pinned: pinned)
     }
+
+    /// 列表拖动排序（List.onMove 语义，iOS 用）：挪进置顶区即置顶、挪进其余区即取消置顶，正落在分界处保持原状
+    public func moveRail(fromOffsets source: IndexSet, toOffset destination: Int) -> EngineRequest? {
+        var order = railIds
+        let moved = source.filter(order.indices.contains).map { order[$0] }
+        guard !moved.isEmpty else { return nil }
+        let insertAt = destination - source.filter { $0 < destination }.count
+        order.removeAll(where: moved.contains)
+        var pinned = pinnedRailIds
+        let boundary = order.filter(pinned.contains).count
+        if insertAt < boundary { pinned.formUnion(moved) } else if insertAt > boundary { pinned.subtract(moved) }
+        order.insert(contentsOf: moved, at: min(insertAt, order.count))
+        return arrangeRail(order, pinned: pinned)
+    }
 }
 
 extension EngineMirror {

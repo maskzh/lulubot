@@ -98,6 +98,26 @@ struct EngineMirrorTests {
         #expect(Set(mirror.railIds) == Set(start))
     }
 
+    @Test("列表拖动排序（List.onMove 语义）：拖进置顶区即置顶、拖出即取消置顶，落在分界处保持原状")
+    func moveRailByOffsets() {
+        let mirror = EngineMirror()
+        mirror.apply(.bots(["a", "b", "c", "d"].map { Bot(id: $0, name: $0, agentId: "codex", workspacePath: "/tmp/\($0)") }))
+        _ = mirror.togglePin("a")
+        // 未置顶的 d 拖到最上面：置顶并排第一，不再弹回
+        #expect(mirror.moveRail(fromOffsets: [3], toOffset: 0) != nil)
+        #expect(mirror.railIds == ["d", "a", "b", "c"])
+        #expect(mirror.pinnedRailIds == ["a", "d"])
+        // 置顶的 d 拖到最下面：取消置顶
+        #expect(mirror.moveRail(fromOffsets: [0], toOffset: 4) != nil)
+        #expect(mirror.railIds == ["a", "b", "c", "d"])
+        #expect(mirror.pinnedRailIds == ["a"])
+        // 未置顶区内换位；c 落在分界处（置顶区之后第一个）保持未置顶
+        #expect(mirror.moveRail(fromOffsets: [2], toOffset: 1) != nil)
+        #expect(mirror.railIds == ["a", "c", "b", "d"])
+        #expect(mirror.pinnedRailIds == ["a"])
+        #expect(mirror.moveRail(fromOffsets: [1], toOffset: 1) == nil)
+    }
+
     @Test("有进行中任务时 Bot 立即显示为工作中")
     func pendingTaskShowsWorking() {
         let mirror = EngineMirror()

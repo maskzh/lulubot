@@ -10,7 +10,6 @@ struct BotListView: View {
     @State private var isShowingSettings = false
     @State private var isShowingNewGroup = false
     @State private var path = Self.debugInitialPath
-    @State private var editMode = EditMode.inactive
 
     private static var avatarSize: CGFloat { DS.Avatar.xl }
 
@@ -50,11 +49,9 @@ struct BotListView: View {
                     }
                     .contextMenu { pinButton(target) }
                 }
-                // 编辑模式下拖动排序（置顶的仍排在前面，与 Mac 侧栏同一规则）
+                // 长按拖动排序：拖进置顶区即置顶、拖出即取消置顶（与 Mac 侧栏同一规则）
                 .onMove { source, destination in
-                    var order = targets.map(\.id)
-                    order.move(fromOffsets: source, toOffset: destination)
-                    if let request = mirror.arrangeRail(order, pinned: mirror.pinnedRailIds) { session.perform(request) }
+                    if let request = mirror.moveRail(fromOffsets: source, toOffset: destination) { session.perform(request) }
                 }
             }
             .listStyle(.plain)
@@ -101,22 +98,10 @@ struct BotListView: View {
                     }
                     .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
                 }
-                // 服务器与编辑收进同组的「…」菜单；编辑中换成「完成」
                 ToolbarItem(placement: .topBarTrailing) {
-                    if editMode.isEditing {
-                        Button(L("完成", "Done"), systemImage: "checkmark", role: .confirm) { editMode = .inactive }
-                    } else {
-                        Menu {
-                            Button(L("服务器", "Server"), systemImage: "server.rack") { isShowingSettings = true }
-                            Button(L("编辑", "Edit"), systemImage: "arrow.up.arrow.down") { editMode = .active }
-                                .disabled(targets.isEmpty)
-                        } label: {
-                            Label(L("更多", "More"), systemImage: "ellipsis")
-                        }
-                    }
+                    Button(L("服务器", "Server"), systemImage: "server.rack") { isShowingSettings = true }
                 }
             }
-            .environment(\.editMode, $editMode)
             .sheet(isPresented: $isShowingSettings) {
                 NavigationStack {
                     ServerSettingsView(state: state)
@@ -162,7 +147,8 @@ struct BotListView: View {
         return ConversationRow(
             title: bot.name,
             subtitle: subtitle(for: bot, status: status),
-            date: lastActivity(of: bot.id)
+            date: lastActivity(of: bot.id),
+            isPinned: bot.isPinned
         ) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
         }
@@ -174,7 +160,8 @@ struct BotListView: View {
         return ConversationRow(
             title: group.name,
             subtitle: groupSubtitle(group, members: members, busy: busy.map(\.bot)),
-            date: lastActivity(of: group.id)
+            date: lastActivity(of: group.id),
+            isPinned: group.isPinned
         ) {
             GroupAvatar(members: members, size: Self.avatarSize, isBusy: !busy.isEmpty)
         }
@@ -217,6 +204,7 @@ private struct ConversationRow<Avatar: View>: View {
     let title: String
     let subtitle: String
     let date: Date?
+    let isPinned: Bool
     @ViewBuilder let avatar: Avatar
 
     var body: some View {
@@ -228,6 +216,13 @@ private struct ConversationRow<Avatar: View>: View {
                         .font(.body.weight(.semibold))
                         .lineLimit(1)
                     Spacer(minLength: DS.Spacing.md)
+                    // 置顶的会话在时间前带图钉
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(L("已置顶", "Pinned"))
+                    }
                     if let date {
                         Text(ChatTimeFormat.listStamp(date))
                             .font(.subheadline)
