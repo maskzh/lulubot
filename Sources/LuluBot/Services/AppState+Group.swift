@@ -40,7 +40,7 @@ extension AppState {
         if let request = session.mirror.togglePin(target.id) { send(request) }
     }
 
-    /// 拖动换位：拖过其他会话时实时换位，拖进另一分区即随之置顶或取消置顶
+    /// 拖动换位：拖过其他会话时实时换位，拖动过的会话自动取消置顶
     func moveRail(_ id: String, onto target: ChatTarget) {
         if let request = session.mirror.moveRail(id, onto: target.id) { send(request) }
     }

@@ -751,7 +751,7 @@ struct AgentIntegrationTests {
         #expect(store.loadBots().filter(\.isLead).map(\.name) == ["New"])
     }
 
-    @Test("Bot 排序与置顶：按给定顺序落盘，置顶的排在前面；旧记录没有置顶字段也能读取")
+    @Test("Bot 排序与置顶：完全按给定顺序落盘并记下置顶标记；旧记录没有置顶字段也能读取")
     func botArrangement() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -762,9 +762,9 @@ struct AgentIntegrationTests {
         try store.saveBots([a, b, c])
         #expect(store.loadBots().allSatisfy { !$0.isPinned })
 
-        // 置顶的 C 排到最前，其余按给定顺序
+        // 完全按给定顺序（置顶不另分区），只记下置顶标记
         try store.arrangeBots(order: [b.id, a.id, c.id], pinned: [c.id])
-        #expect(store.loadBots().map(\.name) == ["C", "B", "A"])
+        #expect(store.loadBots().map(\.name) == ["B", "A", "C"])
         #expect(store.loadBots().filter(\.isPinned).map(\.name) == ["C"])
         // 未列出的 Bot（如刚由 lead 新建）保留在末尾
         let d = Bot(name: "D", agentId: "p", workspacePath: "/d")

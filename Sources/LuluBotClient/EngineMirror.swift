@@ -362,45 +362,46 @@ extension EngineMirror {
         Set(railIds.filter(isPinned))
     }
 
-    /// 按给定顺序与置顶集合重排（置顶在前）：先改本地镜像（拖动时实时生效），返回交给 server 落盘的请求；没有变化时返回 nil
+    /// 按给定顺序与置顶集合重排：先改本地镜像（拖动时实时生效），返回交给 server 落盘的请求；没有变化时返回 nil
     public func arrangeRail(_ ordered: [String], pinned: Set<String>) -> EngineRequest? {
-        let arranged = ordered.filter(pinned.contains) + ordered.filter { !pinned.contains($0) }
-        guard arranged != railIds || pinned != pinnedRailIds else { return nil }
-        arrangeRailLocally(arranged, pinned: pinned)
-        return .arrangeRail(arranged, pinned: pinned)
+        guard ordered != railIds || pinned != pinnedRailIds else { return nil }
+        arrangeRailLocally(ordered, pinned: pinned)
+        return .arrangeRail(ordered, pinned: pinned)
     }
 
-    /// 置顶 / 取消置顶：置顶的排到置顶区末尾，取消置顶的排到非置顶区开头
+    /// 置顶：排到第一个并带置顶标记；取消置顶：只去掉标记，位置不动
     public func togglePin(_ id: String) -> EngineRequest? {
         var pinned = pinnedRailIds
-        var order = railIds.filter { $0 != id }
-        if pinned.contains(id) { pinned.remove(id) } else { pinned.insert(id) }
-        order.insert(id, at: order.filter(pinned.contains).count)
+        var order = railIds
+        if pinned.contains(id) {
+            pinned.remove(id)
+        } else {
+            pinned.insert(id)
+            order.removeAll { $0 == id }
+            order.insert(id, at: 0)
+        }
         return arrangeRail(order, pinned: pinned)
     }
 
-    /// 拖动换位：把 id 挪到 targetId 的位置，并随目标所在分区置顶或取消置顶
+    /// 拖动换位（Mac 侧栏）：把 id 挪到 targetId 的位置；拖动过的会话自动取消置顶
     public func moveRail(_ id: String, onto targetId: String) -> EngineRequest? {
         var order = railIds
         guard id != targetId, let from = order.firstIndex(of: id), let to = order.firstIndex(of: targetId) else { return nil }
-        var pinned = pinnedRailIds
-        if isPinned(targetId) { pinned.insert(id) } else { pinned.remove(id) }
         order.insert(order.remove(at: from), at: to)
-        return arrangeRail(order, pinned: pinned)
+        return arrangeRail(order, pinned: pinnedRailIds.subtracting([id]))
     }
 
-    /// 列表拖动排序（List.onMove 语义，iOS 用）：挪进置顶区即置顶、挪进其余区即取消置顶，正落在分界处保持原状
+    /// 列表拖动排序（List.onMove 语义，iOS 用）：拖动过的会话自动取消置顶
     public func moveRail(fromOffsets source: IndexSet, toOffset destination: Int) -> EngineRequest? {
         var order = railIds
         let moved = source.filter(order.indices.contains).map { order[$0] }
         guard !moved.isEmpty else { return nil }
         let insertAt = destination - source.filter { $0 < destination }.count
         order.removeAll(where: moved.contains)
-        var pinned = pinnedRailIds
-        let boundary = order.filter(pinned.contains).count
-        if insertAt < boundary { pinned.formUnion(moved) } else if insertAt > boundary { pinned.subtract(moved) }
         order.insert(contentsOf: moved, at: min(insertAt, order.count))
-        return arrangeRail(order, pinned: pinned)
+        // 原地放下（顺序没变）不算拖动，保留置顶
+        guard order != railIds else { return nil }
+        return arrangeRail(order, pinned: pinnedRailIds.subtracting(moved))
     }
 }
 

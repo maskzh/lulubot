@@ -79,42 +79,40 @@ struct EngineMirrorTests {
         #expect(mirror.members(of: ChatTarget.group(BotGroup(id: "g", name: "群", memberIds: ["b", "a"]))).map(\.id) == ["b", "a"])
     }
 
-    @Test("置顶排到置顶区末尾、取消置顶排到非置顶区开头；拖进置顶区即置顶；没变化不发请求")
-    func pinAndMoveRail() {
+    @Test("置顶即排到第一个并带标记；取消置顶只去标记、位置不动；没变化不发请求")
+    func pinMovesToTop() {
         let mirror = EngineMirror()
         mirror.apply(.bots(["a", "b", "c"].map { Bot(id: $0, name: $0, agentId: "codex", workspacePath: "/tmp/\($0)") }))
         mirror.apply(.groups([BotGroup(id: "g", name: "群", memberIds: ["a"])]))
-        let start = mirror.railIds
         #expect(mirror.togglePin("c") != nil)
-        #expect(mirror.railIds.first == "c")
+        #expect(mirror.railIds == ["c", "a", "b", "g"])
         #expect(mirror.togglePin("g") != nil)
-        #expect(Array(mirror.railIds.prefix(2)) == ["c", "g"])
-        #expect(mirror.togglePin("c") != nil)
-        #expect(mirror.railIds.first == "g")
-        #expect(mirror.railIds[1] == "c")
-        #expect(mirror.moveRail("a", onto: "g") != nil)
-        #expect(mirror.pinnedRailIds == ["a", "g"])
+        #expect(mirror.railIds == ["g", "c", "a", "b"])
+        #expect(mirror.togglePin("g") != nil)
+        #expect(mirror.railIds == ["g", "c", "a", "b"])
+        #expect(mirror.pinnedRailIds == ["c"])
         #expect(mirror.arrangeRail(mirror.railIds, pinned: mirror.pinnedRailIds) == nil)
-        #expect(Set(mirror.railIds) == Set(start))
     }
 
-    @Test("列表拖动排序（List.onMove 语义）：拖进置顶区即置顶、拖出即取消置顶，落在分界处保持原状")
-    func moveRailByOffsets() {
+    @Test("拖动排序不分置顶区：拖动过的会话自动取消置顶，其余置顶会话不受影响")
+    func moveRailUnpinsMoved() {
         let mirror = EngineMirror()
         mirror.apply(.bots(["a", "b", "c", "d"].map { Bot(id: $0, name: $0, agentId: "codex", workspacePath: "/tmp/\($0)") }))
         _ = mirror.togglePin("a")
-        // 未置顶的 d 拖到最上面：置顶并排第一，不再弹回
+        _ = mirror.togglePin("b")
+        #expect(mirror.railIds == ["b", "a", "c", "d"])
+        // 未置顶的 d 拖到最上面：直接排第一，不弹回、也不置顶
         #expect(mirror.moveRail(fromOffsets: [3], toOffset: 0) != nil)
-        #expect(mirror.railIds == ["d", "a", "b", "c"])
-        #expect(mirror.pinnedRailIds == ["a", "d"])
-        // 置顶的 d 拖到最下面：取消置顶
-        #expect(mirror.moveRail(fromOffsets: [0], toOffset: 4) != nil)
-        #expect(mirror.railIds == ["a", "b", "c", "d"])
-        #expect(mirror.pinnedRailIds == ["a"])
-        // 未置顶区内换位；c 落在分界处（置顶区之后第一个）保持未置顶
-        #expect(mirror.moveRail(fromOffsets: [2], toOffset: 1) != nil)
-        #expect(mirror.railIds == ["a", "c", "b", "d"])
-        #expect(mirror.pinnedRailIds == ["a"])
+        #expect(mirror.railIds == ["d", "b", "a", "c"])
+        #expect(mirror.pinnedRailIds == ["a", "b"])
+        // 拖动置顶的 a：自动取消置顶
+        #expect(mirror.moveRail(fromOffsets: [2], toOffset: 4) != nil)
+        #expect(mirror.railIds == ["d", "b", "c", "a"])
+        #expect(mirror.pinnedRailIds == ["b"])
+        // Mac 侧栏拖到某个会话上换位，同一规则
+        #expect(mirror.moveRail("b", onto: "d") != nil)
+        #expect(mirror.railIds == ["b", "d", "c", "a"])
+        #expect(mirror.pinnedRailIds.isEmpty)
         #expect(mirror.moveRail(fromOffsets: [1], toOffset: 1) == nil)
     }
 

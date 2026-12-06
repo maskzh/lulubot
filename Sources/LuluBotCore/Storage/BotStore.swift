@@ -185,7 +185,7 @@ public final class BotStore: @unchecked Sendable {
                     updated.isPinned = pinned.contains(bot.id)
                     return (rank[bot.id] ?? order.count + index, updated)
                 }
-                .sorted { ($0.1.isPinned ? 0 : 1, $0.0) < ($1.1.isPinned ? 0 : 1, $1.0) }
+                .sorted { $0.0 < $1.0 }
                 .map(\.1)
             try writeJSON(arranged, to: botsFileURL)
         }
@@ -235,14 +235,14 @@ public final class BotStore: @unchecked Sendable {
         }
     }
 
-    /// 侧栏会话的显示顺序：置顶的在前，各自按保存的顺序；没保存过的 Bot 按 Bot 列表顺序、群按创建顺序排在末尾
+    /// 侧栏会话的显示顺序：按保存的顺序（置顶只是排到第一个，不另分区）；没保存过的 Bot 按 Bot 列表顺序、群按创建顺序排在末尾
     public static func railOrder(bots: [Bot], groups: [BotGroup], saved: [String]) -> [String] {
         let rank = Dictionary(saved.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        let items = bots.map { ($0.id, $0.isPinned) } + groups.map { ($0.id, $0.isPinned) }
-        return items.enumerated()
-            .map { index, item in (rank[item.0] ?? saved.count + index, item) }
-            .sorted { ($0.1.1 ? 0 : 1, $0.0) < ($1.1.1 ? 0 : 1, $1.0) }
-            .map(\.1.0)
+        let ids = bots.map(\.id) + groups.map(\.id)
+        return ids.enumerated()
+            .map { index, id in (rank[id] ?? saved.count + index, id) }
+            .sorted { $0.0 < $1.0 }
+            .map(\.1)
     }
 
     /// 指定唯一的 lead（其余 Bot 取消 lead）

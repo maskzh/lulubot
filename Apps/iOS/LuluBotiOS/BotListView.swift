@@ -49,7 +49,7 @@ struct BotListView: View {
                     }
                     .contextMenu { pinButton(target) }
                 }
-                // 长按拖动排序：拖进置顶区即置顶、拖出即取消置顶（与 Mac 侧栏同一规则）
+                // 长按拖动排序：不分置顶区，拖动过的会话自动取消置顶（与 Mac 侧栏同一规则）
                 .onMove { source, destination in
                     if let request = mirror.moveRail(fromOffsets: source, toOffset: destination) { session.perform(request) }
                 }

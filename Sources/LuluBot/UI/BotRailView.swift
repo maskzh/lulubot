@@ -21,25 +21,15 @@ struct BotRail: View {
 
     /// 头像直径（配合 99pt 侧栏，含 4pt 描边外径 58pt，左右各留 20.5pt 与红绿灯 20pt 边距对齐）
     static var avatarSize: CGFloat { WindowLayout.railAvatarSize }
-    /// 置顶区与其余 Bot 之间分隔线的宽度
-    private static let pinnedDividerWidth: CGFloat = 28
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 正在拖动排序的会话
     @State private var draggingId: String?
-
-    private var pinnedTargets: [ChatTarget] { state.railTargets.filter(state.isPinned) }
-    private var otherTargets: [ChatTarget] { state.railTargets.filter { !state.isPinned($0) } }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: DS.Spacing.lg) {
-                    ForEach(pinnedTargets) { railItem($0) }
-                    if !pinnedTargets.isEmpty, !otherTargets.isEmpty {
-                        Divider()
-                            .frame(width: Self.pinnedDividerWidth)
-                    }
-                    ForEach(otherTargets) { railItem($0) }
+                    ForEach(state.railTargets) { railItem($0) }
 
                     GlassEffectContainer {
                         Button(action: onToggleNewBotMenu) {
@@ -163,7 +153,7 @@ struct BotRail: View {
     }
 }
 
-/// 拖动排序：拖过其他会话时实时换位，拖进另一分区即随之置顶或取消置顶
+/// 拖动排序：拖过其他会话时实时换位，拖动过的会话自动取消置顶
 private struct RailDropDelegate: DropDelegate {
     let target: ChatTarget
     let state: AppState
