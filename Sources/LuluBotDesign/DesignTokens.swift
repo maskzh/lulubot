@@ -157,6 +157,8 @@ public enum DS {
         public static let indicatorRowHeight: CGFloat = pt(24)
         /// 进度条宽度
         public static let progressBarWidth: CGFloat = pt(44)
+        /// 移动端顶栏下方轻提示的顶部偏移（避开标准导航栏与顶栏头像胶囊，再留出视觉间距）
+        public static let toastTopOffset: CGFloat = Control.capsuleHeight + Spacing.xxl
 
         /// 图片按原始像素的显示尺寸：小图不放大、大图等比收进上限（像素按平台倍率换算成点）
         public static func imageDisplaySize(pixelSize: CGSize) -> CGSize {
