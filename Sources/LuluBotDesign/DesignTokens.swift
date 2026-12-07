@@ -135,7 +135,9 @@ public enum DS {
         public static let artifactCardMaxWidth: CGFloat = pt(300)
         /// 交互卡片里图表的绘图区高度
         public static let chartHeight: CGFloat = pt(180)
-        /// Markdown 表格单元格最大宽度
+        /// Markdown 与 A2UI 表格单元格最小宽度
+        public static let tableCellMinWidth: CGFloat = pt(60)
+        /// Markdown 与 A2UI 表格单元格最大宽度
         public static let tableCellMaxWidth: CGFloat = pt(320)
         /// Markdown 代码块标题栏高度
         public static let codeHeaderHeight: CGFloat = pt(26)

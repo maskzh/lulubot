@@ -307,107 +307,10 @@ private struct CodeBlockView: View {
     }
 }
 
-// MARK: - 表格
-
-/// Markdown 表格，A2UI 卡片里的 Table 组件也用它，两处表格外观一致
-struct TableBlockView: View {
-    let alignments: [MarkdownColumnAlignment]
-    let header: [AttributedString]
-    let rows: [[AttributedString]]
-    let chatFontSize: ChatFontSize
-
-    /// 表格圆角
-    private static let cornerRadius: CGFloat = DS.Radius.sm
-    /// 单元格最大宽度，超出换行
-    private static let maxCellWidth: CGFloat = DS.Layout.tableCellMaxWidth
-
-    var body: some View {
-        HorizontalPassthroughScrollView {
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow {
-                    ForEach(Array(header.enumerated()), id: \.offset) { column, text in
-                        cell(text, column: column)
-                            .font(.system(size: chatFontSize.bodyPointSize, weight: .semibold))
-                    }
-                }
-                .background(DS.Surface.blockFill)
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    Divider()
-                    GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { column, text in
-                            cell(text, column: column)
-                                .font(.system(size: chatFontSize.bodyPointSize))
-                        }
-                    }
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                    .strokeBorder(.separator)
-            }
-            .padding(1)
-        }
-    }
-
-    private func cell(_ text: AttributedString, column: Int) -> some View {
-        let alignment = alignments.indices.contains(column) ? alignments[column] : .leading
-        return CappedWidth(maxWidth: Self.maxCellWidth) {
-            Text(text)
-                .multilineTextAlignment(alignment.textAlignment)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-            .frame(minWidth: 60, maxWidth: Self.maxCellWidth, alignment: alignment.frameAlignment)
-            .padding(.horizontal, DS.Spacing.lg)
-            .padding(.vertical, DS.Spacing.sm)
-            .gridColumnAlignment(alignment.horizontalAlignment)
-    }
-}
-
-/// 把宽度提议钳到 maxWidth 再交给子视图：横向 ScrollView 给的宽度提议是无限宽，
-/// Text 会按单行测高，随后被 frame 限宽换行，多出的行溢出盖住下一行
-private struct CappedWidth: Layout {
-    let maxWidth: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        subviews.first?.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? maxWidth, maxWidth), height: nil)) ?? .zero
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
-    }
-}
-
-private extension MarkdownColumnAlignment {
-    var textAlignment: TextAlignment {
-        switch self {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
-
-    var frameAlignment: Alignment {
-        switch self {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
-
-    var horizontalAlignment: HorizontalAlignment {
-        switch self {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
-}
-
 #if os(macOS)
 /// 仅消费横向滚轮的轻量水平滚动容器：SwiftUI List 内嵌 ScrollView(.horizontal) 在 macOS 上会截断纵向滚轮，
 /// 此容器在内容未超宽或主导方向为纵向时直接把滚轮事件透传给外层 List，鼠标停在表格/代码块上也可顺滑纵向滚动
-private struct HorizontalPassthroughScrollView<Content: View>: NSViewRepresentable {
+struct HorizontalPassthroughScrollView<Content: View>: NSViewRepresentable {
     let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -429,7 +332,7 @@ private struct HorizontalPassthroughScrollView<Content: View>: NSViewRepresentab
     }
 }
 
-private final class PassthroughHorizontalNSScrollView<Content: View>: NSScrollView {
+final class PassthroughHorizontalNSScrollView<Content: View>: NSScrollView {
     private let hostingController: NSHostingController<AnyView>
 
     init(rootView: Content) {
@@ -485,7 +388,7 @@ private final class PassthroughHorizontalNSScrollView<Content: View>: NSScrollVi
 }
 #else
 /// 触屏上直接用系统横向滚动
-private struct HorizontalPassthroughScrollView<Content: View>: View {
+struct HorizontalPassthroughScrollView<Content: View>: View {
     let content: Content
 
     init(@ViewBuilder content: () -> Content) {
