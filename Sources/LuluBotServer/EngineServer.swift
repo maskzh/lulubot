@@ -64,8 +64,17 @@ public final class EngineServer {
         self.listenAddress = listenAddress
     }
 
-    /// 实际监听的 WebSocket 端口
+    /// 实际监听的 WebSocket / HTTP 端口
     var webSocketPort: Int? { (webSocketListener ?? remoteAccessListener)?.localAddress?.port }
+
+    /// 本地版本化 Artifacts 存储
+    var artifactStore: ArtifactStore { ArtifactStore(rootURL: engine.store.rootURL) }
+
+    /// 当前可用于打开 Artifacts 的本机 HTTP 基址（未开启 HTTP 监听时为 nil）
+    private var artifactLocalBaseURL: String? {
+        guard let port = webSocketPort else { return nil }
+        return "http://127.0.0.1:\(port)"
+    }
 
     /// 上传目录（启动时清空）
     var uploadsURL: URL { engine.store.rootURL.appendingPathComponent("uploads", isDirectory: true) }
@@ -81,7 +90,12 @@ public final class EngineServer {
         // 只允许当前用户连接
         chmod(path, 0o600)
         if let listenAddress {
-            webSocketListener = try EngineListener.bindWebSocket(host: listenAddress.host, port: listenAddress.port, onAccept: accept)
+            webSocketListener = try EngineListener.bindWebSocket(
+                host: listenAddress.host,
+                port: listenAddress.port,
+                artifactStore: artifactStore,
+                onAccept: accept
+            )
         }
         try? FileManager.default.removeItem(at: uploadsURL)
 
@@ -114,7 +128,10 @@ public final class EngineServer {
         guard enabled else { return }
         do {
             remoteAccessListener = try EngineListener.bindWebSocket(
-                host: "127.0.0.1", port: remoteAccessPort, onAccept: { [weak self] in self?.accept($0) }
+                host: "127.0.0.1",
+                port: remoteAccessPort,
+                artifactStore: artifactStore,
+                onAccept: { [weak self] in self?.accept($0) }
             )
         } catch {
             engine.onEvent?(.toast(L("远程访问监听失败：\(error.localizedDescription)", "Remote access failed to listen: \(error.localizedDescription)")))
@@ -279,7 +296,12 @@ public final class EngineServer {
 
             case .mcpSession(let botId, let cwds):
                 guard let caller = engine.resolveCaller(botId: botId, cwds: cwds) else { return .mcpSession(nil) }
-                let toolbox = MCPToolbox(caller: caller, dispatcher: engine.dispatcher, agentIds: engine.agents.map(\.id)) { _ in "" }
+                let toolbox = MCPToolbox(
+                    caller: caller,
+                    dispatcher: engine.dispatcher,
+                    agentIds: engine.agents.map(\.id),
+                    artifactBaseURL: artifactLocalBaseURL
+                ) { _ in "" }
                 return .mcpSession(MCPSession(caller: caller, instructions: toolbox.instructions, tools: toolbox.listingJSON))
             case .mcpCall(let botId, let tool, let arguments):
                 return .text(try await callTool(botId: botId, tool: tool, arguments: arguments))
@@ -348,12 +370,19 @@ public final class EngineServer {
         guard let caller = engine.bots.first(where: { $0.id == botId }) else { throw ToolError("找不到 Bot：\(botId)") }
         let dispatcher = engine.dispatcher
         let agentIds = engine.agents.map(\.id)
+        let artifactBaseURL = artifactLocalBaseURL
         let invokeMac: @Sendable (SystemActionRequest) async throws -> String = { [weak self] request in
             guard let self else { throw ToolError("lulubot-server 正在退出") }
             return try await self.invokeMac(request)
         }
         return try await Task.detached {
-            try await MCPToolbox(caller: caller, dispatcher: dispatcher, agentIds: agentIds, invokeMac: invokeMac)
+            try await MCPToolbox(
+                caller: caller,
+                dispatcher: dispatcher,
+                agentIds: agentIds,
+                artifactBaseURL: artifactBaseURL,
+                invokeMac: invokeMac
+            )
                 .call(tool, arguments: arguments)
         }.value
     }

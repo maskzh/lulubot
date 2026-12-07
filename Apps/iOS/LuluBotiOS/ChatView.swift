@@ -159,6 +159,8 @@ private struct ChatTranscriptList: View {
     @State private var expandedProcessReplyIds: Set<String> = []
     /// 已展开的长用户消息行 ID
     @State private var expandedUserMessageRowIds: Set<String> = []
+    /// 正在应用内预览的 Artifact（经 BuiltInTailnet 回环或直连加载）
+    @State private var presentedArtifact: ArtifactReference?
     /// 滚动状态（与 Mac 共用）
     @State private var scrollState = TranscriptScrollState()
 
@@ -242,12 +244,27 @@ private struct ChatTranscriptList: View {
             .transcriptScrolling(scrollState, model: model, proxy: proxy)
             // 同「信息」App：顶部导航与底部输入框都不铺底色，内容滚到下面时用系统柔和虚化过渡
             .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-            // 正文与用户消息气泡里的文件链接指向 server 上的路径：下载后原生快速查看，缺失或断连时弹 toast
+            // 正文与用户消息气泡里的链接：artifact:// 走应用内沙箱预览（兼容内置 Tailscale 隧道），file:// 下载后快速查看
             .environment(\.openURL, OpenURLAction { url in
+                if let artifact = ArtifactReference.parse(url) {
+                    presentedArtifact = artifact
+                    return .handled
+                }
                 guard url.isFileURL else { return .systemAction }
                 Task { await RemoteMedia.previewRemote(url) }
                 return .handled
             })
+            .sheet(item: $presentedArtifact) { artifact in
+                if let httpURL = session.resolveArtifactHTTPURL(for: artifact) {
+                    ArtifactViewerContent(
+                        reference: artifact,
+                        url: httpURL,
+                        externalURL: session.resolveArtifactExternalURL(for: artifact),
+                        onClose: { presentedArtifact = nil }
+                    )
+                    .presentationDragIndicator(.visible)
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .bottom) { TranscriptJumpToBottomButton(state: scrollState, proxy: proxy) }
         }

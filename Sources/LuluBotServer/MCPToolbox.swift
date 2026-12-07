@@ -4,6 +4,8 @@ import LuluBotCore
 /// 一个 MCP 工具的声明与实现
 struct MCPTool {
     let name: String
+    /// 所属能力分组（`.core` 为必需，其余可按 Bot 单独开关）
+    let group: BotToolGroup
     let description: String
     /// JSON Schema 的 properties
     let properties: [String: [String: Any]]
@@ -30,12 +32,16 @@ struct ToolError: LocalizedError {
 struct MCPToolbox {
     let caller: Bot
     let instructions: String
+    /// 当前 Bot 已启用的工具（供 `tools/list` 暴露）
     let tools: [MCPTool]
+    /// 全量工具定义（用于区分「未知工具」与「工具组未开启」）
+    private let allTools: [MCPTool]
 
     init(
         caller: Bot,
         dispatcher: BotDispatcher,
         agentIds: [String],
+        artifactBaseURL: String? = nil,
         invokeMac: @escaping @Sendable (SystemActionRequest) async throws -> String
     ) {
         self.caller = caller
@@ -84,9 +90,10 @@ struct MCPToolbox {
         let boolean = ["type": "boolean"]
         let integer = ["type": "integer"]
 
-        var tools = [
+        var allTools = [
             MCPTool(
                 name: "reply",
+                group: .core,
                 description: "完成 [lulubot-inbox task=…] 任务后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。",
                 properties: ["task_id": string, "text": string],
                 required: ["task_id", "text"],
@@ -94,6 +101,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "post",
+                group: .core,
                 description: "不结束任务的消息。带 task_id：任务进行中的过程说明（刚完成什么、接下来做什么，一两句话，不写结论，只在关键节点调用；收到补充时可简短回应）。不带 task_id：没有任务时主动告诉用户的事，如定时任务的结果，可用 label 标明来源或定时任务名称。要交付任务结论、结束任务时用 reply。其他 Bot 发来的请求不要调用。",
                 properties: [
                     "task_id": string,
@@ -109,6 +117,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "update_profile",
+                group: .core,
                 description: "更新你自己的名字、一句话简介、头像或角色设定。头像可以是一个 emoji，也可以是图片文件的绝对路径（png/jpg，≤2 MB）；instructions 是你的长期角色设定，会整体替换原设定。只传需要修改的字段。",
                 properties: ["name": string, "summary": string, "avatar": string, "instructions": string],
                 required: [],
@@ -123,6 +132,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "render_card",
+                group: .cards,
                 description: "在 Lulu Bot 中渲染或原地更新一张 A2UI v1.0 卡片：向用户提问、收集表单（替代提问工具），或用表格、图表展示结构化结果。支持两种模式：blocking（默认非此项，需显式传入）会在底部浮出并阻塞等待用户点击操作后返回动作与表单数据；interactive（默认）立即返回 surface_id 并在消息流中持续可交互，用户点击按钮后会回调给你，可传同一 surface_id 原地更新卡片。",
                 properties: [
                     "surface_id": string.merging(["description": "可选。传入已有 surface_id 时原地更新该卡片；不传则自动生成新 ID"]) { $1 },
@@ -179,6 +189,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "list_bots",
+                group: .collaboration,
                 description: "列出 Lulu Bot 中的所有 Bot：名字、使用的 Agent、当前状态与职责简介。",
                 properties: [:],
                 required: [],
@@ -186,6 +197,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "send_message",
+                group: .collaboration,
                 description: "请另一个 Bot 处理一件事（异步）。对方完成后，它的结论会作为新消息自动转交给你，无需等待或轮询。",
                 properties: ["bot": string.merging(["description": "对方 Bot 的名字"]) { $1 }, "message": string],
                 required: ["bot", "message"],
@@ -194,6 +206,7 @@ struct MCPToolbox {
             // MARK: - 原生托管定时任务
             MCPTool(
                 name: "schedule_create",
+                group: .schedules,
                 description: "为当前 Bot 创建一条 Lulu Bot 原生托管定时任务（跨 Agent 通用、重启持久化并在界面可见）。cron、delay_seconds、fire_at 三选一；触发时会发送 [lulubot-schedule id=... name=...] 消息，无须 reply，需要汇报时调用不带 task_id 的 post 并传入 label。",
                 properties: [
                     "name": string.merging(["description": "任务名称（展示在界面和 post 的 label 中）"]) { $1 },
@@ -219,6 +232,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "schedule_list",
+                group: .schedules,
                 description: "列出当前 Bot 的全部 Lulu Bot 原生定时任务及其启用状态、触发规则、下次与上次执行时间；传入 id 可查看单个任务详情（含完整 prompt），或设 include_prompt=true 在列表中附带完整 prompt。",
                 properties: [
                     "id": string.merging(["description": "可选，指定定时任务 ID，返回该任务详情与完整 prompt"]) { $1 },
@@ -236,6 +250,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "schedule_update",
+                group: .schedules,
                 description: "修改当前 Bot 指定的原生定时任务（名称、指令、触发规则、启用/暂停状态或最大次数）；修改触发规则或重新启用时自动重算下次触发时间。",
                 properties: [
                     "id": string.merging(["description": "定时任务 ID（如 sched-daily-a1b2）"]) { $1 },
@@ -261,6 +276,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "schedule_delete",
+                group: .schedules,
                 description: "删除当前 Bot 指定的原生定时任务。",
                 properties: [
                     "id": string.merging(["description": "定时任务 ID"]) { $1 }
@@ -273,6 +289,7 @@ struct MCPToolbox {
             // MARK: - 编码子 Agent 编排（herdr-core）
             MCPTool(
                 name: "subagent_start",
+                group: .subagents,
                 description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子 Agent（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。启动后用 subagent_wait 等待其完成。",
                 properties: [
                     "cwd": string.merging(["description": "目标代码仓库或工作目录路径（支持 ~）"]) { $1 },
@@ -292,6 +309,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "subagent_list",
+                group: .subagents,
                 description: "列出当前 Bot 启动的所有编码子 Agent（ID、所用 Agent、工作目录与实时状态）及本机可用的外部 Agent 列表。",
                 properties: [
                     "include_finished": boolean.merging(["description": "是否包含已结束的子 Agent，默认 true"]) { $1 }
@@ -301,6 +319,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "subagent_wait",
+                group: .subagents,
                 description: "阻塞等待指定子 Agent（或当前 Bot 下的任意/全部子 Agent）完成本轮、进入阻塞或退出，并自动返回最新状态与终端尾部输出。请勿使用 sleep 轮询。",
                 properties: [
                     "id": string.merging(["description": "可选，子 Agent ID（如 sub-fix-a1b2）；留空则等待当前 Bot 的子 Agent"]) { $1 },
@@ -320,6 +339,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "subagent_read",
+                group: .subagents,
                 description: "读取指定子 Agent 终端屏幕与历史输出，用于检查日志、测试结果或排查阻塞原因。",
                 properties: [
                     "id": string.merging(["description": "子 Agent ID"]) { $1 },
@@ -335,6 +355,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "subagent_send",
+                group: .subagents,
                 description: "向运行中的子 Agent 发送追问、评审意见、纠偏指令或阻塞回答。",
                 properties: [
                     "id": string.merging(["description": "子 Agent ID"]) { $1 },
@@ -352,6 +373,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "subagent_interrupt",
+                group: .subagents,
                 description: "向运行中的子 Agent 发送停止中断信号，终止其当前轮次但不退出进程，便于重定向任务。",
                 properties: [
                     "id": string.merging(["description": "子 Agent ID"]) { $1 }
@@ -363,6 +385,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "subagent_stop",
+                group: .subagents,
                 description: "结束并清理指定子 Agent 的 herdr 终端（任务验收闭环后调用，避免遗留后台进程）。",
                 properties: [
                     "id": string.merging(["description": "子 Agent ID"]) { $1 }
@@ -375,6 +398,7 @@ struct MCPToolbox {
             // MARK: - Apple 提醒事项与日历（EventKit）
             MCPTool(
                 name: "reminders_list",
+                group: .reminders,
                 description: "列出 Apple 提醒事项。默认只返回未完成的待办；可按列表名、关键词或是否包含已完成项筛选。",
                 properties: [
                     "list": string.merging(["description": "可选，提醒事项列表名称"]) { $1 },
@@ -388,6 +412,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "reminders_create",
+                group: .reminders,
                 description: "在 Apple 提醒事项中新建一条待办提醒。",
                 properties: [
                     "title": string.merging(["description": "提醒标题"]) { $1 },
@@ -403,6 +428,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "reminders_complete",
+                group: .reminders,
                 description: "将 Apple 提醒事项中的某条待办标记为已完成（可通过 reminders_list 返回的 id 或标题匹配）。",
                 properties: [
                     "id": string.merging(["description": "提醒事项的 id（优先匹配）"]) { $1 },
@@ -415,6 +441,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "calendar_list_events",
+                group: .calendar,
                 description: "查询 Apple 日历中的日程安排。默认返回今天起未来 7 天的日程。",
                 properties: [
                     "start_date": string.merging(["description": "可选，起始时间（如 2026-11-28 或 today）"]) { $1 },
@@ -428,6 +455,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "calendar_create_event",
+                group: .calendar,
                 description: "在 Apple 日历中创建一条日程。",
                 properties: [
                     "title": string.merging(["description": "日程标题"]) { $1 },
@@ -446,6 +474,7 @@ struct MCPToolbox {
             // MARK: - Apple 备忘录与快捷指令
             MCPTool(
                 name: "notes_search",
+                group: .notes,
                 description: "列出或按关键词搜索 Apple 备忘录。",
                 properties: [
                     "query": string.merging(["description": "可选，搜索关键词；留空返回最近备忘录"]) { $1 },
@@ -459,6 +488,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "notes_create",
+                group: .notes,
                 description: "在 Apple 备忘录中新建一条笔记。",
                 properties: [
                     "title": string.merging(["description": "备忘录标题"]) { $1 },
@@ -472,6 +502,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "shortcuts_list",
+                group: .shortcuts,
                 description: "列出本机所有 Apple 快捷指令名称。",
                 properties: [:],
                 required: [],
@@ -481,6 +512,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "shortcuts_run",
+                group: .shortcuts,
                 description: "运行指定名称的 Apple 快捷指令，并返回输出结果。",
                 properties: [
                     "name": string.merging(["description": "快捷指令名称（先用 shortcuts_list 查看）"]) { $1 },
@@ -494,6 +526,7 @@ struct MCPToolbox {
             // MARK: - macOS 剪贴板与打开应用/文件
             MCPTool(
                 name: "clipboard_read",
+                group: .systemControl,
                 description: "读取当前 macOS 系统剪贴板中的纯文本内容。",
                 properties: [:],
                 required: [],
@@ -503,6 +536,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "clipboard_write",
+                group: .systemControl,
                 description: "将文本写入 macOS 系统剪贴板。",
                 properties: ["text": string.merging(["description": "要写入剪贴板的文本"]) { $1 }],
                 required: ["text"],
@@ -512,6 +546,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "system_open",
+                group: .systemControl,
                 description: "在 macOS 上打开指定链接（URL）、文件/目录路径或应用程序（如 Safari、Notes、Calendar、Reminders）。",
                 properties: ["target": string.merging(["description": "URL、文件路径或应用名称"]) { $1 }],
                 required: ["target"],
@@ -521,10 +556,18 @@ struct MCPToolbox {
             )
         ]
 
+        // MARK: - Artifacts 沙箱网页作品
+        allTools += Self.artifactTools(
+            caller: caller,
+            store: ArtifactStore(store: dispatcher.store),
+            baseURL: artifactBaseURL
+        )
+
         if caller.isLead {
-            tools += [
+            allTools += [
                 MCPTool(
                     name: "create_bot",
+                    group: .core,
                     description: "创建一个新 Bot。instructions 是它的角色设定（会写入它工作目录的指令文件）。",
                     properties: [
                         "name": string,
@@ -544,6 +587,7 @@ struct MCPToolbox {
                 ),
                 MCPTool(
                     name: "update_bot",
+                    group: .core,
                     description: "修改 Bot 的名字、简介或角色设定（instructions 会整体替换原设定）。",
                     properties: ["bot": string, "new_name": string, "summary": string, "instructions": string],
                     required: ["bot"],
@@ -558,6 +602,7 @@ struct MCPToolbox {
                 ),
                 MCPTool(
                     name: "delete_bot",
+                    group: .core,
                     description: "删除一个 Bot 并结束它的会话（工作目录保留）。删除前先向用户确认。",
                     properties: ["bot": string],
                     required: ["bot"],
@@ -565,8 +610,23 @@ struct MCPToolbox {
                 )
             ]
         }
-        self.tools = tools
-        self.instructions = "你是 Lulu Bot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 post 告诉用户进展；用 list_bots / send_message 与其他 Bot 协作；用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务；需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent。"
+        self.allTools = allTools
+        self.tools = allTools.filter { caller.isToolGroupEnabled($0.group) }
+
+        var parts = ["你是 Lulu Bot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 post 告诉用户进展"]
+        if caller.isToolGroupEnabled(.collaboration) {
+            parts.append("用 list_bots / send_message 与其他 Bot 协作")
+        }
+        if caller.isToolGroupEnabled(.artifacts) {
+            parts.append("用 publish_artifact / list_artifacts / read_artifact / delete_artifact 发布与管理沙箱网页作品")
+        }
+        if caller.isToolGroupEnabled(.schedules) {
+            parts.append("用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务")
+        }
+        if caller.isToolGroupEnabled(.subagents) {
+            parts.append("需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent")
+        }
+        self.instructions = parts.joined(separator: "；") + "。"
     }
 
     /// tools/list 的 tools 数组（JSON 文本）
@@ -575,9 +635,12 @@ struct MCPToolbox {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// 执行工具（arguments 为 JSON 对象文本）
+    /// 执行工具（arguments 为 JSON 对象文本）；未对该 Bot 开启的可选工具组直接拦截
     func call(_ name: String, arguments: String) async throws -> String {
-        guard let tool = tools.first(where: { $0.name == name }) else { throw ToolError("未知工具：\(name)") }
+        guard let tool = allTools.first(where: { $0.name == name }) else { throw ToolError("未知工具：\(name)") }
+        guard caller.isToolGroupEnabled(tool.group) else {
+            throw ToolError("能力「\(tool.group.title)」未对当前 Bot 开启")
+        }
         let parsed = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] ?? [:]
         return try await tool.handler(parsed)
     }

@@ -266,6 +266,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var hotKey: HotKeyCombo?
     /// 该 Bot 绑定的 IM 渠道配置（如飞书机器人）
     public var imChannels: [IMChannelConfig]
+    /// 该 Bot 显式关闭的可选内置 MCP 工具组（默认空集即全部开启；`.core` 不可关闭）
+    public var disabledToolGroups: Set<BotToolGroup>
 
     /// 传给外部 Agent 的有效会话 UUID（旧记录未设置时兼容沿用 Bot.id）
     public var effectiveSessionId: String {
@@ -289,7 +291,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         hasConversation: Bool = false,
         sessionId: String? = nil,
         hotKey: HotKeyCombo? = nil,
-        imChannels: [IMChannelConfig] = []
+        imChannels: [IMChannelConfig] = [],
+        disabledToolGroups: Set<BotToolGroup> = []
     ) {
         self.id = id
         self.name = name
@@ -309,6 +312,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.sessionId = sessionId
         self.hotKey = hotKey
         self.imChannels = imChannels
+        self.disabledToolGroups = disabledToolGroups.filter { !$0.isRequired }
     }
 }
 
@@ -343,6 +347,25 @@ extension Bot {
         sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         hotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .hotKey)
         imChannels = try c.decodeIfPresent([IMChannelConfig].self, forKey: .imChannels) ?? []
+        let rawDisabled = try c.decodeIfPresent(Set<BotToolGroup>.self, forKey: .disabledToolGroups) ?? []
+        disabledToolGroups = rawDisabled.filter { !$0.isRequired }
+    }
+
+    /// 判断某个内置 MCP 工具组对当前 Bot 是否开启（核心组始终开启）
+    public func isToolGroupEnabled(_ group: BotToolGroup) -> Bool {
+        group.isRequired || !disabledToolGroups.contains(group)
+    }
+
+    /// 返回切换指定可选工具组后的 Bot 副本（核心组始终保持开启）
+    public func togglingToolGroup(_ group: BotToolGroup, enabled: Bool) -> Bot {
+        guard !group.isRequired else { return self }
+        var copy = self
+        if enabled {
+            copy.disabledToolGroups.remove(group)
+        } else {
+            copy.disabledToolGroups.insert(group)
+        }
+        return copy
     }
 
     /// 查找指定类型的 IM 渠道配置

@@ -73,6 +73,23 @@ struct ConversationDetailView: View {
             } footer: {
                 Text(L("新话题会结束当前会话，聊天记录、长期记忆与工作目录均会保留。", "A new topic ends the current session. Chat history, long-term memory, and workspace files are preserved."))
             }
+            Section {
+                DisclosureGroup {
+                    ForEach(BotToolGroup.optionalGroups) { group in
+                        Toggle(isOn: Binding(
+                            get: { bot.isToolGroupEnabled(group) },
+                            set: { session.perform(.updateBot(bot.togglingToolGroup(group, enabled: $0))) }
+                        )) {
+                            Label(group.title, systemImage: group.systemImage)
+                        }
+                    }
+                } label: {
+                    let enabledCount = BotToolGroup.optionalGroups.filter { bot.isToolGroupEnabled($0) }.count
+                    LabeledContent(L("内置能力", "Built-in Tools"), value: "\(enabledCount)/\(BotToolGroup.optionalGroups.count)")
+                }
+            } footer: {
+                Text(L("核心通信（回复、过程汇报）始终开启；调整后下次开启新话题时更新工具列表。", "Core messaging (reply & progress) is always enabled; tool list refreshes on a new topic."))
+            }
             if !schedules.isEmpty {
                 Section(L("定时任务", "Scheduled Tasks")) {
                     ForEach(schedules) { scheduleRow($0) }

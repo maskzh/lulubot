@@ -70,6 +70,8 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         case replyBlock(replyId: String, block: MarkdownBlock, imagePixelSizes: [String: CGSize])
         case replyFallbackText(replyId: String, text: String)
         case replyAttachments(replyId: String, items: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
+        /// Bot 回复中发布的 Artifact 作品卡片（isIndented 用于群聊气泡对齐）
+        case replyArtifacts(replyId: String, items: [ArtifactLink], isIndented: Bool)
         /// isIndented：群聊里与气泡左缘对齐（让出头像位）
         case replyActions(replyId: String, taskId: String, text: String, date: Date, isIndented: Bool)
         case notice(task: DispatchTask)
@@ -85,6 +87,7 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
                  .replyBlock(let id, _, _),
                  .replyFallbackText(let id, _),
                  .replyAttachments(let id, _, _, _),
+                 .replyArtifacts(let id, _, _),
                  .replyActions(let id, _, _, _, _):
                 return id
             default:
@@ -220,6 +223,8 @@ public enum TranscriptRowBuilder {
                 let steps = isPost ? [] : task.steps
                 let showsActions = !isPost && showsReplyActions
                 let hasAttachments = !item.attachments.isEmpty
+                let artifacts = ArtifactReference.extractLinks(from: reply.text)
+                let hasArtifacts = !artifacts.isEmpty
                 // 不占位操作栏时，正式回复收尾即任务结束，直接留任务间隔（与 Mac 操作栏区块之后的观感一致）
                 let entryBottom = (showsReplyActions || isPost) ? entryBottom : DS.Spacing.section
 
@@ -235,8 +240,15 @@ public enum TranscriptRowBuilder {
                             imagePixelSizes: item.imagePixelSizes,
                             fileSubtitles: item.fileSubtitles
                         ),
-                        bottomPadding: showsActions ? DS.Spacing.xs : entryBottom
+                        bottomPadding: (hasArtifacts || showsActions) ? DS.Spacing.sm : entryBottom
                     ))
+                    if hasArtifacts {
+                        rows.append(TranscriptDisplayRow(
+                            id: "\(item.id)-art",
+                            kind: .replyArtifacts(replyId: item.id, items: artifacts, isIndented: true),
+                            bottomPadding: showsActions ? DS.Spacing.xs : entryBottom
+                        ))
+                    }
                     if showsActions {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-act",
@@ -274,7 +286,7 @@ public enum TranscriptRowBuilder {
                         for (idx, block) in item.markdownBlocks.enumerated() {
                             let isLastBlock = idx == lastBlockIdx
                             let pad: CGFloat = isLastBlock
-                                ? ((hasAttachments || showsActions) ? DS.Spacing.md : entryBottom)
+                                ? ((hasAttachments || hasArtifacts || showsActions) ? DS.Spacing.md : entryBottom)
                                 : MarkdownView.blockSpacing
                             rows.append(TranscriptDisplayRow(
                                 id: "\(item.id)-b\(idx)",
@@ -283,7 +295,7 @@ public enum TranscriptRowBuilder {
                             ))
                         }
                     } else if !reply.text.isEmpty {
-                        let pad: CGFloat = (hasAttachments || showsActions) ? DS.Spacing.md : entryBottom
+                        let pad: CGFloat = (hasAttachments || hasArtifacts || showsActions) ? DS.Spacing.md : entryBottom
                         // 与预编译后的第一块同 ID：回填时原地更新，不整批换行（换行会让钉底的滚动位置停在空白处）
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-b0",
@@ -301,6 +313,14 @@ public enum TranscriptRowBuilder {
                                 imagePixelSizes: item.imagePixelSizes,
                                 fileSubtitles: item.fileSubtitles
                             ),
+                            bottomPadding: (hasArtifacts || showsActions) ? DS.Spacing.md : entryBottom
+                        ))
+                    }
+
+                    if hasArtifacts {
+                        rows.append(TranscriptDisplayRow(
+                            id: "\(item.id)-art",
+                            kind: .replyArtifacts(replyId: item.id, items: artifacts, isIndented: false),
                             bottomPadding: showsActions ? DS.Spacing.md : entryBottom
                         ))
                     }
@@ -509,6 +529,10 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .chatTextSelection()
+
+        case .replyArtifacts(_, let items, let isIndented):
+            ArtifactCardStack(items: items)
+                .padding(.leading, isIndented ? GroupBubbleStyle.contentIndent : 0)
 
         case .notice(let task):
             // 群聊里标明是哪位成员的状态

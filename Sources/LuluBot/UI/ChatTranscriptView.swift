@@ -27,8 +27,17 @@ struct ChatTranscriptView: View {
             .environment(\.fileLocationActions, FileLocationActions(open: { RemoteFiles.shared.open($0) }, reveal: { RemoteFiles.shared.reveal($0) }))
     }
 
-    /// 统一处理对话流中的链接点击：file:// 走 Quick Look / Finder，缺失给轻提示，其余交系统默认打开
+    /// 统一处理对话流中的链接点击：artifact:// 或 /a/... 走内置沙箱预览窗口，file:// 走 Quick Look / Finder，其余交系统默认打开
     private func handleOpenURL(_ url: URL) -> OpenURLAction.Result {
+        if let artifact = ArtifactReference.parse(url),
+           let httpURL = state.session.resolveArtifactHTTPURL(for: artifact) {
+            ArtifactWindowController.shared.open(
+                reference: artifact,
+                url: httpURL,
+                externalURL: state.session.resolveArtifactExternalURL(for: artifact)
+            )
+            return .handled
+        }
         guard url.isFileURL else {
             return .systemAction
         }
