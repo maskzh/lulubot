@@ -301,6 +301,7 @@ private struct BotChatPanelContent: View {
     @State private var isMoreMenuPresented = false
     @State private var isShortcutsPresented = false
     @State private var isHoveringMoreArea = false
+    @State private var pendingMakeLeadBot: Bot?
     @State private var pendingDeleteBot: Bot?
     @State private var pendingDeleteGroup: BotGroup?
     /// 隐藏保活 Bot 的水平移出距离：SwiftUI List 底层 NSScrollView 会忽略 allowsHitTesting(false) 与 zIndex，移出视口外可彻底避免拦截滚轮事件
@@ -342,12 +343,9 @@ private struct BotChatPanelContent: View {
                             isMoreMenuPresented = false
                             onFocusInMainWindow?(target)
                         },
-                        onRequestDelete: { target in
+                        onRequestDeleteGroup: { group in
                             isMoreMenuPresented = false
-                            switch target {
-                            case .bot(let bot): pendingDeleteBot = bot
-                            case .group(let group): pendingDeleteGroup = group
-                            }
+                            pendingDeleteGroup = group
                         }
                     )
                     .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
@@ -378,6 +376,24 @@ private struct BotChatPanelContent: View {
                     rexInstalled: state.isRexInstalled,
                     onClose: { isShortcutsPresented = false }
                 )
+            }
+            .alert(
+                L("将「\(pendingMakeLeadBot?.name ?? "")」设为 Lead？", "Set \"\(pendingMakeLeadBot?.name ?? "")\" as Lead?"),
+                isPresented: Binding(
+                    get: { pendingMakeLeadBot != nil },
+                    set: { if !$0 { pendingMakeLeadBot = nil } }
+                ),
+                presenting: pendingMakeLeadBot
+            ) { target in
+                Button(L("设为 Lead", "Set as Lead")) {
+                    state.makeLead(target)
+                    pendingMakeLeadBot = nil
+                }
+                Button(L("取消", "Cancel"), role: .cancel) {
+                    pendingMakeLeadBot = nil
+                }
+            } message: { target in
+                Text(L("当前 Lead 会转为普通成员，由「\(target.name)」接任 Lead。", "The current Lead will become a regular member, and \"\(target.name)\" will become the new Lead."))
             }
             .confirmationDialog(
                 L("删除「\(pendingDeleteBot?.name ?? "")」？", "Delete \"\(pendingDeleteBot?.name ?? "")\"?"),
@@ -518,7 +534,6 @@ private struct BotChatPanelContent: View {
                                     bot: bot,
                                     status: state.status(of: bot),
                                     agentName: state.agent(for: bot)?.name,
-                                    activeSubagentCount: state.subagents(for: bot).count,
                                     enabledScheduleCount: state.enabledScheduleCount(for: bot),
                                     scheduleAlertLevel: state.scheduleAlertLevel(for: bot),
                                     scheduleAlertSummary: state.scheduleAlertSummary(for: bot)
@@ -544,7 +559,19 @@ private struct BotChatPanelContent: View {
                         arrowEdge: .bottom
                     ) {
                         switch target {
-                        case .bot(let bot): BotInfoPopover(botId: bot.id, state: state)
+                        case .bot(let bot):
+                            BotInfoPopover(
+                                botId: bot.id,
+                                state: state,
+                                onRequestMakeLead: { target in
+                                    isBotInfoPresented = false
+                                    pendingMakeLeadBot = target
+                                },
+                                onRequestDelete: { target in
+                                    isBotInfoPresented = false
+                                    pendingDeleteBot = target
+                                }
+                            )
                         case .group(let group): GroupInfoPopover(groupId: group.id, state: state)
                         }
                     }

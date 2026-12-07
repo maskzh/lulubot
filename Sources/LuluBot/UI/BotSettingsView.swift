@@ -2,10 +2,12 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 精简 Bot 信息向下弹出框：点击顶部当前 Bot 胶囊展开，编辑名称/简介与查看基础信息，操作收纳到「更多」菜单
+/// 精简 Bot 信息向下弹出框：点击顶部当前 Bot 胶囊展开，编辑名称/简介、管理基础信息及 Lead/删除操作
 struct BotInfoPopover: View {
     let botId: String
     @Bindable var state: AppState
+    let onRequestMakeLead: (Bot) -> Void
+    let onRequestDelete: (Bot) -> Void
 
     @State private var nameInput = ""
     @State private var summaryInput = ""
@@ -67,40 +69,72 @@ struct BotInfoPopover: View {
         let turnCount = runtimeStatus.turn ?? 0
 
         return VStack(alignment: .leading, spacing: 14) {
-            // 顶部身份区：头像 + 名称 + Agent/状态/Lead 标记
-            HStack(spacing: DS.Spacing.xl) {
-                BotAvatar(bot: bot, size: Self.avatarSize, status: runtime)
-                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                    HStack(spacing: DS.Spacing.sm) {
-                        Text(bot.name)
-                            .font(.headline)
-                            .lineLimit(1)
-                        if bot.isLead {
-                            Text("Lead")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(BrandTheme.accent)
-                                .padding(.horizontal, DS.Spacing.sm)
-                                .padding(.vertical, 1)
-                                .background(BrandTheme.subtleTintFill, in: Capsule())
+            // 顶部身份区：头像 + 名称 + Agent/状态/Lead 标记；非 Lead 时右侧放纯图标操作按钮
+            HStack(spacing: DS.Spacing.sm) {
+                HStack(spacing: DS.Spacing.xl) {
+                    BotAvatar(bot: bot, size: Self.avatarSize, status: runtime)
+                    VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                        HStack(spacing: DS.Spacing.sm) {
+                            Text(bot.name)
+                                .font(.headline)
+                                .lineLimit(1)
+                            if bot.isLead {
+                                Text("Lead")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(BrandTheme.accent)
+                                    .padding(.horizontal, DS.Spacing.sm)
+                                    .padding(.vertical, 1)
+                                    .background(BrandTheme.subtleTintFill, in: Capsule())
+                            }
                         }
-                    }
-                    HStack(spacing: 4) {
-                        Text("\(agentName) · \(runtime.title)")
-                        if turnCount > 0 {
-                            Text(L("· \(turnCount) 轮", "· \(turnCount) turns"))
+                        HStack(spacing: 4) {
+                            Text("\(agentName) · \(runtime.title)")
+                            if turnCount > 0 {
+                                Text(L("· \(turnCount) 轮", "· \(turnCount) turns"))
+                            }
                         }
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    if let sessionTitle = state.sessionTitles[bot.id] {
-                        Text(sessionTitle)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        if let sessionTitle = state.sessionTitles[bot.id] {
+                            Text(sessionTitle)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
+                if !bot.isLead {
+                    HStack(spacing: DS.Spacing.xs) {
+                        Button {
+                            onRequestMakeLead(bot)
+                        } label: {
+                            Image(systemName: "star")
+                                .font(.subheadline)
+                                .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .hoverIconButton()
+                        .accessibilityLabel(L("设为 Lead", "Set as Lead"))
+                        .help(L("设为 Lead", "Set as Lead"))
+
+                        Button(role: .destructive) {
+                            onRequestDelete(bot)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.subheadline)
+                                .foregroundStyle(.red)
+                                .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .hoverIconButton()
+                        .accessibilityLabel(L("删除 Bot", "Delete Bot"))
+                        .help(L("删除 Bot", "Delete Bot"))
+                    }
+                }
             }
 
             Divider()
@@ -124,58 +158,6 @@ struct BotInfoPopover: View {
             BotToolGroupsSectionView(bot: bot, state: state)
 
             BotScheduleSectionView(bot: bot, state: state)
-
-            let activeSubagents = state.subagents(for: bot)
-            if !activeSubagents.isEmpty {
-                Divider()
-                VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                    Text(L("运行中的子代理（\(activeSubagents.count)）", "Active Subagents (\(activeSubagents.count))"))
-                        .font(DS.Typography.sectionHeader)
-                        .foregroundStyle(.secondary)
-                    ForEach(activeSubagents) { sub in
-                        HStack(spacing: DS.Spacing.md) {
-                            Circle()
-                                .fill(sub.status.state.color)
-                                .frame(width: 7, height: 7)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(sub.name)
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                Text("\(sub.agentId) · \(URL(fileURLWithPath: sub.cwd).lastPathComponent)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: DS.Spacing.xs)
-                            HStack(spacing: BotPopoverRowActionButton.spacing) {
-                                BotPopoverRowActionButton(
-                                    systemName: "terminal",
-                                    accessibilityLabel: L("在终端中查看", "Open in Terminal"),
-                                    help: L("在终端中查看", "Open in Terminal")
-                                ) {
-                                    state.openSubagentInTerminal(sub)
-                                }
-                                if state.isRexInstalled {
-                                    BotPopoverRowActionButton(
-                                        systemName: "apple.terminal.on.rectangle",
-                                        accessibilityLabel: L("在 Rex 中查看", "Open in Rex"),
-                                        help: L("在 Rex 中查看", "Open in Rex")
-                                    ) {
-                                        state.openSubagentInRex(sub)
-                                    }
-                                }
-                                BotPopoverRowActionButton(
-                                    systemName: "stop.circle",
-                                    accessibilityLabel: L("停止子代理", "Stop Subagent"),
-                                    help: L("停止子代理", "Stop Subagent")
-                                ) {
-                                    state.stopSubagent(sub)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             let visibleSharedSkills = state.sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) }
             if !visibleSharedSkills.isEmpty {

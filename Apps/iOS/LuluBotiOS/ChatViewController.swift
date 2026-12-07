@@ -38,7 +38,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     private var isObservingTarget = false
     private var hasTriggeredDebugDetail = false
-    private var lastLeadFlag: Bool?
     private var lastTargetExisted = true
 
     private var mirror: EngineMirror { session.mirror }
@@ -275,14 +274,12 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func refreshTrailingMenu() {
-        guard let bot = mirror.target(for: conversationId)?.bot else {
+        guard mirror.target(for: conversationId)?.bot != nil else {
             navigationItem.rightBarButtonItem = nil
-            lastLeadFlag = nil
             return
         }
-        guard navigationItem.rightBarButtonItem == nil || lastLeadFlag != bot.isLead else { return }
-        lastLeadFlag = bot.isLead
-        var actions: [UIAction] = [
+        guard navigationItem.rightBarButtonItem == nil else { return }
+        let actions: [UIAction] = [
             UIAction(
                 title: L("用 Rex 打开", "Open in Rex"),
                 image: UIImage(systemName: "apple.terminal.on.rectangle")
@@ -298,17 +295,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 self.session.perform(.resetBotContext(current))
             },
         ]
-        if !bot.isLead {
-            actions.append(
-                UIAction(
-                    title: L("设为 Lead", "Set as Lead"),
-                    image: UIImage(systemName: "star")
-                ) { [weak self] _ in
-                    guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
-                    self.session.perform(.makeLead(current))
-                }
-            )
-        }
         let item = UIBarButtonItem(
             image: UIImage(systemName: "ellipsis"),
             menu: UIMenu(children: actions)

@@ -264,7 +264,20 @@ final class ChatTranscriptCollectionController: UIViewController {
                     subagents: subagents,
                     agent: { [mirror] in mirror.agent(for: $0) },
                     onStop: { [session] in session.perform(.stopSubagent(name: $0.name)) }
-                ) { _ in EmptyView() }
+                ) { [session] subagent in
+                    Button {
+                        session.openInRex(bot, subagentName: subagent.name)
+                    } label: {
+                        Image(systemName: "apple.terminal.on.rectangle")
+                            .font(.subheadline)
+                            .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverIconButton()
+                    .accessibilityLabel(L("用 Rex 打开", "Open in Rex"))
+                    .help(L("用 Rex 打开", "Open in Rex"))
+                }
                 .padding(.bottom, DS.Spacing.section)
                 .dynamicTypeSize(dynamicTypeSize)
             }
@@ -318,7 +331,6 @@ final class ChatTranscriptCollectionController: UIViewController {
             }
             completion(true)
         }
-        action.image = UIImage(systemName: InlineToken.quoteSymbol)
         action.backgroundColor = UIColor(BrandTheme.accent)
         let config = UISwipeActionsConfiguration(actions: [action])
         config.performsFirstActionWithFullSwipe = true

@@ -48,9 +48,9 @@ struct BotListView: View {
                 .tint(.primary)
                 // 同「信息」App：箭头跟在右上角时间后面，不单独占一列；列表顶部不画分隔线
                 .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
-                // 同「信息」App：右滑置顶，长按菜单也能置顶
+                // 同「信息」App：右滑置顶（纯文字抽屉按钮），长按菜单也能置顶
                 .swipeActions(edge: .leading) {
-                    pinButton(target).tint(.yellow)
+                    pinButton(target, showsIcon: false).tint(.yellow)
                 }
                 .contextMenu { pinButton(target) }
             }
@@ -60,8 +60,6 @@ struct BotListView: View {
             }
         }
         .listStyle(.plain)
-        // 同对话页：顶部导航不铺底色，内容滚到下面时用系统柔和虚化过渡
-        .scrollEdgeEffectStyle(.soft, for: .top)
         .overlay {
             if !mirror.hasLoadedSnapshot, targets.isEmpty {
                 connectionPlaceholder
@@ -136,10 +134,18 @@ struct BotListView: View {
         }
     }
 
-    private func pinButton(_ target: ChatTarget) -> some View {
+    @ViewBuilder
+    private func pinButton(_ target: ChatTarget, showsIcon: Bool = true) -> some View {
         let pinned = mirror.isPinned(target.id)
-        return Button(pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"), systemImage: pinned ? "pin.slash" : "pin") {
-            if let request = mirror.togglePin(target.id) { session.perform(request) }
+        let title = pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")
+        if showsIcon {
+            Button(title, systemImage: pinned ? "pin.slash" : "pin") {
+                if let request = mirror.togglePin(target.id) { session.perform(request) }
+            }
+        } else {
+            Button(title) {
+                if let request = mirror.togglePin(target.id) { session.perform(request) }
+            }
         }
     }
 

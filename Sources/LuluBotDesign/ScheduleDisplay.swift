@@ -80,3 +80,86 @@ extension BotSchedule {
         return date.formatted(Date.FormatStyle().month(.twoDigits).day(.twoDigits).hour().minute().locale(locale))
     }
 }
+
+/// 定时任务独立后台会话的状态胶囊展示模型（Mac 与 iOS 共用）
+public struct ScheduleSessionBadge {
+    /// 后台定时会话状态胶囊浅底不透明度
+    private static let fillOpacity: Double = 0.14
+    /// 后台定时会话状态胶囊内的状态点直径
+    public static let dotSize: CGFloat = DS.Spacing.sm
+
+    public let label: String
+    public let dotColor: Color
+    public let textColor: Color
+    public let fillColor: AnyShapeStyle
+
+    /// 从后台定时会话状态推导胶囊展示；空闲或离线时返回 nil
+    public static func make(from status: BotRuntimeStatus) -> ScheduleSessionBadge? {
+        if status.state == .blocked {
+            return ScheduleSessionBadge(
+                label: L("需确认", "Needs Input"),
+                dotColor: .orange,
+                textColor: .orange,
+                fillColor: AnyShapeStyle(Color.orange.opacity(fillOpacity))
+            )
+        }
+        if ScheduleAlertTracker.normalizedErrorMessage(from: status) != nil {
+            return ScheduleSessionBadge(
+                label: L("异常", "Error"),
+                dotColor: .red,
+                textColor: .red,
+                fillColor: AnyShapeStyle(Color.red.opacity(fillOpacity))
+            )
+        }
+        switch status.state {
+        case .working, .running:
+            return ScheduleSessionBadge(
+                label: L("执行中", "Running"),
+                dotColor: BrandTheme.accent,
+                textColor: BrandTheme.accent,
+                fillColor: AnyShapeStyle(BrandTheme.subtleTintFill)
+            )
+        case .idle, .blocked, .offline:
+            return nil
+        }
+    }
+
+    /// 后台定时会话补充说明（阻塞提示 / 异常错误 / 实时状态消息）
+    public static func detailMessage(from status: BotRuntimeStatus) -> String? {
+        if let blocked = status.blocked?.message?.trimmingCharacters(in: .whitespacesAndNewlines), !blocked.isEmpty {
+            return blocked
+        }
+        if let error = ScheduleAlertTracker.normalizedErrorMessage(from: status) {
+            return error
+        }
+        if let message = status.message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+            return message
+        }
+        return nil
+    }
+}
+
+/// 后台定时会话状态胶囊（Mac 与 iOS 共用）
+public struct ScheduleSessionStatusBadge: View {
+    let badge: ScheduleSessionBadge
+
+    public init(badge: ScheduleSessionBadge) {
+        self.badge = badge
+    }
+
+    public var body: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            Circle()
+                .fill(badge.dotColor)
+                .frame(width: ScheduleSessionBadge.dotSize, height: ScheduleSessionBadge.dotSize)
+            Text(badge.label)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(badge.textColor)
+                .lineLimit(1)
+        }
+        .textCase(nil)
+        .padding(.horizontal, DS.Spacing.sm)
+        .padding(.vertical, DS.Spacing.xxs)
+        .background(badge.fillColor, in: Capsule())
+    }
+}

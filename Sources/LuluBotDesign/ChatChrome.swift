@@ -4,12 +4,11 @@ import SwiftUI
 
 // 对话页的外框组件：顶部 Bot 胶囊、用户气泡外观、输入框发送 / 停止按钮（Mac 与 iOS 共用）
 
-/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 已启用定时任务 / 活跃子代理计数
+/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 已启用定时任务计数
 public struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
     let agentName: String?
-    var activeSubagentCount: Int = 0
     var enabledScheduleCount: Int = 0
     var scheduleAlertLevel: ScheduleAlertLevel? = nil
     var scheduleAlertSummary: String? = nil
@@ -18,7 +17,6 @@ public struct BotSessionHeader: View {
         bot: Bot,
         status: BotRuntimeStatus,
         agentName: String?,
-        activeSubagentCount: Int = 0,
         enabledScheduleCount: Int = 0,
         scheduleAlertLevel: ScheduleAlertLevel? = nil,
         scheduleAlertSummary: String? = nil
@@ -26,7 +24,6 @@ public struct BotSessionHeader: View {
         self.bot = bot
         self.status = status
         self.agentName = agentName
-        self.activeSubagentCount = activeSubagentCount
         self.enabledScheduleCount = enabledScheduleCount
         self.scheduleAlertLevel = scheduleAlertLevel
         self.scheduleAlertSummary = scheduleAlertSummary
@@ -57,18 +54,6 @@ public struct BotSessionHeader: View {
                 .padding(.vertical, DS.Spacing.xxs)
                 .background(scheduleBadgeBackground, in: Capsule())
             }
-            if activeSubagentCount > 0 {
-                HStack(spacing: DS.Spacing.xxs) {
-                    Image(systemName: "cpu")
-                        .font(.caption2.weight(.semibold))
-                    Text("\(activeSubagentCount)")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                }
-                .foregroundStyle(BrandTheme.accent)
-                .padding(.horizontal, DS.Spacing.sm)
-                .padding(.vertical, DS.Spacing.xxs)
-                .background(BrandTheme.subtleTintFill, in: Capsule())
-            }
         }
         .padding(.trailing, DS.Spacing.xs)
         .help(helpText)
@@ -97,9 +82,6 @@ public struct BotSessionHeader: View {
         }
         if let scheduleAlertSummary, !scheduleAlertSummary.isEmpty {
             parts.append(scheduleAlertSummary)
-        }
-        if activeSubagentCount > 0 {
-            parts.append(L("\(activeSubagentCount) 个子代理运行中", "\(activeSubagentCount) active subagents"))
         }
         return parts.joined(separator: " · ")
     }

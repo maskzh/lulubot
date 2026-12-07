@@ -2,17 +2,13 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// Bot 详情弹框中的原生定时任务区块（视觉对齐运行中子 Agent 区块）
+/// Bot 详情弹框中的原生定时任务区块
 struct BotScheduleSectionView: View {
     let bot: Bot
     @Bindable var state: AppState
 
-    /// 状态圆点直径（与子 Agent 行状态点一致）
-    private static let statusDotSize: CGFloat = 7
-    /// 后台定时会话状态胶囊内的状态点直径
-    private static let sessionBadgeDotSize: CGFloat = 6
-    /// 后台定时会话状态胶囊浅底不透明度
-    private static let sessionBadgeFillOpacity: Double = 0.14
+    /// 状态圆点直径
+    private static let statusDotSize: CGFloat = DS.Bubble.typingDotSize
 
     var body: some View {
         let items = state.schedules(for: bot)
@@ -45,25 +41,14 @@ struct BotScheduleSectionView: View {
     }
 
     private func scheduleSessionStatusControl(status: BotRuntimeStatus) -> some View {
-        let badge = sessionBadgePresentation(for: status)
+        let badge = ScheduleSessionBadge.make(from: status)
         let terminalHelp = badge == nil
             ? L("定时任务后台会话已就绪，点击查看终端", "Background schedule session ready, click to open terminal")
             : L("在终端中查看后台定时会话", "Open Schedule Session in Terminal")
         return HStack(spacing: DS.Spacing.xs) {
             if let badge {
-                HStack(spacing: DS.Spacing.xs) {
-                    Circle()
-                        .fill(badge.dotColor)
-                        .frame(width: Self.sessionBadgeDotSize, height: Self.sessionBadgeDotSize)
-                    Text(badge.label)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(badge.textColor)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, DS.Spacing.sm)
-                .padding(.vertical, 2)
-                .background(badge.fillColor, in: Capsule())
-                .help(sessionTooltipText(for: status, label: badge.label))
+                ScheduleSessionStatusBadge(badge: badge)
+                    .help(sessionTooltipText(for: status, label: badge.label))
             }
 
             BotPopoverRowActionButton(
@@ -76,45 +61,11 @@ struct BotScheduleSectionView: View {
         }
     }
 
-    private func sessionBadgePresentation(for status: BotRuntimeStatus) -> (label: String, dotColor: Color, textColor: Color, fillColor: AnyShapeStyle)? {
-        if status.state == .blocked {
-            return (
-                label: L("需确认", "Needs Input"),
-                dotColor: .orange,
-                textColor: .orange,
-                fillColor: AnyShapeStyle(Color.orange.opacity(Self.sessionBadgeFillOpacity))
-            )
-        }
-        if ScheduleAlertTracker.normalizedErrorMessage(from: status) != nil {
-            return (
-                label: L("异常", "Error"),
-                dotColor: .red,
-                textColor: .red,
-                fillColor: AnyShapeStyle(Color.red.opacity(Self.sessionBadgeFillOpacity))
-            )
-        }
-        switch status.state {
-        case .working, .running:
-            return (
-                label: L("执行中", "Running"),
-                dotColor: BrandTheme.accent,
-                textColor: BrandTheme.accent,
-                fillColor: AnyShapeStyle(BrandTheme.subtleTintFill)
-            )
-        case .idle, .blocked, .offline:
-            return nil
-        }
-    }
-
     private func sessionTooltipText(for status: BotRuntimeStatus, label: String) -> String {
         let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName)
         var lines = [L("后台定时会话（\(sessionName)）：\(label)", "Schedule Session (\(sessionName)): \(label)")]
-        if let blocked = status.blocked?.message?.trimmingCharacters(in: .whitespacesAndNewlines), !blocked.isEmpty {
-            lines.append(blocked)
-        } else if let error = ScheduleAlertTracker.normalizedErrorMessage(from: status) {
-            lines.append(error)
-        } else if let message = status.message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
-            lines.append(message)
+        if let detail = ScheduleSessionBadge.detailMessage(from: status) {
+            lines.append(detail)
         }
         return lines.joined(separator: "\n")
     }
@@ -170,8 +121,8 @@ struct BotScheduleSectionView: View {
     }
 }
 
-/// Bot 详情弹框行尾操作按钮（固定等宽尺寸，保证定时任务与运行中子 Agent 等多区块竖直对齐）
-struct BotPopoverRowActionButton: View {
+/// 定时任务行尾操作按钮（固定等宽尺寸，确保图标中心点竖直对齐）
+private struct BotPopoverRowActionButton: View {
     /// 操作按钮组内相邻按钮间距
     static let spacing: CGFloat = DS.Spacing.xs
     /// 单个操作按钮固定宽高（确保窄/宽 SF Symbol 中心点逐像素竖直对齐）

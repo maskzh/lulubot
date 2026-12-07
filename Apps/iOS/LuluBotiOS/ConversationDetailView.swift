@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 为资料、Agent、Lead、新话题、定时任务、子代理与删除；
+/// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 为资料、Agent、Lead、定时任务与删除；
 /// 群为名称、成员与删除。数据与判断全部来自共享的 `EngineMirror`，操作即 server 请求，与 Mac 一致
 struct ConversationDetailView: View {
     let session: EngineSession
@@ -13,6 +13,7 @@ struct ConversationDetailView: View {
     @State private var nameInput = ""
     @State private var summaryInput = ""
     @State private var pendingAgent: ExternalAgent?
+    @State private var isConfirmingMakeLead = false
     @State private var isConfirmingDelete = false
 
     private var mirror: EngineMirror { session.mirror }
@@ -34,7 +35,7 @@ struct ConversationDetailView: View {
     private func botForm(_ bot: Bot) -> some View {
         let status = mirror.status(of: bot)
         let schedules = mirror.schedules(for: bot)
-        let subagents = mirror.subagents(for: bot)
+        let onlineScheduleSession = mirror.scheduleSessionStatuses[bot.id].flatMap { $0.state == .offline ? nil : $0 }
         return Form {
             Section {
                 VStack(spacing: DS.Spacing.md) {
@@ -66,12 +67,6 @@ struct ConversationDetailView: View {
                 )) {
                     ForEach(mirror.agents) { Text($0.name).tag($0.id) }
                 }
-                Button(L("开启新话题", "New Topic")) { session.perform(.resetBotContext(bot)) }
-                if !bot.isLead {
-                    Button(L("设为 Lead", "Set as Lead")) { session.perform(.makeLead(bot)) }
-                }
-            } footer: {
-                Text(L("新话题会结束当前会话，聊天记录、长期记忆与工作目录均会保留。", "A new topic ends the current session. Chat history, long-term memory, and workspace files are preserved."))
             }
             Section {
                 DisclosureGroup {
@@ -95,31 +90,26 @@ struct ConversationDetailView: View {
             } footer: {
                 Text(L("核心通信（回复、过程汇报）始终开启；调整后下次开启新话题时更新工具列表。", "Core messaging (reply & progress) is always enabled; tool list refreshes on a new topic."))
             }
-            if !schedules.isEmpty {
-                Section(L("定时任务", "Scheduled Tasks")) {
-                    ForEach(schedules) { scheduleRow($0) }
-                }
-            }
-            if !subagents.isEmpty {
-                Section(L("运行中的子代理", "Running Subagents")) {
-                    ForEach(subagents) { subagent in
-                        LabeledContent(subagent.name, value: subagent.status.state.title)
-                            .swipeActions {
-                                Button(L("停止", "Stop"), role: .destructive) { session.perform(.stopSubagent(name: subagent.name)) }
-                                Button(L("用 Rex 打开", "Open in Rex"), systemImage: "apple.terminal.on.rectangle") {
-                                    session.openInRex(bot, subagentName: subagent.name)
-                                }
-                            }
-                            .contextMenu {
-                                Button(L("用 Rex 打开", "Open in Rex"), systemImage: "apple.terminal.on.rectangle") {
-                                    session.openInRex(bot, subagentName: subagent.name)
-                                }
-                            }
-                    }
-                }
+            if !schedules.isEmpty || onlineScheduleSession != nil {
+                scheduleSection(schedules: schedules, onlineSessionStatus: onlineScheduleSession)
             }
             Section {
                 Button(L("删除 Bot", "Delete Bot"), role: .destructive) { isConfirmingDelete = true }
+            }
+        }
+        .toolbar {
+            if !bot.isLead {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        isConfirmingMakeLead = true
+                    } label: {
+                        Image(systemName: "star")
+                            .foregroundStyle(Color.primary)
+                    }
+                    .tint(.primary)
+                    .accessibilityLabel(L("设为 Lead", "Set as Lead"))
+                    .help(L("设为 Lead", "Set as Lead"))
+                }
             }
         }
         .onAppear {
@@ -136,10 +126,63 @@ struct ConversationDetailView: View {
                 if let pendingAgent { session.perform(.switchBotAgent(bot, agent: pendingAgent)) }
             }
         }
-        .confirmationDialog(L("删除「\(bot.name)」？", "Delete \"\(bot.name)\"?"), isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+        .alert(L("将「\(bot.name)」设为 Lead？", "Set \"\(bot.name)\" as Lead?"), isPresented: $isConfirmingMakeLead) {
+            Button(L("设为 Lead", "Set as Lead")) {
+                session.perform(.makeLead(bot))
+            }
+            Button(L("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("当前 Lead 会转为普通成员，由「\(bot.name)」接任 Lead。", "The current Lead will become a regular member, and \"\(bot.name)\" will become the new Lead."))
+        }
+        // 居中标准确认弹框（confirmationDialog 在 iOS 26 会呈现底部/气泡样式）
+        .alert(L("删除「\(bot.name)」？", "Delete \"\(bot.name)\"?"), isPresented: $isConfirmingDelete) {
             Button(L("删除", "Delete"), role: .destructive) {
                 session.perform(.deleteBot(bot))
                 dismiss()
+            }
+            Button(L("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("只会移除 \(L10n.appName) 中的记录，工作目录仍保留在磁盘上。", "Only removes the Bot from \(L10n.appName); its workspace stays on disk."))
+        }
+    }
+
+    /// 定时任务区块：与 Mac 对齐展示任务计数、后台定时会话状态与定时任务列表
+    private func scheduleSection(schedules: [BotSchedule], onlineSessionStatus: BotRuntimeStatus?) -> some View {
+        let sessionBadge = onlineSessionStatus.flatMap(ScheduleSessionBadge.make(from:))
+        return Section {
+            if let onlineSessionStatus, let sessionBadge,
+               let detail = ScheduleSessionBadge.detailMessage(from: onlineSessionStatus) {
+                HStack(spacing: DS.Spacing.lg) {
+                    Circle()
+                        .fill(sessionBadge.dotColor)
+                        .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                    VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                        Text(L("后台定时会话 · \(sessionBadge.label)", "Schedule Session · \(sessionBadge.label)"))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(sessionBadge.textColor)
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+            } else if schedules.isEmpty, onlineSessionStatus != nil {
+                Text(L("后台定时会话已就绪", "Background schedule session ready"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(schedules) { scheduleRow($0) }
+        } header: {
+            HStack(spacing: DS.Spacing.sm) {
+                Text(
+                    schedules.isEmpty
+                        ? L("定时任务", "Scheduled Tasks")
+                        : L("定时任务（\(schedules.count)）", "Scheduled Tasks (\(schedules.count))")
+                )
+                Spacer(minLength: DS.Spacing.xs)
+                if let sessionBadge {
+                    ScheduleSessionStatusBadge(badge: sessionBadge)
+                }
             }
         }
     }
@@ -153,9 +196,11 @@ struct ConversationDetailView: View {
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(schedule.name)
                     .foregroundStyle(schedule.enabled ? .primary : .secondary)
+                    .lineLimit(1)
                 Text(schedule.statusSubtitle)
                     .font(.footnote)
                     .foregroundStyle(schedule.isFailed ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .lineLimit(1)
             }
         }
         .swipeActions(edge: .trailing) {

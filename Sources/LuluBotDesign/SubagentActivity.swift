@@ -40,7 +40,7 @@ public struct AgentBrandIcon: View {
 
 // MARK: - 子代理实时进度面板
 
-/// 子代理实时进度面板（Mac 与 iOS 共用）：每行显示 Agent、目录、状态与耗时，可停止；各端可追加自己的操作（如 Mac 在终端中接管）
+/// 子代理实时进度面板（Mac 与 iOS 共用）：每行显示 Agent、名称、状态与耗时，可停止；各端可追加自己的操作（如终端 / Rex 接管）
 public struct SubagentActivityPanel<Actions: View>: View {
     let subagents: [SubagentTerminalInfo]
     let agent: (String) -> ExternalAgent?
@@ -72,13 +72,13 @@ public struct SubagentActivityPanel<Actions: View>: View {
                 Text(L("子代理", "Subagents"))
                     .font(DS.Typography.sectionHeader)
                     .foregroundStyle(.secondary)
+                Spacer()
                 Text("\(subagents.count)")
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(BrandTheme.accent)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
                     .background(BrandTheme.subtleTintFill, in: Capsule())
-                Spacer()
             }
             .padding(.horizontal, DS.Spacing.xl)
             .padding(.vertical, DS.Spacing.md)
@@ -98,9 +98,6 @@ public struct SubagentActivityPanel<Actions: View>: View {
     }
 }
 
-/// 目录名胶囊最大宽度，防止超长 worktree 目录名挤占角色名或撑宽布局
-private let subagentRepoBadgeMaxWidth: CGFloat = 180
-
 private struct SubagentActivityRow<Actions: View>: View {
     let subagent: SubagentTerminalInfo
     let agent: ExternalAgent?
@@ -110,11 +107,6 @@ private struct SubagentActivityRow<Actions: View>: View {
     private var matchedAgent: ExternalAgent {
         agent
             ?? ExternalAgent(id: subagent.agentId, name: subagent.agentId, command: [subagent.agentId], integration: .claudeCode)
-    }
-
-    private var repoName: String {
-        let name = URL(fileURLWithPath: subagent.cwd).lastPathComponent
-        return name.isEmpty ? subagent.cwd : name
     }
 
     private var statusText: String {
@@ -148,23 +140,11 @@ private struct SubagentActivityRow<Actions: View>: View {
                 .botStatusBadge(state: subagent.status.state, avatarSize: 20, showsIdleState: true)
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                HStack(spacing: DS.Spacing.sm) {
-                    Text(subagent.name)
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    Text(repoName)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .padding(.horizontal, DS.Spacing.sm)
-                        .padding(.vertical, DS.Spacing.xxs)
-                        .background(.fill.tertiary, in: Capsule())
-                        .help(subagent.cwd)
-                        .frame(maxWidth: subagentRepoBadgeMaxWidth, alignment: .leading)
-                }
+                Text(subagent.name)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .help(subagent.cwd)
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
                     Text(statusText)
                         .font(.subheadline)
