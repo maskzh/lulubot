@@ -352,19 +352,23 @@ private struct SelectionPopupView: View {
     let onTapTarget: (ChatTarget, _ wantsCompose: Bool) -> Void
     let onComposeDefault: () -> Void
 
-    /// 头像按钮直径
-    private static let avatarButtonSize: CGFloat = DS.Avatar.lg
+    /// 头像按钮直径（紧凑点击热区与圆形悬停高亮）
+    private static let avatarButtonSize: CGFloat = DS.Avatar.md
     /// 头像尺寸
-    private static let avatarSize: CGFloat = DS.Avatar.md
+    private static let avatarSize: CGFloat = DS.Avatar.sm
+    /// 胶囊内边距（与头像按钮圆严格同心：12pt 半径 + 4pt 内边距 = 16pt 胶囊端圆半径）
+    private static let capsulePadding: CGFloat = DS.Spacing.xs
+    /// 紧凑胶囊高度（头像按钮直径 + 上下内边距）
+    private static let capsuleHeight: CGFloat = avatarButtonSize + capsulePadding * 2
     /// 尾部竖向分割线高度
-    private static let dividerHeight: CGFloat = DS.Avatar.xs
+    private static let dividerHeight: CGFloat = DS.Spacing.xl
 
     private var visibleTargets: [ChatTarget] {
         Array(state.railTargets.prefix(maxVisibleTargets))
     }
 
     var body: some View {
-        HStack(spacing: DS.Spacing.xs) {
+        HStack(spacing: DS.Spacing.xxs) {
             ForEach(visibleTargets) { target in
                 targetButton(target)
             }
@@ -385,8 +389,8 @@ private struct SelectionPopupView: View {
             .help(L("补充指令后发送", "Add instruction before sending"))
             .accessibilityLabel(L("补充指令后发送", "Add instruction before sending"))
         }
-        .padding(.horizontal, DS.Spacing.sm)
-        .frame(height: DS.Control.capsuleHeight)
+        .padding(.horizontal, Self.capsulePadding)
+        .frame(height: Self.capsuleHeight)
         .glassEffect(.regular, in: .capsule)
         // 留出少量外边距避免 Liquid Glass 边缘投影被无边框窗口裁切
         .padding(DS.Spacing.xs)
