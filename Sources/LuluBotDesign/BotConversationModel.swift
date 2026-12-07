@@ -68,6 +68,8 @@ public final class BotConversationModel {
     public private(set) var pendingCount: Int = 0
     /// 新收到且已完成预编译的回复 ID（首次载入、加载更早消息不更新），用于驱动收到回复时的智能滚动
     public private(set) var arrivedReplyId: String?
+    /// 已检测到到达、正在后台预编译的新回复 ID（用于滚动容器提前暂停钉底锚点，避免先推到底再拉回）
+    public private(set) var awaitingReplyId: String?
 
     /// 追踪新回复到达与后台预编译完成后的发布时机
     @ObservationIgnored private var arrivalTracker = ReplyArrivalTracker()
@@ -422,6 +424,9 @@ public final class BotConversationModel {
     private func publishArrivedReplyIfReady(pendingItemIds: Set<String>) {
         if let id = arrivalTracker.publishIfReady(pendingItemIds: pendingItemIds) {
             arrivedReplyId = id
+        }
+        if awaitingReplyId != arrivalTracker.awaitingReplyId {
+            awaitingReplyId = arrivalTracker.awaitingReplyId
         }
     }
 

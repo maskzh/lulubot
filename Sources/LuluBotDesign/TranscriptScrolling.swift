@@ -1,9 +1,15 @@
 import LuluBotCore
 import SwiftUI
 
+/// 合并驱动自动滚底的会话状态，避免同一轮更新同时变化时连续触发两次 scrollToBottom
+private struct AutoScrollTrigger: Equatable {
+    let latestUserKey: String?
+    let pendingCount: Int
+}
+
 /// 对话流的滚动状态（Mac 与 iOS 共用）：位置交给排版维持，不靠事后补滚
 /// - 钉住底部时，各行陆续量出高度、新消息到达都在同一次排版里保持贴底；
-/// - 收到回复时把回复第一行对齐到顶部：不足一屏时被内容末尾夹住、自然停在底部，超过一屏则从回复开头读起；
+/// - 收到回复时先在排版阶段暂停钉底锚点，避免先被推到底再反向拉回，再平滑对齐回复首行；
 /// - 用户拖动即解除钉住，停下后按是否在底部重新判定
 @MainActor
 @Observable
@@ -14,14 +20,25 @@ public final class TranscriptScrollState {
     static let nearBottomThreshold: CGFloat = 80
     /// 距底部超过该距离时显示「回到底部」按钮
     static let awayThreshold: CGFloat = 120
+    /// 远距离回到底部被惯性或懒加载行高打断时，停下后最多补滚的次数
+    static let maxJumpRetries = 1
 
     /// 是否钉住底部
     public private(set) var isFollowingBottom = true
     /// 是否远离底部（「回到底部」按钮）
     public private(set) var isAwayFromBottom = false
+    /// 已接管滚动定位的最新回复 ID（未接管前暂停钉底锚点，防止新回复插入时先推到底再拉回）
+    public private(set) var handledArrivedReplyId: String?
+    @ObservationIgnored private var hasSyncedInitialArrivedReply: Bool
     @ObservationIgnored private var distanceFromBottom: CGFloat = 0
-    /// 点了回到底部、还没真正滚到底（滚动惯性中点击时，惯性停下后要再滚一次）
+    /// 远距离或惯性中点了回到底部、还没真正滚到底
     @ObservationIgnored private var isJumpingToBottom = false
+    /// 本次跳转剩余的停下补滚次数（避免反复补滚造成二次抽动）
+    @ObservationIgnored private var remainingJumpRetries = 0
+    /// 正在用无动画停住惯性，等待触发单次带动画滚底（防止 .idle 与兜底 Task 重复触发）
+    @ObservationIgnored private var isStoppingMomentumForJump = false
+    /// 惯性原地停住后的兜底滚底任务
+    @ObservationIgnored private var momentumJumpTask: Task<Void, Never>?
     /// 正在惯性滚动（带动画的滚动会被惯性盖过，此时回到底部要先原地停住）
     @ObservationIgnored private var isDecelerating = false
     /// 当前滚动位置（惯性中原地停住用）
@@ -29,50 +46,129 @@ public final class TranscriptScrollState {
     /// 滚动位置控制：无动画滚到当前位置即可打断惯性
     public var position = ScrollPosition()
 
-    public init() {}
+    public init(initialArrivedReplyId: String? = nil) {
+        handledArrivedReplyId = initialArrivedReplyId
+        hasSyncedInitialArrivedReply = initialArrivedReplyId != nil
+    }
 
-    /// 回到底部并钉住（自己发消息、点重试、点「回到底部」）
-    public func scrollToBottom(_ proxy: ScrollViewProxy) {
-        let animate = { withAnimation(DS.Motion.standard) { proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom) } }
-        if beginJumpToBottom() {
-            animate()
-        } else {
-            // 惯性中：先无动画滚到当前位置原地停住，下一帧再带动画滚到底
-            position.scrollTo(y: contentOffsetY)
-            Task { @MainActor in animate() }
+    /// 首次展示时同步已有的回复 ID（兼容未在 init 传入的场景，不把旧回复当成新到达）
+    func syncInitialArrivedReply(_ replyId: String?) {
+        guard !hasSyncedInitialArrivedReply else { return }
+        hasSyncedInitialArrivedReply = true
+        if handledArrivedReplyId == nil {
+            handledArrivedReplyId = replyId
         }
     }
 
-    /// 标记要回到底部并钉住，到底后才算完成；返回能否直接带动画滚动（惯性中要先原地停住）
+    /// 尺寸变化时是否应钉住底部：有新回复正在预编译或尚未完成首行对齐时暂停钉底，避免先往下推再反向拉回
+    func shouldAnchorBottomForSizeChanges(awaitingReplyId: String?, arrivedReplyId: String?) -> Bool {
+        guard isFollowingBottom else { return false }
+        if awaitingReplyId != nil { return false }
+        if let arrivedReplyId, arrivedReplyId != handledArrivedReplyId { return false }
+        return true
+    }
+
+    /// 判断本轮会话更新是否需要自动滚底（新发消息/插话，或点击重试等使进行中任务数增加）
+    static func shouldAutoScrollToBottom(
+        oldUserKey: String?,
+        newUserKey: String?,
+        oldPendingCount: Int,
+        newPendingCount: Int
+    ) -> Bool {
+        let userMessageAdded = newUserKey != nil && newUserKey != oldUserKey
+        let pendingIncreased = newPendingCount > oldPendingCount
+        return userMessageAdded || pendingIncreased
+    }
+
+    /// 回到底部并钉住（自己发消息、点重试、点「回到底部」）
+    public func scrollToBottom(_ proxy: ScrollViewProxy) {
+        if beginJumpToBottom() {
+            performPendingJumpScroll(proxy)
+        } else {
+            // 惯性中：先无动画滚到当前位置原地停住，优先由停下后的 .idle 触发单次动画，未触发时下一帧兜底
+            position.scrollTo(y: contentOffsetY)
+            momentumJumpTask = Task { @MainActor [weak self] in
+                guard !Task.isCancelled, let self, self.consumePendingMomentumJump() else { return }
+                self.performPendingJumpScroll(proxy)
+            }
+        }
+    }
+
+    /// 标记要回到底部并钉住；返回能否直接带动画滚动（惯性中要先原地停住）
     func beginJumpToBottom() -> Bool {
+        momentumJumpTask?.cancel()
+        momentumJumpTask = nil
         isFollowingBottom = true
-        isJumpingToBottom = true
-        return !isDecelerating
+        if isDecelerating {
+            isJumpingToBottom = true
+            remainingJumpRetries = Self.maxJumpRetries
+            isStoppingMomentumForJump = true
+            return false
+        }
+        isStoppingMomentumForJump = false
+        // 已在底部附近且无惯性时，不挂载停下补滚标记，避免正常发消息滚底后产生多余的二次抽动
+        let needsCatchUp = distanceFromBottom > Self.nearBottomThreshold
+        isJumpingToBottom = needsCatchUp
+        remainingJumpRetries = needsCatchUp ? Self.maxJumpRetries : 0
+        return true
+    }
+
+    /// 消费一次待执行的惯性停稳兜底滚底（与 .idle 互斥，确保只滚一次）
+    func consumePendingMomentumJump() -> Bool {
+        guard isStoppingMomentumForJump else { return false }
+        isStoppingMomentumForJump = false
+        momentumJumpTask = nil
+        return true
+    }
+
+    /// 执行无过冲的平滑滚底动画
+    func performPendingJumpScroll(_ proxy: ScrollViewProxy) {
+        withAnimation(DS.Motion.scroll) {
+            proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+        }
     }
 
     /// 跳到引用的原消息并滚到视口中央；原消息在未加载的更早历史里时先展开，等新行排上再滚。返回是否找到
     @discardableResult
     public func jump(to target: TranscriptJumpTarget, model: BotConversationModel, proxy: ScrollViewProxy) -> Bool {
         guard let resolution = model.revealAndResolveRowId(for: target) else { return false }
+        cancelPendingJump()
         isFollowingBottom = false
         if resolution.didExpandHistory {
             DispatchQueue.main.async {
                 let rowId = model.resolveRowId(for: target) ?? resolution.rowId
-                withAnimation(DS.Motion.standard) { proxy.scrollTo(rowId, anchor: .center) }
+                withAnimation(DS.Motion.scroll) { proxy.scrollTo(rowId, anchor: .center) }
             }
         } else {
-            withAnimation(DS.Motion.standard) { proxy.scrollTo(resolution.rowId, anchor: .center) }
+            withAnimation(DS.Motion.scroll) { proxy.scrollTo(resolution.rowId, anchor: .center) }
         }
         return true
     }
 
-    /// 收到回复：在底部时把回复第一行对齐到顶部；翻看历史时不打扰
-    func alignArrivedReply(firstRowId: String, proxy: ScrollViewProxy) {
-        guard isFollowingBottom else { return }
+    /// 标记新回复已接管滚动定位；返回是否应滚动到回复首行（翻看历史或无目标行时不打扰）
+    func beginAlignArrivedReply(replyId: String, hasTargetRow: Bool) -> Bool {
+        if handledArrivedReplyId != replyId {
+            handledArrivedReplyId = replyId
+        }
+        guard isFollowingBottom, hasTargetRow else { return false }
         // 先解除钉底（连同未完成的回到底部），免得又被拉回底部；滚动停下后按是否在底部重新判定
+        cancelPendingJump()
         isFollowingBottom = false
+        return true
+    }
+
+    /// 收到回复：在底部时把回复第一行对齐到顶部；翻看历史时不打扰
+    func alignArrivedReply(replyId: String, firstRowId: String?, proxy: ScrollViewProxy) {
+        guard beginAlignArrivedReply(replyId: replyId, hasTargetRow: firstRowId != nil), let firstRowId else { return }
+        withAnimation(DS.Motion.scroll) { proxy.scrollTo(firstRowId, anchor: .top) }
+    }
+
+    private func cancelPendingJump() {
         isJumpingToBottom = false
-        withAnimation(DS.Motion.standard) { proxy.scrollTo(firstRowId, anchor: .top) }
+        remainingJumpRetries = 0
+        isStoppingMomentumForJump = false
+        momentumJumpTask?.cancel()
+        momentumJumpTask = nil
     }
 
     func updateContentOffset(_ y: CGFloat) {
@@ -85,18 +181,37 @@ public final class TranscriptScrollState {
         if away != isAwayFromBottom { isAwayFromBottom = away }
     }
 
-    /// 滚动阶段变化；返回是否需要再滚到底部（回到底部被滚动惯性打断、停下时还没到底）
+    /// 滚动阶段变化；返回是否需要执行一次滚底（惯性原地停稳后的首次滚底，或远距离跳转停在半路的一次补滚）
     func updatePhase(_ phase: ScrollPhase) -> Bool {
         isDecelerating = phase == .decelerating
         switch phase {
         case .tracking, .interacting:
             // 用户拖动即放弃回到底部
-            isJumpingToBottom = false
+            cancelPendingJump()
             if isFollowingBottom { isFollowingBottom = false }
         case .idle:
             let near = distanceFromBottom <= Self.nearBottomThreshold
+            if isStoppingMomentumForJump {
+                isStoppingMomentumForJump = false
+                momentumJumpTask?.cancel()
+                momentumJumpTask = nil
+                if near {
+                    isJumpingToBottom = false
+                    remainingJumpRetries = 0
+                }
+                return true
+            }
             if isJumpingToBottom {
-                if near { isJumpingToBottom = false } else { return true }
+                if near {
+                    isJumpingToBottom = false
+                    remainingJumpRetries = 0
+                } else if remainingJumpRetries > 0 {
+                    remainingJumpRetries -= 1
+                    return true
+                } else {
+                    isJumpingToBottom = false
+                    isFollowingBottom = false
+                }
             } else if near != isFollowingBottom {
                 isFollowingBottom = near
             }
@@ -112,8 +227,17 @@ extension View {
     public func transcriptScrolling(_ state: TranscriptScrollState, model: BotConversationModel, proxy: ScrollViewProxy) -> some View {
         scrollPosition(Binding(get: { state.position }, set: { state.position = $0 }))
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            // 翻看历史时不钉，免得底部变高把正在看的内容挤走
-            .defaultScrollAnchor(state.isFollowingBottom ? .bottom : nil, for: .sizeChanges)
+            // 翻看历史或新回复到达待对齐时不钉底，免得内容被挤走或先推到底再反向拉回
+            .defaultScrollAnchor(
+                state.shouldAnchorBottomForSizeChanges(
+                    awaitingReplyId: model.awaitingReplyId,
+                    arrivedReplyId: model.arrivedReplyId
+                ) ? .bottom : nil,
+                for: .sizeChanges
+            )
+            .onAppear {
+                state.syncInitialArrivedReply(model.arrivedReplyId)
+            }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 max(0, geometry.contentSize.height - geometry.visibleRect.maxY)
             } action: { _, distance in
@@ -129,16 +253,23 @@ extension View {
                 if new < old, state.isFollowingBottom { proxy.scrollTo(TranscriptScrollState.bottomAnchorId, anchor: .bottom) }
             }
             .onScrollPhaseChange { _, phase in
-                if state.updatePhase(phase) { state.scrollToBottom(proxy) }
+                if state.updatePhase(phase) { state.performPendingJumpScroll(proxy) }
             }
-            // 自己发消息、点重试时回到底部
-            .onChange(of: model.latestUserKey) { state.scrollToBottom(proxy) }
-            .onChange(of: model.pendingCount) { old, new in
-                if new > old { state.scrollToBottom(proxy) }
+            // 自己发消息、插话、点重试时回到底部（同一轮合并触发，避免连续两次滚底叠加）
+            .onChange(of: AutoScrollTrigger(latestUserKey: model.latestUserKey, pendingCount: model.pendingCount)) { old, new in
+                if TranscriptScrollState.shouldAutoScrollToBottom(
+                    oldUserKey: old.latestUserKey,
+                    newUserKey: new.latestUserKey,
+                    oldPendingCount: old.pendingCount,
+                    newPendingCount: new.pendingCount
+                ) {
+                    state.scrollToBottom(proxy)
+                }
             }
             .onChange(of: model.arrivedReplyId) { _, replyId in
-                guard let replyId, let firstRowId = model.displayRows.first(where: { $0.scrollReplyId == replyId })?.id else { return }
-                state.alignArrivedReply(firstRowId: firstRowId, proxy: proxy)
+                guard let replyId else { return }
+                let firstRowId = model.displayRows.first(where: { $0.scrollReplyId == replyId })?.id
+                state.alignArrivedReply(replyId: replyId, firstRowId: firstRowId, proxy: proxy)
             }
     }
 }

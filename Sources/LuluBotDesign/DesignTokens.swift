@@ -214,6 +214,8 @@ public enum DS {
         public static let morph: Animation = .spring(response: 0.32, dampingFraction: 0.68)
         /// 悬停反馈的短淡入淡出
         public static let hover: Animation = .easeOut(duration: 0.12)
+        /// 对话流程序化滚动（无过冲减速曲线：桥接 iOS List 时不产生弹簧回弹与长尾滞留）
+        public static let scroll: Animation = .easeOut(duration: 0.28)
 
         public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation {
             reduceMotion ? .easeInOut(duration: 0.15) : animation

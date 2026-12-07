@@ -166,7 +166,22 @@ private struct ChatTranscriptList: View {
     /// 正在应用内预览的 Artifact（经 BuiltInTailnet 回环或直连加载）
     @State private var presentedArtifact: ArtifactReference?
     /// 滚动状态（与 Mac 共用）
-    @State private var scrollState = TranscriptScrollState()
+    @State private var scrollState: TranscriptScrollState
+
+    init(
+        session: EngineSession,
+        target: ChatTarget,
+        model: BotConversationModel,
+        dynamicTypeSize: DynamicTypeSize,
+        onFocusComposer: @escaping () -> Void
+    ) {
+        self.session = session
+        self.target = target
+        self.model = model
+        self.dynamicTypeSize = dynamicTypeSize
+        self.onFocusComposer = onFocusComposer
+        _scrollState = State(initialValue: TranscriptScrollState(initialArrivedReplyId: model.arrivedReplyId))
+    }
 
     private var mirror: EngineMirror { session.mirror }
     private var drafts: ComposerDrafts { session.drafts }

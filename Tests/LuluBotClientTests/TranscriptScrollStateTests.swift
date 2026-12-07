@@ -1,3 +1,5 @@
+import Foundation
+import LuluBotCore
 import SwiftUI
 import Testing
 @testable import LuluBotDesign
@@ -18,6 +20,32 @@ struct TranscriptScrollStateTests {
         state.updateDistanceFromBottom(0)
         #expect(!state.updatePhase(.idle))
         #expect(state.isFollowingBottom)
+    }
+
+    @Test("远距离滚底停在半路最多补滚一次，避免反复补滚抽动")
+    func jumpRetryIsBoundedToOnce() {
+        let state = TranscriptScrollState()
+        state.updateDistanceFromBottom(800)
+        #expect(state.beginJumpToBottom())
+        // 第一次停在半路触发补滚
+        state.updateDistanceFromBottom(500)
+        #expect(state.updatePhase(.idle))
+        #expect(state.isFollowingBottom)
+        // 补滚后若仍未到底则收口，不再无限补滚
+        state.updateDistanceFromBottom(400)
+        #expect(!state.updatePhase(.idle))
+        #expect(!state.isFollowingBottom)
+    }
+
+    @Test("已在底部附近发起滚底：不挂载停下补滚标记，避免正常滚底后二次抽动")
+    func nearBottomJumpDoesNotArmRedundantCatchUp() {
+        let state = TranscriptScrollState()
+        state.updateDistanceFromBottom(20)
+        #expect(state.beginJumpToBottom())
+        #expect(state.isFollowingBottom)
+        // 即使停下瞬间几何读数略高于阈值，也不触发多余补滚
+        state.updateDistanceFromBottom(100)
+        #expect(!state.updatePhase(.idle))
     }
 
     @Test("点了回到底部后用户又拖动：放弃这次跳转，停下时按位置判定")
@@ -41,5 +69,179 @@ struct TranscriptJumpDuringMomentumTests {
         #expect(!state.beginJumpToBottom())
         _ = state.updatePhase(.idle)
         #expect(state.beginJumpToBottom())
+    }
+
+    @Test("惯性原地停稳后 .idle 与兜底任务互斥，避免触发两次滚底动画")
+    func momentumStopOnlyTriggersOnce() {
+        let state = TranscriptScrollState()
+        state.updateDistanceFromBottom(800)
+        _ = state.updatePhase(.decelerating)
+        #expect(!state.beginJumpToBottom())
+        // .idle 先触发一次滚底后，兜底任务不应再次执行
+        #expect(state.updatePhase(.idle))
+        #expect(!state.consumePendingMomentumJump())
+
+        // 若兜底任务先消费，随后滚到底部停下不应再补滚
+        state.updateDistanceFromBottom(800)
+        _ = state.updatePhase(.decelerating)
+        #expect(!state.beginJumpToBottom())
+        #expect(state.consumePendingMomentumJump())
+        state.updateDistanceFromBottom(0)
+        #expect(!state.updatePhase(.idle))
+    }
+
+    @Test("惯性停稳前用户重新拖动会取消兜底滚底")
+    func dragCancelsMomentumFallback() {
+        let state = TranscriptScrollState()
+        state.updateDistanceFromBottom(800)
+        _ = state.updatePhase(.decelerating)
+        #expect(!state.beginJumpToBottom())
+        _ = state.updatePhase(.tracking)
+        #expect(!state.consumePendingMomentumJump())
+    }
+}
+
+@MainActor
+@Suite("对话流自动滚底合流与收回复锚点切换")
+struct TranscriptScrollCoalescingAndAnchorTests {
+    @Test("发消息、插话、重试的自动滚底触发条件准确且忽略清空与收回复")
+    func autoScrollTriggerRules() {
+        // 新发消息同时变化 latestUserKey 与 pendingCount：合流为单次判断
+        #expect(TranscriptScrollState.shouldAutoScrollToBottom(
+            oldUserKey: "t1-0",
+            newUserKey: "t2-0",
+            oldPendingCount: 0,
+            newPendingCount: 1
+        ))
+        // 思考中插话（仅 latestUserKey 变化）
+        #expect(TranscriptScrollState.shouldAutoScrollToBottom(
+            oldUserKey: "t2-0",
+            newUserKey: "t2-1",
+            oldPendingCount: 1,
+            newPendingCount: 1
+        ))
+        // 点击重试（仅 pendingCount 增加）
+        #expect(TranscriptScrollState.shouldAutoScrollToBottom(
+            oldUserKey: "t2-0",
+            newUserKey: "t2-0",
+            oldPendingCount: 0,
+            newPendingCount: 1
+        ))
+        // 收到回复（pendingCount 减少、userKey 不变）：不滚底
+        #expect(!TranscriptScrollState.shouldAutoScrollToBottom(
+            oldUserKey: "t2-0",
+            newUserKey: "t2-0",
+            oldPendingCount: 1,
+            newPendingCount: 0
+        ))
+        // 清空会话（newUserKey 变 nil）：不滚底
+        #expect(!TranscriptScrollState.shouldAutoScrollToBottom(
+            oldUserKey: "t2-0",
+            newUserKey: nil,
+            oldPendingCount: 0,
+            newPendingCount: 0
+        ))
+    }
+
+    @Test("新回复预编译期间与发布待对齐瞬间暂停钉底锚点，对齐后按位置恢复")
+    func suspendsBottomAnchorDuringReplyArrival() {
+        let state = TranscriptScrollState()
+        // 正常钉底阶段：尺寸变化应钉住底部
+        #expect(state.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: nil))
+
+        // 1. 冷缓存回复到达，后台预编译中：提前暂停钉底锚点，防止先往下推
+        #expect(!state.shouldAnchorBottomForSizeChanges(awaitingReplyId: "r-1", arrivedReplyId: nil))
+
+        // 2. 预编译完成发布 arrivedReplyId，onChange 对齐首行前同一帧仍暂停钉底
+        #expect(!state.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-1"))
+
+        // 3. onChange 接管对齐：解除钉底并允许执行首行对齐
+        #expect(state.beginAlignArrivedReply(replyId: "r-1", hasTargetRow: true))
+        #expect(state.handledArrivedReplyId == "r-1")
+        #expect(!state.isFollowingBottom)
+        #expect(!state.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-1"))
+
+        // 4. 短回复滚动停下仍在底部附近：恢复钉底锚点
+        state.updateDistanceFromBottom(0)
+        #expect(!state.updatePhase(.idle))
+        #expect(state.isFollowingBottom)
+        #expect(state.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-1"))
+    }
+
+    @Test("翻看历史时收到回复不打扰；空回复无目标行时仍记为已处理以恢复锚点")
+    func handlesHistoryReadingAndMissingTargetRow() {
+        // 翻看历史时收到新回复：记为已处理但不触发对齐
+        let readingHistory = TranscriptScrollState()
+        _ = readingHistory.updatePhase(.interacting)
+        readingHistory.updateDistanceFromBottom(500)
+        _ = readingHistory.updatePhase(.idle)
+        #expect(!readingHistory.isFollowingBottom)
+        #expect(!readingHistory.beginAlignArrivedReply(replyId: "r-2", hasTargetRow: true))
+        #expect(readingHistory.handledArrivedReplyId == "r-2")
+
+        // 无目标行的空回复：不解除钉底，且恢复尺寸变化钉底锚点
+        let emptyReply = TranscriptScrollState()
+        #expect(!emptyReply.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-empty"))
+        #expect(!emptyReply.beginAlignArrivedReply(replyId: "r-empty", hasTargetRow: false))
+        #expect(emptyReply.isFollowingBottom)
+        #expect(emptyReply.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-empty"))
+    }
+
+    @Test("重新进入已有 arrivedReplyId 的会话时，初始同步不误暂停钉底锚点")
+    func initialArrivedReplySyncPreservesBottomAnchor() {
+        let withInit = TranscriptScrollState(initialArrivedReplyId: "r-old")
+        #expect(withInit.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-old"))
+        // 后续真正的新回复仍会暂停钉底锚点
+        #expect(!withInit.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-new"))
+
+        let withAppearSync = TranscriptScrollState()
+        withAppearSync.syncInitialArrivedReply("r-old")
+        #expect(withAppearSync.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-old"))
+        // 二次 onAppear 不会吞掉新到达的回复
+        withAppearSync.syncInitialArrivedReply("r-new")
+        #expect(!withAppearSync.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-new"))
+    }
+
+    @Test("冷缓存新回复在 BotConversationModel 预编译期间暴露 awaitingReplyId，完成后切换为 arrivedReplyId")
+    func modelExposesAwaitingReplyIdDuringColdPrepare() async throws {
+        let model = BotConversationModel(botId: "bot-scroll-test", fileExists: { _ in false })
+        let botId = "bot-scroll-test"
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 首次载入空对话
+        model.update(tasks: [])
+        #expect(model.awaitingReplyId == nil)
+        #expect(model.arrivedReplyId == nil)
+
+        // 用户发送消息进入 pending
+        var task = DispatchTask(
+            id: "task-cold-\(UUID().uuidString)",
+            botId: botId,
+            botName: "Bot",
+            prompt: "你好",
+            inboxDirPath: "/tmp/task-cold",
+            createdAt: baseDate
+        )
+        model.update(tasks: [task])
+        #expect(model.pendingCount == 1)
+        #expect(model.awaitingReplyId == nil)
+
+        // 收到冷缓存回复（唯一文本确保不命中全局 MarkdownCache）
+        let uniqueText = "冷缓存测试回复 \(UUID().uuidString)\n\n第二段正文"
+        task.status = .completed
+        task.reply = TaskReply(text: uniqueText, createdAt: baseDate.addingTimeInterval(2))
+        model.update(tasks: [task])
+
+        let expectedReplyId = "r-\(task.id)"
+        #expect(model.pendingCount == 0)
+        #expect(model.awaitingReplyId == expectedReplyId)
+        #expect(model.arrivedReplyId == nil)
+
+        // 等待后台预编译回填完成
+        for _ in 0..<100 where model.arrivedReplyId == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.awaitingReplyId == nil)
+        #expect(model.arrivedReplyId == expectedReplyId)
     }
 }
