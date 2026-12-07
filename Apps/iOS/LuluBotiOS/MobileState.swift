@@ -17,6 +17,10 @@ final class MobileState {
     @ObservationIgnored private(set) var conversationModels: ConversationModels?
     /// 正在消费分享扩展排队的待发送消息（防止并发重复发送）
     @ObservationIgnored private var isFlushingShares = false
+    /// 最近一次触发回前台重连的时间（去重 willEnterForeground 与 scenePhase.active 的背靠背回调）
+    @ObservationIgnored private var lastForegroundResumeAt: ContinuousClock.Instant?
+    /// 回前台重连去重窗口
+    private static let foregroundResumeDebounce: Duration = .milliseconds(500)
 
     var mirror: EngineMirror? { session?.mirror }
 
@@ -60,14 +64,15 @@ final class MobileState {
             conversationModels = nil
             return
         }
-        // 同一台 server 只重连：按事件位置补发，列表不清空、不闪加载
+        // 同一台 server 只重连：状态切为连接中并按事件位置补发，列表不清空、不闪加载
         if let session, session.client.endpoint == endpoint {
-            session.client.reconnect()
+            session.reconnect()
             return
         }
         let client = EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile)
         if let session {
             session.replaceClient(client)
+            bindRemoteMedia(to: session)
             return
         }
         let session = EngineSession(client: client, cache: .standard)
@@ -80,6 +85,33 @@ final class MobileState {
         session.start()
         conversationModels = models
         self.session = session
+        bindRemoteMedia(to: session)
+    }
+
+    /// 退到后台：落盘缓存并安静挂起连接，更新分享推荐
+    func handleDidEnterBackground() {
+        session?.saveCache()
+        session?.client.pause()
+        if let mirror, mirror.hasLoadedSnapshot { ConversationShortcuts.save(mirror) }
+    }
+
+    /// 非冷启动回到前台（切换 App、锁屏解锁、URL 唤起等）：重置失效的 tailnet 转发口，重新校验连接并增量同步数据
+    func handleForegroundResume() {
+        let now = ContinuousClock.now
+        if let last = lastForegroundResumeAt, now - last < Self.foregroundResumeDebounce { return }
+        lastForegroundResumeAt = now
+        tailnet.resume()
+        connect()
+        flushPendingShares()
+    }
+
+    private func bindRemoteMedia(to session: EngineSession) {
+        RemoteMedia.onToast = { [weak session] message in
+            session?.toast = message
+        }
+        RemoteMedia.isConnected = { [weak session] in
+            session?.remoteConnected == true
+        }
     }
 
     /// 消费分享扩展排队的待发送消息：连上 server 且拿到快照后逐条经共享 `submitDraft` 发出

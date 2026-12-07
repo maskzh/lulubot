@@ -119,16 +119,25 @@ public final class EngineClient {
     }
 
     /// 立即重连（回到前台、tailnet 刚上线）：丢掉当前连接马上重连，按事件位置补发、不重拉快照；
-    /// 原本已连上时不对外报断开，重连失败才报
+    /// 宽限期内不报断开，宽限期届满仍未就绪则明确上报断开（避免卡在连接中或陈旧的已连接态）
     public func reconnect() {
         guard !isStopped else { return }
-        if isReady || isPaused || quietReconnectDeadline != nil {
-            quietReconnectDeadline = .now + Self.quietReconnectGrace
-        }
+        let wasConnectedOrPaused = isReady || isPaused || quietReconnectDeadline != nil
+        let grace: Duration = wasConnectedOrPaused ? Self.quietReconnectGrace : .zero
+        quietReconnectDeadline = .now + grace
         isPaused = false
         dropConnectionQuietly()
         retryDelay = Self.initialRetryDelay
         connect()
+        let expectedDeadline = quietReconnectDeadline
+        if grace > .zero {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: grace)
+                guard let self, !self.isStopped, !self.isReady, self.quietReconnectDeadline == expectedDeadline else { return }
+                self.quietReconnectDeadline = nil
+                self.onConnectionChange?(false)
+            }
+        }
     }
 
     /// 进后台时调用：安静地断开，不对外报断开、不自动重连（挂起期间连接本来也会失效），回前台调 reconnect 按事件位置补发

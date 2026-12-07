@@ -49,6 +49,15 @@ public final class EngineSession {
         attach(client)
     }
 
+    /// 主动重连并同步：远程连接先切为连接中（nil）以反馈状态检查，立即重连并按事件位置补发（补不上自动拉快照）
+    public func reconnect() {
+        if isRemote {
+            remoteConnected = nil
+            remoteRejection = nil
+        }
+        client.reconnect()
+    }
+
     /// 换一个 server：断开旧连接，等新快照到达前保留旧镜像
     public func replaceClient(_ next: EngineClient) {
         client.stop()

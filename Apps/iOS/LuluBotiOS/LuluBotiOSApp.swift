@@ -9,6 +9,12 @@ struct LuluBotiOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
     /// 是否进过后台（回到前台时据此重连）
     @State private var wasInBackground = false
+    /// 是否已完成首次冷启动激活（避免冷启动首帧 .inactive → .active 误中断初始连接）
+    @State private var hasBecomeActiveOnce = false
+    /// 进入非活跃态的时间（覆盖锁屏、App 切换器未触发 .background 就恢复的场景）
+    @State private var inactiveSince: ContinuousClock.Instant?
+    /// 非活跃态超过该时长回到前台时也触发连接校验与同步
+    private static let inactiveReconnectThreshold: Duration = .seconds(2)
 
     init() {
         RemoteMedia.register()
@@ -24,24 +30,33 @@ struct LuluBotiOSApp: App {
                         state.flushPendingShares()
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                    wasInBackground = false
+                    inactiveSince = nil
+                    state.handleForegroundResume()
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
                 wasInBackground = true
-                // 进后台可能被系统杀掉，立即写本地缓存，下次冷启动直接显示
-                state.session?.saveCache()
-                // 挂起期间连接本来也会失效：主动安静断开，回前台再重连，不闪「已断开」
-                state.session?.client.pause()
-                // 会话名称、头像可能有变，更新给分享与控制中心
-                if let mirror = state.mirror, mirror.hasLoadedSnapshot { ConversationShortcuts.save(mirror) }
-            case .active where wasInBackground:
-                // 挂起期间系统可能已断开连接，回到前台直接换新连接
+                inactiveSince = nil
+                state.handleDidEnterBackground()
+            case .inactive:
+                if inactiveSince == nil { inactiveSince = .now }
+            case .active:
+                let shouldResume = hasBecomeActiveOnce && (
+                    wasInBackground
+                    || state.session?.remoteConnected != true
+                    || inactiveSince.map { ContinuousClock.now - $0 >= Self.inactiveReconnectThreshold } == true
+                )
+                hasBecomeActiveOnce = true
                 wasInBackground = false
-                state.tailnet.resume()
-                state.connect()
-                state.flushPendingShares()
-            default:
+                inactiveSince = nil
+                if shouldResume {
+                    state.handleForegroundResume()
+                }
+            @unknown default:
                 break
             }
         }

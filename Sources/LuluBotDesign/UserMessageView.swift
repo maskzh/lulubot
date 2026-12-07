@@ -134,10 +134,7 @@ public struct UserMessageView: View, Equatable {
             }
             .padding(.top, imSource == nil ? 0 : 5)
             .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
-            .contextMenu {
-                // 无论当前是否处于折叠/预览截断态，拷贝始终输出完整原文
-                Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(resolved.plainText) }
-            }
+            .userBubbleContextMenu(text: resolved.plainText)
             .padding(.leading, DS.Bubble.sideInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -425,6 +422,18 @@ extension View {
     func linkPointer() -> some View {
         #if os(macOS)
         pointerStyle(.link)
+        #else
+        self
+        #endif
+    }
+
+    /// 用户气泡右键菜单：仅 Mac 保留，iOS 改为直接文本选择复制（避免拦截长按选字）
+    @ViewBuilder
+    func userBubbleContextMenu(text: String) -> some View {
+        #if os(macOS)
+        contextMenu {
+            Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
+        }
         #else
         self
         #endif

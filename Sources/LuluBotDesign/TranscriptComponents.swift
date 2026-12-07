@@ -241,6 +241,7 @@ public struct TaskProcessDisclosure: View {
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(DS.Motion.quick, value: isExpanded)
                         .frame(width: Self.chevronWidth)
                     Text(L(
                         "过程 · \(steps.count) 步 · 用时 \(Self.duration(finishedAt.timeIntervalSince(startedAt)))",

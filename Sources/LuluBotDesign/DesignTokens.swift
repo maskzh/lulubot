@@ -38,6 +38,20 @@ public struct SelectionTintStyle: ShapeStyle {
     }
 }
 
+/// 代码块与表格表头的浅灰底色（不依赖 .quinary，避免在 iOS List 单元格内被系统抬升变深）
+private struct BlockFillStyle: ShapeStyle {
+    /// 浅色外观不透明度
+    private static let lightOpacity: Double = 0.035
+    /// 深色外观不透明度
+    private static let darkOpacity: Double = 0.06
+
+    func resolve(in environment: EnvironmentValues) -> AnyShapeStyle {
+        environment.colorScheme == .dark
+            ? AnyShapeStyle(Color.white.opacity(Self.darkOpacity))
+            : AnyShapeStyle(Color.primary.opacity(Self.lightOpacity))
+    }
+}
+
 // MARK: - 统一设计系统 Token（对齐 Liquid Glass 与同心圆角规范）
 
 /// 令牌一律按 Mac 点数书写，iOS 在这里统一乘平台倍率（ChatFontSize.platformScale）；
@@ -186,6 +200,8 @@ public enum DS {
         public static let hoverFill = BrandTheme.subtleTintFill
         /// 图标按钮悬停浅底：中性灰，同系统图标按钮
         public static let iconHoverFill = AnyShapeStyle(.fill.tertiary)
+        /// 代码块与 Markdown 表格表头浅灰底色（Mac / iOS List 内明暗一致）
+        public static let blockFill = AnyShapeStyle(BlockFillStyle())
     }
 
     /// 标准动效曲线（搭配 `resolve(_:reduceMotion:)` 完整尊重系统「减弱动态效果」）

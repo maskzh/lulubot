@@ -5,10 +5,17 @@ import QuickLook
 import SwiftUI
 import UIKit
 
-/// iOS 端的远程文件展示：头像、Markdown 图片与回复附件都先经 RemoteFiles 从 server 下载到本机缓存
+/// iOS 端的远程文件展示与原生 Quick Look 预览：头像、Markdown 图片、消息胶囊与回复附件统一走这里，
+/// 下载失败或文件已被清理时通过 `onMessage` 弹 toast 提示（对齐 Mac 端的缺失提示）
 @MainActor
 enum RemoteMedia {
     private static var images: [String: UIImage] = [:]
+    /// 当前预览控制器代理（持有当前文件 URL，关闭后覆盖）
+    private static var activePreview: PreviewCoordinator?
+    /// 提示回调（文件不存在、已清理或连接断开时弹 toast）
+    static var onToast: ((String) -> Void)?
+    /// 当前是否处于已连接状态（用于区分「连接已断开」与「文件不存在或已清理」）
+    static var isConnected: () -> Bool = { true }
 
     /// 启动时注册到共享设计层
     static func register() {
@@ -32,14 +39,66 @@ enum RemoteMedia {
         images[path] = loaded
         return loaded
     }
+
+    /// 预览本机文件（如输入框暂存的待发送图片/文件）；若已被清理则弹 toast
+    static func previewLocal(_ url: URL, displayName: String? = nil) {
+        let name = displayName ?? (url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            onToast?(L("「\(name)」不存在或已清理", "\"\(name)\" no longer exists"))
+            return
+        }
+        presentQuickLook(localURL: url)
+    }
+
+    /// 下载并预览 server 上的文件；下载失败或已被清理时给出明确 toast
+    static func previewRemote(_ url: URL, displayName: String? = nil) async {
+        let name = displayName ?? (url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent)
+        if let local = await RemoteFiles.shared.fetch(url),
+           FileManager.default.fileExists(atPath: local.path) {
+            presentQuickLook(localURL: local)
+            return
+        }
+        if !isConnected() {
+            onToast?(L("连接已断开，无法打开「\(name)」", "Disconnected, can't open \"\(name)\""))
+        } else {
+            onToast?(L("「\(name)」不存在或已清理", "\"\(name)\" no longer exists"))
+        }
+    }
+
+    /// 直接从当前最顶层 UIViewController 弹出原生 QLPreviewController（不依赖 SwiftUI .quickLookPreview 修饰器层级）
+    private static func presentQuickLook(localURL: URL) {
+        guard let presenter = topViewController() else { return }
+        let coordinator = PreviewCoordinator(url: localURL)
+        activePreview = coordinator
+        let controller = QLPreviewController()
+        controller.dataSource = coordinator
+        presenter.present(controller, animated: true)
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let keyWindow = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        var current = keyWindow?.rootViewController
+        while let presented = current?.presentedViewController {
+            current = presented
+        }
+        return current
+    }
+
+    private final class PreviewCoordinator: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
+            url as NSURL
+        }
+    }
 }
 
-/// server 上的图片：下载完成前显示占位，点击用快速查看打开
+/// server 上的图片：下载完成前显示占位，点击用原生快速查看打开
 struct RemoteImageView: View {
     let url: URL
     let alt: String
-
-    @State private var previewURL: URL?
 
     var body: some View {
         // 读 revision：下载完成后刷新
@@ -64,8 +123,7 @@ struct RemoteImageView: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { Task { previewURL = await RemoteFiles.shared.fetch(url) } }
-        .quickLookPreview($previewURL)
+        .onTapGesture { Task { await RemoteMedia.previewRemote(url, displayName: alt.isEmpty ? nil : alt) } }
     }
 
     private func displaySize(of image: UIImage) -> CGSize {
@@ -77,7 +135,6 @@ struct RemoteImageView: View {
 struct RemoteAttachmentList: View {
     let items: [MediaReference]
 
-    @State private var previewURL: URL?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -88,7 +145,7 @@ struct RemoteAttachmentList: View {
                 } else {
                     Button {
                         guard item.url.isFileURL else { return openURL(item.url) }
-                        Task { previewURL = await RemoteFiles.shared.fetch(item.url) }
+                        Task { await RemoteMedia.previewRemote(item.url, displayName: item.title) }
                     } label: {
                         Label(item.title, systemImage: symbol(for: item.kind))
                             .font(.subheadline)
@@ -101,7 +158,6 @@ struct RemoteAttachmentList: View {
                 }
             }
         }
-        .quickLookPreview($previewURL)
     }
 
     private func symbol(for kind: ContextAttachment.Kind) -> String {

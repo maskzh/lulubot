@@ -273,10 +273,14 @@ private struct CodeBlockView: View {
                         copied = false
                     }
                 } label: {
-                    Label(copied ? L("已复制", "Copied") : L("复制", "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.subheadline)
+                    HStack(spacing: DS.Spacing.xs) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        Text(copied ? L("已复制", "Copied") : L("复制", "Copy"))
+                    }
+                    .font(.caption)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .hoverTextButton()
                 .opacity(isHovering || copied || !Self.revealsCopyOnHover ? 1 : 0)
             }
@@ -294,7 +298,7 @@ private struct CodeBlockView: View {
                     .padding(.vertical, DS.Spacing.md)
             }
         }
-        .background(.quinary, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        .background(DS.Surface.blockFill, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
                 .strokeBorder(.separator)
@@ -326,7 +330,7 @@ struct TableBlockView: View {
                             .font(.system(size: chatFontSize.bodyPointSize, weight: .semibold))
                     }
                 }
-                .background(.quinary)
+                .background(DS.Surface.blockFill)
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     Divider()
                     GridRow {

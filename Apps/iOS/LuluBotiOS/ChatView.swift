@@ -159,10 +159,6 @@ private struct ChatTranscriptList: View {
     @State private var expandedProcessReplyIds: Set<String> = []
     /// 已展开的长用户消息行 ID
     @State private var expandedUserMessageRowIds: Set<String> = []
-    /// 正在快速查看的文件（已从 server 下载到本机）
-    @State private var previewURL: URL?
-    /// 消息列的内容宽度（长按预览整条回复时按它排版；不触发视图重算）
-    @State private var rowWidthBox = WidthBox()
     /// 滚动状态（与 Mac 共用）
     @State private var scrollState = TranscriptScrollState()
 
@@ -187,7 +183,9 @@ private struct ChatTranscriptList: View {
                     let mentionNames: [String] = if case .groupReply = row.kind { mirror.bots.map(\.name) } else { [] }
                     let isProcessExpanded = row.kind.replyId.map(expandedProcessReplyIds.contains) ?? false
                     let isUserMessageExpanded: Bool = if case .userMessage = row.kind { expandedUserMessageRowIds.contains(row.id) } else { false }
-                    let replySource = row.kind.replyId.flatMap { replySources[$0] }
+                    let quotableReply: ReplySource? = row.kind.replyId
+                        .flatMap { replySources[$0] }
+                        .flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
 
                     ChatRowCell(
                         row: row,
@@ -197,22 +195,28 @@ private struct ChatTranscriptList: View {
                         chatFontSize: ChatView.chatFontSize,
                         isProcessExpanded: isProcessExpanded,
                         isUserMessageExpanded: isUserMessageExpanded,
-                        replySource: replySource,
                         onToggleProcess: toggleProcess,
                         onToggleUserMessageExpanded: toggleUserMessageExpanded,
                         onRetryTask: { session.perform(.retryTask($0)) },
                         onJumpToTarget: { scrollState.jump(to: $0, model: model, proxy: proxy) },
                         onSurfaceAction: { surface, name, context, data in
                             session.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
-                        },
-                        onQuote: { source in
-                            if drafts.quoteReply(taskId: source.taskId, text: source.text, for: target.id) { onFocusComposer() }
-                        },
-                        replyPreview: {
-                            AnyView(replyPreview(replyId: row.kind.replyId, proxy: proxy))
                         }
                     )
                     .equatable()
+                    // 右滑回复直接引用（支持完全滑动直接触发）
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        if let quotableReply {
+                            Button {
+                                if drafts.quoteReply(taskId: quotableReply.taskId, text: quotableReply.text, for: target.id) {
+                                    onFocusComposer()
+                                }
+                            } label: {
+                                Label(L("引用", "Quote"), systemImage: InlineToken.quoteSymbol)
+                            }
+                            .tint(BrandTheme.accent)
+                        }
+                    }
                     .listRowInsets(EdgeInsets(top: isFirst ? DS.Spacing.md : 0, leading: DS.Spacing.xxl, bottom: 0, trailing: DS.Spacing.xxl))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -233,26 +237,27 @@ private struct ChatTranscriptList: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 1)
-            .onGeometryChange(for: CGFloat.self) { max(0, $0.size.width - DS.Spacing.xxl * 2) } action: { rowWidthBox.value = $0 }
             // 系统字号变化时整体重建，各行按新字号排版
             .id(dynamicTypeSize)
             .transcriptScrolling(scrollState, model: model, proxy: proxy)
             // 同「信息」App：顶部导航与底部输入框都不铺底色，内容滚到下面时用系统柔和虚化过渡
             .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-            // 正文里的文件链接指向 server 上的路径：下载后快速查看
+            // 正文与用户消息气泡里的文件链接指向 server 上的路径：下载后原生快速查看，缺失或断连时弹 toast
             .environment(\.openURL, OpenURLAction { url in
                 guard url.isFileURL else { return .systemAction }
-                Task { previewURL = await RemoteFiles.shared.fetch(url) }
+                Task { await RemoteMedia.previewRemote(url) }
                 return .handled
             })
-            .quickLookPreview($previewURL)
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .bottom) { TranscriptJumpToBottomButton(state: scrollState, proxy: proxy) }
         }
     }
 
+    /// 展开/收起过程：禁用 List 事务动画，避免与 UICollectionView 自适应行高和钉底锚点冲突产生抖动
     private func toggleProcess(_ replyId: String) {
-        withAnimation(DS.Motion.quick) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             if expandedProcessReplyIds.contains(replyId) {
                 expandedProcessReplyIds.remove(replyId)
             } else {
@@ -262,7 +267,9 @@ private struct ChatTranscriptList: View {
     }
 
     private func toggleUserMessageExpanded(_ rowId: String) {
-        withAnimation(DS.Motion.quick) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             if expandedUserMessageRowIds.contains(rowId) {
                 expandedUserMessageRowIds.remove(rowId)
             } else {
@@ -281,37 +288,6 @@ private struct ChatTranscriptList: View {
             return nil
         }
     }
-
-    /// 长按时抬起的预览：整条回复（属于它的各个分块按原样拼起来），与拷贝 / 引用的范围一致
-    private func replyPreview(replyId: String?, proxy: ScrollViewProxy) -> some View {
-        let previewRows = model.displayRows.filter { $0.kind.replyId != nil && $0.kind.replyId == replyId }
-        return VStack(alignment: .leading, spacing: 0) {
-            ForEach(previewRows) { row in
-                ChatRowCell(
-                    row: row,
-                    senderBot: senderBot(for: row),
-                    surface: { if case .a2uiSurface(let id) = row.kind { return mirror.surface(id: id) } else { return nil } }(),
-                    mentionNames: { if case .groupReply = row.kind { return mirror.bots.map(\.name) } else { return [] } }(),
-                    chatFontSize: ChatView.chatFontSize,
-                    isProcessExpanded: row.kind.replyId.map(expandedProcessReplyIds.contains) ?? false,
-                    isUserMessageExpanded: { if case .userMessage = row.kind { return expandedUserMessageRowIds.contains(row.id) } else { return false } }(),
-                    replySource: nil,
-                    onToggleProcess: toggleProcess,
-                    onToggleUserMessageExpanded: toggleUserMessageExpanded,
-                    onRetryTask: { session.perform(.retryTask($0)) },
-                    onJumpToTarget: { scrollState.jump(to: $0, model: model, proxy: proxy) },
-                    onSurfaceAction: { surface, name, context, data in
-                        session.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
-                    },
-                    onQuote: { _ in },
-                    replyPreview: { AnyView(EmptyView()) }
-                )
-            }
-        }
-        .frame(width: rowWidthBox.value, alignment: .leading)
-        .padding(DS.Spacing.xl)
-        .background(.background)
-    }
 }
 
 // MARK: - 独立 Equatable 行单元（仅可视行由 List 懒物化，未变化行零重算）
@@ -324,14 +300,11 @@ private struct ChatRowCell: View, Equatable {
     let chatFontSize: ChatFontSize
     let isProcessExpanded: Bool
     let isUserMessageExpanded: Bool
-    let replySource: ReplySource?
     let onToggleProcess: (String) -> Void
     let onToggleUserMessageExpanded: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
     let onJumpToTarget: (TranscriptJumpTarget) -> Void
     let onSurfaceAction: (BotSurface, String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
-    let onQuote: (ReplySource) -> Void
-    let replyPreview: () -> AnyView
 
     nonisolated static func == (lhs: ChatRowCell, rhs: ChatRowCell) -> Bool {
         lhs.row == rhs.row
@@ -341,7 +314,6 @@ private struct ChatRowCell: View, Equatable {
             && lhs.chatFontSize == rhs.chatFontSize
             && lhs.isProcessExpanded == rhs.isProcessExpanded
             && lhs.isUserMessageExpanded == rhs.isUserMessageExpanded
-            && lhs.replySource == rhs.replySource
     }
 
     var body: some View {
@@ -358,7 +330,6 @@ private struct ChatRowCell: View, Equatable {
         }
         .transcriptRowSpacing(row)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .replyMenu(replySource, preview: replyPreview, onQuote: onQuote)
     }
 
     @ViewBuilder
@@ -585,15 +556,31 @@ private struct ChatBottomDock: View {
         .accessibilityLabel(L("添加内容", "Add Content"))
     }
 
+    /// 草稿里的胶囊（引用、附件、@）：点附件主体可预览，点 × 移除并清理载荷
     private func tokenChips(_ tokens: [InlineToken]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: DS.Spacing.sm) {
                 ForEach(tokens) { token in
                     HStack(spacing: DS.Spacing.xs) {
-                        Image(systemName: token.symbol)
-                            .foregroundStyle(DS.SemanticColor.color(for: token.kind))
-                        Text(token.title)
-                            .lineLimit(1)
+                        if let url = token.openURL, url.isFileURL {
+                            Button {
+                                RemoteMedia.previewLocal(url, displayName: token.title)
+                            } label: {
+                                HStack(spacing: DS.Spacing.xs) {
+                                    Image(systemName: token.symbol)
+                                        .foregroundStyle(DS.SemanticColor.color(for: token.kind))
+                                    Text(token.title)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Image(systemName: token.symbol)
+                                .foregroundStyle(DS.SemanticColor.color(for: token.kind))
+                            Text(token.title)
+                                .lineLimit(1)
+                        }
                         Button {
                             drafts.removeInlineToken(id: token.id, for: conversationId)
                         } label: {
@@ -617,35 +604,4 @@ private struct ChatBottomDock: View {
         ConversationShortcuts.donate(target, mirror: mirror)
         Task { await session.submitDraft(to: target) }
     }
-}
-
-private extension View {
-    /// 同「信息」App：长按回复弹出拷贝 / 引用，菜单标题为回复时间；不是回复的行不加菜单
-    @ViewBuilder
-    func replyMenu<Preview: View>(
-        _ source: ReplySource?,
-        @ViewBuilder preview: @escaping () -> Preview,
-        onQuote: @escaping (ReplySource) -> Void
-    ) -> some View {
-        if let source {
-            contextMenu {
-                Section(source.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale))) {
-                    Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(source.text) }
-                    if !source.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button(L("引用", "Quote"), systemImage: InlineToken.quoteSymbol) { onQuote(source) }
-                    }
-                }
-            } preview: {
-                preview()
-            }
-        } else {
-            self
-        }
-    }
-}
-
-/// 消息列宽度容器：只给长按预览排版用，不触发 SwiftUI 视图重算
-@MainActor
-private final class WidthBox {
-    var value: CGFloat = 0
 }
