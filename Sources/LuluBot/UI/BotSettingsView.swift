@@ -1,4 +1,3 @@
-import AppKit
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
@@ -112,60 +111,6 @@ struct BotInfoPopover: View {
                 profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
                 agentSwitchRow(for: bot)
                 hotKeyRow(for: bot)
-            }
-
-            Divider()
-
-            // 精简基础元信息与会话上下文重置
-            VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                HStack(spacing: DS.Spacing.md) {
-                    Text(L("会话", "Session"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 48, alignment: .leading)
-                    Text(bot.herdrSessionName)
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                    Spacer(minLength: DS.Spacing.xs)
-                    Button(L("开启新话题", "New Topic")) {
-                        state.resetBotContext(bot)
-                    }
-                    .controlSize(.mini)
-                    .buttonStyle(.bordered)
-                    .help(L("开启一段全新话题，保留上方聊天记录与长期记忆 (⌥⌘N)", "Start a fresh topic while keeping chat history and long-term memory (⌥⌘N)"))
-                }
-                infoRow(L("记忆", "Memory"), value: bot.memoryNamespace)
-                HStack(spacing: DS.Spacing.md) {
-                    Text(L("目录", "Folder"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 48, alignment: .leading)
-                    Text(abbreviatedPath(bot.workspacePath))
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                        .help(bot.workspacePath)
-                    Spacer(minLength: DS.Spacing.xs)
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: bot.workspacePath)])
-                    } label: {
-                        Image(systemName: "folder")
-                            .font(.subheadline)
-                            .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .hoverIconButton()
-                    .accessibilityLabel(L("在访达中显示", "Reveal in Finder"))
-                    .help(L("在访达中显示", "Reveal in Finder"))
-                    // 远程工作区不在本机
-                    .disabled(state.isRemote)
-                }
             }
 
             Divider()
@@ -440,30 +385,6 @@ struct BotInfoPopover: View {
         if field == .hotKey && state.isRecordingHotKey { return }
         if field == .name || field == .summary { saveProfile() }
         if editingField == field { editingField = nil }
-    }
-
-    private func infoRow(_ label: String, value: String) -> some View {
-        HStack(spacing: DS.Spacing.md) {
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(width: 48, alignment: .leading)
-            Text(value)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func abbreviatedPath(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if path.hasPrefix(home) {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
     }
 
     private func syncFields() {
