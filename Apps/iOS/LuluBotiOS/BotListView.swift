@@ -7,9 +7,11 @@ import SwiftUI
 struct BotListView: View {
     @Bindable var state: MobileState
     let session: EngineSession
+    let onSelectConversation: (String) -> Void
+    let onOpenConversationFromRoot: (String) -> Void
     @State private var isShowingSettings = false
     @State private var isShowingNewGroup = false
-    @State private var path = Self.debugInitialPath
+    @State private var didOpenDebugInitialBot = false
 
     private static var avatarSize: CGFloat { DS.Avatar.xl }
     /// 服务器按钮图标的固定尺寸：各状态图标宽窄不一，统一外框避免切换状态时按钮抖动
@@ -18,11 +20,11 @@ struct BotListView: View {
     private var mirror: EngineMirror { session.mirror }
 
     /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_BOT 指定启动后直接打开的 Bot（截图验收用）
-    private static var debugInitialPath: [String] {
+    private static var debugInitialBotId: String? {
         #if DEBUG
-        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_OPEN_BOT"].map { [$0] } ?? []
+        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_OPEN_BOT"]
         #else
-        []
+        nil
         #endif
     }
 
@@ -33,100 +35,101 @@ struct BotListView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                ForEach(targets) { target in
-                    NavigationLink(value: target.id) {
-                        switch target {
-                        case .bot(let bot): row(bot)
-                        case .group(let group): row(group)
-                        }
+        List {
+            ForEach(targets) { target in
+                Button {
+                    onSelectConversation(target.id)
+                } label: {
+                    switch target {
+                    case .bot(let bot): row(bot)
+                    case .group(let group): row(group)
                     }
-                    // 同「信息」App：箭头跟在右上角时间后面，不单独占一列；列表顶部不画分隔线
-                    .navigationLinkIndicatorVisibility(.hidden)
-                    .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
-                    // 同「信息」App：右滑置顶，长按菜单也能置顶
-                    .swipeActions(edge: .leading) {
-                        pinButton(target).tint(.yellow)
-                    }
-                    .contextMenu { pinButton(target) }
                 }
-                // 长按拖动排序：不分置顶区，拖动过的会话自动取消置顶（与 Mac 侧栏同一规则）
-                .onMove { source, destination in
-                    if let request = mirror.moveRail(fromOffsets: source, toOffset: destination) { session.perform(request) }
+                .tint(.primary)
+                // 同「信息」App：箭头跟在右上角时间后面，不单独占一列；列表顶部不画分隔线
+                .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
+                // 同「信息」App：右滑置顶，长按菜单也能置顶
+                .swipeActions(edge: .leading) {
+                    pinButton(target).tint(.yellow)
                 }
+                .contextMenu { pinButton(target) }
             }
-            .listStyle(.plain)
-            // 同对话页：顶部导航不铺底色，内容滚到下面时用系统柔和虚化过渡
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .overlay {
-                if !mirror.hasLoadedSnapshot, targets.isEmpty {
-                    connectionPlaceholder
-                } else if mirror.hasLoadedSnapshot, targets.isEmpty {
-                    ContentUnavailableView(
-                        L("还没有 Bot", "No Bots Yet"),
-                        systemImage: "person.crop.circle.badge.plus",
-                        description: Text(L("点右上角 + 新建一个 Bot", "Tap + to create a Bot"))
-                    )
-                }
+            // 长按拖动排序：不分置顶区，拖动过的会话自动取消置顶（与 Mac 侧栏同一规则）
+            .onMove { source, destination in
+                if let request = mirror.moveRail(fromOffsets: source, toOffset: destination) { session.perform(request) }
             }
-            .navigationTitle(L10n.appName)
-            .toolbarTitleDisplayMode(.inlineLarge)
-            .navigationDestination(for: String.self) { id in
-                if let models = state.conversationModels {
-                    ChatView(session: session, models: models, conversationId: id)
-                }
+        }
+        .listStyle(.plain)
+        // 同对话页：顶部导航不铺底色，内容滚到下面时用系统柔和虚化过渡
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .overlay {
+            if !mirror.hasLoadedSnapshot, targets.isEmpty {
+                connectionPlaceholder
+            } else if mirror.hasLoadedSnapshot, targets.isEmpty {
+                ContentUnavailableView(
+                    L("还没有 Bot", "No Bots Yet"),
+                    systemImage: "person.crop.circle.badge.plus",
+                    description: Text(L("点右上角 + 新建一个 Bot", "Tap + to create a Bot"))
+                )
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Section(L("新建 Bot", "New Bot")) {
-                            ForEach(creatableAgents) { agent in
-                                Button { create(agent: agent) } label: {
-                                    Label {
-                                        Text(agent.name)
-                                    } icon: {
-                                        // 菜单默认把图标染成单色，品牌图标保留原色
-                                        Image(AgentBrandIcon.imageName(for: agent)).renderingMode(.original)
-                                    }
+        }
+        .navigationTitle(L10n.appName)
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Section(L("新建 Bot", "New Bot")) {
+                        ForEach(creatableAgents) { agent in
+                            Button { create(agent: agent) } label: {
+                                Label {
+                                    Text(agent.name)
+                                } icon: {
+                                    // 菜单默认把图标染成单色，品牌图标保留原色
+                                    Image(AgentBrandIcon.imageName(for: agent)).renderingMode(.original)
                                 }
                             }
                         }
-                        if mirror.bots.count >= BotGroup.minMembers {
-                            Button(L("新建群聊", "New Group"), systemImage: "person.2.fill") { isShowingNewGroup = true }
-                        }
-                    } label: {
-                        Label(L("新建 Bot", "New Bot"), systemImage: "plus")
                     }
-                    .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
+                    if mirror.bots.count >= BotGroup.minMembers {
+                        Button(L("新建群聊", "New Group"), systemImage: "person.2.fill") { isShowingNewGroup = true }
+                    }
+                } label: {
+                    Label(L("新建 Bot", "New Bot"), systemImage: "plus")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // 连接状态直接画在服务器按钮上：正常为服务器图标，连接中转圈，异常为警示图标
-                    Button { isShowingSettings = true } label: { serverButtonLabel }
+                .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                // 连接状态直接画在服务器按钮上：正常为服务器图标，连接中转圈，异常为警示图标
+                Button { isShowingSettings = true } label: { serverButtonLabel }
+            }
+        }
+        // 拿到快照（含冷启动本地缓存）后把会话交给分享与控制中心
+        .onChange(of: mirror.hasLoadedSnapshot, initial: true) { _, loaded in
+            if loaded {
+                ConversationShortcuts.save(mirror)
+                if !didOpenDebugInitialBot, let id = Self.debugInitialBotId {
+                    didOpenDebugInitialBot = true
+                    onOpenConversationFromRoot(id)
                 }
             }
-            // 拿到快照（含冷启动本地缓存）后把会话交给分享与控制中心
-            .onChange(of: mirror.hasLoadedSnapshot, initial: true) { _, loaded in
-                if loaded { ConversationShortcuts.save(mirror) }
+        }
+        // 控制中心点了某个 Bot：直接进入它的对话
+        .onChange(of: NavigationRequest.shared.conversationId, initial: true) { _, id in
+            guard let id else { return }
+            onOpenConversationFromRoot(id)
+            NavigationRequest.shared.conversationId = nil
+        }
+        .sheet(isPresented: $isShowingSettings) {
+            NavigationStack {
+                ServerSettingsView(state: state)
             }
-            // 控制中心点了某个 Bot：直接进入它的对话
-            .onChange(of: NavigationRequest.shared.conversationId, initial: true) { _, id in
-                guard let id else { return }
-                path = [id]
-                NavigationRequest.shared.conversationId = nil
-            }
-            .sheet(isPresented: $isShowingSettings) {
-                NavigationStack {
-                    ServerSettingsView(state: state)
-                }
-            }
-            .sheet(isPresented: $isShowingNewGroup) {
-                NavigationStack {
-                    NewGroupForm(bots: mirror.bots) { draft in
-                        isShowingNewGroup = false
-                        Task {
-                            if let group = await session.createGroup(draft) { path.append(group.id) }
-                        }
+        }
+        .sheet(isPresented: $isShowingNewGroup) {
+            NavigationStack {
+                NewGroupForm(bots: mirror.bots) { draft in
+                    isShowingNewGroup = false
+                    Task {
+                        if let group = await session.createGroup(draft) { onSelectConversation(group.id) }
                     }
                 }
             }
@@ -142,7 +145,7 @@ struct BotListView: View {
 
     private func create(agent: ExternalAgent) {
         Task {
-            if let bot = await session.createBot(.createBot(agent: agent)) { path.append(bot.id) }
+            if let bot = await session.createBot(.createBot(agent: agent)) { onSelectConversation(bot.id) }
         }
     }
 
@@ -273,6 +276,7 @@ private struct ConversationRow<Avatar: View>: View {
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
                     Text(title)
                         .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: DS.Spacing.md)
                     // 置顶的会话在时间前带图钉

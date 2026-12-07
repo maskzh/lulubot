@@ -1,0 +1,76 @@
+import Foundation
+
+/// 最近访问与预挂载会话的 LRU 保活池（Mac 与 iOS 共用）：
+/// - Mac 驱动主窗口 `ZStack` 中保活的 `ChatTranscriptView`
+/// - iOS 驱动 `UINavigationController` 复用池中预热的 `UIHostingController<ChatView>`
+public struct ConversationMountPool: Equatable, Sendable {
+    /// 默认最多保活的会话数量（超出按最久未访问淘汰）
+    public static let defaultCapacity = 6
+    /// 快照就绪后开始后台空闲预挂载前的等待时长，避免抢占首屏渲染
+    public static let prewarmInitialDelay: Duration = .milliseconds(250)
+    /// 相邻两个会话预挂载之间的让出间隔，保持列表滚动与交互流畅
+    public static let prewarmStepInterval: Duration = .milliseconds(120)
+
+    /// 池容量上限（至少为 1）
+    public let capacity: Int
+    /// 已挂载的会话 ID 列表，按最久未访问 → 最近访问排序（末尾为最近访问）
+    public private(set) var mountedIds: [String] = []
+
+    public init(capacity: Int = Self.defaultCapacity) {
+        self.capacity = max(1, capacity)
+    }
+
+    public func contains(_ id: String) -> Bool {
+        mountedIds.contains(id)
+    }
+
+    /// 标记指定会话为最近访问；超出容量时淘汰最久未访问的会话并返回被淘汰的 ID
+    @discardableResult
+    public mutating func touch(_ id: String) -> [String] {
+        mountedIds.removeAll { $0 == id }
+        mountedIds.append(id)
+        return trimOverflow()
+    }
+
+    /// 返回侧栏顶部尚未挂载的下一个候选会话 ID（池满时返回 nil）
+    public func nextPrewarmCandidate(from railIds: [String]) -> String? {
+        guard mountedIds.count < capacity else { return nil }
+        return railIds.first { !mountedIds.contains($0) }
+    }
+
+    /// 将空闲预挂载完成的会话记入池的最旧端（不挤占用户刚访问的活跃顺序）；已存在或池满时返回 false
+    @discardableResult
+    public mutating func recordPrewarmed(_ id: String) -> Bool {
+        guard mountedIds.count < capacity, !mountedIds.contains(id) else { return false }
+        mountedIds.insert(id, at: 0)
+        return true
+    }
+
+    /// 移除已删除或不再存在的会话，返回被移除的 ID
+    @discardableResult
+    public mutating func prune(keeping liveIds: Set<String>) -> [String] {
+        let removed = mountedIds.filter { !liveIds.contains($0) }
+        if !removed.isEmpty {
+            mountedIds.removeAll { !liveIds.contains($0) }
+        }
+        return removed
+    }
+
+    /// 释放除指定保留集合外的所有已挂载会话（如 iOS 收到内存警告或字号变化时），返回被淘汰的 ID
+    @discardableResult
+    public mutating func evictAll(except preservedIds: Set<String> = []) -> [String] {
+        let evicted = mountedIds.filter { !preservedIds.contains($0) }
+        if !evicted.isEmpty {
+            mountedIds.removeAll { !preservedIds.contains($0) }
+        }
+        return evicted
+    }
+
+    private mutating func trimOverflow() -> [String] {
+        guard mountedIds.count > capacity else { return [] }
+        let overflow = mountedIds.count - capacity
+        let evicted = Array(mountedIds.prefix(overflow))
+        mountedIds.removeFirst(overflow)
+        return evicted
+    }
+}

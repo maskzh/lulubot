@@ -303,11 +303,10 @@ private struct BotChatPanelContent: View {
     @State private var isHoveringMoreArea = false
     @State private var pendingDeleteBot: Bot?
     @State private var pendingDeleteGroup: BotGroup?
-    /// 主窗口最近访问的会话 LRU 列表（Bot 与群聊共用，最多保活 6 个：切换零重建、自然保留各自滚动位置；且每个会话仅观察自己的 BotConversationModel，隐藏项零陪跑重算）
-    private static let maxMountedBots = 6
     /// 隐藏保活 Bot 的水平移出距离：SwiftUI List 底层 NSScrollView 会忽略 allowsHitTesting(false) 与 zIndex，移出视口外可彻底避免拦截滚轮事件
     private static let offscreenHideOffset: CGFloat = 100_000
-    @State private var mountedBotOrder: [String] = []
+    /// 主窗口会话 LRU 保活池（与 iOS 共用同一套 ConversationMountPool 策略与容量，切换零重建且自然保留滚动位置）
+    @State private var mountPool = ConversationMountPool()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -434,7 +433,7 @@ private struct BotChatPanelContent: View {
                     ChatTranscriptView(state: state, target: target)
                 } else {
                     ZStack {
-                        ForEach(allTargets.filter { mountedBotOrder.contains($0.id) || $0.id == target.id }) { mounted in
+                        ForEach(allTargets.filter { mountPool.contains($0.id) || $0.id == target.id }) { mounted in
                             let isActive = mounted.id == target.id
                             ChatTranscriptView(state: state, target: mounted)
                                 .opacity(isActive ? 1 : 0)
@@ -444,11 +443,19 @@ private struct BotChatPanelContent: View {
                                 .zIndex(isActive ? 1 : 0)
                         }
                     }
-                    .onAppear { touchMountedBot(target.id) }
-                    .onChange(of: target.id) { _, newId in touchMountedBot(newId) }
+                    .onAppear { mountPool.touch(target.id) }
+                    .onChange(of: target.id) { _, newId in mountPool.touch(newId) }
                     .onChange(of: allTargets.map(\.id)) { _, liveIds in
-                        let liveSet = Set(liveIds)
-                        mountedBotOrder.removeAll { !liveSet.contains($0) }
+                        mountPool.prune(keeping: Set(liveIds))
+                    }
+                    .task(id: state.railTargets.map(\.id)) {
+                        // 首屏渲染稳定后按侧栏顺序空闲预挂载其余活跃会话，首次点击即零延迟切换（与 iOS 共用节拍）
+                        try? await Task.sleep(for: ConversationMountPool.prewarmInitialDelay)
+                        let railIds = state.railTargets.map(\.id)
+                        while !Task.isCancelled, let nextId = mountPool.nextPrewarmCandidate(from: railIds) {
+                            mountPool.recordPrewarmed(nextId)
+                            try? await Task.sleep(for: ConversationMountPool.prewarmStepInterval)
+                        }
                     }
                 }
             }
@@ -627,14 +634,6 @@ private struct BotChatPanelContent: View {
         }
         .padding(.top, WindowLayout.edgeVerticalInset)
         .padding(.horizontal, WindowLayout.edgeHorizontalInset)
-    }
-
-    private func touchMountedBot(_ botId: String) {
-        mountedBotOrder.removeAll { $0 == botId }
-        mountedBotOrder.append(botId)
-        if mountedBotOrder.count > Self.maxMountedBots {
-            mountedBotOrder.removeFirst(mountedBotOrder.count - Self.maxMountedBots)
-        }
     }
 }
 

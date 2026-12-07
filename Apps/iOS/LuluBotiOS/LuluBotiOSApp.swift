@@ -69,11 +69,20 @@ private struct OneStepSmallerType: ViewModifier {
 struct RootView: View {
     @Bindable var state: MobileState
     @State private var isShowingServer = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Group {
-            if let session = state.session {
-                BotListView(state: state, session: session)
+            if let session = state.session, let models = state.conversationModels {
+                ConversationNavigationHost(
+                    state: state,
+                    session: session,
+                    models: models,
+                    railIds: session.mirror.railIds,
+                    hasLoadedSnapshot: session.mirror.hasLoadedSnapshot,
+                    dynamicTypeSize: dynamicTypeSize
+                )
+                .ignoresSafeArea()
             } else {
                 NavigationStack {
                     ContentUnavailableView(
