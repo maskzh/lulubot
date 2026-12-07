@@ -69,7 +69,7 @@ private struct ArtifactLinkCard: View {
             }
             .padding(.horizontal, DS.Spacing.lg)
             .padding(.vertical, DS.Spacing.md)
-            .frame(maxWidth: DS.Layout.cardMaxWidth, alignment: .leading)
+            .frame(maxWidth: DS.Layout.artifactCardMaxWidth, alignment: .leading)
             .background(DS.Surface.blockFill, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
