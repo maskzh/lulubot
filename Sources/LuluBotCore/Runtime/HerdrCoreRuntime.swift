@@ -26,7 +26,7 @@ public enum RuntimeExecutionError: Error, LocalizedError {
         case .sessionBlocked(let botName):
             return "Bot「\(botName)」正在等待你处理，请在对话中回应或打开终端"
         case .initialDeliveryUnconfirmed(let name):
-            return "无法确认子 Agent「\(name)」已收到初始任务，请用 subagent_read 检查该终端"
+            return "无法确认子代理「\(name)」已收到初始任务，请用 subagent_read 检查该终端"
         }
     }
 }

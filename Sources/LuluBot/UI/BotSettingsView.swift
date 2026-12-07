@@ -184,7 +184,7 @@ struct BotInfoPopover: View {
             if !activeSubagents.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                    Text(L("运行中的子 Agent（\(activeSubagents.count)）", "Active Subagents (\(activeSubagents.count))"))
+                    Text(L("运行中的子代理（\(activeSubagents.count)）", "Active Subagents (\(activeSubagents.count))"))
                         .font(DS.Typography.sectionHeader)
                         .foregroundStyle(.secondary)
                     ForEach(activeSubagents) { sub in
@@ -221,8 +221,8 @@ struct BotInfoPopover: View {
                                 }
                                 BotPopoverRowActionButton(
                                     systemName: "stop.circle",
-                                    accessibilityLabel: L("停止子 Agent", "Stop Subagent"),
-                                    help: L("停止子 Agent", "Stop Subagent")
+                                    accessibilityLabel: L("停止子代理", "Stop Subagent"),
+                                    help: L("停止子代理", "Stop Subagent")
                                 ) {
                                     state.stopSubagent(sub)
                                 }

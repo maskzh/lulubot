@@ -222,7 +222,7 @@ final class AppState {
                     return SystemActionResponse(id: request.id, ok: true, output: "")
                 }
                 guard let subagent = self.session.mirror.subagents(for: bot).first(where: { $0.name == name }) else {
-                    return SystemActionResponse(id: request.id, ok: false, output: L("子 Agent 已结束", "Subagent has ended"))
+                    return SystemActionResponse(id: request.id, ok: false, output: L("子代理已结束", "Subagent has ended"))
                 }
                 self.openSubagentInRex(subagent)
                 return SystemActionResponse(id: request.id, ok: true, output: "")
@@ -384,7 +384,7 @@ final class AppState {
         statusBanner = nil
     }
 
-    // MARK: - 编码子 Agent 与终端
+    // MARK: - 编码子代理与终端
 
     func openSubagentInTerminal(_ subagent: SubagentTerminalInfo) {
         guard ensureLocalSession() else { return }

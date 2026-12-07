@@ -1,6 +1,6 @@
 import Foundation
 
-/// Bot 编排编码子 Agent 的统一协调器（通过 herdr-core 在任意代码仓库中启动、等待、追问、读取、打断与清理子 Agent）
+/// Bot 编排编码子代理的统一协调器（通过 herdr-core 在任意代码仓库中启动、等待、追问、读取、打断与清理子代理）
 public struct SubagentCoordinator: Sendable {
     public let store: BotStore
     public let runtime: HerdrCoreRuntime
@@ -30,9 +30,9 @@ public struct SubagentCoordinator: Sendable {
             case .agentNotInstalled(let name):
                 return "本机未安装 \(name)"
             case .subagentNotFound(let id):
-                return "未找到由当前 Bot 启动的子 Agent「\(id)」，请先用 subagent_list 查看"
+                return "未找到由当前 Bot 启动的子代理「\(id)」，请先用 subagent_list 查看"
             case .subagentNotRunning(let id):
-                return "子 Agent「\(id)」已结束运行，无法继续发送消息"
+                return "子代理「\(id)」已结束运行，无法继续发送消息"
             case .invalidInput(let msg):
                 return msg
             }
@@ -41,7 +41,7 @@ public struct SubagentCoordinator: Sendable {
 
     // MARK: - 启动
 
-    /// 在目标目录启动一个编码子 Agent（claude-code / codex / agy / 自定义 Agent），就绪后投递初始任务
+    /// 在目标目录启动一个编码子代理（claude-code / codex / agy / 自定义 Agent），就绪后投递初始任务
     public func start(
         agentId: String?,
         cwd: String,
@@ -70,7 +70,7 @@ public struct SubagentCoordinator: Sendable {
         store.notifyChanged()
 
         return """
-        已启动编码子 Agent：
+        已启动编码子代理：
         - id: \(terminalName)
         - agent: \(agent.name) (\(agent.id))
         - cwd: \(resolvedCwd)
@@ -91,7 +91,7 @@ public struct SubagentCoordinator: Sendable {
         let agentsLine = installedAgents.isEmpty ? "本机未检测到外部 Agent" : "可用 Agent：\(installedAgents.joined(separator: "、"))"
 
         guard !items.isEmpty else {
-            return "当前没有由「\(caller.name)」启动的子 Agent。\n\(agentsLine)"
+            return "当前没有由「\(caller.name)」启动的子代理。\n\(agentsLine)"
         }
         let lines = items.map { formatSummaryLine($0) }
         return lines.joined(separator: "\n") + "\n\n" + agentsLine
@@ -134,10 +134,10 @@ public struct SubagentCoordinator: Sendable {
             return parts.joined(separator: "\n\n")
         }
 
-        // 未指定 id：等待当前 Bot 下的子 Agent（any 或 all）
+        // 未指定 id：等待当前 Bot 下的子代理（any 或 all）
         let owned = await runtime.listSubagents(parentSessionName: caller.herdrSessionName, includeFinished: false)
         guard !owned.isEmpty else {
-            return "当前没有运行中的子 Agent。"
+            return "当前没有运行中的子代理。"
         }
         let resolvedMode = mode == "all" ? "all" : "any"
         let rawWait = try await runtime.waitChildren(
@@ -154,7 +154,7 @@ public struct SubagentCoordinator: Sendable {
         }
         sections.append(updated.map { formatSummaryLine($0) }.joined(separator: "\n"))
 
-        // 为已进入 idle / blocked / finished 的子 Agent 附带精简尾部输出，减少一次额外 read 往返
+        // 为已进入 idle / blocked / finished 的子代理附带精简尾部输出，减少一次额外 read 往返
         if clampedTail > 0 {
             let noteworthy = updated.filter { !$0.isLive || $0.status.state != .working }
             for item in noteworthy.prefix(3) {
@@ -196,7 +196,7 @@ public struct SubagentCoordinator: Sendable {
         guard owned.isLive else { throw Failure.subagentNotRunning(trimmedId) }
 
         try await runtime.dispatchToTerminal(name: trimmedId, message: trimmedMsg, cwd: owned.cwd, force: force)
-        return "已发送给子 Agent「\(trimmedId)」。可用 `subagent_wait` 等待它完成本轮。"
+        return "已发送给子代理「\(trimmedId)」。可用 `subagent_wait` 等待它完成本轮。"
     }
 
     public func interrupt(id: String) async throws -> String {
@@ -204,7 +204,7 @@ public struct SubagentCoordinator: Sendable {
         let owned = try await verifyOwnership(id: trimmedId)
         guard owned.isLive else { throw Failure.subagentNotRunning(trimmedId) }
         try runtime.interruptTerminal(name: trimmedId)
-        return "已向子 Agent「\(trimmedId)」发送停止中断信号（会话保留，可继续发送新指令或停止清理）。"
+        return "已向子代理「\(trimmedId)」发送停止中断信号（会话保留，可继续发送新指令或停止清理）。"
     }
 
     public func stop(id: String) async throws -> String {
@@ -212,7 +212,7 @@ public struct SubagentCoordinator: Sendable {
         _ = try await verifyOwnership(id: trimmedId)
         runtime.stopTerminal(name: trimmedId)
         store.notifyChanged()
-        return "已停止并清理子 Agent「\(trimmedId)」。"
+        return "已停止并清理子代理「\(trimmedId)」。"
     }
 
     // MARK: - 内部校验与格式化

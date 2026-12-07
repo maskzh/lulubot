@@ -12,7 +12,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
     case collaboration
     /// 原生持久化定时任务（schedule_*）
     case schedules
-    /// 编码子 Agent 编排（subagent_*）
+    /// 编码子代理编排（subagent_*）
     case subagents
     /// Apple 提醒事项（reminders_*）
     case reminders
@@ -44,7 +44,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .artifacts: return "Artifacts"
         case .collaboration: return L("Bot 协作", "Bot Collaboration")
         case .schedules: return L("定时任务", "Scheduled Tasks")
-        case .subagents: return L("编码子 Agent", "Coding Subagents")
+        case .subagents: return L("编码子代理", "Coding Subagents")
         case .reminders: return L("提醒事项", "Reminders")
         case .calendar: return L("日历", "Calendar")
         case .notes: return L("备忘录", "Notes")
@@ -60,7 +60,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .artifacts: return L("发布可交互网页、原型与可视化报告", "Publish interactive HTML pages and visual reports")
         case .collaboration: return L("查看其他 Bot 并跨 Bot 派发消息", "List other Bots and delegate tasks")
         case .schedules: return L("创建与管理持久化定时任务", "Create and manage persistent schedules")
-        case .subagents: return L("在代码仓库启动并编排独立子 Agent", "Launch and orchestrate coding subagents")
+        case .subagents: return L("在代码仓库启动并编排独立子代理", "Launch and orchestrate coding subagents")
         case .reminders: return L("查看、新建与完成 Apple 提醒事项", "View, create, and complete Apple Reminders")
         case .calendar: return L("查询与创建 Apple 日历日程", "Query and create Apple Calendar events")
         case .notes: return L("搜索与新建 Apple 备忘录", "Search and create Apple Notes")

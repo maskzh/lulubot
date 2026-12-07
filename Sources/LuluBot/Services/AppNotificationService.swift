@@ -207,8 +207,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 threadIdentifier: thread,
                 botId: key,
                 title: bot.name,
-                subtitle: L("子 Agent「\(subagentName)」等待处理", "Subagent \"\(subagentName)\" needs attention"),
-                body: body.isEmpty ? L("请打开对话或终端查看子 Agent 状态", "Open chat or Terminal to inspect subagent") : body,
+                subtitle: L("子代理「\(subagentName)」等待处理", "Subagent \"\(subagentName)\" needs attention"),
+                body: body.isEmpty ? L("请打开对话或终端查看子代理状态", "Open chat or Terminal to inspect subagent") : body,
                 playSound: playSound
             )
 

@@ -77,7 +77,7 @@ public struct BotActivity: Codable, Equatable, Sendable {
         case .delegatingSubtask: return L("委派子任务", "Delegating")
         case .preparingReply: return L("整理回复", "Writing reply")
         case .accessingMemory: return L("查阅记忆", "Checking memory")
-        case .managingSubagent: return L("协调子 Agent", "Coordinating subagent")
+        case .managingSubagent: return L("协调子代理", "Coordinating subagent")
         case .accessingReminders: return L("查看提醒事项", "Checking Reminders")
         case .accessingCalendar: return L("查看日历", "Checking Calendar")
         case .accessingNotes: return L("查看备忘录", "Checking Notes")

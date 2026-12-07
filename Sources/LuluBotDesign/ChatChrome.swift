@@ -4,7 +4,7 @@ import SwiftUI
 
 // 对话页的外框组件：顶部 Bot 胶囊、用户气泡外观、输入框发送 / 停止按钮（Mac 与 iOS 共用）
 
-/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 已启用定时任务 / 活跃子 Agent 计数
+/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 已启用定时任务 / 活跃子代理计数
 public struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
@@ -99,7 +99,7 @@ public struct BotSessionHeader: View {
             parts.append(scheduleAlertSummary)
         }
         if activeSubagentCount > 0 {
-            parts.append(L("\(activeSubagentCount) 个子 Agent 运行中", "\(activeSubagentCount) active subagents"))
+            parts.append(L("\(activeSubagentCount) 个子代理运行中", "\(activeSubagentCount) active subagents"))
         }
         return parts.joined(separator: " · ")
     }

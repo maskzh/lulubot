@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 为资料、Agent、Lead、新话题、定时任务、子 Agent 与删除；
+/// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 为资料、Agent、Lead、新话题、定时任务、子代理与删除；
 /// 群为名称、成员与删除。数据与判断全部来自共享的 `EngineMirror`，操作即 server 请求，与 Mac 一致
 struct ConversationDetailView: View {
     let session: EngineSession
@@ -101,7 +101,7 @@ struct ConversationDetailView: View {
                 }
             }
             if !subagents.isEmpty {
-                Section(L("运行中的子 Agent", "Running Subagents")) {
+                Section(L("运行中的子代理", "Running Subagents")) {
                     ForEach(subagents) { subagent in
                         LabeledContent(subagent.name, value: subagent.status.state.title)
                             .swipeActions {

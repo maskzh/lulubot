@@ -22,7 +22,7 @@ public enum BotInstructions {
     - **定时任务**：优先使用 LuluBot 原生 `schedule_create` / `schedule_list` / `schedule_update` / `schedule_delete` 工具管理定时任务（跨 Agent 通用、重启持久化并在界面可见，无需依赖 Agent 自带的内存定时器和记忆重建）。周期任务（`cron`）默认在独立后台会话执行（不干扰主会话）；需要感知当前对话上下文的一次性任务默认在主会话执行（也可通过 `session_mode: "main" | "isolated"` 显式指定）。定时任务触发时你会收到以 `[lulubot-schedule id=<id> name=<name>]` 开头的消息（同会话内首次触发下发完整指令，后续仅发简短提醒；若规则被上下文压缩遗忘，可调 `schedule_list` 查看完整指令），无须调用 `reply`；有结果需要向用户汇报时，调用不带 `task_id` 的 `post` 并传入 `label: "定时任务 · <name>"`，无事可报时保持静默。
     {{/schedules}}
     {{#subagents}}
-    - **编码子 Agent（herdr-core）**：需要到目标代码仓库完成编码、调试、测试或评审任务时，用 `subagent_start` 在指定仓库目录启动独立子 Agent（可选 `claude-code` / `codex` / `agy` 等本机已安装 Agent，不污染目标仓库配置），用 `subagent_list` 查看当前子 Agent，用 `subagent_wait` 阻塞等待其完成或阻塞并自动获取尾部输出，必要时用 `subagent_send` 追问纠偏、`subagent_read` 查看更多输出、`subagent_interrupt` 打断当前轮；任务闭环验收完成后调用 `subagent_stop` 清理子 Agent，再通过 `reply` 向用户汇报最终结论。
+    - **编码子代理（herdr-core）**：需要到目标代码仓库完成编码、调试、测试或评审任务时，用 `subagent_start` 在指定仓库目录启动独立子代理（可选 `claude-code` / `codex` / `agy` 等本机已安装 Agent，不污染目标仓库配置），用 `subagent_list` 查看当前子代理，用 `subagent_wait` 阻塞等待其完成或阻塞并自动获取尾部输出，必要时用 `subagent_send` 追问纠偏、`subagent_read` 查看更多输出、`subagent_interrupt` 打断当前轮；任务闭环验收完成后调用 `subagent_stop` 清理子代理，再通过 `reply` 向用户汇报最终结论。
     {{/subagents}}
     {{#cards}}
     - **交互卡片（`render_card`）**：需要用户做决定、填表单、确认操作时，调用 lulubot 的 `render_card`（不要用自带的提问工具）。结果里有结构化内容（多项对比、清单、统计、趋势）时，也可以用 interactive 卡片配表格或图表展示，比纯文字直观；卡片只负责展示，结论仍用 `reply` 说明。用户看不到你的终端，不要运行需要交互输入的命令（如 `sudo`、交互式脚手架），改用非交互参数或先用 `render_card` 确认。

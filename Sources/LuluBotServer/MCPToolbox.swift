@@ -286,16 +286,16 @@ struct MCPToolbox {
                     try collab.scheduleDelete(id: try requiredText(args, "id"))
                 }
             ),
-            // MARK: - 编码子 Agent 编排（herdr-core）
+            // MARK: - 编码子代理编排（herdr-core）
             MCPTool(
                 name: "subagent_start",
                 group: .subagents,
-                description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子 Agent（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。启动后用 subagent_wait 等待其完成。",
+                description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子代理（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。启动后用 subagent_wait 等待其完成。",
                 properties: [
                     "cwd": string.merging(["description": "目标代码仓库或工作目录路径（支持 ~）"]) { $1 },
-                    "task": string.merging(["description": "派发给子 Agent 的清晰编码/排查/评审任务说明（包含范围与验收标准）"]) { $1 },
+                    "task": string.merging(["description": "派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"]) { $1 },
                     "agent": ["type": "string", "enum": agentIds, "description": "可选，使用的外部 Agent ID（如 claude-code / codex / agy）；留空默认使用当前 Bot 的 Agent"],
-                    "name": string.merging(["description": "可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子 Agent ID"]) { $1 }
+                    "name": string.merging(["description": "可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子代理 ID"]) { $1 }
                 ],
                 required: ["cwd", "task"],
                 handler: {
@@ -310,9 +310,9 @@ struct MCPToolbox {
             MCPTool(
                 name: "subagent_list",
                 group: .subagents,
-                description: "列出当前 Bot 启动的所有编码子 Agent（ID、所用 Agent、工作目录与实时状态）及本机可用的外部 Agent 列表。",
+                description: "列出当前 Bot 启动的所有编码子代理（ID、所用 Agent、工作目录与实时状态）及本机可用的外部 Agent 列表。",
                 properties: [
-                    "include_finished": boolean.merging(["description": "是否包含已结束的子 Agent，默认 true"]) { $1 }
+                    "include_finished": boolean.merging(["description": "是否包含已结束的子代理，默认 true"]) { $1 }
                 ],
                 required: [],
                 handler: { await subagents.list(includeFinished: boolArg($0, "include_finished") ?? true) }
@@ -320,10 +320,10 @@ struct MCPToolbox {
             MCPTool(
                 name: "subagent_wait",
                 group: .subagents,
-                description: "阻塞等待指定子 Agent（或当前 Bot 下的任意/全部子 Agent）完成本轮、进入阻塞或退出，并自动返回最新状态与终端尾部输出。请勿使用 sleep 轮询。",
+                description: "阻塞等待指定子代理（或当前 Bot 下的任意/全部子代理）完成本轮、进入阻塞或退出，并自动返回最新状态与终端尾部输出。请勿使用 sleep 轮询。",
                 properties: [
-                    "id": string.merging(["description": "可选，子 Agent ID（如 sub-fix-a1b2）；留空则等待当前 Bot 的子 Agent"]) { $1 },
-                    "mode": ["type": "string", "enum": ["any", "all"], "description": "未传 id 时的等待模式：any（任一子 Agent 有进展即返回，默认）或 all（全部完成）"],
+                    "id": string.merging(["description": "可选，子代理 ID（如 sub-fix-a1b2）；留空则等待当前 Bot 的子代理"]) { $1 },
+                    "mode": ["type": "string", "enum": ["any", "all"], "description": "未传 id 时的等待模式：any（任一子代理有进展即返回，默认）或 all（全部完成）"],
                     "timeout_seconds": integer.merging(["description": "单次等待超时秒数（5–600，默认 180；超时不是失败，可继续等待）"]) { $1 },
                     "tail_lines": integer.merging(["description": "返回附带的终端末尾行数（0–200，默认 60）"]) { $1 }
                 ],
@@ -340,9 +340,9 @@ struct MCPToolbox {
             MCPTool(
                 name: "subagent_read",
                 group: .subagents,
-                description: "读取指定子 Agent 终端屏幕与历史输出，用于检查日志、测试结果或排查阻塞原因。",
+                description: "读取指定子代理终端屏幕与历史输出，用于检查日志、测试结果或排查阻塞原因。",
                 properties: [
-                    "id": string.merging(["description": "子 Agent ID"]) { $1 },
+                    "id": string.merging(["description": "子代理 ID"]) { $1 },
                     "lines": integer.merging(["description": "向上读取的历史行数（0–500，默认 120）"]) { $1 }
                 ],
                 required: ["id"],
@@ -356,11 +356,11 @@ struct MCPToolbox {
             MCPTool(
                 name: "subagent_send",
                 group: .subagents,
-                description: "向运行中的子 Agent 发送追问、评审意见、纠偏指令或阻塞回答。",
+                description: "向运行中的子代理发送追问、评审意见、纠偏指令或阻塞回答。",
                 properties: [
-                    "id": string.merging(["description": "子 Agent ID"]) { $1 },
-                    "message": string.merging(["description": "发送给子 Agent 的文本内容"]) { $1 },
-                    "force": boolean.merging(["description": "子 Agent 处于 blocked 提问/授权态时设为 true 强制送入回答，默认 false"]) { $1 }
+                    "id": string.merging(["description": "子代理 ID"]) { $1 },
+                    "message": string.merging(["description": "发送给子代理的文本内容"]) { $1 },
+                    "force": boolean.merging(["description": "子代理处于 blocked 提问/授权态时设为 true 强制送入回答，默认 false"]) { $1 }
                 ],
                 required: ["id", "message"],
                 handler: {
@@ -374,9 +374,9 @@ struct MCPToolbox {
             MCPTool(
                 name: "subagent_interrupt",
                 group: .subagents,
-                description: "向运行中的子 Agent 发送停止中断信号，终止其当前轮次但不退出进程，便于重定向任务。",
+                description: "向运行中的子代理发送停止中断信号，终止其当前轮次但不退出进程，便于重定向任务。",
                 properties: [
-                    "id": string.merging(["description": "子 Agent ID"]) { $1 }
+                    "id": string.merging(["description": "子代理 ID"]) { $1 }
                 ],
                 required: ["id"],
                 handler: {
@@ -386,9 +386,9 @@ struct MCPToolbox {
             MCPTool(
                 name: "subagent_stop",
                 group: .subagents,
-                description: "结束并清理指定子 Agent 的 herdr 终端（任务验收闭环后调用，避免遗留后台进程）。",
+                description: "结束并清理指定子代理的 herdr 终端（任务验收闭环后调用，避免遗留后台进程）。",
                 properties: [
-                    "id": string.merging(["description": "子 Agent ID"]) { $1 }
+                    "id": string.merging(["description": "子代理 ID"]) { $1 }
                 ],
                 required: ["id"],
                 handler: {
@@ -624,7 +624,7 @@ struct MCPToolbox {
             parts.append("用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务")
         }
         if caller.isToolGroupEnabled(.subagents) {
-            parts.append("需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子 Agent")
+            parts.append("需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子代理")
         }
         self.instructions = parts.joined(separator: "；") + "。"
     }

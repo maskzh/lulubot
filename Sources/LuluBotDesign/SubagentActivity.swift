@@ -38,9 +38,9 @@ public struct AgentBrandIcon: View {
     }
 }
 
-// MARK: - 子 Agent 实时进度面板
+// MARK: - 子代理实时进度面板
 
-/// 子 Agent 实时进度面板（Mac 与 iOS 共用）：每行显示 Agent、目录、状态与耗时，可停止；各端可追加自己的操作（如 Mac 在终端中接管）
+/// 子代理实时进度面板（Mac 与 iOS 共用）：每行显示 Agent、目录、状态与耗时，可停止；各端可追加自己的操作（如 Mac 在终端中接管）
 public struct SubagentActivityPanel<Actions: View>: View {
     let subagents: [SubagentTerminalInfo]
     let agent: (String) -> ExternalAgent?
@@ -69,7 +69,7 @@ public struct SubagentActivityPanel<Actions: View>: View {
                 Image(systemName: "cpu")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(BrandTheme.accent)
-                Text(L("子 Agent", "Subagents"))
+                Text(L("子代理", "Subagents"))
                     .font(DS.Typography.sectionHeader)
                     .foregroundStyle(.secondary)
                 Text("\(subagents.count)")
@@ -204,8 +204,8 @@ private struct SubagentActivityRow<Actions: View>: View {
                 }
                 .buttonStyle(.plain)
                 .hoverIconButton()
-                .accessibilityLabel(L("停止子 Agent", "Stop Subagent"))
-                .help(L("停止并清理子 Agent", "Stop and Clean Up Subagent"))
+                .accessibilityLabel(L("停止子代理", "Stop Subagent"))
+                .help(L("停止并清理子代理", "Stop and Clean Up Subagent"))
             }
         }
         .padding(.horizontal, DS.Spacing.xl)
