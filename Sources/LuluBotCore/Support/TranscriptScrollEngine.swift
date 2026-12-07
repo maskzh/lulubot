@@ -344,6 +344,24 @@ public enum TranscriptScrollGeometry {
         return min(max(rawY, range.lowerBound), range.upperBound)
     }
 
+    /// 底部内边距变化（如键盘升降、底栏高度变化）时计算夹紧后的目标纵坐标；
+    /// 仅在贴底且底部内边距增大时同步上推内容，其余情况只夹紧在合法滚动范围内防止越界拉伸
+    public static func offsetForBottomInsetChange(
+        currentY: CGFloat,
+        deltaBottomInset: CGFloat,
+        isFollowingBottom: Bool,
+        metrics: ScrollViewportMetrics
+    ) -> CGFloat? {
+        guard currentY.isFinite, deltaBottomInset.isFinite,
+              let range = originRange(for: metrics) else {
+            return nil
+        }
+        let rawY = (isFollowingBottom && deltaBottomInset > 0)
+            ? (currentY + deltaBottomInset)
+            : currentY
+        return min(max(rawY, range.lowerBound), range.upperBound)
+    }
+
     /// 判断是否应跳过本次平滑滚动动画：
     /// - 若已有进行中的动画且目标一致（误差在容差内），跳过以避免跟随窗口内反复重置动画导致抖动；
     /// - 若当前无动画且已停在目标位置（误差在容差内），跳过无意义动画。

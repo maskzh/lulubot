@@ -115,7 +115,6 @@ public struct BotSessionHeader: View {
     }
 }
 
-
 extension View {
     /// 用户消息气泡外观：品牌色圆角底（与输入框胶囊同曲率）
     public func userBubbleSurface() -> some View {
@@ -179,5 +178,37 @@ public struct ComposerSendButton: View {
                 .accessibilityLabel(L("发送", "Send"))
                 .help(L("发送 (↩)", "Send (↩)"))
         }
+    }
+}
+
+/// 「回到底部」浮层圆形玻璃按钮（Mac 与 iOS 共用外观）
+public struct TranscriptJumpToBottomButton: View {
+    let isVisible: Bool
+    let onTap: () -> Void
+
+    public init(isVisible: Bool, onTap: @escaping () -> Void) {
+        self.isVisible = isVisible
+        self.onTap = onTap
+    }
+
+    public var body: some View {
+        Group {
+            if isVisible {
+                Button(action: onTap) {
+                    Image(systemName: "arrow.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: DS.Control.jumpToBottomSize, height: DS.Control.jumpToBottomSize)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(.bottom, DS.Spacing.md)
+                .accessibilityLabel(L("回到底部", "Scroll to Bottom"))
+                .help(L("回到底部", "Scroll to Bottom"))
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .animation(DS.Motion.quick, value: isVisible)
     }
 }

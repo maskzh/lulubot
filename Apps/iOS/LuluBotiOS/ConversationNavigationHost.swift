@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// iOS 端原生导航容器：用 `UINavigationController` 承接原生推入动画与侧滑返回，
-/// 并复用与 Mac 同构的 `ConversationMountPool`（LRU 容量 6）在空闲时预挂载顶部会话的 `UIHostingController<ChatView>`，
+/// 并复用与 Mac 同构的 `ConversationMountPool`（LRU 容量 6）在空闲时预挂载顶部会话的 `ChatViewController`，
 /// 点击列表行直接推入已排版就绪的控制器，做到首帧零阻塞跟手
 struct ConversationNavigationHost: UIViewControllerRepresentable {
     let state: MobileState
@@ -52,8 +52,8 @@ final class ConversationStackContainerController: UIViewController {
 
     /// 与 Mac 主窗口共用的 LRU 会话保活池
     private var mountPool = ConversationMountPool()
-    /// 按会话 ID 缓存的已预热 `UIHostingController`
-    private var cachedControllers: [String: UIHostingController<AnyView>] = [:]
+    /// 按会话 ID 缓存的已预热 `ChatViewController`
+    private var cachedControllers: [String: ChatViewController] = [:]
     /// 空闲预挂载任务
     private var prewarmTask: Task<Void, Never>?
 
@@ -129,6 +129,9 @@ final class ConversationStackContainerController: UIViewController {
             rootHostingController?.rootView = makeRootView()
         } else if typeSizeChanged {
             rootHostingController?.rootView = makeRootView()
+            for vc in cachedControllers.values where isInNavigationStack(vc) {
+                vc.updateDynamicTypeSize(dynamicTypeSize)
+            }
             evictInactiveControllers()
         }
 
@@ -153,7 +156,7 @@ final class ConversationStackContainerController: UIViewController {
         if stagingView.subviews.isEmpty {
             stagingView.isHidden = true
         }
-        vc.additionalSafeAreaInsets = .zero
+        vc.setPrewarming(false)
 
         let evicted = mountPool.touch(id)
         for oldId in evicted where oldId != id {
@@ -200,19 +203,18 @@ final class ConversationStackContainerController: UIViewController {
         )
     }
 
-    private func controller(for id: String) -> UIHostingController<AnyView> {
+    private func controller(for id: String) -> ChatViewController {
         if let existing = cachedControllers[id] {
+            existing.updateDynamicTypeSize(dynamicTypeSize)
             return existing
         }
-        let chatView = ChatView(
+        let vc = ChatViewController(
             session: session,
             models: models,
             conversationId: id,
+            dynamicTypeSize: dynamicTypeSize,
             onOpenDetail: { [weak self] in self?.pushDetail(for: id) }
         )
-        .dynamicTypeSize(dynamicTypeSize)
-        let vc = UIHostingController(rootView: AnyView(chatView))
-        vc.navigationItem.largeTitleDisplayMode = .never
         cachedControllers[id] = vc
         return vc
     }
@@ -247,10 +249,9 @@ final class ConversationStackContainerController: UIViewController {
         mountPool.recordPrewarmed(id)
         guard view.window != nil, !isInNavigationStack(vc) else { return }
 
-        // 短暂挂到导航栏底层的不可见容器，补齐导航栏高度完成首轮 SwiftUI List / 卡片排版，随后立即卸下避免后台玻璃合成开销
+        // 短暂挂到导航栏底层的不可见容器完成首轮 UICollectionView 与卡片排版，随后立即卸下避免后台玻璃合成开销
         stagingView.isHidden = false
-        let navBarHeight = navController.navigationBar.frame.height
-        vc.additionalSafeAreaInsets = UIEdgeInsets(top: navBarHeight, left: 0, bottom: 0, right: 0)
+        vc.setPrewarming(true)
         addChild(vc)
         vc.view.frame = stagingView.bounds
         vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

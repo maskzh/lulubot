@@ -599,4 +599,61 @@ struct TranscriptScrollGeometryTests {
         // 底部附近夹紧到 2000 - 600 + 80 = 1480
         #expect(TranscriptScrollGeometry.rowCenterOriginY(rowMinY: 1960, rowMaxY: 2000, metrics: metrics) == 1480)
     }
+
+    @Test("键盘升降与底栏增高时按贴底状态补偿偏移并严格夹紧，不越界拉伸")
+    func offsetForBottomInsetChange() {
+        // 键盘弹出（bottom inset 从 90 增到 402，delta = +312）
+        let kbOpen = ScrollViewportMetrics(
+            documentHeight: 3000,
+            clipHeight: 874,
+            insetTop: 116,
+            insetBottom: 402,
+            isFlipped: true
+        )
+        // 原本贴底（2216 = 3000 - 874 + 90）：等量上推 +312 到 2528（精确等于新 bottomOriginY）
+        #expect(TranscriptScrollGeometry.offsetForBottomInsetChange(
+            currentY: 2216,
+            deltaBottomInset: 312,
+            isFollowingBottom: true,
+            metrics: kbOpen
+        ) == 2528)
+
+        // 翻看历史期间弹键盘（isFollowingBottom = false）：保持当前阅读位置不乱跳
+        #expect(TranscriptScrollGeometry.offsetForBottomInsetChange(
+            currentY: 800,
+            deltaBottomInset: 312,
+            isFollowingBottom: false,
+            metrics: kbOpen
+        ) == 800)
+
+        // 键盘收起（bottom inset 从 402 降回 90，delta = -312）：只夹紧到新底部 2216，不越界
+        let kbClosed = ScrollViewportMetrics(
+            documentHeight: 3000,
+            clipHeight: 874,
+            insetTop: 116,
+            insetBottom: 90,
+            isFlipped: true
+        )
+        #expect(TranscriptScrollGeometry.offsetForBottomInsetChange(
+            currentY: 2528,
+            deltaBottomInset: -312,
+            isFollowingBottom: true,
+            metrics: kbClosed
+        ) == 2216)
+
+        // 短对话不足一屏时弹键盘：不会把偏移拉成越界正值，夹紧在合法上限
+        let shortChat = ScrollViewportMetrics(
+            documentHeight: 200,
+            clipHeight: 874,
+            insetTop: 116,
+            insetBottom: 402,
+            isFlipped: true
+        )
+        #expect(TranscriptScrollGeometry.offsetForBottomInsetChange(
+            currentY: -116,
+            deltaBottomInset: 312,
+            isFollowingBottom: true,
+            metrics: shortChat
+        ) == -116)
+    }
 }

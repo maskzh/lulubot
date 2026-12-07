@@ -72,16 +72,13 @@ public struct ThinkingStatusLine: View {
                     .lineLimit(1)
             } else {
                 ShimmeringStatusText(text: label)
-                    .id(label)
-                    .transition(.opacity)
             }
             if let progress, !isWaitingForUser {
                 MiniProgressPill(progress: progress)
             }
             ElapsedTimerBadge(since: startedAt)
         }
-        .frame(height: DS.Layout.indicatorRowHeight, alignment: .leading)
-        .animation(.easeInOut(duration: 0.2), value: label)
+        .frame(minHeight: DS.Layout.indicatorRowHeight, alignment: .leading)
     }
 }
 
@@ -89,6 +86,9 @@ public struct ThinkingStatusLine: View {
 private struct ShimmeringStatusText: View {
     let text: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if !canImport(AppKit)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #endif
 
     var body: some View {
         if reduceMotion {
@@ -97,8 +97,12 @@ private struct ShimmeringStatusText: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         } else {
-            // 平台视图没有文字基线，按字体下沉量对齐到同行文字的基线
+            // 平台视图没有文字基线，按当前解析字体的下沉量对齐到同行文字基线
+            #if canImport(AppKit)
             let descender = ShimmerLabel.font.descender
+            #else
+            let descender = ShimmerLabel.font(for: dynamicTypeSize).descender
+            #endif
             ShimmerLabel(text: text)
                 .alignmentGuide(.firstTextBaseline) { $0.height + descender }
         }
@@ -170,10 +174,10 @@ public struct ElapsedLabel: View {
 // MARK: - 扫光文字
 
 #if canImport(AppKit)
-private typealias PlatformFont = NSFont
+typealias PlatformFont = NSFont
 private typealias PlatformColor = NSColor
 #else
-private typealias PlatformFont = UIFont
+typealias PlatformFont = UIFont
 private typealias PlatformColor = UIColor
 #endif
 
@@ -192,14 +196,33 @@ public struct ShimmerLabel {
     }
     #else
     public static var font: UIFont {
-        UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize, weight: .medium)
+        font(for: nil)
+    }
+
+    /// 按 SwiftUI 环境中的动态字号（含 OneStepSmallerType 下调）解析对应 .callout 字号
+    public static func font(for dynamicTypeSize: DynamicTypeSize?) -> UIFont {
+        let pointSize: CGFloat
+        if let dynamicTypeSize {
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+            pointSize = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits).pointSize
+        } else {
+            pointSize = UIFont.preferredFont(forTextStyle: .callout).pointSize
+        }
+        return UIFont.systemFont(ofSize: pointSize, weight: .medium)
     }
     #endif
+
+    /// 计算单行扫光文字在给定宽度约束下的目标尺寸（直接依据最新文本与字体，不依赖平台视图旧缓存）
+    @MainActor
+    static func fittedSize(for text: String, font: PlatformFont, proposedWidth: CGFloat?) -> CGSize {
+        let intrinsic = ShimmerLayers.size(of: text, font: font)
+        return CGSize(width: min(proposedWidth ?? intrinsic.width, intrinsic.width), height: intrinsic.height)
+    }
 }
 
 /// 扫光的图层组合（两端视图共用）
 @MainActor
-private final class ShimmerLayers {
+final class ShimmerLayers {
     /// 扫一遍的时长（秒）
     private static let sweepDuration: CFTimeInterval = 1.5
     /// 高光带宽度占文字宽度的比例
@@ -229,8 +252,8 @@ private final class ShimmerLayers {
         root.addSublayer(highlightContainer)
     }
 
-    static func size(of text: String) -> CGSize {
-        let size = NSAttributedString(string: text, attributes: [.font: ShimmerLabel.font]).size()
+    static func size(of text: String, font: PlatformFont = ShimmerLabel.font) -> CGSize {
+        let size = NSAttributedString(string: text, attributes: [.font: font]).size()
         return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
 
@@ -254,10 +277,17 @@ private final class ShimmerLayers {
         band.add(sweep, forKey: "sweep")
     }
 
-    /// 颜色须由调用方在当前外观下解析成固定值：CATextLayer 渲染时才取色，那时已不在外观上下文
-    fileprivate func apply(text: String, baseColor: PlatformColor, highlight: CGColor) {
-        base.string = NSAttributedString(string: text, attributes: [.font: ShimmerLabel.font, .foregroundColor: baseColor])
-        mask.string = NSAttributedString(string: text, attributes: [.font: ShimmerLabel.font, .foregroundColor: PlatformColor.black])
+    /// 颜色须由调用方在当前外观下解析成固定值：CATextLayer 渲染时才取色，那时已不在外观上下文；
+    /// 同时显式同步 font、fontSize 与 foregroundColor，防止 truncationMode = .end 使用默认 36pt 白字构造省略号导致基线下沉被横切或省略号隐身
+    fileprivate func apply(text: String, font: PlatformFont, baseColor: PlatformColor, highlight: CGColor) {
+        for textLayer in [base, mask] {
+            textLayer.font = font
+            textLayer.fontSize = font.pointSize
+        }
+        base.foregroundColor = baseColor.cgColor
+        mask.foregroundColor = PlatformColor.black.cgColor
+        base.string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: baseColor])
+        mask.string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: PlatformColor.black])
         band.colors = [PlatformColor.clear.cgColor, highlight, PlatformColor.clear.cgColor]
         band.locations = [0, 0.5, 1]
     }
@@ -265,7 +295,6 @@ private final class ShimmerLayers {
     func setScale(_ scale: CGFloat) {
         for item in [base, mask] { item.contentsScale = scale }
     }
-
 }
 
 #if canImport(AppKit)
@@ -279,13 +308,12 @@ extension ShimmerLabel: NSViewRepresentable {
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, nsView: ShimmerLabelView, context: Context) -> CGSize? {
-        let size = nsView.intrinsicContentSize
-        return CGSize(width: min(proposal.width ?? size.width, size.width), height: size.height)
+        Self.fittedSize(for: text, font: Self.font, proposedWidth: proposal.width)
     }
 }
 
 public final class ShimmerLabelView: NSView {
-    private var layers: ShimmerLayers!
+    private(set) var layers: ShimmerLayers!
 
     var text = "" {
         didSet {
@@ -304,7 +332,7 @@ public final class ShimmerLabelView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override public var intrinsicContentSize: NSSize { ShimmerLayers.size(of: text) }
+    override public var intrinsicContentSize: NSSize { ShimmerLayers.size(of: text, font: ShimmerLabel.font) }
 
     override public func layout() {
         super.layout()
@@ -326,7 +354,7 @@ public final class ShimmerLabelView: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let baseColor = NSColor(cgColor: NSColor.secondaryLabelColor.cgColor) ?? .secondaryLabelColor
             let highlight = NSColor.labelColor.withAlphaComponent(ShimmerLayers.highlightAlpha).cgColor
-            layers.apply(text: text, baseColor: baseColor, highlight: highlight)
+            layers.apply(text: text, font: ShimmerLabel.font, baseColor: baseColor, highlight: highlight)
         }
     }
 }
@@ -337,37 +365,41 @@ extension ShimmerLabel: UIViewRepresentable {
     }
 
     public func updateUIView(_ view: ShimmerLabelView, context: Context) {
-        view.text = text
+        view.update(text: text, font: Self.font(for: context.environment.dynamicTypeSize))
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView: ShimmerLabelView, context: Context) -> CGSize? {
-        let size = uiView.intrinsicContentSize
-        return CGSize(width: min(proposal.width ?? size.width, size.width), height: size.height)
+        Self.fittedSize(for: text, font: Self.font(for: context.environment.dynamicTypeSize), proposedWidth: proposal.width)
     }
 }
 
 public final class ShimmerLabelView: UIView {
-    private var layers: ShimmerLayers!
+    private(set) var layers: ShimmerLayers!
+    private var text = ""
+    private var font: UIFont = ShimmerLabel.font
 
-    var text = "" {
-        didSet {
-            guard text != oldValue else { return }
-            applyText()
-            invalidateIntrinsicContentSize()
-            setNeedsLayout()
-        }
+    func update(text nextText: String, font nextFont: UIFont) {
+        guard nextText != text || nextFont != font else { return }
+        text = nextText
+        font = nextFont
+        applyText()
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
     }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         layers = ShimmerLayers(in: layer)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: ShimmerLabelView, _) in view.applyText() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) { (view: ShimmerLabelView, _) in
+            view.layers.setScale(view.traitCollection.displayScale)
+            view.applyText()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override public var intrinsicContentSize: CGSize { ShimmerLayers.size(of: text) }
+    override public var intrinsicContentSize: CGSize { ShimmerLayers.size(of: text, font: font) }
 
     override public func layoutSubviews() {
         super.layoutSubviews()
@@ -383,7 +415,7 @@ public final class ShimmerLabelView: UIView {
     private func applyText() {
         let baseColor = UIColor.secondaryLabel.resolvedColor(with: traitCollection)
         let highlight = UIColor.label.resolvedColor(with: traitCollection).withAlphaComponent(ShimmerLayers.highlightAlpha).cgColor
-        layers.apply(text: text, baseColor: baseColor, highlight: highlight)
+        layers.apply(text: text, font: font, baseColor: baseColor, highlight: highlight)
     }
 }
 #endif
