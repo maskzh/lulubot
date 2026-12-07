@@ -173,12 +173,12 @@ struct BotInfoPopover: View {
             // IM 渠道（默认只读一行，按需展开配置）
             BotIMSectionView(bot: bot, state: state)
 
-            BotScheduleSectionView(bot: bot, state: state)
-
             Divider()
 
             // Bot 级别可选内置 MCP 能力开关（默认折叠只占一行）
             BotToolGroupsSectionView(bot: bot, state: state)
+
+            BotScheduleSectionView(bot: bot, state: state)
 
             let activeSubagents = state.subagents(for: bot)
             if !activeSubagents.isEmpty {
