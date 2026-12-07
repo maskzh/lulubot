@@ -80,7 +80,12 @@ struct ConversationDetailView: View {
                             get: { bot.isToolGroupEnabled(group) },
                             set: { session.perform(.updateBot(bot.togglingToolGroup(group, enabled: $0))) }
                         )) {
-                            Label(group.title, systemImage: group.systemImage)
+                            Label {
+                                Text(group.title)
+                            } icon: {
+                                Image(systemName: group.systemImage)
+                                    .foregroundStyle(Color.secondary)
+                            }
                         }
                     }
                 } label: {

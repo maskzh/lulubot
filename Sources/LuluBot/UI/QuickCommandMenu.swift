@@ -59,19 +59,6 @@ struct QuickCommandMenuPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-            // 独立窗口：第一行是窗口材质切换（选择后菜单保持打开，便于对比效果）
-            if isStandalone {
-                WindowMaterialPicker(selection: Binding(
-                    get: { state.windowMaterial(for: target.id) },
-                    set: { state.setWindowMaterial($0, for: target.id) }
-                ))
-                .fixedSize()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, DS.Spacing.xs)
-                Divider()
-                    .padding(.vertical, DS.Spacing.xs)
-                    .padding(.horizontal, DS.Spacing.sm)
-            }
             ForEach(Array(allEntries.enumerated()), id: \.element.id) { index, entry in
                 if case .delete = entry {
                     Divider()

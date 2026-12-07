@@ -17,8 +17,6 @@ final class AppState {
     private static let selectedBotIdDefaultsKey = "LuluBotSelectedBotId"
     /// 已置顶的独立 Bot 窗口集合（仅作用于独立窗口，通过 UserDefaults 跨重启持久化）
     private static let pinnedBotIdsDefaultsKey = "LuluBotPinnedBotIds"
-    /// 各 Bot 独立窗口的窗口材质（botId → WindowMaterial.rawValue，通过 UserDefaults 跨重启持久化）
-    private static let windowMaterialsDefaultsKey = "LuluBotWindowMaterials"
 
     /// 到 lulubot-server 的连接与引擎状态镜像（与 iOS 共用）
     let session: EngineSession
@@ -103,7 +101,6 @@ final class AppState {
     var shortcutsToggleRevision: Int = 0
     var shortcutsToggleByBot: [String: Int] = [:]
     var pinnedBotIds: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "LuluBotPinnedBotIds") ?? [])
-    private var windowMaterials: [String: String] = UserDefaults.standard.dictionary(forKey: "LuluBotWindowMaterials") as? [String: String] ?? [:]
 
     // MARK: - 快捷键与窗口状态
 
@@ -155,15 +152,6 @@ final class AppState {
             pinnedBotIds.remove(botId)
         }
         UserDefaults.standard.set(Array(pinnedBotIds).sorted(), forKey: Self.pinnedBotIdsDefaultsKey)
-    }
-
-    func windowMaterial(for botId: String) -> WindowMaterial {
-        windowMaterials[botId].flatMap(WindowMaterial.init(rawValue:)) ?? .solid
-    }
-
-    func setWindowMaterial(_ material: WindowMaterial, for botId: String) {
-        windowMaterials[botId] = material == .solid ? nil : material.rawValue
-        UserDefaults.standard.set(windowMaterials, forKey: Self.windowMaterialsDefaultsKey)
     }
 
     // MARK: - 派生状态查询

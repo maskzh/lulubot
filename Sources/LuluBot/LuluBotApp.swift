@@ -768,9 +768,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             allowsFullScreenSpace: true
         )
         panel.isPinned = appState.pinnedBotIds.contains(botId)
-        // 窗口本身透明，底色交给 SwiftUI 按窗口材质绘制（玻璃、磨砂需要透出桌面）
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
         panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
         return panel
     }

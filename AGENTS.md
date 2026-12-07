@@ -64,7 +64,7 @@
    - Lulu 形象（像素风侧脸小鹿：鹿角、耳朵、大眼、腮红、脖子，看向右；26×28 像素网格，逐格硬边绘制、不做插值与抗锯齿）唯一图形定义在 `FawnFacePainter.swift`，App 内 Lulu 角色头像（`LuluAvatar`，`Bot.luluAvatar` 标识，与其他 Bot 同尺寸的浅品牌色 `subtleTintFill` 圆底，焦糖鹿脖子底边落在圆底下沿；整只按底边略缩，鹿角不伸出头像位也不被裁，玻璃控件、群头像、位图里都同一画法）、应用图标（焦糖底白鹿配奶白斑点）与菜单栏模板图标（`MenuBarIcon`，@2x 一格一像素、@1x 手工简化，眼睛镂空）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
 2. **Liquid Glass 控件隔离规范**
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
-   - Bot 独立窗口支持「窗口材质」（`WindowMaterial`：不透明 / 玻璃 / 磨砂，「更多」菜单切换，按 Bot 存 UserDefaults）：独立窗口本身透明，底色统一由 `WindowMaterialBackground` 绘制；独立窗口内不要再铺 `.windowBackground` 等不透明底色。主窗口与独立窗口的聊天区上下边缘都只用系统滚动边缘效果（`scrollEdgeEffectStyle(.soft)`；顶栏与输入框都用 `safeAreaBar` 挂载，系统才会在其下加效果），不要再自绘渐隐。
+   - 主窗口与独立窗口统一使用系统不透明窗口底色（`.windowBackground`），聊天区上下边缘都只用系统滚动边缘效果（`scrollEdgeEffectStyle(.soft)`；顶栏与输入框都用 `safeAreaBar` 挂载，系统才会在其下加效果），不要再自绘渐隐。
    - 需要伸出玻璃控件、叠在玻璃之上的装饰必须画在 `GlassEffectContainer` **之外**：容器内的内容会被合成进玻璃而被盖住，按下时还会被裁切。离屏截图画不出玻璃，这类效果必须真机验收。
    - 输入胶囊 `field` 使用交互玻璃 `.glassEffect(.regular.interactive(), in: ...)`：点击有按下放大反馈（同「信息」App 输入框），已真机验收悬停、聚焦均无玻璃折射色漂移。
    - 单行输入胶囊高度固定 `WindowLayout.controlHeight`（`36pt`），圆角 `DS.Radius.bubble`（`18pt`），内部发送按钮 `26pt`、上下右边距 `5pt`（`13 + 5 = 18` 严格同心）；`NSTextView.textContainerInset = .zero` 并动态计算垂直内边距确保单行严格垂直居中。

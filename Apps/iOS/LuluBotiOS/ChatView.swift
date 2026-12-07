@@ -82,11 +82,15 @@ struct ChatView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                // 群聊没有终端会话，只给单聊
+                // 群聊没有对应操作，只给单聊
                 if let bot = target.bot {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Button(L("用 Rex 打开", "Open in Rex"), systemImage: "apple.terminal.on.rectangle") { session.openInRex(bot) }
+                            Button(L("开启新话题", "New Topic"), systemImage: "plus.bubble") { session.perform(.resetBotContext(bot)) }
+                            if !bot.isLead {
+                                Button(L("设为 Lead", "Set as Lead"), systemImage: "star") { session.perform(.makeLead(bot)) }
+                            }
                         } label: {
                             Label(L("更多", "More"), systemImage: "ellipsis")
                         }
@@ -455,7 +459,10 @@ private struct ChatHeaderContent: View {
                 bot: bot,
                 status: mirror.status(of: bot),
                 agentName: mirror.agent(for: bot)?.name,
-                activeSubagentCount: mirror.subagents(for: bot).count
+                activeSubagentCount: mirror.subagents(for: bot).count,
+                enabledScheduleCount: mirror.enabledScheduleCount(for: bot),
+                scheduleAlertLevel: mirror.scheduleAlertLevel(for: bot),
+                scheduleAlertSummary: mirror.scheduleAlertSummary(for: bot)
             )
         case .group(let group):
             GroupSessionHeader(group: group, members: mirror.members(of: group), busyCount: mirror.busyMembers(of: group).count)

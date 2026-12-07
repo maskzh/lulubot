@@ -153,3 +153,63 @@ struct LatestUserMessageTests {
         #expect(mirror.latestUserMessageIds == ["a": "mine-new", "b": "b-mine"])
     }
 }
+
+@Suite("顶栏定时任务角标汇总（Mac 与 iOS 共用）")
+@MainActor
+struct EngineMirrorScheduleBadgeTests {
+    private func bot(_ id: String) -> Bot {
+        Bot(id: id, name: "Bot-\(id)", agentId: "claude", workspacePath: "/tmp/\(id)", herdrSessionName: "bot-\(id)")
+    }
+
+    private func schedule(
+        _ id: String,
+        botId: String,
+        enabled: Bool = true,
+        lastStatus: ScheduleRunStatus? = nil
+    ) -> BotSchedule {
+        BotSchedule(
+            id: id,
+            botId: botId,
+            name: id,
+            kind: .cron(expression: "0 9 * * *"),
+            prompt: "hi",
+            enabled: enabled,
+            lastStatus: lastStatus
+        )
+    }
+
+    @Test("仅统计当前 Bot 已启用的定时任务，并按失败任务 / blocked / error 汇总告警级别与文案")
+    func summarizesSchedulesAndAlerts() {
+        let a = bot("a")
+        let b = bot("b")
+        let mirror = EngineMirror()
+
+        mirror.apply(.schedules([
+            schedule("s1", botId: "a", enabled: true),
+            schedule("s2", botId: "a", enabled: false),
+            schedule("s3", botId: "b", enabled: true, lastStatus: .failed(message: "boom"))
+        ]))
+        #expect(mirror.enabledScheduleCount(for: a) == 1)
+        #expect(mirror.scheduleAlertLevel(for: a) == nil)
+        #expect(mirror.scheduleAlertSummary(for: a) == nil)
+
+        // 存在失败定时任务时为 warning
+        #expect(mirror.enabledScheduleCount(for: b) == 1)
+        #expect(mirror.scheduleAlertLevel(for: b) == .warning)
+        #expect(mirror.scheduleAlertSummary(for: b) != nil)
+
+        // 后台定时会话 blocked 为 warning
+        mirror.apply(.scheduleSessionStatuses([
+            "a": BotRuntimeStatus(state: .blocked, message: "waiting")
+        ]))
+        #expect(mirror.scheduleAlertLevel(for: a) == .warning)
+        #expect(mirror.scheduleAlertSummary(for: a) != nil)
+
+        // 后台定时会话上报错误为 error（优先级最高）
+        mirror.apply(.scheduleSessionStatuses([
+            "a": BotRuntimeStatus(state: .idle, errorMessage: "rate limit")
+        ]))
+        #expect(mirror.scheduleAlertLevel(for: a) == .error)
+        #expect(mirror.scheduleAlertSummary(for: a) != nil)
+    }
+}

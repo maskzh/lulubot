@@ -1,15 +1,8 @@
+import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
 // 对话页的外框组件：顶部 Bot 胶囊、用户气泡外观、输入框发送 / 停止按钮（Mac 与 iOS 共用）
-
-/// 定时任务与后台定时会话的聚合告警级别（用于顶栏胶囊警示着色）
-public enum ScheduleAlertLevel: Equatable {
-    /// 存在失败的定时任务或后台定时会话等待确认
-    case warning
-    /// 后台定时会话上报异常错误
-    case error
-}
 
 /// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 已启用定时任务 / 活跃子 Agent 计数
 public struct BotSessionHeader: View {

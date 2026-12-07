@@ -1,6 +1,6 @@
 import Foundation
+import LuluBotClient
 import LuluBotCore
-import LuluBotDesign
 
 // MARK: - 原生托管定时任务调度与管理
 
@@ -10,11 +10,9 @@ extension AppState {
         session.mirror.schedules(for: bot)
     }
 
-    /// 指定 Bot 当前已启用的定时任务数（驱动头像与顶栏角标）
+    /// 指定 Bot 当前已启用的定时任务数（驱动顶栏角标，逻辑与 iOS 共用）
     func enabledScheduleCount(for bot: Bot) -> Int {
-        schedules.reduce(0) { count, item in
-            count + (item.botId == bot.id && item.enabled ? 1 : 0)
-        }
+        session.mirror.enabledScheduleCount(for: bot)
     }
 
     /// 指定 Bot 定时任务独立后台会话（`-sched`）的当前运行态
@@ -22,40 +20,14 @@ extension AppState {
         scheduleSessionStatuses[bot.id]
     }
 
-    /// 聚合判断该 Bot 的定时任务或 `-sched` 会话是否存在需要感知的异常
+    /// 聚合判断该 Bot 的定时任务或 `-sched` 会话是否存在需要感知的异常（逻辑与 iOS 共用）
     func scheduleAlertLevel(for bot: Bot) -> ScheduleAlertLevel? {
-        let sessionStatus = scheduleSessionStatuses[bot.id]
-        if ScheduleAlertTracker.normalizedErrorMessage(from: sessionStatus) != nil {
-            return .error
-        }
-        if sessionStatus?.state == .blocked {
-            return .warning
-        }
-        let hasFailedSchedule = schedules.contains { item in
-            guard item.botId == bot.id else { return false }
-            if case .failed = item.lastStatus { return true }
-            return false
-        }
-        return hasFailedSchedule ? .warning : nil
+        session.mirror.scheduleAlertLevel(for: bot)
     }
 
-    /// 顶栏胶囊 Tooltip 中展示的定时任务异常补充提示
+    /// 顶栏胶囊 Tooltip 中展示的定时任务异常补充提示（逻辑与 iOS 共用）
     func scheduleAlertSummary(for bot: Bot) -> String? {
-        var parts: [String] = []
-        let sessionStatus = scheduleSessionStatuses[bot.id]
-        if sessionStatus?.state == .blocked {
-            parts.append(L("后台定时会话等待确认", "Schedule session needs input"))
-        } else if ScheduleAlertTracker.normalizedErrorMessage(from: sessionStatus) != nil {
-            parts.append(L("后台定时会话异常", "Schedule session error"))
-        }
-        let failedCount = schedules.reduce(0) { count, item in
-            guard item.botId == bot.id, case .failed = item.lastStatus else { return count }
-            return count + 1
-        }
-        if failedCount > 0 {
-            parts.append(L("\(failedCount) 个定时任务触发失败", "\(failedCount) scheduled task(s) failed"))
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        session.mirror.scheduleAlertSummary(for: bot)
     }
 
     /// 在系统终端中 attach 到该 Bot 的 `-sched` 后台定时会话（用于排查 blocked / error）

@@ -273,7 +273,7 @@ struct BotStandaloneView: View {
             onShowPermissions: onShowPermissions,
             onRegionScreenshot: onRegionScreenshot
         )
-        .background(WindowMaterialBackground(material: state.windowMaterial(for: botId)))
+        .background(.windowBackground)
     }
 }
 

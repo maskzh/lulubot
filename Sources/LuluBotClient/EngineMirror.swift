@@ -342,10 +342,61 @@ extension EngineMirror {
     }
 }
 
+/// 定时任务与后台定时会话的聚合告警级别（Mac 与 iOS 顶栏胶囊共用）
+public enum ScheduleAlertLevel: Equatable, Sendable {
+    /// 存在失败的定时任务或后台定时会话等待确认
+    case warning
+    /// 后台定时会话上报异常错误
+    case error
+}
+
 extension EngineMirror {
     /// 该 Bot 的全部定时任务
     public func schedules(for bot: Bot) -> [BotSchedule] {
         schedules.filter { $0.botId == bot.id }
+    }
+
+    /// 指定 Bot 当前已启用的定时任务数（驱动两端顶栏角标）
+    public func enabledScheduleCount(for bot: Bot) -> Int {
+        schedules.reduce(0) { count, item in
+            count + (item.botId == bot.id && item.enabled ? 1 : 0)
+        }
+    }
+
+    /// 聚合判断该 Bot 的定时任务或 `-sched` 后台会话是否存在需要感知的异常
+    public func scheduleAlertLevel(for bot: Bot) -> ScheduleAlertLevel? {
+        let sessionStatus = scheduleSessionStatuses[bot.id]
+        if ScheduleAlertTracker.normalizedErrorMessage(from: sessionStatus) != nil {
+            return .error
+        }
+        if sessionStatus?.state == .blocked {
+            return .warning
+        }
+        let hasFailedSchedule = schedules.contains { item in
+            guard item.botId == bot.id else { return false }
+            if case .failed = item.lastStatus { return true }
+            return false
+        }
+        return hasFailedSchedule ? .warning : nil
+    }
+
+    /// 顶栏胶囊辅助说明中展示的定时任务异常补充提示
+    public func scheduleAlertSummary(for bot: Bot) -> String? {
+        var parts: [String] = []
+        let sessionStatus = scheduleSessionStatuses[bot.id]
+        if sessionStatus?.state == .blocked {
+            parts.append(L("后台定时会话等待确认", "Schedule session needs input"))
+        } else if ScheduleAlertTracker.normalizedErrorMessage(from: sessionStatus) != nil {
+            parts.append(L("后台定时会话异常", "Schedule session error"))
+        }
+        let failedCount = schedules.reduce(0) { count, item in
+            guard item.botId == bot.id, case .failed = item.lastStatus else { return count }
+            return count + 1
+        }
+        if failedCount > 0 {
+            parts.append(L("\(failedCount) 个定时任务触发失败", "\(failedCount) scheduled task(s) failed"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// 切换 Agent 会结束现有会话（已有对话或会话在线），需先让用户确认
