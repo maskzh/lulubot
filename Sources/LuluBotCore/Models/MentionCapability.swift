@@ -198,8 +198,8 @@ public enum MentionParser {
     ) -> [MentionItem] {
         var items: [MentionItem] = []
 
-        if settings.enableAppleServices {
-            items.append(contentsOf: [
+        if settings.enableReminders {
+            items.append(
                 MentionItem(
                     id: "cap-reminders",
                     category: .tool,
@@ -209,7 +209,11 @@ public enum MentionParser {
                     keywords: ["reminders", "todo", "tx", "db", "待办", "提醒", "提醒事项"],
                     referenceName: "reminders",
                     agentHint: "使用 Apple 提醒事项工具（reminders_list / reminders_create / reminders_complete）"
-                ),
+                )
+            )
+        }
+        if settings.enableCalendar {
+            items.append(
                 MentionItem(
                     id: "cap-calendar",
                     category: .tool,
@@ -219,7 +223,11 @@ public enum MentionParser {
                     keywords: ["calendar", "schedule", "event", "rl", "rc", "日程", "会议", "日历"],
                     referenceName: "calendar",
                     agentHint: "使用 Apple 日历工具（calendar_list_events / calendar_create_event）"
-                ),
+                )
+            )
+        }
+        if settings.enableNotes {
+            items.append(
                 MentionItem(
                     id: "cap-notes",
                     category: .tool,
@@ -229,7 +237,11 @@ public enum MentionParser {
                     keywords: ["notes", "note", "bwl", "笔记", "备忘录"],
                     referenceName: "notes",
                     agentHint: "使用 Apple 备忘录工具（notes_search / notes_create）"
-                ),
+                )
+            )
+        }
+        if settings.enableShortcuts {
+            items.append(
                 MentionItem(
                     id: "cap-shortcuts",
                     category: .tool,
@@ -240,7 +252,7 @@ public enum MentionParser {
                     referenceName: "shortcuts",
                     agentHint: "使用 Apple 快捷指令工具（shortcuts_list / shortcuts_run）"
                 )
-            ])
+            )
         }
         items.append(
             MentionItem(

@@ -204,9 +204,33 @@ struct SettingsView: View {
 
             Section {
                 onDemandCapabilityToggle(
-                    L("Apple 服务", "Apple Services"),
-                    subtitle: L("提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接", "Reminders, Calendar, Notes, Shortcuts, clipboard, and opening apps or links"),
-                    keyPath: \.enableAppleServices
+                    L("提醒事项", "Reminders"),
+                    subtitle: f.reminders.isAvailable
+                        ? L("查看、新建与完成提醒事项", "View, create, and complete reminders")
+                        : L("首次使用时将请求「提醒事项」权限", "Requests Reminders permission on first use"),
+                    keyPath: \.enableReminders
+                )
+                onDemandCapabilityToggle(
+                    L("日历", "Calendar"),
+                    subtitle: f.calendar.isAvailable
+                        ? L("查询与创建日程安排", "Query and create calendar events")
+                        : L("首次使用时将请求「日历」权限", "Requests Calendar permission on first use"),
+                    keyPath: \.enableCalendar
+                )
+                onDemandCapabilityToggle(
+                    L("备忘录", "Notes"),
+                    subtitle: L("搜索与新建备忘录", "Search and create Apple Notes"),
+                    keyPath: \.enableNotes
+                )
+                onDemandCapabilityToggle(
+                    L("快捷指令", "Shortcuts"),
+                    subtitle: L("列出并运行本机快捷指令", "List and run local Apple Shortcuts"),
+                    keyPath: \.enableShortcuts
+                )
+                onDemandCapabilityToggle(
+                    L("系统控制", "System Control"),
+                    subtitle: L("剪贴板读写与打开应用或链接", "Read/write clipboard and open apps or links"),
+                    keyPath: \.enableSystemControl
                 )
             } header: {
                 Text(L("Apple 与系统工具", "Apple & System Tools"))

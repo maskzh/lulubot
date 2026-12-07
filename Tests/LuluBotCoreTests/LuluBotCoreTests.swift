@@ -145,17 +145,27 @@ struct LuluBotCoreTests {
         let decoded = try JSONDecoder().decode(FeatureSettings.self, from: legacyJSON)
         #expect(decoded.enableSelectionCapture == true)
         #expect(decoded.enableScreenshot == false)
-        #expect(decoded.enableAppleServices == true)
+        #expect(decoded.enableReminders == true)
+        #expect(decoded.enableCalendar == true)
+        #expect(decoded.enableNotes == true)
+        #expect(decoded.enableShortcuts == true)
+        #expect(decoded.enableSystemControl == true)
         #expect(decoded.quickEntryHotKey == nil)
 
         var settings = FeatureSettings()
         let missingAll = FeaturePrerequisites(
             hasAccessibilityPermission: false,
-            hasScreenRecordingPermission: false
+            hasScreenRecordingPermission: false,
+            hasRemindersPermission: false,
+            hasCalendarsPermission: false
         )
         let gatedOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: missingAll)
         #expect(!gatedOff.selectionCapture.isActive)
         #expect(!gatedOff.screenshot.isActive)
+        #expect(!gatedOff.reminders.isAvailable && !gatedOff.reminders.isActive)
+        #expect(gatedOff.reminders.blockingPermission == .reminders)
+        #expect(!gatedOff.calendar.isAvailable && !gatedOff.calendar.isActive)
+        #expect(gatedOff.calendar.blockingPermission == .calendars)
         #expect(gatedOff.missingPermissions == [.accessibility, .screenRecording])
 
         settings.enableScreenshot = false
@@ -164,16 +174,28 @@ struct LuluBotCoreTests {
 
         let readyAll = FeaturePrerequisites(
             hasAccessibilityPermission: true,
-            hasScreenRecordingPermission: true
+            hasScreenRecordingPermission: true,
+            hasRemindersPermission: true,
+            hasCalendarsPermission: true
         )
         let gatedReady = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
         #expect(gatedReady.selectionCapture.isActive)
         #expect(gatedReady.screenshot.isAvailable && !gatedReady.screenshot.isActive)
-        #expect(gatedReady.appleServices.isAvailable && gatedReady.appleServices.isActive)
+        #expect(gatedReady.reminders.isAvailable && gatedReady.reminders.isActive)
+        #expect(gatedReady.calendar.isAvailable && gatedReady.calendar.isActive)
+        #expect(gatedReady.notes.isAvailable && gatedReady.notes.isActive)
+        #expect(gatedReady.shortcuts.isAvailable && gatedReady.shortcuts.isActive)
+        #expect(gatedReady.systemControl.isAvailable && gatedReady.systemControl.isActive)
 
-        settings.enableAppleServices = false
-        let appleOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
-        #expect(appleOff.appleServices.isAvailable && !appleOff.appleServices.isActive)
+        settings.enableReminders = false
+        settings.enableNotes = false
+        settings.enableSystemControl = false
+        let splitOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
+        #expect(splitOff.reminders.isAvailable && !splitOff.reminders.isActive)
+        #expect(splitOff.calendar.isAvailable && splitOff.calendar.isActive)
+        #expect(splitOff.notes.isAvailable && !splitOff.notes.isActive)
+        #expect(splitOff.shortcuts.isAvailable && splitOff.shortcuts.isActive)
+        #expect(splitOff.systemControl.isAvailable && !splitOff.systemControl.isActive)
     }
 
     @Test("MentionParser 解析 @ 查询并按能力、技能、Bot 组织候选（过滤内部技能）")
@@ -209,20 +231,21 @@ struct LuluBotCoreTests {
         )
         #expect(extracted.map(\.referenceName) == ["memory", "calendar", "Writer"])
 
-        // 关闭 Apple 服务整体开关后，提醒事项/日历/备忘录/快捷指令 4 项统一隐藏，记忆仍保留
-        var appleDisabled = FeatureSettings()
-        appleDisabled.enableAppleServices = false
+        // 单独关闭部分 Apple 能力开关后，仅隐藏对应项，其余能力与记忆保留
+        var partialDisabled = FeatureSettings()
+        partialDisabled.enableReminders = false
+        partialDisabled.enableNotes = false
         let disabledCatalog = MentionParser.buildCatalog(
-            settings: appleDisabled,
+            settings: partialDisabled,
             skills: ["lulubot-inbox", "rex"],
             extraTools: ["linear"],
             bots: [("Writer", "润色稿件")]
         )
         let disabledRefs = Set(disabledCatalog.map(\.referenceName))
         #expect(!disabledRefs.contains("reminders"))
-        #expect(!disabledRefs.contains("calendar"))
+        #expect(disabledRefs.contains("calendar"))
         #expect(!disabledRefs.contains("notes"))
-        #expect(!disabledRefs.contains("shortcuts"))
+        #expect(disabledRefs.contains("shortcuts"))
         #expect(disabledRefs.contains("memory"))
     }
 

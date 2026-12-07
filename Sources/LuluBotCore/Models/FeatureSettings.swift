@@ -114,8 +114,16 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var enableClipboardFallback: Bool
     public var enableScreenshot: Bool
     public var enableAttachments: Bool
-    /// Apple 服务整体开关（提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接）
-    public var enableAppleServices: Bool
+    /// Apple 提醒事项（EventKit）
+    public var enableReminders: Bool
+    /// Apple 日历（EventKit）
+    public var enableCalendar: Bool
+    /// Apple 备忘录（Notes）
+    public var enableNotes: Bool
+    /// Apple 快捷指令（Shortcuts）
+    public var enableShortcuts: Bool
+    /// macOS 剪贴板读写与打开应用/文件
+    public var enableSystemControl: Bool
     /// 唤起对话浮窗的全局快捷键；为空且未禁用时使用默认 ⌥Space
     public var quickEntryHotKey: HotKeyCombo?
     /// 为 true 时显式取消主窗口全局快捷键（允许用户清空不绑定）
@@ -135,7 +143,11 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableClipboardFallback: Bool = true,
         enableScreenshot: Bool = true,
         enableAttachments: Bool = true,
-        enableAppleServices: Bool = true,
+        enableReminders: Bool = true,
+        enableCalendar: Bool = true,
+        enableNotes: Bool = true,
+        enableShortcuts: Bool = true,
+        enableSystemControl: Bool = true,
         quickEntryHotKey: HotKeyCombo? = nil,
         disableQuickEntryHotKey: Bool = false,
         language: AppLanguage = .system,
@@ -148,7 +160,11 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.enableClipboardFallback = enableClipboardFallback
         self.enableScreenshot = enableScreenshot
         self.enableAttachments = enableAttachments
-        self.enableAppleServices = enableAppleServices
+        self.enableReminders = enableReminders
+        self.enableCalendar = enableCalendar
+        self.enableNotes = enableNotes
+        self.enableShortcuts = enableShortcuts
+        self.enableSystemControl = enableSystemControl
         self.quickEntryHotKey = quickEntryHotKey
         self.disableQuickEntryHotKey = disableQuickEntryHotKey
         self.language = language
@@ -164,7 +180,11 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableClipboardFallback = try c.decodeIfPresent(Bool.self, forKey: .enableClipboardFallback) ?? true
         enableScreenshot = try c.decodeIfPresent(Bool.self, forKey: .enableScreenshot) ?? true
         enableAttachments = try c.decodeIfPresent(Bool.self, forKey: .enableAttachments) ?? true
-        enableAppleServices = try c.decodeIfPresent(Bool.self, forKey: .enableAppleServices) ?? true
+        enableReminders = try c.decodeIfPresent(Bool.self, forKey: .enableReminders) ?? true
+        enableCalendar = try c.decodeIfPresent(Bool.self, forKey: .enableCalendar) ?? true
+        enableNotes = try c.decodeIfPresent(Bool.self, forKey: .enableNotes) ?? true
+        enableShortcuts = try c.decodeIfPresent(Bool.self, forKey: .enableShortcuts) ?? true
+        enableSystemControl = try c.decodeIfPresent(Bool.self, forKey: .enableSystemControl) ?? true
         quickEntryHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .quickEntryHotKey)
         disableQuickEntryHotKey = try c.decodeIfPresent(Bool.self, forKey: .disableQuickEntryHotKey) ?? false
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
@@ -276,7 +296,11 @@ public struct EffectiveFeatures: Equatable, Sendable {
     public let clipboardFallback: FeatureStatus
     public let screenshot: FeatureStatus
     public let attachments: FeatureStatus
-    public let appleServices: FeatureStatus
+    public let reminders: FeatureStatus
+    public let calendar: FeatureStatus
+    public let notes: FeatureStatus
+    public let shortcuts: FeatureStatus
+    public let systemControl: FeatureStatus
 
     public static func evaluate(
         settings: FeatureSettings,
@@ -296,6 +320,8 @@ public struct EffectiveFeatures: Equatable, Sendable {
 
         let axReason = L("未授予「辅助功能」权限", "Accessibility permission not granted")
         let screenReason = L("未授予「屏幕录制」权限", "Screen Recording permission not granted")
+        let remindersReason = L("未授予「提醒事项」权限（首次使用时可按需授权）", "Reminders permission not granted (requested on first use)")
+        let calendarReason = L("未授予「日历」权限（首次使用时可按需授权）", "Calendar permission not granted (requested on first use)")
 
         return EffectiveFeatures(
             selectionCapture: gate(settings.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
@@ -303,7 +329,11 @@ public struct EffectiveFeatures: Equatable, Sendable {
             clipboardFallback: gate(settings.enableSelectionCapture && settings.enableClipboardFallback, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             screenshot: gate(settings.enableScreenshot, ready: prerequisites.hasScreenRecordingPermission, reason: screenReason, permission: .screenRecording),
             attachments: FeatureStatus(isAvailable: true, isActive: settings.enableAttachments),
-            appleServices: FeatureStatus(isAvailable: true, isActive: settings.enableAppleServices)
+            reminders: gate(settings.enableReminders, ready: prerequisites.hasRemindersPermission, reason: remindersReason, permission: .reminders),
+            calendar: gate(settings.enableCalendar, ready: prerequisites.hasCalendarsPermission, reason: calendarReason, permission: .calendars),
+            notes: FeatureStatus(isAvailable: true, isActive: settings.enableNotes),
+            shortcuts: FeatureStatus(isAvailable: true, isActive: settings.enableShortcuts),
+            systemControl: FeatureStatus(isAvailable: true, isActive: settings.enableSystemControl)
         )
     }
 
