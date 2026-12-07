@@ -69,8 +69,8 @@ public final class EngineClient {
     private var isPaused = false
     /// 主动重连的宽限期截止时间：之前连不上不报断开（网络、tailnet 刚恢复），过了仍连不上才报
     private var quietReconnectDeadline: ContinuousClock.Instant?
-    /// 主动重连后不报断开的宽限期（覆盖网络刚恢复时的前几次重连）
-    public static let quietReconnectGrace: Duration = .seconds(3)
+    /// 主动重连后不报断开的宽限期（覆盖后台唤醒与网络刚恢复时的前几次重连）
+    public static let quietReconnectGrace: Duration = .seconds(5)
     /// 等待首次握手完成的调用方
     private var readyWaiters: [Int: CheckedContinuation<Bool, Never>] = [:]
     private var nextWaiterId = 0
@@ -164,12 +164,23 @@ public final class EngineClient {
     public func stop() {
         isStopped = true
         generation += 1
-        connection?.close()
+        if let stale = connection {
+            connection = nil
+            stale.close()
+        }
+        isReady = false
+        awaitingHello = false
+        failSentRequests()
+        outbox.removeAll()
+        let waiters = readyWaiters.values
+        readyWaiters.removeAll()
+        for waiter in waiters { waiter.resume(returning: false) }
     }
 
     /// 发请求并等待应答；server 返回失败时抛出
     @discardableResult
     public func request(_ request: EngineRequest) async throws -> EngineReply {
+        guard !isStopped else { throw ClientError.disconnected }
         nextId += 1
         let frame = ClientFrame(id: nextId, request: request)
         let reply = try await withCheckedThrowingContinuation { continuation in
@@ -286,7 +297,8 @@ public final class EngineClient {
                 replaceServer()
                 return
             }
-            Task { await self.finishHandshake() }
+            let current = generation
+            Task { await self.finishHandshake(generation: current) }
         case .reply(0, .failure(let message)):
             awaitingHello = false
             NSLog("lulubot-server 拒绝连接：%@", message)
@@ -322,17 +334,21 @@ public final class EngineClient {
         }
     }
 
-    private func finishHandshake() async {
+    private func finishHandshake(generation current: Int) async {
+        guard current == generation, !isStopped else { return }
         var resumed = false
         if kind.subscribes {
             // 先补发，补不上再拉快照
             if let cursor, case .ok = await sendDirect(.resume(cursor)) { resumed = true }
+            guard current == generation, !isStopped else { return }
             if !resumed {
                 guard case .snapshot(let snapshot, let cursor) = await sendDirect(.snapshot) else { return }
+                guard current == generation, !isStopped else { return }
                 self.cursor = cursor
                 onSnapshot?(snapshot)
             }
         }
+        guard current == generation, !isStopped else { return }
         isReady = true
         quietReconnectDeadline = nil
         if let started = connectStartedAt {

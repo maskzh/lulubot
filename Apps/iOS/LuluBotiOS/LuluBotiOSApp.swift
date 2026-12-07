@@ -7,14 +7,6 @@ import UIKit
 struct LuluBotiOSApp: App {
     @State private var state = MobileState()
     @Environment(\.scenePhase) private var scenePhase
-    /// 是否进过后台（回到前台时据此重连）
-    @State private var wasInBackground = false
-    /// 是否已完成首次冷启动激活（避免冷启动首帧 .inactive → .active 误中断初始连接）
-    @State private var hasBecomeActiveOnce = false
-    /// 进入非活跃态的时间（覆盖锁屏、App 切换器未触发 .background 就恢复的场景）
-    @State private var inactiveSince: ContinuousClock.Instant?
-    /// 非活跃态超过该时长回到前台时也触发连接校验与同步
-    private static let inactiveReconnectThreshold: Duration = .seconds(2)
 
     init() {
         RemoteMedia.register()
@@ -31,31 +23,17 @@ struct LuluBotiOSApp: App {
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-                    wasInBackground = false
-                    inactiveSince = nil
-                    state.handleForegroundResume()
+                    state.handleWillEnterForeground()
                 }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
-                wasInBackground = true
-                inactiveSince = nil
                 state.handleDidEnterBackground()
             case .inactive:
-                if inactiveSince == nil { inactiveSince = .now }
+                state.handleDidBecomeInactive()
             case .active:
-                let shouldResume = hasBecomeActiveOnce && (
-                    wasInBackground
-                    || state.session?.remoteConnected != true
-                    || inactiveSince.map { ContinuousClock.now - $0 >= Self.inactiveReconnectThreshold } == true
-                )
-                hasBecomeActiveOnce = true
-                wasInBackground = false
-                inactiveSince = nil
-                if shouldResume {
-                    state.handleForegroundResume()
-                }
+                state.handleDidBecomeActive()
             @unknown default:
                 break
             }

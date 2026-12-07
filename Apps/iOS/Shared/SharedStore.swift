@@ -25,8 +25,6 @@ enum PendingShareConfig {
     static let shareHost = "share"
     /// 单附件写入共享钥匙串的最大字节数（2 MB，兼顾截图与钥匙串上限）
     static let maxAttachmentBytes = 2 * 1024 * 1024
-    /// 超限图片转 JPEG 压缩的品质
-    static let imageCompressionQuality: CGFloat = 0.75
 
     /// 构造拉起主 App 并跳到目标会话的深链
     static func openURL(for conversationId: String) -> URL? {

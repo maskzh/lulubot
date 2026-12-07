@@ -3,9 +3,11 @@ package node
 import (
 	"bufio"
 	"context"
+	"io"
 	"net"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // 回环转发口：连进来的数据经 dial 到达目标，目标的回复原样送回
@@ -79,4 +81,48 @@ func TestLoopbackProxiesResetOpensFreshPort(t *testing.T) {
 		t.Fatalf("新转发口连不上：%v", err)
 	}
 	conn.Close()
+}
+
+// 转发口 dial 携带超时：默认 ServeLoopback 传入带截止时间的 context，卡死时按超时取消并关闭客户端连接
+func TestServeLoopbackDialTimeoutClosesStuckConnection(t *testing.T) {
+	dialTimeout := 60 * time.Millisecond
+	dialDone := make(chan error, 1)
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("dial context 必须设置截止时间")
+		}
+		<-ctx.Done()
+		dialDone <- ctx.Err()
+		return nil, ctx.Err()
+	}
+	ln, err := serveLoopbackWithTimeout(dial, "127.0.0.1:443", false, dialTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	start := time.Now()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	// dial 超时后转发口会主动关闭客户端连接，Read 应尽快返回 EOF
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 1)
+	if _, err := conn.Read(buf); err != io.EOF {
+		t.Fatalf("期望超时后客户端连接被关闭（EOF），实际：%v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("超时关闭耗时过长：%v", elapsed)
+	}
+	select {
+	case err := <-dialDone:
+		if err != context.DeadlineExceeded {
+			t.Fatalf("期望 DeadlineExceeded，实际：%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("dial 未按超时取消")
+	}
 }

@@ -106,16 +106,24 @@ extension View {
     }
 }
 
-/// 输入框右侧的发送 / 停止按钮：有内容时为品牌色发送，无内容且有进行中任务时为玻璃停止，否则为灰色不可用
+/// 输入框右侧的发送 / 停止按钮：发送上传中显示克制加载指示，有内容时为品牌色发送，无内容且有进行中任务时为玻璃停止，否则为灰色不可用
 public struct ComposerSendButton: View {
     let canSubmit: Bool
     let canStop: Bool
+    let isSending: Bool
     let onSubmit: () -> Void
     let onStop: () -> Void
 
-    public init(canSubmit: Bool, canStop: Bool, onSubmit: @escaping () -> Void, onStop: @escaping () -> Void) {
+    public init(
+        canSubmit: Bool,
+        canStop: Bool,
+        isSending: Bool = false,
+        onSubmit: @escaping () -> Void,
+        onStop: @escaping () -> Void
+    ) {
         self.canSubmit = canSubmit
         self.canStop = canStop
+        self.isSending = isSending
         self.onSubmit = onSubmit
         self.onStop = onStop
     }
@@ -127,7 +135,14 @@ public struct ComposerSendButton: View {
 
     public var body: some View {
         let size = DS.Control.composerButtonSize
-        if !canSubmit, canStop {
+        if isSending {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: size, height: size)
+                .background(.primary.opacity(Self.disabledFillOpacity), in: Circle())
+                .accessibilityLabel(L("正在发送", "Sending"))
+                .help(L("正在发送", "Sending"))
+        } else if !canSubmit, canStop {
             Button(action: onStop) {
                 Image(systemName: "stop.fill")
                     .font(.caption2.weight(.bold))

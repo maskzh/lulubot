@@ -285,7 +285,8 @@ struct ChatComposerView: View {
     }
 
     private var sendOrStopButton: some View {
-        ComposerSendButton(canSubmit: canSubmit, canStop: pendingTask != nil, onSubmit: submit) {
+        let isSending = target.map { state.session.sendingConversationIds.contains($0.id) } ?? false
+        return ComposerSendButton(canSubmit: canSubmit, canStop: pendingTask != nil, isSending: isSending, onSubmit: submit) {
             guard let pendingTask else { return }
             if let group = target?.group { state.stopConversation(group.id) } else { state.cancelTask(pendingTask) }
         }

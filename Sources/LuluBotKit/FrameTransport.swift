@@ -1,5 +1,6 @@
 import Foundation
 import LuluBotCore
+import NIOConcurrencyHelpers
 import NIOCore
 import NIOFoundationCompat
 import NIOHTTP1
@@ -147,25 +148,35 @@ public final class FrameConnection {
     public enum ConnectError: LocalizedError {
         case upgradeRejected
         case secureUnsupported
+        case timedOut
 
         public var errorDescription: String? {
             switch self {
             case .upgradeRejected: return L("对方不是 lulubot-server 或拒绝了连接", "The peer is not a lulubot-server or refused the connection")
             case .secureUnsupported: return L("当前平台不支持加密连接（wss://）", "Secure connections (wss://) are not supported on this platform")
+            case .timedOut: return L("连接超时", "Connection timed out")
             }
         }
     }
+
+    /// 单次建连与 WebSocket 升级的超时上限，防止半开连接僵死永不退出
+    public nonisolated static let connectTimeout: Duration = .seconds(10)
 
     /// 远程地址改道：返回本机回环转发口的端口时改为明文连它（如 iOS 内置 tailnet，TLS 由转发口完成），返回 nil 时直连。
     /// 参数为原地址的主机、端口与是否加密；App 启动时设置一次
     public nonisolated(unsafe) static var tunnel: ((_ host: String, _ port: Int, _ secure: Bool) -> Int?)?
 
     /// 连接 server
-    public nonisolated static func connect(to endpoint: EngineEndpoint) async throws -> FrameConnection {
+    public nonisolated static func connect(
+        to endpoint: EngineEndpoint,
+        timeout: Duration = connectTimeout
+    ) async throws -> FrameConnection {
         let group = MultiThreadedEventLoopGroup.singleton
+        let nioTimeout = nioTimeAmount(timeout)
         switch endpoint {
         case .unix(let path):
             let channel = try await ClientBootstrap(group: group)
+                .connectTimeout(nioTimeout)
                 .channelInitializer { channel in channel.eventLoop.makeSucceededVoidFuture() }
                 .connect(unixDomainSocketPath: path)
                 .get()
@@ -175,40 +186,55 @@ public final class FrameConnection {
         case .webSocket(let host, let port), .secureWebSocket(let host, let port):
             let secure = if case .secureWebSocket = endpoint { true } else { false }
             guard let localPort = tunnel?(host, port, secure) else {
-                return try await connectDirect(to: endpoint)
+                return try await connectDirect(to: endpoint, timeout: timeout)
             }
             // 经本机转发口：明文连回环，Host 头保持原地址
             let promise = group.next().makePromise(of: FrameConnection.self)
-            let bootstrap = ClientBootstrap(group: group).channelInitializer { channel in
-                upgradeToWebSocket(channel, host: host, port: port, promise: promise)
+            let bootstrap = ClientBootstrap(group: group)
+                .connectTimeout(nioTimeout)
+                .channelInitializer { channel in
+                    upgradeToWebSocket(channel, host: host, port: port, promise: promise)
+                }
+            return try await finishUpgrade(promise, timeout: nioTimeout) {
+                try await bootstrap.connect(host: "127.0.0.1", port: localPort).get()
             }
-            return try await finishUpgrade(promise) { try await bootstrap.connect(host: "127.0.0.1", port: localPort).get() }
         }
     }
 
     /// 直连 WebSocket 地址
-    private nonisolated static func connectDirect(to endpoint: EngineEndpoint) async throws -> FrameConnection {
+    private nonisolated static func connectDirect(
+        to endpoint: EngineEndpoint,
+        timeout: Duration
+    ) async throws -> FrameConnection {
         let group = MultiThreadedEventLoopGroup.singleton
+        let nioTimeout = nioTimeAmount(timeout)
         switch endpoint {
         case .unix:
-            return try await connect(to: endpoint)
+            return try await connect(to: endpoint, timeout: timeout)
         case .webSocket(let host, let port):
             let promise = group.next().makePromise(of: FrameConnection.self)
-            let bootstrap = ClientBootstrap(group: group).channelInitializer { channel in
-                upgradeToWebSocket(channel, host: host, port: port, promise: promise)
+            let bootstrap = ClientBootstrap(group: group)
+                .connectTimeout(nioTimeout)
+                .channelInitializer { channel in
+                    upgradeToWebSocket(channel, host: host, port: port, promise: promise)
+                }
+            return try await finishUpgrade(promise, timeout: nioTimeout) {
+                try await bootstrap.connect(host: host, port: port).get()
             }
-            return try await finishUpgrade(promise) { try await bootstrap.connect(host: host, port: port).get() }
         case .secureWebSocket(let host, let port):
             #if canImport(Network)
             let tlsGroup = NIOTSEventLoopGroup.singleton
             let promise = tlsGroup.next().makePromise(of: FrameConnection.self)
             // 证书按系统信任校验（tailnet 节点的 *.ts.net 证书由 Let's Encrypt 签发）
             let bootstrap = NIOTSConnectionBootstrap(group: tlsGroup)
+                .connectTimeout(nioTimeout)
                 .tlsOptions(NWProtocolTLS.Options())
                 .channelInitializer { channel in
                     upgradeToWebSocket(channel, host: host, port: port, promise: promise)
                 }
-            return try await finishUpgrade(promise) { try await bootstrap.connect(host: host, port: port).get() }
+            return try await finishUpgrade(promise, timeout: nioTimeout) {
+                try await bootstrap.connect(host: host, port: port).get()
+            }
             #else
             throw ConnectError.secureUnsupported
             #endif
@@ -239,10 +265,20 @@ public final class FrameConnection {
         }
     }
 
-    /// 建连并等待升级结果
+    /// 建连并等待升级结果（含整段升级超时保护，超时后自动关闭僵死 channel）
     private nonisolated static func finishUpgrade(
-        _ promise: EventLoopPromise<FrameConnection>, connect: () async throws -> Channel
+        _ promise: EventLoopPromise<FrameConnection>,
+        timeout: TimeAmount,
+        connect: () async throws -> Channel
     ) async throws -> FrameConnection {
+        let channelBox = NIOLockedValueBox<Channel?>(nil)
+        let scheduledTimeout = promise.futureResult.eventLoop.scheduleTask(in: timeout) {
+            promise.fail(ConnectError.timedOut)
+            channelBox.withLockedValue { $0 }?.close(promise: nil)
+        }
+        promise.futureResult.whenComplete { _ in
+            scheduledTimeout.cancel()
+        }
         let channel: Channel
         do {
             channel = try await connect()
@@ -251,8 +287,22 @@ public final class FrameConnection {
             promise.fail(error)
             throw error
         }
+        channelBox.withLockedValue { $0 = channel }
+        promise.futureResult.whenFailure { _ in
+            channel.close(promise: nil)
+        }
         channel.closeFuture.whenComplete { _ in promise.fail(ConnectError.upgradeRejected) }
         return try await promise.futureResult.get()
+    }
+
+    /// 把 Swift `Duration` 转成 NIO `TimeAmount`（最小 1ns，防溢出）
+    private nonisolated static func nioTimeAmount(_ duration: Duration) -> TimeAmount {
+        let (seconds, attoseconds) = duration.components
+        let nanos = seconds.multipliedReportingOverflow(by: 1_000_000_000)
+        if nanos.overflow { return .nanoseconds(Int64.max) }
+        let subNanos = attoseconds / 1_000_000_000
+        let total = nanos.partialValue.addingReportingOverflow(subNanos)
+        return .nanoseconds(total.overflow ? Int64.max : max(1, total.partialValue))
     }
 }
 

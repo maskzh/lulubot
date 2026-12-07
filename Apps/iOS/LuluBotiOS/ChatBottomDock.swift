@@ -169,7 +169,7 @@ private struct ChatComposerContainer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             ChatMentionMenuSection(session: session, target: target, focusBridge: focusBridge)
-            ChatTokenChipsSection(drafts: session.drafts, conversationId: target.id)
+            ChatTokenChipsSection(session: session, conversationId: target.id)
             // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
             HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
                 addMenu
@@ -249,8 +249,9 @@ private struct ChatComposerActionButton: View {
 
     var body: some View {
         let pending = mirror.tasks(for: conversationId).last { $0.status.isPending }
-        let canSubmit = drafts.hasContent(for: conversationId) && !session.sendingConversationIds.contains(conversationId)
-        ComposerSendButton(canSubmit: canSubmit, canStop: pending != nil) {
+        let isSending = session.sendingConversationIds.contains(conversationId)
+        let canSubmit = drafts.hasContent(for: conversationId) && !isSending
+        ComposerSendButton(canSubmit: canSubmit, canStop: pending != nil, isSending: isSending) {
             ConversationShortcuts.donate(target, mirror: mirror)
             Task { await session.submitDraft(to: target) }
         } onStop: {
@@ -292,14 +293,20 @@ private struct ChatMentionMenuSection: View {
 
 /// 草稿里的胶囊（引用、选中文字、附件、链接、@）：点附件原生预览、点链接浏览器打开、点引用/选区弹原文浮层，点 × 移除并清理载荷
 private struct ChatTokenChipsSection: View {
-    let drafts: ComposerDrafts
+    let session: EngineSession
     let conversationId: String
+
+    /// 发送/上传进行中时移除图标的弱化不透明度
+    private static let disabledRemoveOpacity: Double = 0.35
 
     @State private var presentedTokenDetail: InlineToken?
     @Environment(\.openURL) private var openURL
 
+    private var drafts: ComposerDrafts { session.drafts }
+
     var body: some View {
         let tokens = drafts.draft(for: conversationId).segments.inlineTokens
+        let isSending = session.sendingConversationIds.contains(conversationId)
         if !tokens.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DS.Spacing.sm) {
@@ -331,8 +338,10 @@ private struct ChatTokenChipsSection: View {
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.secondary)
+                                    .opacity(isSending ? Self.disabledRemoveOpacity : 1)
                             }
                             .buttonStyle(.plain)
+                            .disabled(isSending)
                             .accessibilityLabel(L("移除", "Remove"))
                         }
                         .font(.subheadline)

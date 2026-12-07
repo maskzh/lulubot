@@ -1,4 +1,6 @@
 import Foundation
+import NIOCore
+import NIOPosix
 import Testing
 @testable import LuluBotCore
 @testable import LuluBotKit
@@ -77,7 +79,7 @@ struct RemoteConnectionTests {
         try await waitUntil { toasts == ["重连后"] }
         #expect(toasts == ["重连后"])
         #expect(snapshots == 1)
-        #expect(!changes.contains(false))
+        #expect(changes == [true, true])
     }
 
     @Test("进后台安静断开、回前台立即重连：不对外报断开，按事件位置补发")
@@ -101,7 +103,7 @@ struct RemoteConnectionTests {
         server.engine.onEvent?(.toast("回前台"))
         try await waitUntil { toasts == ["回前台"] }
         #expect(snapshots == 1)
-        #expect(!changes.contains(false))
+        #expect(changes == [true, true])
     }
 
     @Test("回前台重连后短时间内连不上不报断开（网络刚恢复），超过宽限期仍连不上才报")
@@ -244,5 +246,37 @@ struct RemoteConnectionTests {
         #expect(EngineEndpoint.webSocket(parsing: "wss://lulubot.example.com:8443/v1", defaultPort: port) == .secureWebSocket(host: "lulubot.example.com", port: 8443))
         #expect(EngineEndpoint.webSocket(parsing: "ws://mac.local", defaultPort: port) == .webSocket(host: "mac.local", port: port))
         #expect(EngineEndpoint.secureWebSocket(host: "a.ts.net", port: 443).isRemote)
+    }
+
+    @Test("建连/WebSocket 升级超时：对端只接受 TCP 不应答时按超时失败并关闭连接，不永挂")
+    func connectTimesOutWhenPeerNeverRepliesToUpgrade() async throws {
+        let group = MultiThreadedEventLoopGroup.singleton
+        // 黑洞监听：接收 TCP 后不写任何 HTTP 响应
+        let listener = try await ServerBootstrap(group: group)
+            .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+            .bind(host: "127.0.0.1", port: 0)
+            .get()
+        defer { listener.close(promise: nil) }
+        let port = try #require(listener.localAddress?.port)
+
+        let started = ContinuousClock.now
+        do {
+            _ = try await FrameConnection.connect(
+                to: .webSocket(host: "127.0.0.1", port: port),
+                timeout: .milliseconds(200)
+            )
+            Issue.record("期望超时失败，实际却建连成功")
+        } catch let error as FrameConnection.ConnectError {
+            guard case .timedOut = error else {
+                Issue.record("期望 ConnectError.timedOut，实际：\(error)")
+                return
+            }
+        }
+        #expect(ContinuousClock.now - started < .seconds(2))
+    }
+
+    @Test("静默重连宽限期为 5 秒")
+    func quietReconnectGraceIsFiveSeconds() {
+        #expect(EngineClient.quietReconnectGrace == .seconds(5))
     }
 }

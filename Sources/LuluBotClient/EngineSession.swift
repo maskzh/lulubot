@@ -35,8 +35,15 @@ public final class EngineSession {
 
     /// 事件写入镜像后回调（changed：镜像是否变化；通知、提示类事件恒为 false）；快照按事件拆开逐个回调
     @ObservationIgnored public var onEvent: ((EngineEvent, _ changed: Bool) -> Void)?
+    /// 握手完成并进入可发请求状态时回调（即使 remoteConnected 在 pause 期间未切回 false 也会触发）
+    @ObservationIgnored public var onConnected: (() -> Void)?
     /// 执行 server 转来的 Mac 系统能力调用（仅 Mac App）
     @ObservationIgnored public var onInvoke: ((SystemActionRequest) async -> SystemActionResponse)?
+
+    /// 当前连接是否真正就绪可发请求（排除 pause 后 remoteConnected 仍为 true 但底层连接已断开的分裂态）
+    public var isConnectionReady: Bool {
+        (!isRemote || remoteConnected == true) && client.isReady
+    }
 
     public init(client: EngineClient, cache: SnapshotCache? = nil) {
         self.client = client
@@ -102,19 +109,22 @@ public final class EngineSession {
         return nil
     }
 
-    /// 发送会话草稿：没有内容时提示，发送中不重复发送，失败时提示并保留草稿
-    public func submitDraft(to target: ChatTarget) async {
-        guard !sendingConversationIds.contains(target.id) else { return }
+    /// 发送会话草稿：没有内容时提示，发送中不重复发送，失败时提示并保留草稿；返回是否成功发出
+    @discardableResult
+    public func submitDraft(to target: ChatTarget) async -> Bool {
+        guard !sendingConversationIds.contains(target.id) else { return false }
         guard drafts.hasContent(for: target.id) else {
             toast = L("请输入指令或附加内容", "Enter a message or attach content")
-            return
+            return false
         }
         sendingConversationIds.insert(target.id)
         defer { sendingConversationIds.remove(target.id) }
         do {
             try await sendDraft(to: target, mentionCatalog: mentionCatalog(target))
+            return true
         } catch {
             toast = L("发送失败：\(error.localizedDescription)", "Failed to send: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -171,8 +181,9 @@ public final class EngineSession {
             self?.remoteConnected = false
         }
         client.onConnectionChange = { [weak self] connected in
-            guard let self, self.isRemote else { return }
-            self.remoteConnected = connected
+            guard let self else { return }
+            if self.isRemote { self.remoteConnected = connected }
+            if connected { self.onConnected?() }
         }
         client.onSnapshot = { [weak self] snapshot in
             guard let self else { return }

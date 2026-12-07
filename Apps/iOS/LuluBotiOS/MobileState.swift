@@ -17,19 +17,27 @@ final class MobileState {
     @ObservationIgnored private(set) var conversationModels: ConversationModels?
     /// 正在消费分享扩展排队的待发送消息（防止并发重复发送）
     @ObservationIgnored private var isFlushingShares = false
-    /// 最近一次触发回前台重连的时间（去重 willEnterForeground 与 scenePhase.active 的背靠背回调）
-    @ObservationIgnored private var lastForegroundResumeAt: ContinuousClock.Instant?
-    /// 回前台重连去重窗口
-    private static let foregroundResumeDebounce: Duration = .milliseconds(500)
+    /// 前后台重连决策状态机
+    @ObservationIgnored private var foregroundResume = ForegroundResumeCoordinator()
 
     var mirror: EngineMirror? { session?.mirror }
+
+    /// 底层连接是否已健康就绪（同时满足 remoteConnected == true 且 client.isReady == true）
+    private var isConnectionHealthy: Bool {
+        session?.isConnectionReady == true
+    }
+
+    /// 当前是否有在途上传/发送任务
+    private var hasInFlightSend: Bool {
+        !(session?.sendingConversationIds.isEmpty ?? true)
+    }
 
     init() {
         address = SharedStore.serverAddress
         // 节点刚上线时立即重连，不等重连退避；还没选过服务端时顺带查找一次（只找到一台就自动选上），其余时候由用户手动查找
         tailnet.onRunning = { [weak self] in
             guard let self else { return }
-            if session?.remoteConnected != true { connect() }
+            if !isConnectionHealthy && !hasInFlightSend { connect() }
             if address.isEmpty { Task { await self.tailnet.discover() } }
         }
         tailnet.onDiscovered = { [weak self] servers in
@@ -82,27 +90,55 @@ final class MobileState {
         session.onEvent = { event, changed in
             if changed { models.apply(event) }
         }
+        session.onConnected = { [weak self] in
+            self?.flushPendingShares()
+        }
         session.start()
         conversationModels = models
         self.session = session
         bindRemoteMedia(to: session)
     }
 
+    /// 收到 `willEnterForegroundNotification`：按状态机决定是否重置转发口并重连
+    func handleWillEnterForeground() {
+        guard foregroundResume.handleWillEnterForeground(
+            isConnectionHealthy: isConnectionHealthy,
+            hasInFlightSend: hasInFlightSend
+        ) else { return }
+        performForegroundResume()
+    }
+
     /// 退到后台：落盘缓存并安静挂起连接，更新分享推荐
     func handleDidEnterBackground() {
+        foregroundResume.handleDidEnterBackground()
         session?.saveCache()
         session?.client.pause()
         if let mirror, mirror.hasLoadedSnapshot { ConversationShortcuts.save(mirror) }
     }
 
-    /// 非冷启动回到前台（切换 App、锁屏解锁、URL 唤起等）：重置失效的 tailnet 转发口，重新校验连接并增量同步数据
-    func handleForegroundResume() {
-        let now = ContinuousClock.now
-        if let last = lastForegroundResumeAt, now - last < Self.foregroundResumeDebounce { return }
-        lastForegroundResumeAt = now
+    /// 场景进入 `.inactive`
+    func handleDidBecomeInactive() {
+        foregroundResume.handleDidBecomeInactive()
+    }
+
+    /// 场景进入 `.active`：按状态机决定是否需要重连，不重复掐断在途握手或健康连接
+    func handleDidBecomeActive() {
+        let shouldResume = foregroundResume.handleDidBecomeActive(
+            isConnectionHealthy: isConnectionHealthy,
+            isDisconnected: session?.remoteConnected == false,
+            hasInFlightSend: hasInFlightSend
+        )
+        if shouldResume {
+            performForegroundResume()
+        } else {
+            flushPendingShares()
+        }
+    }
+
+    /// 执行回前台重连：重置失效的 tailnet 转发口，重新校验连接并增量同步数据
+    private func performForegroundResume() {
         tailnet.resume()
         connect()
-        flushPendingShares()
     }
 
     private func bindRemoteMedia(to session: EngineSession) {
@@ -114,18 +150,18 @@ final class MobileState {
         }
     }
 
-    /// 消费分享扩展排队的待发送消息：连上 server 且拿到快照后逐条经共享 `submitDraft` 发出
+    /// 消费分享扩展排队的待发送消息：必须确认连接真正就绪且快照已加载才取出队列，避免 pause 状态分裂提前清空钥匙串
     func flushPendingShares() {
         guard !isFlushingShares,
               let session,
-              session.remoteConnected == true,
+              session.isConnectionReady,
               session.mirror.hasLoadedSnapshot else { return }
         let items = SharedStore.drainPendingShares()
         guard !items.isEmpty else { return }
         isFlushingShares = true
         Task {
             defer { isFlushingShares = false }
-            for item in items {
+            for (index, item) in items.enumerated() {
                 guard let target = session.mirror.target(for: item.conversationId) else { continue }
                 if !item.text.isEmpty {
                     let existing = session.drafts.editableText(for: target.id)
@@ -142,10 +178,17 @@ final class MobileState {
                     }
                 }
                 ConversationShortcuts.donate(target, mirror: session.mirror)
-                await session.submitDraft(to: target)
+                let sent = await session.submitDraft(to: target)
+                if !sent && !session.isConnectionReady {
+                    // 瞬时断连时当前条保留在草稿中供用户重发，尚未尝试的后续分享重新入队等待重连后自动消费
+                    for remaining in items.dropFirst(index + 1) {
+                        SharedStore.enqueuePendingShare(remaining)
+                    }
+                    break
+                }
             }
-            // 发送期间若又有新分享入队，顺带继续消费
-            if !SharedStore.pendingShares().isEmpty {
+            // 发送期间若又有新分享入队且连接仍健康，顺带继续消费
+            if session.isConnectionReady && !SharedStore.pendingShares().isEmpty {
                 flushPendingShares()
             }
         }

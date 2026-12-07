@@ -1,9 +1,9 @@
 import Foundation
 import Intents
+import LuluBotClient
 import LuluBotCore
 import LuluBotKit
 import Observation
-import UIKit
 import UniformTypeIdentifiers
 
 /// 分享扩展的状态：读取分享进来的文字与文件，写入共享队列后立即拉起主 App 发出（分享扩展是独立进程，没有内置 Tailscale 节点）
@@ -18,10 +18,13 @@ final class ShareComposer {
     private(set) var isSending = false
     var errorMessage: String?
     @ObservationIgnored private let context: NSExtensionContext?
-    /// 拉起主 App 的回调（由 ShareViewController 通过 responder 链调用 UIApplication.open）
-    @ObservationIgnored private let openHostApp: (URL) -> Void
+    /// 拉起主 App 的回调（由 ShareViewController 通过 responder 链调用 UIApplication.open 并在系统回调后通知）
+    @ObservationIgnored private let openHostApp: (URL, @escaping @MainActor () -> Void) -> Void
 
-    init(context: NSExtensionContext?, openHostApp: @escaping (URL) -> Void = { _ in }) {
+    init(
+        context: NSExtensionContext?,
+        openHostApp: @escaping (URL, @escaping @MainActor () -> Void) -> Void = { _, completion in completion() }
+    ) {
         self.context = context
         self.openHostApp = openHostApp
         // 从分享面板顶部的推荐会话进来时，系统带上登记时的会话 ID
@@ -80,25 +83,27 @@ final class ShareComposer {
         }
         await MessageDonation.donateAndWait(selected)
         if let url = PendingShareConfig.openURL(for: selected.id) {
-            openHostApp(url)
+            await withCheckedContinuation { continuation in
+                openHostApp(url) {
+                    continuation.resume()
+                }
+            }
         }
         context?.completeRequest(returningItems: nil)
     }
 
-    /// 把临时附件读入内存供共享钥匙串传递；超限图片自动压缩为 JPEG，仍超限则返回 nil
+    /// 把临时附件读入内存供共享钥匙串传递；超限图片经共享压缩器缩放转 JPEG，仍超限则返回 nil
     private static func packAttachment(_ item: ContextAttachment) -> PendingShareAttachment? {
         let url = URL(fileURLWithPath: item.pathOrURL)
-        guard let raw = try? Data(contentsOf: url) else { return nil }
-        if raw.count <= PendingShareConfig.maxAttachmentBytes {
-            return PendingShareAttachment(kindRawValue: item.kind.rawValue, displayName: item.displayName, data: raw)
+        if item.kind == .image {
+            guard let optimized = ImageUploadOptimizer.optimize(fileAt: url, policy: .sharePolicy) else { return nil }
+            let displayName = optimized.wasReencoded
+                ? "\(url.deletingPathExtension().lastPathComponent).\(optimized.fileExtension)"
+                : item.displayName
+            return PendingShareAttachment(kindRawValue: ContextAttachment.Kind.image.rawValue, displayName: displayName, data: optimized.data)
         }
-        if item.kind == .image, let image = UIImage(data: raw),
-           let compressed = image.jpegData(compressionQuality: PendingShareConfig.imageCompressionQuality),
-           compressed.count <= PendingShareConfig.maxAttachmentBytes {
-            let base = url.deletingPathExtension().lastPathComponent
-            return PendingShareAttachment(kindRawValue: ContextAttachment.Kind.image.rawValue, displayName: "\(base).jpg", data: compressed)
-        }
-        return nil
+        guard let raw = try? Data(contentsOf: url), raw.count <= PendingShareConfig.maxAttachmentBytes else { return nil }
+        return PendingShareAttachment(kindRawValue: item.kind.rawValue, displayName: item.displayName, data: raw)
     }
 
     func cancel() {

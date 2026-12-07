@@ -367,11 +367,17 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         let typeIdentifier = isVideo ? UTType.movie.identifier : UTType.image.identifier
         provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, _ in
             guard let url else { return }
-            let ext = url.pathExtension.isEmpty ? (isVideo ? "mov" : "jpg") : url.pathExtension
             let directory = Self.stagingDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let destination = directory.appendingPathComponent("\(isVideo ? "video" : "photo").\(ext)")
-            guard (try? FileManager.default.copyItem(at: url, to: destination)) != nil else { return }
+            let destination: URL
+            if !isVideo, let optimized = ImageUploadOptimizer.optimize(fileAt: url, policy: .photoPickerPolicy) {
+                destination = directory.appendingPathComponent("photo.\(optimized.fileExtension)")
+                guard (try? optimized.data.write(to: destination)) != nil else { return }
+            } else {
+                let ext = url.pathExtension.isEmpty ? (isVideo ? "mov" : "jpg") : url.pathExtension
+                destination = directory.appendingPathComponent("\(isVideo ? "video" : "photo").\(ext)")
+                guard (try? FileManager.default.copyItem(at: url, to: destination)) != nil else { return }
+            }
             let attachment = ContextAttachment(
                 kind: isVideo ? .video : .image,
                 displayName: destination.lastPathComponent,

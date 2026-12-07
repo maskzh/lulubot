@@ -22,6 +22,9 @@ const Tag = "tag:lulubot"
 // StatusInterval 运行中刷新连接详情（中继、设备数等）的间隔
 const StatusInterval = 30 * time.Second
 
+// DialTimeout 回环转发口经 tailnet 建连与 TLS 握手的超时上限，防止半开/僵死连接永不返回
+const DialTimeout = 8 * time.Second
+
 // RunningFields 生成运行中状态与连接详情（与 server 解析的状态 JSON 一致），节点尚未就绪时返回 false
 func RunningFields(ctx context.Context, lc *local.Client) (map[string]any, bool) {
 	status, err := lc.Status(ctx)
@@ -88,6 +91,10 @@ type Dialer func(ctx context.Context, network, address string) (net.Conn, error)
 // ServeLoopback 在本机回环上开一个转发口：每条连进来的连接经 dial 连到 target；useTLS 时由这里完成 TLS（按域名校验证书），
 // 让 App 里只会明文连接的客户端也能连 tailnet 上的 HTTPS 节点。返回的监听由调用方关闭
 func ServeLoopback(dial Dialer, target string, useTLS bool) (net.Listener, error) {
+	return serveLoopbackWithTimeout(dial, target, useTLS, DialTimeout)
+}
+
+func serveLoopbackWithTimeout(dial Dialer, target string, useTLS bool, dialTimeout time.Duration) (net.Listener, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -100,13 +107,24 @@ func ServeLoopback(dial Dialer, target string, useTLS bool) (net.Listener, error
 				return
 			}
 			go func() {
-				upstream, err := dial(context.Background(), "tcp", target)
+				ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+				upstream, err := dial(ctx, "tcp", target)
+				cancel()
 				if err != nil {
 					conn.Close()
 					return
 				}
 				if useTLS {
-					upstream = tls.Client(upstream, &tls.Config{ServerName: host})
+					tlsConn := tls.Client(upstream, &tls.Config{ServerName: host})
+					hsCtx, hsCancel := context.WithTimeout(context.Background(), dialTimeout)
+					err = tlsConn.HandshakeContext(hsCtx)
+					hsCancel()
+					if err != nil {
+						tlsConn.Close()
+						conn.Close()
+						return
+					}
+					upstream = tlsConn
 				}
 				Pipe(conn, upstream)
 			}()
