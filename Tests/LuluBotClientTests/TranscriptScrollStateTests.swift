@@ -1,4 +1,5 @@
 import Foundation
+import LuluBotClient
 import LuluBotCore
 import SwiftUI
 import Testing
@@ -243,5 +244,134 @@ struct TranscriptScrollCoalescingAndAnchorTests {
         }
         #expect(model.awaitingReplyId == nil)
         #expect(model.arrivedReplyId == expectedReplyId)
+    }
+
+    @Test("短回复被底部夹住未触发 ScrollPhase.idle 时，对齐落定后仍恢复钉底；长回复保持解除钉底")
+    func shortReplyRestoresBottomFollowWithoutIdlePhase() {
+        // 1. 短回复：零位移或未收到 .idle，落定后距底为 0 必须恢复钉底
+        let shortState = TranscriptScrollState()
+        shortState.updateDistanceFromBottom(0)
+        #expect(shortState.beginAlignArrivedReply(replyId: "r-short", hasTargetRow: true))
+        #expect(!shortState.isFollowingBottom)
+        shortState.finishAlignArrivedReplyIfNeeded()
+        #expect(shortState.isFollowingBottom)
+        #expect(shortState.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-short"))
+
+        // 2. 长回复：落定后距底远超阈值，保持不钉底
+        let longState = TranscriptScrollState()
+        #expect(longState.beginAlignArrivedReply(replyId: "r-long", hasTargetRow: true))
+        longState.updateDistanceFromBottom(1600)
+        longState.finishAlignArrivedReplyIfNeeded()
+        #expect(!longState.isFollowingBottom)
+        #expect(!longState.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-long"))
+
+        // 3. 对齐过程中用户手动拖动：取消对齐兜底，不误恢复钉底
+        let draggedState = TranscriptScrollState()
+        #expect(draggedState.beginAlignArrivedReply(replyId: "r-drag", hasTargetRow: true))
+        _ = draggedState.updatePhase(.tracking)
+        draggedState.updateDistanceFromBottom(0)
+        draggedState.finishAlignArrivedReplyIfNeeded()
+        #expect(!draggedState.isFollowingBottom)
+    }
+
+    @Test("短回复刚对齐窗口期内弹键盘或连续收到下一条回复仍正常贴底/对齐，长回复不打扰")
+    func viewportShrinkAndConsecutiveRepliesDuringAlignWindow() {
+        // 短回复对齐窗口期内弹出键盘：立即恢复钉底并返回 true
+        let keyboardShort = TranscriptScrollState()
+        keyboardShort.updateDistanceFromBottom(0)
+        #expect(keyboardShort.beginAlignArrivedReply(replyId: "r-1", hasTargetRow: true))
+        #expect(keyboardShort.consumeViewportShrinkFollow())
+        #expect(keyboardShort.isFollowingBottom)
+
+        // 长回复对齐窗口期内弹出键盘：不拉到底部
+        let keyboardLong = TranscriptScrollState()
+        #expect(keyboardLong.beginAlignArrivedReply(replyId: "r-long", hasTargetRow: true))
+        keyboardLong.updateDistanceFromBottom(1400)
+        #expect(!keyboardLong.consumeViewportShrinkFollow())
+        #expect(!keyboardLong.isFollowingBottom)
+
+        // 群聊多 Bot 连续短回复：第一条短回复尚未落定时，第二条仍可正常对齐
+        let groupShort = TranscriptScrollState()
+        groupShort.updateDistanceFromBottom(0)
+        #expect(groupShort.beginAlignArrivedReply(replyId: "r-g1", hasTargetRow: true))
+        #expect(groupShort.beginAlignArrivedReply(replyId: "r-g2", hasTargetRow: true))
+        #expect(groupShort.handledArrivedReplyId == "r-g2")
+
+        // 第一条为长回复时，紧随其后的第二条不抢占阅读位置
+        let groupLong = TranscriptScrollState()
+        #expect(groupLong.beginAlignArrivedReply(replyId: "r-gl1", hasTargetRow: true))
+        groupLong.updateDistanceFromBottom(1500)
+        #expect(!groupLong.beginAlignArrivedReply(replyId: "r-gl2", hasTargetRow: true))
+        #expect(groupLong.handledArrivedReplyId == "r-gl2")
+    }
+
+    @Test("复用滚动容器切换会话时重置 handledArrivedReplyId，不锁死新会话锚点")
+    func resetForConversationSyncsHandledReply() {
+        let state = TranscriptScrollState(initialArrivedReplyId: "r-bot-a")
+        _ = state.updatePhase(.interacting)
+        state.updateDistanceFromBottom(500)
+        #expect(!state.isFollowingBottom)
+
+        state.resetForConversation(arrivedReplyId: "r-bot-b")
+        #expect(state.isFollowingBottom)
+        #expect(!state.isAwayFromBottom)
+        #expect(state.handledArrivedReplyId == "r-bot-b")
+        #expect(state.shouldAnchorBottomForSizeChanges(awaitingReplyId: nil, arrivedReplyId: "r-bot-b"))
+    }
+
+    @Test("冷启动快照先发 .bots 后发 .tasks 时，不把历史最后一条回复误判为新到达回复")
+    func coldSnapshotBotsBeforeTasksDoesNotTriggerArrival() async throws {
+        let mirror = EngineMirror()
+        let models = ConversationModels(mirror: mirror, chatFontSize: .mobile, showsReplyActions: false)
+        let bot = Bot(id: "cold-snap-bot", name: "ColdBot", agentId: "codex", workspacePath: "/tmp/cold")
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 模拟 EngineSnapshot.events 顺序：先 .bots，再 .tasks（此时 hasLoadedSnapshot 仍为 false）
+        mirror.apply(.bots([bot]))
+        models.apply(.bots([bot]))
+
+        var historical = DispatchTask(
+            id: "hist-\(UUID().uuidString)",
+            botId: bot.id,
+            botName: bot.name,
+            prompt: "历史问题",
+            inboxDirPath: "/tmp/hist",
+            createdAt: baseDate,
+            completedAt: baseDate.addingTimeInterval(3),
+            status: .completed,
+            reply: TaskReply(text: "历史冷缓存回复 \(UUID().uuidString)\n\n第二段", createdAt: baseDate.addingTimeInterval(3))
+        )
+        mirror.apply(.tasks([historical]))
+        models.apply(.tasks([historical]))
+
+        let model = models.model(for: bot.id)
+        #expect(model.awaitingReplyId == nil)
+        #expect(model.arrivedReplyId == nil)
+
+        // 等待后台预编译完成：历史回复仍不应发布为新到达回复
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.awaitingReplyId == nil)
+        #expect(model.arrivedReplyId == nil)
+
+        // 后续真正的新回复仍可正常触发 awaitingReplyId -> arrivedReplyId
+        let fresh = DispatchTask(
+            id: "fresh-\(UUID().uuidString)",
+            botId: bot.id,
+            botName: bot.name,
+            prompt: "新问题",
+            inboxDirPath: "/tmp/fresh",
+            createdAt: baseDate.addingTimeInterval(60),
+            completedAt: baseDate.addingTimeInterval(62),
+            status: .completed,
+            reply: TaskReply(text: "真正的新回复 \(UUID().uuidString)", createdAt: baseDate.addingTimeInterval(62))
+        )
+        historical.status = .completed
+        mirror.apply(.tasks([fresh, historical]))
+        models.apply(.tasks([fresh, historical]))
+        for _ in 0..<100 where model.arrivedReplyId == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.awaitingReplyId == nil)
+        #expect(model.arrivedReplyId == "r-\(fresh.id)")
     }
 }

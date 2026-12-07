@@ -393,6 +393,23 @@ struct ReplyArrivalTrackerTests {
         tracker.recordTimeline(latestReplyId: "r-t1", detectsArrival: tracker.consumeDetectsArrival())
         #expect(tracker.publishIfReady(pendingItemIds: []) == "r-t1")
     }
+
+    @Test("预编译期间会话被清空时清理 awaitingReplyId，避免发布已删除的回复 ID")
+    func clearsAwaitingReplyWhenTimelineBecomesEmpty() {
+        var tracker = ReplyArrivalTracker()
+        _ = tracker.consumeDetectsArrival()
+        tracker.recordTimeline(latestReplyId: "r-0", detectsArrival: false)
+
+        tracker.recordTimeline(latestReplyId: "r-1", detectsArrival: tracker.consumeDetectsArrival())
+        #expect(tracker.publishIfReady(pendingItemIds: ["r-1"]) == nil)
+        #expect(tracker.awaitingReplyId == "r-1")
+
+        // 会话清空后无任何回复
+        tracker.recordTimeline(latestReplyId: nil, detectsArrival: tracker.consumeDetectsArrival())
+        #expect(tracker.awaitingReplyId == nil)
+        #expect(tracker.publishIfReady(pendingItemIds: []) == nil)
+        #expect(tracker.arrivedReplyId == nil)
+    }
 }
 
 @Suite("原生平滑滚动坐标与防抖计算")

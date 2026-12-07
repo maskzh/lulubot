@@ -42,7 +42,11 @@ public final class ConversationModels {
     public func apply(_ event: EngineEvent) {
         switch event {
         case .bots, .groups:
-            prewarm(mirror.railIds)
+            // 首次快照中 .bots/.groups 先于 .tasks 到达，此时尚未载入历史任务；
+            // 若提前以空任务创建模型，会消耗掉首次加载标记，紧随其后的 .tasks 会把历史最后一条回复误判为新回复到达
+            if mirror.hasLoadedSnapshot {
+                prewarm(mirror.railIds)
+            }
         case .tasks:
             prewarm(mirror.railIds)
             for (id, model) in models { model.update(tasks: mirror.tasks(for: id)) }

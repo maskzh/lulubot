@@ -22,6 +22,10 @@ public final class TranscriptScrollState {
     static let awayThreshold: CGFloat = 120
     /// 远距离回到底部被惯性或懒加载行高打断时，停下后最多补滚的次数
     static let maxJumpRetries = 1
+    /// 新回复首行对齐后等待滚动与布局落定的兜底时长（略长于 DS.Motion.scroll，覆盖零位移短回复或 List 未派发 .idle 的场景）
+    static let replyAlignSettleDelay: Duration = .milliseconds(360)
+    /// 惯性原地刹停后等待系统派发 .idle 的兜底时长（优先让 .idle 触发单次滚底，避免与兜底任务竞态双触发）
+    static let momentumStopFallbackDelay: Duration = .milliseconds(50)
 
     /// 是否钉住底部
     public private(set) var isFollowingBottom = true
@@ -39,6 +43,10 @@ public final class TranscriptScrollState {
     @ObservationIgnored private var isStoppingMomentumForJump = false
     /// 惯性原地停住后的兜底滚底任务
     @ObservationIgnored private var momentumJumpTask: Task<Void, Never>?
+    /// 正在把新到达回复对齐到视口顶部（短回复被底部夹住时可能不触发 ScrollPhase 变化，需兜底恢复钉底状态）
+    @ObservationIgnored private var isAligningArrivedReply = false
+    /// 新回复对齐落定后的钉底状态恢复兜底任务
+    @ObservationIgnored private var alignSettleTask: Task<Void, Never>?
     /// 正在惯性滚动（带动画的滚动会被惯性盖过，此时回到底部要先原地停住）
     @ObservationIgnored private var isDecelerating = false
     /// 当前滚动位置（惯性中原地停住用）
@@ -58,6 +66,18 @@ public final class TranscriptScrollState {
         if handledArrivedReplyId == nil {
             handledArrivedReplyId = replyId
         }
+    }
+
+    /// 同一滚动容器切换绑定的会话模型时重置状态，防止旧会话的 handledArrivedReplyId 或未完成任务串扰
+    func resetForConversation(arrivedReplyId: String?) {
+        cancelPendingJump()
+        cancelAlignArrivedReply()
+        handledArrivedReplyId = arrivedReplyId
+        hasSyncedInitialArrivedReply = true
+        isFollowingBottom = true
+        isAwayFromBottom = false
+        distanceFromBottom = 0
+        isDecelerating = false
     }
 
     /// 尺寸变化时是否应钉住底部：有新回复正在预编译或尚未完成首行对齐时暂停钉底，避免先往下推再反向拉回
@@ -85,9 +105,10 @@ public final class TranscriptScrollState {
         if beginJumpToBottom() {
             performPendingJumpScroll(proxy)
         } else {
-            // 惯性中：先无动画滚到当前位置原地停住，优先由停下后的 .idle 触发单次动画，未触发时下一帧兜底
+            // 惯性中：先无动画滚到当前位置原地停住，优先由停下后的 .idle 触发单次动画，未触发时短暂延时兜底
             position.scrollTo(y: contentOffsetY)
             momentumJumpTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: Self.momentumStopFallbackDelay)
                 guard !Task.isCancelled, let self, self.consumePendingMomentumJump() else { return }
                 self.performPendingJumpScroll(proxy)
             }
@@ -96,6 +117,7 @@ public final class TranscriptScrollState {
 
     /// 标记要回到底部并钉住；返回能否直接带动画滚动（惯性中要先原地停住）
     func beginJumpToBottom() -> Bool {
+        cancelAlignArrivedReply()
         momentumJumpTask?.cancel()
         momentumJumpTask = nil
         isFollowingBottom = true
@@ -133,6 +155,7 @@ public final class TranscriptScrollState {
     public func jump(to target: TranscriptJumpTarget, model: BotConversationModel, proxy: ScrollViewProxy) -> Bool {
         guard let resolution = model.revealAndResolveRowId(for: target) else { return false }
         cancelPendingJump()
+        cancelAlignArrivedReply()
         isFollowingBottom = false
         if resolution.didExpandHistory {
             DispatchQueue.main.async {
@@ -150,10 +173,14 @@ public final class TranscriptScrollState {
         if handledArrivedReplyId != replyId {
             handledArrivedReplyId = replyId
         }
-        guard isFollowingBottom, hasTargetRow else { return false }
-        // 先解除钉底（连同未完成的回到底部），免得又被拉回底部；滚动停下后按是否在底部重新判定
+        // 上一条短回复刚对齐且仍在底部附近时，紧接着到达的下一条回复（如群聊连续回复）同样应当跟进对齐
+        let canFollow = isFollowingBottom || (isAligningArrivedReply && distanceFromBottom <= Self.nearBottomThreshold)
+        guard canFollow, hasTargetRow else { return false }
+        // 先解除钉底（连同未完成的回到底部），免得又被拉回底部；对齐落定后按是否在底部重新判定
         cancelPendingJump()
+        cancelAlignArrivedReply()
         isFollowingBottom = false
+        isAligningArrivedReply = true
         return true
     }
 
@@ -161,6 +188,40 @@ public final class TranscriptScrollState {
     func alignArrivedReply(replyId: String, firstRowId: String?, proxy: ScrollViewProxy) {
         guard beginAlignArrivedReply(replyId: replyId, hasTargetRow: firstRowId != nil), let firstRowId else { return }
         withAnimation(DS.Motion.scroll) { proxy.scrollTo(firstRowId, anchor: .top) }
+        // 短回复被底部夹住时可能零位移或 List 不派发 ScrollPhase.idle，延时落定后按当前距底距离恢复钉底
+        alignSettleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.replyAlignSettleDelay)
+            guard !Task.isCancelled else { return }
+            self?.finishAlignArrivedReplyIfNeeded()
+        }
+    }
+
+    /// 新回复对齐落定后按当前距底距离恢复钉底（短回复恢复 true，长回复保持 false）
+    func finishAlignArrivedReplyIfNeeded() {
+        guard isAligningArrivedReply, !isDecelerating else { return }
+        isAligningArrivedReply = false
+        alignSettleTask?.cancel()
+        alignSettleTask = nil
+        let near = distanceFromBottom <= Self.nearBottomThreshold
+        if near != isFollowingBottom {
+            isFollowingBottom = near
+        }
+    }
+
+    /// 可视区变矮（如弹出键盘）时是否应跟着贴底：含短回复刚对齐且已在底部的窗口期
+    func consumeViewportShrinkFollow() -> Bool {
+        if isFollowingBottom { return true }
+        if isAligningArrivedReply, distanceFromBottom <= Self.nearBottomThreshold {
+            finishAlignArrivedReplyIfNeeded()
+            return isFollowingBottom
+        }
+        return false
+    }
+
+    private func cancelAlignArrivedReply() {
+        isAligningArrivedReply = false
+        alignSettleTask?.cancel()
+        alignSettleTask = nil
     }
 
     private func cancelPendingJump() {
@@ -186,8 +247,9 @@ public final class TranscriptScrollState {
         isDecelerating = phase == .decelerating
         switch phase {
         case .tracking, .interacting:
-            // 用户拖动即放弃回到底部
+            // 用户拖动即放弃回到底部与回复对齐恢复
             cancelPendingJump()
+            cancelAlignArrivedReply()
             if isFollowingBottom { isFollowingBottom = false }
         case .idle:
             let near = distanceFromBottom <= Self.nearBottomThreshold
@@ -212,6 +274,8 @@ public final class TranscriptScrollState {
                     isJumpingToBottom = false
                     isFollowingBottom = false
                 }
+            } else if isAligningArrivedReply {
+                finishAlignArrivedReplyIfNeeded()
             } else if near != isFollowingBottom {
                 isFollowingBottom = near
             }
@@ -238,6 +302,9 @@ extension View {
             .onAppear {
                 state.syncInitialArrivedReply(model.arrivedReplyId)
             }
+            .onChange(of: model.botId) { _, _ in
+                state.resetForConversation(arrivedReplyId: model.arrivedReplyId)
+            }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 max(0, geometry.contentSize.height - geometry.visibleRect.maxY)
             } action: { _, distance in
@@ -250,7 +317,7 @@ extension View {
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
             } action: { old, new in
-                if new < old, state.isFollowingBottom { proxy.scrollTo(TranscriptScrollState.bottomAnchorId, anchor: .bottom) }
+                if new < old, state.consumeViewportShrinkFollow() { proxy.scrollTo(TranscriptScrollState.bottomAnchorId, anchor: .bottom) }
             }
             .onScrollPhaseChange { _, phase in
                 if state.updatePhase(phase) { state.performPendingJumpScroll(proxy) }

@@ -383,8 +383,13 @@ public struct ReplyArrivalTracker: Sendable {
 
     /// 根据当前时间线的最后一条回复 ID 更新待发布状态
     public mutating func recordTimeline(latestReplyId: String?, detectsArrival: Bool) {
-        if detectsArrival, let latestReplyId, latestReplyId != latestReplyItemId {
-            awaitingReplyId = latestReplyId
+        if let latestReplyId {
+            if detectsArrival, latestReplyId != latestReplyItemId {
+                awaitingReplyId = latestReplyId
+            }
+        } else {
+            // 会话清空或已无任何回复时清理未发布的待到达记录，避免后续误发布已删除的回复 ID
+            awaitingReplyId = nil
         }
         latestReplyItemId = latestReplyId
     }
