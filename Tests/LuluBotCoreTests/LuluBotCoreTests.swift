@@ -145,6 +145,7 @@ struct LuluBotCoreTests {
         let decoded = try JSONDecoder().decode(FeatureSettings.self, from: legacyJSON)
         #expect(decoded.enableSelectionCapture == true)
         #expect(decoded.enableScreenshot == false)
+        #expect(decoded.enableAppleServices == true)
         #expect(decoded.quickEntryHotKey == nil)
 
         var settings = FeatureSettings()
@@ -168,6 +169,11 @@ struct LuluBotCoreTests {
         let gatedReady = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
         #expect(gatedReady.selectionCapture.isActive)
         #expect(gatedReady.screenshot.isAvailable && !gatedReady.screenshot.isActive)
+        #expect(gatedReady.appleServices.isAvailable && gatedReady.appleServices.isActive)
+
+        settings.enableAppleServices = false
+        let appleOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
+        #expect(appleOff.appleServices.isAvailable && !appleOff.appleServices.isActive)
     }
 
     @Test("MentionParser 解析 @ 查询并按能力、技能、Bot 组织候选（过滤内部技能）")
@@ -202,6 +208,22 @@ struct LuluBotCoreTests {
             catalog: catalog
         )
         #expect(extracted.map(\.referenceName) == ["memory", "calendar", "Writer"])
+
+        // 关闭 Apple 服务整体开关后，提醒事项/日历/备忘录/快捷指令 4 项统一隐藏，记忆仍保留
+        var appleDisabled = FeatureSettings()
+        appleDisabled.enableAppleServices = false
+        let disabledCatalog = MentionParser.buildCatalog(
+            settings: appleDisabled,
+            skills: ["lulubot-inbox", "rex"],
+            extraTools: ["linear"],
+            bots: [("Writer", "润色稿件")]
+        )
+        let disabledRefs = Set(disabledCatalog.map(\.referenceName))
+        #expect(!disabledRefs.contains("reminders"))
+        #expect(!disabledRefs.contains("calendar"))
+        #expect(!disabledRefs.contains("notes"))
+        #expect(!disabledRefs.contains("shortcuts"))
+        #expect(disabledRefs.contains("memory"))
     }
 
     @Test("MessageSegment 与 InlineToken 持久化并自动重映射临时附件路径")

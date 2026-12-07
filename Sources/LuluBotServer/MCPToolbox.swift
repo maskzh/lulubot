@@ -398,7 +398,7 @@ struct MCPToolbox {
             // MARK: - Apple 提醒事项与日历（EventKit）
             MCPTool(
                 name: "reminders_list",
-                group: .reminders,
+                group: .appleServices,
                 description: "列出 Apple 提醒事项。默认只返回未完成的待办；可按列表名、关键词或是否包含已完成项筛选。",
                 properties: [
                     "list": string.merging(["description": "可选，提醒事项列表名称"]) { $1 },
@@ -412,7 +412,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "reminders_create",
-                group: .reminders,
+                group: .appleServices,
                 description: "在 Apple 提醒事项中新建一条待办提醒。",
                 properties: [
                     "title": string.merging(["description": "提醒标题"]) { $1 },
@@ -428,7 +428,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "reminders_complete",
-                group: .reminders,
+                group: .appleServices,
                 description: "将 Apple 提醒事项中的某条待办标记为已完成（可通过 reminders_list 返回的 id 或标题匹配）。",
                 properties: [
                     "id": string.merging(["description": "提醒事项的 id（优先匹配）"]) { $1 },
@@ -441,7 +441,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "calendar_list_events",
-                group: .calendar,
+                group: .appleServices,
                 description: "查询 Apple 日历中的日程安排。默认返回今天起未来 7 天的日程。",
                 properties: [
                     "start_date": string.merging(["description": "可选，起始时间（如 2026-11-28 或 today）"]) { $1 },
@@ -455,7 +455,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "calendar_create_event",
-                group: .calendar,
+                group: .appleServices,
                 description: "在 Apple 日历中创建一条日程。",
                 properties: [
                     "title": string.merging(["description": "日程标题"]) { $1 },
@@ -474,7 +474,7 @@ struct MCPToolbox {
             // MARK: - Apple 备忘录与快捷指令
             MCPTool(
                 name: "notes_search",
-                group: .notes,
+                group: .appleServices,
                 description: "列出或按关键词搜索 Apple 备忘录。",
                 properties: [
                     "query": string.merging(["description": "可选，搜索关键词；留空返回最近备忘录"]) { $1 },
@@ -488,7 +488,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "notes_create",
-                group: .notes,
+                group: .appleServices,
                 description: "在 Apple 备忘录中新建一条笔记。",
                 properties: [
                     "title": string.merging(["description": "备忘录标题"]) { $1 },
@@ -502,7 +502,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "shortcuts_list",
-                group: .shortcuts,
+                group: .appleServices,
                 description: "列出本机所有 Apple 快捷指令名称。",
                 properties: [:],
                 required: [],
@@ -512,7 +512,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "shortcuts_run",
-                group: .shortcuts,
+                group: .appleServices,
                 description: "运行指定名称的 Apple 快捷指令，并返回输出结果。",
                 properties: [
                     "name": string.merging(["description": "快捷指令名称（先用 shortcuts_list 查看）"]) { $1 },
@@ -526,7 +526,7 @@ struct MCPToolbox {
             // MARK: - macOS 剪贴板与打开应用/文件
             MCPTool(
                 name: "clipboard_read",
-                group: .systemControl,
+                group: .appleServices,
                 description: "读取当前 macOS 系统剪贴板中的纯文本内容。",
                 properties: [:],
                 required: [],
@@ -536,7 +536,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "clipboard_write",
-                group: .systemControl,
+                group: .appleServices,
                 description: "将文本写入 macOS 系统剪贴板。",
                 properties: ["text": string.merging(["description": "要写入剪贴板的文本"]) { $1 }],
                 required: ["text"],
@@ -546,7 +546,7 @@ struct MCPToolbox {
             ),
             MCPTool(
                 name: "system_open",
-                group: .systemControl,
+                group: .appleServices,
                 description: "在 macOS 上打开指定链接（URL）、文件/目录路径或应用程序（如 Safari、Notes、Calendar、Reminders）。",
                 properties: ["target": string.merging(["description": "URL、文件路径或应用名称"]) { $1 }],
                 required: ["target"],

@@ -141,7 +141,7 @@ struct ArtifactServerTests {
         let minimalBot = fullBot
             .togglingToolGroup(.artifacts, enabled: false)
             .togglingToolGroup(.cards, enabled: false)
-            .togglingToolGroup(.reminders, enabled: false)
+            .togglingToolGroup(.appleServices, enabled: false)
         let restricted = MCPToolbox(
             caller: minimalBot,
             dispatcher: dispatcher,
@@ -154,9 +154,17 @@ struct ArtifactServerTests {
         #expect(!exposedNames.contains("publish_artifact"))
         #expect(!exposedNames.contains("render_card"))
         #expect(!exposedNames.contains("reminders_list"))
+        #expect(!exposedNames.contains("calendar_list_events"))
+        #expect(!exposedNames.contains("notes_search"))
+        #expect(!exposedNames.contains("shortcuts_list"))
+        #expect(!exposedNames.contains("clipboard_read"))
+        #expect(!exposedNames.contains("system_open"))
 
         await #expect(throws: Error.self) {
             _ = try await restricted.call("publish_artifact", arguments: #"{"title":"x","html":"<p>x</p>"}"#)
+        }
+        await #expect(throws: Error.self) {
+            _ = try await restricted.call("reminders_list", arguments: "{}")
         }
     }
 }

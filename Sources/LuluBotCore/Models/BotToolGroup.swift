@@ -14,16 +14,8 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
     case schedules
     /// 编码子代理编排（subagent_*）
     case subagents
-    /// Apple 提醒事项（reminders_*）
-    case reminders
-    /// Apple 日历（calendar_*）
-    case calendar
-    /// Apple 备忘录（notes_*）
-    case notes
-    /// Apple 快捷指令（shortcuts_*）
-    case shortcuts
-    /// macOS 剪贴板与打开应用/文件（clipboard_* / system_open）
-    case systemControl
+    /// Apple 服务（提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接）
+    case appleServices
 
     public var id: String { rawValue }
 
@@ -45,11 +37,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .collaboration: return L("Bot 协作", "Bot Collaboration")
         case .schedules: return L("定时任务", "Scheduled Tasks")
         case .subagents: return L("编码子代理", "Coding Subagents")
-        case .reminders: return L("提醒事项", "Reminders")
-        case .calendar: return L("日历", "Calendar")
-        case .notes: return L("备忘录", "Notes")
-        case .shortcuts: return L("快捷指令", "Shortcuts")
-        case .systemControl: return L("剪贴板与打开", "Clipboard & Open")
+        case .appleServices: return L("Apple 服务", "Apple Services")
         }
     }
 
@@ -61,11 +49,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .collaboration: return L("查看其他 Bot 并跨 Bot 派发消息", "List other Bots and delegate tasks")
         case .schedules: return L("创建与管理持久化定时任务", "Create and manage persistent schedules")
         case .subagents: return L("在代码仓库启动并编排独立子代理", "Launch and orchestrate coding subagents")
-        case .reminders: return L("查看、新建与完成 Apple 提醒事项", "View, create, and complete Apple Reminders")
-        case .calendar: return L("查询与创建 Apple 日历日程", "Query and create Apple Calendar events")
-        case .notes: return L("搜索与新建 Apple 备忘录", "Search and create Apple Notes")
-        case .shortcuts: return L("列出并运行 Apple 快捷指令", "List and run Apple Shortcuts")
-        case .systemControl: return L("读写剪贴板与打开链接/文件/应用", "Read/write clipboard and open links or apps")
+        case .appleServices: return L("提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接", "Reminders, Calendar, Notes, Shortcuts, clipboard, and opening apps or links")
         }
     }
 
@@ -77,11 +61,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .collaboration: return "person.2"
         case .schedules: return "clock"
         case .subagents: return "terminal"
-        case .reminders: return "checklist"
-        case .calendar: return "calendar"
-        case .notes: return "note.text"
-        case .shortcuts: return "bolt.fill"
-        case .systemControl: return "macwindow"
+        case .appleServices: return "apple.logo"
         }
     }
 }

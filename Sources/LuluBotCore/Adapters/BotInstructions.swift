@@ -54,16 +54,14 @@ public enum BotInstructions {
 
     /// 条件段落开关
     static func flags(for bot: Bot) -> [String: Bool] {
-        let hasMacTools = [BotToolGroup.reminders, .calendar, .notes, .shortcuts, .systemControl]
-            .contains { bot.isToolGroupEnabled($0) }
-        return [
+        [
             "lead": bot.isLead,
             "collaboration": bot.isToolGroupEnabled(.collaboration),
             "schedules": bot.isToolGroupEnabled(.schedules),
             "subagents": bot.isToolGroupEnabled(.subagents),
             "cards": bot.isToolGroupEnabled(.cards),
             "artifacts": bot.isToolGroupEnabled(.artifacts),
-            "mac_tools": hasMacTools
+            "mac_tools": bot.isToolGroupEnabled(.appleServices)
         ]
     }
 

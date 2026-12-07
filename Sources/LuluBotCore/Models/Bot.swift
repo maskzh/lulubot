@@ -347,8 +347,8 @@ extension Bot {
         sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         hotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .hotKey)
         imChannels = try c.decodeIfPresent([IMChannelConfig].self, forKey: .imChannels) ?? []
-        let rawDisabled = try c.decodeIfPresent(Set<BotToolGroup>.self, forKey: .disabledToolGroups) ?? []
-        disabledToolGroups = rawDisabled.filter { !$0.isRequired }
+        let rawDisabled = try c.decodeIfPresent([String].self, forKey: .disabledToolGroups) ?? []
+        disabledToolGroups = Set(rawDisabled.compactMap(BotToolGroup.init(rawValue:)).filter { !$0.isRequired })
     }
 
     /// 判断某个内置 MCP 工具组对当前 Bot 是否开启（核心组始终开启）

@@ -125,8 +125,11 @@ struct ArtifactStoreTests {
         #expect(links[2] == ArtifactLink(title: "arch-diagram", reference: ArtifactReference(id: "arch-diagram")))
     }
 
-    @Test("BotToolGroup 核心组不可关闭，Bot 指令模板按开启的工具组裁剪段落")
+    @Test("BotToolGroup 核心组不可关闭，可选组合并为 6 项，Bot 指令模板按开启的工具组裁剪段落且解码忽略未知项")
     func botToolGroupGatingAndInstructions() throws {
+        #expect(BotToolGroup.optionalGroups == [.cards, .artifacts, .collaboration, .schedules, .subagents, .appleServices])
+        #expect(BotToolGroup.appleServices.systemImage == "apple.logo")
+
         var bot = Bot(name: "翻译助手", agentId: "claude-code", workspacePath: "/tmp/bot-translate")
         // 默认全部开启
         #expect(BotToolGroup.allCases.allSatisfy { bot.isToolGroupEnabled($0) })
@@ -135,23 +138,38 @@ struct ArtifactStoreTests {
         bot = bot.togglingToolGroup(.core, enabled: false)
         #expect(bot.isToolGroupEnabled(.core) == true)
 
-        // 关闭可选组后指令模板不再包含对应段落
+        // 关闭可选组（含统一的 Apple 服务组）后指令模板不再包含对应段落
         bot = bot
             .togglingToolGroup(.artifacts, enabled: false)
             .togglingToolGroup(.cards, enabled: false)
             .togglingToolGroup(.schedules, enabled: false)
             .togglingToolGroup(.subagents, enabled: false)
+            .togglingToolGroup(.appleServices, enabled: false)
         let rendered = BotInstructions.render(BotInstructions.defaultTemplate, for: bot)
         #expect(rendered.contains("`reply`"))
         #expect(!rendered.contains("publish_artifact"))
         #expect(!rendered.contains("render_card"))
         #expect(!rendered.contains("schedule_create"))
         #expect(!rendered.contains("subagent_start"))
+        #expect(!rendered.contains("reminders_*"))
 
-        // 开启 Artifacts 后指令模板恢复对应段落
-        bot = bot.togglingToolGroup(.artifacts, enabled: true)
-        let withArtifacts = BotInstructions.render(BotInstructions.defaultTemplate, for: bot)
-        #expect(withArtifacts.contains("publish_artifact"))
-        #expect(withArtifacts.contains("artifact://<id>"))
+        // 开启 Artifacts 与 Apple 服务后指令模板恢复对应段落
+        bot = bot
+            .togglingToolGroup(.artifacts, enabled: true)
+            .togglingToolGroup(.appleServices, enabled: true)
+        let withRestored = BotInstructions.render(BotInstructions.defaultTemplate, for: bot)
+        #expect(withRestored.contains("publish_artifact"))
+        #expect(withRestored.contains("artifact://<id>"))
+        #expect(withRestored.contains("reminders_*"))
+
+        // 旧配置里含未知/已移除的 rawValue 时安全忽略，不导致 Bot 解码失败
+        let encoded = try JSONEncoder().encode(bot)
+        var rawObj = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        rawObj["disabledToolGroups"] = ["reminders", "core", "appleServices", "unknown_future_group"]
+        let patchedData = try JSONSerialization.data(withJSONObject: rawObj)
+        let decoded = try JSONDecoder().decode(Bot.self, from: patchedData)
+        #expect(decoded.disabledToolGroups == [.appleServices])
+        #expect(decoded.isToolGroupEnabled(.core))
+        #expect(!decoded.isToolGroupEnabled(.appleServices))
     }
 }
