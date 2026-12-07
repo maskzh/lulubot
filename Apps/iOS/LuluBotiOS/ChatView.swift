@@ -455,6 +455,9 @@ private struct ChatBottomDock: View {
     let onPickPhotos: () -> Void
     let onPickFiles: () -> Void
 
+    @State private var presentedTokenDetail: InlineToken?
+    @Environment(\.openURL) private var openURL
+
     private var mirror: EngineMirror { session.mirror }
     private var drafts: ComposerDrafts { session.drafts }
     private var conversationId: String { target.id }
@@ -507,34 +510,33 @@ private struct ChatBottomDock: View {
             if !tokens.isEmpty {
                 tokenChips(tokens)
             }
-            GlassEffectContainer(spacing: DS.Spacing.sm) {
+            // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 原地变形展开时与输入框产生玻璃层穿透
+            HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+                addMenu
+                    .zIndex(1)
                 HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                    addMenu
-                        .zIndex(1)
-                    HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                        TextField(L("发消息给 \(target.name)", "Message \(target.name)"), text: Binding(
-                            get: { drafts.editableText(for: conversationId) },
-                            set: { drafts.setEditableText($0, for: conversationId) }
-                        ), axis: .vertical)
-                            .focused(isComposerFocused)
-                            .lineLimit(1...6)
-                            .padding(.vertical, DS.Control.composerButtonInset)
-                            .frame(minHeight: DS.Control.capsuleHeight)
-                            .padding(.leading, DS.Control.composerTextInset)
-                        ComposerSendButton(canSubmit: drafts.hasContent(for: conversationId) && !session.sendingConversationIds.contains(conversationId), canStop: pending != nil) {
-                            send()
-                        } onStop: {
-                            if let group = target.group {
-                                session.perform(.stopConversation(group.id))
-                            } else if let pending {
-                                session.perform(.cancelTask(pending))
-                            }
+                    TextField(L("发消息给 \(target.name)", "Message \(target.name)"), text: Binding(
+                        get: { drafts.editableText(for: conversationId) },
+                        set: { drafts.setEditableText($0, for: conversationId) }
+                    ), axis: .vertical)
+                        .focused(isComposerFocused)
+                        .lineLimit(1...6)
+                        .padding(.vertical, DS.Control.composerButtonInset)
+                        .frame(minHeight: DS.Control.capsuleHeight)
+                        .padding(.leading, DS.Control.composerTextInset)
+                    ComposerSendButton(canSubmit: drafts.hasContent(for: conversationId) && !session.sendingConversationIds.contains(conversationId), canStop: pending != nil) {
+                        send()
+                    } onStop: {
+                        if let group = target.group {
+                            session.perform(.stopConversation(group.id))
+                        } else if let pending {
+                            session.perform(.cancelTask(pending))
                         }
-                        .frame(height: DS.Control.capsuleHeight)
-                        .padding(.trailing, DS.Control.composerButtonInset)
                     }
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
+                    .frame(height: DS.Control.capsuleHeight)
+                    .padding(.trailing, DS.Control.composerButtonInset)
                 }
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
             }
         }
         .animation(DS.Motion.quick, value: mentionQuery != nil)
@@ -550,36 +552,38 @@ private struct ChatBottomDock: View {
                 .foregroundStyle(.primary)
                 .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
                 .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
         }
         .tint(.primary)
+        .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(L("添加内容", "Add Content"))
     }
 
-    /// 草稿里的胶囊（引用、附件、@）：点附件主体可预览，点 × 移除并清理载荷
+    /// 草稿里的胶囊（引用、选中文字、附件、链接、@）：点附件原生预览、点链接浏览器打开、点引用/选区弹原文浮层，点 × 移除并清理载荷
     private func tokenChips(_ tokens: [InlineToken]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: DS.Spacing.sm) {
                 ForEach(tokens) { token in
                     HStack(spacing: DS.Spacing.xs) {
-                        if let url = token.openURL, url.isFileURL {
+                        if let url = token.openURL {
                             Button {
-                                RemoteMedia.previewLocal(url, displayName: token.title)
-                            } label: {
-                                HStack(spacing: DS.Spacing.xs) {
-                                    Image(systemName: token.symbol)
-                                        .foregroundStyle(DS.SemanticColor.color(for: token.kind))
-                                    Text(token.title)
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
+                                if url.isFileURL {
+                                    RemoteMedia.previewLocal(url, displayName: token.title)
+                                } else {
+                                    openURL(url)
                                 }
+                            } label: {
+                                tokenChipLabel(token)
+                            }
+                            .buttonStyle(.plain)
+                        } else if token.previewableDetailText != nil {
+                            Button {
+                                presentedTokenDetail = token
+                            } label: {
+                                tokenChipLabel(token)
                             }
                             .buttonStyle(.plain)
                         } else {
-                            Image(systemName: token.symbol)
-                                .foregroundStyle(DS.SemanticColor.color(for: token.kind))
-                            Text(token.title)
-                                .lineLimit(1)
+                            tokenChipLabel(token)
                         }
                         Button {
                             drafts.removeInlineToken(id: token.id, for: conversationId)
@@ -598,6 +602,22 @@ private struct ChatBottomDock: View {
             }
         }
         .scrollClipDisabled()
+        .popover(item: $presentedTokenDetail, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { token in
+            if let text = token.previewableDetailText {
+                InlineTokenDetailView(token: token, text: text)
+                    .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
+    private func tokenChipLabel(_ token: InlineToken) -> some View {
+        HStack(spacing: DS.Spacing.xs) {
+            Image(systemName: token.symbol)
+                .foregroundStyle(DS.SemanticColor.color(for: token.kind))
+            Text(token.title)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
     }
 
     private func send() {

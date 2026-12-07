@@ -144,6 +144,49 @@ extension AppState {
         }
     }
 
+    /// 划词浮条异步读取前台应用选区（优先多路 AX，必要时经「拷贝菜单启用门控」无感快照回退）
+    func captureSelectionForPopup(for app: NSRunningApplication) async -> ContextEnvelope? {
+        await captureService.captureSelectionForPopup(
+            for: app,
+            allowClipboardFallback: effectiveFeatures.clipboardFallback.isActive
+        )
+    }
+
+    /// 划词浮条一键直发：把选中原文直接作为 prompt 投递（完整上下文仍附在 context.json），不覆盖该会话输入框里已有草稿
+    func dispatchSelectionDirectly(_ captured: ContextEnvelope, to target: ChatTarget) {
+        guard let text = captured.selectedText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+        let directPrompt = SelectionCapturePolicy.directDispatchPrompt(for: text)
+        let token = makeSelectionToken(from: captured, text: text)
+        let segments: [MessageSegment] = [.token(token)]
+        switch target {
+        case .bot(let bot):
+            send(.dispatchUserMessage(bot, prompt: directPrompt, displayPrompt: "", segments: segments, context: captured))
+        case .group(let group):
+            send(.postGroupMessage(groupId: group.id, prompt: directPrompt, segments: segments, context: captured))
+        }
+    }
+
+    /// 划词浮条「补充指令」：切到目标会话并把选区胶囊填入输入框，聚焦等待用户输入补充说明
+    func prepareSelectionForCompose(_ captured: ContextEnvelope, target: ChatTarget?) {
+        if let target {
+            focusConversation(for: target.id)
+        }
+        let targetId = target?.id ?? selectedTarget?.id
+        applyCapturedSelection(captured, for: targetId)
+        bumpFocus(for: targetId)
+    }
+
+    private func makeSelectionToken(from captured: ContextEnvelope, text: String) -> InlineToken {
+        let source = captured.appName.map { L("\($0) 选中", "\($0) Selection") } ?? L("选中文本", "Selected Text")
+        return InlineToken(
+            kind: .selection,
+            title: L("\(source) (\(text.count)字)", "\(source) (\(text.count) chars)"),
+            symbol: "text.quote",
+            detail: String(text.prefix(1200)),
+            contextKey: "selection"
+        )
+    }
+
     @discardableResult
     private func applyCapturedSelection(_ captured: ContextEnvelope, for botId: String? = nil) -> Bool {
         let resolvedBotId = botId ?? selectedBot?.id
@@ -166,15 +209,7 @@ extension AppState {
             env.windowTitle = captured.windowTitle
             env.selectedText = text
         }
-        let source = captured.appName.map { L("\($0) 选中", "\($0) Selection") } ?? L("选中文本", "Selected Text")
-        let token = InlineToken(
-            kind: .selection,
-            title: L("\(source) (\(text.count)字)", "\(source) (\(text.count) chars)"),
-            symbol: "text.quote",
-            detail: String(text.prefix(1200)),
-            contextKey: "selection"
-        )
-        insertInlineToken(token, for: resolvedBotId)
+        insertInlineToken(makeSelectionToken(from: captured, text: text), for: resolvedBotId)
         return true
     }
 

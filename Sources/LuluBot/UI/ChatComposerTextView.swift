@@ -312,7 +312,12 @@ final class ComposerNSTextView: NSTextView {
         pillTrackingArea = area
     }
 
-    private func openableTokenURL(at point: NSPoint) -> URL? {
+    private enum ComposerTokenHit {
+        case url(URL)
+        case textDetail(InlineToken, String, NSRect)
+    }
+
+    private func interactiveToken(at point: NSPoint) -> ComposerTokenHit? {
         guard let layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else {
             return nil
         }
@@ -323,23 +328,28 @@ final class ComposerNSTextView: NSTextView {
         guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
         let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
         guard charIndex < storage.length,
-              let attachment = storage.attribute(.attachment, at: charIndex, effectiveRange: nil) as? InlineTokenAttachment,
-              let url = attachment.token.openURL else {
+              let attachment = storage.attribute(.attachment, at: charIndex, effectiveRange: nil) as? InlineTokenAttachment else {
             return nil
         }
         var rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: container)
         rect.origin.x += origin.x
         rect.origin.y += origin.y
         guard rect.insetBy(dx: -2, dy: -2).contains(point) else { return nil }
-        if attachment.token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
-            return url
+
+        let token = attachment.token
+        if let url = token.openURL,
+           token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
+            return .url(url)
+        }
+        if let text = token.previewableDetailText {
+            return .textDetail(token, text, rect)
         }
         return nil
     }
 
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if openableTokenURL(at: point) != nil {
+        if interactiveToken(at: point) != nil {
             NSCursor.pointingHand.set()
             return
         }
@@ -348,8 +358,23 @@ final class ComposerNSTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if event.clickCount == 1, let url = openableTokenURL(at: point) {
-            QuickLookPresenter.shared.preview(url: url)
+        if event.clickCount == 1, let hit = interactiveToken(at: point) {
+            switch hit {
+            case .url(let url):
+                QuickLookPresenter.shared.preview(url: url)
+            case .textDetail(let token, let text, let rect):
+                if let window {
+                    let screenRect = window.convertToScreen(convert(rect, to: nil))
+                    InlineTokenDetailPresenter.shared.toggle(
+                        token: token,
+                        text: text,
+                        anchorScreenRect: screenRect,
+                        in: window,
+                        alignment: .leading,
+                        preferredEdge: .above
+                    )
+                }
+            }
             return
         }
         super.mouseDown(with: event)

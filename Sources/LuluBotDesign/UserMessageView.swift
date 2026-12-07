@@ -52,6 +52,11 @@ public struct UserMessageView: View, Equatable {
     private static let collapseToggleTopSpacing: CGFloat = DS.Spacing.sm
 
     @State private var measuredContentHeight: CGFloat?
+    #if os(macOS)
+    @State private var bubbleAnchor = WindowAnchorProbe.Box()
+    #else
+    @State private var presentedDetailToken: InlineToken?
+    #endif
 
     nonisolated public static func == (lhs: UserMessageView, rhs: UserMessageView) -> Bool {
         lhs.prompt == rhs.prompt
@@ -87,7 +92,8 @@ public struct UserMessageView: View, Equatable {
                     chatFontSize: chatFontSize,
                     reachableFilePaths: reachableFilePaths,
                     attributedTexts: attributedTexts,
-                    onJumpToQuote: onJumpToQuote
+                    onJumpToQuote: onJumpToQuote,
+                    onInspectToken: inspectToken
                 )
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -124,6 +130,16 @@ public struct UserMessageView: View, Equatable {
                 }
             }
             .userBubbleSurface()
+            #if os(macOS)
+            .background(WindowAnchorProbe(box: bubbleAnchor))
+            #else
+            .popover(item: $presentedDetailToken, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { token in
+                if let text = token.previewableDetailText {
+                    InlineTokenDetailView(token: token, text: text)
+                        .presentationCompactAdaptation(.popover)
+                }
+            }
+            #endif
             .overlay(alignment: .topLeading) {
                 if let imSource {
                     IMChannelStickerBadge(kind: imSource.channelKind)
@@ -138,6 +154,25 @@ public struct UserMessageView: View, Equatable {
             .padding(.leading, DS.Bubble.sideInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
+    }
+
+    /// 弹出文本型标签原文浮层（与用户消息气泡右对齐）
+    private func inspectToken(_ token: InlineToken, text: String) {
+        #if os(macOS)
+        guard let anchorView = bubbleAnchor.view, let window = anchorView.window else { return }
+        let windowRect = anchorView.convert(anchorView.bounds, to: nil)
+        let screenRect = window.convertToScreen(windowRect)
+        InlineTokenDetailPresenter.shared.toggle(
+            token: token,
+            text: text,
+            anchorScreenRect: screenRect,
+            in: window,
+            alignment: .trailing,
+            preferredEdge: .below
+        )
+        #else
+        presentedDetailToken = token
+        #endif
     }
 }
 
@@ -208,6 +243,7 @@ private struct SentMessageContentView: View {
     let reachableFilePaths: Set<String>?
     let attributedTexts: [String: AttributedString]
     let onJumpToQuote: (String) -> Void
+    let onInspectToken: (InlineToken, String) -> Void
 
     private enum LineItem: Identifiable {
         case text(id: String, value: String)
@@ -282,7 +318,8 @@ private struct SentMessageContentView: View {
                                     SentInlinePillView(
                                         token: token,
                                         reachableFilePaths: reachableFilePaths,
-                                        onJumpToQuote: onJumpToQuote
+                                        onJumpToQuote: onJumpToQuote,
+                                        onInspectToken: onInspectToken
                                     )
                                 case .text(_, let value):
                                     textSegmentView(value)
@@ -301,6 +338,7 @@ private struct SentInlinePillView: View {
     let token: InlineToken
     let reachableFilePaths: Set<String>?
     let onJumpToQuote: (String) -> Void
+    let onInspectToken: (InlineToken, String) -> Void
 
     @State private var isHoveringPill = false
     @Environment(\.openURL) private var openURL
@@ -321,8 +359,13 @@ private struct SentInlinePillView: View {
         return taskId
     }
 
+    /// 文本型胶囊（`.selection` / `.quote`）携带的可查看原文
+    private var previewableText: String? {
+        token.previewableDetailText
+    }
+
     private var isInteractive: Bool {
-        rawURL != nil || quoteTaskId != nil
+        rawURL != nil || quoteTaskId != nil || (token.kind == .selection && previewableText != nil)
     }
 
     /// 渲染期只读预探测集合或内存缓存，绝不在 body 中调用 FileManager.fileExists
@@ -351,6 +394,14 @@ private struct SentInlinePillView: View {
                 }
                 .buttonStyle(.plain)
                 .linkPointer()
+            } else if let text = previewableText {
+                Button {
+                    onInspectToken(token, text)
+                } label: {
+                    pillBody
+                }
+                .buttonStyle(.plain)
+                .linkPointer()
             } else {
                 pillBody
             }
@@ -358,6 +409,14 @@ private struct SentInlinePillView: View {
         .onHover { isHoveringPill = $0 }
         .help(rawURL != nil && !isReachableURL ? L("原文件已移动或删除", "Original file was moved or deleted") : (token.detail ?? token.title))
         .contextMenu {
+            if let text = previewableText {
+                Button(L("查看原文", "View Full Text"), systemImage: "text.quote") {
+                    onInspectToken(token, text)
+                }
+                Button(L("拷贝原文", "Copy Text"), systemImage: "doc.on.doc") {
+                    copyToPasteboard(text)
+                }
+            }
             if let url = rawURL {
                 if url.isFileURL, isReachableURL {
                     Button(L("快速查看", "Quick Look"), systemImage: "eye") { openURL(url) }

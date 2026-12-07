@@ -109,6 +109,8 @@ public enum NotificationOpenTarget: String, Codable, CaseIterable, Identifiable,
 /// 用户功能开关与唤起快捷键（features.json；缺失的字段取默认值）
 public struct FeatureSettings: Codable, Equatable, Sendable {
     public var enableSelectionCapture: Bool
+    /// 划选文字后在鼠标旁浮现 Bot 快捷发送浮条（Mac 专属，依赖辅助功能权限）
+    public var enableSelectionPopup: Bool
     public var enableClipboardFallback: Bool
     public var enableScreenshot: Bool
     public var enableAttachments: Bool
@@ -137,6 +139,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
 
     public init(
         enableSelectionCapture: Bool = true,
+        enableSelectionPopup: Bool = true,
         enableClipboardFallback: Bool = true,
         enableScreenshot: Bool = true,
         enableAttachments: Bool = true,
@@ -153,6 +156,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableRemoteAccess: Bool = false
     ) {
         self.enableSelectionCapture = enableSelectionCapture
+        self.enableSelectionPopup = enableSelectionPopup
         self.enableClipboardFallback = enableClipboardFallback
         self.enableScreenshot = enableScreenshot
         self.enableAttachments = enableAttachments
@@ -172,6 +176,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enableSelectionCapture = try c.decodeIfPresent(Bool.self, forKey: .enableSelectionCapture) ?? true
+        enableSelectionPopup = try c.decodeIfPresent(Bool.self, forKey: .enableSelectionPopup) ?? true
         enableClipboardFallback = try c.decodeIfPresent(Bool.self, forKey: .enableClipboardFallback) ?? true
         enableScreenshot = try c.decodeIfPresent(Bool.self, forKey: .enableScreenshot) ?? true
         enableAttachments = try c.decodeIfPresent(Bool.self, forKey: .enableAttachments) ?? true
@@ -287,6 +292,7 @@ public struct FeatureStatus: Equatable, Sendable {
 /// 结合「用户开关 + 系统前提」得出的最终生效能力集合
 public struct EffectiveFeatures: Equatable, Sendable {
     public let selectionCapture: FeatureStatus
+    public let selectionPopup: FeatureStatus
     public let clipboardFallback: FeatureStatus
     public let screenshot: FeatureStatus
     public let attachments: FeatureStatus
@@ -319,6 +325,7 @@ public struct EffectiveFeatures: Equatable, Sendable {
 
         return EffectiveFeatures(
             selectionCapture: gate(settings.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
+            selectionPopup: gate(settings.enableSelectionPopup, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             clipboardFallback: gate(settings.enableSelectionCapture && settings.enableClipboardFallback, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
             screenshot: gate(settings.enableScreenshot, ready: prerequisites.hasScreenRecordingPermission, reason: screenReason, permission: .screenRecording),
             attachments: FeatureStatus(isAvailable: true, isActive: settings.enableAttachments),

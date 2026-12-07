@@ -19,6 +19,8 @@ struct LuluBotApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let appState = AppState()
     private let hotKeyManager = HotKeyManager()
+    /// 全局划词浮条控制器（依赖辅助功能权限与「划词浮条」开关）
+    private var selectionPopupController: SelectionPopupController?
     private var statusBarController: StatusBarController?
     /// 独立 .accessory 菜单栏 Helper 进程（纯 LSUIElement，确保全屏 Space 下菜单栏 100% 稳定显示与展开）
     private var menuBarHelperProcess: Process?
@@ -102,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         observeHotKeys()
+        setupSelectionPopup()
         // 统一管理应用内窗口快捷键（accessory App 无系统主菜单栏，补齐 ⌘, / ⌘W / ⌘Q / ⌘K / ⌘L / ⌘. / ⌘1–9 / ⌃Tab 等）
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, !self.appState.isRecordingHotKey else { return event }
@@ -621,6 +624,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             registerHotKeys()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeHotKeys() }
+        }
+    }
+
+    private func setupSelectionPopup() {
+        selectionPopupController = SelectionPopupController(
+            state: appState,
+            onDirectSend: { [weak self] envelope, target in
+                guard let self else { return }
+                self.appState.dispatchSelectionDirectly(envelope, to: target)
+                self.openWindow(for: target.id)
+            },
+            onCompose: { [weak self] envelope, target in
+                guard let self else { return }
+                self.appState.prepareSelectionForCompose(envelope, target: target)
+                if let target {
+                    self.openWindow(for: target.id)
+                } else {
+                    self.presentChatPanel(captureContext: false, activateKeyboard: true)
+                }
+            }
+        )
+        observeSelectionPopup()
+    }
+
+    private func observeSelectionPopup() {
+        withObservationTracking {
+            let active = appState.effectiveFeatures.selectionPopup.isActive && !appState.needsOnboarding
+            selectionPopupController?.setEnabled(active)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeSelectionPopup() }
         }
     }
 

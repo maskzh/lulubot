@@ -63,6 +63,18 @@ final class ContextCaptureService {
         )
     }
 
+    /// 划词浮条专用选区读取：优先多路 AX 无侵入读取，AX 为空时按开关走「拷贝菜单启用门控」的无感快照回退
+    func captureSelectionForPopup(for app: NSRunningApplication, allowClipboardFallback: Bool) async -> ContextEnvelope? {
+        guard Self.isCaptureCandidate(app),
+              !SelectionCapturePolicy.shouldIgnoreBundle(app.bundleIdentifier) else {
+            return nil
+        }
+        return await axCapturer.captureSelectionForPopup(
+            for: app,
+            allowClipboardFallback: allowClipboardFallback
+        )
+    }
+
     // MARK: - 2. 框选截图（图片直接交给 Agent）
 
     func captureInteractiveRegion() async -> String? {

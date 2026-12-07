@@ -1,0 +1,428 @@
+import AppKit
+import LuluBotClient
+import LuluBotCore
+import LuluBotDesign
+import Observation
+import OSLog
+import SwiftUI
+
+/// Mac 全局划词浮条控制器（参考 Easydict 避坑与低功耗架构）：
+/// - 平时只监听低频鼠标/键盘事件，绝不常驻监听 `mouseMoved` / `scrollWheel`；
+/// - 仅识别有效拖拽、双击、三击手势，抬起后延迟 100ms 走纯 AX 零侵入读选区（不模拟 ⌘C、不碰剪贴板、跳过密码框）；
+/// - 浮条采用非激活态 Liquid Glass `NSPanel`，点击直发不抢前台应用焦点，显示期间才按需挂上节流收起监听。
+@MainActor
+final class SelectionPopupController {
+    /// 左键抬起后等待目标 App 完成选区落定的延迟时长
+    private static let captureDelay: Duration = .milliseconds(100)
+    /// 浮条显示期间 `mouseMoved` 节流间隔（避免高频移动耗 CPU）
+    private static let mouseMovedThrottleInterval: TimeInterval = 0.1
+    /// 浮条最多直接展示的 Bot / 群聊头像数量
+    private static let maxVisibleTargets = 6
+    /// 模拟复制键虚拟键码（'c'），浮条显示时按 ⌘C 不收起浮条
+    private static let keyCodeC: UInt16 = 8
+    /// 划词浮条诊断日志（仅记录状态与结果，不输出选区正文）
+    private static let logger = Logger(subsystem: "com.maskzh.LuluBot", category: "SelectionPopup")
+
+    private let state: AppState
+    private let onDirectSend: (ContextEnvelope, ChatTarget) -> Void
+    private let onCompose: (ContextEnvelope, ChatTarget?) -> Void
+
+    private var isEnabled = false
+    private var triggerEvaluator = SelectionTriggerEvaluator()
+    private var visibility = SelectionPopupVisibility()
+    private var lastMouseMovedCheckAt: TimeInterval = 0
+    private var pendingCaptureTask: Task<Void, Never>?
+
+    private var lowFreqGlobalMonitor: Any?
+    private var localDismissMonitor: Any?
+    private var highFreqGlobalMonitor: Any?
+    private var appDeactivateObserver: NSObjectProtocol?
+
+    private let panelState = SelectionPopupState()
+    private var panel: SelectionPopupPanel?
+
+    init(
+        state: AppState,
+        onDirectSend: @escaping (ContextEnvelope, ChatTarget) -> Void,
+        onCompose: @escaping (ContextEnvelope, ChatTarget?) -> Void
+    ) {
+        self.state = state
+        self.onDirectSend = onDirectSend
+        self.onCompose = onCompose
+    }
+
+    /// 同步开关与权限状态：开启时才安装低频全局监听，关闭时彻底摘除并收起浮条
+    func setEnabled(_ enabled: Bool) {
+        guard enabled != isEnabled else { return }
+        isEnabled = enabled
+        Self.logger.info("selection popup enabled=\(enabled, privacy: .public)")
+        if enabled {
+            startLowFrequencyMonitors()
+        } else {
+            stopAllMonitors()
+            dismiss()
+        }
+    }
+
+    /// 立即收起浮条并清理临时高频监听
+    func dismiss() {
+        pendingCaptureTask?.cancel()
+        pendingCaptureTask = nil
+        stopHighFrequencyMonitor()
+        visibility.reset()
+        panelState.envelope = nil
+        panel?.orderOut(nil)
+    }
+
+    // MARK: - 事件监听生命周期
+
+    private func startLowFrequencyMonitors() {
+        stopAllMonitors()
+        // 空闲态仅监听低频鼠标事件，绝不监听全局按键、滚轮或鼠标移动
+        let globalMask: NSEvent.EventTypeMask = [
+            .leftMouseDown,
+            .leftMouseDragged,
+            .leftMouseUp,
+            .rightMouseDown,
+        ]
+        lowFreqGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: globalMask) { [weak self] event in
+            MainActor.assumeIsolated { self?.handleGlobalEvent(event) }
+        }
+        // 切回 LuluBot 自身窗口点击或按键时收起浮条
+        localDismissMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, panel.isVisible else { return }
+                if event.window !== panel {
+                    self.dismiss()
+                }
+            }
+            return event
+        }
+        // 切换应用时仅收起已展示的浮条，不清空进行中的鼠标拖拽（兼容「点击未激活窗口并顺手划词」）
+        appDeactivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.panel?.isVisible == true else { return }
+                self.dismiss()
+            }
+        }
+    }
+
+    private func stopAllMonitors() {
+        if let monitor = lowFreqGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            lowFreqGlobalMonitor = nil
+        }
+        if let monitor = localDismissMonitor {
+            NSEvent.removeMonitor(monitor)
+            localDismissMonitor = nil
+        }
+        if let observer = appDeactivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            appDeactivateObserver = nil
+        }
+        stopHighFrequencyMonitor()
+    }
+
+    /// 仅在浮条可见时安装滚轮、节流鼠标移动与按键收起监听，关闭时立刻注销
+    private func startHighFrequencyMonitor() {
+        stopHighFrequencyMonitor()
+        visibility.reset()
+        lastMouseMovedCheckAt = 0
+        highFreqGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel, .mouseMoved, .keyDown]) { [weak self] event in
+            MainActor.assumeIsolated { self?.handleHighFrequencyEvent(event) }
+        }
+    }
+
+    private func stopHighFrequencyMonitor() {
+        if let monitor = highFreqGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            highFreqGlobalMonitor = nil
+        }
+    }
+
+    // MARK: - 手势与收起处理
+
+    private func handleGlobalEvent(_ event: NSEvent) {
+        let mouseLocation = NSEvent.mouseLocation
+        switch event.type {
+        case .leftMouseDown:
+            pendingCaptureTask?.cancel()
+            pendingCaptureTask = nil
+            // 点击浮条内部交给浮条按钮自身处理，不在这里收起
+            if let panel, panel.isVisible, panel.frame.contains(mouseLocation) {
+                triggerEvaluator.reset()
+                return
+            }
+            if panel?.isVisible == true {
+                dismiss()
+            }
+            triggerEvaluator.recordLeftMouseDown(at: mouseLocation)
+
+        case .leftMouseDragged:
+            triggerEvaluator.recordLeftMouseDragged(at: mouseLocation)
+
+        case .leftMouseUp:
+            guard triggerEvaluator.evaluateLeftMouseUp(at: mouseLocation, clickCount: event.clickCount) else {
+                return
+            }
+            scheduleSelectionCapture(anchor: mouseLocation)
+
+        case .rightMouseDown:
+            triggerEvaluator.reset()
+            if let panel, panel.isVisible, !panel.frame.contains(mouseLocation) {
+                dismiss()
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func handleHighFrequencyEvent(_ event: NSEvent) {
+        guard let panel, panel.isVisible else {
+            stopHighFrequencyMonitor()
+            return
+        }
+        switch event.type {
+        case .scrollWheel:
+            if visibility.shouldDismissOnScroll(deltaY: event.scrollingDeltaY) {
+                dismiss()
+            }
+        case .mouseMoved:
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastMouseMovedCheckAt >= Self.mouseMovedThrottleInterval else { return }
+            lastMouseMovedCheckAt = now
+            if SelectionPopupVisibility.shouldDismissOnMouseMove(point: NSEvent.mouseLocation, panelFrame: panel.frame) {
+                dismiss()
+            }
+        case .keyDown:
+            // 参考 Easydict：划词后按 ⌘C 复制时不打断浮条，其余按键（含 Esc）立即收起
+            if event.keyCode == Self.keyCodeC, event.modifierFlags.contains(.command) {
+                return
+            }
+            dismiss()
+        default:
+            break
+        }
+    }
+
+    // MARK: - 选区抓取与浮条展示
+
+    private func scheduleSelectionCapture(anchor: CGPoint) {
+        pendingCaptureTask?.cancel()
+        guard let frontApp = NSWorkspace.shared.frontmostApplication,
+              frontApp.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              !SelectionCapturePolicy.shouldIgnoreBundle(frontApp.bundleIdentifier),
+              !state.railTargets.isEmpty else {
+            return
+        }
+        let targetPID = frontApp.processIdentifier
+        let bundleID = frontApp.bundleIdentifier ?? "unknown"
+        pendingCaptureTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.captureDelay)
+            guard !Task.isCancelled, let self, self.isEnabled else { return }
+            guard let currentFront = NSWorkspace.shared.frontmostApplication,
+                  currentFront.processIdentifier == targetPID else {
+                return
+            }
+            guard let envelope = await self.state.captureSelectionForPopup(for: currentFront) else {
+                Self.logger.debug("no selection captured for bundle=\(bundleID, privacy: .public)")
+                return
+            }
+            guard !Task.isCancelled, self.isEnabled,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID else {
+                return
+            }
+            Self.logger.info("present popup bundle=\(bundleID, privacy: .public) chars=\(envelope.selectedText?.count ?? 0, privacy: .public)")
+            self.present(envelope: envelope, anchor: anchor)
+        }
+    }
+
+    private func present(envelope: ContextEnvelope, anchor: CGPoint) {
+        let targets = Array(state.railTargets.prefix(Self.maxVisibleTargets))
+        guard !targets.isEmpty else { return }
+
+        panelState.envelope = envelope
+
+        let panel = ensurePanel()
+        panel.hostingView.invalidateIntrinsicContentSize()
+        panel.hostingView.layoutSubtreeIfNeeded()
+        let fittingSize = panel.hostingView.fittingSize
+        guard fittingSize.width > 0, fittingSize.height > 0 else {
+            Self.logger.error("popup fittingSize invalid: \(fittingSize.width, privacy: .public)x\(fittingSize.height, privacy: .public)")
+            return
+        }
+        let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let targetFrame = SelectionPopupLayout.panelFrame(
+            anchor: anchor,
+            panelSize: fittingSize,
+            visibleScreen: visibleFrame
+        )
+        panel.setFrame(targetFrame, display: true)
+        panel.orderFrontRegardless()
+        startHighFrequencyMonitor()
+    }
+
+    private func ensurePanel() -> SelectionPopupPanel {
+        if let existing = panel { return existing }
+        let rootView = SelectionPopupView(
+            state: state,
+            popupState: panelState,
+            maxVisibleTargets: Self.maxVisibleTargets,
+            onTapTarget: { [weak self] target, wantsCompose in
+                self?.handleTargetTap(target, wantsCompose: wantsCompose)
+            },
+            onComposeDefault: { [weak self] in
+                self?.handleCompose(target: nil)
+            }
+        )
+        let created = SelectionPopupPanel(rootView: rootView)
+        panel = created
+        return created
+    }
+
+    private func handleTargetTap(_ target: ChatTarget, wantsCompose: Bool) {
+        guard let envelope = panelState.envelope else {
+            dismiss()
+            return
+        }
+        if wantsCompose {
+            handleCompose(target: target)
+            return
+        }
+        // 默认一键直发并直接打开对应独立窗口查看回复
+        dismiss()
+        onDirectSend(envelope, target)
+    }
+
+    private func handleCompose(target: ChatTarget?) {
+        guard let envelope = panelState.envelope else {
+            dismiss()
+            return
+        }
+        dismiss()
+        onCompose(envelope, target)
+    }
+}
+
+// MARK: - 浮条状态与非激活态 Liquid Glass 面板
+
+@MainActor
+@Observable
+private final class SelectionPopupState {
+    var envelope: ContextEnvelope?
+}
+
+private final class SelectionPopupPanel: NSPanel {
+    let hostingView: NSHostingView<SelectionPopupView>
+
+    init(rootView: SelectionPopupView) {
+        self.hostingView = NSHostingView(rootView: rootView)
+        super.init(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        isFloatingPanel = true
+        level = .floating
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        hidesOnDeactivate = false
+        isMovable = false
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        contentView = hostingView
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// 划词浮条内容：Liquid Glass 紧凑胶囊，横向排列 Bot / 群聊头像（点击直发、⌥ 点击或右键补充指令）+ 尾端补充指令入口
+private struct SelectionPopupView: View {
+    @Bindable var state: AppState
+    let popupState: SelectionPopupState
+    let maxVisibleTargets: Int
+    let onTapTarget: (ChatTarget, _ wantsCompose: Bool) -> Void
+    let onComposeDefault: () -> Void
+
+    /// 头像按钮直径
+    private static let avatarButtonSize: CGFloat = DS.Avatar.lg
+    /// 头像尺寸
+    private static let avatarSize: CGFloat = DS.Avatar.md
+    /// 尾部竖向分割线高度
+    private static let dividerHeight: CGFloat = DS.Avatar.xs
+
+    private var visibleTargets: [ChatTarget] {
+        Array(state.railTargets.prefix(maxVisibleTargets))
+    }
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            ForEach(visibleTargets) { target in
+                targetButton(target)
+            }
+
+            Rectangle()
+                .fill(.separator)
+                .frame(width: DS.Stroke.thin, height: Self.dividerHeight)
+                .padding(.horizontal, DS.Spacing.xxs)
+
+            Button(action: onComposeDefault) {
+                Image(systemName: "square.and.pencil")
+                    .font(.subheadline.weight(.medium))
+                    .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .hoverIconButton()
+            .help(L("补充指令后发送", "Add instruction before sending"))
+            .accessibilityLabel(L("补充指令后发送", "Add instruction before sending"))
+        }
+        .padding(.horizontal, DS.Spacing.sm)
+        .frame(height: DS.Control.capsuleHeight)
+        .glassEffect(.regular, in: .capsule)
+        // 留出少量外边距避免 Liquid Glass 边缘投影被无边框窗口裁切
+        .padding(DS.Spacing.xs)
+    }
+
+    private func targetButton(_ target: ChatTarget) -> some View {
+        Button {
+            let optionHeld = NSEvent.modifierFlags.contains(.option)
+            onTapTarget(target, optionHeld)
+        } label: {
+            Group {
+                switch target {
+                case .bot(let bot):
+                    BotAvatar(bot: bot, size: Self.avatarSize, status: state.status(of: bot).state)
+                case .group(let group):
+                    GroupAvatar(
+                        members: state.members(of: target),
+                        size: Self.avatarSize,
+                        isBusy: !state.busyMembers(of: group).isEmpty
+                    )
+                }
+            }
+            .frame(width: Self.avatarButtonSize, height: Self.avatarButtonSize)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .hoverRow(in: Circle())
+        .help(L("发给 \(target.name)（⌥ 点击补充指令）", "Send to \(target.name) (⌥ Click to add instruction)"))
+        .accessibilityLabel(L("发给 \(target.name)", "Send to \(target.name)"))
+        .contextMenu {
+            Button(L("直接发送给 \(target.name)", "Send Directly to \(target.name)"), systemImage: "paperplane") {
+                onTapTarget(target, false)
+            }
+            Button(L("补充指令后发送", "Add Instruction First"), systemImage: "square.and.pencil") {
+                onTapTarget(target, true)
+            }
+        }
+    }
+}

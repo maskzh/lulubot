@@ -72,6 +72,16 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         return URL(fileURLWithPath: raw)
     }
 
+    /// 文本型内联标签（选中文字、引用回复）携带的可预览原文（Mac 与 iOS 共用判断）
+    public var previewableDetailText: String? {
+        guard kind == .selection || kind == .quote,
+              let text = detail?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else {
+            return nil
+        }
+        return text
+    }
+
     /// 从 MentionItem 构造能力 / 技能 / Bot 内联标签
     public static func fromMention(_ item: MentionItem) -> InlineToken {
         let kind: Kind = {
