@@ -174,10 +174,6 @@ public enum DS {
         public static let horizontalPadding: CGFloat = pt(13)
         /// 气泡内容垂直内边距
         public static let verticalPadding: CGFloat = pt(9)
-        /// 气泡另一侧的最小留白（用户气泡在左、成员气泡在右）
-        public static let sideInset: CGFloat = pt(80)
-        /// 群聊成员气泡右侧至少留出的空白（比用户气泡窄，让成员长回复更宽）
-        public static let groupTrailingInset: CGFloat = pt(32)
         /// 正在输入的圆点直径
         public static let typingDotSize: CGFloat = pt(7)
     }

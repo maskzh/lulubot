@@ -151,7 +151,6 @@ public struct UserMessageView: View, Equatable {
             .padding(.top, imSource == nil ? 0 : 5)
             .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
             .userBubbleContextMenu(text: resolved.plainText)
-            .padding(.leading, DS.Bubble.sideInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }

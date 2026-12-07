@@ -114,13 +114,11 @@ public struct MarkdownBlockView: View, Equatable {
                 .font(.system(size: chatFontSize.bodyPointSize))
                 .lineSpacing(Self.lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
         case .heading(let level, let text):
             Text(text)
                 .font(.system(size: chatFontSize.headingPointSize(level: level), weight: .semibold))
                 .padding(.top, level <= 2 ? DS.Spacing.sm : DS.Spacing.xxs)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
         case .image(let alt, let url):
             MarkdownImageRendering.view(alt: alt, url: url, pixelSize: imagePixelSizes[url.path])
         case .codeBlock(let language, let code):
@@ -130,8 +128,12 @@ public struct MarkdownBlockView: View, Equatable {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(.tertiary)
                     .frame(width: DS.Layout.quoteBarWidth)
-                MarkdownView(blocks: children, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: MarkdownView.blockSpacing) {
+                    ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+                        MarkdownBlockView(block: child, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
+                    }
+                }
+                .foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .list(let ordered, let start, let items):
@@ -212,7 +214,6 @@ private struct ListBlockView: View {
                             MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
