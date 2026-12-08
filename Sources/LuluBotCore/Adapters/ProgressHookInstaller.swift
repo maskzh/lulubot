@@ -77,6 +77,7 @@ enum ProgressHookInstaller {
         return [
             agyHookName: [
                 "enabled": true,
+                "SessionStart": [handler(.empty)],
                 "PreInvocation": [handler(.empty)],
                 "PreToolUse": [["matcher": "*", "hooks": [handler(.allow)]]],
                 "PostToolUse": [["matcher": "*", "hooks": [handler(.empty)]]],
@@ -95,7 +96,7 @@ enum ProgressHookInstaller {
             "timeout": timeoutSeconds
         ]
         let events: [(name: String, usesMatcher: Bool)] = [
-            ("UserPromptSubmit", false), ("PreToolUse", true), ("PostToolUse", true), ("Stop", false)
+            ("SessionStart", false), ("UserPromptSubmit", false), ("PreToolUse", true), ("PostToolUse", true), ("Stop", false)
         ]
         for event in events {
             let groups = (hooks[event.name] as? [[String: Any]] ?? []).filter { !isOurs($0) }
@@ -122,16 +123,23 @@ enum ProgressHookInstaller {
 
         export default function (pi: any) {
           const args = new Map<string, unknown>();
+          const modelId = (model: any) => (typeof model?.id === "string" && model.id.trim() ? model.id.trim() : undefined);
           const report = (payload: Record<string, unknown>, ctx: any) => {
             try {
+              const model = modelId(ctx?.model);
               const child = spawn(SCRIPT, [], { stdio: ["pipe", "ignore", "ignore"], detached: true });
               child.on("error", () => {});
               child.stdin.on("error", () => {});
-              child.stdin.end(JSON.stringify({ session_id: ctx?.sessionManager?.getSessionId?.(), ...payload }));
+              child.stdin.end(JSON.stringify({ session_id: ctx?.sessionManager?.getSessionId?.(), ...(model ? { model } : {}), ...payload }));
               child.unref();
             } catch {}
           };
           const tool = (name: string) => TOOL_NAMES[name] ?? name;
+          pi.on("session_start", (_event: any, ctx: any) => { report({ hook_event_name: "SessionStart" }, ctx); });
+          pi.on("model_select", (event: any, ctx: any) => {
+            const selected = modelId(event?.model);
+            report({ hook_event_name: "ModelSelect", ...(selected ? { model: selected } : {}) }, ctx);
+          });
           pi.on("before_agent_start", (_event: any, ctx: any) => { report({ hook_event_name: "UserPromptSubmit" }, ctx); });
           pi.on("tool_execution_start", (event: any, ctx: any) => {
             args.set(event.toolCallId, event.args ?? {});

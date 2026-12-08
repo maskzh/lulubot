@@ -7,10 +7,78 @@ import Testing
 import WebKit
 
 @MainActor
+private final class TestArtifactToolbarDelegate: NSObject, NSToolbarDelegate {
+    private(set) var reloadCount = 0
+
+    @objc func handleReload() {
+        reloadCount += 1
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        ArtifactWindowChrome.toolbarItemIdentifiers
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        ArtifactWindowChrome.toolbarItemIdentifiers
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        ArtifactWindowChrome.makeToolbarItem(
+            identifier: itemIdentifier,
+            target: self,
+            reloadAction: #selector(handleReload)
+        )
+    }
+}
+
+@MainActor
 @Suite("Mac Artifact 窗口与 WKWebView 明暗主题同步")
 struct ArtifactAppearanceTests {
     private let lightPageTheme = ArtifactPageTheme(red: 1, green: 1, blue: 1, isDark: false)
     private let darkPageTheme = ArtifactPageTheme(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, isDark: true)
+
+    @Test("纯透明无标题栏窗口配置：全尺寸内容、隐藏标题与分隔线、工具栏仅保留刷新且不含 Safari")
+    func configuresTransparentTitlelessChromeWithoutSafari() throws {
+        let delegate = TestArtifactToolbarDelegate()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: ArtifactWindowChrome.styleMask,
+            backing: .buffered,
+            defer: false
+        )
+        ArtifactWindowChrome.configure(window: window, toolbarDelegate: delegate)
+        window.title = "Demo Artifact"
+
+        #expect(window.styleMask.contains(.fullSizeContentView))
+        #expect(window.titleVisibility == .hidden)
+        #expect(window.titlebarAppearsTransparent == true)
+        #expect(window.titlebarSeparatorStyle == .none)
+        #expect(window.toolbarStyle == .unifiedCompact)
+        #expect(window.title == "Demo Artifact")
+
+        let toolbar = try #require(window.toolbar)
+        #expect(toolbar.displayMode == .iconOnly)
+        #expect(toolbar.allowsUserCustomization == false)
+
+        let itemIds = toolbar.items.map(\.itemIdentifier)
+        #expect(itemIds == [.flexibleSpace, ArtifactWindowChrome.reloadItemIdentifier])
+        #expect(!itemIds.contains(NSToolbarItem.Identifier("artifact.openInBrowser")))
+
+        let reloadItem = try #require(toolbar.items.first { $0.itemIdentifier == ArtifactWindowChrome.reloadItemIdentifier })
+        #expect(reloadItem.image != nil)
+        #expect(reloadItem.action == #selector(TestArtifactToolbarDelegate.handleReload))
+        #expect(
+            ArtifactWindowChrome.makeToolbarItem(
+                identifier: NSToolbarItem.Identifier("artifact.openInBrowser"),
+                target: delegate,
+                reloadAction: #selector(TestArtifactToolbarDelegate.handleReload)
+            ) == nil
+        )
+    }
 
     @Test("外观方案解析：与系统一致时不锁死 window.appearance，相反时仅覆写标题栏并保护内容区")
     func resolvesWindowAppearancePlan() {
@@ -47,12 +115,14 @@ struct ArtifactAppearanceTests {
         let light = try #require(NSAppearance(named: .aqua))
         let dark = try #require(NSAppearance(named: .darkAqua))
 
+        let toolbarDelegate = TestArtifactToolbarDelegate()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: ArtifactWindowChrome.styleMask,
             backing: .buffered,
             defer: false
         )
+        ArtifactWindowChrome.configure(window: window, toolbarDelegate: toolbarDelegate)
         let contentView = NSView(frame: window.contentLayoutRect)
         let webView = ArtifactWKWebView(frame: contentView.bounds)
         contentView.addSubview(webView)
@@ -87,12 +157,14 @@ struct ArtifactAppearanceTests {
         let light = try #require(NSAppearance(named: .aqua))
         let dark = try #require(NSAppearance(named: .darkAqua))
 
+        let toolbarDelegate = TestArtifactToolbarDelegate()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: ArtifactWindowChrome.styleMask,
             backing: .buffered,
             defer: false
         )
+        ArtifactWindowChrome.configure(window: window, toolbarDelegate: toolbarDelegate)
         let contentView = NSView(frame: window.contentLayoutRect)
         window.contentView = contentView
 
@@ -192,12 +264,14 @@ struct ArtifactAppearanceTests {
     func syncsWindowChromeOnInPageThemeToggle() async throws {
         let light = try #require(NSAppearance(named: .aqua))
 
+        let toolbarDelegate = TestArtifactToolbarDelegate()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: ArtifactWindowChrome.styleMask,
             backing: .buffered,
             defer: false
         )
+        ArtifactWindowChrome.configure(window: window, toolbarDelegate: toolbarDelegate)
         let contentView = NSView(frame: window.contentLayoutRect)
         window.contentView = contentView
 

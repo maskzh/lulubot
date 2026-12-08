@@ -147,6 +147,56 @@ public struct ArtifactWindowAppearancePlan: Equatable, Sendable {
     }
 }
 
+/// macOS Artifact 预览窗的纯透明无标题栏与精简工具栏配置（窗口控制器与单测共用唯一真源）
+public enum ArtifactWindowChrome {
+    /// 预览窗标准样式掩码（包含 `.fullSizeContentView`，让网页内容铺满窗口顶端）
+    public static let styleMask: NSWindow.StyleMask = [
+        .titled, .closable, .miniaturizable, .resizable, .fullSizeContentView
+    ]
+    /// 预览窗原生工具栏标识
+    public static let toolbarIdentifier = NSToolbar.Identifier("LuluBotArtifactToolbar")
+    /// 刷新按钮工具栏项标识
+    public static let reloadItemIdentifier = NSToolbarItem.Identifier("artifact.reload")
+    /// 工具栏默认与允许的项清单（仅保留弹性占位与刷新按钮，不包含 Safari 按钮）
+    public static let toolbarItemIdentifiers: [NSToolbarItem.Identifier] = [
+        .flexibleSpace,
+        reloadItemIdentifier
+    ]
+
+    /// 配置纯透明无标题栏与单行精简工具栏（不添加任何顶部毛玻璃或渐隐遮罩）
+    @MainActor
+    public static func configure(window: NSWindow, toolbarDelegate: any NSToolbarDelegate) {
+        window.styleMask.insert(.fullSizeContentView)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.toolbarStyle = .unifiedCompact
+
+        let toolbar = NSToolbar(identifier: toolbarIdentifier)
+        toolbar.delegate = toolbarDelegate
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+    }
+
+    /// 构造预览窗工具栏项（仅支持刷新按钮）
+    @MainActor
+    public static func makeToolbarItem(
+        identifier: NSToolbarItem.Identifier,
+        target: AnyObject?,
+        reloadAction: Selector
+    ) -> NSToolbarItem? {
+        guard identifier == reloadItemIdentifier else { return nil }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = L("刷新", "Reload")
+        item.toolTip = L("刷新页面", "Reload")
+        item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: item.label)
+        item.target = target
+        item.action = reloadAction
+        return item
+    }
+}
+
 /// 监听有效外观变化的 `WKWebView` 子类，使系统或 App 切换明暗时能及时重测自适应网页背景色
 public final class ArtifactWKWebView: WKWebView {
     public var onEffectiveAppearanceChange: (() -> Void)?
@@ -159,12 +209,11 @@ public final class ArtifactWKWebView: WKWebView {
 #endif
 
 /// Mac 与 iOS 共用的沙箱 Artifact 预览视图：
-/// - Mac 端不自绘顶栏，由外层原生单行 `NSToolbar` 承载标题、刷新与外部打开按钮，实现全窗沉浸体验；
-/// - iOS 端采用沉浸式全屏 Sheet（铺到底部安全区 + 顶部透明悬浮 Liquid Glass 工具栏按钮）。
+/// - Mac 端不自绘顶栏，网页忽略顶部安全区铺满窗口顶端，由外层纯透明无标题栏的原生工具栏仅承载刷新按钮；
+/// - iOS 端采用无标题纯透明顶栏，网页铺满上下安全区，仅保留关闭与刷新按钮。
 public struct ArtifactViewerContent: View {
     public let reference: ArtifactReference
     public let url: URL
-    public let externalURL: URL?
     /// 外部刷新触发器（Mac 原生工具栏按钮驱动）
     public let externalReloadToken: Int
     public let onTitleChange: ((String?) -> Void)?
@@ -175,12 +224,10 @@ public struct ArtifactViewerContent: View {
     @State private var pageTitle: String?
     @State private var isLoading = true
     @State private var errorMessage: String?
-    @Environment(\.openURL) private var openURL
 
     public init(
         reference: ArtifactReference,
         url: URL,
-        externalURL: URL? = nil,
         externalReloadToken: Int = 0,
         onTitleChange: ((String?) -> Void)? = nil,
         onThemeChange: ((ArtifactPageTheme?) -> Void)? = nil,
@@ -188,7 +235,6 @@ public struct ArtifactViewerContent: View {
     ) {
         self.reference = reference
         self.url = url
-        self.externalURL = externalURL
         self.externalReloadToken = externalReloadToken
         self.onTitleChange = onTitleChange
         self.onThemeChange = onThemeChange
@@ -199,19 +245,11 @@ public struct ArtifactViewerContent: View {
         localReloadToken + externalReloadToken
     }
 
-    private var displayTitle: String {
-        if let pageTitle, !pageTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return pageTitle
-        }
-        return reference.id
-    }
-
     public var body: some View {
         #if os(iOS)
         NavigationStack {
             webBody
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle(displayTitle)
+                .ignoresSafeArea(edges: [.top, .bottom])
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbar {
@@ -224,7 +262,7 @@ public struct ArtifactViewerContent: View {
                             .accessibilityLabel(L("关闭", "Close"))
                         }
                     }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             errorMessage = nil
                             localReloadToken += 1
@@ -233,20 +271,12 @@ public struct ArtifactViewerContent: View {
                                 .foregroundStyle(.primary)
                         }
                         .accessibilityLabel(L("刷新", "Reload"))
-                        if let externalURL {
-                            Button {
-                                openURL(externalURL)
-                            } label: {
-                                Image(systemName: "safari")
-                                    .foregroundStyle(.primary)
-                            }
-                            .accessibilityLabel(L("在浏览器中打开", "Open in Browser"))
-                        }
                     }
                 }
         }
         #else
         webBody
+            .ignoresSafeArea(edges: .top)
         #endif
     }
 

@@ -48,6 +48,8 @@ public final class BotEngine {
     /// herdr 上报的各 Bot 会话状态
     public internal(set) var botStatuses: [String: BotRuntimeStatus] = [:] { didSet { emit(.botStatuses(botStatuses)) } }
     public internal(set) var sessionTitles: [String: String] = [:] { didSet { emit(.sessionTitles(sessionTitles)) } }
+    /// 钩子上报的各 Bot 主会话当前模型名
+    public internal(set) var botModels: [String: String] = [:] { didSet { emit(.botModels(botModels)) } }
     /// 钩子上报的各 Bot 实时过程活动
     public internal(set) var botActivities: [String: BotActivity] = [:] { didSet { emit(.botActivities(botActivities)) } }
     /// 各 Bot 当前运行中的子 Agent 终端列表（key 为 Bot.id）
@@ -124,7 +126,7 @@ public final class BotEngine {
             botActivities: botActivities, subagentsByBot: subagentsByBot,
             scheduleSessionStatuses: scheduleSessionStatuses, imStatuses: imStatuses,
             featureSettings: featureSettings, sharedSkills: sharedSkills, installedAgentIds: installedAgentIds,
-            readCursors: readCursors, isRexInstalled: isRexInstalled
+            readCursors: readCursors, isRexInstalled: isRexInstalled, botModels: botModels
         )
     }
 
@@ -209,6 +211,9 @@ public final class BotEngine {
         let nextBots = store.loadBots()
         if bots != nextBots {
             bots = nextBots
+            let activeBotIds = Set(nextBots.map(\.id))
+            let prunedModels = botModels.filter { activeBotIds.contains($0.key) }
+            if botModels != prunedModels { botModels = prunedModels }
             schedulePromptTracker.sync(bots: nextBots)
             syncIMChannels()
         }
@@ -273,6 +278,7 @@ public final class BotEngine {
         stopScheduleSession(of: bot)
         botStatuses.removeValue(forKey: bot.id)
         sessionTitles.removeValue(forKey: bot.id)
+        botModels.removeValue(forKey: bot.id)
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id)
         subagentsByBot.removeValue(forKey: bot.id)
@@ -321,6 +327,7 @@ public final class BotEngine {
 
         botStatuses[bot.id] = .offline
         sessionTitles.removeValue(forKey: bot.id)
+        botModels.removeValue(forKey: bot.id)
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id)
         subagentsByBot.removeValue(forKey: bot.id)

@@ -231,6 +231,27 @@ public enum AgentHookHandler {
         return id.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// 载荷里 Agent 上报的模型名（纯 Hook 字段，不做任何兜底）：
+    /// 兼容 `model`（字符串或 `{ id / name }` 对象，Claude Code / Codex / Pi）与 `modelName`（agy）
+    public static func modelName(inputData: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: inputData) as? [String: Any] else { return nil }
+        return extractModelName(from: json["model"]) ?? normalizedModelString(json["modelName"])
+    }
+
+    private static func extractModelName(from raw: Any?) -> String? {
+        if let text = normalizedModelString(raw) { return text }
+        if let dict = raw as? [String: Any] {
+            return normalizedModelString(dict["id"]) ?? normalizedModelString(dict["name"])
+        }
+        return nil
+    }
+
+    private static func normalizedModelString(_ raw: Any?) -> String? {
+        guard let text = raw as? String else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// 把不同 Agent 的载荷归一为「事件名 + agy 风格工具调用（name / args）」
     private static func normalizedEvent(_ json: [String: Any]) -> (name: String, toolCall: [String: Any]?) {
         if let claudeEvent = json["hook_event_name"] as? String {

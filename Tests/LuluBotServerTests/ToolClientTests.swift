@@ -268,6 +268,67 @@ struct ToolClientTests {
         #expect(activities[bot.id]?.step == 1)
     }
 
+    @Test("Hook 模型同步：仅主会话更新并广播，定时/群/子代理不覆盖，重置/切 Agent/删除均清理且协议保持 v5")
+    func hookModelUpdatesAndLifecycleCleanup() async throws {
+        #expect(EngineProtocol.version == 5)
+        let (server, bot, cleanup) = try makeServer()
+        defer { cleanup() }
+
+        var observedModels: [String: String] = [:]
+        let app = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .app)
+        app.onSnapshot = { observedModels = $0.botModels ?? [:] }
+        app.onEvent = { if case .botModels(let latest) = $0 { observedModels = latest } }
+        app.start()
+        let tool = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .tool)
+        tool.start()
+        #expect(await app.waitUntilReady(timeout: .seconds(3)))
+        #expect(await tool.waitUntilReady(timeout: .seconds(3)))
+        #expect(observedModels.isEmpty)
+
+        // 1. 主会话 Hook 上报模型名（model 字段）→ 写入引擎快照并广播给客户端
+        let mainPayload = Data(#"{"hook_event_name":"SessionStart","model":"gpt-5.4"}"#.utf8)
+        try await tool.request(.hook(botId: bot.id, sessionKey: bot.herdrSessionName, payload: mainPayload))
+        try await waitUntil { observedModels[bot.id] == "gpt-5.4" }
+        #expect(server.engine.botModels[bot.id] == "gpt-5.4")
+        #expect(server.engine.snapshot.botModels?[bot.id] == "gpt-5.4")
+
+        // 2. 定时任务后台会话（-sched）、群会话（-g...）、子代理（sub-...）均不得覆盖主会话模型
+        let schedPayload = Data(#"{"hook_event_name":"SessionStart","model":"sched-model"}"#.utf8)
+        try await tool.request(.hook(botId: bot.id, sessionKey: Bot.scheduleSessionName(base: bot.herdrSessionName), payload: schedPayload))
+        let groupPayload = Data(#"{"hook_event_name":"PreToolUse","model":"group-model"}"#.utf8)
+        try await tool.request(.hook(botId: bot.id, sessionKey: Bot.groupSessionName(base: bot.herdrSessionName, groupId: "grp123456"), payload: groupPayload))
+        let subagentPayload = Data(#"{"hook_event_name":"PreToolUse","model":"subagent-model"}"#.utf8)
+        try await tool.request(.hook(botId: bot.id, sessionKey: "sub-fix-a1b2", payload: subagentPayload))
+        #expect(server.engine.botModels[bot.id] == "gpt-5.4")
+
+        // 3. 空模型载荷不覆盖已有模型；agy modelName 可更新主会话模型
+        try await tool.request(.hook(botId: bot.id, sessionKey: nil, payload: Data(#"{"hook_event_name":"Stop","model":"  "}"#.utf8)))
+        #expect(server.engine.botModels[bot.id] == "gpt-5.4")
+        try await tool.request(.hook(botId: bot.id, sessionKey: nil, payload: Data(#"{"hookEventName":"PreToolUse","modelName":"gemini-3-pro"}"#.utf8)))
+        try await waitUntil { observedModels[bot.id] == "gemini-3-pro" }
+        #expect(server.engine.botModels[bot.id] == "gemini-3-pro")
+
+        // 4. 开启新话题（resetBotContext）清理旧模型
+        server.engine.resetBotContext(bot)
+        try await waitUntil { observedModels[bot.id] == nil }
+        #expect(server.engine.botModels[bot.id] == nil)
+
+        // 5. 切换 Agent（switchBotAgent）清理旧模型，避免切 Agent 后残留旧模型名
+        try await tool.request(.hook(botId: bot.id, sessionKey: bot.herdrSessionName, payload: Data(#"{"model":"gpt-5.4"}"#.utf8)))
+        try await waitUntil { observedModels[bot.id] == "gpt-5.4" }
+        server.engine.switchBotAgent(bot, to: .claudeCode)
+        try await waitUntil { observedModels[bot.id] == nil }
+        #expect(server.engine.botModels[bot.id] == nil)
+
+        // 6. 删除非 Lead Bot 清理旧模型
+        let second = try server.engine.createBot(agent: .claudeCode)
+        try await tool.request(.hook(botId: second.id, sessionKey: second.herdrSessionName, payload: Data(#"{"model":"claude-opus-4-6"}"#.utf8)))
+        try await waitUntil { observedModels[second.id] == "claude-opus-4-6" }
+        server.engine.deleteBot(second)
+        try await waitUntil { observedModels[second.id] == nil }
+        #expect(server.engine.botModels[second.id] == nil)
+    }
+
     @Test("blocking 卡片：工具调用挂起期间卡片已推给 App，App 作答后调用返回")
     func blockingCardReachesAppBeforeReturn() async throws {
         let (server, bot, cleanup) = try makeServer()

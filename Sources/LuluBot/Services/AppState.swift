@@ -48,6 +48,7 @@ final class AppState {
     var schedules: [BotSchedule] { mirror.schedules }
     var botStatuses: [String: BotRuntimeStatus] { mirror.botStatuses }
     var sessionTitles: [String: String] { mirror.sessionTitles }
+    var botModels: [String: String] { mirror.botModels }
     var botActivities: [String: BotActivity] { mirror.botActivities }
     var subagentsByBot: [String: [SubagentTerminalInfo]] { mirror.subagentsByBot }
     var scheduleSessionStatuses: [String: BotRuntimeStatus] { mirror.scheduleSessionStatuses }

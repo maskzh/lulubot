@@ -21,6 +21,7 @@ struct SnapshotCacheTests {
         mirror.apply(.installedAgents(["codex"]))
         mirror.apply(.readCursors([:]))
         mirror.apply(.rexInstalled(true))
+        mirror.apply(.botModels(["a": "gpt-5.4"]))
         return mirror
     }
 
@@ -31,6 +32,7 @@ struct SnapshotCacheTests {
         #expect(restored.bots.map(\.id) == ["a"])
         #expect(restored.tasks(for: "a").map(\.id) == ["t1"])
         #expect(restored.railOrder == ["a"])
+        #expect(restored.botModels["a"] == "gpt-5.4")
     }
 
     @Test("按 server 地址分别存取，换了地址读不到")
@@ -53,6 +55,7 @@ struct SnapshotCacheTests {
         session.start()
         #expect(session.mirror.hasLoadedSnapshot)
         #expect(session.mirror.bots.map(\.id) == ["a"])
+        #expect(session.mirror.botModels["a"] == "gpt-5.4")
         #expect(session.client.eventCursor == cursor)
         session.client.stop()
     }

@@ -22,16 +22,23 @@ extension BotEngine {
         }
     }
 
-    /// Agent 生命周期钩子：记下该终端里 Agent 自己的会话 id（之后按 id 恢复），并推进 Bot 的实时过程活动。
-    /// 没带会话键的视为单聊终端；群会话的过程不展示，也不能覆盖单聊会话的活动
+    /// Agent 生命周期钩子：记下该终端里 Agent 自己的会话 id（之后按 id 恢复），更新主会话模型名，并推进 Bot 的实时过程活动。
+    /// 没带会话键的视为单聊终端；群会话、定时任务后台会话（`-sched`）与子代理不展示过程，也不能覆盖主会话的活动或模型
     public func handleHook(botId: String, sessionKey: String?, payload: Data) {
         let mainSessionName = bots.first { $0.id == botId }?.herdrSessionName
-        let key = sessionKey ?? mainSessionName ?? ""
+        let trimmedKey = sessionKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitKey = (trimmedKey?.isEmpty == false) ? trimmedKey : nil
+        let key = explicitKey ?? mainSessionName ?? ""
         if !key.isEmpty, let conversationId = AgentHookHandler.conversationId(inputData: payload) {
             try? store.recordAgentSession(terminal: key, conversationId: conversationId)
         }
-        let isGroupSession = !key.isEmpty && mainSessionName.map { $0 != key } == true
-        guard !botId.isEmpty, !isGroupSession else { return }
+        let isNonMainSession = !key.isEmpty && mainSessionName.map { $0 != key } == true
+        guard !botId.isEmpty, !isNonMainSession else { return }
+        if mainSessionName != nil,
+           let model = AgentHookHandler.modelName(inputData: payload),
+           botModels[botId] != model {
+            botModels[botId] = model
+        }
         let outcome = AgentHookHandler.process(inputData: payload, botId: botId, previous: activityBridge.load(botId: botId))
         if outcome.shouldClear {
             activityBridge.clear(botId: botId)

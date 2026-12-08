@@ -17,7 +17,7 @@ struct BotInfoPopover: View {
     @State private var editingField: ProfileField?
     @FocusState private var focusedField: ProfileField?
 
-    private enum ProfileField { case name, summary, agent, hotKey }
+    private enum ProfileField { case name, summary, hotKey }
 
     private static let avatarSize: CGFloat = 46
 
@@ -144,6 +144,9 @@ struct BotInfoPopover: View {
                 profileRow(.name, label: L("名称", "Name"), placeholder: L("Bot 名称", "Bot Name"), text: $nameInput)
                 profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
                 agentSwitchRow(for: bot)
+                if let model = state.botModels[bot.id] {
+                    modelRow(model)
+                }
                 hotKeyRow(for: bot)
             }
 
@@ -182,68 +185,58 @@ struct BotInfoPopover: View {
         }
     }
 
-    /// Agent 切换行：默认只读展示当前 Agent，进入编辑态后再筛选已安装 Agent 并渲染选择器
+    /// Agent 切换行：直接展示原生选择器，选中其他 Agent 时复用确认/切换流程
     private func agentSwitchRow(for bot: Bot) -> some View {
-        let currentName = state.agent(for: bot)?.name ?? bot.agentId
+        let choices = state.agents.filter { state.isAgentInstalled($0) || $0.id == bot.agentId }
+        let hasCurrentChoice = choices.contains { $0.id == bot.agentId }
+        let fallbackName = state.agent(for: bot)?.name ?? bot.agentId
         return HStack(spacing: DS.Spacing.md) {
             Text("Agent")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: DS.Spacing.xs)
-            if editingField == .agent {
-                let choices = state.agents.filter { state.isAgentInstalled($0) || $0.id == bot.agentId }
-                Picker("", selection: Binding(
-                    get: { bot.agentId },
-                    set: { nextId in
-                        guard nextId != bot.agentId,
-                              let target = choices.first(where: { $0.id == nextId }) else { return }
-                        editingField = nil
-                        if state.mirror.switchingAgentEndsConversation(bot) {
-                            pendingSwitchAgent = target
-                        } else {
-                            state.switchBotAgent(bot, to: target)
-                        }
-                    }
-                )) {
-                    ForEach(choices) { agent in
-                        Text(agent.name).tag(agent.id)
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-
-                Button {
-                    editingField = nil
-                } label: {
-                    Image(systemName: "checkmark")
-                        .font(.subheadline)
-                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .accessibilityLabel(L("完成", "Done"))
-                .help(L("完成", "Done"))
-            } else {
-                Text(currentName)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Button {
+            Picker("", selection: Binding(
+                get: { bot.agentId },
+                set: { nextId in
                     if let editing = editingField { finishEditing(editing) }
-                    editingField = .agent
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.subheadline)
-                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Circle())
+                    guard nextId != bot.agentId,
+                          let target = choices.first(where: { $0.id == nextId }) else { return }
+                    if state.mirror.switchingAgentEndsConversation(bot) {
+                        pendingSwitchAgent = target
+                    } else {
+                        state.switchBotAgent(bot, to: target)
+                    }
                 }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .accessibilityLabel(L("切换 Agent", "Switch Agent"))
-                .help(L("切换 Agent", "Switch Agent"))
+            )) {
+                if !hasCurrentChoice {
+                    Text(fallbackName).tag(bot.agentId)
+                }
+                ForEach(choices) { agent in
+                    Text(agent.name).tag(agent.id)
+                }
             }
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(choices.count <= 1 || (state.isRemote && state.remoteConnected != true))
+        }
+        .frame(minHeight: DS.Control.editableRowMinHeight)
+    }
+
+    /// 当前模型只读行：仅展示 Hook 上报的模型名，过长时单行截断并悬停提示完整名称
+    private func modelRow(_ model: String) -> some View {
+        HStack(spacing: DS.Spacing.md) {
+            Text(L("模型", "Model"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: DS.Spacing.xs)
+            Text(model)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .help(model)
         }
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }

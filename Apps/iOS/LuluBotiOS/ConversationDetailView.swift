@@ -67,6 +67,14 @@ struct ConversationDetailView: View {
                 )) {
                     ForEach(mirror.agents) { Text($0.name).tag($0.id) }
                 }
+                if let model = mirror.botModels[bot.id] {
+                    LabeledContent(L("模型", "Model")) {
+                        Text(model)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
             }
             Section {
                 DisclosureGroup {

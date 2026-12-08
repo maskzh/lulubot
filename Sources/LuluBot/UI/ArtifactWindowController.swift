@@ -4,9 +4,9 @@ import LuluBotDesign
 import Observation
 import SwiftUI
 
-/// macOS 原生单行沉浸式 Artifact 预览窗：
-/// - 使用系统 `NSToolbar`（`.unifiedCompact` + `titlebarAppearsTransparent = true`）将标题、刷新与外部打开按钮收纳进与红绿灯同行的单行玻璃工具栏；
-/// - 页面加载完成后自动同步 `window.title`、`window.backgroundColor` 与明暗外观，消除暗色网页顶部白条。
+/// macOS 纯透明无标题栏 Artifact 预览窗：
+/// - 启用 `.fullSizeContentView`、`titleVisibility = .hidden`、`titlebarAppearsTransparent = true`、`titlebarSeparatorStyle = .none`，网页直接铺满窗口顶端，不加任何毛玻璃或渐隐遮罩；
+/// - 右侧工具栏仅保留刷新按钮，同时默默同步 `window.title`（供窗口菜单与 Mission Control 识别）以及明暗外观。
 @MainActor
 final class ArtifactWindowController: NSObject, NSToolbarDelegate {
     static let shared = ArtifactWindowController()
@@ -17,18 +17,11 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
     private static let minSize = NSSize(width: 520, height: 420)
     /// 窗口位置与尺寸持久化键名
     private static let frameAutosaveName = "LuluBotArtifactWindowFrame"
-    /// 原生工具栏标识
-    private static let toolbarIdentifier = NSToolbar.Identifier("LuluBotArtifactToolbar")
-    /// 刷新按钮工具栏项标识
-    private static let reloadItemId = NSToolbarItem.Identifier("artifact.reload")
-    /// 在浏览器中打开工具栏项标识
-    private static let browserItemId = NSToolbarItem.Identifier("artifact.openInBrowser")
 
     @Observable
     fileprivate final class ViewerState {
         var reference: ArtifactReference?
         var url: URL?
-        var externalURL: URL?
         var reloadToken = 0
     }
 
@@ -41,16 +34,14 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
         super.init()
     }
 
-    func open(reference: ArtifactReference, url: URL, externalURL: URL?) {
+    func open(reference: ArtifactReference, url: URL) {
         viewerState.reference = reference
         viewerState.url = url
-        viewerState.externalURL = externalURL
         viewerState.reloadToken += 1
         currentPageTheme = nil
 
         let targetWindow = ensureWindow()
         targetWindow.title = reference.id
-        targetWindow.subtitle = reference.version.map { "v\($0)" } ?? ""
         applyCurrentAppearance(to: targetWindow)
         targetWindow.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -74,22 +65,14 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
 
         let created = NSWindow(
             contentRect: NSRect(origin: .zero, size: Self.defaultSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: ArtifactWindowChrome.styleMask,
             backing: .buffered,
             defer: false
         )
         created.minSize = Self.minSize
-        created.titleVisibility = .visible
-        created.titlebarAppearsTransparent = true
-        created.toolbarStyle = .unifiedCompact
         created.isReleasedWhenClosed = false
         created.collectionBehavior = [.moveToActiveSpace, .managed, .fullScreenAuxiliary]
-
-        let toolbar = NSToolbar(identifier: Self.toolbarIdentifier)
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
-        created.toolbar = toolbar
+        ArtifactWindowChrome.configure(window: created, toolbarDelegate: self)
 
         created.center()
         created.setFrameAutosaveName(Self.frameAutosaveName)
@@ -136,19 +119,14 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
         viewerState.reloadToken += 1
     }
 
-    @objc private func handleOpenInBrowser() {
-        guard let url = viewerState.externalURL ?? viewerState.url else { return }
-        NSWorkspace.shared.open(url)
-    }
-
     // MARK: - NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, Self.reloadItemId, Self.browserItemId]
+        ArtifactWindowChrome.toolbarItemIdentifiers
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, Self.reloadItemId, Self.browserItemId]
+        ArtifactWindowChrome.toolbarItemIdentifiers
     }
 
     func toolbar(
@@ -156,26 +134,11 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
         itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
-        switch itemIdentifier {
-        case Self.reloadItemId:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = L("刷新", "Reload")
-            item.toolTip = L("刷新页面", "Reload")
-            item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: item.label)
-            item.target = self
-            item.action = #selector(handleReload)
-            return item
-        case Self.browserItemId:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = L("在浏览器中打开", "Open in Browser")
-            item.toolTip = L("在默认浏览器中打开", "Open in Default Browser")
-            item.image = NSImage(systemSymbolName: "safari", accessibilityDescription: item.label)
-            item.target = self
-            item.action = #selector(handleOpenInBrowser)
-            return item
-        default:
-            return nil
-        }
+        ArtifactWindowChrome.makeToolbarItem(
+            identifier: itemIdentifier,
+            target: self,
+            reloadAction: #selector(handleReload)
+        )
     }
 }
 
@@ -189,7 +152,6 @@ private struct ArtifactWindowHostView: View {
             ArtifactViewerContent(
                 reference: reference,
                 url: url,
-                externalURL: viewerState.externalURL,
                 externalReloadToken: viewerState.reloadToken,
                 onTitleChange: onTitleChange,
                 onThemeChange: onThemeChange

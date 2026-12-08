@@ -139,7 +139,8 @@ struct AgentIntegrationTests {
 
         let ext = try String(contentsOf: ws.appendingPathComponent(".pi/extensions/lulubot-progress.ts"), encoding: .utf8)
         #expect(ext.contains(ws.appendingPathComponent(".lulubot/progress-hook.sh").path))
-        #expect(ext.contains("PreToolUse") && ext.contains("PostToolUse") && ext.contains("Stop"))
+        #expect(ext.contains("SessionStart") && ext.contains("ModelSelect") && ext.contains("PreToolUse") && ext.contains("PostToolUse") && ext.contains("Stop"))
+        #expect(ext.contains("session_start") && ext.contains("model_select") && ext.contains("ctx?.model"))
         #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent(".lulubot/progress-hook.sh").path))
         #expect(FileManager.default.fileExists(atPath: ws.appendingPathComponent("AGENTS.md").path))
     }
@@ -327,6 +328,8 @@ struct AgentIntegrationTests {
         let script = try String(contentsOf: root.appendingPathComponent("ws/.lulubot/progress-hook.sh"), encoding: .utf8)
         #expect(script.contains("hook --bot-id '\(bot.id)'"))
         #expect((progressHook?["PostToolUse"] as? [[String: Any]])?.first?["matcher"] as? String == "*")
+        #expect((progressHook?["SessionStart"] as? [[String: Any]])?.count == 1)
+        #expect(((progressHook?["SessionStart"] as? [[String: Any]])?.first?["command"] as? String)?.hasSuffix(".lulubot/progress-hook.sh' empty") == true)
         #expect((progressHook?["PreInvocation"] as? [[String: Any]])?.count == 1)
         #expect((progressHook?["Stop"] as? [[String: Any]])?.count == 1)
     }
@@ -346,7 +349,7 @@ struct AgentIntegrationTests {
         try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
         let hooks = (try JSONSerialization.jsonObject(with: Data(contentsOf: hooksURL)) as? [String: Any])?["hooks"] as? [String: Any]
         #expect((hooks?["PreToolUse"] as? [[String: Any]])?.count == 2)
-        for event in ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"] {
+        for event in ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"] {
             let ours = (hooks?[event] as? [[String: Any]] ?? []).filter {
                 (($0["hooks"] as? [[String: Any]])?.first?["command"] as? String)?.contains("progress-hook.sh") == true
             }
@@ -397,9 +400,10 @@ struct AgentIntegrationTests {
 
             let settings = try JSONSerialization.jsonObject(with: Data(contentsOf: ws.appendingPathComponent(settingsPath))) as? [String: Any]
             let groups = (settings?["hooks"] as? [String: Any])?["SessionStart"] as? [[String: Any]] ?? []
-            #expect(groups.count == 1, "\(agent.id) 重复准备不叠加")
-            let command = ((groups.first?["hooks"] as? [[String: Any]])?.first?["command"] as? String) ?? ""
-            #expect(command.contains(MemoryBootHook.scriptRelativePath))
+            #expect(groups.count == 2, "\(agent.id) SessionStart 应同时包含过程钩子与记忆召回钩子，且重复准备不叠加")
+            let commands = groups.compactMap { (($0["hooks"] as? [[String: Any]])?.first?["command"] as? String) }
+            #expect(commands.filter { $0.contains(ProgressHookInstaller.scriptRelativePath) }.count == 1)
+            #expect(commands.filter { $0.contains(MemoryBootHook.scriptRelativePath) }.count == 1)
 
             let output = try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: ws).path, arguments: [], timeout: 5)
             #expect(output.contains("HOME=\(memory.home.path)"))
@@ -423,8 +427,10 @@ struct AgentIntegrationTests {
         try WorkspaceProvisioner.prepareWorkspace(for: agyBot, agent: .agy, helpers: fakeHelpers, sharedMCPs: [], sharedSkillsDir: root, memory: memory)
         let agyHooks = try JSONSerialization.jsonObject(with: Data(contentsOf: agyWs.appendingPathComponent(".agents/plugins/lulubot/hooks.json"))) as? [String: Any]
         let agyStart = (agyHooks?["lulubot-progress"] as? [String: Any])?["SessionStart"] as? [[String: Any]] ?? []
-        let agyCommand = (agyStart.first?["command"] as? String) ?? ""
-        #expect(agyCommand.contains(MemoryBootHook.scriptRelativePath) && agyCommand.hasSuffix(" agy"))
+        let agyCommands = agyStart.compactMap { $0["command"] as? String }
+        #expect(agyStart.count == 2)
+        #expect(agyCommands.contains { $0.contains(ProgressHookInstaller.scriptRelativePath) && $0.hasSuffix(" empty") })
+        #expect(agyCommands.contains { $0.contains(MemoryBootHook.scriptRelativePath) && $0.hasSuffix(" agy") })
         let agyOutput = try ProcessRunner.run(executable: MemoryBootHook.scriptURL(workspace: agyWs).path, arguments: ["agy"], timeout: 5)
         let injected = try JSONSerialization.jsonObject(with: Data(agyOutput.utf8)) as? [String: Any]
         let message = (((injected?["injectSteps"] as? [[String: Any]])?.first?["systemMessage"] as? [String: Any])?["systemMessage"] as? String) ?? ""
@@ -504,7 +510,7 @@ struct AgentIntegrationTests {
         let pre = hooks?["PreToolUse"] as? [[String: Any]] ?? []
         #expect(pre.count == 2)
         #expect(pre.contains { (($0["hooks"] as? [[String: Any]])?.first?["command"] as? String) == "my-guard.sh" })
-        for event in ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"] {
+        for event in ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"] {
             let groups = hooks?[event] as? [[String: Any]] ?? []
             let ours = groups.filter { (($0["hooks"] as? [[String: Any]])?.first?["command"] as? String)?.contains("progress-hook.sh") == true }
             #expect(ours.count == 1, "\(event) 应恰好一条鹿鹿钩子（重复准备不叠加）")
@@ -562,6 +568,33 @@ struct AgentIntegrationTests {
         let slowOutput = try ProcessRunner.run(executable: scriptPath, arguments: ["allow"], timeout: 5)
         #expect(slowOutput.contains("allow"))
         #expect(Date().timeIntervalSince(slowStart) < 1.5)
+    }
+
+    @Test("Hook 模型名解析：兼容 model 字符串/对象与 modelName，忽略空值与非法载荷，SessionStart/ModelSelect 不干扰活动状态")
+    func hookModelNameParsing() {
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"hook_event_name":"SessionStart","model":"claude-opus-4-6"}"#.utf8)) == "claude-opus-4-6")
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"model":"  gpt-5.4 \n"}"#.utf8)) == "gpt-5.4")
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"model":{"id":"claude-sonnet-4-5","name":"Sonnet 4.5"}}"#.utf8)) == "claude-sonnet-4-5")
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"model":{"id":"  ","name":"o3-mini"}}"#.utf8)) == "o3-mini")
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"hookEventName":"PreToolUse","modelName":"gemini-3-pro"}"#.utf8)) == "gemini-3-pro")
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"model":"   ","modelName":"gemini-3-flash"}"#.utf8)) == "gemini-3-flash")
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"model":""}"#.utf8)) == nil)
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"model":"   "}"#.utf8)) == nil)
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"modelName":"  "}"#.utf8)) == nil)
+        #expect(AgentHookHandler.modelName(inputData: Data(#"{"hook_event_name":"Stop"}"#.utf8)) == nil)
+        #expect(AgentHookHandler.modelName(inputData: Data("not-json".utf8)) == nil)
+
+        // SessionStart / ModelSelect 不触发活动状态或清除
+        let sessionStartOutcome = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"SessionStart","model":"claude-opus-4-6"}"#.utf8),
+            botId: "bot-1"
+        )
+        #expect(sessionStartOutcome == AgentHookHandler.Outcome())
+        let modelSelectOutcome = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"ModelSelect","model":"gpt-5.4"}"#.utf8),
+            botId: "bot-1"
+        )
+        #expect(modelSelectOutcome == AgentHookHandler.Outcome())
     }
 
     @Test("agy 生命周期钩子解析、双语过程文案与跨进程活动通道（fail-open）")

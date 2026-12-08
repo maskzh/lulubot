@@ -97,7 +97,7 @@ struct EngineSessionTests {
             surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
             botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
             imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
-            installedAgentIds: ["codex"], readCursors: [:], isRexInstalled: true
+            installedAgentIds: ["codex"], readCursors: [:], isRexInstalled: true, botModels: [bot.id: "gpt-5.4"]
         )
         cache.save(.init(snapshot: completeSnapshot, cursor: cursor), for: endpoint)
 
@@ -106,7 +106,24 @@ struct EngineSessionTests {
         completeSession.start()
         defer { completeClient.stop() }
         #expect(completeSession.mirror.isRexInstalled == true)
+        #expect(completeSession.mirror.botModels[bot.id] == "gpt-5.4")
         #expect(completeClient.eventCursor == cursor)
+    }
+
+    @Test("EngineMirror 同步 botModels 增量事件并去重，且支持快照往返")
+    func mirrorSyncsBotModels() {
+        let mirror = EngineMirror()
+        #expect(mirror.botModels.isEmpty)
+        #expect(mirror.apply(.botModels(["b1": "claude-opus-4-6"])))
+        #expect(!mirror.apply(.botModels(["b1": "claude-opus-4-6"])))
+        #expect(mirror.botModels["b1"] == "claude-opus-4-6")
+
+        let restored = EngineMirror()
+        for event in mirror.snapshot().events { restored.apply(event) }
+        #expect(restored.botModels["b1"] == "claude-opus-4-6")
+
+        #expect(mirror.apply(.botModels([:])))
+        #expect(mirror.botModels["b1"] == nil)
     }
 
     @Test("iOS 收到 rexInstalled 事件后实时解析 Rex 入口：true 返回 .rex，false 返回 nil")

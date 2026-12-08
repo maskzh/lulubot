@@ -49,11 +49,7 @@ struct ChatTranscriptView: View, Equatable {
     private static func handleOpenURL(_ url: URL, state: AppState) -> OpenURLAction.Result {
         if let artifact = ArtifactReference.parse(url),
            let httpURL = state.session.resolveArtifactHTTPURL(for: artifact) {
-            ArtifactWindowController.shared.open(
-                reference: artifact,
-                url: httpURL,
-                externalURL: state.session.resolveArtifactExternalURL(for: artifact)
-            )
+            ArtifactWindowController.shared.open(reference: artifact, url: httpURL)
             return .handled
         }
         guard url.isFileURL else {

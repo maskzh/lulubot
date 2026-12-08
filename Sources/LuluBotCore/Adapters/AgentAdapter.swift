@@ -118,7 +118,9 @@ public enum WorkspaceProvisioner {
         )
         var hooks = ProgressHookInstaller.agyHooksConfig(workspace: workspace)
         if recallsMemory, var progress = hooks[ProgressHookInstaller.agyHookName] as? [String: Any] {
-            progress["SessionStart"] = [MemoryBootHook.agyHandler(workspace: workspace)]
+            var sessionStart = progress["SessionStart"] as? [[String: Any]] ?? []
+            sessionStart.append(MemoryBootHook.agyHandler(workspace: workspace))
+            progress["SessionStart"] = sessionStart
             hooks[ProgressHookInstaller.agyHookName] = progress
         }
         try writeJSON(

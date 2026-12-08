@@ -470,7 +470,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         let viewer = ArtifactViewerContent(
             reference: artifact,
             url: httpURL,
-            externalURL: session.resolveArtifactExternalURL(for: artifact),
             onClose: { [weak self] in self?.dismiss(animated: true) }
         )
         .dynamicTypeSize(dynamicTypeSize)
