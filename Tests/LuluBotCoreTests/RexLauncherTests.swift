@@ -46,6 +46,10 @@ struct RexLauncherTests {
         defer { try? FileManager.default.removeItem(at: emptyDir) }
         #expect(RexLauncher.detectInstalledAppURL(searchDirectories: [emptyDir]) == nil)
         #expect(RexLauncher.detectInstalledAppURL(searchDirectories: [emptyDir, appsDir]) == app)
+        // 标准目录未安装时，经由兜底路径（如非标准目录 NSWorkspace 定位）且含可执行 CLI 应命中；无 CLI 的路径被拒绝
+        let missingCLIApp = emptyDir.appendingPathComponent("BrokenRex.app", isDirectory: true)
+        #expect(RexLauncher.detectInstalledAppURL(searchDirectories: [emptyDir], fallbackAppURL: missingCLIApp) == nil)
+        #expect(RexLauncher.detectInstalledAppURL(searchDirectories: [emptyDir], fallbackAppURL: app) == app)
     }
 
     @Test("双端入口决策与统一图标常量：有 Rex 仅显示 Rex，无 Rex 时 Mac 显示终端、iOS 隐藏")

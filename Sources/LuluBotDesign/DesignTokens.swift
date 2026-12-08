@@ -123,6 +123,8 @@ public enum DS {
         public static let capsuleMaxWidth: CGFloat = pt(480)
         /// 浮层宽度（引用全文等）
         public static let popoverWidth: CGFloat = pt(360)
+        /// Mac Bot 详情弹框固定宽度（折叠/展开区块时保持宽度恒定）
+        public static let botInfoPopoverWidth: CGFloat = pt(308)
         /// 浮层正文最大高度，超出滚动
         public static let popoverMaxHeight: CGFloat = pt(320)
         /// 输入框 `@` 菜单最大宽度
@@ -277,6 +279,8 @@ public enum DS {
         public static let jumpToBottomSize: CGFloat = pt(28)
         /// 回复顶部「过程 · N 步」与原消息引用等折叠/跳转行按钮的最小点击高度（Mac 28pt，iOS ~34.5pt）
         public static let disclosureMinHeight: CGFloat = pt(28)
+        /// 折叠行右侧箭头图标的固定正方形边长（旋转 90° 时占位与重心保持恒定）
+        public static let disclosureChevronSize: CGFloat = pt(12)
         /// 已发送用户气泡内联微胶囊最小高度（Mac 26pt，iOS ~32pt，避免胶囊过扁点空）
         public static let inlinePillMinHeight: CGFloat = pt(26)
         /// 已发送用户气泡内联微胶囊水平内边距

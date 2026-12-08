@@ -62,4 +62,60 @@ struct EngineSessionTests {
         #expect(session.drafts.editableText(for: bot.id) == "分享的消息")
         #expect(session.toast?.isEmpty == false)
     }
+
+    @Test("旧缓存缺少 isRexInstalled 等能力字段时，仍用缓存秒开界面，但不设 resume 游标以触发连接后全量快照补齐")
+    func legacyCacheSkipsDeltaResumeUntilCapabilitiesAreComplete() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lulubot-legacy-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = SnapshotCache(directory: dir)
+        let endpoint = EngineEndpoint.unix(path: "/tmp/lulubot-legacy-\(UUID().uuidString).sock")
+        let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
+        let cursor = EventCursor(epoch: "epoch-1", seq: 12)
+
+        // 1. 旧缓存缺少 isRexInstalled：应先恢复 Bot 列表供秒开，但 client.eventCursor 保持 nil（避免 delta resume 永远漏同步）
+        let legacySnapshot = EngineSnapshot(
+            bots: [bot], agents: [], groups: [], railOrder: [], tasks: [],
+            surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
+            botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
+            imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
+            installedAgentIds: [], readCursors: [:], isRexInstalled: nil
+        )
+        cache.save(.init(snapshot: legacySnapshot, cursor: cursor), for: endpoint)
+
+        let legacyClient = EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile)
+        let legacySession = EngineSession(client: legacyClient, cache: cache)
+        legacySession.start()
+        defer { legacyClient.stop() }
+        #expect(legacySession.mirror.hasLoadedSnapshot)
+        #expect(legacySession.mirror.bots.map(\.id) == [bot.id])
+        #expect(legacyClient.eventCursor == nil)
+
+        // 2. 完整缓存包含全部能力字段：正常设置 resume 游标走增量补发
+        let completeSnapshot = EngineSnapshot(
+            bots: [bot], agents: [], groups: [], railOrder: [], tasks: [],
+            surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
+            botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
+            imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
+            installedAgentIds: ["codex"], readCursors: [:], isRexInstalled: true
+        )
+        cache.save(.init(snapshot: completeSnapshot, cursor: cursor), for: endpoint)
+
+        let completeClient = EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile)
+        let completeSession = EngineSession(client: completeClient, cache: cache)
+        completeSession.start()
+        defer { completeClient.stop() }
+        #expect(completeSession.mirror.isRexInstalled == true)
+        #expect(completeClient.eventCursor == cursor)
+    }
+
+    @Test("iOS 收到 rexInstalled 事件后实时解析 Rex 入口：true 返回 .rex，false 返回 nil")
+    func iOSTerminalEntryReactsToRexInstalledEvent() {
+        let mirror = EngineMirror()
+        #expect(mirror.sessionTerminalEntry(platform: .iOS) == nil)
+        #expect(mirror.apply(.rexInstalled(true)))
+        #expect(mirror.sessionTerminalEntry(platform: .iOS) == .rex)
+        #expect(mirror.apply(.rexInstalled(false)))
+        #expect(mirror.sessionTerminalEntry(platform: .iOS) == nil)
+    }
 }

@@ -212,6 +212,15 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         lastStatus = .triggered
     }
 
+    /// 上一轮执行尚未结束时跳过本次重叠周期：仅顺延下次触发时间，不累加执行次数
+    public mutating func skipOverlappedTick(at now: Date, calendar: Calendar = .current) {
+        guard enabled, case .cron(let expression) = kind else { return }
+        if let parsed = try? CronExpression(expression),
+           let next = parsed.nextFireDate(after: now, calendar: calendar) {
+            nextFireAt = next
+        }
+    }
+
     /// 原生定时任务主动推送的标准来源前缀（界面渲染时按当前语言本地化为「定时任务」/「Scheduled Task」）
     public static let proactiveLabelPrefix = "定时任务"
 

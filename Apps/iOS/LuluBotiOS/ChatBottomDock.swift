@@ -85,7 +85,8 @@ struct ChatJumpToBottomHostView: View {
 }
 
 /// 底部输入区与等待处理浮层（挂载在原生 UIViewController 的 keyboardLayoutGuide 上，与键盘帧同步）：
-/// - 阻断卡片层、@ 菜单层、草稿胶囊层、纯文本输入框、发送/停止按钮各自拆分为独立子视图
+/// - 阻断卡片层、草稿胶囊层、纯文本输入框、发送/停止按钮各自拆分为独立子视图
+/// - `@` 提及候选弹窗由 `ChatMentionOverlayController` 承载在高于 UINavigationBar 的顶层容器，避免被顶栏遮挡且不撑高底栏
 /// - 输入框本身零订阅 mirror.botActivities / botStatuses / tasks，思考态高频刷新不触碰文本框
 struct ChatBottomDock: View {
     let session: EngineSession
@@ -114,6 +115,24 @@ struct ChatBottomDock: View {
     }
 }
 
+/// 统一判断底部输入框是否正被权限授权/提问阻断浮层覆盖（供输入区与顶层 `@` 菜单共用）
+enum ChatDockBlockingState {
+    @MainActor
+    static func blockedBot(mirror: EngineMirror, target: ChatTarget) -> Bot? {
+        target.bot.flatMap { mirror.botStatuses[$0.id]?.state == .blocked ? $0 : nil }
+    }
+
+    @MainActor
+    static func blockingSurfaces(mirror: EngineMirror, target: ChatTarget) -> [BotSurface] {
+        mirror.members(of: target).flatMap(mirror.pendingBlockingSurfaces(for:))
+    }
+
+    @MainActor
+    static func isCovered(mirror: EngineMirror, target: ChatTarget) -> Bool {
+        blockedBot(mirror: mirror, target: target) != nil || !blockingSurfaces(mirror: mirror, target: target).isEmpty
+    }
+}
+
 /// 仅负责判断阻断面板是否盖住输入框（不直接持有 TextField 绑定）
 private struct ChatDockOverlayContainer: View {
     let session: EngineSession
@@ -125,8 +144,8 @@ private struct ChatDockOverlayContainer: View {
     private var mirror: EngineMirror { session.mirror }
 
     var body: some View {
-        let blockedBot = target.bot.flatMap { mirror.botStatuses[$0.id]?.state == .blocked ? $0 : nil }
-        let blockingSurfaces = mirror.members(of: target).flatMap(mirror.pendingBlockingSurfaces(for:))
+        let blockedBot = ChatDockBlockingState.blockedBot(mirror: mirror, target: target)
+        let blockingSurfaces = ChatDockBlockingState.blockingSurfaces(mirror: mirror, target: target)
         let isCovered = blockedBot != nil || !blockingSurfaces.isEmpty
 
         ZStack(alignment: .bottom) {
@@ -165,7 +184,7 @@ private struct ChatDockOverlayContainer: View {
     }
 }
 
-/// 底部输入主体：@ 菜单 + 胶囊条 + 「+」按钮 + 输入胶囊
+/// 底部输入主体：胶囊条 + 「+」按钮 + 输入胶囊
 private struct ChatComposerContainer: View {
     let session: EngineSession
     let target: ChatTarget
@@ -175,7 +194,6 @@ private struct ChatComposerContainer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            ChatMentionMenuSection(session: session, target: target, focusBridge: focusBridge)
             ChatTokenChipsSection(session: session, conversationId: target.id)
             // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
             HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
@@ -268,33 +286,6 @@ private struct ChatComposerActionButton: View {
                 session.perform(.cancelTask(pending))
             }
         }
-    }
-}
-
-/// 独立 @ 菜单层
-private struct ChatMentionMenuSection: View {
-    let session: EngineSession
-    let target: ChatTarget
-    let focusBridge: ChatComposerFocusBridge
-
-    private var mirror: EngineMirror { session.mirror }
-    private var drafts: ComposerDrafts { session.drafts }
-
-    var body: some View {
-        let mentionQuery = focusBridge.isFocused ? drafts.draft(for: target.id).activeMentionQuery?.query : nil
-        Group {
-            if let mentionQuery {
-                MentionMenuView(
-                    items: MentionParser.filter(mirror.mentionCatalog(for: target), query: mentionQuery),
-                    bots: mirror.bots,
-                    selectedIndex: nil,
-                    scrollRevision: 0,
-                    onHover: { _ in },
-                    onSelect: { drafts.insertInlineToken(InlineToken.fromMention($0), replacingActiveQuery: true, for: target.id) }
-                )
-            }
-        }
-        .animation(DS.Motion.quick, value: mentionQuery != nil)
     }
 }
 

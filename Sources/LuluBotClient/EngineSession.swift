@@ -174,12 +174,15 @@ public final class EngineSession {
         }
     }
 
-    /// 连接前先载入这台 server 的缓存：列表立即可见，客户端从缓存的事件位置补发
+    /// 连接前先载入这台 server 的缓存：列表立即可见；仅当缓存包含完整能力字段时才按事件位置增量补发，
+    /// 否则不设 resume 游标，连接后自动拉一次全量快照补齐新增字段（避免升级后漏同步 isRexInstalled 等字段）
     private func restoreCache(for client: EngineClient) {
         guard let entry = cache?.load(for: client.endpoint) else { return }
         for event in entry.snapshot.events { handle(event) }
         mirror.hasLoadedSnapshot = true
-        client.resume(from: entry.cursor)
+        if entry.snapshot.hasCompleteCapabilityFields {
+            client.resume(from: entry.cursor)
+        }
     }
 
     private func attach(_ client: EngineClient) {

@@ -18,6 +18,9 @@ struct SnapshotCacheTests {
         mirror.apply(.bots([Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")]))
         mirror.apply(.tasks([DispatchTask(id: "t1", botId: "a", botName: "A", prompt: "hi", groupId: nil, inboxDirPath: "/tmp/t1", createdAt: Date(timeIntervalSince1970: 1))]))
         mirror.apply(.railOrder(["a"]))
+        mirror.apply(.installedAgents(["codex"]))
+        mirror.apply(.readCursors([:]))
+        mirror.apply(.rexInstalled(true))
         return mirror
     }
 

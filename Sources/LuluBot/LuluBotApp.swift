@@ -2,6 +2,7 @@ import AppKit
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
+import QuickLookUI
 import SwiftUI
 
 /// LuluBot 应用入口：菜单栏 + 浮动聊天主面板 + 复用 ManagedWindow 承载的应用设置与 Bot 详情
@@ -363,16 +364,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    /// 计算当前真正位于前台聚焦窗口中的会话 ID（主窗口选中会话或独立 Bot/群聊窗口）
+    /// 计算当前真正位于前台聚焦窗口中的会话 ID（主窗口选中会话或独立 Bot/群聊窗口；临时浮层与系统 QuickLook 面板不打断宿主会话焦点）
     private func currentFocusedConversationId() -> String? {
-        guard NSApp.isActive else { return nil }
-        if let keyWindow = NSApp.keyWindow {
-            if let standaloneId = botPanels.first(where: { $0.value === keyWindow })?.key {
-                return standaloneId
+        guard NSApp.isActive, let keyWindow = NSApp.keyWindow else { return nil }
+        let resolvedWindow: NSWindow? = {
+            if let parent = keyWindow.parent {
+                return parent
             }
-            if keyWindow === chatPanel {
-                return appState.selectedTarget?.id
+            if QLPreviewPanel.sharedPreviewPanelExists(), keyWindow === QLPreviewPanel.shared() {
+                return NSApp.mainWindow
             }
+            return keyWindow
+        }()
+        guard let window = resolvedWindow else { return nil }
+        if let standaloneId = botPanels.first(where: { $0.value === window })?.key {
+            return standaloneId
+        }
+        if window === chatPanel {
+            return appState.selectedTarget?.id
         }
         return nil
     }

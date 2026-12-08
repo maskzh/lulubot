@@ -37,7 +37,7 @@ struct BotInfoPopover: View {
                     .padding(16)
             }
         }
-        .frame(width: 308)
+        .frame(width: DS.Layout.botInfoPopoverWidth, alignment: .topLeading)
         .task(id: botId) {
             syncFields()
             await state.refreshBotStates()

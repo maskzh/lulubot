@@ -20,6 +20,11 @@ extension AppState {
         scheduleSessionStatuses[bot.id]
     }
 
+    /// 解析指定定时任务当前应展示在行尾的运行态（Mac 与 iOS 共用）
+    func activeScheduleStatus(for schedule: BotSchedule, of bot: Bot) -> BotRuntimeStatus? {
+        session.mirror.activeRuntimeStatus(for: schedule, of: bot)
+    }
+
     /// 聚合判断该 Bot 的定时任务或 `-sched` 会话是否存在需要感知的异常（逻辑与 iOS 共用）
     func scheduleAlertLevel(for bot: Bot) -> ScheduleAlertLevel? {
         session.mirror.scheduleAlertLevel(for: bot)

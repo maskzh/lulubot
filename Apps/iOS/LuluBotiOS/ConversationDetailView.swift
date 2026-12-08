@@ -91,7 +91,7 @@ struct ConversationDetailView: View {
                 Text(L("核心通信（回复、过程汇报）始终开启；调整后下次开启新话题时更新工具列表。", "Core messaging (reply & progress) is always enabled; tool list refreshes on a new topic."))
             }
             if !schedules.isEmpty || onlineScheduleSession != nil {
-                scheduleSection(schedules: schedules, onlineSessionStatus: onlineScheduleSession)
+                scheduleSection(for: bot, schedules: schedules, onlineSessionStatus: onlineScheduleSession)
             }
             Section {
                 Button(L("删除 Bot", "Delete Bot"), role: .destructive) { isConfirmingDelete = true }
@@ -146,50 +146,34 @@ struct ConversationDetailView: View {
         }
     }
 
-    /// 定时任务区块：与 Mac 对齐展示任务计数、后台定时会话状态与定时任务列表
-    private func scheduleSection(schedules: [BotSchedule], onlineSessionStatus: BotRuntimeStatus?) -> some View {
-        let sessionBadge = onlineSessionStatus.flatMap(ScheduleSessionBadge.make(from:))
-        return Section {
-            if let onlineSessionStatus, let sessionBadge,
-               let detail = ScheduleSessionBadge.detailMessage(from: onlineSessionStatus) {
-                HStack(spacing: DS.Spacing.lg) {
-                    Circle()
-                        .fill(sessionBadge.dotColor)
-                        .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-                    VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                        Text(L("后台定时会话 · \(sessionBadge.label)", "Schedule Session · \(sessionBadge.label)"))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(sessionBadge.textColor)
-                        Text(detail)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                }
-            } else if schedules.isEmpty, onlineSessionStatus != nil {
+    /// 定时任务区块：标题左对齐、数量放右侧；仅展示真实定时任务行，执行中/阻塞/异常状态放对应任务行右侧
+    private func scheduleSection(for bot: Bot, schedules: [BotSchedule], onlineSessionStatus: BotRuntimeStatus?) -> some View {
+        Section {
+            if schedules.isEmpty, onlineSessionStatus != nil {
                 Text(L("后台定时会话已就绪", "Background schedule session ready"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            ForEach(schedules) { scheduleRow($0) }
+            ForEach(schedules) { schedule in
+                scheduleRow(schedule, activeStatus: mirror.activeRuntimeStatus(for: schedule, of: bot))
+            }
         } header: {
             HStack(spacing: DS.Spacing.sm) {
-                Text(
-                    schedules.isEmpty
-                        ? L("定时任务", "Scheduled Tasks")
-                        : L("定时任务（\(schedules.count)）", "Scheduled Tasks (\(schedules.count))")
-                )
+                Text(L("定时任务", "Scheduled Tasks"))
                 Spacer(minLength: DS.Spacing.xs)
-                if let sessionBadge {
-                    ScheduleSessionStatusBadge(badge: sessionBadge)
+                if !schedules.isEmpty {
+                    Text("\(schedules.count)")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
             }
         }
     }
 
-    /// 同「提醒事项」的行：状态圆点、名称与一行状态；左滑删除 / 暂停，右滑立即执行
-    private func scheduleRow(_ schedule: BotSchedule) -> some View {
-        HStack(spacing: DS.Spacing.lg) {
+    /// 同「提醒事项」的行：状态圆点、名称、一行状态与右侧执行中状态；左滑暂停/删除，右滑立即执行
+    private func scheduleRow(_ schedule: BotSchedule, activeStatus: BotRuntimeStatus?) -> some View {
+        let badge = activeStatus.flatMap(ScheduleSessionBadge.make(from:))
+        return HStack(spacing: DS.Spacing.lg) {
             Circle()
                 .fill(schedule.statusColor)
                 .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
@@ -199,16 +183,22 @@ struct ConversationDetailView: View {
                     .lineLimit(1)
                 Text(schedule.statusSubtitle)
                     .font(.footnote)
-                    .foregroundStyle(schedule.isFailed ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(schedule.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }
+            Spacer(minLength: DS.Spacing.sm)
+            if let badge {
+                ScheduleSessionStatusBadge(badge: badge)
+                    .fixedSize()
+            }
         }
-        .swipeActions(edge: .trailing) {
+        .contentShape(Rectangle())
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(L("删除", "Delete"), role: .destructive) { session.perform(.deleteSchedule(schedule)) }
             Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")) { session.perform(.toggleScheduleEnabled(schedule)) }
                 .tint(.orange)
         }
-        .swipeActions(edge: .leading) {
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
             Button(L("立即执行", "Run Now")) { session.perform(.runScheduleNow(schedule)) }
                 .tint(BrandTheme.accent)
         }

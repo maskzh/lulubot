@@ -8,22 +8,51 @@ import SwiftUI
 
 // MARK: - macOS 官方快速查看（QLPreviewPanel）
 
-/// 调用 macOS 系统原生 Quick Look 预览面板（带「通过“预览”打开」、标记、旋转、共享、实况文本等全部官方能力）
+/// 统一媒体预览分发器：静态图片走进程内原生预览（零 XPC 冷启动与主窗口失活闪烁），其余文件走系统 Quick Look
 @MainActor
 final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     static let shared = QuickLookPresenter()
 
     private var previewURL: URL?
+    private var anchorScreenRect: CGRect?
+    private var remoteFetchTask: Task<Void, Never>?
 
     private override init() {
         super.init()
     }
 
-    /// 本地文件直接弹出系统 Quick Look；网页链接交由默认浏览器打开
-    func preview(url: URL, isLocal: Bool = false) {
-        // 远程时先下载到本机
+    /// 按文件类型路由预览：静态图片走进程内查看器，其他本地文件走系统 Quick Look，网页交由默认浏览器
+    func preview(url: URL, isLocal: Bool = false, sourceScreenRect: CGRect? = nil) {
+        switch MediaPreviewRouter.route(for: url) {
+        case .externalURL:
+            NSWorkspace.shared.open(url)
+            return
+        case .inProcessImage:
+            remoteFetchTask?.cancel()
+            remoteFetchTask = nil
+            if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible {
+                panel.orderOut(nil)
+            }
+            ImagePreviewPresenter.shared.preview(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect)
+            return
+        case .systemQuickLook:
+            ImagePreviewPresenter.shared.dismiss(animated: false)
+            previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect)
+        }
+    }
+
+    private func previewWithSystemQuickLook(url: URL, isLocal: Bool, sourceScreenRect: CGRect?) {
+        // 远程时先下载到本机（取消前一次未完成下载，避免连点乱序弹出）
         if url.isFileURL, RemoteFiles.shared.isRemote, !isLocal {
-            Task { if let local = await RemoteFiles.shared.fetch(url) { self.preview(url: local, isLocal: true) } }
+            if let cached = RemoteFiles.shared.cached(url.path) {
+                previewWithSystemQuickLook(url: URL(fileURLWithPath: cached), isLocal: true, sourceScreenRect: sourceScreenRect)
+                return
+            }
+            remoteFetchTask?.cancel()
+            remoteFetchTask = Task { @MainActor [weak self] in
+                guard let local = await RemoteFiles.shared.fetch(url), !Task.isCancelled else { return }
+                self?.previewWithSystemQuickLook(url: local, isLocal: true, sourceScreenRect: sourceScreenRect)
+            }
             return
         }
         guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
@@ -31,17 +60,23 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
             return
         }
         previewURL = url
+        anchorScreenRect = sourceScreenRect
         guard let panel = QLPreviewPanel.shared() else {
             NSWorkspace.shared.open(url)
             return
         }
-        NSApp.activate()
+        if !NSApp.isActive {
+            NSApp.activate()
+        }
         panel.dataSource = self
         panel.delegate = self
-        panel.makeKeyAndOrderFront(nil)
-        panel.dataSource = self
-        panel.delegate = self
+        // 先刷新数据再前置面板，避免切换文件时闪一帧旧内容
         panel.reloadData()
+        if !panel.isVisible {
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFront(nil)
+        }
     }
 
     func attach(to panel: QLPreviewPanel) {
@@ -64,6 +99,10 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
 
     nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
         MainActor.assumeIsolated { previewURL as NSURL? }
+    }
+
+    nonisolated func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {
+        MainActor.assumeIsolated { anchorScreenRect ?? .zero }
     }
 }
 

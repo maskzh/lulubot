@@ -18,18 +18,20 @@ struct BotScheduleSectionView: View {
             Divider()
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 HStack(spacing: DS.Spacing.sm) {
-                    Text(
-                        items.isEmpty
-                            ? L("定时任务", "Scheduled Tasks")
-                            : L("定时任务（\(items.count)）", "Scheduled Tasks (\(items.count))")
-                    )
-                    .font(DS.Typography.sectionHeader)
-                    .foregroundStyle(.secondary)
+                    Text(L("定时任务", "Scheduled Tasks"))
+                        .font(DS.Typography.sectionHeader)
+                        .foregroundStyle(.secondary)
 
                     Spacer(minLength: DS.Spacing.xs)
 
+                    if !items.isEmpty {
+                        Text("\(items.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
                     if let onlineSessionStatus {
-                        scheduleSessionStatusControl(status: onlineSessionStatus)
+                        scheduleSessionTerminalButton(status: onlineSessionStatus)
                     }
                 }
 
@@ -40,7 +42,7 @@ struct BotScheduleSectionView: View {
         }
     }
 
-    private func scheduleSessionStatusControl(status: BotRuntimeStatus) -> some View {
+    private func scheduleSessionTerminalButton(status: BotRuntimeStatus) -> some View {
         let badge = ScheduleSessionBadge.make(from: status)
         let entry = state.sessionTerminalEntry
         let buttonHelp: String
@@ -57,21 +59,14 @@ struct BotScheduleSectionView: View {
                 : L("在终端中查看后台定时会话", "Open Schedule Session in Terminal")
             accessibilityLabel = L("在终端中查看后台定时会话", "Open Schedule Session in Terminal")
         }
-        return HStack(spacing: DS.Spacing.xs) {
-            if let badge {
-                ScheduleSessionStatusBadge(badge: badge)
-                    .help(sessionTooltipText(for: status, label: badge.label))
-            }
-
-            BotPopoverRowActionButton(
-                systemName: SessionTerminalEntry.symbolName,
-                accessibilityLabel: accessibilityLabel,
-                help: buttonHelp
-            ) {
-                switch entry {
-                case .rex: state.openScheduleSessionInRex(for: bot)
-                case .terminal: state.openScheduleSessionInTerminal(for: bot)
-                }
+        return BotPopoverRowActionButton(
+            systemName: SessionTerminalEntry.symbolName,
+            accessibilityLabel: accessibilityLabel,
+            help: buttonHelp
+        ) {
+            switch entry {
+            case .rex: state.openScheduleSessionInRex(for: bot)
+            case .terminal: state.openScheduleSessionInTerminal(for: bot)
             }
         }
     }
@@ -87,6 +82,8 @@ struct BotScheduleSectionView: View {
 
     private func scheduleRow(_ schedule: BotSchedule) -> some View {
         let failed = schedule.isFailed
+        let activeStatus = state.activeScheduleStatus(for: schedule, of: bot)
+        let activeBadge = activeStatus.flatMap(ScheduleSessionBadge.make(from:))
         return HStack(spacing: DS.Spacing.md) {
             Circle()
                 .fill(schedule.statusColor)
@@ -100,12 +97,18 @@ struct BotScheduleSectionView: View {
 
                 Text(schedule.statusSubtitle)
                     .font(.caption2)
-                    .foregroundStyle(failed ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }
             .help(schedule.statusDetail)
 
             Spacer(minLength: DS.Spacing.xs)
+
+            if let activeStatus, let activeBadge {
+                ScheduleSessionStatusBadge(badge: activeBadge)
+                    .fixedSize()
+                    .help(sessionTooltipText(for: activeStatus, label: activeBadge.label))
+            }
 
             HStack(spacing: BotPopoverRowActionButton.spacing) {
                 BotPopoverRowActionButton(
@@ -132,6 +135,7 @@ struct BotScheduleSectionView: View {
                     state.deleteSchedule(schedule)
                 }
             }
+            .fixedSize()
         }
     }
 }

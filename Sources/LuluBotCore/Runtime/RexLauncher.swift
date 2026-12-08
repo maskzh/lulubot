@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS) && canImport(AppKit)
+import AppKit
+#endif
 
 /// Rex 中的一个 tab（Rex 里叫 window）
 public struct RexTab: Hashable, Sendable {
@@ -65,9 +68,10 @@ public enum RexLauncher {
         return path
     }
 
-    /// 在给定应用目录中探测已安装且包含可执行 CLI 的 Rex.app（纯 Foundation，兼容 Linux 编译）
+    /// 在给定应用目录中探测已安装且包含可执行 CLI 的 Rex.app；未命中时可检查兜底路径（兼容非标准安装目录与 Linux 纯 Foundation 编译）
     public static func detectInstalledAppURL(
         searchDirectories: [URL],
+        fallbackAppURL: URL? = nil,
         fileManager: FileManager = .default
     ) -> URL? {
         for directory in searchDirectories {
@@ -76,17 +80,29 @@ public enum RexLauncher {
                 return candidate
             }
         }
+        if let fallbackAppURL, cliPath(appURL: fallbackAppURL, fileManager: fileManager) != nil {
+            return fallbackAppURL
+        }
         return nil
     }
 
-    /// 检测当前宿主机标准应用目录是否安装了可用 Rex（macOS 检查 `/Applications` 与 `~/Applications`，其余平台返回 false）
+    /// 检测当前宿主机是否安装了可用 Rex（macOS 先查 `/Applications` 与 `~/Applications`，再用 NSWorkspace 按 bundle id 兜底；其余平台返回 false）
     public static func isInstalledOnHost(fileManager: FileManager = .default) -> Bool {
         #if os(macOS)
         let directories = [
             URL(fileURLWithPath: "/Applications", isDirectory: true),
             fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true),
         ]
-        return detectInstalledAppURL(searchDirectories: directories, fileManager: fileManager) != nil
+        #if canImport(AppKit)
+        let fallbackURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
+        #else
+        let fallbackURL: URL? = nil
+        #endif
+        return detectInstalledAppURL(
+            searchDirectories: directories,
+            fallbackAppURL: fallbackURL,
+            fileManager: fileManager
+        ) != nil
         #else
         return false
         #endif

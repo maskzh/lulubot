@@ -212,4 +212,65 @@ struct EngineMirrorScheduleBadgeTests {
         #expect(mirror.scheduleAlertLevel(for: a) == .error)
         #expect(mirror.scheduleAlertSummary(for: a) != nil)
     }
+
+    @Test("按 activeScheduleId 将运行态精确归属到对应定时任务行，并兼容无 ID 时的单启用独立任务兜底")
+    func resolvesActiveRuntimeStatusPerScheduleRow() throws {
+        let a = bot("a")
+        let mirror = EngineMirror()
+        let iso1 = BotSchedule(
+            id: "s-iso-1", botId: a.id, name: "飞书轮询",
+            kind: .cron(expression: "* * * * *"), prompt: "poll",
+            sessionMode: .isolated, enabled: true
+        )
+        let iso2 = BotSchedule(
+            id: "s-iso-2", botId: a.id, name: "告警巡检",
+            kind: .cron(expression: "*/30 * * * *"), prompt: "alert",
+            sessionMode: .isolated, enabled: true
+        )
+        let mainSched = BotSchedule(
+            id: "s-main-1", botId: a.id, name: "开会提醒",
+            kind: .once(fireAt: Date().addingTimeInterval(60)), prompt: "meet",
+            sessionMode: .main, enabled: true
+        )
+        mirror.apply(.schedules([iso1, iso2, mainSched]))
+
+        // 1. 独立会话带 activeScheduleId：仅精确命中目标任务行
+        mirror.apply(.scheduleSessionStatuses([
+            a.id: BotRuntimeStatus(state: .working, message: "轮询中", activeScheduleId: iso1.id)
+        ]))
+        #expect(mirror.activeRuntimeStatus(for: iso1, of: a)?.state == .working)
+        #expect(mirror.activeRuntimeStatus(for: iso2, of: a) == nil)
+        #expect(mirror.activeRuntimeStatus(for: mainSched, of: a) == nil)
+
+        // 2. 多条已启用独立任务但运行态未带 activeScheduleId：不误猜归属
+        mirror.apply(.scheduleSessionStatuses([
+            a.id: BotRuntimeStatus(state: .working, message: "轮询中", activeScheduleId: nil)
+        ]))
+        #expect(mirror.activeRuntimeStatus(for: iso1, of: a) == nil)
+        #expect(mirror.activeRuntimeStatus(for: iso2, of: a) == nil)
+
+        // 3. 仅有 1 条已启用独立任务且运行态未带 activeScheduleId：平滑兜底到该任务行
+        var pausedIso2 = iso2
+        pausedIso2.enabled = false
+        mirror.apply(.schedules([iso1, pausedIso2, mainSched]))
+        #expect(mirror.activeRuntimeStatus(for: iso1, of: a)?.state == .working)
+        #expect(mirror.activeRuntimeStatus(for: pausedIso2, of: a) == nil)
+
+        // 4. 会话回到空闲无错时不再显示执行中
+        mirror.apply(.scheduleSessionStatuses([a.id: BotRuntimeStatus(state: .idle)]))
+        #expect(mirror.activeRuntimeStatus(for: iso1, of: a) == nil)
+
+        // 5. 主会话带 activeScheduleId 时准确归属到主会话定时任务；普通对话（activeScheduleId == nil）不误标
+        mirror.apply(.botStatuses([a.id: BotRuntimeStatus(state: .working, activeScheduleId: nil)]))
+        #expect(mirror.activeRuntimeStatus(for: mainSched, of: a) == nil)
+        mirror.apply(.botStatuses([a.id: BotRuntimeStatus(state: .working, activeScheduleId: mainSched.id)]))
+        #expect(mirror.activeRuntimeStatus(for: mainSched, of: a)?.state == .working)
+        #expect(mirror.activeRuntimeStatus(for: iso1, of: a) == nil)
+
+        // 6. BotRuntimeStatus 兼容旧版 JSON（缺少 activeScheduleId 字段时解码为 nil）
+        let legacyData = Data(#"{"state":"working","message":"old"}"#.utf8)
+        let decoded = try JSONDecoder().decode(BotRuntimeStatus.self, from: legacyData)
+        #expect(decoded.state == .working)
+        #expect(decoded.activeScheduleId == nil)
+    }
 }

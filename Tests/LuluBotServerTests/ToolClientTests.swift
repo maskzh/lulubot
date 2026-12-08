@@ -149,6 +149,81 @@ struct ToolClientTests {
         #expect(engineWithoutRex.snapshot.isRexInstalled == false)
     }
 
+    @Test("服务端增量续传与重连主动刷新并补发宿主机最新 Rex 安装状态")
+    func serverRefreshesAndSyncsRexAvailabilityOnResumeAndSnapshot() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let socketURL = URL(fileURLWithPath: "/tmp/lulubot-rex-resume-\(UUID().uuidString.prefix(8)).sock")
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let dispatcher = BotDispatcher(
+            store: store,
+            runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []),
+            helpers: helpers
+        )
+        _ = try dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
+
+        // 可切换的宿主机 Rex 状态（模拟服务端不重启时用户新装/卸载 Rex）
+        final class MutableFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: Bool
+            init(_ initial: Bool) { value = initial }
+            func get() -> Bool { lock.withLock { value } }
+            func set(_ next: Bool) { lock.withLock { value = next } }
+        }
+        let hostRex = MutableFlag(true)
+        let engine = BotEngine(store: store, dispatcher: dispatcher, rexInstalledDetector: { hostRex.get() })
+        let server = EngineServer(engine: engine, socketURL: socketURL, build: "test")
+        try server.start()
+        defer {
+            server.engine.stop()
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: socketURL)
+        }
+
+        // 先用首个客户端拿当前有效 cursor
+        let first = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .mobile)
+        first.start()
+        #expect(await first.waitUntilReady(timeout: .seconds(3)))
+        let cursor = try #require(first.eventCursor)
+        first.stop()
+
+        // 1. 宿主机状态未变化（cursor 之后无新事件）时走 delta resume，仍应补发 .rexInstalled(true)
+        var resumedRexEvents: [Bool] = []
+        let resumedClient = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .mobile)
+        resumedClient.onEvent = { event in
+            if case .rexInstalled(let installed) = event { resumedRexEvents.append(installed) }
+        }
+        resumedClient.resume(from: cursor)
+        resumedClient.start()
+        #expect(await resumedClient.waitUntilReady(timeout: .seconds(3)))
+        #expect(resumedRexEvents.last == true)
+        #expect(resumedClient.eventCursor == cursor)
+        resumedClient.stop()
+
+        // 2. 服务端不重启，宿主机卸载 Rex 后新连接拉快照 & 续传均应立即拿到 false
+        hostRex.set(false)
+        var snapshotRex: Bool?
+        let freshClient = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .mobile)
+        freshClient.onSnapshot = { snapshotRex = $0.isRexInstalled }
+        freshClient.start()
+        #expect(await freshClient.waitUntilReady(timeout: .seconds(3)))
+        #expect(snapshotRex == false)
+        freshClient.stop()
+
+        // 3. 宿主机重新安装 Rex，客户端用旧 cursor 续传应立刻收到 true
+        hostRex.set(true)
+        var reinstalledEvents: [Bool] = []
+        let rejoinClient = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .mobile)
+        rejoinClient.onEvent = { event in
+            if case .rexInstalled(let installed) = event { reinstalledEvents.append(installed) }
+        }
+        rejoinClient.resume(from: cursor)
+        rejoinClient.start()
+        #expect(await rejoinClient.waitUntilReady(timeout: .seconds(3)))
+        #expect(reinstalledEvents.last == true)
+        rejoinClient.stop()
+    }
+
     @Test("移动端：拉快照、收事件，但不承接 Mac 系统能力（只有移动端在线时立即报错）")
     func mobileSubscribesWithoutMacInvoke() async throws {
         let (server, bot, cleanup) = try makeServer()

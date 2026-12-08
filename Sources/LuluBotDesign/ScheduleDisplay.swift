@@ -9,10 +9,13 @@ extension BotSchedule {
         return false
     }
 
-    /// 状态圆点颜色：失败橙色，启用品牌色，暂停灰色
+    /// 已暂停定时任务左侧状态圆点的不透明度
+    private static let pausedDotOpacity: Double = 0.45
+
+    /// 状态圆点颜色：上次失败红色警示，已启用绿色，已暂停浅灰（与右侧「执行中」焦糖/橙色徽标区分，避免撞色）
     public var statusColor: Color {
-        if isFailed { return .orange }
-        return enabled ? BrandTheme.accent : Color.secondary.opacity(0.45)
+        if isFailed { return .red }
+        return enabled ? .green : Color.secondary.opacity(Self.pausedDotOpacity)
     }
 
     /// 单行副标题：失败 · 周期或时间 · 会话模式 · 下次 / 已暂停

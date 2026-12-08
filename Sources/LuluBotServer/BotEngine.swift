@@ -90,6 +90,12 @@ public final class BotEngine {
     var scheduleLoopTask: Task<Void, Never>?
     /// 正在投递中的定时任务 ID 集合（防止重入重复触发）
     var firingScheduleIds: Set<String> = []
+    /// 各 Bot 当前正在独立后台定时会话（`-sched`）中执行的定时任务 ID
+    var activeIsolatedScheduleIds: [String: String] = [:]
+    /// 各 Bot 当前正在主会话中执行的定时任务 ID
+    var activeMainScheduleIds: [String: String] = [:]
+    /// 各定时任务投递代次（暂停或删除时递增，用于丢弃仍在后台投递中的旧结果）
+    var scheduleDeliveryGenerations: [String: UInt64] = [:]
     /// 各 Bot 当前会话已下发定时任务的签名缓存（按 botId + sessionMode 隔离）
     var schedulePromptTracker = SchedulePromptTracker()
     /// 定时任务投递失败提醒去重与状态追踪
@@ -229,6 +235,11 @@ public final class BotEngine {
         let nextSettings = store.loadFeatureSettings()
         if featureSettings != nextSettings { featureSettings = nextSettings }
         L10n.preferredLanguage = featureSettings.language
+        refreshRexInstalledStatus()
+    }
+
+    /// 重新探测宿主机是否安装可用 Rex；仅状态变化时触发广播
+    public func refreshRexInstalledStatus() {
         let nextRexInstalled = rexInstalledDetector()
         if isRexInstalled != nextRexInstalled { isRexInstalled = nextRexInstalled }
     }

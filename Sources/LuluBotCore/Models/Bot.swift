@@ -132,6 +132,8 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
     public var errorMessage: String?
     /// 启动该终端的 LuluBot 构建标识（终端标签）；不一致说明会话里仍是旧版 lulubot-mcp
     public var buildId: String?
+    /// 当前正在该会话中执行的定时任务 ID（用于双端精确归属对应定时任务行的运行状态）
+    public var activeScheduleId: String?
 
     public init(
         state: BotRuntimeState,
@@ -146,7 +148,8 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
         foregroundCwd: String? = nil,
         exitCode: Int32? = nil,
         exitReason: String? = nil,
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        activeScheduleId: String? = nil
     ) {
         self.state = state
         self.blocked = blocked
@@ -161,6 +164,7 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
         self.errorMessage = errorMessage
         self.exitCode = exitCode
         self.exitReason = exitReason
+        self.activeScheduleId = activeScheduleId
     }
 
     public static let offline = BotRuntimeStatus(state: .offline)

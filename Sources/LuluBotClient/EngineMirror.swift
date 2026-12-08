@@ -501,6 +501,41 @@ extension EngineMirror {
         schedules.filter { $0.botId == bot.id }
     }
 
+    /// 解析指定定时任务当前应展示的运行态快照：
+    /// - 优先按 `activeScheduleId` 精确匹配对应任务行（独立后台会话与主会话均支持）
+    /// - 兼容旧版或服务重启后尚未携带 `activeScheduleId` 的场景：仅当该 Bot 只有 1 条已启用的独立定时任务时兜底归属到该行
+    public func activeRuntimeStatus(for schedule: BotSchedule, of bot: Bot) -> BotRuntimeStatus? {
+        switch schedule.sessionMode {
+        case .isolated:
+            guard let status = scheduleSessionStatuses[bot.id],
+                  Self.isDisplayableScheduleStatus(status) else { return nil }
+            if let activeId = status.activeScheduleId {
+                return activeId == schedule.id ? status : nil
+            }
+            let enabledIsolated = schedules.filter {
+                $0.botId == bot.id && $0.sessionMode == .isolated && $0.enabled
+            }
+            return enabledIsolated.count == 1 && enabledIsolated[0].id == schedule.id ? status : nil
+        case .main:
+            guard let status = botStatuses[bot.id],
+                  status.activeScheduleId == schedule.id,
+                  Self.isDisplayableScheduleStatus(status) else { return nil }
+            return status
+        }
+    }
+
+    /// 是否存在需要在定时任务行右侧展示的活跃或异常状态
+    private static func isDisplayableScheduleStatus(_ status: BotRuntimeStatus) -> Bool {
+        switch status.state {
+        case .working, .running, .blocked:
+            return true
+        case .idle:
+            return ScheduleAlertTracker.normalizedErrorMessage(from: status) != nil
+        case .offline:
+            return false
+        }
+    }
+
     /// 指定 Bot 当前已启用的定时任务数（驱动两端顶栏角标）
     public func enabledScheduleCount(for bot: Bot) -> Int {
         schedules.reduce(0) { count, item in

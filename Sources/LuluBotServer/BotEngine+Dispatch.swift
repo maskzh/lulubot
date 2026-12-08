@@ -187,6 +187,9 @@ extension BotEngine {
     }
 
     func deliver(task: DispatchTask, to bot: Bot) {
+        if task.groupId == nil {
+            activeMainScheduleIds.removeValue(forKey: bot.id)
+        }
         _ = try? store.updateTask(id: task.id) {
             $0.status = .running
             $0.errorMessage = nil
@@ -213,9 +216,10 @@ extension BotEngine {
     /// 投递瞬间立即点亮状态点，保留已有 herdr 遥测字段
     private func markWorking(_ bot: Bot) {
         reloadTasksFromStore()
-        if botStatuses[bot.id]?.state != .working {
-            var working = botStatuses[bot.id] ?? .offline
-            working.state = .working
+        var working = botStatuses[bot.id] ?? .offline
+        working.state = .working
+        working.activeScheduleId = activeMainScheduleIds[bot.id]
+        if botStatuses[bot.id] != working {
             botStatuses[bot.id] = working
         }
     }

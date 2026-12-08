@@ -67,6 +67,11 @@ public struct EngineSnapshot: Codable, Sendable {
         self.readCursors = readCursors
         self.isRexInstalled = isRexInstalled
     }
+
+    /// 快照是否包含当前版本客户端所需的全部可选能力字段；旧版缓存缺少任一字段时应放弃 delta resume 改拉全量快照
+    public var hasCompleteCapabilityFields: Bool {
+        installedAgentIds != nil && readCursors != nil && isRexInstalled != nil
+    }
 }
 
 /// 引擎推给客户端的增量事件：状态切片整体替换，其余为一次性动作

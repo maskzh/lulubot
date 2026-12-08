@@ -199,15 +199,19 @@ public final class EngineServer {
         }
         switch frame.request {
         case .snapshot:
+            engine.refreshRexInstalledStatus()
             client.send(ServerFrame.reply(id: frame.id, .snapshot(engine.snapshot, cursor: eventLog.cursor)))
             subscribers.insert(key)
             return
         case .resume(let cursor):
+            engine.refreshRexInstalledStatus()
             guard let missed = eventLog.events(after: cursor) else {
                 client.send(ServerFrame.reply(id: frame.id, .failure("事件位置已过期")))
                 return
             }
             for data in missed { client.send(encoded: data) }
+            // 无论游标后是否有新事件，均以当前游标位补发最新宿主机 Rex 状态，兜底旧缓存客户端与静默续传
+            client.send(ServerFrame.event(.rexInstalled(engine.isRexInstalled), seq: eventLog.cursor.seq))
             client.send(ServerFrame.reply(id: frame.id, .ok))
             subscribers.insert(key)
             return

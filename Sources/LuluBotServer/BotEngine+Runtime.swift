@@ -73,6 +73,13 @@ extension BotEngine {
                 for await (botId, snapshot) in group {
                     var status = snapshot
                     status.title = nil
+                    let isActiveOrAlert = Self.hasActiveScheduleStatus(status)
+                    if isActiveOrAlert {
+                        status.activeScheduleId = activeIsolatedScheduleIds[botId]
+                    } else {
+                        activeIsolatedScheduleIds.removeValue(forKey: botId)
+                        status.activeScheduleId = nil
+                    }
                     let previousStatus = scheduleSessionStatuses[botId]
                     let previousState = previousStatus?.state
                     if scheduleSessionStatuses[botId] != status {
@@ -119,6 +126,13 @@ extension BotEngine {
                     var status = snapshot
                     if sessionTitles[botId] != status.title { sessionTitles[botId] = status.title }
                     status.title = nil
+                    let hasPendingSingleTask = tasks.contains { $0.botId == botId && $0.groupId == nil && $0.status.isPending }
+                    if hasPendingSingleTask || !Self.hasActiveScheduleStatus(status) {
+                        activeMainScheduleIds.removeValue(forKey: botId)
+                        status.activeScheduleId = nil
+                    } else {
+                        status.activeScheduleId = activeMainScheduleIds[botId]
+                    }
                     let previousStatus = botStatuses[botId]
                     let previousState = previousStatus?.state
                     if botStatuses[botId] != status { botStatuses[botId] = status }

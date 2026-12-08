@@ -31,6 +31,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var dynamicTypeSize: DynamicTypeSize
     private let focusBridge = ChatComposerFocusBridge()
     private let transcriptController: ChatTranscriptCollectionController
+    private let mentionOverlayController: ChatMentionOverlayController
     private var dockHost: UIHostingController<AnyView>!
     private var dockHeightConstraint: NSLayoutConstraint!
     private var titleHost: UIHostingController<AnyView>!
@@ -71,6 +72,12 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             model: models.model(for: conversationId),
             dynamicTypeSize: dynamicTypeSize
         )
+        self.mentionOverlayController = ChatMentionOverlayController(
+            session: session,
+            conversationId: conversationId,
+            focusBridge: focusBridge,
+            dynamicTypeSize: dynamicTypeSize
+        )
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
     }
@@ -85,6 +92,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         setupNavigationBar()
         setupTranscript()
         setupBottomDock()
+        mentionOverlayController.attachOwner(self, dockView: dockHost.view)
         setupJumpButton()
         syncTargetAvailability()
         startObservingTarget()
@@ -98,6 +106,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             isVisibleOnScreen = true
             isAppActive = UIApplication.shared.applicationState == .active
             syncReadState()
+            mentionOverlayController.setVisibleOnScreen(true)
         }
         if Self.debugShowsDetail, !hasTriggeredDebugDetail {
             hasTriggeredDebugDetail = true
@@ -109,17 +118,29 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         super.viewWillDisappear(animated)
         isVisibleOnScreen = false
         syncReadState()
+        mentionOverlayController.setVisibleOnScreen(false)
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate { [weak self] _ in
+            self?.mentionOverlayController.updateLayout()
+        } completion: { [weak self] _ in
+            self?.mentionOverlayController.updateLayout()
+        }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard dockHost.view.superview === view, !dockHost.view.isHidden else {
             transcriptController.updateBottomOverlayHeight(0)
+            mentionOverlayController.updateLayout()
             return
         }
         // 在 UIKit 布局/键盘动画事务内单一路径同步底栏（含键盘）占据高度，零竞态零瞬移
         let overlayHeight = max(0, view.bounds.maxY - dockHost.view.frame.minY)
         transcriptController.updateBottomOverlayHeight(overlayHeight)
+        mentionOverlayController.updateLayout()
     }
 
     /// 供 `ConversationNavigationHost` 在空闲预热与正式推入切换时通知列表状态
@@ -129,6 +150,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             isVisibleOnScreen = false
             syncReadState()
         }
+        mentionOverlayController.setPrewarming(prewarming)
         transcriptController.markPrewarming(prewarming)
     }
 
@@ -138,6 +160,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         dynamicTypeSize = next
         models.invalidateRendering(chatFontSize: ChatTranscriptCollectionController.chatFontSize)
         transcriptController.updateDynamicTypeSize(next)
+        mentionOverlayController.updateDynamicTypeSize(next)
         guard isViewLoaded else { return }
         dockHost.rootView = makeDockRootView()
         titleHost.rootView = makeTitleRootView()
@@ -365,6 +388,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         transcriptController.view.isHidden = !exists
         dockHost.view.isHidden = !exists
         jumpButtonHost.view.isHidden = !exists
+        mentionOverlayController.updateLayout()
         if exists {
             contentUnavailableConfiguration = nil
         } else {
@@ -423,6 +447,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func presentPhotoPicker() {
+        mentionOverlayController.dismissForModalPresentation()
         var config = PHPickerConfiguration()
         config.selectionLimit = 0
         config.filter = .any(of: [.images, .videos])
@@ -432,6 +457,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func presentFilePicker() {
+        mentionOverlayController.dismissForModalPresentation()
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.allowsMultipleSelection = true
         picker.delegate = self
@@ -439,6 +465,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func presentArtifact(_ artifact: ArtifactReference) {
+        mentionOverlayController.dismissForModalPresentation()
         guard let httpURL = session.resolveArtifactHTTPURL(for: artifact) else { return }
         let viewer = ArtifactViewerContent(
             reference: artifact,
@@ -518,6 +545,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     isolated deinit {
+        mentionOverlayController.teardown()
         isObservingTarget = false
         isObservingReadState = false
         for observer in appLifecycleObservers {

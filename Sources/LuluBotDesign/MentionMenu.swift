@@ -27,31 +27,73 @@ public struct MentionMenuView: View {
     let selectedIndex: Int?
     /// 键盘移动选中项时递增，触发滚动到选中项
     let scrollRevision: Int
+    /// 外部约束的最大高度（用于 iOS 顶层浮层按键盘与顶部安全区动态钳制，默认取设计令牌上限）
+    let maxHeight: CGFloat
     let onHover: (Int) -> Void
     let onSelect: (MentionItem) -> Void
 
     @State private var measuredContentHeight: CGFloat = 0
 
-    public init(items: [MentionItem], bots: [Bot], selectedIndex: Int?, scrollRevision: Int, onHover: @escaping (Int) -> Void, onSelect: @escaping (MentionItem) -> Void) {
+    public init(
+        items: [MentionItem],
+        bots: [Bot],
+        selectedIndex: Int?,
+        scrollRevision: Int,
+        maxHeight: CGFloat = DS.Layout.mentionMenuMaxHeight,
+        onHover: @escaping (Int) -> Void,
+        onSelect: @escaping (MentionItem) -> Void
+    ) {
         self.items = items
         self.bots = bots
         self.selectedIndex = selectedIndex
         self.scrollRevision = scrollRevision
+        self.maxHeight = maxHeight
         self.onHover = onHover
         self.onSelect = onSelect
     }
 
-    private static let maxHeight = DS.Layout.mentionMenuMaxHeight
+    /// 设计系统允许的默认最大高度
+    private nonisolated static let defaultMaxHeight = DS.Layout.mentionMenuMaxHeight
+    /// 设计系统允许的最大宽度
     private static let maxWidth = DS.Layout.mentionMenuWidth
+    /// 首帧估算时的单行高度基线
+    private nonisolated static let estimatedRowHeight: CGFloat = 46
+    /// 首帧估算时的分组标题高度基线
+    private nonisolated static let estimatedSectionHeight: CGFloat = 26
+    /// 首帧估算时的容器上下余量
+    private nonisolated static let estimatedVerticalPadding: CGFloat = 20
+    /// 首帧估算的最小高度下限
+    private nonisolated static let minEstimatedHeight: CGFloat = 60
+    /// 无匹配结果空态行高度
+    private nonisolated static let emptyStateHeight: CGFloat = 52
+
+    /// 实际生效的高度上限（同时不超过外部可用高度与设计令牌上限）
+    private var effectiveMaxHeight: CGFloat {
+        max(0, min(Self.defaultMaxHeight, maxHeight))
+    }
+
+    /// 首帧估算高度（供外部宿主容器在 SwiftUI 首轮测量完成前预置初始高度，避免闪跳）
+    public nonisolated static func estimatedHeight(for items: [MentionItem], maxHeight: CGFloat = DS.Layout.mentionMenuMaxHeight) -> CGFloat {
+        let cap = max(0, min(defaultMaxHeight, maxHeight))
+        guard cap > 0 else { return 0 }
+        if items.isEmpty {
+            return min(emptyStateHeight, cap)
+        }
+        let sections = Set(items.map(\.category)).count
+        let estimate = CGFloat(items.count) * estimatedRowHeight
+            + CGFloat(sections) * estimatedSectionHeight
+            + estimatedVerticalPadding
+        return min(max(estimate, minEstimatedHeight), cap)
+    }
 
     private var resolvedScrollHeight: CGFloat {
+        let cap = effectiveMaxHeight
+        guard cap > 0 else { return 0 }
         if measuredContentHeight > 0 {
-            return min(measuredContentHeight, Self.maxHeight)
+            return min(measuredContentHeight, cap)
         }
         // 首帧兜底高度估算，避免浮层展开时高度跳变
-        let sections = Set(items.map(\.category)).count
-        let estimate = CGFloat(items.count) * 46 + CGFloat(sections) * 26 + 20
-        return min(max(estimate, 60), Self.maxHeight)
+        return Self.estimatedHeight(for: items, maxHeight: cap)
     }
 
     public var body: some View {
@@ -67,7 +109,7 @@ public struct MentionMenuView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 52)
+                .frame(height: min(Self.emptyStateHeight, effectiveMaxHeight > 0 ? effectiveMaxHeight : Self.emptyStateHeight))
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -146,5 +188,109 @@ public struct MentionMenuView: View {
         } else {
             ComposerPopoverBadge(symbol: item.symbol, color: DS.SemanticColor.color(for: item))
         }
+    }
+}
+
+/// 移动端 `@` 提及候选弹窗顶层覆盖布局计算（坐标系：顶层宿主视图，左上角为原点，向下为 +Y）：
+/// - 紧贴底部输入栏顶缘向上展开，刻意不受 UINavigationBar 限制从而完整覆盖在顶部导航栏之上；
+/// - 顶部严格避让状态栏 / 刘海 / 灵动岛安全区，避免顶到时间与电量区；
+/// - 左右避让容器边界与横屏安全区，并与输入栏保持水平对齐。
+public enum MentionOverlayLayout {
+    /// 可展示弹窗的最小高度阈值（低于此值说明极端空间不足，避免渲染裁切残影）
+    public static let minimumDisplayHeight: CGFloat = DS.Control.capsuleHeight
+    /// 默认与底部输入栏顶缘之间的垂直间距
+    public static let defaultDockGap: CGFloat = DS.Spacing.md
+    /// 默认与顶部状态栏/刘海安全区之间的呼吸间距
+    public static let defaultTopSafeGap: CGFloat = DS.Spacing.md
+    /// 默认左右外边距（与输入栏水平内边距对齐）
+    public static let defaultHorizontalInset: CGFloat = DS.Spacing.xxl
+
+    /// 单次布局计算出的弹窗约束范围与锚点
+    public struct Placement: Equatable, Sendable {
+        /// 弹窗在宿主坐标系中的左缘 X
+        public let originX: CGFloat
+        /// 弹窗允许的最大宽度
+        public let maxWidth: CGFloat
+        /// 弹窗底缘 Y（紧贴输入栏顶缘上方）
+        public let bottomY: CGFloat
+        /// 弹窗顶缘不可逾越的红线 Y（顶部状态栏安全区 + 呼吸间距）
+        public let topLimitY: CGFloat
+        /// 弹窗允许的最大高度（已同时受设计上限与可用空间钳制）
+        public let maxHeight: CGFloat
+
+        /// 当前可用空间是否足以正常展示弹窗
+        public var canDisplay: Bool {
+            maxWidth > 0 && maxHeight >= MentionOverlayLayout.minimumDisplayHeight
+        }
+
+        /// 按实际测量内容尺寸计算紧贴底缘向上展开的最终 frame（收缩宿主视图热区，确保透明区完全透传）
+        public func contentFrame(measuredSize: CGSize) -> CGRect {
+            let resolvedWidth = measuredSize.width > 0 ? min(maxWidth, measuredSize.width) : maxWidth
+            let resolvedHeight = min(maxHeight, max(0, measuredSize.height))
+            return CGRect(
+                x: originX,
+                y: bottomY - resolvedHeight,
+                width: max(0, resolvedWidth),
+                height: resolvedHeight
+            )
+        }
+    }
+
+    /// 根据宿主容器、安全区与底部输入栏位置计算弹窗最大可用区域
+    public static func placement(
+        containerBounds: CGRect,
+        safeAreaTop: CGFloat,
+        safeAreaLeading: CGFloat = 0,
+        safeAreaTrailing: CGFloat = 0,
+        dockFrame: CGRect,
+        horizontalInset: CGFloat = defaultHorizontalInset,
+        dockGap: CGFloat = defaultDockGap,
+        topSafeGap: CGFloat = defaultTopSafeGap,
+        maxMenuWidth: CGFloat = DS.Layout.mentionMenuWidth,
+        maxMenuHeight: CGFloat = DS.Layout.mentionMenuMaxHeight
+    ) -> Placement {
+        let clampedSafeTop = max(0, safeAreaTop)
+        let clampedSafeLeading = max(0, safeAreaLeading)
+        let clampedSafeTrailing = max(0, safeAreaTrailing)
+
+        let minLeading = containerBounds.minX + clampedSafeLeading + horizontalInset
+        let maxTrailing = containerBounds.maxX - clampedSafeTrailing - horizontalInset
+        let dockLeading = dockFrame.width > 0 ? dockFrame.minX + horizontalInset : minLeading
+        let dockTrailing = dockFrame.width > 0 ? dockFrame.maxX - horizontalInset : maxTrailing
+
+        let leading = max(minLeading, dockLeading)
+        let trailing = min(maxTrailing, dockTrailing)
+        let availableWidth = max(0, trailing - leading)
+        let width = min(maxMenuWidth, availableWidth)
+
+        let topLimitY = containerBounds.minY + clampedSafeTop + topSafeGap
+        let bottomY = dockFrame.minY - dockGap
+        let availableHeight = max(0, bottomY - topLimitY)
+        let height = min(maxMenuHeight, availableHeight)
+
+        return Placement(
+            originX: leading,
+            maxWidth: width,
+            bottomY: bottomY,
+            topLimitY: topLimitY,
+            maxHeight: height
+        )
+    }
+
+    /// 统一判定顶层 `@` 候选弹窗是否应处于展示态
+    public static func shouldPresent(
+        hasTarget: Bool,
+        isVisibleOnScreen: Bool,
+        isPrewarming: Bool,
+        isComposerFocused: Bool,
+        hasActiveMentionQuery: Bool,
+        isCoveredByBlockingPrompt: Bool
+    ) -> Bool {
+        hasTarget
+            && isVisibleOnScreen
+            && !isPrewarming
+            && isComposerFocused
+            && hasActiveMentionQuery
+            && !isCoveredByBlockingPrompt
     }
 }

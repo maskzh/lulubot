@@ -8,9 +8,27 @@ extension BotEngine {
     /// 定时任务到期检查周期（秒）：同时兜底同步 schedules.json 的外部变更
     private static let scheduleCheckIntervalSeconds: Double = 5
 
-    func reloadSchedulesFromStore() {
+    func reloadSchedulesFromStore(reconcileExternalDeactivations: Bool = true) {
+        let previous = schedules
         let next = store.loadSchedules()
-        if schedules != next { schedules = next }
+        if previous != next {
+            schedules = next
+            if reconcileExternalDeactivations {
+                reconcileExternalScheduleDeactivations(previous: previous, current: next)
+            }
+        }
+    }
+
+    /// 供运行时状态刷新判断会话是否仍处于活跃执行/阻塞/报错态（决定是否保留 activeScheduleId）
+    static func hasActiveScheduleStatus(_ status: BotRuntimeStatus) -> Bool {
+        switch status.state {
+        case .working, .running, .blocked:
+            return true
+        case .idle:
+            return ScheduleAlertTracker.normalizedErrorMessage(from: status) != nil
+        case .offline:
+            return false
+        }
     }
 
     /// 启动轻量调度循环：定期检查到期任务并同步外部进程写入
@@ -28,7 +46,7 @@ extension BotEngine {
         }
     }
 
-    /// 扫描并触发所有已到期定时任务（触发前先推进状态并落盘，避免重复触发）
+    /// 扫描并触发所有已到期定时任务（触发前先在文件锁内复核并推进状态，且避免向已忙会话重叠投递）
     func checkDueSchedules(now: Date = Date()) {
         let dueItems = schedules.filter { $0.isDue(at: now) && !firingScheduleIds.contains($0.id) }
         for item in dueItems {
@@ -42,12 +60,36 @@ extension BotEngine {
                 continue
             }
 
+            let busy = targetSessionBusyState(for: item, of: bot)
+            if busy.isBusy {
+                if busy.isSameSchedule, case .cron = item.kind {
+                    // 上一轮尚未结束：跳过本次重叠周期并顺延下次触发时间，避免持续排队锁死在「执行中」
+                    _ = try? store.updateSchedule(id: item.id) { current in
+                        guard current.isDue(at: now) else { return }
+                        current.skipOverlappedTick(at: now)
+                    }
+                    reloadSchedulesFromStore()
+                    continue
+                }
+                if item.sessionMode == .isolated || busy.isSameSchedule {
+                    // 其他独立任务占着 -sched 或一次性任务待执行：暂缓至会话空闲后再触发，不丢任务
+                    continue
+                }
+            }
+
             firingScheduleIds.insert(item.id)
-            // 先推进状态并持久化，确保即便投递期间发生下一次 tick 或重启也不会重复触发
+            // 在文件锁内再次确认任务仍处于启用且到期态，防止与暂停/删除请求竞态覆写
+            var shouldDeliver = false
             let updated = try? store.updateSchedule(id: item.id) { current in
+                guard current.isDue(at: now) else { return }
                 current.advanceOnFire(at: now)
+                shouldDeliver = true
             }
             reloadSchedulesFromStore()
+            guard shouldDeliver else {
+                firingScheduleIds.remove(item.id)
+                continue
+            }
             deliverScheduledTrigger(for: updated ?? item, to: bot, toastOnError: false)
         }
     }
@@ -71,13 +113,14 @@ extension BotEngine {
 
     /// 切换定时任务的启用 / 暂停状态
     public func toggleScheduleEnabled(_ schedule: BotSchedule) {
+        let current = store.schedule(id: schedule.id) ?? schedule
         let targetEnabled = !schedule.enabled
         let now = Date()
         let nextFireAt: Date?
         if !targetEnabled {
             nextFireAt = nil
         } else {
-            switch schedule.kind {
+            switch current.kind {
             case .cron(let expr):
                 guard let parsed = try? CronExpression(expr),
                       let next = parsed.nextFireDate(after: now) else {
@@ -94,24 +137,31 @@ extension BotEngine {
             }
         }
 
-        _ = try? store.updateSchedule(id: schedule.id) { current in
-            current.enabled = targetEnabled
-            current.nextFireAt = nextFireAt
+        _ = try? store.updateSchedule(id: current.id) { item in
+            item.enabled = targetEnabled
+            item.nextFireAt = nextFireAt
         }
-        reloadSchedulesFromStore()
+        reloadSchedulesFromStore(reconcileExternalDeactivations: false)
+        if !targetEnabled {
+            handleScheduleDeactivated(current)
+        }
     }
 
     public func deleteSchedule(_ schedule: BotSchedule) {
+        let current = store.schedule(id: schedule.id) ?? schedule
         schedulePromptTracker.remove(scheduleId: schedule.id, botId: schedule.botId)
         scheduleAlertTracker.remove(scheduleId: schedule.id)
         _ = try? store.deleteSchedule(id: schedule.id)
-        reloadSchedulesFromStore()
+        reloadSchedulesFromStore(reconcileExternalDeactivations: false)
+        handleScheduleDeactivated(current)
     }
 
     /// 停掉 Bot 的定时任务独立后台会话并清除记下的会话 id（删 Bot、切换 Agent 时调用）
     func stopScheduleSession(of bot: Bot) {
         let session = bot.scheduleSession(hasConversation: false)
         let name = session.herdrSessionName
+        activeIsolatedScheduleIds.removeValue(forKey: bot.id)
+        activeMainScheduleIds.removeValue(forKey: bot.id)
         scheduleSessionStatuses.removeValue(forKey: bot.id)
         try? store.removeAgentSessions { $0 == name }
         let runtime = runtime
@@ -120,15 +170,145 @@ extension BotEngine {
         }
     }
 
+    /// 判断目标会话是否正忙于执行任务，并识别是否为同一条定时任务
+    private func targetSessionBusyState(for schedule: BotSchedule, of bot: Bot) -> (isBusy: Bool, isSameSchedule: Bool) {
+        switch schedule.sessionMode {
+        case .isolated:
+            let status = scheduleSessionStatuses[bot.id]
+            let isBusy = status?.state == .working || status?.state == .blocked
+            guard isBusy else { return (false, false) }
+            if let activeId = activeIsolatedScheduleIds[bot.id] ?? status?.activeScheduleId {
+                return (true, activeId == schedule.id)
+            }
+            // 服务重启后尚未记录 activeScheduleId 时，仅剩单条已启用独立任务则归属同一任务
+            let enabledIsolatedIds = schedules.filter {
+                $0.botId == bot.id && $0.sessionMode == .isolated && $0.enabled
+            }.map(\.id)
+            return (true, enabledIsolatedIds == [schedule.id])
+        case .main:
+            let status = botStatuses[bot.id]
+            let isBusy = status?.state == .working || status?.state == .blocked
+            guard isBusy else { return (false, false) }
+            let activeId = activeMainScheduleIds[bot.id] ?? status?.activeScheduleId
+            return (true, activeId == schedule.id)
+        }
+    }
+
+    /// 外部工具（如 MCP schedule_update / schedule_delete）暂停或删除正在执行的任务时，同步清理运行态并中断会话
+    private func reconcileExternalScheduleDeactivations(previous: [BotSchedule], current: [BotSchedule]) {
+        let currentById = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+        for old in previous {
+            guard let updated = currentById[old.id] else {
+                handleScheduleDeactivated(old)
+                continue
+            }
+            // fireCount 未递增却由启用变为暂停，说明是外部显式暂停而非到期自动停用
+            if old.enabled && !updated.enabled && old.fireCount == updated.fireCount {
+                handleScheduleDeactivated(updated)
+            }
+        }
+    }
+
+    /// 暂停或删除定时任务后，清理在途状态与活跃归属；若目标会话正运行该任务则中断（必要时强制停止），解除卡死
+    private func handleScheduleDeactivated(_ schedule: BotSchedule) {
+        firingScheduleIds.remove(schedule.id)
+        scheduleDeliveryGenerations[schedule.id, default: 0] &+= 1
+        let botId = schedule.botId
+        let bot = bots.first { $0.id == botId }
+
+        switch schedule.sessionMode {
+        case .isolated:
+            let status = scheduleSessionStatuses[botId]
+            let isSessionBusy = status?.state == .working || status?.state == .running || status?.state == .blocked
+            let isExplicitlyActive = activeIsolatedScheduleIds[botId] == schedule.id || status?.activeScheduleId == schedule.id
+            let hasOtherEnabledIsolated = schedules.contains {
+                $0.botId == botId && $0.id != schedule.id && $0.sessionMode == .isolated && $0.enabled
+            }
+            let shouldInterrupt = isExplicitlyActive || (isSessionBusy && !hasOtherEnabledIsolated)
+
+            if isExplicitlyActive || !hasOtherEnabledIsolated {
+                activeIsolatedScheduleIds.removeValue(forKey: botId)
+                if var nextStatus = scheduleSessionStatuses[botId] {
+                    if shouldInterrupt && (nextStatus.state == .working || nextStatus.state == .blocked) {
+                        nextStatus.state = .idle
+                        nextStatus.blocked = nil
+                    }
+                    nextStatus.activeScheduleId = nil
+                    scheduleSessionStatuses[botId] = nextStatus
+                }
+            }
+            if shouldInterrupt, let bot {
+                interruptOrStopScheduleSession(for: bot)
+            }
+
+        case .main:
+            let isExplicitlyActive = activeMainScheduleIds[botId] == schedule.id || botStatuses[botId]?.activeScheduleId == schedule.id
+            guard isExplicitlyActive else { return }
+            activeMainScheduleIds.removeValue(forKey: botId)
+            if var nextStatus = botStatuses[botId] {
+                nextStatus.activeScheduleId = nil
+                botStatuses[botId] = nextStatus
+            }
+            let hasPendingUserTask = tasks.contains { $0.botId == botId && $0.groupId == nil && $0.status.isPending }
+            if !hasPendingUserTask, let bot {
+                let runtime = runtime
+                let terminalName = bot.herdrSessionName
+                Task.detached { [weak self] in
+                    try? runtime.interrupt(bot: bot)
+                    await self?.refreshBotStates(terminalName: terminalName)
+                }
+            }
+        }
+    }
+
+    /// 中断运行中的独立后台定时会话；若中断后仍停留在执行中/阻塞态（如队列堆积），则停止终端彻底解除卡死
+    private func interruptOrStopScheduleSession(for bot: Bot) {
+        let session = bot.scheduleSession(hasConversation: false)
+        let terminalName = session.herdrSessionName
+        let runtime = runtime
+        Task.detached { [weak self] in
+            let interrupted = (try? runtime.interrupt(bot: session)) != nil
+            if interrupted {
+                let after = await runtime.queryStatus(for: session)
+                if after.state == .working || after.state == .blocked {
+                    runtime.stop(bot: session)
+                }
+            } else {
+                runtime.stop(bot: session)
+            }
+            await self?.refreshBotStates(terminalName: terminalName)
+        }
+    }
+
+    /// 记录正在执行的定时任务归属并乐观更新对应会话状态，确保客户端立刻看到归属到该行的「执行中」
+    private func markScheduleActive(_ schedule: BotSchedule, of bot: Bot) {
+        switch schedule.sessionMode {
+        case .isolated:
+            activeIsolatedScheduleIds[bot.id] = schedule.id
+            var status = scheduleSessionStatuses[bot.id] ?? .offline
+            status.state = .working
+            status.activeScheduleId = schedule.id
+            scheduleSessionStatuses[bot.id] = status
+        case .main:
+            activeMainScheduleIds[bot.id] = schedule.id
+            var status = botStatuses[bot.id] ?? .offline
+            status.state = .working
+            status.activeScheduleId = schedule.id
+            botStatuses[bot.id] = status
+        }
+    }
+
     /// 后台投递定时任务触发消息到目标会话（isolated 走独立后台会话，main 走主会话；不创建 DispatchTask，不在对话流中伪造用户气泡）
     private func deliverScheduledTrigger(for schedule: BotSchedule, to bot: Bot, toastOnError: Bool) {
         let message = schedulePromptTracker.triggerMessage(for: schedule, bot: bot)
         let deliveryGeneration = schedulePromptTracker.generation(for: bot.id, sessionMode: schedule.sessionMode)
+        let scheduleGen = scheduleDeliveryGenerations[schedule.id, default: 0]
         let dispatcher = dispatcher
         let targetSession = dispatcher.targetSession(for: schedule, of: bot)
         let scheduleId = schedule.id
         let scheduleName = schedule.name
         let terminalName = targetSession.herdrSessionName
+        markScheduleActive(schedule, of: bot)
 
         Task.detached { [weak self] in
             var deliveryError: String?
@@ -138,10 +318,22 @@ extension BotEngine {
                 deliveryError = error.localizedDescription
             }
 
-            await MainActor.run { [weak self] in
-                guard let self else { return }
+            let wasDeactivated = await MainActor.run { [weak self] () -> Bool in
+                guard let self else { return true }
                 self.firingScheduleIds.remove(scheduleId)
+                // 投递期间被用户暂停或删除：丢弃本次结果，若已送达独立会话则顺手中断/停止
+                if self.scheduleDeliveryGenerations[scheduleId, default: 0] != scheduleGen {
+                    if deliveryError == nil, schedule.sessionMode == .isolated {
+                        self.interruptOrStopScheduleSession(for: bot)
+                    }
+                    return true
+                }
                 if let deliveryError {
+                    if schedule.sessionMode == .isolated, self.activeIsolatedScheduleIds[bot.id] == scheduleId {
+                        self.activeIsolatedScheduleIds.removeValue(forKey: bot.id)
+                    } else if schedule.sessionMode == .main, self.activeMainScheduleIds[bot.id] == scheduleId {
+                        self.activeMainScheduleIds.removeValue(forKey: bot.id)
+                    }
                     _ = try? self.store.updateSchedule(id: scheduleId) { current in
                         current.lastStatus = .failed(message: deliveryError)
                     }
@@ -168,8 +360,11 @@ extension BotEngine {
                         expectedGeneration: deliveryGeneration
                     )
                 }
+                return false
             }
-            await self?.refreshBotStates(terminalName: terminalName)
+            if !wasDeactivated {
+                await self?.refreshBotStates(terminalName: terminalName)
+            }
         }
     }
 }

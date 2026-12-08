@@ -318,7 +318,7 @@ final class ComposerNSTextView: NSTextView {
     private static let tokenHitVerticalSlop: CGFloat = 4
 
     private enum ComposerTokenHit {
-        case url(URL)
+        case url(URL, NSRect)
         case textDetail(InlineToken, String, NSRect)
     }
 
@@ -356,7 +356,7 @@ final class ComposerNSTextView: NSTextView {
             let candidate: ComposerTokenHit?
             if let url = token.openURL,
                token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
-                candidate = .url(url)
+                candidate = .url(url, glyphRect)
             } else if let text = token.previewableDetailText {
                 candidate = .textDetail(token, text, glyphRect)
             } else {
@@ -387,8 +387,9 @@ final class ComposerNSTextView: NSTextView {
         let point = convert(event.locationInWindow, from: nil)
         if event.clickCount == 1, let hit = interactiveToken(at: point) {
             switch hit {
-            case .url(let url):
-                QuickLookPresenter.shared.preview(url: url)
+            case .url(let url, let rect):
+                let screenRect = window.map { $0.convertToScreen(convert(rect, to: nil)) }
+                QuickLookPresenter.shared.preview(url: url, sourceScreenRect: screenRect)
             case .textDetail(let token, let text, let rect):
                 if let window {
                     let screenRect = window.convertToScreen(convert(rect, to: nil))

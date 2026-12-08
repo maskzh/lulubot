@@ -82,6 +82,254 @@ struct BotEngineTests {
         #expect(engine.schedules.isEmpty)
     }
 
+    @Test("独立后台定时会话执行中时跳过同任务重叠触发，避免每分钟堆积锁死执行中")
+    func checkDueSchedulesSkipsOverlappedCronWhileSessionWorking() throws {
+        let (engine, root) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bot = try engine.dispatcher.createBot(name: "Lulu", summary: nil, agentId: "codex", instructions: nil)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let schedule = BotSchedule(
+            id: "sched-poll-0001",
+            botId: bot.id,
+            name: "飞书轮询",
+            kind: .cron(expression: "* * * * *"),
+            prompt: "轮询飞书",
+            sessionMode: .isolated,
+            enabled: true,
+            createdAt: now.addingTimeInterval(-120),
+            lastFiredAt: now.addingTimeInterval(-60),
+            nextFireAt: now,
+            lastStatus: .triggered,
+            fireCount: 10
+        )
+        try engine.store.upsertSchedule(schedule)
+        engine.reloadFromStore()
+        // 模拟 -sched 终端仍在执行上一轮
+        engine.scheduleSessionStatuses[bot.id] = BotRuntimeStatus(state: .working, message: "轮询中")
+
+        engine.checkDueSchedules(now: now)
+
+        let after = try #require(engine.store.schedule(id: schedule.id))
+        #expect(after.enabled == true)
+        #expect(after.fireCount == 10)
+        #expect(after.nextFireAt != nil)
+        #expect((after.nextFireAt ?? .distantPast) > now)
+        #expect(!engine.firingScheduleIds.contains(schedule.id))
+    }
+
+    @Test("暂停正在执行的独立定时任务：立即落盘暂停、清除卡死执行态并中断/停止后台会话")
+    func pauseRunningIsolatedSchedulePersistsAndStopsSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let logFile = root.appendingPathComponent("hc-calls.log")
+        // 假的 hc：interrupt 后 get 仍返回 working（模拟队列堆积），kill 后再 get 返回 finished
+        let killedFlag = root.appendingPathComponent("killed.flag")
+        let hc = root.appendingPathComponent("fake-hc")
+        let script = """
+        #!/bin/sh
+        echo "$@" >> "\(logFile.path)"
+        case "$1" in
+          interrupt)
+            exit 0
+            ;;
+          kill)
+            touch "\(killedFlag.path)"
+            exit 0
+            ;;
+          rm)
+            exit 0
+            ;;
+          get)
+            if [ -f "\(killedFlag.path)" ]; then
+              echo '{"state":"finished","exit_code":0}'
+            else
+              echo '{"state":"live","status":{"state":"working","msg":"Polling"}}'
+            fi
+            exit 0
+            ;;
+          *)
+            echo '{}'
+            exit 0
+            ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let dispatcher = BotDispatcher(
+            store: store,
+            runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []),
+            helpers: helpers
+        )
+        let engine = BotEngine(store: store, dispatcher: dispatcher)
+        let bot = try dispatcher.createBot(name: "Lulu", summary: nil, agentId: "codex", instructions: nil)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let schedule = BotSchedule(
+            id: "sched-poll-0002",
+            botId: bot.id,
+            name: "飞书轮询",
+            kind: .cron(expression: "* * * * *"),
+            prompt: "轮询飞书",
+            sessionMode: .isolated,
+            enabled: true,
+            createdAt: now.addingTimeInterval(-120),
+            nextFireAt: now.addingTimeInterval(30)
+        )
+        try store.upsertSchedule(schedule)
+        engine.reloadFromStore()
+        engine.scheduleSessionStatuses[bot.id] = BotRuntimeStatus(state: .working, message: "Polling")
+
+        engine.toggleScheduleEnabled(schedule)
+
+        // 1. 立即落盘暂停且清除卡死中的执行状态
+        let stored = try #require(store.schedule(id: schedule.id))
+        #expect(stored.enabled == false)
+        #expect(stored.nextFireAt == nil)
+        #expect(engine.scheduleSessionStatuses[bot.id]?.state != .working)
+
+        // 2. 等待后台中断/停止动作完成并刷新状态（高负载并发测试下轮询等待，避免固定 sleep 时序抖动）
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
+            let calls = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+            if calls.contains("interrupt"),
+               calls.contains("kill \(bot.herdrSessionName)-sched"),
+               engine.scheduleSessionStatuses[bot.id]?.state == .offline {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let calls = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+        #expect(calls.contains("interrupt"))
+        #expect(calls.contains("kill \(bot.herdrSessionName)-sched"))
+        #expect(engine.scheduleSessionStatuses[bot.id]?.state == .offline)
+
+        // 3. 即使后续触发周期到来，也不会被误改回启用或再次触发
+        engine.checkDueSchedules(now: now.addingTimeInterval(120))
+        let afterTick = try #require(store.schedule(id: schedule.id))
+        #expect(afterTick.enabled == false)
+        #expect(afterTick.nextFireAt == nil)
+        #expect(afterTick.fireCount == 0)
+    }
+
+    @Test("磁盘已暂停但内存尚未同步时，checkDueSchedules 不得覆写或触发已暂停任务")
+    func checkDueSchedulesDoesNotOverwriteExternallyPausedSchedule() throws {
+        let (engine, root) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bot = try engine.dispatcher.createBot(name: "Lulu", summary: nil, agentId: "codex", instructions: nil)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let schedule = BotSchedule(
+            id: "sched-poll-0003",
+            botId: bot.id,
+            name: "飞书轮询",
+            kind: .cron(expression: "* * * * *"),
+            prompt: "轮询飞书",
+            sessionMode: .isolated,
+            enabled: true,
+            createdAt: now.addingTimeInterval(-120),
+            nextFireAt: now
+        )
+        try engine.store.upsertSchedule(schedule)
+        engine.reloadFromStore()
+
+        // 外部进程（如 MCP 或另一请求）先一步把磁盘上的任务暂停
+        _ = try engine.store.updateSchedule(id: schedule.id) {
+            $0.enabled = false
+            $0.nextFireAt = nil
+        }
+
+        engine.checkDueSchedules(now: now)
+
+        let stored = try #require(engine.store.schedule(id: schedule.id))
+        #expect(stored.enabled == false)
+        #expect(stored.nextFireAt == nil)
+        #expect(stored.fireCount == 0)
+    }
+
+    @Test("触发定时任务时记录 activeScheduleId，会话空闲或删除任务后清除")
+    func activeScheduleIdLifecycleAcrossRunIdleAndDelete() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let stateFile = root.appendingPathComponent("term-state.txt")
+        try "working".write(to: stateFile, atomically: true, encoding: .utf8)
+        let hc = root.appendingPathComponent("fake-hc")
+        let script = """
+        #!/bin/sh
+        case "$1" in
+          get)
+            STATE=$(cat "\(stateFile.path)" 2>/dev/null || echo "idle")
+            if [ "$STATE" = "working" ]; then
+              echo '{"state":"live","status":{"state":"working","msg":"Polling"}}'
+            else
+              echo '{"state":"live","status":{"state":"done"}}'
+            fi
+            exit 0
+            ;;
+          send)
+            echo '{"turn":1}'
+            exit 0
+            ;;
+          *)
+            echo '{}'
+            exit 0
+            ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let dispatcher = BotDispatcher(
+            store: store,
+            runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []),
+            helpers: helpers
+        )
+        let engine = BotEngine(store: store, dispatcher: dispatcher)
+        let bot = try dispatcher.createBot(name: "Lulu", summary: nil, agentId: "codex", instructions: nil)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let schedule = BotSchedule(
+            id: "sched-active-0001",
+            botId: bot.id,
+            name: "飞书轮询",
+            kind: .cron(expression: "* * * * *"),
+            prompt: "轮询飞书",
+            sessionMode: .isolated,
+            enabled: true,
+            createdAt: now.addingTimeInterval(-60),
+            nextFireAt: now
+        )
+        try store.upsertSchedule(schedule)
+        engine.reloadFromStore()
+
+        // 1. 触发后立即在 scheduleSessionStatuses 中标记 activeScheduleId
+        engine.checkDueSchedules(now: now)
+        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == schedule.id)
+        #expect(engine.scheduleSessionStatuses[bot.id]?.state == .working)
+
+        // 2. 刷新状态仍为 working 时保持 activeScheduleId
+        await engine.refreshBotStates(terminalName: Bot.scheduleSessionName(base: bot.herdrSessionName))
+        #expect(engine.scheduleSessionStatuses[bot.id]?.state == .working)
+        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == schedule.id)
+
+        // 3. 终端回到空闲后自动清除 activeScheduleId
+        try "idle".write(to: stateFile, atomically: true, encoding: .utf8)
+        await engine.refreshBotStates(terminalName: Bot.scheduleSessionName(base: bot.herdrSessionName))
+        #expect(engine.scheduleSessionStatuses[bot.id]?.state == .idle)
+        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == nil)
+
+        // 4. 再次运行后直接删除任务：立即清除 activeScheduleId 与 working 状态
+        try "working".write(to: stateFile, atomically: true, encoding: .utf8)
+        engine.runScheduleNow(schedule)
+        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == schedule.id)
+        engine.deleteSchedule(schedule)
+        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == nil)
+        #expect(engine.scheduleSessionStatuses[bot.id]?.state != .working)
+    }
+
     @Test("任务取消、失败与开启新话题时自动收口遗留的活跃 blocking 卡片，不影响 interactive 卡片")
     func endedTaskAndResetDismissActiveBlockingSurfaces() throws {
         let (engine, root) = try makeEngine()
