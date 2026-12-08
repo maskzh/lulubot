@@ -203,10 +203,14 @@ public struct ReplyQuoteLabel: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
+            .padding(.leading, DS.Spacing.xs)
+            .padding(.trailing, DS.Spacing.lg)
+            .frame(minHeight: DS.Control.disclosureMinHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .hoverTextButton()
+        .padding(.leading, -DS.Spacing.xs)
         .help(L("定位到原消息", "Jump to original message"))
         .accessibilityElement(children: .combine)
         .accessibilityHint(L("定位到原消息", "Jump to original message"))
@@ -235,7 +239,7 @@ public struct TaskProcessDisclosure: View {
     private static let ruleWidth: CGFloat = 1
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             Button(action: onToggle) {
                 HStack(spacing: DS.Spacing.sm) {
                     Image(systemName: "chevron.right")
@@ -249,10 +253,14 @@ public struct TaskProcessDisclosure: View {
                     ))
                     .font(.subheadline)
                 }
+                .padding(.leading, DS.Spacing.xs)
+                .padding(.trailing, DS.Spacing.lg)
+                .frame(minHeight: DS.Control.disclosureMinHeight, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .hoverTextButton()
+            .padding(.leading, -DS.Spacing.xs)
             .accessibilityHint(isExpanded ? L("收起过程", "Collapse process") : L("展开过程", "Expand process"))
 
             if isExpanded {

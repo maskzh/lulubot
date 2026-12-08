@@ -4,16 +4,18 @@ import SwiftUI
 // 群聊的头像、顶部胶囊、成员发言气泡与「正在输入」（Mac 与 iOS 共用）
 
 /// 群头像：最多 4 位成员拼成圆形宫格（2 人左右对半错位、3 人一大两小、4 人田字格），成员之间用底色细缝分开
-/// 传入 isBusy 时右下角带状态徽标（有成员在处理时为工作中），与 Bot 头像同一套
+/// 传入 isBusy 或 unreadCount 时右下角带状态徽标（工作中优先于未读数字胶囊），与 Bot 头像同一套
 public struct GroupAvatar: View {
     let members: [Bot]
     let size: CGFloat
     var isBusy: Bool?
+    var unreadCount: Int = 0
 
-    public init(members: [Bot], size: CGFloat, isBusy: Bool? = nil) {
+    public init(members: [Bot], size: CGFloat, isBusy: Bool? = nil, unreadCount: Int = 0) {
         self.members = members
         self.size = size
         self.isBusy = isBusy
+        self.unreadCount = unreadCount
     }
 
     /// 最多显示的成员数
@@ -29,7 +31,9 @@ public struct GroupAvatar: View {
 
     public var body: some View {
         if let isBusy {
-            grid.botStatusBadge(state: isBusy ? .working : .idle, avatarSize: size)
+            grid.botStatusBadge(state: isBusy ? .working : .idle, avatarSize: size, unreadCount: unreadCount)
+        } else if unreadCount > 0 {
+            grid.botStatusBadge(state: .idle, avatarSize: size, unreadCount: unreadCount)
         } else {
             grid
         }

@@ -275,6 +275,28 @@ public enum DS {
         public static let tabBarHorizontalPadding: CGFloat = (Control.capsuleHeight - tabItemHeight) / 2
         /// 「回到底部」圆形玻璃按钮直径（比 36pt 输入区按钮小一号，视觉轻盈不抢焦点）
         public static let jumpToBottomSize: CGFloat = pt(28)
+        /// 回复顶部「过程 · N 步」与原消息引用等折叠/跳转行按钮的最小点击高度（Mac 28pt，iOS ~34.5pt）
+        public static let disclosureMinHeight: CGFloat = pt(28)
+        /// 已发送用户气泡内联微胶囊最小高度（Mac 26pt，iOS ~32pt，避免胶囊过扁点空）
+        public static let inlinePillMinHeight: CGFloat = pt(26)
+        /// 已发送用户气泡内联微胶囊水平内边距
+        public static let inlinePillHorizontalPadding: CGFloat = Spacing.md
+        /// 已发送用户气泡内联微胶囊垂直内边距
+        public static let inlinePillVerticalPadding: CGFloat = Spacing.xs
+        /// 已发送用户气泡内联微胶囊最大宽度
+        public static let inlinePillMaxWidth: CGFloat = pt(216)
+        /// iOS 输入区草稿微胶囊最小点击高度（Mac 28pt，iOS ~34.5pt）
+        public static let composerChipMinHeight: CGFloat = pt(28)
+        /// iOS 输入区草稿微胶囊右侧移除按钮最小热区宽度（Mac 26pt，iOS ~32pt）
+        public static let composerChipRemoveWidth: CGFloat = pt(26)
+        /// 未读数字徽标高度（用于 iOS 列表右侧、Mac 头像角标外扩与回到底部浮层）
+        public static let unreadBadgeHeight: CGFloat = pt(16)
+        /// 未读数字徽标多位数时的水平内边距
+        public static let unreadBadgeHorizontalPadding: CGFloat = Spacing.xs
+        /// 未读数字徽标字号
+        public static let unreadBadgeFontSize: CGFloat = pt(10.5)
+        /// 「回到底部」按钮外侧未读徽标向右上探出的偏移量
+        public static let jumpUnreadBadgeOffset: CGFloat = pt(5)
         /// 授权 / 提问浮动面板：标题图标容器、内容区与整体最大高度（超出滚动，避免遮挡对话）
         public static let interactionIconSize: CGFloat = pt(28)
         public static let interactionDetailMaxHeight: CGFloat = pt(160)

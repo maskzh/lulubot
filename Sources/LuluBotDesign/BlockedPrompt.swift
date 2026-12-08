@@ -1,14 +1,51 @@
 import LuluBotCore
 import SwiftUI
 
-/// 面板标题行：语义色图标 + 标题 + 副标题 + 右侧终端入口
+/// 会话终端打开动作（Mac 与 iOS 共用）：图标统一使用 `SessionTerminalEntry.symbolName`，文案按 `.rex` / `.terminal` 区分
+public struct SessionTerminalAction {
+    public let entry: SessionTerminalEntry
+    public let action: () -> Void
+
+    public init(entry: SessionTerminalEntry, action: @escaping () -> Void) {
+        self.entry = entry
+        self.action = action
+    }
+
+    /// 图标按钮与操作按钮统一使用的 SF Symbol 名称
+    public var symbolName: String { SessionTerminalEntry.symbolName }
+
+    /// 面板顶栏按钮悬停说明
+    public var inspectHelp: String {
+        switch entry {
+        case .rex: return L("在 Rex 中查看完整会话", "View Full Session in Rex")
+        case .terminal: return L("在终端中查看完整会话", "View Full Session in Terminal")
+        }
+    }
+
+    /// 面板顶栏按钮无障碍标题
+    public var inspectAccessibilityLabel: String {
+        switch entry {
+        case .rex: return L("在 Rex 中查看", "View in Rex")
+        case .terminal: return L("在终端中查看", "View in Terminal")
+        }
+    }
+
+    /// 底部「处理」主按钮文案
+    public var handleTitle: String {
+        switch entry {
+        case .rex: return L("在 Rex 中处理", "Handle in Rex")
+        case .terminal: return L("在终端中处理", "Handle in Terminal")
+        }
+    }
+}
+
+/// 面板标题行：语义色图标 + 标题 + 副标题 + 右侧单一会话入口（有 Rex 仅显示 Rex，无 Rex 时 Mac 显示终端、iOS 隐藏）
 private struct InteractionHeader: View {
     let symbol: String
     let color: Color
     let title: String
     let subtitle: String?
-    let onOpenTerminal: (() -> Void)?
-    var onOpenRex: (() -> Void)? = nil
+    let terminalAction: SessionTerminalAction?
 
     var body: some View {
         HStack(alignment: .center, spacing: DS.Spacing.lg) {
@@ -29,36 +66,24 @@ private struct InteractionHeader: View {
                 }
             }
             Spacer(minLength: DS.Spacing.md)
-            if let onOpenTerminal {
-                Button(action: onOpenTerminal) {
-                    Image(systemName: "terminal")
+            if let terminalAction {
+                Button(action: terminalAction.action) {
+                    Image(systemName: terminalAction.symbolName)
                         .font(.callout)
                         .frame(width: DS.Control.interactionIconSize, height: DS.Control.interactionIconSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .hoverIconButton()
-                .help(L("在终端中查看完整会话", "View Full Session in Terminal"))
-                .accessibilityLabel(L("在终端中查看", "View in Terminal"))
-            }
-            if let onOpenRex {
-                Button(action: onOpenRex) {
-                    Image(systemName: "apple.terminal.on.rectangle")
-                        .font(.callout)
-                        .frame(width: DS.Control.interactionIconSize, height: DS.Control.interactionIconSize)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .help(L("在 Rex 中查看完整会话", "View Full Session in Rex"))
-                .accessibilityLabel(L("在 Rex 中查看", "View in Rex"))
+                .help(terminalAction.inspectHelp)
+                .accessibilityLabel(terminalAction.inspectAccessibilityLabel)
             }
         }
     }
 }
 
-/// Bot 在等待用户处理（OSC 7501 blocked）：授权可允许或拒绝（↩ / esc），提问可直接回答，其余在终端中处理（Mac 与 iOS 共用）；
-/// 终端相关入口由平台注入，不传时隐藏（iOS 无法打开 server 上的终端）
+/// Bot 在等待用户处理（OSC 7501 blocked）：授权可允许或拒绝（↩ / esc），提问可直接回答，其余在 Rex / 终端中处理（Mac 与 iOS 共用）；
+/// 会话入口由平台结合 Rex 安装状态注入，不传时隐藏（如 iOS 且宿主机未安装 Rex）
 public struct BlockedPromptCard: View {
     let bot: Bot
     let prompt: BotBlockedPrompt?
@@ -66,8 +91,7 @@ public struct BlockedPromptCard: View {
     let onRespond: (_ allow: Bool) -> Void
     let onAnswer: (String) -> Void
     var loadTerminalTail: (() async -> String)?
-    var onOpenTerminal: (() -> Void)?
-    var onOpenRex: (() -> Void)?
+    var terminalAction: SessionTerminalAction?
 
     public init(
         bot: Bot,
@@ -76,8 +100,7 @@ public struct BlockedPromptCard: View {
         onRespond: @escaping (_ allow: Bool) -> Void,
         onAnswer: @escaping (String) -> Void,
         loadTerminalTail: (() async -> String)? = nil,
-        onOpenTerminal: (() -> Void)? = nil,
-        onOpenRex: (() -> Void)? = nil
+        terminalAction: SessionTerminalAction? = nil
     ) {
         self.bot = bot
         self.prompt = prompt
@@ -85,8 +108,7 @@ public struct BlockedPromptCard: View {
         self.onRespond = onRespond
         self.onAnswer = onAnswer
         self.loadTerminalTail = loadTerminalTail
-        self.onOpenTerminal = onOpenTerminal
-        self.onOpenRex = onOpenRex
+        self.terminalAction = terminalAction
     }
 
     @State private var answer = ""
@@ -107,8 +129,7 @@ public struct BlockedPromptCard: View {
                 color: accentColor,
                 title: title,
                 subtitle: subtitle,
-                onOpenTerminal: onOpenTerminal,
-                onOpenRex: onOpenRex
+                terminalAction: terminalAction
             )
 
             if let message {
@@ -213,25 +234,18 @@ public struct BlockedPromptCard: View {
                     .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         case .auth, .unknown:
-            if onOpenTerminal == nil {
+            if let terminalAction {
+                HStack {
+                    Spacer(minLength: 0)
+                    Button(terminalAction.handleTitle, systemImage: terminalAction.symbolName, action: terminalAction.action)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .controlSize(.large)
+                }
+            } else {
                 Text(L("需要在电脑上的终端里处理", "Handle this in the terminal on your computer"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            } else {
-                HStack {
-                    Spacer(minLength: 0)
-                    if let onOpenRex {
-                        Button(L("在 Rex 中处理", "Handle in Rex"), systemImage: "apple.terminal.on.rectangle", action: onOpenRex)
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)
-                    }
-                    if let onOpenTerminal {
-                        Button(L("在终端中处理", "Handle in Terminal"), systemImage: "terminal", action: onOpenTerminal)
-                            .buttonStyle(.borderedProminent)
-                            .keyboardShortcut(.defaultAction)
-                            .controlSize(.large)
-                    }
-                }
             }
         }
     }
@@ -250,8 +264,14 @@ public struct BlockedPromptCard: View {
         switch kind {
         case .permission: return L("\(agentName) 需要你确认后才能继续", "\(agentName) is waiting for your approval")
         case .question: return L("回答后 \(agentName) 会继续当前任务", "\(agentName) continues after you answer")
-        case .auth: return L("请在终端中完成登录", "Complete sign-in in Terminal")
-        case .unknown: return L("可在终端中查看并处理", "Inspect and respond in Terminal")
+        case .auth:
+            return terminalAction?.entry == .rex
+                ? L("请在 Rex 中完成登录", "Complete sign-in in Rex")
+                : L("请在终端中完成登录", "Complete sign-in in Terminal")
+        case .unknown:
+            return terminalAction?.entry == .rex
+                ? L("可在 Rex 中查看并处理", "Inspect and respond in Rex")
+                : L("可在终端中查看并处理", "Inspect and respond in Terminal")
         }
     }
 

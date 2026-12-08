@@ -113,12 +113,14 @@ struct BotRail: View {
                 SidebarBotItem(
                     bot: bot,
                     state: state.status(of: bot).state,
+                    unreadCount: state.unreadCount(for: bot.id),
                     isSelected: bot.id == state.selectedTarget?.id
                 )
             case .group(let group):
                 SidebarGroupItem(
                     members: state.members(of: target),
                     isBusy: !state.busyMembers(of: group).isEmpty,
+                    unreadCount: state.unreadCount(for: group.id),
                     isSelected: group.id == state.selectedTarget?.id
                 )
             }
@@ -133,9 +135,11 @@ struct BotRail: View {
         .contextMenu {
             Button(L("在新窗口中打开", "Open in New Window"), systemImage: "macwindow.badge.plus") { onOpenWindow(target) }
             if let bot = target.bot {
-                Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                if state.isRexInstalled {
-                    Button(L("在 Rex 中打开会话", "Open Session in Rex"), systemImage: "apple.terminal.on.rectangle") { state.openInRex(for: bot) }
+                switch state.sessionTerminalEntry {
+                case .rex:
+                    Button(L("在 Rex 中打开会话", "Open Session in Rex"), systemImage: SessionTerminalEntry.symbolName) { state.openInRex(for: bot) }
+                case .terminal:
+                    Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: SessionTerminalEntry.symbolName) { state.openAttachInTerminal(for: bot) }
                 }
                 Button(L("开启新话题", "New Topic"), systemImage: "plus.bubble") { state.resetBotContext(bot) }
             }
@@ -144,6 +148,15 @@ struct BotRail: View {
                 systemImage: state.isPinned(target) ? "pin.slash" : "pin"
             ) {
                 withAnimation(DS.Motion.quick) { state.togglePin(target) }
+            }
+            if state.unreadCount(for: target.id) > 0 {
+                Button(L("标为已读", "Mark as Read"), systemImage: "envelope.open") {
+                    state.markRead(conversationId: target.id)
+                }
+            } else if state.canMarkUnread(target.id) {
+                Button(L("标为未读", "Mark as Unread"), systemImage: "envelope.badge") {
+                    state.markUnread(conversationId: target.id)
+                }
             }
             switch target {
             case .bot(let bot):
@@ -209,10 +222,11 @@ private struct RailUtilityButton: View {
     }
 }
 
-/// 头像栏中的一项：头像 + 状态圆点（层级高于选中描边），选中时外圈强调色描边
+/// 头像栏中的一项：头像 + 状态圆点/未读数字（层级高于选中描边），选中时外圈强调色描边
 struct SidebarBotItem: View {
     let bot: Bot
     let state: BotRuntimeState
+    let unreadCount: Int
     let isSelected: Bool
 
     private static let ringWidth: CGFloat = DS.Stroke.selectionRing
@@ -230,7 +244,13 @@ struct SidebarBotItem: View {
                 }
             }
             // 徽标绘制在选中环之上（连同选中环一起镂空）；挂在外框上后向内收回留白，保持以头像圆周定位
-            .botStatusBadge(state: state, avatarSize: size, isLead: bot.isLead, inset: Self.ringInset)
+            .botStatusBadge(
+                state: state,
+                avatarSize: size,
+                isLead: bot.isLead,
+                unreadCount: unreadCount,
+                inset: Self.ringInset
+            )
             .contentShape(Circle())
             // 悬停时选中圈位置露出一圈浅底
             .hoverRow(in: Circle(), isSelected: isSelected)

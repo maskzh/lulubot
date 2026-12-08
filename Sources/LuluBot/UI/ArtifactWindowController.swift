@@ -34,6 +34,8 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
 
     private let viewerState = ViewerState()
     private var window: NSWindow?
+    private var currentPageTheme: ArtifactPageTheme?
+    private var appAppearanceObservation: NSKeyValueObservation?
 
     private override init() {
         super.init()
@@ -44,12 +46,12 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
         viewerState.url = url
         viewerState.externalURL = externalURL
         viewerState.reloadToken += 1
+        currentPageTheme = nil
 
         let targetWindow = ensureWindow()
         targetWindow.title = reference.id
         targetWindow.subtitle = reference.version.map { "v\($0)" } ?? ""
-        targetWindow.backgroundColor = .windowBackgroundColor
-        targetWindow.appearance = nil
+        applyCurrentAppearance(to: targetWindow)
         targetWindow.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -93,19 +95,41 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
         created.setFrameAutosaveName(Self.frameAutosaveName)
         created.contentView = hosting
         window = created
+        observeAppAppearanceIfNeeded()
+        applyCurrentAppearance(to: created)
         return created
     }
 
-    /// 让单行透明标题栏底色与明暗前景自动贴合网页背景，消除暗色页面顶部白条
-    private func applyPageTheme(_ theme: ArtifactPageTheme?) {
-        guard let window else { return }
-        guard let theme else {
-            window.backgroundColor = .windowBackgroundColor
-            window.appearance = nil
-            return
+    /// 监听系统与 `NSApp.appearance` 的明暗切换，实时同步窗口与内容区外观
+    private func observeAppAppearanceIfNeeded() {
+        guard appAppearanceObservation == nil else { return }
+        appAppearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.handleAppAppearanceChange() }
+            } else {
+                Task { @MainActor [weak self] in self?.handleAppAppearanceChange() }
+            }
         }
-        window.backgroundColor = NSColor(srgbRed: theme.red, green: theme.green, blue: theme.blue, alpha: 1)
-        window.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+    }
+
+    private func handleAppAppearanceChange() {
+        guard let window else { return }
+        applyCurrentAppearance(to: window)
+    }
+
+    /// 同步透明标题栏底色与明暗前景，同时保持内容区与 `WKWebView` 跟随系统/App 外观
+    private func applyPageTheme(_ theme: ArtifactPageTheme?) {
+        currentPageTheme = theme
+        guard let window else { return }
+        applyCurrentAppearance(to: window)
+    }
+
+    private func applyCurrentAppearance(to window: NSWindow) {
+        _ = ArtifactWindowAppearancePlan.apply(
+            to: window,
+            appAppearance: NSApp.effectiveAppearance,
+            pageTheme: currentPageTheme
+        )
     }
 
     @objc private func handleReload() {

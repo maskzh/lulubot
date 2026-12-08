@@ -23,28 +23,140 @@ public struct ArtifactPageTheme: Equatable, Sendable {
 
     /// 相对亮度低于该阈值判定为暗色网页
     private static let darkLuminanceThreshold = 0.45
+    /// 低于等于该不透明度视为透明背景
+    private static let transparentAlphaThreshold = 0.05
 
-    /// 解析 `rgb(r, g, b)` / `rgba(r, g, b, a)`；完全透明时返回 nil
+    #if os(macOS)
+    /// 转换为对应 sRGB AppKit 颜色（供窗口与 WebView 底层底色使用）
+    public var nsColor: NSColor {
+        NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+    }
+    #endif
+
+    /// 解析 `rgb(r, g, b)`、`rgba(r, g, b, a)` 与 CSS Color 4 `color(srgb r g b [/ a])`；完全透明时返回 nil
     public static func parseCSSColor(_ raw: String) -> ArtifactPageTheme? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard trimmed.hasPrefix("rgb(") || trimmed.hasPrefix("rgba("),
-              let open = trimmed.firstIndex(of: "("),
-              let close = trimmed.lastIndex(of: ")") else {
+        guard let open = trimmed.firstIndex(of: "("),
+              let close = trimmed.lastIndex(of: ")"),
+              open < close else {
             return nil
         }
         let inner = trimmed[trimmed.index(after: open)..<close]
-        let numbers = inner
-            .split { $0 == "," || $0 == "/" || $0.isWhitespace }
-            .compactMap { Double($0) }
-        guard numbers.count >= 3 else { return nil }
-        if numbers.count >= 4, numbers[3] <= 0.05 { return nil }
-        let r = min(max(numbers[0] / 255.0, 0), 1)
-        let g = min(max(numbers[1] / 255.0, 0), 1)
-        let b = min(max(numbers[2] / 255.0, 0), 1)
+        let r: Double
+        let g: Double
+        let b: Double
+
+        if trimmed.hasPrefix("rgb(") || trimmed.hasPrefix("rgba(") {
+            let numbers = inner
+                .split { $0 == "," || $0 == "/" || $0.isWhitespace }
+                .compactMap { Double($0) }
+            guard numbers.count >= 3 else { return nil }
+            if numbers.count >= 4, numbers[3] <= transparentAlphaThreshold { return nil }
+            r = min(max(numbers[0] / 255.0, 0), 1)
+            g = min(max(numbers[1] / 255.0, 0), 1)
+            b = min(max(numbers[2] / 255.0, 0), 1)
+        } else if trimmed.hasPrefix("color(") {
+            let tokens = inner.split { $0 == "/" || $0.isWhitespace }
+            guard tokens.first == "srgb" else { return nil }
+            let numbers = tokens.dropFirst().compactMap { Double($0) }
+            guard numbers.count >= 3 else { return nil }
+            if numbers.count >= 4, numbers[3] <= transparentAlphaThreshold { return nil }
+            r = min(max(numbers[0], 0), 1)
+            g = min(max(numbers[1], 0), 1)
+            b = min(max(numbers[2], 0), 1)
+        } else {
+            return nil
+        }
+
         let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
         return ArtifactPageTheme(red: r, green: g, blue: b, isDark: luminance < darkLuminanceThreshold)
     }
 }
+
+#if os(macOS)
+/// macOS Artifact 窗口外观方案：
+/// 将窗口 Chrome（标题栏/工具栏）外观与内容区（SwiftUI / `WKWebView`）外观解耦，
+/// 避免为匹配固定色网页覆写 `window.appearance` 时把 `WKWebView` 锁死在旧主题而无法响应系统/App 明暗切换。
+public struct ArtifactWindowAppearancePlan: Equatable, Sendable {
+    /// 窗口 Chrome 需要覆写的外观名；`nil` 表示直接继承系统 / `NSApp` 外观
+    public let windowAppearanceName: NSAppearance.Name?
+    /// 内容区（含 `WKWebView`）是否需显式回绑到系统 / `NSApp` 外观，防止继承被覆写的 `window.appearance`
+    public let pinsContentToAppAppearance: Bool
+    /// 窗口与 `WKWebView` 底层使用的页面主题色；`nil` 表示回退系统动态 `.windowBackgroundColor`
+    public let pageTheme: ArtifactPageTheme?
+
+    public init(
+        windowAppearanceName: NSAppearance.Name?,
+        pinsContentToAppAppearance: Bool,
+        pageTheme: ArtifactPageTheme?
+    ) {
+        self.windowAppearanceName = windowAppearanceName
+        self.pinsContentToAppAppearance = pinsContentToAppAppearance
+        self.pageTheme = pageTheme
+    }
+
+    /// 判断给定 `NSAppearance` 是否为深色外观（兼容高对比度等变体）
+    public static func isDark(_ appearance: NSAppearance) -> Bool {
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    /// 结合当前系统 / App 外观与页面实测背景色生成窗口外观方案
+    public static func resolve(appIsDark: Bool, pageTheme: ArtifactPageTheme?) -> ArtifactWindowAppearancePlan {
+        guard let pageTheme else {
+            return ArtifactWindowAppearancePlan(
+                windowAppearanceName: nil,
+                pinsContentToAppAppearance: false,
+                pageTheme: nil
+            )
+        }
+        // 页面明暗与系统/App 一致时不覆写任何 appearance，保持原生继承链零延迟响应切换
+        if pageTheme.isDark == appIsDark {
+            return ArtifactWindowAppearancePlan(
+                windowAppearanceName: nil,
+                pinsContentToAppAppearance: false,
+                pageTheme: pageTheme
+            )
+        }
+        // 仅当页面背景明暗与系统/App 相反时覆写窗口标题栏外观，同时把 contentView 回绑到系统/App 外观
+        return ArtifactWindowAppearancePlan(
+            windowAppearanceName: pageTheme.isDark ? .darkAqua : .aqua,
+            pinsContentToAppAppearance: true,
+            pageTheme: pageTheme
+        )
+    }
+
+    /// 将外观方案应用到指定 `NSWindow` 及其 `contentView`
+    @MainActor
+    @discardableResult
+    public static func apply(
+        to window: NSWindow,
+        appAppearance: NSAppearance,
+        pageTheme: ArtifactPageTheme?
+    ) -> ArtifactWindowAppearancePlan {
+        let plan = resolve(appIsDark: isDark(appAppearance), pageTheme: pageTheme)
+        window.backgroundColor = plan.pageTheme?.nsColor ?? .windowBackgroundColor
+        // 严格控制赋值顺序：先钉住 contentView 再覆写 window，或先释放 window 再释放 contentView，避免子视图外观抖动
+        if plan.pinsContentToAppAppearance {
+            window.contentView?.appearance = appAppearance
+            window.appearance = plan.windowAppearanceName.flatMap { NSAppearance(named: $0) }
+        } else {
+            window.appearance = nil
+            window.contentView?.appearance = nil
+        }
+        return plan
+    }
+}
+
+/// 监听有效外观变化的 `WKWebView` 子类，使系统或 App 切换明暗时能及时重测自适应网页背景色
+public final class ArtifactWKWebView: WKWebView {
+    public var onEffectiveAppearanceChange: (() -> Void)?
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onEffectiveAppearanceChange?()
+    }
+}
+#endif
 
 /// Mac 与 iOS 共用的沙箱 Artifact 预览视图：
 /// - Mac 端不自绘顶栏，由外层原生单行 `NSToolbar` 承载标题、刷新与外部打开按钮，实现全窗沉浸体验；
@@ -205,20 +317,31 @@ public struct ArtifactWebView: NSViewRepresentable {
         )
     }
 
-    public func makeNSView(context: Context) -> WKWebView {
+    public func makeNSView(context: Context) -> ArtifactWKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        let webView = WKWebView(frame: .zero, configuration: config)
+        context.coordinator.configure(userContentController: config.userContentController)
+        let webView = ArtifactWKWebView(frame: .zero, configuration: config)
+        webView.underPageBackgroundColor = .windowBackgroundColor
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
+        webView.onEffectiveAppearanceChange = { [weak coordinator = context.coordinator, weak webView] in
+            guard let coordinator, let webView else { return }
+            coordinator.handleEffectiveAppearanceChange(in: webView)
+        }
         context.coordinator.loadIfNeeded(url: url, reloadToken: reloadToken, in: webView)
         return webView
     }
 
-    public func updateNSView(_ webView: WKWebView, context: Context) {
+    public func updateNSView(_ webView: ArtifactWKWebView, context: Context) {
         context.coordinator.artifactBaseURL = url
         context.coordinator.onTheme = onThemeChange
         context.coordinator.loadIfNeeded(url: url, reloadToken: reloadToken, in: webView)
+    }
+
+    public static func dismantleNSView(_ webView: ArtifactWKWebView, coordinator: ArtifactWebCoordinator) {
+        webView.onEffectiveAppearanceChange = nil
+        coordinator.tearDown(userContentController: webView.configuration.userContentController)
     }
 }
 #elseif os(iOS)
@@ -243,6 +366,7 @@ public struct ArtifactWebView: UIViewRepresentable {
     public func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        context.coordinator.configure(userContentController: config.userContentController)
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
@@ -255,11 +379,32 @@ public struct ArtifactWebView: UIViewRepresentable {
         context.coordinator.onTheme = onThemeChange
         context.coordinator.loadIfNeeded(url: url, reloadToken: reloadToken, in: webView)
     }
+
+    public static func dismantleUIView(_ webView: WKWebView, coordinator: ArtifactWebCoordinator) {
+        coordinator.tearDown(userContentController: webView.configuration.userContentController)
+    }
 }
 #endif
 
+/// 弱引用桥接 `WKScriptMessageHandler`，避免 `WKUserContentController` 强持有协调器造成内存泄漏
+private final class WeakArtifactScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var coordinator: ArtifactWebCoordinator?
+
+    init(coordinator: ArtifactWebCoordinator) {
+        self.coordinator = coordinator
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        coordinator?.handleThemeChangeMessage(from: message.webView)
+    }
+}
+
 @MainActor
 public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    /// 网页主题变化通知的 WebKit 消息通道名
+    private static let themeChangedMessageName = "lulubotThemeChanged"
+    /// 兼容带 CSS 背景过渡动画页面的延迟复测时长
+    private static let themeTransitionRecheckDelay: Duration = .milliseconds(320)
     /// 读取网页主背景色的轻量脚本（优先 body，透明时回退 html 根元素）
     private static let themeColorProbeScript = """
     (() => {
@@ -269,6 +414,28 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
       return !isTransparent(bodyBg) ? bodyBg : htmlBg;
     })()
     """
+    /// 监听系统 prefers-color-scheme 变化与页面根节点主题属性变更的注入脚本
+    private static let themeObserverScript = """
+    (() => {
+      if (window.__lulubotThemeObserverInstalled) return;
+      window.__lulubotThemeObserverInstalled = true;
+      const notify = () => {
+        const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(themeChangedMessageName);
+        if (handler) handler.postMessage(null);
+      };
+      if (window.matchMedia) {
+        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+        if (mq.addEventListener) mq.addEventListener('change', notify);
+        else if (mq.addListener) mq.addListener(notify);
+      }
+      if (typeof MutationObserver !== 'undefined') {
+        const observer = new MutationObserver(notify);
+        const options = { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'] };
+        if (document.documentElement) observer.observe(document.documentElement, options);
+        if (document.body) observer.observe(document.body, options);
+      }
+    })();
+    """
 
     var artifactBaseURL: URL
     var onTheme: ((ArtifactPageTheme?) -> Void)?
@@ -277,8 +444,12 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
     private let onError: (String?) -> Void
     private var lastURL: URL?
     private var lastReloadToken = -1
+    private var hasFinishedNavigation = false
+    private var hasReportedTheme = false
+    private var lastReportedTheme: ArtifactPageTheme?
+    private var themeProbeTask: Task<Void, Never>?
 
-    init(
+    public init(
         artifactBaseURL: URL,
         onTitle: @escaping (String?) -> Void,
         onLoading: @escaping (Bool) -> Void,
@@ -292,10 +463,35 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
         self.onTheme = onTheme
     }
 
+    /// 注入网页明暗变化观察脚本并注册弱引用消息处理器
+    public func configure(userContentController: WKUserContentController) {
+        userContentController.removeScriptMessageHandler(forName: Self.themeChangedMessageName)
+        userContentController.add(WeakArtifactScriptMessageHandler(coordinator: self), name: Self.themeChangedMessageName)
+        let script = WKUserScript(source: Self.themeObserverScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        userContentController.addUserScript(script)
+    }
+
+    /// 移除脚本消息处理器并取消待执行的延迟探测任务
+    public func tearDown(userContentController: WKUserContentController) {
+        themeProbeTask?.cancel()
+        themeProbeTask = nil
+        userContentController.removeScriptMessageHandler(forName: Self.themeChangedMessageName)
+    }
+
     func loadIfNeeded(url: URL, reloadToken: Int, in webView: WKWebView) {
         guard lastURL != url || lastReloadToken != reloadToken else { return }
+        let isNewURL = lastURL != url
         lastURL = url
         lastReloadToken = reloadToken
+        hasFinishedNavigation = false
+        hasReportedTheme = false
+        themeProbeTask?.cancel()
+        if isNewURL {
+            lastReportedTheme = nil
+            #if os(macOS)
+            webView.underPageBackgroundColor = .windowBackgroundColor
+            #endif
+        }
         onLoading(true)
         onError(nil)
         var request = URLRequest(url: url)
@@ -303,30 +499,75 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
         webView.load(request)
     }
 
+    /// 系统或 App 明暗外观切换时触发：等页面完成媒体查询样式重算后重测背景色
+    public func handleEffectiveAppearanceChange(in webView: WKWebView) {
+        guard hasFinishedNavigation else { return }
+        scheduleThemeProbe(in: webView, includeTransitionRecheck: true)
+    }
+
+    fileprivate func handleThemeChangeMessage(from webView: WKWebView?) {
+        guard let webView, hasFinishedNavigation else { return }
+        scheduleThemeProbe(in: webView, includeTransitionRecheck: true)
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        hasFinishedNavigation = true
         onLoading(false)
         onError(nil)
         onTitle(webView.title)
-        guard onTheme != nil else { return }
-        webView.evaluateJavaScript(Self.themeColorProbeScript) { [weak self] result, _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let theme = (result as? String).flatMap(ArtifactPageTheme.parseCSSColor)
-                self.onTheme?(theme)
-            }
-        }
+        probePageTheme(in: webView)
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         guard (error as NSError).code != NSURLErrorCancelled else { return }
-        onLoading(false)
-        onError(error.localizedDescription)
+        handleLoadFailure(in: webView, error: error)
     }
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         guard (error as NSError).code != NSURLErrorCancelled else { return }
+        handleLoadFailure(in: webView, error: error)
+    }
+
+    private func handleLoadFailure(in webView: WKWebView, error: any Error) {
+        hasFinishedNavigation = false
+        themeProbeTask?.cancel()
         onLoading(false)
         onError(error.localizedDescription)
+        reportTheme(nil, in: webView)
+    }
+
+    private func scheduleThemeProbe(in webView: WKWebView, includeTransitionRecheck: Bool) {
+        themeProbeTask?.cancel()
+        themeProbeTask = Task { @MainActor [weak self, weak webView] in
+            // 退让一帧，等待 WebKit 完成 @media (prefers-color-scheme) 重排着色
+            await Task.yield()
+            guard !Task.isCancelled, let self, let webView else { return }
+            self.probePageTheme(in: webView)
+            guard includeTransitionRecheck else { return }
+            try? await Task.sleep(for: Self.themeTransitionRecheckDelay)
+            guard !Task.isCancelled else { return }
+            self.probePageTheme(in: webView)
+        }
+    }
+
+    private func probePageTheme(in webView: WKWebView) {
+        webView.evaluateJavaScript(Self.themeColorProbeScript) { [weak self, weak webView] result, _ in
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView else { return }
+                let theme = (result as? String).flatMap(ArtifactPageTheme.parseCSSColor)
+                self.reportTheme(theme, in: webView)
+            }
+        }
+    }
+
+    private func reportTheme(_ theme: ArtifactPageTheme?, in webView: WKWebView) {
+        #if os(macOS)
+        webView.underPageBackgroundColor = theme?.nsColor ?? .windowBackgroundColor
+        #endif
+        guard !hasReportedTheme || lastReportedTheme != theme else { return }
+        hasReportedTheme = true
+        lastReportedTheme = theme
+        onTheme?(theme)
     }
 
     public func webView(

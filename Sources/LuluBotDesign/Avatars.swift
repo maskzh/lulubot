@@ -114,23 +114,28 @@ public enum BotAvatarImages {
 }
 
 /// Bot 头像（Mac 与 iOS 所有 Bot 头像都用它）：鹿鹿角色、图片、emoji，或品牌色底的首字；
-/// 传入 status 时右下角带徽标：处理中 / 等待处理显示状态圆点，其余时候 Lead 显示星标
+/// 传入 status 时右下角带徽标：工作中 > 阻塞等待 > 未读数字胶囊 > Lead 星标
 public struct BotAvatar: View {
     let bot: Bot
     var size: CGFloat = 28
     var status: BotRuntimeState?
+    var unreadCount: Int = 0
 
-    public init(bot: Bot, size: CGFloat = 28, status: BotRuntimeState? = nil) {
+    public init(bot: Bot, size: CGFloat = 28, status: BotRuntimeState? = nil, unreadCount: Int = 0) {
         self.bot = bot
         self.size = size
         self.status = status
+        self.unreadCount = unreadCount
     }
 
     public var body: some View {
         let image = bot.avatar.flatMap { path in path.hasPrefix("/") ? BotAvatarImages.load?(path) : nil }
         if let status {
             BotAvatarView(bot: bot, size: size, image: image)
-                .botStatusBadge(state: status, avatarSize: size, isLead: bot.isLead)
+                .botStatusBadge(state: status, avatarSize: size, isLead: bot.isLead, unreadCount: unreadCount)
+        } else if unreadCount > 0 {
+            BotAvatarView(bot: bot, size: size, image: image)
+                .botStatusBadge(state: .idle, avatarSize: size, isLead: bot.isLead, unreadCount: unreadCount)
         } else {
             BotAvatarView(bot: bot, size: size, image: image)
         }

@@ -27,8 +27,7 @@ struct BotInteractionDock: View {
             loadTerminalTail: { [runtime = state.runtime, bot] in
                 await runtime.readTailOutput(for: bot, lines: Self.terminalTailLines) ?? ""
             },
-            onOpenTerminal: { state.openAttachInTerminal(for: bot) },
-            onOpenRex: state.isRexInstalled ? { state.openInRex(for: bot) } : nil
+            terminalAction: state.sessionTerminalAction(for: bot)
         )))
     }
 

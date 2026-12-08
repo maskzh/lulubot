@@ -13,8 +13,8 @@ struct ArtifactServerTests {
         return dir
     }
 
-    /// 向本机回环 HTTP 端口发原始 HTTP/1.1 请求并返回状态码、小写响应头与正文
-    private func httpGet(port: Int, path: String) throws -> (status: Int, headers: [String: String], body: String) {
+    /// 向本机回环 HTTP 端口发原始 HTTP/1.1 请求并返回状态码、小写响应头与原始二进制正文
+    private func httpGetData(port: Int, path: String) throws -> (status: Int, headers: [String: String], body: Data) {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw NSError(domain: "socket", code: Int(errno)) }
         defer { close(fd) }
@@ -34,17 +34,19 @@ struct ArtifactServerTests {
         _ = request.withCString { send(fd, $0, strlen($0), 0) }
 
         var raw = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
+        var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
             let n = recv(fd, &buffer, buffer.count, 0)
             if n <= 0 { break }
             raw.append(contentsOf: buffer[0..<n])
         }
 
-        let text = String(decoding: raw, as: UTF8.self)
-        let parts = text.components(separatedBy: "\r\n\r\n")
-        let headerBlock = parts.first ?? ""
-        let body = parts.dropFirst().joined(separator: "\r\n\r\n")
+        let separator = Data([0x0D, 0x0A, 0x0D, 0x0A])
+        let headerRange = raw.range(of: separator)
+        let headerData = headerRange.map { raw[..<$0.lowerBound] } ?? raw[...]
+        let body = headerRange.map { Data(raw[$0.upperBound...]) } ?? Data()
+
+        let headerBlock = String(decoding: headerData, as: UTF8.self)
         let headerLines = headerBlock.components(separatedBy: "\r\n")
         let statusCode = Int(headerLines.first?.split(separator: " ").dropFirst().first ?? "0") ?? 0
         var headers: [String: String] = [:]
@@ -55,6 +57,27 @@ struct ArtifactServerTests {
             }
         }
         return (statusCode, headers, body)
+    }
+
+    /// 向本机回环 HTTP 端口发原始 HTTP/1.1 请求并返回状态码、小写响应头与文本正文
+    private func httpGet(port: Int, path: String) throws -> (status: Int, headers: [String: String], body: String) {
+        let response = try httpGetData(port: port, path: path)
+        return (response.status, response.headers, String(decoding: response.body, as: UTF8.self))
+    }
+
+    /// 生成带 PNG 文件头与确定性字节模式的测试二进制载荷，便于逐字节校验完整性
+    private func makePNGPayload(size: Int, seed: UInt8) -> Data {
+        let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        var bytes = [UInt8](repeating: 0, count: size)
+        for i in 0..<min(size, pngSignature.count) {
+            bytes[i] = pngSignature[i]
+        }
+        if size > pngSignature.count {
+            for i in pngSignature.count..<size {
+                bytes[i] = UInt8((i &* 31 &+ Int(seed)) & 0xFF)
+            }
+        }
+        return Data(bytes)
     }
 
     @Test("同端口 HTTP 服务正确返回 301 重定向、200 沙箱 CSP、历史版本、404 与非 /a/ 路径 426")
@@ -71,7 +94,7 @@ struct ArtifactServerTests {
             artifactStore: store,
             onAccept: { _ in }
         )
-        defer { try? channel.close().wait() }
+        defer { channel.close(promise: nil) }
         let port = try #require(channel.localAddress?.port)
 
         // 缺少尾斜杠 -> 301 规范化
@@ -103,6 +126,70 @@ struct ArtifactServerTests {
         #expect(try httpGet(port: port, path: "/a/missing/").status == 404)
         #expect(try httpGet(port: port, path: "/a/demo/..%2Fmeta.json").status == 400)
         #expect(try httpGet(port: port, path: "/v1").status == 426)
+    }
+
+    @Test("大体积二进制静态资源与并发图片请求完整传输不被提前截断")
+    func servesLargeBinaryArtifactsWithoutTruncation() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let srcDir = root.appendingPathComponent("src", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+
+        try Data("<h1>gallery</h1>".utf8).write(to: srcDir.appendingPathComponent("index.html"))
+        /// 超过单次内核发送缓冲区（~320KB）的中等大图片载荷（600 KB）
+        let mediumPayload = makePNGPayload(size: 600 * 1024, seed: 1)
+        /// 多 MB 级二进制载荷（2 MB），覆盖多轮可写事件刷出
+        let largePayload = makePNGPayload(size: 2 * 1024 * 1024, seed: 2)
+        try mediumPayload.write(to: srcDir.appendingPathComponent("medium.png"))
+        try largePayload.write(to: srcDir.appendingPathComponent("large.png"))
+
+        /// 并发拉取的 4 张大图（各 640 KB）
+        let concurrentPayloads: [(name: String, data: Data)] = (0..<4).map { idx in
+            ("img-\(idx).png", makePNGPayload(size: 640 * 1024 + idx * 1024, seed: UInt8(10 + idx)))
+        }
+        for item in concurrentPayloads {
+            try item.data.write(to: srcDir.appendingPathComponent(item.name))
+        }
+
+        let store = ArtifactStore(rootURL: root)
+        try store.publish(id: "gallery", title: "Large Gallery", sourceDir: srcDir.path)
+
+        let channel = try EngineListener.bindWebSocket(
+            host: "127.0.0.1",
+            port: 0,
+            artifactStore: store,
+            onAccept: { _ in }
+        )
+        defer { channel.close(promise: nil) }
+        let port = try #require(channel.localAddress?.port)
+
+        let mediumResp = try httpGetData(port: port, path: "/a/gallery/medium.png")
+        #expect(mediumResp.status == 200)
+        #expect(mediumResp.headers["content-type"] == "image/png")
+        #expect(mediumResp.headers["content-length"] == String(mediumPayload.count))
+        #expect(mediumResp.body.count == mediumPayload.count)
+        #expect(mediumResp.body == mediumPayload)
+
+        let largeResp = try httpGetData(port: port, path: "/a/gallery/large.png")
+        #expect(largeResp.status == 200)
+        #expect(largeResp.headers["content-type"] == "image/png")
+        #expect(largeResp.headers["content-length"] == String(largePayload.count))
+        #expect(largeResp.body.count == largePayload.count)
+        #expect(largeResp.body == largePayload)
+
+        try await withThrowingTaskGroup(of: (String, Int, Data, Data).self) { group in
+            for item in concurrentPayloads {
+                group.addTask {
+                    let resp = try self.httpGetData(port: port, path: "/a/gallery/\(item.name)")
+                    return (item.name, resp.status, resp.body, item.data)
+                }
+            }
+            for try await (name, status, actual, expected) in group {
+                #expect(status == 200, "并发请求 \(name) 状态码异常")
+                #expect(actual.count == expected.count, "并发请求 \(name) 字节数被截断")
+                #expect(actual == expected, "并发请求 \(name) 内容不一致")
+            }
+        }
     }
 
     @Test("MCPToolbox 完整支持 Artifacts 四个工具并按 Bot 级别禁用非核心工具组")

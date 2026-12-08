@@ -93,4 +93,87 @@ struct TranscriptDisplayRegressionTests {
         #expect(clamped.width == 120)
         #expect(clamped.height == full.height)
     }
+
+    @Test("BotConversationModel 端到端：带 taskId 的 blocking 卡片在回复前后均紧跟 createdAt 对应条目，不跳到首条用户消息或最终回复之后")
+    func blockingSurfaceRowOrderStaysStableBeforeAndAfterReply() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var task = DispatchTask(
+            id: "t-blocking-order",
+            botId: "b1",
+            botName: "Lulu",
+            prompt: "排查阻塞卡片位置",
+            inboxDirPath: "/tmp/t-blocking-order",
+            createdAt: base,
+            status: .running,
+            followUps: [
+                TaskFollowUp(
+                    id: "fu-after-card",
+                    prompt: "继续改一下",
+                    inboxDirPath: "/tmp/fu-after-card",
+                    createdAt: base.addingTimeInterval(120)
+                )
+            ],
+            postReplies: [
+                TaskReply(text: "先核对方案", createdAt: base.addingTimeInterval(30))
+            ]
+        )
+        let blockingCard = BotSurface(
+            id: "blk-mid",
+            botId: "b1",
+            taskId: task.id,
+            mode: .blocking,
+            status: .resolved,
+            title: "确认细节",
+            components: [],
+            createdAt: base.addingTimeInterval(60),
+            updatedAt: base.addingTimeInterval(90)
+        )
+        let interactiveCard = BotSurface(
+            id: "int-final",
+            botId: "b1",
+            taskId: task.id,
+            mode: .interactive,
+            status: .active,
+            title: "结果汇总",
+            components: [],
+            createdAt: base.addingTimeInterval(170)
+        )
+
+        let model = BotConversationModel(botId: "b1", fileExists: { _ in true }, showsReplyActions: false)
+        model.update(tasks: [task])
+        model.update(surfaces: [blockingCard, interactiveCard])
+
+        func indexOf(_ predicate: (TranscriptDisplayRow) -> Bool) -> Int? {
+            model.displayRows.firstIndex(where: predicate)
+        }
+
+        // 未 reply 前：user → post → blockingCard → followUp
+        let postIdx1 = indexOf { $0.kind.replyId == "p-\(task.id)-0" }
+        let cardIdx1 = indexOf { $0.id == "surface-blk-mid" }
+        let followUpIdx1 = indexOf { $0.id == "f-fu-after-card" }
+        #expect(postIdx1 != nil && cardIdx1 != nil && followUpIdx1 != nil)
+        if let p = postIdx1, let c = cardIdx1, let f = followUpIdx1 {
+            #expect(p < c && c < f)
+        }
+
+        // 已 reply（即使 reply.surfaceIds 含历史 blockingCard ID）：
+        // user → post → blockingCard → followUp → reply → interactiveCard
+        task.status = .completed
+        task.reply = TaskReply(
+            text: "最终结论",
+            createdAt: base.addingTimeInterval(180),
+            surfaceIds: ["blk-mid", "int-final"]
+        )
+        model.update(tasks: [task])
+
+        let postIdx2 = indexOf { $0.kind.replyId == "p-\(task.id)-0" }
+        let cardIdx2 = indexOf { $0.id == "surface-blk-mid" }
+        let followUpIdx2 = indexOf { $0.id == "f-fu-after-card" }
+        let replyIdx2 = indexOf { $0.kind.replyId == "r-\(task.id)" }
+        let interactiveIdx2 = indexOf { $0.id == "surface-int-final" }
+        #expect(postIdx2 != nil && cardIdx2 != nil && followUpIdx2 != nil && replyIdx2 != nil && interactiveIdx2 != nil)
+        if let p = postIdx2, let c = cardIdx2, let f = followUpIdx2, let r = replyIdx2, let i = interactiveIdx2 {
+            #expect(p < c && c < f && f < r && r < i)
+        }
+    }
 }

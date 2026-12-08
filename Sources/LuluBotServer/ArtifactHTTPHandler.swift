@@ -16,12 +16,14 @@ final class ArtifactHTTPHandler: ChannelInboundHandler, RemovableChannelHandler,
 
     private let store: ArtifactStore?
     private var pendingHead: HTTPRequestHead?
+    private var isClosing = false
 
     init(store: ArtifactStore?) {
         self.store = store
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        guard !isClosing else { return }
         switch unwrapInboundIn(data) {
         case .head(let head):
             pendingHead = head
@@ -106,8 +108,7 @@ final class ArtifactHTTPHandler: ChannelInboundHandler, RemovableChannelHandler,
         headers.add(name: "Connection", value: "close")
         let head = HTTPResponseHead(version: .http1_1, status: .movedPermanently, headers: headers)
         context.write(wrapOutboundOut(.head(head)), promise: nil)
-        context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
-        context.close(promise: nil)
+        finishAndClose(on: context)
     }
 
     private func writeEmpty(status: HTTPResponseStatus, on context: ChannelHandlerContext) {
@@ -116,8 +117,7 @@ final class ArtifactHTTPHandler: ChannelInboundHandler, RemovableChannelHandler,
         headers.add(name: "Connection", value: "close")
         let head = HTTPResponseHead(version: .http1_1, status: status, headers: headers)
         context.write(wrapOutboundOut(.head(head)), promise: nil)
-        context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
-        context.close(promise: nil)
+        finishAndClose(on: context)
     }
 
     private func writeText(_ message: String, status: HTTPResponseStatus, on context: ChannelHandlerContext, headOnly: Bool) {
@@ -147,7 +147,14 @@ final class ArtifactHTTPHandler: ChannelInboundHandler, RemovableChannelHandler,
             buffer.writeBytes(data)
             context.write(wrapOutboundOut(.body(.byteBuffer(buffer))), promise: nil)
         }
-        context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
-        context.close(promise: nil)
+        finishAndClose(on: context)
+    }
+
+    private func finishAndClose(on context: ChannelHandlerContext) {
+        isClosing = true
+        let channel = context.channel
+        context.writeAndFlush(wrapOutboundOut(.end(nil))).whenComplete { _ in
+            channel.close(promise: nil)
+        }
     }
 }

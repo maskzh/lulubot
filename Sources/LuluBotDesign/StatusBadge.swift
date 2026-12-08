@@ -1,19 +1,93 @@
 import LuluBotCore
 import SwiftUI
 
+/// 头像右下角徽标的最终展示类型（严格按优先级：工作中 > 阻塞等待 > 未读数字胶囊 > 空闲态圆点 > Lead 星标 > 无）
+public enum BotStatusBadgeKind: Equatable, Sendable {
+    case working
+    case blocked
+    case unread(Int)
+    case lead
+    case idle
+    case offline
+    case none
+
+    /// 按状态与未读数决策唯一展示徽标（工作中与未读同位，工作中与阻塞优先级高于未读）
+    public static func resolve(
+        state: BotRuntimeState,
+        unreadCount: Int = 0,
+        isLead: Bool = false,
+        showsIdleState: Bool = false
+    ) -> BotStatusBadgeKind {
+        if state == .working { return .working }
+        if state == .blocked { return .blocked }
+        if unreadCount > 0 { return .unread(unreadCount) }
+        if showsIdleState {
+            switch state {
+            case .idle: return .idle
+            case .running: return .working
+            case .offline: return .offline
+            case .working, .blocked: break
+            }
+        }
+        if isLead { return .lead }
+        return .none
+    }
+}
+
+/// 紧凑红底白字未读数字胶囊（`1–99+`，供 iOS 列表行尾与聊天页「回到底部」外侧共用）
+public struct UnreadCountBadge: View {
+    /// 单次展示的未读计数上限（超过显示 99+）
+    public static let maxDisplayCount = 99
+
+    let count: Int
+
+    public init(count: Int) {
+        self.count = count
+    }
+
+    /// 格式化未读计数文案（超过 99 显示 99+）
+    public static func label(for count: Int) -> String {
+        count > maxDisplayCount ? "\(maxDisplayCount)+" : "\(count)"
+    }
+
+    public var body: some View {
+        let text = Self.label(for: count)
+        let isSingleDigit = count < 10
+        Text(text)
+            .font(.system(size: DS.Control.unreadBadgeFontSize, weight: .bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, isSingleDigit ? 0 : DS.Control.unreadBadgeHorizontalPadding)
+            .frame(minWidth: DS.Control.unreadBadgeHeight, minHeight: DS.Control.unreadBadgeHeight)
+            .background(Color.red, in: Capsule())
+            .fixedSize()
+            .accessibilityLabel(L("\(text) 条未读消息", "\(text) unread messages"))
+    }
+}
+
 extension View {
-    /// 头像右下角的徽标（Mac 与 iOS 所有头像共用）：处理中（呼吸）/ 等待处理时显示状态圆点，其余时候 Lead 显示星标。
+    /// 头像右下角的徽标（Mac 与 iOS 所有头像共用）：按「工作中 > 阻塞等待 > 未读数字胶囊 > Lead 星标」同位展示。
     /// 徽标周围从头像上真正镂空一圈（透出背后的任何背景），位置与描边在各处一致；
     /// inset：头像外面还包了一圈（如侧栏选中环）时，向内收回的距离，保持以头像圆周定位
     public func botStatusBadge(
         state: BotRuntimeState,
         avatarSize: CGFloat,
         isLead: Bool = false,
+        unreadCount: Int = 0,
         showsIdleState: Bool = false,
         inset: CGFloat = 0
     ) -> some View {
         modifier(BotStatusBadgeModifier(
-            badge: BotStatusBadge(state: state, avatarSize: avatarSize, isLead: isLead, showsIdleState: showsIdleState),
+            badge: BotStatusBadge(
+                kind: BotStatusBadgeKind.resolve(
+                    state: state,
+                    unreadCount: unreadCount,
+                    isLead: isLead,
+                    showsIdleState: showsIdleState
+                ),
+                avatarSize: avatarSize
+            ),
             inset: inset
         ))
     }
@@ -42,23 +116,27 @@ private struct BotStatusBadgeModifier: ViewModifier {
     }
 }
 
-/// 徽标本体（只画圆点或星标；镂空由 botStatusBadge 在头像上完成）
+/// 徽标本体（圆点、未读数字胶囊或星标；镂空由 botStatusBadge 在头像上完成）
 struct BotStatusBadge: View {
-    let state: BotRuntimeState
+    let kind: BotStatusBadgeKind
     let avatarSize: CGFloat
-    let isLead: Bool
-    let showsIdleState: Bool
 
     /// 状态圆点直径占头像的比例
     private static let dotRatio: CGFloat = 0.28
     /// 状态圆点最小直径（小头像上也看得清）
     private static let minDotSize: CGFloat = 8
-    /// 镂空宽度占圆点直径的比例（圆点与星标共用，大小头像视觉一致）
+    /// 镂空宽度占圆点直径的比例（圆点、胶囊与星标共用，大小头像视觉一致）
     private static let cutoutRatio: CGFloat = 0.16
     /// Lead 星标外接圆直径相对状态圆点的倍数（星形面积小，略放大才与圆点视觉等重）
     private static let starScale: CGFloat = 1.2
     /// 星标角的圆润程度（同色描边宽度，占星标直径）
     private static let starRounding: CGFloat = 0.1
+    /// 头像右下角未读胶囊高度相对状态圆点的倍数（保证数字清晰可读且不喧宾夺主）
+    private static let unreadCapsuleScale: CGFloat = 1.15
+    /// 头像右下角未读胶囊字号占胶囊内径的比例
+    private static let unreadFontRatio: CGFloat = 0.64
+    /// 头像右下角未读胶囊多位数水平内边距占胶囊内径的比例
+    private static let unreadHorizontalPaddingRatio: CGFloat = 0.30
     /// 星标配色仿 ⭐ emoji：上浅下深的金黄渐变（不用品牌色）
     private static let starFill = LinearGradient(
         colors: [Color(red: 1.0, green: 0.85, blue: 0.2), Color(red: 1.0, green: 0.68, blue: 0.0)],
@@ -77,25 +155,43 @@ struct BotStatusBadge: View {
     private var dotSize: CGFloat { max(Self.minDotSize, avatarSize * Self.dotRatio) }
     private var cutoutWidth: CGFloat { dotSize * Self.cutoutRatio }
     private var starSize: CGFloat { dotSize * Self.starScale }
-    private var showsDot: Bool { showsIdleState || state == .working || state == .blocked }
+    private var unreadOuterHeight: CGFloat { max(DS.Control.unreadBadgeHeight + cutoutWidth * 2, dotSize * Self.unreadCapsuleScale) }
+    private var unreadInnerHeight: CGFloat { unreadOuterHeight - cutoutWidth * 2 }
+
+    private var dotColor: Color? {
+        switch kind {
+        case .working: return BrandTheme.accent
+        case .blocked: return .orange
+        case .idle: return .green
+        case .offline: return .secondary
+        case .unread, .lead, .none: return nil
+        }
+    }
 
     var body: some View {
-        if showsDot {
-            dot.offset(edgeOffset(for: dotSize))
-        } else if isLead {
+        if let dotColor {
+            dot(color: dotColor, breathes: kind == .working)
+                .offset(edgeOffset(for: dotSize))
+        } else if case .unread(let count) = kind {
+            unreadCapsule(count: count)
+                .offset(edgeOffset(for: unreadOuterHeight))
+        } else if kind == .lead {
             star.offset(edgeOffset(for: starSize))
                 .accessibilityLabel("Lead")
         }
     }
 
-    /// 要从头像上镂空的形状：圆点为整个徽标圆，星标为向外扩出镂空宽度的星形
+    /// 要从头像上镂空的形状：圆点为圆，未读数字为同尺寸外扩胶囊，星标为外扩星形
     @ViewBuilder
     var cutout: some View {
-        if showsDot {
+        if dotColor != nil {
             Circle()
                 .frame(width: dotSize, height: dotSize)
                 .offset(edgeOffset(for: dotSize))
-        } else if isLead {
+        } else if case .unread(let count) = kind {
+            unreadCapsuleCutout(count: count)
+                .offset(edgeOffset(for: unreadOuterHeight))
+        } else if kind == .lead {
             ZStack {
                 StarShape().fill()
                 StarShape().stroke(style: StrokeStyle(lineWidth: starSize * Self.starRounding + cutoutWidth * 2, lineJoin: .round))
@@ -109,6 +205,37 @@ struct BotStatusBadge: View {
     /// 星形距外框的留白：容下圆角描边与镂空
     private var starPadding: CGFloat { starSize * Self.starRounding / 2 + cutoutWidth }
 
+    /// 头像右下角未读数字胶囊（红底白字，外留 `cutoutWidth` 透明环与镂空严格重合）
+    private func unreadCapsule(count: Int) -> some View {
+        let text = UnreadCountBadge.label(for: count)
+        let isSingleDigit = count < 10
+        return Text(text)
+            .font(.system(size: unreadInnerHeight * Self.unreadFontRatio, weight: .bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, isSingleDigit ? 0 : unreadInnerHeight * Self.unreadHorizontalPaddingRatio)
+            .frame(minWidth: unreadInnerHeight, minHeight: unreadInnerHeight)
+            .background(Color.red, in: Capsule())
+            .padding(cutoutWidth)
+            .accessibilityLabel(L("\(text) 条未读消息", "\(text) unread messages"))
+    }
+
+    /// 与 `unreadCapsule` 严格同尺寸的外扩胶囊镂空形状
+    private func unreadCapsuleCutout(count: Int) -> some View {
+        let text = UnreadCountBadge.label(for: count)
+        let isSingleDigit = count < 10
+        return Text(text)
+            .font(.system(size: unreadInnerHeight * Self.unreadFontRatio, weight: .bold).monospacedDigit())
+            .hidden()
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, isSingleDigit ? 0 : unreadInnerHeight * Self.unreadHorizontalPaddingRatio)
+            .frame(minWidth: unreadInnerHeight, minHeight: unreadInnerHeight)
+            .padding(cutoutWidth)
+            .background(Color.black, in: Capsule())
+    }
+
     /// Lead 星标：金黄色圆角五角星
     private var star: some View {
         ZStack {
@@ -121,12 +248,12 @@ struct BotStatusBadge: View {
     }
 
     /// 镂空圈内的彩色圆点；工作中缓慢呼吸（明暗与大小起伏），用 Core Animation，避免整窗逐帧更新
-    private var dot: some View {
+    private func dot(color: Color, breathes: Bool) -> some View {
         Group {
-            if state == .working, !reduceMotion {
-                BreathingDot(color: state.color, period: Self.breathPeriod, minOpacity: Float(Self.breathMinOpacity), minScale: Self.breathMinScale)
+            if breathes, !reduceMotion {
+                BreathingDot(color: color, period: Self.breathPeriod, minOpacity: Float(Self.breathMinOpacity), minScale: Self.breathMinScale)
             } else {
-                Circle().fill(state.color)
+                Circle().fill(color)
             }
         }
         .padding(cutoutWidth)

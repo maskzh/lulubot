@@ -38,24 +38,12 @@ struct SubagentPanel: View {
             agent: { state.agent(for: $0) },
             onStop: { state.stopSubagent($0) }
         ) { subagent in
-            Button {
-                state.openSubagentInTerminal(subagent)
-            } label: {
-                Image(systemName: "terminal")
-                    .font(.subheadline)
-                    .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .hoverIconButton()
-            .accessibilityLabel(L("在终端中查看", "View in Terminal"))
-            .help(L("在终端中接管/查看", "Inspect / Take Over in Terminal"))
-
-            if state.isRexInstalled {
+            switch state.sessionTerminalEntry {
+            case .rex:
                 Button {
                     state.openSubagentInRex(subagent)
                 } label: {
-                    Image(systemName: "apple.terminal.on.rectangle")
+                    Image(systemName: SessionTerminalEntry.symbolName)
                         .font(.subheadline)
                         .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
                         .contentShape(Circle())
@@ -64,6 +52,19 @@ struct SubagentPanel: View {
                 .hoverIconButton()
                 .accessibilityLabel(L("在 Rex 中查看", "View in Rex"))
                 .help(L("在 Rex 中接管/查看", "Inspect / Take Over in Rex"))
+            case .terminal:
+                Button {
+                    state.openSubagentInTerminal(subagent)
+                } label: {
+                    Image(systemName: SessionTerminalEntry.symbolName)
+                        .font(.subheadline)
+                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .hoverIconButton()
+                .accessibilityLabel(L("在终端中查看", "View in Terminal"))
+                .help(L("在终端中接管/查看", "Inspect / Take Over in Terminal"))
             }
         }
     }

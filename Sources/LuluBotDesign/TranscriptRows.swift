@@ -288,7 +288,7 @@ public enum TranscriptRowBuilder {
                                 startedAt: task.createdAt,
                                 finishedAt: reply.createdAt
                             ),
-                            bottomPadding: DS.Spacing.sm
+                            bottomPadding: DS.Spacing.xs
                         ))
                     }
 
@@ -510,7 +510,7 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
             ProactiveMessageHeader(label: label)
 
         case .replyHeader(let replyId, let taskId, let quote, let steps, let startedAt, let finishedAt):
-            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+            VStack(alignment: .leading, spacing: 0) {
                 if let quote {
                     ReplyQuoteLabel(quote: quote) {
                         onJumpToTarget(.userMessage(taskId: taskId))

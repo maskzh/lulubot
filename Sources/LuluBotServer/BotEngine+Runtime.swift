@@ -253,6 +253,7 @@ extension BotEngine {
         guard !trimmed.isEmpty else { return }
         do {
             try runtime.answer(bot: bot, text: trimmed)
+            markConversationReadToLatest(bot.id)
             emit(.clearNotifications(botId: bot.id))
         } catch {
             toast(L("发送失败：\(error.localizedDescription)", "Send failed: \(error.localizedDescription)"))
@@ -263,6 +264,7 @@ extension BotEngine {
     /// 批准（回车确认当前选项）或拒绝（Esc）
     public func respondToPermission(_ bot: Bot, allow: Bool) {
         try? runtime.pressKeys(bot: bot, keys: [allow ? "enter" : "esc"])
+        markConversationReadToLatest(bot.id)
         emit(.clearNotifications(botId: bot.id))
         Task { await refreshBotStates(terminalName: bot.herdrSessionName) }
     }

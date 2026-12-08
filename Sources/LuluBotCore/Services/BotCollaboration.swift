@@ -222,8 +222,8 @@ public struct BotCollaboration: Sendable {
         }
 
         try store.upsertSurface(surface)
-        // 若关联任务已存在回复，同步把 surfaceId 记入 TaskReply.surfaceIds
-        if let resolvedTaskId {
+        // 若关联任务已存在回复，同步把 interactive 卡片的 surfaceId 记入 TaskReply.surfaceIds
+        if mode == .interactive, let resolvedTaskId {
             _ = try? store.updateTask(id: resolvedTaskId) { task in
                 guard var reply = task.reply else { return }
                 var ids = reply.surfaceIds ?? []
@@ -243,47 +243,53 @@ public struct BotCollaboration: Sendable {
             ])
         }
 
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            try await Task.sleep(for: pollInterval)
-            guard let current = store.surface(id: surface.id) else {
-                return "用户取消了交互卡片（未作答）。请按你的判断继续，或换个方式询问。"
-            }
-            switch current.status {
-            case .active:
-                continue
-            case .dismissed:
-                return "用户取消了交互卡片（未作答）。请按你的判断继续，或换个方式询问。"
-            case .resolved:
-                var payload: [String: A2UIValue] = [
-                    "surface_id": .string(current.id),
-                    "status": .string(current.status.rawValue)
-                ]
-                if let action = current.lastAction {
-                    var actionObj: [String: A2UIValue] = [
-                        "name": .string(action.name)
-                    ]
-                    if let context = action.context {
-                        actionObj["context"] = .object(context)
-                    }
-                    if let actionData = action.data {
-                        actionObj["data"] = .object(actionData)
-                    }
-                    payload["action"] = .object(actionObj)
-                }
-                if let data = current.data {
-                    payload["data"] = .object(data)
-                }
-                return Self.encodeCardJSON(payload)
+        func dismissIfStillActive() {
+            if (try? store.dismissActiveBlockingSurfaces { $0.id == surface.id }) == true {
+                store.notifyChanged()
             }
         }
 
-        _ = try? store.updateSurface(id: surface.id) { current in
-            if current.status == .active {
-                current.status = .dismissed
+        let deadline = ContinuousClock.now + timeout
+        do {
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: pollInterval)
+                guard let current = store.surface(id: surface.id) else {
+                    return "用户取消了交互卡片（未作答）。请按你的判断继续，或换个方式询问。"
+                }
+                switch current.status {
+                case .active:
+                    continue
+                case .dismissed:
+                    return "用户取消了交互卡片（未作答）。请按你的判断继续，或换个方式询问。"
+                case .resolved:
+                    var payload: [String: A2UIValue] = [
+                        "surface_id": .string(current.id),
+                        "status": .string(current.status.rawValue)
+                    ]
+                    if let action = current.lastAction {
+                        var actionObj: [String: A2UIValue] = [
+                            "name": .string(action.name)
+                        ]
+                        if let context = action.context {
+                            actionObj["context"] = .object(context)
+                        }
+                        if let actionData = action.data {
+                            actionObj["data"] = .object(actionData)
+                        }
+                        payload["action"] = .object(actionObj)
+                    }
+                    if let data = current.data {
+                        payload["data"] = .object(data)
+                    }
+                    return Self.encodeCardJSON(payload)
+                }
             }
+        } catch {
+            dismissIfStillActive()
+            throw error
         }
-        store.notifyChanged()
+
+        dismissIfStillActive()
         return "用户未在规定时间内响应交互卡片（已超时）。请按你的判断继续。"
     }
 

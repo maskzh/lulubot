@@ -312,6 +312,11 @@ final class ComposerNSTextView: NSTextView {
         pillTrackingArea = area
     }
 
+    /// 输入框内联微胶囊命中检测的水平容差（pt），避免点在胶囊左右边缘或外留白上落入相邻空格
+    private static let tokenHitHorizontalSlop: CGFloat = 4
+    /// 输入框内联微胶囊命中检测的垂直容差（pt），覆盖单行微偏上/偏下的点击
+    private static let tokenHitVerticalSlop: CGFloat = 4
+
     private enum ComposerTokenHit {
         case url(URL)
         case textDetail(InlineToken, String, NSRect)
@@ -323,28 +328,50 @@ final class ComposerNSTextView: NSTextView {
         }
         layoutManager.ensureLayout(for: container)
         let origin = textContainerOrigin
-        let containerPoint = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
-        let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
-        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
-        guard charIndex < storage.length,
-              let attachment = storage.attribute(.attachment, at: charIndex, effectiveRange: nil) as? InlineTokenAttachment else {
-            return nil
-        }
-        var rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: container)
-        rect.origin.x += origin.x
-        rect.origin.y += origin.y
-        guard rect.insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        let fullRange = NSRange(location: 0, length: storage.length)
 
-        let token = attachment.token
-        if let url = token.openURL,
-           token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
-            return .url(url)
+        var bestMatch: (hit: ComposerTokenHit, distanceSquared: CGFloat)?
+
+        // 直接遍历所有内联胶囊附件并基于行矩形外扩命中，避免 glyphIndex(for:) 在胶囊边缘误落入相邻空格导致点空
+        storage.enumerateAttribute(.attachment, in: fullRange, options: []) { value, charRange, _ in
+            guard let attachment = value as? InlineTokenAttachment else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: charRange, actualCharacterRange: nil)
+            guard glyphRange.length > 0, glyphRange.location < layoutManager.numberOfGlyphs else { return }
+
+            var glyphRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: container)
+            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+            glyphRect.origin.x += origin.x
+            glyphRect.origin.y += origin.y
+            let minY = min(glyphRect.minY, lineRect.minY + origin.y)
+            let maxY = max(glyphRect.maxY, lineRect.maxY + origin.y)
+            let expandedRect = NSRect(
+                x: glyphRect.minX - Self.tokenHitHorizontalSlop,
+                y: minY - Self.tokenHitVerticalSlop,
+                width: glyphRect.width + Self.tokenHitHorizontalSlop * 2,
+                height: (maxY - minY) + Self.tokenHitVerticalSlop * 2
+            )
+            guard expandedRect.contains(point) else { return }
+
+            let token = attachment.token
+            let candidate: ComposerTokenHit?
+            if let url = token.openURL,
+               token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
+                candidate = .url(url)
+            } else if let text = token.previewableDetailText {
+                candidate = .textDetail(token, text, glyphRect)
+            } else {
+                candidate = nil
+            }
+            guard let candidate else { return }
+
+            let dx = point.x - glyphRect.midX
+            let dy = point.y - glyphRect.midY
+            let distSq = dx * dx + dy * dy
+            if bestMatch == nil || distSq < bestMatch!.distanceSquared {
+                bestMatch = (candidate, distSq)
+            }
         }
-        if let text = token.previewableDetailText {
-            return .textDetail(token, text, rect)
-        }
-        return nil
+        return bestMatch?.hit
     }
 
     override func mouseMoved(with event: NSEvent) {

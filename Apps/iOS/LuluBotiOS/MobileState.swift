@@ -4,6 +4,7 @@ import LuluBotCore
 import LuluBotDesign
 import LuluBotKit
 import Observation
+import UserNotifications
 
 /// iOS 端状态：远程 server 地址与一条连接会话；业务状态、操作、提示与草稿全部在共享的 `EngineSession`
 @MainActor
@@ -19,6 +20,10 @@ final class MobileState {
     @ObservationIgnored private var isFlushingShares = false
     /// 前后台重连决策状态机
     @ObservationIgnored private var foregroundResume = ForegroundResumeCoordinator()
+    /// 场景是否处于前台活跃状态（仅前台活跃且授权通知时同步桌面角标）
+    @ObservationIgnored private var isSceneActive = true
+    /// 上一次已同步到系统的 App 图标角标数（避免重复写系统通知中心）
+    @ObservationIgnored private var lastSyncedBadgeCount: Int?
 
     var mirror: EngineMirror? { session?.mirror }
 
@@ -87,8 +92,11 @@ final class MobileState {
         // iOS 胶囊另行展示在输入框上方，不在纯文本输入框里补空格
         session.drafts.separatesInlineTokensWithSpace = false
         let models = ConversationModels(mirror: session.mirror, chatFontSize: ChatFontSize.mobile, showsReplyActions: false)
-        session.onEvent = { event, changed in
-            if changed { models.apply(event) }
+        session.onEvent = { [weak self] event, changed in
+            if changed {
+                models.apply(event)
+                self?.syncAppBadgeIfAuthorized()
+            }
         }
         session.onConnected = { [weak self] in
             self?.flushPendingShares()
@@ -110,6 +118,7 @@ final class MobileState {
 
     /// 退到后台：落盘缓存并安静挂起连接，更新分享推荐
     func handleDidEnterBackground() {
+        isSceneActive = false
         foregroundResume.handleDidEnterBackground()
         session?.saveCache()
         session?.client.pause()
@@ -118,11 +127,13 @@ final class MobileState {
 
     /// 场景进入 `.inactive`
     func handleDidBecomeInactive() {
+        isSceneActive = false
         foregroundResume.handleDidBecomeInactive()
     }
 
     /// 场景进入 `.active`：按状态机决定是否需要重连，不重复掐断在途握手或健康连接
     func handleDidBecomeActive() {
+        isSceneActive = true
         let shouldResume = foregroundResume.handleDidBecomeActive(
             isConnectionHealthy: isConnectionHealthy,
             isDisconnected: session?.remoteConnected == false,
@@ -132,6 +143,25 @@ final class MobileState {
             performForegroundResume()
         } else {
             flushPendingShares()
+        }
+        syncAppBadgeIfAuthorized()
+    }
+
+    /// 前台活跃且已获通知授权时，将总未读数同步到 iOS 桌面图标角标
+    private func syncAppBadgeIfAuthorized() {
+        guard isSceneActive else { return }
+        let count = mirror?.totalUnreadCount ?? 0
+        guard lastSyncedBadgeCount != count else { return }
+        lastSyncedBadgeCount = count
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                try? await center.setBadgeCount(count)
+            default:
+                break
+            }
         }
     }
 

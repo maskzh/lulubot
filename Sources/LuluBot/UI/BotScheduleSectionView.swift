@@ -42,9 +42,21 @@ struct BotScheduleSectionView: View {
 
     private func scheduleSessionStatusControl(status: BotRuntimeStatus) -> some View {
         let badge = ScheduleSessionBadge.make(from: status)
-        let terminalHelp = badge == nil
-            ? L("定时任务后台会话已就绪，点击查看终端", "Background schedule session ready, click to open terminal")
-            : L("在终端中查看后台定时会话", "Open Schedule Session in Terminal")
+        let entry = state.sessionTerminalEntry
+        let buttonHelp: String
+        let accessibilityLabel: String
+        switch entry {
+        case .rex:
+            buttonHelp = badge == nil
+                ? L("定时任务后台会话已就绪，点击在 Rex 中查看", "Background schedule session ready, click to open in Rex")
+                : L("在 Rex 中查看后台定时会话", "Open Schedule Session in Rex")
+            accessibilityLabel = L("在 Rex 中查看后台定时会话", "Open Schedule Session in Rex")
+        case .terminal:
+            buttonHelp = badge == nil
+                ? L("定时任务后台会话已就绪，点击查看终端", "Background schedule session ready, click to open terminal")
+                : L("在终端中查看后台定时会话", "Open Schedule Session in Terminal")
+            accessibilityLabel = L("在终端中查看后台定时会话", "Open Schedule Session in Terminal")
+        }
         return HStack(spacing: DS.Spacing.xs) {
             if let badge {
                 ScheduleSessionStatusBadge(badge: badge)
@@ -52,11 +64,14 @@ struct BotScheduleSectionView: View {
             }
 
             BotPopoverRowActionButton(
-                systemName: "terminal",
-                accessibilityLabel: L("在终端中查看后台定时会话", "Open Schedule Session in Terminal"),
-                help: terminalHelp
+                systemName: SessionTerminalEntry.symbolName,
+                accessibilityLabel: accessibilityLabel,
+                help: buttonHelp
             ) {
-                state.openScheduleSessionInTerminal(for: bot)
+                switch entry {
+                case .rex: state.openScheduleSessionInRex(for: bot)
+                case .terminal: state.openScheduleSessionInTerminal(for: bot)
+                }
             }
         }
     }

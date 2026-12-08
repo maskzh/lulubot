@@ -60,6 +60,12 @@ public final class BotEngine {
     public internal(set) var imStatuses: [IMChannelKey: IMConnectionState] = [:] { didSet { emit(.imStatuses(imStatuses)) } }
     public internal(set) var featureSettings = FeatureSettings() { didSet { emit(.featureSettings(featureSettings)) } }
     public internal(set) var sharedSkills: [String] = [] { didSet { emit(.sharedSkills(sharedSkills)) } }
+    /// 各会话的已读游标（conversationId → lastReadAt）
+    public internal(set) var readCursors: [String: Date] = [:] { didSet { emit(.readCursors(readCursors)) } }
+    /// 本机是否已安装 Rex（供移动端决定是否展示 Rex 会话入口）
+    public internal(set) var isRexInstalled: Bool = false { didSet { emit(.rexInstalled(isRexInstalled)) } }
+    /// 本机 Rex 安装状态探测器（默认按宿主机标准路径探测，单测可注入）
+    private let rexInstalledDetector: @Sendable () -> Bool
 
     /// 合并过程步骤时只发 `taskSteps`，不整表推送
     private var isMergingSteps = false
@@ -89,10 +95,16 @@ public final class BotEngine {
     /// 定时任务投递失败提醒去重与状态追踪
     var scheduleAlertTracker = ScheduleAlertTracker()
 
-    public init(store: BotStore = BotStore(), dispatcher: BotDispatcher? = nil) {
+    public init(
+        store: BotStore = BotStore(),
+        dispatcher: BotDispatcher? = nil,
+        rexInstalledDetector: @escaping @Sendable () -> Bool = { RexLauncher.isInstalledOnHost() }
+    ) {
         self.store = store
         self.dispatcher = dispatcher ?? BotDispatcher(store: store)
         self.activityBridge = BotActivityBridge(store: store)
+        self.rexInstalledDetector = rexInstalledDetector
+        self.isRexInstalled = rexInstalledDetector()
         // Bot 工具（reply / post / 卡片 / 定时任务 / 子 Agent）在后台写入数据后同步刷新
         store.onChange = { [weak self] in
             Task { @MainActor in self?.storeDidChange() }
@@ -105,7 +117,8 @@ public final class BotEngine {
             surfaces: surfaces, schedules: schedules, botStatuses: botStatuses, sessionTitles: sessionTitles,
             botActivities: botActivities, subagentsByBot: subagentsByBot,
             scheduleSessionStatuses: scheduleSessionStatuses, imStatuses: imStatuses,
-            featureSettings: featureSettings, sharedSkills: sharedSkills, installedAgentIds: installedAgentIds
+            featureSettings: featureSettings, sharedSkills: sharedSkills, installedAgentIds: installedAgentIds,
+            readCursors: readCursors, isRexInstalled: isRexInstalled
         )
     }
 
@@ -123,6 +136,7 @@ public final class BotEngine {
             try? dispatcher.prepareWorkspace(for: bot)
         }
         botActivities = activityBridge.loadAll()
+        initializeReadCursorsIfNeeded()
         knownBlockingSurfaceIds = Set(surfaces.filter { $0.mode == .blocking && $0.status == .active }.map(\.id))
         hasInitializedSurfaces = true
         runtime.ensureServerCurrent()
@@ -215,6 +229,8 @@ public final class BotEngine {
         let nextSettings = store.loadFeatureSettings()
         if featureSettings != nextSettings { featureSettings = nextSettings }
         L10n.preferredLanguage = featureSettings.language
+        let nextRexInstalled = rexInstalledDetector()
+        if isRexInstalled != nextRexInstalled { isRexInstalled = nextRexInstalled }
     }
 
     /// 合并后台追加步骤后的任务：只更新对应任务的 steps，免全量解码
@@ -250,6 +266,7 @@ public final class BotEngine {
         activityBridge.clear(botId: bot.id)
         subagentsByBot.removeValue(forKey: bot.id)
         schedulePromptTracker.clear(botId: bot.id)
+        readCursors.removeValue(forKey: bot.id)
         try? store.deleteBot(id: bot.id)
         reloadFromStore()
     }
@@ -272,6 +289,8 @@ public final class BotEngine {
                 $0.completedAt = Date()
             }
         }
+        // 收口遗留的活跃 blocking 卡片，防止开启新话题后旧浮层仍挡住输入框
+        _ = try? store.dismissActiveBlockingSurfaces { $0.botId == bot.id }
 
         var updated = bots.first(where: { $0.id == bot.id }) ?? bot
         if let newAgent {
@@ -330,6 +349,7 @@ public final class BotEngine {
         try store.setLead(botId: lead.id)
         try? dispatcher.prepareWorkspace(for: lead)
         reloadFromStore()
+        initializeReadCursor(for: lead.id)
         return lead
     }
 
@@ -347,7 +367,83 @@ public final class BotEngine {
             ?? "\(Self.newBotBaseName) \(bots.count + 1)"
         let bot = try dispatcher.createBot(name: name, summary: nil, agentId: agent.id, instructions: nil)
         reloadFromStore()
+        initializeReadCursor(for: bot.id)
         return bot
+    }
+
+    // MARK: - 会话已读 / 未读游标
+
+    /// 启动时初始化已读游标：首次无落盘文件时把全部存量 Bot / 群聊的历史默认标为已读，避免升级后满屏红点
+    func initializeReadCursorsIfNeeded(now: Date = Date()) {
+        let allIds = bots.map(\.id) + groups.map(\.id)
+        if let stored = store.loadReadCursors() {
+            var next = stored
+            var changed = false
+            for id in allIds where next[id] == nil {
+                next[id] = initialCursorForConversation(id, now: now)
+                changed = true
+            }
+            if readCursors != next { readCursors = next }
+            if changed { try? store.saveReadCursors(next) }
+            return
+        }
+        var initial: [String: Date] = [:]
+        for id in allIds {
+            initial[id] = initialCursorForConversation(id, now: now)
+        }
+        readCursors = initial
+        try? store.saveReadCursors(initial)
+    }
+
+    /// 新建 Bot / 群聊时为其写入初始游标（空会话略早于当前秒，避免同秒内首条回复被截断吞掉）
+    func initializeReadCursor(for conversationId: String, now: Date = Date()) {
+        guard readCursors[conversationId] == nil else { return }
+        var next = readCursors
+        next[conversationId] = UnreadCalculator.emptyConversationInitialCursor(now: now)
+        readCursors = next
+        try? store.saveReadCursors(next)
+    }
+
+    /// 将指定会话已读游标单调前进至 `date`，并广播清除对应系统通知（一端已读 → 全端消未读 + 消横幅）
+    public func markRead(conversationId: String, at date: Date) {
+        if let current = readCursors[conversationId], date <= current { return }
+        var next = readCursors
+        next[conversationId] = date
+        readCursors = next
+        try? store.saveReadCursors(next)
+        emit(.clearNotifications(botId: conversationId))
+    }
+
+    /// 将指定会话手动标为未读：回退游标到最新一条可计未读事件之前（尚无可计事件时不操作）
+    public func markUnread(conversationId: String) {
+        guard let rollback = UnreadCalculator.unreadRollbackCursor(
+            for: conversationId,
+            tasks: tasks,
+            surfaces: surfaces
+        ) else { return }
+        var next = readCursors
+        next[conversationId] = rollback
+        readCursors = next
+        try? store.saveReadCursors(next)
+    }
+
+    /// 用户在某会话主动交互（发消息、提交卡片、处理阻塞）后，自动将已读游标推进到当前最新事件
+    func markConversationReadToLatest(_ conversationId: String, now: Date = Date()) {
+        let latest = UnreadCalculator.latestEventDate(for: conversationId, tasks: tasks, surfaces: surfaces)
+        let target: Date
+        if let latest {
+            target = max(latest, readCursors[conversationId] ?? latest)
+        } else if readCursors[conversationId] == nil {
+            target = UnreadCalculator.emptyConversationInitialCursor(now: now)
+        } else {
+            return
+        }
+        markRead(conversationId: conversationId, at: target)
+    }
+
+    private func initialCursorForConversation(_ conversationId: String, now: Date) -> Date {
+        UnreadCalculator.latestEventDate(for: conversationId, tasks: tasks, surfaces: surfaces)
+            ?? UnreadCalculator.emptyConversationInitialCursor(now: now)
     }
 
     public func updateAgent(_ agent: ExternalAgent) {

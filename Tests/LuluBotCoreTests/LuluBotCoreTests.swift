@@ -371,9 +371,10 @@ struct LuluBotCoreTests {
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: .command, scope: .mainChat) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .standaloneBot) == .openInRex)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "®", modifiers: [.command, .option], scope: .mainChat) == .openInRex)
-        // 「在访达中显示目录」已移除：快捷键一览里不再有访达项，⌥⌘R 归属 Rex
+        // 有 Rex 时仅展示 Rex 入口（不重复展示终端项）；未安装 Rex 时仅展示终端入口
         let botItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first { $0.id == "bot-actions" }?.items ?? []
         #expect(!botItems.contains { $0.id == "finder" })
+        #expect(!botItems.contains { $0.id == "terminal" })
         #expect(botItems.first { $0.id == "rex" }?.shortcuts == ["⌥⌘R"])
         // 未安装 Rex：不出现 Rex 入口，⌥⌘R 回退终端并标注在终端项上
         let noRexItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space", rexInstalled: false)

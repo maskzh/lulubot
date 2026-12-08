@@ -178,18 +178,25 @@ public struct ComposerSendButton: View {
     }
 }
 
-/// 「回到底部」浮层圆形玻璃按钮（Mac 与 iOS 共用外观）
+/// 「回到底部」浮层圆形玻璃按钮（Mac 与 iOS 共用外观；滚离底部期间收到新消息时在玻璃外侧叠未读计数徽标）
 public struct TranscriptJumpToBottomButton: View {
+    /// 固定占位槽总高度（按钮直径 + 底部留白），隐藏时保持尺寸不变以避免宿主容器坍缩位移
+    public static var containerHeight: CGFloat { DS.Control.jumpToBottomSize + DS.Spacing.md }
+
     let isVisible: Bool
+    let unreadCount: Int
     let onTap: () -> Void
 
-    public init(isVisible: Bool, onTap: @escaping () -> Void) {
+    public init(isVisible: Bool, unreadCount: Int = 0, onTap: @escaping () -> Void) {
         self.isVisible = isVisible
+        self.unreadCount = unreadCount
         self.onTap = onTap
     }
 
     public var body: some View {
-        Group {
+        // 固定占位容器：显隐切换时固有尺寸恒定不变，防止 iOS UIHostingController 或 Mac overlay 坍缩，
+        // 把正在退场的交互玻璃按钮推到下方输入框区域；同时禁用玻璃材质化退场与焦点环，仅原地平滑淡出。
+        ZStack {
             if isVisible {
                 Button(action: onTap) {
                     Image(systemName: "arrow.down")
@@ -199,13 +206,29 @@ public struct TranscriptJumpToBottomButton: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .glassEffect(.regular.interactive(), in: .circle)
-                .padding(.bottom, DS.Spacing.md)
-                .accessibilityLabel(L("回到底部", "Scroll to Bottom"))
+                .glassEffectTransition(.identity)
+                // 未读徽标必须绘制在玻璃容器之外，避免被 Liquid Glass 合成盖住或按下时裁切
+                .overlay(alignment: .topTrailing) {
+                    if unreadCount > 0 {
+                        UnreadCountBadge(count: unreadCount)
+                            .offset(x: DS.Control.jumpUnreadBadgeOffset, y: -DS.Control.jumpUnreadBadgeOffset)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .accessibilityLabel(
+                    unreadCount > 0
+                        ? L("回到底部，\(UnreadCountBadge.label(for: unreadCount)) 条未读", "Scroll to Bottom, \(UnreadCountBadge.label(for: unreadCount)) unread")
+                        : L("回到底部", "Scroll to Bottom")
+                )
                 .help(L("回到底部", "Scroll to Bottom"))
-                .transition(.scale.combined(with: .opacity))
+                .transition(.opacity)
             }
         }
+        .frame(width: DS.Control.jumpToBottomSize, height: DS.Control.jumpToBottomSize)
+        .padding(.bottom, DS.Spacing.md)
+        .allowsHitTesting(isVisible)
         .animation(DS.Motion.quick, value: isVisible)
     }
 }

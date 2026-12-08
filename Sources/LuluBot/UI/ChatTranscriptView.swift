@@ -609,6 +609,12 @@ private struct ChatTranscriptBody: View {
                 }
                 .background {
                     ScrollViewVisibilityBinder(activityGate: activityGate, controller: scrollController)
+                    ConversationReadTracker(
+                        state: state,
+                        conversationId: target.id,
+                        scrollAway: scrollAway,
+                        activityGate: activityGate
+                    )
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .debugLoadAllTurns)) { _ in
                     model.loadAll()
@@ -645,12 +651,20 @@ private struct ChatTranscriptBody: View {
                     )
                 }
                 .overlay(alignment: .bottom) {
-                    JumpToBottomOverlay(scrollAway: scrollAway, activityGate: activityGate) {
+                    JumpToBottomOverlay(
+                        state: state,
+                        conversationId: target.id,
+                        scrollAway: scrollAway,
+                        activityGate: activityGate
+                    ) {
                         scrollController.beginFollowingBottom(
                             scrollAway: scrollAway,
                             proxy: proxy,
                             bottomAnchorId: Self.bottomAnchorId
                         )
+                        if state.unreadCount(for: target.id) > 0 {
+                            state.markRead(conversationId: target.id)
+                        }
                     }
                 }
             }
@@ -760,32 +774,55 @@ private struct ActiveVisibilityContainer<Content: View>: View {
     }
 }
 
-/// 独立的「回到底部」浮层按钮：只订阅 ScrollAwayState 与可见性闸门，显隐动画绝不触发 List 重算
+/// 独立零尺寸已读协调叶子：隔离订阅聚焦态、滚离底部与当前会话未读数，零触发外层 `List` 重算。
+/// - 严格满足「前台聚焦 && 在底部 (!isAway) && 有未读」才自动标已读，翻看历史时绝不误消。
+private struct ConversationReadTracker: View {
+    let state: AppState
+    let conversationId: String
+    let scrollAway: ScrollAwayState
+    var activityGate: ConversationActivityGate?
+
+    var body: some View {
+        let isGateActive = activityGate?.isActive ?? true
+        let isFocused = isGateActive && state.focusedConversationId == conversationId
+        let isAway = scrollAway.isAway
+        let unreadCount = state.unreadCount(for: conversationId)
+
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear {
+                markReadIfEligible(isFocused: isFocused, isAway: isAway, unreadCount: unreadCount)
+            }
+            .onChange(of: isFocused) { _, focused in
+                markReadIfEligible(isFocused: focused, isAway: isAway, unreadCount: unreadCount)
+            }
+            .onChange(of: isAway) { _, away in
+                markReadIfEligible(isFocused: isFocused, isAway: away, unreadCount: unreadCount)
+            }
+            .onChange(of: unreadCount) { _, count in
+                markReadIfEligible(isFocused: isFocused, isAway: isAway, unreadCount: count)
+            }
+    }
+
+    private func markReadIfEligible(isFocused: Bool, isAway: Bool, unreadCount: Int) {
+        if isFocused && !isAway && unreadCount > 0 {
+            state.markRead(conversationId: conversationId)
+        }
+    }
+}
+
+/// 独立的「回到底部」浮层按钮：只订阅 ScrollAwayState、可见性闸门与当前会话未读数，显隐动画绝不触发 List 重算
 private struct JumpToBottomOverlay: View {
+    let state: AppState
+    let conversationId: String
     var scrollAway: ScrollAwayState
     var activityGate: ConversationActivityGate?
     let onTap: () -> Void
 
     var body: some View {
         let visible = scrollAway.isAway && (activityGate?.isActive ?? true)
-        Group {
-            if visible {
-                Button(action: onTap) {
-                    Image(systemName: "arrow.down")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: DS.Control.jumpToBottomSize, height: DS.Control.jumpToBottomSize)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .padding(.bottom, DS.Spacing.md)
-                .accessibilityLabel(L("回到底部", "Scroll to Bottom"))
-                .help(L("回到底部", "Scroll to Bottom"))
-                .transition(.scale.combined(with: .opacity))
-            }
-        }
-        .animation(DS.Motion.quick, value: visible)
+        let unreadCount = visible ? state.unreadCount(for: conversationId) : 0
+        TranscriptJumpToBottomButton(isVisible: visible, unreadCount: unreadCount, onTap: onTap)
     }
 }
 

@@ -36,6 +36,8 @@ public final class BotStore: @unchecked Sendable {
     public let groupsFileURL: URL
     /// 侧栏会话（Bot 与群聊混排）的显示顺序
     public let railOrderFileURL: URL
+    /// 各会话的已读游标（conversationId → lastReadAt）
+    public let readCursorsFileURL: URL
     /// 各 herdr 终端里 Agent 自己的会话 id（钩子上报，恢复时按 id 恢复）
     public let agentSessionsFileURL: URL
     /// 各群的数据目录（用户在群里发言的附件归档在 <群 id>/inbox）
@@ -71,6 +73,7 @@ public final class BotStore: @unchecked Sendable {
         self.botsDataDirURL = resolvedRoot.appendingPathComponent("bots", isDirectory: true)
         self.groupsFileURL = resolvedRoot.appendingPathComponent("groups.json")
         self.railOrderFileURL = resolvedRoot.appendingPathComponent("rail-order.json")
+        self.readCursorsFileURL = resolvedRoot.appendingPathComponent("read-cursors.json")
         self.agentSessionsFileURL = resolvedRoot.appendingPathComponent("agent-sessions.json")
         self.groupsDataDirURL = resolvedRoot.appendingPathComponent("groups", isDirectory: true)
 
@@ -171,6 +174,9 @@ public final class BotStore: @unchecked Sendable {
             if fileManager.fileExists(atPath: schedulesFileURL.path) {
                 try writeJSON(remainingSchedules, to: schedulesFileURL)
             }
+            if var cursors = readReadCursorsUnlocked(), cursors.removeValue(forKey: id) != nil {
+                try writeReadCursorsUnlocked(cursors)
+            }
         }
     }
 
@@ -219,6 +225,39 @@ public final class BotStore: @unchecked Sendable {
     /// 侧栏会话的保存顺序（会话 id：Bot id 或群 id）
     public func loadRailOrder() -> [String] {
         readJSON([String].self, from: railOrderFileURL, default: [])
+    }
+
+    // MARK: - 会话已读游标
+
+    /// 读取各会话已读游标；磁盘文件尚不存在时返回 nil（用于区分首次升级初始化）
+    public func loadReadCursors() -> [String: Date]? {
+        readReadCursorsUnlocked()
+    }
+
+    /// 原子持久化各会话已读游标（保留亚秒精度，确保手动标未读的毫秒回退跨重启不丢）
+    public func saveReadCursors(_ cursors: [String: Date]) throws {
+        try withLock {
+            try writeReadCursorsUnlocked(cursors)
+        }
+    }
+
+    private func readReadCursorsUnlocked() -> [String: Date]? {
+        guard fileManager.fileExists(atPath: readCursorsFileURL.path),
+              let data = try? Data(contentsOf: readCursorsFileURL) else {
+            return nil
+        }
+        let cursorDecoder = JSONDecoder()
+        cursorDecoder.dateDecodingStrategy = .secondsSince1970
+        return try? cursorDecoder.decode([String: Date].self, from: data)
+    }
+
+    private func writeReadCursorsUnlocked(_ cursors: [String: Date]) throws {
+        try fileManager.createDirectory(at: readCursorsFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let cursorEncoder = JSONEncoder()
+        cursorEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        cursorEncoder.dateEncodingStrategy = .secondsSince1970
+        let data = try cursorEncoder.encode(cursors)
+        try data.write(to: readCursorsFileURL, options: .atomic)
     }
 
     /// 按给定顺序与置顶集合重排侧栏里的 Bot 与群聊：Bot 的置顶与相对顺序照旧写回 Bot 列表（⌘ 数字快捷键等沿用），群写置顶，混排顺序单独保存
@@ -441,7 +480,7 @@ public final class BotStore: @unchecked Sendable {
         try updateTask(id: taskId) { task in
             guard task.reply == nil else { return }
             let linkedSurfaceIds = loadSurfaces()
-                .filter { $0.taskId == taskId }
+                .filter { $0.taskId == taskId && $0.mode == .interactive }
                 .map(\.id)
             task.reply = TaskReply(
                 text: text,
@@ -607,6 +646,25 @@ public final class BotStore: @unchecked Sendable {
         }
     }
 
+    /// 批量将满足条件的活跃 blocking 卡片标记为已取消（仅在确实修改了记录时落盘并返回 true）
+    @discardableResult
+    public func dismissActiveBlockingSurfaces(where predicate: (BotSurface) -> Bool) throws -> Bool {
+        try withLock {
+            var surfaces = loadSurfaces()
+            let now = Date()
+            var changed = false
+            for index in surfaces.indices
+                where surfaces[index].mode == .blocking && surfaces[index].status == .active && predicate(surfaces[index]) {
+                surfaces[index].status = .dismissed
+                surfaces[index].updatedAt = now
+                changed = true
+            }
+            guard changed else { return false }
+            try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL)
+            return true
+        }
+    }
+
     public func removeSurface(id: String) throws {
         try withLock {
             try writeJSON(loadSurfaces().filter { $0.id != id }, to: surfacesFileURL)
@@ -695,6 +753,9 @@ public final class BotStore: @unchecked Sendable {
         try withLock {
             try writeJSON(loadGroups().filter { $0.id != id }, to: groupsFileURL)
             try writeJSON(loadTasks().filter { $0.groupId != id }, to: tasksFileURL)
+            if var cursors = readReadCursorsUnlocked(), cursors.removeValue(forKey: id) != nil {
+                try writeReadCursorsUnlocked(cursors)
+            }
             try? fileManager.removeItem(at: groupsDataDirURL.appendingPathComponent(id, isDirectory: true))
         }
     }

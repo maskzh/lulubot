@@ -46,6 +46,7 @@ extension BotEngine {
                 }
             }
             reloadSurfacesFromStore()
+            markConversationReadToLatest(surface.botId)
             emit(.clearNotifications(botId: surface.botId))
         } catch {
             toast(L("提交失败：\(error.localizedDescription)", "Submit failed: \(error.localizedDescription)"))
@@ -65,7 +66,18 @@ extension BotEngine {
             current.status = .dismissed
         }
         reloadSurfacesFromStore()
+        markConversationReadToLatest(surface.botId)
         emit(.clearNotifications(botId: surface.botId))
+    }
+
+    /// 任务终态（取消/失败）收口该任务遗留的活跃 blocking 卡片，避免浮层持续挡住输入框
+    func dismissActiveBlockingSurfaces(forEndedTask task: DispatchTask) {
+        let hasOtherPending = tasks.contains { $0.botId == task.botId && $0.status.isPending }
+        if (try? store.dismissActiveBlockingSurfaces {
+            $0.taskId == task.id || (!hasOtherPending && $0.taskId == nil && $0.botId == task.botId)
+        }) == true {
+            reloadSurfacesFromStore()
+        }
     }
 
     /// 将 interactive 卡片的按钮点击包装成结构化回调任务投递给对应 Bot
@@ -119,6 +131,7 @@ extension BotEngine {
         segments: [MessageSegment]?,
         context: ContextEnvelope
     ) throws {
+        markConversationReadToLatest(bot.id)
         // 不并入 IM 渠道发起的任务，避免回复错发
         let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil && $0.imSource == nil && $0.groupId == nil && $0.reply == nil }
         if let running {
@@ -152,10 +165,11 @@ extension BotEngine {
 
     /// 停止当前任务：标记已停止，并通过 herdr-core interrupt 向运行中的 Agent 终端发送停止中断
     public func cancelTask(_ task: DispatchTask) {
-        finishTask(task.id) {
+        let updated = finishTask(task.id) {
             $0.status = .cancelled
             $0.completedAt = Date()
         }
+        dismissActiveBlockingSurfaces(forEndedTask: updated ?? task)
         if let bot = bots.first(where: { $0.id == task.botId }).map({ dispatcher.session(of: $0, groupId: task.groupId) }) {
             let runtime = runtime
             Task.detached { [weak self] in
@@ -324,6 +338,7 @@ extension BotEngine {
             $0.completedAt = Date()
             $0.errorMessage = reason
         }) else { return }
+        dismissActiveBlockingSurfaces(forEndedTask: updated)
         if updated.groupId != nil {
             finishGroupTask(updated)
         } else {

@@ -5,10 +5,11 @@ import SwiftUI
 
 // MARK: - 群头像
 
-/// 侧栏中的群条目：与 Bot 条目同尺寸、同样的选中外环、悬停底与状态圆点位置；有成员在处理时显示工作中圆点
+/// 侧栏中的群条目：与 Bot 条目同尺寸、同样的选中外环、悬停底与状态/未读徽标位置；工作中优先于未读数字
 struct SidebarGroupItem: View {
     let members: [Bot]
     let isBusy: Bool
+    let unreadCount: Int
     let isSelected: Bool
 
     private var size: CGFloat { BotRail.avatarSize }
@@ -22,7 +23,12 @@ struct SidebarGroupItem: View {
                 }
             }
             // 徽标绘制在选中环之上（连同选中环一起镂空），与 Bot 条目同一位置
-            .botStatusBadge(state: isBusy ? .working : .idle, avatarSize: size, inset: SidebarBotItem.ringInset)
+            .botStatusBadge(
+                state: isBusy ? .working : .idle,
+                avatarSize: size,
+                unreadCount: unreadCount,
+                inset: SidebarBotItem.ringInset
+            )
             .contentShape(Circle())
             .hoverRow(in: Circle(), isSelected: isSelected)
     }

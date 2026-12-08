@@ -304,13 +304,13 @@ public enum TranscriptJumpResolver {
 
 /// 计算内联 A2UI 卡片在对话时间线中的归属位置（纯逻辑，供 BotConversationModel 与单测共用）
 public struct TranscriptSurfacePlacement: Equatable, Sendable {
-    /// 插在首个可见时间线条目之前的未绑定独立卡片
+    /// 插在首个可见时间线条目之前的按时间线排布卡片（blocking 与未绑定 interactive）
     public let leading: [BotSurface]
-    /// 按时间线条目下标索引，紧跟在该条目之后插入的未绑定独立卡片
+    /// 按时间线条目下标索引，紧跟在该条目之后插入的按时间线排布卡片（blocking 与未绑定 interactive）
     public let afterItemIndex: [Int: [BotSurface]]
-    /// 按任务 ID 索引的内联可见卡片
+    /// 按任务 ID 索引的 interactive 内联卡片（blocking 卡片不随回复挂载，统一按 createdAt 排布）
     public let byTaskId: [String: [BotSurface]]
-    /// 所有内联可见卡片按 ID 索引（供 reply.surfaceIds 查找）
+    /// 所有 interactive 内联卡片按 ID 索引（供 reply.surfaceIds 查找，自动忽略历史数据中混入的 blocking 卡片）
     public let inlineById: [String: BotSurface]
 
     public static func plan(
@@ -321,17 +321,20 @@ public struct TranscriptSurfacePlacement: Equatable, Sendable {
         let inlineSurfaces = surfaces
             .filter { $0.mode == .interactive || $0.status != .active }
             .sorted { $0.createdAt < $1.createdAt }
-        let inlineById = Dictionary(uniqueKeysWithValues: inlineSurfaces.map { ($0.id, $0) })
+        let interactiveSurfaces = inlineSurfaces.filter { $0.mode == .interactive }
+        let inlineById = Dictionary(uniqueKeysWithValues: interactiveSurfaces.map { ($0.id, $0) })
 
         var byTaskId: [String: [BotSurface]] = [:]
-        for surface in inlineSurfaces {
+        for surface in interactiveSurfaces {
             if let taskId = surface.taskId {
                 byTaskId[taskId, default: []].append(surface)
             }
         }
 
+        var visibleTaskIds = Set<String>()
         var replyReferencedIds = Set<String>()
         for item in items {
+            visibleTaskIds.insert(item.entry.task.id)
             if case .reply(_, let reply, _, let postIndex) = item.entry, postIndex == nil {
                 for sid in reply.surfaceIds ?? [] {
                     replyReferencedIds.insert(sid)
@@ -346,12 +349,18 @@ public struct TranscriptSurfacePlacement: Equatable, Sendable {
         var afterItemIndex: [Int: [BotSurface]] = [:]
 
         for surface in inlineSurfaces {
-            // 绑定了 taskId 的卡片只随对应可见任务渲染；任务不在当前窗口时绝不泄露到末尾
-            guard surface.taskId == nil else { continue }
-            guard !replyReferencedIds.contains(surface.id) else { continue }
+            if surface.mode == .interactive {
+                // 绑定了 taskId 的 interactive 卡片只随对应可见任务渲染；任务不在当前窗口时绝不泄露到末尾
+                guard surface.taskId == nil else { continue }
+                guard !replyReferencedIds.contains(surface.id) else { continue }
+            } else if let taskId = surface.taskId {
+                // 绑定了 taskId 的 blocking 卡片仅当对应任务在当前可见窗口时按 createdAt 插入，防止更早分页/已裁剪任务的卡片泄露
+                guard visibleTaskIds.contains(taskId) else { continue }
+            }
 
-            // 存在未加载更早分页或重置分割线时，早于可见窗口起点的独立卡片不强行挂入
-            if let earliest = earliestVisibleDate,
+            // 存在未加载更早分页或重置分割线时，早于可见窗口起点的未绑定独立卡片不强行挂入
+            if surface.taskId == nil,
+               let earliest = earliestVisibleDate,
                (hasHiddenHistory || hasReset),
                surface.createdAt < earliest {
                 continue

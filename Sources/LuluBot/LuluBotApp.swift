@@ -24,7 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     /// 独立 .accessory 菜单栏 Helper 进程（纯 LSUIElement，确保全屏 Space 下菜单栏 100% 稳定显示与展开）
     private var menuBarHelperProcess: Process?
-    private var lastReportedMenuBarActive: Bool?
+    private var lastReportedMenuBarPayload: MenuBarIPC.StatePayload?
+    /// Helper 进程冷启动后补发首份状态的延迟时长（确保 Helper 已注册分布式通知监听）
+    private static let menuBarInitialSyncDelay: Duration = .milliseconds(400)
     private var chatPanel: FloatingPanel?
     /// 各 Bot 的独立聊天窗口（双击主窗口头像或从菜单栏点击 Bot 时打开，按 botId 复用）
     private var botPanels: [String: FloatingPanel] = [:]
@@ -72,11 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 焦点感知：用户正在前台查看该 Bot 窗口时抑制重复横幅通知
         appState.notifications.isBotConversationFocused = { [weak self] botId in
-            guard let self, NSApp.isActive else { return false }
-            if self.botPanels[botId]?.isKeyWindow == true { return true }
-            if self.chatPanel?.isKeyWindow == true && self.appState.selectedTarget?.id == botId { return true }
-            return false
+            self?.currentFocusedConversationId() == botId
         }
+        setupFocusTracking()
+        observeDockBadge()
+        observeSelectedTargetForFocus()
         // 点击系统通知：按设置打开独立窗口；设为主窗口时，该对话的独立窗口已打开则聚焦它，否则在主窗口直达该对话
         appState.notifications.onOpenBotFromNotification = { [weak self] botId in
             guard let self else { return }
@@ -291,7 +293,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusBarController = StatusBarController(
                 state: appState,
                 onOpenChat: { [weak self] in self?.toggleQuickEntry(forceShow: true) },
-                onOpenBotChat: { [weak self] bot in self?.openBotConversation(bot) },
+                onOpenConversation: { [weak self] id in
+                    guard let self, self.appState.target(for: id) != nil else { return }
+                    self.openWindow(for: id)
+                },
                 onOpenSettings: { [weak self] in self?.showSettings() },
                 onQuit: { [weak self] in self?.quitCompletely() }
             )
@@ -310,8 +315,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .openChat:
                     self.toggleQuickEntry(forceShow: true)
                 case .openBot(let id):
-                    if let bot = self.appState.bots.first(where: { $0.id == id }) {
-                        self.openBotConversation(bot)
+                    if self.appState.target(for: id) != nil {
+                        self.openWindow(for: id)
                     }
                 case .openSettings:
                     self.showSettings()
@@ -327,24 +332,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try? proc.run()
         menuBarHelperProcess = proc
         observeMenuBarHelperState()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.menuBarInitialSyncDelay)
+            guard let self else { return }
+            self.pushMenuBarState(self.appState.menuBarStatePayload())
+        }
     }
 
     private func observeMenuBarHelperState() {
         withObservationTracking {
-            let active = appState.activeTaskCount > 0
+            let payload = appState.menuBarStatePayload()
             let _ = appState.featureSettings.language
             let _ = appState.quickEntryHotKey
-            if lastReportedMenuBarActive != active {
-                lastReportedMenuBarActive = active
-                DistributedNotificationCenter.default().postNotificationName(
-                    Notification.Name(MenuBarIPC.stateNotificationName),
-                    object: MenuBarIPC.encodeState(hasActiveTasks: active),
-                    userInfo: nil,
-                    deliverImmediately: true
-                )
+            if lastReportedMenuBarPayload != payload {
+                lastReportedMenuBarPayload = payload
+                pushMenuBarState(payload)
             }
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeMenuBarHelperState() }
+        }
+    }
+
+    private func pushMenuBarState(_ payload: MenuBarIPC.StatePayload) {
+        guard let encoded = MenuBarIPC.encodeState(payload) else { return }
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name(MenuBarIPC.stateNotificationName),
+            object: encoded,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+    }
+
+    /// 计算当前真正位于前台聚焦窗口中的会话 ID（主窗口选中会话或独立 Bot/群聊窗口）
+    private func currentFocusedConversationId() -> String? {
+        guard NSApp.isActive else { return nil }
+        if let keyWindow = NSApp.keyWindow {
+            if let standaloneId = botPanels.first(where: { $0.value === keyWindow })?.key {
+                return standaloneId
+            }
+            if keyWindow === chatPanel {
+                return appState.selectedTarget?.id
+            }
+        }
+        return nil
+    }
+
+    private func syncFocusedConversation() {
+        let next = currentFocusedConversationId()
+        if appState.focusedConversationId != next {
+            appState.focusedConversationId = next
+        }
+    }
+
+    private func setupFocusTracking() {
+        let names: [Notification.Name] = [
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didResignActiveNotification,
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification,
+            NSWindow.willCloseNotification
+        ]
+        for name in names {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.syncFocusedConversation()
+                }
+            }
+        }
+    }
+
+    private func observeSelectedTargetForFocus() {
+        withObservationTracking {
+            _ = appState.selectedTarget?.id
+            syncFocusedConversation()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeSelectedTargetForFocus() }
+        }
+    }
+
+    /// 将总未读数实时同步到 macOS Dock 图标数字角标
+    private func observeDockBadge() {
+        withObservationTracking {
+            let total = appState.totalUnreadCount
+            NSApp.dockTile.badgeLabel = total > 0 ? "\(total)" : nil
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeDockBadge() }
         }
     }
 

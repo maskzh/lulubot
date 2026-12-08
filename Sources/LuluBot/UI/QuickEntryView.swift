@@ -623,9 +623,11 @@ private struct BotChatPanelContent: View {
                             Button(L("在主窗口中打开", "Open in Main Window"), systemImage: "macwindow") { onFocusInMainWindow(target) }
                         }
                         if let bot = target.bot {
-                            Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: "terminal") { state.openAttachInTerminal(for: bot) }
-                            if state.isRexInstalled {
-                                Button(L("在 Rex 中打开会话", "Open Session in Rex"), systemImage: "apple.terminal.on.rectangle") { state.openInRex(for: bot) }
+                            switch state.sessionTerminalEntry {
+                            case .rex:
+                                Button(L("在 Rex 中打开会话", "Open Session in Rex"), systemImage: SessionTerminalEntry.symbolName) { state.openInRex(for: bot) }
+                            case .terminal:
+                                Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: SessionTerminalEntry.symbolName) { state.openAttachInTerminal(for: bot) }
                             }
                         }
                     }

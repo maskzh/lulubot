@@ -11,10 +11,40 @@ public struct RexTab: Hashable, Sendable {
     }
 }
 
+/// 会话终端打开入口的呈现模式（Mac 与 iOS 共用决策结果）
+public enum SessionTerminalEntry: Equatable, Sendable {
+    /// 在 Rex 中打开会话
+    case rex
+    /// 在系统终端（Terminal）中打开会话
+    case terminal
+
+    /// 会话终端入口（Rex 与系统终端共用）的统一 SF Symbol 图标名
+    public static let symbolName = "terminal"
+
+    /// 目标运行平台（决定未安装 Rex 时是否降级到系统终端）
+    public enum Platform: Equatable, Sendable {
+        case macOS
+        case iOS
+    }
+
+    /// 按平台与 Rex 安装状态决定唯一显示的会话入口：
+    /// - 有 Rex：Mac 与 iOS 均仅显示 Rex 入口
+    /// - 无 Rex：Mac 显示系统终端入口，iOS 不显示（返回 nil）
+    public static func resolve(isRexInstalled: Bool, platform: Platform) -> SessionTerminalEntry? {
+        if isRexInstalled { return .rex }
+        switch platform {
+        case .macOS: return .terminal
+        case .iOS: return nil
+        }
+    }
+}
+
 /// 在 Rex 中打开 herdr 终端：先复用已有 session / tab，都不存在才新建
 public enum RexLauncher {
     /// Rex 的 bundle id，用于检测是否安装
     public static let bundleIdentifier = "com.superlogical.rex"
+    /// Rex 在标准应用目录中的 App 包名（供无 AppKit 的服务端探测安装状态）
+    public static let appBundleName = "Rex.app"
     /// Rex CLI 在 App 包内的相对路径（不在 PATH 中）
     static let cliRelativePath = "Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
     /// Rex session 名前缀
@@ -33,6 +63,33 @@ public enum RexLauncher {
         guard let path = appURL?.appendingPathComponent(cliRelativePath).path,
               fileManager.isExecutableFile(atPath: path) else { return nil }
         return path
+    }
+
+    /// 在给定应用目录中探测已安装且包含可执行 CLI 的 Rex.app（纯 Foundation，兼容 Linux 编译）
+    public static func detectInstalledAppURL(
+        searchDirectories: [URL],
+        fileManager: FileManager = .default
+    ) -> URL? {
+        for directory in searchDirectories {
+            let candidate = directory.appendingPathComponent(appBundleName, isDirectory: true)
+            if cliPath(appURL: candidate, fileManager: fileManager) != nil {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    /// 检测当前宿主机标准应用目录是否安装了可用 Rex（macOS 检查 `/Applications` 与 `~/Applications`，其余平台返回 false）
+    public static func isInstalledOnHost(fileManager: FileManager = .default) -> Bool {
+        #if os(macOS)
+        let directories = [
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true),
+        ]
+        return detectInstalledAppURL(searchDirectories: directories, fileManager: fileManager) != nil
+        #else
+        return false
+        #endif
     }
 
     public static func sessionLabel(botName: String) -> String {

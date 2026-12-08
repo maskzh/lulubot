@@ -67,6 +67,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var lastLoadEarlierCount: Int = 0
     private var lastTailThinkingStart: Date?
     private var lastSubagentSignature: [SubagentTerminalInfo] = []
+    private var lastTailShowsRex: Bool = false
     private var lastGroupBusyIds: [String] = []
     private var lastUserKey: String?
     private var lastPendingCount: Int = 0
@@ -276,24 +277,27 @@ final class ChatTranscriptCollectionController: UIViewController {
                 return
             }
             let subagents = mirror.subagents(for: bot)
+            let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
             cell.contentConfiguration = UIHostingConfiguration {
                 SubagentActivityPanel(
                     subagents: subagents,
                     agent: { [mirror] in mirror.agent(for: $0) },
                     onStop: { [session] in session.perform(.stopSubagent(name: $0.name)) }
                 ) { [session] subagent in
-                    Button {
-                        session.openInRex(bot, subagentName: subagent.name)
-                    } label: {
-                        Image(systemName: "apple.terminal.on.rectangle")
-                            .font(.subheadline)
-                            .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                            .contentShape(Circle())
+                    if showsRex {
+                        Button {
+                            session.openInRex(bot, subagentName: subagent.name)
+                        } label: {
+                            Image(systemName: SessionTerminalEntry.symbolName)
+                                .font(.subheadline)
+                                .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .hoverIconButton()
+                        .accessibilityLabel(L("用 Rex 打开", "Open in Rex"))
+                        .help(L("用 Rex 打开", "Open in Rex"))
                     }
-                    .buttonStyle(.plain)
-                    .hoverIconButton()
-                    .accessibilityLabel(L("用 Rex 打开", "Open in Rex"))
-                    .help(L("用 Rex 打开", "Open in Rex"))
                 }
                 .padding(.bottom, DS.Spacing.section)
                 .dynamicTypeSize(dynamicTypeSize)
@@ -381,6 +385,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             _ = mirror.groups
             _ = mirror.surfaces
             _ = mirror.subagentsByBot
+            _ = mirror.isRexInstalled
             if mirror.target(for: conversationId)?.group != nil {
                 _ = mirror.tasksByConversation[conversationId]
             }
@@ -452,6 +457,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         switch target {
         case .bot(let bot):
             let subagents = mirror.subagents(for: bot)
+            let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
             let pendingStart = model.pendingStartDate
             if pendingStart != nil {
                 nextItems.append(.tailThinking)
@@ -461,13 +467,14 @@ final class ChatTranscriptCollectionController: UIViewController {
             }
             if !subagents.isEmpty {
                 nextItems.append(.tailSubagents)
-                if forceReconfigureAll || lastSubagentSignature != subagents {
+                if forceReconfigureAll || lastSubagentSignature != subagents || lastTailShowsRex != showsRex {
                     itemsToReconfigure.append(.tailSubagents)
                 }
             }
             tailItemsChanged = (lastTailThinkingStart != pendingStart) || (lastSubagentSignature != subagents)
             lastTailThinkingStart = pendingStart
             lastSubagentSignature = subagents
+            lastTailShowsRex = showsRex
             lastGroupBusyIds = []
 
         case .group(let group):

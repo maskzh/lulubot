@@ -47,6 +47,20 @@ public struct UserMessageView: View, Equatable {
         self.onQuote = onQuote
     }
 
+    #if os(macOS)
+    /// 供布局测试直接以指定悬停态初始化，验证悬停操作栏几何位置
+    init(
+        prompt: String,
+        segments: [MessageSegment]?,
+        date: Date,
+        isInitiallyHovering: Bool,
+        onQuote: ((String) -> Void)? = nil
+    ) {
+        self.init(prompt: prompt, segments: segments, date: date, onQuote: onQuote)
+        _isHoveringRow = State(initialValue: isInitiallyHovering)
+    }
+    #endif
+
     /// 气泡圆角（与输入框胶囊同曲率）
     static let bubbleRadius: CGFloat = DS.Radius.bubble
     /// 折叠态底部柔和渐隐遮罩高度
@@ -55,6 +69,8 @@ public struct UserMessageView: View, Equatable {
     private static let collapseToggleTopSpacing: CGFloat = DS.Spacing.sm
     /// Mac 悬停操作栏距气泡底缘的对齐内边距（使单行 36pt 气泡时垂直居中，多行贴近底行）
     private static let hoverActionBottomInset: CGFloat = (DS.Control.capsuleHeight - DS.Control.replyActionSize) / 2
+    /// Mac 悬停操作栏固定槽位宽度（与气泡左间距相加严格等于 `DS.Bubble.userLeadingInset`）
+    private static let hoverActionSlotWidth: CGFloat = DS.Bubble.userLeadingInset - DS.Spacing.xs
 
     @State private var measuredContentHeight: CGFloat?
     #if os(macOS)
@@ -92,7 +108,7 @@ public struct UserMessageView: View, Equatable {
             let isCollapsed = isCollapsible && !isExpanded
             let displaySegments = isCollapsed ? collapsePlan.collapsedSegments : resolved
 
-            VStack(alignment: .leading, spacing: 0) {
+            let bubble = VStack(alignment: .leading, spacing: 0) {
                 SentMessageContentView(
                     segments: displaySegments,
                     chatFontSize: chatFontSize,
@@ -157,26 +173,32 @@ public struct UserMessageView: View, Equatable {
             .padding(.top, imSource == nil ? 0 : 5)
             .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
             .userBubbleContextMenu(text: resolved.plainText, onQuote: onQuote)
+
             #if os(macOS)
-            .overlay(alignment: .bottomLeading) {
-                if isHoveringRow {
-                    UserMessageHoverActionBar(
-                        text: resolved.plainText,
-                        onQuote: onQuote
-                    )
-                    .fixedSize()
-                    .padding(.bottom, Self.hoverActionBottomInset)
-                    .alignmentGuide(.leading) { $0[.trailing] + DS.Spacing.xs }
-                    .transition(.opacity)
+            HStack(alignment: .bottom, spacing: DS.Spacing.xs) {
+                ZStack(alignment: .bottomTrailing) {
+                    if isHoveringRow {
+                        UserMessageHoverActionBar(
+                            text: resolved.plainText,
+                            onQuote: onQuote
+                        )
+                        .fixedSize()
+                        .padding(.bottom, Self.hoverActionBottomInset)
+                        .transition(.opacity)
+                    }
                 }
+                .frame(width: Self.hoverActionSlotWidth, alignment: .bottomTrailing)
+                .animation(DS.Motion.hover, value: isHoveringRow)
+
+                bubble
             }
-            .animation(DS.Motion.hover, value: isHoveringRow)
-            #endif
-            .padding(.leading, DS.Bubble.userLeadingInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
-            #if os(macOS)
             .contentShape(Rectangle())
             .onHover { isHoveringRow = $0 }
+            #else
+            bubble
+                .padding(.leading, DS.Bubble.userLeadingInset)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             #endif
         }
     }
@@ -336,7 +358,7 @@ private struct SentMessageContentView: View {
                     if items.count == 1, case .text(_, let value) = items[0] {
                         textSegmentView(value)
                     } else {
-                        FlowLayout(horizontalSpacing: 5, verticalSpacing: DS.Spacing.sm) {
+                        FlowLayout(horizontalSpacing: DS.Spacing.sm, verticalSpacing: DS.Spacing.sm) {
                             ForEach(items) { item in
                                 switch item {
                                 case .token(let token):
@@ -387,7 +409,7 @@ private struct SentInlinePillView: View {
     }
 
     private var isInteractive: Bool {
-        rawURL != nil || quoteTarget != nil || (token.kind == .selection && previewableText != nil)
+        rawURL != nil || quoteTarget != nil || previewableText != nil
     }
 
     /// 渲染期只读预探测集合或内存缓存，绝不在 body 中调用 FileManager.fileExists
@@ -470,9 +492,10 @@ private struct SentInlinePillView: View {
                 .truncationMode(.middle)
         }
         .foregroundStyle(tint)
-        .frame(maxWidth: 216)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
+        .frame(maxWidth: DS.Control.inlinePillMaxWidth)
+        .padding(.horizontal, DS.Control.inlinePillHorizontalPadding)
+        .padding(.vertical, DS.Control.inlinePillVerticalPadding)
+        .frame(minHeight: DS.Control.inlinePillMinHeight)
         .background(tint.opacity(isHoveringPill && isInteractive ? 0.22 : 0.15), in: Capsule())
         .overlay {
             Capsule()

@@ -464,6 +464,85 @@ struct TranscriptTimelineTests {
         #expect(resetPlacement.afterItemIndex.isEmpty)
     }
 
+    @Test("A2UI 卡片排布：带 taskId 的 blocking 卡片在任务未回复与已回复两阶段均稳定锚定在 createdAt 原位，且不在可见窗口时不泄露")
+    func linkedBlockingSurfaceStaysAtCreatedAtAcrossTaskLifecycle() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var task = Self.makeTask(prompt: "实现已读未读", createdAt: base)
+        task.postReplies = [TaskReply(text: "先查一下现有设计", createdAt: base.addingTimeInterval(30))]
+        task.followUps = [
+            TaskFollowUp(
+                id: "fu-1",
+                prompt: "顺便也看下悬停按钮",
+                inboxDirPath: "/tmp/fu-1",
+                createdAt: base.addingTimeInterval(120)
+            )
+        ]
+
+        let blockingCard = BotSurface(
+            id: "surf-blocking-linked",
+            botId: "b1",
+            taskId: task.id,
+            mode: .blocking,
+            status: .resolved,
+            title: "确认交互细节",
+            components: [],
+            createdAt: base.addingTimeInterval(60),
+            updatedAt: base.addingTimeInterval(90)
+        )
+        let interactiveCard = BotSurface(
+            id: "surf-interactive-linked",
+            botId: "b1",
+            taskId: task.id,
+            mode: .interactive,
+            status: .active,
+            title: "最终数据卡片",
+            components: [],
+            createdAt: base.addingTimeInterval(170)
+        )
+
+        // 阶段 1：task.reply == nil（0=user 0s, 1=post 30s, 2=followUp 120s）
+        let pendingItems = TranscriptTimelineItem.build(for: [task])
+        let pendingPlacement = TranscriptSurfacePlacement.plan(
+            items: pendingItems,
+            surfaces: [blockingCard, interactiveCard]
+        )
+        #expect(pendingPlacement.leading.isEmpty)
+        #expect(pendingPlacement.afterItemIndex[1]?.map(\.id) == ["surf-blocking-linked"])
+        #expect(pendingPlacement.byTaskId[task.id]?.map(\.id) == ["surf-interactive-linked"])
+        #expect(pendingPlacement.inlineById["surf-blocking-linked"] == nil)
+
+        // 阶段 2：task.reply != nil 且历史 reply.surfaceIds 混入了 blocking 卡片 ID
+        // （0=user 0s, 1=post 30s, 2=followUp 120s, 3=reply 180s）
+        task.status = .completed
+        task.reply = TaskReply(
+            text: "已完成全部改动",
+            createdAt: base.addingTimeInterval(180),
+            surfaceIds: ["surf-blocking-linked", "surf-interactive-linked"]
+        )
+        let completedItems = TranscriptTimelineItem.build(for: [task])
+        let completedPlacement = TranscriptSurfacePlacement.plan(
+            items: completedItems,
+            surfaces: [blockingCard, interactiveCard]
+        )
+        #expect(completedPlacement.leading.isEmpty)
+        #expect(completedPlacement.afterItemIndex[1]?.map(\.id) == ["surf-blocking-linked"])
+        #expect(completedPlacement.afterItemIndex[3] == nil)
+        #expect(completedPlacement.byTaskId[task.id]?.map(\.id) == ["surf-interactive-linked"])
+        #expect(completedPlacement.inlineById["surf-blocking-linked"] == nil)
+        #expect(completedPlacement.inlineById["surf-interactive-linked"]?.id == "surf-interactive-linked")
+
+        // 阶段 3：关联任务不在当前可见窗口（分页隐藏或历史裁剪）时绝不泄露
+        let newerTask = Self.makeTask(prompt: "下一轮问题", createdAt: base.addingTimeInterval(300))
+        let newerItems = TranscriptTimelineItem.build(for: [newerTask])
+        let hiddenPlacement = TranscriptSurfacePlacement.plan(
+            items: newerItems,
+            surfaces: [blockingCard],
+            hasHiddenHistory: false
+        )
+        #expect(hiddenPlacement.leading.isEmpty)
+        #expect(hiddenPlacement.afterItemIndex.isEmpty)
+    }
+
     @Test("JumpHighlightTracker：触发、重复跳转同一目标递增版本号及超时自动复位")
     @MainActor
     func jumpHighlightTrackerFlashAndAutoClear() async throws {

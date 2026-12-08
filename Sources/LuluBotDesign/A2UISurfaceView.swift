@@ -211,13 +211,33 @@ public struct InlineA2UISurfaceCard: View {
         onDismiss: (() -> Void)? = nil,
         onAction: @escaping (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
     ) {
+        self.init(
+            surface: surface,
+            chrome: chrome,
+            initiallyExpanded: false,
+            onDismiss: onDismiss,
+            onAction: onAction
+        )
+    }
+
+    init(
+        surface: BotSurface,
+        chrome: Chrome = .inline,
+        initiallyExpanded: Bool,
+        onDismiss: (() -> Void)? = nil,
+        onAction: @escaping (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
+    ) {
         self.surface = surface
         self.chrome = chrome
         self.onDismiss = onDismiss
         self.onAction = onAction
+        _isExpanded = State(initialValue: initiallyExpanded)
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 仅控制可折叠卡片的手动展开态；可折叠卡片默认收起，点击标题区块切换
+    @State private var isExpanded: Bool
 
     /// Header 与分割线及正文区的纵向间距
     private static let sectionSpacing: CGFloat = DS.Spacing.lg
@@ -225,6 +245,10 @@ public struct InlineA2UISurfaceCard: View {
     private static let badgeFontSize: CGFloat = DS.FontSize.xs
     /// 状态角标图标字号
     private static let badgeIconSize: CGFloat = DS.FontSize.xs
+    /// 折叠/展开指示箭头字号
+    private static let chevronIconSize: CGFloat = DS.FontSize.xs
+    /// 折叠/展开指示箭头固定占位边长（旋转时保持水平布局稳定）
+    private static let chevronFrameSize: CGFloat = DS.FontSize.lg
     /// 右上角紧凑关闭按钮热区直径
     private static let dismissButtonSize: CGFloat = DS.Control.smallIconButtonSize
     /// 右上角关闭图标字号
@@ -237,12 +261,43 @@ public struct InlineA2UISurfaceCard: View {
         surface.status == .active && !surface.isAwaitingBot
     }
 
+    /// 已提交或已取消的内联卡片支持折叠（默认折叠为标题区块；浮层裸态与活跃可交互卡片不折叠）
+    static func isCollapsible(surface: BotSurface, chrome: Chrome) -> Bool {
+        chrome == .inline && (surface.status != .active || surface.isAwaitingBot)
+    }
+
+    private var isCollapsible: Bool {
+        Self.isCollapsible(surface: surface, chrome: chrome)
+    }
+
+    /// 当前是否处于折叠收起态
+    private var isCollapsed: Bool {
+        isCollapsible && !isExpanded
+    }
+
+    /// 是否展示分割线与正文内容
+    private var showsContent: Bool {
+        !isCollapsed
+    }
+
     private var showsDismissButton: Bool {
         surface.mode == .blocking && surface.status == .active && onDismiss != nil
     }
 
+    /// 标题文案：折叠态卡片无标题时兜底展示「交互卡片」，保证折叠头清晰可读
+    static func headerTitle(for surface: BotSurface, chrome: Chrome) -> String? {
+        if let title = surface.title, !title.isEmpty {
+            return title
+        }
+        return isCollapsible(surface: surface, chrome: chrome) ? L("交互卡片", "Interactive Card") : nil
+    }
+
+    private var displayTitle: String? {
+        Self.headerTitle(for: surface, chrome: chrome)
+    }
+
     private var hasHeader: Bool {
-        (surface.title?.isEmpty == false) || statusBadge != nil || showsDismissButton
+        displayTitle != nil || statusBadge != nil || showsDismissButton || isCollapsible
     }
 
     /// 是否按内容自适应宽度（Mac 内联卡片自适应，iOS 窄屏与底部浮层始终撑满可用宽度）
@@ -254,38 +309,62 @@ public struct InlineA2UISurfaceCard: View {
         #endif
     }
 
-    /// 扣除左右内边距后的内容最小宽度（撑满模式与容器同宽）
-    private var minContentWidth: CGFloat {
-        fitsContentWidth ? max(0, A2UIMetrics.inlineCardMinWidth - A2UIMetrics.inlineCardPaddingH * 2) : .infinity
+    /// 卡片最小宽度（撑满模式与容器同宽）
+    private var minCardWidth: CGFloat {
+        fitsContentWidth ? A2UIMetrics.inlineCardMinWidth : .infinity
     }
 
-    /// 扣除左右内边距后的内容最大宽度
-    private var maxContentWidth: CGFloat {
-        fitsContentWidth ? max(minContentWidth, A2UIMetrics.inlineCardMaxWidth - A2UIMetrics.inlineCardPaddingH * 2) : .infinity
+    /// 卡片最大宽度
+    private var maxCardWidth: CGFloat {
+        fitsContentWidth ? max(minCardWidth, A2UIMetrics.inlineCardMaxWidth) : .infinity
+    }
+
+    private var horizontalPadding: CGFloat {
+        chrome == .inline ? A2UIMetrics.inlineCardPaddingH : 0
+    }
+
+    private var verticalPadding: CGFloat {
+        chrome == .inline ? A2UIMetrics.inlineCardPaddingV : 0
     }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: A2UIMetrics.inlineCardCornerRadius, style: .continuous)
         InlineCardSectionLayout(
             hasHeader: hasHeader,
-            minWidth: minContentWidth,
-            maxWidth: maxContentWidth,
-            spacing: Self.sectionSpacing
+            minWidth: minCardWidth,
+            maxWidth: maxCardWidth
         ) {
             if hasHeader {
-                headerRow
-                Rectangle()
-                    .fill(headerDividerColor)
-                    .frame(height: 1)
+                headerSection
             }
-            A2UISurfaceView(
-                surface: surface,
-                isInteractive: isInteractive,
-                fitContentWidth: fitsContentWidth,
-                onAction: onAction
-            )
+            if showsContent {
+                if hasHeader {
+                    Rectangle()
+                        .fill(headerDividerColor)
+                        .frame(height: 1)
+                        .padding(.horizontal, horizontalPadding)
+                }
+                A2UISurfaceView(
+                    surface: surface,
+                    isInteractive: isInteractive,
+                    fitContentWidth: fitsContentWidth,
+                    onAction: onAction
+                )
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, hasHeader ? Self.sectionSpacing : verticalPadding)
+                .padding(.bottom, verticalPadding)
+            }
         }
         .modifier(InlineCardChrome(chrome: chrome, shape: shape, fill: cardSurfaceFill, border: cardBorderColor))
+        .animation(DS.Motion.resolve(DS.Motion.standard, reduceMotion: reduceMotion), value: isCollapsible)
+        .onChange(of: surface.id) { _, _ in
+            isExpanded = false
+        }
+        .onChange(of: isCollapsible) { _, collapsible in
+            if collapsible {
+                isExpanded = false
+            }
+        }
     }
 
     /// 干净轻盈的表面底色（与 SubagentActivityPanel 等原生面板统一，亮/暗双模式无灰晕）
@@ -302,13 +381,47 @@ public struct InlineA2UISurfaceCard: View {
         colorScheme == .dark ? Color.white.opacity(0.09) : A2UIMetrics.headerDividerColor
     }
 
+    @ViewBuilder
+    private var headerSection: some View {
+        let bottomPadding = showsContent ? Self.sectionSpacing : verticalPadding
+        if isCollapsible {
+            let cornerRadius = A2UIMetrics.inlineCardCornerRadius
+            let hoverShape = UnevenRoundedRectangle(
+                topLeadingRadius: cornerRadius,
+                bottomLeadingRadius: showsContent ? 0 : cornerRadius,
+                bottomTrailingRadius: showsContent ? 0 : cornerRadius,
+                topTrailingRadius: cornerRadius,
+                style: .continuous
+            )
+            Button {
+                withAnimation(DS.Motion.resolve(DS.Motion.standard, reduceMotion: reduceMotion)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                headerRow
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.top, verticalPadding)
+                    .padding(.bottom, bottomPadding)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .hoverRow(in: hoverShape, isSelected: false)
+            .accessibilityHint(isExpanded ? L("收起卡片内容", "Collapse card details") : L("展开卡片内容", "Expand card details"))
+        } else {
+            headerRow
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, verticalPadding)
+                .padding(.bottom, bottomPadding)
+        }
+    }
+
     private var headerRow: some View {
         HStack(alignment: .center, spacing: DS.Spacing.sm) {
-            if let title = surface.title, !title.isEmpty {
+            if let title = displayTitle {
                 Text(title)
                     .font(.system(size: A2UIMetrics.headerTitleSize, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .lineLimit(isCollapsed ? 1 : 2)
             }
             Spacer(minLength: DS.Spacing.md)
             if let badge = statusBadge {
@@ -320,6 +433,7 @@ public struct InlineA2UISurfaceCard: View {
                     Text(badge.label)
                         .font(.system(size: Self.badgeFontSize, weight: .medium))
                 }
+                .fixedSize()
                 .foregroundStyle(badge.color)
                 .padding(.horizontal, DS.Spacing.md)
                 .padding(.vertical, DS.Spacing.xxs)
@@ -338,6 +452,15 @@ public struct InlineA2UISurfaceCard: View {
                 .hoverIconButton()
                 .help(L("不回答", "Dismiss"))
                 .accessibilityLabel(L("不回答", "Dismiss"))
+            }
+            if isCollapsible {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: Self.chevronIconSize, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: Self.chevronFrameSize, height: Self.chevronFrameSize)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .animation(DS.Motion.resolve(DS.Motion.quick, reduceMotion: reduceMotion), value: isExpanded)
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -389,7 +512,6 @@ private struct InlineCardSectionLayout: Layout {
     let hasHeader: Bool
     let minWidth: CGFloat
     let maxWidth: CGFloat
-    let spacing: CGFloat
 
     struct Cache {
         var proposalWidth: CGFloat?
@@ -438,7 +560,7 @@ private struct InlineCardSectionLayout: Layout {
             let headerSize = header.sizeThatFits(finalProposal)
             let dividerSize = divider.sizeThatFits(finalProposal)
             let contentSize = content.sizeThatFits(finalProposal)
-            let totalHeight = headerSize.height + spacing + dividerSize.height + spacing + contentSize.height
+            let totalHeight = headerSize.height + dividerSize.height + contentSize.height
             let total = CGSize(width: fittedWidth, height: totalHeight)
             cache = Cache(
                 proposalWidth: proposal.width,
@@ -480,14 +602,11 @@ private struct InlineCardSectionLayout: Layout {
             let size = canReuseCache ? cache.itemSizes[index] : subview.sizeThatFits(itemProposal)
             subview.place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: size.height))
             y += size.height
-            if index < subviews.count - 1 {
-                y += spacing
-            }
         }
     }
 }
 
-/// 按外观给卡片加内边距、底色与描边（bare 由外层玻璃浮层负责）
+/// 按外观给卡片加底色、裁切与描边（bare 由外层玻璃浮层负责）
 private struct InlineCardChrome: ViewModifier {
     let chrome: InlineA2UISurfaceCard.Chrome
     let shape: RoundedRectangle
@@ -498,9 +617,8 @@ private struct InlineCardChrome: ViewModifier {
         switch chrome {
         case .inline:
             content
-                .padding(.horizontal, A2UIMetrics.inlineCardPaddingH)
-                .padding(.vertical, A2UIMetrics.inlineCardPaddingV)
                 .background(fill, in: shape)
+                .clipShape(shape)
                 .hairlineBorder(cornerRadius: A2UIMetrics.inlineCardCornerRadius, color: border)
         case .bare:
             content

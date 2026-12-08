@@ -44,9 +44,11 @@ struct QuickCommandMenuPopover: View {
         var items: [Entry] = [isStandalone ? .focusInMain : .openStandalone]
         switch target {
         case .bot(let targetBot):
-            items.append(.openTerminal(targetBot))
-            if state.isRexInstalled {
+            switch state.sessionTerminalEntry {
+            case .rex:
                 items.append(.openInRex(targetBot))
+            case .terminal:
+                items.append(.openTerminal(targetBot))
             }
             items.append(.resetContext(targetBot))
         case .group(let group):
@@ -107,10 +109,10 @@ struct QuickCommandMenuPopover: View {
             actionRow(symbol: "macwindow", title: L("在主窗口中打开", "Open in Main Window"), shortcut: "⌥⌘O", primary: primaryStyle, secondary: secondaryStyle)
 
         case .openTerminal:
-            actionRow(symbol: "terminal", title: L("在终端中打开会话", "Open in Terminal"), shortcut: "⌥⌘T", primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: SessionTerminalEntry.symbolName, title: L("在终端中打开会话", "Open in Terminal"), shortcut: "⌥⌘T", primary: primaryStyle, secondary: secondaryStyle)
 
         case .openInRex:
-            actionRow(symbol: "apple.terminal.on.rectangle", title: L("在 Rex 中打开会话", "Open in Rex"), shortcut: "⌥⌘R", primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: SessionTerminalEntry.symbolName, title: L("在 Rex 中打开会话", "Open in Rex"), shortcut: "⌥⌘R", primary: primaryStyle, secondary: secondaryStyle)
 
         case .resetContext:
             actionRow(symbol: "plus.bubble", title: L("开启新话题", "New Topic"), shortcut: "⌥⌘N", primary: primaryStyle, secondary: secondaryStyle)

@@ -1,10 +1,26 @@
 import AppKit
 import LuluBotCore
+import LuluBotDesign
 
 // MARK: - 在 Rex 中打开会话（任一步失败回退到终端）
 
 extension AppState {
     var isRexInstalled: Bool { rexAppURL != nil }
+
+    /// 当前 Mac 唯一显示的会话终端入口（有 Rex 仅显示 Rex，无 Rex 显示系统终端）
+    var sessionTerminalEntry: SessionTerminalEntry {
+        session.mirror.sessionTerminalEntry(platform: .macOS, localRexInstalled: isRexInstalled) ?? .terminal
+    }
+
+    /// 为指定 Bot 构造统一的阻塞提示终端接管动作
+    func sessionTerminalAction(for bot: Bot) -> SessionTerminalAction {
+        switch sessionTerminalEntry {
+        case .rex:
+            return SessionTerminalAction(entry: .rex) { [weak self] in self?.openInRex(for: bot) }
+        case .terminal:
+            return SessionTerminalAction(entry: .terminal) { [weak self] in self?.openAttachInTerminal(for: bot) }
+        }
+    }
 
     /// 远程时无法 attach，提示并返回 false
     func ensureLocalSession() -> Bool {
@@ -29,6 +45,15 @@ extension AppState {
         }
         openInRex(owner: owner, terminalName: subagent.name) { [weak self] in
             self?.openSubagentInTerminal(subagent)
+        }
+    }
+
+    /// 定时任务后台会话（`-sched`）在 Rex 中打开，失败自动回退到系统终端
+    func openScheduleSessionInRex(for bot: Bot) {
+        guard ensureLocalSession() else { return }
+        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName)
+        openInRex(owner: bot, terminalName: sessionName) { [weak self] in
+            self?.openScheduleSessionInTerminal(for: bot)
         }
     }
 

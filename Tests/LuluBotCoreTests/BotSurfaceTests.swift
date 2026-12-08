@@ -219,6 +219,54 @@ struct BotSurfaceTests {
         #expect(saved.status == .dismissed)
     }
 
+    @Test("render_card blocking 模式轮询被取消时自动标记 dismissed，且 setReply 不收录 blocking 卡片")
+    func renderCardBlockingCancellationAndSetReplyFiltering() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
+        let task = try store.writeInboxBundle(for: bot, prompt: "检查配置", context: ContextEnvelope())
+        let collab = BotCollaboration(dispatcher: dispatcher, caller: bot)
+
+        let blockingTask = Task {
+            try await collab.renderCard(
+                surfaceId: "surf-blocking-cancel",
+                taskId: task.id,
+                title: "确认继续",
+                mode: .blocking,
+                components: validComponents(),
+                pollInterval: .milliseconds(20),
+                timeout: .seconds(10)
+            )
+        }
+        // 等待卡片落盘后取消轮询任务
+        var persisted = false
+        for _ in 0..<50 {
+            if store.surface(id: "surf-blocking-cancel")?.status == .active {
+                persisted = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(persisted)
+        blockingTask.cancel()
+        _ = await blockingTask.result
+        #expect(store.surface(id: "surf-blocking-cancel")?.status == .dismissed)
+
+        // 再挂一张同任务的 interactive 卡片，setReply 仅收录 interactive 卡片 ID
+        _ = try await collab.renderCard(
+            surfaceId: "surf-interactive-keep",
+            taskId: task.id,
+            title: "结果摘要",
+            mode: .interactive,
+            components: validComponents()
+        )
+        _ = try store.setReply(toTask: task.id, text: "已完成")
+        let updatedTask = try #require(store.loadTasks().first { $0.id == task.id })
+        #expect(updatedTask.reply?.surfaceIds == ["surf-interactive-keep"])
+    }
+
     @Test("TaskReply 兼容旧 tasks.json（不含 surfaceIds 字段）并支持含 surfaceIds 的编解码")
     func taskReplySurfaceIdsCompatibility() throws {
         let decoder = JSONDecoder()

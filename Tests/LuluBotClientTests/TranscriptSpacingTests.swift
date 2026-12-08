@@ -166,6 +166,18 @@ struct TranscriptPlaceholderRowTests {
 @MainActor
 @Suite("会话内容提前预编译")
 struct ConversationPrewarmTests {
+    /// 后台预编译完成等待上限（避免全量并发测试占满主线程时固定 sleep 偶发超时）
+    private static let prewarmWaitLimit: Duration = .seconds(2)
+    /// 轮询间隔
+    private static let prewarmPollInterval: Duration = .milliseconds(20)
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + Self.prewarmWaitLimit
+        while !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: Self.prewarmPollInterval)
+        }
+    }
+
     @Test("预热后第一次进入拿到的就是已在后台预编译的同一个模型，回复已是正式块行")
     func prewarmPreparesBeforeFirstOpen() async throws {
         let mirror = EngineMirror()
@@ -177,7 +189,9 @@ struct ConversationPrewarmTests {
         mirror.apply(.tasks([task]))
         let models = ConversationModels(mirror: mirror, chatFontSize: .medium, showsReplyActions: false)
         models.prewarm(["a"])
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitUntil {
+            models.model(for: "a").displayRows.filter { $0.kind.replyId != nil }.count == 2
+        }
         let rows = models.model(for: "a").displayRows.filter { $0.kind.replyId != nil }
         #expect(rows.count == 2)
         #expect(rows.allSatisfy { if case .replyBlock = $0.kind { true } else { false } })
@@ -195,7 +209,11 @@ struct ConversationPrewarmTests {
         task.reply = TaskReply(text: "自动预热 \(UUID().uuidString)\n\n第二段", createdAt: Date(timeIntervalSince1970: 2))
         mirror.apply(.tasks([task]))
         models.apply(.tasks([task]))
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitUntil {
+            models.model(for: "b").displayRows.filter {
+                if case .replyBlock = $0.kind { true } else { false }
+            }.count == 2
+        }
         let blockRows = models.model(for: "b").displayRows.filter {
             if case .replyBlock = $0.kind { true } else { false }
         }

@@ -89,6 +89,19 @@ public final class EngineSession {
         }
     }
 
+    /// 将指定会话标为已读（Mac 与 iOS 共用）：先乐观更新本地镜像再同步给 server
+    public func markRead(conversationId: String, at date: Date? = nil) {
+        let targetDate = date ?? mirror.latestUnreadEventDate(for: conversationId) ?? Date()
+        guard mirror.markReadLocally(conversationId: conversationId, at: targetDate) else { return }
+        perform(.markRead(conversationId: conversationId, at: targetDate))
+    }
+
+    /// 将指定会话手动标为未读（Mac 与 iOS 共用）：先乐观回退本地镜像再同步给 server
+    public func markUnread(conversationId: String) {
+        guard mirror.markUnreadLocally(conversationId: conversationId) else { return }
+        perform(.markUnread(conversationId: conversationId))
+    }
+
     /// 新建 Bot（`.createBot` / `.createLead`），成功时返回它，失败时提示
     public func createBot(_ request: EngineRequest) async -> Bot? {
         do {

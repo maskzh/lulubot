@@ -37,8 +37,18 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var jumpButtonHost: UIHostingController<AnyView>!
 
     private var isObservingTarget = false
+    private var isObservingReadState = false
     private var hasTriggeredDebugDetail = false
     private var lastTargetExisted = true
+    /// 上一次构建右上角菜单时的 Rex 入口显示状态（避免重复重建，同时响应 Rex 状态变化）
+    private var lastMenuShowsRex: Bool?
+    /// 当前是否处于导航栈后台预挂载预热阶段（预热绝不可触发自动已读）
+    private var isPrewarming = false
+    /// 当前页面是否正处于屏幕可见状态（viewDidAppear 至 viewWillDisappear 之间）
+    private var isVisibleOnScreen = false
+    /// 前台激活态（避免切到后台或控制中心时误消未读）
+    private var isAppActive = UIApplication.shared.applicationState == .active
+    private var appLifecycleObservers: [NSObjectProtocol] = []
 
     private var mirror: EngineMirror { session.mirror }
     private var drafts: ComposerDrafts { session.drafts }
@@ -78,14 +88,27 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         setupJumpButton()
         syncTargetAvailability()
         startObservingTarget()
+        setupAppLifecycleObservers()
+        startObservingReadState()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if !isPrewarming {
+            isVisibleOnScreen = true
+            isAppActive = UIApplication.shared.applicationState == .active
+            syncReadState()
+        }
         if Self.debugShowsDetail, !hasTriggeredDebugDetail {
             hasTriggeredDebugDetail = true
             onOpenDetail()
         }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        isVisibleOnScreen = false
+        syncReadState()
     }
 
     override func viewDidLayoutSubviews() {
@@ -101,6 +124,11 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     /// 供 `ConversationNavigationHost` 在空闲预热与正式推入切换时通知列表状态
     func setPrewarming(_ prewarming: Bool) {
+        isPrewarming = prewarming
+        if prewarming {
+            isVisibleOnScreen = false
+            syncReadState()
+        }
         transcriptController.markPrewarming(prewarming)
     }
 
@@ -189,6 +217,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         jumpButtonHost.safeAreaRegions = []
         jumpButtonHost.view.backgroundColor = .clear
         jumpButtonHost.view.translatesAutoresizingMaskIntoConstraints = false
+        jumpButtonHost.view.isUserInteractionEnabled = transcriptController.scrollAwayState.isAway
 
         addChild(jumpButtonHost)
         view.addSubview(jumpButtonHost.view)
@@ -226,11 +255,83 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     private func makeJumpButtonRootView() -> AnyView {
         AnyView(
-            ChatJumpToBottomHostView(scrollAway: transcriptController.scrollAwayState) { [weak self] in
-                self?.transcriptController.scrollToBottomFromUserButton()
+            ChatJumpToBottomHostView(
+                mirror: mirror,
+                conversationId: conversationId,
+                scrollAway: transcriptController.scrollAwayState
+            ) { [weak self] in
+                guard let self else { return }
+                self.transcriptController.scrollToBottomFromUserButton()
+                if self.mirror.unreadCount(for: self.conversationId) > 0 {
+                    self.session.markRead(conversationId: self.conversationId)
+                }
             }
             .dynamicTypeSize(dynamicTypeSize)
         )
+    }
+
+    // MARK: - 已读状态协同
+
+    private var isConversationFocusedForRead: Bool {
+        !isPrewarming && isVisibleOnScreen && isAppActive
+    }
+
+    private func setupAppLifecycleObservers() {
+        let center = NotificationCenter.default
+        let activeObserver = center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isAppActive = true
+                self?.syncReadState()
+            }
+        }
+        let resignObserver = center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isAppActive = false
+                self?.syncReadState()
+            }
+        }
+        appLifecycleObservers = [activeObserver, resignObserver]
+    }
+
+    private func startObservingReadState() {
+        guard !isObservingReadState else { return }
+        isObservingReadState = true
+        observeReadStateChange()
+    }
+
+    private func observeReadStateChange() {
+        guard isObservingReadState else { return }
+        withObservationTracking {
+            _ = transcriptController.scrollAwayState.isAway
+            _ = mirror.unreadCount(for: conversationId)
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isObservingReadState else { return }
+                self.syncReadState()
+                self.observeReadStateChange()
+            }
+        }
+    }
+
+    private func syncReadState() {
+        let focused = isConversationFocusedForRead
+        let isAway = transcriptController.scrollAwayState.isAway
+        let unreadCount = mirror.unreadCount(for: conversationId)
+        if jumpButtonHost != nil, jumpButtonHost.view.isUserInteractionEnabled != isAway {
+            jumpButtonHost.view.isUserInteractionEnabled = isAway
+        }
+
+        if focused && !isAway && unreadCount > 0 {
+            session.markRead(conversationId: conversationId)
+        }
     }
 
     // MARK: - 会话存在性与菜单同步
@@ -246,6 +347,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         withObservationTracking {
             _ = mirror.bots
             _ = mirror.groups
+            _ = mirror.isRexInstalled
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.isObservingTarget else { return }
@@ -276,25 +378,29 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func refreshTrailingMenu() {
         guard mirror.target(for: conversationId)?.bot != nil else {
             navigationItem.rightBarButtonItem = nil
+            lastMenuShowsRex = nil
             return
         }
-        guard navigationItem.rightBarButtonItem == nil else { return }
-        let actions: [UIAction] = [
-            UIAction(
+        let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
+        guard navigationItem.rightBarButtonItem == nil || lastMenuShowsRex != showsRex else { return }
+        lastMenuShowsRex = showsRex
+        var actions: [UIAction] = []
+        if showsRex {
+            actions.append(UIAction(
                 title: L("用 Rex 打开", "Open in Rex"),
-                image: UIImage(systemName: "apple.terminal.on.rectangle")
+                image: UIImage(systemName: SessionTerminalEntry.symbolName)
             ) { [weak self] _ in
                 guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
                 self.session.openInRex(current)
-            },
-            UIAction(
-                title: L("开启新话题", "New Topic"),
-                image: UIImage(systemName: "plus.bubble")
-            ) { [weak self] _ in
-                guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
-                self.session.perform(.resetBotContext(current))
-            },
-        ]
+            })
+        }
+        actions.append(UIAction(
+            title: L("开启新话题", "New Topic"),
+            image: UIImage(systemName: "plus.bubble")
+        ) { [weak self] _ in
+            guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
+            self.session.perform(.resetBotContext(current))
+        })
         let item = UIBarButtonItem(
             image: UIImage(systemName: "ellipsis"),
             menu: UIMenu(children: actions)
@@ -413,5 +519,9 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     isolated deinit {
         isObservingTarget = false
+        isObservingReadState = false
+        for observer in appLifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 }

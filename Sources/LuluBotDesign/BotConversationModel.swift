@@ -97,7 +97,12 @@ public final class BotConversationModel {
     public func update(surfaces nextSurfaces: [BotSurface]) {
         guard surfaces != nextSurfaces else { return }
         surfaces = nextSurfaces
-        displayRows = TranscriptRowBuilder.rows(preparedItems, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0, showsReplyActions: showsReplyActions)
+        displayRows = TranscriptRowBuilder.rows(
+            preparedItems,
+            surfaces: surfaces,
+            hasHiddenHistory: hiddenCount > 0,
+            showsReplyActions: showsReplyActions
+        )
     }
 
     /// 展开更早一页历史消息
@@ -293,7 +298,12 @@ public final class BotConversationModel {
         if preparedItems != immediateItems {
             preparedItems = immediateItems
             quoteSources = TranscriptRowBuilder.quoteSources(immediateItems)
-            displayRows = TranscriptRowBuilder.rows(immediateItems, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0, showsReplyActions: showsReplyActions)
+            displayRows = TranscriptRowBuilder.rows(
+                immediateItems,
+                surfaces: surfaces,
+                hasHiddenHistory: hiddenCount > 0,
+                showsReplyActions: showsReplyActions
+            )
         }
 
         publishArrivedReplyIfReady(pendingItemIds: Set(pendingJobs.map(\.itemId)))
@@ -413,7 +423,12 @@ public final class BotConversationModel {
         if changed {
             preparedItems = updated
             quoteSources = TranscriptRowBuilder.quoteSources(updated)
-            displayRows = TranscriptRowBuilder.rows(updated, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0, showsReplyActions: showsReplyActions)
+            displayRows = TranscriptRowBuilder.rows(
+                updated,
+                surfaces: surfaces,
+                hasHiddenHistory: hiddenCount > 0,
+                showsReplyActions: showsReplyActions
+            )
         }
         publishArrivedReplyIfReady(pendingItemIds: [])
     }

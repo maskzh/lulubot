@@ -131,6 +131,11 @@ let package = Package(
             dependencies: ["LuluBotCore", "LuluBotKit", "LuluBotServer"],
             path: "Sources/LuluBotServerMain"
         ),
+        .target(
+            name: "LuluBotMenuBarKit",
+            dependencies: ["LuluBotCore"],
+            path: "Sources/LuluBotMenuBarKit"
+        ),
         .executableTarget(
             name: "LuluBot",
             dependencies: [
@@ -139,6 +144,7 @@ let package = Package(
                 "LuluBotKit",
                 "LuluBotClient",
                 "LuluBotDesign",
+                "LuluBotMenuBarKit",
                 .product(name: "A2UISwiftUI", package: "a2ui"),
                 .product(name: "BasicCatalogSwiftUI", package: "a2ui")
             ],
@@ -156,7 +162,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "LuluBotMenuBar",
-            dependencies: ["LuluBotCore"],
+            dependencies: ["LuluBotCore", "LuluBotMenuBarKit"],
             path: "Sources/LuluBotMenuBar"
         ),
         .testTarget(
@@ -171,7 +177,13 @@ let package = Package(
         ),
         .testTarget(
             name: "LuluBotClientTests",
-            dependencies: ["LuluBotClient", "LuluBotKit", "LuluBotCore", "LuluBotDesign"],
+            dependencies: [
+                "LuluBotClient",
+                "LuluBotKit",
+                "LuluBotCore",
+                "LuluBotDesign",
+                .target(name: "LuluBotMenuBarKit", condition: .when(platforms: [.macOS]))
+            ],
             path: "Tests/LuluBotClientTests"
         ),
         .testTarget(

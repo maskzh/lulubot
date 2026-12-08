@@ -38,6 +38,23 @@ struct RexLauncherTests {
         try FileManager.default.createDirectory(at: cli.deletingLastPathComponent(), withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: cli.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
         #expect(RexLauncher.cliPath(appURL: app) == cli.path)
+
+        let appsDir = app.deletingLastPathComponent()
+        let emptyDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lulubot-rex-empty-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: emptyDir) }
+        #expect(RexLauncher.detectInstalledAppURL(searchDirectories: [emptyDir]) == nil)
+        #expect(RexLauncher.detectInstalledAppURL(searchDirectories: [emptyDir, appsDir]) == app)
+    }
+
+    @Test("双端入口决策与统一图标常量：有 Rex 仅显示 Rex，无 Rex 时 Mac 显示终端、iOS 隐藏")
+    func resolvesSessionTerminalEntryAndSharedIcon() {
+        #expect(SessionTerminalEntry.symbolName == "terminal")
+        #expect(SessionTerminalEntry.resolve(isRexInstalled: true, platform: .macOS) == .rex)
+        #expect(SessionTerminalEntry.resolve(isRexInstalled: true, platform: .iOS) == .rex)
+        #expect(SessionTerminalEntry.resolve(isRexInstalled: false, platform: .macOS) == .terminal)
+        #expect(SessionTerminalEntry.resolve(isRexInstalled: false, platform: .iOS) == nil)
     }
 
     @Test("session 名带 Lulu Bot 前缀，命令参数直接运行 attach（不经 shell）")

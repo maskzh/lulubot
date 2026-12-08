@@ -35,11 +35,19 @@ public final class EngineMirror {
     public private(set) var imStatuses: [IMChannelKey: IMConnectionState] = [:]
     public private(set) var featureSettings = FeatureSettings()
     public private(set) var sharedSkills: [String] = []
+    /// 各会话已读游标（旧版 server 未上报时为 nil）
+    public private(set) var readCursors: [String: Date]?
+    /// server 所在机器是否已安装 Rex（旧版 server 未上报时为 nil）
+    public private(set) var isRexInstalled: Bool?
 
     /// 已拿到当前 server 的首份快照
     public internal(set) var hasLoadedSnapshot = false
     /// 按会话（单聊为 Bot id，群聊为群 id）索引的最近任务，旧的在前
     public private(set) var tasksByConversation: [String: [DispatchTask]] = [:]
+    /// 按会话索引的未读消息数（仅在值真正变化时写入，避免无关刷新触发侧栏/列表重绘）
+    public private(set) var unreadCountByConversation: [String: Int] = [:]
+    /// 所有会话的未读总数（供 MenuBar 与 Dock / App 角标订阅）
+    public private(set) var totalUnreadCount: Int = 0
     /// 按 Bot ID 索引的最早进行中任务创建时间（覆盖单聊与群聊成员任务；仅在值变化时更新，避免 `status(of:)` 订阅全局 `tasks`）
     public private(set) var earliestPendingByBot: [String: Date] = [:]
     /// 工具文案最短展示时长到期时递增，驱动思考态刷新回「思考中」
@@ -60,7 +68,9 @@ public final class EngineMirror {
             sessionTitles: sessionTitles, botActivities: botActivities,
             subagentsByBot: subagentsByBot, scheduleSessionStatuses: scheduleSessionStatuses,
             imStatuses: imStatuses, featureSettings: featureSettings, sharedSkills: sharedSkills,
-            installedAgentIds: installedAgentIds.map { $0.sorted() }
+            installedAgentIds: installedAgentIds.map { $0.sorted() },
+            readCursors: readCursors,
+            isRexInstalled: isRexInstalled
         )
     }
 
@@ -71,6 +81,7 @@ public final class EngineMirror {
         case .bots(let next):
             guard bots != next else { return false }
             bots = next
+            recomputeUnreadCounts()
         case .agents(let next):
             guard agents != next else { return false }
             agents = next
@@ -80,6 +91,7 @@ public final class EngineMirror {
         case .groups(let next):
             guard groups != next else { return false }
             groups = next
+            recomputeUnreadCounts()
         case .railOrder(let next):
             guard railOrder != next else { return false }
             railOrder = next
@@ -88,18 +100,21 @@ public final class EngineMirror {
             tasks = next
             tasksByConversation = Self.index(next)
             updateEarliestPendingByBot(from: next)
+            recomputeUnreadCounts()
         case .tasksChanged(let delta):
             let next = delta.applied(to: tasks)
             guard tasks != next else { return false }
             tasks = next
             tasksByConversation = Self.index(next)
             updateEarliestPendingByBot(from: next)
+            recomputeUnreadCounts()
         case .taskSteps(let updated):
             guard tasks.mergeSteps(from: updated) else { return false }
             tasksByConversation[updated.conversationId]?.mergeSteps(from: updated)
         case .surfaces(let next):
             guard surfaces != next else { return false }
             surfaces = next
+            recomputeUnreadCounts()
         case .schedules(let next):
             guard schedules != next else { return false }
             schedules = next
@@ -128,6 +143,13 @@ public final class EngineMirror {
         case .sharedSkills(let next):
             guard sharedSkills != next else { return false }
             sharedSkills = next
+        case .readCursors(let next):
+            guard readCursors != next else { return false }
+            readCursors = next
+            recomputeUnreadCounts()
+        case .rexInstalled(let next):
+            guard isRexInstalled != next else { return false }
+            isRexInstalled = next
         case .notify, .clearNotifications, .toast:
             return false
         }
@@ -176,6 +198,19 @@ public final class EngineMirror {
         let usedIds = Set(bots.map(\.agentId))
         let used = agents.filter { usedIds.contains($0.id) }
         return used.isEmpty ? agents : used
+    }
+
+    /// 按运行平台与 Rex 安装状态决定应展示的会话终端入口：
+    /// - Mac 可传入本机探测结果 `localRexInstalled`，缺省取 server 同步值
+    /// - iOS 仅依据 server 同步值，无 Rex 时返回 nil
+    public func sessionTerminalEntry(
+        platform: SessionTerminalEntry.Platform,
+        localRexInstalled: Bool? = nil
+    ) -> SessionTerminalEntry? {
+        SessionTerminalEntry.resolve(
+            isRexInstalled: localRexInstalled ?? (isRexInstalled == true),
+            platform: platform
+        )
     }
 
     public func subagents(for bot: Bot) -> [SubagentTerminalInfo] {
@@ -248,6 +283,94 @@ public final class EngineMirror {
         }
     }
 
+    /// 重算各会话的未读消息数与总数；值未变时不写入，维持细粒度 Observation 隔离
+    private func recomputeUnreadCounts() {
+        guard let cursors = readCursors else {
+            if !unreadCountByConversation.isEmpty { unreadCountByConversation = [:] }
+            if totalUnreadCount != 0 { totalUnreadCount = 0 }
+            return
+        }
+        var nextByConversation: [String: Int] = [:]
+        var total = 0
+        for id in railIds {
+            guard let cursor = cursors[id] else { continue }
+            let count = UnreadCalculator.unreadCount(
+                for: id,
+                tasks: tasks(for: id),
+                surfaces: surfaces(for: id),
+                readCursor: cursor
+            )
+            if count > 0 {
+                nextByConversation[id] = count
+                total += count
+            }
+        }
+        if unreadCountByConversation != nextByConversation {
+            unreadCountByConversation = nextByConversation
+        }
+        if totalUnreadCount != total {
+            totalUnreadCount = total
+        }
+    }
+
+    // MARK: - 已读 / 未读查询与乐观更新
+
+    /// 指定会话当前的未读条数
+    public func unreadCount(for conversationId: String) -> Int {
+        unreadCountByConversation[conversationId] ?? 0
+    }
+
+    /// 指定会话当前的已读游标
+    public func readCursor(for conversationId: String) -> Date? {
+        readCursors?[conversationId]
+    }
+
+    /// 指定会话是否存在可计未读的历史事件（用于控制菜单是否展示「标为未读」）
+    public func canMarkUnread(_ conversationId: String) -> Bool {
+        guard unreadCount(for: conversationId) == 0 else { return false }
+        return UnreadCalculator.latestEventDate(
+            for: conversationId,
+            tasks: tasks(for: conversationId),
+            surfaces: surfaces(for: conversationId)
+        ) != nil
+    }
+
+    /// 指定会话当前未读事件中最新一条的时间戳
+    public func latestUnreadEventDate(for conversationId: String) -> Date? {
+        UnreadCalculator.latestUnreadEventDate(
+            for: conversationId,
+            tasks: tasks(for: conversationId),
+            surfaces: surfaces(for: conversationId),
+            readCursor: readCursor(for: conversationId)
+        )
+    }
+
+    /// 乐观推进本地已读游标（单调前进，返回是否发生变化）
+    @discardableResult
+    public func markReadLocally(conversationId: String, at date: Date) -> Bool {
+        var next = readCursors ?? [:]
+        if let current = next[conversationId], date <= current { return false }
+        next[conversationId] = date
+        readCursors = next
+        recomputeUnreadCounts()
+        return true
+    }
+
+    /// 乐观回退本地已读游标以手动标为未读（无可计事件时返回 false）
+    @discardableResult
+    public func markUnreadLocally(conversationId: String) -> Bool {
+        guard let rollback = UnreadCalculator.unreadRollbackCursor(
+            for: conversationId,
+            tasks: tasks(for: conversationId),
+            surfaces: surfaces(for: conversationId)
+        ) else { return false }
+        var next = readCursors ?? [:]
+        next[conversationId] = rollback
+        readCursors = next
+        recomputeUnreadCounts()
+        return true
+    }
+
     // MARK: - 内部
 
     private func freshActivity(for botId: String, earliestPendingAt: Date?) -> BotActivity? {
@@ -294,6 +417,8 @@ extension EngineSnapshot {
             .sessionTitles(sessionTitles), .botActivities(botActivities), .subagents(subagentsByBot),
             .scheduleSessionStatuses(scheduleSessionStatuses), .imStatuses(imStatuses), .sharedSkills(sharedSkills)
         ] + (installedAgentIds.map { [.installedAgents($0)] } ?? [])
+            + (readCursors.map { [.readCursors($0)] } ?? [])
+            + (isRexInstalled.map { [.rexInstalled($0)] } ?? [])
     }
 }
 

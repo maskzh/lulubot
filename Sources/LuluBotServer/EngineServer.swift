@@ -279,6 +279,8 @@ public final class EngineServer {
             case .stopConversation(let id): engine.stopConversation(id)
 
             case .arrangeRail(let order, let pinned): engine.arrangeRail(order, pinned: pinned)
+            case .markRead(let conversationId, let date): engine.markRead(conversationId: conversationId, at: date)
+            case .markUnread(let conversationId): engine.markUnread(conversationId: conversationId)
             case .createGroup(let name, let memberIds): return .group(try engine.createGroup(name: name, memberIds: memberIds))
             case .deleteGroup(let group): engine.deleteGroup(group)
             case .renameGroup(let group, let name): engine.renameGroup(group, to: name)

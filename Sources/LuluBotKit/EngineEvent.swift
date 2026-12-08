@@ -33,6 +33,10 @@ public struct EngineSnapshot: Codable, Sendable {
     public var sharedSkills: [String]
     /// server 所在机器上已安装的 Agent id（旧版 server 没有）
     public var installedAgentIds: [String]?
+    /// 各会话已读游标（conversationId → lastReadAt；旧版 server 没有）
+    public var readCursors: [String: Date]?
+    /// server 所在机器是否已安装 Rex（旧版 server 没有）
+    public var isRexInstalled: Bool?
 
     public init(
         bots: [Bot], agents: [ExternalAgent], groups: [BotGroup], railOrder: [String], tasks: [DispatchTask],
@@ -40,7 +44,9 @@ public struct EngineSnapshot: Codable, Sendable {
         sessionTitles: [String: String], botActivities: [String: BotActivity],
         subagentsByBot: [String: [SubagentTerminalInfo]], scheduleSessionStatuses: [String: BotRuntimeStatus],
         imStatuses: [IMChannelKey: IMConnectionState], featureSettings: FeatureSettings, sharedSkills: [String],
-        installedAgentIds: [String]? = nil
+        installedAgentIds: [String]? = nil,
+        readCursors: [String: Date]? = nil,
+        isRexInstalled: Bool? = nil
     ) {
         self.bots = bots
         self.agents = agents
@@ -58,6 +64,8 @@ public struct EngineSnapshot: Codable, Sendable {
         self.featureSettings = featureSettings
         self.sharedSkills = sharedSkills
         self.installedAgentIds = installedAgentIds
+        self.readCursors = readCursors
+        self.isRexInstalled = isRexInstalled
     }
 }
 
@@ -84,6 +92,10 @@ public enum EngineEvent: Codable, Sendable {
     case imStatuses([IMChannelKey: IMConnectionState])
     case featureSettings(FeatureSettings)
     case sharedSkills([String])
+    /// 各会话已读游标全量同步
+    case readCursors([String: Date])
+    /// server 所在机器是否已安装 Rex（移动端据此决定是否展示 Rex 入口）
+    case rexInstalled(Bool)
     case notify(BotNotificationKind, botId: String, conversationId: String?)
     case clearNotifications(botId: String)
     /// 轻量提示（操作失败、已触发等）

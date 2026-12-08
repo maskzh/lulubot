@@ -35,6 +35,7 @@ extension BotEngine {
     public func createGroup(name: String, memberIds: [String]) throws -> BotGroup {
         let group = try groupChat.createGroup(name: name, memberIds: memberIds)
         reloadGroupsFromStore()
+        initializeReadCursor(for: group.id)
         return group
     }
 
@@ -47,6 +48,7 @@ extension BotEngine {
             stopGroupSessions(of: bot) { $0 == group.id }
         }
         try? store.deleteGroup(id: group.id)
+        readCursors.removeValue(forKey: group.id)
         reloadTasksFromStore()
         reloadGroupsFromStore()
     }
@@ -82,6 +84,7 @@ extension BotEngine {
 
     /// 用户在群里发言，并投递给被触发的成员
     public func postGroupMessage(groupId: String, prompt: String, segments: [MessageSegment]?, context: ContextEnvelope) throws {
+        markConversationReadToLatest(groupId)
         try groupChat.postUserMessage(groupId: groupId, prompt: prompt, segments: segments, context: context)
         reloadTasksFromStore()
         reloadGroupsFromStore()

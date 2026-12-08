@@ -71,13 +71,16 @@ final class ChatScrollAwayState {
     var isAway = false
 }
 
-/// 「回到底部」浮层按钮宿主视图
+/// 「回到底部」浮层按钮宿主视图（隔离观察远离态与本会话未读数）
 struct ChatJumpToBottomHostView: View {
+    let mirror: EngineMirror
+    let conversationId: String
     let scrollAway: ChatScrollAwayState
     let onTap: () -> Void
 
     var body: some View {
-        TranscriptJumpToBottomButton(isVisible: scrollAway.isAway, onTap: onTap)
+        let unreadCount = scrollAway.isAway ? mirror.unreadCount(for: conversationId) : 0
+        TranscriptJumpToBottomButton(isVisible: scrollAway.isAway, unreadCount: unreadCount, onTap: onTap)
     }
 }
 
@@ -138,12 +141,16 @@ private struct ChatDockOverlayContainer: View {
             .allowsHitTesting(!isCovered)
 
             if let blockedBot {
+                let terminalAction = mirror.sessionTerminalEntry(platform: .iOS).map { entry in
+                    SessionTerminalAction(entry: entry) { session.openInRex(blockedBot) }
+                }
                 BlockedPromptDock(BlockedPromptCard(
                     bot: blockedBot,
                     prompt: mirror.botStatuses[blockedBot.id]?.blocked,
                     agentName: mirror.agent(for: blockedBot)?.name,
                     onRespond: { session.perform(.respondToPermission(blockedBot, allow: $0)) },
-                    onAnswer: { session.perform(.answerBlocked(blockedBot, text: $0)) }
+                    onAnswer: { session.perform(.answerBlocked(blockedBot, text: $0)) },
+                    terminalAction: terminalAction
                 ))
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if !blockingSurfaces.isEmpty {
@@ -311,7 +318,7 @@ private struct ChatTokenChipsSection: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DS.Spacing.sm) {
                     ForEach(tokens) { token in
-                        HStack(spacing: DS.Spacing.xs) {
+                        HStack(spacing: 0) {
                             if let url = token.openURL {
                                 Button {
                                     if url.isFileURL {
@@ -339,14 +346,18 @@ private struct ChatTokenChipsSection: View {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.secondary)
                                     .opacity(isSending ? Self.disabledRemoveOpacity : 1)
+                                    .frame(
+                                        minWidth: DS.Control.composerChipRemoveWidth,
+                                        minHeight: DS.Control.composerChipMinHeight
+                                    )
+                                    .padding(.trailing, DS.Spacing.sm)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .disabled(isSending)
                             .accessibilityLabel(L("移除", "Remove"))
                         }
                         .font(.subheadline)
-                        .padding(.horizontal, DS.Spacing.lg)
-                        .padding(.vertical, DS.Spacing.sm)
                         .glassEffect(.regular, in: .capsule)
                     }
                 }
@@ -369,5 +380,9 @@ private struct ChatTokenChipsSection: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
         }
+        .padding(.leading, DS.Spacing.lg)
+        .padding(.trailing, DS.Spacing.xs)
+        .frame(minHeight: DS.Control.composerChipMinHeight)
+        .contentShape(Rectangle())
     }
 }

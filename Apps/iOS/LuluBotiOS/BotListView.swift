@@ -14,12 +14,12 @@ struct BotListView: View {
     @State private var didOpenDebugInitialBot = false
 
     private static var avatarSize: CGFloat { DS.Avatar.xl }
-    /// 列表行内边距（iOS 上下约 12.3pt、左右约 19.7pt，与聊天页及系统标准边距一致）
+    /// 列表行内边距（iOS 上下约 7.4pt、左右约 14.8pt，配合 2 行摘要对齐 Apple「信息」列表节奏）
     private static let rowInsets = EdgeInsets(
-        top: DS.Spacing.lg,
-        leading: DS.Spacing.xxl,
-        bottom: DS.Spacing.lg,
-        trailing: DS.Spacing.xxl
+        top: DS.Spacing.sm,
+        leading: DS.Spacing.xl,
+        bottom: DS.Spacing.sm,
+        trailing: DS.Spacing.xl
     )
     /// 服务器按钮图标的固定尺寸：各状态图标宽窄不一，统一外框避免切换状态时按钮抖动
     private static let serverIconSize: CGFloat = 24
@@ -54,13 +54,24 @@ struct BotListView: View {
                 }
                 .tint(.primary)
                 .listRowInsets(Self.rowInsets)
-                // 同「信息」App：箭头跟在右上角时间后面，不单独占一列；列表顶部不画分隔线
+                // 列表顶部不画分隔线；右箭头随右下角时间排布，不单独占一列
                 .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
                 // 同「信息」App：右滑置顶（纯文字抽屉按钮），长按菜单也能置顶
                 .swipeActions(edge: .leading) {
                     pinButton(target, showsIcon: false).tint(.yellow)
                 }
-                .contextMenu { pinButton(target) }
+                .contextMenu {
+                    pinButton(target)
+                    if mirror.unreadCount(for: target.id) > 0 {
+                        Button(L("标为已读", "Mark as Read"), systemImage: "envelope.open") {
+                            session.markRead(conversationId: target.id)
+                        }
+                    } else if mirror.canMarkUnread(target.id) {
+                        Button(L("标为未读", "Mark as Unread"), systemImage: "envelope.badge") {
+                            session.markUnread(conversationId: target.id)
+                        }
+                    }
+                }
             }
             // 长按拖动排序：不分置顶区，拖动过的会话自动取消置顶（与 Mac 侧栏同一规则）
             .onMove { source, destination in
@@ -224,7 +235,8 @@ struct BotListView: View {
             title: bot.name,
             subtitle: subtitle(for: bot, status: status),
             date: lastActivity(of: bot.id),
-            isPinned: bot.isPinned
+            isPinned: bot.isPinned,
+            unreadCount: mirror.unreadCount(for: bot.id)
         ) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
         }
@@ -237,7 +249,8 @@ struct BotListView: View {
             title: group.name,
             subtitle: groupSubtitle(group, members: members, busy: busy.map(\.bot)),
             date: lastActivity(of: group.id),
-            isPinned: group.isPinned
+            isPinned: group.isPinned,
+            unreadCount: mirror.unreadCount(for: group.id)
         ) {
             GroupAvatar(members: members, size: Self.avatarSize, isBusy: !busy.isEmpty)
         }
@@ -275,44 +288,63 @@ struct BotListView: View {
     }
 }
 
-/// 会话列表的一行（同「信息」App）：头像、名称与右上角时间，下方一行预览
+/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、名称与右上角置顶/未读胶囊，下方固定两行预览与右下角时间、右箭头
 private struct ConversationRow<Avatar: View>: View {
+    /// 摘要预览固定行数（对齐 Apple「信息」列表的 2 行等高节奏）
+    private static var previewLineLimit: Int { 2 }
+
     let title: String
     let subtitle: String
     let date: Date?
     let isPinned: Bool
+    let unreadCount: Int
     @ViewBuilder let avatar: Avatar
 
     var body: some View {
         HStack(spacing: DS.Spacing.lg) {
             avatar
-            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                HStack(alignment: .center, spacing: DS.Spacing.sm) {
                     Text(title)
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Spacer(minLength: DS.Spacing.md)
-                    // 置顶的会话在时间前带图钉
-                    if isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel(L("已置顶", "Pinned"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isPinned || unreadCount > 0 {
+                        HStack(spacing: DS.Spacing.xs) {
+                            if isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel(L("已置顶", "Pinned"))
+                            }
+                            if unreadCount > 0 {
+                                UnreadCountBadge(count: unreadCount)
+                            }
+                        }
+                        .fixedSize()
                     }
-                    if let date {
-                        Text(ChatTimeFormat.listStamp(date))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
                 }
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(Self.previewLineLimit, reservesSpace: true)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: DS.Spacing.xs) {
+                        if let date {
+                            Text(ChatTimeFormat.listStamp(date))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .fixedSize()
+                }
             }
             // 分隔线起端严格对齐右侧文字，避免自定义 listRowInsets 后侵入头像下方
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }

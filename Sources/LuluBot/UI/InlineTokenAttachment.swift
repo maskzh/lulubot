@@ -24,10 +24,16 @@ final class InlineTokenAttachment: NSTextAttachment {
 final class InlineTokenAttachmentCell: NSTextAttachmentCell {
     let token: InlineToken
 
+    /// 胶囊左右外留白
     private nonisolated static let horizontalOuterGap: CGFloat = 2
-    private nonisolated static let horizontalInnerPadding: CGFloat = 6
+    /// 胶囊左右内边距
+    private nonisolated static let horizontalInnerPadding: CGFloat = 7
+    /// 胶囊图标与标题间距
     private nonisolated static let iconTitleGap: CGFloat = 4
+    /// 胶囊标题最大绘制宽度
     private nonisolated static let maxTitleWidth: CGFloat = 184
+    /// 胶囊最小高度（与单行输入框最小文本高度 18pt 对齐，提升点击面积且不撑高单行胶囊）
+    private nonisolated static let minPillHeight: CGFloat = 18
 
     init(token: InlineToken) {
         self.token = token
@@ -65,8 +71,8 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
     override func cellSize() -> NSSize {
         let base = bodyFont
         let font = pillFont
-        // 严格不超过正文行高（ascender - descender），确保单行输入框永不被胶囊撑高
-        let pillHeight = max(14, floor(base.ascender - base.descender))
+        // 与单行正文最小高度齐平，扩大视觉与点击热区且不撑高单行 36pt 输入框
+        let pillHeight = max(Self.minPillHeight, ceil(base.ascender - base.descender + base.leading))
 
         let titleSize = (token.title as NSString).size(withAttributes: [.font: font])
         let clampedTitleWidth = min(ceil(titleSize.width) + 2, Self.maxTitleWidth)
@@ -77,8 +83,11 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
 
     override func cellBaselineOffset() -> NSPoint {
         let base = bodyFont
-        // 胶囊底部对齐正文 descender，顶部自然落在 ascender 内，行高零膨胀
-        return NSPoint(x: 0, y: base.descender)
+        let lineHeight = base.ascender - base.descender
+        let pillHeight = max(Self.minPillHeight, ceil(lineHeight + base.leading))
+        // 超出字面高度的部分上下均分，使胶囊相对正文垂直居中
+        let verticalOverflow = max(0, pillHeight - lineHeight)
+        return NSPoint(x: 0, y: base.descender - verticalOverflow / 2)
     }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {

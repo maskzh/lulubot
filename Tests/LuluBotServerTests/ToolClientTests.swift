@@ -134,6 +134,21 @@ struct ToolClientTests {
         #expect(invoked.map { $0.arguments[SystemActionRequest.subagentArgument] } == [nil, "worker"])
     }
 
+    @Test("BotEngine 快照透传宿主机 Rex 安装状态且不递增协议版本")
+    func snapshotPropagatesRexAvailabilityWithoutProtocolBump() throws {
+        #expect(EngineProtocol.version == 5)
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lulubot-rex-engine-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BotStore(rootURL: dir)
+
+        let engineWithRex = BotEngine(store: store, rexInstalledDetector: { true })
+        #expect(engineWithRex.snapshot.isRexInstalled == true)
+
+        let engineWithoutRex = BotEngine(store: store, rexInstalledDetector: { false })
+        #expect(engineWithoutRex.snapshot.isRexInstalled == false)
+    }
+
     @Test("移动端：拉快照、收事件，但不承接 Mac 系统能力（只有移动端在线时立即报错）")
     func mobileSubscribesWithoutMacInvoke() async throws {
         let (server, bot, cleanup) = try makeServer()

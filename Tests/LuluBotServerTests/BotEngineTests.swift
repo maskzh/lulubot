@@ -81,6 +81,43 @@ struct BotEngineTests {
         #expect(toasts.count == 1)
         #expect(engine.schedules.isEmpty)
     }
+
+    @Test("任务取消、失败与开启新话题时自动收口遗留的活跃 blocking 卡片，不影响 interactive 卡片")
+    func endedTaskAndResetDismissActiveBlockingSurfaces() throws {
+        let (engine, root) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
+
+        // 场景 1：cancelTask 收口对应任务及无 taskId 的遗留 blocking 卡片，保留 interactive 卡片
+        let cancelledTask = try engine.store.writeInboxBundle(for: bot, prompt: "任务 A", context: ContextEnvelope())
+        _ = try engine.store.updateTask(id: cancelledTask.id) { $0.status = .running }
+        try engine.store.upsertSurface(BotSurface(id: "blk-cancel-linked", botId: bot.id, taskId: cancelledTask.id, mode: .blocking, status: .active, components: []))
+        try engine.store.upsertSurface(BotSurface(id: "blk-cancel-unlinked", botId: bot.id, taskId: nil, mode: .blocking, status: .active, components: []))
+        try engine.store.upsertSurface(BotSurface(id: "int-keep", botId: bot.id, taskId: cancelledTask.id, mode: .interactive, status: .active, components: []))
+        engine.storeDidChange()
+
+        engine.cancelTask(cancelledTask)
+        #expect(engine.store.surface(id: "blk-cancel-linked")?.status == .dismissed)
+        #expect(engine.store.surface(id: "blk-cancel-unlinked")?.status == .dismissed)
+        #expect(engine.store.surface(id: "int-keep")?.status == .active)
+
+        // 场景 2：failTask 收口对应任务的活跃 blocking 卡片
+        let failedTask = try engine.store.writeInboxBundle(for: bot, prompt: "任务 B", context: ContextEnvelope())
+        _ = try engine.store.updateTask(id: failedTask.id) { $0.status = .running }
+        try engine.store.upsertSurface(BotSurface(id: "blk-fail", botId: bot.id, taskId: failedTask.id, mode: .blocking, status: .active, components: []))
+        engine.storeDidChange()
+
+        engine.failTask(failedTask.id, reason: "执行失败")
+        #expect(engine.store.surface(id: "blk-fail")?.status == .dismissed)
+
+        // 场景 3：resetBotContext 收口该 Bot 所有遗留的活跃 blocking 卡片
+        try engine.store.upsertSurface(BotSurface(id: "blk-reset", botId: bot.id, taskId: nil, mode: .blocking, status: .active, components: []))
+        engine.storeDidChange()
+
+        engine.resetBotContext(bot)
+        #expect(engine.store.surface(id: "blk-reset")?.status == .dismissed)
+        #expect(engine.store.surface(id: "int-keep")?.status == .active)
+    }
 }
 
 @MainActor

@@ -62,6 +62,8 @@ final class AppState {
     var selectedBotId: String?
     /// 主窗口当前打开的群聊（为空时显示选中的 Bot）
     var selectedGroupId: String?
+    /// 当前位于前台聚焦窗口的会话 ID（由 AppDelegate 随窗口/应用激活实时同步，用于自动标已读）
+    var focusedConversationId: String?
     /// 正在录制快捷键（期间暂停全局快捷键）
     var isRecordingHotKey = false
     /// 注册失败的全局快捷键集合（被系统或其他 App 占用）
@@ -197,6 +199,69 @@ final class AppState {
     func agent(for bot: Bot) -> ExternalAgent? { mirror.agent(for: bot) }
     func agent(for id: String) -> ExternalAgent? { mirror.agent(for: id) }
     var activeTaskCount: Int { mirror.activeTaskCount }
+    var totalUnreadCount: Int { mirror.totalUnreadCount }
+
+    func unreadCount(for conversationId: String) -> Int {
+        mirror.unreadCount(for: conversationId)
+    }
+
+    func canMarkUnread(_ conversationId: String) -> Bool {
+        mirror.canMarkUnread(conversationId)
+    }
+
+    func markRead(conversationId: String, at date: Date? = nil) {
+        session.markRead(conversationId: conversationId, at: date)
+    }
+
+    func markUnread(conversationId: String) {
+        session.markUnread(conversationId: conversationId)
+    }
+
+    /// 构造菜单栏（Helper 与开发态共用）的完整状态载荷：包含活跃任务、总未读与全部单聊/群聊头像及未读数
+    func menuBarStatePayload() -> MenuBarIPC.StatePayload {
+        // 读取 RemoteFiles.revision：远程自定义头像落盘后及时刷新菜单栏同步载荷
+        _ = RemoteFiles.shared.revision
+        let items: [MenuBarIPC.ConversationItem] = railTargets.map { target in
+            switch target {
+            case .bot(let bot):
+                return MenuBarIPC.ConversationItem(
+                    id: bot.id,
+                    name: bot.name,
+                    isGroup: false,
+                    avatar: resolvedMenuBarAvatar(bot.avatar),
+                    unreadCount: unreadCount(for: bot.id),
+                    hotKey: bot.hotKey
+                )
+            case .group(let group):
+                let memberAvatars = members(of: target)
+                    .prefix(MenuBarIPC.ConversationItem.maxGroupAvatarMembers)
+                    .map { MenuBarIPC.AvatarDescriptor(name: $0.name, avatar: resolvedMenuBarAvatar($0.avatar)) }
+                return MenuBarIPC.ConversationItem(
+                    id: group.id,
+                    name: group.name,
+                    isGroup: true,
+                    memberAvatars: Array(memberAvatars),
+                    unreadCount: unreadCount(for: group.id),
+                    hotKey: nil
+                )
+            }
+        }
+        return MenuBarIPC.StatePayload(
+            hasActiveTasks: activeTaskCount > 0,
+            totalUnread: totalUnreadCount,
+            conversations: items
+        )
+    }
+
+    /// 解析菜单栏头像字段：自定义图片路径优先取本地/远程已缓存文件路径，未缓存时触发后台下载
+    private func resolvedMenuBarAvatar(_ avatar: String?) -> String? {
+        guard let avatar, avatar.hasPrefix("/") else { return avatar }
+        if let local = RemoteFiles.shared.cached(avatar) {
+            return local
+        }
+        Task { await RemoteFiles.shared.fetch(URL(fileURLWithPath: avatar)) }
+        return avatar
+    }
 
 
     // MARK: - 初始化与引擎事件镜像
