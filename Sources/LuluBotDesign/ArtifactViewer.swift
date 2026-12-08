@@ -33,11 +33,6 @@ public struct ArtifactPageTheme: Equatable, Sendable {
     }
     #endif
 
-    /// 转换为对应 sRGB SwiftUI 颜色（供顶部渐隐虚化罩与页面主底色融合）
-    public var color: Color {
-        Color(.sRGB, red: red, green: green, blue: blue, opacity: 1)
-    }
-
     /// 解析 `rgb(r, g, b)`、`rgba(r, g, b, a)` 与 CSS Color 4 `color(srgb r g b [/ a])`；完全透明时返回 nil
     public static func parseCSSColor(_ raw: String) -> ArtifactPageTheme? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -152,29 +147,6 @@ public struct ArtifactWindowAppearancePlan: Equatable, Sendable {
     }
 }
 
-/// macOS 沉浸式 Artifact 预览窗样式配置（内容铺满顶部 + 隐藏标题 + 透明无分割线紧凑工具栏）
-public enum ArtifactWindowChrome {
-    /// 沉浸式窗口样式掩码（包含 `.fullSizeContentView`，让网页内容铺满至窗口最顶部）
-    public static let styleMask: NSWindow.StyleMask = [
-        .titled,
-        .closable,
-        .miniaturizable,
-        .resizable,
-        .fullSizeContentView
-    ]
-
-    /// 将沉浸式全高内容与透明无分割线工具栏样式应用到目标 `NSWindow`
-    @MainActor
-    public static func configure(_ window: NSWindow) {
-        window.styleMask.insert(.fullSizeContentView)
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.titlebarSeparatorStyle = .none
-        window.toolbarStyle = .unifiedCompact
-        window.subtitle = ""
-    }
-}
-
 /// 监听有效外观变化的 `WKWebView` 子类，使系统或 App 切换明暗时能及时重测自适应网页背景色
 public final class ArtifactWKWebView: WKWebView {
     public var onEffectiveAppearanceChange: (() -> Void)?
@@ -184,132 +156,10 @@ public final class ArtifactWKWebView: WKWebView {
         onEffectiveAppearanceChange?()
     }
 }
-
-/// 顶部渐隐毛玻璃虚化层：在红绿灯与右侧工具栏按钮处提供柔和可读虚化，向下无痕过渡至透明且完全不拦截交互
-public struct ArtifactTopFadeOverlay: View {
-    /// 顶部初始态的毛玻璃基础不透明度（保持轻盈通透，不产生灰条）
-    public static let restBlurOpacity: Double = 0.35
-    /// 向下滚动后毛玻璃显现的目标不透明度
-    public static let scrolledBlurOpacity: Double = 0.92
-    /// 顶部初始态与页面主底色融合的极轻遮罩不透明度
-    public static let restVeilOpacity: Double = 0.24
-    /// 向下滚动后页面底色渐隐遮罩的顶部不透明度（抑制高对比文字穿透控件）
-    public static let scrolledVeilOpacity: Double = 0.82
-    /// 遮罩曲线采样点（采用缓出分布，消除底部边缘的生硬横线）
-    private static let maskStops: [(location: CGFloat, alpha: CGFloat)] = [
-        (0.00, 1.00),
-        (0.36, 0.90),
-        (0.62, 0.52),
-        (0.84, 0.16),
-        (1.00, 0.00)
-    ]
-
-    public let pageTheme: ArtifactPageTheme?
-    public let scrollProgress: Double
-
-    public init(pageTheme: ArtifactPageTheme?, scrollProgress: Double) {
-        self.pageTheme = pageTheme
-        self.scrollProgress = min(max(scrollProgress, 0), 1)
-    }
-
-    private var blurOpacity: Double {
-        Self.restBlurOpacity + (Self.scrolledBlurOpacity - Self.restBlurOpacity) * scrollProgress
-    }
-
-    private var veilOpacity: Double {
-        Self.restVeilOpacity + (Self.scrolledVeilOpacity - Self.restVeilOpacity) * scrollProgress
-    }
-
-    private var veilColor: Color {
-        pageTheme?.color ?? Color(nsColor: .windowBackgroundColor)
-    }
-
-    public var body: some View {
-        ZStack {
-            ArtifactFadeBlurView(
-                isDark: pageTheme?.isDark,
-                maskStops: Self.maskStops
-            )
-            .opacity(blurOpacity)
-
-            LinearGradient(
-                stops: Self.maskStops.map { stop in
-                    Gradient.Stop(
-                        color: veilColor.opacity(veilOpacity * Double(stop.alpha)),
-                        location: stop.location
-                    )
-                },
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-        .frame(height: DS.Layout.artifactTopFadeHeight)
-        .frame(maxWidth: .infinity)
-        .ignoresSafeArea(.container, edges: .top)
-        .allowsHitTesting(false)
-        .animation(DS.Motion.hover, value: scrollProgress)
-    }
-}
-
-/// 完全透传命中测试的 AppKit 渐隐毛玻璃视图，确保不拦截网页点击、滚轮与顶栏拖拽
-private final class PassthroughVisualEffectView: NSVisualEffectView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-}
-
-private struct ArtifactFadeBlurView: NSViewRepresentable {
-    /// 渐隐遮罩图的纵向采样高度（像素基准），拉伸填满整个虚化层宽度
-    private static let maskSampleHeight: CGFloat = 112
-
-    let isDark: Bool?
-    let maskStops: [(location: CGFloat, alpha: CGFloat)]
-
-    func makeNSView(context: Context) -> PassthroughVisualEffectView {
-        let view = PassthroughVisualEffectView()
-        view.material = .headerView
-        view.blendingMode = .withinWindow
-        // 保持激活态渲染，避免侧边对照浏览时顶部毛玻璃退化为不透明灰条
-        view.state = .active
-        view.maskImage = Self.makeGradientMaskImage(stops: maskStops)
-        applyAppearance(to: view)
-        return view
-    }
-
-    func updateNSView(_ nsView: PassthroughVisualEffectView, context: Context) {
-        applyAppearance(to: nsView)
-    }
-
-    private func applyAppearance(to view: NSVisualEffectView) {
-        if let isDark {
-            view.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
-        } else {
-            view.appearance = nil
-        }
-    }
-
-    /// 生成从顶部实心到底部完全透明的柔和垂直遮罩图（AppKit 坐标系原点在左下，故 top=1 对应 y=height）
-    private static func makeGradientMaskImage(stops: [(location: CGFloat, alpha: CGFloat)]) -> NSImage {
-        let size = NSSize(width: 1, height: maskSampleHeight)
-        let image = NSImage(size: size, flipped: false) { rect in
-            let colors = stops.map { NSColor(white: 0, alpha: $0.alpha) }
-            let locations = stops.map(\.location)
-            guard let gradient = NSGradient(colors: colors, atLocations: locations, colorSpace: .deviceGray) else {
-                return false
-            }
-            // -90° 表示自上而下渐变（top alpha=1 -> bottom alpha=0）
-            gradient.draw(in: rect, angle: -90)
-            return true
-        }
-        image.capInsets = NSEdgeInsets()
-        image.resizingMode = .stretch
-        return image
-    }
-}
 #endif
 
 /// Mac 与 iOS 共用的沙箱 Artifact 预览视图：
-/// - Mac 端由外层沉浸式透明 `NSToolbar` 承载红绿灯与右侧操作按钮，网页内容铺满至窗口最顶部并叠加轻量顶部渐隐虚化层；
+/// - Mac 端不自绘顶栏，由外层原生单行 `NSToolbar` 承载标题、刷新与外部打开按钮，实现全窗沉浸体验；
 /// - iOS 端采用沉浸式全屏 Sheet（铺到底部安全区 + 顶部透明悬浮 Liquid Glass 工具栏按钮）。
 public struct ArtifactViewerContent: View {
     public let reference: ArtifactReference
@@ -325,8 +175,6 @@ public struct ArtifactViewerContent: View {
     @State private var pageTitle: String?
     @State private var isLoading = true
     @State private var errorMessage: String?
-    @State private var pageTheme: ArtifactPageTheme?
-    @State private var scrollProgress: Double = 0
     @Environment(\.openURL) private var openURL
 
     public init(
@@ -403,17 +251,15 @@ public struct ArtifactViewerContent: View {
     }
 
     private var webBody: some View {
-        ZStack(alignment: .top) {
-            webViewLayer
-
-            #if os(macOS)
-            if errorMessage == nil {
-                ArtifactTopFadeOverlay(
-                    pageTheme: pageTheme,
-                    scrollProgress: scrollProgress
-                )
-            }
-            #endif
+        ZStack {
+            ArtifactWebView(
+                url: url,
+                reloadToken: effectiveReloadToken,
+                pageTitle: $pageTitle,
+                isLoading: $isLoading,
+                errorMessage: $errorMessage,
+                onThemeChange: onThemeChange
+            )
 
             if let errorMessage {
                 VStack(spacing: DS.Spacing.md) {
@@ -436,7 +282,7 @@ public struct ArtifactViewerContent: View {
                 }
                 .padding(DS.Spacing.xxl)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.background, ignoresSafeAreaEdges: .top)
+                .background(.background)
             } else if isLoading {
                 ProgressView()
                     .controlSize(.regular)
@@ -447,29 +293,6 @@ public struct ArtifactViewerContent: View {
         .onChange(of: pageTitle) { _, next in
             onTitleChange?(next)
         }
-    }
-
-    @ViewBuilder
-    private var webViewLayer: some View {
-        let view = ArtifactWebView(
-            url: url,
-            reloadToken: effectiveReloadToken,
-            pageTitle: $pageTitle,
-            isLoading: $isLoading,
-            errorMessage: $errorMessage,
-            onThemeChange: { theme in
-                pageTheme = theme
-                onThemeChange?(theme)
-            },
-            onScrollProgressChange: { progress in
-                scrollProgress = progress
-            }
-        )
-        #if os(macOS)
-        view.ignoresSafeArea(.container, edges: .top)
-        #else
-        view
-        #endif
     }
 }
 
@@ -483,7 +306,6 @@ public struct ArtifactWebView: NSViewRepresentable {
     @Binding public var isLoading: Bool
     @Binding public var errorMessage: String?
     public var onThemeChange: ((ArtifactPageTheme?) -> Void)?
-    public var onScrollProgressChange: ((Double) -> Void)?
 
     public func makeCoordinator() -> ArtifactWebCoordinator {
         ArtifactWebCoordinator(
@@ -491,8 +313,7 @@ public struct ArtifactWebView: NSViewRepresentable {
             onTitle: { pageTitle = $0 },
             onLoading: { isLoading = $0 },
             onError: { errorMessage = $0 },
-            onTheme: onThemeChange,
-            onScrollProgress: onScrollProgressChange
+            onTheme: onThemeChange
         )
     }
 
@@ -515,7 +336,6 @@ public struct ArtifactWebView: NSViewRepresentable {
     public func updateNSView(_ webView: ArtifactWKWebView, context: Context) {
         context.coordinator.artifactBaseURL = url
         context.coordinator.onTheme = onThemeChange
-        context.coordinator.onScrollProgress = onScrollProgressChange
         context.coordinator.loadIfNeeded(url: url, reloadToken: reloadToken, in: webView)
     }
 
@@ -532,7 +352,6 @@ public struct ArtifactWebView: UIViewRepresentable {
     @Binding public var isLoading: Bool
     @Binding public var errorMessage: String?
     public var onThemeChange: ((ArtifactPageTheme?) -> Void)?
-    public var onScrollProgressChange: ((Double) -> Void)?
 
     public func makeCoordinator() -> ArtifactWebCoordinator {
         ArtifactWebCoordinator(
@@ -540,8 +359,7 @@ public struct ArtifactWebView: UIViewRepresentable {
             onTitle: { pageTitle = $0 },
             onLoading: { isLoading = $0 },
             onError: { errorMessage = $0 },
-            onTheme: onThemeChange,
-            onScrollProgress: onScrollProgressChange
+            onTheme: onThemeChange
         )
     }
 
@@ -559,7 +377,6 @@ public struct ArtifactWebView: UIViewRepresentable {
     public func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.artifactBaseURL = url
         context.coordinator.onTheme = onThemeChange
-        context.coordinator.onScrollProgress = onScrollProgressChange
         context.coordinator.loadIfNeeded(url: url, reloadToken: reloadToken, in: webView)
     }
 
@@ -578,7 +395,7 @@ private final class WeakArtifactScriptMessageHandler: NSObject, WKScriptMessageH
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        coordinator?.handleScriptMessage(message)
+        coordinator?.handleThemeChangeMessage(from: message.webView)
     }
 }
 
@@ -586,10 +403,6 @@ private final class WeakArtifactScriptMessageHandler: NSObject, WKScriptMessageH
 public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// 网页主题变化通知的 WebKit 消息通道名
     private static let themeChangedMessageName = "lulubotThemeChanged"
-    /// 网页顶部滚动进度通知的 WebKit 消息通道名
-    private static let scrollProgressMessageName = "lulubotScrollProgress"
-    /// 顶部渐隐虚化层从初始态过渡至完全显现所需的滚动距离（CSS 像素）
-    private static let scrollFadeDistancePx: Double = 28
     /// 兼容带 CSS 背景过渡动画页面的延迟复测时长
     private static let themeTransitionRecheckDelay: Duration = .milliseconds(320)
     /// 读取网页主背景色的轻量脚本（优先 body，透明时回退 html 根元素）
@@ -623,34 +436,9 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
       }
     })();
     """
-    /// 监听窗口与内部滚动容器顶部滚动进度的注入脚本（阈值去重，驱动顶部渐隐虚化强度）
-    private static let scrollObserverScript = """
-    (() => {
-      if (window.__lulubotScrollObserverInstalled) return;
-      window.__lulubotScrollObserverInstalled = true;
-      const distance = \(scrollFadeDistancePx);
-      let lastSent = -1;
-      const report = (target) => {
-        let offset = window.scrollY || window.pageYOffset || 0;
-        if (offset <= 0 && target && target !== document && target !== window && typeof target.scrollTop === 'number') {
-          offset = target.scrollTop;
-        }
-        const progress = Math.min(1, Math.max(0, offset / distance));
-        if (lastSent >= 0 && Math.abs(progress - lastSent) < 0.02 && progress !== 0 && progress !== 1) return;
-        lastSent = progress;
-        const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(scrollProgressMessageName);
-        if (handler) handler.postMessage(progress);
-      };
-      document.addEventListener('scroll', (event) => {
-        report(event ? event.target : null);
-      }, { capture: true, passive: true });
-      report(null);
-    })();
-    """
 
     var artifactBaseURL: URL
     var onTheme: ((ArtifactPageTheme?) -> Void)?
-    var onScrollProgress: ((Double) -> Void)?
     private let onTitle: (String?) -> Void
     private let onLoading: (Bool) -> Void
     private let onError: (String?) -> Void
@@ -666,28 +454,21 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
         onTitle: @escaping (String?) -> Void,
         onLoading: @escaping (Bool) -> Void,
         onError: @escaping (String?) -> Void,
-        onTheme: ((ArtifactPageTheme?) -> Void)?,
-        onScrollProgress: ((Double) -> Void)? = nil
+        onTheme: ((ArtifactPageTheme?) -> Void)?
     ) {
         self.artifactBaseURL = artifactBaseURL
         self.onTitle = onTitle
         self.onLoading = onLoading
         self.onError = onError
         self.onTheme = onTheme
-        self.onScrollProgress = onScrollProgress
     }
 
-    /// 注入网页明暗与滚动变化观察脚本并注册弱引用消息处理器
+    /// 注入网页明暗变化观察脚本并注册弱引用消息处理器
     public func configure(userContentController: WKUserContentController) {
-        let handler = WeakArtifactScriptMessageHandler(coordinator: self)
         userContentController.removeScriptMessageHandler(forName: Self.themeChangedMessageName)
-        userContentController.removeScriptMessageHandler(forName: Self.scrollProgressMessageName)
-        userContentController.add(handler, name: Self.themeChangedMessageName)
-        userContentController.add(handler, name: Self.scrollProgressMessageName)
-        let themeScript = WKUserScript(source: Self.themeObserverScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-        let scrollScript = WKUserScript(source: Self.scrollObserverScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-        userContentController.addUserScript(themeScript)
-        userContentController.addUserScript(scrollScript)
+        userContentController.add(WeakArtifactScriptMessageHandler(coordinator: self), name: Self.themeChangedMessageName)
+        let script = WKUserScript(source: Self.themeObserverScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        userContentController.addUserScript(script)
     }
 
     /// 移除脚本消息处理器并取消待执行的延迟探测任务
@@ -695,7 +476,6 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
         themeProbeTask?.cancel()
         themeProbeTask = nil
         userContentController.removeScriptMessageHandler(forName: Self.themeChangedMessageName)
-        userContentController.removeScriptMessageHandler(forName: Self.scrollProgressMessageName)
     }
 
     func loadIfNeeded(url: URL, reloadToken: Int, in webView: WKWebView) {
@@ -706,7 +486,6 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
         hasFinishedNavigation = false
         hasReportedTheme = false
         themeProbeTask?.cancel()
-        onScrollProgress?(0)
         if isNewURL {
             lastReportedTheme = nil
             #if os(macOS)
@@ -726,20 +505,9 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
         scheduleThemeProbe(in: webView, includeTransitionRecheck: true)
     }
 
-    fileprivate func handleScriptMessage(_ message: WKScriptMessage) {
-        switch message.name {
-        case Self.themeChangedMessageName:
-            guard let webView = message.webView, hasFinishedNavigation else { return }
-            scheduleThemeProbe(in: webView, includeTransitionRecheck: true)
-        case Self.scrollProgressMessageName:
-            if let value = message.body as? Double {
-                onScrollProgress?(min(max(value, 0), 1))
-            } else if let number = message.body as? NSNumber {
-                onScrollProgress?(min(max(number.doubleValue, 0), 1))
-            }
-        default:
-            break
-        }
+    fileprivate func handleThemeChangeMessage(from webView: WKWebView?) {
+        guard let webView, hasFinishedNavigation else { return }
+        scheduleThemeProbe(in: webView, includeTransitionRecheck: true)
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

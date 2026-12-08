@@ -135,8 +135,6 @@ public enum DS {
         public static let cardMaxWidth: CGFloat = pt(460)
         /// 对话内原生 Artifact 作品卡片最大宽度（Mac 收敛至紧凑卡片宽度，iOS 按倍率换算后仍自然贴合屏宽）
         public static let artifactCardMaxWidth: CGFloat = pt(300)
-        /// macOS 沉浸式 Artifact 预览窗顶部渐隐虚化层高度（覆盖紧凑标题栏并向下柔和过渡）
-        public static let artifactTopFadeHeight: CGFloat = pt(56)
         /// 交互卡片里图表的绘图区高度
         public static let chartHeight: CGFloat = pt(180)
         /// Markdown 与 A2UI 表格单元格最小宽度

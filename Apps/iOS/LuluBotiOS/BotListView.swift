@@ -13,14 +13,8 @@ struct BotListView: View {
     @State private var isShowingNewGroup = false
     @State private var didOpenDebugInitialBot = false
 
-    private static var avatarSize: CGFloat { DS.Avatar.xl }
-    /// 列表行内边距（iOS 上下约 7.4pt、左右约 14.8pt，配合 2 行摘要对齐 Apple「信息」列表节奏）
-    private static let rowInsets = EdgeInsets(
-        top: DS.Spacing.sm,
-        leading: DS.Spacing.xl,
-        bottom: DS.Spacing.sm,
-        trailing: DS.Spacing.xl
-    )
+    private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
+    private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
     /// 服务器按钮图标的固定尺寸：各状态图标宽窄不一，统一外框避免切换状态时按钮抖动
     private static let serverIconSize: CGFloat = 24
 
@@ -54,7 +48,7 @@ struct BotListView: View {
                 }
                 .tint(.primary)
                 .listRowInsets(Self.rowInsets)
-                // 列表顶部不画分隔线；右箭头随右下角时间排布，不单独占一列
+                // 列表顶部不画分隔线；右箭头随标题行右侧时间排布，不单独占一列
                 .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
                 // 同「信息」App：右滑置顶（纯文字抽屉按钮），长按菜单也能置顶
                 .swipeActions(edge: .leading) {
@@ -288,11 +282,37 @@ struct BotListView: View {
     }
 }
 
-/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、名称与右上角置顶/未读胶囊，下方固定两行预览与右下角时间、右箭头
-private struct ConversationRow<Avatar: View>: View {
+/// iOS 首页会话列表行排版尺寸（对齐 Apple「信息」列表舒展比例）
+private enum BotListRowMetrics {
+    /// 首页会话列表头像直径（对齐 Apple「信息」列表大圆头像比例）
+    static let avatarSize: CGFloat = 48
+    /// 列表行上下内边距（配合标题与两行摘要，使总行高落在约 84pt 的舒展区间）
+    static let rowVerticalInset: CGFloat = 11
+    /// 列表行左右外边距（标准 iOS 列表边距）
+    static let rowHorizontalInset: CGFloat = 16
+    /// 列表行内边距
+    static let rowInsets = EdgeInsets(
+        top: rowVerticalInset,
+        leading: rowHorizontalInset,
+        bottom: rowVerticalInset,
+        trailing: rowHorizontalInset
+    )
     /// 摘要预览固定行数（对齐 Apple「信息」列表的 2 行等高节奏）
-    private static var previewLineLimit: Int { 2 }
+    static let previewLineLimit = 2
+    /// 头像与右侧正文之间的水平间距（分隔线起端随之对齐到 16 + 48 + 12 = 76pt 正文左缘）
+    static let avatarTextSpacing: CGFloat = 12
+    /// 标题行与摘要行之间的垂直间距
+    static let titleSubtitleSpacing: CGFloat = 4
+    /// 摘要两行文本之间的行距
+    static let subtitleLineSpacing: CGFloat = 2
+    /// 左侧标题/摘要与右侧元信息之间的水平间距
+    static let trailingMetaSpacing: CGFloat = 8
+    /// 标题行右侧元信息（置顶图钉、时间、右箭头）之间的紧凑间距
+    static let headerMetaSpacing: CGFloat = 4
+}
 
+/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行右侧置顶/时间/右箭头，下方固定两行摘要与右侧未读胶囊
+private struct ConversationRow<Avatar: View>: View {
     let title: String
     let subtitle: String
     let date: Date?
@@ -301,38 +321,22 @@ private struct ConversationRow<Avatar: View>: View {
     @ViewBuilder let avatar: Avatar
 
     var body: some View {
-        HStack(spacing: DS.Spacing.lg) {
+        HStack(alignment: .center, spacing: BotListRowMetrics.avatarTextSpacing) {
             avatar
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                HStack(alignment: .center, spacing: DS.Spacing.sm) {
+            VStack(alignment: .leading, spacing: BotListRowMetrics.titleSubtitleSpacing) {
+                HStack(alignment: .center, spacing: BotListRowMetrics.trailingMetaSpacing) {
                     Text(title)
-                        .font(.body.weight(.semibold))
+                        .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if isPinned || unreadCount > 0 {
-                        HStack(spacing: DS.Spacing.xs) {
-                            if isPinned {
-                                Image(systemName: "pin.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityLabel(L("已置顶", "Pinned"))
-                            }
-                            if unreadCount > 0 {
-                                UnreadCountBadge(count: unreadCount)
-                            }
+                    HStack(alignment: .center, spacing: BotListRowMetrics.headerMetaSpacing) {
+                        if isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel(L("已置顶", "Pinned"))
                         }
-                        .fixedSize()
-                    }
-                }
-                HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(Self.previewLineLimit, reservesSpace: true)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: DS.Spacing.xs) {
                         if let date {
                             Text(ChatTimeFormat.listStamp(date))
                                 .font(.subheadline)
@@ -345,8 +349,20 @@ private struct ConversationRow<Avatar: View>: View {
                     }
                     .fixedSize()
                 }
+                HStack(alignment: .center, spacing: BotListRowMetrics.trailingMetaSpacing) {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(BotListRowMetrics.subtitleLineSpacing)
+                        .lineLimit(BotListRowMetrics.previewLineLimit, reservesSpace: true)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if unreadCount > 0 {
+                        UnreadCountBadge(count: unreadCount)
+                    }
+                }
             }
-            // 分隔线起端严格对齐右侧文字，避免自定义 listRowInsets 后侵入头像下方
+            // 分隔线起端严格对齐右侧正文左缘，避免自定义 listRowInsets 后侵入头像下方
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
     }
