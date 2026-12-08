@@ -60,19 +60,11 @@ cask "${CASK_TOKEN}" do
     run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/${APP_NAME}.app"]
   end
 
-  # The app only hides to the menu bar on a normal quit, so stop its herdr-core and terminate it explicitly.
-  # Homebrew skips :signal on upgrade/reinstall unless on_upgrade lists it; without it the old build keeps running.
-  uninstall signal:     [["TERM", "com.maskzh.LuluBot"]],
-            script:     {
-              executable:   "/usr/bin/env",
-              args:         [
-                "HC_SESSION=lulubot",
-                "#{appdir}/${APP_NAME}.app/Contents/Helpers/Herdr Core.app/Contents/MacOS/herdr-core",
-                "server",
-                "stop",
-              ],
-              must_succeed: false,
-            },
+  # Quit gracefully on upgrade so Homebrew reopens the app automatically afterward;
+  # keep TERM as a fallback if Automation permission blocks AppleEvent quit.
+  # Do not stop herdr-core here so running agent sessions survive upgrades.
+  uninstall quit:       "com.maskzh.LuluBot",
+            signal:     [["TERM", "com.maskzh.LuluBot"]],
             on_upgrade: :signal
 
   zap trash: [

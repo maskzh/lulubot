@@ -48,8 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         initialSize: WindowLayout.settingsDefaultSize
     )
 
-    /// 是否彻底退出：只有菜单栏「退出」与系统关机 / 注销才彻底退出；⌘Q、程序坞「退出」只收起主应用
-    private var isQuittingCompletely = false
+    /// 允许直接结束主应用进程（菜单栏「退出 Lulu Bot」与系统关机 / 注销）
+    private var allowTermination = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MarkdownImageRendering.render = { alt, url, pixelSize in
@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.isQuittingCompletely = true }
+            MainActor.assumeIsolated { self?.allowTermination = true }
         }
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
@@ -128,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self else { return }
                     switch route {
                     case "chat": self.toggleQuickEntry(forceShow: true)
-                    case "quit": NSApp.terminate(nil)
+                    case "quit": self.retreatToMenuBar()
                     case "quit-completely": self.quitCompletely()
                     // 验收深色 / 浅色外观（不改系统设置）
                     case "appearance-dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -234,8 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 菜单栏「退出」：彻底退出，连同 herdr-core 中的 Bot 一起停止
     func quitCompletely() {
-        guard !isQuittingCompletely else { return }
-        isQuittingCompletely = true
+        guard !allowTermination else { return }
+        allowTermination = true
         // 等 server 停止后再退出；远程时只断开
         Task { @MainActor in
             if appState.isRemote {
@@ -247,11 +247,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ⌘Q、程序坞「退出」只退出主应用：收起窗口回到菜单栏常驻，herdr-core 中的 Bot 继续运行
+    /// 程序坞「退出」只收起窗口回到菜单栏常驻；外部退出（如 Homebrew 升级 quit）与系统关机则正常结束主应用进程，不动后台 server 与 herdr-core
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !isQuittingCompletely else { return .terminateNow }
-        retreatToMenuBar()
-        return .terminateCancel
+        let context = Self.currentQuitEventContext()
+        switch AppTerminationPolicy.decide(
+            allowTermination: allowTermination,
+            senderBundleID: context.senderBundleID,
+            quitReason: context.quitReason
+        ) {
+        case .retreatToMenuBar:
+            retreatToMenuBar()
+            return .terminateCancel
+        case .terminateNow:
+            return .terminateNow
+        }
+    }
+
+    /// 读取当前 AppleEvent 的发送方 Bundle ID 与退出原因（`kAEQuitReason`）
+    private static func currentQuitEventContext() -> (senderBundleID: String?, quitReason: UInt32?) {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else {
+            return (nil, nil)
+        }
+        let senderPID = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value
+        let senderBundleID = senderPID.flatMap { pid in
+            pid > 0 ? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier : nil
+        }
+        let quitReason = event.paramDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.enumCodeValue
+        return (senderBundleID, quitReason)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -419,7 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window?.performClose(nil)
             return window != nil
         case .quitApp:
-            NSApp.terminate(nil)
+            retreatToMenuBar()
             return true
         case .toggleMoreMenu:
             if scope == .mainChat {

@@ -93,7 +93,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     public static let agentLabelKey = "lulubot_agent"
 
     private static let defaultTailLines = 80
-    private static let controlCommandTimeout: TimeInterval = 15
+    static let controlCommandTimeout: TimeInterval = 15
     /// 启动后等待 Agent 就绪的最长时间
     private static let sessionReadyWaitSeconds: TimeInterval = 10
     private static let sessionReadyPollMillis: UInt64 = 300

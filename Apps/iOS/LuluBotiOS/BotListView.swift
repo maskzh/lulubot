@@ -14,12 +14,12 @@ struct BotListView: View {
     @State private var didOpenDebugInitialBot = false
 
     private static var avatarSize: CGFloat { DS.Avatar.xl }
-    /// 列表行内边距（iOS 上下约 7.4pt、左右约 14.8pt，保持紧凑单行密度）
+    /// 列表行内边距（iOS 上下约 12.3pt、左右约 19.7pt，与聊天页及系统标准边距一致）
     private static let rowInsets = EdgeInsets(
-        top: DS.Spacing.sm,
-        leading: DS.Spacing.xl,
-        bottom: DS.Spacing.sm,
-        trailing: DS.Spacing.xl
+        top: DS.Spacing.lg,
+        leading: DS.Spacing.xxl,
+        bottom: DS.Spacing.lg,
+        trailing: DS.Spacing.xxl
     )
     /// 服务器按钮图标的固定尺寸：各状态图标宽窄不一，统一外框避免切换状态时按钮抖动
     private static let serverIconSize: CGFloat = 24
@@ -286,7 +286,7 @@ private struct ConversationRow<Avatar: View>: View {
     var body: some View {
         HStack(spacing: DS.Spacing.lg) {
             avatar
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
                     Text(title)
                         .font(.body.weight(.semibold))

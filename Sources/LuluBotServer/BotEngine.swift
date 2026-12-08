@@ -125,6 +125,7 @@ public final class BotEngine {
         botActivities = activityBridge.loadAll()
         knownBlockingSurfaceIds = Set(surfaces.filter { $0.mode == .blocking && $0.status == .active }.map(\.id))
         hasInitializedSurfaces = true
+        runtime.ensureServerCurrent()
         startFollowingEvents()
         startIMChannels()
         startScheduleLoop()
