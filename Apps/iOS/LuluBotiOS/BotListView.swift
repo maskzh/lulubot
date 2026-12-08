@@ -48,7 +48,7 @@ struct BotListView: View {
                 }
                 .tint(.primary)
                 .listRowInsets(Self.rowInsets)
-                // 列表顶部不画分隔线；右箭头随标题行右侧时间排布，不单独占一列
+                // 列表顶部不画分隔线
                 .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
                 // 同「信息」App：右滑置顶（纯文字抽屉按钮），长按菜单也能置顶
                 .swipeActions(edge: .leading) {
@@ -174,9 +174,9 @@ struct BotListView: View {
             return ("exclamationmark.triangle.fill", L("无法连接：\(reason)", "Can't connect: \(reason)"))
         }
         switch session.remoteConnected {
-        case true?: return ("server.rack", L("服务器", "Server"))
+        case true?: return (ServerSettingsView.symbolName, L("服务器", "Server"))
         case false?: return ("exclamationmark.triangle.fill", L("连接已断开，正在重连", "Disconnected, reconnecting"))
-        case nil: return ("server.rack", L("正在连接", "Connecting"))
+        case nil: return (ServerSettingsView.symbolName, L("正在连接", "Connecting"))
         }
     }
 
@@ -307,11 +307,11 @@ private enum BotListRowMetrics {
     static let subtitleLineSpacing: CGFloat = 2
     /// 左侧标题/摘要与右侧元信息之间的水平间距
     static let trailingMetaSpacing: CGFloat = 8
-    /// 标题行右侧元信息（置顶图钉、时间、右箭头）之间的紧凑间距
+    /// 标题行右侧元信息（置顶图钉、时间）之间的紧凑间距
     static let headerMetaSpacing: CGFloat = 4
 }
 
-/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行右侧置顶/时间/右箭头，下方固定两行摘要与右侧未读胶囊
+/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行右侧置顶/时间，下方固定两行摘要与右侧未读胶囊
 private struct ConversationRow<Avatar: View>: View {
     let title: String
     let subtitle: String
@@ -330,24 +330,23 @@ private struct ConversationRow<Avatar: View>: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(alignment: .center, spacing: BotListRowMetrics.headerMetaSpacing) {
-                        if isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel(L("已置顶", "Pinned"))
+                    if isPinned || date != nil {
+                        HStack(alignment: .center, spacing: BotListRowMetrics.headerMetaSpacing) {
+                            if isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel(L("已置顶", "Pinned"))
+                            }
+                            if let date {
+                                Text(ChatTimeFormat.listStamp(date))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
-                        if let date {
-                            Text(ChatTimeFormat.listStamp(date))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+                        .fixedSize()
                     }
-                    .fixedSize()
                 }
                 HStack(alignment: .center, spacing: BotListRowMetrics.trailingMetaSpacing) {
                     Text(subtitle)

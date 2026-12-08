@@ -40,6 +40,66 @@ public struct AgentBrandIcon: View {
 
 // MARK: - 子代理实时进度面板
 
+/// 子代理面板统一几何度量（保证顶栏与列表行左右边缘严格竖直对齐，Mac 与 iOS 共用）
+public enum SubagentPanelMetrics {
+    /// 面板顶栏与列表行共用的左右内边距
+    public static let horizontalPadding: CGFloat = DS.Spacing.xl
+    /// 面板顶栏与列表行共用的上下内边距
+    public static let verticalPadding: CGFloat = DS.Spacing.md
+    /// 左侧图标列固定宽度（顶栏 CPU 图标与列表行 Agent 图标共用，使双端左侧锚点与文字起点竖直对齐）
+    public static let leadingIconSize: CGFloat = DS.Avatar.sm
+    /// 左侧图标列与文字区之间的统一间距
+    public static let leadingColumnSpacing: CGFloat = DS.Spacing.lg
+    /// 顶栏 CPU 图标字号（与左侧图标列体量协调）
+    public static let headerIconFontSize: CGFloat = DS.FontSize.lg
+    /// 顶栏计数胶囊最小宽高（与行尾停止圆钮图标本体视觉直径一致，单位数呈圆形、多位数向左侧延展）
+    public static let countBadgeSize: CGFloat = DS.FontSize.lg
+    /// 顶栏计数胶囊多位数时的水平内边距
+    public static let countBadgeHorizontalPadding: CGFloat = DS.Spacing.xs
+    /// 行尾操作图标（终端 / Rex / 停止）统一字号
+    public static let actionIconFontSize: CGFloat = DS.FontSize.lg
+    /// 行尾操作按钮圆形热区直径
+    public static let actionButtonSize: CGFloat = DS.Control.smallIconButtonSize
+    /// 行尾操作按钮组相对右缘的光学补偿（抵消圆形热区相对图标本体的右侧透明留白，使停止圆钮视觉右缘与顶栏计数胶囊右缘对齐）
+    public static let trailingActionOpticalInset: CGFloat = (actionButtonSize - actionIconFontSize) / 2
+}
+
+/// 子代理列表行尾操作按钮（固定圆形热区与统一图标字号，保证双端终端 / Rex / 停止按钮视觉一致且右缘精准对齐）
+public struct SubagentPanelActionButton: View {
+    let systemName: String
+    let accessibilityLabel: String
+    let help: String
+    let action: () -> Void
+
+    public init(
+        systemName: String,
+        accessibilityLabel: String,
+        help: String,
+        action: @escaping () -> Void
+    ) {
+        self.systemName = systemName
+        self.accessibilityLabel = accessibilityLabel
+        self.help = help
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: SubagentPanelMetrics.actionIconFontSize))
+                .frame(
+                    width: SubagentPanelMetrics.actionButtonSize,
+                    height: SubagentPanelMetrics.actionButtonSize
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .hoverIconButton()
+        .accessibilityLabel(accessibilityLabel)
+        .help(help)
+    }
+}
+
 /// 子代理实时进度面板（Mac 与 iOS 共用）：每行显示 Agent、名称、状态与耗时，可停止；各端可追加自己的操作（如终端 / Rex 接管）
 public struct SubagentActivityPanel<Actions: View>: View {
     let subagents: [SubagentTerminalInfo]
@@ -65,23 +125,30 @@ public struct SubagentActivityPanel<Actions: View>: View {
 
     private func panel(_ subagents: [SubagentTerminalInfo]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: DS.Spacing.sm) {
+            HStack(spacing: SubagentPanelMetrics.leadingColumnSpacing) {
                 Image(systemName: "cpu")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: SubagentPanelMetrics.headerIconFontSize, weight: .semibold))
                     .foregroundStyle(BrandTheme.accent)
+                    .frame(width: SubagentPanelMetrics.leadingIconSize, alignment: .center)
                 Text(L("子代理", "Subagents"))
                     .font(DS.Typography.sectionHeader)
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text("\(subagents.count)")
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(BrandTheme.accent)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
+                    .lineLimit(1)
+                    .padding(.horizontal, subagents.count < 10 ? 0 : SubagentPanelMetrics.countBadgeHorizontalPadding)
+                    .frame(
+                        minWidth: SubagentPanelMetrics.countBadgeSize,
+                        minHeight: SubagentPanelMetrics.countBadgeSize
+                    )
                     .background(BrandTheme.subtleTintFill, in: Capsule())
+                    .fixedSize()
             }
-            .padding(.horizontal, DS.Spacing.xl)
-            .padding(.vertical, DS.Spacing.md)
+            .padding(.horizontal, SubagentPanelMetrics.horizontalPadding)
+            .padding(.vertical, SubagentPanelMetrics.verticalPadding)
 
             Divider()
 
@@ -89,7 +156,7 @@ public struct SubagentActivityPanel<Actions: View>: View {
                 SubagentActivityRow(subagent: subagent, agent: agent(subagent.agentId), onStop: { onStop(subagent) }, actions: actions(subagent))
                 if index < subagents.count - 1 {
                     Divider()
-                        .padding(.leading, DS.Spacing.xl)
+                        .padding(.leading, SubagentPanelMetrics.horizontalPadding)
                 }
             }
         }
@@ -135,9 +202,13 @@ private struct SubagentActivityRow<Actions: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: DS.Spacing.lg) {
-            AgentBrandIcon(agent: matchedAgent, size: 20)
-                .botStatusBadge(state: subagent.status.state, avatarSize: 20, showsIdleState: true)
+        HStack(spacing: SubagentPanelMetrics.leadingColumnSpacing) {
+            AgentBrandIcon(agent: matchedAgent, size: SubagentPanelMetrics.leadingIconSize)
+                .botStatusBadge(
+                    state: subagent.status.state,
+                    avatarSize: SubagentPanelMetrics.leadingIconSize,
+                    showsIdleState: true
+                )
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(subagent.name)
@@ -169,26 +240,22 @@ private struct SubagentActivityRow<Actions: View>: View {
                     }
                 }
             }
-            Spacer(minLength: DS.Spacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: DS.Spacing.sm) {
                 actions
 
-                Button {
-                    onStop()
-                } label: {
-                    Image(systemName: "stop.circle")
-                        .font(.subheadline)
-                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .accessibilityLabel(L("停止子代理", "Stop Subagent"))
-                .help(L("停止并清理子代理", "Stop and Clean Up Subagent"))
+                SubagentPanelActionButton(
+                    systemName: "stop.circle",
+                    accessibilityLabel: L("停止子代理", "Stop Subagent"),
+                    help: L("停止并清理子代理", "Stop and Clean Up Subagent"),
+                    action: onStop
+                )
             }
+            .fixedSize()
+            .padding(.trailing, -SubagentPanelMetrics.trailingActionOpticalInset)
         }
-        .padding(.horizontal, DS.Spacing.xl)
-        .padding(.vertical, DS.Spacing.md)
+        .padding(.horizontal, SubagentPanelMetrics.horizontalPadding)
+        .padding(.vertical, SubagentPanelMetrics.verticalPadding)
     }
 }

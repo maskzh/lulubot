@@ -5,6 +5,9 @@ import SwiftUI
 
 /// 服务器设置：内置 Tailscale 登录后，手动查找 tailnet 上的服务端并点选一台连接（第一次用只找到一台时自动选上）
 struct ServerSettingsView: View {
+    /// 服务器入口与空态共用的 SF Symbol（以简洁电脑轮廓代表连接的 Mac / 远端主机）
+    static let symbolName = "desktopcomputer"
+
     @Bindable var state: MobileState
 
     private var tailnet: BuiltInTailnet { state.tailnet }

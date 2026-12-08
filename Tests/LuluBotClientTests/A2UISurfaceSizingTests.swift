@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Foundation
 import LuluBotClient
 import LuluBotCore
 @testable import LuluBotDesign
@@ -92,11 +93,24 @@ struct A2UISurfaceSizingTests {
         #expect(abs(firstHeight - settledHeight) < 1)
     }
 
+    /// 仓库根目录（用于回归校验源码契约）
+    private static let repoRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    /// 宽容器测试宽度（大于卡片上限宽度，验证桌面端卡片按固定上限对齐）
+    private static let wideContainerWidth: CGFloat = 520
+    /// 窄容器测试宽度（小于卡片上限宽度，模拟窄窗口与移动端撑满容器）
+    private static let narrowContainerWidth: CGFloat = 340
+    /// 离屏测量宿主高度（确保完整容纳展开态卡片）
+    private static let measurementHostHeight: CGFloat = 1000
+    /// 布局尺寸容差（pt）
+    private static let layoutTolerance: CGFloat = 0.5
+
     private func measureCardHeight<V: View>(_ view: V) -> CGFloat {
-        let host = NSHostingView(rootView: view.frame(width: 520, alignment: .leading))
-        host.frame = NSRect(x: 0, y: 0, width: 520, height: 1000)
+        let host = NSHostingView(rootView: view.frame(width: Self.wideContainerWidth, alignment: .leading))
+        host.frame = NSRect(x: 0, y: 0, width: Self.wideContainerWidth, height: Self.measurementHostHeight)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 1000),
+            contentRect: NSRect(x: 0, y: 0, width: Self.wideContainerWidth, height: Self.measurementHostHeight),
             styleMask: [.titled],
             backing: .buffered,
             defer: false
@@ -104,6 +118,41 @@ struct A2UISurfaceSizingTests {
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         return host.fittingSize.height
+    }
+
+    /// 测量可折叠卡片本体的渲染尺寸与标题栏尺寸（不强行撑满外层宽度，用于验证卡片自身宽高稳定性）
+    private func measureCardAndHeader(
+        surface: BotSurface,
+        expanded: Bool,
+        containerWidth: CGFloat
+    ) -> (card: CGSize, header: CGSize) {
+        var cardSize: CGSize = .zero
+        var headerSize: CGSize = .zero
+        let root = VStack(alignment: .leading, spacing: 0) {
+            InlineA2UISurfaceCard(
+                surface: surface,
+                initiallyExpanded: expanded,
+                onHeaderSize: { headerSize = $0 },
+                onAction: { _, _, _ in }
+            )
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
+        }
+        .frame(width: containerWidth, alignment: .topLeading)
+
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(x: 0, y: 0, width: containerWidth, height: Self.measurementHostHeight)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: containerWidth, height: Self.measurementHostHeight),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        // 触发一轮 AppKit 布局更新，确保 onGeometryChange 回调完成写入
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.layoutSubtreeIfNeeded()
+        return (cardSize, headerSize)
     }
 
     @Test("已提交或已取消卡片默认折叠为标题区块，展开后恢复完整内容")
@@ -214,6 +263,59 @@ struct A2UISurfaceSizingTests {
         models.apply(.surfaces([prewarmSurface]))
         try await Task.sleep(for: .milliseconds(150))
         #expect(A2UISurfaceControllerCache.hasCachedController(for: prewarmSurface.id))
+    }
+
+    @Test("可折叠卡片在折叠与展开态下宽度恒定、标题栏高度不变，且展开态高度大于折叠态")
+    func collapsibleCardKeepsStableWidthAndHeaderHeightAcrossToggle() {
+        let base = makeChartAndTableSurface()
+        let shortTitleSurface = BotSurface(
+            id: "test-stable-short",
+            botId: "bot-1",
+            mode: .blocking,
+            status: .resolved,
+            title: "部署确认",
+            components: base.components,
+            lastAction: SurfaceActionRecord(name: "confirm")
+        )
+        let longTitleSurface = BotSurface(
+            id: "test-stable-long",
+            botId: "bot-1",
+            mode: .blocking,
+            status: .resolved,
+            title: "这是一条较长的可折叠卡片标题用于验证两行折行场景下折叠与展开标题栏高度完全一致",
+            components: base.components,
+            lastAction: SurfaceActionRecord(name: "confirm")
+        )
+
+        for surface in [shortTitleSurface, longTitleSurface] {
+            for containerWidth in [Self.wideContainerWidth, Self.narrowContainerWidth] {
+                let collapsed = measureCardAndHeader(surface: surface, expanded: false, containerWidth: containerWidth)
+                let expanded = measureCardAndHeader(surface: surface, expanded: true, containerWidth: containerWidth)
+                let expectedWidth = min(containerWidth, DS.Layout.cardMaxWidth)
+
+                #expect(abs(collapsed.card.width - expectedWidth) <= Self.layoutTolerance)
+                #expect(abs(expanded.card.width - expectedWidth) <= Self.layoutTolerance)
+                #expect(abs(collapsed.card.width - expanded.card.width) <= Self.layoutTolerance, "折叠与展开态卡片宽度应完全一致")
+                #expect(abs(collapsed.header.width - expanded.header.width) <= Self.layoutTolerance, "折叠与展开态标题栏宽度应完全一致")
+                #expect(collapsed.header.height > 30)
+                #expect(abs(collapsed.header.height - expanded.header.height) <= Self.layoutTolerance, "折叠与展开态标题栏高度应完全不变")
+                #expect(abs(collapsed.card.height - collapsed.header.height) <= Self.layoutTolerance, "折叠态卡片高度应严格等于标题栏高度")
+                #expect(expanded.card.height > collapsed.card.height + 200, "展开态高度应明显大于折叠态")
+            }
+        }
+    }
+
+    @Test("内联卡片折叠/展开不使用与列表行高重算冲突的 withAnimation、.animation 或 .transition")
+    func inlineCardAvoidsConflictingListRowAnimations() throws {
+        let surfaceViewURL = Self.repoRoot.appendingPathComponent("Sources/LuluBotDesign/A2UISurfaceView.swift")
+        let nonCommentCode = try String(contentsOf: surfaceViewURL, encoding: .utf8)
+            .components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+
+        #expect(!nonCommentCode.contains("withAnimation"), "InlineA2UISurfaceCard 折叠切换不应使用 withAnimation，防止与 List / UICollectionView 行高重算打架")
+        #expect(!nonCommentCode.contains(".transition("), "InlineA2UISurfaceCard 不应叠加 .transition 引发收起挤压抖动")
+        #expect(!nonCommentCode.contains(".animation("), "InlineA2UISurfaceCard 不应使用隐式 .animation 干预列表单元格尺寸更新")
     }
 }
 #endif

@@ -593,8 +593,8 @@ private struct BotChatPanelContent: View {
                                 )
                             }
                         }
-                        .padding(.leading, DS.Spacing.sm)
-                        .padding(.trailing, DS.Spacing.lg)
+                        .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
+                        .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
                         .frame(height: WindowLayout.controlHeight)
                         .contentShape(Capsule())
                     }

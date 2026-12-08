@@ -254,6 +254,10 @@ public enum DS {
     public enum Control {
         /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）
         public static let capsuleHeight: CGFloat = pt(36)
+        /// 顶栏会话胶囊左侧内边距（24pt 头像置入 36pt 胶囊：上/下/左均为 6pt，12 + 6 = 18 严格同心）
+        public static let sessionHeaderLeadingPadding: CGFloat = (Control.capsuleHeight - Avatar.md) / 2
+        /// 顶栏会话胶囊右侧内边距（配合内容自带尾距，为名称与状态徽标留出舒展边距）
+        public static let sessionHeaderTrailingPadding: CGFloat = Spacing.lg
         /// 输入区左侧「+」按钮与输入框本体之间的水平间距（双端共用，保证用户消息左留白与输入框精确对齐）
         public static let composerAddButtonSpacing: CGFloat = Spacing.md
         /// 行内小图标按钮（Bot 详情浮层、子 Agent 行、文件行等）的统一圆形热区直径

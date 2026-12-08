@@ -40,31 +40,21 @@ struct SubagentPanel: View {
         ) { subagent in
             switch state.sessionTerminalEntry {
             case .rex:
-                Button {
+                SubagentPanelActionButton(
+                    systemName: SessionTerminalEntry.symbolName,
+                    accessibilityLabel: L("在 Rex 中查看", "View in Rex"),
+                    help: L("在 Rex 中接管/查看", "Inspect / Take Over in Rex")
+                ) {
                     state.openSubagentInRex(subagent)
-                } label: {
-                    Image(systemName: SessionTerminalEntry.symbolName)
-                        .font(.subheadline)
-                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .accessibilityLabel(L("在 Rex 中查看", "View in Rex"))
-                .help(L("在 Rex 中接管/查看", "Inspect / Take Over in Rex"))
             case .terminal:
-                Button {
+                SubagentPanelActionButton(
+                    systemName: SessionTerminalEntry.symbolName,
+                    accessibilityLabel: L("在终端中查看", "View in Terminal"),
+                    help: L("在终端中接管/查看", "Inspect / Take Over in Terminal")
+                ) {
                     state.openSubagentInTerminal(subagent)
-                } label: {
-                    Image(systemName: SessionTerminalEntry.symbolName)
-                        .font(.subheadline)
-                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .accessibilityLabel(L("在终端中查看", "View in Terminal"))
-                .help(L("在终端中接管/查看", "Inspect / Take Over in Terminal"))
             }
         }
     }

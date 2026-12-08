@@ -285,18 +285,13 @@ final class ChatTranscriptCollectionController: UIViewController {
                     onStop: { [session] in session.perform(.stopSubagent(name: $0.name)) }
                 ) { [session] subagent in
                     if showsRex {
-                        Button {
+                        SubagentPanelActionButton(
+                            systemName: SessionTerminalEntry.symbolName,
+                            accessibilityLabel: L("用 Rex 打开", "Open in Rex"),
+                            help: L("用 Rex 打开", "Open in Rex")
+                        ) {
                             session.openInRex(bot, subagentName: subagent.name)
-                        } label: {
-                            Image(systemName: SessionTerminalEntry.symbolName)
-                                .font(.subheadline)
-                                .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                                .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
-                        .hoverIconButton()
-                        .accessibilityLabel(L("用 Rex 打开", "Open in Rex"))
-                        .help(L("用 Rex 打开", "Open in Rex"))
                     }
                 }
                 .padding(.bottom, DS.Spacing.section)

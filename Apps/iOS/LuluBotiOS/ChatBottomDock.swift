@@ -34,7 +34,8 @@ struct ChatHeaderCapsuleView: View {
         if let target = mirror.target(for: conversationId) {
             Button(action: onOpenDetail) {
                 content(for: target)
-                    .padding(.horizontal, DS.Spacing.lg)
+                    .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
+                    .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
                     .frame(height: DS.Control.capsuleHeight)
                     .glassEffect(.regular.interactive(), in: .capsule)
             }

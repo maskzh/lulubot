@@ -205,6 +205,9 @@ public struct InlineA2UISurfaceCard: View {
     var onDismiss: (() -> Void)? = nil
     let onAction: (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
 
+    /// 仅供布局测试回传标题栏实时尺寸，生产路径始终为 nil
+    private let onHeaderSize: ((CGSize) -> Void)?
+
     public init(
         surface: BotSurface,
         chrome: Chrome = .inline,
@@ -216,6 +219,7 @@ public struct InlineA2UISurfaceCard: View {
             chrome: chrome,
             initiallyExpanded: false,
             onDismiss: onDismiss,
+            onHeaderSize: nil,
             onAction: onAction
         )
     }
@@ -225,17 +229,18 @@ public struct InlineA2UISurfaceCard: View {
         chrome: Chrome = .inline,
         initiallyExpanded: Bool,
         onDismiss: (() -> Void)? = nil,
+        onHeaderSize: ((CGSize) -> Void)? = nil,
         onAction: @escaping (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
     ) {
         self.surface = surface
         self.chrome = chrome
         self.onDismiss = onDismiss
+        self.onHeaderSize = onHeaderSize
         self.onAction = onAction
         _isExpanded = State(initialValue: initiallyExpanded)
     }
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 仅控制可折叠卡片的手动展开态；可折叠卡片默认收起，点击标题区块切换
     @State private var isExpanded: Bool
 
@@ -309,9 +314,12 @@ public struct InlineA2UISurfaceCard: View {
         #endif
     }
 
-    /// 卡片最小宽度（撑满模式与容器同宽）
+    /// 卡片最小宽度（撑满模式与容器同宽；可折叠内联卡片锁定上限宽度，确保折叠与展开态横向尺寸零跳动）
     private var minCardWidth: CGFloat {
-        fitsContentWidth ? A2UIMetrics.inlineCardMinWidth : .infinity
+        if !fitsContentWidth {
+            return .infinity
+        }
+        return isCollapsible ? A2UIMetrics.inlineCardMaxWidth : A2UIMetrics.inlineCardMinWidth
     }
 
     /// 卡片最大宽度
@@ -327,6 +335,11 @@ public struct InlineA2UISurfaceCard: View {
         chrome == .inline ? A2UIMetrics.inlineCardPaddingV : 0
     }
 
+    /// 标题栏底部内边距：内联卡片折叠与展开态保持一致，裸态浮层保留与分割线的间距
+    private var headerBottomPadding: CGFloat {
+        chrome == .inline ? verticalPadding : Self.sectionSpacing
+    }
+
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: A2UIMetrics.inlineCardCornerRadius, style: .continuous)
         InlineCardSectionLayout(
@@ -335,7 +348,11 @@ public struct InlineA2UISurfaceCard: View {
             maxWidth: maxCardWidth
         ) {
             if hasHeader {
-                headerSection
+                if let onHeaderSize {
+                    headerSection.onGeometryChange(for: CGSize.self) { $0.size } action: { onHeaderSize($0) }
+                } else {
+                    headerSection
+                }
             }
             if showsContent {
                 if hasHeader {
@@ -347,7 +364,7 @@ public struct InlineA2UISurfaceCard: View {
                 A2UISurfaceView(
                     surface: surface,
                     isInteractive: isInteractive,
-                    fitContentWidth: fitsContentWidth,
+                    fitContentWidth: fitsContentWidth && !isCollapsible,
                     onAction: onAction
                 )
                 .padding(.horizontal, horizontalPadding)
@@ -356,7 +373,6 @@ public struct InlineA2UISurfaceCard: View {
             }
         }
         .modifier(InlineCardChrome(chrome: chrome, shape: shape, fill: cardSurfaceFill, border: cardBorderColor))
-        .animation(DS.Motion.resolve(DS.Motion.standard, reduceMotion: reduceMotion), value: isCollapsible)
         .onChange(of: surface.id) { _, _ in
             isExpanded = false
         }
@@ -383,7 +399,7 @@ public struct InlineA2UISurfaceCard: View {
 
     @ViewBuilder
     private var headerSection: some View {
-        let bottomPadding = showsContent ? Self.sectionSpacing : verticalPadding
+        let bottomPadding = headerBottomPadding
         if isCollapsible {
             let cornerRadius = A2UIMetrics.inlineCardCornerRadius
             let hoverShape = UnevenRoundedRectangle(
@@ -393,10 +409,10 @@ public struct InlineA2UISurfaceCard: View {
                 topTrailingRadius: cornerRadius,
                 style: .continuous
             )
+            // 不使用 withAnimation：外层 Mac List / iOS UICollectionView 会同步重算单元格高度，
+            // 叠加条件分支动画会与列表行高重算打架，造成整张卡片与相邻消息上下跳动
             Button {
-                withAnimation(DS.Motion.resolve(DS.Motion.standard, reduceMotion: reduceMotion)) {
-                    isExpanded.toggle()
-                }
+                isExpanded.toggle()
             } label: {
                 headerRow
                     .padding(.horizontal, horizontalPadding)
@@ -421,7 +437,8 @@ public struct InlineA2UISurfaceCard: View {
                 Text(title)
                     .font(.system(size: A2UIMetrics.headerTitleSize, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(isCollapsed ? 1 : 2)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
             }
             Spacer(minLength: DS.Spacing.md)
             if let badge = statusBadge {
@@ -457,9 +474,8 @@ public struct InlineA2UISurfaceCard: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: Self.chevronIconSize, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: Self.chevronFrameSize, height: Self.chevronFrameSize)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .animation(DS.Motion.resolve(DS.Motion.quick, reduceMotion: reduceMotion), value: isExpanded)
+                    .frame(width: Self.chevronFrameSize, height: Self.chevronFrameSize)
                     .accessibilityHidden(true)
             }
         }
