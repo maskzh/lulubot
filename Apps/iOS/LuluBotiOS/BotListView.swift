@@ -14,6 +14,13 @@ struct BotListView: View {
     @State private var didOpenDebugInitialBot = false
 
     private static var avatarSize: CGFloat { DS.Avatar.xl }
+    /// 列表行内边距（iOS 上下约 7.4pt、左右约 14.8pt，保持紧凑单行密度）
+    private static let rowInsets = EdgeInsets(
+        top: DS.Spacing.sm,
+        leading: DS.Spacing.xl,
+        bottom: DS.Spacing.sm,
+        trailing: DS.Spacing.xl
+    )
     /// 服务器按钮图标的固定尺寸：各状态图标宽窄不一，统一外框避免切换状态时按钮抖动
     private static let serverIconSize: CGFloat = 24
 
@@ -46,6 +53,7 @@ struct BotListView: View {
                     }
                 }
                 .tint(.primary)
+                .listRowInsets(Self.rowInsets)
                 // 同「信息」App：箭头跟在右上角时间后面，不单独占一列；列表顶部不画分隔线
                 .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
                 // 同「信息」App：右滑置顶（纯文字抽屉按钮），长按菜单也能置顶
@@ -276,9 +284,9 @@ private struct ConversationRow<Avatar: View>: View {
     @ViewBuilder let avatar: Avatar
 
     var body: some View {
-        HStack(spacing: DS.Spacing.xl) {
+        HStack(spacing: DS.Spacing.lg) {
             avatar
-            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
                     Text(title)
                         .font(.body.weight(.semibold))
@@ -306,8 +314,9 @@ private struct ConversationRow<Avatar: View>: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            // 分隔线起端严格对齐右侧文字，避免自定义 listRowInsets 后侵入头像下方
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
-        .padding(.vertical, DS.Spacing.xxs)
     }
 }
 

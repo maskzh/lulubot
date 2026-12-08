@@ -39,7 +39,7 @@ struct ConversationDetailView: View {
         return Form {
             Section {
                 VStack(spacing: DS.Spacing.md) {
-                    BotAvatar(bot: bot, size: DS.Avatar.xl * 2, status: status.state)
+                    BotAvatar(bot: bot, size: DS.Avatar.detail, status: status.state)
                     Text(status.state.title)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -239,7 +239,7 @@ struct ConversationDetailView: View {
         return Form {
             Section {
                 VStack(spacing: DS.Spacing.md) {
-                    GroupAvatar(members: members, size: DS.Avatar.xl * 2)
+                    GroupAvatar(members: members, size: DS.Avatar.detail)
                     Text(L("\(members.count) 位成员", "\(members.count) members"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)

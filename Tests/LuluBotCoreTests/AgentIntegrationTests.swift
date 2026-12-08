@@ -233,6 +233,10 @@ struct AgentIntegrationTests {
         #expect(leadText.contains("可先用 `post` 简短回应"))
         // 其他 Bot 发来的请求不要调用 post
         #expect(leadText.contains("其他 Bot 发来的请求不要调用 `post`"))
+        // 卡片表格收敛：纯表格直接用 Markdown 写在 reply 中，Table 仅在搭配图表/表单等富卡片内容时结合使用
+        #expect(leadText.contains("不要单独调用 `render_card` 渲染纯表格卡片"))
+        #expect(leadText.contains("`Table` 仅在搭配 `Chart`"))
+        #expect(!leadText.contains("也可以用 interactive 卡片配表格或图表展示"))
         // 定时任务：优先使用原生 schedule_* 工具，触发消息格式清晰，结果用不带 task_id 的 post 汇报
         #expect(leadText.contains("schedule_create"))
         #expect(leadText.contains("[lulubot-schedule id=<id> name=<name>]"))
