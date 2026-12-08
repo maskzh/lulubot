@@ -4,9 +4,9 @@ import LuluBotDesign
 import Observation
 import SwiftUI
 
-/// macOS 原生单行沉浸式 Artifact 预览窗：
-/// - 使用系统 `NSToolbar`（`.unifiedCompact` + `titlebarAppearsTransparent = true`）将标题、刷新与外部打开按钮收纳进与红绿灯同行的单行玻璃工具栏；
-/// - 页面加载完成后自动同步 `window.title`、`window.backgroundColor` 与明暗外观，消除暗色网页顶部白条。
+/// macOS 沉浸式 Artifact 预览窗：
+/// - 网页内容经 `.fullSizeContentView` 铺满至窗口最顶部，隐藏标题文字与底部分割线，仅保留左侧红绿灯与右侧「刷新 / 浏览器中打开」紧凑工具栏按钮；
+/// - 页面顶部叠加轻量渐隐虚化层，并实时同步 `window.title`、`window.backgroundColor` 与明暗外观。
 @MainActor
 final class ArtifactWindowController: NSObject, NSToolbarDelegate {
     static let shared = ArtifactWindowController()
@@ -50,7 +50,6 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
 
         let targetWindow = ensureWindow()
         targetWindow.title = reference.id
-        targetWindow.subtitle = reference.version.map { "v\($0)" } ?? ""
         applyCurrentAppearance(to: targetWindow)
         targetWindow.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -74,14 +73,12 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
 
         let created = NSWindow(
             contentRect: NSRect(origin: .zero, size: Self.defaultSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: ArtifactWindowChrome.styleMask,
             backing: .buffered,
             defer: false
         )
         created.minSize = Self.minSize
-        created.titleVisibility = .visible
-        created.titlebarAppearsTransparent = true
-        created.toolbarStyle = .unifiedCompact
+        ArtifactWindowChrome.configure(created)
         created.isReleasedWhenClosed = false
         created.collectionBehavior = [.moveToActiveSpace, .managed, .fullScreenAuxiliary]
 

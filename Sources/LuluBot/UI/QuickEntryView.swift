@@ -68,6 +68,8 @@ struct QuickEntryView: View {
             .background { SidebarMaterial().ignoresSafeArea() }
 
             detailPane
+                // 显式声明占满剩余空间，避免 HStack 在窗口缩放每帧反复探测 detailPane 的灵活性尺寸（可消除 ~2.3× 重复布局）
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .coordinateSpace(name: Self.rootCoordinateSpace)
         .overlay {
@@ -306,8 +308,10 @@ private struct BotChatPanelContent: View {
     @State private var pendingDeleteGroup: BotGroup?
     /// 主窗口会话 LRU 保活控制器（LRU 顺序与驱动视图挂载的稳定集合解耦，切换已挂载会话零二次重绘）
     @State private var mountController = ConversationMountController()
-    /// 各会话前台可见性闸门表（稳定引用，切换会话仅翻转对应 gate，不触发 ZStack 重绘）
+    /// 各会话前台可见性闸门表（稳定引用，切换会话仅翻转对应 gate）
     @State private var gateStore = ActivityGateStore()
+    /// 保活栈中各隐藏会话的冻结尺寸缓存（稳定引用，避免窗口缩放时后台会话同步重排）
+    @State private var deckSizeCache = ConversationDeckSizeCache()
     /// 稳定只创建一次的链接打开处理器，注入在对话区外层，避免每次切换会话重建闭包击穿子视图 `.equatable()` 隔离
     @State private var openURLAction: OpenURLAction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -496,10 +500,12 @@ private struct BotChatPanelContent: View {
                 } else {
                     MainConversationDeck(
                         state: state,
+                        activeTargetId: target.id,
                         allTargets: allTargets,
                         railTargetIds: state.railTargets.map(\.id),
                         mountController: mountController,
-                        gateStore: gateStore
+                        gateStore: gateStore,
+                        deckSizeCache: deckSizeCache
                     )
                     .equatable()
                     .background {
@@ -507,7 +513,8 @@ private struct BotChatPanelContent: View {
                             activeTargetId: target.id,
                             liveTargetIds: allTargets.map(\.id),
                             mountController: mountController,
-                            gateStore: gateStore
+                            gateStore: gateStore,
+                            deckSizeCache: deckSizeCache
                         )
                     }
                 }
@@ -741,37 +748,43 @@ private func handleFileDrop(providers: [NSItemProvider], state: AppState, botId:
     return handled
 }
 
-/// 主窗口会话栈：不接收 `activeTargetId`，只按 `mountController.mountedIds` 渲染 `ZStack`；
-/// 切换已挂载会话时 `Equatable` 直接短路，连 `ZStack` 与 `ForEach` 都不参与重算。
+/// 主窗口会话栈：由 `ConversationDeckLayout` 隔离隐藏会话的布局尺寸（窗口缩放时仅活跃会话响应，切入时一次性同步），
+/// 各 `ChatTranscriptView` 靠 `.equatable()` 隔离，切会话时零子视图重算与零 `NSScrollView` 拔插。
 private struct MainConversationDeck: View, Equatable {
     let state: AppState
+    let activeTargetId: String
     let allTargets: [ChatTarget]
     let railTargetIds: [String]
     let mountController: ConversationMountController
     let gateStore: ActivityGateStore
+    let deckSizeCache: ConversationDeckSizeCache
 
     nonisolated static func == (lhs: MainConversationDeck, rhs: MainConversationDeck) -> Bool {
         lhs.state === rhs.state
+            && lhs.activeTargetId == rhs.activeTargetId
             && lhs.allTargets == rhs.allTargets
             && lhs.railTargetIds == rhs.railTargetIds
             && lhs.mountController === rhs.mountController
             && lhs.gateStore === rhs.gateStore
+            && lhs.deckSizeCache === rhs.deckSizeCache
     }
 
     var body: some View {
         let mountedSet = mountController.mountedIds
-        ZStack {
+        ConversationDeckLayout(activeId: activeTargetId, sizeCache: deckSizeCache) {
             ForEach(allTargets.filter { mountedSet.contains($0.id) }) { mounted in
                 // 不在 ChatTranscriptView 上动态切换 `.opacity(0)` / `.zIndex` / `.offset` / `.allowsHitTesting`：
                 // 这些修饰符变化会导致 SwiftUI DisplayList.ViewUpdater 重新挂接容器并拔插整棵 NSScrollView/NSTableView
                 // （触发全表 _setWindow:、KVO 拆建、KeyViewLoop 重算与行高重新测量，单次高达 300–600ms）。
-                // 改为由 activityGate 直接翻转底层 NSScrollView.isHidden（AppKit 原生阻断命中测试、滚轮与绘制，且零拔插）。
+                // 改为由 activityGate 直接翻转底层 NSScrollView.isHidden（AppKit 原生阻断命中测试、滚轮与绘制，且零拔插），
+                // 并由 ConversationDeckLayout 冻结隐藏会话的布局提案尺寸，避免主窗口缩放时后台会话跟着重排。
                 ChatTranscriptView(
                     state: state,
                     target: mounted,
                     activityGate: gateStore.gate(for: mounted.id)
                 )
                 .equatable()
+                .conversationDeckItem(id: mounted.id)
             }
         }
         .task(id: railTargetIds) {
@@ -785,13 +798,13 @@ private struct MainConversationDeck: View, Equatable {
     }
 }
 
-/// 零尺寸会话切换协调器：只负责在 `activeTargetId` / `liveTargetIds` 变化时更新 LRU 池与 `ActivityGateStore`，
-/// 使 `MainConversationDeck` 在已挂载会话间切换时彻底免于重绘。
+/// 零尺寸会话切换协调器：在 `activeTargetId` / `liveTargetIds` 变化时同步 LRU 池、`ActivityGateStore` 与冻结尺寸缓存。
 private struct ActiveConversationCoordinator: View {
     let activeTargetId: String
     let liveTargetIds: [String]
     let mountController: ConversationMountController
     let gateStore: ActivityGateStore
+    let deckSizeCache: ConversationDeckSizeCache
 
     var body: some View {
         Color.clear
@@ -799,16 +812,19 @@ private struct ActiveConversationCoordinator: View {
             .onAppear {
                 let evicted = mountController.touch(activeTargetId)
                 gateStore.remove(evicted)
+                deckSizeCache.remove(evicted)
                 gateStore.setActive(activeTargetId)
             }
             .onChange(of: activeTargetId) { _, newId in
                 let evicted = mountController.touch(newId)
                 gateStore.remove(evicted)
+                deckSizeCache.remove(evicted)
                 gateStore.setActive(newId)
             }
             .onChange(of: liveTargetIds) { _, liveIds in
                 let removed = mountController.prune(keeping: Set(liveIds))
                 gateStore.remove(removed)
+                deckSizeCache.remove(removed)
             }
     }
 }
