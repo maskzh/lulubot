@@ -304,11 +304,56 @@ private struct BotChatPanelContent: View {
     @State private var pendingMakeLeadBot: Bot?
     @State private var pendingDeleteBot: Bot?
     @State private var pendingDeleteGroup: BotGroup?
-    /// 隐藏保活 Bot 的水平移出距离：SwiftUI List 底层 NSScrollView 会忽略 allowsHitTesting(false) 与 zIndex，移出视口外可彻底避免拦截滚轮事件
-    private static let offscreenHideOffset: CGFloat = 100_000
-    /// 主窗口会话 LRU 保活池（与 iOS 共用同一套 ConversationMountPool 策略与容量，切换零重建且自然保留滚动位置）
-    @State private var mountPool = ConversationMountPool()
+    /// 主窗口会话 LRU 保活控制器（LRU 顺序与驱动视图挂载的稳定集合解耦，切换已挂载会话零二次重绘）
+    @State private var mountController = ConversationMountController()
+    /// 各会话前台可见性闸门表（稳定引用，切换会话仅翻转对应 gate，不触发 ZStack 重绘）
+    @State private var gateStore = ActivityGateStore()
+    /// 稳定只创建一次的链接打开处理器，注入在对话区外层，避免每次切换会话重建闭包击穿子视图 `.equatable()` 隔离
+    @State private var openURLAction: OpenURLAction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        state: AppState,
+        target: ChatTarget?,
+        isStandalone: Bool,
+        isPinned: Bool,
+        onTogglePin: (() -> Void)?,
+        moreMenuToggleTrigger: Int,
+        addMenuToggleTrigger: Int,
+        shortcutsToggleTrigger: Int,
+        botInfoToggleTrigger: Int,
+        onDismiss: @escaping () -> Void,
+        onOpenWindow: ((ChatTarget) -> Void)?,
+        onFocusInMainWindow: ((ChatTarget) -> Void)?,
+        onBotDeleted: @escaping (String) -> Void,
+        onShowPermissions: @escaping () -> Void,
+        onRegionScreenshot: @escaping () -> Void
+    ) {
+        self.state = state
+        self.target = target
+        self.isStandalone = isStandalone
+        self.isPinned = isPinned
+        self.onTogglePin = onTogglePin
+        self.moreMenuToggleTrigger = moreMenuToggleTrigger
+        self.addMenuToggleTrigger = addMenuToggleTrigger
+        self.shortcutsToggleTrigger = shortcutsToggleTrigger
+        self.botInfoToggleTrigger = botInfoToggleTrigger
+        self.onDismiss = onDismiss
+        self.onOpenWindow = onOpenWindow
+        self.onFocusInMainWindow = onFocusInMainWindow
+        self.onBotDeleted = onBotDeleted
+        self.onShowPermissions = onShowPermissions
+        self.onRegionScreenshot = onRegionScreenshot
+        let initialMount = ConversationMountController()
+        let initialGates = ActivityGateStore()
+        if let id = target?.id {
+            initialMount.touch(id)
+            initialGates.setActive(id)
+        }
+        _mountController = State(initialValue: initialMount)
+        _gateStore = State(initialValue: initialGates)
+        _openURLAction = State(initialValue: ChatTranscriptView.makeOpenURLAction(state: state))
+    }
 
     var body: some View {
         conversationBody
@@ -447,34 +492,29 @@ private struct BotChatPanelContent: View {
             Group {
                 if isStandalone {
                     ChatTranscriptView(state: state, target: target)
+                        .equatable()
                 } else {
-                    ZStack {
-                        ForEach(allTargets.filter { mountPool.contains($0.id) || $0.id == target.id }) { mounted in
-                            let isActive = mounted.id == target.id
-                            ChatTranscriptView(state: state, target: mounted)
-                                .opacity(isActive ? 1 : 0)
-                                .offset(x: isActive ? 0 : Self.offscreenHideOffset)
-                                .allowsHitTesting(isActive)
-                                .accessibilityHidden(!isActive)
-                                .zIndex(isActive ? 1 : 0)
-                        }
-                    }
-                    .onAppear { mountPool.touch(target.id) }
-                    .onChange(of: target.id) { _, newId in mountPool.touch(newId) }
-                    .onChange(of: allTargets.map(\.id)) { _, liveIds in
-                        mountPool.prune(keeping: Set(liveIds))
-                    }
-                    .task(id: state.railTargets.map(\.id)) {
-                        // 首屏渲染稳定后按侧栏顺序空闲预挂载其余活跃会话，首次点击即零延迟切换（与 iOS 共用节拍）
-                        try? await Task.sleep(for: ConversationMountPool.prewarmInitialDelay)
-                        let railIds = state.railTargets.map(\.id)
-                        while !Task.isCancelled, let nextId = mountPool.nextPrewarmCandidate(from: railIds) {
-                            mountPool.recordPrewarmed(nextId)
-                            try? await Task.sleep(for: ConversationMountPool.prewarmStepInterval)
-                        }
+                    MainConversationDeck(
+                        state: state,
+                        allTargets: allTargets,
+                        railTargetIds: state.railTargets.map(\.id),
+                        mountController: mountController,
+                        gateStore: gateStore
+                    )
+                    .equatable()
+                    .background {
+                        ActiveConversationCoordinator(
+                            activeTargetId: target.id,
+                            liveTargetIds: allTargets.map(\.id),
+                            mountController: mountController,
+                            gateStore: gateStore
+                        )
                     }
                 }
             }
+            // 链接与文件操作环境统一在对话区外层稳定一次注入，避免切换会话时穿透击穿 List 子树隔离
+            .environment(\.openURL, openURLAction)
+            .environment(\.fileLocationActions, ChatTranscriptView.fileLocationActions)
             // 上下边缘都只用系统滚动边缘效果（顶部工具栏、底部 safeAreaBar 输入框），任何窗口材质下都一致
             .environment(\.chatFontSize, state.featureSettings.chatFontSize)
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -697,6 +737,111 @@ private func handleFileDrop(providers: [NSItemProvider], state: AppState, botId:
         }
     }
     return handled
+}
+
+/// 主窗口会话栈：不接收 `activeTargetId`，只按 `mountController.mountedIds` 渲染 `ZStack`；
+/// 切换已挂载会话时 `Equatable` 直接短路，连 `ZStack` 与 `ForEach` 都不参与重算。
+private struct MainConversationDeck: View, Equatable {
+    let state: AppState
+    let allTargets: [ChatTarget]
+    let railTargetIds: [String]
+    let mountController: ConversationMountController
+    let gateStore: ActivityGateStore
+
+    nonisolated static func == (lhs: MainConversationDeck, rhs: MainConversationDeck) -> Bool {
+        lhs.state === rhs.state
+            && lhs.allTargets == rhs.allTargets
+            && lhs.railTargetIds == rhs.railTargetIds
+            && lhs.mountController === rhs.mountController
+            && lhs.gateStore === rhs.gateStore
+    }
+
+    var body: some View {
+        let mountedSet = mountController.mountedIds
+        ZStack {
+            ForEach(allTargets.filter { mountedSet.contains($0.id) }) { mounted in
+                // 不在 ChatTranscriptView 上动态切换 `.opacity(0)` / `.zIndex` / `.offset` / `.allowsHitTesting`：
+                // 这些修饰符变化会导致 SwiftUI DisplayList.ViewUpdater 重新挂接容器并拔插整棵 NSScrollView/NSTableView
+                // （触发全表 _setWindow:、KVO 拆建、KeyViewLoop 重算与行高重新测量，单次高达 300–600ms）。
+                // 改为由 activityGate 直接翻转底层 NSScrollView.isHidden（AppKit 原生阻断命中测试、滚轮与绘制，且零拔插）。
+                ChatTranscriptView(
+                    state: state,
+                    target: mounted,
+                    activityGate: gateStore.gate(for: mounted.id)
+                )
+                .equatable()
+            }
+        }
+        .task(id: railTargetIds) {
+            // 首屏渲染稳定后按侧栏顺序空闲预挂载其余活跃会话，首次点击即零延迟切换（与 iOS 共用节拍）
+            try? await Task.sleep(for: ConversationMountPool.prewarmInitialDelay)
+            while !Task.isCancelled, let nextId = mountController.nextPrewarmCandidate(from: railTargetIds) {
+                mountController.recordPrewarmed(nextId)
+                try? await Task.sleep(for: ConversationMountPool.prewarmStepInterval)
+            }
+        }
+    }
+}
+
+/// 零尺寸会话切换协调器：只负责在 `activeTargetId` / `liveTargetIds` 变化时更新 LRU 池与 `ActivityGateStore`，
+/// 使 `MainConversationDeck` 在已挂载会话间切换时彻底免于重绘。
+private struct ActiveConversationCoordinator: View {
+    let activeTargetId: String
+    let liveTargetIds: [String]
+    let mountController: ConversationMountController
+    let gateStore: ActivityGateStore
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear {
+                let evicted = mountController.touch(activeTargetId)
+                gateStore.remove(evicted)
+                gateStore.setActive(activeTargetId)
+            }
+            .onChange(of: activeTargetId) { _, newId in
+                let evicted = mountController.touch(newId)
+                gateStore.remove(evicted)
+                gateStore.setActive(newId)
+            }
+            .onChange(of: liveTargetIds) { _, liveIds in
+                let removed = mountController.prune(keeping: Set(liveIds))
+                gateStore.remove(removed)
+            }
+    }
+}
+
+/// 持有各会话的 `ConversationActivityGate` 引用表（非 `@Observable`，增删与激活切换绝不触发外层视图重绘）
+@MainActor
+private final class ActivityGateStore {
+    private var gates: [String: ConversationActivityGate] = [:]
+    private var currentActiveId: String?
+
+    func gate(for id: String) -> ConversationActivityGate {
+        if let existing = gates[id] { return existing }
+        let created = ConversationActivityGate(isActive: currentActiveId == id)
+        gates[id] = created
+        return created
+    }
+
+    func setActive(_ id: String) {
+        if let previous = currentActiveId, previous != id, let prevGate = gates[previous], prevGate.isActive {
+            prevGate.isActive = false
+        }
+        currentActiveId = id
+        for (key, gate) in gates {
+            let shouldBeActive = key == id
+            if gate.isActive != shouldBeActive {
+                gate.isActive = shouldBeActive
+            }
+        }
+    }
+
+    func remove(_ ids: [String]) {
+        for id in ids {
+            gates.removeValue(forKey: id)
+        }
+    }
 }
 
 /// 系统侧栏材质（与访达等系统应用的侧栏底色一致）

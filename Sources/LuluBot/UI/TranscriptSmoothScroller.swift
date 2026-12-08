@@ -51,6 +51,7 @@ final class TranscriptSmoothScroller {
         guard scrollView !== candidate else { return }
         detachObserver()
         scrollView = candidate
+        candidate.isHidden = isScrollViewHidden
         liveScrollObserver = NotificationCenter.default.addObserver(
             forName: NSScrollView.willStartLiveScrollNotification,
             object: candidate,
@@ -68,6 +69,16 @@ final class TranscriptSmoothScroller {
             Task { @MainActor in
                 self?.onUserScrollEnded?()
             }
+        }
+    }
+
+    /// 控制底层 NSScrollView 原生显隐：保留在窗口视图树中，零拔插、零重建行高与 KeyViewLoop，且完全不拦截滚轮与命中测试
+    private var isScrollViewHidden = false
+
+    func setScrollViewHidden(_ hidden: Bool) {
+        isScrollViewHidden = hidden
+        if let scrollView, scrollView.isHidden != hidden {
+            scrollView.isHidden = hidden
         }
     }
 

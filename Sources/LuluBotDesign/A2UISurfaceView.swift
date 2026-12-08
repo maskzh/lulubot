@@ -383,15 +383,35 @@ public struct InlineA2UISurfaceCard: View {
     }
 }
 
-/// 内联卡片自适应宽度布局：先按正文内容自然尺寸确定宽度（钳制在 [minWidth, maxWidth]），再让 Header 与分割线精准对齐该宽度
+/// 内联卡片自适应宽度布局：先按正文内容自然尺寸确定宽度（钳制在 [minWidth, maxWidth]），再让 Header 与分割线精准对齐该宽度；
+/// 借助 `Layout.Cache` 复用 `sizeThatFits` 测量结果到 `placeSubviews`，消除重复遍历整棵卡片树。
 private struct InlineCardSectionLayout: Layout {
     let hasHeader: Bool
     let minWidth: CGFloat
     let maxWidth: CGFloat
     let spacing: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    struct Cache {
+        var proposalWidth: CGFloat?
+        var hasCachedProposal = false
+        var fittedWidth: CGFloat = 0
+        var itemSizes: [CGSize] = []
+        var totalSize: CGSize = .zero
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.hasCachedProposal = false
+        cache.itemSizes.removeAll(keepingCapacity: true)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         guard !subviews.isEmpty else { return .zero }
+        if cache.hasCachedProposal, cache.proposalWidth == proposal.width, cache.itemSizes.count == subviews.count {
+            return cache.totalSize
+        }
+
         // 先按不限宽量出内容的自然宽度（含操作区的 Column 只在定宽后才撑满），再收进上限
         let availableMax = min(proposal.width ?? maxWidth, maxWidth)
         let effectiveMin = min(minWidth, availableMax)
@@ -419,7 +439,15 @@ private struct InlineCardSectionLayout: Layout {
             let dividerSize = divider.sizeThatFits(finalProposal)
             let contentSize = content.sizeThatFits(finalProposal)
             let totalHeight = headerSize.height + spacing + dividerSize.height + spacing + contentSize.height
-            return CGSize(width: fittedWidth, height: totalHeight)
+            let total = CGSize(width: fittedWidth, height: totalHeight)
+            cache = Cache(
+                proposalWidth: proposal.width,
+                hasCachedProposal: true,
+                fittedWidth: fittedWidth,
+                itemSizes: [headerSize, dividerSize, contentSize],
+                totalSize: total
+            )
+            return total
         }
 
         let content = subviews[0]
@@ -431,15 +459,26 @@ private struct InlineCardSectionLayout: Layout {
             fittedWidth = min(availableMax, max(effectiveMin, contentIdeal.width))
         }
         let contentSize = content.sizeThatFits(ProposedViewSize(width: fittedWidth, height: nil))
-        return CGSize(width: fittedWidth, height: contentSize.height)
+        let total = CGSize(width: fittedWidth, height: contentSize.height)
+        cache = Cache(
+            proposalWidth: proposal.width,
+            hasCachedProposal: true,
+            fittedWidth: fittedWidth,
+            itemSizes: [contentSize],
+            totalSize: total
+        )
+        return total
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let canReuseCache = cache.hasCachedProposal
+            && cache.itemSizes.count == subviews.count
+            && abs(cache.fittedWidth - bounds.width) <= 0.5
         var y = bounds.minY
         let itemProposal = ProposedViewSize(width: bounds.width, height: nil)
         for (index, subview) in subviews.enumerated() {
-            let size = subview.sizeThatFits(itemProposal)
-            subview.place(at: CGPoint(x: bounds.minX, y: y), proposal: itemProposal)
+            let size = canReuseCache ? cache.itemSizes[index] : subview.sizeThatFits(itemProposal)
+            subview.place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: size.height))
             y += size.height
             if index < subviews.count - 1 {
                 y += spacing

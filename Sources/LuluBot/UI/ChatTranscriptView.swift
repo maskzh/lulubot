@@ -9,26 +9,44 @@ import SwiftUI
 /// - 数据源走按 Bot 隔离的 `BotConversationModel`（后台预编译 Markdown、附件、图片头尺寸与文件属性，并展平为细粒度块行）
 /// - 滚动容器走 macOS 原生 SwiftUI `List`（底层 NSTableView 复用池），按块增量实例化，100% 保留系统原生 `safeAreaBar` 软边缘模糊虚化
 /// - 拆分独立模块：行内子组件（ChatTranscriptComponents）、用户气泡（SentMessageBubbleView）、思考与子 Agent 面板（SubagentActivityView）、交互卡片（BotInteractionCards）
-struct ChatTranscriptView: View {
-    @Bindable var state: AppState
+struct ChatTranscriptView: View, Equatable {
+    let state: AppState
     /// 对话对象（单聊 Bot 或群聊），对话模型按会话 id 取
     let target: ChatTarget
+    /// 会话前台可见性闸门（nil 表示始终可见，如独立窗口）
+    var activityGate: ConversationActivityGate? = nil
 
     /// 对话内容的最大阅读宽度（与输入框共用 WindowLayout.maxContentWidth）
     static var readableWidth: CGFloat { WindowLayout.maxContentWidth }
+
+    /// 全局复用的 Mac 文件操作环境实例（Equatable 稳定身份，避免每次重绘击穿子视图隔离）
+    static let fileLocationActions = FileLocationActions(
+        open: { RemoteFiles.shared.open($0) },
+        reveal: { RemoteFiles.shared.reveal($0) }
+    )
+
+    nonisolated static func == (lhs: ChatTranscriptView, rhs: ChatTranscriptView) -> Bool {
+        lhs.state === rhs.state
+            && lhs.target == rhs.target
+            && lhs.activityGate === rhs.activityGate
+    }
 
     var body: some View {
         let model = state.conversationModel(for: target.id)
         ChatTranscriptBody(state: state, target: target, model: model)
             .id(target.id)
-            .environment(\.openURL, OpenURLAction { url in
-                handleOpenURL(url)
-            })
-            .environment(\.fileLocationActions, FileLocationActions(open: { RemoteFiles.shared.open($0) }, reveal: { RemoteFiles.shared.reveal($0) }))
+            .environment(\.conversationActivityGate, activityGate)
+    }
+
+    /// 构造与 AppState 绑定的稳定 OpenURLAction（外层容器按生命周期只创建一次并注入 Environment）
+    static func makeOpenURLAction(state: AppState) -> OpenURLAction {
+        OpenURLAction { url in
+            handleOpenURL(url, state: state)
+        }
     }
 
     /// 统一处理对话流中的链接点击：artifact:// 或 /a/... 走内置沙箱预览窗口，file:// 走 Quick Look / Finder，其余交系统默认打开
-    private func handleOpenURL(_ url: URL) -> OpenURLAction.Result {
+    private static func handleOpenURL(_ url: URL, state: AppState) -> OpenURLAction.Result {
         if let artifact = ArtifactReference.parse(url),
            let httpURL = state.session.resolveArtifactHTTPURL(for: artifact) {
             ArtifactWindowController.shared.open(
@@ -110,6 +128,11 @@ private final class TranscriptScrollController {
 
     func attachScrollView(_ scrollView: NSScrollView) {
         smoothScroller.attach(scrollView)
+    }
+
+    /// 切换底层 NSScrollView 原生隐藏状态（保活会话切入后台时零拔插隐藏，切回前台时零延迟恢复）
+    func setScrollViewActive(_ isActive: Bool) {
+        smoothScroller.setScrollViewHidden(!isActive)
     }
 
     func handleAppear(proxy: ScrollViewProxy, bottomAnchorId: String) {
@@ -399,6 +422,7 @@ private struct ChatTranscriptBody: View {
     @State private var expandedProcessReplyIds: Set<String> = []
     /// 已展开的长用户消息行 ID
     @State private var expandedUserMessageRowIds: Set<String> = []
+    @Environment(\.conversationActivityGate) private var activityGate
 
     private var hasPendingBlockingSurfaces: Bool {
         guard let bot = target.bot else { return false }
@@ -407,7 +431,9 @@ private struct ChatTranscriptBody: View {
 
     var body: some View {
         if model.displayRows.isEmpty && model.hiddenCount == 0 && model.pendingStartDate == nil && !hasPendingBlockingSurfaces {
-            emptyState
+            ActiveVisibilityContainer(activityGate: activityGate) {
+                emptyState
+            }
         } else {
             ScrollViewReader { proxy in
                 List {
@@ -581,6 +607,9 @@ private struct ChatTranscriptBody: View {
                 .onAppear {
                     scrollController.handleAppear(proxy: proxy, bottomAnchorId: Self.bottomAnchorId)
                 }
+                .background {
+                    ScrollViewVisibilityBinder(activityGate: activityGate, controller: scrollController)
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .debugLoadAllTurns)) { _ in
                     model.loadAll()
                 }
@@ -616,7 +645,7 @@ private struct ChatTranscriptBody: View {
                     )
                 }
                 .overlay(alignment: .bottom) {
-                    JumpToBottomOverlay(scrollAway: scrollAway) {
+                    JumpToBottomOverlay(scrollAway: scrollAway, activityGate: activityGate) {
                         scrollController.beginFollowingBottom(
                             scrollAway: scrollAway,
                             proxy: proxy,
@@ -701,14 +730,46 @@ private struct ChatTranscriptBody: View {
     }
 }
 
-/// 独立的「回到底部」浮层按钮：只订阅 ScrollAwayState，显隐动画绝不触发 List 重算
+/// 仅观察 `activityGate.isActive` 的零尺寸叶子：同步底层 `NSScrollView.isHidden`，不触发外层 `ChatTranscriptBody` 与 `List` 重算
+private struct ScrollViewVisibilityBinder: View {
+    var activityGate: ConversationActivityGate?
+    let controller: TranscriptScrollController
+
+    var body: some View {
+        let isActive = activityGate?.isActive ?? true
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear { controller.setScrollViewActive(isActive) }
+            .onChange(of: isActive) { _, active in
+                controller.setScrollViewActive(active)
+            }
+    }
+}
+
+/// 仅观察 `activityGate.isActive` 的空状态显隐容器，避免非空对话流订阅可见性变化
+private struct ActiveVisibilityContainer<Content: View>: View {
+    var activityGate: ConversationActivityGate?
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if activityGate?.isActive ?? true {
+            content()
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// 独立的「回到底部」浮层按钮：只订阅 ScrollAwayState 与可见性闸门，显隐动画绝不触发 List 重算
 private struct JumpToBottomOverlay: View {
     var scrollAway: ScrollAwayState
+    var activityGate: ConversationActivityGate?
     let onTap: () -> Void
 
     var body: some View {
+        let visible = scrollAway.isAway && (activityGate?.isActive ?? true)
         Group {
-            if scrollAway.isAway {
+            if visible {
                 Button(action: onTap) {
                     Image(systemName: "arrow.down")
                         .font(.subheadline.weight(.semibold))
@@ -724,7 +785,7 @@ private struct JumpToBottomOverlay: View {
                 .transition(.scale.combined(with: .opacity))
             }
         }
-        .animation(DS.Motion.quick, value: scrollAway.isAway)
+        .animation(DS.Motion.quick, value: visible)
     }
 }
 
@@ -956,69 +1017,86 @@ private struct TranscriptJumpPulseModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 仅当本行命中跳转目标时递增，驱动单次关键帧动画（自动清除高亮时不变，避免二次触发）
     @State private var pulseTrigger: UInt64 = 0
+    /// 是否正在播放脉冲动画：常态为 false，避免对数百条普通列表行常驻 5 轨 keyframeAnimator 与 shadow/brightness 图层
+    @State private var isAnimatingPulse = false
+    /// 脉冲总时长 + 余量（秒），结束后卸载关键帧动画容器回归零开销常态
+    private static let pulseCleanupDelay: Duration = .milliseconds(800)
 
     func body(content: Content) -> some View {
-        let glowRadius = Self.userGlowRadius
-        content
-            .keyframeAnimator(initialValue: JumpPulseKeyframes(), trigger: pulseTrigger) { view, value in
-                view
-                    .scaleEffect(value.scale, anchor: .trailing)
-                    .offset(x: value.offsetX)
-                    .opacity(value.opacity)
-                    .brightness(value.brightness)
-                    .shadow(
-                        color: value.glowOpacity > 0 ? BrandTheme.accent.opacity(value.glowOpacity) : .clear,
-                        radius: value.glowOpacity > 0 ? glowRadius : 0
-                    )
-            } keyframes: { _ in
-                let isUserBubble = !reduceMotion && style == .userBubble
-                let isLeadingMessage = !reduceMotion && style == .leadingMessage
-                let firstOpacity = reduceMotion
-                    ? Self.reduceMotionFirstOpacity
-                    : (isLeadingMessage ? Self.leadingFirstOpacity : 1)
-                let secondOpacity = reduceMotion
-                    ? Self.reduceMotionSecondOpacity
-                    : (isLeadingMessage ? Self.leadingSecondOpacity : 1)
+        Group {
+            if isAnimatingPulse {
+                let glowRadius = Self.userGlowRadius
+                content
+                    .keyframeAnimator(initialValue: JumpPulseKeyframes(), trigger: pulseTrigger) { view, value in
+                        view
+                            .scaleEffect(value.scale, anchor: .trailing)
+                            .offset(x: value.offsetX)
+                            .opacity(value.opacity)
+                            .brightness(value.brightness)
+                            .shadow(
+                                color: value.glowOpacity > 0 ? BrandTheme.accent.opacity(value.glowOpacity) : .clear,
+                                radius: value.glowOpacity > 0 ? glowRadius : 0
+                            )
+                    } keyframes: { _ in
+                        let isUserBubble = !reduceMotion && style == .userBubble
+                        let isLeadingMessage = !reduceMotion && style == .leadingMessage
+                        let firstOpacity = reduceMotion
+                            ? Self.reduceMotionFirstOpacity
+                            : (isLeadingMessage ? Self.leadingFirstOpacity : 1)
+                        let secondOpacity = reduceMotion
+                            ? Self.reduceMotionSecondOpacity
+                            : (isLeadingMessage ? Self.leadingSecondOpacity : 1)
 
-                KeyframeTrack(\.scale) {
-                    CubicKeyframe(isUserBubble ? Self.userFirstScale : 1, duration: Self.firstBeatRiseDuration)
-                    SpringKeyframe(isUserBubble ? Self.userSettleScale : 1, duration: Self.firstBeatSettleDuration, spring: .snappy)
-                    CubicKeyframe(isUserBubble ? Self.userSecondScale : 1, duration: Self.secondBeatRiseDuration)
-                    SpringKeyframe(1, duration: Self.secondBeatSettleDuration, spring: .snappy)
-                }
-                KeyframeTrack(\.offsetX) {
-                    CubicKeyframe(isLeadingMessage ? Self.leadingFirstOffsetX : 0, duration: Self.firstBeatRiseDuration)
-                    SpringKeyframe(0, duration: Self.firstBeatSettleDuration, spring: .snappy)
-                    CubicKeyframe(isLeadingMessage ? Self.leadingSecondOffsetX : 0, duration: Self.secondBeatRiseDuration)
-                    SpringKeyframe(0, duration: Self.secondBeatSettleDuration, spring: .snappy)
-                }
-                KeyframeTrack(\.opacity) {
-                    CubicKeyframe(firstOpacity, duration: Self.firstBeatRiseDuration)
-                    CubicKeyframe(1, duration: Self.firstBeatSettleDuration)
-                    CubicKeyframe(secondOpacity, duration: Self.secondBeatRiseDuration)
-                    CubicKeyframe(1, duration: Self.secondBeatSettleDuration)
-                }
-                KeyframeTrack(\.brightness) {
-                    CubicKeyframe(isUserBubble ? Self.userFirstBrightness : 0, duration: Self.firstBeatRiseDuration)
-                    CubicKeyframe(isUserBubble ? Self.userMidBrightness : 0, duration: Self.firstBeatSettleDuration)
-                    CubicKeyframe(isUserBubble ? Self.userSecondBrightness : 0, duration: Self.secondBeatRiseDuration)
-                    CubicKeyframe(0, duration: Self.secondBeatSettleDuration)
-                }
-                KeyframeTrack(\.glowOpacity) {
-                    CubicKeyframe(isUserBubble ? Self.userFirstGlowOpacity : 0, duration: Self.firstBeatRiseDuration)
-                    CubicKeyframe(isUserBubble ? Self.userMidGlowOpacity : 0, duration: Self.firstBeatSettleDuration)
-                    CubicKeyframe(isUserBubble ? Self.userSecondGlowOpacity : 0, duration: Self.secondBeatRiseDuration)
-                    CubicKeyframe(0, duration: Self.secondBeatSettleDuration)
-                }
+                        KeyframeTrack(\.scale) {
+                            CubicKeyframe(isUserBubble ? Self.userFirstScale : 1, duration: Self.firstBeatRiseDuration)
+                            SpringKeyframe(isUserBubble ? Self.userSettleScale : 1, duration: Self.firstBeatSettleDuration, spring: .snappy)
+                            CubicKeyframe(isUserBubble ? Self.userSecondScale : 1, duration: Self.secondBeatRiseDuration)
+                            SpringKeyframe(1, duration: Self.secondBeatSettleDuration, spring: .snappy)
+                        }
+                        KeyframeTrack(\.offsetX) {
+                            CubicKeyframe(isLeadingMessage ? Self.leadingFirstOffsetX : 0, duration: Self.firstBeatRiseDuration)
+                            SpringKeyframe(0, duration: Self.firstBeatSettleDuration, spring: .snappy)
+                            CubicKeyframe(isLeadingMessage ? Self.leadingSecondOffsetX : 0, duration: Self.secondBeatRiseDuration)
+                            SpringKeyframe(0, duration: Self.secondBeatSettleDuration, spring: .snappy)
+                        }
+                        KeyframeTrack(\.opacity) {
+                            CubicKeyframe(firstOpacity, duration: Self.firstBeatRiseDuration)
+                            CubicKeyframe(1, duration: Self.firstBeatSettleDuration)
+                            CubicKeyframe(secondOpacity, duration: Self.secondBeatRiseDuration)
+                            CubicKeyframe(1, duration: Self.secondBeatSettleDuration)
+                        }
+                        KeyframeTrack(\.brightness) {
+                            CubicKeyframe(isUserBubble ? Self.userFirstBrightness : 0, duration: Self.firstBeatRiseDuration)
+                            CubicKeyframe(isUserBubble ? Self.userMidBrightness : 0, duration: Self.firstBeatSettleDuration)
+                            CubicKeyframe(isUserBubble ? Self.userSecondBrightness : 0, duration: Self.secondBeatRiseDuration)
+                            CubicKeyframe(0, duration: Self.secondBeatSettleDuration)
+                        }
+                        KeyframeTrack(\.glowOpacity) {
+                            CubicKeyframe(isUserBubble ? Self.userFirstGlowOpacity : 0, duration: Self.firstBeatRiseDuration)
+                            CubicKeyframe(isUserBubble ? Self.userMidGlowOpacity : 0, duration: Self.firstBeatSettleDuration)
+                            CubicKeyframe(isUserBubble ? Self.userSecondGlowOpacity : 0, duration: Self.secondBeatRiseDuration)
+                            CubicKeyframe(0, duration: Self.secondBeatSettleDuration)
+                        }
+                    }
+            } else {
+                content
             }
-            .onChange(of: tracker.pulseRevision, initial: true) { _, revision in
-                guard revision > 0,
-                      pulseTrigger != revision,
-                      tracker.highlightedTarget?.matches(rowId: rowId, replyId: replyId) == true else {
-                    return
-                }
-                pulseTrigger = revision
+        }
+        .onChange(of: tracker.pulseRevision, initial: true) { _, revision in
+            guard revision > 0,
+                  pulseTrigger != revision,
+                  tracker.highlightedTarget?.matches(rowId: rowId, replyId: replyId) == true else {
+                return
             }
+            isAnimatingPulse = true
+            pulseTrigger = revision
+        }
+        .task(id: pulseTrigger) {
+            guard isAnimatingPulse else { return }
+            try? await Task.sleep(for: Self.pulseCleanupDelay)
+            guard !Task.isCancelled else { return }
+            isAnimatingPulse = false
+        }
     }
 }
 

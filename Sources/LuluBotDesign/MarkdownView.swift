@@ -290,7 +290,7 @@ private struct CodeBlockView: View {
 
             Divider()
 
-            HorizontalPassthroughScrollView {
+            HorizontalPassthroughScrollView(cacheKey: CodeBlockCacheKey(code: code, chatFontSize: chatFontSize)) {
                 Text(code)
                     .font(.system(size: chatFontSize.codePointSize, design: .monospaced))
                     .lineSpacing(DS.Typography.codeLineSpacing)
@@ -308,38 +308,59 @@ private struct CodeBlockView: View {
     }
 }
 
+/// 代码块横向滚动容器的内容缓存键（内容与字号未变时复用既有拟合尺寸，零重复同步排版）
+private struct CodeBlockCacheKey: Equatable {
+    let code: String
+    let chatFontSize: ChatFontSize
+}
+
 #if os(macOS)
 /// 仅消费横向滚轮的轻量水平滚动容器：SwiftUI List 内嵌 ScrollView(.horizontal) 在 macOS 上会截断纵向滚轮，
-/// 此容器在内容未超宽或主导方向为纵向时直接把滚轮事件透传给外层 List，鼠标停在表格/代码块上也可顺滑纵向滚动
-struct HorizontalPassthroughScrollView<Content: View>: NSViewRepresentable {
+/// 此容器在内容未超宽或主导方向为纵向时直接把滚轮事件透传给外层 List，鼠标停在表格/代码块上也可顺滑纵向滚动；
+/// 通过 `cacheKey` 缓存拟合尺寸，避免 `updateNSView` / `sizeThatFits` / `layout()` 反复同步触发 `NSHostingController.sizeThatFits`。
+struct HorizontalPassthroughScrollView<CacheKey: Equatable, Content: View>: NSViewRepresentable {
+    let cacheKey: CacheKey
+    /// 是否紧贴内容自然宽度（窄表格为 true，代码块为 false 撑满容器）
+    var hugsContentWidth: Bool = false
     let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(cacheKey: CacheKey, hugsContentWidth: Bool = false, @ViewBuilder content: () -> Content) {
+        self.cacheKey = cacheKey
+        self.hugsContentWidth = hugsContentWidth
         self.content = content()
     }
 
-    func makeNSView(context: Context) -> PassthroughHorizontalNSScrollView<Content> {
-        PassthroughHorizontalNSScrollView(rootView: content)
+    func makeNSView(context: Context) -> PassthroughHorizontalNSScrollView<CacheKey, Content> {
+        PassthroughHorizontalNSScrollView(rootView: content, cacheKey: cacheKey)
     }
 
-    func updateNSView(_ scrollView: PassthroughHorizontalNSScrollView<Content>, context: Context) {
-        scrollView.update(rootView: content)
+    func updateNSView(_ scrollView: PassthroughHorizontalNSScrollView<CacheKey, Content>, context: Context) {
+        scrollView.update(rootView: content, cacheKey: cacheKey)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PassthroughHorizontalNSScrollView<Content>, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PassthroughHorizontalNSScrollView<CacheKey, Content>, context: Context) -> CGSize? {
         let fitting = nsView.contentFittingSize()
-        let width = proposal.width ?? ceil(fitting.width)
-        return CGSize(width: width, height: max(1, ceil(fitting.height)))
+        let naturalWidth = ceil(fitting.width)
+        let width: CGFloat
+        if hugsContentWidth {
+            width = min(proposal.width ?? naturalWidth, naturalWidth)
+        } else {
+            width = proposal.width ?? naturalWidth
+        }
+        return CGSize(width: max(1, width), height: max(1, ceil(fitting.height)))
     }
 }
 
-final class PassthroughHorizontalNSScrollView<Content: View>: NSScrollView {
+final class PassthroughHorizontalNSScrollView<CacheKey: Equatable, Content: View>: NSScrollView {
     private let hostingController: NSHostingController<AnyView>
+    private var lastCacheKey: CacheKey
+    private var cachedFittingSize: CGSize?
 
-    init(rootView: Content) {
+    init(rootView: Content, cacheKey: CacheKey) {
         let controller = NSHostingController(rootView: AnyView(rootView.fixedSize()))
         controller.sizingOptions = []
         self.hostingController = controller
+        self.lastCacheKey = cacheKey
         super.init(frame: .zero)
         drawsBackground = false
         borderType = .noBorder
@@ -353,24 +374,39 @@ final class PassthroughHorizontalNSScrollView<Content: View>: NSScrollView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func update(rootView: Content) {
-        hostingController.rootView = AnyView(rootView.fixedSize())
-        syncDocumentSize()
+    func update(rootView: Content, cacheKey: CacheKey) {
+        if lastCacheKey != cacheKey {
+            lastCacheKey = cacheKey
+            cachedFittingSize = nil
+            hostingController.rootView = AnyView(rootView.fixedSize())
+        }
+        if cachedFittingSize == nil {
+            syncDocumentSize()
+        }
     }
 
     func contentFittingSize() -> CGSize {
+        if let cachedFittingSize {
+            syncDocumentSize(knownFit: cachedFittingSize)
+            return cachedFittingSize
+        }
         let fit = hostingController.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        cachedFittingSize = fit
         syncDocumentSize(knownFit: fit)
         return fit
     }
 
     override func layout() {
         super.layout()
-        syncDocumentSize()
+        if let cachedFittingSize {
+            syncDocumentSize(knownFit: cachedFittingSize)
+        } else {
+            _ = contentFittingSize()
+        }
     }
 
     private func syncDocumentSize(knownFit: CGSize? = nil) {
-        let fit = knownFit ?? hostingController.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        let fit = knownFit ?? contentFittingSize()
         let target = NSSize(width: max(1, ceil(fit.width)), height: max(1, ceil(fit.height)))
         if hostingController.view.frame.size != target {
             hostingController.view.setFrameSize(target)
@@ -389,10 +425,14 @@ final class PassthroughHorizontalNSScrollView<Content: View>: NSScrollView {
 }
 #else
 /// 触屏上直接用系统横向滚动
-struct HorizontalPassthroughScrollView<Content: View>: View {
+struct HorizontalPassthroughScrollView<CacheKey: Equatable, Content: View>: View {
+    let cacheKey: CacheKey
+    var hugsContentWidth: Bool = false
     let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(cacheKey: CacheKey, hugsContentWidth: Bool = false, @ViewBuilder content: () -> Content) {
+        self.cacheKey = cacheKey
+        self.hugsContentWidth = hugsContentWidth
         self.content = content()
     }
 

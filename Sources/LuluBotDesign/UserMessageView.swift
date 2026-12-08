@@ -159,17 +159,18 @@ public struct UserMessageView: View, Equatable {
             .userBubbleContextMenu(text: resolved.plainText, onQuote: onQuote)
             #if os(macOS)
             .overlay(alignment: .bottomLeading) {
-                UserMessageHoverActionBar(
-                    text: resolved.plainText,
-                    onQuote: onQuote
-                )
-                .fixedSize()
-                .padding(.bottom, Self.hoverActionBottomInset)
-                .alignmentGuide(.leading) { $0[.trailing] + DS.Spacing.xs }
-                .opacity(isHoveringRow ? 1 : 0)
-                .allowsHitTesting(isHoveringRow)
-                .animation(DS.Motion.hover, value: isHoveringRow)
+                if isHoveringRow {
+                    UserMessageHoverActionBar(
+                        text: resolved.plainText,
+                        onQuote: onQuote
+                    )
+                    .fixedSize()
+                    .padding(.bottom, Self.hoverActionBottomInset)
+                    .alignmentGuide(.leading) { $0[.trailing] + DS.Spacing.xs }
+                    .transition(.opacity)
+                }
             }
+            .animation(DS.Motion.hover, value: isHoveringRow)
             #endif
             .padding(.leading, DS.Bubble.userLeadingInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -481,14 +482,22 @@ private struct SentInlinePillView: View {
     }
 }
 
-/// 文件的「在默认应用中打开 / 在访达中显示」：只有 Mac 注入，iOS 不提供
-public struct FileLocationActions: Sendable {
+/// 文件的「在默认应用中打开 / 在访达中显示」：只有 Mac 注入，iOS 不提供；
+/// 遵守 `Equatable`（按稳定身份令牌判等），避免外层重绘时击穿对话流子视图的 `.equatable()` 隔离。
+public struct FileLocationActions: Equatable, Sendable {
+    private final class Identity: Sendable {}
+
+    private let identity = Identity()
     public let open: @MainActor @Sendable (URL) -> Void
     public let reveal: @MainActor @Sendable (URL) -> Void
 
     public init(open: @escaping @MainActor @Sendable (URL) -> Void, reveal: @escaping @MainActor @Sendable (URL) -> Void) {
         self.open = open
         self.reveal = reveal
+    }
+
+    public static func == (lhs: FileLocationActions, rhs: FileLocationActions) -> Bool {
+        lhs.identity === rhs.identity
     }
 }
 

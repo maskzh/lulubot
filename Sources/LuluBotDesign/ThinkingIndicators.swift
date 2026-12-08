@@ -4,8 +4,28 @@ import AppKit
 import UIKit
 #endif
 import LuluBotCore
+import Observation
 import QuartzCore
 import SwiftUI
+
+/// 会话前台可见性闸门：每个已挂载会话持有一份稳定引用，
+/// 仅由耗时计时器与扫光动画等需要持续驱动的叶子视图订阅；
+/// 切换会话时只翻转该布尔值，避免触发整棵 `ChatTranscriptView` 重算，同时让后台隐藏会话停止 1Hz 计时与 CA 扫光合成。
+@MainActor
+@Observable
+public final class ConversationActivityGate {
+    /// 当前会话是否处于前台可见状态
+    public var isActive: Bool
+
+    public init(isActive: Bool = true) {
+        self.isActive = isActive
+    }
+}
+
+extension EnvironmentValues {
+    /// 当前对话流是否在前台可见（nil 视为始终可见，如独立窗口与 iOS 单页推入场景）
+    @Entry public var conversationActivityGate: ConversationActivityGate? = nil
+}
 
 // 思考态指示：扫光状态文字、进度胶囊与耗时（Mac 与 iOS 共用）。扫光由 Core Animation 驱动，避免整窗逐帧更新
 
@@ -86,11 +106,13 @@ public struct ThinkingStatusLine: View {
 private struct ShimmeringStatusText: View {
     let text: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.conversationActivityGate) private var activityGate
     #if !canImport(AppKit)
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
 
     var body: some View {
+        let isActive = activityGate?.isActive ?? true
         if reduceMotion {
             Text(text)
                 .font(.callout.weight(.medium))
@@ -103,7 +125,7 @@ private struct ShimmeringStatusText: View {
             #else
             let descender = ShimmerLabel.font(for: dynamicTypeSize).descender
             #endif
-            ShimmerLabel(text: text)
+            ShimmerLabel(text: text, isAnimating: isActive)
                 .alignmentGuide(.firstTextBaseline) { $0.height + descender }
         }
     }
@@ -134,6 +156,7 @@ public struct MiniProgressPill: View {
 /// 独立 1 秒周期耗时计数（超过 3 秒后淡入，等宽数字零水平抖动）
 public struct ElapsedTimerBadge: View {
     let since: Date
+    @Environment(\.conversationActivityGate) private var activityGate
 
     public init(since: Date) {
         self.since = since
@@ -143,10 +166,13 @@ public struct ElapsedTimerBadge: View {
     private static let minimumSeconds = 3
 
     public var body: some View {
-        TimelineView(.periodic(from: since, by: 1)) { context in
-            let seconds = max(0, Int(context.date.timeIntervalSince(since)))
-            if seconds >= Self.minimumSeconds {
-                ElapsedLabel(seconds: seconds)
+        // 隐藏保活会话暂停 1Hz TimelineView，避免后台每秒唤醒主线程触发布局重算
+        if activityGate?.isActive ?? true {
+            TimelineView(.periodic(from: since, by: 1)) { context in
+                let seconds = max(0, Int(context.date.timeIntervalSince(since)))
+                if seconds >= Self.minimumSeconds {
+                    ElapsedLabel(seconds: seconds)
+                }
             }
         }
     }
@@ -184,9 +210,12 @@ private typealias PlatformColor = UIColor
 /// 扫光状态文字：底字为次要色，一道高光从左向右循环扫过字形
 public struct ShimmerLabel {
     let text: String
+    /// 是否运行扫光动画（隐藏保活会话置为 false 以停止 Core Animation 后台合成）
+    let isAnimating: Bool
 
-    public init(text: String) {
+    public init(text: String, isAnimating: Bool = true) {
         self.text = text
+        self.isAnimating = isAnimating
     }
 
     /// 与 SwiftUI 的 .callout.weight(.medium) 一致
@@ -238,6 +267,7 @@ final class ShimmerLayers {
     private let band = CAGradientLayer()
     let mask = CATextLayer()
     private var animatedWidth: CGFloat = -1
+    private var isAnimating = true
 
     init(in root: CALayer) {
         for textLayer in [base, mask] {
@@ -257,6 +287,20 @@ final class ShimmerLayers {
         return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
 
+    func setAnimating(_ animating: Bool, in bounds: CGRect) {
+        guard isAnimating != animating else { return }
+        isAnimating = animating
+        if animating {
+            animatedWidth = -1
+            highlightContainer.isHidden = false
+            layout(in: bounds)
+        } else {
+            band.removeAnimation(forKey: "sweep")
+            highlightContainer.isHidden = true
+            animatedWidth = -1
+        }
+    }
+
     func layout(in bounds: CGRect) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -266,6 +310,7 @@ final class ShimmerLayers {
         let width = bounds.width
         band.frame = CGRect(x: width * Self.sweepFrom, y: 0, width: width * Self.bandRatio, height: bounds.height)
         CATransaction.commit()
+        guard isAnimating else { return }
         guard width != animatedWidth else { return }
         animatedWidth = width
         let sweep = CABasicAnimation(keyPath: "position.x")
@@ -305,6 +350,7 @@ extension ShimmerLabel: NSViewRepresentable {
 
     public func updateNSView(_ view: ShimmerLabelView, context: Context) {
         view.text = text
+        view.isAnimating = isAnimating
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, nsView: ShimmerLabelView, context: Context) -> CGSize? {
@@ -321,6 +367,13 @@ public final class ShimmerLabelView: NSView {
             applyText()
             invalidateIntrinsicContentSize()
             needsLayout = true
+        }
+    }
+
+    var isAnimating = true {
+        didSet {
+            guard isAnimating != oldValue else { return }
+            layers.setAnimating(isAnimating, in: bounds)
         }
     }
 
@@ -365,7 +418,7 @@ extension ShimmerLabel: UIViewRepresentable {
     }
 
     public func updateUIView(_ view: ShimmerLabelView, context: Context) {
-        view.update(text: text, font: Self.font(for: context.environment.dynamicTypeSize))
+        view.update(text: text, font: Self.font(for: context.environment.dynamicTypeSize), isAnimating: isAnimating)
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView: ShimmerLabelView, context: Context) -> CGSize? {
@@ -377,8 +430,13 @@ public final class ShimmerLabelView: UIView {
     private(set) var layers: ShimmerLayers!
     private var text = ""
     private var font: UIFont = ShimmerLabel.font
+    private var isAnimating = true
 
-    func update(text nextText: String, font nextFont: UIFont) {
+    func update(text nextText: String, font nextFont: UIFont, isAnimating nextAnimating: Bool = true) {
+        if isAnimating != nextAnimating {
+            isAnimating = nextAnimating
+            layers.setAnimating(nextAnimating, in: bounds)
+        }
         guard nextText != text || nextFont != font else { return }
         text = nextText
         font = nextFont

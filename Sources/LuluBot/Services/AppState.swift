@@ -70,8 +70,12 @@ final class AppState {
     @ObservationIgnored let conversationModels: ConversationModels
     /// 渲染缓存对应的设置（语言、字号变化时让缓存失效）
     @ObservationIgnored private var renderedSettings = FeatureSettings()
-    /// 缓存各 Bot 的可用技能列表（Bot 或共享技能变化与打开 @ 菜单时刷新，视图渲染期零磁盘 I/O）
+    /// 缓存各 Bot 的可用技能列表（Bot 或共享技能变化与打开 @ 菜单时后台刷新，主线程零磁盘 I/O）
     var cachedSkillsByBot: [String: [String]] = [:]
+    /// 全量技能扫描任务（新事件到来时取消旧扫描，避免并发覆盖）
+    @ObservationIgnored private var skillRebuildTask: Task<Void, Never>?
+    /// 单 Bot 技能刷新任务（按 Bot ID 隔离）
+    @ObservationIgnored private var skillRefreshTasksByBot: [String: Task<Void, Never>] = [:]
 
     /// 各会话的输入草稿与待发送上下文（与 iOS 共用）
     var drafts: ComposerDrafts { session.drafts }
@@ -299,19 +303,40 @@ final class AppState {
         }
     }
 
-    /// 打开 @ 菜单时重新扫描该 Bot 的技能目录（新加的技能无需重启即可 @ 到）；无变化时不触发重绘
+    /// 打开 @ 菜单时在后台重新扫描该 Bot 的技能目录（新加的技能无需重启即可 @ 到）；无变化时不触发重绘
     func refreshSkills(for bot: Bot) {
-        let skills = store.discoverAvailableSkills(for: bot).filter { !MentionParser.hiddenInternalSkills.contains($0) }
-        if cachedSkillsByBot[bot.id] != skills { cachedSkillsByBot[bot.id] = skills }
+        let store = store
+        skillRefreshTasksByBot[bot.id]?.cancel()
+        skillRefreshTasksByBot[bot.id] = Task { [weak self] in
+            let skills = await Task.detached(priority: .utility) {
+                store.discoverAvailableSkills(for: bot).filter { !MentionParser.hiddenInternalSkills.contains($0) }
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            if self.cachedSkillsByBot[bot.id] != skills {
+                self.cachedSkillsByBot[bot.id] = skills
+            }
+        }
     }
 
     private func rebuildSkillCache() {
-        var skillMap: [String: [String]] = [:]
-        for bot in bots {
-            skillMap[bot.id] = store.discoverAvailableSkills(for: bot)
-                .filter { !MentionParser.hiddenInternalSkills.contains($0) }
+        let store = store
+        let snapshotBots = bots
+        skillRebuildTask?.cancel()
+        skillRebuildTask = Task { [weak self] in
+            let skillMap = await Task.detached(priority: .utility) {
+                var result: [String: [String]] = [:]
+                for bot in snapshotBots {
+                    if Task.isCancelled { return result }
+                    result[bot.id] = store.discoverAvailableSkills(for: bot)
+                        .filter { !MentionParser.hiddenInternalSkills.contains($0) }
+                }
+                return result
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            if self.cachedSkillsByBot != skillMap {
+                self.cachedSkillsByBot = skillMap
+            }
         }
-        if cachedSkillsByBot != skillMap { cachedSkillsByBot = skillMap }
     }
 
 
@@ -361,27 +386,27 @@ final class AppState {
 
     func selectBot(_ bot: Bot) {
         guard bot.id != selectedBotId || selectedGroupId != nil else { return }
-        selectedGroupId = nil
-        selectedBotId = bot.id
+        if selectedGroupId != nil { selectedGroupId = nil }
+        if selectedBotId != bot.id { selectedBotId = bot.id }
         UserDefaults.standard.set(bot.id, forKey: Self.selectedBotIdDefaultsKey)
         notifications.clearNotifications(for: bot.id)
-        statusBanner = nil
+        if statusBanner != nil { statusBanner = nil }
         panelFocusRevision += 1
     }
 
     /// 主窗口切到指定会话（Bot id 或群 id）
     func focusConversation(for botId: String) {
         if groups.contains(where: { $0.id == botId }) {
-            selectedGroupId = botId
+            if selectedGroupId != botId { selectedGroupId = botId }
             notifications.clearNotifications(for: botId)
-            statusBanner = nil
+            if statusBanner != nil { statusBanner = nil }
             return
         }
-        selectedGroupId = nil
-        selectedBotId = botId
+        if selectedGroupId != nil { selectedGroupId = nil }
+        if selectedBotId != botId { selectedBotId = botId }
         UserDefaults.standard.set(botId, forKey: Self.selectedBotIdDefaultsKey)
         notifications.clearNotifications(for: botId)
-        statusBanner = nil
+        if statusBanner != nil { statusBanner = nil }
     }
 
     // MARK: - 编码子代理与终端

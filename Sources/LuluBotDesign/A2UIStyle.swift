@@ -439,20 +439,33 @@ private struct LuluA2UIText: View {
         }
     }
 
+    /// 卡片内联 Markdown 缓存上限（覆盖多张 A2UI 卡片的标题与正文段落）
+    private static let inlineMarkdownCacheCapacity = 512
+    @MainActor
+    private static var inlineMarkdownCache = BoundedCache<String, AttributedString>(capacity: inlineMarkdownCacheCapacity)
+
+    @MainActor
     private static func inlineMarkdown(_ text: String) -> AttributedString {
-        guard var attributed = try? AttributedString(
+        if let cached = inlineMarkdownCache[text] {
+            return cached
+        }
+        let parsed: AttributedString
+        if var attributed = try? AttributedString(
             markdown: text,
             options: AttributedString.MarkdownParsingOptions(
                 interpretedSyntax: .inlineOnlyPreservingWhitespace
             )
-        ) else {
-            return AttributedString(text)
+        ) {
+            for run in attributed.runs {
+                if run.link != nil { attributed[run.range].link = nil }
+                if run.imageURL != nil { attributed[run.range].imageURL = nil }
+            }
+            parsed = attributed
+        } else {
+            parsed = AttributedString(text)
         }
-        for run in attributed.runs {
-            if run.link != nil { attributed[run.range].link = nil }
-            if run.imageURL != nil { attributed[run.range].imageURL = nil }
-        }
-        return attributed
+        inlineMarkdownCache[text] = parsed
+        return parsed
     }
 }
 
@@ -952,25 +965,47 @@ private struct IsActionRow: LayoutValueKey {
 }
 
 /// 卡片 Column 的竖排布局：不限宽测量时报自然宽度（不撑大内联卡片），定宽后有操作区则撑满；
-/// 操作区贴右边缘，其余按 Column 对齐方式摆放
+/// 操作区贴右边缘，其余按 Column 对齐方式摆放；通过 `Layout.Cache` 复用子项尺寸避免嵌套布局乘法放大。
 private struct ActionTrailingColumnLayout: Layout {
     let alignment: HorizontalAlignment
     let spacing: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    struct Cache {
+        var measuredWidth: CGFloat?
+        var hasCachedMeasure = false
+        var sizes: [CGSize] = []
+        var totalSize: CGSize = .zero
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.hasCachedMeasure = false
+        cache.sizes.removeAll(keepingCapacity: true)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        if cache.hasCachedMeasure, cache.measuredWidth == proposal.width, cache.sizes.count == subviews.count {
+            return cache.totalSize
+        }
         let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) }
         let height = sizes.map(\.height).reduce(0, +) + spacing * CGFloat(max(sizes.count - 1, 0))
         let natural = sizes.map(\.width).max() ?? 0
         // 有操作区时撑满给定宽度，按钮才能贴到卡片右边缘；不限宽测量时仍报自然宽度
         let hasAction = subviews.contains { $0[IsActionRow.self] }
-        if hasAction, let width = proposal.width, width.isFinite { return CGSize(width: max(width, natural), height: height) }
-        return CGSize(width: natural, height: height)
+        let resolvedWidth = (hasAction && proposal.width?.isFinite == true) ? max(proposal.width!, natural) : natural
+        let total = CGSize(width: resolvedWidth, height: height)
+        cache = Cache(measuredWidth: proposal.width, hasCachedMeasure: true, sizes: sizes, totalSize: total)
+        return total
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let canReuseCache = cache.hasCachedMeasure
+            && cache.sizes.count == subviews.count
+            && cache.measuredWidth.map { abs($0 - bounds.width) <= 0.5 } == true
         var y = bounds.minY
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        for (index, subview) in subviews.enumerated() {
+            let size = canReuseCache ? cache.sizes[index] : subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
             let x: CGFloat
             if subview[IsActionRow.self] || alignment == .trailing {
                 x = bounds.maxX - size.width

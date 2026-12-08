@@ -49,7 +49,7 @@ extension AppState {
         guard selectedGroupId != group.id else { return }
         selectedGroupId = group.id
         notifications.clearNotifications(for: group.id)
-        statusBanner = nil
+        if statusBanner != nil { statusBanner = nil }
         panelFocusRevision += 1
     }
 

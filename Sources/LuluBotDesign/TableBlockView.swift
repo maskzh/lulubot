@@ -23,13 +23,32 @@ struct TableBlockView: View {
         max(header.count, rows.map(\.count).max() ?? 0)
     }
 
+    /// 表格横向滚动容器的内容缓存键
+    private struct CacheKey: Equatable {
+        let alignments: [MarkdownColumnAlignment]
+        let header: [AttributedString]
+        let rows: [[AttributedString]]
+        let chatFontSize: ChatFontSize
+    }
+
     var body: some View {
         let columns = columnCount
         if columns > 0 {
             let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+            let cacheKey = CacheKey(alignments: alignments, header: header, rows: rows, chatFontSize: chatFontSize)
+            #if os(macOS)
+            // macOS 使用单棵表格树：窄表紧贴内容宽度不横滚，宽表自动启用横向滚动且外边框完整闭合，彻底消除 ViewThatFits 双树构造与双倍测量
+            HorizontalPassthroughScrollView(cacheKey: cacheKey, hugsContentWidth: true) {
+                tableContent(columnCount: columns)
+            }
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(.separator)
+            }
+            #else
             ViewThatFits(in: .horizontal) {
                 tableContent(columnCount: columns)
-                HorizontalPassthroughScrollView {
+                HorizontalPassthroughScrollView(cacheKey: cacheKey) {
                     tableContent(columnCount: columns)
                 }
             }
@@ -37,6 +56,7 @@ struct TableBlockView: View {
             .overlay {
                 shape.strokeBorder(.separator)
             }
+            #endif
         }
     }
 
@@ -87,23 +107,33 @@ private struct TableLayout: Layout {
     let maxCellWidth: CGFloat
 
     struct Cache {
+        var isValid = false
         var columnWidths: [CGFloat] = []
         var rowHeights: [CGFloat] = []
         var cellSizes: [CGSize] = []
         var dividerHeight: CGFloat = 0
+        var totalSize: CGSize = .zero
     }
 
     func makeCache(subviews: Subviews) -> Cache { Cache() }
 
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.isValid = false
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        compute(subviews: subviews, cache: &cache)
-        let width = cache.columnWidths.reduce(0, +)
-        let height = cache.rowHeights.reduce(0, +) + cache.dividerHeight * CGFloat(max(0, rowCount - 1))
-        return CGSize(width: width, height: height)
+        if !cache.isValid
+            || cache.columnWidths.count != columnCount
+            || cache.rowHeights.count != rowCount
+            || cache.cellSizes.count != rowCount * columnCount {
+            compute(subviews: subviews, cache: &cache)
+        }
+        return cache.totalSize
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        if cache.columnWidths.count != columnCount
+        if !cache.isValid
+            || cache.columnWidths.count != columnCount
             || cache.rowHeights.count != rowCount
             || cache.cellSizes.count != rowCount * columnCount {
             compute(subviews: subviews, cache: &cache)
@@ -181,11 +211,15 @@ private struct TableLayout: Layout {
                 rowHeights[row] = max(rowHeights[row], size.height)
             }
         }
+        let totalWidth = columnWidths.reduce(0, +)
+        let totalHeight = rowHeights.reduce(0, +) + dividerHeight * CGFloat(max(0, rowCount - 1))
         cache = Cache(
+            isValid: true,
             columnWidths: columnWidths,
             rowHeights: rowHeights,
             cellSizes: cellSizes,
-            dividerHeight: dividerHeight
+            dividerHeight: dividerHeight,
+            totalSize: CGSize(width: totalWidth, height: totalHeight)
         )
     }
 }

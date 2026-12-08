@@ -40,6 +40,8 @@ public final class EngineMirror {
     public internal(set) var hasLoadedSnapshot = false
     /// 按会话（单聊为 Bot id，群聊为群 id）索引的最近任务，旧的在前
     public private(set) var tasksByConversation: [String: [DispatchTask]] = [:]
+    /// 按 Bot ID 索引的最早进行中任务创建时间（覆盖单聊与群聊成员任务；仅在值变化时更新，避免 `status(of:)` 订阅全局 `tasks`）
+    public private(set) var earliestPendingByBot: [String: Date] = [:]
     /// 工具文案最短展示时长到期时递增，驱动思考态刷新回「思考中」
     public private(set) var activityDisplayTick = 0
 
@@ -85,11 +87,13 @@ public final class EngineMirror {
             guard tasks != next else { return false }
             tasks = next
             tasksByConversation = Self.index(next)
+            updateEarliestPendingByBot(from: next)
         case .tasksChanged(let delta):
             let next = delta.applied(to: tasks)
             guard tasks != next else { return false }
             tasks = next
             tasksByConversation = Self.index(next)
+            updateEarliestPendingByBot(from: next)
         case .taskSteps(let updated):
             guard tasks.mergeSteps(from: updated) else { return false }
             tasksByConversation[updated.conversationId]?.mergeSteps(from: updated)
@@ -212,20 +216,36 @@ public final class EngineMirror {
     /// Bot 的展示状态：有进行中任务时立即显示为工作中，并补上钩子上报的实时动作
     public func status(of bot: Bot) -> BotRuntimeStatus {
         let reported = botStatuses[bot.id] ?? .offline
-        let pendingTasks = tasks.filter { $0.botId == bot.id && $0.status.isPending }
+        let earliestPendingAt = earliestPendingByBot[bot.id]
+        let hasPendingTasks = earliestPendingAt != nil
         let agent = agent(for: bot)
         var activity: BotActivity?
-        if !pendingTasks.isEmpty, reported.state != .offline, reported.state != .blocked,
-           let fresh = freshActivity(for: bot.id, earliestPendingAt: pendingTasks.map(\.createdAt).min()) {
+        if hasPendingTasks, reported.state != .offline, reported.state != .blocked,
+           let fresh = freshActivity(for: bot.id, earliestPendingAt: earliestPendingAt) {
             _ = activityDisplayTick
             activity = fresh
         }
         return reported.resolving(
-            hasPendingTasks: !pendingTasks.isEmpty,
+            hasPendingTasks: hasPendingTasks,
             agentIntegration: agent?.integration,
             agentName: agent?.name,
             activity: activity
         )
+    }
+
+    /// 按 Bot ID 重算最早进行中任务时间；结果未变时不写入，避免无关任务变动触发侧栏与顶栏重绘
+    private func updateEarliestPendingByBot(from list: [DispatchTask]) {
+        var next: [String: Date] = [:]
+        for task in list where task.status.isPending {
+            if let existing = next[task.botId] {
+                if task.createdAt < existing { next[task.botId] = task.createdAt }
+            } else {
+                next[task.botId] = task.createdAt
+            }
+        }
+        if earliestPendingByBot != next {
+            earliestPendingByBot = next
+        }
     }
 
     // MARK: - 内部
@@ -279,7 +299,7 @@ extension EngineSnapshot {
 
 /// 对话对象：单个 Bot 或群聊。群聊与单聊共用同一套对话面板、对话流、输入框与独立窗口，
 /// 会话 id（草稿、上下文、对话模型、窗口的键）单聊是 Bot id，群聊是群 id
-public enum ChatTarget: Equatable, Identifiable {
+public enum ChatTarget: Equatable, Identifiable, Sendable {
     case bot(Bot)
     case group(BotGroup)
 
