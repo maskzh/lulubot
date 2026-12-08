@@ -46,9 +46,18 @@ extension AppState {
         drafts.insertInlineToken(token, replacingActiveQuery: replacingActiveQuery, for: id)
     }
 
-    /// 将整条历史回复作为引用胶囊插入当前 Bot 草稿并聚焦输入框
-    func quoteReply(taskId: String, text: String, for botId: String? = nil) {
-        guard let id = botId ?? selectedBot?.id, drafts.quoteReply(taskId: taskId, text: text, for: id) else { return }
+    /// 将历史消息（Bot 回复或用户发言）作为引用胶囊插入当前会话草稿并聚焦输入框
+    func quoteMessage(
+        taskId: String,
+        source: QuotedMessage.Source = .reply,
+        followUpId: String? = nil,
+        text: String,
+        for botId: String? = nil
+    ) {
+        guard let id = botId ?? selectedBot?.id,
+              drafts.quoteMessage(taskId: taskId, source: source, followUpId: followUpId, text: text, for: id) else {
+            return
+        }
         bumpFocus(for: id)
     }
 

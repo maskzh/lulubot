@@ -14,6 +14,8 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegate {
     private static let scrollControlPoint2 = CGPoint(x: 0.36, y: 1.0)
 
     let scrollAwayState = ChatScrollAwayState()
+    /// 单元格移出可见区域进入复用池前的回调（用于兜底复位右滑 transform）
+    var onCellDidEndDisplaying: ((UICollectionViewCell) -> Void)?
 
     private weak var collectionView: UICollectionView?
     private let resolveIndexPath: (String) -> IndexPath?
@@ -173,6 +175,14 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegate {
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         engine.endUserLiveScroll()
         syncScrollGeometryToEngine()
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        onCellDidEndDisplaying?(cell)
     }
 
     // MARK: - 内部几何与动画执行

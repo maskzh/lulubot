@@ -15,6 +15,7 @@ struct ChatRowCell: View {
     let onToggleProcess: (String) -> Void
     let onToggleUserMessageExpanded: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
+    let onQuoteMessage: (String, QuotedMessage.Source, String?, String) -> Void
     let onJumpToTarget: (TranscriptJumpTarget) -> Void
     let onSurfaceAction: (BotSurface, String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
 
@@ -37,7 +38,7 @@ struct ChatRowCell: View {
     @ViewBuilder
     private var iOSRow: some View {
         switch row.kind {
-        case .userMessage(let prompt, let segments, let date, let imSource, let reachableFilePaths, let attributedTexts):
+        case .userMessage(let taskId, let followUpId, let prompt, let segments, let date, let imSource, let reachableFilePaths, let attributedTexts):
             UserMessageView(
                 prompt: prompt,
                 segments: segments,
@@ -48,7 +49,10 @@ struct ChatRowCell: View {
                 attributedTexts: attributedTexts,
                 isExpanded: isUserMessageExpanded,
                 onToggleExpanded: { onToggleUserMessageExpanded(row.id) },
-                onJumpToQuote: { onJumpToTarget(.reply(taskId: $0)) }
+                onJumpToQuote: onJumpToTarget,
+                onQuote: { text in
+                    onQuoteMessage(taskId, .user, followUpId, text)
+                }
             )
             .equatable()
         case .groupReply(_, _, let blocks, let fallbackText, let items, let imagePixelSizes, _):

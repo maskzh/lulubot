@@ -94,27 +94,29 @@ struct BubbleWidthLayoutTests {
         }
     }
 
-    @Test("用户长消息气泡最大宽度与输入框容器等宽，左右边缘对齐")
-    func userLongMessageExpandsToFullComposerWidth() {
-        let longText = String(repeating: "这是一段足够长的用户消息用于验证气泡展开到与输入框完全等宽", count: 6)
+    @Test("用户长消息气泡最大宽度与输入框本体等宽，不侵入左侧加号区域")
+    func userLongMessageExpandsToComposerFieldWidth() {
+        let longText = String(repeating: "这是一段足够长的用户消息用于验证气泡展开到与输入框本体完全等宽", count: 6)
         let view = UserMessageView(
             prompt: longText,
             segments: nil,
             date: Date(timeIntervalSince1970: 0)
         )
         let width = Self.containerWidth
+        let expectedLeading = DS.Bubble.userLeadingInset
         let (rep, size) = renderBitmap(view, width: width)
         let midY = Int(size.height / 2)
         let bounds = litHorizontalBounds(in: rep, xRange: 0...(Int(width) - 1), yRange: midY...midY)
         #expect(bounds != nil)
         if let bounds {
-            #expect(bounds.minX <= Self.cjkWrapSlack, "长消息气泡左缘应对齐容器左缘（不再保留 80pt 留白），实际 minX=\(bounds.minX)")
+            #expect(bounds.minX >= Int(floor(expectedLeading)) - 1, "长消息气泡左缘不应侵入左侧加号区域（期望 >= \(expectedLeading)），实际 minX=\(bounds.minX)")
+            #expect(bounds.minX <= Int(ceil(expectedLeading)) + Self.cjkWrapSlack, "长消息气泡左缘应对齐输入框本体左缘（期望 ≈ \(expectedLeading)），实际 minX=\(bounds.minX)")
             #expect(bounds.maxX >= Int(width) - 2, "长消息气泡右缘应对齐容器右缘，实际 maxX=\(bounds.maxX)")
         }
     }
 
-    @Test("用户含内联胶囊的长消息同样展开到与输入框等宽且不溢出")
-    func userLongMessageWithInlineTokenExpandsToFullWidth() {
+    @Test("用户含内联胶囊的长消息同样对齐输入框本体宽度且不侵入加号区域")
+    func userLongMessageWithInlineTokenExpandsToComposerFieldWidth() {
         let token = InlineToken(kind: .file, title: "report.md", symbol: "doc", detail: "/tmp/report.md")
         let segments: [MessageSegment] = [
             .token(token),
@@ -126,12 +128,14 @@ struct BubbleWidthLayoutTests {
             date: Date(timeIntervalSince1970: 0)
         )
         let width = Self.containerWidth
+        let expectedLeading = DS.Bubble.userLeadingInset
         let (rep, size) = renderBitmap(view, width: width)
         let midY = Int(size.height / 2)
         let bounds = litHorizontalBounds(in: rep, xRange: 0...(Int(width) - 1), yRange: midY...midY)
         #expect(bounds != nil)
         if let bounds {
-            #expect(bounds.minX <= Self.cjkWrapSlack, "含胶囊长消息左缘应贴近容器左缘，实际 minX=\(bounds.minX)")
+            #expect(bounds.minX >= Int(floor(expectedLeading)) - 1, "含胶囊长消息左缘不应侵入左侧加号区域（期望 >= \(expectedLeading)），实际 minX=\(bounds.minX)")
+            #expect(bounds.minX <= Int(ceil(expectedLeading)) + Self.cjkWrapSlack, "含胶囊长消息左缘应对齐输入框本体左缘（期望 ≈ \(expectedLeading)），实际 minX=\(bounds.minX)")
             #expect(bounds.maxX >= Int(width) - 2, "含胶囊长消息右缘应对齐容器右缘，实际 maxX=\(bounds.maxX)")
         }
     }

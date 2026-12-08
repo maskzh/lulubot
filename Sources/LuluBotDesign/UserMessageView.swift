@@ -16,7 +16,8 @@ public struct UserMessageView: View, Equatable {
     /// 长消息是否处于展开态
     var isExpanded: Bool = false
     var onToggleExpanded: () -> Void = {}
-    var onJumpToQuote: (String) -> Void = { _ in }
+    var onJumpToQuote: (TranscriptJumpTarget) -> Void = { _ in }
+    var onQuote: ((String) -> Void)? = nil
 
     public init(
         prompt: String,
@@ -29,7 +30,8 @@ public struct UserMessageView: View, Equatable {
         attributedTexts: [String: AttributedString] = [:],
         isExpanded: Bool = false,
         onToggleExpanded: @escaping () -> Void = {},
-        onJumpToQuote: @escaping (String) -> Void = { _ in }
+        onJumpToQuote: @escaping (TranscriptJumpTarget) -> Void = { _ in },
+        onQuote: ((String) -> Void)? = nil
     ) {
         self.prompt = prompt
         self.segments = segments
@@ -42,6 +44,7 @@ public struct UserMessageView: View, Equatable {
         self.isExpanded = isExpanded
         self.onToggleExpanded = onToggleExpanded
         self.onJumpToQuote = onJumpToQuote
+        self.onQuote = onQuote
     }
 
     /// 气泡圆角（与输入框胶囊同曲率）
@@ -50,10 +53,13 @@ public struct UserMessageView: View, Equatable {
     private static let collapseFadeHeight: CGFloat = 44
     /// 展开/收起按钮与内容区的顶部间距
     private static let collapseToggleTopSpacing: CGFloat = DS.Spacing.sm
+    /// Mac 悬停操作栏距气泡底缘的对齐内边距（使单行 36pt 气泡时垂直居中，多行贴近底行）
+    private static let hoverActionBottomInset: CGFloat = (DS.Control.capsuleHeight - DS.Control.replyActionSize) / 2
 
     @State private var measuredContentHeight: CGFloat?
     #if os(macOS)
     @State private var bubbleAnchor = WindowAnchorProbe.Box()
+    @State private var isHoveringRow = false
     #else
     @State private var presentedDetailToken: InlineToken?
     #endif
@@ -150,8 +156,27 @@ public struct UserMessageView: View, Equatable {
             }
             .padding(.top, imSource == nil ? 0 : 5)
             .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
-            .userBubbleContextMenu(text: resolved.plainText)
+            .userBubbleContextMenu(text: resolved.plainText, onQuote: onQuote)
+            #if os(macOS)
+            .overlay(alignment: .bottomLeading) {
+                UserMessageHoverActionBar(
+                    text: resolved.plainText,
+                    onQuote: onQuote
+                )
+                .fixedSize()
+                .padding(.bottom, Self.hoverActionBottomInset)
+                .alignmentGuide(.leading) { $0[.trailing] + DS.Spacing.xs }
+                .opacity(isHoveringRow ? 1 : 0)
+                .allowsHitTesting(isHoveringRow)
+                .animation(DS.Motion.hover, value: isHoveringRow)
+            }
+            #endif
+            .padding(.leading, DS.Bubble.userLeadingInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
+            #if os(macOS)
+            .contentShape(Rectangle())
+            .onHover { isHoveringRow = $0 }
+            #endif
         }
     }
 
@@ -241,7 +266,7 @@ private struct SentMessageContentView: View {
     let chatFontSize: ChatFontSize
     let reachableFilePaths: Set<String>?
     let attributedTexts: [String: AttributedString]
-    let onJumpToQuote: (String) -> Void
+    let onJumpToQuote: (TranscriptJumpTarget) -> Void
     let onInspectToken: (InlineToken, String) -> Void
 
     private enum LineItem: Identifiable {
@@ -336,7 +361,7 @@ private struct SentMessageContentView: View {
 private struct SentInlinePillView: View {
     let token: InlineToken
     let reachableFilePaths: Set<String>?
-    let onJumpToQuote: (String) -> Void
+    let onJumpToQuote: (TranscriptJumpTarget) -> Void
     let onInspectToken: (InlineToken, String) -> Void
 
     @State private var isHoveringPill = false
@@ -350,12 +375,9 @@ private struct SentInlinePillView: View {
         token.openURL
     }
 
-    /// `.quote` 胶囊指向的原回复任务 ID
-    private var quoteTaskId: String? {
-        guard token.kind == .quote, let taskId = token.sourceTaskId, !taskId.isEmpty else {
-            return nil
-        }
-        return taskId
+    /// `.quote` 胶囊指向的原消息跳转目标
+    private var quoteTarget: TranscriptJumpTarget? {
+        token.quoteJumpTarget
     }
 
     /// 文本型胶囊（`.selection` / `.quote`）携带的可查看原文
@@ -364,7 +386,7 @@ private struct SentInlinePillView: View {
     }
 
     private var isInteractive: Bool {
-        rawURL != nil || quoteTaskId != nil || (token.kind == .selection && previewableText != nil)
+        rawURL != nil || quoteTarget != nil || (token.kind == .selection && previewableText != nil)
     }
 
     /// 渲染期只读预探测集合或内存缓存，绝不在 body 中调用 FileManager.fileExists
@@ -385,9 +407,9 @@ private struct SentInlinePillView: View {
                 }
                 .buttonStyle(.plain)
                 .linkPointer()
-            } else if let taskId = quoteTaskId {
+            } else if let target = quoteTarget {
                 Button {
-                    onJumpToQuote(taskId)
+                    onJumpToQuote(target)
                 } label: {
                     pillBody
                 }
@@ -485,18 +507,74 @@ extension View {
         #endif
     }
 
-    /// 用户气泡右键菜单：仅 Mac 保留，iOS 改为直接文本选择复制（避免拦截长按选字）
+    /// 用户气泡右键 / 长按菜单（Mac 与 iOS 共用）：支持拷贝与引用
     @ViewBuilder
-    func userBubbleContextMenu(text: String) -> some View {
-        #if os(macOS)
-        contextMenu {
-            Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
+    func userBubbleContextMenu(text: String, onQuote: ((String) -> Void)?) -> some View {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            contextMenu {
+                Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
+                if let onQuote {
+                    Button(L("引用", "Quote"), systemImage: InlineToken.quoteSymbol) { onQuote(trimmed) }
+                }
+            }
+        } else {
+            self
         }
-        #else
-        self
-        #endif
     }
 }
+
+#if os(macOS)
+/// macOS 用户消息气泡左侧悬停操作栏（拷贝 / 引用，与 `ReplyActionBar` 同源设计，总宽严格落在 `DS.Bubble.userLeadingInset` 内）
+private struct UserMessageHoverActionBar: View {
+    let text: String
+    let onQuote: ((String) -> Void)?
+
+    @State private var copied = false
+    /// 拷贝成功打勾反馈的保持时长
+    private static let copiedFeedbackDuration: Duration = .seconds(1.5)
+    /// 单个操作图标按钮尺寸（与 `ReplyActionBar` 一致）
+    private static let iconBoxSize = DS.Control.replyActionSize
+
+    var body: some View {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            HStack(spacing: 0) {
+                Button {
+                    copyToPasteboard(text)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: Self.copiedFeedbackDuration)
+                        copied = false
+                    }
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.subheadline.weight(copied ? .semibold : .regular))
+                        .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                        .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
+                        .contentShape(Circle())
+                }
+                .hoverIconButton()
+                .help(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
+
+                if let onQuote {
+                    Button { onQuote(trimmed) } label: {
+                        Image(systemName: InlineToken.quoteSymbol)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
+                            .contentShape(Circle())
+                    }
+                    .hoverIconButton()
+                    .accessibilityLabel(L("引用", "Quote"))
+                    .help(L("引用", "Quote"))
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+#endif
 
 /// 外部 IM 渠道品牌图标（矢量 Assets）
 public struct IMChannelBrandIcon: View {

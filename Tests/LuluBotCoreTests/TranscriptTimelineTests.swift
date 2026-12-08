@@ -246,12 +246,47 @@ struct TranscriptTimelineTests {
         // 不存在的目标返回 nil
         #expect(TranscriptJumpResolver.resolveRowId(for: .reply(taskId: "t99"), in: rows, rowId: \.id, replyId: \.replyId) == nil)
 
-        // 高亮匹配规则：用户消息只匹配 u-<taskId>，回复匹配同一 replyId 下所有扁平行
+        // 高亮匹配规则：用户消息只匹配 u-<taskId>，追发匹配 f-<followUpId>，回复匹配同一 replyId 下所有扁平行
         #expect(TranscriptJumpTarget.userMessage(taskId: "t1").matches(rowId: "u-t1", replyId: nil))
         #expect(!TranscriptJumpTarget.userMessage(taskId: "t1").matches(rowId: "r-t1-b0", replyId: "r-t1"))
+        #expect(TranscriptJumpTarget.followUp(taskId: "t1", followUpId: "fu1").matches(rowId: "f-fu1", replyId: nil))
+        #expect(!TranscriptJumpTarget.followUp(taskId: "t1", followUpId: "fu1").matches(rowId: "u-t1", replyId: nil))
         #expect(TranscriptJumpTarget.reply(taskId: "t1").matches(rowId: "r-t1-hdr", replyId: "r-t1"))
         #expect(TranscriptJumpTarget.reply(taskId: "t1").matches(rowId: "r-t1-b0", replyId: "r-t1"))
         #expect(!TranscriptJumpTarget.reply(taskId: "t1").matches(rowId: "p-t1-0-b0", replyId: "p-t1-0"))
+    }
+
+    @Test("单聊追发消息跳转目标可解析行 ID 并触发历史分页展开")
+    func jumpResolverSupportsFollowUpTarget() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var tasks: [DispatchTask] = (0..<25).map { i in
+            DispatchTask(
+                id: "t-\(i)",
+                botId: "b",
+                botName: "Bot",
+                prompt: "消息 \(i)",
+                inboxDirPath: "/tmp",
+                createdAt: base.addingTimeInterval(Double(i * 10)),
+                status: .completed
+            )
+        }
+        tasks[2].followUps = [
+            TaskFollowUp(id: "fu-old", prompt: "旧追发", inboxDirPath: "/tmp/fu-old", createdAt: base.addingTimeInterval(22))
+        ]
+        let limit = TranscriptJumpResolver.requiredVisibleLimit(
+            for: .followUp(taskId: "t-2", followUpId: "fu-old"),
+            in: tasks,
+            currentLimit: 20,
+            pageSize: 20
+        )
+        #expect(limit == 25)
+        let missing = TranscriptJumpResolver.requiredVisibleLimit(
+            for: .followUp(taskId: "t-2", followUpId: "fu-missing"),
+            in: tasks,
+            currentLimit: 20,
+            pageSize: 20
+        )
+        #expect(missing == nil)
     }
 
     @Test("跨历史分页展开计算：按页扩大可见轮数并过滤不可见/不存在目标")

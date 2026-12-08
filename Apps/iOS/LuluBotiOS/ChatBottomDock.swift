@@ -171,7 +171,7 @@ private struct ChatComposerContainer: View {
             ChatMentionMenuSection(session: session, target: target, focusBridge: focusBridge)
             ChatTokenChipsSection(session: session, conversationId: target.id)
             // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
-            HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+            HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
                 addMenu
                     .zIndex(1)
                 HStack(alignment: .bottom, spacing: DS.Spacing.sm) {

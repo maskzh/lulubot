@@ -41,12 +41,55 @@ struct TranscriptSpacingTests {
         #expect(result[actionIndex - 1].bottomPadding == DS.Spacing.md)
     }
 
-    @Test("回复原文可按回复 ID 查到（iOS 长按菜单用），不依赖操作栏行")
-    func replySourcesWithoutActionRows() {
+    @Test("Bot 回复、用户主消息、单聊追发与群聊用户发言均可按 quoteGroupId 查到可引用原文")
+    func quoteSourcesIncludeUserMessagesFollowUpsGroupPostsAndReplies() throws {
+        var single = completedTask("t1", at: 0)
+        single.segments = [
+            .token(InlineToken(kind: .file, title: "spec.md", symbol: "doc")),
+            .text(" 请审查")
+        ]
+        single.followUps = [
+            TaskFollowUp(
+                id: "fu1",
+                prompt: "补充一点",
+                displayPrompt: "补充一点",
+                segments: [.text("补充一点")],
+                inboxDirPath: "/tmp/fu1",
+                createdAt: Date(timeIntervalSince1970: 0.5)
+            )
+        ]
+        let emptyUser = DispatchTask(
+            id: "empty-u", botId: "a", botName: "A", prompt: "   ",
+            inboxDirPath: "/tmp/empty", createdAt: Date(timeIntervalSince1970: 5), status: .completed
+        )
         let model = BotConversationModel(botId: "a", fileExists: { _ in true }, showsReplyActions: false)
-        model.update(tasks: [completedTask("t1", at: 0)])
-        #expect(model.replySources.values.map(\.text) == ["回复 t1"])
-        #expect(model.replySources.values.map(\.taskId) == ["t1"])
+        model.update(tasks: [single, emptyUser])
+
+        #expect(model.quoteSources["r-t1"]?.text == "回复 t1")
+        #expect(model.quoteSources["r-t1"]?.source == .reply)
+        #expect(model.quoteSources["u-t1"]?.text == "@spec.md 请审查")
+        #expect(model.quoteSources["u-t1"]?.source == .user)
+        #expect(model.quoteSources["u-t1"]?.followUpId == nil)
+        #expect(model.quoteSources["f-fu1"]?.text == "补充一点")
+        #expect(model.quoteSources["f-fu1"]?.source == .user)
+        #expect(model.quoteSources["f-fu1"]?.followUpId == "fu1")
+        #expect(model.quoteSources["u-empty-u"] == nil)
+
+        let userRow = try #require(model.displayRows.first { $0.id == "u-t1" })
+        let followUpRow = try #require(model.displayRows.first { $0.id == "f-fu1" })
+        #expect(userRow.quoteGroupId == "u-t1")
+        #expect(followUpRow.quoteGroupId == "f-fu1")
+
+        // 群聊用户发言同样收录为可引用用户消息
+        let groupPost = DispatchTask(
+            id: "gp1", botId: "g1", botName: "产品群", prompt: "大家看下方案",
+            displayPrompt: "大家看下方案", groupId: "g1", inboxDirPath: "/tmp/gp1",
+            createdAt: Date(timeIntervalSince1970: 10), status: .completed
+        )
+        let groupModel = BotConversationModel(botId: "g1", fileExists: { _ in true }, showsReplyActions: false)
+        groupModel.update(tasks: [groupPost])
+        #expect(groupModel.quoteSources["u-gp1"]?.text == "大家看下方案")
+        #expect(groupModel.quoteSources["u-gp1"]?.source == .user)
     }
 
     @Test("卡片回调（系统事件）不在对话流里显示成系统消息，交互反馈由卡片自身给出")

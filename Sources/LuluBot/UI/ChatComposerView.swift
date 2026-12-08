@@ -68,7 +68,7 @@ struct ChatComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
                 addButton
                 field
             }
@@ -126,7 +126,7 @@ struct ChatComposerView: View {
                         onHover: { mentionSelectedIndex = $0 },
                         onSelect: applyMention
                     )
-                    .padding(.leading, Self.fieldHeight + WindowLayout.popoverSpacing)
+                    .padding(.leading, Self.fieldHeight + DS.Control.composerAddButtonSpacing)
                     .padding(.bottom, Self.fieldHeight + WindowLayout.popoverSpacing)
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .bottomLeading).combined(with: .opacity))
                 }

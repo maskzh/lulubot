@@ -145,17 +145,25 @@ public final class ComposerDrafts {
         insertInlineToken(InlineToken.fromAttachment(item), for: id)
     }
 
-    /// 将整条历史回复作为引用胶囊插入草稿；返回是否插入
+    /// 将历史消息（Bot 回复或用户发言）作为引用胶囊插入草稿；返回是否插入
     @discardableResult
-    public func quoteReply(taskId: String, text: String, for id: String) -> Bool {
+    public func quoteMessage(
+        taskId: String,
+        source: QuotedMessage.Source = .reply,
+        followUpId: String? = nil,
+        text: String,
+        for id: String
+    ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         var target: QuotedMessage?
         updateContext(for: id) { env in
-            if let existing = env.quotedMessages.first(where: { $0.taskId == taskId && $0.text == trimmed }) {
+            if let existing = env.quotedMessages.first(where: {
+                $0.taskId == taskId && $0.source == source && $0.followUpId == followUpId && $0.text == trimmed
+            }) {
                 target = existing
             } else {
-                let quote = QuotedMessage(taskId: taskId, text: trimmed)
+                let quote = QuotedMessage(taskId: taskId, source: source, followUpId: followUpId, text: trimmed)
                 env.quotedMessages.append(quote)
                 target = quote
             }

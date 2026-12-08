@@ -183,12 +183,14 @@ public struct TranscriptTimelineItem: Identifiable, Equatable, Sendable {
 public enum TranscriptJumpTarget: Equatable, Hashable, Sendable {
     /// 定位到指定任务的主用户消息行（row ID 为 `u-<taskId>`）
     case userMessage(taskId: String)
+    /// 定位到指定任务下的单条追发用户消息行（row ID 为 `f-<followUpId>`）
+    case followUp(taskId: String, followUpId: String)
     /// 定位到指定任务正式回复的首行（replyId 为 `r-<taskId>` 的首个扁平行）
     case reply(taskId: String)
 
     public var taskId: String {
         switch self {
-        case .userMessage(let taskId), .reply(let taskId):
+        case .userMessage(let taskId), .followUp(let taskId, _), .reply(let taskId):
             return taskId
         }
     }
@@ -197,6 +199,7 @@ public enum TranscriptJumpTarget: Equatable, Hashable, Sendable {
     public var entryId: String {
         switch self {
         case .userMessage(let taskId): return "u-\(taskId)"
+        case .followUp(_, let followUpId): return "f-\(followUpId)"
         case .reply(let taskId): return "r-\(taskId)"
         }
     }
@@ -204,7 +207,7 @@ public enum TranscriptJumpTarget: Equatable, Hashable, Sendable {
     /// 判断某条扁平渲染行是否归属该跳转目标（用于短暂聚焦高亮）
     public func matches(rowId: String, replyId: String?) -> Bool {
         switch self {
-        case .userMessage:
+        case .userMessage, .followUp:
             return rowId == entryId
         case .reply:
             return replyId == entryId
@@ -273,7 +276,7 @@ public enum TranscriptJumpResolver {
         replyId: (Row) -> String?
     ) -> String? {
         switch target {
-        case .userMessage:
+        case .userMessage, .followUp:
             let expected = target.entryId
             return rows.first { rowId($0) == expected }.map(rowId)
         case .reply:
@@ -291,6 +294,8 @@ public enum TranscriptJumpResolver {
         switch target {
         case .userMessage:
             return !task.isProactive && !task.isGroupMemberTask
+        case .followUp(_, let followUpId):
+            return !task.isProactive && !task.isGroupMemberTask && task.followUps.contains { $0.id == followUpId }
         case .reply:
             return task.reply != nil && task.fromBotId == nil
         }

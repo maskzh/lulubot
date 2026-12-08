@@ -49,6 +49,14 @@ final class ChatTranscriptCollectionController: UIViewController {
     private lazy var scrollDriver = ChatTranscriptScrollDriver { [weak self] rowId in
         self?.dataSource.indexPath(for: .row(rowId))
     }
+    private lazy var swipeQuoteController = ChatReplySwipeQuoteController(
+        resolveQuoteId: { [weak self] indexPath in
+            self?.quotableId(at: indexPath)
+        },
+        onTriggerQuote: { [weak self] quoteId in
+            self?.quoteMessage(quoteId: quoteId)
+        }
+    )
 
     var scrollAwayState: ChatScrollAwayState { scrollDriver.scrollAwayState }
 
@@ -102,6 +110,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         scrollDriver.handleDidAppear()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        swipeQuoteController.cancelActiveSwipe()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         scrollDriver.handleLayoutSubviews()
@@ -144,9 +157,6 @@ final class ChatTranscriptCollectionController: UIViewController {
         var listConfig = UICollectionLayoutListConfiguration(appearance: .plain)
         listConfig.showsSeparators = false
         listConfig.backgroundColor = .clear
-        listConfig.leadingSwipeActionsConfigurationProvider = { [weak self] indexPath in
-            self?.leadingSwipeActions(for: indexPath)
-        }
         let layout = UICollectionViewCompositionalLayout.list(using: listConfig)
 
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
@@ -158,7 +168,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         // 同「信息」App：顶部导航与底部悬浮输入栏下采用原生柔边虚化
         collectionView.topEdgeEffect.style = .soft
         collectionView.bottomEdgeEffect.style = .soft
+        scrollDriver.onCellDidEndDisplaying = { [weak self] cell in
+            self?.swipeQuoteController.resetCellIfNeeded(cell, quoteId: nil)
+        }
         scrollDriver.attach(collectionView)
+        swipeQuoteController.attach(to: collectionView)
 
         view.addSubview(collectionView)
         NSLayoutConstraint.activate([
@@ -221,6 +235,9 @@ final class ChatTranscriptCollectionController: UIViewController {
                     onToggleProcess: { [weak self] replyId in self?.toggleProcess(replyId) },
                     onToggleUserMessageExpanded: { [weak self] id in self?.toggleUserMessageExpanded(id) },
                     onRetryTask: { [weak self] task in self?.session.perform(.retryTask(task)) },
+                    onQuoteMessage: { [weak self] taskId, source, followUpId, text in
+                        self?.quoteMessage(taskId: taskId, source: source, followUpId: followUpId, text: text)
+                    },
                     onJumpToTarget: { [weak self] target in self?.jump(to: target) },
                     onSurfaceAction: { [weak self] surface, name, context, data in
                         self?.session.perform(.submitSurfaceAction(surface, actionName: name, context: context, data: data))
@@ -311,30 +328,36 @@ final class ChatTranscriptCollectionController: UIViewController {
         var bg = UIBackgroundConfiguration.clear()
         bg.backgroundColor = .clear
         cell.backgroundConfiguration = bg
+
+        let itemQuoteId: String? = if case .row(let rowId) = item { rowSnapshots[rowId]?.row.quoteGroupId } else { nil }
+        swipeQuoteController.resetCellIfNeeded(cell, quoteId: itemQuoteId)
     }
 
-    private func leadingSwipeActions(for indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+    private func quotableId(at indexPath: IndexPath) -> String? {
         guard case .row(let rowId) = dataSource.itemIdentifier(for: indexPath),
               let snap = rowSnapshots[rowId],
-              let replyId = snap.row.kind.replyId,
-              let source = model.replySources[replyId],
+              let quoteId = snap.row.quoteGroupId,
+              let source = model.quoteSources[quoteId],
               !source.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
-        let action = UIContextualAction(style: .normal, title: L("引用", "Quote")) { [weak self] _, _, completion in
-            guard let self else {
-                completion(false)
-                return
-            }
-            if self.drafts.quoteReply(taskId: source.taskId, text: source.text, for: self.conversationId) {
-                self.onQuoteFocused?()
-            }
-            completion(true)
+        return quoteId
+    }
+
+    private func quoteMessage(quoteId: String) {
+        guard let source = model.quoteSources[quoteId] else { return }
+        quoteMessage(taskId: source.taskId, source: source.source, followUpId: source.followUpId, text: source.text)
+    }
+
+    private func quoteMessage(
+        taskId: String,
+        source: QuotedMessage.Source,
+        followUpId: String?,
+        text: String
+    ) {
+        if drafts.quoteMessage(taskId: taskId, source: source, followUpId: followUpId, text: text, for: conversationId) {
+            onQuoteFocused?()
         }
-        action.backgroundColor = UIColor(BrandTheme.accent)
-        let config = UISwipeActionsConfiguration(actions: [action])
-        config.performsFirstActionWithFullSwipe = true
-        return config
     }
 
     // MARK: - 观察与合流刷新
@@ -466,6 +489,9 @@ final class ChatTranscriptCollectionController: UIViewController {
             lastGroupBusyIds = []
         }
 
+        if swipeQuoteController.activeQuoteId != nil {
+            swipeQuoteController.cancelActiveSwipe()
+        }
         let wasPinnedToBottom = scrollDriver.isPinnedToBottom
         let previousIds = Set(dataSource.snapshot().itemIdentifiers)
         rowSnapshots = nextSnapshots

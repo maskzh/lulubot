@@ -61,7 +61,7 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         case timeSeparator(date: Date, isFirst: Bool)
         case reset(date: Date)
         case botPill(senderBotId: String, isReply: Bool, text: String)
-        case userMessage(prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
+        case userMessage(taskId: String, followUpId: String?, prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
         /// 主动推送 / 定时任务回复的顶部来源标签行
         case proactiveHeader(replyId: String, label: String?)
         case replyHeader(replyId: String, taskId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
@@ -106,6 +106,13 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
 
     /// 收到回复时参与滚动定位的回复 ID：回复正文行与挂在它下面的卡片
     public var scrollReplyId: String? { kind.replyId ?? anchorReplyId }
+
+    /// 可右滑引用联动的消息分组 ID：Bot 回复按整条回复归组，用户消息与追发各自独立成组
+    public var quoteGroupId: String? {
+        if let replyId = kind.replyId { return replyId }
+        if case .userMessage = kind { return id }
+        return nil
+    }
 
     public init(id: String, kind: Kind, bottomPadding: CGFloat, proactiveBar: ProactiveBarPosition? = nil) {
         self.id = id
@@ -190,6 +197,8 @@ public enum TranscriptRowBuilder {
                     rows.append(TranscriptDisplayRow(
                         id: item.id,
                         kind: .userMessage(
+                            taskId: task.id,
+                            followUpId: nil,
                             prompt: task.userFacingPrompt,
                             segments: task.segments,
                             date: task.createdAt,
@@ -208,6 +217,8 @@ public enum TranscriptRowBuilder {
                 rows.append(TranscriptDisplayRow(
                     id: item.id,
                     kind: .userMessage(
+                        taskId: task.id,
+                        followUpId: followUp.id,
                         prompt: followUp.userFacingPrompt,
                         segments: followUp.segments,
                         date: followUp.createdAt,
@@ -550,22 +561,78 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
     }
 }
 
-/// 一条回复的原文出处（拷贝、引用用）
-public struct ReplySource: Equatable {
+/// 一条可引用历史消息的原文出处（Bot 回复、用户主消息、单聊追发与群聊用户发言共用）
+public struct QuoteSource: Equatable {
     public let taskId: String
+    public let source: QuotedMessage.Source
+    public let followUpId: String?
     public let text: String
     public let date: Date
+
+    public init(
+        taskId: String,
+        source: QuotedMessage.Source,
+        followUpId: String? = nil,
+        text: String,
+        date: Date
+    ) {
+        self.taskId = taskId
+        self.source = source
+        self.followUpId = followUpId
+        self.text = text
+        self.date = date
+    }
 }
 
 extension TranscriptRowBuilder {
-    /// 按回复 ID 索引回复原文（拷贝、引用用）；补发的回复（post）没有操作，不收录
-    public static func replySources(_ items: [PreparedTranscriptItem]) -> [String: ReplySource] {
-        var result: [String: ReplySource] = [:]
+    /// 按引用分组 ID 索引可引用消息原文（Bot 正式回复、用户主消息、单聊追发与群聊发言）；空内容与 post 补发不收录
+    public static func quoteSources(_ items: [PreparedTranscriptItem]) -> [String: QuoteSource] {
+        var result: [String: QuoteSource] = [:]
         for item in items {
-            if case .reply(let task, let reply, _, nil) = item.timelineItem.entry {
-                result[item.id] = ReplySource(taskId: task.id, text: reply.text, date: reply.createdAt)
+            switch item.timelineItem.entry {
+            case .reply(let task, let reply, _, nil):
+                let trimmed = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                result[item.id] = QuoteSource(
+                    taskId: task.id,
+                    source: .reply,
+                    text: reply.text,
+                    date: reply.createdAt
+                )
+            case .user(let task) where task.senderBotId == nil && !task.isSystemMessage:
+                let text = userMessageQuoteText(prompt: task.userFacingPrompt, segments: task.segments)
+                guard !text.isEmpty else { continue }
+                result[item.id] = QuoteSource(
+                    taskId: task.id,
+                    source: .user,
+                    text: text,
+                    date: task.createdAt
+                )
+            case .followUp(let task, let followUp):
+                let text = userMessageQuoteText(prompt: followUp.userFacingPrompt, segments: followUp.segments)
+                guard !text.isEmpty else { continue }
+                result[item.id] = QuoteSource(
+                    taskId: task.id,
+                    source: .user,
+                    followUpId: followUp.id,
+                    text: text,
+                    date: followUp.createdAt
+                )
+            default:
+                break
             }
         }
         return result
+    }
+
+    /// 提取用户消息的可引用可读文本（有结构化片段时按 `@标题` 展开，与气泡展示/拷贝口径一致）
+    public static func userMessageQuoteText(prompt: String, segments: [MessageSegment]?) -> String {
+        let raw: String
+        if let segments, segments.hasContent {
+            raw = segments.plainText
+        } else {
+            raw = prompt
+        }
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

@@ -40,8 +40,12 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var referenceName: String?
     /// 关联到 ContextEnvelope 的键（"selection"、"screenshot" 或 attachment.id），删掉标签时同步清理底层载荷
     public var contextKey: String?
-    /// 被引用原消息所属的任务 ID（仅 `.quote` 标签使用，点击胶囊可跳转定位到对应回复）
+    /// 被引用原消息所属的任务 ID（仅 `.quote` 标签使用，点击胶囊可跳转定位到原消息）
     public var sourceTaskId: String?
+    /// 被引用原消息的来源类型（Bot 回复或用户发言，仅 `.quote` 标签使用）
+    public var sourceKind: QuotedMessage.Source?
+    /// 被引用原消息为追发插话时的 followUp ID（仅 `.quote` 标签使用）
+    public var sourceFollowUpId: String?
 
     public init(
         id: String = "tok-\(UUID().uuidString.prefix(8).lowercased())",
@@ -52,7 +56,9 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         openPathOrURL: String? = nil,
         referenceName: String? = nil,
         contextKey: String? = nil,
-        sourceTaskId: String? = nil
+        sourceTaskId: String? = nil,
+        sourceKind: QuotedMessage.Source? = nil,
+        sourceFollowUpId: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -63,6 +69,8 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         self.referenceName = referenceName
         self.contextKey = contextKey
         self.sourceTaskId = sourceTaskId
+        self.sourceKind = sourceKind
+        self.sourceFollowUpId = sourceFollowUpId
     }
 
     /// 供打开文件或网页使用的 URL
@@ -72,7 +80,7 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         return URL(fileURLWithPath: raw)
     }
 
-    /// 文本型内联标签（选中文字、引用回复）携带的可预览原文（Mac 与 iOS 共用判断）
+    /// 文本型内联标签（选中文字、引用消息）携带的可预览原文（Mac 与 iOS 共用判断）
     public var previewableDetailText: String? {
         guard kind == .selection || kind == .quote,
               let text = detail?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -80,6 +88,20 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
             return nil
         }
         return text
+    }
+
+    /// `.quote` 胶囊对应的对话流跳转目标（支持跳转到 Bot 回复、用户主消息或追发消息）
+    public var quoteJumpTarget: TranscriptJumpTarget? {
+        guard kind == .quote, let taskId = sourceTaskId, !taskId.isEmpty else { return nil }
+        switch sourceKind ?? .reply {
+        case .reply:
+            return .reply(taskId: taskId)
+        case .user:
+            if let followUpId = sourceFollowUpId, !followUpId.isEmpty {
+                return .followUp(taskId: taskId, followUpId: followUpId)
+            }
+            return .userMessage(taskId: taskId)
+        }
     }
 
     /// 从 MentionItem 构造能力 / 技能 / Bot 内联标签
@@ -153,7 +175,7 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         )
     }
 
-    /// 从引用回复构造内联胶囊标签：标题单行截断，悬停详情保留较完整预览
+    /// 从引用消息构造内联胶囊标签：标题单行截断，悬停详情保留较完整预览
     public static func fromQuote(_ quote: QuotedMessage) -> InlineToken {
         let trimmed = quote.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return InlineToken(
@@ -162,7 +184,9 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
             symbol: Self.quoteSymbol,
             detail: trimmed.isEmpty ? nil : String(trimmed.prefix(Self.quoteDetailMaxLength)),
             contextKey: quote.id,
-            sourceTaskId: quote.taskId
+            sourceTaskId: quote.taskId,
+            sourceKind: quote.source,
+            sourceFollowUpId: quote.followUpId
         )
     }
 

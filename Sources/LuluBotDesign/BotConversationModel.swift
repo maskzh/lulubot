@@ -58,8 +58,8 @@ public final class BotConversationModel {
     public private(set) var hiddenCount: Int = 0
     /// 展平后的细粒度列表行（直接供 SwiftUI List 渲染）
     public private(set) var displayRows: [TranscriptDisplayRow] = []
-    /// 按回复 ID 索引的回复原文（iOS 长按菜单的拷贝 / 引用用，随 preparedItems 同步缓存）
-    public private(set) var replySources: [String: ReplySource] = [:]
+    /// 按引用分组 ID 索引的可引用消息原文（Bot 回复与用户消息共用，随 preparedItems 同步缓存）
+    public private(set) var quoteSources: [String: QuoteSource] = [:]
     /// 新发送的消息或插话变化时更新，用于驱动对话滚底
     public private(set) var latestUserKey: String?
     /// 最早的进行中任务创建时间（nil 表示当前无思考中任务）
@@ -292,7 +292,7 @@ public final class BotConversationModel {
 
         if preparedItems != immediateItems {
             preparedItems = immediateItems
-            replySources = TranscriptRowBuilder.replySources(immediateItems)
+            quoteSources = TranscriptRowBuilder.quoteSources(immediateItems)
             displayRows = TranscriptRowBuilder.rows(immediateItems, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0, showsReplyActions: showsReplyActions)
         }
 
@@ -412,7 +412,7 @@ public final class BotConversationModel {
 
         if changed {
             preparedItems = updated
-            replySources = TranscriptRowBuilder.replySources(updated)
+            quoteSources = TranscriptRowBuilder.quoteSources(updated)
             displayRows = TranscriptRowBuilder.rows(updated, surfaces: surfaces, hasHiddenHistory: hiddenCount > 0, showsReplyActions: showsReplyActions)
         }
         publishArrivedReplyIfReady(pendingItemIds: [])

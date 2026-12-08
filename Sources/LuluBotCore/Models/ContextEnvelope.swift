@@ -32,23 +32,50 @@ public struct ContextAttachment: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// 用户引用的一条历史回复，随 context.json 传递给 Agent
+/// 用户引用的一条历史消息（Bot 回复或用户发言），随 context.json 传递给 Agent
 public struct QuotedMessage: Codable, Equatable, Hashable, Sendable, Identifiable {
+    /// 被引用原消息的发送方类型
+    public enum Source: String, Codable, Hashable, Sendable {
+        case reply
+        case user
+    }
+
     /// 与 InlineToken.contextKey 对应的唯一标识
     public let id: String
-    /// 被引用回复所属的任务 ID
+    /// 被引用原消息所属的任务 ID
     public let taskId: String
-    /// 被引用的完整回复正文
+    /// 原消息属于 Bot 回复还是用户发言
+    public let source: Source
+    /// 若引用的是单聊追发（followUp）消息，记录其 followUp ID，用于精准跳转与去重
+    public let followUpId: String?
+    /// 被引用的完整消息正文
     public let text: String
 
     public init(
         id: String = "quote-\(UUID().uuidString.prefix(8).lowercased())",
         taskId: String,
+        source: Source = .reply,
+        followUpId: String? = nil,
         text: String
     ) {
         self.id = id
         self.taskId = taskId
+        self.source = source
+        self.followUpId = followUpId
         self.text = text
+    }
+
+    /// 对应的对话流跳转目标
+    public var jumpTarget: TranscriptJumpTarget {
+        switch source {
+        case .reply:
+            return .reply(taskId: taskId)
+        case .user:
+            if let followUpId, !followUpId.isEmpty {
+                return .followUp(taskId: taskId, followUpId: followUpId)
+            }
+            return .userMessage(taskId: taskId)
+        }
     }
 }
 

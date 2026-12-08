@@ -176,6 +176,8 @@ public enum DS {
         public static let horizontalPadding: CGFloat = pt(13)
         /// 气泡内容垂直内边距
         public static let verticalPadding: CGFloat = pt(9)
+        /// 用户消息气泡左侧最小留白：等于「+」按钮直径与间距之和，使最长用户气泡严格与输入框本体等宽对齐
+        public static let userLeadingInset: CGFloat = Control.capsuleHeight + Control.composerAddButtonSpacing
         /// 正在输入的圆点直径
         public static let typingDotSize: CGFloat = pt(7)
     }
@@ -248,6 +250,8 @@ public enum DS {
     public enum Control {
         /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）
         public static let capsuleHeight: CGFloat = pt(36)
+        /// 输入区左侧「+」按钮与输入框本体之间的水平间距（双端共用，保证用户消息左留白与输入框精确对齐）
+        public static let composerAddButtonSpacing: CGFloat = Spacing.md
         /// 行内小图标按钮（Bot 详情浮层、子 Agent 行、文件行等）的统一圆形热区直径
         public static let smallIconButtonSize: CGFloat = pt(22)
         /// 回复下方操作栏（拷贝、引用、时间）的图标按钮边长，也是操作栏高度

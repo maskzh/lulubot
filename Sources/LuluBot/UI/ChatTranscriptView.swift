@@ -481,8 +481,14 @@ private struct ChatTranscriptBody: View {
                                     }
                                 },
                                 onRetryTask: { state.retryTask($0) },
-                                onQuoteReply: { taskId, text in
-                                    state.quoteReply(taskId: taskId, text: text, for: target.id)
+                                onQuoteMessage: { taskId, source, followUpId, text in
+                                    state.quoteMessage(
+                                        taskId: taskId,
+                                        source: source,
+                                        followUpId: followUpId,
+                                        text: text,
+                                        for: target.id
+                                    )
                                 },
                                 onJumpToTarget: { target in
                                     jumpToTarget(target, proxy: proxy)
@@ -740,7 +746,7 @@ private struct FlatTranscriptRowView: View, Equatable {
     let onToggleProcess: (String) -> Void
     let onToggleUserMessageExpanded: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
-    let onQuoteReply: (String, String) -> Void
+    let onQuoteMessage: (String, QuotedMessage.Source, String?, String) -> Void
     let onJumpToTarget: (TranscriptJumpTarget) -> Void
     let onMissingFile: (String) -> Void
     let onSurfaceAction: (BotSurface, String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
@@ -811,7 +817,7 @@ private struct FlatTranscriptRowView: View, Equatable {
     @ViewBuilder
     private var macRow: some View {
         switch row.kind {
-        case .userMessage(let prompt, let segments, let date, let imSource, let reachableFilePaths, let attributedTexts):
+        case .userMessage(let taskId, let followUpId, let prompt, let segments, let date, let imSource, let reachableFilePaths, let attributedTexts):
             UserMessageView(
                 prompt: prompt,
                 segments: segments,
@@ -823,8 +829,9 @@ private struct FlatTranscriptRowView: View, Equatable {
                 attributedTexts: attributedTexts,
                 isExpanded: isUserMessageExpanded,
                 onToggleExpanded: { onToggleUserMessageExpanded(row.id) },
-                onJumpToQuote: { taskId in
-                    onJumpToTarget(.reply(taskId: taskId))
+                onJumpToQuote: onJumpToTarget,
+                onQuote: { text in
+                    onQuoteMessage(taskId, .user, followUpId, text)
                 }
             )
             .equatable()
@@ -858,7 +865,7 @@ private struct FlatTranscriptRowView: View, Equatable {
                 date: date,
                 isIndented: isIndented,
                 hoverTracker: hoverTracker,
-                onQuote: { onQuoteReply(taskId, text) }
+                onQuote: { onQuoteMessage(taskId, .reply, nil, text) }
             )
 
         case .a2uiSurface:
