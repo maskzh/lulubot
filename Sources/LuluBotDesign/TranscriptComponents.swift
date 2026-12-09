@@ -113,35 +113,17 @@ public struct BotMessagePill: View {
     }
 
     private var detail: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
-            HStack(spacing: DS.Spacing.sm) {
-                if let sender {
-                    BotAvatar(bot: sender, size: Self.detailAvatarSize)
-                }
-                Text(senderName).font(.headline)
-                Text(verb).font(.subheadline).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Button { copyToPasteboard(text) } label: {
-                    Image(systemName: "doc.on.doc")
-                }
-                .buttonStyle(.borderless)
-                .focusable(false)
-                .help(L("复制", "Copy"))
+        TextDetailPopover(text: text) {
+            if let sender {
+                BotAvatar(bot: sender, size: Self.detailAvatarSize)
             }
-            ScrollView {
-                Text(text)
-                    .font(.body)
-                    .lineSpacing(DS.Typography.lineSpacing)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: DS.Layout.popoverMaxHeight)
-            .fixedSize(horizontal: false, vertical: true)
+            Text(senderName)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Text(verb)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, DS.Spacing.xxl)
-        .padding(.vertical, DS.Layout.popoverVerticalPadding)
-        .frame(idealWidth: DS.Layout.popoverWidth, maxWidth: DS.Layout.popoverWidth)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

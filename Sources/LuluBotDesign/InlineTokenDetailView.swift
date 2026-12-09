@@ -8,7 +8,6 @@ import AppKit
 public struct InlineTokenDetailView: View {
     public let token: InlineToken
     public let text: String
-    @State private var copied = false
 
     public init(token: InlineToken, text: String) {
         self.token = token
@@ -16,46 +15,15 @@ public struct InlineTokenDetailView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
-            HStack(spacing: DS.Spacing.sm) {
-                Image(systemName: token.symbol)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(DS.SemanticColor.color(for: token.kind))
-                Text(token.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: DS.Spacing.sm)
-                Button {
-                    copyToPasteboard(text)
-                    copied = true
-                } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.subheadline)
-                        .foregroundStyle(copied ? BrandTheme.accent : .secondary)
-                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .help(L("拷贝原文", "Copy Text"))
-                .accessibilityLabel(L("拷贝原文", "Copy Text"))
-            }
-
-            ScrollView {
-                Text(text)
-                    .font(.body)
-                    .lineSpacing(DS.Typography.lineSpacing)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            .frame(maxHeight: DS.Layout.popoverMaxHeight)
-            .fixedSize(horizontal: false, vertical: true)
+        TextDetailPopover(text: text) {
+            Image(systemName: token.symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DS.SemanticColor.color(for: token.kind))
+            Text(token.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
-        .padding(.horizontal, DS.Spacing.xxl)
-        .padding(.vertical, DS.Layout.popoverVerticalPadding)
-        .frame(idealWidth: DS.Layout.popoverWidth, maxWidth: DS.Layout.popoverWidth)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

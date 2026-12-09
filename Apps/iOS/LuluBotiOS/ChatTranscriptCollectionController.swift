@@ -166,9 +166,9 @@ final class ChatTranscriptCollectionController: UIViewController {
         collectionView.alwaysBounceVertical = true
         collectionView.keyboardDismissMode = .interactive
         collectionView.contentInsetAdjustmentBehavior = .automatic
-        // 顶部导航与底部悬浮输入栏下统一采用原生硬边虚化（上下对齐、双端一致）
-        collectionView.topEdgeEffect.style = .hard
-        collectionView.bottomEdgeEffect.style = .hard
+        // 顶部导航与底部悬浮输入栏下统一采用原生柔边虚化（上下对齐、双端一致）
+        collectionView.topEdgeEffect.style = .soft
+        collectionView.bottomEdgeEffect.style = .soft
         scrollDriver.onCellDidEndDisplaying = { [weak self] cell in
             self?.swipeQuoteController.resetCellIfNeeded(cell, quoteId: nil)
         }
