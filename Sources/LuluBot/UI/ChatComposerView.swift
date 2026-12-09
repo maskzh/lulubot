@@ -345,7 +345,7 @@ private enum AddMenuItem: Int, CaseIterable, Identifiable {
         switch self {
         case .screenshot: return DS.SemanticColor.color(for: .screenshot)
         case .chooseFiles: return DS.SemanticColor.color(for: .file)
-        case .clipboard: return .teal
+        case .clipboard: return DS.SemanticColor.color(for: .selection)
         case .selection: return DS.SemanticColor.color(for: .selection)
         }
     }

@@ -49,7 +49,7 @@ struct EngineSessionTests {
         let client = EngineClient(endpoint: .unix(path: "/tmp/lulubot-disconnect-\(UUID().uuidString).sock"), kind: .mobile)
         let session = EngineSession(client: client)
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
-        session.drafts.setEditableText("分享的消息", for: bot.id)
+        session.drafts.setPlainText("分享的消息", for: bot.id)
         session.start()
 
         let task = Task { await session.submitDraft(to: .bot(bot)) }
@@ -59,7 +59,7 @@ struct EngineSessionTests {
 
         #expect(!sent)
         #expect(session.sendingConversationIds.isEmpty)
-        #expect(session.drafts.editableText(for: bot.id) == "分享的消息")
+        #expect(session.drafts.draft(for: bot.id).segments.plainText == "分享的消息")
         #expect(session.toast?.isEmpty == false)
     }
 

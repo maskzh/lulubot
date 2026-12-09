@@ -300,4 +300,89 @@ struct GroupChatTests {
         let task = try decoder.decode(DispatchTask.self, from: Data(json.utf8))
         #expect(task.groupId == nil)
     }
+
+    @Test("关闭协作能力的 Bot：建群被拒、@ 不拉群、旧群不投递且忽略其 @ 拉人、手打 @ 不转胶囊")
+    func collaborationDisabledBotIsIsolatedInGroupChat() throws {
+        let f = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+
+        let solo = f.carol.togglingToolGroup(.collaboration, enabled: false)
+        try f.store.upsertBot(solo)
+
+        // 1. 新建群聊包含关闭协作的 Bot 直接拒绝
+        #expect(throws: GroupChat.Failure.self) {
+            try f.chat.createGroup(name: "非法群", memberIds: [f.alice.id, solo.id])
+        }
+
+        // 2. 群外未开启协作的 Bot 被用户或 Bot @ 时不会拉进群
+        let group = try f.chat.createGroup(name: "产品组", memberIds: [f.alice.id, f.bob.id])
+        try f.chat.postUserMessage(groupId: group.id, prompt: "@Carol 你来看看")
+        #expect(f.store.loadGroups().first?.memberIds == [f.alice.id, f.bob.id])
+        // @ 未开启协作的群外 Bot 也不应触发其他成员误抢答
+        #expect(try f.chat.prepareDeliveries(groupId: group.id).isEmpty)
+
+        // 3. 旧群中已有成员后续关闭协作：不再投递群消息，prompt 成员列表也不包含它
+        let bobDisabled = f.bob.togglingToolGroup(.collaboration, enabled: false)
+        try f.store.upsertBot(bobDisabled)
+
+        try f.chat.postUserMessage(groupId: group.id, prompt: "大家好")
+        let deliveries = try f.chat.prepareDeliveries(groupId: group.id)
+        #expect(deliveries.map(\.bot.id) == [f.alice.id])
+        #expect(deliveries.first?.task.prompt.contains("Bob") == false)
+        _ = try reply(f, deliveries[0].task, "收到")
+
+        // 用户显式 @ 旧群里已关闭协作的成员也不投递
+        try f.chat.postUserMessage(groupId: group.id, prompt: "@Bob 回答一下")
+        #expect(try f.chat.prepareDeliveries(groupId: group.id).isEmpty)
+
+        // 4. 旧群里已关闭协作的成员发出的回复：忽略其 @ 拉群与群内触发
+        let dave = Bot(name: "Dave", agentId: ExternalAgent.agy.id, workspacePath: f.root.appendingPathComponent("bots/Dave").path)
+        try f.store.upsertBot(dave)
+        let bobLateTask = DispatchTask(
+            botId: bobDisabled.id, botName: bobDisabled.name, prompt: "旧任务", groupId: group.id,
+            inboxDirPath: "", status: .completed, reply: TaskReply(text: "@Alice @Dave 帮我看一下")
+        )
+        try f.store.upsertTask(bobLateTask)
+        try f.chat.recordCompletion(of: bobLateTask)
+        #expect(f.store.loadGroups().first?.memberIds == [f.alice.id, f.bob.id])
+        #expect(try f.chat.prepareDeliveries(groupId: group.id).isEmpty)
+
+        // 5. 手打 @Bot名 转胶囊时跳过未开启协作的 Bot
+        let tokenized = GroupChat.tokenizingMentions(in: [.text("@Alice 和 @Bob 看看")], bots: [f.alice, bobDisabled])
+        #expect(tokenized.inlineTokens.map(\.title) == ["Alice"])
+    }
+
+    @Test("BotCollaboration：listBots 隐藏未开启协作的 Bot，sendMessage 拒绝发给未开启协作的目标或由未开启协作的发起方调用")
+    func botCollaborationRespectsCollaborationFlag() async throws {
+        let f = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+
+        let solo = f.carol.togglingToolGroup(.collaboration, enabled: false)
+        try f.store.upsertBot(solo)
+
+        let dispatcher = BotDispatcher(store: f.store)
+        let aliceCollab = BotCollaboration(dispatcher: dispatcher, caller: f.alice)
+
+        // listBots 不列出关闭协作的 Carol
+        let list = await aliceCollab.listBots()
+        #expect(list.contains("Alice"))
+        #expect(list.contains("Bob"))
+        #expect(!list.contains("Carol"))
+
+        // sendMessage 发给关闭协作的 Carol 直接报错且不写入任务
+        do {
+            _ = try await aliceCollab.sendMessage(to: "Carol", message: "帮个忙")
+            Issue.record("目标未开启协作时应抛出错误")
+        } catch let error as BotCollaboration.Failure {
+            #expect(error.errorDescription?.contains("未开启协作能力") == true)
+        }
+        #expect(f.store.loadTasks().isEmpty)
+
+        // 关闭协作的发起方调用 sendMessage 同样被拒绝
+        let soloCollab = BotCollaboration(dispatcher: dispatcher, caller: solo)
+        await #expect(throws: BotCollaboration.Failure.self) {
+            _ = try await soloCollab.sendMessage(to: "Alice", message: "帮个忙")
+        }
+        #expect(f.store.loadTasks().isEmpty)
+    }
 }

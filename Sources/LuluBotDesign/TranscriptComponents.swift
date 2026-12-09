@@ -138,7 +138,7 @@ public struct BotMessagePill: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(DS.Spacing.lg)
-        .frame(width: DS.Layout.popoverWidth)
+        .frame(idealWidth: DS.Layout.popoverWidth, maxWidth: DS.Layout.popoverWidth)
     }
 }
 

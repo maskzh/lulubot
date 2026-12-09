@@ -28,12 +28,7 @@ public struct ComposerDraft: Equatable, Sendable {
 public final class ComposerDrafts {
     public private(set) var drafts: [String: ComposerDraft] = [:]
     public private(set) var contexts: [String: ContextEnvelope] = [:]
-    /// 插入胶囊时是否在前后补空格（Mac 胶囊嵌在文字流里需补空格；iOS 胶囊另行展示在上方，不补空格）
-    @ObservationIgnored public var separatesInlineTokensWithSpace: Bool
-
-    public init(separatesInlineTokensWithSpace: Bool = true) {
-        self.separatesInlineTokensWithSpace = separatesInlineTokensWithSpace
-    }
+    public init() {}
 
     public func draft(for id: String) -> ComposerDraft {
         drafts[id] ?? ComposerDraft(botKey: id)
@@ -110,9 +105,9 @@ public final class ComposerDrafts {
                 return
             }
             var next = current.segments
-            if separatesInlineTokensWithSpace, Self.needsSpace(after: next.last) { next.append(.text(" ")) }
+            if Self.needsSpace(after: next.last) { next.append(.text(" ")) }
             next.append(.token(token))
-            if separatesInlineTokensWithSpace { next.append(.text(" ")) }
+            next.append(.text(" "))
             current.segments = Self.coalesced(next)
         }
         #if canImport(ImageIO) && canImport(CoreGraphics)
@@ -132,16 +127,17 @@ public final class ComposerDrafts {
         pruneUnusedContext(keeping: Set(segments.inlineTokens.compactMap(\.contextKey)), for: id)
     }
 
-    /// 草稿里的纯文字部分（供不支持内联胶囊的纯文本输入框编辑，胶囊另行展示）
-    public func editableText(for id: String) -> String {
-        draft(for: id).segments.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined()
-    }
-
-    /// 纯文本输入框回写：保留胶囊，文字整体放在胶囊之后（不递增 revision）
-    public func setEditableText(_ text: String, for id: String) {
-        guard text != editableText(for: id) else { return }
-        let tokens = draft(for: id).segments.filter { if case .token = $0 { true } else { false } }
-        mutate(id, bumpRevision: false) { $0.segments = Self.coalesced(tokens + [.text(text)]) }
+    /// 在草稿末尾追加纯文本（已有内容时以分隔符衔接；会递增 revision 驱动编辑器同步）
+    public func appendPlainText(_ text: String, separator: String = "\n", for id: String) {
+        guard !text.isEmpty else { return }
+        mutate(id) { current in
+            var next = current.segments
+            if !next.isEmpty, !separator.isEmpty {
+                next.append(.text(separator))
+            }
+            next.append(.text(text))
+            current.segments = Self.coalesced(next)
+        }
     }
 
     /// 添加附件：载荷进上下文，胶囊进草稿
@@ -277,6 +273,66 @@ public final class ComposerDrafts {
             }
         }
         return list
+    }
+}
+
+/// 跨平台（Mac / iOS）共享的输入框富文本与 `MessageSegment` 互转工具（零 AppKit / UIKit 依赖）
+public enum ComposerAttributedTextCodec {
+    /// 富文本附件键（与 AppKit / UIKit 的 `NSAttributedString.Key.attachment` 同值）
+    public static let attachmentAttributeKey = NSAttributedString.Key("NSAttachment")
+
+    /// 将结构化片段拼装为 `NSAttributedString`（由各端闭包把 `InlineToken` 转为平台附件节点）
+    public static func build(
+        from segments: [MessageSegment],
+        baseAttributes: [NSAttributedString.Key: Any],
+        makeTokenAttributedString: (InlineToken, [NSAttributedString.Key: Any]) -> NSAttributedString
+    ) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        for segment in segments {
+            switch segment {
+            case .text(let text):
+                if !text.isEmpty {
+                    result.append(NSAttributedString(string: text, attributes: baseAttributes))
+                }
+            case .token(let token):
+                result.append(makeTokenAttributedString(token, baseAttributes))
+            }
+        }
+        return result
+    }
+
+    /// 从编辑器 `NSAttributedString` 提取有序 `MessageSegment`（自动剔除意外残留的孤立 `\u{FFFC}` 占位符）
+    public static func extractSegments(
+        from attributed: NSAttributedString,
+        tokenFromAttachment: (Any) -> InlineToken?
+    ) -> [MessageSegment] {
+        let length = attributed.length
+        guard length > 0 else { return [] }
+        var segments: [MessageSegment] = []
+        var textBuffer = ""
+
+        func flushText() {
+            if !textBuffer.isEmpty {
+                segments.append(.text(textBuffer))
+                textBuffer = ""
+            }
+        }
+
+        attributed.enumerateAttributes(in: NSRange(location: 0, length: length), options: []) { attrs, range, _ in
+            if let attachment = attrs[attachmentAttributeKey],
+               let token = tokenFromAttachment(attachment) {
+                flushText()
+                segments.append(.token(token))
+            } else {
+                let slice = (attributed.string as NSString).substring(with: range)
+                let cleaned = slice.replacingOccurrences(of: "\u{FFFC}", with: "")
+                if !cleaned.isEmpty {
+                    textBuffer += cleaned
+                }
+            }
+        }
+        flushText()
+        return segments
     }
 }
 

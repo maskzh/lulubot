@@ -11,20 +11,6 @@ extension BrandTheme {
     nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
 }
 
-extension DS.SemanticColor {
-    nonisolated static func nsColor(for kind: InlineToken.Kind) -> NSColor {
-        switch kind {
-        case .screenshot, .shortcuts: return .systemIndigo
-        case .image, .file, .url, .reminders: return .systemBlue
-        case .video: return .systemPink
-        case .audio, .selection, .notes: return .systemOrange
-        case .calendar: return .systemRed
-        case .memory: return .systemPurple
-        case .tool, .skill, .bot, .quote: return BrandTheme.nsAccent
-        }
-    }
-}
-
 // MARK: - 窗口与浮层布局规范
 
 /// 全应用统一的窗口尺寸与浮层边距规范（主窗口、Bot 独立窗口、设置窗口共用，杜绝边距不一致）

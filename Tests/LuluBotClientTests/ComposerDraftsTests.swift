@@ -81,29 +81,89 @@ struct ComposerDraftsTests {
         #expect(drafts.hasContent(for: "b2"))
     }
 
-    @Test("纯文本输入框编辑文字时保留胶囊，@ 候选能替换正在输入的 @query")
-    func editableTextKeepsTokens() {
+    @Test("内联编辑回写保留胶囊与 @ 替换，删除胶囊自动清理上下文且不递增 revision")
+    func syncFromEditorAndMentionReplacement() throws {
         let drafts = ComposerDrafts()
+        let item = ContextAttachment(kind: .image, displayName: "photo.jpg", pathOrURL: "/tmp/photo.jpg")
+        drafts.addAttachment(item, for: "g1")
         drafts.quoteMessage(taskId: "t1", text: "回复", for: "g1")
-        drafts.setEditableText("问一下 @运", for: "g1")
+
+        let revisionBeforeTyping = drafts.draft(for: "g1").revision
+        let quoteToken = try #require(drafts.draft(for: "g1").segments.inlineTokens.first { $0.kind == .quote })
+        // 模拟用户在编辑器里删掉了图片胶囊，并继续输入 `@运`
+        drafts.syncFromEditor([.token(quoteToken), .text(" 问一下 @运")], for: "g1")
+        #expect(drafts.draft(for: "g1").revision == revisionBeforeTyping)
+        #expect(drafts.context(for: "g1").attachments.isEmpty)
+        #expect(drafts.context(for: "g1").quotedMessages.count == 1)
         #expect(drafts.draft(for: "g1").activeMentionQuery?.query == "运")
-        let item = MentionItem(id: "bot:b2", category: .bot, title: "运维", subtitle: "", symbol: "person", referenceName: "运维")
-        drafts.insertInlineToken(InlineToken.fromMention(item), replacingActiveQuery: true, for: "g1")
+
+        // 选中 `@` 候选插入胶囊：替换 `@运` 并在前后补空格、递增 revision
+        let mention = MentionItem(id: "bot:b2", category: .bot, title: "运维", subtitle: "", symbol: "person", referenceName: "运维")
+        drafts.insertInlineToken(InlineToken.fromMention(mention), replacingActiveQuery: true, for: "g1")
+        #expect(drafts.draft(for: "g1").revision == revisionBeforeTyping + 1)
         #expect(drafts.draft(for: "g1").segments.inlineTokens.map(\.kind) == [.quote, .bot])
-        #expect(drafts.editableText(for: "g1").trimmingCharacters(in: .whitespaces) == "问一下")
+        #expect(drafts.draft(for: "g1").segments.last == .text(" "))
         #expect(drafts.context(for: "g1").quotedMessages.count == 1)
     }
 
-    @Test("纯文本模式（iOS 胶囊另行展示）添加附件或引用时，输入框不额外追加空格")
-    func separateChipsModeDoesNotAppendSpaces() {
-        let drafts = ComposerDrafts(separatesInlineTokensWithSpace: false)
-        let item = ContextAttachment(kind: .image, displayName: "photo.jpg", pathOrURL: "/tmp/photo.jpg")
-        drafts.addAttachment(item, for: "b1")
-        #expect(drafts.editableText(for: "b1") == "")
-        drafts.quoteMessage(taskId: "t1", text: "原回复", for: "b1")
-        #expect(drafts.editableText(for: "b1") == "")
-        drafts.setEditableText("看看这张图", for: "b1")
-        drafts.addAttachment(ContextAttachment(kind: .image, displayName: "photo2.jpg", pathOrURL: "/tmp/photo2.jpg"), for: "b1")
-        #expect(drafts.editableText(for: "b1") == "看看这张图")
+    @Test("appendPlainText 在空草稿与已有胶囊/文本后追加内容并递增 revision")
+    func appendPlainTextPreservesExistingSegments() {
+        let drafts = ComposerDrafts()
+        let initialRevision = drafts.draft(for: "b1").revision
+        drafts.appendPlainText("第一段", for: "b1")
+        #expect(drafts.draft(for: "b1").segments == [.text("第一段")])
+        #expect(drafts.draft(for: "b1").revision == initialRevision + 1)
+
+        drafts.appendPlainText("第二段", for: "b1")
+        #expect(drafts.draft(for: "b1").segments == [.text("第一段\n第二段")])
+
+        // 空文本不触发 revision 变更
+        let revBeforeEmpty = drafts.draft(for: "b1").revision
+        drafts.appendPlainText("", for: "b1")
+        #expect(drafts.draft(for: "b1").revision == revBeforeEmpty)
+
+        // 已有胶囊时保留胶囊并追加文本
+        drafts.addAttachment(ContextAttachment(kind: .file, displayName: "doc.pdf", pathOrURL: "/tmp/doc.pdf"), for: "b2")
+        drafts.appendPlainText("请查收", for: "b2")
+        #expect(drafts.draft(for: "b2").segments.inlineTokens.count == 1)
+        #expect(drafts.draft(for: "b2").segments.plainText.contains("请查收"))
+    }
+
+    @Test("ComposerAttributedTextCodec：富文本与 MessageSegment 往返一致并剔除孤立占位符")
+    func attributedTextCodecRoundTripAndSanitization() {
+        final class FakeAttachment {
+            let token: InlineToken
+            init(token: InlineToken) { self.token = token }
+        }
+
+        let quote = InlineToken(kind: .quote, title: "引用片段", symbol: "quote.bubble", detail: "全文")
+        let bot = InlineToken(kind: .bot, title: "运维", symbol: "person", referenceName: "运维")
+        let input: [MessageSegment] = [
+            .text("你好 "),
+            .token(quote),
+            .token(bot),
+            .text(" 帮我看看")
+        ]
+
+        let built = ComposerAttributedTextCodec.build(from: input, baseAttributes: [:]) { token, attrs in
+            var tokenAttrs = attrs
+            tokenAttrs[ComposerAttributedTextCodec.attachmentAttributeKey] = FakeAttachment(token: token)
+            return NSAttributedString(string: "\u{FFFC}", attributes: tokenAttrs)
+        }
+
+        // 在末尾人为注入一个无附件属性的孤立 `\u{FFFC}`，验证提取时会被剔除
+        let polluted = NSMutableAttributedString(attributedString: built)
+        polluted.append(NSAttributedString(string: "\u{FFFC}结束"))
+
+        let extracted = ComposerAttributedTextCodec.extractSegments(from: polluted) {
+            ($0 as? FakeAttachment)?.token
+        }
+        #expect(extracted == [
+            .text("你好 "),
+            .token(quote),
+            .token(bot),
+            .text(" 帮我看看结束")
+        ])
+        #expect(extracted.plainText == "你好 @引用片段@运维 帮我看看结束")
     }
 }

@@ -137,54 +137,18 @@ struct ChatComposerTextView: NSViewRepresentable {
     }
 
     static func buildAttributedString(from segments: [MessageSegment]) -> NSAttributedString {
-        let result = NSMutableAttributedString()
-        let attrs = defaultTypingAttributes
-        for segment in segments {
-            switch segment {
-            case .text(let s):
-                if !s.isEmpty {
-                    result.append(NSAttributedString(string: s, attributes: attrs))
-                }
-            case .token(let token):
-                let attachment = InlineTokenAttachment(token: token)
-                let tokenStr = NSMutableAttributedString(attachment: attachment)
-                var tokenAttrs = attrs
-                tokenAttrs[.toolTip] = token.detail ?? token.title
-                tokenStr.addAttributes(tokenAttrs, range: NSRange(location: 0, length: tokenStr.length))
-                result.append(tokenStr)
-            }
+        ComposerAttributedTextCodec.build(from: segments, baseAttributes: defaultTypingAttributes) { token, attrs in
+            let attachment = InlineTokenAttachment(token: token)
+            let tokenStr = NSMutableAttributedString(attachment: attachment)
+            var tokenAttrs = attrs
+            tokenAttrs[.toolTip] = token.detail ?? token.title
+            tokenStr.addAttributes(tokenAttrs, range: NSRange(location: 0, length: tokenStr.length))
+            return tokenStr
         }
-        return result
     }
 
     static func extractSegments(from attributed: NSAttributedString) -> [MessageSegment] {
-        let length = attributed.length
-        guard length > 0 else { return [] }
-        var segments: [MessageSegment] = []
-        var textBuffer = ""
-
-        func flushText() {
-            if !textBuffer.isEmpty {
-                segments.append(.text(textBuffer))
-                textBuffer = ""
-            }
-        }
-
-        attributed.enumerateAttributes(in: NSRange(location: 0, length: length), options: []) { attrs, range, _ in
-            if let tokenAttachment = attrs[.attachment] as? InlineTokenAttachment {
-                flushText()
-                segments.append(.token(tokenAttachment.token))
-            } else {
-                let slice = (attributed.string as NSString).substring(with: range)
-                // 剔除意外残留的孤立对象占位符
-                let cleaned = slice.replacingOccurrences(of: "\u{FFFC}", with: "")
-                if !cleaned.isEmpty {
-                    textBuffer += cleaned
-                }
-            }
-        }
-        flushText()
-        return segments
+        ComposerAttributedTextCodec.extractSegments(from: attributed) { ($0 as? InlineTokenAttachment)?.token }
     }
 
     @MainActor

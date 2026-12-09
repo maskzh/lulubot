@@ -58,8 +58,8 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
         return NSFont(descriptor: desc, size: size) ?? NSFont.systemFont(ofSize: size, weight: .medium)
     }
 
-    private nonisolated var tintColor: NSColor {
-        DS.SemanticColor.nsColor(for: token.kind)
+    private nonisolated var palette: DS.SemanticColor.NSPillPalette {
+        DS.SemanticColor.nsPalette(for: token.kind)
     }
 
     private nonisolated func symbolImage(for font: NSFont) -> NSImage? {
@@ -91,27 +91,28 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
     }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        let pillRect = cellFrame.insetBy(dx: Self.horizontalOuterGap, dy: 0)
+        let pillRect = cellFrame.insetBy(dx: Self.horizontalOuterGap, dy: DS.Stroke.hairline / 2)
         let radius = pillRect.height / 2
         let path = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
 
-        let tint = tintColor
-        tint.withAlphaComponent(0.15).setFill()
+        let palette = self.palette
+        palette.background.setFill()
         path.fill()
 
-        tint.withAlphaComponent(0.32).setStroke()
+        palette.border.setStroke()
         path.lineWidth = DS.Stroke.hairline
         path.stroke()
 
         let font = pillFont
         var cursorX = pillRect.minX + Self.horizontalInnerPadding
 
-        // 绘制带品牌/语义着色的 SF Symbol 图标
+        // 绘制语义层级着色的 SF Symbol 图标
         if let rawIcon = symbolImage(for: font) {
             let iconSize = rawIcon.size
+            let iconColor = palette.icon
             let tintedIcon = NSImage(size: iconSize, flipped: false) { rect in
                 rawIcon.draw(in: rect)
-                tint.set()
+                iconColor.set()
                 rect.fill(using: .sourceAtop)
                 return true
             }
@@ -131,7 +132,7 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
         if ceil(titleSize.width) <= Self.maxTitleWidth {
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: tint
+                .foregroundColor: palette.text
             ]
             (token.title as NSString).draw(at: NSPoint(x: floor(cursorX), y: drawY), withAttributes: attrs)
         } else {
@@ -139,7 +140,7 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
             paragraph.lineBreakMode = .byTruncatingMiddle
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: tint,
+                .foregroundColor: palette.text,
                 .paragraphStyle: paragraph
             ]
             let availableWidth = max(0, pillRect.maxX - Self.horizontalInnerPadding - cursorX)

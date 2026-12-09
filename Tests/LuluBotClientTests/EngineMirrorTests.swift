@@ -126,6 +126,37 @@ struct EngineMirrorTests {
         mirror.apply(.tasks([task("t1", bot: "a", status: .running, at: 1)]))
         #expect(mirror.status(of: bot).state == .working)
     }
+
+    @Test("关闭协作能力的 Bot 在 @ 菜单与可建群列表中被彻底隔离")
+    func collaborationDisabledBotsAreIsolatedInMentionCatalog() {
+        let mirror = EngineMirror()
+        let alice = Bot(id: "a", name: "Alice", agentId: "codex", workspacePath: "/tmp/a")
+        let bob = Bot(id: "b", name: "Bob", agentId: "codex", workspacePath: "/tmp/b")
+        let solo = Bot(id: "s", name: "Solo", agentId: "codex", workspacePath: "/tmp/s")
+            .togglingToolGroup(.collaboration, enabled: false)
+        let group = BotGroup(id: "g", name: "产品组", memberIds: [alice.id, bob.id])
+
+        mirror.apply(.bots([alice, bob, solo]))
+        mirror.apply(.groups([group]))
+        mirror.apply(.sharedSkills(["code-review"]))
+
+        // 可协作列表过滤关闭协作的 Bot
+        #expect(mirror.collaborativeBots.map(\.id) == [alice.id, bob.id])
+
+        // 单聊开启协作的 Bot：可 @ 其他开启协作的 Bot，不含自己，不含关闭协作的 Solo
+        let aliceCatalog = mirror.mentionCatalog(for: .bot(alice))
+        #expect(aliceCatalog.filter { $0.category == .bot }.map(\.referenceName) == ["Bob"])
+        #expect(aliceCatalog.contains { $0.category == .skill && $0.referenceName == "code-review" })
+
+        // 单聊关闭协作的 Bot：不注入任何其他 Bot，仅保留自身可用能力/技能
+        let soloCatalog = mirror.mentionCatalog(for: .bot(solo), botSkills: ["solo-skill"])
+        #expect(soloCatalog.filter { $0.category == .bot }.isEmpty)
+        #expect(soloCatalog.contains { $0.category == .skill && $0.referenceName == "solo-skill" })
+
+        // 群聊：仅列出开启协作的 Bot
+        let groupCatalog = mirror.mentionCatalog(for: .group(group))
+        #expect(groupCatalog.filter { $0.category == .bot }.map(\.referenceName) == ["Alice", "Bob"])
+    }
 }
 
 @MainActor

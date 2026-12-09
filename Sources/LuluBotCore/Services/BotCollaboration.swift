@@ -30,7 +30,7 @@ public struct BotCollaboration: Sendable {
 
     public func listBots() async -> String {
         var lines: [String] = []
-        for bot in store.loadBots() {
+        for bot in store.loadBots() where bot.isToolGroupEnabled(.collaboration) {
             let agent = store.agent(for: bot)?.name ?? bot.agentId
             let status = await dispatcher.runtime.queryStatus(for: bot).state.title
             var tags = [agent, status]
@@ -43,8 +43,15 @@ public struct BotCollaboration: Sendable {
 
     /// 异步请其他 Bot 处理；对方用 reply 回传后，LuluBot 会把结论作为新消息转交给发起方
     public func sendMessage(to name: String, message: String) async throws -> String {
+        let currentCaller = store.loadBots().first { $0.id == caller.id } ?? caller
+        guard currentCaller.isToolGroupEnabled(.collaboration) else {
+            throw Failure.invalid("当前 Bot 未开启协作能力")
+        }
         let target = try findBot(name)
         guard target.id != caller.id else { throw Failure.invalid("不能给自己发消息") }
+        guard target.isToolGroupEnabled(.collaboration) else {
+            throw Failure.invalid("Bot「\(target.name)」未开启协作能力")
+        }
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Failure.invalid("消息不能为空") }
         var task = try store.writeInboxBundle(

@@ -16,8 +16,8 @@ public enum BotInstructions {
     - **收件箱**：每条用户消息以 `[lulubot-inbox task=<id>]` 开头；附带 `(context: inbox/<id>)` 时先读该目录下的 `context.json`（及 `screenshot.png`、`attachments/`）。只要不是一句话能直接答完的，**先调一次 `post`（传入 `task_id`）告知准备做什么**，有阶段进展时再 `post` 同步（一两句话，不放结论）。带「补充」的消息是追加要求，**先 `post` 确认**再合并处理。完成后用 `reply`（传入 `task_id`）回复最终结论（简明 Markdown），每任务只 `reply` 一次。
     {{#collaboration}}
     - **协作**：`list_bots` 查看其他 Bot，`send_message` 请其他 Bot 帮忙（异步，对方的结论会由 LuluBot 作为新消息转交给你）。其他 Bot 发来的请求同样用 `reply` 回传，LuluBot 会自动转交给对方，不要再用 `send_message` 回复；回传后发现有误或需要补充，对同一任务再调用一次 `reply`，同样会转交给对方。对其他 Bot 的回传只有对方看得到，要告诉用户的内容由发起方在回复用户时说明。其他 Bot 发来的请求不要调用 `post`，结论直接 `reply`。
-    {{/collaboration}}
     - **群聊**：消息正文以 `[群聊「群名」]` 开头时，你在一个有多个 Bot 和用户的群里，正文带着你上次之后群里的新消息。用户没 @ 任何 Bot 的发言会发给所有成员，@ 了谁就只发给谁；其他 Bot 的发言只有 @ 到你时你才会收到（没发给你的消息会在下次发给你时作为上下文带上）；收到就用 `reply` 回应，发到群里所有人都看得到，不要重复别人已经说过的内容。需要别的成员接手时在发言里 @ 他的名字（@ 群外的 Bot 会把它拉进群），不要用 `send_message`；成员之间能商量定的事自己定，只有需要用户拍板时才在发言里问用户。群聊任务不要调用 `post`。
+    {{/collaboration}}
     {{#schedules}}
     - **定时任务**：优先使用 LuluBot 原生 `schedule_create` / `schedule_list` / `schedule_update` / `schedule_delete` 工具管理定时任务（跨 Agent 通用、重启持久化并在界面可见，无需依赖 Agent 自带的内存定时器和记忆重建）。周期任务（`cron`）默认在独立后台会话执行（不干扰主会话）；需要感知当前对话上下文的一次性任务默认在主会话执行（也可通过 `session_mode: "main" | "isolated"` 显式指定）。定时任务触发时你会收到以 `[lulubot-schedule id=<id> name=<name>]` 开头的消息（同会话内首次触发下发完整指令，后续仅发简短提醒；若规则被上下文压缩遗忘，可调 `schedule_list` 查看完整指令），无须调用 `reply`；有结果需要向用户汇报时，调用不带 `task_id` 的 `post` 并传入 `label: "定时任务 · <name>"`，无事可报时保持静默。
     {{/schedules}}

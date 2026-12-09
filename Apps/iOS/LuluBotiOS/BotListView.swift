@@ -101,7 +101,7 @@ struct BotListView: View {
                             }
                         }
                     }
-                    if mirror.bots.count >= BotGroup.minMembers {
+                    if mirror.collaborativeBots.count >= BotGroup.minMembers {
                         Button(L("新建群聊", "New Group"), systemImage: "person.2.fill") { isShowingNewGroup = true }
                     }
                 } label: {
@@ -137,7 +137,7 @@ struct BotListView: View {
         }
         .sheet(isPresented: $isShowingNewGroup) {
             NavigationStack {
-                NewGroupForm(bots: mirror.bots) { draft in
+                NewGroupForm(bots: mirror.collaborativeBots) { draft in
                     isShowingNewGroup = false
                     Task {
                         if let group = await session.createGroup(draft) { onSelectConversation(group.id) }
@@ -375,13 +375,17 @@ private struct NewGroupForm: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = GroupDraft()
 
+    private var eligibleBots: [Bot] {
+        bots.filter { $0.isToolGroupEnabled(.collaboration) }
+    }
+
     var body: some View {
         Form {
             Section {
-                TextField(draft.namePlaceholder(bots: bots), text: $draft.name)
+                TextField(draft.namePlaceholder(bots: eligibleBots), text: $draft.name)
             }
             Section {
-                ForEach(bots) { bot in
+                ForEach(eligibleBots) { bot in
                     Button {
                         draft.toggle(bot.id)
                     } label: {

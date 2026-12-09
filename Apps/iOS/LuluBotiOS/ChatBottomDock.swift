@@ -86,7 +86,7 @@ struct ChatJumpToBottomHostView: View {
 }
 
 /// 底部输入区与等待处理浮层（挂载在原生 UIViewController 的 keyboardLayoutGuide 上，与键盘帧同步）：
-/// - 阻断卡片层、草稿胶囊层、纯文本输入框、发送/停止按钮各自拆分为独立子视图
+/// - 阻断卡片层、内联富文本输入框、发送/停止按钮各自拆分为独立子视图
 /// - `@` 提及候选弹窗由 `ChatMentionOverlayController` 承载在高于 UINavigationBar 的顶层容器，避免被顶栏遮挡且不撑高底栏
 /// - 输入框本身零订阅 mirror.botActivities / botStatuses / tasks，思考态高频刷新不触碰文本框
 struct ChatBottomDock: View {
@@ -185,7 +185,7 @@ private struct ChatDockOverlayContainer: View {
     }
 }
 
-/// 底部输入主体：胶囊条 + 「+」按钮 + 输入胶囊
+/// 底部输入主体：「+」按钮 + 内联富文本输入胶囊
 private struct ChatComposerContainer: View {
     let session: EngineSession
     let target: ChatTarget
@@ -194,25 +194,23 @@ private struct ChatComposerContainer: View {
     let onPickFiles: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            ChatTokenChipsSection(session: session, conversationId: target.id)
-            // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
-            HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
-                addMenu
-                    .zIndex(1)
-                HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                    ChatComposerTextField(
-                        drafts: session.drafts,
-                        conversationId: target.id,
-                        placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
-                        focusBridge: focusBridge
-                    )
-                    ChatComposerActionButton(session: session, target: target)
-                        .frame(height: DS.Control.capsuleHeight)
-                        .padding(.trailing, DS.Control.composerButtonInset)
-                }
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
+        // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
+        HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
+            addMenu
+                .zIndex(1)
+            HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+                ChatComposerInputHost(
+                    drafts: session.drafts,
+                    conversationId: target.id,
+                    placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
+                    focusBridge: focusBridge
+                )
+                ChatComposerActionButton(session: session, target: target)
+                    .frame(height: DS.Control.capsuleHeight)
+                    .padding(.trailing, DS.Control.composerButtonInset)
             }
+            .frame(minHeight: DS.Control.capsuleHeight)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
         }
     }
 
@@ -233,34 +231,87 @@ private struct ChatComposerContainer: View {
     }
 }
 
-/// 独立文本框：只订阅本会话纯文本与焦点信号，完全隔离引擎运行态与发送按钮状态变化
-private struct ChatComposerTextField: View {
+/// 独立内联富文本输入宿主：只订阅本会话草稿与焦点信号，完全隔离引擎运行态与发送按钮状态变化
+private struct ChatComposerInputHost: View {
     let drafts: ComposerDrafts
     let conversationId: String
     let placeholder: String
     let focusBridge: ChatComposerFocusBridge
 
-    @FocusState private var isFocused: Bool
+    @State private var textHeight: CGFloat = ChatComposerTextView.preferredMinHeight
+    @State private var presentedTokenDetail: InlineToken?
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        TextField(placeholder, text: Binding(
-            get: { drafts.editableText(for: conversationId) },
-            set: { drafts.setEditableText($0, for: conversationId) }
-        ), axis: .vertical)
-            .focused($isFocused)
-            .lineLimit(1...6)
-            .padding(.vertical, DS.Control.composerButtonInset)
-            .frame(minHeight: DS.Control.capsuleHeight)
-            .padding(.leading, DS.Control.composerTextInset)
-            .onChange(of: isFocused) { _, focused in
-                focusBridge.isFocused = focused
+        let minTextHeight = ChatComposerTextView.preferredMinHeight
+        let displayedTextHeight = max(textHeight, minTextHeight)
+        let verticalPadding = max(DS.Control.composerButtonInset, (DS.Control.capsuleHeight - displayedTextHeight) / 2)
+
+        ChatComposerTextView(
+            draft: drafts.draft(for: conversationId),
+            measuredHeight: $textHeight,
+            placeholder: placeholder,
+            focusBridge: focusBridge,
+            onSegmentsChanged: { segments in
+                drafts.syncFromEditor(segments, for: conversationId)
+            },
+            onTapToken: handleTokenTap,
+            onPasteImage: handlePasteImage
+        )
+        .frame(height: displayedTextHeight)
+        .padding(.vertical, verticalPadding)
+        .padding(.leading, DS.Control.composerTextInset)
+        .popover(item: $presentedTokenDetail, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { token in
+            if let text = token.previewableDetailText {
+                InlineTokenDetailView(token: token, text: text)
+                    .presentationCompactAdaptation(.popover)
             }
-            .onChange(of: focusBridge.focusRevision) { _, _ in
-                isFocused = true
+        }
+    }
+
+    private func handleTokenTap(_ token: InlineToken) {
+        if let url = token.openURL {
+            if url.isFileURL {
+                RemoteMedia.previewLocal(url, displayName: token.title)
+            } else {
+                openURL(url)
             }
-            .onChange(of: focusBridge.dismissRevision) { _, _ in
-                isFocused = false
+        } else if token.previewableDetailText != nil {
+            presentedTokenDetail = token
+        }
+    }
+
+    private func handlePasteImage(_ image: UIImage) -> Bool {
+        guard let rawData = image.pngData() else { return false }
+        let targetId = conversationId
+        let drafts = drafts
+        Task.detached(priority: .userInitiated) {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LuluBotUploads", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+            let optimized = ImageUploadOptimizer.optimize(
+                data: rawData,
+                originalExtension: "png",
+                policy: .photoPickerPolicy
+            )
+            let dataToWrite = optimized?.data ?? rawData
+            let ext = optimized?.fileExtension ?? "png"
+            let destination = directory.appendingPathComponent("pasted.\(ext)")
+            guard (try? dataToWrite.write(to: destination, options: .atomic)) != nil else { return }
+
+            let attachment = ContextAttachment(
+                kind: .image,
+                displayName: destination.lastPathComponent,
+                pathOrURL: destination.path,
+                isTemporary: true
+            )
+            await MainActor.run {
+                drafts.addAttachment(attachment, for: targetId)
             }
+        }
+        return true
     }
 }
 
@@ -290,91 +341,4 @@ private struct ChatComposerActionButton: View {
     }
 }
 
-/// 草稿里的胶囊（引用、选中文字、附件、链接、@）：点附件原生预览、点链接浏览器打开、点引用/选区弹原文浮层，点 × 移除并清理载荷
-private struct ChatTokenChipsSection: View {
-    let session: EngineSession
-    let conversationId: String
 
-    /// 发送/上传进行中时移除图标的弱化不透明度
-    private static let disabledRemoveOpacity: Double = 0.35
-
-    @State private var presentedTokenDetail: InlineToken?
-    @Environment(\.openURL) private var openURL
-
-    private var drafts: ComposerDrafts { session.drafts }
-
-    var body: some View {
-        let tokens = drafts.draft(for: conversationId).segments.inlineTokens
-        let isSending = session.sendingConversationIds.contains(conversationId)
-        if !tokens.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: DS.Spacing.sm) {
-                    ForEach(tokens) { token in
-                        HStack(spacing: 0) {
-                            if let url = token.openURL {
-                                Button {
-                                    if url.isFileURL {
-                                        RemoteMedia.previewLocal(url, displayName: token.title)
-                                    } else {
-                                        openURL(url)
-                                    }
-                                } label: {
-                                    tokenChipLabel(token)
-                                }
-                                .buttonStyle(.plain)
-                            } else if token.previewableDetailText != nil {
-                                Button {
-                                    presentedTokenDetail = token
-                                } label: {
-                                    tokenChipLabel(token)
-                                }
-                                .buttonStyle(.plain)
-                            } else {
-                                tokenChipLabel(token)
-                            }
-                            Button {
-                                drafts.removeInlineToken(id: token.id, for: conversationId)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                                    .opacity(isSending ? Self.disabledRemoveOpacity : 1)
-                                    .frame(
-                                        minWidth: DS.Control.composerChipRemoveWidth,
-                                        minHeight: DS.Control.composerChipMinHeight
-                                    )
-                                    .padding(.trailing, DS.Spacing.sm)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isSending)
-                            .accessibilityLabel(L("移除", "Remove"))
-                        }
-                        .font(.subheadline)
-                        .glassEffect(.regular, in: .capsule)
-                    }
-                }
-            }
-            .scrollClipDisabled()
-            .popover(item: $presentedTokenDetail, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { token in
-                if let text = token.previewableDetailText {
-                    InlineTokenDetailView(token: token, text: text)
-                        .presentationCompactAdaptation(.popover)
-                }
-            }
-        }
-    }
-
-    private func tokenChipLabel(_ token: InlineToken) -> some View {
-        HStack(spacing: DS.Spacing.xs) {
-            Image(systemName: token.symbol)
-                .foregroundStyle(DS.SemanticColor.color(for: token.kind))
-            Text(token.title)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-        }
-        .padding(.leading, DS.Spacing.lg)
-        .padding(.trailing, DS.Spacing.xs)
-        .frame(minHeight: DS.Control.composerChipMinHeight)
-        .contentShape(Rectangle())
-    }
-}

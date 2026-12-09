@@ -154,8 +154,12 @@ struct NewGroupSheet: View {
     /// 勾选圆直径
     private static let checkSize: CGFloat = 20
 
+    private var eligibleBots: [Bot] {
+        bots.filter { $0.isToolGroupEnabled(.collaboration) }
+    }
+
     private var selectedBots: [Bot] {
-        draft.memberIds.compactMap { id in bots.first { $0.id == id } }
+        draft.memberIds.compactMap { id in eligibleBots.first { $0.id == id } }
     }
 
     var body: some View {
@@ -166,7 +170,7 @@ struct NewGroupSheet: View {
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     Text(L("新建群聊", "New Group"))
                         .font(.headline)
-                    TextField(draft.namePlaceholder(bots: bots), text: $draft.name)
+                    TextField(draft.namePlaceholder(bots: eligibleBots), text: $draft.name)
                     .textFieldStyle(.roundedBorder)
                 }
             }
@@ -185,7 +189,7 @@ struct NewGroupSheet: View {
 
                 ScrollView {
                     VStack(spacing: DS.Spacing.xxs) {
-                        ForEach(bots) { memberRow($0) }
+                        ForEach(eligibleBots) { memberRow($0) }
                     }
                     .padding(DS.Spacing.xs)
                 }

@@ -89,8 +89,6 @@ final class MobileState {
             return
         }
         let session = EngineSession(client: client, cache: .standard)
-        // iOS 胶囊另行展示在输入框上方，不在纯文本输入框里补空格
-        session.drafts.separatesInlineTokensWithSpace = false
         let models = ConversationModels(mirror: session.mirror, chatFontSize: ChatFontSize.mobile, showsReplyActions: false)
         session.onEvent = { [weak self] event, changed in
             if changed {
@@ -194,9 +192,7 @@ final class MobileState {
             for (index, item) in items.enumerated() {
                 guard let target = session.mirror.target(for: item.conversationId) else { continue }
                 if !item.text.isEmpty {
-                    let existing = session.drafts.editableText(for: target.id)
-                    let combined = existing.isEmpty ? item.text : "\(existing)\n\(item.text)"
-                    session.drafts.setEditableText(combined, for: target.id)
+                    session.drafts.appendPlainText(item.text, for: target.id)
                 }
                 for attachment in item.attachments {
                     if let url = Self.stagePendingAttachment(attachment) {

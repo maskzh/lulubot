@@ -34,8 +34,13 @@ struct QuickEntryView: View {
         state.agents.filter(state.isAgentInstalled)
     }
 
-    /// 至少有 2 个 Bot 才能建群
-    private var canCreateGroup: Bool { state.bots.count >= BotGroup.minMembers }
+    /// 已开启协作、可加入群聊的 Bot
+    private var collaborativeBots: [Bot] {
+        state.bots.filter { $0.isToolGroupEnabled(.collaboration) }
+    }
+
+    /// 至少有 2 个开启协作的 Bot 才能建群
+    private var canCreateGroup: Bool { collaborativeBots.count >= BotGroup.minMembers }
 
     /// 新建菜单的行数：各 Agent + 可选的「新建群聊」
     private var newBotMenuRowCount: Int { installedAgents.count + (canCreateGroup ? 1 : 0) }
@@ -157,7 +162,7 @@ struct QuickEntryView: View {
         )
         .sheet(isPresented: $isNewGroupSheetPresented) {
             NewGroupSheet(
-                bots: state.bots,
+                bots: collaborativeBots,
                 onCreate: { draft in
                     isNewGroupSheetPresented = false
                     state.createGroup(draft)

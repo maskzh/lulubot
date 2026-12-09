@@ -14,24 +14,30 @@ public struct GroupChat: Sendable {
 
     public enum Failure: LocalizedError {
         case invalidMembers
+        case collaborationDisabled(String)
         case groupNotFound
 
         public var errorDescription: String? {
             switch self {
             case .invalidMembers: return L("群聊需要 \(BotGroup.minMembers)–\(BotGroup.maxMembers) 个 Bot", "A group needs \(BotGroup.minMembers)–\(BotGroup.maxMembers) Bots")
+            case .collaborationDisabled(let name): return L("Bot「\(name)」未开启协作能力，无法加入群聊", "Bot \"\(name)\" has collaboration disabled and cannot join a group")
             case .groupNotFound: return L("群聊已不存在", "The group no longer exists")
             }
         }
     }
 
-    /// 创建群：成员去重保序且都必须存在；名字为空时用成员名拼接
+    /// 创建群：成员去重保序且都必须存在并开启协作；名字为空时用成员名拼接
     @discardableResult
     public func createGroup(name: String, memberIds: [String]) throws -> BotGroup {
         let bots = store.loadBots()
+        let botById = Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0) })
         var seen = Set<String>()
         let members = memberIds.filter { seen.insert($0).inserted }
         guard (BotGroup.minMembers...BotGroup.maxMembers).contains(members.count),
-              members.allSatisfy({ id in bots.contains { $0.id == id } }) else { throw Failure.invalidMembers }
+              members.allSatisfy({ botById[$0] != nil }) else { throw Failure.invalidMembers }
+        if let disabled = members.compactMap({ botById[$0] }).first(where: { !$0.isToolGroupEnabled(.collaboration) }) {
+            throw Failure.collaborationDisabled(disabled.name)
+        }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let group = BotGroup(name: trimmed.isEmpty ? Self.defaultName(memberIds: members, bots: bots) : trimmed, memberIds: members)
         try store.upsertGroup(group)
@@ -57,9 +63,10 @@ public struct GroupChat: Sendable {
         return post
     }
 
-    /// 群任务结束：发言里 @ 到的群外 Bot 拉进群
+    /// 群任务结束：发言里 @ 到的群外 Bot 拉进群（发言方未开启协作时忽略）
     public func recordCompletion(of task: DispatchTask) throws {
         guard task.isGroupMemberTask, let groupId = task.groupId, let reply = task.reply?.text else { return }
+        guard store.loadBots().first(where: { $0.id == task.botId })?.isToolGroupEnabled(.collaboration) == true else { return }
         try inviteMentionedBots(in: reply, groupId: groupId)
     }
 
@@ -95,7 +102,8 @@ public struct GroupChat: Sendable {
         let bots = store.loadBots()
         var deliveries: [Delivery] = []
         for memberId in group.memberIds {
-            guard let bot = bots.first(where: { $0.id == memberId }) else { continue }
+            guard let bot = bots.first(where: { $0.id == memberId }),
+                  bot.isToolGroupEnabled(.collaboration) else { continue }
             let running = pending.first { $0.botId == memberId }
             if let running, running.status != .running || running.reply != nil { continue }
             let seen = Set(group.seenIds[memberId] ?? [])
@@ -125,8 +133,13 @@ public struct GroupChat: Sendable {
         return deliveries
     }
 
-    /// 这条消息是否要求该成员回应：@ 了它，或是没 @ 任何 Bot 的用户发言
+    /// 这条消息是否要求该成员回应：@ 了它，或是没 @ 任何 Bot 的用户发言（接收方或发送方 Bot 未开启协作时均不触发）
     static func triggers(_ message: GroupMessage, _ bot: Bot, bots: [Bot]) -> Bool {
+        guard bot.isToolGroupEnabled(.collaboration) else { return false }
+        if let senderBotId = message.senderBotId,
+           bots.first(where: { $0.id == senderBotId })?.isToolGroupEnabled(.collaboration) == false {
+            return false
+        }
         if message.text.contains("@\(bot.name)") { return true }
         return message.senderBotId == nil && !bots.contains { message.text.contains("@\($0.name)") }
     }
@@ -134,7 +147,7 @@ public struct GroupChat: Sendable {
     /// 投递给成员的消息：群名与成员、未读消息、是否被 @，以及发言规则
     static func prompt(group: BotGroup, recipient: Bot, unseen: [GroupMessage], bots: [Bot], isFollowUp: Bool = false) -> String {
         let name = { (id: String?) in id.flatMap { id in bots.first { $0.id == id }?.name } ?? "用户" }
-        let members = group.memberIds.compactMap { id in bots.first { $0.id == id } }
+        let members = group.memberIds.compactMap { id in bots.first { $0.id == id && $0.isToolGroupEnabled(.collaboration) } }
             .map { $0.id == recipient.id ? "\($0.name)（你）" : $0.name }
             .joined(separator: "、")
         let shown = unseen.suffix(BotGroup.maxContextMessages)
@@ -154,9 +167,10 @@ public struct GroupChat: Sendable {
         return lines.joined(separator: "\n")
     }
 
-    /// 手打的 `@Bot名` 转成与 @ 菜单一致的 Bot 胶囊：名字长的优先匹配，`@` 前是字母数字（如邮箱）时不算
+    /// 手打的 `@Bot名` 转成与 @ 菜单一致的 Bot 胶囊：仅匹配已开启协作的 Bot，名字长的优先匹配，`@` 前是字母数字（如邮箱）时不算
     public static func tokenizingMentions(in segments: [MessageSegment], bots: [Bot]) -> [MessageSegment] {
-        let names = bots.map(\.name).filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+        let eligible = bots.filter { $0.isToolGroupEnabled(.collaboration) }
+        let names = eligible.map(\.name).filter { !$0.isEmpty }.sorted { $0.count > $1.count }
         return segments.flatMap { segment -> [MessageSegment] in
             guard case .text(let text) = segment else { return [segment] }
             var result: [MessageSegment] = []
@@ -166,7 +180,7 @@ public struct GroupChat: Sendable {
                 let isBoundary = index == text.startIndex || !(text[text.index(before: index)].isLetter || text[text.index(before: index)].isNumber)
                 if text[index] == "@", isBoundary,
                    let name = names.first(where: { text[text.index(after: index)...].hasPrefix($0) }),
-                   let bot = bots.first(where: { $0.name == name }) {
+                   let bot = eligible.first(where: { $0.name == name }) {
                     if !pending.isEmpty { result.append(.text(pending)) }
                     pending = ""
                     result.append(.token(InlineToken(kind: .bot, title: bot.name, symbol: "person.crop.circle", detail: bot.summary, referenceName: bot.name)))
@@ -181,9 +195,11 @@ public struct GroupChat: Sendable {
         }
     }
 
-    /// 把消息里 @ 到的群外 Bot 拉进群（不超过成员上限）
+    /// 把消息里 @ 到的已开启协作的群外 Bot 拉进群（不超过成员上限）
     private func inviteMentionedBots(in text: String, groupId: String) throws {
-        let mentioned = store.loadBots().filter { text.contains("@\($0.name)") }.map(\.id)
+        let mentioned = store.loadBots()
+            .filter { $0.isToolGroupEnabled(.collaboration) && text.contains("@\($0.name)") }
+            .map(\.id)
         guard !mentioned.isEmpty else { return }
         try store.updateGroup(id: groupId) { group in
             for id in mentioned where !group.memberIds.contains(id) && group.memberIds.count < BotGroup.maxMembers {

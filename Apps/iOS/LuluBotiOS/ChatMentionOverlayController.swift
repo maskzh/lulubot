@@ -36,6 +36,7 @@ private final class ChatMentionOverlayModel {
 private struct ChatMentionOverlayView: View {
     let session: EngineSession
     let conversationId: String
+    let focusBridge: ChatComposerFocusBridge
     let overlayModel: ChatMentionOverlayModel
     let onMeasuredSize: (CGSize) -> Void
 
@@ -53,7 +54,10 @@ private struct ChatMentionOverlayView: View {
                 scrollRevision: 0,
                 maxHeight: overlayModel.maxHeight,
                 onHover: { _ in },
-                onSelect: { drafts.insertInlineToken(InlineToken.fromMention($0), replacingActiveQuery: true, for: target.id) }
+                onSelect: {
+                    drafts.insertInlineToken(InlineToken.fromMention($0), replacingActiveQuery: true, for: target.id)
+                    focusBridge.requestFocus()
+                }
             )
             .frame(maxWidth: overlayModel.maxWidth, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -325,6 +329,7 @@ final class ChatMentionOverlayController {
             ChatMentionOverlayView(
                 session: session,
                 conversationId: conversationId,
+                focusBridge: focusBridge,
                 overlayModel: overlayModel,
                 onMeasuredSize: { [weak self] size in
                     self?.handleMeasuredSize(size)

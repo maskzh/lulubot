@@ -138,10 +138,11 @@ struct ArtifactStoreTests {
         bot = bot.togglingToolGroup(.core, enabled: false)
         #expect(bot.isToolGroupEnabled(.core) == true)
 
-        // 关闭可选组（含统一的 Apple 服务组）后指令模板不再包含对应段落
+        // 关闭可选组（含协作与统一的 Apple 服务组）后指令模板不再包含对应段落（关闭协作同时移除群聊段落）
         bot = bot
             .togglingToolGroup(.artifacts, enabled: false)
             .togglingToolGroup(.cards, enabled: false)
+            .togglingToolGroup(.collaboration, enabled: false)
             .togglingToolGroup(.schedules, enabled: false)
             .togglingToolGroup(.subagents, enabled: false)
             .togglingToolGroup(.appleServices, enabled: false)
@@ -149,15 +150,20 @@ struct ArtifactStoreTests {
         #expect(rendered.contains("`reply`"))
         #expect(!rendered.contains("publish_artifact"))
         #expect(!rendered.contains("render_card"))
+        #expect(!rendered.contains("send_message"))
+        #expect(!rendered.contains("**群聊**"))
         #expect(!rendered.contains("schedule_create"))
         #expect(!rendered.contains("subagent_start"))
         #expect(!rendered.contains("reminders_*"))
 
-        // 开启 Artifacts 与 Apple 服务后指令模板恢复对应段落
+        // 开启协作、Artifacts 与 Apple 服务后指令模板恢复对应段落
         bot = bot
+            .togglingToolGroup(.collaboration, enabled: true)
             .togglingToolGroup(.artifacts, enabled: true)
             .togglingToolGroup(.appleServices, enabled: true)
         let withRestored = BotInstructions.render(BotInstructions.defaultTemplate, for: bot)
+        #expect(withRestored.contains("send_message"))
+        #expect(withRestored.contains("**群聊**"))
         #expect(withRestored.contains("publish_artifact"))
         #expect(withRestored.contains("artifact://<id>"))
         #expect(withRestored.contains("reminders_*"))

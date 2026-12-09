@@ -1,5 +1,11 @@
 import LuluBotCore
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // Mac 与 iOS 共用的一套设计规范：品牌色、间距、圆角、描边、动效与语义色（见 AGENTS.md 第 2 节）
 
@@ -293,10 +299,18 @@ public enum DS {
         public static let inlinePillVerticalPadding: CGFloat = Spacing.xs
         /// 已发送用户气泡内联微胶囊最大宽度
         public static let inlinePillMaxWidth: CGFloat = pt(216)
-        /// iOS 输入区草稿微胶囊最小点击高度（Mac 28pt，iOS ~34.5pt）
-        public static let composerChipMinHeight: CGFloat = pt(28)
-        /// iOS 输入区草稿微胶囊右侧移除按钮最小热区宽度（Mac 26pt，iOS ~32pt）
-        public static let composerChipRemoveWidth: CGFloat = pt(26)
+        /// 输入框最大高度（Mac 约 7 行 148pt，iOS 按倍率换算约 6 行后开启滚动）
+        public static let composerMaxHeight: CGFloat = pt(148)
+        /// 输入框内联微胶囊最小高度（与单行正文最小高度齐平，不撑高单行输入胶囊）
+        public static let composerInlinePillMinHeight: CGFloat = pt(18)
+        /// 输入框内联微胶囊左右外留白
+        public static let composerInlinePillOuterGap: CGFloat = Spacing.xxs
+        /// 输入框内联微胶囊左右内边距
+        public static let composerInlinePillHorizontalPadding: CGFloat = pt(7)
+        /// 输入框内联微胶囊图标与标题间距
+        public static let composerInlinePillIconGap: CGFloat = Spacing.xs
+        /// 输入框内联微胶囊标题最大绘制宽度
+        public static let composerInlinePillMaxTitleWidth: CGFloat = pt(184)
         /// 未读数字徽标高度（用于 iOS 列表右侧、Mac 头像角标外扩与回到底部浮层）
         public static let unreadBadgeHeight: CGFloat = pt(16)
         /// 未读数字徽标多位数时的水平内边距
@@ -332,34 +346,227 @@ public enum DS {
         public static let badgeVerticalPadding: CGFloat = pt(2.5)
     }
 
-    /// 跨 SwiftUI 与 AppKit 的统一语义色映射（消除输入框、已发送气泡、@ 菜单三处重复定义）
+    /// 内联标签的三大克制语义层级（告别彩虹色，全端输入框 / 详情浮层 / @ 菜单统一同源）
+    public enum InlineTokenTone: Equatable, Sendable {
+        /// 协作对象（`@Bot`）：柔和品牌焦糖色，突出协作主体
+        case mention
+        /// 能力与技能（工具、技能、系统能力）：低饱和石板蓝灰，与暖焦糖自然互补
+        case capability
+        /// 附件与上下文（文件、媒体、链接、截图、选区、引用）：干净原生中性灰，靠 SF Symbol 区分类型
+        case context
+    }
+
+    /// 跨平台 RGBA 色值（仅在 `DesignTokens.swift` 内统一维护浅/深双主题微调）
+    public struct InlineTokenRGBA: Equatable, Sendable {
+        public let red: CGFloat
+        public let green: CGFloat
+        public let blue: CGFloat
+        public let alpha: CGFloat
+
+        public init(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) {
+            self.red = red
+            self.green = green
+            self.blue = blue
+            self.alpha = alpha
+        }
+    }
+
+    /// 内联微胶囊的明暗双主题色板定义（前景、图标、浅底、极细描边）
+    public struct InlineTokenToneSpec: Equatable, Sendable {
+        /// 浅色模式下的标题前景色
+        public let lightText: InlineTokenRGBA
+        /// 浅色模式下的图标前景色
+        public let lightIcon: InlineTokenRGBA
+        /// 浅色模式下的胶囊浅底色
+        public let lightBackground: InlineTokenRGBA
+        /// 浅色模式下的胶囊细描边色
+        public let lightBorder: InlineTokenRGBA
+        /// 深色模式下的标题前景色
+        public let darkText: InlineTokenRGBA
+        /// 深色模式下的图标前景色
+        public let darkIcon: InlineTokenRGBA
+        /// 深色模式下的胶囊暗底提亮色
+        public let darkBackground: InlineTokenRGBA
+        /// 深色模式下的胶囊克制描边色
+        public let darkBorder: InlineTokenRGBA
+    }
+
+    /// 跨 SwiftUI、AppKit 与 UIKit 的统一语义色映射（消除输入框、详情浮层、@ 菜单多处重复定义）
     public enum SemanticColor {
-        public static func color(for kind: InlineToken.Kind) -> Color {
+        /// 协作对象（`@Bot`）明暗双主题色板：浅色稳重深焦糖，深色温润暖杏金
+        public static let mentionSpec = InlineTokenToneSpec(
+            lightText: InlineTokenRGBA(0.55, 0.32, 0.12, 1),
+            lightIcon: InlineTokenRGBA(0.62, 0.37, 0.16, 1),
+            lightBackground: InlineTokenRGBA(0.69, 0.42, 0.19, 0.11),
+            lightBorder: InlineTokenRGBA(0.69, 0.42, 0.19, 0.24),
+            darkText: InlineTokenRGBA(0.87, 0.62, 0.39, 1),
+            darkIcon: InlineTokenRGBA(0.87, 0.62, 0.39, 1),
+            darkBackground: InlineTokenRGBA(0.85, 0.58, 0.35, 0.18),
+            darkBorder: InlineTokenRGBA(0.85, 0.58, 0.35, 0.32)
+        )
+
+        /// 能力与技能（工具 / 技能 / 系统能力）明暗双主题色板：低饱和石板蓝灰 / 柔和雾蓝
+        public static let capabilitySpec = InlineTokenToneSpec(
+            lightText: InlineTokenRGBA(0.23, 0.36, 0.47, 1),
+            lightIcon: InlineTokenRGBA(0.28, 0.42, 0.54, 1),
+            lightBackground: InlineTokenRGBA(0.29, 0.43, 0.56, 0.10),
+            lightBorder: InlineTokenRGBA(0.29, 0.43, 0.56, 0.22),
+            darkText: InlineTokenRGBA(0.56, 0.71, 0.84, 1),
+            darkIcon: InlineTokenRGBA(0.56, 0.71, 0.84, 1),
+            darkBackground: InlineTokenRGBA(0.56, 0.71, 0.84, 0.16),
+            darkBorder: InlineTokenRGBA(0.56, 0.71, 0.84, 0.28)
+        )
+
+        /// 附件与上下文（文件 / 媒体 / 链接 / 截图 / 选区 / 引用）明暗双主题色板：干净原生中性灰
+        public static let contextSpec = InlineTokenToneSpec(
+            lightText: InlineTokenRGBA(0.17, 0.17, 0.18, 1),
+            lightIcon: InlineTokenRGBA(0.36, 0.36, 0.38, 1),
+            lightBackground: InlineTokenRGBA(0.0, 0.0, 0.0, 0.06),
+            lightBorder: InlineTokenRGBA(0.0, 0.0, 0.0, 0.13),
+            darkText: InlineTokenRGBA(0.89, 0.89, 0.90, 1),
+            darkIcon: InlineTokenRGBA(0.68, 0.68, 0.70, 1),
+            darkBackground: InlineTokenRGBA(1.0, 1.0, 1.0, 0.11),
+            darkBorder: InlineTokenRGBA(1.0, 1.0, 1.0, 0.20)
+        )
+
+        /// 将 16 种 `InlineToken.Kind` 映射为 3 个克制语义层级
+        public static func tone(for kind: InlineToken.Kind) -> InlineTokenTone {
             switch kind {
-            case .screenshot, .shortcuts: return .indigo
-            case .image, .file, .url, .reminders: return .blue
-            case .video: return .pink
-            case .audio, .selection, .notes: return .orange
-            case .calendar: return .red
-            case .memory: return .purple
-            case .tool, .skill, .bot, .quote: return BrandTheme.accent
+            case .bot:
+                return .mention
+            case .reminders, .calendar, .notes, .shortcuts, .memory, .tool, .skill:
+                return .capability
+            case .file, .image, .video, .audio, .url, .screenshot, .selection, .quote:
+                return .context
             }
         }
 
-        public static func color(for item: MentionItem) -> Color {
-            switch item.referenceName.lowercased() {
-            case "reminders": return color(for: .reminders)
-            case "calendar": return color(for: .calendar)
-            case "notes": return color(for: .notes)
-            case "shortcuts": return color(for: .shortcuts)
-            case "memory": return color(for: .memory)
-            default:
-                switch item.category {
-                case .tool: return color(for: .tool)
-                case .skill: return color(for: .skill)
-                case .bot: return color(for: .bot)
-                }
+        /// 将 `@` 菜单项映射为对应语义层级
+        public static func tone(for item: MentionItem) -> InlineTokenTone {
+            switch item.category {
+            case .bot:
+                return .mention
+            case .tool, .skill:
+                return .capability
             }
+        }
+
+        /// 获取指定语义层级的明暗双主题色板定义
+        public static func spec(for tone: InlineTokenTone) -> InlineTokenToneSpec {
+            switch tone {
+            case .mention: return mentionSpec
+            case .capability: return capabilitySpec
+            case .context: return contextSpec
+            }
+        }
+
+        /// 获取指定 `InlineToken.Kind` 的明暗双主题色板定义
+        public static func spec(for kind: InlineToken.Kind) -> InlineTokenToneSpec {
+            spec(for: tone(for: kind))
+        }
+
+        /// SwiftUI 动态前景色（自动随浅/深色外观切换，用于详情浮层图标与 `@` / `+` 菜单徽标）
+        public static func color(for kind: InlineToken.Kind) -> Color {
+            color(for: tone(for: kind))
+        }
+
+        /// SwiftUI 动态前景色（供 `@` 菜单项使用）
+        public static func color(for item: MentionItem) -> Color {
+            color(for: tone(for: item))
+        }
+
+        /// 按语义层级返回自适应明暗主题的 SwiftUI 前景色
+        public static func color(for tone: InlineTokenTone) -> Color {
+            let s = spec(for: tone)
+            #if canImport(UIKit)
+            return Color(uiColor: makeDynamicUIColor(light: s.lightIcon, dark: s.darkIcon))
+            #elseif canImport(AppKit)
+            return Color(nsColor: makeDynamicNSColor(light: s.lightIcon, dark: s.darkIcon))
+            #else
+            return Color(red: s.lightIcon.red, green: s.lightIcon.green, blue: s.lightIcon.blue, opacity: s.lightIcon.alpha)
+            #endif
         }
     }
 }
+
+#if canImport(AppKit)
+public extension DS.SemanticColor {
+    /// macOS 输入框内联微胶囊的动态色板（自动跟随 `NSAppearance` 浅/深色外观）
+    struct NSPillPalette {
+        public let text: NSColor
+        public let icon: NSColor
+        public let background: NSColor
+        public let border: NSColor
+    }
+
+    nonisolated static func nsPalette(for kind: InlineToken.Kind) -> NSPillPalette {
+        let s = spec(for: kind)
+        return NSPillPalette(
+            text: makeDynamicNSColor(light: s.lightText, dark: s.darkText),
+            icon: makeDynamicNSColor(light: s.lightIcon, dark: s.darkIcon),
+            background: makeDynamicNSColor(light: s.lightBackground, dark: s.darkBackground),
+            border: makeDynamicNSColor(light: s.lightBorder, dark: s.darkBorder)
+        )
+    }
+
+    nonisolated static func nsColor(for kind: InlineToken.Kind) -> NSColor {
+        nsPalette(for: kind).text
+    }
+
+    nonisolated fileprivate static func makeDynamicNSColor(light: DS.InlineTokenRGBA, dark: DS.InlineTokenRGBA) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let c = isDark ? dark : light
+            return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        }
+    }
+}
+#endif
+
+#if canImport(UIKit)
+public extension BrandTheme {
+    /// 品牌主色的 UIKit 取值（与 `BrandTheme.accent` 同源，供 UITextView 光标与内联微胶囊绘制使用）
+    static var uiAccent: UIColor { UIColor(red: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
+}
+
+public extension DS.SemanticColor {
+    /// iOS 输入框内联微胶囊的动态色板（自动跟随 `UITraitCollection` 浅/深色外观）
+    struct UIPillPalette {
+        public let text: UIColor
+        public let icon: UIColor
+        public let background: UIColor
+        public let border: UIColor
+
+        /// 解析为指定 `traitCollection` 下的确定色板，供 `UIGraphicsImageRenderer` 直接绘制
+        public func resolved(with traitCollection: UITraitCollection) -> UIPillPalette {
+            UIPillPalette(
+                text: text.resolvedColor(with: traitCollection),
+                icon: icon.resolvedColor(with: traitCollection),
+                background: background.resolvedColor(with: traitCollection),
+                border: border.resolvedColor(with: traitCollection)
+            )
+        }
+    }
+
+    static func uiPalette(for kind: InlineToken.Kind) -> UIPillPalette {
+        let s = spec(for: kind)
+        return UIPillPalette(
+            text: makeDynamicUIColor(light: s.lightText, dark: s.darkText),
+            icon: makeDynamicUIColor(light: s.lightIcon, dark: s.darkIcon),
+            background: makeDynamicUIColor(light: s.lightBackground, dark: s.darkBackground),
+            border: makeDynamicUIColor(light: s.lightBorder, dark: s.darkBorder)
+        )
+    }
+
+    static func uiColor(for kind: InlineToken.Kind) -> UIColor {
+        uiPalette(for: kind).text
+    }
+
+    fileprivate static func makeDynamicUIColor(light: DS.InlineTokenRGBA, dark: DS.InlineTokenRGBA) -> UIColor {
+        UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        }
+    }
+}
+#endif
