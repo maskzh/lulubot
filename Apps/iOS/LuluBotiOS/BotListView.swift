@@ -174,7 +174,7 @@ struct BotListView: View {
             return ("exclamationmark.triangle.fill", L("无法连接：\(reason)", "Can't connect: \(reason)"))
         }
         switch session.remoteConnected {
-        case true?: return (ServerSettingsView.symbolName, L("服务器", "Server"))
+        case true?: return (ServerSettingsView.symbolName, L("设置", "Settings"))
         case false?: return ("exclamationmark.triangle.fill", L("连接已断开，正在重连", "Disconnected, reconnecting"))
         case nil: return (ServerSettingsView.symbolName, L("正在连接", "Connecting"))
         }
@@ -204,7 +204,7 @@ struct BotListView: View {
             } description: {
                 Text(reason)
             } actions: {
-                Button(L("服务器设置", "Server Settings")) { isShowingSettings = true }
+                Button(L("设置", "Settings")) { isShowingSettings = true }
             }
         } else if session.remoteConnected == false {
             ContentUnavailableView {
@@ -212,7 +212,7 @@ struct BotListView: View {
             } description: {
                 Text(L("正在重新连接 \(state.address)", "Reconnecting to \(state.address)"))
             } actions: {
-                Button(L("服务器设置", "Server Settings")) { isShowingSettings = true }
+                Button(L("设置", "Settings")) { isShowingSettings = true }
             }
         } else {
             ContentUnavailableView {

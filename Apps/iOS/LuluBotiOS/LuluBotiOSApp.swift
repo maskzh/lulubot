@@ -81,14 +81,14 @@ struct RootView: View {
                     ContentUnavailableView(
                         L("未连接服务器", "Not Connected"),
                         systemImage: ServerSettingsView.symbolName,
-                        description: Text(L("在服务器设置里选择一台电脑。", "Choose a computer in Server settings."))
+                        description: Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
                     )
                     .navigationTitle(L10n.appName)
                     .toolbarTitleDisplayMode(.inlineLarge)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button { isShowingServer = true } label: {
-                                Label(L("服务器", "Server"), systemImage: ServerSettingsView.symbolName)
+                                Label(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName)
                             }
                         }
                     }

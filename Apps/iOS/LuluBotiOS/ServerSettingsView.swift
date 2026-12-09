@@ -5,10 +5,11 @@ import SwiftUI
 
 /// 服务器设置：内置 Tailscale 登录后，手动查找 tailnet 上的服务端并点选一台连接（第一次用只找到一台时自动选上）
 struct ServerSettingsView: View {
-    /// 服务器入口与空态共用的 SF Symbol（以简洁电脑轮廓代表连接的 Mac / 远端主机）
-    static let symbolName = "desktopcomputer"
+    /// 设置入口与空态共用的 SF Symbol
+    static let symbolName = "gearshape"
 
     @Bindable var state: MobileState
+    @Environment(\.dismiss) private var dismiss
 
     private var tailnet: BuiltInTailnet { state.tailnet }
     private var isTailnetRunning: Bool {
@@ -25,8 +26,15 @@ struct ServerSettingsView: View {
             BuiltInTailnetSection(tailnet: tailnet)
             servers
         }
-        .navigationTitle(L("服务器", "Server"))
+        .navigationTitle(L("设置", "Settings"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .close) {
+                    dismiss()
+                }
+            }
+        }
     }
 
     /// 列表里的服务端地址：探测到的，加上当前连着但这次没探测到的那台（排最前）
