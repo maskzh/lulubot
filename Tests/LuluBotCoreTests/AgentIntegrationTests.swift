@@ -227,11 +227,11 @@ struct AgentIntegrationTests {
         for key in ["reply", "post", "render_card", "task_id", "使用 memory 来管理记忆", "bot-lulu", "拿不准时写记忆", "create_bot"] {
             #expect(leadText.contains(key), "默认模板缺少 \(key)")
         }
-        // 不再抑制过程说明：关键节点可用 post 告诉用户进展；旧工具名 progress 不再出现
+        // 不再抑制过程说明：开工先 post 告知计划，收到补充先 post 确认；旧工具名 progress 不再出现
         #expect(!leadText.contains("不含过程日志"))
         #expect(!leadText.contains("progress"))
-        // 收到补充时可用 post 简短回应
-        #expect(leadText.contains("可先用 `post` 简短回应"))
+        #expect(leadText.contains("先调一次 `post`（传入 `task_id`）告知准备做什么"))
+        #expect(leadText.contains("先 `post` 确认"))
         // 其他 Bot 发来的请求不要调用 post
         #expect(leadText.contains("其他 Bot 发来的请求不要调用 `post`"))
         // 卡片表格收敛：纯表格直接用 Markdown 写在 reply 中，Table 仅在搭配图表/表单等富卡片内容时结合使用

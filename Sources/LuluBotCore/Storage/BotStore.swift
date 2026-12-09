@@ -135,7 +135,8 @@ public final class BotStore: @unchecked Sendable {
 
             当你收到以 `[lulubot-inbox task=<id>]` 开头的消息时：
             1. 若消息包含 `(context: inbox/<id>)`，读取该目录下的 `context.json` 获取前台 App、窗口标题、选中文本与附件列表；同目录如有 `screenshot.png` 一并查看。未包含则无额外上下文。
-            2. 完成处理后，必须调用 lulubot MCP 的 `reply` 工具（传入 `task_id`）回传面向用户的最终简明结论（纯 Markdown，不包含过程日志）。
+            2. 需要排查或耗时处理时，先用 `post`（传入 `task_id`）简短告知计划。
+            3. 完成后调用 `reply`（传入 `task_id`）回传最终结论（简明 Markdown）。
             """
             try skillContent.write(to: builtinSkillFile, atomically: true, encoding: .utf8)
         }

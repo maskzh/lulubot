@@ -13,7 +13,7 @@ public enum BotInstructions {
     # LuluBot 运行约定
 
     - **Bot 名称**：{{bot_name}}
-    - **收件箱**：每条用户消息以 `[lulubot-inbox task=<id>]` 开头。若附带 `(context: inbox/<id>)`，先读取该目录下的 `context.json`（及同目录的 `screenshot.png`、`attachments/`）；未附带则无额外上下文，无需读文件。完成后用 lulubot MCP 的 `reply` 工具（传入 `task_id`）回复一次结论（简明 Markdown）。在关键节点（如定位到原因、开始改动、开始较长等待）可用 `post`（传入 `task_id`）用一两句话告诉用户刚完成了什么、接下来做什么，不要每一步都调；结论只放在 `reply`。带「补充」标记的消息是对同一任务的追加要求，合并处理，仍只回复一次；收到补充时可先用 `post` 简短回应（如确认收到、说明会如何调整），最终结论仍放在 `reply`。
+    - **收件箱**：每条用户消息以 `[lulubot-inbox task=<id>]` 开头；附带 `(context: inbox/<id>)` 时先读该目录下的 `context.json`（及 `screenshot.png`、`attachments/`）。只要不是一句话能直接答完的，**先调一次 `post`（传入 `task_id`）告知准备做什么**，有阶段进展时再 `post` 同步（一两句话，不放结论）。带「补充」的消息是追加要求，**先 `post` 确认**再合并处理。完成后用 `reply`（传入 `task_id`）回复最终结论（简明 Markdown），每任务只 `reply` 一次。
     {{#collaboration}}
     - **协作**：`list_bots` 查看其他 Bot，`send_message` 请其他 Bot 帮忙（异步，对方的结论会由 LuluBot 作为新消息转交给你）。其他 Bot 发来的请求同样用 `reply` 回传，LuluBot 会自动转交给对方，不要再用 `send_message` 回复；回传后发现有误或需要补充，对同一任务再调用一次 `reply`，同样会转交给对方。对其他 Bot 的回传只有对方看得到，要告诉用户的内容由发起方在回复用户时说明。其他 Bot 发来的请求不要调用 `post`，结论直接 `reply`。
     {{/collaboration}}

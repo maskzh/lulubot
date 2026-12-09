@@ -353,4 +353,24 @@ struct ToolClientTests {
         }
         #expect(text.contains("confirm"))
     }
+
+    @Test("MCPToolbox 提示词与 post 工具描述包含开工先 post、补充同步与群聊/Bot 约束")
+    func mcpToolboxPostPromptGuidance() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        let dispatcher = BotDispatcher(
+            store: store,
+            runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []),
+            helpers: helpers
+        )
+        let bot = Bot(name: "Ops", agentId: "codex", workspacePath: root.appendingPathComponent("ws").path)
+        let toolbox = MCPToolbox(caller: bot, dispatcher: dispatcher, agentIds: ["codex"], invokeMac: { _ in "" })
+
+        #expect(toolbox.instructions.contains("你是 Lulu Bot 中的 Bot「Ops」。用户单聊开工前和阶段进展用 post 同步，最终结论用 reply 回传"))
+        let postTool = try #require(toolbox.tools.first { $0.name == "post" })
+        #expect(postTool.description.contains("用户单聊开工前先简短说明打算怎么做"))
+        #expect(postTool.description.contains("有阶段进展或收到「补充」时同步"))
+        #expect(postTool.description.contains("群聊和其他 Bot 请求不要调"))
+    }
 }

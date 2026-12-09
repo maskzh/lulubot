@@ -102,7 +102,7 @@ struct MCPToolbox {
             MCPTool(
                 name: "post",
                 group: .core,
-                description: "不结束任务的消息。带 task_id：任务进行中的过程说明（刚完成什么、接下来做什么，一两句话，不写结论，只在关键节点调用；收到补充时可简短回应）。不带 task_id：没有任务时主动告诉用户的事，如定时任务的结果，可用 label 标明来源或定时任务名称。要交付任务结论、结束任务时用 reply。其他 Bot 发来的请求不要调用。",
+                description: "不结束任务的消息。带 task_id：用户单聊开工前先简短说明打算怎么做，有阶段进展或收到「补充」时同步（一两句话，不写结论）。不带 task_id：主动推送（如定时任务，可带 label）。交付结论用 reply；群聊和其他 Bot 请求不要调。",
                 properties: [
                     "task_id": string,
                     "text": string,
@@ -613,7 +613,7 @@ struct MCPToolbox {
         self.allTools = allTools
         self.tools = allTools.filter { caller.isToolGroupEnabled($0.group) }
 
-        var parts = ["你是 Lulu Bot 中的 Bot「\(caller.name)」。用 reply 回传任务结论，关键节点可用 post 告诉用户进展"]
+        var parts = ["你是 Lulu Bot 中的 Bot「\(caller.name)」。用户单聊开工前和阶段进展用 post 同步，最终结论用 reply 回传"]
         if caller.isToolGroupEnabled(.collaboration) {
             parts.append("用 list_bots / send_message 与其他 Bot 协作")
         }
