@@ -73,11 +73,9 @@ public struct UserMessageView: View, Equatable {
     private static let hoverActionSlotWidth: CGFloat = DS.Bubble.userLeadingInset - DS.Spacing.xs
 
     @State private var measuredContentHeight: CGFloat?
-    #if os(macOS)
-    @State private var bubbleAnchor = WindowAnchorProbe.Box()
-    @State private var isHoveringRow = false
-    #else
     @State private var presentedDetailToken: InlineToken?
+    #if os(macOS)
+    @State private var isHoveringRow = false
     #endif
 
     nonisolated public static func == (lhs: UserMessageView, rhs: UserMessageView) -> Bool {
@@ -152,16 +150,7 @@ public struct UserMessageView: View, Equatable {
                 }
             }
             .userBubbleSurface()
-            #if os(macOS)
-            .background(WindowAnchorProbe(box: bubbleAnchor))
-            #else
-            .popover(item: $presentedDetailToken, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { token in
-                if let text = token.previewableDetailText {
-                    InlineTokenDetailView(token: token, text: text)
-                        .presentationCompactAdaptation(.popover)
-                }
-            }
-            #endif
+            .textDetailPopover(token: $presentedDetailToken)
             .overlay(alignment: .topLeading) {
                 if let imSource {
                     IMChannelStickerBadge(kind: imSource.channelKind)
@@ -203,23 +192,9 @@ public struct UserMessageView: View, Equatable {
         }
     }
 
-    /// 弹出文本型标签原文浮层（与用户消息气泡右对齐）
+    /// 弹出文本型标签原文弹窗（锚定整个用户气泡）
     private func inspectToken(_ token: InlineToken, text: String) {
-        #if os(macOS)
-        guard let anchorView = bubbleAnchor.view, let window = anchorView.window else { return }
-        let windowRect = anchorView.convert(anchorView.bounds, to: nil)
-        let screenRect = window.convertToScreen(windowRect)
-        InlineTokenDetailPresenter.shared.toggle(
-            token: token,
-            text: text,
-            anchorScreenRect: screenRect,
-            in: window,
-            alignment: .trailing,
-            preferredEdge: .below
-        )
-        #else
         presentedDetailToken = token
-        #endif
     }
 }
 

@@ -281,9 +281,12 @@ final class ComposerNSTextView: NSTextView {
     /// 输入框内联微胶囊命中检测的垂直容差（pt），覆盖单行微偏上/偏下的点击
     private static let tokenHitVerticalSlop: CGFloat = 4
 
+    /// 文本型胶囊的原文弹窗（系统 NSPopover，不抢焦点）
+    private let tokenDetailPopover = TextDetailPopoverController()
+
     private enum ComposerTokenHit {
         case url(URL, NSRect)
-        case textDetail(InlineToken, String, NSRect)
+        case textDetail(InlineToken, NSRect)
     }
 
     private func interactiveToken(at point: NSPoint) -> ComposerTokenHit? {
@@ -321,8 +324,8 @@ final class ComposerNSTextView: NSTextView {
             if let url = token.openURL,
                token.kind == .url || FileManager.default.fileExists(atPath: url.path) {
                 candidate = .url(url, glyphRect)
-            } else if let text = token.previewableDetailText {
-                candidate = .textDetail(token, text, glyphRect)
+            } else if token.previewableDetailText != nil {
+                candidate = .textDetail(token, glyphRect)
             } else {
                 candidate = nil
             }
@@ -354,18 +357,15 @@ final class ComposerNSTextView: NSTextView {
             case .url(let url, let rect):
                 let screenRect = window.map { $0.convertToScreen(convert(rect, to: nil)) }
                 QuickLookPresenter.shared.preview(url: url, sourceScreenRect: screenRect)
-            case .textDetail(let token, let text, let rect):
-                if let window {
-                    let screenRect = window.convertToScreen(convert(rect, to: nil))
-                    InlineTokenDetailPresenter.shared.toggle(
-                        token: token,
-                        text: text,
-                        anchorScreenRect: screenRect,
-                        in: window,
-                        alignment: .leading,
-                        preferredEdge: .above
-                    )
-                }
+            case .textDetail(let token, let rect):
+                // NSTextView 是翻转坐标系，minY 即胶囊上方；放不下时 NSPopover 自动翻转
+                tokenDetailPopover.toggle(
+                    token: token,
+                    relativeTo: rect,
+                    of: self,
+                    preferredEdge: .minY,
+                    triggeringEvent: event
+                )
             }
             return
         }

@@ -104,16 +104,7 @@ public struct BotMessagePill: View {
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
         .help(L("查看全文", "Show full message"))
-        .popover(isPresented: $isDetailPresented, arrowEdge: .bottom) {
-            detail.presentationCompactAdaptation(.popover)
-        }
-        .contextMenu {
-            Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
-        }
-    }
-
-    private var detail: some View {
-        TextDetailPopover(text: text) {
+        .textDetailPopover(isPresented: $isDetailPresented, text: text) {
             if let sender {
                 BotAvatar(bot: sender, size: Self.detailAvatarSize)
             }
@@ -123,6 +114,9 @@ public struct BotMessagePill: View {
             Text(verb)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+        }
+        .contextMenu {
+            Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
         }
     }
 }

@@ -259,12 +259,7 @@ private struct ChatComposerInputHost: View {
         )
         .frame(maxWidth: .infinity)
         .frame(height: displayedTextHeight)
-        .popover(item: $presentedTokenDetail, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { token in
-            if let text = token.previewableDetailText {
-                InlineTokenDetailView(token: token, text: text)
-                    .presentationCompactAdaptation(.popover)
-            }
-        }
+        .textDetailPopover(token: $presentedTokenDetail)
     }
 
     private func handleTokenTap(_ token: InlineToken) {

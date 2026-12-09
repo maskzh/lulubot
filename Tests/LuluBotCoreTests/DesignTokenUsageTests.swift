@@ -34,9 +34,10 @@ struct DesignTokenUsageTests {
         "Sources/LuluBot/LuluBotApp.swift",
         "Sources/LuluBot/UI/DesignSystem.swift",
         "Sources/LuluBot/UI/HotKeyRecorder.swift",
-        "Sources/LuluBot/UI/SelectionPopupController.swift",
-        "Sources/LuluBotDesign/InlineTokenDetailView.swift"
+        "Sources/LuluBot/UI/SelectionPopupController.swift"
     ]
+    /// 文本详情弹窗的统一入口文件（唯一允许直接构造 `TextDetailPopover` 的位置）
+    private static let textDetailPopoverEntryFile = "Sources/LuluBotDesign/TextDetailPopover.swift"
 
     /// 枚举 UI 目录下所有 Swift 源码文件（返回相对路径与 URL）
     private static func uiSwiftFiles() -> [(relativePath: String, url: URL)] {
@@ -166,5 +167,17 @@ struct DesignTokenUsageTests {
             }
         }
         #expect(offenders.isEmpty, "浮动菜单请统一使用 PopoverEventMonitor，禁止散落 NSEvent.addLocalMonitorForEvents：\(offenders)")
+    }
+
+    @Test("文本详情弹窗只能经统一入口（textDetailPopover / TextDetailPopoverController）展示")
+    func textDetailPopoverOnlyThroughUnifiedEntry() throws {
+        var offenders: [String] = []
+        for (relative, url) in Self.uiSwiftFiles() where relative != Self.textDetailPopoverEntryFile {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() where Self.stripLineComment(line).contains("TextDetailPopover(") {
+                offenders.append("\(relative):\(index + 1)")
+            }
+        }
+        #expect(offenders.isEmpty, "点击查看原文类弹窗请用 .textDetailPopover(...) 或 TextDetailPopoverController：\(offenders)")
     }
 }

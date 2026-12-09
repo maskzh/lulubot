@@ -1,0 +1,80 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
+import Foundation
+import Testing
+import LuluBotCore
+@testable import LuluBotDesign
+
+@Suite("文本详情弹窗布局")
+struct TextDetailPopoverLayoutTests {
+    #if os(macOS)
+    @Test("TextDetailPopover 超长文本受 popoverMaxHeight 约束不撑爆，短文本紧贴自然高度")
+    @MainActor
+    func textDetailPopoverHeightBoundedForLongTextAndCompactForShortText() {
+        func measuredSize(for text: String) -> CGSize {
+            let view = TextDetailPopover(text: text) {
+                Text("原文")
+                    .font(.headline)
+            }
+            let hosting = NSHostingView(rootView: view)
+            hosting.invalidateIntrinsicContentSize()
+            hosting.layoutSubtreeIfNeeded()
+            return hosting.fittingSize
+        }
+
+        let shortSize = measuredSize(for: "只有一行短文本")
+        let longText = (1...40).map { "第 \($0) 行：这是一段用于验证超长文本浮层滚动与高度上限的测试内容。" }.joined(separator: "\n")
+        let longSize = measuredSize(for: longText)
+
+        // 短文本紧贴自然高度，不应拉满最大高度
+        #expect(shortSize.height > 40)
+        #expect(shortSize.height < 140)
+
+        // 超长文本高度受 popoverMaxHeight + 头部与内边距限制，不能被 40 行全文撑爆
+        let upperBound = DS.Layout.popoverMaxHeight + 100
+        #expect(longSize.height >= DS.Layout.popoverMaxHeight)
+        #expect(longSize.height <= upperBound)
+    }
+
+    @Test("输入框胶囊原文弹窗用系统 NSPopover：宽度与 SwiftUI 入口一致、不抢第一响应者、同胶囊再点收起")
+    @MainActor
+    func composerTokenPopoverKeepsFirstResponderAndToggles() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 200, y: 200, width: 480, height: 320),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
+        window.contentView = textView
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(textView)
+        defer { window.orderOut(nil) }
+
+        let token = InlineToken(kind: .selection, title: "选区", symbol: "text.quote", detail: "一段划词原文")
+        let anchor = NSRect(x: 20, y: 200, width: 60, height: 18)
+        func click(at time: TimeInterval) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: time,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        func popoverWindows() -> [NSWindow] {
+            NSApp.windows.filter { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        }
+
+        let controller = TextDetailPopoverController()
+        controller.toggle(token: token, relativeTo: anchor, of: textView, preferredEdge: .minY, triggeringEvent: try click(at: 1))
+        let shown = try #require(popoverWindows().first)
+        #expect(abs(try #require(shown.contentViewController?.view.fittingSize.width) - DS.Layout.popoverWidth) < 1)
+        #expect(window.firstResponder === textView)
+
+        controller.toggle(token: token, relativeTo: anchor, of: textView, preferredEdge: .minY, triggeringEvent: try click(at: 2))
+        #expect(window.firstResponder === textView)
+        #expect(!shown.isVisible || popoverWindows().isEmpty)
+    }
+    #endif
+}
