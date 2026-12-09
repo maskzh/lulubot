@@ -15,7 +15,8 @@ struct ChatComposerTextView: UIViewRepresentable {
     let placeholder: String
     let focusBridge: ChatComposerFocusBridge
     let onSegmentsChanged: ([MessageSegment]) -> Void
-    let onTapToken: (InlineToken) -> Void
+    /// 点按胶囊：回传胶囊与它在输入框可见区域内的矩形（供弹窗锚定胶囊）
+    let onTapToken: (InlineToken, CGRect) -> Void
     let onPasteImage: (UIImage) -> Bool
 
     /// 高度回传防抖阈值（pt），避免微小浮点波动引发多余重排
@@ -447,18 +448,19 @@ final class ComposerUITextView: UITextView, UIGestureRecognizerDelegate {
     private func handleTokenTap(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended else { return }
         let point = recognizer.location(in: self)
-        if let token = interactiveToken(at: point) {
-            coordinator?.parent.onTapToken(token)
+        if let hit = interactiveToken(at: point) {
+            // firstRect 在内容坐标系，减去滚动偏移换成视图可见区域坐标，与 SwiftUI 外框一致
+            coordinator?.parent.onTapToken(hit.token, hit.rect.offsetBy(dx: -bounds.minX, dy: -bounds.minY))
         }
     }
 
     /// 仅通过 `UITextInput`（`closestPosition(to:)` + `firstRect(for:)`）检测胶囊命中，绝不触碰 `layoutManager`
-    private func interactiveToken(at point: CGPoint) -> InlineToken? {
+    private func interactiveToken(at point: CGPoint) -> (token: InlineToken, rect: CGRect)? {
         let totalLength = textStorage.length
         guard totalLength > 0, let nearest = closestPosition(to: point) else { return nil }
         let baseOffset = offset(from: beginningOfDocument, to: nearest)
 
-        var bestMatch: (token: InlineToken, distanceSquared: CGFloat)?
+        var bestMatch: (token: InlineToken, rect: CGRect, distanceSquared: CGFloat)?
         for delta in Self.tokenProbeOffsets {
             let index = baseOffset + delta
             guard index >= 0, index < totalLength else { continue }
@@ -482,10 +484,10 @@ final class ComposerUITextView: UITextView, UIGestureRecognizerDelegate {
             let dy = point.y - rect.midY
             let distSq = dx * dx + dy * dy
             if bestMatch == nil || distSq < bestMatch!.distanceSquared {
-                bestMatch = (token, distSq)
+                bestMatch = (token, rect, distSq)
             }
         }
-        return bestMatch?.token
+        return bestMatch.map { ($0.token, $0.rect) }
     }
 
     // MARK: - 复制 / 剪切 / 粘贴

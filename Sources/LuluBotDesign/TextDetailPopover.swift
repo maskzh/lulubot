@@ -88,10 +88,11 @@ private struct InlineTokenDetailContent: View {
 
 public extension View {
     /// 在当前视图上挂载文本详情弹窗（任意头部）
+    /// 方位默认交给系统自动选择（`arrowEdge` 为 nil）
     func textDetailPopover<Header: View>(
         isPresented: Binding<Bool>,
         text: String,
-        arrowEdge: Edge = .bottom,
+        arrowEdge: Edge? = nil,
         @ViewBuilder header: @escaping () -> Header
     ) -> some View {
         popover(isPresented: isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: arrowEdge) {
@@ -100,9 +101,14 @@ public extension View {
         }
     }
 
-    /// 在当前视图上挂载文本型内联标签的原文弹窗（`token` 非空且带可查看原文时弹出）
-    func textDetailPopover(token: Binding<InlineToken?>, arrowEdge: Edge = .bottom) -> some View {
-        popover(item: token, attachmentAnchor: .rect(.bounds), arrowEdge: arrowEdge) { token in
+    /// 在当前视图上挂载文本型内联标签的原文弹窗（`token` 非空且带可查看原文时弹出）；
+    /// 挂在胶囊自身上，或用 `attachmentAnchor: .rect(.rect(胶囊矩形))` 指向胶囊，方位默认由系统自动选择
+    func textDetailPopover(
+        token: Binding<InlineToken?>,
+        attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds),
+        arrowEdge: Edge? = nil
+    ) -> some View {
+        popover(item: token, attachmentAnchor: attachmentAnchor, arrowEdge: arrowEdge) { token in
             if let text = token.previewableDetailText {
                 InlineTokenDetailContent(token: token, text: text)
                     .presentationCompactAdaptation(.popover)

@@ -73,7 +73,6 @@ public struct UserMessageView: View, Equatable {
     private static let hoverActionSlotWidth: CGFloat = DS.Bubble.userLeadingInset - DS.Spacing.xs
 
     @State private var measuredContentHeight: CGFloat?
-    @State private var presentedDetailToken: InlineToken?
     #if os(macOS)
     @State private var isHoveringRow = false
     #endif
@@ -112,8 +111,7 @@ public struct UserMessageView: View, Equatable {
                     chatFontSize: chatFontSize,
                     reachableFilePaths: reachableFilePaths,
                     attributedTexts: attributedTexts,
-                    onJumpToQuote: onJumpToQuote,
-                    onInspectToken: inspectToken
+                    onJumpToQuote: onJumpToQuote
                 )
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -150,7 +148,6 @@ public struct UserMessageView: View, Equatable {
                 }
             }
             .userBubbleSurface()
-            .textDetailPopover(token: $presentedDetailToken)
             .overlay(alignment: .topLeading) {
                 if let imSource {
                     IMChannelStickerBadge(kind: imSource.channelKind)
@@ -190,11 +187,6 @@ public struct UserMessageView: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             #endif
         }
-    }
-
-    /// 弹出文本型标签原文弹窗（锚定整个用户气泡）
-    private func inspectToken(_ token: InlineToken, text: String) {
-        presentedDetailToken = token
     }
 }
 
@@ -265,7 +257,6 @@ private struct SentMessageContentView: View {
     let reachableFilePaths: Set<String>?
     let attributedTexts: [String: AttributedString]
     let onJumpToQuote: (TranscriptJumpTarget) -> Void
-    let onInspectToken: (InlineToken, String) -> Void
 
     private enum LineItem: Identifiable {
         case text(id: String, value: String)
@@ -340,8 +331,7 @@ private struct SentMessageContentView: View {
                                     SentInlinePillView(
                                         token: token,
                                         reachableFilePaths: reachableFilePaths,
-                                        onJumpToQuote: onJumpToQuote,
-                                        onInspectToken: onInspectToken
+                                        onJumpToQuote: onJumpToQuote
                                     )
                                 case .text(_, let value):
                                     textSegmentView(value)
@@ -360,9 +350,10 @@ private struct SentInlinePillView: View {
     let token: InlineToken
     let reachableFilePaths: Set<String>?
     let onJumpToQuote: (TranscriptJumpTarget) -> Void
-    let onInspectToken: (InlineToken, String) -> Void
 
     @State private var isHoveringPill = false
+    /// 正在展示原文弹窗的胶囊（弹窗锚定胶囊自身）
+    @State private var presentedDetailToken: InlineToken?
     @Environment(\.openURL) private var openURL
     @Environment(\.fileLocationActions) private var fileLocationActions
 
@@ -413,9 +404,9 @@ private struct SentInlinePillView: View {
                 }
                 .buttonStyle(.plain)
                 .linkPointer()
-            } else if let text = previewableText {
+            } else if previewableText != nil {
                 Button {
-                    onInspectToken(token, text)
+                    presentedDetailToken = token
                 } label: {
                     pillBody
                 }
@@ -426,11 +417,12 @@ private struct SentInlinePillView: View {
             }
         }
         .onHover { isHoveringPill = $0 }
+        .textDetailPopover(token: $presentedDetailToken)
         .help(rawURL != nil && !isReachableURL ? L("原文件已移动或删除", "Original file was moved or deleted") : (token.detail ?? token.title))
         .contextMenu {
             if let text = previewableText {
                 Button(L("查看原文", "View Full Text"), systemImage: "text.quote") {
-                    onInspectToken(token, text)
+                    presentedDetailToken = token
                 }
                 Button(L("拷贝原文", "Copy Text"), systemImage: "doc.on.doc") {
                     copyToPasteboard(text)
