@@ -73,6 +73,10 @@ struct ChatInteractionHitAreaTests {
     func hitAreaDesignTokensMeetThresholds() {
         #expect(DS.Control.disclosureMinHeight >= 28)
         #expect(DS.Control.inlinePillMinHeight >= 26)
+        #expect(DS.Control.inlinePillVisualHeight >= DS.Control.composerInlinePillMinHeight)
+        #expect(DS.Control.inlinePillVisualHeight <= DS.Control.inlinePillMinHeight)
+        #expect(DS.Control.inlinePillHorizontalPadding == DS.Control.composerInlinePillHorizontalPadding)
+        #expect(DS.Control.inlinePillFontSize == DS.FontSize.xs)
         #expect(DS.Control.composerInlinePillMinHeight >= 18)
     }
 }

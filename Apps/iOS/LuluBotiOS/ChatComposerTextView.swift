@@ -37,10 +37,25 @@ struct ChatComposerTextView: UIViewRepresentable {
         max(DS.Control.composerInlinePillMinHeight, ceil(font.ascender - font.descender + font.leading))
     }
 
-    /// 当前环境下的单行最小高度（供外层布局配平垂直居中）
+    /// 当前动态字号下输入框的垂直内边距（单行严格垂直居中，同时让整个胶囊区域都成为原生点击热区）
     @MainActor
-    static var preferredMinHeight: CGFloat {
-        preferredMinHeight(for: preferredBodyFont())
+    static func preferredTextContainerInset(for font: UIFont) -> UIEdgeInsets {
+        let minLineHeight = preferredMinHeight(for: font)
+        let vertical = max(DS.Control.composerButtonInset, (DS.Control.capsuleHeight - minLineHeight) / 2)
+        return UIEdgeInsets(top: vertical, left: DS.Control.composerTextInset, bottom: vertical, right: 0)
+    }
+
+    /// 输入框整体最小高度（不低于单行胶囊高度）
+    @MainActor
+    static func preferredMinTotalHeight(for font: UIFont) -> CGFloat {
+        let inset = preferredTextContainerInset(for: font)
+        return max(DS.Control.capsuleHeight, ceil(preferredMinHeight(for: font) + inset.top + inset.bottom))
+    }
+
+    /// 当前环境下的输入框整体最小高度
+    @MainActor
+    static var preferredMinTotalHeight: CGFloat {
+        preferredMinTotalHeight(for: preferredBodyFont())
     }
 
     /// 锁定最小行高，确保行内仅剩胶囊附件时基线与行高完全不抖动
@@ -101,7 +116,7 @@ struct ChatComposerTextView: UIViewRepresentable {
         textView.font = bodyFont
         textView.textColor = .label
         textView.typingAttributes = Self.defaultTypingAttributes(for: bodyFont)
-        textView.textContainerInset = .zero
+        textView.textContainerInset = Self.preferredTextContainerInset(for: bodyFont)
         textView.textContainer.lineFragmentPadding = DS.Spacing.xxs
         textView.isScrollEnabled = false
         textView.showsHorizontalScrollIndicator = false
@@ -116,6 +131,13 @@ struct ChatComposerTextView: UIViewRepresentable {
         context.coordinator.lastDynamicTypeSize = dynamicTypeSize
         context.coordinator.applyDraft(draft)
         return textView
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposerUITextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? uiView.bounds.width
+        guard width > Self.minValidLayoutWidth else { return nil }
+        let height = proposal.height ?? Self.preferredMinTotalHeight(for: Self.preferredBodyFont(for: uiView.traitCollection))
+        return CGSize(width: width, height: height)
     }
 
     func updateUIView(_ textView: ComposerUITextView, context: Context) {
@@ -205,6 +227,7 @@ struct ChatComposerTextView: UIViewRepresentable {
             let typingAttrs = ChatComposerTextView.defaultTypingAttributes(for: bodyFont)
 
             textView.font = bodyFont
+            textView.textContainerInset = ChatComposerTextView.preferredTextContainerInset(for: bodyFont)
             textView.updatePlaceholder(text: parent.placeholder, font: bodyFont)
 
             let storage = textView.textStorage
@@ -262,8 +285,8 @@ struct ChatComposerTextView: UIViewRepresentable {
             guard availableWidth > ChatComposerTextView.minValidLayoutWidth else { return }
 
             let bodyFont = ChatComposerTextView.preferredBodyFont(for: textView.traitCollection)
-            let minH = ChatComposerTextView.preferredMinHeight(for: bodyFont)
-            let maxH = DS.Control.composerMaxHeight
+            let minH = ChatComposerTextView.preferredMinTotalHeight(for: bodyFont)
+            let maxH = max(minH, DS.Control.composerMaxHeight)
             let fitting = textView.sizeThatFits(CGSize(width: availableWidth, height: .greatestFiniteMagnitude)).height
             let used = ceil(fitting)
             let clamped = min(max(used, minH), maxH)
@@ -288,7 +311,7 @@ struct ChatComposerTextView: UIViewRepresentable {
 
 /// 自定义 UITextView：TextKit 2 安全内联胶囊命中检测、IME 组字保护、可读复制/剪切与图片粘贴
 @MainActor
-final class ComposerUITextView: UITextView {
+final class ComposerUITextView: UITextView, UIGestureRecognizerDelegate {
     /// 点击微胶囊命中检测的水平/垂直外扩容差（pt）
     private static let tokenHitSlop: CGFloat = DS.Spacing.sm
     /// 在 `closestPosition(to:)` 前后探测的字符偏移窗口
@@ -307,6 +330,7 @@ final class ComposerUITextView: UITextView {
 
     private lazy var tokenTapRecognizer: UITapGestureRecognizer = {
         let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTokenTap(_:)))
+        recognizer.delegate = self
         recognizer.cancelsTouchesInView = false
         return recognizer
     }()
@@ -377,6 +401,15 @@ final class ComposerUITextView: UITextView {
     }
 
     // MARK: - 点击内联微胶囊预览（TextKit 2 安全 UITextInput 坐标查询）
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === tokenTapRecognizer {
+            // 非胶囊区域直接拒收触摸，避免与 UITextView 内部聚焦/光标手势竞争导致无法弹起键盘
+            let point = touch.location(in: self)
+            return interactiveToken(at: point) != nil
+        }
+        return true
+    }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === tokenTapRecognizer {

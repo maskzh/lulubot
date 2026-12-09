@@ -117,13 +117,16 @@ struct ChatComposerView: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if activeMentionMatch != nil {
+                if let match = activeMentionMatch {
+                    let mentionItems = MentionParser.filter(state.buildMentionCatalog(for: target), query: match.query)
                     MentionMenuView(
-                        items: filteredMentions,
+                        items: mentionItems,
                         bots: state.bots,
-                        selectedIndex: selectedMentionIndex,
+                        selectedIndex: selectedMentionIndex(in: mentionItems),
                         scrollRevision: mentionKeyboardRevision,
-                        onHover: { mentionSelectedIndex = $0 },
+                        onHover: { next in
+                            if mentionSelectedIndex != next { mentionSelectedIndex = next }
+                        },
                         onSelect: applyMention
                     )
                     .padding(.leading, Self.fieldHeight + DS.Control.composerAddButtonSpacing)
@@ -260,7 +263,8 @@ struct ChatComposerView: View {
                 onMentionMoveUp: { shiftMention(-1) },
                 onMentionMoveDown: { shiftMention(1) },
                 onMentionConfirm: {
-                    if let index = selectedMentionIndex { applyMention(filteredMentions[index]) }
+                    let items = filteredMentions
+                    if let index = selectedMentionIndex(in: items) { applyMention(items[index]) }
                 },
                 onMentionDismiss: { suppressedMentionKey = draftPlainKey },
                 onPasteMediaFromClipboard: { state.attachFromClipboard(for: target?.id, includePlainText: false) },
@@ -295,14 +299,15 @@ struct ChatComposerView: View {
     // MARK: - `@` 菜单
 
     /// 当前选中项：不可用项不能选中，落在不可用项上时顺延到下一个可用项
-    private var selectedMentionIndex: Int? {
-        let clamped = min(max(mentionSelectedIndex, 0), max(filteredMentions.count - 1, 0))
-        return filteredMentions.availableMentionIndex(from: clamped, step: 1)
+    private func selectedMentionIndex(in items: [MentionItem]) -> Int? {
+        let clamped = min(max(mentionSelectedIndex, 0), max(items.count - 1, 0))
+        return items.availableMentionIndex(from: clamped, step: 1)
     }
 
     private func shiftMention(_ delta: Int) {
-        guard let current = selectedMentionIndex,
-              let next = filteredMentions.availableMentionIndex(from: current + delta, step: delta) else { return }
+        let items = filteredMentions
+        guard let current = selectedMentionIndex(in: items),
+              let next = items.availableMentionIndex(from: current + delta, step: delta) else { return }
         mentionSelectedIndex = next
         mentionKeyboardRevision += 1
     }

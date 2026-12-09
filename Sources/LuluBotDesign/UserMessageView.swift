@@ -358,7 +358,7 @@ private struct SentMessageContentView: View {
                     if items.count == 1, case .text(_, let value) = items[0] {
                         textSegmentView(value)
                     } else {
-                        FlowLayout(horizontalSpacing: DS.Spacing.sm, verticalSpacing: DS.Spacing.sm) {
+                        FlowLayout(horizontalSpacing: DS.Spacing.sm, verticalSpacing: DS.Spacing.xs) {
                             ForEach(items) { item in
                                 switch item {
                                 case .token(let token):
@@ -483,11 +483,11 @@ private struct SentInlinePillView: View {
     }
 
     private var pillBody: some View {
-        HStack(spacing: DS.Spacing.xs) {
+        HStack(spacing: DS.Control.composerInlinePillIconGap) {
             Image(systemName: token.symbol)
-                .font(.caption2.weight(.semibold))
+                .font(.system(size: DS.Control.inlinePillIconSize, weight: .semibold))
             Text(token.title)
-                .font(.subheadline.weight(.medium))
+                .font(.system(size: DS.Control.inlinePillFontSize, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -495,12 +495,13 @@ private struct SentInlinePillView: View {
         .frame(maxWidth: DS.Control.inlinePillMaxWidth)
         .padding(.horizontal, DS.Control.inlinePillHorizontalPadding)
         .padding(.vertical, DS.Control.inlinePillVerticalPadding)
-        .frame(minHeight: DS.Control.inlinePillMinHeight)
+        .frame(minHeight: DS.Control.inlinePillVisualHeight)
         .background(tint.opacity(isHoveringPill && isInteractive ? 0.22 : 0.15), in: Capsule())
         .overlay {
             Capsule()
                 .strokeBorder(tint.opacity(0.32), lineWidth: DS.Stroke.hairline)
         }
+        .frame(minHeight: DS.Control.inlinePillMinHeight)
         .contentShape(Capsule())
     }
 }

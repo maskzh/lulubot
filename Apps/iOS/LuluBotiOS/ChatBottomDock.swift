@@ -238,14 +238,13 @@ private struct ChatComposerInputHost: View {
     let placeholder: String
     let focusBridge: ChatComposerFocusBridge
 
-    @State private var textHeight: CGFloat = ChatComposerTextView.preferredMinHeight
+    @State private var textHeight: CGFloat = ChatComposerTextView.preferredMinTotalHeight
     @State private var presentedTokenDetail: InlineToken?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        let minTextHeight = ChatComposerTextView.preferredMinHeight
+        let minTextHeight = ChatComposerTextView.preferredMinTotalHeight
         let displayedTextHeight = max(textHeight, minTextHeight)
-        let verticalPadding = max(DS.Control.composerButtonInset, (DS.Control.capsuleHeight - displayedTextHeight) / 2)
 
         ChatComposerTextView(
             draft: drafts.draft(for: conversationId),
@@ -258,9 +257,8 @@ private struct ChatComposerInputHost: View {
             onTapToken: handleTokenTap,
             onPasteImage: handlePasteImage
         )
+        .frame(maxWidth: .infinity)
         .frame(height: displayedTextHeight)
-        .padding(.vertical, verticalPadding)
-        .padding(.leading, DS.Control.composerTextInset)
         .popover(item: $presentedTokenDetail, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { token in
             if let text = token.previewableDetailText {
                 InlineTokenDetailView(token: token, text: text)

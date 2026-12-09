@@ -113,7 +113,7 @@ public struct BotMessagePill: View {
     }
 
     private var detail: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.md) {
+        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
             HStack(spacing: DS.Spacing.sm) {
                 if let sender {
                     BotAvatar(bot: sender, size: Self.detailAvatarSize)
@@ -131,13 +131,14 @@ public struct BotMessagePill: View {
             ScrollView {
                 Text(text)
                     .font(.body)
+                    .lineSpacing(DS.Typography.lineSpacing)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: DS.Layout.popoverMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(DS.Spacing.lg)
+        .padding(DS.Spacing.xxl)
         .frame(idealWidth: DS.Layout.popoverWidth, maxWidth: DS.Layout.popoverWidth)
     }
 }

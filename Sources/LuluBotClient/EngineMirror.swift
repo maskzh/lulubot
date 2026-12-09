@@ -52,6 +52,18 @@ public final class EngineMirror {
     public private(set) var totalUnreadCount: Int = 0
     /// 按 Bot ID 索引的最早进行中任务创建时间（覆盖单聊与群聊成员任务；仅在值变化时更新，避免 `status(of:)` 订阅全局 `tasks`）
     public private(set) var earliestPendingByBot: [String: Date] = [:]
+    /// `@` 菜单目录缓存键（仅用于命中校验，不触发额外订阅）
+    private struct MentionCatalogCacheKey: Equatable {
+        let targetId: String?
+        let isGroup: Bool
+        let featureSettings: FeatureSettings
+        let skills: [String]
+        let extraTools: [String]
+        let bots: [Bot]
+    }
+
+    @ObservationIgnored private var mentionCatalogCache: (key: MentionCatalogCacheKey, items: [MentionItem])?
+
     /// 工具文案最短展示时长到期时递增，驱动思考态刷新回「思考中」
     public private(set) var activityDisplayTick = 0
 
@@ -487,8 +499,25 @@ extension EngineMirror {
     /// - 单聊：列能力、技能与其他全部 Bot；当前 Bot 未开启协作时其余 Bot 均标记为禁用态，否则未开启协作的目标 Bot 标记为禁用态
     /// - Parameter botSkills: 该 Bot 专属技能（Mac 本机扫描），缺省用共享技能
     public func mentionCatalog(for target: ChatTarget?, botSkills: [String]? = nil) -> [MentionItem] {
+        let isGroup: Bool
+        if case .group = target { isGroup = true } else { isGroup = false }
+        let resolvedSkills = isGroup ? [] : (botSkills ?? sharedSkills)
+        let extraTools = isGroup ? [] : (target?.bot?.enabledMCPs ?? [])
+        let cacheKey = MentionCatalogCacheKey(
+            targetId: target?.id,
+            isGroup: isGroup,
+            featureSettings: featureSettings,
+            skills: resolvedSkills,
+            extraTools: extraTools,
+            bots: bots
+        )
+        if let cached = mentionCatalogCache, cached.key == cacheKey {
+            return cached.items
+        }
+
         let targetDisabledReason = L("未开启协作", "Collaboration disabled")
-        if case .group = target {
+        let built: [MentionItem]
+        if isGroup {
             let candidates = bots.map { bot in
                 MentionParser.BotCandidate(
                     name: bot.name,
@@ -496,34 +525,37 @@ extension EngineMirror {
                     disabledReason: bot.isToolGroupEnabled(.collaboration) ? nil : targetDisabledReason
                 )
             }
-            return MentionParser.buildCatalog(settings: featureSettings, skills: [], extraTools: [], botCandidates: candidates)
-        }
-        let bot = target?.bot
-        let currentBotDisabled = bot.map { !$0.isToolGroupEnabled(.collaboration) } ?? false
-        let currentDisabledReason = L("当前 Bot 未开启协作", "Collaboration disabled for current Bot")
-        let otherBots = bots
-            .filter { $0.id != bot?.id }
-            .map { candidate in
-                let reason: String?
-                if currentBotDisabled {
-                    reason = currentDisabledReason
-                } else if !candidate.isToolGroupEnabled(.collaboration) {
-                    reason = targetDisabledReason
-                } else {
-                    reason = nil
+            built = MentionParser.buildCatalog(settings: featureSettings, skills: [], extraTools: [], botCandidates: candidates)
+        } else {
+            let bot = target?.bot
+            let currentBotDisabled = bot.map { !$0.isToolGroupEnabled(.collaboration) } ?? false
+            let currentDisabledReason = L("当前 Bot 未开启协作", "Collaboration disabled for current Bot")
+            let otherBots = bots
+                .filter { $0.id != bot?.id }
+                .map { candidate in
+                    let reason: String?
+                    if currentBotDisabled {
+                        reason = currentDisabledReason
+                    } else if !candidate.isToolGroupEnabled(.collaboration) {
+                        reason = targetDisabledReason
+                    } else {
+                        reason = nil
+                    }
+                    return MentionParser.BotCandidate(
+                        name: candidate.name,
+                        summary: candidate.summary,
+                        disabledReason: reason
+                    )
                 }
-                return MentionParser.BotCandidate(
-                    name: candidate.name,
-                    summary: candidate.summary,
-                    disabledReason: reason
-                )
-            }
-        return MentionParser.buildCatalog(
-            settings: featureSettings,
-            skills: botSkills ?? sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) },
-            extraTools: bot?.enabledMCPs ?? [],
-            botCandidates: otherBots
-        )
+            built = MentionParser.buildCatalog(
+                settings: featureSettings,
+                skills: resolvedSkills,
+                extraTools: extraTools,
+                botCandidates: otherBots
+            )
+        }
+        mentionCatalogCache = (cacheKey, built)
+        return built
     }
 }
 

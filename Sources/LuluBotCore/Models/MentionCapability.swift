@@ -188,13 +188,13 @@ public enum MentionParser {
 
     /// 按关键词模糊过滤候选项（空查询返回全部）
     public static func filter(_ items: [MentionItem], query: String) -> [MentionItem] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return items }
         return items.filter { item in
-            if item.title.lowercased().contains(q) { return true }
-            if item.subtitle.lowercased().contains(q) { return true }
-            if item.referenceName.lowercased().contains(q) { return true }
-            return item.keywords.contains { $0.lowercased().contains(q) }
+            if item.title.range(of: q, options: .caseInsensitive) != nil { return true }
+            if item.subtitle.range(of: q, options: .caseInsensitive) != nil { return true }
+            if item.referenceName.range(of: q, options: .caseInsensitive) != nil { return true }
+            return item.keywords.contains { $0.range(of: q, options: .caseInsensitive) != nil }
         }
     }
 

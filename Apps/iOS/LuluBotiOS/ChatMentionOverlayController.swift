@@ -259,10 +259,15 @@ final class ChatMentionOverlayController {
             overlayModel.isPresented = true
         }
 
-        let fallbackHeight = MentionMenuView.estimatedHeight(
-            for: MentionParser.filter(mirror.mentionCatalog(for: target), query: activeQuery),
-            maxHeight: placement.maxHeight
-        )
+        let fallbackHeight: CGFloat
+        if measuredContentSize.height > 0 {
+            fallbackHeight = measuredContentSize.height
+        } else {
+            fallbackHeight = MentionMenuView.estimatedHeight(
+                for: MentionParser.filter(mirror.mentionCatalog(for: target), query: activeQuery),
+                maxHeight: placement.maxHeight
+            )
+        }
         applyContentFrame(placement: placement, fallbackHeight: fallbackHeight)
     }
 

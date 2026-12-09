@@ -172,6 +172,35 @@ struct EngineMirrorTests {
         #expect(soloFromGroup?.isDisabled == true)
         #expect(soloFromGroup?.disabledReason == L("未开启协作", "Collaboration disabled"))
     }
+
+    @Test("mentionCatalog 缓存命中并在技能、开关或 Bot 变化时自动失效")
+    func mentionCatalogCacheInvalidation() {
+        let mirror = EngineMirror()
+        let alice = Bot(id: "alice", name: "Alice", agentId: "codex", workspacePath: "/tmp/a")
+        mirror.apply(.bots([alice]))
+        mirror.apply(.sharedSkills(["skill-a", "skill-b"]))
+
+        let first = mirror.mentionCatalog(for: .bot(alice))
+        let second = mirror.mentionCatalog(for: .bot(alice))
+        #expect(first == second)
+        #expect(first.filter { $0.category == .skill }.map(\.referenceName) == ["skill-a", "skill-b"])
+
+        // 共享技能变更后缓存失效
+        mirror.apply(.sharedSkills(["skill-a", "skill-b", "skill-c"]))
+        let afterSkillUpdate = mirror.mentionCatalog(for: .bot(alice))
+        #expect(afterSkillUpdate.filter { $0.category == .skill }.map(\.referenceName) == ["skill-a", "skill-b", "skill-c"])
+
+        // 传入专属 botSkills 时区分缓存键
+        let customSkills = mirror.mentionCatalog(for: .bot(alice), botSkills: ["custom-1"])
+        #expect(customSkills.filter { $0.category == .skill }.map(\.referenceName) == ["custom-1"])
+
+        // 功能开关变更后缓存失效
+        var settings = FeatureSettings()
+        settings.enableCalendar = false
+        mirror.apply(.featureSettings(settings))
+        let afterSettings = mirror.mentionCatalog(for: .bot(alice))
+        #expect(!afterSettings.contains { $0.referenceName == "calendar" })
+    }
 }
 
 @MainActor

@@ -64,8 +64,6 @@ public struct MentionMenuView: View {
     private nonisolated static let estimatedVerticalPadding: CGFloat = 20
     /// 首帧估算的最小高度下限
     private nonisolated static let minEstimatedHeight: CGFloat = 60
-    /// 禁用态徽标与头像不透明度
-    private static let disabledBadgeOpacity: Double = 0.45
     /// 无匹配结果空态行高度
     private nonisolated static let emptyStateHeight: CGFloat = 52
 
@@ -88,17 +86,29 @@ public struct MentionMenuView: View {
         return min(max(estimate, minEstimatedHeight), cap)
     }
 
+    /// 内容高度测量更新容差（避免 LazyVStack 滚动时微小浮点抖动触发多余重排）
+    private static let heightMeasureTolerance: CGFloat = 0.5
+
     private var resolvedScrollHeight: CGFloat {
         let cap = effectiveMaxHeight
         guard cap > 0 else { return 0 }
+        let estimated = Self.estimatedHeight(for: items, maxHeight: cap)
+        // 列表明显超出可视上限时直接采用上限高度，避免 LazyVStack 懒加载测量抖动
+        if estimated >= cap {
+            return cap
+        }
         if measuredContentHeight > 0 {
             return min(measuredContentHeight, cap)
         }
-        // 首帧兜底高度估算，避免浮层展开时高度跳变
-        return Self.estimatedHeight(for: items, maxHeight: cap)
+        return estimated
     }
 
     public var body: some View {
+        let cap = effectiveMaxHeight
+        let estimated = Self.estimatedHeight(for: items, maxHeight: cap)
+        let needsExactMeasurement = estimated < cap
+        let botLookup = Self.makeBotLookup(from: bots)
+
         Group {
             if items.isEmpty {
                 HStack(spacing: DS.Spacing.md) {
@@ -111,11 +121,11 @@ public struct MentionMenuView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
-                .frame(height: min(Self.emptyStateHeight, effectiveMaxHeight > 0 ? effectiveMaxHeight : Self.emptyStateHeight))
+                .frame(height: min(Self.emptyStateHeight, cap > 0 ? cap : Self.emptyStateHeight))
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                        LazyVStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                 if index == 0 || items[index - 1].category != item.category {
                                     if index > 0 {
@@ -134,7 +144,12 @@ public struct MentionMenuView: View {
                                     guard !item.isDisabled else { return }
                                     onSelect(item)
                                 } label: {
-                                    row(item, selected: index == selectedIndex)
+                                    MentionMenuRow(
+                                        item: item,
+                                        matchedBot: item.category == .bot ? botLookup.match(for: item) : nil,
+                                        isSelected: index == selectedIndex
+                                    )
+                                    .equatable()
                                 }
                                 .buttonStyle(.plain)
                                 // 禁用项不能点选、不随悬停高亮
@@ -144,7 +159,11 @@ public struct MentionMenuView: View {
                             }
                         }
                         .padding(DS.Popover.containerPadding)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredContentHeight = $0 }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { nextHeight in
+                            guard needsExactMeasurement,
+                                  abs(measuredContentHeight - nextHeight) > Self.heightMeasureTolerance else { return }
+                            measuredContentHeight = nextHeight
+                        }
                     }
                     .frame(height: resolvedScrollHeight)
                     // 内容不超宽，禁止横向弹性回弹（触控板横扫时内容不左右晃）
@@ -159,11 +178,49 @@ public struct MentionMenuView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
     }
 
-    private func row(_ item: MentionItem, selected: Bool) -> some View {
+    private struct BotLookup {
+        let byItemId: [String: Bot]
+        let byName: [String: Bot]
+
+        func match(for item: MentionItem) -> Bot? {
+            byItemId[item.id] ?? byName[item.title]
+        }
+    }
+
+    private static func makeBotLookup(from bots: [Bot]) -> BotLookup {
+        guard !bots.isEmpty else { return BotLookup(byItemId: [:], byName: [:]) }
+        var byItemId: [String: Bot] = Dictionary(minimumCapacity: bots.count)
+        var byName: [String: Bot] = Dictionary(minimumCapacity: bots.count)
+        for bot in bots {
+            byItemId["bot:\(bot.id)"] = bot
+            if byName[bot.name] == nil {
+                byName[bot.name] = bot
+            }
+        }
+        return BotLookup(byItemId: byItemId, byName: byName)
+    }
+}
+
+/// `@` 菜单单行内容（遵守 `Equatable` 隔离高亮态变更，避免键盘/悬停切换时全表重绘）
+private struct MentionMenuRow: View, Equatable {
+    let item: MentionItem
+    let matchedBot: Bot?
+    let isSelected: Bool
+
+    /// 禁用态徽标与头像不透明度
+    private static let disabledBadgeOpacity: Double = 0.45
+
+    var body: some View {
         let isDisabled = item.isDisabled
-        return HStack(spacing: DS.Popover.iconTextSpacing) {
-            badge(for: item)
-                .opacity(isDisabled ? Self.disabledBadgeOpacity : 1)
+        HStack(spacing: DS.Popover.iconTextSpacing) {
+            Group {
+                if let matchedBot {
+                    BotAvatar(bot: matchedBot, size: DS.Popover.iconSize)
+                } else {
+                    ComposerPopoverBadge(symbol: item.symbol, color: DS.SemanticColor.color(for: item))
+                }
+            }
+            .opacity(isDisabled ? Self.disabledBadgeOpacity : 1)
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(item.title)
@@ -184,16 +241,7 @@ public struct MentionMenuView: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .popoverRowSurface(isSelected: !isDisabled && selected)
-    }
-
-    @ViewBuilder
-    private func badge(for item: MentionItem) -> some View {
-        if item.category == .bot, let matched = bots.first(where: { "bot:\($0.id)" == item.id || $0.name == item.title }) {
-            BotAvatar(bot: matched, size: DS.Popover.iconSize)
-        } else {
-            ComposerPopoverBadge(symbol: item.symbol, color: DS.SemanticColor.color(for: item))
-        }
+        .popoverRowSurface(isSelected: !isDisabled && isSelected)
     }
 }
 

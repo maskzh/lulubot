@@ -16,7 +16,7 @@ public struct InlineTokenDetailView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.md) {
+        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
             HStack(spacing: DS.Spacing.sm) {
                 Image(systemName: token.symbol)
                     .font(.subheadline.weight(.semibold))
@@ -52,7 +52,7 @@ public struct InlineTokenDetailView: View {
             .frame(maxHeight: DS.Layout.popoverMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(DS.Spacing.lg)
+        .padding(DS.Spacing.xxl)
         .frame(idealWidth: DS.Layout.popoverWidth, maxWidth: DS.Layout.popoverWidth)
     }
 }

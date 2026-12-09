@@ -7,12 +7,10 @@ import UIKit
 /// - 自动适配浅/深色外观与 Dynamic Type，与正文基线齐平零跳高
 @MainActor
 final class InlineTokenTextAttachment: NSTextAttachment {
-    /// 图标相对胶囊标题字号的缩放系数（与 Mac 端一致）
-    private static let symbolScaleRatio: CGFloat = 0.86
+    /// 图标相对胶囊标题字号的缩放系数（与 Mac 端及已发送气泡严格同比例）
+    private static let symbolScaleRatio: CGFloat = DS.Control.inlinePillIconSize / DS.Control.inlinePillFontSize
     /// 标题绘制宽度防截断余量（pt，与 Mac 端 `+ 2` 同构）
     private static let titleWidthBuffer: CGFloat = DS.Spacing.xxs
-    /// 胶囊字号相对正文的缩减量（pt）
-    private static let pillFontSizeDelta: CGFloat = DS.Spacing.xxs
 
     let token: InlineToken
 
@@ -29,7 +27,7 @@ final class InlineTokenTextAttachment: NSTextAttachment {
 
     /// 按当前正文字体与外观特征重新计算基线尺寸并矢量重绘微胶囊
     func updateAppearance(bodyFont: UIFont, traitCollection: UITraitCollection) {
-        let pillFont = Self.pillFont(for: bodyFont)
+        let pillFont = Self.pillFont(for: bodyFont, traitCollection: traitCollection)
         let palette = DS.SemanticColor.uiPalette(for: token.kind).resolved(with: traitCollection)
         let symbolImage = Self.symbolImage(named: token.symbol, font: pillFont, tintColor: palette.icon)
 
@@ -59,8 +57,9 @@ final class InlineTokenTextAttachment: NSTextAttachment {
         )
     }
 
-    private static func pillFont(for bodyFont: UIFont) -> UIFont {
-        let size = max(DS.FontSize.xs, bodyFont.pointSize - Self.pillFontSizeDelta)
+    private static func pillFont(for bodyFont: UIFont, traitCollection: UITraitCollection) -> UIFont {
+        let size = UIFontMetrics(forTextStyle: .body)
+            .scaledValue(for: DS.Control.inlinePillFontSize, compatibleWith: traitCollection)
         let descriptor = bodyFont.fontDescriptor.addingAttributes([
             .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.medium]
         ])

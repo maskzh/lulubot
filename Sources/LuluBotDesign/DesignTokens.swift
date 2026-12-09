@@ -291,12 +291,18 @@ public enum DS {
         public static let disclosureMinHeight: CGFloat = pt(28)
         /// 折叠行右侧箭头图标的固定正方形边长（旋转 90° 时占位与重心保持恒定）
         public static let disclosureChevronSize: CGFloat = pt(12)
-        /// 已发送用户气泡内联微胶囊最小高度（Mac 26pt，iOS ~32pt，避免胶囊过扁点空）
+        /// 已发送用户气泡内联微胶囊最小点击热区高度（Mac 26pt，iOS ~32pt，通过透明外扩保证点击不缩水）
         public static let inlinePillMinHeight: CGFloat = pt(26)
-        /// 已发送用户气泡内联微胶囊水平内边距
-        public static let inlinePillHorizontalPadding: CGFloat = Spacing.md
+        /// 已发送用户气泡内联微胶囊可见外观最小高度（Mac 20pt，iOS ~24.6pt，与输入框胶囊紧凑对齐）
+        public static let inlinePillVisualHeight: CGFloat = pt(20)
+        /// 已发送用户气泡内联微胶囊水平内边距（与输入框胶囊 7pt 对齐）
+        public static let inlinePillHorizontalPadding: CGFloat = pt(7)
         /// 已发送用户气泡内联微胶囊垂直内边距
-        public static let inlinePillVerticalPadding: CGFloat = Spacing.xs
+        public static let inlinePillVerticalPadding: CGFloat = Spacing.xxs
+        /// 内联微胶囊标题字号（Mac 11pt，iOS ~13.5pt，输入框与已发送气泡共用）
+        public static let inlinePillFontSize: CGFloat = FontSize.xs
+        /// 内联微胶囊图标字号（Mac 9.5pt，iOS ~11.7pt，输入框与已发送气泡共用）
+        public static let inlinePillIconSize: CGFloat = pt(9.5)
         /// 已发送用户气泡内联微胶囊最大宽度
         public static let inlinePillMaxWidth: CGFloat = pt(216)
         /// 输入框最大高度（Mac 约 7 行 148pt，iOS 按倍率换算约 6 行后开启滚动）
@@ -346,13 +352,13 @@ public enum DS {
         public static let badgeVerticalPadding: CGFloat = pt(2.5)
     }
 
-    /// 内联标签的三大克制语义层级（告别彩虹色，全端输入框 / 详情浮层 / @ 菜单统一同源）
+    /// 内联标签的三大克制暖色语义层级（告别彩虹色与冷铁灰，全端输入框 / 详情浮层 / @ 菜单 / + 菜单统一同源）
     public enum InlineTokenTone: Equatable, Sendable {
-        /// 协作对象（`@Bot`）：柔和品牌焦糖色，突出协作主体
+        /// 协作对象（`@Bot`）：品牌暖焦糖色，突出协作主体
         case mention
-        /// 能力与技能（工具、技能、系统能力）：低饱和石板蓝灰，与暖焦糖自然互补
+        /// 能力与技能（工具、技能、系统能力）：低饱和暖陶土色，与品牌焦糖同属暖色系且色相微区分
         case capability
-        /// 附件与上下文（文件、媒体、链接、截图、选区、引用）：干净原生中性灰，靠 SF Symbol 区分类型
+        /// 附件与上下文（文件、媒体、链接、截图、选区、引用）：温润暖石/暖米灰，保持中性克制且带柔和暖意
         case context
     }
 
@@ -405,28 +411,28 @@ public enum DS {
             darkBorder: InlineTokenRGBA(0.85, 0.58, 0.35, 0.32)
         )
 
-        /// 能力与技能（工具 / 技能 / 系统能力）明暗双主题色板：低饱和石板蓝灰 / 柔和雾蓝
+        /// 能力与技能（工具 / 技能 / 系统能力）明暗双主题色板：低饱和暖陶土 / 暖赤陶
         public static let capabilitySpec = InlineTokenToneSpec(
-            lightText: InlineTokenRGBA(0.23, 0.36, 0.47, 1),
-            lightIcon: InlineTokenRGBA(0.28, 0.42, 0.54, 1),
-            lightBackground: InlineTokenRGBA(0.29, 0.43, 0.56, 0.10),
-            lightBorder: InlineTokenRGBA(0.29, 0.43, 0.56, 0.22),
-            darkText: InlineTokenRGBA(0.56, 0.71, 0.84, 1),
-            darkIcon: InlineTokenRGBA(0.56, 0.71, 0.84, 1),
-            darkBackground: InlineTokenRGBA(0.56, 0.71, 0.84, 0.16),
-            darkBorder: InlineTokenRGBA(0.56, 0.71, 0.84, 0.28)
+            lightText: InlineTokenRGBA(0.50, 0.28, 0.23, 1),
+            lightIcon: InlineTokenRGBA(0.59, 0.34, 0.29, 1),
+            lightBackground: InlineTokenRGBA(0.60, 0.34, 0.28, 0.10),
+            lightBorder: InlineTokenRGBA(0.60, 0.34, 0.28, 0.22),
+            darkText: InlineTokenRGBA(0.85, 0.58, 0.52, 1),
+            darkIcon: InlineTokenRGBA(0.78, 0.50, 0.44, 1),
+            darkBackground: InlineTokenRGBA(0.82, 0.54, 0.48, 0.16),
+            darkBorder: InlineTokenRGBA(0.82, 0.54, 0.48, 0.28)
         )
 
-        /// 附件与上下文（文件 / 媒体 / 链接 / 截图 / 选区 / 引用）明暗双主题色板：干净原生中性灰
+        /// 附件与上下文（文件 / 媒体 / 链接 / 截图 / 选区 / 引用）明暗双主题色板：温润暖石 / 暖米灰
         public static let contextSpec = InlineTokenToneSpec(
-            lightText: InlineTokenRGBA(0.17, 0.17, 0.18, 1),
-            lightIcon: InlineTokenRGBA(0.36, 0.36, 0.38, 1),
-            lightBackground: InlineTokenRGBA(0.0, 0.0, 0.0, 0.06),
-            lightBorder: InlineTokenRGBA(0.0, 0.0, 0.0, 0.13),
-            darkText: InlineTokenRGBA(0.89, 0.89, 0.90, 1),
-            darkIcon: InlineTokenRGBA(0.68, 0.68, 0.70, 1),
-            darkBackground: InlineTokenRGBA(1.0, 1.0, 1.0, 0.11),
-            darkBorder: InlineTokenRGBA(1.0, 1.0, 1.0, 0.20)
+            lightText: InlineTokenRGBA(0.27, 0.23, 0.20, 1),
+            lightIcon: InlineTokenRGBA(0.49, 0.44, 0.39, 1),
+            lightBackground: InlineTokenRGBA(0.46, 0.39, 0.33, 0.09),
+            lightBorder: InlineTokenRGBA(0.46, 0.39, 0.33, 0.18),
+            darkText: InlineTokenRGBA(0.90, 0.87, 0.84, 1),
+            darkIcon: InlineTokenRGBA(0.64, 0.59, 0.54, 1),
+            darkBackground: InlineTokenRGBA(0.88, 0.81, 0.74, 0.13),
+            darkBorder: InlineTokenRGBA(0.88, 0.81, 0.74, 0.22)
         )
 
         /// 将 16 种 `InlineToken.Kind` 映射为 3 个克制语义层级

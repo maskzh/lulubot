@@ -25,15 +25,21 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
     let token: InlineToken
 
     /// 胶囊左右外留白
-    private nonisolated static let horizontalOuterGap: CGFloat = 2
+    private nonisolated static let horizontalOuterGap: CGFloat = DS.Control.composerInlinePillOuterGap
     /// 胶囊左右内边距
-    private nonisolated static let horizontalInnerPadding: CGFloat = 7
+    private nonisolated static let horizontalInnerPadding: CGFloat = DS.Control.composerInlinePillHorizontalPadding
     /// 胶囊图标与标题间距
-    private nonisolated static let iconTitleGap: CGFloat = 4
+    private nonisolated static let iconTitleGap: CGFloat = DS.Control.composerInlinePillIconGap
     /// 胶囊标题最大绘制宽度
-    private nonisolated static let maxTitleWidth: CGFloat = 184
-    /// 胶囊最小高度（与单行输入框最小文本高度 18pt 对齐，提升点击面积且不撑高单行胶囊）
-    private nonisolated static let minPillHeight: CGFloat = 18
+    private nonisolated static let maxTitleWidth: CGFloat = DS.Control.composerInlinePillMaxTitleWidth
+    /// 胶囊最小高度（与单行输入框最小文本高度对齐，提升点击面积且不撑高单行胶囊）
+    private nonisolated static let minPillHeight: CGFloat = DS.Control.composerInlinePillMinHeight
+    /// 图标相对胶囊标题字号的缩放系数（与已发送气泡严格同比例）
+    private nonisolated static let symbolScaleRatio: CGFloat = DS.Control.inlinePillIconSize / DS.Control.inlinePillFontSize
+    /// 标题绘制宽度防截断余量
+    private nonisolated static let titleWidthBuffer: CGFloat = DS.Spacing.xxs
+    /// 胶囊字号相对正文的缩减量
+    private nonisolated static let pillFontSizeDelta: CGFloat = DS.Spacing.xxs
 
     init(token: InlineToken) {
         self.token = token
@@ -51,7 +57,7 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
 
     private nonisolated var pillFont: NSFont {
         let base = bodyFont
-        let size = max(10.5, base.pointSize - 2)
+        let size = max(DS.Control.inlinePillFontSize, base.pointSize - Self.pillFontSizeDelta)
         let desc = base.fontDescriptor.addingAttributes([
             .traits: [NSFontDescriptor.TraitKey.weight: NSFont.Weight.medium]
         ])
@@ -63,7 +69,7 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
     }
 
     private nonisolated func symbolImage(for font: NSFont) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: font.pointSize * 0.86, weight: .semibold)
+        let config = NSImage.SymbolConfiguration(pointSize: font.pointSize * Self.symbolScaleRatio, weight: .semibold)
         return NSImage(systemSymbolName: token.symbol, accessibilityDescription: token.title)?
             .withSymbolConfiguration(config)
     }
@@ -75,8 +81,8 @@ final class InlineTokenAttachmentCell: NSTextAttachmentCell {
         let pillHeight = max(Self.minPillHeight, ceil(base.ascender - base.descender + base.leading))
 
         let titleSize = (token.title as NSString).size(withAttributes: [.font: font])
-        let clampedTitleWidth = min(ceil(titleSize.width) + 2, Self.maxTitleWidth)
-        let iconWidth = ceil(symbolImage(for: font)?.size.width ?? 11)
+        let clampedTitleWidth = min(ceil(titleSize.width) + Self.titleWidthBuffer, Self.maxTitleWidth)
+        let iconWidth = ceil(symbolImage(for: font)?.size.width ?? font.pointSize)
         let pillWidth = Self.horizontalInnerPadding * 2 + iconWidth + Self.iconTitleGap + clampedTitleWidth
         return NSSize(width: pillWidth + Self.horizontalOuterGap * 2, height: pillHeight)
     }
