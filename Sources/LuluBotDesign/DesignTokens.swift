@@ -11,7 +11,7 @@ import UIKit
 
 // MARK: - 品牌主题
 
-/// 全局品牌色定义（克制的深青色）：仅用于主要 CTA、选中指示、品牌徽标、光标与用户消息轻底色，不污染中性玻璃控件
+/// 全局品牌色定义（克制的焦糖色）：仅用于主要 CTA、选中指示、品牌徽标、光标与用户消息轻底色，不污染中性玻璃控件
 public enum BrandTheme {
     /// 品牌主色：鹿皮焦糖色（与应用图标底色同源，白字按钮上保持可读对比度）
     /// 与 AppBundle/Assets.xcassets 的 AccentColor（App 强调色，系统焦点环等用它）取值一致，改动时两处同步
@@ -133,18 +133,16 @@ public enum DS {
     public enum Layout {
         /// 引用胶囊、系统提示胶囊的最大宽度，避免长文案铺满整行
         public static let capsuleMaxWidth: CGFloat = pt(480)
-        /// 浮层宽度（引用全文等）
+        /// 浮层宽度（macOS 360pt；iOS 收敛至 340pt，保证小于全系 iPhone 可用屏宽，避免测高后被压窄二次折行吃掉上下留白）
+        #if os(iOS)
+        public static let popoverWidth: CGFloat = pt(276)
+        #else
         public static let popoverWidth: CGFloat = pt(360)
+        #endif
         /// Mac Bot 详情弹框固定宽度（折叠/展开区块时保持宽度恒定）
         public static let botInfoPopoverWidth: CGFloat = pt(308)
         /// 浮层正文最大高度，超出滚动
         public static let popoverMaxHeight: CGFloat = pt(320)
-        /// 浮层垂直内边距（macOS 与水平 16pt 等距；iOS 26 compact popover 圆角更大，加大上下留白使视觉对称）
-        #if os(iOS)
-        public static let popoverVerticalPadding: CGFloat = Spacing.xxxl
-        #else
-        public static let popoverVerticalPadding: CGFloat = Spacing.xxl
-        #endif
         /// 输入框 `@` 菜单最大宽度
         public static let mentionMenuWidth: CGFloat = pt(316)
         /// 输入框 `@` 菜单最大高度，超出滚动
@@ -159,8 +157,12 @@ public enum DS {
         public static let chartHeight: CGFloat = pt(180)
         /// Markdown 与 A2UI 表格单元格最小宽度
         public static let tableCellMinWidth: CGFloat = pt(60)
-        /// Markdown 与 A2UI 表格单元格最大宽度
+        /// Markdown 与 A2UI 表格单元格最大宽度（macOS 320pt；iOS 收敛至 300pt，小于 375pt iPhone 整屏宽）
+        #if os(iOS)
+        public static let tableCellMaxWidth: CGFloat = pt(244)
+        #else
         public static let tableCellMaxWidth: CGFloat = pt(320)
+        #endif
         /// Markdown 代码块标题栏高度
         public static let codeHeaderHeight: CGFloat = pt(26)
         /// Markdown 引用块左侧竖条宽度
@@ -169,8 +171,12 @@ public enum DS {
         public static let orderedMarkerWidth: CGFloat = pt(22)
         /// Markdown 无序列表与任务列表标记列宽
         public static let bulletMarkerWidth: CGFloat = pt(14)
-        /// 消息图片最大宽度
+        /// 消息图片最大宽度（macOS 360pt；iOS 收敛至 340pt，保证固定宽横图不超过全系 iPhone 可用屏宽）
+        #if os(iOS)
+        public static let imageMaxWidth: CGFloat = pt(276)
+        #else
         public static let imageMaxWidth: CGFloat = pt(360)
+        #endif
         /// 消息图片最大高度
         public static let imageMaxHeight: CGFloat = pt(260)
         /// 图片下载完成前的占位高度
@@ -259,9 +265,9 @@ public enum DS {
     /// 所有浮动菜单（`+`、`@`、`⌘K`、侧栏新建 Bot）共享的同心几何规范
     public enum Popover {
         public static let cornerRadius: CGFloat = Radius.popover
-        /// 外圆角 16pt - 内边距 6pt = 内圆角 10pt，数学严格同心
+        /// 外圆角减去内边距，保证双端数学严格同心（Mac 16 - 6 = 10pt，iOS 20 - 7 = 13pt）
         public static let containerPadding: CGFloat = Spacing.sm
-        public static let rowCornerRadius: CGFloat = Radius.md
+        public static let rowCornerRadius: CGFloat = cornerRadius - containerPadding
         public static let rowHorizontalPadding: CGFloat = Spacing.md
         public static let rowVerticalPadding: CGFloat = Spacing.sm
         public static let iconSize: CGFloat = pt(28)

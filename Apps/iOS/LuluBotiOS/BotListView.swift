@@ -107,6 +107,7 @@ struct BotListView: View {
                 } label: {
                     Label(L("新建 Bot", "New Bot"), systemImage: "plus")
                 }
+                .tint(.primary)
                 .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -396,12 +397,12 @@ private struct NewGroupForm: View {
                                 .opacity(isDisabled ? Self.disabledAvatarOpacity : 1)
                             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                                 Text(bot.name)
-                                    .foregroundStyle(disabledReason == nil ? .primary : .secondary)
+                                    .foregroundStyle(disabledReason == nil ? Color.primary : Color.secondary)
                                     .lineLimit(1)
                                 if let disabledReason {
                                     Text(disabledReason)
                                         .font(.caption)
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(Color(.tertiaryLabel))
                                         .lineLimit(1)
                                 }
                             }
@@ -409,14 +410,15 @@ private struct NewGroupForm: View {
                             if disabledReason != nil {
                                 Image(systemName: "lock.fill")
                                     .font(.subheadline)
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Color(.tertiaryLabel))
                             } else if draft.isSelected(bot.id) {
                                 Image(systemName: "checkmark")
                                     .fontWeight(.semibold)
-                                    .foregroundStyle(.tint)
+                                    .foregroundStyle(BrandTheme.accent)
                             }
                         }
                     }
+                    .tint(.primary)
                     .disabled(isDisabled)
                 }
             } header: {

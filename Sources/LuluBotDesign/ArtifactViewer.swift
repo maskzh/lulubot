@@ -257,8 +257,9 @@ public struct ArtifactViewerContent: View {
                         if let onClose {
                             Button(action: onClose) {
                                 Image(systemName: "xmark")
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color.primary)
                             }
+                            .tint(.primary)
                             .accessibilityLabel(L("关闭", "Close"))
                         }
                     }
@@ -268,8 +269,9 @@ public struct ArtifactViewerContent: View {
                             localReloadToken += 1
                         } label: {
                             Image(systemName: "arrow.clockwise")
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                         }
+                        .tint(.primary)
                         .accessibilityLabel(L("刷新", "Reload"))
                     }
                 }

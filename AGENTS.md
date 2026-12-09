@@ -14,10 +14,10 @@
 | `LuluBotKit` | `Sources/LuluBotKit/` | server 与客户端共用的协议（`EngineRequest` / `EngineReply` / `EngineEvent` / `EngineSnapshot`）、SwiftNIO 传输（`FrameTransport`：本机 unix socket 一行一个 JSON，远程 WebSocket `/v1` 一帧一个 JSON）与客户端 `EngineClient`（连接、断线重连并按事件位置补发；App 类客户端拉起 / 替换本机 server、拉快照、收事件并执行 Mac 系统能力，移动类客户端（`mobile`，iOS）只拉快照、收事件，不承接 Mac 系统能力，工具类客户端只发请求；远程连接可读写 server 上的文件） |
 | `LuluBotServer` | `Sources/LuluBotServer/` | 业务引擎 `BotEngine`：herdr 事件跟随与状态同步、任务生命周期（投递 / 结束判定 / 转交）、群聊、定时任务、IM、卡片；MCP 工具表 `MCPToolbox`（以调用方 Bot 的身份在 server 内执行）；`EngineServer` 在 `~/.lulubot/server.sock`（及 `--listen` 的远程 WebSocket，不鉴权，只应监听私网地址）上对外服务，并把 Mac 系统能力调用转给在线的 App（拆分设计见 `docs/server-client.md`）。本模块与 Core / IM / Kit 不得引入 Apple 专属框架，须能用 Static Linux SDK 编译（`scripts/linux/build.sh`，CI 见 `.github/workflows/linux.yml`） |
 | `LuluBotClient` | `Sources/LuluBotClient/` | Mac 与 iOS 共用的客户端状态层，零 UI 框架依赖：`EngineMirror`（引擎状态镜像：按会话索引的任务、卡片、子 Agent、Bot 运行状态，事件合并与变化判定）、`EngineSession`（持有 `EngineClient`、镜像与草稿，管理连接状态、快照应用与切换服务器；两端共用的操作入口：`perform`（发请求，失败提示）、`toast`（轻提示，含 server 推来的，自动消失）、`submitDraft`（发送草稿，防重复与空内容提示）、`createBot` / `createGroup`；切换连接时重置 `RemoteFiles`）、`RemoteFiles`（远程模式按需下载 server 上的文件到本机缓存；打开 / 在访达显示由 Mac 端扩展）、`ChatTarget`（单聊 / 群聊对话对象）与群成员查询、`ComposerDrafts`（各会话草稿、引用、内联胶囊与待发送上下文，`EngineSession.sendDraft` 统一发送）、`@` 菜单目录 `mentionCatalog`、侧栏置顶与排序（`togglePin` / `moveRail` / `arrangeRail`，先改镜像再返回请求；不分置顶区，置顶即排到第一个，拖动过的会话自动取消置顶）、`GroupDraft`（新建群表单）、`ConversationMountPool`（Mac 与 iOS 共用的最近 6 个会话 LRU 视图保活与空闲预挂载调度）、`Bot.updatingProfile` |
-| `LuluBotDesign` | `Sources/LuluBotDesign/` | Mac 与 iOS 共用的 SwiftUI 设计系统与聊天页：`BrandTheme` / `DS.*` 令牌、通用修饰符、头像（自定义图片经 `BotAvatarImages.load` 由各端注入）、状态徽标、`BreathingDot` / `ShimmerLabel` 思考态、`MarkdownView` / `MarkdownCache`（Mac 专属的内联图片经 `MarkdownImageRendering.render` 注入）；聊天页的行模型 `BotConversationModel`（任务 → 时间线 → 扁平行，后台预编译）与行渲染 `TranscriptRowBody`（时间分隔、Bot 间胶囊、引用、过程折叠、失败重试等），顶部 `BotSessionHeader`、用户气泡 `userBubbleSurface`、`ComposerSendButton`；群聊 `GroupAvatar` / `GroupSessionHeader` / `GroupReplyBubble` / `GroupTypingRow`；A2UI 交互卡片 `InlineA2UISurfaceCard`（依赖 a2ui 的 SwiftUI 渲染库；表格 / 图表是 Lulu Bot 扩展组件库 `LuluA2UIExtensions`，schema 与数据解析在 LuluBotCore，视图在 `A2UIDataViews`，飞书由 `A2UIFeishuTranslator` 转成 table / chart）；`ConversationModels`（各会话对话模型缓存，事件写入镜像后只重算受影响的会话，两端共用）。回复操作栏 `ReplyActionBar`（拷贝 / 引用 / 时间，Mac 悬停显示、iOS 常显）与 `@` 菜单 `MentionMenuView` 两端共用；定时任务状态文案与颜色见 `ScheduleDisplay`。用户消息气泡 `UserMessageView`（内联胶囊、长消息折叠、IM 来源角标；点胶囊走环境 `openURL`，Mac 另注入 `fileLocationActions`）、等待处理浮层 `BlockedPromptCard` / `BlockedPromptDock`（终端入口由 Mac 注入）、`FlowLayout` 同样共用。只有附件列表（Mac 本机 Quick Look vs iOS 下载后预览）由各端以 platformRow 提供 |
+| `LuluBotDesign` | `Sources/LuluBotDesign/` | Mac 与 iOS 共用的 SwiftUI 设计系统与聊天页：`BrandTheme` / `DS.*` 令牌、通用修饰符、头像（自定义图片经 `BotAvatarImages.load` 由各端注入）、状态徽标、`BreathingDot` / `ShimmerLabel` 思考态、`MarkdownView` / `MarkdownCache`（Mac 专属的内联图片经 `MarkdownImageRendering.render` 注入）；聊天页的行模型 `BotConversationModel`（任务 → 时间线 → 扁平行，后台预编译）与行渲染 `TranscriptRowBody`（时间分隔、Bot 间胶囊、引用、过程折叠、失败重试等），顶部 `BotSessionHeader`、用户气泡 `userBubbleSurface`、`ComposerSendButton`；群聊 `GroupAvatar` / `GroupSessionHeader` / `GroupReplyBubble` / `GroupTypingRow`；A2UI 交互卡片 `InlineA2UISurfaceCard`（依赖 a2ui 的 SwiftUI 渲染库；表格 / 图表是 Lulu Bot 扩展组件库 `LuluA2UIExtensions`，schema 与数据解析在 LuluBotCore，视图在 `A2UIDataViews`，飞书由 `A2UIFeishuTranslator` 转成 table / chart）；`ConversationModels`（各会话对话模型缓存，事件写入镜像后只重算受影响的会话，两端共用）。回复操作栏 `ReplyActionBar`（拷贝 / 引用 / 时间，Mac 悬停显示、iOS 改为长按菜单不占位）、`@` 菜单 `MentionMenuView`、原文浮层 `TextDetailPopover` 与拷贝图标按钮 `CopyIconButton` 两端共用；定时任务状态文案与颜色见 `ScheduleDisplay`。用户消息气泡 `UserMessageView`（内联胶囊、长消息折叠、IM 来源角标；点胶囊走环境 `openURL`，Mac 另注入 `fileLocationActions`）、等待处理浮层 `BlockedPromptCard` / `BlockedPromptDock`（终端入口由 Mac 注入）、`FlowLayout` 同样共用。只有附件列表（Mac 本机 Quick Look vs iOS 下载后预览）由各端以 platformRow 提供 |
 | `lulubot-server` | `Sources/LuluBotServerMain/` | 常驻后台进程入口，托管 `BotEngine` 与 `EngineServer`；`--listen 地址:端口` 开启远程连接（Linux 部署见 `docs/deploy-linux.md`） |
 | `LuluBot` | `Sources/LuluBot/` | macOS 26/27 原生桌面应用：窗口与快捷键编排（`LuluBotApp.swift` / `FloatingPanel.swift`）、状态层（`AppState.swift` 只镜像引擎事件并转发操作，自身只持有草稿、上下文采集、窗口与通知等客户端状态）、原生服务（`AppNotificationService` / `MacSystemService` / `PermissionCenter` / `ContextCaptureService`）、Mac 专属设计扩展（`DesignSystem.swift`）、对话与设置视图 |
-| `LuluBotiOS` | `Apps/iOS/` | iOS 26+ 原生 App（Xcode 工程，引用本仓库 SwiftPM 包）：只连接远程 server（`ws://地址:端口/v1`，`*.ts.net` 域名或 `https://` 地址走 `wss://`；可开内置 Tailscale `BuiltInTailnet`，tailnet 地址经 App 内节点的回环转发口连接），会话列表（新建 Bot / 群聊、右滑置顶、长按拖动排序）、会话详情（点顶部头像进入：Bot 资料、Agent、Lead、新话题、定时任务、子 Agent、删除；群名称、成员、删除）与服务器设置为 iOS 独立设计；聊天页与 Mac 共用 `LuluBotDesign` 的行模型、行渲染与外框组件，群聊气泡与 A2UI 交互卡片同样共用；iOS 端以 `ConversationNavigationHost`（原生 `UINavigationController` + 共享 `ConversationMountPool` 缓存空闲预热的 `UIHostingController<ChatView>`）承接导航，对话流同 Mac 用原生 `List` + `Equatable` 行单元，另提供附件与图片（经 `RemoteFiles` 下载后快速查看）和输入框外壳（草稿、引用、@ 成员、附件与发送全部走共享的 `ComposerDrafts` / `sendDraft`）；尺寸经 DS 令牌按平台倍率（16/13）与 Mac 同比，字阶相对用户设置下调一档，对话字号随系统字号缩放（`ChatFontSize.textScale`）；`MobileState` 只管服务器地址、连接会话与 `ConversationModels`，操作、提示与草稿都在共享的 `EngineSession` |
+| `LuluBotiOS` | `Apps/iOS/` | iOS 26+ 原生 App（Xcode 工程，引用本仓库 SwiftPM 包）：只连接远程 server（`ws://地址:端口/v1`，`*.ts.net` 域名或 `https://` 地址走 `wss://`；可开内置 Tailscale `BuiltInTailnet`，tailnet 地址经 App 内节点的回环转发口连接），会话列表（新建 Bot / 群聊、右滑置顶、长按拖动排序）、会话详情（点顶部头像进入：Bot 资料、Agent、Lead、新话题、定时任务、子 Agent、删除；群名称、成员、删除）与服务器设置为 iOS 独立设计；聊天页与 Mac 共用 `LuluBotDesign` 的行模型、行渲染与外框组件，群聊气泡与 A2UI 交互卡片同样共用；iOS 端以 `ConversationNavigationHost`（原生 `UINavigationController` + 共享 `ConversationMountPool` 缓存空闲预热的 `ChatViewController`）承接导航，聊天页由原生 `ChatViewController`（`UICollectionView` + `TranscriptScrollEngine` + `ChatBottomDock`）承载，另提供附件与图片（经 `RemoteFiles` 下载后快速查看）和内联富文本输入框 `ChatComposerTextView`（草稿、引用、@ 成员、附件与发送全部走共享的 `ComposerDrafts` / `sendDraft`）；尺寸经 DS 令牌按平台倍率（16/13）与 Mac 同比，字阶相对用户设置下调一档，对话字号随系统字号缩放（`ChatFontSize.textScale`）；`MobileState` 只管服务器地址、连接会话与 `ConversationModels`，操作、提示与草稿都在共享的 `EngineSession` |
 | `lulubot-mcp` | `Sources/LuluBotMCP/` | 注入到各 Bot CLI 进程的 MCP Server，是 server 的工具类客户端：`serve` 识别调用方后把 `tools/list`、`tools/call` 转给 server，`memory` 封装内置 `ai-memory`，`hook` 把钩子载荷上报给 server |
 | `lulubot` | `Sources/LuluBotCLI/` | 命令行客户端（`status` / `tasks` / `send`）；SwiftPM 产物名 `lulubot-cli`，打包为 `Contents/Helpers/lulubot`（避开大小写不敏感文件系统上的 `LuluBot`） |
 | `lulubot-tailnet` | `Tools/tailnet/` | Go 辅助进程（独立 Go module，mise 管 Go 版本）：远程访问选「独立 Tailscale 节点」时由 `EngineServer` 经 `TailnetNode` 托管，用 tsnet 在 tailnet 上以 HTTPS 443 接收连接转给回环监听；打包为 `Contents/Helpers/lulubot-tailnet`；`mobile/` 另编成 iOS 静态库 `LuluBotTailnet.xcframework`（`scripts/build-ios-tailnet.sh`，不入库），两者共用 `node/`；设计见 `docs/tailnet.md` |
@@ -25,7 +25,7 @@
 
 **两端共用约定（硬性）**：Mac 与 iOS 的能力只允许一套逻辑，避免分叉。
 - 与平台无关的状态、命令、候选计算、发送流程放 `LuluBotClient`（如 `ComposerDrafts` 草稿 / 引用 / 胶囊 / `EngineSession.sendDraft`、`EngineMirror.mentionCatalog`）；两端都能用的视图放 `LuluBotDesign`（如 `ReplyActionBar`、`MentionMenuView`）。
-- 各端只保留平台必需的薄壳：输入控件（`NSTextView` 内联胶囊 vs iOS 纯文本框加上方胶囊行）、悬停 / 长按等交互触发方式、系统能力（截图、选区、文件面板）。
+- 各端只保留平台必需的薄壳：输入控件（Mac `NSTextView` 内联胶囊 vs iOS 内联富文本 `ChatComposerTextView`）、悬停 / 长按等交互触发方式、系统能力（截图、选区、文件面板）。
 - 给一端加功能时，先把逻辑放进共用层，再在两端接入口；发现某端自带一份重复逻辑，可以直接重构 Mac 现有代码把它挪进共用层，不必保留旧写法。
 - 各端状态层（Mac `AppState`、iOS `MobileState`）只放平台独有的东西：窗口、快捷键、系统能力、本机技能扫描、服务器地址；发请求、提示、发送、新建都调 `EngineSession`，不要再各写一份。
 - Mac 专属能力（IM 渠道配置、功能开关、Agent 管理、系统权限、终端 / Rex）不进 iOS。
@@ -39,16 +39,19 @@
 所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBotDesign/`（`BrandTheme` / `DS.*`，Mac 与 iOS 共用一套规范）；`Sources/LuluBot/UI/DesignSystem.swift` 只放 Mac 专属部分（`WindowLayout`、`nsAccent` / `nsColor` 等 AppKit 桥接）。新增 UI 禁止散落魔法数字，两端都能用的组件放进 `LuluBotDesign`。
 
 **尺寸令牌与平台倍率（类似 Tailwind 的档位表）**：
-- 令牌一律按 Mac 点数书写，iOS 的平台倍率（`ChatFontSize.platformScale`，16/13）只在 `DesignTokens.swift` 的私有 `pt()` 里换算一次并四舍五入取整（macOS 原样保留精确点数）。组件（`LuluBotDesign`、`Sources/LuluBot/UI`、`Apps/iOS`）**禁止**引用 `platformScale`，也不写 `数字 * 倍率`。`DesignTokenUsageTests` 会扫描源码拦截违规。
-- 组件只引用具名令牌：
+- 令牌一律按 Mac 点数书写，iOS 的平台倍率（`ChatFontSize.platformScale`，16/13）只在 `DesignTokens.swift` 的私有 `pt()` 里换算一次并四舍五入取整（macOS 原样保留精确点数）。局部尺寸按倍率缩放取整，视口容器宽度（`popoverWidth` / `imageMaxWidth` / `tableCellMaxWidth` 等）按 iOS 可用屏宽封顶（通过 `#if os(iOS)` 收敛基准点值，保证不撑破 375pt iPhone 屏宽）。组件（`LuluBotDesign`、`Sources/LuluBot/UI`、`Apps/iOS`）**禁止**引用 `platformScale`，也不写 `数字 * 倍率` 或手写 `16 / 13`。`DesignTokenUsageTests` 会扫描源码拦截违规。
+- 组件只引用具名令牌与共享原语：
   - 间距用 `DS.Spacing`（2/4/6/8/10/12/16/20/24）；
-  - 圆角用 `DS.Radius`；
-  - 头像用 `DS.Avatar`（16/20/24/28）；
+  - 圆角用 `DS.Radius`（浮动菜单行圆角 `DS.Popover.rowCornerRadius` 由 `cornerRadius - containerPadding` 派生，保证双端数学同心）；
+  - 头像用 `DS.Avatar`（16/20/24/28/36/88）；
   - 卡片、角标等需要精确字号的地方用 `DS.FontSize`（11/11.5/12.5/13/14/16），其余用系统语义字号；
   - 行距用 `DS.Typography.lineSpacing` / `codeLineSpacing`；
   - 气泡用 `DS.Bubble`；
   - 控件尺寸用 `DS.Control`；
-  - 内容宽高上限与少量专用尺寸用 `DS.Layout`。
+  - 内容宽高上限与少量专用尺寸用 `DS.Layout`；
+  - 主动推送 / 定时任务 Callout 样式用 `DS.Proactive`；
+  - 内联标签三大暖色语义层级（协作 / 能力 / 上下文）的跨平台明暗色板统一用 `DS.SemanticColor`；
+  - 原文详情浮层与拷贝图标按钮统一复用 `TextDetailPopover` 与 `CopyIconButton`（文案统一用「拷贝 / 已拷贝」）。
 - 不在档位上的数值就近取档（如 3→2、5→4），确实需要新尺寸时先在 `DesignTokens.swift` 加具名令牌，再在组件里引用。组件内部可以起别名（如 `A2UIMetrics`），但取值必须来自 DS。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
@@ -76,7 +79,7 @@
 5. **窗口 Space、置顶与滚动位置契约**
    - 主窗口为标准应用窗口（`collectionBehavior = [.managed]`，不带 `.fullScreenAuxiliary` 与 `.nonactivatingPanel`），不允许叠在全屏 Space 上方，从全屏唤起时由系统切回桌面 Space；Bot 独立窗口支持在全屏 Space 上打开（未置顶 `[.moveToActiveSpace, .managed, .fullScreenAuxiliary]`，置顶 `[.canJoinAllSpaces, .managed, .fullScreenAuxiliary]`）。菜单栏图标由内置独立 `.accessory` Helper（`Contents/Helpers/LuluBotMenuBar.app`，`LSUIElement = true`）通过 `MenuBarIPC` 托管，确保主窗口进程序坞的同时，在任意全屏 Space 下菜单栏都能稳定显示与展开。
    - 窗口 frame 通过 `NSWindow.setFrameAutosaveName` 持久化；独立窗口置顶状态与上次选中 Bot 持久化在 `UserDefaults`。
-   - 对话流由原生 SwiftUI `List`（底层 `NSTableView` 复用池，按顶层 Markdown 块展平为细粒度行）承载，主窗口与 Bot 独立窗口共用同一套实现，100% 保留系统 `safeAreaBar` 软边缘模糊虚化；首次进入贴底，发送/重试时平滑滚底；**收到回复时**（仅在贴底阅读时，翻阅历史中不打扰）待回复预编译完成后按 `ReplyScrollPolicy` 判定：回复不超过视口高度滚到底部，超过则回复顶部对齐视口顶部；主窗口通过 `ZStack` 保活最近 6 个 Bot（LRU）实现零延迟切换与各自滚动位置保留（每个 Bot 只订阅自己的 `BotConversationModel`，隐藏 Bot 零陪跑重算）。
+   - 对话流 Mac 端由原生 SwiftUI `List`（底层 `NSTableView` 复用池，按顶层 Markdown 块展平为细粒度行）承载，主窗口与 Bot 独立窗口共用同一套实现，100% 保留系统 `safeAreaBar` 软边缘模糊虚化；首次进入贴底，发送/重试时平滑滚底；**收到回复时**（仅在贴底阅读时，翻阅历史中不打扰）待回复预编译完成后按 `ReplyScrollPolicy` 判定：回复不超过视口高度滚到底部，超过则回复顶部对齐视口顶部；主窗口通过 `ConversationDeckLayout` + 原生 `NSScrollView.isHidden` 保活最近 6 个会话（LRU）实现零延迟切换与各自滚动位置保留（每个会话只订阅自己的 `BotConversationModel`，隐藏会话零陪跑重算）。
 6. **文案与图标一致性**
    - 按钮和菜单项文案**不加省略号 `…`**（仅进行中状态如「正在编码…」与超长摘要截断保留 `…`）。
    - 系统权限列表使用共享 `PermissionRowLabel`（`24×24` 居中容器、`16pt` 统一字号），保持视觉等大与标题严格左对齐。
@@ -118,9 +121,9 @@
      - 需要用户处理的问题，放在对应设置页里说明。
    - **标题**：`toolbarTitleDisplayMode(.inlineLarge)`，大标题和右侧按钮在同一行。
    - **导航与预挂载边界（`ConversationNavigationHost`）**：
-     - `BotListView` / `ChatView` 托管在原生 `UINavigationController` 中，二级 push 经回调交由 `ConversationNavigationHost` 执行 `pushViewController`（不要写 `.navigationDestination`；`.sheet` 不受影响）；
+     - `BotListView` / `ChatViewController` 托管在原生 `UINavigationController` 中，二级 push 经回调交由 `ConversationNavigationHost` 执行 `pushViewController`（不要写 `.navigationDestination`；`.sheet` 不受影响）；
      - 导航栏默认配置（`prefersLargeTitles = true`、`largeTitleDisplayMode`、`tintColor = .label`）及 `RootView` 新增的自定义 `Environment` 需在 `ConversationNavigationHost` 显式透传（不要在子 `UIHostingController` 重复套 `OneStepSmallerType`）；
-     - 空闲预热会把 `ChatView` 短暂挂进窗口底层 `stagingView` 排版后卸下并隐藏（避免 Liquid Glass 后台合成），`ChatView.onAppear` 会在预热期触发一次——仅用户进入页面才该执行的副作用（如标记已读、自动弹键盘）应挂在 `pushConversation` 而非 `onAppear`。
+     - 空闲预热会把 `ChatViewController` 短暂挂进窗口底层 `stagingView` 排版后卸下并隐藏（避免 Liquid Glass 后台合成），`ChatViewController` 生命周期钩子可能在预热期触发——仅用户进入页面才该执行的副作用（如标记已读、自动弹键盘）应挂在 `pushConversation` 而非预热加载路径。
    - **服务器设置**（对照「设置 › 蓝牙」，Mac「服务」页同结构）：
      - Tailscale 一个分组：节点卡片（状态标题 + 第二行域名，`lineLimit(1)` + `minimumScaleFactor` 保证显示全），登录 / 退出登录放卡片右侧，连接详情行跟在同一分组；内置 Tailscale 一直开启，不给开关，不放复制按钮；
      - 服务端列表：每行标题是完整 tailnet 地址（系统文字色），第二行是「系统 · 地址 · 直连 / 经某中继」；当前那台右侧用一个实心图标同时表示选中与连接状态（绿勾已连接、转圈连接中、橙色感叹号重连中、红色感叹号被拒绝且第二行写原因），不再另写状态文字，也不把状态做成单独的行；
@@ -157,7 +160,7 @@
 5. **高性能渲染**
    - 对话数据经 `BotConversationModel` 后台预编译为不可变 `PreparedTranscriptItem`（Markdown 解析、附件提取、内联与附件图片头尺寸、文件可达性与属性全在后台线程完成），主线程渲染热路径（滚动、打字、悬停）严禁磁盘 I/O 与同步解析；按 Bot 细粒度隔离，后台其他 Bot 更新零联动刷新；历史轮次通过 `ReplyEntryView` / `CompletedReplyView` / `UserMessageView` / `MarkdownView` 实现 `Equatable` 隔离，回复悬停态仅由叶子 `HoverReplyActionBar` 观察。内联图片与附件图片共用 `ImagePixelSize.fitSize` 确定尺寸，加载前后行高严格一致。
    - **推送与缓存（Mac 与 iOS 共用）**：server 推给客户端的任务只走每个会话最近 `EngineProtocol.historyLimitPerConversation` 条的窗口（客户端从不显示更早的）；任务变化推 `.tasksChanged(TaskDelta)` 只带改动的条目，表达不了增量时才推整个窗口，禁止再整表推送；同一台 server 重连用 `EngineClient.reconnect()` 按事件位置补发；`EngineSession` 带 `SnapshotCache` 时按 server 地址把镜像与事件位置一起存盘，冷启动先显示缓存再补发（分享扩展不缓存）。改事件格式要递增 `EngineProtocol.version`。
-   - **会话视图保活与空闲预挂载（Mac 与 iOS 同构）**：两端对话流统一用原生 `List` 细胞复用 + 独立 `Equatable` 行单元，并共用 `ConversationMountPool`（LRU 容量 6）在快照就绪后按侧栏顺序空闲预挂载顶部会话（Mac 驱动 `QuickEntryView` 的 `ZStack`，iOS 驱动 `ConversationNavigationHost` 的 `UIHostingController` 复用池并在内存警告时释放非栈内页），实现点击即 `O(1)` 零阻塞切换。
+   - **会话视图保活与空闲预挂载（Mac 与 iOS 同构）**：对话流 Mac 用原生 `List` + `Equatable` 行单元、iOS 用原生 `ChatViewController`（`UICollectionView` + `TranscriptScrollEngine` + `ChatBottomDock`），两端共用 `ConversationMountPool`（LRU 容量 6）在快照就绪后按侧栏顺序空闲预挂载顶部会话（Mac 驱动 `QuickEntryView` 的 `ConversationDeckLayout` + 原生 `NSScrollView.isHidden`，iOS 驱动 `ConversationNavigationHost` 的 `ChatViewController` 复用池并在内存警告时释放非栈内页），实现点击即 `O(1)` 零阻塞切换。
    - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LuluBotDesign/BreathingDot.swift` 与 `LayerAnimations.swift` 的 `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
 
 ---

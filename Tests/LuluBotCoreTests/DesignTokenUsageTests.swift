@@ -10,23 +10,162 @@ struct DesignTokenUsageTests {
     private static let uiDirectories = ["Sources/LuluBotDesign", "Sources/LuluBot", "Apps/iOS"]
     /// 唯一允许换算平台倍率的文件
     private static let tokenFile = "Sources/LuluBotDesign/DesignTokens.swift"
+    /// iOS 平台缩放倍率（16 / 13，与 ChatFontSize.platformScale 同源）
+    private static let iosPlatformScale: Double = 16.0 / 13.0
+    /// iOS 浮层与消息图片最大宽度安全上限（全系 iPhone 可用屏宽内）
+    private static let iosViewportWideLimit: Double = 340
+    /// iOS 表格单元格最大宽度安全上限（小于 375pt iPhone 整屏宽）
+    private static let iosTableCellWidthLimit: Double = 300
+    /// 禁止挂载 `.tint(BrandTheme.accent)` 的聊天根容器文件
+    private static let chatRootContainerFiles: Set<String> = [
+        "QuickEntryView.swift",
+        "LuluBotiOSApp.swift",
+        "BotListView.swift",
+        "ChatViewController.swift"
+    ]
+    /// 禁止出现在 UI 目录的 SwiftUI 常驻循环动画 API
+    private static let forbiddenLoopAnimations = [
+        "TimelineView(.animation)",
+        "repeatForever",
+        "phaseAnimator"
+    ]
+    /// 允许直接调用 `NSEvent.addLocalMonitorForEvents` 的白名单文件
+    private static let allowedLocalEventMonitorFiles: Set<String> = [
+        "Sources/LuluBot/LuluBotApp.swift",
+        "Sources/LuluBot/UI/DesignSystem.swift",
+        "Sources/LuluBot/UI/HotKeyRecorder.swift",
+        "Sources/LuluBot/UI/ImagePreviewPresenter.swift",
+        "Sources/LuluBot/UI/SelectionPopupController.swift",
+        "Sources/LuluBotDesign/InlineTokenDetailView.swift"
+    ]
 
-    @Test("平台倍率只在 DesignTokens.swift 换算，组件只引用具名令牌")
-    func platformScaleOnlyInTokens() throws {
-        var offenders: [String] = []
+    /// 枚举 UI 目录下所有 Swift 源码文件（返回相对路径与 URL）
+    private static func uiSwiftFiles() -> [(relativePath: String, url: URL)] {
+        var result: [(String, URL)] = []
         for directory in Self.uiDirectories {
             let base = Self.repoRoot.appendingPathComponent(directory)
             guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
             for case let url as URL in files where url.pathExtension == "swift" {
                 let relative = String(url.path.dropFirst(Self.repoRoot.path.count + 1))
-                guard relative != Self.tokenFile else { continue }
-                let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
-                for (index, line) in lines.enumerated()
-                where line.contains("platformScale") && !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                result.append((relative, url))
+            }
+        }
+        return result
+    }
+
+    /// 剥离单行中的 `//` 行尾注释，避免注释说明触发误报
+    private static func stripLineComment(_ line: String) -> String {
+        guard let range = line.range(of: "//") else { return line }
+        return String(line[..<range.lowerBound])
+    }
+
+    /// 从 DesignTokens.swift 提取 `#if os(iOS)` 分支下指定常量的 `pt(...)` 基准点值
+    private static func iosTokenBasePoints(named name: String, in source: String) -> Double? {
+        let pattern = #"#if os\(iOS\)\s+public static let "# + NSRegularExpression.escapedPattern(for: name) + #": CGFloat = pt\(([0-9]+(?:\.[0-9]+)?)\)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: source, range: NSRange(source.startIndex..., in: source)),
+              let range = Range(match.range(at: 1), in: source) else {
+            return nil
+        }
+        return Double(source[range])
+    }
+
+    @Test("平台倍率只在 DesignTokens.swift 换算，组件只引用具名令牌")
+    func platformScaleOnlyInTokens() throws {
+        var offenders: [String] = []
+        for (relative, url) in Self.uiSwiftFiles() where relative != Self.tokenFile {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                if code.contains("platformScale") {
                     offenders.append("\(relative):\(index + 1)")
                 }
             }
         }
         #expect(offenders.isEmpty, "组件里不要直接用平台倍率，改用 DS 令牌：\(offenders)")
+    }
+
+    @Test("iOS 视口容器宽度上限安全且 DS.Popover 行圆角严格同心派生")
+    func iosViewportWidthCapsAndConcentricPopoverRadius() throws {
+        let tokenURL = Self.repoRoot.appendingPathComponent(Self.tokenFile)
+        let source = try String(contentsOf: tokenURL, encoding: .utf8)
+
+        let popoverBase = try #require(Self.iosTokenBasePoints(named: "popoverWidth", in: source), "popoverWidth 应提供 #if os(iOS) 封顶定义")
+        let imageBase = try #require(Self.iosTokenBasePoints(named: "imageMaxWidth", in: source), "imageMaxWidth 应提供 #if os(iOS) 封顶定义")
+        let tableCellBase = try #require(Self.iosTokenBasePoints(named: "tableCellMaxWidth", in: source), "tableCellMaxWidth 应提供 #if os(iOS) 封顶定义")
+
+        let iosPopoverWidth = (popoverBase * Self.iosPlatformScale).rounded()
+        let iosImageMaxWidth = (imageBase * Self.iosPlatformScale).rounded()
+        let iosTableCellMaxWidth = (tableCellBase * Self.iosPlatformScale).rounded()
+
+        #expect(iosPopoverWidth <= Self.iosViewportWideLimit, "iOS popoverWidth (\(iosPopoverWidth)) 超出 \(Self.iosViewportWideLimit)pt 安全上限")
+        #expect(iosImageMaxWidth <= Self.iosViewportWideLimit, "iOS imageMaxWidth (\(iosImageMaxWidth)) 超出 \(Self.iosViewportWideLimit)pt 安全上限")
+        #expect(iosTableCellMaxWidth <= Self.iosTableCellWidthLimit, "iOS tableCellMaxWidth (\(iosTableCellMaxWidth)) 超出 \(Self.iosTableCellWidthLimit)pt 安全上限")
+
+        #expect(
+            source.contains("public static let rowCornerRadius: CGFloat = cornerRadius - containerPadding"),
+            "DS.Popover.rowCornerRadius 必须由 cornerRadius - containerPadding 派生，保证双端数学同心"
+        )
+    }
+
+    @Test("UI 目录禁止绕过 pt() 手写 16/13 缩放比")
+    func noManualPlatformScaleFractionInUI() throws {
+        let regex = try NSRegularExpression(pattern: #"\b16(?:\.0)?\s*/\s*13(?:\.0)?\b"#)
+        var offenders: [String] = []
+        for (relative, url) in Self.uiSwiftFiles() {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                if regex.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil {
+                    offenders.append("\(relative):\(index + 1)")
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "UI 目录禁止绕过 pt() 手写 16 / 13：\(offenders)")
+    }
+
+    @Test("UI 目录禁止 SwiftUI 常驻循环动画")
+    func noPersistentSwiftUILoopAnimationsInUI() throws {
+        var offenders: [String] = []
+        for (relative, url) in Self.uiSwiftFiles() {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                if Self.forbiddenLoopAnimations.contains(where: { code.contains($0) }) {
+                    offenders.append("\(relative):\(index + 1)")
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "UI 目录禁止使用 SwiftUI 常驻循环动画（请改用 Core Animation）：\(offenders)")
+    }
+
+    @Test("聊天根容器禁止挂 .tint(BrandTheme.accent)")
+    func noBrandTintOnChatRootContainers() throws {
+        var offenders: [String] = []
+        for (relative, url) in Self.uiSwiftFiles() where Self.chatRootContainerFiles.contains(url.lastPathComponent) {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                if code.contains(".tint(BrandTheme.accent)") {
+                    offenders.append("\(relative):\(index + 1)")
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "聊天根容器禁止挂 .tint(BrandTheme.accent)：\(offenders)")
+    }
+
+    @Test("NSEvent.addLocalMonitorForEvents 仅限白名单位置使用")
+    func localEventMonitorRestrictedToWhitelist() throws {
+        var offenders: [String] = []
+        for (relative, url) in Self.uiSwiftFiles() where !Self.allowedLocalEventMonitorFiles.contains(relative) {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                if code.contains("NSEvent.addLocalMonitorForEvents") {
+                    offenders.append("\(relative):\(index + 1)")
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "浮动菜单请统一使用 PopoverEventMonitor，禁止散落 NSEvent.addLocalMonitorForEvents：\(offenders)")
     }
 }

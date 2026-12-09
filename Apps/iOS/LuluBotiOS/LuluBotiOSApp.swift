@@ -90,6 +90,7 @@ struct RootView: View {
                             Button { isShowingServer = true } label: {
                                 Label(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName)
                             }
+                            .tint(.primary)
                         }
                     }
                 }

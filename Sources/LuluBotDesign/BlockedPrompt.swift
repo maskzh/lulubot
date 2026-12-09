@@ -151,7 +151,6 @@ public struct BlockedPromptCard: View {
 
             actions
         }
-        .tint(BrandTheme.accent)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
             // 程序没有给出说明时，直接展示终端末尾内容，让用户知道在授权什么
@@ -214,11 +213,17 @@ public struct BlockedPromptCard: View {
                     .font(DS.Typography.shortcut)
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: DS.Spacing.md)
-                Button(L("拒绝", "Deny")) { onRespond(false) }
-                    .keyboardShortcut(.cancelAction)
-                    .controlSize(.large)
+                Button { onRespond(false) } label: {
+                    Text(L("拒绝", "Deny"))
+                        .foregroundStyle(Color.primary)
+                }
+                .buttonStyle(.bordered)
+                .tint(.gray)
+                .keyboardShortcut(.cancelAction)
+                .controlSize(.large)
                 Button(L("允许", "Allow")) { onRespond(true) }
                     .buttonStyle(.borderedProminent)
+                    .tint(BrandTheme.accent)
                     .keyboardShortcut(.defaultAction)
                     .controlSize(.large)
             }
@@ -230,6 +235,7 @@ public struct BlockedPromptCard: View {
                     .onSubmit(sendAnswer)
                 Button(L("发送", "Send"), action: sendAnswer)
                     .buttonStyle(.borderedProminent)
+                    .tint(BrandTheme.accent)
                     .controlSize(.large)
                     .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -239,6 +245,7 @@ public struct BlockedPromptCard: View {
                     Spacer(minLength: 0)
                     Button(terminalAction.handleTitle, systemImage: terminalAction.symbolName, action: terminalAction.action)
                         .buttonStyle(.borderedProminent)
+                        .tint(BrandTheme.accent)
                         .keyboardShortcut(.defaultAction)
                         .controlSize(.large)
                 }

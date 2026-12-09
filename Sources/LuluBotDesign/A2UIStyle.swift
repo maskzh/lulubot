@@ -122,7 +122,7 @@ private struct LuluA2UIButtonBody: View {
                 .opacity(configuration.isDisabled ? 0.45 : 1)
         case .standard:
             label
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
                 .padding(.horizontal, DS.Spacing.xl)
                 .padding(.vertical, DS.Spacing.xs)
                 .glassEffect(.regular.interactive(), in: .capsule)

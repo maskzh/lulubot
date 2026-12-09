@@ -246,13 +246,14 @@ private struct CodeBlockView: View {
     let chatFontSize: ChatFontSize
 
     @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
     @State private var isHovering = false
 
     /// 代码块圆角
     private static let cornerRadius: CGFloat = DS.Radius.sm
-    /// 「已复制」提示持续时间
+    /// 「已拷贝」提示持续时间
     private static let copiedFeedbackDuration: Duration = .seconds(1.5)
-    /// 复制按钮是否悬停才出现（触屏没有悬停，常显）
+    /// 拷贝按钮是否悬停才出现（触屏没有悬停，常显）
     #if os(macOS)
     private static let revealsCopyOnHover = true
     #else
@@ -269,14 +270,16 @@ private struct CodeBlockView: View {
                 Button {
                     copyToPasteboard(code)
                     copied = true
-                    Task {
+                    resetTask?.cancel()
+                    resetTask = Task {
                         try? await Task.sleep(for: Self.copiedFeedbackDuration)
+                        guard !Task.isCancelled else { return }
                         copied = false
                     }
                 } label: {
                     HStack(spacing: DS.Spacing.xs) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        Text(copied ? L("已复制", "Copied") : L("复制", "Copy"))
+                        Text(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
                     }
                     .font(.caption)
                     .contentShape(Rectangle())
@@ -305,6 +308,10 @@ private struct CodeBlockView: View {
                 .strokeBorder(.separator)
         }
         .onHover { isHovering = $0 }
+        .onDisappear {
+            resetTask?.cancel()
+            resetTask = nil
+        }
     }
 }
 

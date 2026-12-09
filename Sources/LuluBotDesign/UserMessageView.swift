@@ -563,9 +563,6 @@ private struct UserMessageHoverActionBar: View {
     let text: String
     let onQuote: ((String) -> Void)?
 
-    @State private var copied = false
-    /// 拷贝成功打勾反馈的保持时长
-    private static let copiedFeedbackDuration: Duration = .seconds(1.5)
     /// 单个操作图标按钮尺寸（与 `ReplyActionBar` 一致）
     private static let iconBoxSize = DS.Control.replyActionSize
 
@@ -573,22 +570,7 @@ private struct UserMessageHoverActionBar: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             HStack(spacing: 0) {
-                Button {
-                    copyToPasteboard(text)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: Self.copiedFeedbackDuration)
-                        copied = false
-                    }
-                } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.subheadline.weight(copied ? .semibold : .regular))
-                        .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
-                        .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
-                        .contentShape(Circle())
-                }
-                .hoverIconButton()
-                .help(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
+                CopyIconButton(text: text, size: Self.iconBoxSize)
 
                 if let onQuote {
                     Button { onQuote(trimmed) } label: {

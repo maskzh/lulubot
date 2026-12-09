@@ -108,7 +108,7 @@ public struct BotMessagePill: View {
             detail.presentationCompactAdaptation(.popover)
         }
         .contextMenu {
-            Button(L("复制", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
+            Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
         }
     }
 
@@ -361,28 +361,11 @@ public struct ReplyActionBar: View {
         self.onQuote = onQuote
     }
 
-    @State private var copied = false
-    private static let copiedFeedbackDuration: Duration = .seconds(1.5)
     private static let iconBoxSize = DS.Control.replyActionSize
 
     public var body: some View {
         HStack(spacing: DS.Spacing.xs) {
-            Button {
-                copyToPasteboard(text)
-                copied = true
-                Task {
-                    try? await Task.sleep(for: Self.copiedFeedbackDuration)
-                    copied = false
-                }
-            } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.subheadline.weight(copied ? .semibold : .regular))
-                    .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
-                    .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
-                    .contentShape(Circle())
-            }
-            .hoverIconButton()
-            .help(copied ? L("已拷贝", "Copied") : L("拷贝", "Copy"))
+            CopyIconButton(text: text, size: Self.iconBoxSize)
 
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button(action: onQuote) {
