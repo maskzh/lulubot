@@ -234,6 +234,20 @@ public enum DS {
         public static let iconHoverFill = AnyShapeStyle(.fill.tertiary)
         /// 代码块与 Markdown 表格表头浅灰底色（Mac / iOS List 内明暗一致）
         public static let blockFill = AnyShapeStyle(BlockFillStyle())
+        /// Emoji 头像浅色外观的中性灰圆底色值（非 vibrant，避免在 Liquid Glass 与 popover 上被压黑）
+        private static let avatarNeutralLight = InlineTokenRGBA(0, 0, 0, 0.08)
+        /// Emoji 头像深色外观的中性灰圆底色值（非 vibrant，保证侧栏、玻璃胶囊与 popover 上一致）
+        private static let avatarNeutralDark = InlineTokenRGBA(1, 1, 1, 0.14)
+        /// Emoji 头像中性灰圆底（普通动态 RGBA 色，不受系统 vibrant 混合影响）
+        public static let avatarNeutralFill: Color = {
+            #if canImport(UIKit)
+            Color(uiColor: SemanticColor.makeDynamicUIColor(light: avatarNeutralLight, dark: avatarNeutralDark))
+            #elseif canImport(AppKit)
+            Color(nsColor: SemanticColor.makeDynamicNSColor(light: avatarNeutralLight, dark: avatarNeutralDark))
+            #else
+            Color(red: avatarNeutralLight.red, green: avatarNeutralLight.green, blue: avatarNeutralLight.blue, opacity: avatarNeutralLight.alpha)
+            #endif
+        }()
     }
 
     /// 标准动效曲线（搭配 `resolve(_:reduceMotion:)` 完整尊重系统「减弱动态效果」）

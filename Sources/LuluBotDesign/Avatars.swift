@@ -89,7 +89,7 @@ public struct BotAvatarView: View {
                     .scaledToFill()
             } else if let emoji = bot.avatar, !emoji.hasPrefix("/") {
                 Circle()
-                    .fill(.fill.secondary)
+                    .fill(DS.Surface.avatarNeutralFill)
                     .overlay { Text(emoji).font(.system(size: size * 0.56)) }
             } else {
                 Circle()

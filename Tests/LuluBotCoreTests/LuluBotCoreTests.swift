@@ -144,6 +144,7 @@ struct LuluBotCoreTests {
         let legacyJSON = Data(#"{"enableSelectionCapture":true,"enableScreenshot":false,"enableVoiceInput":true}"#.utf8)
         let decoded = try JSONDecoder().decode(FeatureSettings.self, from: legacyJSON)
         #expect(decoded.enableSelectionCapture == true)
+        #expect(decoded.enableSelectionPopup == true)
         #expect(decoded.enableScreenshot == false)
         #expect(decoded.enableReminders == true)
         #expect(decoded.enableCalendar == true)
@@ -161,6 +162,8 @@ struct LuluBotCoreTests {
         )
         let gatedOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: missingAll)
         #expect(!gatedOff.selectionCapture.isActive)
+        #expect(!gatedOff.selectionPopup.isAvailable && !gatedOff.selectionPopup.isActive)
+        #expect(gatedOff.selectionPopup.blockingPermission == .accessibility)
         #expect(!gatedOff.screenshot.isActive)
         #expect(!gatedOff.reminders.isAvailable && !gatedOff.reminders.isActive)
         #expect(gatedOff.reminders.blockingPermission == .reminders)
@@ -180,6 +183,7 @@ struct LuluBotCoreTests {
         )
         let gatedReady = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
         #expect(gatedReady.selectionCapture.isActive)
+        #expect(gatedReady.selectionPopup.isAvailable && gatedReady.selectionPopup.isActive)
         #expect(gatedReady.screenshot.isAvailable && !gatedReady.screenshot.isActive)
         #expect(gatedReady.reminders.isAvailable && gatedReady.reminders.isActive)
         #expect(gatedReady.calendar.isAvailable && gatedReady.calendar.isActive)
@@ -187,10 +191,14 @@ struct LuluBotCoreTests {
         #expect(gatedReady.shortcuts.isAvailable && gatedReady.shortcuts.isActive)
         #expect(gatedReady.systemControl.isAvailable && gatedReady.systemControl.isActive)
 
+        settings.enableSelectionPopup = false
         settings.enableReminders = false
         settings.enableNotes = false
         settings.enableSystemControl = false
-        let splitOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
+        let persistedPopupOff = try JSONDecoder().decode(FeatureSettings.self, from: JSONEncoder().encode(settings))
+        #expect(persistedPopupOff.enableSelectionPopup == false)
+        let splitOff = EffectiveFeatures.evaluate(settings: persistedPopupOff, prerequisites: readyAll)
+        #expect(splitOff.selectionPopup.isAvailable && !splitOff.selectionPopup.isActive)
         #expect(splitOff.reminders.isAvailable && !splitOff.reminders.isActive)
         #expect(splitOff.calendar.isAvailable && splitOff.calendar.isActive)
         #expect(splitOff.notes.isAvailable && !splitOff.notes.isActive)

@@ -164,16 +164,6 @@ struct SettingsView: View {
                 } label: {
                     Text(L("打开主窗口", "Open Main Window"))
                 }
-                ForEach(state.bots) { bot in
-                    LabeledContent {
-                        BotHotKeyRecorder(state: state, bot: bot)
-                    } label: {
-                        HStack(spacing: 8) {
-                            BotAvatar(bot: bot, size: 20)
-                            Text(L("打开「\(bot.name)」", "Open \"\(bot.name)\""))
-                        }
-                    }
-                }
             }
 
             Section {
@@ -199,7 +189,7 @@ struct SettingsView: View {
                 featureToggle(L("框选截图", "Region Screenshot"), L("框选屏幕区域并附入对话", "Capture a screen region and attach it to chat"), \.enableScreenshot, f.screenshot)
                 featureToggle(L("读取剪贴板", "Read Clipboard"), L("粘贴或通过「+」附入剪贴板内容", "Paste or attach clipboard content via +"), \.enableAttachments, f.attachments)
                 featureToggle(L("读取选中文字", "Read Selection"), L("唤起时自动读取前台应用选中的文字", "Automatically capture selected text when invoked"), \.enableSelectionCapture, f.selectionCapture)
-                featureToggle(L("划词浮条", "Selection Bar"), L("划选文字后在鼠标旁显示 Bot 快捷发送入口", "Show a quick-send Bot bar near selected text"), \.enableSelectionPopup, f.selectionPopup)
+                featureToggle(L("划词浮条", "Selection Bar"), L("划选文字后在鼠标旁显示 Bot 快捷浮窗", "Show a floating Bot bar near selected text"), \.enableSelectionPopup, f.selectionPopup)
             }
 
             Section {

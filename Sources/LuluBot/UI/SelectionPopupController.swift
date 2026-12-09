@@ -9,7 +9,7 @@ import SwiftUI
 /// Mac 全局划词浮条控制器（参考 Easydict 避坑与低功耗架构）：
 /// - 平时只监听低频鼠标/键盘事件，绝不常驻监听 `mouseMoved` / `scrollWheel`；
 /// - 仅识别有效拖拽、双击、三击手势，抬起后延迟 100ms 走纯 AX 零侵入读选区（不模拟 ⌘C、不碰剪贴板、跳过密码框）；
-/// - 浮条采用非激活态 Liquid Glass `NSPanel`，点击直发不抢前台应用焦点，显示期间才按需挂上节流收起监听。
+/// - 浮条采用非激活态 Liquid Glass `NSPanel`，悬停头像显示名称气泡，点击目标将选区填入输入框并打开窗口聚焦编辑。
 @MainActor
 final class SelectionPopupController {
     /// 左键抬起后等待目标 App 完成选区落定的延迟时长
@@ -24,8 +24,7 @@ final class SelectionPopupController {
     private static let logger = Logger(subsystem: "com.maskzh.LuluBot", category: "SelectionPopup")
 
     private let state: AppState
-    private let onDirectSend: (ContextEnvelope, ChatTarget) -> Void
-    private let onCompose: (ContextEnvelope, ChatTarget?) -> Void
+    private let onSelectTarget: (ContextEnvelope, ChatTarget) -> Void
 
     private var isEnabled = false
     private var triggerEvaluator = SelectionTriggerEvaluator()
@@ -40,15 +39,16 @@ final class SelectionPopupController {
 
     private let panelState = SelectionPopupState()
     private var panel: SelectionPopupPanel?
+    private let tooltipState = SelectionTooltipState()
+    private var tooltipPanel: SelectionTooltipPanel?
+    private var hoveredTargetId: String?
 
     init(
         state: AppState,
-        onDirectSend: @escaping (ContextEnvelope, ChatTarget) -> Void,
-        onCompose: @escaping (ContextEnvelope, ChatTarget?) -> Void
+        onSelectTarget: @escaping (ContextEnvelope, ChatTarget) -> Void
     ) {
         self.state = state
-        self.onDirectSend = onDirectSend
-        self.onCompose = onCompose
+        self.onSelectTarget = onSelectTarget
     }
 
     /// 同步开关与权限状态：开启时才安装低频全局监听，关闭时彻底摘除并收起浮条
@@ -64,12 +64,14 @@ final class SelectionPopupController {
         }
     }
 
-    /// 立即收起浮条并清理临时高频监听
+    /// 立即收起浮条与悬停名称气泡并清理临时高频监听
     func dismiss() {
         pendingCaptureTask?.cancel()
         pendingCaptureTask = nil
         stopHighFrequencyMonitor()
         visibility.reset()
+        hoveredTargetId = nil
+        hideTooltip()
         panelState.envelope = nil
         panel?.orderOut(nil)
     }
@@ -274,11 +276,11 @@ final class SelectionPopupController {
             state: state,
             popupState: panelState,
             maxVisibleTargets: Self.maxVisibleTargets,
-            onTapTarget: { [weak self] target, wantsCompose in
-                self?.handleTargetTap(target, wantsCompose: wantsCompose)
+            onTapTarget: { [weak self] target in
+                self?.handleTargetTap(target)
             },
-            onComposeDefault: { [weak self] in
-                self?.handleCompose(target: nil)
+            onHoverTarget: { [weak self] target, index, hovering in
+                self?.handleTargetHover(target, index: index, hovering: hovering)
             }
         )
         let created = SelectionPopupPanel(rootView: rootView)
@@ -286,27 +288,66 @@ final class SelectionPopupController {
         return created
     }
 
-    private func handleTargetTap(_ target: ChatTarget, wantsCompose: Bool) {
+    private func handleTargetTap(_ target: ChatTarget) {
         guard let envelope = panelState.envelope else {
             dismiss()
             return
         }
-        if wantsCompose {
-            handleCompose(target: target)
-            return
-        }
-        // 默认一键直发并直接打开对应独立窗口查看回复
         dismiss()
-        onDirectSend(envelope, target)
+        onSelectTarget(envelope, target)
     }
 
-    private func handleCompose(target: ChatTarget?) {
-        guard let envelope = panelState.envelope else {
-            dismiss()
+    private func handleTargetHover(_ target: ChatTarget, index: Int, hovering: Bool) {
+        guard let panel, panel.isVisible else {
+            hoveredTargetId = nil
+            hideTooltip()
             return
         }
-        dismiss()
-        onCompose(envelope, target)
+        if hovering {
+            hoveredTargetId = target.id
+            showTooltip(for: target, at: index, panel: panel)
+        } else if hoveredTargetId == target.id {
+            hoveredTargetId = nil
+            hideTooltip()
+        }
+    }
+
+    private func showTooltip(for target: ChatTarget, at index: Int, panel: SelectionPopupPanel) {
+        tooltipState.title = target.name
+        let tip = ensureTooltipPanel()
+        tip.hostingView.invalidateIntrinsicContentSize()
+        tip.hostingView.layoutSubtreeIfNeeded()
+        let fittingSize = tip.hostingView.fittingSize
+        guard fittingSize.width > 0, fittingSize.height > 0 else { return }
+
+        let anchorCenterX = panel.frame.minX
+            + SelectionPopupView.outerPadding
+            + SelectionPopupView.capsulePadding
+            + CGFloat(index) * (SelectionPopupView.avatarButtonSize + DS.Spacing.xxs)
+            + SelectionPopupView.avatarButtonSize / 2
+        let screen = NSScreen.screens.first { $0.frame.intersects(panel.frame) } ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        // 主浮条与名称气泡各自外圈已有 DS.Spacing.xs 投影留白，重叠一层留白使视觉间距恰好为 DS.Spacing.xs
+        let frame = SelectionPopupLayout.tooltipFrame(
+            anchorCenterX: anchorCenterX,
+            panelFrame: panel.frame,
+            tooltipSize: fittingSize,
+            visibleScreen: visibleFrame,
+            overlap: SelectionPopupView.outerPadding
+        )
+        tip.setFrame(frame, display: true)
+        tip.orderFrontRegardless()
+    }
+
+    private func hideTooltip() {
+        tooltipPanel?.orderOut(nil)
+    }
+
+    private func ensureTooltipPanel() -> SelectionTooltipPanel {
+        if let existing = tooltipPanel { return existing }
+        let created = SelectionTooltipPanel(rootView: SelectionTooltipView(tooltipState: tooltipState))
+        tooltipPanel = created
+        return created
     }
 }
 
@@ -316,6 +357,12 @@ final class SelectionPopupController {
 @Observable
 private final class SelectionPopupState {
     var envelope: ContextEnvelope?
+}
+
+@MainActor
+@Observable
+private final class SelectionTooltipState {
+    var title: String = ""
 }
 
 private final class SelectionPopupPanel: NSPanel {
@@ -344,24 +391,73 @@ private final class SelectionPopupPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// 划词浮条内容：Liquid Glass 紧凑胶囊，横向排列 Bot / 群聊头像（点击直发、⌥ 点击或右键补充指令）+ 尾端补充指令入口
+/// 悬停 Bot 名称气泡窗口（不响应鼠标事件，跟随目标头像定位，避免主浮条尺寸跳动）
+private final class SelectionTooltipPanel: NSPanel {
+    let hostingView: NSHostingView<SelectionTooltipView>
+
+    init(rootView: SelectionTooltipView) {
+        self.hostingView = NSHostingView(rootView: rootView)
+        super.init(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        isFloatingPanel = true
+        level = .floating
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        hidesOnDeactivate = false
+        isMovable = false
+        ignoresMouseEvents = true
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        contentView = hostingView
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// 悬停 Bot 名称的 Liquid Glass 轻气泡
+private struct SelectionTooltipView: View {
+    let tooltipState: SelectionTooltipState
+    /// 名称气泡最大宽度，避免极长名称横向过宽
+    private static let maxLabelWidth: CGFloat = DS.Control.inlinePillMaxWidth
+
+    var body: some View {
+        Text(tooltipState.title)
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: Self.maxLabelWidth)
+            .fixedSize(horizontal: true, vertical: true)
+            .padding(.horizontal, DS.Spacing.md)
+            .padding(.vertical, DS.Spacing.xs)
+            .glassEffect(.regular, in: .capsule)
+            // 留出少量外边距避免 Liquid Glass 边缘投影被无边框窗口裁切
+            .padding(SelectionPopupView.outerPadding)
+    }
+}
+
+/// 划词浮条内容：Liquid Glass 紧凑胶囊，横向排列 Bot / 群聊头像（悬停显示名称，点击默认进入编辑）
 private struct SelectionPopupView: View {
     @Bindable var state: AppState
     let popupState: SelectionPopupState
     let maxVisibleTargets: Int
-    let onTapTarget: (ChatTarget, _ wantsCompose: Bool) -> Void
-    let onComposeDefault: () -> Void
+    let onTapTarget: (ChatTarget) -> Void
+    let onHoverTarget: (ChatTarget, Int, Bool) -> Void
 
     /// 头像按钮直径（紧凑点击热区与圆形悬停高亮）
-    private static let avatarButtonSize: CGFloat = DS.Avatar.md
+    static let avatarButtonSize: CGFloat = DS.Avatar.md
     /// 头像尺寸
     private static let avatarSize: CGFloat = DS.Avatar.sm
     /// 胶囊内边距（与头像按钮圆严格同心：12pt 半径 + 4pt 内边距 = 16pt 胶囊端圆半径）
-    private static let capsulePadding: CGFloat = DS.Spacing.xs
+    static let capsulePadding: CGFloat = DS.Spacing.xs
+    /// 窗口外缘给 Liquid Glass 投影预留的透明留白
+    static let outerPadding: CGFloat = DS.Spacing.xs
     /// 紧凑胶囊高度（头像按钮直径 + 上下内边距）
     private static let capsuleHeight: CGFloat = avatarButtonSize + capsulePadding * 2
-    /// 尾部竖向分割线高度
-    private static let dividerHeight: CGFloat = DS.Spacing.xl
 
     private var visibleTargets: [ChatTarget] {
         Array(state.railTargets.prefix(maxVisibleTargets))
@@ -369,37 +465,20 @@ private struct SelectionPopupView: View {
 
     var body: some View {
         HStack(spacing: DS.Spacing.xxs) {
-            ForEach(visibleTargets) { target in
-                targetButton(target)
+            ForEach(Array(visibleTargets.enumerated()), id: \.element.id) { index, target in
+                targetButton(target, index: index)
             }
-
-            Rectangle()
-                .fill(.separator)
-                .frame(width: DS.Stroke.thin, height: Self.dividerHeight)
-                .padding(.horizontal, DS.Spacing.xxs)
-
-            Button(action: onComposeDefault) {
-                Image(systemName: "square.and.pencil")
-                    .font(.subheadline.weight(.medium))
-                    .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .hoverIconButton()
-            .help(L("补充指令后发送", "Add instruction before sending"))
-            .accessibilityLabel(L("补充指令后发送", "Add instruction before sending"))
         }
         .padding(.horizontal, Self.capsulePadding)
         .frame(height: Self.capsuleHeight)
         .glassEffect(.regular, in: .capsule)
         // 留出少量外边距避免 Liquid Glass 边缘投影被无边框窗口裁切
-        .padding(DS.Spacing.xs)
+        .padding(Self.outerPadding)
     }
 
-    private func targetButton(_ target: ChatTarget) -> some View {
+    private func targetButton(_ target: ChatTarget, index: Int) -> some View {
         Button {
-            let optionHeld = NSEvent.modifierFlags.contains(.option)
-            onTapTarget(target, optionHeld)
+            onTapTarget(target)
         } label: {
             Group {
                 switch target {
@@ -418,15 +497,9 @@ private struct SelectionPopupView: View {
         }
         .buttonStyle(.plain)
         .hoverRow(in: Circle())
-        .help(L("发给 \(target.name)（⌥ 点击补充指令）", "Send to \(target.name) (⌥ Click to add instruction)"))
-        .accessibilityLabel(L("发给 \(target.name)", "Send to \(target.name)"))
-        .contextMenu {
-            Button(L("直接发送给 \(target.name)", "Send Directly to \(target.name)"), systemImage: "paperplane") {
-                onTapTarget(target, false)
-            }
-            Button(L("补充指令后发送", "Add Instruction First"), systemImage: "square.and.pencil") {
-                onTapTarget(target, true)
-            }
+        .onHover { hovering in
+            onHoverTarget(target, index, hovering)
         }
+        .accessibilityLabel(L("发送到 \(target.name)", "Compose for \(target.name)"))
     }
 }

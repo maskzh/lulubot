@@ -103,13 +103,32 @@ public enum SelectionPopupLayout {
         let y = min(max(rawY, minY), maxY)
         return CGRect(x: x.rounded(), y: y.rounded(), width: panelSize.width, height: panelSize.height)
     }
+
+    /// 悬停 Bot 名称气泡定位：水平对齐悬停按钮中心，优先放在主浮条上方，顶边放不下时翻到下方
+    public static func tooltipFrame(
+        anchorCenterX: CGFloat,
+        panelFrame: CGRect,
+        tooltipSize: CGSize,
+        visibleScreen: CGRect,
+        overlap: CGFloat = 0
+    ) -> CGRect {
+        let minX = visibleScreen.minX + screenEdgeMargin
+        let maxX = max(minX, visibleScreen.maxX - screenEdgeMargin - tooltipSize.width)
+        let x = min(max(anchorCenterX - tooltipSize.width / 2, minX), maxX)
+
+        let preferredAboveY = panelFrame.maxY - overlap
+        let fallbackBelowY = panelFrame.minY - tooltipSize.height + overlap
+        let minY = visibleScreen.minY + screenEdgeMargin
+        let maxY = max(minY, visibleScreen.maxY - screenEdgeMargin - tooltipSize.height)
+
+        let rawY = preferredAboveY <= maxY ? preferredAboveY : fallbackBelowY
+        let y = min(max(rawY, minY), maxY)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: tooltipSize.width, height: tooltipSize.height)
+    }
 }
 
-/// 划词浮条采集黑名单与直发策略（参考 Easydict：排除访达文件选择、手机投屏与截图辅助浮层，避免误弹或破坏截图剪贴板）
+/// 划词浮条采集黑名单（参考 Easydict：排除访达文件选择、手机投屏与截图辅助浮层，避免误弹或破坏截图剪贴板）
 public enum SelectionCapturePolicy {
-    /// 划词一键直发直接内联进 prompt 的最大字符数（超出截断并由 context.json 携带完整全文）
-    public static let maxInlineDirectPromptLength = 2000
-
     /// 不应触发划词浮条的应用 Bundle ID 集合
     public static let ignoredBundleIdentifiers: Set<String> = [
         "com.apple.finder",
@@ -122,12 +141,5 @@ public enum SelectionCapturePolicy {
     public static func shouldIgnoreBundle(_ bundleIdentifier: String?) -> Bool {
         guard let bundleIdentifier, !bundleIdentifier.isEmpty else { return false }
         return ignoredBundleIdentifiers.contains(bundleIdentifier)
-    }
-
-    /// 划词一键直发 prompt：直接投递选中的原文，不包裹通用分析指令，避免覆盖翻译/专用 Bot 的自身角色
-    public static func directDispatchPrompt(for selectedText: String) -> String {
-        let trimmed = selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count > maxInlineDirectPromptLength else { return trimmed }
-        return String(trimmed.prefix(maxInlineDirectPromptLength)) + "…"
     }
 }

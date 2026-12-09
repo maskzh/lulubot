@@ -96,15 +96,43 @@ struct SelectionTriggerEvaluatorTests {
         #expect(SelectionCapturePolicy.shouldIgnoreBundle(nil) == false)
     }
 
-    @Test("划词一键直发直接把选中原文作为 prompt，不包裹通用分析指令，超长时按上限截断")
-    func directDispatchPromptUsesSelectedTextDirectly() {
-        let short = "  我這個老古董看不懂。這裡有年輕潮人嗎？\n"
-        #expect(SelectionCapturePolicy.directDispatchPrompt(for: short) == "我這個老古董看不懂。這裡有年輕潮人嗎？")
+    @Test("悬停名称气泡优先位于主浮条上方并居中对齐目标，靠近顶边或边缘时自动翻转与钳制")
+    func tooltipFrameAlignsAndClamps() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let tipSize = CGSize(width: 100, height: 30)
 
-        let long = String(repeating: "a", count: SelectionCapturePolicy.maxInlineDirectPromptLength + 50)
-        let prompt = SelectionCapturePolicy.directDispatchPrompt(for: long)
-        #expect(prompt.count == SelectionCapturePolicy.maxInlineDirectPromptLength + 1)
-        #expect(prompt.hasSuffix("…"))
+        // 常规位置：放在主浮条正上方并按 anchorCenterX 居中
+        let panelMid = CGRect(x: 600, y: 400, width: 160, height: 40)
+        let above = SelectionPopupLayout.tooltipFrame(
+            anchorCenterX: 650,
+            panelFrame: panelMid,
+            tooltipSize: tipSize,
+            visibleScreen: screen,
+            overlap: 4
+        )
+        #expect(above.minX == 600)
+        #expect(above.minY == 436)
+
+        // 贴近顶边：翻转到主浮条下方
+        let panelTop = CGRect(x: 600, y: 850, width: 160, height: 40)
+        let below = SelectionPopupLayout.tooltipFrame(
+            anchorCenterX: 650,
+            panelFrame: panelTop,
+            tooltipSize: tipSize,
+            visibleScreen: screen,
+            overlap: 4
+        )
+        #expect(below.maxY == 854)
+
+        // 贴近左边缘：水平钳制到安全边距
+        let panelLeft = CGRect(x: 8, y: 400, width: 80, height: 40)
+        let clampedLeft = SelectionPopupLayout.tooltipFrame(
+            anchorCenterX: 20,
+            panelFrame: panelLeft,
+            tooltipSize: tipSize,
+            visibleScreen: screen
+        )
+        #expect(clampedLeft.minX == SelectionPopupLayout.screenEdgeMargin)
     }
 
     @Test("仅选区与引用标签返回可预览原文，工具/技能/文件标签不弹文本浮层")

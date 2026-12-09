@@ -733,19 +733,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupSelectionPopup() {
         selectionPopupController = SelectionPopupController(
             state: appState,
-            onDirectSend: { [weak self] envelope, target in
-                guard let self else { return }
-                self.appState.dispatchSelectionDirectly(envelope, to: target)
-                self.openWindow(for: target.id)
-            },
-            onCompose: { [weak self] envelope, target in
+            onSelectTarget: { [weak self] envelope, target in
                 guard let self else { return }
                 self.appState.prepareSelectionForCompose(envelope, target: target)
-                if let target {
-                    self.openWindow(for: target.id)
-                } else {
-                    self.presentChatPanel(captureContext: false, activateKeyboard: true)
-                }
+                self.openWindow(for: target.id)
             }
         )
         observeSelectionPopup()

@@ -161,28 +161,11 @@ extension AppState {
         )
     }
 
-    /// 划词浮条一键直发：把选中原文直接作为 prompt 投递（完整上下文仍附在 context.json），不覆盖该会话输入框里已有草稿
-    func dispatchSelectionDirectly(_ captured: ContextEnvelope, to target: ChatTarget) {
-        guard let text = captured.selectedText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
-        let directPrompt = SelectionCapturePolicy.directDispatchPrompt(for: text)
-        let token = makeSelectionToken(from: captured, text: text)
-        let segments: [MessageSegment] = [.token(token)]
-        switch target {
-        case .bot(let bot):
-            send(.dispatchUserMessage(bot, prompt: directPrompt, displayPrompt: "", segments: segments, context: captured))
-        case .group(let group):
-            send(.postGroupMessage(groupId: group.id, prompt: directPrompt, segments: segments, context: captured))
-        }
-    }
-
-    /// 划词浮条「补充指令」：切到目标会话并把选区胶囊填入输入框，聚焦等待用户输入补充说明
-    func prepareSelectionForCompose(_ captured: ContextEnvelope, target: ChatTarget?) {
-        if let target {
-            focusConversation(for: target.id)
-        }
-        let targetId = target?.id ?? selectedTarget?.id
-        applyCapturedSelection(captured, for: targetId)
-        bumpFocus(for: targetId)
+    /// 划词浮条选定目标：切到目标会话并把选区胶囊填入输入框，聚焦等待用户编辑发送
+    func prepareSelectionForCompose(_ captured: ContextEnvelope, target: ChatTarget) {
+        focusConversation(for: target.id)
+        applyCapturedSelection(captured, for: target.id)
+        bumpFocus(for: target.id)
     }
 
     private func makeSelectionToken(from captured: ContextEnvelope, text: String) -> InlineToken {
