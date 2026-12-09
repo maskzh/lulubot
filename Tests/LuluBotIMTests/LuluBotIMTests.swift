@@ -718,6 +718,7 @@ struct LuluBotIMTests {
             imSource: firstMsg.messageSource(),
             context: firstPayload.context
         )
+        _ = try store.updateTask(id: task.id) { $0.status = .running }
 
         // 2. 进行中补充：纯文件
         let followUpMsg = IMIncomingMessage(
@@ -733,14 +734,14 @@ struct LuluBotIMTests {
             ]
         )
         let followUpPayload = followUpMsg.buildInboxPayload()
-        let (_, followUp) = try store.appendFollowUp(
+        let (_, followUp) = try #require(try store.appendFollowUp(
             toTask: task.id,
             for: bot,
             prompt: followUpPayload.effectivePrompt,
             displayPrompt: followUpPayload.displayPrompt,
             segments: followUpPayload.segments,
             context: followUpPayload.context
-        )
+        ))
 
         // 删除原始临时文件，验证归档后的路径仍完整可达
         try fm.removeItem(at: tempImage)

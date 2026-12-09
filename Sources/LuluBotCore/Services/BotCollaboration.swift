@@ -322,6 +322,13 @@ public struct BotCollaboration: Sendable {
             return "已作为新发言发到群聊「\(name)」。"
         }
         if task.reply != nil {
+            // 单聊用户任务在 reply 之前已收到过补充：Agent 晚一步消费到该补充后再次 reply，作为补充回复追加
+            if task.groupId == nil, task.fromBotId == nil, !task.followUps.isEmpty {
+                guard !body.isEmpty else { return Self.alreadyRepliedMessage }
+                guard try store.appendPost(toTask: taskId, text: body) else { return Self.alreadyRepliedMessage }
+                store.notifyChanged()
+                return "补充回复已送达用户。"
+            }
             // 其他 Bot 的请求已回复过：再次回复是更正 / 补充，同样转交给发起方，由它消化后再回复用户
             guard let requester, !body.isEmpty else { return Self.alreadyRepliedMessage }
             try await forwardSupplement(body, to: requester)

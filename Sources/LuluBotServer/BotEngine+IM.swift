@@ -72,6 +72,8 @@ extension BotEngine {
         let source = message.messageSource(showInDesktopTranscript: policy.showInDesktopTranscript)
 
         do {
+            reloadTasksFromStore()
+            completeRepliedTasks()
             // 同一个 IM 会话上一轮还在进行中时，合并为该任务的补充
             let running = tasks.first {
                 $0.botId == bot.id
@@ -81,15 +83,15 @@ extension BotEngine {
                     && $0.imSource?.channelId == source.channelId
                     && $0.imSource?.chatId == source.chatId
             }
-            if let running {
-                let (updated, followUp) = try store.appendFollowUp(
-                    toTask: running.id,
-                    for: bot,
-                    prompt: payload.effectivePrompt,
-                    displayPrompt: payload.displayPrompt,
-                    segments: payload.segments,
-                    context: payload.context
-                )
+            if let running,
+               let (updated, followUp) = try store.appendFollowUp(
+                   toTask: running.id,
+                   for: bot,
+                   prompt: payload.effectivePrompt,
+                   displayPrompt: payload.displayPrompt,
+                   segments: payload.segments,
+                   context: payload.context
+               ) {
                 reloadTasksFromStore()
                 deliverFollowUp(followUp, of: updated, to: bot)
             } else {

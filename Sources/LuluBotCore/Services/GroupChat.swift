@@ -108,7 +108,9 @@ public struct GroupChat: Sendable {
                 .first { $0.hasPayload } ?? ContextEnvelope()
             let prompt = Self.prompt(group: group, recipient: bot, unseen: unseen, bots: bots, isFollowUp: running != nil)
             if let running {
-                let (updated, followUp) = try store.appendFollowUp(toTask: running.id, for: bot, prompt: prompt, context: context)
+                guard let (updated, followUp) = try store.appendFollowUp(toTask: running.id, for: bot, prompt: prompt, context: context) else {
+                    continue
+                }
                 deliveries.append(.followUp(followUp, of: updated, bot))
             } else {
                 let task = try store.writeInboxBundle(for: bot, prompt: prompt, groupId: groupId, context: context)

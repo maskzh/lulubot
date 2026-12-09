@@ -94,7 +94,10 @@ public struct BotDispatcher: Sendable {
         } else {
             baseline = await runtime.queryStatus(for: bot).turn ?? 0
         }
-        try store.updateTask(id: taskId) { $0.awaitTurnAfter = baseline }
+        try store.updateTask(id: taskId) {
+            guard $0.status.isPending, $0.reply == nil else { return }
+            $0.awaitTurnAfter = baseline
+        }
         try markConversationStartedIfNeeded(for: bot)
     }
 

@@ -485,21 +485,17 @@ private struct ChatTranscriptBody: View {
                                 hoverTracker: hoverTracker,
                                 highlightTracker: highlightTracker,
                                 onToggleProcess: { replyId in
-                                    withAnimation(DS.Motion.quick) {
-                                        if expandedProcessReplyIds.contains(replyId) {
-                                            expandedProcessReplyIds.remove(replyId)
-                                        } else {
-                                            expandedProcessReplyIds.insert(replyId)
-                                        }
+                                    if expandedProcessReplyIds.contains(replyId) {
+                                        expandedProcessReplyIds.remove(replyId)
+                                    } else {
+                                        expandedProcessReplyIds.insert(replyId)
                                     }
                                 },
                                 onToggleUserMessageExpanded: { rowId in
-                                    withAnimation(DS.Motion.quick) {
-                                        if expandedUserMessageRowIds.contains(rowId) {
-                                            expandedUserMessageRowIds.remove(rowId)
-                                        } else {
-                                            expandedUserMessageRowIds.insert(rowId)
-                                        }
+                                    if expandedUserMessageRowIds.contains(rowId) {
+                                        expandedUserMessageRowIds.remove(rowId)
+                                    } else {
+                                        expandedUserMessageRowIds.insert(rowId)
                                     }
                                 },
                                 onRetryTask: { state.retryTask($0) },

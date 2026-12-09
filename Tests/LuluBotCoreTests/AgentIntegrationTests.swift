@@ -1117,13 +1117,14 @@ struct AgentIntegrationTests {
 
         try "3".write(to: root.appendingPathComponent("turn"), atomically: true, encoding: .utf8)
         let task = try store.writeInboxBundle(for: bot, prompt: "写个脚本", context: ContextEnvelope())
+        _ = try store.updateTask(id: task.id) { $0.status = .running }
         try await dispatcher.deliver(task: task, to: bot)
         #expect(store.loadTasks().first { $0.id == task.id }?.awaitTurnAfter == 3)
 
         try "4".write(to: root.appendingPathComponent("turn"), atomically: true, encoding: .utf8)
         var context = ContextEnvelope()
         context.selectedText = "参考这段"
-        let (updated, followUp) = try store.appendFollowUp(toTask: task.id, for: bot, prompt: "改用 Python", context: context)
+        let (updated, followUp) = try #require(try store.appendFollowUp(toTask: task.id, for: bot, prompt: "改用 Python", context: context))
         try await dispatcher.deliverFollowUp(followUp, of: updated, to: bot)
 
         let tasks = store.loadTasks().filter { $0.botId == bot.id }
@@ -1482,6 +1483,117 @@ struct AgentIntegrationTests {
         #expect(saved.avatar?.hasPrefix(store.avatarsDirURL.path) == true)
         #expect(FileManager.default.fileExists(atPath: saved.avatar ?? ""))
         #expect(saved.summary == "润色中文稿件")
+    }
+
+    @Test("appendFollowUp 对已回复（即使仍为 running）与已完成任务返回 nil，且不写 followUps、不残留 inbox 目录")
+    func appendFollowUpRejectsRepliedAndCompletedWithoutLeakingInbox() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [plain])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "Coder", summary: nil, agentId: "plain", instructions: nil)
+        let inboxRoot = URL(fileURLWithPath: bot.workspacePath, isDirectory: true).appendingPathComponent("inbox", isDirectory: true)
+
+        let task = try store.writeInboxBundle(for: bot, prompt: "初始问题", context: ContextEnvelope())
+        _ = try store.updateTask(id: task.id) { $0.status = .running }
+        let beforeInboxEntries = Set((try? FileManager.default.contentsOfDirectory(atPath: inboxRoot.path)) ?? [])
+
+        // 已 setReply 但状态仍为 running（尚未被 BotEngine 收口）
+        #expect(try store.setReply(toTask: task.id, text: "已回复"))
+        let repliedAttempt = try store.appendFollowUp(toTask: task.id, for: bot, prompt: "迟到补充 1", context: ContextEnvelope())
+        #expect(repliedAttempt == nil)
+        #expect(store.loadTasks().first { $0.id == task.id }?.followUps.isEmpty == true)
+        let afterRepliedInboxEntries = Set((try? FileManager.default.contentsOfDirectory(atPath: inboxRoot.path)) ?? [])
+        #expect(afterRepliedInboxEntries == beforeInboxEntries)
+
+        // 已 completed 的任务同样拒绝
+        _ = try store.updateTask(id: task.id) { $0.status = .completed }
+        let completedAttempt = try store.appendFollowUp(toTask: task.id, for: bot, prompt: "迟到补充 2", context: ContextEnvelope())
+        #expect(completedAttempt == nil)
+        #expect(store.loadTasks().first { $0.id == task.id }?.followUps.isEmpty == true)
+        let afterCompletedInboxEntries = Set((try? FileManager.default.contentsOfDirectory(atPath: inboxRoot.path)) ?? [])
+        #expect(afterCompletedInboxEntries == beforeInboxEntries)
+    }
+
+    @Test("单聊迟到补充兜底：已有 followUp 且已 reply 后允许 post 与 reply 追加到原任务，不生成 Proactive；无 followUp 仍严格拒绝")
+    func lateFollowUpFallbackAllowsPostAndReplyAndPreservesRejectionWithoutFollowUp() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let plain = ExternalAgent(id: "plain", name: "Plain", command: ["/usr/bin/true"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [plain])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "Coder", summary: nil, agentId: "plain", instructions: nil)
+        let tools = BotCollaboration(dispatcher: dispatcher, caller: bot)
+
+        // 场景 1：任务先 appendFollowUp，再 reply 完成，随后 Agent 消费到迟到补充并调用 post 与 reply
+        let task = try store.writeInboxBundle(for: bot, prompt: "写个脚本", context: ContextEnvelope())
+        _ = try store.updateTask(id: task.id) { $0.status = .running }
+        let (_, followUp) = try #require(try store.appendFollowUp(toTask: task.id, for: bot, prompt: "顺便加个单测", context: ContextEnvelope()))
+        let firstReplyResult = try await tools.reply(taskId: task.id, text: "脚本已写好")
+        #expect(firstReplyResult == "已送达用户，任务已完成。不需要再次调用 reply。")
+        // BotStore 使用秒级 ISO8601 持久化时间，将前期时间戳前移数秒以模拟真实时序
+        let earlier = Date().addingTimeInterval(-30)
+        var backdated = DispatchTask(
+            id: task.id,
+            botId: bot.id,
+            botName: bot.name,
+            prompt: task.prompt,
+            inboxDirPath: task.inboxDirPath,
+            createdAt: earlier,
+            completedAt: earlier.addingTimeInterval(10),
+            status: .completed,
+            reply: TaskReply(text: "脚本已写好", createdAt: earlier.addingTimeInterval(10))
+        )
+        backdated.followUps = [
+            TaskFollowUp(id: followUp.id, prompt: followUp.prompt, inboxDirPath: followUp.inboxDirPath, createdAt: earlier.addingTimeInterval(5))
+        ]
+        try store.upsertTask(backdated)
+
+        let latePostResult = try await tools.post(taskId: task.id, text: "收到补充，正在补单测")
+        #expect(latePostResult == "已显示给用户。最终 reply 中不要重复已说过的内容。")
+
+        let lateReplyResult = try await tools.reply(taskId: task.id, text: "单测已补齐")
+        #expect(lateReplyResult == "补充回复已送达用户。")
+
+        let allTasks = store.loadTasks().filter { $0.botId == bot.id }
+        #expect(allTasks.count == 1)
+        #expect(allTasks.allSatisfy { !$0.isProactive })
+        let saved = try #require(allTasks.first { $0.id == task.id })
+        #expect(saved.reply?.text == "脚本已写好")
+        #expect(saved.postReplies.map(\.text) == ["收到补充，正在补单测", "单测已补齐"])
+
+        // 核对时间线顺序：user -> followUp -> first reply -> late post -> late reply，且不带 Proactive 标记
+        let entries = TranscriptEntry.timeline(for: [saved])
+        #expect(entries.map(\.id) == [
+            "u-\(saved.id)",
+            "f-\(followUp.id)",
+            "r-\(saved.id)",
+            "p-\(saved.id)-0",
+            "p-\(saved.id)-1"
+        ])
+        #expect(entries.allSatisfy { !$0.task.isProactive })
+
+        // 场景 2：无 followUps 的已完成任务保持原行为：拒绝 post、拦截重复 reply
+        let plainTask = try store.writeInboxBundle(for: bot, prompt: "你好", context: ContextEnvelope())
+        _ = try store.updateTask(id: plainTask.id) { $0.status = .running }
+        _ = try await tools.reply(taskId: plainTask.id, text: "你好！")
+        _ = try store.updateTask(id: plainTask.id) {
+            $0.status = .completed
+            $0.completedAt = Date()
+        }
+
+        await #expect(throws: BotCollaboration.Failure.self) {
+            _ = try await tools.post(taskId: plainTask.id, text: "多余的过程说明")
+        }
+        let duplicateReply = try await tools.reply(taskId: plainTask.id, text: "重复回复")
+        #expect(duplicateReply == BotCollaboration.alreadyRepliedMessage)
+        let savedPlain = try #require(store.loadTasks().first { $0.id == plainTask.id })
+        #expect(savedPlain.postReplies.isEmpty)
     }
 }
 

@@ -132,17 +132,19 @@ extension BotEngine {
         context: ContextEnvelope
     ) throws {
         markConversationReadToLatest(bot.id)
+        reloadTasksFromStore()
+        completeRepliedTasks()
         // 不并入 IM 渠道发起的任务，避免回复错发
         let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil && $0.imSource == nil && $0.groupId == nil && $0.reply == nil }
-        if let running {
-            let (updated, followUp) = try store.appendFollowUp(
-                toTask: running.id,
-                for: bot,
-                prompt: prompt,
-                displayPrompt: displayPrompt,
-                segments: segments,
-                context: context
-            )
+        if let running,
+           let (updated, followUp) = try store.appendFollowUp(
+               toTask: running.id,
+               for: bot,
+               prompt: prompt,
+               displayPrompt: displayPrompt,
+               segments: segments,
+               context: context
+           ) {
             reloadTasksFromStore()
             deliverFollowUp(followUp, of: updated, to: bot)
         } else {

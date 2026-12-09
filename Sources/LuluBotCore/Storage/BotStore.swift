@@ -450,7 +450,7 @@ public final class BotStore: @unchecked Sendable {
         return task
     }
 
-    /// 给进行中的任务追加一条用户补充（自带上下文单独归档到 inbox/<补充 id>）
+    /// 给进行中的任务追加一条用户补充（自带上下文单独归档到 inbox/<补充 id>）；任务已回复或不再进行中时返回 nil 且不落盘
     public func appendFollowUp(
         toTask taskId: String,
         for bot: Bot,
@@ -458,20 +458,38 @@ public final class BotStore: @unchecked Sendable {
         displayPrompt: String? = nil,
         segments: [MessageSegment]? = nil,
         context: ContextEnvelope
-    ) throws -> (DispatchTask, TaskFollowUp) {
-        let followUpId = DispatchTask.makeTaskId()
-        let (inboxDir, persistedSegments) = try writeInbox(id: followUpId, baseDir: bot.workspacePath, prompt: prompt, segments: segments, context: context)
-        let followUp = TaskFollowUp(
-            id: followUpId,
-            prompt: prompt,
-            displayPrompt: displayPrompt,
-            segments: persistedSegments,
-            inboxDirPath: inboxDir.path
-        )
-        guard let task = try updateTask(id: taskId, { $0.followUps.append(followUp) }) else {
-            throw CocoaError(.fileNoSuchFile)
+    ) throws -> (DispatchTask, TaskFollowUp)? {
+        try withLock {
+            var tasks = loadTasks()
+            guard let idx = tasks.firstIndex(where: { $0.id == taskId }),
+                  tasks[idx].status == .running,
+                  tasks[idx].reply == nil else {
+                return nil
+            }
+            let followUpId = DispatchTask.makeTaskId()
+            let (inboxDir, persistedSegments) = try writeInbox(
+                id: followUpId,
+                baseDir: bot.workspacePath,
+                prompt: prompt,
+                segments: segments,
+                context: context
+            )
+            let followUp = TaskFollowUp(
+                id: followUpId,
+                prompt: prompt,
+                displayPrompt: displayPrompt,
+                segments: persistedSegments,
+                inboxDirPath: inboxDir.path
+            )
+            tasks[idx].followUps.append(followUp)
+            do {
+                try writeJSON(Self.pruned(tasks), to: tasksFileURL)
+            } catch {
+                try? fileManager.removeItem(at: inboxDir)
+                throw error
+            }
+            return (tasks[idx], followUp)
         }
-        return (task, followUp)
     }
 
     /// 写入任务的回复（MCP 进程调用；与 App 的状态更新共用跨进程锁，互不覆盖）。已有回复时不覆盖，返回 false
@@ -492,11 +510,13 @@ public final class BotStore: @unchecked Sendable {
         return didSet
     }
 
-    /// 追加一条带 task_id 的 post 过程说明（任务已回复或已结束时不追加，返回 false）
+    /// 追加一条带 task_id 的 post 过程说明；单聊用户任务已有补充且已回复时也允许追加（迟到补充兜底），其余已回复或已结束任务返回 false
     public func appendPost(toTask taskId: String, text: String) throws -> Bool {
         var didAppend = false
         try updateTask(id: taskId) { task in
-            guard task.reply == nil, task.status.isPending else { return }
+            let canAppendNormal = task.reply == nil && task.status.isPending
+            let canAppendLateFollowUp = task.groupId == nil && task.fromBotId == nil && task.reply != nil && !task.followUps.isEmpty
+            guard canAppendNormal || canAppendLateFollowUp else { return }
             task.postReplies.append(TaskReply(text: text))
             didAppend = true
         }

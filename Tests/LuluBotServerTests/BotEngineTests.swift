@@ -68,6 +68,33 @@ struct BotEngineTests {
         #expect(engine.botStatuses[bot.id]?.state == .working)
     }
 
+    @Test("竞态窗口：store.setReply 落盘后、未触发 storeDidChange 前派发新消息，旧任务收口完成且新消息独立建任务")
+    func dispatchUserMessageAfterUnobservedReplyCompletesOldAndCreatesNewTask() throws {
+        let (engine, root) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
+        engine.storeDidChange()
+
+        try engine.dispatchUserMessage(to: bot, prompt: "第一条", displayPrompt: "第一条", segments: nil, context: ContextEnvelope())
+        let firstTask = try #require(engine.tasks.first { $0.botId == bot.id })
+        #expect(firstTask.status == .running)
+
+        // 模拟 MCP 进程直接落盘 reply，尚未触发 engine.storeDidChange()
+        #expect(try engine.store.setReply(toTask: firstTask.id, text: "第一条已回复"))
+        #expect(engine.tasks.first { $0.id == firstTask.id }?.reply == nil)
+
+        try engine.dispatchUserMessage(to: bot, prompt: "第二条", displayPrompt: "第二条", segments: nil, context: ContextEnvelope())
+
+        let userTasks = engine.tasks.filter { $0.botId == bot.id }
+        #expect(userTasks.count == 2)
+        let updatedFirst = try #require(userTasks.first { $0.id == firstTask.id })
+        let secondTask = try #require(userTasks.first { $0.id != firstTask.id })
+        #expect(updatedFirst.status == .completed)
+        #expect(updatedFirst.followUps.isEmpty)
+        #expect(secondTask.prompt == "第二条")
+        #expect(secondTask.followUps.isEmpty)
+    }
+
     @Test("手动执行目标 Bot 已不存在的定时任务：只推送提示，不改动任务")
     func runScheduleForMissingBotToasts() throws {
         let (engine, root) = try makeEngine()

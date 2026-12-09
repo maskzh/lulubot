@@ -246,7 +246,7 @@ public struct TaskProcessDisclosure: View {
                         .font(.caption2.weight(.semibold))
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .animation(DS.Motion.quick, value: isExpanded)
-                        .frame(width: Self.chevronWidth)
+                        .frame(width: Self.chevronWidth, height: Self.chevronWidth)
                     Text(L(
                         "过程 · \(steps.count) 步 · 用时 \(Self.duration(finishedAt.timeIntervalSince(startedAt)))",
                         "Process · \(steps.count) steps · \(Self.duration(finishedAt.timeIntervalSince(startedAt)))"
@@ -283,6 +283,7 @@ public struct TaskProcessDisclosure: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private static func duration(_ seconds: TimeInterval) -> String {
