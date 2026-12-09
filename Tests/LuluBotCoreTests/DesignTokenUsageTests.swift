@@ -34,7 +34,6 @@ struct DesignTokenUsageTests {
         "Sources/LuluBot/LuluBotApp.swift",
         "Sources/LuluBot/UI/DesignSystem.swift",
         "Sources/LuluBot/UI/HotKeyRecorder.swift",
-        "Sources/LuluBot/UI/ImagePreviewPresenter.swift",
         "Sources/LuluBot/UI/SelectionPopupController.swift",
         "Sources/LuluBotDesign/InlineTokenDetailView.swift"
     ]

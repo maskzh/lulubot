@@ -6,7 +6,7 @@ import ImageIO
 
 /// 附件与内联标签的预览方式路由
 public enum MediaPreviewRoute: Equatable, Sendable {
-    /// 静态光栅图片：走进程内原生图片查看器（绕开系统 QuickLook 进程外 XPC 冷启动与退场闪屏）
+    /// 静态光栅图片：iOS 走进程内原生图片查看器（绕开系统 QuickLook 进程外 XPC 冷启动与退场闪屏），Mac 仍走系统 Quick Look
     case inProcessImage
     /// 非光栅图片文件（PDF / 视频 / 音频 / 文档 / 代码 / SVG / 动图 GIF 等）：走系统 QuickLook
     case systemQuickLook
@@ -37,7 +37,7 @@ public enum MediaPreviewRouter {
     }
 }
 
-/// 进程内图片预览的共享尺寸与缩放计算（Mac 面板窗口大小居中计算 + 双端缩放倍率钳制）
+/// iOS 进程内图片预览的缩放倍率
 public enum ImagePreviewGeometry {
     /// 缩放倍率下限
     public static let minZoomScale: CGFloat = 1.0
@@ -45,63 +45,10 @@ public enum ImagePreviewGeometry {
     public static let maxZoomScale: CGFloat = 4.0
     /// 双击放大的目标倍率
     public static let doubleTapZoomScale: CGFloat = 2.0
-    /// 单次键盘/按钮缩放步进系数
-    public static let zoomStepFactor: CGFloat = 1.25
-    /// Mac 预览面板默认最小宽度（pt）
-    public static let minPanelWidth: CGFloat = 420
-    /// Mac 预览面板默认最小高度（pt）
-    public static let minPanelHeight: CGFloat = 320
-    /// Mac 预览面板在图片尺寸未知时的默认宽度（pt）
-    public static let defaultPanelWidth: CGFloat = 640
-    /// Mac 预览面板在图片尺寸未知时的默认高度（pt）
-    public static let defaultPanelHeight: CGFloat = 480
-    /// Mac 预览面板相对可见屏幕的最大占比
-    public static let maxScreenCoverageRatio: CGFloat = 0.82
-    /// Mac 预览面板顶部工具栏预留高度（pt）
-    public static let macHeaderHeight: CGFloat = 44
-    /// Mac 预览面板内容区四周边距（pt）
-    public static let macContentPadding: CGFloat = 16
-
-    /// 钳制缩放倍率到合法区间
-    public static func clampedZoom(_ scale: CGFloat) -> CGFloat {
-        min(max(scale, minZoomScale), maxZoomScale)
-    }
-
-    /// 计算 Mac 预览面板在可见屏幕内的自适应居中矩形
-    public static func macPanelFrame(
-        imageSize: CGSize?,
-        visibleScreen: CGRect,
-        scaleFactor: CGFloat = 2.0
-    ) -> CGRect {
-        let maxW = max(minPanelWidth, (visibleScreen.width * maxScreenCoverageRatio).rounded(.down))
-        let maxH = max(minPanelHeight, (visibleScreen.height * maxScreenCoverageRatio).rounded(.down))
-        let availableImageW = max(1, maxW - macContentPadding * 2)
-        let availableImageH = max(1, maxH - macHeaderHeight - macContentPadding * 2)
-
-        let panelW: CGFloat
-        let panelH: CGFloat
-        if let imageSize, imageSize.width > 0, imageSize.height > 0 {
-            let divisor = max(1, scaleFactor)
-            let naturalW = imageSize.width / divisor
-            let naturalH = imageSize.height / divisor
-            let fitScale = min(1.0, min(availableImageW / naturalW, availableImageH / naturalH))
-            let fittedW = naturalW * fitScale
-            let fittedH = naturalH * fitScale
-            panelW = min(maxW, max(minPanelWidth, ceil(fittedW + macContentPadding * 2)))
-            panelH = min(maxH, max(minPanelHeight, ceil(fittedH + macHeaderHeight + macContentPadding * 2)))
-        } else {
-            panelW = min(maxW, max(minPanelWidth, defaultPanelWidth))
-            panelH = min(maxH, max(minPanelHeight, defaultPanelHeight))
-        }
-
-        let x = (visibleScreen.midX - panelW / 2).rounded()
-        let y = (visibleScreen.midY - panelH / 2).rounded()
-        return CGRect(x: x, y: y, width: panelW, height: panelH)
-    }
 }
 
 #if canImport(ImageIO) && canImport(CoreGraphics)
-/// 共享进程内图片解码与有界内存缓存（Mac 与 iOS 共用）：
+/// 进程内图片解码与有界内存缓存（iOS 图片预览与缩略图使用）：
 /// - 全部磁盘读取、像素解压缩与按屏降采样均在后台线程通过 ImageIO 完成，主线程零阻塞
 /// - 并发请求同一文件与尺寸时自动合流去重，避免重复解码
 /// - 按解码后 RGBA 像素字节计费，受总内存上限约束并响应系统内存压力回收

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import LuluBotClient
 @testable import LuluBotCore
+@testable import LuluBotKit
 
 @MainActor
 @Suite("共享输入草稿：引用、胶囊与附件")
@@ -165,5 +166,38 @@ struct ComposerDraftsTests {
             .text(" 帮我看看结束")
         ])
         #expect(extracted.plainText == "你好 @引用片段@运维 帮我看看结束")
+    }
+
+    @Test("划词选区胶囊发送时，Agent 收到选中的原文（超长截断），气泡仍显示胶囊")
+    func selectionTokenExpandsToSelectedTextInAgentPrompt() {
+        let token = InlineToken(kind: .selection, title: "Feishu Selection (10 chars)", symbol: "text.quote", detail: "Hello Worl", contextKey: "selection")
+        let segments: [MessageSegment] = [.text("翻译 "), .token(token)]
+        let context = ContextEnvelope(selectedText: "Hello World")
+        let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
+
+        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _) = ComposerDrafts.request(to: .bot(bot), segments: segments, context: context, catalog: []) else {
+            Issue.record("单聊应发 dispatchUserMessage")
+            return
+        }
+        #expect(prompt == "翻译 Hello World")
+        #expect(displayPrompt == "翻译 @Feishu Selection (10 chars)")
+        #expect(sent == segments)
+
+        // 群聊同样展开；上下文里没有原文时退回胶囊的 detail
+        let group = BotGroup(id: "g", name: "群", memberIds: ["b1"])
+        guard case .postGroupMessage(_, let groupPrompt, let groupSegments, _) = ComposerDrafts.request(to: .group(group), segments: segments, context: ContextEnvelope(), catalog: []) else {
+            Issue.record("群聊应发 postGroupMessage")
+            return
+        }
+        #expect(groupPrompt == "翻译 Hello Worl")
+        #expect(groupSegments == segments)
+
+        // 超过上限截断并加省略号，完整内容仍在 context.json
+        let long = String(repeating: "字", count: ComposerDrafts.maxInlineSelectionLength + 10)
+        guard case .dispatchUserMessage(_, let longPrompt, _, _, _) = ComposerDrafts.request(to: .bot(bot), segments: [.token(token)], context: ContextEnvelope(selectedText: long), catalog: []) else {
+            Issue.record("单聊应发 dispatchUserMessage")
+            return
+        }
+        #expect(longPrompt == String(long.prefix(ComposerDrafts.maxInlineSelectionLength)) + "…")
     }
 }

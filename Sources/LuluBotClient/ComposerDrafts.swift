@@ -110,7 +110,7 @@ public final class ComposerDrafts {
             next.append(.text(" "))
             current.segments = Self.coalesced(next)
         }
-        #if canImport(ImageIO) && canImport(CoreGraphics)
+        #if os(iOS)
         if let url = token.openURL, MediaPreviewRouter.shouldPrewarm(url: url) {
             PreviewImageCache.shared.prewarm(url: url)
         }
@@ -224,6 +224,40 @@ public final class ComposerDrafts {
             }
         }
         return prefixes.isEmpty ? base : "[\(prefixes.joined(separator: "、"))] \(base)"
+    }
+
+    /// 划词选区直接内联进 Agent 提示的最大字符数（超出截断，完整原文仍在 context.json）
+    public static let maxInlineSelectionLength = 2000
+
+    /// 把已整理的草稿片段组装成发送请求：气泡显示胶囊，发给 Agent 的提示里展开内容
+    public static func request(to target: ChatTarget, segments trimmed: [MessageSegment], context: ContextEnvelope, catalog: [MentionItem]) -> EngineRequest {
+        let text = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let agentText = agentText(trimmed, context: context)
+        let segments = trimmed.isEmpty ? nil : trimmed
+        switch target {
+        case .bot(let bot):
+            let base = agentText.isEmpty ? L("请分析附带的上下文内容并给出简明结论。", "Please analyze the attached context and give a concise conclusion.") : agentText
+            return .dispatchUserMessage(bot, prompt: prompt(base, segments: trimmed, catalog: catalog), displayPrompt: text, segments: segments, context: context)
+        case .group(let group):
+            return .postGroupMessage(
+                groupId: group.id,
+                prompt: agentText.isEmpty ? L("请看附带的内容", "Please check the attached content") : agentText,
+                segments: segments,
+                context: context
+            )
+        }
+    }
+
+    /// 发给 Agent 的正文：划词选区胶囊展开为选中的原文（超长截断），其余同 `plainText`
+    private static func agentText(_ segments: [MessageSegment], context: ContextEnvelope) -> String {
+        segments.map { segment in
+            guard case .token(let token) = segment, token.kind == .selection,
+                  let selected = (context.selectedText ?? token.detail)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !selected.isEmpty else {
+                return [segment].plainText
+            }
+            return selected.count > maxInlineSelectionLength ? String(selected.prefix(maxInlineSelectionLength)) + "…" : selected
+        }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func needsSpace(after last: MessageSegment?) -> Bool {
@@ -362,21 +396,8 @@ extension EngineSession {
         if case .group = target { trimmed = GroupChat.tokenizingMentions(in: trimmed, bots: mirror.bots) }
         let envelope = drafts.context(for: id)
         guard trimmed.hasContent || envelope.hasPayload else { return }
-        let text = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
         let context = isRemote ? try await client.uploadingFiles(in: envelope) : envelope
-        let segments = trimmed.isEmpty ? nil : trimmed
-        switch target {
-        case .bot(let bot):
-            let base = text.isEmpty ? L("请分析附带的上下文内容并给出简明结论。", "Please analyze the attached context and give a concise conclusion.") : text
-            try await request(.dispatchUserMessage(bot, prompt: ComposerDrafts.prompt(base, segments: trimmed, catalog: mentionCatalog), displayPrompt: text, segments: segments, context: context))
-        case .group(let group):
-            try await request(.postGroupMessage(
-                groupId: group.id,
-                prompt: text.isEmpty ? L("请看附带的内容", "Please check the attached content") : text,
-                segments: segments,
-                context: context
-            ))
-        }
+        try await request(ComposerDrafts.request(to: target, segments: trimmed, context: context, catalog: mentionCatalog))
         drafts.clear(for: id, revision: current.revision)
     }
 }

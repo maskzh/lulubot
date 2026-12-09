@@ -8,7 +8,7 @@ import SwiftUI
 
 // MARK: - macOS 官方快速查看（QLPreviewPanel）
 
-/// 统一媒体预览分发器：静态图片走进程内原生预览（零 XPC 冷启动与主窗口失活闪烁），其余文件走系统 Quick Look
+/// 统一媒体预览分发器：本地文件（含图片）走系统 Quick Look，网页交由默认浏览器
 @MainActor
 final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     static let shared = QuickLookPresenter()
@@ -21,22 +21,12 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
         super.init()
     }
 
-    /// 按文件类型路由预览：静态图片走进程内查看器，其他本地文件走系统 Quick Look，网页交由默认浏览器
+    /// 本地文件（含图片）走系统 Quick Look，网页交由默认浏览器
     func preview(url: URL, isLocal: Bool = false, sourceScreenRect: CGRect? = nil) {
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             NSWorkspace.shared.open(url)
-            return
-        case .inProcessImage:
-            remoteFetchTask?.cancel()
-            remoteFetchTask = nil
-            if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible {
-                panel.orderOut(nil)
-            }
-            ImagePreviewPresenter.shared.preview(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect)
-            return
-        case .systemQuickLook:
-            ImagePreviewPresenter.shared.dismiss(animated: false)
+        case .inProcessImage, .systemQuickLook:
             previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect)
         }
     }
