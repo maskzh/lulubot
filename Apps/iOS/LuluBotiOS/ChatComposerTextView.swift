@@ -45,11 +45,14 @@ struct ChatComposerTextView: UIViewRepresentable {
         return UIEdgeInsets(top: vertical, left: DS.Control.composerTextInset, bottom: vertical, right: 0)
     }
 
-    /// 输入框整体最小高度（不低于单行胶囊高度）
+    /// 输入框整体最小高度（单行与最小边距不超过胶囊高度时严格等于 `DS.Control.capsuleHeight`，避免向上取整撑高胶囊）
     @MainActor
     static func preferredMinTotalHeight(for font: UIFont) -> CGFloat {
-        let inset = preferredTextContainerInset(for: font)
-        return max(DS.Control.capsuleHeight, ceil(preferredMinHeight(for: font) + inset.top + inset.bottom))
+        let minContentWithPadding = preferredMinHeight(for: font) + DS.Control.composerButtonInset * 2
+        if minContentWithPadding <= DS.Control.capsuleHeight {
+            return DS.Control.capsuleHeight
+        }
+        return ceil(minContentWithPadding)
     }
 
     /// 当前环境下的输入框整体最小高度
@@ -287,10 +290,31 @@ struct ChatComposerTextView: UIViewRepresentable {
             let bodyFont = ChatComposerTextView.preferredBodyFont(for: textView.traitCollection)
             let minH = ChatComposerTextView.preferredMinTotalHeight(for: bodyFont)
             let maxH = max(minH, DS.Control.composerMaxHeight)
+            let currentInset = textView.textContainerInset
             let fitting = textView.sizeThatFits(CGSize(width: availableWidth, height: .greatestFiniteMagnitude)).height
-            let used = ceil(fitting)
-            let clamped = min(max(used, minH), maxH)
-            let shouldScroll = used > maxH
+            let contentHeight = max(0, fitting - currentInset.top - currentInset.bottom)
+
+            let minVerticalInset = DS.Control.composerButtonInset
+            let fitsSingleCapsule = contentHeight + minVerticalInset * 2 <= DS.Control.capsuleHeight
+            let targetVertical = fitsSingleCapsule
+                ? (DS.Control.capsuleHeight - contentHeight) / 2
+                : minVerticalInset
+
+            if abs(currentInset.top - targetVertical) > ChatComposerTextView.heightChangeTolerance
+                || abs(currentInset.bottom - targetVertical) > ChatComposerTextView.heightChangeTolerance {
+                textView.textContainerInset = UIEdgeInsets(
+                    top: targetVertical,
+                    left: currentInset.left,
+                    bottom: targetVertical,
+                    right: currentInset.right
+                )
+            }
+
+            let targetHeight: CGFloat = fitsSingleCapsule
+                ? DS.Control.capsuleHeight
+                : ceil(contentHeight + targetVertical * 2)
+            let clamped = min(max(targetHeight, minH), maxH)
+            let shouldScroll = targetHeight > maxH
 
             if textView.isScrollEnabled != shouldScroll {
                 textView.isScrollEnabled = shouldScroll

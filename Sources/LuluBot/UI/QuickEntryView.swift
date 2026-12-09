@@ -524,7 +524,7 @@ private struct BotChatPanelContent: View {
             .environment(\.fileLocationActions, ChatTranscriptView.fileLocationActions)
             // 上下边缘都只用系统滚动边缘效果（顶部工具栏、底部 safeAreaBar 输入框），任何窗口材质下都一致
             .environment(\.chatFontSize, state.featureSettings.chatFontSize)
-            .scrollEdgeEffectStyle(.soft, for: .all)
+            .scrollEdgeEffectStyle(.hard, for: .all)
             .safeAreaBar(edge: .bottom, spacing: 0) {
                 // 授权 / 提问时以浮动面板覆盖输入框，处理完成前不能继续输入（草稿保存在 AppState，收起后原样恢复）
                 let pendingBot = interactionBot(for: target)

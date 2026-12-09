@@ -73,7 +73,7 @@ struct BotRail: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
-            .scrollEdgeEffectStyle(.soft, for: .all)
+            .scrollEdgeEffectStyle(.hard, for: .all)
 
             // 侧边栏底部固定辅助入口：快捷键 + 应用设置
             VStack(spacing: DS.Spacing.xs) {

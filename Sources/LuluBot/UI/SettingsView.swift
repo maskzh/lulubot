@@ -68,7 +68,7 @@ struct SettingsView: View {
                     .formStyle(.grouped)
             }
         }
-        .scrollEdgeEffectStyle(.soft, for: .all)
+        .scrollEdgeEffectStyle(.hard, for: .all)
         .overlay(alignment: .top) {
             TopEdgeFadeOverlay()
         }

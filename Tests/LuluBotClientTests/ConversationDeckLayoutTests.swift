@@ -281,7 +281,7 @@ private struct TestMainDeckWindow: View {
                     .conversationDeckItem(id: bot.id)
                 }
             }
-            .scrollEdgeEffectStyle(.soft, for: .all)
+            .scrollEdgeEffectStyle(.hard, for: .all)
             .safeAreaBar(edge: .top, spacing: 0) {
                 Text(deckState.activeId)
                     .frame(height: 36)

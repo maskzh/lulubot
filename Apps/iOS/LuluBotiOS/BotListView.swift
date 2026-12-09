@@ -269,9 +269,9 @@ struct BotListView: View {
         return latest.userFacingPrompt
     }
 
-    /// 工作中 / 等待处理时显示状态说明，否则显示最近一条回复
+    /// 工作中（仍有待回复任务）或等待处理时显示状态说明，否则显示最近一条回复
     private func subtitle(for bot: Bot, status: BotRuntimeStatus) -> String {
-        if status.state == .working || status.state == .blocked {
+        if status.state == .blocked || (status.state == .working && mirror.earliestPendingByBot[bot.id] != nil) {
             return status.message ?? status.state.title
         }
         let latest = mirror.tasks(for: bot.id).last
@@ -361,8 +361,9 @@ private struct ConversationRow<Avatar: View>: View {
                     }
                 }
             }
-            // 分隔线起端严格对齐右侧正文左缘，避免自定义 listRowInsets 后侵入头像下方
+            // 分隔线两端分别对齐右侧正文左缘与右缘，避免起端侵入头像下方、尾端短于时间戳
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
         }
     }
 }

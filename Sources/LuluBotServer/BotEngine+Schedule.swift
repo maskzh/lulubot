@@ -156,17 +156,22 @@ extension BotEngine {
         handleScheduleDeactivated(current)
     }
 
-    /// 停掉 Bot 的定时任务独立后台会话并清除记下的会话 id（删 Bot、切换 Agent 时调用）
+    /// 停掉 Bot 的定时任务独立后台会话并清除记下的会话 id（删 Bot、切换 Agent、无独立定时任务时调用）
     func stopScheduleSession(of bot: Bot) {
         let session = bot.scheduleSession(hasConversation: false)
         let name = session.herdrSessionName
         activeIsolatedScheduleIds.removeValue(forKey: bot.id)
-        activeMainScheduleIds.removeValue(forKey: bot.id)
         scheduleSessionStatuses.removeValue(forKey: bot.id)
+        schedulePromptTracker.clear(botId: bot.id, sessionMode: .isolated)
         try? store.removeAgentSessions { $0 == name }
+        guard stoppingScheduleSessionBotIds.insert(bot.id).inserted else { return }
         let runtime = runtime
-        Task.detached {
+        let botId = bot.id
+        Task.detached { [weak self] in
             runtime.stop(bot: session)
+            await MainActor.run {
+                _ = self?.stoppingScheduleSessionBotIds.remove(botId)
+            }
         }
     }
 
@@ -218,6 +223,20 @@ extension BotEngine {
 
         switch schedule.sessionMode {
         case .isolated:
+            let hasAnyIsolated = schedules.contains {
+                $0.botId == botId && $0.sessionMode == .isolated
+            }
+            if !hasAnyIsolated {
+                if let bot {
+                    stopScheduleSession(of: bot)
+                } else {
+                    activeIsolatedScheduleIds.removeValue(forKey: botId)
+                    scheduleSessionStatuses.removeValue(forKey: botId)
+                    schedulePromptTracker.clear(botId: botId, sessionMode: .isolated)
+                }
+                return
+            }
+
             let status = scheduleSessionStatuses[botId]
             let isSessionBusy = status?.state == .working || status?.state == .running || status?.state == .blocked
             let isExplicitlyActive = activeIsolatedScheduleIds[botId] == schedule.id || status?.activeScheduleId == schedule.id
@@ -324,7 +343,14 @@ extension BotEngine {
                 // 投递期间被用户暂停或删除：丢弃本次结果，若已送达独立会话则顺手中断/停止
                 if self.scheduleDeliveryGenerations[scheduleId, default: 0] != scheduleGen {
                     if deliveryError == nil, schedule.sessionMode == .isolated {
-                        self.interruptOrStopScheduleSession(for: bot)
+                        let hasAnyIsolated = self.schedules.contains {
+                            $0.botId == bot.id && $0.sessionMode == .isolated
+                        }
+                        if hasAnyIsolated {
+                            self.interruptOrStopScheduleSession(for: bot)
+                        } else {
+                            self.stopScheduleSession(of: bot)
+                        }
                     }
                     return true
                 }

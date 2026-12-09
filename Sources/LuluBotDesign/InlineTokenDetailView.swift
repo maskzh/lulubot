@@ -52,8 +52,10 @@ public struct InlineTokenDetailView: View {
             .frame(maxHeight: DS.Layout.popoverMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(DS.Spacing.xxl)
+        .padding(.horizontal, DS.Spacing.xxl)
+        .padding(.vertical, DS.Layout.popoverVerticalPadding)
         .frame(idealWidth: DS.Layout.popoverWidth, maxWidth: DS.Layout.popoverWidth)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

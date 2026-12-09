@@ -56,10 +56,12 @@ extension BotEngine {
         let scheduleTargets: [Bot] = if isScheduleSessionName {
             matchedScheduleBots
         } else if terminalName == nil {
-            bots.filter { bot in
-                scheduleSessionStatuses[bot.id] != nil
-                    || schedules.contains { $0.botId == bot.id && $0.sessionMode == .isolated }
-            }
+            hasLoadedInitialRuntimeStates
+                ? bots.filter { bot in
+                    scheduleSessionStatuses[bot.id] != nil
+                        || schedules.contains { $0.botId == bot.id && $0.sessionMode == .isolated }
+                }
+                : bots
         } else {
             []
         }
@@ -74,6 +76,18 @@ extension BotEngine {
                     var status = snapshot
                     status.title = nil
                     let isActiveOrAlert = Self.hasActiveScheduleStatus(status)
+                    let hasIsolated = schedules.contains { $0.botId == botId && $0.sessionMode == .isolated }
+                    // 已无任何 isolated 定时任务但残留空闲 -sched 进程：自动回收，避免后台常驻与误报「已就绪」
+                    if !hasIsolated, status.state == .idle, !isActiveOrAlert {
+                        if !stoppingScheduleSessionBotIds.contains(botId),
+                           let bot = bots.first(where: { $0.id == botId }) {
+                            stopScheduleSession(of: bot)
+                        }
+                        continue
+                    }
+                    if !hasIsolated, status.state == .offline, scheduleSessionStatuses[botId] == nil {
+                        continue
+                    }
                     if isActiveOrAlert {
                         status.activeScheduleId = activeIsolatedScheduleIds[botId]
                     } else {

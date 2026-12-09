@@ -60,9 +60,13 @@ private struct BlockFillStyle: ShapeStyle {
 
 // MARK: - 统一设计系统 Token（对齐 Liquid Glass 与同心圆角规范）
 
-/// 令牌一律按 Mac 点数书写，iOS 在这里统一乘平台倍率（ChatFontSize.platformScale）；
+/// 令牌一律按 Mac 点数书写，iOS 在这里统一乘平台倍率（ChatFontSize.platformScale）并四舍五入取整；
 /// 组件只引用 DS 令牌，不直接写尺寸数字、也不乘倍率（见 AGENTS.md 第 2 节）
-private func pt(_ macPoints: CGFloat) -> CGFloat { macPoints * ChatFontSize.platformScale }
+private func pt(_ macPoints: CGFloat) -> CGFloat {
+    let scale = ChatFontSize.platformScale
+    guard scale != 1 else { return macPoints }
+    return (macPoints * scale).rounded()
+}
 
 public enum DS {
     /// 连续圆角阶梯（所有圆角均使用 `.continuous` 曲率，满足外圆角 = 内圆角 + 内边距的同心关系）
@@ -95,6 +99,8 @@ public enum DS {
         public static let xl: CGFloat = pt(12)
         public static let xxl: CGFloat = pt(16)
         public static let section: CGFloat = pt(20)
+        /// 大留白（iOS 浮层垂直内边距等）
+        public static let xxxl: CGFloat = pt(24)
     }
 
     /// 头像直径阶梯
@@ -107,9 +113,9 @@ public enum DS {
         public static let md: CGFloat = pt(24)
         /// 群聊气泡旁的发言者
         public static let lg: CGFloat = pt(28)
-        /// iOS 会话列表与快捷方式（iOS 约 44.3pt，对齐系统「信息」列表）
+        /// iOS 会话列表与快捷方式（iOS 44pt，对齐系统「信息」列表）
         public static let xl: CGFloat = pt(36)
-        /// iOS 会话详情页顶部大头像（iOS 约 108.3pt）
+        /// iOS 会话详情页顶部大头像（iOS 108pt）
         public static let detail: CGFloat = pt(88)
     }
 
@@ -133,6 +139,12 @@ public enum DS {
         public static let botInfoPopoverWidth: CGFloat = pt(308)
         /// 浮层正文最大高度，超出滚动
         public static let popoverMaxHeight: CGFloat = pt(320)
+        /// 浮层垂直内边距（macOS 与水平 16pt 等距；iOS 26 compact popover 圆角更大，加大上下留白使视觉对称）
+        #if os(iOS)
+        public static let popoverVerticalPadding: CGFloat = Spacing.xxxl
+        #else
+        public static let popoverVerticalPadding: CGFloat = Spacing.xxl
+        #endif
         /// 输入框 `@` 菜单最大宽度
         public static let mentionMenuWidth: CGFloat = pt(316)
         /// 输入框 `@` 菜单最大高度，超出滚动
@@ -287,21 +299,21 @@ public enum DS {
         public static let tabBarHorizontalPadding: CGFloat = (Control.capsuleHeight - tabItemHeight) / 2
         /// 「回到底部」圆形玻璃按钮直径（比 36pt 输入区按钮小一号，视觉轻盈不抢焦点）
         public static let jumpToBottomSize: CGFloat = pt(28)
-        /// 回复顶部「过程 · N 步」与原消息引用等折叠/跳转行按钮的最小点击高度（Mac 28pt，iOS ~34.5pt）
+        /// 回复顶部「过程 · N 步」与原消息引用等折叠/跳转行按钮的最小点击高度（Mac 28pt，iOS 34pt）
         public static let disclosureMinHeight: CGFloat = pt(28)
         /// 折叠行右侧箭头图标的固定正方形边长（旋转 90° 时占位与重心保持恒定）
         public static let disclosureChevronSize: CGFloat = pt(12)
-        /// 已发送用户气泡内联微胶囊最小点击热区高度（Mac 26pt，iOS ~32pt，通过透明外扩保证点击不缩水）
+        /// 已发送用户气泡内联微胶囊最小点击热区高度（Mac 26pt，iOS 32pt，通过透明外扩保证点击不缩水）
         public static let inlinePillMinHeight: CGFloat = pt(26)
-        /// 已发送用户气泡内联微胶囊可见外观最小高度（Mac 20pt，iOS ~24.6pt，与输入框胶囊紧凑对齐）
+        /// 已发送用户气泡内联微胶囊可见外观最小高度（Mac 20pt，iOS 25pt，与输入框胶囊紧凑对齐）
         public static let inlinePillVisualHeight: CGFloat = pt(20)
         /// 已发送用户气泡内联微胶囊水平内边距（与输入框胶囊 7pt 对齐）
         public static let inlinePillHorizontalPadding: CGFloat = pt(7)
         /// 已发送用户气泡内联微胶囊垂直内边距
         public static let inlinePillVerticalPadding: CGFloat = Spacing.xxs
-        /// 内联微胶囊标题字号（Mac 11pt，iOS ~13.5pt，输入框与已发送气泡共用）
+        /// 内联微胶囊标题字号（Mac 11pt，iOS 14pt，输入框与已发送气泡共用）
         public static let inlinePillFontSize: CGFloat = FontSize.xs
-        /// 内联微胶囊图标字号（Mac 9.5pt，iOS ~11.7pt，输入框与已发送气泡共用）
+        /// 内联微胶囊图标字号（Mac 9.5pt，iOS 12pt，输入框与已发送气泡共用）
         public static let inlinePillIconSize: CGFloat = pt(9.5)
         /// 已发送用户气泡内联微胶囊最大宽度
         public static let inlinePillMaxWidth: CGFloat = pt(216)

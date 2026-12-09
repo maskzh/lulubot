@@ -98,6 +98,8 @@ public final class BotEngine {
     var activeMainScheduleIds: [String: String] = [:]
     /// 各定时任务投递代次（暂停或删除时递增，用于丢弃仍在后台投递中的旧结果）
     var scheduleDeliveryGenerations: [String: UInt64] = [:]
+    /// 正在后台停止 `-sched` 独立定时会话的 Bot ID 集合（防止状态刷新时重复触发停止）
+    var stoppingScheduleSessionBotIds: Set<String> = []
     /// 各 Bot 当前会话已下发定时任务的签名缓存（按 botId + sessionMode 隔离）
     var schedulePromptTracker = SchedulePromptTracker()
     /// 定时任务投递失败提醒去重与状态追踪
@@ -276,6 +278,7 @@ public final class BotEngine {
         runtime.stop(bot: bot)
         stopGroupSessions(of: bot) { _ in true }
         stopScheduleSession(of: bot)
+        activeMainScheduleIds.removeValue(forKey: bot.id)
         botStatuses.removeValue(forKey: bot.id)
         sessionTitles.removeValue(forKey: bot.id)
         botModels.removeValue(forKey: bot.id)
@@ -323,6 +326,7 @@ public final class BotEngine {
             stopScheduleSession(of: updated)
             try? dispatcher.prepareWorkspace(for: updated)
         }
+        activeMainScheduleIds.removeValue(forKey: bot.id)
         try? store.upsertTask(DispatchTask.contextResetMarker(for: updated))
 
         botStatuses[bot.id] = .offline

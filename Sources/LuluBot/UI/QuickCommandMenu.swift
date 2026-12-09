@@ -252,7 +252,7 @@ struct ShortcutsReferenceSheet: View {
                 }
                 .padding(DS.Spacing.section)
             }
-            .scrollEdgeEffectStyle(.soft, for: .all)
+            .scrollEdgeEffectStyle(.hard, for: .all)
         }
         .frame(width: 440, height: 500)
         .background(.windowBackground)

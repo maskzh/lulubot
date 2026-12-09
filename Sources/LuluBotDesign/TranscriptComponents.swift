@@ -138,8 +138,10 @@ public struct BotMessagePill: View {
             .frame(maxHeight: DS.Layout.popoverMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(DS.Spacing.xxl)
+        .padding(.horizontal, DS.Spacing.xxl)
+        .padding(.vertical, DS.Layout.popoverVerticalPadding)
         .frame(idealWidth: DS.Layout.popoverWidth, maxWidth: DS.Layout.popoverWidth)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -240,7 +242,7 @@ public struct TaskProcessDisclosure: View {
     private static let ruleWidth: CGFloat = 1
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+        VStack(alignment: .leading, spacing: 0) {
             Button(action: onToggle) {
                 HStack(spacing: DS.Spacing.sm) {
                     Image(systemName: "chevron.right")
@@ -274,7 +276,7 @@ public struct TaskProcessDisclosure: View {
                             .textSelection(.enabled)
                     }
                 }
-                .padding(.vertical, DS.Spacing.xxs)
+                .padding(.bottom, DS.Spacing.xxs)
                 .padding(.leading, Self.chevronWidth + DS.Spacing.sm)
                 .overlay(alignment: .leading) {
                     Rectangle()

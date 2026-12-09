@@ -39,9 +39,9 @@
 所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBotDesign/`（`BrandTheme` / `DS.*`，Mac 与 iOS 共用一套规范）；`Sources/LuluBot/UI/DesignSystem.swift` 只放 Mac 专属部分（`WindowLayout`、`nsAccent` / `nsColor` 等 AppKit 桥接）。新增 UI 禁止散落魔法数字，两端都能用的组件放进 `LuluBotDesign`。
 
 **尺寸令牌与平台倍率（类似 Tailwind 的档位表）**：
-- 令牌一律按 Mac 点数书写，iOS 的平台倍率（`ChatFontSize.platformScale`，16/13）只在 `DesignTokens.swift` 的私有 `pt()` 里换算一次。组件（`LuluBotDesign`、`Sources/LuluBot/UI`、`Apps/iOS`）**禁止**引用 `platformScale`，也不写 `数字 * 倍率`。`DesignTokenUsageTests` 会扫描源码拦截违规。
+- 令牌一律按 Mac 点数书写，iOS 的平台倍率（`ChatFontSize.platformScale`，16/13）只在 `DesignTokens.swift` 的私有 `pt()` 里换算一次并四舍五入取整（macOS 原样保留精确点数）。组件（`LuluBotDesign`、`Sources/LuluBot/UI`、`Apps/iOS`）**禁止**引用 `platformScale`，也不写 `数字 * 倍率`。`DesignTokenUsageTests` 会扫描源码拦截违规。
 - 组件只引用具名令牌：
-  - 间距用 `DS.Spacing`（2/4/6/8/10/12/16/20）；
+  - 间距用 `DS.Spacing`（2/4/6/8/10/12/16/20/24）；
   - 圆角用 `DS.Radius`；
   - 头像用 `DS.Avatar`（16/20/24/28）；
   - 卡片、角标等需要精确字号的地方用 `DS.FontSize`（11/11.5/12.5/13/14/16），其余用系统语义字号；
@@ -64,7 +64,7 @@
    - Lulu 形象（像素风侧脸小鹿：鹿角、耳朵、大眼、腮红、脖子，看向右；26×28 像素网格，逐格硬边绘制、不做插值与抗锯齿）唯一图形定义在 `FawnFacePainter.swift`，App 内 Lulu 角色头像（`LuluAvatar`，`Bot.luluAvatar` 标识，与其他 Bot 同尺寸的浅品牌色 `subtleTintFill` 圆底，焦糖鹿脖子底边落在圆底下沿；整只按底边略缩，鹿角不伸出头像位也不被裁，玻璃控件、群头像、位图里都同一画法）、应用图标（焦糖底白鹿配奶白斑点）与菜单栏模板图标（`MenuBarIcon`，@2x 一格一像素、@1x 手工简化，眼睛镂空）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
 2. **Liquid Glass 控件隔离规范**
    - 底部输入框的 `+` 按钮（`addButton`）与输入胶囊（`field`）**禁止**放进同一个 `GlassEffectContainer`（否则鼠标悬停 `+` 会串扰输入框内发送按钮颜色）。
-   - 主窗口与独立窗口统一使用系统不透明窗口底色（`.windowBackground`），聊天区上下边缘都只用系统滚动边缘效果（`scrollEdgeEffectStyle(.soft)`；顶栏与输入框都用 `safeAreaBar` 挂载，系统才会在其下加效果），不要再自绘渐隐。
+   - 主窗口与独立窗口统一使用系统不透明窗口底色（`.windowBackground`），聊天区上下边缘都只用系统滚动边缘效果（`scrollEdgeEffectStyle(.hard)`；顶栏与输入框都用 `safeAreaBar` 挂载，系统才会在其下加效果），不要再自绘渐隐。
    - 需要伸出玻璃控件、叠在玻璃之上的装饰必须画在 `GlassEffectContainer` **之外**：容器内的内容会被合成进玻璃而被盖住，按下时还会被裁切。离屏截图画不出玻璃，这类效果必须真机验收。
    - 输入胶囊 `field` 使用交互玻璃 `.glassEffect(.regular.interactive(), in: ...)`：点击有按下放大反馈（同「信息」App 输入框），已真机验收悬停、聚焦均无玻璃折射色漂移。
    - 单行输入胶囊高度固定 `WindowLayout.controlHeight`（`36pt`），圆角 `DS.Radius.bubble`（`18pt`），内部发送按钮 `26pt`、上下右边距 `5pt`（`13 + 5 = 18` 严格同心）；`NSTextView.textContainerInset = .zero` 并动态计算垂直内边距确保单行严格垂直居中。
@@ -76,7 +76,7 @@
 5. **窗口 Space、置顶与滚动位置契约**
    - 主窗口为标准应用窗口（`collectionBehavior = [.managed]`，不带 `.fullScreenAuxiliary` 与 `.nonactivatingPanel`），不允许叠在全屏 Space 上方，从全屏唤起时由系统切回桌面 Space；Bot 独立窗口支持在全屏 Space 上打开（未置顶 `[.moveToActiveSpace, .managed, .fullScreenAuxiliary]`，置顶 `[.canJoinAllSpaces, .managed, .fullScreenAuxiliary]`）。菜单栏图标由内置独立 `.accessory` Helper（`Contents/Helpers/LuluBotMenuBar.app`，`LSUIElement = true`）通过 `MenuBarIPC` 托管，确保主窗口进程序坞的同时，在任意全屏 Space 下菜单栏都能稳定显示与展开。
    - 窗口 frame 通过 `NSWindow.setFrameAutosaveName` 持久化；独立窗口置顶状态与上次选中 Bot 持久化在 `UserDefaults`。
-   - 对话流由原生 SwiftUI `List`（底层 `NSTableView` 复用池，按顶层 Markdown 块展平为细粒度行）承载，主窗口与 Bot 独立窗口共用同一套实现，100% 保留系统 `safeAreaBar` 软边缘模糊虚化；首次进入贴底，发送/重试时平滑滚底；**收到回复时**（仅在贴底阅读时，翻阅历史中不打扰）待回复预编译完成后按 `ReplyScrollPolicy` 判定：回复不超过视口高度滚到底部，超过则回复顶部对齐视口顶部；主窗口通过 `ZStack` 保活最近 6 个 Bot（LRU）实现零延迟切换与各自滚动位置保留（每个 Bot 只订阅自己的 `BotConversationModel`，隐藏 Bot 零陪跑重算）。
+   - 对话流由原生 SwiftUI `List`（底层 `NSTableView` 复用池，按顶层 Markdown 块展平为细粒度行）承载，主窗口与 Bot 独立窗口共用同一套实现，100% 保留系统 `safeAreaBar` 硬边缘虚化；首次进入贴底，发送/重试时平滑滚底；**收到回复时**（仅在贴底阅读时，翻阅历史中不打扰）待回复预编译完成后按 `ReplyScrollPolicy` 判定：回复不超过视口高度滚到底部，超过则回复顶部对齐视口顶部；主窗口通过 `ZStack` 保活最近 6 个 Bot（LRU）实现零延迟切换与各自滚动位置保留（每个 Bot 只订阅自己的 `BotConversationModel`，隐藏 Bot 零陪跑重算）。
 6. **文案与图标一致性**
    - 按钮和菜单项文案**不加省略号 `…`**（仅进行中状态如「正在编码…」与超长摘要截断保留 `…`）。
    - 系统权限列表使用共享 `PermissionRowLabel`（`24×24` 居中容器、`16pt` 统一字号），保持视觉等大与标题严格左对齐。
