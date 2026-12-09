@@ -16,6 +16,13 @@ extension SubagentTerminalInfo {
         status.state == .idle && status.errorMessage == nil && !hasCompletedAnyTurn
     }
 
+    /// 头像右下角状态徽标展示态：启动中显示为处理中，带报错的 idle 显示为警示橙点
+    public var badgeState: BotRuntimeState {
+        if isStartingIdle { return .working }
+        if status.state == .idle && status.errorMessage != nil { return .blocked }
+        return status.state
+    }
+
     public func elapsed(after previous: Self?, observedAt: Date) -> SubagentElapsed? {
         guard isLive else { return nil }
         let prior = previous.flatMap { snapshot -> Self? in

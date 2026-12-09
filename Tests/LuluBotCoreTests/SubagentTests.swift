@@ -345,6 +345,60 @@ struct SubagentTests {
         let errLine = coordinator.formatSummaryLine(errored)
         #expect(errLine.contains("出错：rate limited"))
         #expect(!errLine.contains("启动中…"))
+
+        // 头像状态徽标映射：启动中显示处理中，带报错 idle 显示橙点，完成后保持空闲
+        #expect(freshNilTurn.badgeState == .working)
+        #expect(freshZeroTurn.badgeState == .working)
+        #expect(errored.badgeState == .blocked)
+        #expect(completedByStatusTurn.badgeState == .idle)
+        #expect(completedByTopTurn.badgeState == .idle)
+        #expect(completedByElapsed.badgeState == .idle)
+        #expect(SubagentTerminalInfo(
+            name: "sub-work", agentId: "codex", cwd: "/tmp", isLive: true,
+            status: BotRuntimeStatus(state: .working)
+        ).badgeState == .working)
+        #expect(SubagentTerminalInfo(
+            name: "sub-off", agentId: "codex", cwd: "/tmp", isLive: false,
+            status: BotRuntimeStatus(state: .offline)
+        ).badgeState == .offline)
+    }
+
+    @Test("初始任务投递期间画面持续变化时不提前放弃补发，下一轮补发成功后返回回执 turn")
+    func initialTaskRetriesWhenScreenKeepsChanging() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sends = root.appendingPathComponent("sends")
+        let reads = root.appendingPathComponent("reads")
+        let fakeHC = root.appendingPathComponent("fake-hc")
+        let script = """
+        #!/bin/sh
+        case "$1" in
+          send)
+            n=$(wc -l < '\(sends.path)' 2>/dev/null || echo 0)
+            n=$((n + 1))
+            echo "$n" >> '\(sends.path)'
+            echo '{"turn":'"$((n + 4))"'}' ;;
+          get)
+            n=$(wc -l < '\(sends.path)' 2>/dev/null || echo 0)
+            if [ "$n" -ge 2 ]; then
+              echo '{"state":"live","status":"working","turn":6}'
+            else
+              echo '{"state":"live","status":"idle","turn":5}'
+            fi ;;
+          read)
+            r=$(wc -l < '\(reads.path)' 2>/dev/null || echo 0)
+            r=$((r + 1))
+            echo "$r" >> '\(reads.path)'
+            # 每次采样画面都变化（模拟启动动画），且首轮不回显任务文本
+            echo "loading frame $r" ;;
+        esac
+        """
+        try script.write(to: fakeHC, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeHC.path)
+        let runtime = HerdrCoreRuntime(bundledHCPath: fakeHC.path, hcCandidatePaths: [])
+        let turn = try await runtime.dispatchInitialTask(name: "sub-spin", message: "任务文本", cwd: root.path)
+        #expect(turn == 6)
+        #expect(try String(contentsOf: sends, encoding: .utf8).split(separator: "\n").count == 2)
     }
 
     @Test("初始任务投递后 Agent 进入等待确认（blocked）即视为已接收，不报错也不补发")

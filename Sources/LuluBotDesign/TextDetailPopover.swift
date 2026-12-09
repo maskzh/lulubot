@@ -17,6 +17,14 @@ public struct TextDetailPopover<Header: View>: View {
         self.header = header()
     }
 
+    private var bodyText: some View {
+        Text(text)
+            .font(.body)
+            .lineSpacing(DS.Typography.lineSpacing)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xl) {
             HStack(spacing: DS.Spacing.sm) {
@@ -29,18 +37,15 @@ public struct TextDetailPopover<Header: View>: View {
                 )
             }
 
-            ScrollView {
-                Text(text)
-                    .font(.body)
-                    .lineSpacing(DS.Typography.lineSpacing)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            ViewThatFits(in: .vertical) {
+                bodyText
+                ScrollView {
+                    bodyText
+                }
             }
             .frame(maxHeight: DS.Layout.popoverMaxHeight)
-            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(DS.Spacing.xxl)
-        .frame(idealWidth: DS.Layout.popoverWidth, maxWidth: DS.Layout.popoverWidth)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: DS.Layout.popoverWidth)
     }
 }

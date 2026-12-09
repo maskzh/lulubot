@@ -149,11 +149,13 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
     // MARK: - 会话
 
     /// 确保 Bot 的 Agent 在终端中运行；Agent 启动时上报目录信任确认的，代为确认（见 ExternalAgent.startupTrustPrompt）。
-    /// App 升级后 herdr 里的会话不会自己重启（其中的 lulubot-mcp 仍是旧代码）：构建标识不一致且空闲时换成新版本，忙时先沿用
-    public func ensureSession(for bot: Bot, command: [String], trustPrompt: StartupTrustPrompt? = nil, buildId: String? = nil) async throws {
+    /// App 升级后 herdr 里的会话不会自己重启（其中的 lulubot-mcp 仍是旧代码）：构建标识不一致且空闲时换成新版本，忙时先沿用。
+    /// 返回本次是否新启动或重启了会话（复用存活会话返回 false）。
+    @discardableResult
+    public func ensureSession(for bot: Bot, command: [String], trustPrompt: StartupTrustPrompt? = nil, buildId: String? = nil) async throws -> Bool {
         let status = await queryStatus(for: bot)
         if status.state != .offline {
-            guard let buildId, status.buildId != buildId, status.state == .idle else { return }
+            guard let buildId, status.buildId != buildId, status.state == .idle else { return false }
             _ = try? runHC(["kill", bot.herdrSessionName], cwd: nil)
         }
         guard !command.isEmpty else { throw RuntimeExecutionError.binaryNotFound("agent") }
@@ -166,6 +168,7 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         ] + labels + ["--"] + command
         try runHC(args, cwd: bot.workspacePath)
         await waitUntilReady(terminalName: bot.herdrSessionName, trustPrompt: trustPrompt)
+        return true
     }
 
     /// 投递一条消息，返回消息送进去时的 turn（herdr 未给出时为 nil）
@@ -680,10 +683,15 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
             case .idle, .offline:
                 return
             case .running:
-                // 刚启动的程序可能稍后才上报；持续不上报（如 Codex）满时限后视为就绪
+                // 刚启动的程序可能稍后才上报；持续不上报（如 Codex）满时限且已有非空白渲染后再视为就绪，
+                // 避免在 zsh -ilc 空屏阶段提前投递
                 let since = unreportedSince ?? Date()
                 unreportedSince = since
-                if Date().timeIntervalSince(since) >= Self.unreportedStartupWaitSeconds { return }
+                if Date().timeIntervalSince(since) >= Self.unreportedStartupWaitSeconds,
+                   let screen = await readTerminalOutput(name: terminalName, lines: 0),
+                   !screen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return
+                }
                 try? await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))
             case .working:
                 try? await Task.sleep(for: .milliseconds(Self.sessionReadyPollMillis))

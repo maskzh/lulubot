@@ -59,8 +59,17 @@ public struct BotDispatcher: Sendable {
 
     /// 直接向 Bot 会话投递消息（按需拉起会话，不关联 DispatchTask，用于原生定时任务触发）
     public func deliverDirectMessage(_ message: String, to bot: Bot) async throws {
-        try await ensureAgentSession(for: bot)
-        _ = try await runtime.dispatch(to: bot, message: message)
+        let didStart = try await ensureAgentSession(for: bot)
+        if didStart {
+            _ = try await runtime.dispatchInitialTask(
+                name: bot.herdrSessionName,
+                message: message,
+                cwd: bot.workspacePath,
+                displayName: bot.name
+            )
+        } else {
+            _ = try await runtime.dispatch(to: bot, message: message)
+        }
         try markConversationStartedIfNeeded(for: bot)
     }
 
@@ -86,8 +95,18 @@ public struct BotDispatcher: Sendable {
     }
 
     private func send(_ message: String, forTask taskId: String, to bot: Bot) async throws {
-        try await ensureAgentSession(for: bot)
-        let sentTurn = try await runtime.dispatch(to: bot, message: message)
+        let didStart = try await ensureAgentSession(for: bot)
+        let sentTurn: Int?
+        if didStart {
+            sentTurn = try await runtime.dispatchInitialTask(
+                name: bot.herdrSessionName,
+                message: message,
+                cwd: bot.workspacePath,
+                displayName: bot.name
+            )
+        } else {
+            sentTurn = try await runtime.dispatch(to: bot, message: message)
+        }
         let baseline: Int
         if let sentTurn {
             baseline = sentTurn
@@ -101,13 +120,14 @@ public struct BotDispatcher: Sendable {
         try markConversationStartedIfNeeded(for: bot)
     }
 
-    /// 确保目标 Bot 的工作区与 herdr 会话就绪（恢复失败时自动回退全新启动）
-    private func ensureAgentSession(for bot: Bot) async throws {
+    /// 确保目标 Bot 的工作区与 herdr 会话就绪（恢复失败时自动回退全新启动），返回本次是否新启动或重启了会话
+    @discardableResult
+    private func ensureAgentSession(for bot: Bot) async throws -> Bool {
         guard let agent = store.agent(for: bot) else { throw DispatchError.unknownAgent(bot.agentId) }
         guard agent.isInstalledRechecked else { throw DispatchError.agentNotInstalled(agent.name) }
         try prepareWorkspace(for: bot)
         let launch = Self.resolvedLaunch(bot: bot, integration: agent.integration, sessions: store.loadAgentSessions())
-        try await runtime.ensureSession(
+        let didStart = try await runtime.ensureSession(
             for: bot,
             command: LoginShell.wrap(agent.launchCommand(for: launch.bot, helpers: helpers, conversationId: launch.conversationId)),
             trustPrompt: agent.startupTrustPrompt,
@@ -117,13 +137,14 @@ public struct BotDispatcher: Sendable {
             // 恢复失败（如会话记录已不存在，Agent 立即退出）：改为全新启动
             var fresh = bot
             fresh.hasConversation = false
-            try await runtime.ensureSession(
+            return try await runtime.ensureSession(
                 for: fresh,
                 command: LoginShell.wrap(agent.launchCommand(for: fresh, helpers: helpers)),
                 trustPrompt: agent.startupTrustPrompt,
                 buildId: helpers.buildId
             )
         }
+        return didStart
     }
 
     /// 群会话是否有对话以记下的会话 id 为准，单聊首次投递后标记 Bot 已有对话

@@ -55,8 +55,11 @@ struct AgentIntegrationTests {
             if [ -f '\(blocked.path)' ] && [ "$2" != "--force" ]; then
               echo '{"error":{"kind":"blocked","message":"t1 is blocked (question)"}}' >&2; exit 9
             fi
-            # 与真实 herdr 一致：返回消息送进去时的 turn（由 turn 文件模拟）
+            # 与真实 herdr 一致：返回消息送进去时的 turn（由 turn 文件模拟），并记录最近一次投递供 read 回显
+            if [ "$2" != "--force" ]; then printf '%s\\n' "$3" > '\(dir.path)/last_sent'; fi
             printf '{"sent":true,"turn":%s}\\n' "$(cat '\(dir.path)/turn' 2>/dev/null || echo 0)" ;;
+          read)
+            cat '\(dir.path)/last_sent' 2>/dev/null || true ;;
         esac
         """
         try script.write(to: hc, atomically: true, encoding: .utf8)
@@ -1340,7 +1343,11 @@ struct AgentIntegrationTests {
           get)
             [ -f '\(root.path)/state' ] || { echo 'no such terminal' >&2; exit 1; }
             if [ "$(cat '\(root.path)/state')" = live ]; then echo '{"state":"live","status":{"state":"idle","app":"x"}}'; else echo '{"state":"finished"}'; fi ;;
-          send) [ "$(cat '\(root.path)/state')" = live ] || { echo '{"error":{"kind":"finished"}}' >&2; exit 11; } ;;
+          send)
+            [ "$(cat '\(root.path)/state')" = live ] || { echo '{"error":{"kind":"finished"}}' >&2; exit 11; }
+            printf '%s\\n' "$3" > '\(root.path)/last_sent' ;;
+          read)
+            cat '\(root.path)/last_sent' 2>/dev/null || true ;;
         esac
         """
         try script.write(to: hc, atomically: true, encoding: .utf8)
@@ -1594,6 +1601,118 @@ struct AgentIntegrationTests {
         #expect(duplicateReply == BotCollaboration.alreadyRepliedMessage)
         let savedPlain = try #require(store.loadTasks().first { $0.id == plainTask.id })
         #expect(savedPlain.postReplies.isEmpty)
+    }
+
+    @Test("主 Bot 冷启动首条消息被吞时自动补发成功；热会话复用时只发一次不走首条确认")
+    func coldStartResendsSwallowedFirstMessageAndHotSessionSendsOnce() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = root.appendingPathComponent("hc.log")
+        let sends = root.appendingPathComponent("sends")
+        let started = root.appendingPathComponent("started")
+        let hc = root.appendingPathComponent("fake-hc")
+        let script = """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> '\(log.path)'
+        case "$1" in
+          run) touch '\(started.path)' ;;
+          get)
+            if [ -f '\(started.path)' ]; then
+              echo '{"name":"t","state":"live","status":{"state":"idle","app":"codex"},"turn":0}'
+            else
+              echo 'no such terminal' >&2; exit 1
+            fi ;;
+          send)
+            n=$(wc -l < '\(sends.path)' 2>/dev/null || echo 0)
+            n=$((n + 1))
+            echo "$n" >> '\(sends.path)'
+            # 第 1 次 send 被 TUI 吞掉；第 2 次（补发）才真正被接收并回显
+            if [ "$n" -eq 2 ]; then
+              printf '%s\\n' "$3" > '\(root.path)/echo'
+            fi
+            printf '{"sent":true,"turn":%d}\\n' "$n" ;;
+          read)
+            if [ -f '\(root.path)/echo' ]; then
+              cat '\(root.path)/echo'
+            else
+              echo 'codex>'
+            fi ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let codex = ExternalAgent(id: "fake-codex", name: "Fake Codex", command: ["/usr/bin/true"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [codex])
+        let dispatcher = BotDispatcher(
+            store: store,
+            runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []),
+            helpers: helpers
+        )
+        let bot = try dispatcher.createBot(name: "CodexBot", summary: nil, agentId: "fake-codex", instructions: nil)
+
+        // 1. 冷启动首条任务：第 1 次被吞后自动补发，第 2 次确认送达，基线记录第 2 次回执 turn
+        let firstTask = try store.writeInboxBundle(for: bot, prompt: "你好 Codex", context: ContextEnvelope())
+        _ = try store.updateTask(id: firstTask.id) { $0.status = .running }
+        try await dispatcher.deliver(task: firstTask, to: bot)
+        #expect(logLines(log).filter { $0.hasPrefix("send ") }.count == 2)
+        #expect(store.loadTasks().first { $0.id == firstTask.id }?.awaitTurnAfter == 2)
+
+        // 2. 热会话：复用存活会话，只发一次且不再读取屏幕做首条确认
+        let readsBeforeHot = logLines(log).filter { $0.hasPrefix("read ") }.count
+        let hotTask = try store.writeInboxBundle(for: bot, prompt: "第二条消息", context: ContextEnvelope())
+        _ = try store.updateTask(id: hotTask.id) { $0.status = .running }
+        try await dispatcher.deliver(task: hotTask, to: bot)
+        try await dispatcher.deliverDirectMessage("定时触发消息", to: bot)
+        #expect(logLines(log).filter { $0.hasPrefix("send ") }.count == 4)
+        #expect(logLines(log).filter { $0.hasPrefix("read ") }.count == readsBeforeHot)
+    }
+
+    @Test("未上报状态的 .running 终端满启动等待后，若屏幕仍空白则继续等待直到有非空白渲染")
+    func waitUntilReadyWaitsForRenderedOutputWhenUnreported() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = root.appendingPathComponent("hc.log")
+        let started = root.appendingPathComponent("started")
+        let reads = root.appendingPathComponent("reads")
+        let hc = root.appendingPathComponent("fake-hc")
+        let script = """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> '\(log.path)'
+        case "$1" in
+          run) touch '\(started.path)' ;;
+          get)
+            if [ -f '\(started.path)' ]; then
+              echo '{"name":"t","state":"live","status":null}'
+            else
+              echo 'no such terminal' >&2; exit 1
+            fi ;;
+          read)
+            r=$(wc -l < '\(reads.path)' 2>/dev/null || echo 0)
+            r=$((r + 1))
+            echo "$r" >> '\(reads.path)'
+            if [ "$r" -lt 3 ]; then
+              printf '   \\n\\n'
+            else
+              echo 'codex> ready'
+            fi ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+
+        let runtime = HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: [])
+        let bot = Bot(name: "Codex", agentId: "codex", workspacePath: root.path, herdrSessionName: "bot-codex-wait")
+
+        let didStartFirst = try await runtime.ensureSession(for: bot, command: ["/usr/bin/true"])
+        #expect(didStartFirst == true)
+        let readCount = try String(contentsOf: reads, encoding: .utf8).split(separator: "\n").count
+        #expect(readCount == 3)
+
+        let didStartSecond = try await runtime.ensureSession(for: bot, command: ["/usr/bin/true"])
+        #expect(didStartSecond == false)
     }
 }
 

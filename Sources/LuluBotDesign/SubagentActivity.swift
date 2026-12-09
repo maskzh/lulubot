@@ -205,7 +205,7 @@ private struct SubagentActivityRow<Actions: View>: View {
         HStack(spacing: SubagentPanelMetrics.leadingColumnSpacing) {
             AgentBrandIcon(agent: matchedAgent, size: SubagentPanelMetrics.leadingIconSize)
                 .botStatusBadge(
-                    state: subagent.status.state,
+                    state: subagent.badgeState,
                     avatarSize: SubagentPanelMetrics.leadingIconSize,
                     showsIdleState: true
                 )

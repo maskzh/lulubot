@@ -1,3 +1,7 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 import Foundation
 import Testing
 @testable import LuluBotDesign
@@ -51,4 +55,34 @@ struct InlineTokenDetailLayoutTests {
         #expect(above.minX == 8)
         #expect(above.minY == composerPill.maxY + 6)
     }
+
+    #if os(macOS)
+    @Test("TextDetailPopover 超长文本受 popoverMaxHeight 约束不撑爆，短文本紧贴自然高度")
+    @MainActor
+    func textDetailPopoverHeightBoundedForLongTextAndCompactForShortText() {
+        func measuredSize(for text: String) -> CGSize {
+            let view = TextDetailPopover(text: text) {
+                Text("原文")
+                    .font(.headline)
+            }
+            let hosting = NSHostingView(rootView: view)
+            hosting.invalidateIntrinsicContentSize()
+            hosting.layoutSubtreeIfNeeded()
+            return hosting.fittingSize
+        }
+
+        let shortSize = measuredSize(for: "只有一行短文本")
+        let longText = (1...40).map { "第 \($0) 行：这是一段用于验证超长文本浮层滚动与高度上限的测试内容。" }.joined(separator: "\n")
+        let longSize = measuredSize(for: longText)
+
+        // 短文本紧贴自然高度，不应拉满最大高度
+        #expect(shortSize.height > 40)
+        #expect(shortSize.height < 140)
+
+        // 超长文本高度受 popoverMaxHeight + 头部与内边距限制，不能被 40 行全文撑爆
+        let upperBound = DS.Layout.popoverMaxHeight + 100
+        #expect(longSize.height >= DS.Layout.popoverMaxHeight)
+        #expect(longSize.height <= upperBound)
+    }
+    #endif
 }
