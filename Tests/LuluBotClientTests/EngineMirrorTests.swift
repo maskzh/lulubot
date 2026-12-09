@@ -127,8 +127,8 @@ struct EngineMirrorTests {
         #expect(mirror.status(of: bot).state == .working)
     }
 
-    @Test("关闭协作能力的 Bot 在 @ 菜单与可建群列表中被彻底隔离")
-    func collaborationDisabledBotsAreIsolatedInMentionCatalog() {
+    @Test("关闭协作能力的 Bot 在可建群列表中被隔离，在 @ 菜单中保留为禁用态")
+    func collaborationDisabledBotsAreDisabledInMentionCatalog() {
         let mirror = EngineMirror()
         let alice = Bot(id: "a", name: "Alice", agentId: "codex", workspacePath: "/tmp/a")
         let bob = Bot(id: "b", name: "Bob", agentId: "codex", workspacePath: "/tmp/b")
@@ -140,22 +140,37 @@ struct EngineMirrorTests {
         mirror.apply(.groups([group]))
         mirror.apply(.sharedSkills(["code-review"]))
 
-        // 可协作列表过滤关闭协作的 Bot
+        // 可协作列表仍过滤关闭协作的 Bot（建群硬隔离不变）
         #expect(mirror.collaborativeBots.map(\.id) == [alice.id, bob.id])
 
-        // 单聊开启协作的 Bot：可 @ 其他开启协作的 Bot，不含自己，不含关闭协作的 Solo
+        // 单聊开启协作的 Bot：其他开启协作的 Bot 可用，目标关闭协作的 Solo 保留为禁用态
         let aliceCatalog = mirror.mentionCatalog(for: .bot(alice))
-        #expect(aliceCatalog.filter { $0.category == .bot }.map(\.referenceName) == ["Bob"])
+        let aliceBotItems = aliceCatalog.filter { $0.category == .bot }
+        #expect(aliceBotItems.map(\.referenceName) == ["Bob", "Solo"])
+        let bobFromAlice = aliceBotItems.first { $0.referenceName == "Bob" }
+        let soloFromAlice = aliceBotItems.first { $0.referenceName == "Solo" }
+        #expect(bobFromAlice?.isDisabled == false)
+        #expect(bobFromAlice?.disabledReason == nil)
+        #expect(soloFromAlice?.isDisabled == true)
+        #expect(soloFromAlice?.disabledReason == L("未开启协作", "Collaboration disabled"))
         #expect(aliceCatalog.contains { $0.category == .skill && $0.referenceName == "code-review" })
 
-        // 单聊关闭协作的 Bot：不注入任何其他 Bot，仅保留自身可用能力/技能
+        // 单聊关闭协作的 Bot：其余 Bot 均保留为禁用态，提示当前 Bot 未开启协作；自身技能保留可用
         let soloCatalog = mirror.mentionCatalog(for: .bot(solo), botSkills: ["solo-skill"])
-        #expect(soloCatalog.filter { $0.category == .bot }.isEmpty)
-        #expect(soloCatalog.contains { $0.category == .skill && $0.referenceName == "solo-skill" })
+        let soloBotItems = soloCatalog.filter { $0.category == .bot }
+        #expect(soloBotItems.map(\.referenceName) == ["Alice", "Bob"])
+        #expect(soloBotItems.allSatisfy { $0.isDisabled && $0.disabledReason == L("当前 Bot 未开启协作", "Collaboration disabled for current Bot") })
+        #expect(soloCatalog.contains { $0.category == .skill && $0.referenceName == "solo-skill" && !$0.isDisabled })
 
-        // 群聊：仅列出开启协作的 Bot
+        // 群聊：保留所有 Bot，关闭协作的 Solo 为禁用态
         let groupCatalog = mirror.mentionCatalog(for: .group(group))
-        #expect(groupCatalog.filter { $0.category == .bot }.map(\.referenceName) == ["Alice", "Bob"])
+        let groupBotItems = groupCatalog.filter { $0.category == .bot }
+        #expect(groupBotItems.map(\.referenceName) == ["Alice", "Bob", "Solo"])
+        #expect(groupBotItems.first { $0.referenceName == "Alice" }?.isDisabled == false)
+        #expect(groupBotItems.first { $0.referenceName == "Bob" }?.isDisabled == false)
+        let soloFromGroup = groupBotItems.first { $0.referenceName == "Solo" }
+        #expect(soloFromGroup?.isDisabled == true)
+        #expect(soloFromGroup?.disabledReason == L("未开启协作", "Collaboration disabled"))
     }
 }
 

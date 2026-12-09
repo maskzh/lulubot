@@ -101,7 +101,7 @@ struct BotListView: View {
                             }
                         }
                     }
-                    if mirror.collaborativeBots.count >= BotGroup.minMembers {
+                    if mirror.bots.count >= BotGroup.minMembers {
                         Button(L("新建群聊", "New Group"), systemImage: "person.2.fill") { isShowingNewGroup = true }
                     }
                 } label: {
@@ -137,7 +137,7 @@ struct BotListView: View {
         }
         .sheet(isPresented: $isShowingNewGroup) {
             NavigationStack {
-                NewGroupForm(bots: mirror.collaborativeBots) { draft in
+                NewGroupForm(bots: mirror.bots) { draft in
                     isShowingNewGroup = false
                     Task {
                         if let group = await session.createGroup(draft) { onSelectConversation(group.id) }
@@ -375,35 +375,48 @@ private struct NewGroupForm: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = GroupDraft()
 
-    private var eligibleBots: [Bot] {
-        bots.filter { $0.isToolGroupEnabled(.collaboration) }
-    }
+    /// 禁用态成员头像不透明度
+    private static let disabledAvatarOpacity: Double = 0.45
 
     var body: some View {
         Form {
             Section {
-                TextField(draft.namePlaceholder(bots: eligibleBots), text: $draft.name)
+                TextField(draft.namePlaceholder(bots: bots), text: $draft.name)
             }
             Section {
-                ForEach(eligibleBots) { bot in
+                ForEach(bots) { bot in
+                    let disabledReason = GroupDraft.disabledReason(for: bot)
+                    let isDisabled = !draft.canToggle(bot)
                     Button {
-                        draft.toggle(bot.id)
+                        draft.toggle(bot)
                     } label: {
-                        HStack {
-                            Label {
-                                Text(bot.name).foregroundStyle(.primary)
-                            } icon: {
-                                BotAvatar(bot: bot, size: DS.Avatar.lg)
+                        HStack(spacing: DS.Spacing.md) {
+                            BotAvatar(bot: bot, size: DS.Avatar.lg)
+                                .opacity(isDisabled ? Self.disabledAvatarOpacity : 1)
+                            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                                Text(bot.name)
+                                    .foregroundStyle(disabledReason == nil ? .primary : .secondary)
+                                    .lineLimit(1)
+                                if let disabledReason {
+                                    Text(disabledReason)
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                }
                             }
                             Spacer()
-                            if draft.isSelected(bot.id) {
+                            if disabledReason != nil {
+                                Image(systemName: "lock.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.tertiary)
+                            } else if draft.isSelected(bot.id) {
                                 Image(systemName: "checkmark")
                                     .fontWeight(.semibold)
                                     .foregroundStyle(.tint)
                             }
                         }
                     }
-                    .disabled(!draft.canToggle(bot.id))
+                    .disabled(isDisabled)
                 }
             } header: {
                 Text(L("成员", "Members"))

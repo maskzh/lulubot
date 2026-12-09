@@ -153,13 +153,11 @@ struct NewGroupSheet: View {
     private static let rowAvatarSize: CGFloat = 30
     /// 勾选圆直径
     private static let checkSize: CGFloat = 20
-
-    private var eligibleBots: [Bot] {
-        bots.filter { $0.isToolGroupEnabled(.collaboration) }
-    }
+    /// 禁用态成员行不透明度
+    private static let disabledRowOpacity: Double = 0.45
 
     private var selectedBots: [Bot] {
-        draft.memberIds.compactMap { id in eligibleBots.first { $0.id == id } }
+        draft.memberIds.compactMap { id in bots.first { $0.id == id } }
     }
 
     var body: some View {
@@ -170,7 +168,7 @@ struct NewGroupSheet: View {
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                     Text(L("新建群聊", "New Group"))
                         .font(.headline)
-                    TextField(draft.namePlaceholder(bots: eligibleBots), text: $draft.name)
+                    TextField(draft.namePlaceholder(bots: bots), text: $draft.name)
                     .textFieldStyle(.roundedBorder)
                 }
             }
@@ -189,7 +187,7 @@ struct NewGroupSheet: View {
 
                 ScrollView {
                     VStack(spacing: DS.Spacing.xxs) {
-                        ForEach(eligibleBots) { memberRow($0) }
+                        ForEach(bots) { memberRow($0) }
                     }
                     .padding(DS.Spacing.xs)
                 }
@@ -214,11 +212,12 @@ struct NewGroupSheet: View {
     }
 
     private func memberRow(_ bot: Bot) -> some View {
+        let disabledReason = GroupDraft.disabledReason(for: bot)
         let isSelected = draft.isSelected(bot.id)
-        let isDisabled = !draft.canToggle(bot.id)
+        let isDisabled = !draft.canToggle(bot)
         return Button {
             withAnimation(DS.Motion.quick) {
-                draft.toggle(bot.id)
+                draft.toggle(bot)
             }
         } label: {
             HStack(spacing: DS.Spacing.md) {
@@ -226,9 +225,14 @@ struct NewGroupSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(bot.name)
                         .font(.body)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(disabledReason == nil ? .primary : .secondary)
                         .lineLimit(1)
-                    if let summary = bot.summary, !summary.isEmpty {
+                    if let disabledReason {
+                        Text(disabledReason)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    } else if let summary = bot.summary, !summary.isEmpty {
                         Text(summary)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -236,10 +240,16 @@ struct NewGroupSheet: View {
                     }
                 }
                 Spacer(minLength: DS.Spacing.md)
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: Self.checkSize))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.tertiary))
-                    .contentTransition(.symbolEffect(.replace))
+                if disabledReason != nil {
+                    Image(systemName: "lock.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
+                } else {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: Self.checkSize))
+                        .foregroundStyle(isSelected ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.tertiary))
+                        .contentTransition(.symbolEffect(.replace))
+                }
             }
             .padding(.horizontal, DS.Spacing.md)
             .padding(.vertical, DS.Spacing.sm)
@@ -248,7 +258,7 @@ struct NewGroupSheet: View {
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
+        .opacity(isDisabled ? Self.disabledRowOpacity : 1)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

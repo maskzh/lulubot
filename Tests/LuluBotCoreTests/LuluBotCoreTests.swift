@@ -318,20 +318,29 @@ struct LuluBotCoreTests {
         #expect(Date().timeIntervalSince(start) < 3)
     }
 
-    @Test("@ 菜单选择跳过不可用项：从起点按方向循环找第一个可用项，全部不可用返回 nil")
+    @Test("@ 菜单选择跳过不可用项：从起点按方向循环找第一个可用项，全部不可用返回 nil，且 extractMentions 跳过禁用项")
     func mentionSelectionSkipsUnavailable() {
-        func item(_ id: String, _ available: Bool) -> MentionItem {
-            MentionItem(id: id, category: .tool, title: id, subtitle: "", symbol: "", referenceName: id, isAvailable: available)
+        func item(_ id: String, _ available: Bool, disabledReason: String? = nil) -> MentionItem {
+            MentionItem(id: id, category: .bot, title: id, subtitle: "", symbol: "", referenceName: id, isAvailable: available, disabledReason: disabledReason)
         }
-        let items = [item("a", false), item("b", true), item("c", false), item("d", true)]
+        let disabledByReason = item("disabled", true, disabledReason: "未开启协作")
+        #expect(disabledByReason.isDisabled)
+        #expect(!disabledByReason.isAvailable)
+        #expect(disabledByReason.disabledReason == "未开启协作")
+
+        let items = [item("a", false), item("b", true), disabledByReason, item("d", true)]
         #expect(items.availableMentionIndex(from: 0, step: 1) == 1)
         #expect(items.availableMentionIndex(from: 1, step: 1) == 1)
         #expect(items.availableMentionIndex(from: 2, step: 1) == 3)
         #expect(items.availableMentionIndex(from: 4, step: 1) == 1)
         #expect(items.availableMentionIndex(from: 0, step: -1) == 3)
         #expect(items.availableMentionIndex(from: 2, step: -1) == 1)
-        #expect([item("x", false)].availableMentionIndex(from: 0, step: 1) == nil)
+        #expect([disabledByReason].availableMentionIndex(from: 0, step: 1) == nil)
         #expect([MentionItem]().availableMentionIndex(from: 0, step: 1) == nil)
+
+        // 文本中手动 @ 禁用 Bot 时不会被 extractMentions 当作可用协作引用提取
+        let extracted = MentionParser.extractMentions(in: "问问 @b 和 @disabled", catalog: items)
+        #expect(extracted.map(\.referenceName) == ["b"])
     }
 
     @Test("KeyboardShortcutMatcher 统一处理 ⌃N/⌃P 导航、⌃J/⌃W/⌃U 编辑、⌘U/⌘K/⌘L/⌘./⌘W 窗口快捷键与中文标点")

@@ -64,6 +64,8 @@ public struct MentionMenuView: View {
     private nonisolated static let estimatedVerticalPadding: CGFloat = 20
     /// 首帧估算的最小高度下限
     private nonisolated static let minEstimatedHeight: CGFloat = 60
+    /// 禁用态徽标与头像不透明度
+    private static let disabledBadgeOpacity: Double = 0.45
     /// 无匹配结果空态行高度
     private nonisolated static let emptyStateHeight: CGFloat = 52
 
@@ -128,14 +130,17 @@ public struct MentionMenuView: View {
                                         .padding(.top, index == 0 ? DS.Spacing.xs : DS.Spacing.xxs)
                                         .padding(.bottom, DS.Spacing.xs)
                                 }
-                                Button { onSelect(item) } label: {
+                                Button {
+                                    guard !item.isDisabled else { return }
+                                    onSelect(item)
+                                } label: {
                                     row(item, selected: index == selectedIndex)
                                 }
                                 .buttonStyle(.plain)
-                                // 不可用项不能点选、不随悬停高亮
-                                .disabled(!item.isAvailable)
+                                // 禁用项不能点选、不随悬停高亮
+                                .disabled(item.isDisabled)
                                 .id(index)
-                                .onHover { if $0, item.isAvailable { onHover(index) } }
+                                .onHover { if $0, !item.isDisabled { onHover(index) } }
                             }
                         }
                         .padding(DS.Popover.containerPadding)
@@ -155,30 +160,31 @@ public struct MentionMenuView: View {
     }
 
     private func row(_ item: MentionItem, selected: Bool) -> some View {
-        HStack(spacing: DS.Popover.iconTextSpacing) {
+        let isDisabled = item.isDisabled
+        return HStack(spacing: DS.Popover.iconTextSpacing) {
             badge(for: item)
-                .opacity(item.isAvailable ? 1 : 0.5)
+                .opacity(isDisabled ? Self.disabledBadgeOpacity : 1)
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(item.title)
                     .font(.body.weight(.medium))
-                    .foregroundStyle(item.isAvailable ? .primary : .secondary)
+                    .foregroundStyle(isDisabled ? .secondary : .primary)
                     .lineLimit(1)
-                Text(item.isAvailable ? item.subtitle : (item.unavailableReason ?? item.subtitle))
+                Text(isDisabled ? (item.disabledReason ?? item.subtitle) : item.subtitle)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isDisabled ? .tertiary : .secondary)
                     .lineLimit(1)
             }
 
             Spacer(minLength: DS.Spacing.md)
 
-            if !item.isAvailable {
+            if isDisabled {
                 Image(systemName: "lock.fill")
                     .font(.subheadline)
                     .foregroundStyle(.tertiary)
             }
         }
-        .popoverRowSurface(isSelected: selected)
+        .popoverRowSurface(isSelected: !isDisabled && selected)
     }
 
     @ViewBuilder

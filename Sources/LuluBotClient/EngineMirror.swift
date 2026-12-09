@@ -482,26 +482,47 @@ extension EngineMirror {
         bots.filter { $0.isToolGroupEnabled(.collaboration) }
     }
 
-    /// 输入框 @ 菜单目录（Mac 与 iOS 共用）：群聊只列已开启协作的 Bot（技能、工具属于单个 Bot，@ 群外 Bot 即拉它进群）；
-    /// 单聊列能力、技能与其他已开启协作的 Bot（当前单聊 Bot 关闭协作时不注入其他 Bot）
+    /// 输入框 @ 菜单目录（Mac 与 iOS 共用）：
+    /// - 群聊：保留全部 Bot，未开启协作的 Bot 标记为禁用态；
+    /// - 单聊：列能力、技能与其他全部 Bot；当前 Bot 未开启协作时其余 Bot 均标记为禁用态，否则未开启协作的目标 Bot 标记为禁用态
     /// - Parameter botSkills: 该 Bot 专属技能（Mac 本机扫描），缺省用共享技能
     public func mentionCatalog(for target: ChatTarget?, botSkills: [String]? = nil) -> [MentionItem] {
-        let eligibleBots = collaborativeBots
+        let targetDisabledReason = L("未开启协作", "Collaboration disabled")
         if case .group = target {
-            return MentionParser.buildCatalog(settings: featureSettings, skills: [], extraTools: [], bots: eligibleBots.map { ($0.name, $0.summary) })
+            let candidates = bots.map { bot in
+                MentionParser.BotCandidate(
+                    name: bot.name,
+                    summary: bot.summary,
+                    disabledReason: bot.isToolGroupEnabled(.collaboration) ? nil : targetDisabledReason
+                )
+            }
+            return MentionParser.buildCatalog(settings: featureSettings, skills: [], extraTools: [], botCandidates: candidates)
         }
         let bot = target?.bot
-        let otherBots: [(name: String, summary: String?)]
-        if let bot, !bot.isToolGroupEnabled(.collaboration) {
-            otherBots = []
-        } else {
-            otherBots = eligibleBots.filter { $0.id != bot?.id }.map { ($0.name, $0.summary) }
-        }
+        let currentBotDisabled = bot.map { !$0.isToolGroupEnabled(.collaboration) } ?? false
+        let currentDisabledReason = L("当前 Bot 未开启协作", "Collaboration disabled for current Bot")
+        let otherBots = bots
+            .filter { $0.id != bot?.id }
+            .map { candidate in
+                let reason: String?
+                if currentBotDisabled {
+                    reason = currentDisabledReason
+                } else if !candidate.isToolGroupEnabled(.collaboration) {
+                    reason = targetDisabledReason
+                } else {
+                    reason = nil
+                }
+                return MentionParser.BotCandidate(
+                    name: candidate.name,
+                    summary: candidate.summary,
+                    disabledReason: reason
+                )
+            }
         return MentionParser.buildCatalog(
             settings: featureSettings,
             skills: botSkills ?? sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) },
             extraTools: bot?.enabledMCPs ?? [],
-            bots: otherBots
+            botCandidates: otherBots
         )
     }
 }

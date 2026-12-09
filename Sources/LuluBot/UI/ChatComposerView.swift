@@ -308,6 +308,7 @@ struct ChatComposerView: View {
     }
 
     private func applyMention(_ item: MentionItem) {
+        guard !item.isDisabled else { return }
         mentionSelectedIndex = 0
         state.insertInlineToken(InlineToken.fromMention(item), replacingActiveQuery: true, for: target?.id)
         state.bumpFocus(for: target?.id)

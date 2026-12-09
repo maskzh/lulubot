@@ -19,4 +19,28 @@ struct GroupDraftTests {
         #expect(!draft.isSelected("b"))
         #expect(draft.canToggle("y"))
     }
+
+    @Test("未开启协作能力的 Bot 在建群选人中为禁用态，无法勾选")
+    func disabledCollaborationBotCannotBeToggled() {
+        let alice = Bot(id: "a", name: "Alice", agentId: "codex", workspacePath: "/tmp/a")
+        let bob = Bot(id: "b", name: "Bob", agentId: "codex", workspacePath: "/tmp/b")
+        let solo = Bot(id: "s", name: "Solo", agentId: "codex", workspacePath: "/tmp/s")
+            .togglingToolGroup(.collaboration, enabled: false)
+
+        #expect(GroupDraft.disabledReason(for: alice) == nil)
+        #expect(GroupDraft.disabledReason(for: solo) == L("未开启协作", "Collaboration disabled"))
+
+        var draft = GroupDraft()
+        #expect(draft.canToggle(alice))
+        #expect(!draft.canToggle(solo))
+
+        draft.toggle(solo)
+        #expect(draft.memberIds.isEmpty)
+        #expect(!draft.isValid)
+
+        draft.toggle(alice)
+        draft.toggle(bob)
+        #expect(draft.memberIds == ["a", "b"])
+        #expect(draft.isValid)
+    }
 }

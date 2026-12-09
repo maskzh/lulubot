@@ -32,7 +32,14 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
     public let agentHint: String?
     /// 能力是否当前可用
     public let isAvailable: Bool
+    /// 不可用 / 禁用原因（向后兼容旧字段名）
     public let unavailableReason: String?
+
+    /// 禁用原因（与 `unavailableReason` 同源）
+    public var disabledReason: String? { unavailableReason }
+
+    /// 是否处于禁用态
+    public var isDisabled: Bool { !isAvailable }
 
     public init(
         id: String,
@@ -44,8 +51,10 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
         referenceName: String,
         agentHint: String? = nil,
         isAvailable: Bool = true,
-        unavailableReason: String? = nil
+        unavailableReason: String? = nil,
+        disabledReason: String? = nil
     ) {
+        let resolvedReason = disabledReason ?? unavailableReason
         self.id = id
         self.category = category
         self.title = title
@@ -54,8 +63,8 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
         self.keywords = keywords
         self.referenceName = referenceName
         self.agentHint = agentHint
-        self.isAvailable = isAvailable
-        self.unavailableReason = unavailableReason
+        self.isAvailable = isAvailable && resolvedReason == nil
+        self.unavailableReason = resolvedReason
     }
 }
 
@@ -152,10 +161,10 @@ public enum MentionParser {
         return results
     }
 
-    /// 从文本中提取已识别的能力/技能/Bot 引用（按出现顺序去重）
+    /// 从文本中提取已识别的可用能力/技能/Bot 引用（按出现顺序去重，跳过禁用项）
     public static func extractMentions(in text: String, catalog: [MentionItem]) -> [MentionItem] {
         var lookup: [String: MentionItem] = [:]
-        for item in catalog {
+        for item in catalog where !item.isDisabled {
             if lookup[item.title] == nil { lookup[item.title] = item }
             if lookup[item.referenceName] == nil { lookup[item.referenceName] = item }
         }
@@ -189,12 +198,40 @@ public enum MentionParser {
         }
     }
 
+    /// 构造 `@` 候选时的 Bot 描述
+    public struct BotCandidate: Sendable {
+        public let name: String
+        public let summary: String?
+        public let disabledReason: String?
+
+        public init(name: String, summary: String?, disabledReason: String? = nil) {
+            self.name = name
+            self.summary = summary
+            self.disabledReason = disabledReason
+        }
+    }
+
     /// 构造 `@` 候选：能力（Apple 工具 + 记忆 + 扩展 MCP）→ 技能（自动过滤内部协议技能）→ Bot
     public static func buildCatalog(
         settings: FeatureSettings = FeatureSettings(),
         skills: [String],
         extraTools: [String] = [],
         bots: [(name: String, summary: String?)] = []
+    ) -> [MentionItem] {
+        buildCatalog(
+            settings: settings,
+            skills: skills,
+            extraTools: extraTools,
+            botCandidates: bots.map { BotCandidate(name: $0.name, summary: $0.summary) }
+        )
+    }
+
+    /// 构造 `@` 候选（支持为 Bot 标记禁用原因）：能力 → 技能 → Bot
+    public static func buildCatalog(
+        settings: FeatureSettings = FeatureSettings(),
+        skills: [String],
+        extraTools: [String] = [],
+        botCandidates: [BotCandidate]
     ) -> [MentionItem] {
         var items: [MentionItem] = []
 
@@ -299,7 +336,7 @@ public enum MentionParser {
             )
         }
 
-        for bot in bots {
+        for bot in botCandidates {
             items.append(
                 MentionItem(
                     id: "bot-\(bot.name)",
@@ -309,7 +346,8 @@ public enum MentionParser {
                     symbol: "person.crop.circle",
                     keywords: ["bot", "协作", bot.name],
                     referenceName: bot.name,
-                    agentHint: "与 Bot「\(bot.name)」协作（send_message）"
+                    agentHint: "与 Bot「\(bot.name)」协作（send_message）",
+                    disabledReason: bot.disabledReason
                 )
             )
         }
@@ -325,7 +363,7 @@ extension Array where Element == MentionItem {
         let direction = step < 0 ? -1 : 1
         for offset in 0..<count {
             let candidate = ((index + offset * direction) % count + count) % count
-            if self[candidate].isAvailable { return candidate }
+            if !self[candidate].isDisabled { return candidate }
         }
         return nil
     }

@@ -55,6 +55,7 @@ private struct ChatMentionOverlayView: View {
                 maxHeight: overlayModel.maxHeight,
                 onHover: { _ in },
                 onSelect: {
+                    guard !$0.isDisabled else { return }
                     drafts.insertInlineToken(InlineToken.fromMention($0), replacingActiveQuery: true, for: target.id)
                     focusBridge.requestFocus()
                 }
