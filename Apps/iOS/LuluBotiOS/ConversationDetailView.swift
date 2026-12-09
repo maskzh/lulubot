@@ -75,6 +75,23 @@ struct ConversationDetailView: View {
                             .truncationMode(.middle)
                     }
                 }
+                if let usage = mirror.botUsages[bot.id] {
+                    if let context = usage.contextUsedPercent {
+                        usageRow(L("上下文", "Context"), value: "\(context)%")
+                    }
+                    if let fiveHour = usage.fiveHourUsedPercent {
+                        usageRow(
+                            L("5 小时用量", "5-Hour Usage"),
+                            value: BotUsage.formatQuota(usedPercent: fiveHour, resetsAt: usage.fiveHourResetsAt)
+                        )
+                    }
+                    if let sevenDay = usage.sevenDayUsedPercent {
+                        usageRow(
+                            L("7 天用量", "7-Day Usage"),
+                            value: BotUsage.formatQuota(usedPercent: sevenDay, resetsAt: usage.sevenDayResetsAt)
+                        )
+                    }
+                }
             }
             Section {
                 DisclosureGroup {
@@ -118,6 +135,11 @@ struct ConversationDetailView: View {
                     .accessibilityLabel(L("设为 Lead", "Set as Lead"))
                     .help(L("设为 Lead", "Set as Lead"))
                 }
+            }
+        }
+        .task(id: bot.id) {
+            if mirror.agent(for: bot)?.integration == .agy {
+                session.perform(.refreshBotUsage(botId: bot.id))
             }
         }
         .onAppear {
@@ -218,6 +240,15 @@ struct ConversationDetailView: View {
             Button(L("删除", "Delete"), systemImage: "trash", role: .destructive) { session.perform(.deleteSchedule(schedule)) }
         } preview: {
             Text(schedule.statusDetail).padding()
+        }
+    }
+
+    private func usageRow(_ label: String, value: String) -> some View {
+        LabeledContent(label) {
+            Text(value)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
         }
     }
 

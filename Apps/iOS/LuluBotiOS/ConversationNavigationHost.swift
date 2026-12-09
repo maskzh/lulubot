@@ -1,6 +1,7 @@
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
+import Observation
 import SwiftUI
 import UIKit
 
@@ -99,6 +100,7 @@ final class ConversationStackContainerController: UIViewController {
         navController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(navController.view)
         navController.didMove(toParent: self)
+        startObservingNavigationRequest()
     }
 
     override func didReceiveMemoryWarning() {
@@ -167,6 +169,16 @@ final class ConversationStackContainerController: UIViewController {
         }
 
         if resetToRoot {
+            if navController.presentedViewController != nil {
+                navController.dismiss(animated: false)
+            }
+            if navController.viewControllers.count == 2, navController.topViewController === vc {
+                return
+            }
+            if navController.viewControllers.contains(vc) {
+                navController.popToViewController(vc, animated: animated)
+                return
+            }
             navController.setViewControllers([rootHostingController, vc], animated: animated)
             return
         }
@@ -176,6 +188,20 @@ final class ConversationStackContainerController: UIViewController {
             return
         }
         navController.pushViewController(vc, animated: animated)
+    }
+
+    /// 监听分享与控制中心的深链跳转请求：由容器控制器常驻监听，避免栈底根视图离屏后暂停 `.onChange`
+    private func startObservingNavigationRequest() {
+        let pendingId = withObservationTracking {
+            NavigationRequest.shared.conversationId
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.startObservingNavigationRequest()
+            }
+        }
+        guard let id = pendingId else { return }
+        NavigationRequest.shared.conversationId = nil
+        pushConversation(id, resetToRoot: true, animated: view.window != nil)
     }
 
     /// 推入会话详情页（点击顶栏头像胶囊）

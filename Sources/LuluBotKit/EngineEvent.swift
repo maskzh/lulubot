@@ -39,6 +39,8 @@ public struct EngineSnapshot: Codable, Sendable {
     public var isRexInstalled: Bool?
     /// 各 Bot 主会话最近一次通过 Hook 上报的模型名（旧版 server 没有）
     public var botModels: [String: String]?
+    /// 各 Bot 当前上下文与配额用量（旧版 server 没有）
+    public var botUsages: [String: BotUsage]?
 
     public init(
         bots: [Bot], agents: [ExternalAgent], groups: [BotGroup], railOrder: [String], tasks: [DispatchTask],
@@ -49,7 +51,8 @@ public struct EngineSnapshot: Codable, Sendable {
         installedAgentIds: [String]? = nil,
         readCursors: [String: Date]? = nil,
         isRexInstalled: Bool? = nil,
-        botModels: [String: String]? = nil
+        botModels: [String: String]? = nil,
+        botUsages: [String: BotUsage]? = nil
     ) {
         self.bots = bots
         self.agents = agents
@@ -70,11 +73,12 @@ public struct EngineSnapshot: Codable, Sendable {
         self.readCursors = readCursors
         self.isRexInstalled = isRexInstalled
         self.botModels = botModels
+        self.botUsages = botUsages
     }
 
     /// 快照是否包含当前版本客户端所需的全部可选能力字段；旧版缓存缺少任一字段时应放弃 delta resume 改拉全量快照
     public var hasCompleteCapabilityFields: Bool {
-        installedAgentIds != nil && readCursors != nil && isRexInstalled != nil && botModels != nil
+        installedAgentIds != nil && readCursors != nil && isRexInstalled != nil && botModels != nil && botUsages != nil
     }
 }
 
@@ -107,6 +111,8 @@ public enum EngineEvent: Codable, Sendable {
     case rexInstalled(Bool)
     /// 各 Bot 主会话最近一次通过 Hook 上报的模型名
     case botModels([String: String])
+    /// 各 Bot 当前上下文与配额用量
+    case botUsages([String: BotUsage])
     case notify(BotNotificationKind, botId: String, conversationId: String?)
     case clearNotifications(botId: String)
     /// 轻量提示（操作失败、已触发等）

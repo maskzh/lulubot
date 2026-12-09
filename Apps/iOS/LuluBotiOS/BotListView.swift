@@ -125,12 +125,6 @@ struct BotListView: View {
                 }
             }
         }
-        // 控制中心点了某个 Bot：直接进入它的对话
-        .onChange(of: NavigationRequest.shared.conversationId, initial: true) { _, id in
-            guard let id else { return }
-            onOpenConversationFromRoot(id)
-            NavigationRequest.shared.conversationId = nil
-        }
         .sheet(isPresented: $isShowingSettings) {
             NavigationStack {
                 ServerSettingsView(state: state)

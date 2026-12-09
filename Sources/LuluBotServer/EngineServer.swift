@@ -313,6 +313,10 @@ public final class EngineServer {
                 return .text(try await callTool(botId: botId, tool: tool, arguments: arguments))
             case .hook(let botId, let sessionKey, let payload):
                 engine.handleHook(botId: botId, sessionKey: sessionKey, payload: payload)
+            case .statusLine(let botId, let sessionKey, let payload):
+                engine.handleStatusLine(botId: botId, sessionKey: sessionKey, payload: payload)
+            case .refreshBotUsage(let botId):
+                await engine.refreshBotUsage(botId: botId)
             case .macResult:
                 break
             case .readFile(let path, let offset, let length):

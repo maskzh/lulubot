@@ -46,6 +46,16 @@ case "hook":
     }
     exit(0)
 
+case "statusline":
+    DispatchQueue.global().asyncAfter(deadline: .now() + hookWatchdogSeconds) { exit(0) }
+    let payload = FileHandle.standardInput.readDataToEndOfFile()
+    client.start()
+    let botId = value(after: "--bot-id") ?? environment["LULUBOT_BOT_ID"] ?? ""
+    if await client.waitUntilReady(timeout: .seconds(hookWatchdogSeconds)) {
+        _ = try? await client.request(.statusLine(botId: botId, sessionKey: environment[Bot.sessionKeyEnvName], payload: payload))
+    }
+    exit(0)
+
 case "memory":
     client.start()
     guard let caller = await loadSession()?.caller, let memory = LuluBotHelpers.locate().memoryPath else {

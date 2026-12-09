@@ -97,7 +97,8 @@ struct EngineSessionTests {
             surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
             botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
             imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
-            installedAgentIds: ["codex"], readCursors: [:], isRexInstalled: true, botModels: [bot.id: "gpt-5.4"]
+            installedAgentIds: ["codex"], readCursors: [:], isRexInstalled: true, botModels: [bot.id: "gpt-5.4"],
+            botUsages: [bot.id: BotUsage(contextUsedPercent: 32, fiveHourUsedPercent: 18)]
         )
         cache.save(.init(snapshot: completeSnapshot, cursor: cursor), for: endpoint)
 
@@ -107,6 +108,8 @@ struct EngineSessionTests {
         defer { completeClient.stop() }
         #expect(completeSession.mirror.isRexInstalled == true)
         #expect(completeSession.mirror.botModels[bot.id] == "gpt-5.4")
+        #expect(completeSession.mirror.botUsages[bot.id]?.contextUsedPercent == 32)
+        #expect(completeSession.mirror.botUsages[bot.id]?.fiveHourUsedPercent == 18)
         #expect(completeClient.eventCursor == cursor)
     }
 

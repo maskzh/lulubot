@@ -10,6 +10,8 @@ import Foundation
 enum ProgressHookInstaller {
     /// 入口脚本在 Bot 工作区内的相对路径
     static let scriptRelativePath = ".lulubot/progress-hook.sh"
+    /// Claude Code statusLine 用量上报脚本在 Bot 工作区内的相对路径
+    static let statusLineRelativePath = ".lulubot/statusline.sh"
     /// agy 钩子在 hooks.json 中的名字
     static let agyHookName = "lulubot-progress"
     /// 单个钩子的超时（入口脚本本身毫秒级返回，这里只是兜底）
@@ -106,6 +108,55 @@ enum ProgressHookInstaller {
         }
         settings["hooks"] = hooks
         return settings
+    }
+
+    /// 写入（或更新）Claude Code statusLine 上报脚本，返回可直接写入配置的命令字符串
+    @discardableResult
+    static func writeStatusLineScript(
+        in workspaceDir: URL,
+        botId: String,
+        mcpBinary: String,
+        homePath: String?,
+        fileManager: FileManager = .default
+    ) throws -> String {
+        var reportArgs = "statusline --bot-id \(shellQuoted(botId))"
+        if let homePath, !homePath.isEmpty {
+            reportArgs += " --home \(shellQuoted(homePath))"
+        }
+        let script = """
+        #!/bin/sh
+        # Lulu Bot 自动生成：Claude Code statusLine 用量上报脚本。请勿手动修改，Lulu Bot 启动时会重新生成。
+        # 始终立即退出不阻塞 Claude TUI；用量上报在后台异步执行。
+        mcp=\(shellQuoted(mcpBinary))
+        payload=$(cat 2>/dev/null)
+        if [ -x "$mcp" ]; then
+          printf '%s' "$payload" | "$mcp" \(reportArgs) >/dev/null 2>&1 &
+        fi
+        exit 0
+
+        """
+        let url = workspaceDir.appendingPathComponent(statusLineRelativePath)
+        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if (try? String(contentsOf: url, encoding: .utf8)) != script {
+            try script.write(to: url, atomically: true, encoding: .utf8)
+        }
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return shellQuoted(url.path)
+    }
+
+    /// 将 LuluBot 托管的 statusLine 合并进 Claude Code 本地设置：未配置或已是托管脚本时写入/更新，保留用户自定义配置
+    static func mergeClaudeStatusLine(into settings: inout [String: Any], command: String) {
+        if let existing = settings["statusLine"] {
+            guard let dict = existing as? [String: Any],
+                  let currentCommand = dict["command"] as? String,
+                  currentCommand.contains(statusLineRelativePath) else {
+                return
+            }
+        }
+        settings["statusLine"] = [
+            "type": "command",
+            "command": command
+        ]
     }
 
     /// Pi 过程扩展在 Bot 工作区内的相对路径（项目扩展，随 `--approve` 加载）

@@ -50,6 +50,8 @@ public final class BotEngine {
     public internal(set) var sessionTitles: [String: String] = [:] { didSet { emit(.sessionTitles(sessionTitles)) } }
     /// 钩子上报的各 Bot 主会话当前模型名
     public internal(set) var botModels: [String: String] = [:] { didSet { emit(.botModels(botModels)) } }
+    /// 各 Bot 当前上下文与配额用量
+    public internal(set) var botUsages: [String: BotUsage] = [:] { didSet { emit(.botUsages(botUsages)) } }
     /// 钩子上报的各 Bot 实时过程活动
     public internal(set) var botActivities: [String: BotActivity] = [:] { didSet { emit(.botActivities(botActivities)) } }
     /// 各 Bot 当前运行中的子 Agent 终端列表（key 为 Bot.id）
@@ -128,7 +130,7 @@ public final class BotEngine {
             botActivities: botActivities, subagentsByBot: subagentsByBot,
             scheduleSessionStatuses: scheduleSessionStatuses, imStatuses: imStatuses,
             featureSettings: featureSettings, sharedSkills: sharedSkills, installedAgentIds: installedAgentIds,
-            readCursors: readCursors, isRexInstalled: isRexInstalled, botModels: botModels
+            readCursors: readCursors, isRexInstalled: isRexInstalled, botModels: botModels, botUsages: botUsages
         )
     }
 
@@ -216,6 +218,8 @@ public final class BotEngine {
             let activeBotIds = Set(nextBots.map(\.id))
             let prunedModels = botModels.filter { activeBotIds.contains($0.key) }
             if botModels != prunedModels { botModels = prunedModels }
+            let prunedUsages = botUsages.filter { activeBotIds.contains($0.key) }
+            if botUsages != prunedUsages { botUsages = prunedUsages }
             schedulePromptTracker.sync(bots: nextBots)
             syncIMChannels()
         }
@@ -282,6 +286,7 @@ public final class BotEngine {
         botStatuses.removeValue(forKey: bot.id)
         sessionTitles.removeValue(forKey: bot.id)
         botModels.removeValue(forKey: bot.id)
+        botUsages.removeValue(forKey: bot.id)
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id)
         subagentsByBot.removeValue(forKey: bot.id)
@@ -332,6 +337,16 @@ public final class BotEngine {
         botStatuses[bot.id] = .offline
         sessionTitles.removeValue(forKey: bot.id)
         botModels.removeValue(forKey: bot.id)
+        if newAgent != nil {
+            botUsages.removeValue(forKey: bot.id)
+        } else if var usage = botUsages[bot.id] {
+            usage.contextUsedPercent = nil
+            if usage.isEmpty {
+                botUsages.removeValue(forKey: bot.id)
+            } else if botUsages[bot.id] != usage {
+                botUsages[bot.id] = usage
+            }
+        }
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id)
         subagentsByBot.removeValue(forKey: bot.id)

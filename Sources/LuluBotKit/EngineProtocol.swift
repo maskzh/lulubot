@@ -106,6 +106,10 @@ public enum EngineRequest: Codable, Sendable {
     case mcpCall(botId: String, tool: String, arguments: String)
     /// Agent 生命周期钩子上报（payload 为钩子 stdin 原文，sessionKey 为该终端的会话键）
     case hook(botId: String, sessionKey: String?, payload: Data)
+    /// Claude Code statusLine 用量上报（payload 为 statusLine stdin JSON 原文）
+    case statusLine(botId: String, sessionKey: String?, payload: Data)
+    /// 主动刷新指定 Bot 的外部 Agent 用量（仅 agy 执行外部查询，其余直接忽略）
+    case refreshBotUsage(botId: String)
     /// App 回传 server 转来的 Mac 系统能力调用结果
     case macResult(SystemActionResponse)
 

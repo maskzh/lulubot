@@ -50,7 +50,20 @@ public enum WorkspaceProvisioner {
                 into: localSettings,
                 fileManager: fileManager
             )
-            try mergeProgressHooks(into: localSettings, workspace: workspace, recallsMemory: recallsMemory, fileManager: fileManager)
+            let statusLineCommand = try? ProgressHookInstaller.writeStatusLineScript(
+                in: workspace,
+                botId: bot.id,
+                mcpBinary: helpers.mcpPath,
+                homePath: ProcessInfo.processInfo.environment[BotStore.homeEnvName],
+                fileManager: fileManager
+            )
+            try mergeProgressHooks(
+                into: localSettings,
+                workspace: workspace,
+                recallsMemory: recallsMemory,
+                statusLineCommand: statusLineCommand,
+                fileManager: fileManager
+            )
         case .codex:
             // MCP 通过启动参数传入，见 ExternalAgent.launchCommand；钩子与 Claude Code 同构，写在工作区（启动时打开 codex_hooks）
             try mergeProgressHooks(into: workspace.appendingPathComponent(".codex/hooks.json"), workspace: workspace, recallsMemory: recallsMemory, fileManager: fileManager)
@@ -185,13 +198,22 @@ public enum WorkspaceProvisioner {
 
     /// 把过程钩子与记忆召回钩子合并进 Claude Code / Codex 的钩子配置文件（保留用户自己的钩子，重复准备不叠加）。
     /// 文件无法解析时不覆盖也不报错：跳过钩子，照常投递
-    private static func mergeProgressHooks(into url: URL, workspace: URL, recallsMemory: Bool, fileManager: FileManager) throws {
+    private static func mergeProgressHooks(
+        into url: URL,
+        workspace: URL,
+        recallsMemory: Bool,
+        statusLineCommand: String? = nil,
+        fileManager: FileManager
+    ) throws {
         guard let current = try? readJSONObject(at: url, fileManager: fileManager) else { return }
-        let merged = MemoryBootHook.merge(
+        var merged = MemoryBootHook.merge(
             into: ProgressHookInstaller.mergeClaudeHooks(into: current, workspace: workspace),
             workspace: workspace,
             enabled: recallsMemory
         )
+        if let statusLineCommand {
+            ProgressHookInstaller.mergeClaudeStatusLine(into: &merged, command: statusLineCommand)
+        }
         if !NSDictionary(dictionary: current).isEqual(to: merged) {
             try? writeJSON(merged, to: url, fileManager: fileManager)
         }

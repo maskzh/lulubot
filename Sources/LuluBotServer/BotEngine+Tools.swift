@@ -4,6 +4,9 @@ import LuluBotCore
 // MARK: - lulubot-mcp 与钩子：识别调用方、上报实时过程
 
 extension BotEngine {
+    /// 查询外部 Agent 用量的超时时间（秒）
+    private static let usageQueryTimeout: TimeInterval = 10
+
     /// 识别调用方 Bot：优先按 botId（MCP 配置里的 LULUBOT_BOT_ID），否则按工作目录匹配 Bot 工作区
     /// （agy 的插件是全局的，只能靠启动它的 Agent 所在目录识别）
     public func resolveCaller(botId: String?, cwds: [String]) -> Bot? {
@@ -46,5 +49,50 @@ extension BotEngine {
             activityBridge.write(activity)
         }
         activityDidChange(botId: botId)
+    }
+
+    /// Claude Code statusLine 用量上报：仅主会话且绑定 `.claudeCode` 时解析并合并更新
+    public func handleStatusLine(botId: String, sessionKey: String?, payload: Data) {
+        guard !botId.isEmpty, let bot = bots.first(where: { $0.id == botId }) else { return }
+        let trimmedKey = sessionKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitKey = (trimmedKey?.isEmpty == false) ? trimmedKey : nil
+        let key = explicitKey ?? bot.herdrSessionName
+        let isNonMainSession = !key.isEmpty && bot.herdrSessionName != key
+        guard !isNonMainSession else { return }
+        guard agents.first(where: { $0.id == bot.agentId })?.integration == .claudeCode else { return }
+        guard let parsed = BotUsage.parseClaudeStatusLine(data: payload) else { return }
+        let existing = botUsages[botId]
+        let merged = existing?.merging(parsed) ?? parsed
+        guard !merged.hasSamePercentages(as: existing) else { return }
+        botUsages[botId] = merged
+    }
+
+    /// 主动刷新指定 Bot 的外部 Agent 用量：仅 `.agy` 执行 `<cmd> usage --json`，其余直接返回
+    public func refreshBotUsage(botId: String) async {
+        guard let bot = bots.first(where: { $0.id == botId }),
+              let agent = agents.first(where: { $0.id == bot.agentId }),
+              agent.integration == .agy else {
+            return
+        }
+        let executable = agent.executableName
+        guard !executable.isEmpty else { return }
+        let modelName = botModels[botId]
+        let timeout = Self.usageQueryTimeout
+        let output = await Task.detached(priority: .utility) {
+            try? LoginShell.run([executable, "usage", "--json"], timeout: timeout)
+        }.value
+        guard let output,
+              let data = output.data(using: .utf8),
+              let parsed = BotUsage.parseAgyUsage(data: data, modelName: modelName) else {
+            return
+        }
+        guard let currentBot = bots.first(where: { $0.id == botId }),
+              agents.first(where: { $0.id == currentBot.agentId })?.integration == .agy else {
+            return
+        }
+        let existing = botUsages[botId]
+        let merged = existing?.merging(parsed) ?? parsed
+        guard !merged.hasSamePercentages(as: existing) else { return }
+        botUsages[botId] = merged
     }
 }

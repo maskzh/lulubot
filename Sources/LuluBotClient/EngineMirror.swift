@@ -28,6 +28,8 @@ public final class EngineMirror {
     public private(set) var sessionTitles: [String: String] = [:]
     /// 钩子上报的各 Bot 主会话当前模型名
     public private(set) var botModels: [String: String] = [:]
+    /// 各 Bot 当前上下文与配额用量
+    public private(set) var botUsages: [String: BotUsage] = [:]
     /// 钩子上报的各 Bot 实时过程活动
     public private(set) var botActivities: [String: BotActivity] = [:]
     /// 各 Bot 运行中的子 Agent 终端
@@ -85,7 +87,8 @@ public final class EngineMirror {
             installedAgentIds: installedAgentIds.map { $0.sorted() },
             readCursors: readCursors,
             isRexInstalled: isRexInstalled,
-            botModels: botModels
+            botModels: botModels,
+            botUsages: botUsages
         )
     }
 
@@ -168,6 +171,9 @@ public final class EngineMirror {
         case .botModels(let next):
             guard botModels != next else { return false }
             botModels = next
+        case .botUsages(let next):
+            guard botUsages != next else { return false }
+            botUsages = next
         case .notify, .clearNotifications, .toast:
             return false
         }
@@ -438,6 +444,7 @@ extension EngineSnapshot {
             + (readCursors.map { [.readCursors($0)] } ?? [])
             + (isRexInstalled.map { [.rexInstalled($0)] } ?? [])
             + (botModels.map { [.botModels($0)] } ?? [])
+            + (botUsages.map { [.botUsages($0)] } ?? [])
     }
 }
 

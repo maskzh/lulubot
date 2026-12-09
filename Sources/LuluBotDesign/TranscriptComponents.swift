@@ -402,15 +402,20 @@ public struct LoadEarlierButton: View {
 
     public var body: some View {
         Button(action: action) {
-            Label(L("加载更早的 \(hiddenCount) 条消息", "Load \(hiddenCount) earlier messages"), systemImage: "clock.arrow.circlepath")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, DS.Spacing.xl)
-                .padding(.vertical, DS.Spacing.xs)
-                .background(.fill.tertiary, in: Capsule())
+            HStack(spacing: DS.Spacing.sm) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.footnote.weight(.medium))
+                Text(L("加载更早的 \(hiddenCount) 条消息", "Load \(hiddenCount) earlier messages"))
+                    .font(.footnote.weight(.medium))
+            }
+            .foregroundStyle(Color.secondary)
+            .padding(.horizontal, DS.Spacing.lg)
+            .padding(.vertical, DS.Spacing.sm)
+            .background(.fill.tertiary, in: Capsule())
+            .hoverRow(in: Capsule())
         }
         .buttonStyle(.plain)
-        .hoverRow(in: Capsule())
+        .tint(.primary)
         .frame(maxWidth: .infinity)
         .padding(.bottom, DS.Spacing.xl)
     }

@@ -41,6 +41,9 @@ struct BotInfoPopover: View {
         .task(id: botId) {
             syncFields()
             await state.refreshBotStates()
+            if let bot, state.agent(for: bot)?.integration == .agy {
+                await state.refreshBotUsage(botId: botId)
+            }
         }
         .onDisappear { saveProfile() }
         .confirmationDialog(
@@ -147,6 +150,23 @@ struct BotInfoPopover: View {
                 if let model = state.botModels[bot.id] {
                     modelRow(model)
                 }
+                if let usage = state.botUsages[bot.id] {
+                    if let context = usage.contextUsedPercent {
+                        usageRow(label: L("上下文", "Context"), value: "\(context)%")
+                    }
+                    if let fiveHour = usage.fiveHourUsedPercent {
+                        usageRow(
+                            label: L("5 小时用量", "5-Hour Usage"),
+                            value: BotUsage.formatQuota(usedPercent: fiveHour, resetsAt: usage.fiveHourResetsAt)
+                        )
+                    }
+                    if let sevenDay = usage.sevenDayUsedPercent {
+                        usageRow(
+                            label: L("7 天用量", "7-Day Usage"),
+                            value: BotUsage.formatQuota(usedPercent: sevenDay, resetsAt: usage.sevenDayResetsAt)
+                        )
+                    }
+                }
                 hotKeyRow(for: bot)
             }
 
@@ -237,6 +257,24 @@ struct BotInfoPopover: View {
                 .truncationMode(.middle)
                 .textSelection(.enabled)
                 .help(model)
+        }
+        .frame(minHeight: DS.Control.editableRowMinHeight)
+    }
+
+    /// 用量只读行：展示当前上下文或配额已用百分比及重置倒计时
+    private func usageRow(label: String, value: String) -> some View {
+        HStack(spacing: DS.Spacing.md) {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            Spacer(minLength: DS.Spacing.xs)
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
         }
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }

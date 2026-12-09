@@ -49,6 +49,7 @@ final class AppState {
     var botStatuses: [String: BotRuntimeStatus] { mirror.botStatuses }
     var sessionTitles: [String: String] { mirror.sessionTitles }
     var botModels: [String: String] { mirror.botModels }
+    var botUsages: [String: BotUsage] { mirror.botUsages }
     var botActivities: [String: BotActivity] { mirror.botActivities }
     var subagentsByBot: [String: [SubagentTerminalInfo]] { mirror.subagentsByBot }
     var scheduleSessionStatuses: [String: BotRuntimeStatus] { mirror.scheduleSessionStatuses }
@@ -489,6 +490,11 @@ final class AppState {
     /// 立即向 herdr 拉一次全量状态（打开面板时刷新）
     func refreshBotStates() async {
         _ = try? await client.request(.refreshBotStates)
+    }
+
+    /// 主动刷新指定 Bot 的用量（仅 agy 会触发外部查询）
+    func refreshBotUsage(botId: String) async {
+        _ = try? await client.request(.refreshBotUsage(botId: botId))
     }
 
     func stopSubagent(_ subagent: SubagentTerminalInfo) {
