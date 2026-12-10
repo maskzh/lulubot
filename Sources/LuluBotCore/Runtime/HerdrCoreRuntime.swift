@@ -645,6 +645,18 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         return detail.contains("is still starting")
     }
 
+    /// 投递时终端已结束（herdr error.kind == finished）：Agent 在查状态之后才真正退出（如 codex 优雅退出很慢）
+    static func isFinishedError(_ error: Error) -> Bool {
+        guard case .commandFailed(_, _, let detail) = error as? RuntimeExecutionError else {
+            return false
+        }
+        if let error = (try? JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: Any])?["error"] as? [String: Any],
+           error["kind"] as? String == "finished" {
+            return true
+        }
+        return detail.contains("\"kind\":\"finished\"")
+    }
+
     static func isBuildMismatchError(_ error: Error) -> Bool {
         guard case .commandFailed(_, _, let detail) = error as? RuntimeExecutionError else {
             return false

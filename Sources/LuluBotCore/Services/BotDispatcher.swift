@@ -59,17 +59,7 @@ public struct BotDispatcher: Sendable {
 
     /// 直接向 Bot 会话投递消息（按需拉起会话，不关联 DispatchTask，用于原生定时任务触发）
     public func deliverDirectMessage(_ message: String, to bot: Bot) async throws {
-        let didStart = try await ensureAgentSession(for: bot)
-        if didStart {
-            _ = try await runtime.dispatchInitialTask(
-                name: bot.herdrSessionName,
-                message: message,
-                cwd: bot.workspacePath,
-                displayName: bot.name
-            )
-        } else {
-            _ = try await runtime.dispatch(to: bot, message: message)
-        }
+        _ = try await dispatchMessage(message, to: bot)
         try markConversationStartedIfNeeded(for: bot)
     }
 
@@ -95,18 +85,7 @@ public struct BotDispatcher: Sendable {
     }
 
     private func send(_ message: String, forTask taskId: String, to bot: Bot) async throws {
-        let didStart = try await ensureAgentSession(for: bot)
-        let sentTurn: Int?
-        if didStart {
-            sentTurn = try await runtime.dispatchInitialTask(
-                name: bot.herdrSessionName,
-                message: message,
-                cwd: bot.workspacePath,
-                displayName: bot.name
-            )
-        } else {
-            sentTurn = try await runtime.dispatch(to: bot, message: message)
-        }
+        let sentTurn = try await dispatchMessage(message, to: bot)
         let baseline: Int
         if let sentTurn {
             baseline = sentTurn
@@ -118,6 +97,29 @@ public struct BotDispatcher: Sendable {
             $0.awaitTurnAfter = baseline
         }
         try markConversationStartedIfNeeded(for: bot)
+    }
+
+    /// 按需拉起会话并投递一条消息，返回送入时的 turn；终端在查状态之后才真正退出时，重新拉起会话后再投递一次
+    private func dispatchMessage(_ message: String, to bot: Bot) async throws -> Int? {
+        do {
+            return try await dispatchOnce(message, to: bot)
+        } catch where HerdrCoreRuntime.isFinishedError(error) {
+            // 查状态时终端还在（正在退出），送到时已结束（如 codex 优雅退出慢）：只重试一次
+            return try await dispatchOnce(message, to: bot)
+        }
+    }
+
+    private func dispatchOnce(_ message: String, to bot: Bot) async throws -> Int? {
+        let didStart = try await ensureAgentSession(for: bot)
+        if didStart {
+            return try await runtime.dispatchInitialTask(
+                name: bot.herdrSessionName,
+                message: message,
+                cwd: bot.workspacePath,
+                displayName: bot.name
+            )
+        }
+        return try await runtime.dispatch(to: bot, message: message)
     }
 
     /// 确保目标 Bot 的工作区与 herdr 会话就绪（恢复失败时自动回退全新启动），返回本次是否新启动或重启了会话

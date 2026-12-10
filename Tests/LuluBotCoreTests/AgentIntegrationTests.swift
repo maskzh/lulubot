@@ -1378,6 +1378,84 @@ struct AgentIntegrationTests {
         #expect(logLines(log).contains { $0.hasPrefix("send ") })
     }
 
+    @Test("投递时终端恰好在状态检查之后退出：重新拉起会话后再投递一次")
+    func dispatchRetriesAfterTerminalFinished() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = root.appendingPathComponent("hc.log")
+        let hc = root.appendingPathComponent("fake-hc")
+        // 首次 send 时终端才真正退出（模拟 codex 优雅退出慢：查状态时还是 live），重新 run 后恢复
+        let script = """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> '\(log.path)'
+        case "$1" in
+          run) echo live > '\(root.path)/state' ;;
+          get)
+            [ -f '\(root.path)/state' ] || { echo 'no such terminal' >&2; exit 1; }
+            if [ "$(cat '\(root.path)/state')" = live ]; then
+              echo '{"state":"live","status":{"state":"idle","app":"x"}}'
+            else
+              echo '{"state":"finished","exit_code":0}'
+            fi ;;
+          send)
+            if [ ! -f '\(root.path)/sent_once' ]; then
+              touch '\(root.path)/sent_once'
+              echo finished > '\(root.path)/state'
+              echo '{"error":{"hint":"hc read t1b","kind":"finished","message":"t1b has finished"}}' >&2
+              exit 11
+            fi
+            printf '%s\\n' "$3" > '\(root.path)/last_sent'
+            printf '{"sent":true,"turn":7}\\n' ;;
+          read) cat '\(root.path)/last_sent' 2>/dev/null || true ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        let agent = ExternalAgent(id: "fake", name: "Fake", command: ["/bin/echo", "{bot_id}"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [agent])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "R", summary: nil, agentId: "fake", instructions: nil)
+        let task = try store.writeInboxBundle(for: bot, prompt: "hi", context: ContextEnvelope())
+
+        try await dispatcher.deliver(task: task, to: bot)
+        #expect(logLines(log).filter { $0.hasPrefix("run ") }.count == 2)
+        #expect(logLines(log).filter { $0.hasPrefix("send ") }.count == 2)
+        #expect(store.loadTasks().first { $0.id == task.id }?.awaitTurnAfter == 7)
+    }
+
+    @Test("投递失败只在 Agent 已退出时重试一次，其他错误直接抛出")
+    func dispatchDoesNotRetryOtherFailures() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = root.appendingPathComponent("hc.log")
+        let hc = root.appendingPathComponent("fake-hc")
+        let script = """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> '\(log.path)'
+        case "$1" in
+          run) : ;;
+          get) echo '{"state":"live","status":{"state":"idle","app":"x"}}' ;;
+          send) echo '{"error":{"kind":"invalid_params","message":"bad name"}}' >&2; exit 6 ;;
+        esac
+        """
+        try script.write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        let agent = ExternalAgent(id: "fake", name: "Fake", command: ["/bin/echo", "{bot_id}"], integration: .codex)
+        try store.saveAgents(store.loadAgents() + [agent])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "R", summary: nil, agentId: "fake", instructions: nil)
+        let task = try store.writeInboxBundle(for: bot, prompt: "hi", context: ContextEnvelope())
+
+        await #expect(throws: RuntimeExecutionError.self) {
+            try await dispatcher.deliver(task: task, to: bot)
+        }
+        #expect(logLines(log).filter { $0.hasPrefix("send ") }.count == 1)
+    }
+
     @Test("终端仍在启动（输出未稳定）时投递会等待重试，而不是直接失败")
     func dispatchRetriesWhileStarting() async throws {
         let root = try makeTempDir()
