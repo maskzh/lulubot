@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 会话列表：Bot 与群聊按侧栏顺序（置顶在前）混排，显示运行状态与最近一条回复
+/// 会话列表：Bot 与群聊按侧栏顺序混排，显示运行状态与最近一条回复
 struct BotListView: View {
     @Bindable var state: MobileState
     let session: EngineSession
@@ -50,12 +50,7 @@ struct BotListView: View {
                 .listRowInsets(Self.rowInsets)
                 // 列表顶部不画分隔线
                 .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
-                // 同「信息」App：右滑置顶（纯文字抽屉按钮），长按菜单也能置顶
-                .swipeActions(edge: .leading) {
-                    pinButton(target, showsIcon: false).tint(.yellow)
-                }
                 .contextMenu {
-                    pinButton(target)
                     if mirror.unreadCount(for: target.id) > 0 {
                         Button(L("标为已读", "Mark as Read"), systemImage: "envelope.open") {
                             session.markRead(conversationId: target.id)
@@ -67,7 +62,7 @@ struct BotListView: View {
                     }
                 }
             }
-            // 长按拖动排序：不分置顶区，拖动过的会话自动取消置顶（与 Mac 侧栏同一规则）
+            // 长按拖动排序（与 Mac 侧栏共用 `EngineMirror.moveRail`）
             .onMove { source, destination in
                 if let request = mirror.moveRail(fromOffsets: source, toOffset: destination) { session.perform(request) }
             }
@@ -142,21 +137,6 @@ struct BotListView: View {
         }
     }
 
-    @ViewBuilder
-    private func pinButton(_ target: ChatTarget, showsIcon: Bool = true) -> some View {
-        let pinned = mirror.isPinned(target.id)
-        let title = pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")
-        if showsIcon {
-            Button(title, systemImage: pinned ? "pin.slash" : "pin") {
-                if let request = mirror.togglePin(target.id) { session.perform(request) }
-            }
-        } else {
-            Button(title) {
-                if let request = mirror.togglePin(target.id) { session.perform(request) }
-            }
-        }
-    }
-
     private func create(agent: ExternalAgent) {
         Task {
             if let bot = await session.createBot(.createBot(agent: agent)) { onSelectConversation(bot.id) }
@@ -224,7 +204,6 @@ struct BotListView: View {
             title: bot.name,
             subtitle: subtitle(for: bot, status: status),
             date: lastActivity(of: bot.id),
-            isPinned: bot.isPinned,
             unreadCount: mirror.unreadCount(for: bot.id)
         ) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
@@ -238,7 +217,6 @@ struct BotListView: View {
             title: group.name,
             subtitle: groupSubtitle(group, members: members, busy: busy.map(\.bot)),
             date: lastActivity(of: group.id),
-            isPinned: group.isPinned,
             unreadCount: mirror.unreadCount(for: group.id)
         ) {
             GroupAvatar(members: members, size: Self.avatarSize, isBusy: !busy.isEmpty)
@@ -302,16 +280,13 @@ private enum BotListRowMetrics {
     static let subtitleLineSpacing: CGFloat = 2
     /// 左侧标题/摘要与右侧元信息之间的水平间距
     static let trailingMetaSpacing: CGFloat = 8
-    /// 标题行右侧元信息（置顶图钉、时间）之间的紧凑间距
-    static let headerMetaSpacing: CGFloat = 4
 }
 
-/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行右侧置顶/时间，下方固定两行摘要与右侧未读胶囊
+/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行右侧时间，下方固定两行摘要与右侧未读胶囊
 private struct ConversationRow<Avatar: View>: View {
     let title: String
     let subtitle: String
     let date: Date?
-    let isPinned: Bool
     let unreadCount: Int
     @ViewBuilder let avatar: Avatar
 
@@ -325,22 +300,12 @@ private struct ConversationRow<Avatar: View>: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if isPinned || date != nil {
-                        HStack(alignment: .center, spacing: BotListRowMetrics.headerMetaSpacing) {
-                            if isPinned {
-                                Image(systemName: "pin.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityLabel(L("已置顶", "Pinned"))
-                            }
-                            if let date {
-                                Text(ChatTimeFormat.listStamp(date))
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .fixedSize()
+                    if let date {
+                        Text(ChatTimeFormat.listStamp(date))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                 }
                 HStack(alignment: .center, spacing: BotListRowMetrics.trailingMetaSpacing) {

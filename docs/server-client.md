@@ -77,7 +77,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 | `AppState+Dispatch` | 投递、插话、提醒、`settlePendingTasks`、`completeRepliedTasks`、失败、转交、过程步骤 | server |
 | `AppState+Dispatch` | `answerBlocked` / `respondToPermission` / `submitSurfaceAction` / `dismissSurface` | server 提供方法，客户端调用 |
 | `AppState+Dispatch.dispatchDraft` | 草稿 → 任务的组装（附件、引用、提及） | 客户端组装请求，server `tasks.dispatch` 落盘并投递 |
-| `AppState+Group` | 群聊增删改、群消息投递、群会话停止 | server；侧栏顺序与置顶数据也归 server（跨端一致） |
+| `AppState+Group` | 群聊增删改、群消息投递、群会话停止 | server；侧栏顺序也归 server（跨端一致） |
 | `AppState+Schedule` | 定时循环、到点触发、提醒去重、独立后台会话状态 | server |
 | `AppState+IM` | 飞书渠道启停、收消息、回传回复 / 失败、卡片同步与回调 | server |
 | `AppState` Bot / Agent / 设置的增删改 | `createBot` / `deleteBot` / `resetBotContext` / `switchBotAgent` / `updateFeatureSettings` … | server 提供方法 |
@@ -135,7 +135,7 @@ JSON-RPC 2.0 风格：
 | Bot / Agent | `bots.create` / `update` / `delete` / `resetContext` / `switchAgent` / `makeLead`，`agents.update` / `remove`，`skills.list` |
 | 任务 | `tasks.dispatch`、`tasks.followUp`、`tasks.cancel`、`tasks.retry`、`tasks.history {botId, before, limit}` |
 | 交互 | `bots.answerBlocked`、`bots.respondPermission`、`surfaces.submit`、`surfaces.dismiss` |
-| 群聊 | `groups.create` / `rename` / `delete` / `removeMember`、`groups.dispatch`、`rail.arrange`、`rail.togglePin` |
+| 群聊 | `groups.create` / `rename` / `delete` / `removeMember`、`groups.dispatch`、`rail.arrange` |
 | 定时任务 | `schedules.list` / `create` / `update` / `delete` / `runNow` / `toggle` |
 | IM | `im.update` / `remove` / `test` |
 | 子 Agent | `subagents.list` / `stop`、`sessions.attachInfo` |

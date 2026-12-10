@@ -11,8 +11,6 @@ public struct BotGroup: Codable, Equatable, Sendable, Identifiable {
     public let createdAt: Date
     /// 各成员已看过的群消息 id（投递或补充给它的、它自己的发言）；不按位置记游标，同一秒内先后落盘的消息也不会漏投
     public var seenIds: [String: [String]]
-    /// 是否在侧栏置顶
-    public var isPinned: Bool
 
     /// 群成员下限
     public static let minMembers = 2
@@ -28,19 +26,17 @@ public struct BotGroup: Codable, Equatable, Sendable, Identifiable {
         name: String,
         memberIds: [String],
         createdAt: Date = Date(),
-        seenIds: [String: [String]] = [:],
-        isPinned: Bool = false
+        seenIds: [String: [String]] = [:]
     ) {
         self.id = id
         self.name = name
         self.memberIds = memberIds
         self.createdAt = createdAt
         self.seenIds = seenIds
-        self.isPinned = isPinned
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, memberIds, createdAt, seenIds, isPinned
+        case id, name, memberIds, createdAt, seenIds
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,7 +46,6 @@ public struct BotGroup: Codable, Equatable, Sendable, Identifiable {
         memberIds = try c.decodeIfPresent([String].self, forKey: .memberIds) ?? []
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         seenIds = try c.decodeIfPresent([String: [String]].self, forKey: .seenIds) ?? [:]
-        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
 }
 

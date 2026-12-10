@@ -6,7 +6,7 @@ import SwiftUI
 
 // MARK: - 左侧 Bot 头像栏
 
-/// 主窗口左侧常驻头像栏：上方滚动会话列表（Bot 与群聊混排，可拖拽排序与置顶）与「+」新建按钮，底部常驻「快捷键 / 应用设置」
+/// 主窗口左侧常驻头像栏：上方滚动会话列表（Bot 与群聊混排，可拖拽排序）与「+」新建按钮，底部常驻「快捷键 / 应用设置」
 struct BotRail: View {
     @Bindable var state: AppState
     let isNewBotMenuPresented: Bool
@@ -21,27 +21,15 @@ struct BotRail: View {
 
     /// 头像直径（配合 99pt 侧栏，含 4pt 描边外径 58pt，左右各留 20.5pt 与红绿灯 20pt 边距对齐）
     static var avatarSize: CGFloat { WindowLayout.railAvatarSize }
-    /// 置顶会话与其余会话之间分隔线的宽度
-    private static let pinnedDividerWidth: CGFloat = 28
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 正在拖动排序的会话
     @State private var draggingId: String?
-
-    /// 开头连续置顶之后的第一个会话（分隔线画在它前面）
-    private var firstUnpinnedId: String? {
-        state.railTargets.first { !state.isPinned($0) }?.id
-    }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: DS.Spacing.lg) {
                     ForEach(state.railTargets) { target in
-                        // 开头连续置顶的会话之后画一条分隔线
-                        if target.id == firstUnpinnedId, target.id != state.railTargets.first?.id {
-                            Divider()
-                                .frame(width: Self.pinnedDividerWidth)
-                        }
                         railItem(target)
                     }
 
@@ -143,12 +131,6 @@ struct BotRail: View {
                 }
                 Button(L("开启新话题", "New Topic"), systemImage: "plus.bubble") { state.resetBotContext(bot) }
             }
-            Button(
-                state.isPinned(target) ? L("取消置顶", "Unpin") : L("置顶", "Pin"),
-                systemImage: state.isPinned(target) ? "pin.slash" : "pin"
-            ) {
-                withAnimation(DS.Motion.quick) { state.togglePin(target) }
-            }
             if state.unreadCount(for: target.id) > 0 {
                 Button(L("标为已读", "Mark as Read"), systemImage: "envelope.open") {
                     state.markRead(conversationId: target.id)
@@ -180,7 +162,7 @@ struct BotRail: View {
     }
 }
 
-/// 拖动排序：拖过其他会话时实时换位，拖动过的会话自动取消置顶
+/// 拖动排序：拖过其他会话时实时换位
 private struct RailDropDelegate: DropDelegate {
     let target: ChatTarget
     let state: AppState

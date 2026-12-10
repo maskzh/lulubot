@@ -79,41 +79,20 @@ struct EngineMirrorTests {
         #expect(mirror.members(of: ChatTarget.group(BotGroup(id: "g", name: "群", memberIds: ["b", "a"]))).map(\.id) == ["b", "a"])
     }
 
-    @Test("置顶即排到第一个并带标记；取消置顶只去标记、位置不动；没变化不发请求")
-    func pinMovesToTop() {
-        let mirror = EngineMirror()
-        mirror.apply(.bots(["a", "b", "c"].map { Bot(id: $0, name: $0, agentId: "codex", workspacePath: "/tmp/\($0)") }))
-        mirror.apply(.groups([BotGroup(id: "g", name: "群", memberIds: ["a"])]))
-        #expect(mirror.togglePin("c") != nil)
-        #expect(mirror.railIds == ["c", "a", "b", "g"])
-        #expect(mirror.togglePin("g") != nil)
-        #expect(mirror.railIds == ["g", "c", "a", "b"])
-        #expect(mirror.togglePin("g") != nil)
-        #expect(mirror.railIds == ["g", "c", "a", "b"])
-        #expect(mirror.pinnedRailIds == ["c"])
-        #expect(mirror.arrangeRail(mirror.railIds, pinned: mirror.pinnedRailIds) == nil)
-    }
-
-    @Test("拖动排序不分置顶区：拖动过的会话自动取消置顶，其余置顶会话不受影响")
-    func moveRailUnpinsMoved() {
+    @Test("拖动排序：列表 onMove 与 Mac 侧栏换位都只调整顺序，原地放下不发请求")
+    func moveRailRearranges() {
         let mirror = EngineMirror()
         mirror.apply(.bots(["a", "b", "c", "d"].map { Bot(id: $0, name: $0, agentId: "codex", workspacePath: "/tmp/\($0)") }))
-        _ = mirror.togglePin("a")
-        _ = mirror.togglePin("b")
-        #expect(mirror.railIds == ["b", "a", "c", "d"])
-        // 未置顶的 d 拖到最上面：直接排第一，不弹回、也不置顶
+        #expect(mirror.railIds == ["a", "b", "c", "d"])
+        // List.onMove：把最后一个拖到最前面
         #expect(mirror.moveRail(fromOffsets: [3], toOffset: 0) != nil)
-        #expect(mirror.railIds == ["d", "b", "a", "c"])
-        #expect(mirror.pinnedRailIds == ["a", "b"])
-        // 拖动置顶的 a：自动取消置顶
-        #expect(mirror.moveRail(fromOffsets: [2], toOffset: 4) != nil)
-        #expect(mirror.railIds == ["d", "b", "c", "a"])
-        #expect(mirror.pinnedRailIds == ["b"])
-        // Mac 侧栏拖到某个会话上换位，同一规则
-        #expect(mirror.moveRail("b", onto: "d") != nil)
-        #expect(mirror.railIds == ["b", "d", "c", "a"])
-        #expect(mirror.pinnedRailIds.isEmpty)
+        #expect(mirror.railIds == ["d", "a", "b", "c"])
+        // Mac 侧栏拖到某个会话上换位
+        #expect(mirror.moveRail("c", onto: "d") != nil)
+        #expect(mirror.railIds == ["c", "d", "a", "b"])
+        // 原地放下（顺序没变）不发请求
         #expect(mirror.moveRail(fromOffsets: [1], toOffset: 1) == nil)
+        #expect(mirror.moveRail("a", onto: "a") == nil)
     }
 
     @Test("有进行中任务时 Bot 立即显示为工作中")

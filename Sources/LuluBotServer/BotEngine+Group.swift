@@ -14,22 +14,12 @@ extension BotEngine {
         if groups != nextGroups { groups = nextGroups }
     }
 
-    /// 按给定的侧栏顺序与置顶集合重排（拖拽时实时调用：先改内存再落盘，不整体重载）
-    public func arrangeRail(_ arranged: [String], pinned: Set<String>) {
+    /// 按给定的侧栏顺序重排（拖拽时实时调用：先改内存再落盘，不整体重载）
+    public func arrangeRail(_ arranged: [String]) {
         let rank = Dictionary(arranged.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         railOrder = arranged
-        bots = bots.map { bot in
-            var updated = bot
-            updated.isPinned = pinned.contains(bot.id)
-            return updated
-        }
-        .sorted { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
-        groups = groups.map { group in
-            var updated = group
-            updated.isPinned = pinned.contains(group.id)
-            return updated
-        }
-        try? store.arrangeConversations(order: arranged, pinned: pinned)
+        bots = bots.sorted { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
+        try? store.arrangeConversations(order: arranged)
     }
 
     public func createGroup(name: String, memberIds: [String]) throws -> BotGroup {

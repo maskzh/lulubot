@@ -181,20 +181,10 @@ public final class EngineMirror {
     }
 
     /// 侧栏拖拽时先改本地镜像（server 落盘后会推回同样的结果）
-    public func arrangeRailLocally(_ arranged: [String], pinned: Set<String>) {
+    public func arrangeRailLocally(_ arranged: [String]) {
         let rank = Dictionary(arranged.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         railOrder = arranged
-        bots = bots.map { bot in
-            var updated = bot
-            updated.isPinned = pinned.contains(bot.id)
-            return updated
-        }
-        .sorted { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
-        groups = groups.map { group in
-            var updated = group
-            updated.isPinned = pinned.contains(group.id)
-            return updated
-        }
+        bots = bots.sorted { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
     }
 
     // MARK: - 查询
@@ -267,7 +257,7 @@ public final class EngineMirror {
         tasks.filter { $0.status.isPending }.count
     }
 
-    /// 侧栏会话 id：Bot 与群聊混排（置顶在前，按保存的顺序）
+    /// 侧栏会话 id：Bot 与群聊混排（按保存的顺序）
     public var railIds: [String] {
         BotStore.railOrder(bots: bots, groups: groups, saved: railOrder)
     }
@@ -679,46 +669,22 @@ extension Bot {
 }
 
 extension EngineMirror {
-    /// 会话是否置顶
-    public func isPinned(_ id: String) -> Bool {
-        bots.first { $0.id == id }?.isPinned ?? groups.first { $0.id == id }?.isPinned ?? false
+    /// 按给定顺序重排：先改本地镜像（拖动时实时生效），返回交给 server 落盘的请求；没有变化时返回 nil
+    public func arrangeRail(_ ordered: [String]) -> EngineRequest? {
+        guard ordered != railIds else { return nil }
+        arrangeRailLocally(ordered)
+        return .arrangeRail(ordered)
     }
 
-    /// 当前置顶的会话
-    public var pinnedRailIds: Set<String> {
-        Set(railIds.filter(isPinned))
-    }
-
-    /// 按给定顺序与置顶集合重排：先改本地镜像（拖动时实时生效），返回交给 server 落盘的请求；没有变化时返回 nil
-    public func arrangeRail(_ ordered: [String], pinned: Set<String>) -> EngineRequest? {
-        guard ordered != railIds || pinned != pinnedRailIds else { return nil }
-        arrangeRailLocally(ordered, pinned: pinned)
-        return .arrangeRail(ordered, pinned: pinned)
-    }
-
-    /// 置顶：排到第一个并带置顶标记；取消置顶：只去掉标记，位置不动
-    public func togglePin(_ id: String) -> EngineRequest? {
-        var pinned = pinnedRailIds
-        var order = railIds
-        if pinned.contains(id) {
-            pinned.remove(id)
-        } else {
-            pinned.insert(id)
-            order.removeAll { $0 == id }
-            order.insert(id, at: 0)
-        }
-        return arrangeRail(order, pinned: pinned)
-    }
-
-    /// 拖动换位（Mac 侧栏）：把 id 挪到 targetId 的位置；拖动过的会话自动取消置顶
+    /// 拖动换位（Mac 侧栏）：把 id 挪到 targetId 的位置
     public func moveRail(_ id: String, onto targetId: String) -> EngineRequest? {
         var order = railIds
         guard id != targetId, let from = order.firstIndex(of: id), let to = order.firstIndex(of: targetId) else { return nil }
         order.insert(order.remove(at: from), at: to)
-        return arrangeRail(order, pinned: pinnedRailIds.subtracting([id]))
+        return arrangeRail(order)
     }
 
-    /// 列表拖动排序（List.onMove 语义，iOS 用）：拖动过的会话自动取消置顶
+    /// 列表拖动排序（List.onMove 语义，iOS 用）
     public func moveRail(fromOffsets source: IndexSet, toOffset destination: Int) -> EngineRequest? {
         var order = railIds
         let moved = source.filter(order.indices.contains).map { order[$0] }
@@ -726,9 +692,9 @@ extension EngineMirror {
         let insertAt = destination - source.filter { $0 < destination }.count
         order.removeAll(where: moved.contains)
         order.insert(contentsOf: moved, at: min(insertAt, order.count))
-        // 原地放下（顺序没变）不算拖动，保留置顶
+        // 原地放下（顺序没变）不算拖动
         guard order != railIds else { return nil }
-        return arrangeRail(order, pinned: pinnedRailIds.subtracting(moved))
+        return arrangeRail(order)
     }
 }
 

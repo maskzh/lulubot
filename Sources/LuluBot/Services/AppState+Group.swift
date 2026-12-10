@@ -28,19 +28,12 @@ extension AppState {
         session.mirror.busyMembers(of: group)
     }
 
-    /// 侧栏会话：Bot 与群聊混排（置顶在前，按拖拽保存的顺序）
+    /// 侧栏会话：Bot 与群聊混排（按拖拽保存的顺序）
     var railTargets: [ChatTarget] {
         BotStore.railOrder(bots: bots, groups: groups, saved: railOrder).compactMap(target(for:))
     }
 
-    func isPinned(_ target: ChatTarget) -> Bool { session.mirror.isPinned(target.id) }
-
-    /// 置顶 / 取消置顶（逻辑与 iOS 共用 `EngineMirror.togglePin`）
-    func togglePin(_ target: ChatTarget) {
-        if let request = session.mirror.togglePin(target.id) { send(request) }
-    }
-
-    /// 拖动换位：拖过其他会话时实时换位，拖动过的会话自动取消置顶
+    /// 拖动换位：拖过其他会话时实时换位
     func moveRail(_ id: String, onto target: ChatTarget) {
         if let request = session.mirror.moveRail(id, onto: target.id) { send(request) }
     }

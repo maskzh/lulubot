@@ -836,7 +836,7 @@ struct AgentIntegrationTests {
         #expect(store.loadBots().filter(\.isLead).map(\.name) == ["New"])
     }
 
-    @Test("Bot 排序与置顶：完全按给定顺序落盘并记下置顶标记；旧记录没有置顶字段也能读取")
+    @Test("Bot 排序完全按给定顺序落盘；未列出的 Bot 留在末尾")
     func botArrangement() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -845,25 +845,33 @@ struct AgentIntegrationTests {
         let b = Bot(name: "B", agentId: "p", workspacePath: "/b")
         let c = Bot(name: "C", agentId: "p", workspacePath: "/c")
         try store.saveBots([a, b, c])
-        #expect(store.loadBots().allSatisfy { !$0.isPinned })
 
-        // 完全按给定顺序（置顶不另分区），只记下置顶标记
-        try store.arrangeBots(order: [b.id, a.id, c.id], pinned: [c.id])
+        // 完全按给定顺序
+        try store.arrangeBots(order: [b.id, a.id, c.id])
         #expect(store.loadBots().map(\.name) == ["B", "A", "C"])
-        #expect(store.loadBots().filter(\.isPinned).map(\.name) == ["C"])
         // 未列出的 Bot（如刚由 lead 新建）保留在末尾
         let d = Bot(name: "D", agentId: "p", workspacePath: "/d")
         try store.upsertBot(d)
-        try store.arrangeBots(order: [a.id, c.id], pinned: [])
+        try store.arrangeBots(order: [a.id, c.id])
         #expect(store.loadBots().map(\.name) == ["A", "C", "B", "D"])
+    }
 
-        // 旧版本写入的记录没有 isPinned 字段
-        let legacy = try String(contentsOf: root.appendingPathComponent("bots.json"), encoding: .utf8)
-            .replacingOccurrences(of: #""isPinned" : false,"#, with: "")
-            .replacingOccurrences(of: #""isPinned":false,"#, with: "")
-        try legacy.write(to: root.appendingPathComponent("bots.json"), atomically: true, encoding: .utf8)
-        #expect(!legacy.contains("isPinned"))
-        #expect(store.loadBots().count == 4)
+    @Test("旧版 JSON 带 isPinned 字段时 Bot 与群聊仍能解码（字段被忽略）")
+    func legacyIsPinnedJSONDecodes() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let botJSON = """
+        {"id":"b1","name":"B","agentId":"p","workspacePath":"/b","herdrSessionName":"bot-b","memoryNamespace":"bot-b","enabledMCPs":[],"enabledSkills":[],"createdAt":"2026-01-01T00:00:00Z","isLead":false,"isPinned":true,"hasConversation":false}
+        """
+        let bot = try decoder.decode(Bot.self, from: Data(botJSON.utf8))
+        #expect(bot.id == "b1")
+        #expect(bot.name == "B")
+        let groupJSON = """
+        {"id":"g1","name":"G","memberIds":[],"createdAt":"2026-01-01T00:00:00Z","seenIds":{},"isPinned":true}
+        """
+        let group = try decoder.decode(BotGroup.self, from: Data(groupJSON.utf8))
+        #expect(group.id == "g1")
+        #expect(group.name == "G")
     }
 
     @Test("新建 Bot 的目录 / 会话名 / 记忆命名空间用不含名字的短 ID（改名不会对不上）；指定目录名时沿用（内置鹿鹿为 lulu）")

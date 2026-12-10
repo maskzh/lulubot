@@ -181,19 +181,14 @@ public final class BotStore: @unchecked Sendable {
         }
     }
 
-    /// 按给定顺序与置顶集合重排 Bot：置顶的排在前面，各自保持给定顺序；未列出的 Bot 按原顺序留在末尾
-    public func arrangeBots(order: [String], pinned: Set<String>) throws {
+    /// 按给定顺序重排 Bot：未列出的 Bot 按原顺序留在末尾
+    public func arrangeBots(order: [String]) throws {
         try withLock {
             let bots = loadBots()
             let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
             let arranged = bots.enumerated()
-                .map { index, bot -> (Int, Bot) in
-                    var updated = bot
-                    updated.isPinned = pinned.contains(bot.id)
-                    return (rank[bot.id] ?? order.count + index, updated)
-                }
-                .sorted { $0.0 < $1.0 }
-                .map(\.1)
+                .sorted { (rank[$0.element.id] ?? order.count + $0.offset) < (rank[$1.element.id] ?? order.count + $1.offset) }
+                .map { $0.element }
             try writeJSON(arranged, to: botsFileURL)
         }
     }
@@ -261,21 +256,15 @@ public final class BotStore: @unchecked Sendable {
         try data.write(to: readCursorsFileURL, options: .atomic)
     }
 
-    /// 按给定顺序与置顶集合重排侧栏里的 Bot 与群聊：Bot 的置顶与相对顺序照旧写回 Bot 列表（⌘ 数字快捷键等沿用），群写置顶，混排顺序单独保存
-    public func arrangeConversations(order: [String], pinned: Set<String>) throws {
-        try arrangeBots(order: order, pinned: pinned)
+    /// 按给定顺序重排侧栏里的 Bot 与群聊：Bot 的相对顺序照旧写回 Bot 列表（⌘ 数字快捷键等沿用），混排顺序单独保存
+    public func arrangeConversations(order: [String]) throws {
+        try arrangeBots(order: order)
         try withLock {
-            let groups = loadGroups().map { group -> BotGroup in
-                var updated = group
-                updated.isPinned = pinned.contains(group.id)
-                return updated
-            }
-            try writeJSON(groups, to: groupsFileURL)
             try writeJSON(order, to: railOrderFileURL)
         }
     }
 
-    /// 侧栏会话的显示顺序：按保存的顺序（置顶只是排到第一个，不另分区）；没保存过的 Bot 按 Bot 列表顺序、群按创建顺序排在末尾
+    /// 侧栏会话的显示顺序：按保存的顺序；没保存过的 Bot 按 Bot 列表顺序、群按创建顺序排在末尾
     public static func railOrder(bots: [Bot], groups: [BotGroup], saved: [String]) -> [String] {
         let rank = Dictionary(saved.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let ids = bots.map(\.id) + groups.map(\.id)

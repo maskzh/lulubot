@@ -9,6 +9,17 @@ import Testing
 struct EngineServerTests {
     private let helpers = LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: "/opt/ai-memory")
 
+    @Test("旧版客户端的 arrangeRail 请求带 pinned 字段时仍能解码（忽略该字段）")
+    func legacyArrangeRailRequestDecodes() throws {
+        let json = #"{"arrangeRail":{"_0":["a","b"],"pinned":["a"]}}"#
+        let request = try JSONDecoder().decode(EngineRequest.self, from: Data(json.utf8))
+        guard case .arrangeRail(let order) = request else {
+            Issue.record("应解码为 arrangeRail")
+            return
+        }
+        #expect(order == ["a", "b"])
+    }
+
     @Test("客户端连上即拿到快照；发消息后收到新任务事件；同一路径不能再起第二个 server")
     func roundTrip() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

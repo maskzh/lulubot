@@ -251,7 +251,7 @@ struct GroupChatTests {
         #expect(try await collab.reply(taskId: task.id, text: "在").contains("群聊「产品组」"))
     }
 
-    @Test("侧栏：Bot 与群聊混排，完全按保存的顺序（置顶不另分区）；未保存过顺序的群排在 Bot 之后")
+    @Test("侧栏：Bot 与群聊混排，完全按保存的顺序；未保存过顺序的群排在 Bot 之后")
     func railMixesBotsAndGroups() throws {
         let f = try makeFixture()
         defer { try? FileManager.default.removeItem(at: f.root) }
@@ -259,9 +259,8 @@ struct GroupChatTests {
         let order = { BotStore.railOrder(bots: f.store.loadBots(), groups: f.store.loadGroups(), saved: f.store.loadRailOrder()) }
         #expect(order() == [f.alice.id, f.bob.id, f.carol.id, group.id])
 
-        try f.store.arrangeConversations(order: [f.alice.id, group.id, f.bob.id, f.carol.id], pinned: [group.id, f.carol.id])
+        try f.store.arrangeConversations(order: [f.alice.id, group.id, f.bob.id, f.carol.id])
         #expect(order() == [f.alice.id, group.id, f.bob.id, f.carol.id])
-        #expect(f.store.loadGroups().first?.isPinned == true)
         #expect(f.store.loadBots().map(\.id) == [f.alice.id, f.bob.id, f.carol.id])
     }
 
