@@ -5,8 +5,8 @@ import Observation
 /// - Mac 驱动主窗口 `ZStack` 中保活的 `ChatTranscriptView`
 /// - iOS 驱动 `UINavigationController` 复用池中预热的 `UIHostingController<ChatView>`
 public struct ConversationMountPool: Equatable, Sendable {
-    /// 默认最多保活的会话数量（超出按最久未访问淘汰）
-    public static let defaultCapacity = 6
+    /// 默认最多保活的会话数量（超出按最久未访问淘汰；实测多保活一个会话只增加约 10 MB 以内）
+    public static let defaultCapacity = 10
     /// 快照就绪后开始后台空闲预挂载前的等待时长，避免抢占首屏渲染
     public static let prewarmInitialDelay: Duration = .milliseconds(250)
     /// 相邻两个会话预挂载之间的让出间隔，保持列表滚动与交互流畅
