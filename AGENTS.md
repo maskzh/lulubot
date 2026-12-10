@@ -97,6 +97,7 @@
    | 图标按钮 | 侧栏快捷键 / 设置、卡片与面板的终端 / 停止 / 拷贝、文件卡片「在访达中显示」、Bot 信息浮层的编辑 / 完成 / 定时任务操作、子 Agent 行操作、重试 | 圆形中性灰底（即时）+ 前景 secondary→primary（标签显式前景色优先）；标签须有固定方形热区，行内小图标统一 `DS.Control.smallIconButtonSize`（22pt），侧栏、卡片等大场景 24–36pt | — | `.hoverIconButton()` |
    | 文字按钮 / 行内小图标 | 「查看终端内容」「过程 · N 步」折叠、「不回答」、代码块复制、嵌在输入框内的小图标（显示密码、快捷键槽位清除）、弹窗关闭 | 只提亮前景 secondary→primary，不加底 | — | `.hoverTextButton()` |
    | 可点击整行 / 胶囊 / 标签 / 头像 | 问卷选项行（`DS.Radius.sm`）、引导页 Agent 行、设置分页标签（`Capsule`）、Bot 间消息胶囊、「加载更早消息」、侧栏 Bot 头像（`Circle`） | 按元素自身形状铺浅底，不改前景 | 选中用各自既有样式（`selectionTintFill` / `tabPillFill` / 品牌色外环），选中时不叠加悬停底 | `.hoverRow(in:isSelected:)` |
+   | 卡片内可点击区块 | A2UI 卡片可折叠标题栏 | 内缩圆角块铺中性灰底 `DS.Surface.iconHoverFill`（即时，不用品牌色、不淡入），不改前景 | — | `.hoverNeutralRow(in:)` |
    | 浮动菜单行 | 新建 Bot、`⌘K`、`+`、`@` 菜单 | 悬停即移动高亮（与键盘选中同一态） | 中性浅灰 `DS.Surface.menuHighlightFill`（删除行同样灰底、红字） | `.popoverRowSurface(isSelected:)` + `PopoverEventMonitor` |
    | Liquid Glass 按钮 | 侧栏 `+`、输入框 `+` / 停止、顶栏 Bot 胶囊、顶栏更多、独立窗口顶栏置顶 / 更多（玻璃胶囊内）、回到底部、权限警示 | 玻璃按钮（含放在玻璃胶囊 / 容器里的按钮）不加自绘悬停，只用 `.glassEffect(.regular.interactive())` 的按下反馈 | — | — |
    | 输入胶囊 | 底部输入框 `field` | 交互玻璃（见第 2 条），按下放大反馈，不加自绘悬停；聚焦只由文字光标体现 | — | — |

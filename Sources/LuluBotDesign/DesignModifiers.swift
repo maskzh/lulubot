@@ -123,6 +123,14 @@ extension View {
     public func hoverRow(in shape: some Shape, isSelected: Bool = false) -> some View {
         modifier(HoverHighlightModifier(shape: AnyShape(shape), brightensForeground: false, isActive: !isSelected))
     }
+
+    /// 卡片内可点击区块（如卡片标题栏）：悬停即时铺中性灰底（同系统），不用品牌色、不做淡入
+    public func hoverNeutralRow(in shape: some Shape) -> some View {
+        modifier(HoverHighlightModifier(
+            shape: AnyShape(shape), brightensForeground: false, isActive: true,
+            fill: DS.Surface.iconHoverFill, animated: false
+        ))
+    }
 }
 
 extension EnvironmentValues {

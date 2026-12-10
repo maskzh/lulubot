@@ -397,18 +397,16 @@ public struct InlineA2UISurfaceCard: View {
         colorScheme == .dark ? Color.white.opacity(0.09) : A2UIMetrics.headerDividerColor
     }
 
+    /// 标题栏悬停底色相对卡片边缘的内缩量
+    private static let headerHoverInset: CGFloat = DS.Spacing.xxs
+
     @ViewBuilder
     private var headerSection: some View {
         let bottomPadding = headerBottomPadding
         if isCollapsible {
-            let cornerRadius = A2UIMetrics.inlineCardCornerRadius
-            let hoverShape = UnevenRoundedRectangle(
-                topLeadingRadius: cornerRadius,
-                bottomLeadingRadius: showsContent ? 0 : cornerRadius,
-                bottomTrailingRadius: showsContent ? 0 : cornerRadius,
-                topTrailingRadius: cornerRadius,
-                style: .continuous
-            )
+            // 悬停底色内缩成独立圆角块，不贴卡片描边与分割线
+            let hoverShape = RoundedRectangle(cornerRadius: A2UIMetrics.inlineCardCornerRadius, style: .continuous)
+                .inset(by: Self.headerHoverInset)
             // 不使用 withAnimation：外层 Mac List / iOS UICollectionView 会同步重算单元格高度，
             // 叠加条件分支动画会与列表行高重算打架，造成整张卡片与相邻消息上下跳动
             Button {
@@ -421,7 +419,7 @@ public struct InlineA2UISurfaceCard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .hoverRow(in: hoverShape, isSelected: false)
+            .hoverNeutralRow(in: hoverShape)
             .accessibilityHint(isExpanded ? L("收起卡片内容", "Collapse card details") : L("展开卡片内容", "Expand card details"))
         } else {
             headerRow

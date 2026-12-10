@@ -20,6 +20,8 @@ final class SelectionPopupController {
     private static let maxVisibleTargets = 6
     /// 模拟复制键虚拟键码（'c'），浮条显示时按 ⌘C 不收起浮条
     private static let keyCodeC: UInt16 = 8
+    /// 「更多」按钮的悬停标识（与会话 id 区分）
+    private static let moreButtonId = "selection-popup-more"
     /// 划词浮条诊断日志（仅记录状态与结果，不输出选区正文）
     private static let logger = Logger(subsystem: "com.maskzh.LuluBot", category: "SelectionPopup")
 
@@ -249,11 +251,10 @@ final class SelectionPopupController {
         guard !targets.isEmpty else { return }
 
         panelState.envelope = envelope
+        panelState.isExpanded = false
 
         let panel = ensurePanel()
-        panel.hostingView.invalidateIntrinsicContentSize()
-        panel.hostingView.layoutSubtreeIfNeeded()
-        let fittingSize = panel.hostingView.fittingSize
+        let fittingSize = Self.fittingSize(of: panel)
         guard fittingSize.width > 0, fittingSize.height > 0 else {
             Self.logger.error("popup fittingSize invalid: \(fittingSize.width, privacy: .public)x\(fittingSize.height, privacy: .public)")
             return
@@ -280,7 +281,13 @@ final class SelectionPopupController {
                 self?.handleTargetTap(target)
             },
             onHoverTarget: { [weak self] target, index, hovering in
-                self?.handleTargetHover(target, index: index, hovering: hovering)
+                self?.handleHover(id: target.id, title: target.name, index: index, hovering: hovering)
+            },
+            onTapMore: { [weak self] in
+                self?.handleMoreTap()
+            },
+            onHoverMore: { [weak self] index, hovering in
+                self?.handleHover(id: Self.moreButtonId, title: L("更多", "More"), index: index, hovering: hovering)
             }
         )
         let created = SelectionPopupPanel(rootView: rootView)
@@ -297,34 +304,59 @@ final class SelectionPopupController {
         onSelectTarget(envelope, target)
     }
 
-    private func handleTargetHover(_ target: ChatTarget, index: Int, hovering: Bool) {
+    /// 「更多」：浮条原地展开显示全部会话，左边缘不动
+    private func handleMoreTap() {
+        guard let panel, panel.isVisible else { return }
+        hoveredTargetId = nil
+        hideTooltip()
+        panelState.isExpanded = true
+        let fittingSize = Self.fittingSize(of: panel)
+        guard fittingSize.width > 0, fittingSize.height > 0 else { return }
+        let screen = NSScreen.screens.first { $0.frame.intersects(panel.frame) } ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let frame = SelectionPopupLayout.expandedFrame(current: panel.frame, panelSize: fittingSize, visibleScreen: visibleFrame)
+        panel.setFrame(frame, display: true)
+    }
+
+    private static func fittingSize(of panel: SelectionPopupPanel) -> CGSize {
+        panel.hostingView.invalidateIntrinsicContentSize()
+        panel.hostingView.layoutSubtreeIfNeeded()
+        return panel.hostingView.fittingSize
+    }
+
+    private func handleHover(id: String, title: String, index: Int, hovering: Bool) {
         guard let panel, panel.isVisible else {
             hoveredTargetId = nil
             hideTooltip()
             return
         }
         if hovering {
-            hoveredTargetId = target.id
-            showTooltip(for: target, at: index, panel: panel)
-        } else if hoveredTargetId == target.id {
+            hoveredTargetId = id
+            showTooltip(title: title, at: index, panel: panel)
+        } else if hoveredTargetId == id {
             hoveredTargetId = nil
             hideTooltip()
         }
     }
 
-    private func showTooltip(for target: ChatTarget, at index: Int, panel: SelectionPopupPanel) {
-        tooltipState.title = target.name
+    /// 第 index 个按钮中心的横坐标
+    private static func anchorCenterX(at index: Int, panelMinX: CGFloat) -> CGFloat {
+        panelMinX
+            + SelectionPopupView.outerPadding
+            + SelectionPopupView.capsulePadding
+            + CGFloat(index) * (SelectionPopupView.avatarButtonSize + DS.Spacing.xxs)
+            + SelectionPopupView.avatarButtonSize / 2
+    }
+
+    private func showTooltip(title: String, at index: Int, panel: SelectionPopupPanel) {
+        tooltipState.title = title
         let tip = ensureTooltipPanel()
         tip.hostingView.invalidateIntrinsicContentSize()
         tip.hostingView.layoutSubtreeIfNeeded()
         let fittingSize = tip.hostingView.fittingSize
         guard fittingSize.width > 0, fittingSize.height > 0 else { return }
 
-        let anchorCenterX = panel.frame.minX
-            + SelectionPopupView.outerPadding
-            + SelectionPopupView.capsulePadding
-            + CGFloat(index) * (SelectionPopupView.avatarButtonSize + DS.Spacing.xxs)
-            + SelectionPopupView.avatarButtonSize / 2
+        let anchorCenterX = Self.anchorCenterX(at: index, panelMinX: panel.frame.minX)
         let screen = NSScreen.screens.first { $0.frame.intersects(panel.frame) } ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         // 主浮条与名称气泡各自外圈已有 DS.Spacing.xs 投影留白，重叠一层留白使视觉间距恰好为 DS.Spacing.xs
@@ -352,12 +384,6 @@ final class SelectionPopupController {
 }
 
 // MARK: - 浮条状态与非激活态 Liquid Glass 面板
-
-@MainActor
-@Observable
-private final class SelectionPopupState {
-    var envelope: ContextEnvelope?
-}
 
 @MainActor
 @Observable
@@ -437,69 +463,5 @@ private struct SelectionTooltipView: View {
             .glassEffect(.regular, in: .capsule)
             // 留出少量外边距避免 Liquid Glass 边缘投影被无边框窗口裁切
             .padding(SelectionPopupView.outerPadding)
-    }
-}
-
-/// 划词浮条内容：Liquid Glass 紧凑胶囊，横向排列 Bot / 群聊头像（悬停显示名称，点击默认进入编辑）
-private struct SelectionPopupView: View {
-    @Bindable var state: AppState
-    let popupState: SelectionPopupState
-    let maxVisibleTargets: Int
-    let onTapTarget: (ChatTarget) -> Void
-    let onHoverTarget: (ChatTarget, Int, Bool) -> Void
-
-    /// 头像按钮直径（紧凑点击热区与圆形悬停高亮）
-    static let avatarButtonSize: CGFloat = DS.Avatar.md
-    /// 头像尺寸
-    private static let avatarSize: CGFloat = DS.Avatar.sm
-    /// 胶囊内边距（与头像按钮圆严格同心：12pt 半径 + 4pt 内边距 = 16pt 胶囊端圆半径）
-    static let capsulePadding: CGFloat = DS.Spacing.xs
-    /// 窗口外缘给 Liquid Glass 投影预留的透明留白
-    static let outerPadding: CGFloat = DS.Spacing.xs
-    /// 紧凑胶囊高度（头像按钮直径 + 上下内边距）
-    private static let capsuleHeight: CGFloat = avatarButtonSize + capsulePadding * 2
-
-    private var visibleTargets: [ChatTarget] {
-        Array(state.railTargets.prefix(maxVisibleTargets))
-    }
-
-    var body: some View {
-        HStack(spacing: DS.Spacing.xxs) {
-            ForEach(Array(visibleTargets.enumerated()), id: \.element.id) { index, target in
-                targetButton(target, index: index)
-            }
-        }
-        .padding(.horizontal, Self.capsulePadding)
-        .frame(height: Self.capsuleHeight)
-        .glassEffect(.regular, in: .capsule)
-        // 留出少量外边距避免 Liquid Glass 边缘投影被无边框窗口裁切
-        .padding(Self.outerPadding)
-    }
-
-    private func targetButton(_ target: ChatTarget, index: Int) -> some View {
-        Button {
-            onTapTarget(target)
-        } label: {
-            Group {
-                switch target {
-                case .bot(let bot):
-                    BotAvatar(bot: bot, size: Self.avatarSize, status: state.status(of: bot).state)
-                case .group(let group):
-                    GroupAvatar(
-                        members: state.members(of: target),
-                        size: Self.avatarSize,
-                        isBusy: !state.busyMembers(of: group).isEmpty
-                    )
-                }
-            }
-            .frame(width: Self.avatarButtonSize, height: Self.avatarButtonSize)
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .hoverRow(in: Circle())
-        .onHover { hovering in
-            onHoverTarget(target, index, hovering)
-        }
-        .accessibilityLabel(L("发送到 \(target.name)", "Compose for \(target.name)"))
     }
 }

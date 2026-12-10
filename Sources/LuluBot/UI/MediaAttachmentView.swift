@@ -323,6 +323,8 @@ private struct ImageThumbnailCard: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            // scaledToFill 溢出部分虽被裁掉但仍可点，会盖住相邻缩略图：命中区域限定在卡片内
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .hairlineBorder(
                 cornerRadius: cornerRadius,
                 color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder

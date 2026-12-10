@@ -104,6 +104,14 @@ public enum SelectionPopupLayout {
         return CGRect(x: x.rounded(), y: y.rounded(), width: panelSize.width, height: panelSize.height)
     }
 
+    /// 浮条原地展开（点「更多」）后的位置：左边缘不动向右变宽，右侧放不下时整体左移并钳制在可见屏内
+    public static func expandedFrame(current: CGRect, panelSize: CGSize, visibleScreen: CGRect) -> CGRect {
+        let minX = visibleScreen.minX + screenEdgeMargin
+        let maxX = max(minX, visibleScreen.maxX - screenEdgeMargin - panelSize.width)
+        let x = min(max(current.minX, minX), maxX)
+        return CGRect(x: x.rounded(), y: current.minY, width: panelSize.width, height: panelSize.height)
+    }
+
     /// 悬停 Bot 名称气泡定位：水平对齐悬停按钮中心，优先放在主浮条上方，顶边放不下时翻到下方
     public static func tooltipFrame(
         anchorCenterX: CGFloat,

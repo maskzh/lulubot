@@ -86,6 +86,21 @@ struct SelectionTriggerEvaluatorTests {
         #expect(nearLeft.minX == SelectionPopupLayout.screenEdgeMargin)
     }
 
+    @Test("点「更多」展开后左边缘不动，右侧放不下时左移且不越界")
+    func expandedFrameKeepsLeftEdge() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let current = CGRect(x: 600, y: 400, width: 240, height: 48)
+        let size = CGSize(width: 400, height: 48)
+
+        let mid = SelectionPopupLayout.expandedFrame(current: current, panelSize: size, visibleScreen: screen)
+        #expect(mid == CGRect(x: 600, y: 400, width: 400, height: 48))
+
+        let nearRight = CGRect(x: 1180, y: 400, width: 240, height: 48)
+        let shifted = SelectionPopupLayout.expandedFrame(current: nearRight, panelSize: size, visibleScreen: screen)
+        #expect(shifted.maxX == screen.maxX - SelectionPopupLayout.screenEdgeMargin)
+        #expect(shifted.minY == 400)
+    }
+
     @Test("过滤访达、投屏与截图浮层进程，放行常见阅读与终端应用")
     func filtersIgnoredBundleIdentifiers() {
         #expect(SelectionCapturePolicy.shouldIgnoreBundle("com.apple.finder") == true)
