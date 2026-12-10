@@ -16,6 +16,21 @@ struct EngineMirrorTests {
         return task
     }
 
+    @Test("Bot 详情可切换的 Agent：按 server 探测到已安装的列出，并始终保留当前在用的；还没拿到探测结果时列出全部")
+    func switchableAgentsKeepCurrent() {
+        let mirror = EngineMirror()
+        let bot = Bot(name: "W", agentId: "pi", workspacePath: "/tmp/w")
+        mirror.apply(.agents([.claudeCode, .codex, .pi]))
+        // server 还没报已安装集合：全部列出，选择器不会因本机探测未完成而变成只剩一项
+        #expect(mirror.switchableAgents(for: bot).map(\.id) == ["claude-code", "codex", "pi"])
+        // 探测结果里没有当前 Agent（未安装 / 探测超时）时仍保留选中项
+        mirror.apply(.installedAgents(["claude-code", "codex"]))
+        #expect(mirror.switchableAgents(for: bot).map(\.id) == ["claude-code", "codex", "pi"])
+        mirror.apply(.installedAgents(["codex"]))
+        let codexBot = Bot(name: "C", agentId: "codex", workspacePath: "/tmp/c")
+        #expect(mirror.switchableAgents(for: codexBot).map(\.id) == ["codex"])
+    }
+
     @Test("新建 Bot 可选的 Agent：按 server 探测到已安装的列出；旧 server 没报时退回已有 Bot 在用的")
     func creatableAgentsFollowServerInstalled() {
         let mirror = EngineMirror()

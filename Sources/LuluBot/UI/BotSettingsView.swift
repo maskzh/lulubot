@@ -207,7 +207,7 @@ struct BotInfoPopover: View {
 
     /// Agent 切换行：直接展示原生选择器，选中其他 Agent 时复用确认/切换流程
     private func agentSwitchRow(for bot: Bot) -> some View {
-        let choices = state.agents.filter { state.isAgentInstalled($0) || $0.id == bot.agentId }
+        let choices = state.mirror.switchableAgents(for: bot)
         let hasCurrentChoice = choices.contains { $0.id == bot.agentId }
         let fallbackName = state.agent(for: bot)?.name ?? bot.agentId
         return HStack(spacing: DS.Spacing.md) {

@@ -214,6 +214,13 @@ public final class EngineMirror {
         return used.isEmpty ? agents : used
     }
 
+    /// Bot 详情可切换的 Agent：server 探测到已安装的 + 当前在用的（当前 Agent 未安装或探测超时也要保留选中项）；
+    /// server 还没报已安装集合时列出全部，避免本机探测未完成时选择器只剩当前一项被禁用
+    public func switchableAgents(for bot: Bot) -> [ExternalAgent] {
+        guard let installedAgentIds else { return agents }
+        return agents.filter { installedAgentIds.contains($0.id) || $0.id == bot.agentId }
+    }
+
     /// 按运行平台与 Rex 安装状态决定应展示的会话终端入口：
     /// - Mac 可传入本机探测结果 `localRexInstalled`，缺省取 server 同步值
     /// - iOS 仅依据 server 同步值，无 Rex 时返回 nil
