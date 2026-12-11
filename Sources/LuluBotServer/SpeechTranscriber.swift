@@ -6,7 +6,8 @@ import LuluBotCore
 
 /// 语音识别失败的原因（文案直接作为提示显示在客户端）
 enum SpeechTranscriptionError: LocalizedError, Equatable {
-    case notConfigured
+    /// 未配置密钥（带 server 上密钥文件的路径，提示里显示）
+    case notConfigured(keyFilePath: String)
     case unsupportedAudio
     case tooLarge
     case tooLong
@@ -15,8 +16,11 @@ enum SpeechTranscriptionError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured:
-            L("未配置语音识别（请在 server 上设置 \(SpeechTranscriber.apiKeyEnvName)）", "Speech recognition isn't configured (set \(SpeechTranscriber.apiKeyEnvName) on the server)")
+        case .notConfigured(let keyFilePath):
+            L(
+                "未配置语音识别：请在 server 上设置环境变量 \(SpeechTranscriber.apiKeyEnvName)，或把密钥写入 \(keyFilePath)",
+                "Speech recognition isn't configured: set \(SpeechTranscriber.apiKeyEnvName) on the server, or put the key in \(keyFilePath)"
+            )
         case .unsupportedAudio:
             L("语音识别只支持 16-bit PCM WAV", "Speech recognition only supports 16-bit PCM WAV")
         case .tooLarge:
@@ -59,15 +63,19 @@ struct SpeechTranscriber: Sendable {
     private static let maxErrorMessageLength = 200
 
     let apiKey: @Sendable () -> String?
+    /// 密钥文件路径（用户目录缩写成 ~），只用于未配置时的提示
+    let keyFilePath: String
     let send: Send
     let sleep: @Sendable (Duration) async throws -> Void
 
     init(
         apiKey: @escaping @Sendable () -> String?,
+        keyFilePath: String,
         send: @escaping Send,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.apiKey = apiKey
+        self.keyFilePath = keyFilePath
         self.send = send
         self.sleep = sleep
     }
@@ -77,11 +85,18 @@ struct SpeechTranscriber: Sendable {
         let keyFileURL = store.speechAPIKeyFileURL
         return SpeechTranscriber(
             apiKey: { resolveAPIKey(environment: ProcessInfo.processInfo.environment, keyFileURL: keyFileURL) },
+            keyFilePath: displayPath(keyFileURL.path, home: NSHomeDirectory()),
             send: { request in
                 let (data, response) = try await URLSession.shared.data(for: request)
                 return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
             }
         )
+    }
+
+    /// 用户目录下的路径缩写成 `~/…`
+    static func displayPath(_ path: String, home: String) -> String {
+        let prefix = home.hasSuffix("/") ? home : home + "/"
+        return path.hasPrefix(prefix) ? "~/" + path.dropFirst(prefix.count) : path
     }
 
     /// 环境变量优先，其次密钥文件（去掉首尾空白）；都没有返回 nil
@@ -95,7 +110,7 @@ struct SpeechTranscriber: Sendable {
 
     /// 识别一段 WAV，返回文字（可能为空串，表示没听到内容）
     func transcribe(_ wav: Data) async throws -> String {
-        guard let key = apiKey() else { throw SpeechTranscriptionError.notConfigured }
+        guard let key = apiKey() else { throw SpeechTranscriptionError.notConfigured(keyFilePath: keyFilePath) }
         guard let info = WAVAudio.info(of: wav), info.bitsPerSample == WAVAudio.bitsPerSample else {
             throw SpeechTranscriptionError.unsupportedAudio
         }
