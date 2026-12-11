@@ -156,11 +156,8 @@ public struct IMIncomingMessage: Equatable, Sendable {
             }
         }
 
-        let channelTag = chatType == .group
-            ? "[\(channelKind.displayName)群聊]"
-            : "[\(channelKind.displayName)单聊]"
-        let basePrompt = displayPrompt.isEmpty ? Self.attachmentOnlyFallbackPrompt : displayPrompt
-        let effectivePrompt = "\(channelTag) \(basePrompt)"
+        // 渠道与单聊/群聊写在消息头的 from 里，正文只放消息本身
+        let effectivePrompt = displayPrompt.isEmpty ? Self.attachmentOnlyFallbackPrompt : displayPrompt
 
         return IMInboxPayload(
             context: envelope,

@@ -72,7 +72,7 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
 public enum MentionParser {
     /// 隐藏给用户看的内部系统技能名（如收件箱协议技能）
     public static let hiddenInternalSkills: Set<String> = [
-        BotStore.builtinInboxSkillName
+        BotStore.retiredInboxSkillName
     ]
 
     /// 光标位于文本末尾时，解析正在输入的 `@query`（要求 `@` 在开头或紧跟空白字符）

@@ -94,7 +94,7 @@ struct MCPToolbox {
             MCPTool(
                 name: "reply",
                 group: .core,
-                description: "完成 [lulubot-inbox task=…] 任务后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。",
+                description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。",
                 properties: ["task_id": string, "text": string],
                 required: ["task_id", "text"],
                 handler: { try await collab.reply(taskId: try requiredText($0, "task_id"), text: try requiredText($0, "text")) }
@@ -207,7 +207,7 @@ struct MCPToolbox {
             MCPTool(
                 name: "schedule_create",
                 group: .schedules,
-                description: "为当前 Bot 创建一条 Lulu Bot 原生托管定时任务（跨 Agent 通用、重启持久化并在界面可见）。cron、delay_seconds、fire_at 三选一；触发时会发送 [lulubot-schedule id=... name=...] 消息，无须 reply，需要汇报时调用不带 task_id 的 post 并传入 label。",
+                description: "为当前 Bot 创建一条 Lulu Bot 原生托管定时任务（跨 Agent 通用、重启持久化并在界面可见）。cron、delay_seconds、fire_at 三选一；触发时会发送 <lulubot schedule=\"…\" name=\"…\"> 消息，无须 reply，需要汇报时调用不带 task_id 的 post 并传入 label。",
                 properties: [
                     "name": string.merging(["description": "任务名称（展示在界面和 post 的 label 中）"]) { $1 },
                     "prompt": string.merging(["description": "到期触发时发送给当前 Bot 的指令内容"]) { $1 },

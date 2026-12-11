@@ -673,7 +673,7 @@ struct LuluBotIMTests {
         )
         let mixedPayload = mixedMsg.buildInboxPayload()
         #expect(mixedPayload.displayPrompt == "请帮我核对这两份材料")
-        #expect(mixedPayload.effectivePrompt == "[\(IMChannelKind.feishu.displayName)群聊] 请帮我核对这两份材料")
+        #expect(mixedPayload.effectivePrompt == "请帮我核对这两份材料")
         #expect(mixedPayload.segments?.inlineTokens.map(\.title) == ["a.png", "b.pdf"])
         #expect(mixedPayload.segments?.plainText == "@a.png @b.pdf 请帮我核对这两份材料")
     }

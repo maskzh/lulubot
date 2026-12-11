@@ -41,12 +41,12 @@ public struct BotDispatcher: Sendable {
 
     /// 投递任务并记录本轮基线 turn；标记 Bot 已有对话（之后重启时恢复会话）
     public func deliver(task: DispatchTask, to bot: Bot) async throws {
-        try await send(WorkspaceProvisioner.formatDispatchMessage(for: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
+        try await send(WorkspaceProvisioner.formatDispatchMessage(for: task, origin: origin(of: task)), forTask: task.id, to: session(of: bot, groupId: task.groupId))
     }
 
     /// 投递插话：沿用原任务 task_id，并把基线 turn 推进到这条补充送达时
     public func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) async throws {
-        try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
+        try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task, origin: origin(of: task)), forTask: task.id, to: session(of: bot, groupId: task.groupId))
     }
 
     /// 本轮结束却没有回复：提醒 Agent 用 reply 回复（每个任务只提醒一次）
@@ -55,7 +55,16 @@ public struct BotDispatcher: Sendable {
             $0.replyReminded = true
             $0.awaitTurnAfter = nil
         }
-        try await send(WorkspaceProvisioner.formatReplyReminder(for: task), forTask: task.id, to: session(of: bot, groupId: task.groupId))
+        try await send(WorkspaceProvisioner.formatReplyReminder(for: task, origin: origin(of: task)), forTask: task.id, to: session(of: bot, groupId: task.groupId))
+    }
+
+    /// 消息里的来源属性（Bot 名与群名取当前值）
+    private func origin(of task: DispatchTask) -> [(String, String?)] {
+        BotMessageEnvelope.origin(
+            of: task,
+            botName: { id in store.loadBots().first { $0.id == id }?.name },
+            groupName: { id in store.loadGroups().first { $0.id == id }?.name }
+        )
     }
 
     /// 直接向 Bot 会话投递消息（按需拉起会话，不关联 DispatchTask，用于原生定时任务触发）

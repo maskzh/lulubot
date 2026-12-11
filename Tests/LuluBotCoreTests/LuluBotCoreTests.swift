@@ -79,7 +79,7 @@ struct LuluBotCoreTests {
         #expect(!FileManager.default.fileExists(atPath: first.path))
     }
 
-    @Test("BotStore 初始化内置收件箱 Skill 并能发现技能")
+    @Test("BotStore 初始化不再生成内置收件箱技能")
     func bootstrapAndSkillDiscovery() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -88,7 +88,7 @@ struct LuluBotCoreTests {
         try store.bootstrap()
 
         #expect(store.loadSharedMCPs().isEmpty)
-        #expect(store.listSharedSkills().contains(BotStore.builtinInboxSkillName))
+        #expect(!store.listSharedSkills().contains(BotStore.retiredInboxSkillName))
 
         let bot = Bot(name: "Demo", agentId: ExternalAgent.agy.id, workspacePath: root.appendingPathComponent("bots/demo").path)
         try WorkspaceProvisioner.prepareWorkspace(
@@ -99,7 +99,7 @@ struct LuluBotCoreTests {
             sharedSkillsDir: store.sharedSkillsDirURL
         )
         let discovered = store.discoverAvailableSkills(for: bot)
-        #expect(discovered.contains(BotStore.builtinInboxSkillName))
+        #expect(!discovered.contains(BotStore.retiredInboxSkillName))
     }
 
     @Test("@ 技能：Claude Code Bot 的用户技能取自 ~/.claude/skills，其余 Agent 取自 ~/.agents/skills")

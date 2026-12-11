@@ -227,11 +227,10 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
     /// 生成投递给 Bot 会话的定时任务触发消息
     /// - Parameter includePrompt: 首次下发或规则变更时为 `true`（附完整 prompt）；同会话内后续触发为 `false`（仅一行短提醒）
     public static func formatTriggerMessage(for schedule: BotSchedule, includePrompt: Bool = true) -> String {
-        let header = "[lulubot-schedule id=\(schedule.id) name=\(schedule.name)]"
-        guard includePrompt else {
-            return "\(header) 定时触发，按本会话此前定义执行（若已被压缩遗忘可调 schedule_list 核对）。"
-        }
-        return "\(header)\n\(schedule.prompt)"
+        BotMessageEnvelope.wrap(
+            [("schedule", schedule.id), ("name", schedule.name)],
+            body: includePrompt ? schedule.prompt : "按本会话此前收到的指令执行。"
+        )
     }
 }
 

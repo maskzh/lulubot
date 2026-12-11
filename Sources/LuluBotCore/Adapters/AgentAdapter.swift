@@ -143,28 +143,39 @@ public enum WorkspaceProvisioner {
         )
     }
 
-    /// 投递给会话的一行精简消息（协议约定已写入工作区指令文件，避免每条重复冗长说明与无效读文件）
-    public static func formatDispatchMessage(for task: DispatchTask) -> String {
-        inboxLine(header: "[lulubot-inbox task=\(task.id)]", contextId: task.id, inboxDirPath: task.inboxDirPath, prompt: task.prompt)
+    /// 投递给会话的任务消息（回应规则已写入工作区指令文件，消息只带属性与正文）
+    public static func formatDispatchMessage(for task: DispatchTask, origin: [(String, String?)]) -> String {
+        BotMessageEnvelope.wrap(
+            [("task", task.id)] + origin + [
+                ("kind", BotMessageEnvelope.isForwardedReply(task) ? BotMessageEnvelope.Kind.reply.rawValue : nil),
+                ("context", contextField(id: task.id, inboxDirPath: task.inboxDirPath))
+            ],
+            body: task.prompt
+        )
     }
 
     /// 插话：沿用原任务的 task_id，标明是对进行中任务的补充
-    public static func formatFollowUpMessage(_ followUp: TaskFollowUp, of task: DispatchTask) -> String {
-        inboxLine(header: "[lulubot-inbox task=\(task.id) 补充]", contextId: followUp.id, inboxDirPath: followUp.inboxDirPath, prompt: followUp.prompt)
+    public static func formatFollowUpMessage(_ followUp: TaskFollowUp, of task: DispatchTask, origin: [(String, String?)]) -> String {
+        BotMessageEnvelope.wrap(
+            [("task", task.id)] + origin + [
+                ("kind", BotMessageEnvelope.Kind.followup.rawValue),
+                ("context", contextField(id: followUp.id, inboxDirPath: followUp.inboxDirPath))
+            ],
+            body: followUp.prompt
+        )
     }
 
     /// 本轮结束却没有调用 reply 时的提醒（沿用原 task_id）
-    public static func formatReplyReminder(for task: DispatchTask) -> String {
-        "[lulubot-inbox task=\(task.id) 提醒] 你结束了本轮工作，但没有调用 reply，用户看不到你的任何回复。请用 lulubot 的 reply 工具（task_id=\(task.id)）把结论回复给用户；如果需要用户决定，用 render（mode=\"blocking\"）发起交互卡片。"
+    public static func formatReplyReminder(for task: DispatchTask, origin: [(String, String?)]) -> String {
+        BotMessageEnvelope.wrap(
+            [("task", task.id)] + origin + [("kind", BotMessageEnvelope.Kind.reminder.rawValue)],
+            body: "你结束了本轮工作，但没有调用 reply，对方看不到你的任何回复。"
+        )
     }
 
-    private static func inboxLine(header: String, contextId: String, inboxDirPath: String, prompt: String) -> String {
-        let cleanedPrompt = prompt
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return ContextEnvelope.load(inboxDirPath: inboxDirPath)?.hasPayload == true
-            ? "\(header) (context: inbox/\(contextId)) \(cleanedPrompt)"
-            : "\(header) \(cleanedPrompt)"
+    /// 有上下文（选中文字、截图、附件）时给出收件箱目录
+    private static func contextField(id: String, inboxDirPath: String) -> String? {
+        ContextEnvelope.load(inboxDirPath: inboxDirPath)?.hasPayload == true ? "inbox/\(id)" : nil
     }
 
     /// 读取指令文件中 LuluBot 托管块之外、由用户或 lead 编写的角色设定
@@ -271,9 +282,9 @@ public enum WorkspaceProvisioner {
             guard let target = try? fileManager.destinationOfSymbolicLink(atPath: url.path) else { return false }
             return URL(fileURLWithPath: target, relativeTo: url.deletingLastPathComponent()).standardizedFileURL.path.hasPrefix(sharedPrefix)
         }
-        // 清理已取消勾选的共享技能软链
+        // 清理已取消勾选、或指向的共享技能已不存在的软链
         if let existing = try? fileManager.contentsOfDirectory(at: targetSkillsDir, includingPropertiesForKeys: nil) {
-            for url in existing where !enabled.contains(url.lastPathComponent) && isSharedLink(url) {
+            for url in existing where isSharedLink(url) && (!enabled.contains(url.lastPathComponent) || !fileManager.fileExists(atPath: url.path)) {
                 try? fileManager.removeItem(at: url)
             }
         }

@@ -236,14 +236,14 @@ struct AgentIntegrationTests {
         #expect(leadText.contains("先调一次 `post`（传入 `task_id`）告知准备做什么"))
         #expect(leadText.contains("先 `post` 确认"))
         // 其他 Bot 发来的请求不要调用 post
-        #expect(leadText.contains("其他 Bot 发来的请求不要调用 `post`"))
+        #expect(leadText.contains("其他 Bot 发来的请求。不要调用 `post`"))
         // 卡片表格收敛：纯表格直接用 Markdown 写在 reply 中，Table 仅在搭配图表/表单等富卡片内容时结合使用
         #expect(leadText.contains("不要单独调用 `render` 渲染纯表格卡片"))
         #expect(leadText.contains("`Table` 仅在搭配 `Chart`"))
         #expect(!leadText.contains("也可以用 interactive 卡片配表格或图表展示"))
         // 定时任务：优先使用原生 schedule_* 工具，触发消息格式清晰，结果用不带 task_id 的 post 汇报
         #expect(leadText.contains("schedule_create"))
-        #expect(leadText.contains("[lulubot-schedule id=<id> name=<name>]"))
+        #expect(leadText.contains("<lulubot schedule=\"<id>\" name=\"<名字>\">"))
         #expect(leadText.contains("不带 `task_id` 的 `post`"))
         #expect(!BotInstructions.render(BotInstructions.defaultTemplate, for: worker).contains("bot_create"))
         #expect(!leadText.contains("{{"))
@@ -948,7 +948,7 @@ struct AgentIntegrationTests {
         #expect(task.senderBotId == member.id)
         #expect(task.userFacingPrompt == "帮我润色 README")
         #expect(task.status == .running)
-        #expect(logLines(log).contains { $0.contains("|send \(writer.herdrSessionName) [lulubot-inbox task=\(task.id)]") })
+        #expect(logLines(log).contains { $0.contains("|send \(writer.herdrSessionName) <lulubot task=\"\(task.id)\" from=\"bot\" bot=\"\(member.name)\">") })
         #expect(store.loadBots().first { $0.id == writer.id }?.hasConversation == true)
 
         await #expect(throws: BotCollaboration.Failure.self) {
@@ -965,7 +965,7 @@ struct AgentIntegrationTests {
         let supplement = try #require(store.loadTasks().first { $0.botId == member.id && $0.userFacingPrompt == "更正：第二段有误" })
         #expect(supplement.senderBotId == writer.id)
         #expect(supplement.fromBotId == nil)
-        #expect(logLines(log).contains { $0.contains("|send \(member.herdrSessionName) [lulubot-inbox task=\(supplement.id)]") })
+        #expect(logLines(log).contains { $0.contains("|send \(member.herdrSessionName) <lulubot task=\"\(supplement.id)\" from=\"bot\" bot=\"\(writer.name)\" kind=\"reply\">") })
 
         // 用户发起的任务再次回复：正常告知已回复过（不是报错），也不会覆盖原回复
         let fromUser = try store.writeInboxBundle(for: writer, prompt: "用户的事", context: ContextEnvelope())
@@ -1153,7 +1153,7 @@ struct AgentIntegrationTests {
         #expect(tasks.count == 1)
         #expect(tasks.first?.followUps.map(\.prompt) == ["改用 Python"])
         #expect(tasks.first?.awaitTurnAfter == 4)
-        #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) [lulubot-inbox task=\(task.id) 补充] (context: inbox/\(followUp.id)) 改用 Python") })
+        #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) <lulubot task=\"\(task.id)\" from=\"user\" kind=\"followup\" context=\"inbox/\(followUp.id)\">") })
 
         // 本轮结束却没有 reply：同一 task_id 提醒一次，并推进基线、记下已提醒
         try "5".write(to: root.appendingPathComponent("turn"), atomically: true, encoding: .utf8)
@@ -1161,7 +1161,7 @@ struct AgentIntegrationTests {
         let reminded = try #require(store.loadTasks().first { $0.id == task.id })
         #expect(reminded.replyReminded)
         #expect(reminded.awaitTurnAfter == 5)
-        #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) [lulubot-inbox task=\(task.id) 提醒]") })
+        #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) <lulubot task=\"\(task.id)\" from=\"user\" kind=\"reminder\">") })
     }
 
     @Test("任务记录容错：旧版进程写入的缺字段记录照常读取；单条损坏只跳过该条，不清空整个历史")

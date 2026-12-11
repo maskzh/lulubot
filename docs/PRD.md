@@ -96,7 +96,7 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 └── screenshot.png    # 可选：L3 ScreenCaptureKit 窗口截图
 ```
 
-向会话只发送一行极简触发消息：`[lulubot-inbox task=<id>] (context: inbox/<id>) 用户指令`；任务进行中的插话沿用同一 task_id：`[lulubot-inbox task=<id> 补充] (context: inbox/<补充 id>) 补充内容`。
+投递给会话的消息统一用 XML 标签包裹：`<lulubot task="<id>" from="<来源>" kind="<类型>" context="inbox/<id>">正文</lulubot>`（`from` 取 `user` / `bot`（附 `bot` 名）/ `group`（附 `group` 群名，正文为 `<members>` 与逐条 `<message from>`）/ `card`（正文为 `<action>`）/ IM 渠道（附 `chat="dm|group"`）；`kind` 取 `followup` / `reminder` / `reply`，新任务不写；没有的属性不写），正文保留换行；定时任务为 `<lulubot schedule="<id>" name="名字">`。怎么回应各类消息只写在 Bot 的 AGENTS.md 托管块，消息本身只带数据（`BotMessageEnvelope`）。
 
 ### 4.2 轻量结果回显机制
 - Agent 通过内置 `lulubot-mcp` 的 `reply` 工具回复用户（不依赖脆弱的 PTY ANSI 输出解析），一个任务只回复一次，收到回复任务即完成。

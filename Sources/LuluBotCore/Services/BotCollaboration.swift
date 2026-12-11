@@ -56,7 +56,7 @@ public struct BotCollaboration: Sendable {
         guard !text.isEmpty else { throw Failure.invalid("消息不能为空") }
         var task = try store.writeInboxBundle(
             for: target,
-            prompt: "[来自 Bot \(caller.name)] \(text)",
+            prompt: text,
             displayPrompt: text,
             fromBotId: caller.id,
             senderBotId: caller.id,
@@ -384,7 +384,7 @@ public struct BotCollaboration: Sendable {
     private func forwardSupplement(_ body: String, to requester: Bot) async throws {
         var task = try store.writeInboxBundle(
             for: requester,
-            prompt: "[来自 Bot \(caller.name) 的补充回复] \(body)",
+            prompt: body,
             displayPrompt: body,
             senderBotId: caller.id,
             context: ContextEnvelope()
