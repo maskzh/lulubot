@@ -189,6 +189,14 @@ public enum DS {
         #else
         public static let mediaCardWidth: CGFloat = pt(272)
         #endif
+        /// 附件多图时每张方形缩略图的边长
+        public static let attachmentThumbSize: CGFloat = pt(132)
+        /// 附件单图最大宽度
+        public static let attachmentImageMaxWidth: CGFloat = pt(280)
+        /// 附件单图最大高度
+        public static let attachmentImageMaxHeight: CGFloat = pt(210)
+        /// 附件单图尺寸未知时的占位宽度
+        public static let attachmentImagePlaceholderWidth: CGFloat = pt(200)
         /// 文件附件卡片最小宽度
         public static let fileCardMinWidth: CGFloat = pt(196)
         /// 视频预览卡片宽度（iOS 收敛，保证小于全系 iPhone 可用屏宽）

@@ -38,6 +38,14 @@ enum RemoteMedia {
             _ = decodeSignal.revision
             return cachedImage(at: path).map(Image.init(uiImage:))
         }
+        AttachmentThumbnails.cached = { url in
+            guard let local = RemoteFiles.shared.cached(url.path) else { return nil }
+            return PreviewImageCache.shared.cachedImage(for: URL(fileURLWithPath: local), maxPixelSize: PreviewImageCache.defaultThumbnailMaxPixelSize).map(UIImage.init(cgImage:))
+        }
+        AttachmentThumbnails.load = { url, maxPixelSize in
+            guard let local = await RemoteFiles.shared.fetch(url) else { return nil }
+            return await PreviewImageCache.shared.loadImage(for: local, maxPixelSize: maxPixelSize, priority: .utility).map(UIImage.init(cgImage:))
+        }
         MarkdownImageRendering.render = { alt, url, _ in
             AnyView(RemoteImageView(url: url, alt: alt))
         }
@@ -240,11 +248,16 @@ struct RemoteAttachmentList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            ForEach(items) { item in
+            // 图片与 Mac 一致：单图按比例显示，多图方形缩略图换行排列
+            let images = items.filter { $0.kind == .image && $0.url.isFileURL }
+            if !images.isEmpty {
+                ImageAttachmentGrid(items: images) { preview($0) }
+            }
+            ForEach(items.filter { !($0.kind == .image && $0.url.isFileURL) }) { item in
                 if item.url.isFileURL {
                     switch item.kind {
                     case .image:
-                        RemoteImageView(url: item.url, alt: item.title)
+                        EmptyView()
                     case .video:
                         VideoPreviewCard(item: item) { preview(item) }
                     case .audio, .file, .url:
