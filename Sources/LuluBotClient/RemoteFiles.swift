@@ -13,6 +13,10 @@ public final class RemoteFiles {
     @ObservationIgnored public private(set) weak var client: EngineClient?
     /// 下载完成时递增
     public private(set) var revision = 0
+    /// 正在下载的文件进度（server 路径 → 0...1），卡片据此画圆形进度
+    public private(set) var downloadProgress: [String: Double] = [:]
+    /// 下载分块大小：比协议上限小，进度更细（旧 server 按请求的长度返回，兼容）
+    private static let progressChunkSize = 512 << 10
     @ObservationIgnored private var downloading: [String: Task<URL?, Never>] = [:]
     /// 是否远程模式
     private nonisolated static let remoteFlag = Mutex(false)
@@ -42,8 +46,14 @@ public final class RemoteFiles {
         if FileManager.default.fileExists(atPath: local.path) { return local }
         if let running = downloading[url.path] { return await running.value }
         let task = Task<URL?, Never> { @MainActor in
-            defer { downloading.removeValue(forKey: url.path) }
-            guard let data = try? await client.readFile(path: url.path) else { return nil }
+            defer {
+                downloading.removeValue(forKey: url.path)
+                downloadProgress.removeValue(forKey: url.path)
+            }
+            downloadProgress[url.path] = 0
+            guard let data = try? await client.readFile(path: url.path, chunkSize: Self.progressChunkSize, onProgress: { [weak self] progress in
+                self?.downloadProgress[url.path] = progress
+            }) else { return nil }
             try? FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard (try? data.write(to: local, options: .atomic)) != nil else { return nil }
             revision += 1

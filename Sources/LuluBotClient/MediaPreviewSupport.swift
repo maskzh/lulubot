@@ -6,9 +6,7 @@ import ImageIO
 
 /// 附件与内联标签的预览方式路由
 public enum MediaPreviewRoute: Equatable, Sendable {
-    /// 静态光栅图片：iOS 走进程内原生图片查看器（绕开系统 QuickLook 进程外 XPC 冷启动与退场闪屏），Mac 仍走系统 Quick Look
-    case inProcessImage
-    /// 非光栅图片文件（PDF / 视频 / 音频 / 文档 / 代码 / SVG / 动图 GIF 等）：走系统 QuickLook
+    /// 本地文件（含图片）：Mac 与 iOS 都走系统 Quick Look
     case systemQuickLook
     /// 非本地文件 URL（网页或外部链接）：交由系统默认方式打开
     case externalURL
@@ -16,39 +14,14 @@ public enum MediaPreviewRoute: Equatable, Sendable {
 
 /// 跨平台预览路由决策（Mac 与 iOS 共用，避免双端判断分叉）
 public enum MediaPreviewRouter {
-    /// 可由进程内 ImageIO 异步解码并直接渲染的静态光栅图片扩展名（排除动图 GIF 与矢量 SVG）
-    public static let inProcessImageExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "webp", "heic", "heif", "tiff", "tif", "bmp", "ico"
-    ]
-
-    /// 按 URL 类型与文件扩展名决定预览链路
+    /// 按 URL 类型决定预览链路
     public static func route(for url: URL) -> MediaPreviewRoute {
-        guard url.isFileURL else { return .externalURL }
-        let ext = url.pathExtension.lowercased()
-        if inProcessImageExtensions.contains(ext) {
-            return .inProcessImage
-        }
-        return .systemQuickLook
+        url.isFileURL ? .systemQuickLook : .externalURL
     }
-
-    /// 是否适合在加入输入框草稿或收到路径时提前后台预解码
-    public static func shouldPrewarm(url: URL) -> Bool {
-        route(for: url) == .inProcessImage
-    }
-}
-
-/// iOS 进程内图片预览的缩放倍率
-public enum ImagePreviewGeometry {
-    /// 缩放倍率下限
-    public static let minZoomScale: CGFloat = 1.0
-    /// 缩放倍率上限
-    public static let maxZoomScale: CGFloat = 4.0
-    /// 双击放大的目标倍率
-    public static let doubleTapZoomScale: CGFloat = 2.0
 }
 
 #if canImport(ImageIO) && canImport(CoreGraphics)
-/// 进程内图片解码与有界内存缓存（iOS 图片预览与缩略图使用）：
+/// 进程内图片解码与有界内存缓存（iOS 缩略图使用）：
 /// - 全部磁盘读取、像素解压缩与按屏降采样均在后台线程通过 ImageIO 完成，主线程零阻塞
 /// - 并发请求同一文件与尺寸时自动合流去重，避免重复解码
 /// - 按解码后 RGBA 像素字节计费，受总内存上限约束并响应系统内存压力回收
@@ -146,17 +119,6 @@ public final class PreviewImageCache {
         }
         inFlight[key] = task
         return await task.value
-    }
-
-    /// 后台低优先级预解码本地图片（例如图片标签加入输入框草稿时触发，首次点击即可零延迟出图）
-    public func prewarm(url: URL, maxPixelSize: Int = defaultPreviewMaxPixelSize) {
-        guard MediaPreviewRouter.shouldPrewarm(url: url) else { return }
-        let normalizedMax = max(1, maxPixelSize)
-        let key = Self.cacheKey(path: url.path, maxPixelSize: normalizedMax)
-        guard cache.object(forKey: key as NSString) == nil, inFlight[key] == nil else { return }
-        Task { [weak self] in
-            _ = await self?.loadImage(for: url, maxPixelSize: normalizedMax, priority: .utility)
-        }
     }
 
     /// 失效指定路径的全部缓存档位

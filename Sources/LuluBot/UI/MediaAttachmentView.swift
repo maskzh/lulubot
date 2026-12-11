@@ -25,7 +25,7 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             NSWorkspace.shared.open(url)
-        case .inProcessImage, .systemQuickLook:
+        case .systemQuickLook:
             previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect)
         }
     }

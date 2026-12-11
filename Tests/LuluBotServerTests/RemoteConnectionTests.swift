@@ -243,6 +243,29 @@ struct RemoteConnectionTests {
         #expect(try await client.readFile(path: path) == content)
     }
 
+    @Test("按小块读文件时逐块回报下载进度，最后到 1")
+    func readFileReportsProgress() async throws {
+        // 持有 server，丢掉会立刻释放、请求永远等不到应答
+        let (server, _, endpoint, cleanup) = try makeServer()
+        defer {
+            _ = server
+            cleanup()
+        }
+        let client = EngineClient(endpoint: endpoint, kind: .tool)
+        client.start()
+        #expect(await client.waitUntilReady(timeout: .seconds(3)))
+
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent("lulubot-progress-\(UUID().uuidString).bin")
+        let content = Data((0..<10_000).map { UInt8(truncatingIfNeeded: $0) })
+        try content.write(to: local)
+        defer { try? FileManager.default.removeItem(at: local) }
+
+        var reported: [Double] = []
+        let data = try await client.readFile(path: local.path, chunkSize: 4000) { reported.append($0) }
+        #expect(data == content)
+        #expect(reported == [0.4, 0.8, 1.0])
+    }
+
     @Test("tailnet 地址：ts.net 域名与 100.64.0.0/10 的 IPv4，其余不是")
     func recognizesTailnetHosts() {
         #expect(EngineEndpoint.isTailnetHost("lulubot.tail4911d8.ts.net"))

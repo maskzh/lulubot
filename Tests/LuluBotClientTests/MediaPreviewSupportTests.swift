@@ -38,23 +38,12 @@ struct MediaPreviewSupportTests {
         return url
     }
 
-    @Test("预览路由精准区分静态光栅图、系统 QuickLook 与外部链接")
+    @Test("预览路由：本地文件（含图片）都走系统 QuickLook，网页链接交给系统打开")
     func previewRouteClassification() {
-        for ext in ["png", "PNG", "jpg", "JPEG", "webp", "heic", "heif", "tiff", "bmp", "ico"] {
-            let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
-            #expect(MediaPreviewRouter.route(for: url) == .inProcessImage)
-            #expect(MediaPreviewRouter.shouldPrewarm(url: url))
+        for ext in ["png", "jpg", "heic", "gif", "svg", "pdf", "mp4", "mp3", "md", "zip"] {
+            #expect(MediaPreviewRouter.route(for: URL(fileURLWithPath: "/tmp/sample.\(ext)")) == .systemQuickLook)
         }
-
-        for ext in ["gif", "svg", "pdf", "mp4", "mov", "md", "swift", "txt", "zip"] {
-            let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
-            #expect(MediaPreviewRouter.route(for: url) == .systemQuickLook)
-            #expect(!MediaPreviewRouter.shouldPrewarm(url: url))
-        }
-
-        let remoteURL = URL(string: "https://example.com/photo.png")!
-        #expect(MediaPreviewRouter.route(for: remoteURL) == .externalURL)
-        #expect(!MediaPreviewRouter.shouldPrewarm(url: remoteURL))
+        #expect(MediaPreviewRouter.route(for: URL(string: "https://example.com/photo.png")!) == .externalURL)
     }
 
     @Test("ImageIO 解码大图按最大长边等比降采样且小图不放大")

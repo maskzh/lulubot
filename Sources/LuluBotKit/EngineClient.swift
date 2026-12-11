@@ -25,7 +25,7 @@ public final class EngineClient {
     /// 远程 server 连续多少次在握手应答前断开，就判定它读不懂握手（版本过旧）而停止重连
     private static let maxHandshakeDrops = 3
     /// 远程读写文件的分块大小
-    package static let fileChunkSize = 4 << 20
+    public static let fileChunkSize = 4 << 20
 
     public let endpoint: EngineEndpoint
     private let serverURL: URL?
@@ -209,15 +209,17 @@ public final class EngineClient {
 
     // MARK: - 远程文件
 
-    /// 读取 server 上的文件
-    public func readFile(path: String) async throws -> Data {
+    /// 读取 server 上的文件；`chunkSize` 越小进度越细（server 每块不超过 `fileChunkSize`），每读完一块回报 0...1 的进度
+    public func readFile(path: String, chunkSize: Int = fileChunkSize, onProgress: ((Double) -> Void)? = nil) async throws -> Data {
         var data = Data()
         while true {
-            guard case .fileChunk(let chunk, let totalSize) = try await request(.readFile(path: path, offset: data.count, length: Self.fileChunkSize)) else {
+            guard case .fileChunk(let chunk, let totalSize) = try await request(.readFile(path: path, offset: data.count, length: chunkSize)) else {
                 throw ClientError.failure(L("server 应答格式不对", "Unexpected server reply"))
             }
             data.append(chunk)
-            if chunk.isEmpty || data.count >= totalSize { return data }
+            let isDone = chunk.isEmpty || data.count >= totalSize
+            onProgress?(isDone || totalSize == 0 ? 1 : Double(data.count) / Double(totalSize))
+            if isDone { return data }
         }
     }
 

@@ -85,6 +85,46 @@ public func formattedMediaDuration(_ seconds: Double) -> String {
     return String(format: "%d:%02d", total / 60, total % 60)
 }
 
+// MARK: - 下载进度环（类 App Store：细底轨 + 进度弧 + 中间停止方块）
+
+struct DownloadProgressRing: View {
+    let progress: Double
+
+    /// 环的线宽
+    private static let lineWidth: CGFloat = 2.5
+    /// 底轨不透明度
+    private static let trackOpacity: Double = 0.2
+    /// 中间方块边长占环直径的比例
+    private static let stopRatio: CGFloat = 0.3
+    /// 起步时至少画出的弧长，避免 0% 时看不到进度弧
+    private static let minVisibleProgress: Double = 0.03
+    /// 停止方块圆角
+    private static let stopCornerRadius: CGFloat = 1.5
+    /// 进度弧推进动画时长（秒）
+    private static let progressAnimationDuration: Double = 0.2
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            ZStack {
+                Circle().stroke(.primary.opacity(Self.trackOpacity), lineWidth: Self.lineWidth)
+                Circle()
+                    .trim(from: 0, to: max(Self.minVisibleProgress, min(progress, 1)))
+                    .stroke(style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: Self.progressAnimationDuration), value: progress)
+                RoundedRectangle(cornerRadius: Self.stopCornerRadius)
+                    .frame(width: side * Self.stopRatio, height: side * Self.stopRatio)
+            }
+            .frame(width: side, height: side)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(L("正在下载", "Downloading"))
+        .accessibilityValue("\(Int(progress * 100))%")
+    }
+}
+
 // MARK: - 视频预览卡片（首帧缩略图 + 玻璃播放键 + 时长角标，点按预览）
 
 public struct VideoPreviewCard: View {
@@ -125,9 +165,17 @@ public struct VideoPreviewCard: View {
 
                 LinearGradient(colors: [.clear, .black.opacity(Self.vignetteOpacity)], startPoint: .center, endPoint: .bottom)
 
-                Image(systemName: "play.fill")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
+                Group {
+                    if let progress = RemoteFiles.shared.downloadProgress[item.url.path] {
+                        DownloadProgressRing(progress: progress)
+                            .foregroundStyle(.white)
+                            .padding(DS.Spacing.md)
+                    } else {
+                        Image(systemName: "play.fill")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                    }
+                }
                     .frame(width: DS.Layout.videoPlayButtonSize, height: DS.Layout.videoPlayButtonSize)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .scaleEffect(isHovering && !reduceMotion ? Self.hoverScale : 1)
@@ -204,7 +252,14 @@ public struct FileAttachmentCard: View {
         HStack(spacing: DS.Spacing.lg) {
             Button(action: onPreview) {
                 HStack(spacing: DS.Spacing.lg) {
-                    FileTypeIcon(url: item.url)
+                    Group {
+                        if let progress = RemoteFiles.shared.downloadProgress[item.url.path] {
+                            DownloadProgressRing(progress: progress)
+                                .foregroundStyle(.tint)
+                        } else {
+                            FileTypeIcon(url: item.url)
+                        }
+                    }
                         .frame(width: DS.Layout.fileIconSize, height: DS.Layout.fileIconSize)
                     VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                         Text(item.title)
