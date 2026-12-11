@@ -231,7 +231,15 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         func quoted(_ value: String) -> String {
             "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
         }
+        func inlineTable(_ values: [String: String]) -> String {
+            "{" + values.sorted(by: { $0.key < $1.key }).map { "\(quoted($0.key))=\(quoted($0.value))" }.joined(separator: ",") + "}"
+        }
         return servers.sorted(by: { $0.key < $1.key }).flatMap { name, spec in
+            if let url = spec.url {
+                var args = ["-c", "mcp_servers.\(name).url=\(quoted(url))"]
+                if !spec.headers.isEmpty { args += ["-c", "mcp_servers.\(name).http_headers=\(inlineTable(spec.headers))"] }
+                return args
+            }
             var args = [
                 "-c", "mcp_servers.\(name).command=\(quoted(spec.command))",
                 "-c", "mcp_servers.\(name).args=[\(spec.args.map(quoted).joined(separator: ","))]"
@@ -301,10 +309,13 @@ public struct LuluBotHelpers: Sendable, Equatable {
     public var mcpPath: String
     /// 内置 memory（ai-memory）
     public var memoryPath: String?
+    /// server 的本机 MCP 入口；有它时 lulubot 工具走 HTTP，没有（端口被占等）时退回每个会话一个 stdio 进程
+    public var mcpHTTP: MCPHTTPAccess?
 
-    public init(mcpPath: String, memoryPath: String?) {
+    public init(mcpPath: String, memoryPath: String?, mcpHTTP: MCPHTTPAccess? = nil) {
         self.mcpPath = mcpPath
         self.memoryPath = memoryPath
+        self.mcpHTTP = mcpHTTP
     }
 
     /// 当前 lulubot-mcp 的构建标识（文件大小 + 修改时间）：App 升级后变化，用于识别仍在跑旧版本的会话
@@ -347,6 +358,9 @@ public struct LuluBotHelpers: Sendable, Equatable {
         // 自定义数据目录时一并传给 MCP，否则它会去默认目录找 Bot
         if let home = environment[BotStore.homeEnvName], !home.isEmpty { env[BotStore.homeEnvName] = home }
         var servers = ["lulubot": MCPServerSpec(command: mcpPath, args: ["serve"], env: env)]
+        if let mcpHTTP, let botId {
+            servers["lulubot"] = MCPServerSpec(url: mcpHTTP.url(botId: botId), headers: ["Authorization": mcpHTTP.authorization])
+        }
         if memoryPath != nil {
             servers["memory"] = MCPServerSpec(command: mcpPath, args: ["memory"], env: env)
         }
@@ -360,15 +374,48 @@ public struct StartupTrustPrompt: Sendable, Equatable {
     public var keys: [String]
 }
 
-/// 一个 stdio MCP 服务的启动描述
+/// 一个 MCP 服务的接入描述：stdio（启动命令）或 HTTP（地址与请求头）
 public struct MCPServerSpec: Equatable, Sendable {
     public var command: String
     public var args: [String]
     public var env: [String: String]
+    /// Streamable HTTP 地址；有它时按 HTTP 接入，忽略启动命令
+    public var url: String?
+    public var headers: [String: String]
 
+    public init(command: String, args: [String], env: [String: String]) {
+        self.command = command
+        self.args = args
+        self.env = env
+        self.url = nil
+        self.headers = [:]
+    }
+
+    public init(url: String, headers: [String: String]) {
+        self.command = ""
+        self.args = []
+        self.env = [:]
+        self.url = url
+        self.headers = headers
+    }
+
+    /// Claude Code `.mcp.json` 与 Pi `.pi/mcp.json` 的条目
     var jsonObject: [String: Any] {
+        if let url {
+            var entry: [String: Any] = ["type": "http", "url": url]
+            if !headers.isEmpty { entry["headers"] = headers }
+            return entry
+        }
         var entry: [String: Any] = ["command": command, "args": args]
         if !env.isEmpty { entry["env"] = env }
+        return entry
+    }
+
+    /// agy `mcp_config.json` 的条目（HTTP 地址字段叫 serverUrl）
+    var agyJSONObject: [String: Any] {
+        guard let url else { return jsonObject }
+        var entry: [String: Any] = ["serverUrl": url]
+        if !headers.isEmpty { entry["headers"] = headers }
         return entry
     }
 }

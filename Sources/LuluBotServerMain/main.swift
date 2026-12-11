@@ -33,7 +33,8 @@ let server = EngineServer(
     engine: engine,
     socketURL: EngineProtocol.socketURL(store: engine.store),
     build: EngineProtocol.buildId(of: executableURL),
-    listenAddress: listenAddress
+    listenAddress: listenAddress,
+    mcpPort: MCPHTTPAccess.defaultPort
 )
 
 // SIGTERM 时先停下再退出
