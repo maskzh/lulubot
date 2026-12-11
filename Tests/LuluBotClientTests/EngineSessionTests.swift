@@ -140,3 +140,21 @@ struct EngineSessionTests {
         #expect(mirror.sessionTerminalEntry(platform: .iOS) == nil)
     }
 }
+
+@MainActor
+@Suite("语音识别的共用入口")
+struct EngineSessionVoiceTests {
+    @Test("未连接时立即提示、草稿不变，且不残留识别中状态（不会卡在识别中）")
+    func transcribeFailureKeepsDraft() async {
+        let client = EngineClient(endpoint: .unix(path: "/tmp/lulubot-voice-\(UUID().uuidString).sock"), kind: .mobile)
+        let session = EngineSession(client: client)
+        session.start()
+        defer { client.stop() }
+        session.drafts.setPlainText("原有内容", for: "a")
+        let appended = await session.transcribeVoice(WAVAudio.wav(pcm16: Data(count: 32)), into: "a")
+        #expect(!appended)
+        #expect(session.toast != nil)
+        #expect(session.drafts.draft(for: "a").segments == [.text("原有内容")])
+        #expect(session.transcribingConversationIds.isEmpty)
+    }
+}

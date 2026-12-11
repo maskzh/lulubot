@@ -117,6 +117,8 @@ public enum EngineRequest: Codable, Sendable {
     case readFile(path: String, offset: Int, length: Int)
     /// 分块上传文件，最后一块应答路径
     case uploadFile(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool)
+    /// 语音转文字：16kHz 单声道 16-bit PCM WAV（`WAVAudio`），应答 `.text`（识别出的文字）；只有新版客户端会发
+    case transcribeAudio(Data)
 }
 
 /// lulubot-server 对请求的应答

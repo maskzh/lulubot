@@ -52,6 +52,8 @@ public final class EngineServer {
     private var macProviders: [ObjectIdentifier] = []
     /// 转给 App 执行、等待回传的 Mac 系统能力调用（请求 id → 提供者与等待方）
     private var pendingMacCalls: [String: (provider: ObjectIdentifier, continuation: CheckedContinuation<String, Error>)] = [:]
+    /// 语音转文字（测试替换成假实现）
+    var transcriber: SpeechTranscriber
 
     public init(
         engine: BotEngine,
@@ -64,6 +66,7 @@ public final class EngineServer {
         tailnetExecutableURL: URL? = nil
     ) {
         self.engine = engine
+        transcriber = .live(store: engine.store)
         tailnet = TailnetNode(executableURL: tailnetExecutableURL ?? TailnetNode.defaultExecutableURL, stateDirectory: engine.store.rootURL.appendingPathComponent("tailnet", isDirectory: true))
         self.remoteAccessPort = remoteAccessPort
         self.mcpPort = mcpPort
@@ -335,6 +338,8 @@ public final class EngineServer {
                 if let path = try receiveUpload(uploadId: uploadId, name: name, offset: offset, data: data, isLast: isLast) {
                     return .text(path)
                 }
+            case .transcribeAudio(let wav):
+                return .text(try await transcriber.transcribe(wav))
             }
             return .ok
         } catch {

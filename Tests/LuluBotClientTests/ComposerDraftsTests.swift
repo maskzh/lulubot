@@ -201,3 +201,25 @@ struct ComposerDraftsTests {
         #expect(longPrompt == String(long.prefix(ComposerDrafts.maxInlineSelectionLength)) + "…")
     }
 }
+
+@MainActor
+@Suite("语音识别结果接入草稿")
+struct DictationDraftTests {
+    @Test("识别文字追加到草稿末尾：中文直接相连、英文补空格、空白结果忽略，并递增 revision")
+    func appendDictation() {
+        let drafts = ComposerDrafts()
+        drafts.appendDictation("  帮我看下 ", for: "a")
+        #expect(drafts.draft(for: "a").segments == [.text("帮我看下")])
+        let revision = drafts.draft(for: "a").revision
+        drafts.appendDictation("日志", for: "a")
+        #expect(drafts.draft(for: "a").segments == [.text("帮我看下日志")])
+        #expect(drafts.draft(for: "a").revision > revision)
+
+        drafts.setPlainText("deploy", for: "b")
+        drafts.appendDictation("now", for: "b")
+        #expect(drafts.draft(for: "b").segments == [.text("deploy now")])
+
+        drafts.appendDictation("   ", for: "b")
+        #expect(drafts.draft(for: "b").segments == [.text("deploy now")])
+    }
+}
