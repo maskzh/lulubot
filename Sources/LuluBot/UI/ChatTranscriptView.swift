@@ -214,11 +214,12 @@ struct FlatTranscriptRowView: View, Equatable {
             )
             .equatable()
 
-        case .replyActions(let replyId, let taskId, let text, let date, let isIndented):
+        case .replyActions(let replyId, let taskId, let text, let date, let process, let isIndented):
             HoverReplyActionBar(
                 replyId: replyId,
                 text: text,
                 date: date,
+                process: process,
                 isIndented: isIndented,
                 hoverTracker: hoverTracker,
                 onQuote: { onQuoteMessage(taskId, .reply, nil, text) }

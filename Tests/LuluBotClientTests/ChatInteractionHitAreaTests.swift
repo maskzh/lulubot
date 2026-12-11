@@ -34,16 +34,21 @@ struct ChatInteractionHitAreaTests {
         #expect(hiddenSize == visibleSize, "隐藏态占位尺寸不应坍缩，visible=\(visibleSize), hidden=\(hiddenSize)")
     }
 
-    @Test("回复「过程 · N 步」入口按钮：热区高度满足最小舒适点击高度")
-    func taskProcessDisclosureMeetsMinimumHitHeight() {
+    @Test("回复悬停操作栏：有过程步骤时多出「查看过程」图标，没有过程时不占位")
+    func replyActionBarAddsProcessButtonOnlyWithSteps() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let view = TaskProcessDisclosure(
+        let process = ReplyProcessInfo(
             steps: [TaskStep(text: "读取文件")],
             startedAt: now,
             finishedAt: now.addingTimeInterval(3)
         )
-        let size = measureFittingSize(view)
-        #expect(size.height >= DS.Control.disclosureMinHeight, "过程入口按钮高度过矮会导致点空，实际高度=\(size.height)")
+        let withProcess = measureFittingSize(
+            ReplyActionBar(text: "回复内容", date: now, process: process, isIndented: false, onQuote: {})
+        )
+        let withoutProcess = measureFittingSize(
+            ReplyActionBar(text: "回复内容", date: now, isIndented: false, onQuote: {})
+        )
+        #expect(withProcess.width > withoutProcess.width, "有过程时应多出一个图标按钮的宽度")
     }
 
     @Test("回复顶部原消息引用按钮：热区高度满足最小舒适点击高度")
