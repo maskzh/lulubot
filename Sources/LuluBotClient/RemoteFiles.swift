@@ -13,6 +13,9 @@ public final class RemoteFiles {
     @ObservationIgnored public private(set) weak var client: EngineClient?
     /// 下载完成时递增
     public private(set) var revision = 0
+    /// 远程模式下已确认 server 上不存在的文件路径（卡片据此隐藏，与 Mac 过滤本机已删文件一致）
+    public private(set) var missingPaths: Set<String> = []
+    @ObservationIgnored private var probedPaths: Set<String> = []
     /// 正在下载的文件进度（server 路径 → 0...1），卡片据此画圆形进度
     public private(set) var downloadProgress: [String: Double] = [:]
     /// 下载分块大小：比协议上限小，进度更细（旧 server 按请求的长度返回，兼容）
@@ -63,6 +66,16 @@ public final class RemoteFiles {
         return await task.value
     }
 
+    /// 远程时向 server 确认文件还在不在（每个路径只问一次；本机模式与已缓存的文件不用问）
+    public func probe(_ path: String) async {
+        guard let client, cached(path) == nil, probedPaths.insert(path).inserted else { return }
+        switch await client.fileExists(path: path) {
+        case false?: missingPaths.insert(path)
+        case nil: probedPaths.remove(path)
+        default: break
+        }
+    }
+
     /// 已下载的本机文件
     public func cached(_ path: String) -> String? {
         guard isRemote else { return path }
@@ -80,6 +93,8 @@ public final class RemoteFiles {
         self.client = client
         Self.remoteFlag.withLock { $0 = client != nil }
         downloading.removeAll()
+        missingPaths.removeAll()
+        probedPaths.removeAll()
         revision += 1
     }
 }

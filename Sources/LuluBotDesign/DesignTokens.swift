@@ -199,16 +199,6 @@ public enum DS {
         public static let attachmentImagePlaceholderWidth: CGFloat = pt(200)
         /// 文件附件卡片最小宽度
         public static let fileCardMinWidth: CGFloat = pt(196)
-        /// 视频预览卡片宽度（iOS 收敛，保证小于全系 iPhone 可用屏宽）
-        #if os(iOS)
-        public static let videoCardWidth: CGFloat = pt(256)
-        #else
-        public static let videoCardWidth: CGFloat = pt(264)
-        #endif
-        /// 视频预览卡片高度
-        public static let videoCardHeight: CGFloat = pt(156)
-        /// 视频卡片中央播放键直径
-        public static let videoPlayButtonSize: CGFloat = pt(44)
         /// 文件卡片图标边长
         public static let fileIconSize: CGFloat = pt(30)
         /// 思考 / 进度指示行高

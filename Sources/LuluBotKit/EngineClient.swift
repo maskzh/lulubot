@@ -223,6 +223,18 @@ public final class EngineClient {
         }
     }
 
+    /// server 上的文件是否还在：读 0 字节，server 报错视为不在；连接问题返回 nil（未知）
+    public func fileExists(path: String) async -> Bool? {
+        do {
+            _ = try await request(.readFile(path: path, offset: 0, length: 0))
+            return true
+        } catch ClientError.failure {
+            return false
+        } catch {
+            return nil
+        }
+    }
+
     /// 上传文件，返回 server 上的路径
     public func upload(fileURL: URL) async throws -> String {
         let data = try Data(contentsOf: fileURL)

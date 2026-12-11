@@ -155,21 +155,13 @@ struct MediaAttachmentGallery: View, Equatable {
     var fileSubtitles: [String: String] = [:]
 
     private var imageItems: [MediaReference] { items.filter { $0.kind == .image } }
-    private var videoItems: [MediaReference] { items.filter { $0.kind == .video } }
-    private var audioItems: [MediaReference] { items.filter { $0.kind == .audio } }
-    private var fileItems: [MediaReference] { items.filter { $0.kind == .file } }
+    /// 图片以外的本地文件（视频、音频、文档等）都用文件卡片
+    private var fileItems: [MediaReference] { items.filter { $0.kind != .image && $0.kind != .url } }
 
     var body: some View {
         VStack(alignment: alignment, spacing: DS.Spacing.md) {
             if !imageItems.isEmpty {
                 imageGrid
-            }
-            ForEach(videoItems) { item in
-                VideoPreviewCard(item: item) { QuickLookPresenter.shared.preview(url: item.url) }
-            }
-            // 音频交给系统预览播放
-            ForEach(audioItems) { item in
-                FileAttachmentCard(item: item) { QuickLookPresenter.shared.preview(url: item.url) }
             }
             if !fileItems.isEmpty {
                 FlowLayout(alignment: alignment, spacing: DS.Spacing.md) {

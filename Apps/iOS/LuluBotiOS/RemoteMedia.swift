@@ -242,9 +242,14 @@ struct RemoteImageView: View {
 
 /// 回复附件：图片直接显示，其余文件为可点开的文件行
 struct RemoteAttachmentList: View {
-    let items: [MediaReference]
+    let allItems: [MediaReference]
 
     @Environment(\.openURL) private var openURL
+
+    /// 去掉 server 上已不存在的文件（与 Mac 过滤本机已删文件一致）
+    private var items: [MediaReference] {
+        allItems.filter { !$0.url.isFileURL || !RemoteFiles.shared.missingPaths.contains($0.url.path) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
@@ -258,10 +263,8 @@ struct RemoteAttachmentList: View {
                     switch item.kind {
                     case .image:
                         EmptyView()
-                    case .video:
-                        VideoPreviewCard(item: item) { preview(item) }
-                    case .audio, .file, .url:
-                        // 音频与文件一样交给系统预览播放
+                    case .video, .audio, .file, .url:
+                        // 图片以外都用文件卡片，交给系统预览
                         FileAttachmentCard(item: item) { preview(item) }
                     }
                 } else {
@@ -278,6 +281,11 @@ struct RemoteAttachmentList: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        }
+        .task(id: allItems.map(\.url)) {
+            for item in allItems where item.url.isFileURL {
+                await RemoteFiles.shared.probe(item.url.path)
             }
         }
     }

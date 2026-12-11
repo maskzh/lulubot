@@ -266,6 +266,24 @@ struct RemoteConnectionTests {
         #expect(reported == [0.4, 0.8, 1.0])
     }
 
+    @Test("远程查询 server 上的文件是否存在：在的为 true，已删的为 false")
+    func remoteFileExists() async throws {
+        let (server, _, endpoint, cleanup) = try makeServer()
+        defer {
+            _ = server
+            cleanup()
+        }
+        let client = EngineClient(endpoint: endpoint, kind: .tool)
+        client.start()
+        #expect(await client.waitUntilReady(timeout: .seconds(3)))
+
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent("lulubot-exists-\(UUID().uuidString).pdf")
+        try Data("x".utf8).write(to: local)
+        #expect(await client.fileExists(path: local.path) == true)
+        try FileManager.default.removeItem(at: local)
+        #expect(await client.fileExists(path: local.path) == false)
+    }
+
     @Test("tailnet 地址：ts.net 域名与 100.64.0.0/10 的 IPv4，其余不是")
     func recognizesTailnetHosts() {
         #expect(EngineEndpoint.isTailnetHost("lulubot.tail4911d8.ts.net"))

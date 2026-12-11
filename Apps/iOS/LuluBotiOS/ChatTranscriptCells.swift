@@ -57,13 +57,13 @@ struct ChatRowCell: View {
                 GroupReplyBubble(bot: senderBot) {
                     GroupReplyContent(text: fallbackText, blocks: blocks, mentionNames: mentionNames, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize) {
                         if !items.isEmpty {
-                            RemoteAttachmentList(items: items)
+                            RemoteAttachmentList(allItems: items)
                         }
                     }
                 }
             }
         case .replyAttachments(_, let items, _, _):
-            RemoteAttachmentList(items: items)
+            RemoteAttachmentList(allItems: items)
         case .a2uiSurface:
             if let surface {
                 InlineA2UISurfaceCard(surface: surface) { name, context, data in
