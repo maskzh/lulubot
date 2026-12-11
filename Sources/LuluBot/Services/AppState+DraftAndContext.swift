@@ -111,6 +111,15 @@ extension AppState {
         }
     }
 
+    /// 通过系统照片选择器添加照片或视频到当前对话输入框
+    func choosePhotosToAttach(for botId: String? = nil) {
+        let resolvedBotId = botId ?? selectedBot?.id
+        PhotoAttachmentPicker.present(in: NSApp.keyWindow ?? NSApp.mainWindow) { [weak self] urls in
+            self?.addDroppedURLs(urls, for: resolvedBotId)
+            self?.bumpFocus(for: resolvedBotId)
+        }
+    }
+
     func beginQuickEntry() {
         statusBanner = nil
         // 不立即显示「正在读取选中的文字…」占位条，避免每次唤起底部高度先涨 32pt 又缩回导致抖动
@@ -135,24 +144,6 @@ extension AppState {
         applyCapturedSelection(captured)
     }
 
-    func captureSelectionManually(for botId: String? = nil) {
-        guard effectiveFeatures.selectionCapture.isActive else {
-            permissions.request(.accessibility)
-            return
-        }
-        isCapturingContext = true
-        statusBanner = nil
-        let features = effectiveFeatures
-        let resolvedBotId = botId ?? selectedBot?.id
-        Task {
-            let captured = await captureService.captureSelection(features: features)
-            isCapturingContext = false
-            if !applyCapturedSelection(captured, for: resolvedBotId) {
-                statusBanner = L("未检测到选中内容", "No selected content detected")
-            }
-        }
-    }
-
     /// 划词浮条异步读取前台应用选区（优先多路 AX，必要时经「拷贝菜单启用门控」无感快照回退）
     func captureSelectionForPopup(for app: NSRunningApplication) async -> ContextEnvelope? {
         await captureService.captureSelectionForPopup(
@@ -168,11 +159,11 @@ extension AppState {
         bumpFocus(for: target.id)
     }
 
-    private func makeSelectionToken(from captured: ContextEnvelope, text: String) -> InlineToken {
-        let source = captured.appName.map { L("\($0) 选中", "\($0) Selection") } ?? L("选中文本", "Selected Text")
-        return InlineToken(
+    /// 划词胶囊：和引用胶囊一样直接显示选中的文字（单行截断），悬停与点开看完整原文
+    private func makeSelectionToken(text: String) -> InlineToken {
+        InlineToken(
             kind: .selection,
-            title: L("\(source) (\(text.count)字)", "\(source) (\(text.count) chars)"),
+            title: InlineToken.quoteTitle(from: text),
             symbol: "text.quote",
             detail: String(text.prefix(1200)),
             contextKey: "selection"
@@ -201,7 +192,7 @@ extension AppState {
             env.windowTitle = captured.windowTitle
             env.selectedText = text
         }
-        insertInlineToken(makeSelectionToken(from: captured, text: text), for: resolvedBotId)
+        insertInlineToken(makeSelectionToken(text: text), for: resolvedBotId)
         return true
     }
 

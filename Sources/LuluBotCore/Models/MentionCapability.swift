@@ -226,16 +226,36 @@ public enum MentionParser {
         )
     }
 
-    /// 构造 `@` 候选（支持为 Bot 标记禁用原因）：能力 → 技能 → Bot
+    /// 构造 `@` 候选（支持为 Bot 标记禁用原因）：Bot → 能力 → 技能。
+    /// 能力项用不了就不列：设置里关掉，或当前 Bot 关了对应工具组（Apple 服务、记忆）
+    /// - Parameter disabledToolGroups: 当前 Bot 关掉的工具组（群聊传空）
     public static func buildCatalog(
         settings: FeatureSettings = FeatureSettings(),
         skills: [String],
         extraTools: [String] = [],
-        botCandidates: [BotCandidate]
+        botCandidates: [BotCandidate],
+        disabledToolGroups: Set<BotToolGroup> = []
     ) -> [MentionItem] {
         var items: [MentionItem] = []
+        let appleEnabled = !disabledToolGroups.contains(.appleServices)
 
-        if settings.enableReminders {
+        for bot in botCandidates {
+            items.append(
+                MentionItem(
+                    id: "bot-\(bot.name)",
+                    category: .bot,
+                    title: bot.name,
+                    subtitle: bot.summary ?? L("请它协作", "Collaborate with this Bot"),
+                    symbol: "person.crop.circle",
+                    keywords: ["bot", "协作", bot.name],
+                    referenceName: bot.name,
+                    agentHint: "与 Bot「\(bot.name)」协作（message_send）",
+                    disabledReason: bot.disabledReason
+                )
+            )
+        }
+
+        if appleEnabled, settings.enableReminders {
             items.append(
                 MentionItem(
                     id: "cap-reminders",
@@ -249,7 +269,7 @@ public enum MentionParser {
                 )
             )
         }
-        if settings.enableCalendar {
+        if appleEnabled, settings.enableCalendar {
             items.append(
                 MentionItem(
                     id: "cap-calendar",
@@ -263,7 +283,7 @@ public enum MentionParser {
                 )
             )
         }
-        if settings.enableNotes {
+        if appleEnabled, settings.enableNotes {
             items.append(
                 MentionItem(
                     id: "cap-notes",
@@ -277,7 +297,7 @@ public enum MentionParser {
                 )
             )
         }
-        if settings.enableShortcuts {
+        if appleEnabled, settings.enableShortcuts {
             items.append(
                 MentionItem(
                     id: "cap-shortcuts",
@@ -291,18 +311,20 @@ public enum MentionParser {
                 )
             )
         }
-        items.append(
-            MentionItem(
-                id: "cap-memory",
-                category: .tool,
-                title: L("记忆", "Memory"),
-                subtitle: L("检索或写入长期记忆", "Search or save long-term memory"),
-                symbol: "brain",
-                keywords: ["memory", "jy", "记住", "回忆", "记忆"],
-                referenceName: "memory",
-                agentHint: "使用 memory 工具"
+        if !disabledToolGroups.contains(.memory) {
+            items.append(
+                MentionItem(
+                    id: "cap-memory",
+                    category: .tool,
+                    title: L("记忆", "Memory"),
+                    subtitle: L("检索或写入长期记忆", "Search or save long-term memory"),
+                    symbol: "brain",
+                    keywords: ["memory", "jy", "记住", "回忆", "记忆"],
+                    referenceName: "memory",
+                    agentHint: "使用 memory 工具"
+                )
             )
-        )
+        }
 
         var seenTools: Set<String> = ["reminders", "calendar", "notes", "shortcuts", "memory"]
         for tool in extraTools where seenTools.insert(tool).inserted {
@@ -332,22 +354,6 @@ public enum MentionParser {
                     keywords: ["skill", "技能", skill],
                     referenceName: skill,
                     agentHint: "使用技能 \(skill)"
-                )
-            )
-        }
-
-        for bot in botCandidates {
-            items.append(
-                MentionItem(
-                    id: "bot-\(bot.name)",
-                    category: .bot,
-                    title: bot.name,
-                    subtitle: bot.summary ?? L("请它协作", "Collaborate with this Bot"),
-                    symbol: "person.crop.circle",
-                    keywords: ["bot", "协作", bot.name],
-                    referenceName: bot.name,
-                    agentHint: "与 Bot「\(bot.name)」协作（message_send）",
-                    disabledReason: bot.disabledReason
                 )
             )
         }

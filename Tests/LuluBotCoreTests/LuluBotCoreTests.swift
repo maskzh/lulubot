@@ -258,7 +258,17 @@ struct LuluBotCoreTests {
         #expect(splitOff.systemControl.isAvailable && !splitOff.systemControl.isActive)
     }
 
-    @Test("MentionParser 解析 @ 查询并按能力、技能、Bot 组织候选（过滤内部技能）")
+    @Test("@ 菜单能力项：当前 Bot 关了 Apple 服务或记忆时不列出对应能力")
+    func mentionCatalogHidesToolsOfDisabledGroups() {
+        func refs(_ groups: Set<BotToolGroup>) -> Set<String> {
+            Set(MentionParser.buildCatalog(settings: FeatureSettings(), skills: [], botCandidates: [], disabledToolGroups: groups).map(\.referenceName))
+        }
+        #expect(refs([]) == ["reminders", "calendar", "notes", "shortcuts", "memory"])
+        #expect(refs([.appleServices]) == ["memory"])
+        #expect(refs([.memory]) == ["reminders", "calendar", "notes", "shortcuts"])
+    }
+
+    @Test("MentionParser 解析 @ 查询并按 Bot、能力、技能组织候选（过滤内部技能）")
     func mentionParserAndCatalog() {
         #expect(MentionParser.activeQuery(in: "帮我查 @日")?.query == "日")
         #expect(MentionParser.activeQuery(in: "email@example.com") == nil)
@@ -274,10 +284,10 @@ struct LuluBotCoreTests {
         // 5 项内置能力（提醒事项/日历/备忘录/快捷指令/记忆）+ 1 扩展工具 + 1 用户技能（过滤 lulubot-inbox）+ 1 Bot = 8
         #expect(catalog.count == 8)
         #expect(!catalog.contains { $0.title == "lulubot-inbox" })
-        // 分组顺序：能力 → 技能 → Bot
+        // 分组顺序：Bot → 能力 → 技能
         let order = catalog.map(\.category)
-        #expect(order == [.tool, .tool, .tool, .tool, .tool, .tool, .skill, .bot])
-        #expect(catalog.last?.referenceName == "Writer")
+        #expect(order == [.bot, .tool, .tool, .tool, .tool, .tool, .tool, .skill])
+        #expect(catalog.first?.referenceName == "Writer")
         #expect(MentionParser.filter(catalog, query: "rex").map(\.title) == ["rex"])
         #expect(MentionParser.filter(catalog, query: "日程").map(\.referenceName) == ["calendar"])
         #expect(MentionParser.filter(catalog, query: "提醒").map(\.referenceName) == ["reminders"])

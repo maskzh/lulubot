@@ -222,8 +222,8 @@ struct ChatComposerView: View {
             state.chooseFilesToAttach(for: target?.id)
         case .clipboard:
             state.attachFromClipboard(for: target?.id, includePlainText: true)
-        case .selection:
-            state.captureSelectionManually(for: target?.id)
+        case .photos:
+            state.choosePhotosToAttach(for: target?.id)
         }
     }
 
@@ -336,9 +336,9 @@ struct ChatComposerView: View {
 
 /// `+` 菜单项枚举（菜单展示与键盘上下选择共用同一数据源）
 private enum AddMenuItem: Int, CaseIterable, Identifiable {
+    case photos
     case chooseFiles
     case clipboard
-    case selection
     case screenshot
 
     var id: Int { rawValue }
@@ -348,7 +348,7 @@ private enum AddMenuItem: Int, CaseIterable, Identifiable {
         case .screenshot: return "crop"
         case .chooseFiles: return "doc"
         case .clipboard: return "doc.on.clipboard"
-        case .selection: return "text.quote"
+        case .photos: return "photo.on.rectangle"
         }
     }
 
@@ -357,7 +357,7 @@ private enum AddMenuItem: Int, CaseIterable, Identifiable {
         case .screenshot: return DS.SemanticColor.color(for: .screenshot)
         case .chooseFiles: return DS.SemanticColor.color(for: .file)
         case .clipboard: return DS.SemanticColor.color(for: .selection)
-        case .selection: return DS.SemanticColor.color(for: .selection)
+        case .photos: return DS.SemanticColor.color(for: .image)
         }
     }
 
@@ -366,7 +366,7 @@ private enum AddMenuItem: Int, CaseIterable, Identifiable {
         case .screenshot: return L("框选截图", "Capture Screenshot")
         case .chooseFiles: return L("选择文件", "Choose Files")
         case .clipboard: return L("剪贴板", "Clipboard")
-        case .selection: return L("选中的文字", "Selected Text")
+        case .photos: return L("照片", "Photos")
         }
     }
 }
