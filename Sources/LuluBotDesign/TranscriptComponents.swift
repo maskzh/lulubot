@@ -196,71 +196,49 @@ public struct ReplyQuoteLabel: View {
     }
 }
 
-/// 回复顶部的「过程」折叠
+/// 回复顶部的「过程」入口：对话里只占一行摘要，点击在弹出层里列出步骤（不原地展开，行高不随交互变化）
 public struct TaskProcessDisclosure: View {
     let steps: [TaskStep]
     let startedAt: Date
     let finishedAt: Date
-    let isExpanded: Bool
-    let onToggle: () -> Void
+    @State private var isPresented = false
 
-    public init(steps: [TaskStep], startedAt: Date, finishedAt: Date, isExpanded: Bool, onToggle: @escaping () -> Void) {
+    public init(steps: [TaskStep], startedAt: Date, finishedAt: Date) {
         self.steps = steps
         self.startedAt = startedAt
         self.finishedAt = finishedAt
-        self.isExpanded = isExpanded
-        self.onToggle = onToggle
     }
 
-    /// 折叠箭头占位宽度，展开后的竖线对齐到箭头中心
+    /// 箭头占位宽度（与文字左缘对齐的固定槽位）
     private static let chevronWidth: CGFloat = DS.Spacing.lg
-    /// 步骤列表左侧竖线宽度
-    private static let ruleWidth: CGFloat = 1
+
+    private var summary: String {
+        L(
+            "过程 · \(steps.count) 步 · 用时 \(Self.duration(finishedAt.timeIntervalSince(startedAt)))",
+            "Process · \(steps.count) steps · \(Self.duration(finishedAt.timeIntervalSince(startedAt)))"
+        )
+    }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: onToggle) {
-                HStack(spacing: DS.Spacing.sm) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .animation(DS.Motion.quick, value: isExpanded)
-                        .frame(width: Self.chevronWidth, height: Self.chevronWidth)
-                    Text(L(
-                        "过程 · \(steps.count) 步 · 用时 \(Self.duration(finishedAt.timeIntervalSince(startedAt)))",
-                        "Process · \(steps.count) steps · \(Self.duration(finishedAt.timeIntervalSince(startedAt)))"
-                    ))
+        Button { isPresented = true } label: {
+            HStack(spacing: DS.Spacing.sm) {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .frame(width: Self.chevronWidth, height: Self.chevronWidth)
+                Text(summary)
                     .font(.subheadline)
-                }
-                .padding(.leading, DS.Spacing.xs)
-                .padding(.trailing, DS.Spacing.lg)
-                .frame(minHeight: DS.Control.disclosureMinHeight, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .hoverTextButton()
-            .padding(.leading, -DS.Spacing.xs)
-            .accessibilityHint(isExpanded ? L("收起过程", "Collapse process") : L("展开过程", "Expand process"))
-
-            if isExpanded {
-                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                        Text(step.text)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .textSelection(.enabled)
-                    }
-                }
-                .padding(.bottom, DS.Spacing.xxs)
-                .padding(.leading, Self.chevronWidth + DS.Spacing.sm)
-                .overlay(alignment: .leading) {
-                    Rectangle()
-                        .fill(.quaternary)
-                        .frame(width: Self.ruleWidth)
-                        .padding(.leading, (Self.chevronWidth - Self.ruleWidth) / 2)
-                }
-            }
+            .padding(.leading, DS.Spacing.xs)
+            .padding(.trailing, DS.Spacing.lg)
+            .frame(minHeight: DS.Control.disclosureMinHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverTextButton()
+        .padding(.leading, -DS.Spacing.xs)
+        .accessibilityHint(L("查看过程", "Show process"))
+        .transcriptDetail(isPresented: $isPresented, width: DS.Layout.popoverWidth, maxHeight: DS.Layout.popoverMaxHeight) {
+            TaskProcessDetail(title: summary, steps: steps)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -270,6 +248,28 @@ public struct TaskProcessDisclosure: View {
         let (m, sec) = (total / 60, total % 60)
         if m == 0 { return L("\(sec) 秒", "\(sec)s") }
         return sec == 0 ? L("\(m) 分", "\(m)m") : L("\(m) 分 \(sec) 秒", "\(m)m \(sec)s")
+    }
+}
+
+/// 「过程」详情内容：标题 + 步骤列表（Mac popover 与 iOS sheet 共用）
+private struct TaskProcessDetail: View {
+    let title: String
+    let steps: [TaskStep]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                    Text(step.text)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .textSelection(.enabled)
+        }
     }
 }
 

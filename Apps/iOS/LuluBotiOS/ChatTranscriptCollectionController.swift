@@ -6,7 +6,8 @@ import SwiftUI
 import UIKit
 
 /// 原生 UICollectionView 对话流列表控制器：
-/// - 用 `UIHostingConfiguration` 100% 复用 `LuluBotDesign` 行渲染与 `Equatable` 隔离
+/// - 用 `UIHostingConfiguration` 100% 复用 `LuluBotDesign` 行渲染与 `Equatable` 隔离，回复正文用原生 `TranscriptMarkdownView`
+/// - 行高显示前精确算出（`ChatTranscriptRowHeights`，与 Mac 同一思路），不做自适应估高
 /// - 尾部思考态 / 子代理 / 群聊输入作为 diffable snapshot 的条件 item，空闲时不占位
 /// - 滚动完全交给 `ChatTranscriptScrollDriver`（直连共享 `TranscriptScrollEngine`）
 @MainActor
@@ -30,7 +31,6 @@ final class ChatTranscriptCollectionController: UIViewController {
         let senderBot: Bot?
         let surface: BotSurface?
         let mentionNames: [String]
-        let isProcessExpanded: Bool
         let isUserMessageExpanded: Bool
         let dynamicTypeSize: DynamicTypeSize
     }
@@ -61,9 +61,10 @@ final class ChatTranscriptCollectionController: UIViewController {
     var scrollAwayState: ChatScrollAwayState { scrollDriver.scrollAwayState }
 
     private var dynamicTypeSize: DynamicTypeSize
-    private var expandedProcessReplyIds: Set<String> = []
     private var expandedUserMessageRowIds: Set<String> = []
     private var rowSnapshots: [String: RowSnapshot] = [:]
+    private let rowHeights = ChatTranscriptRowHeights<ListItem>()
+    private var pendingRenderedHeights: [ListItem: CGFloat] = [:]
     private var lastLoadEarlierCount: Int = 0
     private var lastTailThinkingStart: Date?
     private var lastSubagentSignature: [SubagentTerminalInfo] = []
@@ -155,10 +156,12 @@ final class ChatTranscriptCollectionController: UIViewController {
     // MARK: - UICollectionView 搭建
 
     private func setupCollectionView() {
-        var listConfig = UICollectionLayoutListConfiguration(appearance: .plain)
-        listConfig.showsSeparators = false
-        listConfig.backgroundColor = .clear
-        let layout = UICollectionViewCompositionalLayout.list(using: listConfig)
+        // 逐行给出精确高度（不估高）：首次贴底即准确，翻看历史不因行高修正而跳动
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .vertical
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        layout.estimatedItemSize = .zero
 
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
@@ -172,6 +175,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         scrollDriver.onCellDidEndDisplaying = { [weak self] cell in
             self?.swipeQuoteController.resetCellIfNeeded(cell, quoteId: nil)
         }
+        scrollDriver.itemSize = { [weak self] indexPath in self?.itemSize(at: indexPath) ?? .zero }
         scrollDriver.attach(collectionView)
         swipeQuoteController.attach(to: collectionView)
 
@@ -193,47 +197,92 @@ final class ChatTranscriptCollectionController: UIViewController {
         }
     }
 
+    /// 对话流里的链接：Artifact 与文件在应用内打开，其余交给系统；返回是否已处理
+    private func handleOpenURL(_ url: URL) -> Bool {
+        if let artifact = ArtifactReference.parse(url) {
+            onOpenArtifact?(artifact)
+            return true
+        }
+        guard url.isFileURL else { return false }
+        Task { await RemoteMedia.previewRemote(url) }
+        return true
+    }
+
     private func configure(cell: UICollectionViewListCell, for item: ListItem) {
-        let openURLAction = OpenURLAction { [weak self] url in
-            if let artifact = ArtifactReference.parse(url) {
-                self?.onOpenArtifact?(artifact)
-                return .handled
-            }
-            guard url.isFileURL else { return .systemAction }
-            Task { await RemoteMedia.previewRemote(url) }
-            return .handled
+        if let markdown = markdownConfiguration(for: item) {
+            // 回复正文走原生 Markdown 视图（与 Mac 同一份实现）
+            cell.contentConfiguration = ReplyMarkdownContentConfiguration(
+                markdown: markdown,
+                topPadding: topMargin(for: item),
+                horizontalMargin: DS.Spacing.xxl,
+                onOpenURL: { [weak self] url in
+                    if self?.handleOpenURL(url) != true { UIApplication.shared.open(url) }
+                }
+            )
+        } else if let content = hostedContent(for: item) {
+            // 按理想高度排版并上报：行高与预先测量不一致时（图片加载完、卡片状态变化等）修正该行
+            let reported = content
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
+                    self?.reportRenderedHeight(height, for: item)
+                }
+            cell.contentConfiguration = UIHostingConfiguration { reported }
+                .margins(.top, topMargin(for: item))
+                .margins(.leading, DS.Spacing.xxl)
+                .margins(.trailing, DS.Spacing.xxl)
+                .margins(.bottom, 0)
+                .minSize(width: nil, height: 0)
+        } else {
+            cell.contentConfiguration = nil
         }
 
+        var bg = UIBackgroundConfiguration.clear()
+        bg.backgroundColor = .clear
+        cell.backgroundConfiguration = bg
+
+        let itemQuoteId: String? = if case .row(let rowId) = item { rowSnapshots[rowId]?.row.quoteGroupId } else { nil }
+        swipeQuoteController.resetCellIfNeeded(cell, quoteId: itemQuoteId)
+    }
+
+    /// 行顶部留白：首行与「加载更早」与导航栏拉开距离
+    private func topMargin(for item: ListItem) -> CGFloat {
+        switch item {
+        case .loadEarlier: DS.Spacing.md
+        case .row(let rowId): rowSnapshots[rowId]?.isFirst == true ? DS.Spacing.md : 0
+        default: 0
+        }
+    }
+
+    private func markdownConfiguration(for item: ListItem) -> TranscriptMarkdownView.Configuration? {
+        guard case .row(let rowId) = item, let snap = rowSnapshots[rowId], case .replyMarkdown(_, let markdown) = snap.row.kind else { return nil }
+        return .init(markdown: markdown, chatFontSize: Self.chatFontSize, proactiveBar: snap.row.proactiveBar, bottomPadding: snap.row.bottomPadding)
+    }
+
+    /// SwiftUI 托管行的内容（单元格显示与离屏测高共用同一份视图）
+    private func hostedContent(for item: ListItem) -> AnyView? {
+        let openURLAction = OpenURLAction { [weak self] url in
+            self?.handleOpenURL(url) == true ? .handled : .systemAction
+        }
         switch item {
         case .loadEarlier:
             let hiddenCount = model.hiddenCount
-            cell.contentConfiguration = UIHostingConfiguration {
+            return AnyView(
                 LoadEarlierButton(hiddenCount: hiddenCount) { [weak self] in
                     self?.model.loadMore()
                 }
                 .dynamicTypeSize(dynamicTypeSize)
-            }
-            .margins(.top, DS.Spacing.md)
-            .margins(.leading, DS.Spacing.xxl)
-            .margins(.trailing, DS.Spacing.xxl)
-            .margins(.bottom, 0)
-            .minSize(width: nil, height: 0)
+            )
 
         case .row(let rowId):
-            guard let snap = rowSnapshots[rowId] else {
-                cell.contentConfiguration = nil
-                return
-            }
-            cell.contentConfiguration = UIHostingConfiguration {
+            guard let snap = rowSnapshots[rowId] else { return nil }
+            return AnyView(
                 ChatRowCell(
                     row: snap.row,
                     senderBot: snap.senderBot,
                     surface: snap.surface,
                     mentionNames: snap.mentionNames,
                     chatFontSize: Self.chatFontSize,
-                    isProcessExpanded: snap.isProcessExpanded,
                     isUserMessageExpanded: snap.isUserMessageExpanded,
-                    onToggleProcess: { [weak self] replyId in self?.toggleProcess(replyId) },
                     onToggleUserMessageExpanded: { [weak self] id in self?.toggleUserMessageExpanded(id) },
                     onRetryTask: { [weak self] task in self?.session.perform(.retryTask(task)) },
                     onQuoteMessage: { [weak self] taskId, source, followUpId, text in
@@ -246,39 +295,23 @@ final class ChatTranscriptCollectionController: UIViewController {
                 )
                 .dynamicTypeSize(snap.dynamicTypeSize)
                 .environment(\.openURL, openURLAction)
-            }
-            .margins(.top, snap.isFirst ? DS.Spacing.md : 0)
-            .margins(.leading, DS.Spacing.xxl)
-            .margins(.trailing, DS.Spacing.xxl)
-            .margins(.bottom, 0)
-            .minSize(width: nil, height: 0)
+            )
 
         case .tailThinking:
             guard let bot = mirror.target(for: conversationId)?.bot,
-                  let startedAt = model.pendingStartDate else {
-                cell.contentConfiguration = nil
-                return
-            }
+                  let startedAt = model.pendingStartDate else { return nil }
             let hasSubagents = !mirror.subagents(for: bot).isEmpty
-            cell.contentConfiguration = UIHostingConfiguration {
+            return AnyView(
                 ChatThinkingTailView(mirror: mirror, bot: bot, startedAt: startedAt)
                     .padding(.bottom, hasSubagents ? DS.Spacing.md : DS.Spacing.section)
                     .dynamicTypeSize(dynamicTypeSize)
-            }
-            .margins(.top, 0)
-            .margins(.leading, DS.Spacing.xxl)
-            .margins(.trailing, DS.Spacing.xxl)
-            .margins(.bottom, 0)
-            .minSize(width: nil, height: 0)
+            )
 
         case .tailSubagents:
-            guard let bot = mirror.target(for: conversationId)?.bot else {
-                cell.contentConfiguration = nil
-                return
-            }
+            guard let bot = mirror.target(for: conversationId)?.bot else { return nil }
             let subagents = mirror.subagents(for: bot)
             let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
-            cell.contentConfiguration = UIHostingConfiguration {
+            return AnyView(
                 SubagentActivityPanel(
                     subagents: subagents,
                     agent: { [mirror] in mirror.agent(for: $0) },
@@ -296,40 +329,20 @@ final class ChatTranscriptCollectionController: UIViewController {
                 }
                 .padding(.bottom, DS.Spacing.section)
                 .dynamicTypeSize(dynamicTypeSize)
-            }
-            .margins(.top, 0)
-            .margins(.leading, DS.Spacing.xxl)
-            .margins(.trailing, DS.Spacing.xxl)
-            .margins(.bottom, 0)
-            .minSize(width: nil, height: 0)
+            )
 
         case .tailGroupTyping:
-            guard let group = mirror.target(for: conversationId)?.group else {
-                cell.contentConfiguration = nil
-                return
-            }
+            guard let group = mirror.target(for: conversationId)?.group else { return nil }
             let busy = mirror.busyMembers(of: group)
-            cell.contentConfiguration = UIHostingConfiguration {
+            return AnyView(
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
                     ForEach(busy, id: \.bot.id) { GroupTypingRow(bot: $0.bot) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, DS.Spacing.section)
                 .dynamicTypeSize(dynamicTypeSize)
-            }
-            .margins(.top, 0)
-            .margins(.leading, DS.Spacing.xxl)
-            .margins(.trailing, DS.Spacing.xxl)
-            .margins(.bottom, 0)
-            .minSize(width: nil, height: 0)
+            )
         }
-
-        var bg = UIBackgroundConfiguration.clear()
-        bg.backgroundColor = .clear
-        cell.backgroundConfiguration = bg
-
-        let itemQuoteId: String? = if case .row(let rowId) = item { rowSnapshots[rowId]?.row.quoteGroupId } else { nil }
-        swipeQuoteController.resetCellIfNeeded(cell, quoteId: itemQuoteId)
     }
 
     private func quotableId(at indexPath: IndexPath) -> String? {
@@ -426,7 +439,6 @@ final class ChatTranscriptCollectionController: UIViewController {
             let senderBot = senderBot(for: row)
             let surface: BotSurface? = if case .a2uiSurface(let sid) = row.kind { mirror.surface(id: sid) } else { nil }
             let rowMentions: [String] = if case .groupReply = row.kind { mentionNames } else { [] }
-            let isProcessExpanded = row.kind.replyId.map(expandedProcessReplyIds.contains) ?? false
             let isUserExpanded: Bool = if case .userMessage = row.kind { expandedUserMessageRowIds.contains(row.id) } else { false }
 
             let snap = RowSnapshot(
@@ -435,7 +447,6 @@ final class ChatTranscriptCollectionController: UIViewController {
                 senderBot: senderBot,
                 surface: surface,
                 mentionNames: rowMentions,
-                isProcessExpanded: isProcessExpanded,
                 isUserMessageExpanded: isUserExpanded,
                 dynamicTypeSize: dynamicTypeSize
             )
@@ -497,6 +508,9 @@ final class ChatTranscriptCollectionController: UIViewController {
         let wasPinnedToBottom = scrollDriver.isPinnedToBottom
         let previousIds = Set(dataSource.snapshot().itemIdentifiers)
         rowSnapshots = nextSnapshots
+        if forceReconfigureAll { rowHeights.invalidateAll() } else { rowHeights.invalidate(itemsToReconfigure) }
+        // 翻看历史时内容变化（加载更早、上方的行变高）保持视口内容不动
+        let anchor = wasPinnedToBottom || isInitialLoad ? nil : visibleAnchor()
 
         var snapshot = NSDiffableDataSourceSnapshot<Section, ListItem>()
         snapshot.appendSections([.main])
@@ -506,6 +520,9 @@ final class ChatTranscriptCollectionController: UIViewController {
             snapshot.reconfigureItems(validReconfigure)
         }
         dataSource.apply(snapshot, animatingDifferences: false)
+        // 就地重配的行不会触发布局重算，行高要显式刷新
+        if !validReconfigure.isEmpty { collectionView.collectionViewLayout.invalidateLayout() }
+        if let anchor { restore(anchor) }
 
         if isInitialLoad {
             lastUserKey = model.latestUserKey
@@ -538,13 +555,67 @@ final class ChatTranscriptCollectionController: UIViewController {
         }
     }
 
-    private func toggleProcess(_ replyId: String) {
-        if expandedProcessReplyIds.contains(replyId) {
-            expandedProcessReplyIds.remove(replyId)
-        } else {
-            expandedProcessReplyIds.insert(replyId)
+    // MARK: - 行高
+
+    private func itemSize(at indexPath: IndexPath) -> CGSize {
+        let width = collectionView.bounds.width
+        guard width > 0, let item = dataSource.itemIdentifier(for: indexPath) else { return CGSize(width: max(1, width), height: 1) }
+        let contentWidth = max(1, width - 2 * DS.Spacing.xxl)
+        let height = rowHeights.height(for: item, width: width, contentWidth: contentWidth) { [self] item in
+            if let markdown = markdownConfiguration(for: item) {
+                return .height(topMargin(for: item) + TranscriptMarkdownView.height(for: markdown, width: contentWidth))
+            }
+            return hostedContent(for: item).map { .hosted($0, topMargin: topMargin(for: item)) }
         }
-        applyDataAndScrollTriggers(isInitialLoad: false)
+        return CGSize(width: width, height: height)
+    }
+
+    /// 托管行实际渲染高度与预先测量不一致时修正（合并到下一轮主线程，避免在布局过程中改布局）
+    private func reportRenderedHeight(_ contentHeight: CGFloat, for item: ListItem) {
+        let isFirstReport = pendingRenderedHeights.isEmpty
+        pendingRenderedHeights[item] = topMargin(for: item) + contentHeight
+        guard isFirstReport else { return }
+        DispatchQueue.main.async { [weak self] in self?.applyRenderedHeights() }
+    }
+
+    private func applyRenderedHeights() {
+        let reports = pendingRenderedHeights
+        pendingRenderedHeights = [:]
+        let changed = reports.filter { rowHeights.update($0.key, height: $0.value) }
+        guard !changed.isEmpty, isViewLoaded else { return }
+        let wasPinned = scrollDriver.isPinnedToBottom
+        let anchor = wasPinned ? nil : visibleAnchor()
+        collectionView.collectionViewLayout.invalidateLayout()
+        collectionView.layoutIfNeeded()
+        if let anchor { restore(anchor) }
+        if wasPinned, scrollDriver.hasAppeared { scrollDriver.followBottomAfterContentGrowth(animated: false) }
+    }
+
+    // MARK: - 翻看历史时内容变化不跳动
+
+    private struct VisibleAnchor {
+        let item: ListItem
+        let offsetFromItemTop: CGFloat
+    }
+
+    private func visibleAnchor() -> VisibleAnchor? {
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let candidates = collectionView.indexPathsForVisibleItems.compactMap { indexPath -> (ListItem, CGRect)? in
+            guard let item = dataSource.itemIdentifier(for: indexPath),
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+            return (item, frame)
+        }
+        guard let first = candidates.filter({ $0.1.maxY > top }).min(by: { $0.1.minY < $1.1.minY }) else { return nil }
+        return VisibleAnchor(item: first.0, offsetFromItemTop: top - first.1.minY)
+    }
+
+    private func restore(_ anchor: VisibleAnchor) {
+        collectionView.layoutIfNeeded()
+        guard let indexPath = dataSource.indexPath(for: anchor.item),
+              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return }
+        let targetY = frame.minY + anchor.offsetFromItemTop - collectionView.adjustedContentInset.top
+        guard abs(collectionView.contentOffset.y - targetY) > 0.5 else { return }
+        collectionView.contentOffset.y = targetY
     }
 
     private func toggleUserMessageExpanded(_ rowId: String) {

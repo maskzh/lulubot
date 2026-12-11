@@ -6,7 +6,7 @@ import UIKit
 /// - 与 Mac 共用 `TranscriptScrollEngine` / `TranscriptScrollGeometry` / `ReplyScrollPolicy`
 /// - 直控 `UICollectionView` 偏移与无过冲 `UIViewPropertyAnimator`，触屏即停，无任何延时补滚任务
 @MainActor
-final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegate {
+final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLayout {
     /// 平滑滚动动画时长（秒，与 Mac `TranscriptSmoothScroller` 一致）
     private static let smoothScrollDuration: TimeInterval = 0.28
     /// 快启缓停无过冲贝塞尔曲线控制点（与 Mac `TranscriptSmoothScroller` 一致）
@@ -16,6 +16,8 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegate {
     let scrollAwayState = ChatScrollAwayState()
     /// 单元格移出可见区域进入复用池前的回调（用于兜底复位右滑 transform）
     var onCellDidEndDisplaying: ((UICollectionViewCell) -> Void)?
+    /// 每行的精确尺寸（列表代理只有一个，由滚动控制器转交给列表控制器）
+    var itemSize: (IndexPath) -> CGSize = { _ in .zero }
 
     private weak var collectionView: UICollectionView?
     private let resolveIndexPath: (String) -> IndexPath?
@@ -183,6 +185,10 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegate {
         forItemAt indexPath: IndexPath
     ) {
         onCellDidEndDisplaying?(cell)
+    }
+
+    func collectionView(_: UICollectionView, layout _: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+        itemSize(indexPath)
     }
 
     // MARK: - 内部几何与动画执行

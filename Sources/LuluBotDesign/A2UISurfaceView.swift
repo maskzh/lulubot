@@ -217,7 +217,7 @@ public struct InlineA2UISurfaceCard: View {
         self.init(
             surface: surface,
             chrome: chrome,
-            initiallyExpanded: false,
+            showsFullContent: false,
             onDismiss: onDismiss,
             onHeaderSize: nil,
             onAction: onAction
@@ -227,7 +227,7 @@ public struct InlineA2UISurfaceCard: View {
     init(
         surface: BotSurface,
         chrome: Chrome = .inline,
-        initiallyExpanded: Bool,
+        showsFullContent: Bool,
         onDismiss: (() -> Void)? = nil,
         onHeaderSize: ((CGSize) -> Void)? = nil,
         onAction: @escaping (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
@@ -237,12 +237,14 @@ public struct InlineA2UISurfaceCard: View {
         self.onDismiss = onDismiss
         self.onHeaderSize = onHeaderSize
         self.onAction = onAction
-        _isExpanded = State(initialValue: initiallyExpanded)
+        self.showsFullContent = showsFullContent
     }
 
     @Environment(\.colorScheme) private var colorScheme
-    /// 仅控制可折叠卡片的手动展开态；可折叠卡片默认收起，点击标题区块切换
-    @State private var isExpanded: Bool
+    /// 弹出层里的完整卡片（可折叠卡片在对话里只显示标题区块）
+    private let showsFullContent: Bool
+    /// 可折叠卡片点击标题区块后弹出完整内容（不在对话里原地展开，行高不随交互变化）
+    @State private var isDetailPresented = false
 
     /// Header 与分割线及正文区的纵向间距
     private static let sectionSpacing: CGFloat = DS.Spacing.lg
@@ -250,9 +252,9 @@ public struct InlineA2UISurfaceCard: View {
     private static let badgeFontSize: CGFloat = DS.FontSize.xs
     /// 状态角标图标字号
     private static let badgeIconSize: CGFloat = DS.FontSize.xs
-    /// 折叠/展开指示箭头字号
+    /// 折叠指示箭头字号
     private static let chevronIconSize: CGFloat = DS.FontSize.xs
-    /// 折叠/展开指示箭头固定占位边长（旋转时保持水平布局稳定）
+    /// 折叠指示箭头固定占位边长
     private static let chevronFrameSize: CGFloat = DS.FontSize.lg
     /// 右上角紧凑关闭按钮热区直径
     private static let dismissButtonSize: CGFloat = DS.Control.smallIconButtonSize
@@ -266,7 +268,7 @@ public struct InlineA2UISurfaceCard: View {
         surface.status == .active && !surface.isAwaitingBot
     }
 
-    /// 已提交或已取消的内联卡片支持折叠（默认折叠为标题区块；浮层裸态与活跃可交互卡片不折叠）
+    /// 已提交或已取消的内联卡片折叠为标题区块，点击弹出完整内容（浮层裸态与活跃可交互卡片不折叠）
     static func isCollapsible(surface: BotSurface, chrome: Chrome) -> Bool {
         chrome == .inline && (surface.status != .active || surface.isAwaitingBot)
     }
@@ -277,7 +279,7 @@ public struct InlineA2UISurfaceCard: View {
 
     /// 当前是否处于折叠收起态
     private var isCollapsed: Bool {
-        isCollapsible && !isExpanded
+        isCollapsible && !showsFullContent
     }
 
     /// 是否展示分割线与正文内容
@@ -373,13 +375,13 @@ public struct InlineA2UISurfaceCard: View {
             }
         }
         .modifier(InlineCardChrome(chrome: chrome, shape: shape, fill: cardSurfaceFill, border: cardBorderColor))
-        .onChange(of: surface.id) { _, _ in
-            isExpanded = false
-        }
-        .onChange(of: isCollapsible) { _, collapsible in
-            if collapsible {
-                isExpanded = false
-            }
+        .transcriptDetail(
+            isPresented: $isDetailPresented,
+            width: A2UIMetrics.detailPopoverWidth,
+            maxHeight: A2UIMetrics.detailPopoverMaxHeight
+        ) {
+            // 详情里的完整卡片：不画卡片底色与描边，背景由 popover / sheet 提供
+            InlineA2UISurfaceCard(surface: surface, chrome: .bare, showsFullContent: true, onAction: onAction)
         }
     }
 
@@ -397,35 +399,48 @@ public struct InlineA2UISurfaceCard: View {
         colorScheme == .dark ? Color.white.opacity(0.09) : A2UIMetrics.headerDividerColor
     }
 
-    /// 标题栏悬停底色相对卡片边缘的内缩量
-    private static let headerHoverInset: CGFloat = DS.Spacing.xxs
 
     @ViewBuilder
     private var headerSection: some View {
         let bottomPadding = headerBottomPadding
-        if isCollapsible {
-            // 悬停底色内缩成独立圆角块，不贴卡片描边与分割线
-            let hoverShape = RoundedRectangle(cornerRadius: A2UIMetrics.inlineCardCornerRadius, style: .continuous)
-                .inset(by: Self.headerHoverInset)
-            // 不使用 withAnimation：外层 Mac List / iOS UICollectionView 会同步重算单元格高度，
-            // 叠加条件分支动画会与列表行高重算打架，造成整张卡片与相邻消息上下跳动
+        if isCollapsed {
+            // 与 iOS 一致：系统按钮按下时文字变暗，不加悬停底色
             Button {
-                isExpanded.toggle()
+                isDetailPresented = true
             } label: {
-                headerRow
-                    .padding(.horizontal, horizontalPadding)
-                    .padding(.top, verticalPadding)
-                    .padding(.bottom, bottomPadding)
-                    .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+                    headerRow
+                    submissionList
+                }
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, verticalPadding)
+                .padding(.bottom, bottomPadding)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .hoverNeutralRow(in: hoverShape)
-            .accessibilityHint(isExpanded ? L("收起卡片内容", "Collapse card details") : L("展开卡片内容", "Expand card details"))
+            .accessibilityHint(L("查看卡片内容", "Show card details"))
         } else {
             headerRow
                 .padding(.horizontal, horizontalPadding)
                 .padding(.top, verticalPadding)
                 .padding(.bottom, bottomPadding)
+        }
+    }
+
+    /// 折叠卡片直接列出提交内容（「标题：值」），不必点开看
+    @ViewBuilder
+    private var submissionList: some View {
+        let fields = surface.submissionSummary
+        if !fields.isEmpty {
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
+                    (field.label.map { Text("\($0)\(L("：", ": "))").foregroundStyle(.secondary) } ?? Text(""))
+                        + Text(field.value).foregroundStyle(.primary)
+                }
+            }
+            .font(.subheadline)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -468,11 +483,10 @@ public struct InlineA2UISurfaceCard: View {
                 .help(L("不回答", "Dismiss"))
                 .accessibilityLabel(L("不回答", "Dismiss"))
             }
-            if isCollapsible {
+            if isCollapsed {
                 Image(systemName: "chevron.right")
                     .font(.system(size: Self.chevronIconSize, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: Self.chevronFrameSize, height: Self.chevronFrameSize)
                     .accessibilityHidden(true)
             }
@@ -491,6 +505,8 @@ public struct InlineA2UISurfaceCard: View {
     }
 
     private var statusBadge: (label: String, symbol: String?, color: Color, background: Color, borderColor: Color)? {
+        // 折叠卡片直接列出提交内容，不再挂「已提交」角标
+        if isCollapsed, surface.status != .dismissed { return nil }
         switch surface.status {
         case .active:
             if surface.isAwaitingBot {

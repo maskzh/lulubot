@@ -187,90 +187,83 @@ public enum GroupBubbleStyle {
     public static let contentIndent: CGFloat = avatarSize + avatarSpacing
 }
 
-/// 群发言里「@Bot 名」的高亮：主题色文字 + 浅主题色底，与输入框里的 Bot 标签同一套颜色
+/// 群发言里「@Bot 名」的高亮：主题色文字 + 浅主题色底，与输入框里的 Bot 标签同一套颜色。
+/// 由原生 Markdown 视图的正文装饰入口调用（库只把代码以外的正文片段交给它）
 public enum MentionHighlight {
     /// 高亮底色的不透明度
     private static let backgroundOpacity = 0.14
 
-    public static func apply(_ blocks: [MarkdownBlock], names: [String]) -> [MarkdownBlock] {
+    public static func decorate(_ text: NSAttributedString, names: [String]) -> NSAttributedString {
         let tokens = names.filter { !$0.isEmpty }.sorted { $0.count > $1.count }.map { "@\($0)" }
-        guard !tokens.isEmpty else { return blocks }
-        return blocks.map { highlight($0, tokens: tokens) }
-    }
-
-    private static func highlight(_ block: MarkdownBlock, tokens: [String]) -> MarkdownBlock {
-        switch block {
-        case .paragraph(let text):
-            return .paragraph(highlight(text, tokens: tokens))
-        case .heading(let level, let text):
-            return .heading(level: level, highlight(text, tokens: tokens))
-        case .blockQuote(let children):
-            return .blockQuote(children.map { highlight($0, tokens: tokens) })
-        case .list(let ordered, let start, let items):
-            return .list(ordered: ordered, start: start, items: items.map { item in
-                MarkdownListItem(checkbox: item.checkbox, blocks: item.blocks.map { highlight($0, tokens: tokens) })
-            })
-        case .table, .codeBlock, .thematicBreak, .image:
-            return block
-        }
-    }
-
-    private static func highlight(_ text: AttributedString, tokens: [String]) -> AttributedString {
-        var result = text
-        var marked: [Range<AttributedString.Index>] = []
+        guard !tokens.isEmpty else { return text }
+        let string = text.string as NSString
+        var marked: [NSRange] = []
         for token in tokens {
-            var start = result.startIndex
-            while let range = result[start...].range(of: token) {
-                start = range.upperBound
+            var searchRange = NSRange(location: 0, length: string.length)
+            while true {
+                let found = string.range(of: token, options: [], range: searchRange)
+                guard found.location != NSNotFound else { break }
+                searchRange = NSRange(location: NSMaxRange(found), length: string.length - NSMaxRange(found))
                 // 长名字优先，已被更长名字覆盖的位置跳过
-                guard !marked.contains(where: { $0.overlaps(range) }) else { continue }
-                marked.append(range)
-                result[range].foregroundColor = BrandTheme.accent
-                result[range].backgroundColor = BrandTheme.accent.opacity(backgroundOpacity)
+                if !marked.contains(where: { NSIntersectionRange($0, found).length > 0 }) { marked.append(found) }
             }
+        }
+        guard !marked.isEmpty else { return text }
+        let result = NSMutableAttributedString(attributedString: text)
+        let accent = TranscriptPlatformColor(BrandTheme.accent)
+        for range in marked {
+            result.addAttribute(.foregroundColor, value: accent, range: range)
+            result.addAttribute(.backgroundColor, value: accent.withAlphaComponent(backgroundOpacity), range: range)
         }
         return result
     }
 }
 
 
-/// 群成员发言气泡里的内容（Mac 与 iOS 共用）：Markdown 正文（高亮 @ 的成员名），没有正文块时显示纯文本；附件区由各端提供
+/// 群成员发言气泡里的内容（Mac 与 iOS 共用）：正文用原生 Markdown 渲染（高亮 @ 的成员名），
+/// 独占一段的图片按原文切出后用图片视图显示；附件区由各端提供
 public struct GroupReplyContent<Attachments: View>: View {
+    let text: String
     let blocks: [MarkdownBlock]
-    let fallbackText: String
     let mentionNames: [String]
     let imagePixelSizes: [String: CGSize]
     let chatFontSize: ChatFontSize
     let attachments: Attachments
 
     public init(
+        text: String,
         blocks: [MarkdownBlock],
-        fallbackText: String,
         mentionNames: [String],
         imagePixelSizes: [String: CGSize],
         chatFontSize: ChatFontSize,
         @ViewBuilder attachments: () -> Attachments
     ) {
+        self.text = text
         self.blocks = blocks
-        self.fallbackText = fallbackText
         self.mentionNames = mentionNames
         self.imagePixelSizes = imagePixelSizes
         self.chatFontSize = chatFontSize
         self.attachments = attachments()
     }
 
+    /// 含代码块或表格时气泡撑满（与对话流里的代码块、表格同宽）
+    private var hasWideBlock: Bool {
+        blocks.contains { block in
+            switch block {
+            case .codeBlock, .table: true
+            default: false
+            }
+        }
+    }
+
     public var body: some View {
-        if blocks.isEmpty {
-            Text(fallbackText)
-                .font(.system(size: chatFontSize.bodyPointSize))
-                .lineSpacing(DS.Typography.lineSpacing)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            VStack(alignment: .leading, spacing: MarkdownView.blockSpacing) {
-                ForEach(Array(MentionHighlight.apply(blocks, names: mentionNames).enumerated()), id: \.offset) { _, block in
-                    MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
-                        .equatable()
-                }
+        // 预编译的块里没有独占一段的图片时整段原文直接渲染，不再解析
+        ForEach(Array(TranscriptRowBuilder.replySegments(text: text, blocks: blocks).enumerated()), id: \.offset) { _, segment in
+            switch segment {
+            case .markdown(let markdown):
+                NativeMarkdownText(markdown, chatFontSize: chatFontSize, mentionNames: mentionNames, fillsWidth: hasWideBlock)
+            case .image(let alt, let url):
+                MarkdownBlockView(block: .image(alt: alt, url: url), imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
             }
         }
         attachments

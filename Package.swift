@@ -63,7 +63,9 @@ let package = Package(
         // Apple 平台上的 TLS（wss://）：走 Network.framework 与系统证书信任，不引入 BoringSSL
         .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.25.0"),
         // 锁定 A2UI 官方 Swift 渲染器 v0.13.0+swift 对应提交
-        .package(url: "https://github.com/a2ui-project/a2ui.git", revision: "f30d0c1bf36cdb69e6ed3ed412c17737b7b8575f")
+        .package(url: "https://github.com/a2ui-project/a2ui.git", revision: "f30d0c1bf36cdb69e6ed3ed412c17737b7b8575f"),
+        // 回复正文的原生 Markdown 渲染（AppKit / UIKit 共用）
+        .package(url: "https://github.com/Lakr233/MarkdownView", from: "4.1.0")
     ],
     targets: [
         .target(
@@ -109,7 +111,9 @@ let package = Package(
                 "LuluBotClient",
                 // 对话里的 A2UI 交互卡片两端共用同一套渲染
                 .product(name: "A2UISwiftUI", package: "a2ui"),
-                .product(name: "BasicCatalogSwiftUI", package: "a2ui")
+                .product(name: "BasicCatalogSwiftUI", package: "a2ui"),
+                // 回复正文两端共用的原生 Markdown 视图（只引这一个产品）
+                .product(name: "MarkdownView", package: "MarkdownView")
             ],
             path: "Sources/LuluBotDesign"
         ),

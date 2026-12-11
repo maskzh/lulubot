@@ -33,6 +33,12 @@ public indirect enum MarkdownBlock: Equatable, Sendable {
     case thematicBreak
 }
 
+/// 回复正文的一段：Markdown 原文或独占一段的图片
+public enum MarkdownSegment: Equatable, Sendable {
+    case markdown(String)
+    case image(alt: String, url: URL)
+}
+
 /// 基于 swift-markdown（cmark-gfm：表格、删除线、任务列表、自动链接）的块级解析；
 /// 行内样式转成 Foundation 的 inlinePresentationIntent / link 属性，供 SwiftUI Text 直接渲染
 public enum MarkdownDocument {
@@ -40,6 +46,45 @@ public enum MarkdownDocument {
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         // 关闭智能标点：正文里的 --flag、直引号要原样保留
         return Document(parsing: markdown, options: .disableSmartOpts).blockChildren.compactMap(block)
+    }
+
+    /// 回复正文的渲染分段：独占一段的图片单独成段，其余相邻块按原文合并成一段 Markdown（交给原生 Markdown 视图整段排版）
+    public static func segments(_ markdown: String) -> [MarkdownSegment] {
+        guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let document = Document(parsing: markdown, options: .disableSmartOpts)
+        let utf8 = Array(markdown.utf8)
+        // 每行首字节在 UTF-8 中的偏移（SourceLocation 的行列都从 1 开始，列按 UTF-8 字节计）
+        var lineStarts = [0]
+        for (index, byte) in utf8.enumerated() where byte == UInt8(ascii: "\n") {
+            lineStarts.append(index + 1)
+        }
+        func offset(_ location: SourceLocation) -> Int {
+            let line = min(max(location.line - 1, 0), lineStarts.count - 1)
+            return min(lineStarts[line] + location.column - 1, utf8.count)
+        }
+        func text(from start: Int, to end: Int) -> String? {
+            guard start < end else { return nil }
+            let slice = String(decoding: utf8[start..<end], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return slice.isEmpty ? nil : slice
+        }
+
+        var segments: [MarkdownSegment] = []
+        var textStart = 0
+        for child in document.blockChildren {
+            guard let paragraph = child as? Paragraph,
+                  case .image(let alt, let url) = standaloneImage(paragraph),
+                  let range = paragraph.range else { continue }
+            let start = offset(range.lowerBound)
+            if let pending = text(from: textStart, to: start) {
+                segments.append(.markdown(pending))
+            }
+            segments.append(.image(alt: alt, url: url))
+            textStart = offset(range.upperBound)
+        }
+        if let tail = text(from: textStart, to: utf8.count) {
+            segments.append(.markdown(tail))
+        }
+        return segments
     }
 
     /// 纯文本预览（列表副标题等单行摘要）：去掉 Markdown 标记，各块按空格连成一行

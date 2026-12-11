@@ -29,6 +29,10 @@ cp "${ROOT_DIR}/AppBundle/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIco
 # 本地化资源（Finder / Dock / Spotlight / 权限面板的显示名统一为「Lulu Bot」，权限说明按系统语言显示）
 cp -R "${ROOT_DIR}/AppBundle/Localization/zh-Hans.lproj" "${APP_BUNDLE}/Contents/Resources/"
 cp -R "${ROOT_DIR}/AppBundle/Localization/en.lproj" "${APP_BUNDLE}/Contents/Resources/"
+# 依赖包的资源包（如 MarkdownView 的本地化与图标），运行时由 Bundle.module 在 Contents/Resources 下查找
+for bundle in MarkdownView_MarkdownView Litext_Litext SwiftMath_SwiftMath; do
+  cp -R "${BIN_DIR}/${bundle}.bundle" "${APP_BUNDLE}/Contents/Resources/"
+done
 # App 强调色（Info.plist 的 NSAccentColorName）：系统强调色为「多色」时，焦点环、开关、默认按钮等系统绘制的控件统一用品牌色，
 # 否则开启键盘导航后到处是系统蓝色聚焦环。需要 Xcode 的 actool。
 # 同时编译 AppIcon.icon（Info.plist 的 CFBundleIconName）：暗色模式下系统换成黑底图标；上面的 AppIcon.icns 留给旧系统

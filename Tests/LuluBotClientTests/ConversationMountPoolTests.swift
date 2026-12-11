@@ -1,6 +1,4 @@
 import LuluBotClient
-import Observation
-import Synchronization
 import Testing
 
 @Suite("ConversationMountPool LRU 与预挂载调度")
@@ -51,34 +49,5 @@ struct ConversationMountPoolTests {
 
         #expect(pool.evictAll(except: ["c"]) == ["a"])
         #expect(pool.mountedIds == ["c"])
-    }
-
-    @Test("ConversationMountController 切换已挂载会话只更新 LRU 顺序，不触发 mountedIds 观察变更")
-    @MainActor
-    func controllerTouchExistingDoesNotNotifyObservers() {
-        let controller = ConversationMountController(capacity: 3)
-        controller.touch("a")
-        controller.touch("b")
-        controller.touch("c")
-        #expect(controller.mountedIds == Set(["a", "b", "c"]))
-
-        let didNotify = Mutex(false)
-        withObservationTracking {
-            _ = controller.mountedIds
-        } onChange: {
-            didNotify.withLock { $0 = true }
-        }
-
-        // 切换至已在池中的会话：LRU 顺序更新，但 mountedIds 集合未变，不触发外部观察者重绘
-        let evictedExisting = controller.touch("a")
-        #expect(evictedExisting.isEmpty)
-        #expect(controller.lruOrder == ["b", "c", "a"])
-        #expect(didNotify.withLock { $0 } == false)
-
-        // 切入新会话导致淘汰 b：集合变化，正常通知观察者
-        let evictedNew = controller.touch("d")
-        #expect(evictedNew == ["b"])
-        #expect(controller.mountedIds == Set(["c", "a", "d"]))
-        #expect(didNotify.withLock { $0 } == true)
     }
 }

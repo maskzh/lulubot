@@ -17,7 +17,7 @@ struct BotInfoPopover: View {
     @State private var editingField: ProfileField?
     @FocusState private var focusedField: ProfileField?
 
-    private enum ProfileField { case name, summary, hotKey }
+    private enum ProfileField { case name, summary }
 
     private static let avatarSize: CGFloat = 46
 
@@ -279,55 +279,15 @@ struct BotInfoPopover: View {
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }
 
-    /// 全局快捷键行：默认只读展示当前快捷键，进入编辑态后再加载录制控件
+    /// 全局快捷键行：直接放录制控件（点击即录制，自带清除与占用提示）
     private func hotKeyRow(for bot: Bot) -> some View {
-        let isUnavailable = bot.hotKey.map { state.unavailableHotKeys.contains($0) } ?? false
-        return HStack(spacing: DS.Spacing.md) {
+        HStack(spacing: DS.Spacing.md) {
             Text(L("全局快捷键", "Global Shortcut"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: DS.Spacing.xs)
-            if editingField == .hotKey {
-                BotHotKeyRecorder(state: state, bot: bot)
-                    .controlSize(.small)
-                Button {
-                    editingField = nil
-                } label: {
-                    Image(systemName: "checkmark")
-                        .font(.subheadline)
-                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .accessibilityLabel(L("完成", "Done"))
-                .help(L("完成", "Done"))
-            } else {
-                if let display = bot.hotKey?.display {
-                    Text(display)
-                        .font(DS.Typography.shortcut)
-                        .tracking(DS.Typography.shortcutTracking)
-                        .foregroundStyle(isUnavailable ? .red : .primary)
-                        .help(isUnavailable ? L("已被占用", "In use") : display)
-                } else {
-                    Text(L("未设置", "Not set"))
-                        .font(.subheadline)
-                        .foregroundStyle(.tertiary)
-                }
-                Button {
-                    if let editing = editingField { finishEditing(editing) }
-                    editingField = .hotKey
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.subheadline)
-                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .accessibilityLabel(L("编辑全局快捷键", "Edit Global Shortcut"))
-                .help(L("编辑全局快捷键", "Edit Global Shortcut"))
-            }
+            BotHotKeyRecorder(state: state, bot: bot)
+                .controlSize(.small)
         }
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }
@@ -338,14 +298,29 @@ struct BotInfoPopover: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             if editingField == field {
-                profileTextField(placeholder: placeholder, text: text)
-                    .focused($focusedField, equals: field)
-                    .onSubmit { finishEditing(field) }
-                    // 弹框里输入框刚出现时还没挂到窗口上，下一轮再聚焦才能生效
-                    .onAppear { DispatchQueue.main.async { focusedField = field } }
-                    .onChange(of: focusedField) { _, focused in
-                        if focused != field { finishEditing(field) }
+                // 编辑态：输入框 + 右侧勾号确认（与只读态的编辑按钮同一位置）
+                HStack(spacing: DS.Spacing.sm) {
+                    profileTextField(placeholder: placeholder, text: text)
+                        .focused($focusedField, equals: field)
+                        .onSubmit { finishEditing(field) }
+                        // 弹框里输入框刚出现时还没挂到窗口上，下一轮再聚焦才能生效
+                        .onAppear { DispatchQueue.main.async { focusedField = field } }
+                        .onChange(of: focusedField) { _, focused in
+                            if focused != field { finishEditing(field) }
+                        }
+                    Button {
+                        finishEditing(field)
+                    } label: {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline)
+                            .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                            .contentShape(Circle())
                     }
+                    .buttonStyle(.plain)
+                    .hoverIconButton()
+                    .accessibilityLabel(L("完成", "Done"))
+                    .help(L("完成", "Done"))
+                }
             } else {
                 // 垫一个隐藏的同款输入框占位，只读态与编辑态高度严格一致，切换不抖动
                 ZStack {
@@ -395,8 +370,7 @@ struct BotInfoPopover: View {
 
     /// 结束某个字段的编辑：保存并回到只读（只收起自己，不影响刚切换过去的另一个字段）
     private func finishEditing(_ field: ProfileField) {
-        if field == .hotKey && state.isRecordingHotKey { return }
-        if field == .name || field == .summary { saveProfile() }
+        saveProfile()
         if editingField == field { editingField = nil }
     }
 

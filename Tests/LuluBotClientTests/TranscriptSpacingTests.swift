@@ -131,7 +131,7 @@ struct TranscriptSpacingTests {
 }
 
 @MainActor
-@Suite("回复正文占位行与预编译后的块行身份一致")
+@Suite("回复正文占位行与预编译后的正文行身份一致")
 struct TranscriptPlaceholderRowTests {
     @Test("冷缓存的纯文本占位行与第一块同 ID：回填后原地更新，不整批换行导致滚动位置错乱")
     func placeholderKeepsFirstBlockId() throws {
@@ -156,9 +156,41 @@ struct TranscriptPlaceholderRowTests {
         }
         let placeholder = replyRowIds(blocks: [])
         let prepared = replyRowIds(blocks: MarkdownCache.blocks(for: text))
+        // 纯文字回复整段一行，预编译前后同一行
         #expect(placeholder.count == 1)
-        #expect(prepared.count == 2)
-        #expect(prepared.first == placeholder.first)
+        #expect(prepared == placeholder)
+    }
+
+    @Test("独占一段的图片单独成行（沿用内联图片视图），前后文字各一行 Markdown，首行 ID 与占位行一致")
+    func standaloneImageSplitsReplyRows() throws {
+        var task = DispatchTask(
+            id: "t2", botId: "a", botName: "A", prompt: "问题",
+            inboxDirPath: "/tmp/t2", createdAt: Date(timeIntervalSince1970: 0)
+        )
+        task.status = .completed
+        let text = "看图\n\n![截图](/tmp/shot.png)\n\n结论"
+        task.reply = TaskReply(text: text, createdAt: Date(timeIntervalSince1970: 1))
+        let timeline = TranscriptTimelineItem.build(for: [task])
+        let reply = try #require(timeline.first { $0.entry.isReply })
+        let items = timeline.map { item in
+            PreparedTranscriptItem(
+                timelineItem: item, markdownBlocks: item.id == reply.id ? MarkdownCache.blocks(for: text) : [], attachments: [],
+                imagePixelSizes: [:], reachableFilePaths: [], fileSubtitles: [:], userAttributedTexts: [:], isFullyPrepared: true
+            )
+        }
+        let rows = TranscriptRowBuilder.rows(items, surfaces: [], showsReplyActions: false).filter { $0.kind.replyId == reply.id }
+        #expect(rows.count == 3)
+        #expect(rows[0].id == "\(reply.id)-b0")
+        guard case .replyMarkdown(_, let first) = rows[0].kind,
+              case .replyBlock(_, .image(let alt, let url), _) = rows[1].kind,
+              case .replyMarkdown(_, let last) = rows[2].kind else {
+            Issue.record("结构不符：\(rows.map(\.kind))")
+            return
+        }
+        #expect(first == "看图")
+        #expect(alt == "截图")
+        #expect(url == URL(fileURLWithPath: "/tmp/shot.png"))
+        #expect(last == "结论")
     }
 }
 
@@ -178,7 +210,7 @@ struct ConversationPrewarmTests {
         }
     }
 
-    @Test("预热后第一次进入拿到的就是已在后台预编译的同一个模型，回复已是正式块行")
+    @Test("预热后第一次进入拿到的就是已在后台预编译的同一个模型，回复已是正式正文行")
     func prewarmPreparesBeforeFirstOpen() async throws {
         let mirror = EngineMirror()
         mirror.apply(.bots([Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")]))
@@ -190,11 +222,12 @@ struct ConversationPrewarmTests {
         let models = ConversationModels(mirror: mirror, chatFontSize: .medium, showsReplyActions: false)
         models.prewarm(["a"])
         try await waitUntil {
-            models.model(for: "a").displayRows.filter { $0.kind.replyId != nil }.count == 2
+            models.model(for: "a").displayRows.contains { if case .replyMarkdown = $0.kind { true } else { false } }
         }
         let rows = models.model(for: "a").displayRows.filter { $0.kind.replyId != nil }
-        #expect(rows.count == 2)
-        #expect(rows.allSatisfy { if case .replyBlock = $0.kind { true } else { false } })
+        // 回复正文整段交给原生 Markdown 视图，只占一行
+        #expect(rows.count == 1)
+        #expect(rows.allSatisfy { if case .replyMarkdown = $0.kind { true } else { false } })
     }
 
     @Test("收到会话或任务事件后自动预热（Mac 与 iOS 共用，无需各端单独触发）")
@@ -210,13 +243,13 @@ struct ConversationPrewarmTests {
         mirror.apply(.tasks([task]))
         models.apply(.tasks([task]))
         try await waitUntil {
-            models.model(for: "b").displayRows.filter {
-                if case .replyBlock = $0.kind { true } else { false }
-            }.count == 2
+            models.model(for: "b").displayRows.contains {
+                if case .replyMarkdown = $0.kind { true } else { false }
+            }
         }
-        let blockRows = models.model(for: "b").displayRows.filter {
-            if case .replyBlock = $0.kind { true } else { false }
+        let bodyRows = models.model(for: "b").displayRows.filter {
+            if case .replyMarkdown = $0.kind { true } else { false }
         }
-        #expect(blockRows.count == 2)
+        #expect(bodyRows.count == 1)
     }
 }
