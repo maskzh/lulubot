@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotKit
 import LuluBotServer
 
-// lulubot-server：常驻后台，托管 BotEngine 并在 ~/.lulubot/server.sock 上服务各客户端
+// lulubot-server：常驻后台，托管 BotEngine 并在 ~/.lulubot/run/server.sock 上服务各客户端
 //   lulubot-server [--listen 地址:端口]（不鉴权，只绑私网地址）
 setvbuf(stdout, nil, _IOLBF, 0)
 

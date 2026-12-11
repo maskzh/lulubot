@@ -163,14 +163,14 @@ public enum EngineProtocol {
     /// 远程 WebSocket 的默认端口
     public static let defaultPort = 7788
 
-    /// 本机 unix socket 路径（`~/.lulubot/server.sock`，随 `LULUBOT_HOME` 隔离）
+    /// 本机 unix socket 路径（`~/.lulubot/run/server.sock`，随 `LULUBOT_HOME` 隔离）
     public static func socketURL(store: BotStore = BotStore()) -> URL {
-        store.rootURL.appendingPathComponent("server.sock")
+        store.runDirURL.appendingPathComponent("server.sock")
     }
 
     /// server 日志路径
     public static func logURL(store: BotStore = BotStore()) -> URL {
-        store.rootURL.appendingPathComponent("server.log")
+        store.logsDirURL.appendingPathComponent("server.log")
     }
 
     /// 可执行文件的构建标识（文件大小 + 修改时间）：升级后变化，客户端据此替换仍在运行的旧版本 server

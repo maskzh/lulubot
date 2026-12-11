@@ -427,7 +427,10 @@ public final class EngineClient {
             NSLog("找不到 lulubot-server：%@", serverURL?.path ?? "nil")
             return
         }
-        let logPath = EngineProtocol.logURL().path
+        let logURL = EngineProtocol.logURL()
+        // 日志目录不存在时打开日志失败，server 拉不起来
+        try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let logPath = logURL.path
         #if canImport(Darwin)
         var attributes: posix_spawnattr_t?
         var actions: posix_spawn_file_actions_t?

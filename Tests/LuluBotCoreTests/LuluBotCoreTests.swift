@@ -27,6 +27,58 @@ struct LuluBotCoreTests {
         #expect(MarkdownDocument.plainPreview("  ") == "")
     }
 
+    @Test("数据目录分类：状态 JSON 进 state/，记忆进 memory/，socket/锁/令牌进 run/，日志进 logs/，根目录不散落文件")
+    func dataDirectoryLayout() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        try store.upsertBot(Bot(name: "Demo", agentId: "claude-code", workspacePath: root.appendingPathComponent("bots/demo").path))
+        _ = try MCPHTTPAccess.loadOrCreateToken(in: store.runDirURL)
+
+        #expect(store.botsFileURL.deletingLastPathComponent() == store.stateDirURL)
+        #expect(store.tasksFileURL.deletingLastPathComponent() == store.stateDirURL)
+        #expect(store.memoryDatabaseURL.path == root.appendingPathComponent("memory/memory.db").path)
+        #expect(store.memoryHomeURL.path == root.appendingPathComponent("memory/home").path)
+        let looseFiles = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
+        #expect(looseFiles.isEmpty, "根目录不应有散落文件：\(looseFiles.map(\.lastPathComponent))")
+        #expect(FileManager.default.fileExists(atPath: store.runDirURL.appendingPathComponent("store.lock").path))
+        #expect(FileManager.default.fileExists(atPath: store.runDirURL.appendingPathComponent("mcp-token").path))
+    }
+
+    @Test("头像图片随 Bot 清理：换头像删掉旧图，删除 Bot 删掉它的头像，目录外的文件不动")
+    func avatarFilesCleanedUp() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BotStore(rootURL: root)
+        try FileManager.default.createDirectory(at: store.avatarsDirURL, withIntermediateDirectories: true)
+        let first = store.avatarsDirURL.appendingPathComponent("a-1.png")
+        let second = store.avatarsDirURL.appendingPathComponent("a-2.png")
+        let outside = root.appendingPathComponent("outside.png")
+        for url in [first, second, outside] { try Data([1]).write(to: url) }
+
+        var bot = Bot(name: "Demo", agentId: "claude-code", workspacePath: root.appendingPathComponent("bots/demo").path)
+        bot.avatar = first.path
+        try store.upsertBot(bot)
+        bot.avatar = second.path
+        try store.upsertBot(bot)
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+
+        bot.avatar = outside.path
+        try store.upsertBot(bot)
+        #expect(!FileManager.default.fileExists(atPath: second.path))
+        try store.deleteBot(id: bot.id)
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+
+        bot.avatar = first.path
+        try Data([1]).write(to: first)
+        try store.upsertBot(bot)
+        try store.deleteBot(id: bot.id)
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+    }
+
     @Test("BotStore 初始化内置收件箱 Skill 并能发现技能")
     func bootstrapAndSkillDiscovery() throws {
         let root = try makeTempDir()
