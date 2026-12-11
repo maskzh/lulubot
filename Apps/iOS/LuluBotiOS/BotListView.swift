@@ -143,31 +143,19 @@ struct BotListView: View {
         }
     }
 
-    /// 服务器按钮的状态：图标与无障碍说明
-    private var serverStatus: (symbol: String, title: String) {
-        if let reason = session.remoteRejection {
-            return ("exclamationmark.triangle.fill", L("无法连接：\(reason)", "Can't connect: \(reason)"))
-        }
-        switch session.remoteConnected {
-        case true?: return (ServerSettingsView.symbolName, L("设置", "Settings"))
-        case false?: return ("exclamationmark.triangle.fill", L("连接已断开，正在重连", "Disconnected, reconnecting"))
-        case nil: return (ServerSettingsView.symbolName, L("正在连接", "Connecting"))
-        }
-    }
-
     /// 正常为服务器图标，连接中转圈，断开或被拒绝为警示图标（工具栏统一单色）；各状态同一尺寸
     private var serverButtonLabel: some View {
-        let status = serverStatus
+        let status = ServerConnectionStatus(session: session)
         // 不用 Label：工具栏里图标不是图片（转圈）时会改显示文字标题；文字只作读屏说明
         return Group {
-            if session.remoteConnected == nil, session.remoteRejection == nil {
-                ProgressView()
-            } else {
-                Image(systemName: status.symbol)
+            switch status {
+            case .connecting: ProgressView()
+            case .connected: Image(systemName: ServerSettingsView.symbolName)
+            case .disconnected, .rejected: Image(systemName: ServerConnectionStatus.warningSymbol)
             }
         }
         .frame(width: Self.serverIconSize, height: Self.serverIconSize)
-        .accessibilityLabel(status.title)
+        .accessibilityLabel(status == .connected ? L("设置", "Settings") : status.title)
     }
 
     /// 还没拿到首份快照时的居中空状态：连接中、断开重连或被拒绝，异常时给出去服务器设置的入口
@@ -175,7 +163,7 @@ struct BotListView: View {
     private var connectionPlaceholder: some View {
         if let reason = session.remoteRejection {
             ContentUnavailableView {
-                Label(L("无法连接", "Can't Connect"), systemImage: "exclamationmark.triangle")
+                Label(L("无法连接", "Can't Connect"), systemImage: ServerConnectionStatus.warningSymbol)
             } description: {
                 Text(reason)
             } actions: {

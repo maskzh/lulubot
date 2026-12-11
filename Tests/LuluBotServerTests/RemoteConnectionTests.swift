@@ -122,6 +122,26 @@ struct RemoteConnectionTests {
         app.stop()
     }
 
+    @Test("回前台重连时已连上、握手补发超过宽限期仍在进行：不报断开（避免连上前闪一下感叹号）")
+    func slowHandshakePastGraceStaysConnecting() async throws {
+        // 只接受连接、不回握手：模拟 tailnet 上握手与补发较慢
+        let listener = try EngineListener.bindWebSocket(host: "127.0.0.1", port: 0) { connection in
+            connection.start(onFrame: { _ in }, onClose: {})
+        }
+        defer { listener.close(promise: nil) }
+        let port = try #require(listener.localAddress?.port)
+        var changes: [Bool] = []
+        let app = EngineClient(endpoint: .webSocket(host: "127.0.0.1", port: port), kind: .app)
+        app.reconnectGrace = .milliseconds(300)
+        app.onConnectionChange = { changes.append($0) }
+        app.start()
+        defer { app.stop() }
+        app.pause()
+        app.reconnect()
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(!changes.contains(false), "连接已建立、握手进行中不应报断开：\(changes)")
+    }
+
     @Test("旧版 server 读不懂握手直接断开：远程客户端停止重连并给出原因")
     func handshakeDroppedByOldServerIsReported() async throws {
         // 模拟旧版 server：收到任何帧（握手）都直接断开
