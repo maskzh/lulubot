@@ -57,6 +57,8 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
         guard let collectionView else { return }
         engine.updateContainerHeight(collectionView.bounds.height)
         if !hasSettledInitialBottom, !collectionView.isTracking, !collectionView.isDragging, collectionView.bounds.height > 0 {
+            // 列表自身的布局在外层之后才跑，首次进入时内容高度还是 0：先排好再贴底，保证第一帧就在底部
+            collectionView.layoutIfNeeded()
             scrollToBottomImmediate()
         }
     }

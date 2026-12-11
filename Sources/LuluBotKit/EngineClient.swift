@@ -71,6 +71,8 @@ public final class EngineClient {
     private var quietReconnectDeadline: ContinuousClock.Instant?
     /// 主动重连后不报断开的宽限期（覆盖后台唤醒与网络刚恢复时的前几次重连）
     public static let quietReconnectGrace: Duration = .seconds(5)
+    /// 本实例使用的宽限期（测试里缩短）
+    var reconnectGrace: Duration = quietReconnectGrace
     /// 等待首次握手完成的调用方
     private var readyWaiters: [Int: CheckedContinuation<Bool, Never>] = [:]
     private var nextWaiterId = 0
@@ -119,11 +121,11 @@ public final class EngineClient {
     }
 
     /// 立即重连（回到前台、tailnet 刚上线）：丢掉当前连接马上重连，按事件位置补发、不重拉快照；
-    /// 宽限期内不报断开，宽限期届满仍未就绪则明确上报断开（避免卡在连接中或陈旧的已连接态）
+    /// 宽限期内不报断开，宽限期届满仍连不上 server 则明确上报断开（避免卡在连接中或陈旧的已连接态）
     public func reconnect() {
         guard !isStopped else { return }
         let wasConnectedOrPaused = isReady || isPaused || quietReconnectDeadline != nil
-        let grace: Duration = wasConnectedOrPaused ? Self.quietReconnectGrace : .zero
+        let grace: Duration = wasConnectedOrPaused ? reconnectGrace : .zero
         quietReconnectDeadline = .now + grace
         isPaused = false
         dropConnectionQuietly()
@@ -134,6 +136,8 @@ public final class EngineClient {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: grace)
                 guard let self, !self.isStopped, !self.isReady, self.quietReconnectDeadline == expectedDeadline else { return }
+                // 连接已建立、握手或补发还在进行（tailnet 上较慢）：仍是连接中，不报断开；之后真断了由 connectionLost 按已过期的截止时间上报
+                guard self.connection == nil else { return }
                 self.quietReconnectDeadline = nil
                 self.onConnectionChange?(false)
             }

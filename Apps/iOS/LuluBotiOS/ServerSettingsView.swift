@@ -104,24 +104,23 @@ struct ServerSettingsView: View {
         }
     }
 
-    /// 已连接为绿色实心勾，连接中为转圈，断开重连为橙色、被拒绝为红色实心感叹号
+    /// 已连接为绿色实心勾，连接中为转圈，断开重连为橙色、被拒绝为红色空心感叹号
     @ViewBuilder
     private func statusIcon(_ session: EngineSession) -> some View {
-        if session.remoteRejection != nil {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+        let status = ServerConnectionStatus(session: session)
+        switch status {
+        case .connected:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                .accessibilityLabel(status.title)
+        case .connecting:
+            ProgressView()
+                .accessibilityLabel(status.title)
+        case .disconnected:
+            Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                .accessibilityLabel(status.title)
+        case .rejected:
+            Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
                 .accessibilityLabel(L("被拒绝", "Refused"))
-        } else {
-            switch session.remoteConnected {
-            case true?:
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    .accessibilityLabel(L("已连接", "Connected"))
-            case false?:
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                    .accessibilityLabel(L("连接已断开，正在重连", "Disconnected, reconnecting"))
-            case nil:
-                ProgressView()
-                    .accessibilityLabel(L("正在连接", "Connecting"))
-            }
         }
     }
 

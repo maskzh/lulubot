@@ -41,8 +41,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var isObservingReadState = false
     private var hasTriggeredDebugDetail = false
     private var lastTargetExisted = true
-    /// 上一次构建右上角菜单时的 Rex 入口显示状态（避免重复重建，同时响应 Rex 状态变化）
-    private var lastMenuShowsRex: Bool?
+    /// 上一次构建右上角菜单时的 Rex 入口显示状态与连接状态（避免重复重建，同时响应两者变化）
+    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus)?
     /// 当前是否处于导航栈后台预挂载预热阶段（预热绝不可触发自动已读）
     private var isPrewarming = false
     /// 当前页面是否正处于屏幕可见状态（viewDidAppear 至 viewWillDisappear 之间）
@@ -371,6 +371,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             _ = mirror.bots
             _ = mirror.groups
             _ = mirror.isRexInstalled
+            _ = session.remoteConnected
+            _ = session.remoteRejection
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.isObservingTarget else { return }
@@ -402,13 +404,18 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func refreshTrailingMenu() {
         guard mirror.target(for: conversationId)?.bot != nil else {
             navigationItem.rightBarButtonItem = nil
-            lastMenuShowsRex = nil
+            lastMenuState = nil
             return
         }
         let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
-        guard navigationItem.rightBarButtonItem == nil || lastMenuShowsRex != showsRex else { return }
-        lastMenuShowsRex = showsRex
+        let status = ServerConnectionStatus(session: session)
+        if navigationItem.rightBarButtonItem != nil, let last = lastMenuState, last.showsRex == showsRex, last.status == status { return }
+        lastMenuState = (showsRex, status)
         var actions: [UIAction] = []
+        if status != .connected {
+            // 连接中或异常时在菜单顶部给出状态说明
+            actions.append(UIAction(title: status.title, attributes: .disabled) { _ in })
+        }
         if showsRex {
             actions.append(UIAction(
                 title: L("用 Rex 打开", "Open in Rex"),
@@ -425,11 +432,15 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
             self.session.perform(.resetBotContext(current))
         })
+        // 更多按钮兼作连接状态指示：连接中图标呼吸闪动，异常时换成空心感叹号
         let item = UIBarButtonItem(
-            image: UIImage(systemName: "ellipsis"),
+            image: UIImage(systemName: status.isFailing ? ServerConnectionStatus.warningSymbol : "ellipsis"),
             menu: UIMenu(children: actions)
         )
-        item.accessibilityLabel = L("更多", "More")
+        if status == .connecting {
+            item.addSymbolEffect(.pulse)
+        }
+        item.accessibilityLabel = status == .connected ? L("更多", "More") : "\(L("更多", "More"))，\(status.title)"
         navigationItem.rightBarButtonItem = item
     }
 

@@ -36,6 +36,8 @@ public final class EngineServer {
     let tailnet: TailnetNode
     private let build: String
     private var listeners: [Channel] = []
+    /// 单实例锁的文件描述符（进程存活期间一直持有，退出时由系统释放）
+    private var instanceLockFD: Int32?
     private var clients: [ObjectIdentifier: FrameConnection] = [:]
     /// 已握手客户端的类型
     private var clientKinds: [ObjectIdentifier: ClientKind] = [:]
@@ -85,6 +87,14 @@ public final class EngineServer {
         if Self.isServing(path: path) { throw ServerError.alreadyRunning(path) }
         // 数据目录可能不存在
         try FileManager.default.createDirectory(at: socketURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // 两个客户端同时拉起 server 时，「检查 socket 再绑定」不是原子的，后起的会删掉先起的 socket 文件，
+        // 先起的成了孤儿却还占着远程访问端口（手机连到它，收不到另一个 server 写入的回复）；用文件锁保证只有一个
+        let lockFD = open(path + ".lock", O_CREAT | O_RDWR, 0o600)
+        guard lockFD >= 0, flock(lockFD, LOCK_EX | LOCK_NB) == 0 else {
+            if lockFD >= 0 { close(lockFD) }
+            throw ServerError.alreadyRunning(path)
+        }
+        instanceLockFD = lockFD
         let accept: EngineListener.Accept = { [weak self] connection in self?.accept(connection) }
         listeners.append(try EngineListener.bindUnix(path: path, onAccept: accept))
         // 只允许当前用户连接

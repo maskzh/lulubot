@@ -20,6 +20,30 @@ struct EngineServerTests {
         #expect(order == ["a", "b"])
     }
 
+    @Test("socket 文件被删掉（两个客户端同时拉起 server 的竞态）时，仍不能再起第二个 server")
+    func secondServerRefusedWhenSocketFileMissing() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let socketURL = URL(fileURLWithPath: "/tmp/lulubot-test-\(UUID().uuidString.prefix(8)).sock")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: socketURL)
+            try? FileManager.default.removeItem(atPath: socketURL.path + ".lock")
+        }
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let dispatcher = BotDispatcher(
+            store: store,
+            runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []),
+            helpers: helpers
+        )
+        let server = EngineServer(engine: BotEngine(store: store, dispatcher: dispatcher), socketURL: socketURL, build: "test")
+        try server.start()
+        try FileManager.default.removeItem(at: socketURL)
+        #expect(throws: EngineServer.ServerError.self) {
+            try EngineServer(engine: BotEngine(store: store, dispatcher: dispatcher), socketURL: socketURL, build: "test").start()
+        }
+    }
+
     @Test("客户端连上即拿到快照；发消息后收到新任务事件；同一路径不能再起第二个 server")
     func roundTrip() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
