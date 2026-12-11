@@ -240,8 +240,6 @@ private struct ChatComposerInputHost: View {
 
     @State private var textHeight: CGFloat = ChatComposerTextView.preferredMinTotalHeight
     @State private var presentedTokenDetail: InlineToken?
-    /// 被点胶囊在输入框内的矩形，原文弹窗指向它
-    @State private var tokenDetailAnchor: CGRect = .zero
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -261,7 +259,7 @@ private struct ChatComposerInputHost: View {
         )
         .frame(maxWidth: .infinity)
         .frame(height: displayedTextHeight)
-        .textDetailPopover(token: $presentedTokenDetail, attachmentAnchor: .rect(.rect(tokenDetailAnchor)))
+        .textDetailPopover(token: $presentedTokenDetail)
     }
 
     private func handleTokenTap(_ token: InlineToken, rect: CGRect) {
@@ -272,7 +270,6 @@ private struct ChatComposerInputHost: View {
                 openURL(url)
             }
         } else if token.previewableDetailText != nil {
-            tokenDetailAnchor = rect
             presentedTokenDetail = token
         }
     }

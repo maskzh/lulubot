@@ -7,7 +7,7 @@ import SwiftUI
 
 /// 聊天窗口外壳（主窗口与 Bot 独立窗口共用）：
 /// - 窗口内容是 `NSSplitViewController`：侧栏项托管头像栏，对话区是共享 `NSScrollView`（切换会话时换表格）。
-/// - 对话区顶部挂一个零高度附属视图、底部附属视图托管输入区，系统据此生成滚动边缘虚化并撑开内容内边距；
+/// - 对话区上下各挂一个 1pt 高的占位附属视图，系统据此生成滚动边缘虚化；虚化范围跟随内容内边距（顶栏、输入框高度）；
 ///   嵌在 SwiftUI 里的滚动视图拿不到这个效果，所以外壳必须是 AppKit。
 /// - 顶栏盖在标题栏一行，是对话区上方一块尺寸刚好的 SwiftUI 视图；往外弹的菜单走 `anchoredPanel` 子窗口。
 enum ChatShell {
@@ -30,8 +30,9 @@ private final class ChatShellController: NSSplitViewController {
     private static let softPocketStyle = 1
     /// 私有滚动口袋的边：0 顶部、1 底部
     private static let pocketEdges = [0, 1]
-    /// 系统给分栏附属视图内容上下各加的留白（macOS 26 实测 9pt）
-    private static let accessoryVerticalPadding: CGFloat = 9
+    /// 上下占位附属视图高度：为 0 时系统关掉该侧虚化；跟随输入框变高时系统改走玻璃样式口袋，
+    /// 该样式在这里算出非法尺寸（NaN / inf）而不显示，所以固定 1pt
+    private static let accessoryHeight: CGFloat = 1
 
     private let state: AppState
     private let context: ChatWindowContext
@@ -82,13 +83,12 @@ private final class ChatShellController: NSSplitViewController {
             addSplitViewItem(rail)
         }
         let detail = NSSplitViewItem(viewController: deck)
-        detail.addTopAlignedAccessoryViewController(accessory(NSView()))
-        // 底部附属视图只占位（放真实内容会让系统虚化变成硬边），输入框叠在占位区上方，高度跟随输入框
+        // 上下附属视图只占位（放真实内容会让系统虚化变成硬边），顶栏与输入框叠在对话区上方
+        detail.addTopAlignedAccessoryViewController(accessory())
+        detail.addBottomAlignedAccessoryViewController(accessory())
         composer.sizingOptions = [.intrinsicContentSize]
         // 输入框自带 DS 边距，不再叠加窗口圆角安全区
         composer.safeAreaRegions = []
-        let composerSpacer = NSView()
-        detail.addBottomAlignedAccessoryViewController(accessory(composerSpacer))
         // 附属视图上下不画系统分隔线，只保留滚动边缘虚化
         detail.titlebarSeparatorStyle = .none
         addSplitViewItem(detail)
@@ -101,7 +101,6 @@ private final class ChatShellController: NSSplitViewController {
         // 顶栏、输入框与拖放描边用约束贴住对话区，跟随分栏布局变化
         topBar.translatesAutoresizingMaskIntoConstraints = false
         composer.translatesAutoresizingMaskIntoConstraints = false
-        composerSpacer.translatesAutoresizingMaskIntoConstraints = false
         jumpButtonHost.translatesAutoresizingMaskIntoConstraints = false
         dropRing.translatesAutoresizingMaskIntoConstraints = false
         let inset = DS.Spacing.xxs
@@ -116,8 +115,6 @@ private final class ChatShellController: NSSplitViewController {
             // 回到底部按钮贴在输入框上方居中（与原先对话区底部浮层位置一致）
             jumpButtonHost.centerXAnchor.constraint(equalTo: deck.view.centerXAnchor),
             jumpButtonHost.bottomAnchor.constraint(equalTo: composer.topAnchor),
-            // 系统会给附属内容上下各留白，占位高度扣掉留白后，附属区总高正好等于输入框高度
-            composerSpacer.heightAnchor.constraint(equalTo: composer.heightAnchor, constant: -2 * Self.accessoryVerticalPadding),
             dropRing.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor, constant: inset),
             dropRing.trailingAnchor.constraint(equalTo: deck.view.trailingAnchor, constant: -inset),
             dropRing.topAnchor.constraint(equalTo: deck.view.topAnchor, constant: inset),
@@ -133,7 +130,7 @@ private final class ChatShellController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        // 附属视图高度变化会重建口袋，样式要跟着重设
+        // 布局变化（如输入框变高改了内边距）可能重建口袋，样式要跟着重设
         applySoftPockets()
         applyContentInsets()
         onboarding?.frame = view.bounds
@@ -170,8 +167,11 @@ private final class ChatShellController: NSSplitViewController {
         }
     }
 
-    /// 附属视图：只让系统在这一侧生成滚动边缘虚化
-    private func accessory(_ view: NSView) -> NSSplitViewItemAccessoryViewController {
+    /// 附属视图：1pt 占位，只让系统在这一侧生成滚动边缘虚化
+    private func accessory() -> NSSplitViewItemAccessoryViewController {
+        let view = NSView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.heightAnchor.constraint(equalToConstant: Self.accessoryHeight).isActive = true
         let controller = NSSplitViewItemAccessoryViewController()
         controller.view = view
         if #available(macOS 26.1, *) { controller.preferredScrollEdgeEffectStyle = .soft }
