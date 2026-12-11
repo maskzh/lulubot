@@ -5,7 +5,7 @@ import AppKit
 #endif
 
 // 「点击查看原文」类文本详情弹窗的唯一入口（Mac 与 iOS 共用）：
-// - SwiftUI 视图一律用 `.textDetailPopover(...)`：Mac 是系统 `.popover`，不抢窗口焦点；iOS 是可拖动高度的 sheet；
+// - SwiftUI 视图一律用 `.textDetailPopover(...)`：Mac 是限定在聊天消息区里展开的系统 `.popover`，不抢窗口焦点；iOS 是可拖动高度的 sheet；
 // - Mac 输入框 NSTextView 里的胶囊没有 SwiftUI 视图可挂，用 `TextDetailPopoverController`（系统 `NSPopover`）；
 // - 两者共用同一份内容视图 `TextDetailPopover`，外观、宽度与高度上限完全一致。
 // 其它文件不得直接构造 `TextDetailPopover`（DesignTokenUsageTests 守卫）。
@@ -14,15 +14,19 @@ import AppKit
 struct TextDetailPopover<Header: View>: View {
     let text: String
     let copyHelp: String
+    /// 正文最大高度（Mac；放在消息区里空间不够时由调用方压低）
+    let maxHeight: CGFloat
     private let header: Header
 
     init(
         text: String,
         copyHelp: String = L("拷贝原文", "Copy Text"),
+        maxHeight: CGFloat = DS.Layout.popoverMaxHeight,
         @ViewBuilder header: () -> Header
     ) {
         self.text = text
         self.copyHelp = copyHelp
+        self.maxHeight = maxHeight
         self.header = header()
     }
 
@@ -56,7 +60,7 @@ struct TextDetailPopover<Header: View>: View {
                     bodyText
                 }
             }
-            .frame(maxHeight: DS.Layout.popoverMaxHeight)
+            .frame(maxHeight: maxHeight)
             #endif
         }
         .padding(DS.Spacing.xxl)
@@ -85,21 +89,20 @@ private struct InlineTokenDetailHeader: View {
 private struct InlineTokenDetailContent: View {
     let token: InlineToken
     let text: String
+    var maxHeight: CGFloat = DS.Layout.popoverMaxHeight
 
     var body: some View {
-        TextDetailPopover(text: text) {
+        TextDetailPopover(text: text, maxHeight: maxHeight) {
             InlineTokenDetailHeader(token: token)
         }
     }
 }
 
 public extension View {
-    /// 在当前视图上挂载文本详情弹窗（任意头部）
-    /// Mac popover 方位默认交给系统自动选择（`arrowEdge` 为 nil）；iOS 为 sheet，忽略方位
+    /// 在当前视图上挂载文本详情弹窗（任意头部）：Mac 为限定在聊天消息区里展开的 popover，iOS 为 sheet
     func textDetailPopover<Header: View>(
         isPresented: Binding<Bool>,
         text: String,
-        arrowEdge: Edge? = nil,
         @ViewBuilder header: @escaping () -> Header
     ) -> some View {
         #if os(iOS)
@@ -108,19 +111,15 @@ public extension View {
                 .detailSheetPresentation()
         }
         #else
-        popover(isPresented: isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: arrowEdge) {
-            TextDetailPopover(text: text, header: header)
+        containedPopover(isPresented: isPresented, maxHeight: DS.Layout.popoverMaxHeight) { maxHeight in
+            TextDetailPopover(text: text, maxHeight: maxHeight, header: header)
         }
         #endif
     }
 
-    /// 在当前视图上挂载文本型内联标签的原文弹窗（`token` 非空且带可查看原文时弹出）；
-    /// 挂在胶囊自身上，或用 `attachmentAnchor: .rect(.rect(胶囊矩形))` 指向胶囊（Mac popover；iOS 为 sheet，忽略锚点与方位）
-    func textDetailPopover(
-        token: Binding<InlineToken?>,
-        attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds),
-        arrowEdge: Edge? = nil
-    ) -> some View {
+    /// 在当前视图上挂载文本型内联标签的原文弹窗（`token` 非空且带可查看原文时弹出）：
+    /// Mac 为限定在聊天消息区里展开的 popover，iOS 为 sheet
+    func textDetailPopover(token: Binding<InlineToken?>) -> some View {
         #if os(iOS)
         sheet(item: token) { token in
             if let text = token.previewableDetailText {
@@ -129,9 +128,12 @@ public extension View {
             }
         }
         #else
-        popover(item: token, attachmentAnchor: attachmentAnchor, arrowEdge: arrowEdge) { token in
-            if let text = token.previewableDetailText {
-                InlineTokenDetailContent(token: token, text: text)
+        containedPopover(
+            isPresented: Binding(get: { token.wrappedValue != nil }, set: { if !$0 { token.wrappedValue = nil } }),
+            maxHeight: DS.Layout.popoverMaxHeight
+        ) { maxHeight in
+            if let current = token.wrappedValue, let text = current.previewableDetailText {
+                InlineTokenDetailContent(token: current, text: text, maxHeight: maxHeight)
             }
         }
         #endif
