@@ -249,7 +249,7 @@ public enum MentionParser {
                     symbol: "person.crop.circle",
                     keywords: ["bot", "协作", bot.name],
                     referenceName: bot.name,
-                    agentHint: "与 Bot「\(bot.name)」协作（message_send）",
+                    agentHint: "与 Bot「\(bot.name)」协作（bot_message_send）",
                     disabledReason: bot.disabledReason
                 )
             )

@@ -8,7 +8,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
     case cards
     /// 沙箱网页作品（artifact_publish / artifact_list / artifact_read / artifact_delete）
     case artifacts
-    /// Bot 间协作（bot_list / message_send）
+    /// Bot 间协作（bot_list / bot_message_send）
     case collaboration
     /// 原生持久化定时任务（schedule_*）
     case schedules

@@ -914,7 +914,7 @@ struct AgentIntegrationTests {
         #expect(lulu.memoryNamespace == "bot-lulu")
     }
 
-    @Test("协作工具：非 lead 不能管理 Bot；lead 可创建；message_send 记录发起方并经 herdr 投递；reply 只能回传自己的任务")
+    @Test("协作工具：非 lead 不能管理 Bot；lead 可创建；bot_message_send 记录发起方并经 herdr 投递；reply 只能回传自己的任务")
     func collaboration() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }

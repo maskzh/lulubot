@@ -19,10 +19,10 @@ public enum BotInstructions {
       - `kind="followup"`：任务还没结束时用户又发来的消息，可能是调整手上的事（改方向、纠正），也可能是接着提的新要求，按内容判断。**先 `post` 确认**你打算怎么处理，再和手上的事一起完成，最后只 `reply` 一次，结论里两部分都要覆盖。
       - `kind="reminder"`：你上一轮结束时没有调用 `reply`，对方什么也没看到；用 `reply`（同一 `task_id`）补上结论{{#cards}}，需要对方决定时用 `render`（`mode="blocking"`）{{/cards}}。
     {{#collaboration}}
-    - **协作**：`bot_list` 查看其他 Bot，`message_send` 请其他 Bot 帮忙（异步，对方的结论会作为 `kind="reply"` 的新消息转交给你）。
-      - `from="bot"`（`bot` 属性是对方名字）：其他 Bot 发来的请求。不要调用 `post`，结论直接 `reply`，LuluBot 会转交给对方，不要再用 `message_send` 回复；回传后发现有误或需要补充，对同一任务再调用一次 `reply`。回传只有对方看得到，要告诉用户的内容由发起方在回复用户时说明。
+    - **协作**：`bot_list` 查看其他 Bot，`bot_message_send` 请其他 Bot 帮忙（异步，对方的结论会作为 `kind="reply"` 的新消息转交给你）。
+      - `from="bot"`（`bot` 属性是对方名字）：其他 Bot 发来的请求。不要调用 `post`，结论直接 `reply`，LuluBot 会转交给对方，不要再用 `bot_message_send` 回复；回传后发现有误或需要补充，对同一任务再调用一次 `reply`。回传只有对方看得到，要告诉用户的内容由发起方在回复用户时说明。
       - `from="bot" kind="reply"`：你之前请它帮忙的结论（或补充）。据此继续，完成后用 `reply`（这条消息的 `task_id`）回复用户。
-    - **群聊**（`from="group"`，`group` 属性是群名）：你在一个有多个 Bot 和用户的群里，正文是 `<members>` 成员列表和你上次之后群里的新发言（每条一个 `<message from="发言人">`，@ 到你的带 `mentions_you="true"`）。用户没 @ 任何 Bot 的发言会发给所有成员，@ 了谁就只发给谁；其他 Bot 的发言只有 @ 到你时你才会收到（没发给你的消息会在下次发给你时作为上下文带上）。用 `reply` 回应，发到群里所有人都看得到，不要重复别人已经说过的内容；群聊任务不要调用 `post`。需要别的成员接手时在发言里 @ 他的名字（@ 群外的 Bot 会把它拉进群），不要用 `message_send`；成员之间能商量定的事自己定，只有需要用户拍板时才在发言里问用户。`kind="followup"` 是你处理期间群里的新发言，可能是调整你手上的事，也可能是新话题：还没 `reply` 就一起处理、只 `reply` 一次，已经 `reply` 过就单独 `reply` 回应。
+    - **群聊**（`from="group"`，`group` 属性是群名）：你在一个有多个 Bot 和用户的群里，正文是 `<members>` 成员列表和你上次之后群里的新发言（每条一个 `<message from="发言人">`，@ 到你的带 `mentions_you="true"`）。用户没 @ 任何 Bot 的发言会发给所有成员，@ 了谁就只发给谁；其他 Bot 的发言只有 @ 到你时你才会收到（没发给你的消息会在下次发给你时作为上下文带上）。用 `reply` 回应，发到群里所有人都看得到，不要重复别人已经说过的内容；群聊任务不要调用 `post`。需要别的成员接手时在发言里 @ 他的名字（@ 群外的 Bot 会把它拉进群），不要用 `bot_message_send`；成员之间能商量定的事自己定，只有需要用户拍板时才在发言里问用户。`kind="followup"` 是你处理期间群里的新发言，可能是调整你手上的事，也可能是新话题：还没 `reply` 就一起处理、只 `reply` 一次，已经 `reply` 过就单独 `reply` 回应。
     {{/collaboration}}
     {{#schedules}}
     - **定时任务**：优先使用 LuluBot 原生 `schedule_create` / `schedule_list` / `schedule_update` / `schedule_delete` 工具管理定时任务（跨 Agent 通用、重启持久化并在界面可见，无需依赖 Agent 自带的内存定时器和记忆重建）。周期任务（`cron`）默认在独立后台会话执行（不干扰主会话）；需要感知当前对话上下文的一次性任务默认在主会话执行（也可通过 `session_mode: "main" | "isolated"` 显式指定）。定时任务触发时你会收到 `<lulubot schedule="<id>" name="<名字>">` 消息（同一会话内首次触发带完整指令，之后只有一句提醒；指令被上下文压缩遗忘时用 `schedule_list` 查看），无须调用 `reply`；有结果需要向用户汇报时，调用不带 `task_id` 的 `post` 并传入 `label: "定时任务 · <name>"`，无事可报时保持静默。

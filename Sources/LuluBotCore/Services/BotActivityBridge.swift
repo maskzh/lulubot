@@ -395,7 +395,7 @@ public enum AgentHookHandler {
         if lower == "render" || lower.hasSuffix("__render") {
             return BotActivity(botId: botId, kind: .askingUser, updatedAt: now)
         }
-        if ["bot_list", "message_send", "bot_create", "bot_update", "bot_delete", "bot_profile_update"].contains(lower) {
+        if ["bot_list", "bot_message_send", "bot_create", "bot_update", "bot_delete", "bot_profile_update"].contains(lower) {
             return BotActivity(botId: botId, kind: .coordinatingBots, updatedAt: now)
         }
         return nil

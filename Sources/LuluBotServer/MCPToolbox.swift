@@ -196,7 +196,7 @@ struct MCPToolbox {
                 handler: { _ in await collab.listBots() }
             ),
             MCPTool(
-                name: "message_send",
+                name: "bot_message_send",
                 group: .collaboration,
                 description: "请另一个 Bot 处理一件事（异步）。对方完成后，它的结论会作为新消息自动转交给你，无需等待或轮询。",
                 properties: ["bot": string.merging(["description": "对方 Bot 的名字"]) { $1 }, "message": string],
@@ -621,7 +621,7 @@ struct MCPToolbox {
 
         var parts = ["你是 Lulu Bot 中的 Bot「\(caller.name)」。用户单聊开工前和阶段进展用 post 同步，最终结论用 reply 回传"]
         if caller.isToolGroupEnabled(.collaboration) {
-            parts.append("用 bot_list / message_send 与其他 Bot 协作")
+            parts.append("用 bot_list / bot_message_send 与其他 Bot 协作")
         }
         if caller.isToolGroupEnabled(.artifacts) {
             parts.append("用 artifact_publish / artifact_list / artifact_read / artifact_delete 发布与管理沙箱网页作品")

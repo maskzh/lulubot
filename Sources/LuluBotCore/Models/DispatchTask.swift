@@ -92,7 +92,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var displayPrompt: String?
     /// 结构化消息片段（纯文本 + 内联 @ 标签），用于气泡内一体化渲染与点击预览
     public var segments: [MessageSegment]?
-    /// 由其他 Bot 通过 message_send 发起时的发起方 Bot id（完成后结果转交给它）
+    /// 由其他 Bot 通过 bot_message_send 发起时的发起方 Bot id（完成后结果转交给它）
     public var fromBotId: String?
     /// 消息由其他 Bot 写成时的发送方 Bot id（其他 Bot 的请求、转交回来的回复），界面据此与用户消息区分
     public var senderBotId: String?
