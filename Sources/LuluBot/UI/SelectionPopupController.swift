@@ -396,6 +396,7 @@ private final class SelectionPopupPanel: NSPanel {
 
     init(rootView: SelectionPopupView) {
         self.hostingView = NSHostingView(rootView: rootView)
+        hostingView.sizingOptions = PanelHostingSizing.options
         super.init(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -423,6 +424,7 @@ private final class SelectionTooltipPanel: NSPanel {
 
     init(rootView: SelectionTooltipView) {
         self.hostingView = NSHostingView(rootView: rootView)
+        hostingView.sizingOptions = PanelHostingSizing.options
         super.init(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
