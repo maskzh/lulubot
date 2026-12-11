@@ -5,7 +5,8 @@ import Foundation
 public struct BotDispatcher: Sendable {
     public let store: BotStore
     public let runtime: HerdrCoreRuntime
-    public let helpers: LuluBotHelpers
+    /// server 起好本机 MCP 入口后写入 `mcpHTTP`，之后准备工作区与拉起会话都按 HTTP 注入
+    public var helpers: LuluBotHelpers
 
     public init(store: BotStore, runtime: HerdrCoreRuntime = HerdrCoreRuntime(), helpers: LuluBotHelpers = .locate()) {
         self.store = store

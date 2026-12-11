@@ -13,7 +13,7 @@ public final class BotEngine {
     private static var newBotBaseName: String { L("新 Bot", "New Bot") }
 
     public let store: BotStore
-    public let dispatcher: BotDispatcher
+    public internal(set) var dispatcher: BotDispatcher
     public var runtime: HerdrCoreRuntime { dispatcher.runtime }
     let activityBridge: BotActivityBridge
     /// IM 渠道统一管理器（按 Bot 启停飞书等 IM 长连接）

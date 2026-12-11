@@ -125,7 +125,7 @@ public enum WorkspaceProvisioner {
             fileManager: fileManager
         )
         try writeJSON(
-            ["mcpServers": servers.mapValues(\.jsonObject)],
+            ["mcpServers": servers.mapValues(\.agyJSONObject)],
             to: dir.appendingPathComponent("mcp_config.json"),
             fileManager: fileManager
         )
