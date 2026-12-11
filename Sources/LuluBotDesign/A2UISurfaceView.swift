@@ -408,9 +408,17 @@ public struct InlineA2UISurfaceCard: View {
             Button {
                 isDetailPresented = true
             } label: {
-                VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-                    headerRow
-                    submissionList
+                // 提交内容换行时箭头相对整块上下居中，不跟标题行走
+                HStack(alignment: .center, spacing: DS.Spacing.sm) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+                        headerRow
+                        submissionList
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: Self.chevronIconSize, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: Self.chevronFrameSize, height: Self.chevronFrameSize)
+                        .accessibilityHidden(true)
                 }
                 .padding(.horizontal, horizontalPadding)
                 .padding(.top, verticalPadding)
@@ -482,13 +490,6 @@ public struct InlineA2UISurfaceCard: View {
                 .hoverIconButton()
                 .help(L("不回答", "Dismiss"))
                 .accessibilityLabel(L("不回答", "Dismiss"))
-            }
-            if isCollapsed {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: Self.chevronIconSize, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: Self.chevronFrameSize, height: Self.chevronFrameSize)
-                    .accessibilityHidden(true)
             }
         }
     }
