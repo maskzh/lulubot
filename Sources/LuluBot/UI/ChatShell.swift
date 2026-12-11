@@ -40,6 +40,8 @@ private final class ChatShellController: NSSplitViewController {
     private let deck: TranscriptDeckController
     private let topBar: NSHostingView<ChatTopBarPane>
     private let composer: NSHostingView<ChatComposerPane>
+    /// 输入框实际宽度，回传给 SwiftUI 让 intrinsic 高度按实际宽度测量
+    private let composerWidth: ComposerWidth
     /// 「回到底部」按钮：摆在输入框上方，不随内容滚动
     private let jumpButtonHost = JumpButtonHostingView(rootView: AnyView(EmptyView()))
     private let dropRing = DropRingView()
@@ -51,7 +53,9 @@ private final class ChatShellController: NSSplitViewController {
         self.actions = actions
         deck = TranscriptDeckController(state: state, context: context)
         topBar = NSHostingView(rootView: ChatTopBarPane(state: state, context: context, actions: actions))
-        composer = NSHostingView(rootView: ChatComposerPane(state: state, context: context, actions: actions))
+        let composerWidth = ComposerWidth()
+        self.composerWidth = composerWidth
+        composer = NSHostingView(rootView: ChatComposerPane(state: state, context: context, actions: actions, width: composerWidth))
         super.init(nibName: nil, bundle: nil)
         topBar.sizingOptions = []
         // 顶栏自己按 DS 边距摆放，不再让出标题栏与窗口圆角的安全区
@@ -130,6 +134,9 @@ private final class ChatShellController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        // 宽度变化时才回写，避免触发多余的 SwiftUI 重算
+        let width = deck.view.bounds.width
+        if abs(composerWidth.value - width) >= 1 { composerWidth.value = width }
         // 布局变化（如输入框变高改了内边距）可能重建口袋，样式要跟着重设
         applySoftPockets()
         applyContentInsets()

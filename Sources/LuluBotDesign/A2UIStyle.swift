@@ -92,7 +92,7 @@ extension EnvironmentValues {
 
 // MARK: - 官方 Style 扩展：Button / TextField / Card
 
-/// LuluBot macOS 原生 Liquid Glass 按钮兜底样式（通过官方 `.a2uiButtonStyle` 注入；常规渲染由 `LuluA2UIButton` 直接应用 `.buttonStyle(.glassProminent / .glass / .borderless)`）
+/// LuluBot macOS 原生 Liquid Glass 按钮兜底样式（通过官方 `.a2uiButtonStyle` 注入；常规渲染由 `LuluA2UIButton` 直接应用 `.buttonStyle(.glass / .borderless)`，主按钮靠品牌色 tint 区分）
 struct LuluA2UIButtonStyle: A2UIButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         LuluA2UIButtonBody(configuration: configuration)
@@ -324,8 +324,9 @@ private struct LuluA2UIButton: View {
     private var styledButton: some View {
         switch variant {
         case .primary:
+            // 带品牌色的 .glass 与 .glassProminent 外观一致，但 Mac 上有悬停反馈
             baseButton
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .tint(primaryColor)
         case .standard:
