@@ -203,6 +203,7 @@ public final class EngineSession {
         }
         client.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
+            RemoteFiles.serverHomeDirectory = snapshot.homeDirectory
             for event in snapshot.events { self.handle(event) }
             self.mirror.hasLoadedSnapshot = true
         }

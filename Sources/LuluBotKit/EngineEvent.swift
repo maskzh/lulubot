@@ -41,6 +41,8 @@ public struct EngineSnapshot: Codable, Sendable {
     public var botModels: [String: String]?
     /// 各 Bot 当前上下文与配额用量（旧版 server 没有）
     public var botUsages: [String: BotUsage]?
+    /// server 所在机器的主目录：远程客户端据此展开回复里 ~ 开头的路径（旧版 server 没有）
+    public var homeDirectory: String?
 
     public init(
         bots: [Bot], agents: [ExternalAgent], groups: [BotGroup], railOrder: [String], tasks: [DispatchTask],
@@ -52,7 +54,8 @@ public struct EngineSnapshot: Codable, Sendable {
         readCursors: [String: Date]? = nil,
         isRexInstalled: Bool? = nil,
         botModels: [String: String]? = nil,
-        botUsages: [String: BotUsage]? = nil
+        botUsages: [String: BotUsage]? = nil,
+        homeDirectory: String? = nil
     ) {
         self.bots = bots
         self.agents = agents
@@ -73,6 +76,7 @@ public struct EngineSnapshot: Codable, Sendable {
         self.readCursors = readCursors
         self.isRexInstalled = isRexInstalled
         self.botModels = botModels
+        self.homeDirectory = homeDirectory
         self.botUsages = botUsages
     }
 

@@ -16,6 +16,14 @@ public final class RemoteFiles {
     @ObservationIgnored private var downloading: [String: Task<URL?, Never>] = [:]
     /// 是否远程模式
     private nonisolated static let remoteFlag = Mutex(false)
+    /// server 主目录（快照带来；本机模式与本机相同）
+    private nonisolated static let serverHome = Mutex<String?>(nil)
+
+    /// 展开回复里 ~ 开头路径用的主目录（远程时是 server 的，旧版 server 为 nil）
+    public nonisolated static var serverHomeDirectory: String? {
+        get { serverHome.withLock { $0 } }
+        set { serverHome.withLock { $0 = newValue } }
+    }
 
     public var isRemote: Bool { client != nil }
 

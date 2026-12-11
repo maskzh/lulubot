@@ -1,4 +1,5 @@
 import Foundation
+import LuluBotClient
 import LuluBotCore
 import Observation
 import SwiftUI
@@ -544,7 +545,9 @@ public final class BotConversationModel {
                 let attachments = MediaReferenceExtractor.extract(
                     from: markdown,
                     excludingURLs: inlineSet,
-                    excludingLinkedFileURLs: linkedFileURLs
+                    excludingLinkedFileURLs: linkedFileURLs,
+                    fileExists: fileExists,
+                    homeDirectory: RemoteFiles.serverHomeDirectory
                 )
                 let allImages = Set(inlineURLs + attachments.filter { $0.kind == .image && $0.url.isFileURL }.map(\.url))
                 var pixelSizes: [String: CGSize] = [:]
