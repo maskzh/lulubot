@@ -144,7 +144,7 @@ public struct GroupChat: Sendable {
         return message.senderBotId == nil && !bots.contains { message.text.contains("@\($0.name)") }
     }
 
-    /// 投递给成员的消息：群名与成员、未读消息、是否被 @，以及发言规则
+    /// 投递给成员的消息正文：成员与未读发言（群名在外层属性里）
     static func prompt(group: BotGroup, recipient: Bot, unseen: [GroupMessage], bots: [Bot], isFollowUp: Bool = false) -> String {
         let name = { (id: String?) in id.flatMap { id in bots.first { $0.id == id }?.name } ?? "用户" }
         let members = group.memberIds.compactMap { id in bots.first { $0.id == id && $0.isToolGroupEnabled(.collaboration) } }
@@ -152,18 +152,17 @@ public struct GroupChat: Sendable {
             .joined(separator: "、")
         let shown = unseen.suffix(BotGroup.maxContextMessages)
         let omitted = unseen.count - shown.count
-        let omittedNote = omitted > 0 ? "（更早的 \(omitted) 条已省略）" : ""
-        var lines = [isFollowUp
-            ? "[群聊「\(group.name)」补充] 你处理期间群里的新消息\(omittedNote)："
-            : "[群聊「\(group.name)」] 成员：\(members) 和用户。你上次之后的新消息\(omittedNote)："]
-        lines += shown.map { "〔\(name($0.senderBotId))〕\($0.text)" }
-        let mentioners = shown.filter { $0.text.contains("@\(recipient.name)") }.map { name($0.senderBotId) }
-        if !mentioners.isEmpty {
-            lines.append("\(Array(Set(mentioners)).sorted().joined(separator: "、")) @ 了你。")
+        // 群名在外层属性里；每条发言一个 <message>，多行发言也不会串；怎么发言写在 AGENTS.md 托管块
+        var lines: [String] = []
+        if !isFollowUp { lines.append("<members>\(BotMessageEnvelope.escapeAttribute(members))、用户</members>") }
+        if omitted > 0 { lines.append("<omitted count=\"\(omitted)\"/>") }
+        lines += shown.map { message in
+            BotMessageEnvelope.element(
+                BotMessageEnvelope.messageTag,
+                [("from", name(message.senderBotId)), ("mentions_you", message.text.contains("@\(recipient.name)") ? "true" : nil)],
+                body: BotMessageEnvelope.escapeClosingTags(message.text, tags: [BotMessageEnvelope.messageTag, BotMessageEnvelope.tag])
+            )
         }
-        lines.append(isFollowUp
-            ? "还没 reply 就和手上的事合并处理，只 reply 一次；已经 reply 过就把它当新消息，单独 reply 回应（不用改之前的回复）。"
-            : "用 reply 把你的回应发到群里（所有人都看得到）。需要某个成员接着处理时在发言里 @ 他，只有被 @ 的成员会收到你的发言。")
         return lines.joined(separator: "\n")
     }
 

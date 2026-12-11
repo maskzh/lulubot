@@ -335,15 +335,14 @@ struct BotScheduleTests {
         #expect(limited.nextFireAt == nil)
         #expect(limited.fireCount == 2)
 
-        // 3. 触发消息格式（全量不含冗余样板说明，短提醒仅一行）
+        // 3. 触发消息格式（全量不含冗余样板说明，短提醒只有一句）
         let fullMessage = BotSchedule.formatTriggerMessage(for: once)
-        #expect(fullMessage == "[lulubot-schedule id=sched-once-1111 name=开会提醒]\n提醒开会")
+        #expect(fullMessage == "<lulubot schedule=\"sched-once-1111\" name=\"开会提醒\">\n提醒开会\n</lulubot>")
         #expect(!fullMessage.contains("无须调用 reply"))
         #expect(!fullMessage.contains("label:"))
 
         let shortMessage = BotSchedule.formatTriggerMessage(for: once, includePrompt: false)
-        #expect(shortMessage == "[lulubot-schedule id=sched-once-1111 name=开会提醒] 定时触发，按本会话此前定义执行（若已被压缩遗忘可调 schedule_list 核对）。")
-        #expect(!shortMessage.contains("\n"))
+        #expect(shortMessage == "<lulubot schedule=\"sched-once-1111\" name=\"开会提醒\">\n按本会话此前收到的指令执行。\n</lulubot>")
     }
 
     // MARK: - 同会话提示词去重与瘦身
@@ -362,7 +361,7 @@ struct BotScheduleTests {
 
         // 1. 首次触发下发完整 prompt（未 markDelivered 前保持全量，避免失败后误切短 tick）
         let firstMsg = tracker.triggerMessage(for: schedule, bot: bot)
-        #expect(firstMsg == "[lulubot-schedule id=sched-daily-0001 name=晨报]\n汇总今日待办与会议")
+        #expect(firstMsg == "<lulubot schedule=\"sched-daily-0001\" name=\"晨报\">\n汇总今日待办与会议\n</lulubot>")
         #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
 
         let gen0 = tracker.generation(for: bot.id, sessionMode: schedule.sessionMode)
@@ -371,19 +370,19 @@ struct BotScheduleTests {
         // 2. 同会话二次触发仅发一行短 tick
         #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
         let secondMsg = tracker.triggerMessage(for: schedule, bot: bot)
-        #expect(secondMsg == "[lulubot-schedule id=sched-daily-0001 name=晨报] 定时触发，按本会话此前定义执行（若已被压缩遗忘可调 schedule_list 核对）。")
+        #expect(secondMsg == "<lulubot schedule=\"sched-daily-0001\" name=\"晨报\">\n按本会话此前收到的指令执行。\n</lulubot>")
 
         // 3. 修改 prompt 后重发全量，成功后恢复短 tick
         schedule.prompt = "汇总今日待办、会议与告警"
         #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-        #expect(tracker.triggerMessage(for: schedule, bot: bot) == "[lulubot-schedule id=sched-daily-0001 name=晨报]\n汇总今日待办、会议与告警")
+        #expect(tracker.triggerMessage(for: schedule, bot: bot) == "<lulubot schedule=\"sched-daily-0001\" name=\"晨报\">\n汇总今日待办、会议与告警\n</lulubot>")
         tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: schedule.sessionMode))
         #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
 
         // 4. 修改 name 后重发全量，成功后恢复短 tick
         schedule.name = "每日晨报"
         #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-        #expect(tracker.triggerMessage(for: schedule, bot: bot) == "[lulubot-schedule id=sched-daily-0001 name=每日晨报]\n汇总今日待办、会议与告警")
+        #expect(tracker.triggerMessage(for: schedule, bot: bot) == "<lulubot schedule=\"sched-daily-0001\" name=\"每日晨报\">\n汇总今日待办、会议与告警\n</lulubot>")
         tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: schedule.sessionMode))
         #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
 

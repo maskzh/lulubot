@@ -284,7 +284,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         herdrSessionName: String? = nil,
         memoryNamespace: String? = nil,
         enabledMCPs: [String] = [],
-        enabledSkills: [String] = [BotStore.builtinInboxSkillName],
+        enabledSkills: [String] = [],
         createdAt: Date = Date(),
         summary: String? = nil,
         avatar: String? = nil,

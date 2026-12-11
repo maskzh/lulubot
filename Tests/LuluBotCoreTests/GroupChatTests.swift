@@ -64,7 +64,7 @@ struct GroupChatTests {
         #expect(Set(deliveries.map(\.bot.id)) == [f.alice.id, f.bob.id])
         for task in deliveries.map(\.task) {
             #expect(task.isGroupMemberTask)
-            #expect(task.prompt.contains("产品组") && task.prompt.contains("周会议题有哪些？"))
+            #expect(task.prompt.contains("<members>") && task.prompt.contains("周会议题有哪些？"))
             #expect(task.loadContext()?.attachments.map(\.displayName) == ["brief.txt"])
         }
         // 已投递过的消息不会重复投递
@@ -149,7 +149,7 @@ struct GroupChatTests {
         try f.chat.postUserMessage(groupId: group.id, prompt: "@Alice 你先看看")
         let first = try f.chat.prepareDeliveries(groupId: group.id)
         #expect(first.map(\.bot.id) == [f.alice.id])
-        #expect(first.first?.task.prompt.contains("用户 @ 了你") == true)
+        #expect(first.first?.task.prompt.contains("<message from=\"用户\" mentions_you=\"true\">") == true)
         _ = try reply(f, first[0].task, "看完了")
 
         try f.chat.postUserMessage(groupId: group.id, prompt: "大家怎么看")
@@ -168,7 +168,7 @@ struct GroupChatTests {
         try f.chat.postUserMessage(groupId: group.id, prompt: "@Carol 你也来看看")
         #expect(f.store.loadGroups().first?.memberIds == [f.alice.id, f.bob.id, f.carol.id])
         let carolTask = try #require(try f.chat.prepareDeliveries(groupId: group.id).first { $0.bot.id == f.carol.id }?.task)
-        #expect(carolTask.prompt.contains("@ 了你"))
+        #expect(carolTask.prompt.contains("mentions_you=\"true\""))
     }
 
     @Test("防循环：用户上次发言后 Bot 连续发言达到上限即停止自动投递，用户再发言后恢复")

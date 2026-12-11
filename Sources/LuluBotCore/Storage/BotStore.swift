@@ -3,7 +3,8 @@ import Foundation
 /// 管理 ~/.lulubot 下的 Bot 配置、共享 MCP/Skills、任务收件箱与统一原子 JSON 持久化
 public final class BotStore: @unchecked Sendable {
     private static let defaultRootFolderName = ".lulubot"
-    public static let builtinInboxSkillName = "lulubot-inbox"
+    /// 已停用的内置收件箱技能（规则已并入 AGENTS.md 托管块），启动时删掉共享目录里的旧副本
+    public static let retiredInboxSkillName = "lulubot-inbox"
     /// 最多持久化的历史任务数
     private static let maxPersistedTasks = 200
     /// 最多持久化的历史交互卡片数（活跃卡片始终保留）
@@ -130,29 +131,13 @@ public final class BotStore: @unchecked Sendable {
         onChange?()
     }
 
-    /// 确保基础目录结构与默认共享能力已初始化
+    /// 确保基础目录结构已初始化，并清理停用的内置技能
     public func bootstrap() throws {
         for dir in [rootURL, stateDirURL, runDirURL, logsDirURL, sharedDirURL, sharedSkillsDirURL, botsDataDirURL] {
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
 
-        let builtinSkillDir = sharedSkillsDirURL.appendingPathComponent(Self.builtinInboxSkillName, isDirectory: true)
-        let builtinSkillFile = builtinSkillDir.appendingPathComponent("SKILL.md")
-        if !fileManager.fileExists(atPath: builtinSkillFile.path) {
-            try fileManager.createDirectory(at: builtinSkillDir, withIntermediateDirectories: true)
-            let skillContent = """
-            ---
-            name: lulubot-inbox
-            description: 处理来自 LuluBot 系统入口投递的上下文信封并回写最终结果
-            ---
-
-            当你收到以 `[lulubot-inbox task=<id>]` 开头的消息时：
-            1. 若消息包含 `(context: inbox/<id>)`，读取该目录下的 `context.json` 获取前台 App、窗口标题、选中文本与附件列表；同目录如有 `screenshot.png` 一并查看。未包含则无额外上下文。
-            2. 需要排查或耗时处理时，先用 `post`（传入 `task_id`）简短告知计划。
-            3. 完成后调用 `reply`（传入 `task_id`）回传最终结论（简明 Markdown）。
-            """
-            try skillContent.write(to: builtinSkillFile, atomically: true, encoding: .utf8)
-        }
+        try? fileManager.removeItem(at: sharedSkillsDirURL.appendingPathComponent(Self.retiredInboxSkillName, isDirectory: true))
     }
 
     // MARK: - Bot 与外部 Agent
