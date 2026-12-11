@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import UIKit
+import Litext
 #elseif canImport(AppKit)
 import AppKit
 #endif
@@ -39,6 +40,35 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
 
     /// 正文里的链接点击（链接、文件、作品地址由各端决定怎么打开）
     public var onOpenURL: (URL) -> Void = { _ in }
+
+    #if canImport(UIKit)
+    /// 是否允许长按直接划词：iOS 列表里长按要弹整条回复的菜单，正文划词改由菜单「选择文本」进入
+    public var allowsLongPressSelection: Bool = true {
+        didSet {
+            guard allowsLongPressSelection != oldValue else { return }
+            applyLongPressSelectionEnabled()
+        }
+    }
+
+    /// 从菜单进入正文划词：全选正文并显示系统选择菜单（长按手势已关闭，不会与上下文菜单冲突）
+    public func beginTextSelection() {
+        textView.textLabelView.selectAll()
+    }
+
+    /// 正文与代码块 / 表格等内嵌文本视图都关掉长按划词，避免抢走列表的上下文菜单手势
+    private func applyLongPressSelectionEnabled() {
+        setLongPressSelectionEnabled(allowsLongPressSelection, in: self)
+    }
+
+    private func setLongPressSelectionEnabled(_ enabled: Bool, in view: UIView) {
+        for gesture in view.gestureRecognizers ?? [] where gesture is UILongPressGestureRecognizer {
+            gesture.isEnabled = enabled
+        }
+        for subview in view.subviews {
+            setLongPressSelectionEnabled(enabled, in: subview)
+        }
+    }
+    #endif
 
     private let textView = MentionMarkdownTextView()
     private let bar = TranscriptPlatformView()
@@ -174,6 +204,12 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         textView.frame = CGRect(x: indent, y: 0, width: textWidth, height: textHeight)
         let barHeight = configuration.barCoversBottomPadding ? bounds.height : textHeight
         bar.frame = CGRect(x: 0, y: 0, width: DS.Proactive.barWidth, height: barHeight)
+        #if canImport(UIKit)
+        // 内嵌代码块 / 表格的文本视图在排版时才建出来，关掉长按后每次排版都要补一次
+        if !allowsLongPressSelection {
+            applyLongPressSelectionEnabled()
+        }
+        #endif
     }
 
     /// 竖条颜色与端帽：首尾行圆角收口，中间行直边连续

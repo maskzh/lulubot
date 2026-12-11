@@ -176,6 +176,12 @@ final class ChatTranscriptCollectionController: UIViewController {
             self?.swipeQuoteController.resetCellIfNeeded(cell, quoteId: nil)
         }
         scrollDriver.itemSize = { [weak self] indexPath in self?.itemSize(at: indexPath) ?? .zero }
+        scrollDriver.contextMenuConfiguration = { [weak self] collectionView, indexPaths, point in
+            self?.contextMenuConfiguration(in: collectionView, indexPaths: indexPaths, point: point)
+        }
+        scrollDriver.contextMenuPreview = { [weak self] configuration in
+            self?.targetedPreview(for: configuration)
+        }
         scrollDriver.attach(collectionView)
         swipeQuoteController.attach(to: collectionView)
 
@@ -370,6 +376,137 @@ final class ChatTranscriptCollectionController: UIViewController {
         if drafts.quoteMessage(taskId: taskId, source: source, followUpId: followUpId, text: text, for: conversationId) {
             onQuoteFocused?()
         }
+    }
+
+    // MARK: - 回复长按菜单
+
+    /// 长按回复任意一行：按 quoteGroupId 归到整条回复，菜单作用于整条回复
+    private func contextMenuConfiguration(
+        in _: UICollectionView,
+        indexPaths: [IndexPath],
+        point _: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let indexPath = indexPaths.first,
+              let source = replyMenuSource(at: indexPath) else { return nil }
+        return UIContextMenuConfiguration(identifier: source.replyId as NSString, previewProvider: nil) { [weak self] _ in
+            self?.replyMenu(for: source)
+        }
+    }
+
+    private func replyMenuSource(at indexPath: IndexPath) -> ReplyMenuSource? {
+        guard case .row(let rowId) = dataSource.itemIdentifier(for: indexPath),
+              let snap = rowSnapshots[rowId],
+              let replyId = snap.row.contextMenuReplyId else { return nil }
+        return model.replyMenuSources[replyId]
+    }
+
+    /// 菜单项顺序固定：拷贝 / 引用 / 选择文本 / 查看过程（无过程或无引用时不显示对应项）
+    private func replyMenu(for source: ReplyMenuSource) -> UIMenu {
+        var actions: [UIAction] = []
+        if source.showsCopy {
+            actions.append(UIAction(
+                title: L("拷贝", "Copy"),
+                image: UIImage(systemName: "doc.on.doc")
+            ) { _ in
+                copyToPasteboard(source.text)
+            })
+        }
+        if source.showsQuote {
+            actions.append(UIAction(
+                title: L("引用", "Quote"),
+                image: UIImage(systemName: InlineToken.quoteSymbol)
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.quoteMessage(quoteId: source.replyId) }
+            })
+        }
+        if source.showsSelectText {
+            actions.append(UIAction(
+                title: L("选择文本", "Select Text"),
+                image: UIImage(systemName: "text.cursor")
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.beginTextSelection(replyId: source.replyId) }
+            })
+        }
+        if let process = source.process {
+            actions.append(UIAction(
+                title: L("查看过程", "Show process"),
+                image: UIImage(systemName: ReplyProcessInfo.symbolName)
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.presentProcessDetail(process) }
+            })
+        }
+        return UIMenu(title: "", children: actions)
+    }
+
+    /// 一条回复拆成多行时，把可见的同组行拼成整体预览，避免只高亮其中一段
+    private func targetedPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        guard let replyId = configuration.identifier as? String else { return nil }
+        let indexPaths = collectionView.indexPathsForVisibleItems
+            .filter { replyMenuSource(at: $0)?.replyId == replyId }
+            .sorted()
+        let cells = indexPaths.compactMap { collectionView.cellForItem(at: $0) }
+        guard let firstCell = cells.first else { return nil }
+        guard cells.count > 1 else { return UITargetedPreview(view: firstCell) }
+
+        let union = cells.reduce(CGRect.null) { $0.union($1.frame) }
+        let container = UIView(frame: CGRect(origin: .zero, size: union.size))
+        container.backgroundColor = .clear
+        for cell in cells {
+            guard let snapshot = cell.snapshotView(afterScreenUpdates: true) else { continue }
+            snapshot.frame = cell.frame.offsetBy(dx: -union.minX, dy: -union.minY)
+            container.addSubview(snapshot)
+        }
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        let target = UIPreviewTarget(
+            container: collectionView,
+            center: CGPoint(x: union.midX, y: union.midY)
+        )
+        return UITargetedPreview(view: container, parameters: parameters, target: target)
+    }
+
+    /// 菜单「选择文本」：定位到该回复的正文行，程序化全选并让系统选择菜单接管
+    private func beginTextSelection(replyId: String) {
+        guard let row = model.displayRows.first(where: { row in
+            row.kind.replyId == replyId && isReplyMarkdown(row.kind)
+        }) else { return }
+        let item = ListItem.row(row.id)
+        // 等上下文菜单收起后再进入划词，避免两套系统菜单互相打断
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, let indexPath = self.dataSource.indexPath(for: item) else { return }
+            if self.collectionView.cellForItem(at: indexPath) == nil {
+                self.collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+                self.collectionView.layoutIfNeeded()
+            }
+            guard let cell = self.collectionView.cellForItem(at: indexPath),
+                  let markdownView = Self.firstTranscriptMarkdownView(in: cell) else { return }
+            markdownView.beginTextSelection()
+        }
+    }
+
+    private func isReplyMarkdown(_ kind: TranscriptDisplayRow.Kind) -> Bool {
+        if case .replyMarkdown = kind { return true }
+        return false
+    }
+
+    private static func firstTranscriptMarkdownView(in view: UIView) -> TranscriptMarkdownView? {
+        if let found = view as? TranscriptMarkdownView { return found }
+        for subview in view.subviews {
+            if let found = firstTranscriptMarkdownView(in: subview) { return found }
+        }
+        return nil
+    }
+
+    private func presentProcessDetail(_ process: ReplyProcessInfo) {
+        let host = UIHostingController(
+            rootView: TaskProcessDetailSheet(process: process).dynamicTypeSize(dynamicTypeSize)
+        )
+        // 过程详情用中等/全高可调的 sheet，与 Mac 的 popover 语义一致
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(host, animated: true)
     }
 
     // MARK: - 观察与合流刷新

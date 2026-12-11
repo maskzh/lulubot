@@ -65,7 +65,9 @@ let package = Package(
         // 锁定 A2UI 官方 Swift 渲染器 v0.13.0+swift 对应提交
         .package(url: "https://github.com/a2ui-project/a2ui.git", revision: "f30d0c1bf36cdb69e6ed3ed412c17737b7b8575f"),
         // 回复正文的原生 Markdown 渲染（AppKit / UIKit 共用）
-        .package(url: "https://github.com/Lakr233/MarkdownView", from: "4.1.0")
+        .package(url: "https://github.com/Lakr233/MarkdownView", from: "4.1.0"),
+        // 正文选择（菜单「选择文本」）：复用 MarkdownView 底层 Litext 的文字选择能力
+        .package(url: "https://github.com/Lakr233/Litext", from: "3.7.0")
     ],
     targets: [
         .target(
@@ -113,7 +115,9 @@ let package = Package(
                 .product(name: "A2UISwiftUI", package: "a2ui"),
                 .product(name: "BasicCatalogSwiftUI", package: "a2ui"),
                 // 回复正文两端共用的原生 Markdown 视图（只引这一个产品）
-                .product(name: "MarkdownView", package: "MarkdownView")
+                .product(name: "MarkdownView", package: "MarkdownView"),
+                // 菜单「选择文本」直接使用正文视图底层 Litext 的文字选择
+                .product(name: "Litext", package: "Litext")
             ],
             path: "Sources/LuluBotDesign"
         ),

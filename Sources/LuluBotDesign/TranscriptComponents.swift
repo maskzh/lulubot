@@ -196,83 +196,6 @@ public struct ReplyQuoteLabel: View {
     }
 }
 
-/// 回复顶部的「过程」入口：对话里只占一行摘要，点击在弹出层里列出步骤（不原地展开，行高不随交互变化）
-public struct TaskProcessDisclosure: View {
-    let steps: [TaskStep]
-    let startedAt: Date
-    let finishedAt: Date
-    @State private var isPresented = false
-
-    public init(steps: [TaskStep], startedAt: Date, finishedAt: Date) {
-        self.steps = steps
-        self.startedAt = startedAt
-        self.finishedAt = finishedAt
-    }
-
-    /// 箭头占位宽度（与文字左缘对齐的固定槽位）
-    private static let chevronWidth: CGFloat = DS.Spacing.lg
-
-    private var summary: String {
-        L(
-            "过程 · \(steps.count) 步 · 用时 \(Self.duration(finishedAt.timeIntervalSince(startedAt)))",
-            "Process · \(steps.count) steps · \(Self.duration(finishedAt.timeIntervalSince(startedAt)))"
-        )
-    }
-
-    public var body: some View {
-        Button { isPresented = true } label: {
-            HStack(spacing: DS.Spacing.sm) {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .frame(width: Self.chevronWidth, height: Self.chevronWidth)
-                Text(summary)
-                    .font(.subheadline)
-            }
-            .padding(.leading, DS.Spacing.xs)
-            .padding(.trailing, DS.Spacing.lg)
-            .frame(minHeight: DS.Control.disclosureMinHeight, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverTextButton()
-        .padding(.leading, -DS.Spacing.xs)
-        .accessibilityHint(L("查看过程", "Show process"))
-        .transcriptDetail(isPresented: $isPresented, width: DS.Layout.popoverWidth, maxHeight: DS.Layout.popoverMaxHeight) {
-            TaskProcessDetail(title: summary, steps: steps)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private static func duration(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        let (m, sec) = (total / 60, total % 60)
-        if m == 0 { return L("\(sec) 秒", "\(sec)s") }
-        return sec == 0 ? L("\(m) 分", "\(m)m") : L("\(m) 分 \(sec) 秒", "\(m)m \(sec)s")
-    }
-}
-
-/// 「过程」详情内容：标题 + 步骤列表（Mac popover 与 iOS sheet 共用）
-private struct TaskProcessDetail: View {
-    let title: String
-    let steps: [TaskStep]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-            VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                    Text(step.text)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .textSelection(.enabled)
-        }
-    }
-}
-
 /// 会话上下文重置分割线
 public struct ContextResetDivider: View {
     let date: Date
@@ -340,17 +263,27 @@ public struct TaskStatusFooter: View {
     }
 }
 
-/// 回复下方的操作栏：拷贝、引用与完成时间（Mac 悬停显示；iOS 不显示，改为长按菜单）
+/// 回复下方的操作栏：拷贝、引用、查看过程与完成时间（Mac 悬停显示；iOS 不显示，改为长按菜单）
 public struct ReplyActionBar: View {
     let text: String
     let date: Date
+    /// 有过程步骤时才显示「查看过程」按钮
+    let process: ReplyProcessInfo?
     /// 群聊回复：与气泡左缘对齐（让开头像）
     let isIndented: Bool
     let onQuote: () -> Void
+    @State private var isProcessPresented = false
 
-    public init(text: String, date: Date, isIndented: Bool, onQuote: @escaping () -> Void) {
+    public init(
+        text: String,
+        date: Date,
+        process: ReplyProcessInfo? = nil,
+        isIndented: Bool,
+        onQuote: @escaping () -> Void
+    ) {
         self.text = text
         self.date = date
+        self.process = process
         self.isIndented = isIndented
         self.onQuote = onQuote
     }
@@ -372,6 +305,26 @@ public struct ReplyActionBar: View {
                 .hoverIconButton()
                 .accessibilityLabel(L("引用", "Quote"))
                 .help(L("引用", "Quote"))
+            }
+
+            if let process {
+                Button { isProcessPresented = true } label: {
+                    Image(systemName: ReplyProcessInfo.symbolName)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
+                        .contentShape(Circle())
+                }
+                .hoverIconButton()
+                .accessibilityLabel(L("查看过程", "Show process"))
+                .help(L("查看过程", "Show process"))
+                .transcriptDetail(
+                    isPresented: $isProcessPresented,
+                    width: DS.Layout.popoverWidth,
+                    maxHeight: DS.Layout.popoverMaxHeight
+                ) {
+                    TaskProcessDetail(title: process.summary, steps: process.steps)
+                }
             }
 
             Text(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))

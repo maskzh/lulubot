@@ -64,7 +64,8 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         case userMessage(taskId: String, followUpId: String?, prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
         /// 主动推送 / 定时任务回复的顶部来源标签行
         case proactiveHeader(replyId: String, label: String?)
-        case replyHeader(replyId: String, taskId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
+        /// 回复顶部的原消息引用行（没有引用时不生成该行，不留空白占位）
+        case replyHeader(replyId: String, taskId: String, quote: String)
         /// 群聊成员的发言：头像 + 名字 + 整条气泡（不拆块、不显示过程）
         case groupReply(replyId: String, senderBotId: String, blocks: [MarkdownBlock], fallbackText: String, attachments: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
         /// 回复正文的一段 Markdown 原文，由各端原生 Markdown 视图整段排版
@@ -74,8 +75,8 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         case replyAttachments(replyId: String, items: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
         /// Bot 回复中发布的 Artifact 作品卡片（isIndented 用于群聊气泡对齐）
         case replyArtifacts(replyId: String, items: [ArtifactLink], isIndented: Bool)
-        /// isIndented：群聊里与气泡左缘对齐（让出头像位）
-        case replyActions(replyId: String, taskId: String, text: String, date: Date, isIndented: Bool)
+        /// isIndented：群聊里与气泡左缘对齐（让出头像位）；process 有步骤时悬停操作栏显示「查看过程」
+        case replyActions(replyId: String, taskId: String, text: String, date: Date, process: ReplyProcessInfo?, isIndented: Bool)
         case notice(task: DispatchTask)
         /// 内联 A2UI 交互卡片（interactive 卡片及已提交/已取消的 blocking 卡片留痕）
         case a2uiSurface(surfaceId: String)
@@ -84,13 +85,13 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         public var replyId: String? {
             switch self {
             case .proactiveHeader(let id, _),
-                 .replyHeader(let id, _, _, _, _, _),
+                 .replyHeader(let id, _, _),
                  .groupReply(let id, _, _, _, _, _, _),
                  .replyMarkdown(let id, _),
                  .replyBlock(let id, _, _),
                  .replyAttachments(let id, _, _, _),
                  .replyArtifacts(let id, _, _),
-                 .replyActions(let id, _, _, _, _):
+                 .replyActions(let id, _, _, _, _, _):
                 return id
             default:
                 return nil
@@ -114,6 +115,12 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         if let replyId = kind.replyId { return replyId }
         if case .userMessage = kind { return id }
         return nil
+    }
+
+    /// 可长按出回复菜单的回复 ID：群聊气泡与内联卡片有自己的交互，不参与
+    public var contextMenuReplyId: String? {
+        if case .groupReply = kind { return nil }
+        return kind.replyId
     }
 
     public init(id: String, kind: Kind, bottomPadding: CGFloat, proactiveBar: ProactiveBarPosition? = nil) {
@@ -234,6 +241,10 @@ public enum TranscriptRowBuilder {
             case .reply(let task, let reply, let quote, let postIndex):
                 let isPost = postIndex != nil
                 let steps = isPost ? [] : task.steps
+                // 过程详情只放进悬停操作栏 / iOS 长按菜单，不在对话流里占行
+                let process: ReplyProcessInfo? = steps.isEmpty
+                    ? nil
+                    : ReplyProcessInfo(steps: steps, startedAt: task.createdAt, finishedAt: reply.createdAt)
                 let showsActions = !isPost && showsReplyActions
                 let hasAttachments = !item.attachments.isEmpty
                 let artifacts = ArtifactReference.extractLinks(from: reply.text)
@@ -265,7 +276,7 @@ public enum TranscriptRowBuilder {
                     if showsActions {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-act",
-                            kind: .replyActions(replyId: item.id, taskId: task.id, text: reply.text, date: reply.createdAt, isIndented: true),
+                            kind: .replyActions(replyId: item.id, taskId: task.id, text: reply.text, date: reply.createdAt, process: nil, isIndented: true),
                             bottomPadding: entryBottom
                         ))
                     }
@@ -279,16 +290,13 @@ public enum TranscriptRowBuilder {
                             bottomPadding: DS.Spacing.sm
                         ))
                     }
-                    if quote != nil || !steps.isEmpty {
+                    if let quote {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-hdr",
                             kind: .replyHeader(
                                 replyId: item.id,
                                 taskId: task.id,
-                                quote: quote,
-                                steps: steps,
-                                startedAt: task.createdAt,
-                                finishedAt: reply.createdAt
+                                quote: quote
                             ),
                             bottomPadding: DS.Spacing.xs
                         ))
@@ -365,6 +373,7 @@ public enum TranscriptRowBuilder {
                                 taskId: task.id,
                                 text: reply.text,
                                 date: reply.createdAt,
+                                process: process,
                                 isIndented: false
                             ),
                             bottomPadding: entryBottom
@@ -505,20 +514,9 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
         case .proactiveHeader(_, let label):
             ProactiveMessageHeader(label: label)
 
-        case .replyHeader(_, let taskId, let quote, let steps, let startedAt, let finishedAt):
-            VStack(alignment: .leading, spacing: 0) {
-                if let quote {
-                    ReplyQuoteLabel(quote: quote) {
-                        onJumpToTarget(.userMessage(taskId: taskId))
-                    }
-                }
-                if !steps.isEmpty {
-                    TaskProcessDisclosure(
-                        steps: steps,
-                        startedAt: startedAt,
-                        finishedAt: finishedAt
-                    )
-                }
+        case .replyHeader(_, let taskId, let quote):
+            ReplyQuoteLabel(quote: quote) {
+                onJumpToTarget(.userMessage(taskId: taskId))
             }
 
         case .replyBlock(_, let block, let imagePixelSizes):
@@ -572,6 +570,28 @@ public struct QuoteSource: Equatable {
 }
 
 extension TranscriptRowBuilder {
+    /// 按回复 ID 汇总长按菜单数据（文案、是否可引用、过程详情）；post 补发与空内容同样产出，由菜单自行决定是否显示各项
+    public static func replyMenuSources(_ items: [PreparedTranscriptItem]) -> [String: ReplyMenuSource] {
+        var result: [String: ReplyMenuSource] = [:]
+        for item in items {
+            guard case .reply(let task, let reply, _, let postIndex) = item.timelineItem.entry else { continue }
+            let trimmed = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let process: ReplyProcessInfo? = if !task.isGroupMemberTask, postIndex == nil, !task.steps.isEmpty {
+                ReplyProcessInfo(steps: task.steps, startedAt: task.createdAt, finishedAt: reply.createdAt)
+            } else {
+                nil
+            }
+            guard !trimmed.isEmpty || process != nil else { continue }
+            result[item.id] = ReplyMenuSource(
+                replyId: item.id,
+                text: reply.text,
+                canQuote: postIndex == nil && !trimmed.isEmpty,
+                process: process
+            )
+        }
+        return result
+    }
+
     /// 按引用分组 ID 索引可引用消息原文（Bot 正式回复、用户主消息、单聊追发与群聊发言）；空内容与 post 补发不收录
     public static func quoteSources(_ items: [PreparedTranscriptItem]) -> [String: QuoteSource] {
         var result: [String: QuoteSource] = [:]

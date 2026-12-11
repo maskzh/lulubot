@@ -125,6 +125,8 @@ private final class ReplyMarkdownContentView: UIView, UIContentView {
     init(configuration: ReplyMarkdownContentConfiguration) {
         current = configuration
         super.init(frame: .zero)
+        // 长按交给列表弹整条回复的菜单，正文划词由菜单「选择文本」进入
+        markdownView.allowsLongPressSelection = false
         addSubview(markdownView)
         apply()
     }
