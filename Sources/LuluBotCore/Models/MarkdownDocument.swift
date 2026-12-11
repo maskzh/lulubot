@@ -108,38 +108,6 @@ public enum MarkdownDocument {
             .joined(separator: " ")
     }
 
-    /// 从已解析的 Markdown 块中收集所有已标注为本地文件链接的规范化 URL
-    public static func linkedLocalFileURLs(in blocks: [MarkdownBlock]) -> Set<URL> {
-        var urls = Set<URL>()
-        func collect(from text: AttributedString) {
-            for run in text.runs {
-                if let link = run.link, link.isFileURL {
-                    urls.insert(link.standardizedFileURL)
-                }
-            }
-        }
-        for block in blocks {
-            switch block {
-            case .paragraph(let text), .heading(_, let text):
-                collect(from: text)
-            case .blockQuote(let children):
-                urls.formUnion(linkedLocalFileURLs(in: children))
-            case .list(_, _, let items):
-                for item in items {
-                    urls.formUnion(linkedLocalFileURLs(in: item.blocks))
-                }
-            case .table(_, let header, let rows):
-                for cell in header { collect(from: cell) }
-                for row in rows {
-                    for cell in row { collect(from: cell) }
-                }
-            case .image, .codeBlock, .thematicBreak:
-                break
-            }
-        }
-        return urls
-    }
-
     private static func block(_ markup: any BlockMarkup) -> MarkdownBlock? {
         switch markup {
         case let paragraph as Paragraph:

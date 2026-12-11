@@ -13,9 +13,24 @@ public final class RemoteFiles {
     @ObservationIgnored public private(set) weak var client: EngineClient?
     /// 下载完成时递增
     public private(set) var revision = 0
+    /// 远程模式下已确认 server 上不存在的文件路径（卡片据此隐藏，与 Mac 过滤本机已删文件一致）
+    public private(set) var missingPaths: Set<String> = []
+    @ObservationIgnored private var probedPaths: Set<String> = []
+    /// 正在下载的文件进度（server 路径 → 0...1），卡片据此画圆形进度
+    public private(set) var downloadProgress: [String: Double] = [:]
+    /// 下载分块大小：比协议上限小，进度更细（旧 server 按请求的长度返回，兼容）
+    private static let progressChunkSize = 512 << 10
     @ObservationIgnored private var downloading: [String: Task<URL?, Never>] = [:]
     /// 是否远程模式
     private nonisolated static let remoteFlag = Mutex(false)
+    /// server 主目录（快照带来；本机模式与本机相同）
+    private nonisolated static let serverHome = Mutex<String?>(nil)
+
+    /// 展开回复里 ~ 开头路径用的主目录（远程时是 server 的，旧版 server 为 nil）
+    public nonisolated static var serverHomeDirectory: String? {
+        get { serverHome.withLock { $0 } }
+        set { serverHome.withLock { $0 = newValue } }
+    }
 
     public var isRemote: Bool { client != nil }
 
@@ -34,8 +49,14 @@ public final class RemoteFiles {
         if FileManager.default.fileExists(atPath: local.path) { return local }
         if let running = downloading[url.path] { return await running.value }
         let task = Task<URL?, Never> { @MainActor in
-            defer { downloading.removeValue(forKey: url.path) }
-            guard let data = try? await client.readFile(path: url.path) else { return nil }
+            defer {
+                downloading.removeValue(forKey: url.path)
+                downloadProgress.removeValue(forKey: url.path)
+            }
+            downloadProgress[url.path] = 0
+            guard let data = try? await client.readFile(path: url.path, chunkSize: Self.progressChunkSize, onProgress: { [weak self] progress in
+                self?.downloadProgress[url.path] = progress
+            }) else { return nil }
             try? FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard (try? data.write(to: local, options: .atomic)) != nil else { return nil }
             revision += 1
@@ -43,6 +64,16 @@ public final class RemoteFiles {
         }
         downloading[url.path] = task
         return await task.value
+    }
+
+    /// 远程时向 server 确认文件还在不在（每个路径只问一次；本机模式与已缓存的文件不用问）
+    public func probe(_ path: String) async {
+        guard let client, cached(path) == nil, probedPaths.insert(path).inserted else { return }
+        switch await client.fileExists(path: path) {
+        case false?: missingPaths.insert(path)
+        case nil: probedPaths.remove(path)
+        default: break
+        }
     }
 
     /// 已下载的本机文件
@@ -62,6 +93,8 @@ public final class RemoteFiles {
         self.client = client
         Self.remoteFlag.withLock { $0 = client != nil }
         downloading.removeAll()
+        missingPaths.removeAll()
+        probedPaths.removeAll()
         revision += 1
     }
 }

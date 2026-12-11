@@ -55,6 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var allowTermination = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AttachmentThumbnails.cached = { MediaAssetCache.shared.cachedImage(for: $0) }
+        AttachmentThumbnails.load = { await MediaAssetCache.shared.loadImage(for: $0, maxPixelSize: CGFloat($1)) }
         MarkdownImageRendering.render = { alt, url, pixelSize in
             AnyView(InlineMarkdownImageView(alt: alt, url: url, pixelSize: pixelSize))
         }

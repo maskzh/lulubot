@@ -14,8 +14,7 @@ private final class RemoteMediaDecodeSignal {
 }
 
 /// iOS 端的远程文件展示与统一媒体预览：
-/// - 静态光栅图片走进程内 `InProcessImagePreviewController` + `PreviewImageCache`（零 QuickLook XPC 冷启动、零卸载关闭闪屏）
-/// - 其他文件走 `.pageSheet` 模态的原生 `QLPreviewController`（不卸载底层对话页，彻底消除退场闪屏）
+/// - 所有文件（含图片）走 `.pageSheet` 模态的原生 `QLPreviewController`（不卸载底层对话页，消除退场闪屏）
 /// - 头像与内联图片全程走后台 ImageIO 降采样解码与有界内存缓存，主线程零磁盘 I/O
 @MainActor
 enum RemoteMedia {
@@ -26,8 +25,6 @@ enum RemoteMedia {
     private static var activePreview: PreviewCoordinator?
     /// 远程非图片文件下载任务（连点新文件时取消旧下载，防止乱序弹出）
     private static var remoteQuickLookTask: Task<Void, Never>?
-    /// 防止连点重复叠加弹出进程内图片查看器
-    private static var isPresentingInProcessImage = false
     /// 提示回调（文件不存在、已清理或连接断开时弹 toast）
     static var onToast: ((String) -> Void)?
     /// 当前是否处于已连接状态（用于区分「连接已断开」与「文件不存在或已清理」）
@@ -40,6 +37,14 @@ enum RemoteMedia {
             _ = RemoteFiles.shared.revision
             _ = decodeSignal.revision
             return cachedImage(at: path).map(Image.init(uiImage:))
+        }
+        AttachmentThumbnails.cached = { url in
+            guard let local = RemoteFiles.shared.cached(url.path) else { return nil }
+            return PreviewImageCache.shared.cachedImage(for: URL(fileURLWithPath: local), maxPixelSize: PreviewImageCache.defaultThumbnailMaxPixelSize).map(UIImage.init(cgImage:))
+        }
+        AttachmentThumbnails.load = { url, maxPixelSize in
+            guard let local = await RemoteFiles.shared.fetch(url) else { return nil }
+            return await PreviewImageCache.shared.loadImage(for: local, maxPixelSize: maxPixelSize, priority: .utility).map(UIImage.init(cgImage:))
         }
         MarkdownImageRendering.render = { alt, url, _ in
             AnyView(RemoteImageView(url: url, alt: alt))
@@ -71,12 +76,6 @@ enum RemoteMedia {
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
-        case .inProcessImage:
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                onToast?(missingFileMessage(displayName: name, isRemote: false))
-                return
-            }
-            presentInProcessImage(sourceURL: url, localURL: url, isRemote: false, displayName: name)
         case .systemQuickLook:
             guard FileManager.default.fileExists(atPath: url.path) else {
                 onToast?(missingFileMessage(displayName: name, isRemote: false))
@@ -86,15 +85,12 @@ enum RemoteMedia {
         }
     }
 
-    /// 下载并预览 server 上的文件；静态图片立即打开进程内查看器（零等待阻塞），其他文件下载后以无闪屏 sheet 弹出 QuickLook
+    /// 下载并预览 server 上的文件，下载后以无闪屏 sheet 弹出 QuickLook
     static func previewRemote(_ url: URL, displayName: String? = nil) async {
         let name = displayName ?? (url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent)
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
-        case .inProcessImage:
-            let cachedLocal = RemoteFiles.shared.cached(url.path).map { URL(fileURLWithPath: $0) }
-            presentInProcessImage(sourceURL: url, localURL: cachedLocal, isRemote: true, displayName: name)
         case .systemQuickLook:
             if let cached = RemoteFiles.shared.cached(url.path),
                FileManager.default.fileExists(atPath: cached) {
@@ -152,43 +148,6 @@ enum RemoteMedia {
 
     // MARK: - 预览控制器呈现（零卸载底层页面、零闪屏）
 
-    private static func presentInProcessImage(
-        sourceURL: URL,
-        localURL: URL?,
-        isRemote: Bool,
-        displayName: String
-    ) {
-        guard !isPresentingInProcessImage, let presenter = topViewController() else { return }
-        dismissActiveKeyboard()
-
-        let maxPixelSize = screenPreviewMaxPixelSize(for: presenter)
-        var initialImage: UIImage?
-        var isFullResolution = false
-        if let localURL,
-           let cached = PreviewImageCache.shared.bestCachedImage(for: localURL, preferredMaxPixelSize: maxPixelSize) {
-            initialImage = UIImage(cgImage: cached.image)
-            isFullResolution = cached.isFullTarget
-        }
-
-        isPresentingInProcessImage = true
-        let viewer = InProcessImagePreviewController(
-            sourceURL: sourceURL,
-            localURL: localURL,
-            isRemote: isRemote,
-            displayName: displayName,
-            maxPixelSize: maxPixelSize,
-            initialImage: initialImage,
-            isFullResolution: isFullResolution,
-            onError: { message in
-                onToast?(message)
-            },
-            onDismissed: {
-                isPresentingInProcessImage = false
-            }
-        )
-        presenter.present(viewer, animated: false)
-    }
-
     /// 以 `.pageSheet` 弹出原生 `QLPreviewController`，避免默认 `.fullScreen` 卸载底层聊天页引起关闭闪屏
     private static func presentQuickLook(localURL: URL) {
         guard let presenter = topViewController() else { return }
@@ -207,19 +166,6 @@ enum RemoteMedia {
     /// 弹出预览前温和收起键盘，防止键盘窗口压在预览层之上，并消除关闭预览时的键盘反弹跳变
     private static func dismissActiveKeyboard() {
         keyWindow()?.endEditing(true)
-    }
-
-    /// 无法读取屏幕几何时的默认最长边（pt）
-    private static let fallbackScreenLongestSide: CGFloat = 932
-    /// 无法读取屏幕缩放倍率时的默认倍率
-    private static let fallbackScreenScale: CGFloat = 3.0
-
-    private static func screenPreviewMaxPixelSize(for viewController: UIViewController) -> Int {
-        let screen = viewController.view.window?.windowScene?.screen
-        let longestPt = screen.map { max($0.bounds.width, $0.bounds.height) } ?? fallbackScreenLongestSide
-        let scale = screen?.scale ?? fallbackScreenScale
-        let longestPx = Int((longestPt * scale).rounded(.up))
-        return min(PreviewImageCache.defaultPreviewMaxPixelSize, max(PreviewImageCache.defaultThumbnailMaxPixelSize, longestPx))
     }
 
     private static func keyWindow() -> UIWindow? {
@@ -296,21 +242,37 @@ struct RemoteImageView: View {
 
 /// 回复附件：图片直接显示，其余文件为可点开的文件行
 struct RemoteAttachmentList: View {
-    let items: [MediaReference]
+    let allItems: [MediaReference]
 
     @Environment(\.openURL) private var openURL
 
+    /// 去掉 server 上已不存在的文件（与 Mac 过滤本机已删文件一致）
+    private var items: [MediaReference] {
+        allItems.filter { !$0.url.isFileURL || !RemoteFiles.shared.missingPaths.contains($0.url.path) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            ForEach(items) { item in
-                if item.kind == .image, item.url.isFileURL {
-                    RemoteImageView(url: item.url, alt: item.title)
+            // 图片与 Mac 一致：单图按比例显示，多图方形缩略图换行排列
+            let images = items.filter { $0.kind == .image && $0.url.isFileURL }
+            if !images.isEmpty {
+                ImageAttachmentGrid(items: images) { preview($0) }
+            }
+            ForEach(items.filter { !($0.kind == .image && $0.url.isFileURL) }) { item in
+                if item.url.isFileURL {
+                    switch item.kind {
+                    case .image:
+                        EmptyView()
+                    case .video, .audio, .file, .url:
+                        // 图片以外都用文件卡片，交给系统预览
+                        FileAttachmentCard(item: item) { preview(item) }
+                    }
                 } else {
+                    // 网页链接交给系统打开
                     Button {
-                        guard item.url.isFileURL else { return openURL(item.url) }
-                        Task { await RemoteMedia.previewRemote(item.url, displayName: item.title) }
+                        openURL(item.url)
                     } label: {
-                        Label(item.title, systemImage: symbol(for: item.kind))
+                        Label(item.title, systemImage: "link")
                             .font(.subheadline)
                             .lineLimit(1)
                             .padding(.horizontal, DS.Spacing.xl)
@@ -321,15 +283,14 @@ struct RemoteAttachmentList: View {
                 }
             }
         }
+        .task(id: allItems.map(\.url)) {
+            for item in allItems where item.url.isFileURL {
+                await RemoteFiles.shared.probe(item.url.path)
+            }
+        }
     }
 
-    private func symbol(for kind: ContextAttachment.Kind) -> String {
-        switch kind {
-        case .image: "photo"
-        case .video: "film"
-        case .audio: "waveform"
-        case .url: "link"
-        case .file: "doc"
-        }
+    private func preview(_ item: MediaReference) {
+        Task { await RemoteMedia.previewRemote(item.url, displayName: item.title) }
     }
 }

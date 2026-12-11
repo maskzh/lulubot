@@ -50,7 +50,9 @@ struct SnapshotCacheTests {
     func sessionRestoresCacheBeforeConnecting() {
         let cache = makeCache()
         let cursor = EventCursor(epoch: "e", seq: 7)
-        cache.save(SnapshotCache.Entry(snapshot: sampleMirror().snapshot(), cursor: cursor), for: endpoint)
+        var snapshot = sampleMirror().snapshot()
+        snapshot.homeDirectory = "/Users/server"
+        cache.save(SnapshotCache.Entry(snapshot: snapshot, cursor: cursor), for: endpoint)
         let session = EngineSession(client: EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile), cache: cache)
         session.start()
         #expect(session.mirror.hasLoadedSnapshot)
@@ -58,5 +60,37 @@ struct SnapshotCacheTests {
         #expect(session.mirror.botModels["a"] == "gpt-5.4")
         #expect(session.client.eventCursor == cursor)
         session.client.stop()
+    }
+
+    @Test("冷启动按缓存补发时也带回 server 主目录，回复里 ~ 开头的路径按 server 展开")
+    func restoredCacheKeepsServerHomeDirectory() async throws {
+        let cache = makeCache()
+        var snapshot = sampleMirror().snapshot()
+        snapshot.homeDirectory = "/Users/server"
+        cache.save(SnapshotCache.Entry(snapshot: snapshot, cursor: EventCursor(epoch: "e", seq: 7)), for: endpoint)
+        RemoteFiles.serverHomeDirectory = nil
+        let session = EngineSession(client: EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile), cache: cache)
+        session.start()
+        defer { session.client.stop() }
+        #expect(RemoteFiles.serverHomeDirectory == "/Users/server")
+
+        // 再存盘时主目录不能丢，否则下次冷启动又退回本机主目录
+        session.saveCache()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while cache.load(for: endpoint)?.snapshot.homeDirectory == nil || cache.load(for: endpoint)?.snapshot.botModels == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(cache.load(for: endpoint)?.snapshot.homeDirectory == "/Users/server")
+    }
+
+    @Test("旧缓存没有 server 主目录时不走补发，连上后拉一次全量快照补齐")
+    func cacheWithoutHomeDirectoryPullsFullSnapshot() {
+        let cache = makeCache()
+        cache.save(SnapshotCache.Entry(snapshot: sampleMirror().snapshot(), cursor: EventCursor(epoch: "e", seq: 7)), for: endpoint)
+        let session = EngineSession(client: EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile), cache: cache)
+        session.start()
+        defer { session.client.stop() }
+        #expect(session.mirror.bots.map(\.id) == ["a"])
+        #expect(session.client.eventCursor == nil)
     }
 }

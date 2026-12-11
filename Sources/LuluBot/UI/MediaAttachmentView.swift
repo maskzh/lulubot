@@ -1,4 +1,3 @@
-import AVFoundation
 import LuluBotClient
 import LuluBotCore
 import AppKit
@@ -26,7 +25,7 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             NSWorkspace.shared.open(url)
-        case .inProcessImage, .systemQuickLook:
+        case .systemQuickLook:
             previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect)
         }
     }
@@ -103,13 +102,6 @@ final class MediaAssetCache {
     static let shared = MediaAssetCache()
 
     private let imageCache = NSCache<NSString, NSImage>()
-    private var videoThumbnails: [String: VideoPreviewInfo] = [:]
-    private var fileIconCache: [String: NSImage] = [:]
-
-    struct VideoPreviewInfo {
-        let thumbnail: NSImage?
-        let durationSeconds: Double?
-    }
 
     /// 缩略图缓存的解码字节上限（按像素字节计费，避免大量截图时无上限增长）
     private static let imageCacheByteLimit = 48 * 1024 * 1024
@@ -152,45 +144,6 @@ final class MediaAssetCache {
         }
         return loaded
     }
-
-    func cachedVideoInfo(for url: URL) -> VideoPreviewInfo? {
-        videoThumbnails[url.path]
-    }
-
-    func loadVideoInfo(for url: URL) async -> VideoPreviewInfo {
-        if let hit = videoThumbnails[url.path] { return hit }
-        let info: VideoPreviewInfo = await Task.detached(priority: .utility) {
-            let asset = AVURLAsset(url: url)
-            let duration = try? await asset.load(.duration)
-            let seconds: Double? = duration.flatMap { d in
-                let s = CMTimeGetSeconds(d)
-                return (s.isFinite && s > 0) ? s : nil
-            }
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 640, height: 640)
-            let sampleTime = CMTime(seconds: min(0.5, (seconds ?? 0) * 0.1), preferredTimescale: 600)
-            let cgImage = try? await generator.image(at: sampleTime).image
-            let nsImage = cgImage.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
-            return VideoPreviewInfo(thumbnail: nsImage, durationSeconds: seconds)
-        }.value
-        videoThumbnails[url.path] = info
-        return info
-    }
-
-    static func formattedDuration(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        let mins = total / 60
-        let secs = total % 60
-        return String(format: "%d:%02d", mins, secs)
-    }
-
-    func fileIcon(for path: String) -> NSImage {
-        if let cached = fileIconCache[path] { return cached }
-        let icon = NSWorkspace.shared.icon(forFile: path)
-        fileIconCache[path] = icon
-        return icon
-    }
 }
 
 // MARK: - 统一多模态附件画廊（Bot 回复附件展示；点击一律调起 macOS 官方 Quick Look 预览）
@@ -202,163 +155,29 @@ struct MediaAttachmentGallery: View, Equatable {
     var fileSubtitles: [String: String] = [:]
 
     private var imageItems: [MediaReference] { items.filter { $0.kind == .image } }
-    private var videoItems: [MediaReference] { items.filter { $0.kind == .video } }
-    private var audioItems: [MediaReference] { items.filter { $0.kind == .audio } }
-    private var fileItems: [MediaReference] { items.filter { $0.kind == .file } }
+    /// 图片以外的本地文件（视频、音频、文档等）都用文件卡片
+    private var fileItems: [MediaReference] { items.filter { $0.kind != .image && $0.kind != .url } }
 
     var body: some View {
         VStack(alignment: alignment, spacing: DS.Spacing.md) {
             if !imageItems.isEmpty {
                 imageGrid
             }
-            ForEach(videoItems) { item in
-                VideoPreviewCard(item: item) { QuickLookPresenter.shared.preview(url: item.url) }
-            }
-            ForEach(audioItems) { item in
-                AudioPlayerCard(item: item)
-            }
             if !fileItems.isEmpty {
                 FlowLayout(alignment: alignment, spacing: DS.Spacing.md) {
                     ForEach(fileItems) { item in
-                        FileAttachmentCard(item: item, precomputedSubtitle: fileSubtitles[item.url.path])
+                        FileAttachmentCard(item: item, subtitle: fileSubtitles[item.url.path]) {
+                            QuickLookPresenter.shared.preview(url: item.url)
+                        }
                     }
                 }
             }
         }
     }
 
-    @ViewBuilder
     private var imageGrid: some View {
-        if imageItems.count == 1, let single = imageItems.first {
-            ImageThumbnailCard(
-                item: single,
-                compact: false,
-                pixelSize: imagePixelSizes[single.url.path]
-            ) { QuickLookPresenter.shared.preview(url: single.url) }
-        } else {
-            FlowLayout(alignment: alignment, spacing: DS.Spacing.sm) {
-                ForEach(imageItems) { item in
-                    ImageThumbnailCard(
-                        item: item,
-                        compact: true,
-                        pixelSize: imagePixelSizes[item.url.path]
-                    ) { QuickLookPresenter.shared.preview(url: item.url) }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - 图片缩略图卡片 & Markdown 内联图片
-
-private struct ImageThumbnailCard: View {
-    let item: MediaReference
-    let compact: Bool
-    let pixelSize: CGSize?
-    let onTap: () -> Void
-
-    @State private var image: NSImage?
-    @State private var isHovering = false
-
-    /// 紧凑多图缩略边长
-    private static let compactSize: CGFloat = 132
-    /// 单图最大显示宽度与高度
-    private static let singleMaxWidth: CGFloat = 280
-    private static let singleMaxHeight: CGFloat = 210
-    /// 尺寸未知时的兜底占位尺寸
-    private static let fallbackSingleWidth: CGFloat = 200
-    private static let fallbackSingleHeight: CGFloat = 132
-
-    private var cornerRadius: CGFloat { compact ? DS.Radius.lg : DS.Radius.xl }
-
-    init(item: MediaReference, compact: Bool, pixelSize: CGSize? = nil, onTap: @escaping () -> Void) {
-        self.item = item
-        self.compact = compact
-        self.pixelSize = pixelSize
-        self.onTap = onTap
-        // 首帧直接命中内存缩略图缓存，滚动复用不再闪占位
-        _image = State(initialValue: item.url.isFileURL ? MediaAssetCache.shared.cachedImage(for: item.url) : nil)
-    }
-
-    private var resolvedSingleSize: CGSize? {
-        guard !compact else { return nil }
-        let raw = pixelSize ?? MediaMetadataCache.shared.cachedImageSize(for: item.url)
-        return raw.map { ImagePixelSize.fitSize(pixelSize: $0, maxWidth: Self.singleMaxWidth, maxHeight: Self.singleMaxHeight) }
-    }
-
-    var body: some View {
-        let singleSize = resolvedSingleSize
-        Button(action: onTap) {
-            Group {
-                if let image {
-                    if compact {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: Self.compactSize, height: Self.compactSize)
-                            .clipped()
-                    } else if let singleSize {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: singleSize.width, height: singleSize.height)
-                    } else {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: Self.singleMaxWidth, maxHeight: Self.singleMaxHeight)
-                    }
-                } else {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(.fill.tertiary)
-                        Image(systemName: "photo")
-                            .font(.title3)
-                            .foregroundStyle(.tertiary)
-                    }
-                    .frame(
-                        width: compact ? Self.compactSize : (singleSize?.width ?? Self.fallbackSingleWidth),
-                        height: compact ? Self.compactSize : (singleSize?.height ?? Self.fallbackSingleHeight)
-                    )
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            // scaledToFill 溢出部分虽被裁掉但仍可点，会盖住相邻缩略图：命中区域限定在卡片内
-            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .hairlineBorder(
-                cornerRadius: cornerRadius,
-                color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
-            )
-            .overlay(alignment: .bottomTrailing) {
-                if isHovering {
-                    Image(systemName: "arrow.up.forward.square")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(6)
-                        .background(.black.opacity(0.55), in: Circle())
-                        .padding(DS.Spacing.md)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .help(item.title)
-        .contextMenu {
-            Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") {
-                RemoteFiles.shared.open(item.url)
-            }
-            if item.url.isFileURL {
-                Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                    RemoteFiles.shared.reveal(item.url)
-                }
-            }
-        }
-        .task(id: item.url) {
-            if let cached = MediaAssetCache.shared.cachedImage(for: item.url) {
-                image = cached
-            } else {
-                image = await MediaAssetCache.shared.loadImage(for: item.url, maxPixelSize: compact ? 360 : 640)
-            }
+        ImageAttachmentGrid(items: imageItems, alignment: alignment, pixelSizes: imagePixelSizes) { item in
+            QuickLookPresenter.shared.preview(url: item.url)
         }
     }
 }
@@ -479,295 +298,5 @@ struct InlineMarkdownImageView: View {
         .padding(.horizontal, DS.Spacing.xl)
         .padding(.vertical, DS.Spacing.lg)
         .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
-    }
-}
-
-// MARK: - 视频预览卡片（首帧缩略图 + Liquid Glass 播放按钮 + 时长角标，点按交由系统默认播放器打开）
-
-private struct VideoPreviewCard: View {
-    let item: MediaReference
-    let onPlay: () -> Void
-
-    @State private var info: MediaAssetCache.VideoPreviewInfo?
-    @State private var isHovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button(action: onPlay) {
-            ZStack {
-                if let thumb = info?.thumbnail {
-                    Image(nsImage: thumb)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 264, height: 156)
-                        .clipped()
-                } else {
-                    RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-                        .fill(.fill.tertiary)
-                        .frame(width: 264, height: 156)
-                }
-
-                // 柔和暗角便于辨识底部文件名与播放键
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.45)],
-                    startPoint: .center,
-                    endPoint: .bottom
-                )
-
-                Image(systemName: "play.fill")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .scaleEffect(isHovering && !reduceMotion ? 1.06 : 1.0)
-                    .animation(DS.Motion.resolve(DS.Motion.quick, reduceMotion: reduceMotion), value: isHovering)
-
-                VStack {
-                    Spacer()
-                    HStack(spacing: DS.Spacing.sm) {
-                        Image(systemName: "film")
-                            .font(.caption2)
-                        Text(item.title)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: DS.Spacing.xs)
-                        if let duration = info?.durationSeconds {
-                            Text(MediaAssetCache.formattedDuration(duration))
-                                .font(.caption2.monospacedDigit().weight(.medium))
-                                .padding(.horizontal, DS.Spacing.sm)
-                                .padding(.vertical, DS.Spacing.xxs)
-                                .background(.black.opacity(0.55), in: Capsule())
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, DS.Spacing.lg)
-                    .padding(.bottom, DS.Spacing.md)
-                }
-            }
-            .frame(width: 264, height: 156)
-            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous))
-            .hairlineBorder(
-                cornerRadius: DS.Radius.xl,
-                color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.controlBorder
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .contextMenu {
-            Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square", action: onPlay)
-            if item.url.isFileURL {
-                Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                    RemoteFiles.shared.reveal(item.url)
-                }
-            }
-        }
-        .task(id: item.url) {
-            if let cached = MediaAssetCache.shared.cachedVideoInfo(for: item.url) {
-                info = cached
-            } else {
-                info = await MediaAssetCache.shared.loadVideoInfo(for: item.url)
-            }
-        }
-    }
-}
-
-// MARK: - 音频内联播放卡片
-
-private struct AudioPlayerCard: View {
-    let item: MediaReference
-
-    @State private var player: AVPlayer?
-    @State private var isPlaying = false
-    @State private var currentTime: Double = 0
-    @State private var duration: Double = 0
-    @State private var isHovering = false
-    @State private var timeObserver: Any?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button(action: togglePlayback) {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(Color.orange.gradient, in: Circle())
-            }
-            .buttonStyle(.plain)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                GeometryReader { proxy in
-                    let ratio = duration > 0 ? min(max(currentTime / duration, 0), 1) : 0
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(.primary.opacity(0.12))
-                        Capsule()
-                            .fill(Color.orange)
-                            .frame(width: max(0, proxy.size.width * ratio))
-                    }
-                }
-                .frame(height: 4)
-
-                HStack {
-                    Text(MediaAssetCache.formattedDuration(currentTime))
-                    Spacer()
-                    if duration > 0 {
-                        Text(MediaAssetCache.formattedDuration(duration))
-                    }
-                }
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-
-            if isHovering, item.url.isFileURL {
-                Button {
-                    RemoteFiles.shared.reveal(item.url)
-                } label: {
-                    Image(systemName: "folder")
-                        .font(.subheadline)
-                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .help(L("在访达中显示", "Reveal in Finder"))
-            }
-        }
-        .padding(.horizontal, DS.Spacing.xl)
-        .padding(.vertical, 9)
-        .frame(width: 272)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
-        .hairlineBorder(cornerRadius: DS.Radius.lg)
-        .onHover { isHovering = $0 }
-        .task(id: item.url) {
-            let asset = AVURLAsset(url: item.url)
-            if let d = try? await asset.load(.duration) {
-                let s = CMTimeGetSeconds(d)
-                if s.isFinite && s > 0 { duration = s }
-            }
-        }
-        .onDisappear { tearDownPlayer() }
-    }
-
-    private func togglePlayback() {
-        if isPlaying {
-            player?.pause()
-            isPlaying = false
-            return
-        }
-        if player == nil {
-            let p = AVPlayer(url: item.url)
-            timeObserver = p.addPeriodicTimeObserver(
-                forInterval: CMTime(seconds: 0.2, preferredTimescale: 600),
-                queue: .main
-            ) { time in
-                let secs = CMTimeGetSeconds(time)
-                Task { @MainActor in
-                    if secs.isFinite { currentTime = secs }
-                    if duration > 0, secs >= duration - 0.15 {
-                        isPlaying = false
-                        currentTime = 0
-                        p.seek(to: .zero)
-                    }
-                }
-            }
-            player = p
-        }
-        player?.play()
-        isPlaying = true
-    }
-
-    private func tearDownPlayer() {
-        player?.pause()
-        if let obs = timeObserver {
-            player?.removeTimeObserver(obs)
-            timeObserver = nil
-        }
-        player = nil
-        isPlaying = false
-    }
-}
-
-// MARK: - 通用文件卡片（PDF / 文档 / 代码 / 压缩包等，使用系统原生文件图标）
-
-private struct FileAttachmentCard: View {
-    let item: MediaReference
-    var precomputedSubtitle: String? = nil
-
-    @State private var isHovering = false
-
-    private var fallbackSubtitle: String {
-        let ext = item.url.pathExtension.uppercased()
-        return ext.isEmpty ? L("文件", "File") : ext
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button {
-                QuickLookPresenter.shared.preview(url: item.url)
-            } label: {
-                HStack(spacing: 10) {
-                    Image(nsImage: MediaAssetCache.shared.fileIcon(for: item.url.path))
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 30, height: 30)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title)
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text(precomputedSubtitle ?? MediaMetadataCache.shared.cachedFileSubtitle(for: item.url) ?? fallbackSubtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-
-            Spacer(minLength: 4)
-
-            if item.url.isFileURL {
-                Button {
-                    RemoteFiles.shared.reveal(item.url)
-                } label: {
-                    Image(systemName: "folder")
-                        .font(.subheadline)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .hoverIconButton()
-                .opacity(isHovering ? 1 : 0.45)
-                .help(L("在访达中显示", "Reveal in Finder"))
-            }
-        }
-        .padding(.horizontal, DS.Spacing.lg)
-        .padding(.vertical, DS.Spacing.md)
-        .frame(minWidth: 196, maxWidth: 272)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
-        .hairlineBorder(
-            cornerRadius: DS.Radius.lg,
-            color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
-        )
-        .onHover { isHovering = $0 }
-        .help(item.url.path)
-        .contextMenu {
-            Button(L("快速查看", "Quick Look"), systemImage: "eye") { QuickLookPresenter.shared.preview(url: item.url) }
-            Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") { RemoteFiles.shared.open(item.url) }
-            if item.url.isFileURL {
-                Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                    RemoteFiles.shared.reveal(item.url)
-                }
-            }
-            Button(L("拷贝路径", "Copy Path"), systemImage: "doc.on.doc") { copyToPasteboard(item.url.path) }
-        }
     }
 }

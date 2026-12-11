@@ -110,11 +110,6 @@ public final class ComposerDrafts {
             next.append(.text(" "))
             current.segments = Self.coalesced(next)
         }
-        #if os(iOS)
-        if let url = token.openURL, MediaPreviewRouter.shouldPrewarm(url: url) {
-            PreviewImageCache.shared.prewarm(url: url)
-        }
-        #endif
     }
 
     /// 移除一个内联胶囊及其上下文载荷

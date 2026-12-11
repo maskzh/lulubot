@@ -130,7 +130,8 @@ public final class BotEngine {
             botActivities: botActivities, subagentsByBot: subagentsByBot,
             scheduleSessionStatuses: scheduleSessionStatuses, imStatuses: imStatuses,
             featureSettings: featureSettings, sharedSkills: sharedSkills, installedAgentIds: installedAgentIds,
-            readCursors: readCursors, isRexInstalled: isRexInstalled, botModels: botModels, botUsages: botUsages
+            readCursors: readCursors, isRexInstalled: isRexInstalled, botModels: botModels, botUsages: botUsages,
+            homeDirectory: NSHomeDirectory()
         )
     }
 
