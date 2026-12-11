@@ -31,7 +31,9 @@ enum ChatTranscriptView {
             return .handled
         }
         guard url.isFileURL else {
-            return .systemAction
+            // 原生正文视图直接调用本 action，返回 .systemAction 没有系统兜底，要自己打开
+            NSWorkspace.shared.open(url)
+            return .handled
         }
         if RemoteFiles.shared.isRemote {
             QuickLookPresenter.shared.preview(url: url)
