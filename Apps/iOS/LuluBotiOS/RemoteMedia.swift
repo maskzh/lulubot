@@ -309,9 +309,8 @@ struct RemoteAttachmentList: View {
                         RemoteImageView(url: item.url, alt: item.title)
                     case .video:
                         VideoPreviewCard(item: item) { preview(item) }
-                    case .audio:
-                        AudioPlayerCard(item: item)
-                    case .file, .url:
+                    case .audio, .file, .url:
+                        // 音频与文件一样交给系统预览播放
                         FileAttachmentCard(item: item) { preview(item) }
                     }
                 } else {

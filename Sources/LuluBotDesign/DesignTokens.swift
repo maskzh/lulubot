@@ -201,10 +201,6 @@ public enum DS {
         public static let videoCardHeight: CGFloat = pt(156)
         /// 视频卡片中央播放键直径
         public static let videoPlayButtonSize: CGFloat = pt(44)
-        /// 音频卡片播放键直径
-        public static let audioPlayButtonSize: CGFloat = pt(32)
-        /// 音频卡片进度条高度
-        public static let audioProgressHeight: CGFloat = pt(4)
         /// 文件卡片图标边长
         public static let fileIconSize: CGFloat = pt(30)
         /// 思考 / 进度指示行高

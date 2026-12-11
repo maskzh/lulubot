@@ -167,8 +167,9 @@ struct MediaAttachmentGallery: View, Equatable {
             ForEach(videoItems) { item in
                 VideoPreviewCard(item: item) { QuickLookPresenter.shared.preview(url: item.url) }
             }
+            // 音频交给系统预览播放
             ForEach(audioItems) { item in
-                AudioPlayerCard(item: item)
+                FileAttachmentCard(item: item) { QuickLookPresenter.shared.preview(url: item.url) }
             }
             if !fileItems.isEmpty {
                 FlowLayout(alignment: alignment, spacing: DS.Spacing.md) {
