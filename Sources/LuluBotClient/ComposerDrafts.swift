@@ -135,6 +135,15 @@ public final class ComposerDrafts {
         }
     }
 
+    /// 追加语音识别出的文字：按末尾纯文本决定分隔（见 `DictationJoiner`），不发送
+    public func appendDictation(_ text: String, for id: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var tail = ""
+        if case .text(let last) = draft(for: id).segments.last { tail = last }
+        appendPlainText(DictationJoiner.separator(after: tail, before: trimmed) + trimmed, separator: "", for: id)
+    }
+
     /// 添加附件：载荷进上下文，胶囊进草稿
     public func addAttachment(_ item: ContextAttachment, for id: String) {
         updateContext(for: id) { $0.attachments.append(item) }

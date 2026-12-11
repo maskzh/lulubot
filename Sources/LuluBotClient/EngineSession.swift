@@ -24,6 +24,8 @@ public final class EngineSession {
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     /// 正在发送草稿的会话（期间禁用发送按钮，防止重复发送）
     public private(set) var sendingConversationIds: Set<String> = []
+    /// 正在识别语音的会话（期间输入框显示「识别中…」且不可编辑）
+    public internal(set) var transcribingConversationIds: Set<String> = []
 
     /// 提示自动消失的时长
     private static let toastDuration: Duration = .seconds(2.6)
