@@ -20,7 +20,7 @@ struct MCPHTTPInjectionTests {
         return config?["mcpServers"] as? [String: [String: Any]] ?? [:]
     }
 
-    @Test("Claude Code：lulubot 写成带令牌的 HTTP 条目，memory 仍是 stdio")
+    @Test("Claude Code：lulubot 写成带令牌的 HTTP 条目，记忆工具已并入，不再单独注入 memory")
     func claudeCode() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -32,7 +32,7 @@ struct MCPHTTPInjectionTests {
         #expect(servers["lulubot"]?["url"] as? String == "http://127.0.0.1:7789/mcp/\(bot.id)")
         #expect((servers["lulubot"]?["headers"] as? [String: String])?["Authorization"] == "Bearer t0ken")
         #expect(servers["lulubot"]?["command"] == nil)
-        #expect(servers["memory"]?["args"] as? [String] == ["memory"])
+        #expect(servers["memory"] == nil)
     }
 
     @Test("Pi：HTTP 条目照样直接暴露工具、放宽超时")
@@ -68,7 +68,7 @@ struct MCPHTTPInjectionTests {
         #expect(argv.contains("mcp_servers.lulubot.url=\"\(access.url(botId: bot.id))\""))
         #expect(argv.contains("mcp_servers.lulubot.http_headers={\"Authorization\"=\"Bearer t0ken\"}"))
         #expect(!argv.contains { $0.hasPrefix("mcp_servers.lulubot.command=") })
-        #expect(argv.contains { $0.hasPrefix("mcp_servers.memory.command=") })
+        #expect(!argv.contains { $0.hasPrefix("mcp_servers.memory.") })
     }
 
     @Test("server 没起本机入口时退回 stdio")

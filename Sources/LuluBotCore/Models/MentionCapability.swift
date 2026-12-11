@@ -259,7 +259,7 @@ public enum MentionParser {
                     symbol: "calendar",
                     keywords: ["calendar", "schedule", "event", "rl", "rc", "日程", "会议", "日历"],
                     referenceName: "calendar",
-                    agentHint: "使用 Apple 日历工具（calendar_list_events / calendar_create_event）"
+                    agentHint: "使用 Apple 日历工具（calendar_events_list / calendar_events_create）"
                 )
             )
         }
@@ -346,7 +346,7 @@ public enum MentionParser {
                     symbol: "person.crop.circle",
                     keywords: ["bot", "协作", bot.name],
                     referenceName: bot.name,
-                    agentHint: "与 Bot「\(bot.name)」协作（send_message）",
+                    agentHint: "与 Bot「\(bot.name)」协作（message_send）",
                     disabledReason: bot.disabledReason
                 )
             )

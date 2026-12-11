@@ -19,7 +19,7 @@ public struct BotCollaboration: Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .botNotFound(let name): return "没有名为「\(name)」的 Bot，先用 list_bots 查看"
+            case .botNotFound(let name): return "没有名为「\(name)」的 Bot，先用 bot_list 查看"
             case .leadOnly: return "只有 lead Bot 可以管理其他 Bot"
             case .invalid(let message): return message
             }
@@ -137,9 +137,9 @@ public struct BotCollaboration: Sendable {
         return destination.path
     }
 
-    /// render_card blocking 模式等待用户作答的最长时间（30 分钟）
+    /// render blocking 模式等待用户作答的最长时间（30 分钟）
     public static let renderCardTimeout: Duration = .seconds(30 * 60)
-    /// render_card blocking 模式轮询状态变化的间隔（500 毫秒）
+    /// render blocking 模式轮询状态变化的间隔（500 毫秒）
     public static let renderCardPollInterval: Duration = .milliseconds(500)
 
     /// 渲染或原地更新一张 A2UI 交互卡片：

@@ -342,7 +342,7 @@ struct ToolClientTests {
         #expect(await app.waitUntilReady(timeout: .seconds(3)))
 
         let arguments = #"{"mode":"blocking","title":"发布确认","components":[{"id":"root","component":"Text","text":"确认发布？"}]}"#
-        let call = Task { try await tool.request(.mcpCall(botId: bot.id, tool: "render_card", arguments: arguments)) }
+        let call = Task { try await tool.request(.mcpCall(botId: bot.id, tool: "render", arguments: arguments)) }
         try await waitUntil { surfaces.contains { $0.status == .active } }
         let surface = try #require(surfaces.first { $0.status == .active })
 

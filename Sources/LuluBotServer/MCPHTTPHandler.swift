@@ -6,7 +6,7 @@ import NIOPosix
 
 /// lulubot MCP 的本机 Streamable HTTP 入口（`POST /mcp/<Bot id>`，无会话状态，server 重启后客户端照常续用）：
 /// - 只绑 127.0.0.1，并校验令牌、拒绝浏览器发起的请求（带 Origin）；
-/// - `tools/call` 可能等用户作答很久（render_card），用 SSE 回应并定时发保活注释，避免连接被空闲超时断开
+/// - `tools/call` 可能等用户作答很久（render），用 SSE 回应并定时发保活注释，避免连接被空闲超时断开
 final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart

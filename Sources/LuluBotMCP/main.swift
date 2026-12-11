@@ -3,8 +3,7 @@ import LuluBotCore
 import LuluBotKit
 
 // lulubot-mcp：注入到每个 Bot 的 Agent 中，是 lulubot-server 的工具类客户端
-//   serve  — LuluBot 协作工具（工具清单与执行都在 server，这里只转发 stdio MCP 请求）
-//   memory — 内置 memory（ai-memory，关键词检索，所有 Bot 共用一个库）
+//   serve  — LuluBot 协作与记忆工具（工具清单与执行都在 server，这里只转发 stdio MCP 请求；本机 HTTP 入口起不来时的兜底）
 //   hook   — Agent 生命周期钩子上报（由工作区入口脚本在后台异步调用）
 
 /// 启动时连接 lulubot-server 的等待上限
@@ -55,23 +54,6 @@ case "statusline":
         _ = try? await client.request(.statusLine(botId: botId, sessionKey: environment[Bot.sessionKeyEnvName], payload: payload))
     }
     exit(0)
-
-case "memory":
-    client.start()
-    guard let caller = await loadSession()?.caller, let memory = LuluBotHelpers.locate().memoryPath else {
-        // 非 LuluBot 工作目录（如用户自己在用 agy）：不暴露任何工具
-        await MCPServer(name: "memory", instructions: nil, tools: "[]") { name, _ in throw ToolError("未知工具：\(name)") }.run()
-        exit(0)
-    }
-    let home = store.memoryHomeURL.path
-    try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    // 独立 HOME：不读取用户自己的 ai-memory 配置
-    setenv("HOME", home, 1)
-    let memoryArgs = [memory, "mcp", "--tier", "keyword", "--db", store.memoryDatabaseURL.path, "--agent-id", caller.memoryNamespace]
-    let cArgs = memoryArgs.map { strdup($0) } + [nil]
-    execv(memory, cArgs)
-    FileHandle.standardError.write(Data("无法启动 memory：\(String(cString: strerror(errno)))\n".utf8))
-    exit(1)
 
 default:
     client.start()

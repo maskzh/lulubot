@@ -68,7 +68,7 @@ final class MacSystemService: NSObject {
                 title: nonEmpty(args["title"])
             )
 
-        case "calendar_list_events":
+        case "calendar_events_list":
             guard settings.enableCalendar else { throw ServiceError.disabled("日历") }
             return try await listCalendarEvents(
                 startDateString: nonEmpty(args["start_date"]),
@@ -76,7 +76,7 @@ final class MacSystemService: NSObject {
                 calendarName: nonEmpty(args["calendar"])
             )
 
-        case "calendar_create_event":
+        case "calendar_events_create":
             guard settings.enableCalendar else { throw ServiceError.disabled("日历") }
             return try await createCalendarEvent(
                 title: try require(args, "title"),

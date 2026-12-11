@@ -38,7 +38,7 @@ public struct ArtifactStore: Sendable {
     public static let maxPublishBytes = 20 * 1024 * 1024
     /// 单次发布允许的最大文件数
     public static let maxFileCount = 200
-    /// `read_artifact` 单次默认返回的最大文本字节数（64 KB）
+    /// `artifact_read` 单次默认返回的最大文本字节数（64 KB）
     public static let maxReadTextBytes = 64 * 1024
 
     public let artifactsDirURL: URL
@@ -302,7 +302,7 @@ public struct ArtifactStore: Sendable {
         return (URL(fileURLWithPath: realTarget), Self.mimeType(for: targetRel))
     }
 
-    /// 读取指定文件文本内容（供 `read_artifact` 给 Agent 检查与迭代使用）
+    /// 读取指定文件文本内容（供 `artifact_read` 给 Agent 检查与迭代使用）
     public func readFileText(
         id: String,
         version: Int? = nil,

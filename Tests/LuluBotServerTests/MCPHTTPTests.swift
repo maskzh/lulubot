@@ -67,14 +67,14 @@ struct MCPHTTPTests {
 
         let list = try await post(fixture, #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
         #expect(list.status == 200)
-        #expect(list.body.contains(#""name":"list_bots""#))
+        #expect(list.body.contains(#""name":"bot_list""#))
     }
 
     @Test("tools/call 用 SSE 回应，以调用方 Bot 的身份在 server 内执行")
     func callsToolOverSSE() async throws {
         let fixture = try start()
         defer { fixture.cleanup() }
-        let call = try await post(fixture, #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_bots","arguments":{}}}"#)
+        let call = try await post(fixture, #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_list","arguments":{}}}"#)
         #expect(call.status == 200)
         #expect(call.contentType == "text/event-stream")
         let data = try #require(call.body.split(separator: "\n").first { $0.hasPrefix("data: ") }?.dropFirst("data: ".count))

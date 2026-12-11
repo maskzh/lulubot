@@ -20,7 +20,7 @@ public final class EngineMirror {
     public private(set) var railOrder: [String] = []
     /// 全部任务（新的在前）
     public private(set) var tasks: [DispatchTask] = []
-    /// Bot 通过 render_card 创建的 A2UI 交互卡片
+    /// Bot 通过 render 创建的 A2UI 交互卡片
     public private(set) var surfaces: [BotSurface] = []
     public private(set) var schedules: [BotSchedule] = []
     /// herdr 上报的各 Bot 会话状态

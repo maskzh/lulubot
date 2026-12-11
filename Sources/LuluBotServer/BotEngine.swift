@@ -41,7 +41,7 @@ public final class BotEngine {
             }
         }
     }
-    /// Bot 通过 render_card 创建的 A2UI 交互卡片列表
+    /// Bot 通过 render 创建的 A2UI 交互卡片列表
     public internal(set) var surfaces: [BotSurface] = [] { didSet { emit(.surfaces(surfaces)) } }
     /// 所有 Bot 的原生托管定时任务列表
     public internal(set) var schedules: [BotSchedule] = [] { didSet { emit(.schedules(schedules)) } }

@@ -208,20 +208,20 @@ struct ArtifactServerTests {
         )
 
         let pubOut = try await toolbox.call(
-            "publish_artifact",
+            "artifact_publish",
             arguments: #"{"id":"chart-1","title":"销售看板","html":"<h1>Dashboard</h1>"}"#
         )
         #expect(pubOut.contains("artifact://chart-1"))
         #expect(pubOut.contains("http://127.0.0.1:7788/a/chart-1/"))
 
-        let listOut = try await toolbox.call("list_artifacts", arguments: "{}")
+        let listOut = try await toolbox.call("artifact_list", arguments: "{}")
         #expect(listOut.contains("chart-1"))
         #expect(listOut.contains("销售看板"))
 
-        let readOut = try await toolbox.call("read_artifact", arguments: #"{"id":"chart-1"}"#)
+        let readOut = try await toolbox.call("artifact_read", arguments: #"{"id":"chart-1"}"#)
         #expect(readOut.contains("<h1>Dashboard</h1>"))
 
-        let delOut = try await toolbox.call("delete_artifact", arguments: #"{"id":"chart-1"}"#)
+        let delOut = try await toolbox.call("artifact_delete", arguments: #"{"id":"chart-1"}"#)
         #expect(delOut.contains("已删除"))
 
         // Bot 级禁用可选工具组：tools/list 裁剪，核心 reply 仍在，直接调用被禁用工具明确报错
@@ -238,17 +238,17 @@ struct ArtifactServerTests {
         let exposedNames = Set(restricted.tools.map(\.name))
         #expect(exposedNames.contains("reply"))
         #expect(exposedNames.contains("post"))
-        #expect(!exposedNames.contains("publish_artifact"))
-        #expect(!exposedNames.contains("render_card"))
+        #expect(!exposedNames.contains("artifact_publish"))
+        #expect(!exposedNames.contains("render"))
         #expect(!exposedNames.contains("reminders_list"))
-        #expect(!exposedNames.contains("calendar_list_events"))
+        #expect(!exposedNames.contains("calendar_events_list"))
         #expect(!exposedNames.contains("notes_search"))
         #expect(!exposedNames.contains("shortcuts_list"))
         #expect(!exposedNames.contains("clipboard_read"))
         #expect(!exposedNames.contains("system_open"))
 
         await #expect(throws: Error.self) {
-            _ = try await restricted.call("publish_artifact", arguments: #"{"title":"x","html":"<p>x</p>"}"#)
+            _ = try await restricted.call("artifact_publish", arguments: #"{"title":"x","html":"<p>x</p>"}"#)
         }
         await #expect(throws: Error.self) {
             _ = try await restricted.call("reminders_list", arguments: "{}")

@@ -205,7 +205,7 @@ public final class ComposerDrafts {
             } else {
                 switch token.kind {
                 case .skill: appendHint("使用技能 \(ref)")
-                case .bot: appendHint("与 Bot「\(ref)」协作（send_message）")
+                case .bot: appendHint("与 Bot「\(ref)」协作（message_send）")
                 case .reminders, .calendar, .notes, .shortcuts, .memory, .tool: appendHint("使用工具 \(ref)")
                 default: break
                 }
@@ -219,7 +219,7 @@ public final class ComposerDrafts {
                 switch item.category {
                 case .skill: appendHint("使用技能 \(item.referenceName)")
                 case .tool: appendHint("使用工具 \(item.referenceName)")
-                case .bot: appendHint("与 Bot「\(item.referenceName)」协作（send_message）")
+                case .bot: appendHint("与 Bot「\(item.referenceName)」协作（message_send）")
                 }
             }
         }

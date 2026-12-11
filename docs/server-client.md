@@ -218,7 +218,7 @@ JSON-RPC 2.0 风格：
 - **事件补发**：事件帧带 `seq`，server 以 `EventLog`（8 MB 字节预算的已编码帧）保留最近事件；`snapshot` 应答附 `EventCursor{epoch, seq}`，重连先发 `resume(cursor)`，补不上（server 重启或已丢弃）再拉快照。快照 / 补发与订阅在主线程同步完成，不漏不重。
 - **文件**：`readFile(path, offset, length)` 分块读 server 上的文件；`uploadFile` 分块上传到 `~/.lulubot/uploads/<id>/`（server 启动清空），附件标为临时文件，投递时由 `BotStore` 拷进 inbox 并按 `contextKey` 改写内联标签路径。
 - **鉴权**：第 4.6 节的配对 / 令牌方案暂不做，远程连接不鉴权，安全依赖只监听 Tailscale 等私网地址；以后需要时在 `hello` 上加凭据即可。
-- **Linux**：Core / IM / Kit / Server 去掉 CryptoKit（自带 MD5）、`OSAllocatedUnfairLock`、CoreGraphics / ImageIO、`proc_pidinfo`（改读 `/proc`）；A2UI 官方库依赖 Combine，只在 macOS 引入，Linux 上 `render_card` 只校验根组件；Markdown 富文本与链接识别仅供 App，Linux 上不编译。飞书长连接沿用 `URLSessionWebSocketTask`（FoundationNetworking），未换 NIO。
+- **Linux**：Core / IM / Kit / Server 去掉 CryptoKit（自带 MD5）、`OSAllocatedUnfairLock`、CoreGraphics / ImageIO、`proc_pidinfo`（改读 `/proc`）；A2UI 官方库依赖 Combine，只在 macOS 引入，Linux 上 `render` 只校验根组件；Markdown 富文本与链接识别仅供 App，Linux 上不编译。飞书长连接沿用 `URLSessionWebSocketTask`（FoundationNetworking），未换 NIO。
 - **构建**：Static Linux SDK 必须配 swift.org 官方工具链（Xcode 自带编译器不兼容），产物完全静态链接（去符号后约 66 MB）；`scripts/linux/build.sh`，CI 见 `.github/workflows/linux.yml`，部署见 `docs/deploy-linux.md`。
 - **App 远程模式**：见 AGENTS.md 3.1；远程会话的终端 attach 需 ssh 到服务器执行 `hc attach`（第 9 节第 5 条的结论）。
 

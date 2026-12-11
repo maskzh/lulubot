@@ -23,7 +23,7 @@ public final class BotStore: @unchecked Sendable {
     /// Bot 图片头像目录
     public let avatarsDirURL: URL
     public let tasksFileURL: URL
-    /// Bot 通过 render_card 创建的 A2UI 交互卡片表面
+    /// Bot 通过 render 创建的 A2UI 交互卡片表面
     public let surfacesFileURL: URL
     /// Bot 原生托管定时任务列表
     public let schedulesFileURL: URL

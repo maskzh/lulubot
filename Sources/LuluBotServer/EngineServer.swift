@@ -37,9 +37,9 @@ public final class EngineServer {
     private let build: String
     private var listeners: [Channel] = []
     /// 本机 MCP 入口端口（nil 不开启，测试传 0 取随机端口）
-    private let mcpPort: Int?
+    let mcpPort: Int?
     /// 本机 MCP 入口的 HTTP 监听
-    private var mcpListener: Channel?
+    var mcpListener: Channel?
     /// 单实例锁的文件描述符（进程存活期间一直持有，退出时由系统释放）
     private var instanceLockFD: Int32?
     private var clients: [ObjectIdentifier: FrameConnection] = [:]
@@ -79,7 +79,7 @@ public final class EngineServer {
     var artifactStore: ArtifactStore { ArtifactStore(rootURL: engine.store.rootURL) }
 
     /// 当前可用于打开 Artifacts 的本机 HTTP 基址（未开启 HTTP 监听时为 nil）
-    private var artifactLocalBaseURL: String? {
+    var artifactLocalBaseURL: String? {
         guard let port = webSocketPort else { return nil }
         return "http://127.0.0.1:\(port)"
     }
@@ -386,63 +386,6 @@ public final class EngineServer {
     }
 
     /// 在后台以调用方身份执行 MCP 工具（工具里有同步的 herdr 调用与长时间等待，不能占住主线程）
-    /// 识别调用方 Bot 并给出工具清单与说明
-    private func mcpSession(botId: String?, cwds: [String]) -> MCPSession? {
-        guard let caller = engine.resolveCaller(botId: botId, cwds: cwds) else { return nil }
-        let toolbox = MCPToolbox(
-            caller: caller,
-            dispatcher: engine.dispatcher,
-            agentIds: engine.agents.map(\.id),
-            artifactBaseURL: artifactLocalBaseURL
-        ) { _ in "" }
-        return MCPSession(caller: caller, instructions: toolbox.instructions, tools: toolbox.listingJSON)
-    }
-
-    /// 起本机 MCP 入口：成功后 Bot 工作区改按 HTTP 注入 lulubot 工具；端口被占或令牌写不了时保持每个会话一个 stdio 进程
-    private func startMCPListener() {
-        guard let mcpPort else { return }
-        do {
-            let token = try MCPHTTPAccess.loadOrCreateToken(in: engine.store.rootURL)
-            let listener = try MCPHTTPHandler.bind(port: mcpPort, token: token) { [weak self] botId, body in
-                await self?.respondMCP(botId: botId, body: body)
-            }
-            mcpListener = listener
-            guard let port = listener.localAddress?.port else { return }
-            engine.dispatcher.helpers.mcpHTTP = MCPHTTPAccess(port: port, token: token)
-        } catch {
-            print("本机 MCP 入口启动失败，改用每个会话一个 lulubot-mcp：\(error.localizedDescription)")
-        }
-    }
-
-    private func respondMCP(botId: String, body: Data) async -> Data? {
-        guard let session = mcpSession(botId: botId, cwds: []) else { return nil }
-        let mcp = MCPProtocol(name: "lulubot", instructions: session.instructions, toolsJSON: session.tools) { [weak self] name, arguments in
-            guard let self else { throw ToolError("lulubot-server 正在退出") }
-            return try await self.callTool(botId: session.caller.id, tool: name, arguments: arguments)
-        }
-        return await mcp.respond(to: body)
-    }
-
-    private func callTool(botId: String, tool: String, arguments: String) async throws -> String {
-        guard let caller = engine.bots.first(where: { $0.id == botId }) else { throw ToolError("找不到 Bot：\(botId)") }
-        let dispatcher = engine.dispatcher
-        let agentIds = engine.agents.map(\.id)
-        let artifactBaseURL = artifactLocalBaseURL
-        let invokeMac: @Sendable (SystemActionRequest) async throws -> String = { [weak self] request in
-            guard let self else { throw ToolError("lulubot-server 正在退出") }
-            return try await self.invokeMac(request)
-        }
-        return try await Task.detached {
-            try await MCPToolbox(
-                caller: caller,
-                dispatcher: dispatcher,
-                agentIds: agentIds,
-                artifactBaseURL: artifactBaseURL,
-                invokeMac: invokeMac
-            )
-                .call(tool, arguments: arguments)
-        }.value
-    }
 
     /// 把 Mac 系统能力调用转给最近连上的 App 执行并等待结果
     func invokeMac(_ request: SystemActionRequest) async throws -> String {

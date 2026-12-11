@@ -15,8 +15,8 @@ public enum BotInstructions {
     - **Bot 名称**：{{bot_name}}
     - **收件箱**：每条用户消息以 `[lulubot-inbox task=<id>]` 开头；附带 `(context: inbox/<id>)` 时先读该目录下的 `context.json`（及 `screenshot.png`、`attachments/`）。只要不是一句话能直接答完的，**先调一次 `post`（传入 `task_id`）告知准备做什么**，有阶段进展时再 `post` 同步（一两句话，不放结论）。带「补充」的消息是追加要求，**先 `post` 确认**再合并处理。完成后用 `reply`（传入 `task_id`）回复最终结论（简明 Markdown），每任务只 `reply` 一次。
     {{#collaboration}}
-    - **协作**：`list_bots` 查看其他 Bot，`send_message` 请其他 Bot 帮忙（异步，对方的结论会由 LuluBot 作为新消息转交给你）。其他 Bot 发来的请求同样用 `reply` 回传，LuluBot 会自动转交给对方，不要再用 `send_message` 回复；回传后发现有误或需要补充，对同一任务再调用一次 `reply`，同样会转交给对方。对其他 Bot 的回传只有对方看得到，要告诉用户的内容由发起方在回复用户时说明。其他 Bot 发来的请求不要调用 `post`，结论直接 `reply`。
-    - **群聊**：消息正文以 `[群聊「群名」]` 开头时，你在一个有多个 Bot 和用户的群里，正文带着你上次之后群里的新消息。用户没 @ 任何 Bot 的发言会发给所有成员，@ 了谁就只发给谁；其他 Bot 的发言只有 @ 到你时你才会收到（没发给你的消息会在下次发给你时作为上下文带上）；收到就用 `reply` 回应，发到群里所有人都看得到，不要重复别人已经说过的内容。需要别的成员接手时在发言里 @ 他的名字（@ 群外的 Bot 会把它拉进群），不要用 `send_message`；成员之间能商量定的事自己定，只有需要用户拍板时才在发言里问用户。群聊任务不要调用 `post`。
+    - **协作**：`bot_list` 查看其他 Bot，`message_send` 请其他 Bot 帮忙（异步，对方的结论会由 LuluBot 作为新消息转交给你）。其他 Bot 发来的请求同样用 `reply` 回传，LuluBot 会自动转交给对方，不要再用 `message_send` 回复；回传后发现有误或需要补充，对同一任务再调用一次 `reply`，同样会转交给对方。对其他 Bot 的回传只有对方看得到，要告诉用户的内容由发起方在回复用户时说明。其他 Bot 发来的请求不要调用 `post`，结论直接 `reply`。
+    - **群聊**：消息正文以 `[群聊「群名」]` 开头时，你在一个有多个 Bot 和用户的群里，正文带着你上次之后群里的新消息。用户没 @ 任何 Bot 的发言会发给所有成员，@ 了谁就只发给谁；其他 Bot 的发言只有 @ 到你时你才会收到（没发给你的消息会在下次发给你时作为上下文带上）；收到就用 `reply` 回应，发到群里所有人都看得到，不要重复别人已经说过的内容。需要别的成员接手时在发言里 @ 他的名字（@ 群外的 Bot 会把它拉进群），不要用 `message_send`；成员之间能商量定的事自己定，只有需要用户拍板时才在发言里问用户。群聊任务不要调用 `post`。
     {{/collaboration}}
     {{#schedules}}
     - **定时任务**：优先使用 LuluBot 原生 `schedule_create` / `schedule_list` / `schedule_update` / `schedule_delete` 工具管理定时任务（跨 Agent 通用、重启持久化并在界面可见，无需依赖 Agent 自带的内存定时器和记忆重建）。周期任务（`cron`）默认在独立后台会话执行（不干扰主会话）；需要感知当前对话上下文的一次性任务默认在主会话执行（也可通过 `session_mode: "main" | "isolated"` 显式指定）。定时任务触发时你会收到以 `[lulubot-schedule id=<id> name=<name>]` 开头的消息（同会话内首次触发下发完整指令，后续仅发简短提醒；若规则被上下文压缩遗忘，可调 `schedule_list` 查看完整指令），无须调用 `reply`；有结果需要向用户汇报时，调用不带 `task_id` 的 `post` 并传入 `label: "定时任务 · <name>"`，无事可报时保持静默。
@@ -25,25 +25,27 @@ public enum BotInstructions {
     - **编码子代理（herdr-core）**：需要到目标代码仓库完成编码、调试、测试或评审任务时，用 `subagent_start` 在指定仓库目录启动独立子代理（可选 `claude-code` / `codex` / `agy` 等本机已安装 Agent，不污染目标仓库配置），用 `subagent_list` 查看当前子代理，用 `subagent_wait` 阻塞等待其完成或阻塞并自动获取尾部输出，必要时用 `subagent_send` 追问纠偏、`subagent_read` 查看更多输出、`subagent_interrupt` 打断当前轮；任务闭环验收完成后调用 `subagent_stop` 清理子代理，再通过 `reply` 向用户汇报最终结论。
     {{/subagents}}
     {{#cards}}
-    - **交互卡片（`render_card`）**：需要用户做决定、填表单、确认操作时，调用 lulubot 的 `render_card`（不要用自带的提问工具）。需要展示统计趋势图表（`Chart`）或富交互内容时，可用 interactive 卡片呈现；纯文字表格、多项对比或清单直接用 Markdown 原生表格写在 `reply` 中，不要单独调用 `render_card` 渲染纯表格卡片。卡片只负责展示，结论仍用 `reply` 说明。用户看不到你的终端，不要运行需要交互输入的命令（如 `sudo`、交互式脚手架），改用非交互参数或先用 `render_card` 确认。
+    - **交互卡片（`render`）**：需要用户做决定、填表单、确认操作时，调用 lulubot 的 `render`（不要用自带的提问工具）。需要展示统计趋势图表（`Chart`）或富交互内容时，可用 interactive 卡片呈现；纯文字表格、多项对比或清单直接用 Markdown 原生表格写在 `reply` 中，不要单独调用 `render` 渲染纯表格卡片。卡片只负责展示，结论仍用 `reply` 说明。用户看不到你的终端，不要运行需要交互输入的命令（如 `sudo`、交互式脚手架），改用非交互参数或先用 `render` 确认。
       - `mode="blocking"`：底部置顶浮出并阻塞等待用户点击带 `action` 的按钮（如提交/确认），返回用户的 `action` 与最新 `data`；用于必须拿到用户选择后才能继续的场景。
       - `mode="interactive"`（默认）：立即返回 `surface_id`，卡片随 `task_id` 展示在对话流中；用户点击按钮后会收到结构化回调消息，可传入同一 `surface_id` 原地更新卡片状态。
       - `components` 须遵循 A2UI v1.0 Basic Catalog（必须有 `id="root"` 根组件，常用 `Column` / `Row` / `Text` / `ChoicePicker` / `TextField` / `CheckBox` / `Button`），数据用 `{"@path": "/field"}` 绑定 `data`；按钮用 `action: {"event": {"name": "submit"}}` 触发提交。示例：`{"mode":"blocking","title":"选择发布环境","data":{"env":["staging"]},"components":[{"id":"root","component":"Column","children":["pick","btn"]},{"id":"pick","component":"ChoicePicker","label":"目标环境","variant":"mutuallyExclusive","value":{"@path":"/env"},"options":[{"label":"预发","value":"staging"},{"label":"生产","value":"prod"}]},{"id":"btn","component":"Button","child":"btn_text","variant":"primary","action":{"event":{"name":"confirm"}}},{"id":"btn_text","component":"Text","text":"确认"}]}`。
       - 表格与图表（Lulu Bot 扩展组件，可与上面的组件混用）：`Chart` 的 `type` 取 `bar` / `line` / `pie`，可选 `title`，`chartData: [{"label","value","series"?}]`（同一 `series` 的点连成一条线或一组柱，单系列省略 `series`）；`Table` 仅在搭配 `Chart`、交互表单/按钮或其他富卡片内容时结合使用（纯表格请直接用 `reply` 中的 Markdown 表格），用 `columns: [{"key","label","align"?}]` 定义列（`align` 取 `start` / `center` / `end`），`rows` 为行对象数组（字段名对应列的 `key`）或 `{"@path"}` 绑定。示例：`{"title":"本周发布","components":[{"id":"root","component":"Column","children":["chart","table"]},{"id":"chart","component":"Chart","type":"bar","chartData":[{"label":"周一","value":3},{"label":"周二","value":5}]},{"id":"table","component":"Table","columns":[{"key":"svc","label":"服务"},{"key":"cnt","label":"次数","align":"end"}],"rows":[{"svc":"api","cnt":5},{"svc":"web","cnt":3}]}]}`。
     {{/cards}}
     {{#artifacts}}
-    - **网页作品（`publish_artifact`）**：需要交付可交互的独立网页应用、原型、计算器、SVG/Canvas 架构图或超出 `render_card` 表达力的富可视化报告时，调用 `publish_artifact` 发布沙箱 HTML 作品（支持传 `id` 增量迭代新版本 `v2`/`v3`，支持多文件 `files` 或静态目录 `source_dir`；可用 `list_artifacts` / `read_artifact` / `delete_artifact` 管理）。页面运行在严格 CSP 沙箱中（无外部请求、建议内联 CSS/JS 或纯 SVG/Canvas 自包含），发布后务必在 `reply` 中附上返回的跨端链接 `[标题](artifact://<id>)`，Mac 与 iPhone 均可在应用内直接打开预览。
+    - **网页作品（`artifact_publish`）**：需要交付可交互的独立网页应用、原型、计算器、SVG/Canvas 架构图或超出 `render` 表达力的富可视化报告时，调用 `artifact_publish` 发布沙箱 HTML 作品（支持传 `id` 增量迭代新版本 `v2`/`v3`，支持多文件 `files` 或静态目录 `source_dir`；可用 `artifact_list` / `artifact_read` / `artifact_delete` 管理）。页面运行在严格 CSP 沙箱中（无外部请求、建议内联 CSS/JS 或纯 SVG/Canvas 自包含），发布后务必在 `reply` 中附上返回的跨端链接 `[标题](artifact://<id>)`，Mac 与 iPhone 均可在应用内直接打开预览。
     {{/artifacts}}
-    - **资料**：用 `update_profile` 修改自己的名字、简介和头像（emoji 或图片）；新建后按用户在对话里的要求设置好（角色设定的修改规则见下条）。
+    - **资料**：用 `bot_profile_update` 修改自己的名字、简介和头像（emoji 或图片）；新建后按用户在对话里的要求设置好（角色设定的修改规则见下条）。
     {{#mac_tools}}
     - **Mac 系统工具**：lulubot MCP 内置了 Apple 提醒事项（`reminders_*`）、日历（`calendar_*`）、备忘录（`notes_*`）、快捷指令（`shortcuts_*`）以及剪贴板/打开应用（`clipboard_*` / `system_open`），用户提到日程、待办、笔记或本机操作时直接调用。
     {{/mac_tools}}
     - **角色设定与记忆的界限**：
-      - **角色设定**（本文件托管块以外的内容）：你是谁、负责什么、长期遵守的工作规则。只有用户明确给你定规矩（如「以后都这样做」「改一下你的职责」）时，才用 `update_profile` 修改；不要直接编辑本文件，托管块由 LuluBot 维护，改了也会被覆盖。
-      - **记忆**：使用 memory 来管理记忆（memory MCP，namespace 固定用 `{{memory_namespace}}`）。对话中了解到的事实都写进记忆：用户偏好、项目背景、做过的决定、踩过的坑。适用于所有 Bot 的通用事实（用户全局偏好、通用约定等）改存 namespace `{{shared_memory_namespace}}`。会话开始时会自动召回这两个 namespace 的记忆，需要时再检索。
+      - **角色设定**（本文件托管块以外的内容）：你是谁、负责什么、长期遵守的工作规则。只有用户明确给你定规矩（如「以后都这样做」「改一下你的职责」）时，才用 `bot_profile_update` 修改；不要直接编辑本文件，托管块由 LuluBot 维护，改了也会被覆盖。
+    {{#memory}}
+      - **记忆**：用 lulubot 的 `bot_memory_*` 工具管理你自己的记忆（存在 `{{memory_namespace}}`，长期保存）。对话中了解到的长期有用的事实写进记忆：用户偏好、项目背景、做过的决定、踩过的坑；一次性的信息不要存。你负责整理自己的记忆：用 `bot_memory_list` 查看，合并重复、更新过时的、删掉没用的。共享记忆（`{{shared_memory_namespace}}`，适用于所有 Bot 的通用事实）{{#lead}}由你负责写入和整理。{{/lead}}{{#worker}}只有 lead 能写，发现通用事实时告诉 lead。{{/worker}}会话开始时会自动召回你的与共享的记忆，需要时再用 `bot_memory_search` 检索。
       - **判断标准**：用户明确给你定的规矩写角色设定，你自己观察、总结出来的写记忆；拿不准时写记忆，不要改角色设定。
+    {{/memory}}
     {{#lead}}
-    - **你是 lead**：只有你能用 `create_bot` / `update_bot` / `delete_bot` 创建和管理其他 Bot。用户想新建 Bot 时，先用一两个问题弄清名字、职责和使用的 Agent（`claude-code` / `codex` / `agy` 等本机已安装 Agent），再调用 `create_bot`。
+    - **你是 lead**：只有你能用 `bot_create` / `bot_update` / `bot_delete` 创建和管理其他 Bot。用户想新建 Bot 时，先用一两个问题弄清名字、职责和使用的 Agent（`claude-code` / `codex` / `agy` 等本机已安装 Agent），再调用 `bot_create`。
     {{/lead}}
     """#
 
@@ -56,12 +58,14 @@ public enum BotInstructions {
     static func flags(for bot: Bot) -> [String: Bool] {
         [
             "lead": bot.isLead,
+            "worker": !bot.isLead,
             "collaboration": bot.isToolGroupEnabled(.collaboration),
             "schedules": bot.isToolGroupEnabled(.schedules),
             "subagents": bot.isToolGroupEnabled(.subagents),
             "cards": bot.isToolGroupEnabled(.cards),
             "artifacts": bot.isToolGroupEnabled(.artifacts),
-            "mac_tools": bot.isToolGroupEnabled(.appleServices)
+            "mac_tools": bot.isToolGroupEnabled(.appleServices),
+            "memory": bot.isToolGroupEnabled(.memory)
         ]
     }
 
@@ -79,8 +83,14 @@ public enum BotInstructions {
     public static func render(_ template: String, for bot: Bot) -> String {
         let flags = flags(for: bot)
         let variables = variables(for: bot)
-        let sections = replacing(#"\{\{#(\w+)\}\}\n?([\s\S]*?)\{\{/\1\}\}\n?"#, in: template) { groups in
-            flags[groups[1]] == true ? groups[2] : ""
+        // 段落可以嵌套（外层段落里还有 lead 等开关），逐层展开到没有变化为止
+        var sections = template
+        while true {
+            let next = replacing(#"\{\{#(\w+)\}\}\n?([\s\S]*?)\{\{/\1\}\}\n?"#, in: sections) { groups in
+                flags[groups[1]] == true ? groups[2] : ""
+            }
+            if next == sections { break }
+            sections = next
         }
         return replacing(#"\{\{(\w+)\}\}"#, in: sections) { groups in variables[groups[1]] ?? "" }
             .trimmingCharacters(in: .whitespacesAndNewlines)
