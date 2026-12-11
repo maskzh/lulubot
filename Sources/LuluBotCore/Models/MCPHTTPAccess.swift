@@ -6,7 +6,7 @@ public struct MCPHTTPAccess: Sendable, Equatable {
     public static let defaultPort = 7789
     /// 请求路径前缀，后接 Bot id
     public static let pathPrefix = "/mcp/"
-    /// 访问令牌文件名（存于数据目录，仅当前用户可读）
+    /// 访问令牌文件名（存于数据目录的 run/，仅当前用户可读）
     static let tokenFileName = "mcp-token"
     /// 令牌的随机字节数
     static let tokenByteCount = 32
@@ -26,7 +26,7 @@ public struct MCPHTTPAccess: Sendable, Equatable {
     /// 请求头里的鉴权值：本机端口任何进程都能访问，靠令牌挡住非 Lulu Bot 写入的调用方
     public var authorization: String { "Bearer \(token)" }
 
-    /// 读取数据目录里的访问令牌，没有时生成（跨 server 重启保持不变，已写入工作区的配置才一直有效）
+    /// 读取运行时目录里的访问令牌，没有时生成（跨 server 重启保持不变，已写入工作区的配置才一直有效）
     public static func loadOrCreateToken(in root: URL, fileManager: FileManager = .default) throws -> String {
         let url = root.appendingPathComponent(tokenFileName)
         if let existing = try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {

@@ -20,7 +20,7 @@ extension EngineServer {
     func startMCPListener() {
         guard let mcpPort else { return }
         do {
-            let token = try MCPHTTPAccess.loadOrCreateToken(in: engine.store.rootURL)
+            let token = try MCPHTTPAccess.loadOrCreateToken(in: engine.store.runDirURL)
             let listener = try MCPHTTPHandler.bind(port: mcpPort, token: token) { [weak self] botId, body in
                 await self?.respondMCP(botId: botId, body: body)
             }

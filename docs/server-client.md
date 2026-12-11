@@ -100,7 +100,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 
 ### 4.1 传输
 
-- **本机**：unix domain socket `~/.lulubot/server.sock`（权限 `0600`）。
+- **本机**：unix domain socket `~/.lulubot/run/server.sock`（权限 `0600`）。
 - **远程**：WebSocket（`ws://<host>:<port>/v1`，默认关闭，`lulubot-server --listen` 显式开启），建议放在 Tailscale 等私网后；TLS 由反向代理负责，不在 server 内实现。
 - 两种传输承载**完全相同**的消息；SwiftNIO 实现，不使用 Network.framework。
 - 帧格式：unix socket 上为换行分隔的 JSON（NDJSON），WebSocket 上一帧一条 JSON。

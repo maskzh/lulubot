@@ -12,6 +12,14 @@ public final class BotStore: @unchecked Sendable {
     public static let homeEnvName = "LULUBOT_HOME"
 
     public let rootURL: URL
+    /// 运行状态 JSON（Bot、任务、定时任务、群聊等）所在目录
+    public let stateDirURL: URL
+    /// 记忆库与 ai-memory 独立 HOME 所在目录
+    public let memoryDirURL: URL
+    /// 运行时文件（socket、进程锁、MCP 令牌）所在目录
+    public let runDirURL: URL
+    /// 日志目录
+    public let logsDirURL: URL
     public let botsFileURL: URL
     public let agentsFileURL: URL
     /// lulubot-mcp 与 App 并发读改写时使用的文件锁
@@ -57,24 +65,29 @@ public final class BotStore: @unchecked Sendable {
             ?? envRoot
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent(Self.defaultRootFolderName, isDirectory: true)
         self.rootURL = resolvedRoot
-        self.botsFileURL = resolvedRoot.appendingPathComponent("bots.json")
-        self.agentsFileURL = resolvedRoot.appendingPathComponent("agents.json")
-        self.lockFileURL = resolvedRoot.appendingPathComponent(".lock")
-        self.memoryDatabaseURL = resolvedRoot.appendingPathComponent("memory.db")
-        self.memoryHomeURL = resolvedRoot.appendingPathComponent("memory-home", isDirectory: true)
+        let stateDir = resolvedRoot.appendingPathComponent("state", isDirectory: true)
+        self.stateDirURL = stateDir
+        self.memoryDirURL = resolvedRoot.appendingPathComponent("memory", isDirectory: true)
+        self.runDirURL = resolvedRoot.appendingPathComponent("run", isDirectory: true)
+        self.logsDirURL = resolvedRoot.appendingPathComponent("logs", isDirectory: true)
+        self.botsFileURL = stateDir.appendingPathComponent("bots.json")
+        self.agentsFileURL = stateDir.appendingPathComponent("agents.json")
+        self.lockFileURL = runDirURL.appendingPathComponent("store.lock")
+        self.memoryDatabaseURL = memoryDirURL.appendingPathComponent("memory.db")
+        self.memoryHomeURL = memoryDirURL.appendingPathComponent("home", isDirectory: true)
         self.avatarsDirURL = resolvedRoot.appendingPathComponent("avatars", isDirectory: true)
-        self.tasksFileURL = resolvedRoot.appendingPathComponent("tasks.json")
-        self.surfacesFileURL = resolvedRoot.appendingPathComponent("surfaces.json")
-        self.schedulesFileURL = resolvedRoot.appendingPathComponent("schedules.json")
-        self.featureSettingsFileURL = resolvedRoot.appendingPathComponent("features.json")
+        self.tasksFileURL = stateDir.appendingPathComponent("tasks.json")
+        self.surfacesFileURL = stateDir.appendingPathComponent("surfaces.json")
+        self.schedulesFileURL = stateDir.appendingPathComponent("schedules.json")
+        self.featureSettingsFileURL = stateDir.appendingPathComponent("features.json")
         self.sharedDirURL = resolvedRoot.appendingPathComponent("shared", isDirectory: true)
         self.sharedMCPsFileURL = sharedDirURL.appendingPathComponent("mcps.json")
         self.sharedSkillsDirURL = sharedDirURL.appendingPathComponent("skills", isDirectory: true)
         self.botsDataDirURL = resolvedRoot.appendingPathComponent("bots", isDirectory: true)
-        self.groupsFileURL = resolvedRoot.appendingPathComponent("groups.json")
-        self.railOrderFileURL = resolvedRoot.appendingPathComponent("rail-order.json")
-        self.readCursorsFileURL = resolvedRoot.appendingPathComponent("read-cursors.json")
-        self.agentSessionsFileURL = resolvedRoot.appendingPathComponent("agent-sessions.json")
+        self.groupsFileURL = stateDir.appendingPathComponent("groups.json")
+        self.railOrderFileURL = stateDir.appendingPathComponent("rail-order.json")
+        self.readCursorsFileURL = stateDir.appendingPathComponent("read-cursors.json")
+        self.agentSessionsFileURL = stateDir.appendingPathComponent("agent-sessions.json")
         self.groupsDataDirURL = resolvedRoot.appendingPathComponent("groups", isDirectory: true)
 
         self.encoder = JSONEncoder()
@@ -103,7 +116,7 @@ public final class BotStore: @unchecked Sendable {
 
     /// 在跨进程排他锁内执行读改写，避免 App 与 lulubot-mcp 互相覆盖
     private func withLock<T>(_ body: () throws -> T) throws -> T {
-        try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: runDirURL, withIntermediateDirectories: true)
         let fd = open(lockFileURL.path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { return try body() }
         defer { close(fd) }
@@ -119,7 +132,7 @@ public final class BotStore: @unchecked Sendable {
 
     /// 确保基础目录结构与默认共享能力已初始化
     public func bootstrap() throws {
-        for dir in [rootURL, sharedDirURL, sharedSkillsDirURL, botsDataDirURL] {
+        for dir in [rootURL, stateDirURL, runDirURL, logsDirURL, sharedDirURL, sharedSkillsDirURL, botsDataDirURL] {
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
 
@@ -156,6 +169,7 @@ public final class BotStore: @unchecked Sendable {
         try withLock {
             var bots = loadBots()
             if let idx = bots.firstIndex(where: { $0.id == bot.id }) {
+                if bots[idx].avatar != bot.avatar { removeAvatarFile(bots[idx].avatar) }
                 bots[idx] = bot
             } else {
                 bots.append(bot)
@@ -166,7 +180,9 @@ public final class BotStore: @unchecked Sendable {
 
     public func deleteBot(id: String) throws {
         try withLock {
-            try writeJSON(loadBots().filter { $0.id != id }, to: botsFileURL)
+            let bots = loadBots()
+            bots.first { $0.id == id }.map { removeAvatarFile($0.avatar) }
+            try writeJSON(bots.filter { $0.id != id }, to: botsFileURL)
             let remainingSurfaces = loadSurfaces().filter { $0.botId != id }
             if fileManager.fileExists(atPath: surfacesFileURL.path) {
                 try writeJSON(remainingSurfaces, to: surfacesFileURL)
@@ -179,6 +195,14 @@ public final class BotStore: @unchecked Sendable {
                 try writeReadCursorsUnlocked(cursors)
             }
         }
+    }
+
+    /// 删除不再使用的头像图片：只删头像目录里的文件，emoji 与目录外的路径不动
+    private func removeAvatarFile(_ avatar: String?) {
+        guard let avatar else { return }
+        let url = URL(fileURLWithPath: avatar).standardizedFileURL
+        guard url.deletingLastPathComponent().path == avatarsDirURL.standardizedFileURL.path else { return }
+        try? fileManager.removeItem(at: url)
     }
 
     /// 按给定顺序重排 Bot：未列出的 Bot 按原顺序留在末尾

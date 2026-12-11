@@ -1180,7 +1180,8 @@ struct AgentIntegrationTests {
           {"id":"old","botId":"b","botName":"B","prompt":"旧","inboxDirPath":"","createdAt":"2026-11-29T04:00:00Z","status":"completed"}
         ]
         """
-        try json.write(to: root.appendingPathComponent("tasks.json"), atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: store.stateDirURL, withIntermediateDirectories: true)
+        try json.write(to: store.tasksFileURL, atomically: true, encoding: .utf8)
 
         let tasks = store.loadTasks()
         // 缺字段与非对象的损坏记录都只跳过自己
