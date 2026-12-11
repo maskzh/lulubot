@@ -193,6 +193,8 @@ private struct ChatComposerContainer: View {
     let onPickPhotos: () -> Void
     let onPickFiles: () -> Void
 
+    @State private var voice = ChatVoiceInput()
+
     var body: some View {
         // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
         HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
@@ -203,7 +205,11 @@ private struct ChatComposerContainer: View {
                     drafts: session.drafts,
                     conversationId: target.id,
                     placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
-                    focusBridge: focusBridge
+                    focusBridge: focusBridge,
+                    isTranscribing: session.transcribingConversationIds.contains(target.id),
+                    onVoiceHold: { [session, voice, conversationId = target.id] event in
+                        voice.handle(event, session: session, conversationId: conversationId)
+                    }
                 )
                 ChatComposerActionButton(session: session, target: target)
                     .frame(height: DS.Control.capsuleHeight)
@@ -211,6 +217,11 @@ private struct ChatComposerContainer: View {
             }
             .frame(minHeight: DS.Control.capsuleHeight)
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
+        }
+        // 录音浮层悬在输入区上方，不参与布局；画在玻璃容器之外
+        .overlay(alignment: .top) {
+            ChatVoiceRecordingHUD(voice: voice)
+                .alignmentGuide(.top) { $0[.bottom] + DS.Spacing.md }
         }
     }
 
@@ -237,6 +248,8 @@ private struct ChatComposerInputHost: View {
     let conversationId: String
     let placeholder: String
     let focusBridge: ChatComposerFocusBridge
+    let isTranscribing: Bool
+    let onVoiceHold: (VoiceHoldEvent) -> Void
 
     @State private var textHeight: CGFloat = ChatComposerTextView.preferredMinTotalHeight
     @State private var presentedTokenDetail: InlineToken?
@@ -255,8 +268,14 @@ private struct ChatComposerInputHost: View {
                 drafts.syncFromEditor(segments, for: conversationId)
             },
             onTapToken: handleTokenTap,
-            onPasteImage: handlePasteImage
+            onPasteImage: handlePasteImage,
+            isTranscribing: isTranscribing,
+            onVoiceHold: onVoiceHold
         )
+        .opacity(isTranscribing ? 0 : 1)
+        .overlay {
+            if isTranscribing { ChatVoiceTranscribingLabel() }
+        }
         .frame(maxWidth: .infinity)
         .frame(height: displayedTextHeight)
         .textDetailPopover(token: $presentedTokenDetail)

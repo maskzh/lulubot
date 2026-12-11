@@ -371,6 +371,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/LuluBotiOS-Info.plist";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "长按输入框说话时录音，转成文字填进输入框";
 				INFOPLIST_KEY_CFBundleDisplayName = "Lulu Bot";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你电脑上的 Lulu Bot 后台服务（lulubot-server）";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -402,6 +403,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/LuluBotiOS-Info.plist";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "长按输入框说话时录音，转成文字填进输入框";
 				INFOPLIST_KEY_CFBundleDisplayName = "Lulu Bot";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你电脑上的 Lulu Bot 后台服务（lulubot-server）";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

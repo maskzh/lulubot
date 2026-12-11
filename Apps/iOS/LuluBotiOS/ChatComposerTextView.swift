@@ -18,6 +18,10 @@ struct ChatComposerTextView: UIViewRepresentable {
     /// 点按胶囊：回传胶囊与它在输入框可见区域内的矩形（供弹窗锚定胶囊）
     let onTapToken: (InlineToken, CGRect) -> Void
     let onPasteImage: (UIImage) -> Bool
+    /// 正在识别语音：期间不可编辑、不响应长按
+    var isTranscribing = false
+    /// 键盘收起时长按输入框说话的手势事件
+    var onVoiceHold: ((VoiceHoldEvent) -> Void)?
 
     /// 高度回传防抖阈值（pt），避免微小浮点波动引发多余重排
     private static let heightChangeTolerance: CGFloat = 0.5
@@ -134,6 +138,7 @@ struct ChatComposerTextView: UIViewRepresentable {
         context.coordinator.lastDismissRevision = focusBridge.dismissRevision
         context.coordinator.lastDynamicTypeSize = dynamicTypeSize
         context.coordinator.applyDraft(draft)
+        textView.syncVoiceHoldAvailability()
         return textView
     }
 
@@ -146,6 +151,11 @@ struct ChatComposerTextView: UIViewRepresentable {
 
     func updateUIView(_ textView: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
+        if textView.isEditable == isTranscribing {
+            textView.isEditable = !isTranscribing
+            if isTranscribing, textView.isFirstResponder { textView.resignFirstResponder() }
+            textView.syncVoiceHoldAvailability()
+        }
         let bodyFont = Self.preferredBodyFont(for: textView.traitCollection)
         textView.updatePlaceholder(text: placeholder, font: bodyFont)
 
@@ -360,6 +370,14 @@ final class ComposerUITextView: UITextView, UIGestureRecognizerDelegate {
         return recognizer
     }()
 
+    /// 长按说话：只在键盘收起时启用，编辑态保留系统原生的选字、放大镜与粘贴
+    lazy var voiceHoldRecognizer: UILongPressGestureRecognizer = {
+        let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleVoiceHold(_:)))
+        recognizer.minimumPressDuration = VoiceHold.pressDuration
+        recognizer.delegate = self
+        return recognizer
+    }()
+
     private var lastMeasuredWidth: CGFloat = 0
     private var placeholderText: String = ""
     private var placeholderFont: UIFont = UIFont.preferredFont(forTextStyle: .body)
@@ -368,6 +386,7 @@ final class ComposerUITextView: UITextView, UIGestureRecognizerDelegate {
         super.init(frame: frame, textContainer: textContainer)
         addSubview(placeholderLabel)
         addGestureRecognizer(tokenTapRecognizer)
+        addGestureRecognizer(voiceHoldRecognizer)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.coordinator?.refreshAppearance()
         }
@@ -423,6 +442,22 @@ final class ComposerUITextView: UITextView, UIGestureRecognizerDelegate {
         super.unmarkText()
         syncPlaceholderVisibility()
         coordinator?.recalculateHeight()
+    }
+
+    // MARK: - 长按说话
+
+    @discardableResult
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        syncVoiceHoldAvailability()
+        return became
+    }
+
+    @discardableResult
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        syncVoiceHoldAvailability()
+        return resigned
     }
 
     // MARK: - 点击内联微胶囊预览（TextKit 2 安全 UITextInput 坐标查询）
