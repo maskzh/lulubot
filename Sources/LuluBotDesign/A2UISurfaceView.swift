@@ -182,7 +182,6 @@ struct A2UISurfaceView: View {
             }
         }
         .frame(maxWidth: fitContentWidth ? nil : .infinity, alignment: .leading)
-        .tint(BrandTheme.accent)
         .onAppear { controller.onAction = onAction }
         .onChange(of: surface) { _, next in
             controller.onAction = onAction

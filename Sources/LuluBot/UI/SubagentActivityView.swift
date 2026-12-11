@@ -2,11 +2,12 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-// MARK: - 思考加载指示器（流光状态文字 + 可选真实进度 + 耗时 + 下属子 Agent 面板）
+// MARK: - 思考加载指示器（流光状态文字 + 可选真实进度 + 耗时）
 
 /// 极简无框思考态：一行流光短文案 + 淡色耗时（固定 24pt 高度，零抖动）
 /// - 文案来源优先级：OSC 7501 说明 → agy hook 活动 → herdr 前台子命令 → 「思考中」
 /// - OSC 7501 授权 / 提问与 blocking A2UI 卡片都由覆盖输入框的玻璃浮层承载，这里只显示「等待你确认」
+/// - 子 Agent 面板由对话尾部的独立 `.tailSubagents` 行承载，这里不再内嵌，否则会重复渲染两份
 struct AssistantThinkingView: View {
     @Bindable var state: AppState
     let bot: Bot
@@ -16,14 +17,10 @@ struct AssistantThinkingView: View {
         let status = state.status(of: bot)
         let isWaitingForUser = state.mirror.isWaitingForUser(bot)
         let label = status.thinkingLabel(agentName: state.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
-        VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(bot.name) \(label)")
-
-            SubagentPanel(state: state, bot: bot)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(bot.name) \(label)")
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

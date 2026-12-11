@@ -3,11 +3,20 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
+/// 输入框实际宽度（由 ChatShell 布局时回写）：
+/// NSHostingView 的 intrinsicContentSize 不带宽度约束，多行文字会按单行算高，窗口较窄时卡片底部被裁
+@MainActor
+@Observable
+final class ComposerWidth {
+    var value: CGFloat = 0
+}
+
 /// 对话区底部（挂在 NSSplitViewItem 的底部附属视图里）：输入框；授权 / 提问时以浮动面板覆盖，等待作答的卡片盖在输入框上
 struct ChatComposerPane: View {
     @Bindable var state: AppState
     let context: ChatWindowContext
     let actions: ChatWindowActions
+    let width: ComposerWidth
 
     var body: some View {
         let _ = state.featureSettings.language
@@ -43,6 +52,8 @@ struct ChatComposerPane: View {
             .animation(DS.Motion.standard, value: pendingBot?.id)
             .animation(DS.Motion.standard, value: blockingSurfaces.map(\.id))
             .environment(\.chatFontSize, state.featureSettings.chatFontSize)
+            // 按实际宽度定宽，intrinsic 高度才按真实换行计算
+            .frame(width: width.value > 0 ? width.value : nil)
         }
     }
 }
