@@ -541,11 +541,9 @@ public final class BotConversationModel {
                 let blocks = MarkdownCache.parseAndStyle(markdown, codePointSize: codePointSize)
                 let inlineURLs = ImagePixelSize.localImageURLs(in: blocks)
                 let inlineSet = Set(inlineURLs.map(\.standardizedFileURL))
-                let linkedFileURLs = MarkdownDocument.linkedLocalFileURLs(in: blocks)
                 let attachments = MediaReferenceExtractor.extract(
                     from: markdown,
                     excludingURLs: inlineSet,
-                    excludingLinkedFileURLs: linkedFileURLs,
                     fileExists: fileExists,
                     homeDirectory: RemoteFiles.serverHomeDirectory
                 )

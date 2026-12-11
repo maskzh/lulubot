@@ -71,13 +71,11 @@ public enum MediaReferenceExtractor {
     public static func extract(
         from markdown: String,
         excludingURLs: Set<URL> = [],
-        excludingLinkedFileURLs: Set<URL> = [],
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
         homeDirectory: String? = nil
     ) -> [MediaReference] {
         var results: [MediaReference] = []
         var seen = Set(excludingURLs.map { $0.standardizedFileURL.absoluteString })
-        let linkedFileSet = Set(excludingLinkedFileURLs.map { $0.standardizedFileURL.absoluteString })
 
         func appendLocal(path rawPath: String, preferredTitle: String?) {
             // 远程客户端按 server 的主目录展开 ~，本机按自己的
@@ -96,8 +94,6 @@ public enum MediaReferenceExtractor {
 
             let url = URL(fileURLWithPath: cleaned).standardizedFileURL
             let kind = MediaFileClassifier.kind(forPath: cleaned)
-            // 正文已渲染为可点击链接的普通文件不再重复生成底部卡片；媒体文件仍保留预览块
-            if kind == .file, linkedFileSet.contains(url.absoluteString) { return }
             guard seen.insert(url.absoluteString).inserted else { return }
             let title = (preferredTitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
                 ?? url.lastPathComponent

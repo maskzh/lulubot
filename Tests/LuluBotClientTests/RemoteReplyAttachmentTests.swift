@@ -44,4 +44,28 @@ struct RemoteReplyAttachmentTests {
         }
         #expect(attachments().map(\.url.path) == [path])
     }
+
+    @Test("正文里已能点开的普通文件（PDF）照样在底部出文件卡片，Mac 与 iOS 一致")
+    func linkedPlainFileStillGetsCard() async throws {
+        let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("谱-\(UUID().uuidString).pdf")
+        try Data("x".utf8).write(to: pdf)
+        defer { try? FileManager.default.removeItem(at: pdf) }
+        var task = DispatchTask(id: "r3", botId: "a", botName: "A", prompt: "问题", groupId: nil, inboxDirPath: "/tmp/r3", createdAt: Date(timeIntervalSince1970: 1))
+        task.status = .completed
+        task.reply = TaskReply(text: "已下载到本机：\n\n`\(pdf.path)`", createdAt: Date(timeIntervalSince1970: 2))
+        let model = BotConversationModel(botId: "a", fileExists: { FileManager.default.fileExists(atPath: $0) })
+        model.update(tasks: [task])
+
+        let attachments: () -> [MediaReference] = {
+            model.displayRows.flatMap { row -> [MediaReference] in
+                if case .replyAttachments(_, let items, _, _) = row.kind { items } else { [] }
+            }
+        }
+        let deadline = ContinuousClock.now + Self.waitLimit
+        while attachments().isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: Self.pollInterval)
+        }
+        #expect(attachments().map(\.url.path) == [pdf.standardizedFileURL.path])
+        #expect(attachments().first?.kind == .file)
+    }
 }
