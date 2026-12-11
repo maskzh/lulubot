@@ -447,7 +447,12 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             view = AnyView(rowView(snap))
         case .tailThinking:
             guard let bot = state.target(for: conversationId)?.bot, let startedAt = model.pendingStartDate else { return nil }
-            view = AnyView(AssistantThinkingView(state: state, bot: bot, startedAt: startedAt).padding(.bottom, DS.Spacing.section))
+            // 有子 Agent 面板时收紧间距，由下方独立的 .tailSubagents 行承接（与 iOS 一致）
+            let hasSubagents = !state.subagents(for: bot).isEmpty
+            view = AnyView(
+                AssistantThinkingView(state: state, bot: bot, startedAt: startedAt)
+                    .padding(.bottom, hasSubagents ? DS.Spacing.md : DS.Spacing.section)
+            )
         case .tailSubagents:
             guard let bot = state.target(for: conversationId)?.bot else { return nil }
             view = AnyView(SubagentPanel(state: state, bot: bot).padding(.bottom, DS.Spacing.section))
