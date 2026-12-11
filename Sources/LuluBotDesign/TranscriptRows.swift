@@ -67,8 +67,10 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         case replyHeader(replyId: String, taskId: String, quote: String?, steps: [TaskStep], startedAt: Date, finishedAt: Date)
         /// 群聊成员的发言：头像 + 名字 + 整条气泡（不拆块、不显示过程）
         case groupReply(replyId: String, senderBotId: String, blocks: [MarkdownBlock], fallbackText: String, attachments: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
+        /// 回复正文的一段 Markdown 原文，由各端原生 Markdown 视图整段排版
+        case replyMarkdown(replyId: String, markdown: String)
+        /// 回复里独占一段的图片（沿用内联图片视图，保持加载前后行高一致）
         case replyBlock(replyId: String, block: MarkdownBlock, imagePixelSizes: [String: CGSize])
-        case replyFallbackText(replyId: String, text: String)
         case replyAttachments(replyId: String, items: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
         /// Bot 回复中发布的 Artifact 作品卡片（isIndented 用于群聊气泡对齐）
         case replyArtifacts(replyId: String, items: [ArtifactLink], isIndented: Bool)
@@ -84,8 +86,8 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
             case .proactiveHeader(let id, _),
                  .replyHeader(let id, _, _, _, _, _),
                  .groupReply(let id, _, _, _, _, _, _),
+                 .replyMarkdown(let id, _),
                  .replyBlock(let id, _, _),
-                 .replyFallbackText(let id, _),
                  .replyAttachments(let id, _, _, _),
                  .replyArtifacts(let id, _, _),
                  .replyActions(let id, _, _, _, _):
@@ -292,27 +294,18 @@ public enum TranscriptRowBuilder {
                         ))
                     }
 
-                    if !item.markdownBlocks.isEmpty {
-                        let lastBlockIdx = item.markdownBlocks.count - 1
-                        for (idx, block) in item.markdownBlocks.enumerated() {
-                            let isLastBlock = idx == lastBlockIdx
-                            let pad: CGFloat = isLastBlock
-                                ? ((hasAttachments || hasArtifacts || showsActions) ? DS.Spacing.md : entryBottom)
-                                : MarkdownView.blockSpacing
-                            rows.append(TranscriptDisplayRow(
-                                id: "\(item.id)-b\(idx)",
-                                kind: .replyBlock(replyId: item.id, block: block, imagePixelSizes: item.imagePixelSizes),
-                                bottomPadding: pad
-                            ))
+                    // 正文按分段出行：首行 ID 固定为 -b0，预编译前的整段占位与回填后原地更新，不整批换行（换行会让钉底的滚动位置停在空白处）
+                    let segments = replySegments(text: reply.text, blocks: item.markdownBlocks)
+                    let lastSegmentIdx = segments.count - 1
+                    for (idx, segment) in segments.enumerated() {
+                        let pad: CGFloat = idx == lastSegmentIdx
+                            ? ((hasAttachments || hasArtifacts || showsActions) ? DS.Spacing.md : entryBottom)
+                            : MarkdownView.blockSpacing
+                        let kind: TranscriptDisplayRow.Kind = switch segment {
+                        case .markdown(let markdown): .replyMarkdown(replyId: item.id, markdown: markdown)
+                        case .image(let alt, let url): .replyBlock(replyId: item.id, block: .image(alt: alt, url: url), imagePixelSizes: item.imagePixelSizes)
                         }
-                    } else if !reply.text.isEmpty {
-                        let pad: CGFloat = (hasAttachments || hasArtifacts || showsActions) ? DS.Spacing.md : entryBottom
-                        // 与预编译后的第一块同 ID：回填时原地更新，不整批换行（换行会让钉底的滚动位置停在空白处）
-                        rows.append(TranscriptDisplayRow(
-                            id: "\(item.id)-b0",
-                            kind: .replyFallbackText(replyId: item.id, text: reply.text),
-                            bottomPadding: pad
-                        ))
+                        rows.append(TranscriptDisplayRow(id: "\(item.id)-b\(idx)", kind: kind, bottomPadding: pad))
                     }
 
                     if hasAttachments {
@@ -399,6 +392,15 @@ public enum TranscriptRowBuilder {
     }
 }
 
+extension TranscriptRowBuilder {
+    /// 回复正文分段：顶层没有独占一段的图片时整段原文一行（不再解析）；有图片时按原文切开（少见，按需解析）
+    static func replySegments(text: String, blocks: [MarkdownBlock]) -> [MarkdownSegment] {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let hasStandaloneImage = blocks.contains { if case .image = $0 { true } else { false } }
+        return hasStandaloneImage ? MarkdownDocument.segments(text) : [.markdown(text)]
+    }
+}
+
 /// 主动推送消息的左侧品牌色竖条（Callout 风格，跨扁平多行无缝衔接并在首尾形成圆角端帽）
 public struct ProactiveCalloutModifier: ViewModifier {
     let position: TranscriptDisplayRow.ProactiveBarPosition?
@@ -465,8 +467,6 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
     let row: TranscriptDisplayRow
     let senderBot: Bot?
     let chatFontSize: ChatFontSize
-    let isProcessExpanded: Bool
-    let onToggleProcess: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
     let onJumpToTarget: (TranscriptJumpTarget) -> Void
     let platformRow: () -> PlatformRow
@@ -475,8 +475,6 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
         row: TranscriptDisplayRow,
         senderBot: Bot?,
         chatFontSize: ChatFontSize,
-        isProcessExpanded: Bool,
-        onToggleProcess: @escaping (String) -> Void,
         onRetryTask: @escaping (DispatchTask) -> Void,
         onJumpToTarget: @escaping (TranscriptJumpTarget) -> Void,
         @ViewBuilder platformRow: @escaping () -> PlatformRow
@@ -484,8 +482,6 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
         self.row = row
         self.senderBot = senderBot
         self.chatFontSize = chatFontSize
-        self.isProcessExpanded = isProcessExpanded
-        self.onToggleProcess = onToggleProcess
         self.onRetryTask = onRetryTask
         self.onJumpToTarget = onJumpToTarget
         self.platformRow = platformRow
@@ -509,7 +505,7 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
         case .proactiveHeader(_, let label):
             ProactiveMessageHeader(label: label)
 
-        case .replyHeader(let replyId, let taskId, let quote, let steps, let startedAt, let finishedAt):
+        case .replyHeader(_, let taskId, let quote, let steps, let startedAt, let finishedAt):
             VStack(alignment: .leading, spacing: 0) {
                 if let quote {
                     ReplyQuoteLabel(quote: quote) {
@@ -520,9 +516,7 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
                     TaskProcessDisclosure(
                         steps: steps,
                         startedAt: startedAt,
-                        finishedAt: finishedAt,
-                        isExpanded: isProcessExpanded,
-                        onToggle: { onToggleProcess(replyId) }
+                        finishedAt: finishedAt
                     )
                 }
             }
@@ -530,14 +524,6 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
         case .replyBlock(_, let block, let imagePixelSizes):
             MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
                 .equatable()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .chatTextSelection()
-
-        case .replyFallbackText(_, let text):
-            Text(text)
-                .font(.system(size: chatFontSize.bodyPointSize))
-                .lineSpacing(DS.Typography.lineSpacing)
-                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .chatTextSelection()
 
@@ -555,7 +541,8 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
                 TaskStatusFooter(task: task) { onRetryTask(task) }
             }
 
-        case .userMessage, .groupReply, .replyAttachments, .replyActions, .a2uiSurface:
+        // 回复正文由各端列表的原生单元格绘制，不经过这里
+        case .replyMarkdown, .userMessage, .groupReply, .replyAttachments, .replyActions, .a2uiSurface:
             platformRow()
         }
     }

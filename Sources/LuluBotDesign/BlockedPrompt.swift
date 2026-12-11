@@ -111,6 +111,7 @@ public struct BlockedPromptCard: View {
         self.terminalAction = terminalAction
     }
 
+    @Environment(\.chatFontSize) private var chatFontSize
     @State private var answer = ""
     @State private var isShowingTerminal = false
     @State private var terminalTail = ""
@@ -134,8 +135,7 @@ public struct BlockedPromptCard: View {
 
             if let message {
                 ScrollView {
-                    MarkdownView(message)
-                        .textSelection(.enabled)
+                    NativeMarkdownText(message, chatFontSize: chatFontSize)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollBounceBehavior(.basedOnSize)

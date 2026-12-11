@@ -829,32 +829,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeStandaloneBotPanel(for botId: String) -> FloatingPanel {
+        let actions = ChatWindowActions(
+            onDismiss: { [weak self] in self?.botPanels[botId]?.orderOut(nil) },
+            onFocusInMainWindow: { [weak self] target in
+                self?.appState.focusConversation(for: target.id)
+                self?.presentChatPanel(captureContext: false, activateKeyboard: true)
+            },
+            onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
+            onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
+            onRegionScreenshot: { [weak self] in
+                guard let self else { return }
+                self.appState.captureRegionScreenshot(
+                    for: botId,
+                    hidePanel: { [weak self] in self?.botPanels[botId]?.orderOut(nil) },
+                    showPanel: { [weak self] in
+                        self?.botPanels[botId]?.orderFrontRegardless()
+                        self?.appState.bumpFocus(for: botId)
+                        NSApp.activate()
+                        self?.botPanels[botId]?.makeKey()
+                    }
+                )
+            },
+            onTogglePin: { [weak self] in self?.toggleStandalonePin(for: botId) }
+        )
         let panel = FloatingPanel(
-            rootView: BotStandaloneView(
-                botId: botId,
-                state: appState,
-                onDismiss: { [weak self] in self?.botPanels[botId]?.orderOut(nil) },
-                onFocusInMainWindow: { [weak self] target in
-                    self?.appState.focusConversation(for: target.id)
-                    self?.presentChatPanel(captureContext: false, activateKeyboard: true)
-                },
-                onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
-                onTogglePin: { [weak self] in self?.toggleStandalonePin(for: botId) },
-                onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
-                onRegionScreenshot: { [weak self] in
-                    guard let self else { return }
-                    self.appState.captureRegionScreenshot(
-                        for: botId,
-                        hidePanel: { [weak self] in self?.botPanels[botId]?.orderOut(nil) },
-                        showPanel: { [weak self] in
-                            self?.botPanels[botId]?.orderFrontRegardless()
-                            self?.appState.bumpFocus(for: botId)
-                            NSApp.activate()
-                            self?.botPanels[botId]?.makeKey()
-                        }
-                    )
-                }
-            ),
+            contentViewController: ChatShell.standaloneController(state: appState, conversationId: botId, actions: actions),
             toolbarIdentifier: "LuluBotStandalone-\(botId)",
             frameAutosaveName: Self.standaloneAutosaveName(for: botId),
             initialSize: FloatingPanel.standaloneDefaultSize,
@@ -902,28 +901,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeChatPanel() -> FloatingPanel {
+        let actions = ChatWindowActions(
+            onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
+            onOpenWindow: { [weak self] target in self?.openWindow(for: target.id) },
+            onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
+            onOpenSettings: { [weak self] in self?.showSettings() },
+            onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
+            onRegionScreenshot: { [weak self] in
+                guard let self else { return }
+                let botId = self.appState.selectedTarget?.id
+                self.appState.captureRegionScreenshot(
+                    for: botId,
+                    hidePanel: { [weak self] in self?.chatPanel?.orderOut(nil) },
+                    showPanel: { [weak self] in
+                        self?.chatPanel?.orderFrontCentered()
+                        self?.appState.bumpFocus(for: botId)
+                        self?.chatPanel?.makeKey()
+                    }
+                )
+            }
+        )
         let panel = FloatingPanel(
-            rootView: QuickEntryView(
-                state: appState,
-                onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
-                onOpenWindow: { [weak self] target in self?.openWindow(for: target.id) },
-                onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
-                onOpenSettings: { [weak self] in self?.showSettings() },
-                onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
-                onRegionScreenshot: { [weak self] in
-                    guard let self else { return }
-                    let botId = self.appState.selectedTarget?.id
-                    self.appState.captureRegionScreenshot(
-                        for: botId,
-                        hidePanel: { [weak self] in self?.chatPanel?.orderOut(nil) },
-                        showPanel: { [weak self] in
-                            self?.chatPanel?.orderFrontCentered()
-                            self?.appState.bumpFocus(for: botId)
-                            self?.chatPanel?.makeKey()
-                        }
-                    )
-                }
-            ),
+            contentViewController: ChatShell.mainController(state: appState, actions: actions),
             frameAutosaveName: Self.mainPanelAutosaveName,
             allowsFullScreenSpace: false
         )

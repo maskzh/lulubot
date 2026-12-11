@@ -1,0 +1,588 @@
+import AppKit
+import LuluBotClient
+import LuluBotCore
+import LuluBotDesign
+import Observation
+import SwiftUI
+
+/// Mac 原生对话流（与 iOS `ChatTranscriptCollectionController` 同构）：
+/// - `NSTableView` 只为可见行建单元格并复用；回复正文用原生 `TranscriptMarkdownView`，其余行托管 `LuluBotDesign` 共享行视图
+/// - 行高按宽度测量并缓存，托管行内容自己变高（图片加载、卡片状态）时上报并只刷新该行
+/// - 尾部思考态 / 子 Agent / 群聊输入中、「加载更早」与空状态都是条件行，空闲时不占位
+/// - 滚动交给 `TranscriptScrollDriver`（共用 `TranscriptScrollEngine`）
+@MainActor
+final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    enum ListItem: Hashable {
+        case loadEarlier
+        case row(String)
+        case tailThinking
+        case tailSubagents
+        case tailGroupTyping
+        case empty
+    }
+
+    /// 单个展示行的渲染快照（仅载荷变化时重配对应单元格并重测行高）
+    private struct RowSnapshot: Equatable {
+        let row: TranscriptDisplayRow
+        let isFirst: Bool
+        let senderBot: Bot?
+        let surface: BotSurface?
+        let mentionNames: [String]
+        let isUserMessageExpanded: Bool
+        let language: ResolvedLanguage
+        let chatFontSize: ChatFontSize
+    }
+
+    /// 首行顶部留白（与输入框下方留白呼应）
+    private static let firstRowTopPadding: CGFloat = DS.Spacing.md
+    /// 用户展开 / 收起时行高变化的动画时长（与 `DS.Motion.standard` 一致）
+    private static let rowResizeDuration: TimeInterval = 0.22
+
+    let tableView = TranscriptTableView()
+    let conversationId: String
+    let model: BotConversationModel
+    private(set) lazy var scrollDriver = TranscriptScrollDriver { [weak self] rowId in
+        self?.items.firstIndex(of: .row(rowId))
+    }
+
+    private let state: AppState
+    private let hoverTracker = ReplyHoverTracker()
+    private let highlightTracker = JumpHighlightTracker()
+    private let openURLAction: OpenURLAction
+    private weak var scrollView: NSScrollView?
+
+    private var items: [ListItem] = []
+    private var snapshots: [String: RowSnapshot] = [:]
+    /// 行高缓存（按当前列宽，宽度变化时整体清空）
+    private var heights: [ListItem: CGFloat] = [:]
+    private var measuredWidth: CGFloat = 0
+    private var expandedUserMessageRowIds: Set<String> = []
+    /// 下一次刷新由用户展开 / 收起触发，行高变化带动画（流式增长等其他刷新不带）
+    private var animatesNextUpdate = false
+    private var tailSignature: [AnyHashable] = []
+    private var lastUserKey: String?
+    private var lastPendingCount: Int
+    private var lastArrivedReplyId: String?
+    private var hasScheduledSync = false
+    /// 脱离窗口时视口顶部所在的行与偏移（贴底时为 nil，切回时回到底部）
+    private var savedAnchor: VisibleAnchor?
+    private lazy var sizingHost: NSHostingController<AnyView> = {
+        let host = NSHostingController(rootView: AnyView(EmptyView()))
+        host.sizingOptions = []
+        return host
+    }()
+
+    var isActive: Bool { scrollView != nil }
+
+    init(state: AppState, conversationId: String) {
+        self.state = state
+        self.conversationId = conversationId
+        self.model = state.conversationModel(for: conversationId)
+        self.openURLAction = ChatTranscriptView.makeOpenURLAction(state: state)
+        self.lastUserKey = model.latestUserKey
+        self.lastPendingCount = model.pendingCount
+        self.lastArrivedReplyId = model.arrivedReplyId
+        super.init()
+        let column = NSTableColumn(identifier: .init("main"))
+        column.resizingMask = .autoresizingMask
+        column.maxWidth = .greatestFiniteMagnitude
+        tableView.addTableColumn(column)
+        tableView.headerView = nil
+        tableView.style = .plain
+        tableView.backgroundColor = .clear
+        tableView.selectionHighlightStyle = .none
+        tableView.intercellSpacing = .zero
+        tableView.gridStyleMask = []
+        tableView.usesAutomaticRowHeights = false
+        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        tableView.autoresizingMask = [.width]
+        tableView.dataSource = self
+        tableView.delegate = self
+        // 窗口缩放结束：按最终宽度整表重测，贴底时继续贴底
+        tableView.onEndLiveResize = { [weak self] in
+            guard let self else { return }
+            let wasPinned = scrollDriver.isPinnedToBottom
+            remeasureAllRows()
+            scrollDriver.handleLayout(wasPinnedToBottom: wasPinned)
+        }
+        apply(isInitialLoad: true)
+        observeNextChange()
+        NotificationCenter.default.addObserver(self, selector: #selector(loadAllTurns), name: .debugLoadAllTurns, object: nil)
+    }
+
+    // MARK: - 挂载到共享滚动视图
+
+    func attach(to scrollView: NSScrollView) {
+        self.scrollView = scrollView
+        scrollView.documentView = tableView
+        scrollDriver.attach(scrollView)
+        widthDidChange()
+        // 换上文档视图时滚动位置已被复位：首次贴底；切回时贴底的回到底部，翻看历史的按离开时的行重新定位（离开期间宽度或内容可能已变）
+        if let savedAnchor, scrollDriver.hasAppeared {
+            restore(savedAnchor)
+            scrollDriver.handleDidAppear()
+        } else if scrollDriver.hasAppeared {
+            scrollDriver.handleLayout(wasPinnedToBottom: true)
+        } else {
+            scrollDriver.handleDidAppear()
+        }
+        markReadIfEligible()
+    }
+
+    func detach() {
+        savedAnchor = scrollDriver.isPinnedToBottom ? nil : visibleAnchor()
+        scrollDriver.detach()
+        scrollView = nil
+    }
+
+    /// 视口尺寸或内容内边距变化（由共享滚动视图的所有者转发）
+    func layoutDidChange() {
+        let wasPinned = scrollDriver.isPinnedToBottom
+        widthDidChange()
+        if items.contains(.empty) { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<items.count)) }
+        scrollDriver.handleLayout(wasPinnedToBottom: wasPinned)
+    }
+
+    func scrollToBottomFromUserButton() {
+        scrollDriver.scrollToBottom()
+        if state.unreadCount(for: conversationId) > 0 {
+            state.markRead(conversationId: conversationId)
+        }
+    }
+
+    func jump(to target: TranscriptJumpTarget) {
+        guard let resolution = model.revealAndResolveRowId(for: target) else { return }
+        if resolution.didExpandHistory { apply(isInitialLoad: false) }
+        let rowId = model.resolveRowId(for: target) ?? resolution.rowId
+        scrollDriver.jumpToRow(rowId)
+        highlightTracker.flash(target)
+    }
+
+    // MARK: - 观察与合流刷新
+
+    private func observeNextChange() {
+        withObservationTracking {
+            _ = model.hiddenCount
+            _ = model.displayRows
+            _ = model.pendingStartDate
+            _ = model.latestUserKey
+            _ = model.pendingCount
+            _ = model.arrivedReplyId
+            _ = state.bots
+            _ = state.mirror.groups
+            _ = state.mirror.surfaces
+            _ = state.mirror.subagentsByBot
+            _ = state.featureSettings.chatFontSize
+            _ = state.featureSettings.language
+            _ = state.focusedConversationId
+            _ = state.unreadCount(for: conversationId)
+            _ = scrollDriver.scrollAwayState.isAway
+            if state.target(for: conversationId)?.group != nil {
+                _ = state.mirror.tasksByConversation[conversationId]
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.scheduleSync() }
+        }
+    }
+
+    private func scheduleSync() {
+        guard !hasScheduledSync else { return }
+        hasScheduledSync = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.hasScheduledSync = false
+            self.apply(isInitialLoad: false)
+            self.markReadIfEligible()
+            self.observeNextChange()
+        }
+    }
+
+    @objc private func loadAllTurns() {
+        model.loadAll()
+    }
+
+    /// 前台聚焦、在底部且有未读时才标已读（翻看历史时不误消）
+    private func markReadIfEligible() {
+        guard isActive,
+              state.focusedConversationId == conversationId,
+              !scrollDriver.scrollAwayState.isAway,
+              state.unreadCount(for: conversationId) > 0 else { return }
+        state.markRead(conversationId: conversationId)
+    }
+
+    private func apply(isInitialLoad: Bool) {
+        let target = state.target(for: conversationId)
+        let rows = model.displayRows
+        let hiddenCount = model.hiddenCount
+        let mentionNames = state.bots.map(\.name)
+        let language = L10n.resolved
+        let chatFontSize = state.featureSettings.chatFontSize
+
+        var nextItems: [ListItem] = []
+        nextItems.reserveCapacity(rows.count + 3)
+        var nextSnapshots: [String: RowSnapshot] = Dictionary(minimumCapacity: rows.count)
+        if hiddenCount > 0 { nextItems.append(.loadEarlier) }
+        for (index, row) in rows.enumerated() {
+            let surface: BotSurface? = if case .a2uiSurface(let sid) = row.kind { state.surface(id: sid) } else { nil }
+            let isUserExpanded: Bool = if case .userMessage = row.kind { expandedUserMessageRowIds.contains(row.id) } else { false }
+            let rowMentions: [String] = if case .groupReply = row.kind { mentionNames } else { [] }
+            nextSnapshots[row.id] = RowSnapshot(
+                row: row,
+                isFirst: hiddenCount == 0 && index == 0,
+                senderBot: senderBot(for: row),
+                surface: surface,
+                mentionNames: rowMentions,
+                isUserMessageExpanded: isUserExpanded,
+                language: language,
+                chatFontSize: chatFontSize
+            )
+            nextItems.append(.row(row.id))
+        }
+
+        var nextTailSignature: [AnyHashable] = []
+        switch target {
+        case .bot(let bot):
+            let subagents = state.subagents(for: bot)
+            if let pendingStart = model.pendingStartDate {
+                nextItems.append(.tailThinking)
+                nextTailSignature.append(pendingStart)
+            }
+            if !subagents.isEmpty {
+                nextItems.append(.tailSubagents)
+                nextTailSignature.append(subagents.map(\.name))
+            }
+        case .group(let group):
+            let busyIds = state.busyMembers(of: group).map(\.bot.id)
+            if !busyIds.isEmpty {
+                nextItems.append(.tailGroupTyping)
+                nextTailSignature.append(busyIds)
+            }
+        case nil:
+            break
+        }
+        let hasPendingBlocking = target?.bot.map { !state.pendingBlockingSurfaces(for: $0).isEmpty } ?? false
+        if rows.isEmpty, hiddenCount == 0, model.pendingStartDate == nil, !hasPendingBlocking {
+            nextItems = [.empty]
+        }
+
+        let wasPinned = scrollDriver.isPinnedToBottom
+        let tailChanged = nextTailSignature != tailSignature
+        tailSignature = nextTailSignature
+
+        // 载荷变了的行：丢掉旧行高、重配单元格
+        var changedItems = Set<ListItem>()
+        for (id, snap) in nextSnapshots where snapshots[id] != snap {
+            changedItems.insert(.row(id))
+        }
+        changedItems.formUnion([.loadEarlier, .tailThinking, .tailSubagents, .tailGroupTyping])
+        for item in changedItems { heights[item] = nil }
+        snapshots = nextSnapshots
+
+        // 用户主动展开 / 收起：被点的行留在原地、内容向下展开，不因贴底而把它推出视口
+        let isUserToggle = animatesNextUpdate
+        let anchor = wasPinned && !isUserToggle ? nil : visibleAnchor()
+        if nextItems == items {
+            let indexes = IndexSet(items.indices.filter { changedItems.contains(items[$0]) })
+            if !indexes.isEmpty { reconfigure(indexes, animated: animatesNextUpdate) }
+        } else {
+            items = nextItems
+            tableView.reloadData()
+        }
+        if let anchor { restore(anchor) }
+        animatesNextUpdate = false
+
+        if isInitialLoad {
+            lastUserKey = model.latestUserKey
+            lastPendingCount = model.pendingCount
+            lastArrivedReplyId = model.arrivedReplyId
+            return
+        }
+        let newUserKey = model.latestUserKey
+        let newPendingCount = model.pendingCount
+        let newArrivedReplyId = model.arrivedReplyId
+        let userMessageAdded = newUserKey != nil && newUserKey != lastUserKey
+        let pendingIncreased = newPendingCount > lastPendingCount
+        let replyArrived = newArrivedReplyId != nil && newArrivedReplyId != lastArrivedReplyId
+        lastUserKey = newUserKey
+        lastPendingCount = newPendingCount
+        lastArrivedReplyId = newArrivedReplyId
+
+        guard isActive, scrollDriver.hasAppeared else { return }
+        if userMessageAdded || pendingIncreased {
+            scrollDriver.scrollToBottom()
+        } else if replyArrived, let replyId = newArrivedReplyId {
+            let rowIds = rows.filter { $0.scrollReplyId == replyId }.map(\.id)
+            scrollDriver.handleArrivedReply(replyId, rowIds: rowIds) { [weak self] id in
+                guard let self, let index = self.items.firstIndex(of: .row(id)) else { return nil }
+                return self.tableView.rect(ofRow: index).height
+            }
+        } else if wasPinned, !isUserToggle, tailChanged || !changedItems.isEmpty {
+            scrollDriver.followBottomAfterContentGrowth(animated: tailChanged)
+        }
+    }
+
+    // MARK: - 翻看历史时插入内容不跳动
+
+    private struct VisibleAnchor {
+        let item: ListItem
+        let offsetFromRowTop: CGFloat
+    }
+
+    private func visibleAnchor() -> VisibleAnchor? {
+        guard let scrollView, !items.isEmpty else { return nil }
+        let clip = scrollView.contentView
+        let top = clip.bounds.origin.y + clip.contentInsets.top
+        let row = tableView.row(at: NSPoint(x: 1, y: max(0, top)))
+        guard row >= 0, row < items.count else { return nil }
+        return VisibleAnchor(item: items[row], offsetFromRowTop: top - tableView.rect(ofRow: row).minY)
+    }
+
+    private func restore(_ anchor: VisibleAnchor) {
+        guard let scrollView, let row = items.firstIndex(of: anchor.item) else { return }
+        let clip = scrollView.contentView
+        let targetY = tableView.rect(ofRow: row).minY + anchor.offsetFromRowTop - clip.contentInsets.top
+        guard abs(clip.bounds.origin.y - targetY) > 0.5 else { return }
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: targetY))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    // MARK: - 行高
+
+    private func widthDidChange() {
+        guard let scrollView, let column = tableView.tableColumns.first else { return }
+        let visibleWidth = scrollView.contentView.bounds.width
+        guard visibleWidth > 0 else { return }
+        if abs(tableView.frame.width - visibleWidth) > 0.5 {
+            tableView.setFrameSize(NSSize(width: visibleWidth, height: tableView.frame.height))
+        }
+        if abs(column.width - visibleWidth) > 0.5 { column.width = visibleWidth }
+        guard abs(visibleWidth - measuredWidth) > 0.5 else { return }
+        let isFirstWidth = measuredWidth == 0
+        measuredWidth = visibleWidth
+        if isFirstWidth {
+            // 宽度未定时不出行，定下来后才整表加载
+            heights.removeAll()
+            tableView.reloadData()
+            return
+        }
+        // 拖动缩放窗口时只重测可见行（每帧整表重测要量完所有行，会卡顿），松手后再整表重测
+        guard tableView.inLiveResize, let visible = Range(tableView.rows(in: tableView.visibleRect)) else {
+            remeasureAllRows()
+            return
+        }
+        let indexes = IndexSet(integersIn: visible)
+        for index in indexes { heights[items[index]] = nil }
+        noteHeights(indexes)
+    }
+
+    /// 按当前宽度整表重测
+    private func remeasureAllRows() {
+        heights.removeAll()
+        noteHeights(IndexSet(integersIn: 0..<items.count))
+    }
+
+    /// 行高变化不做动画（NSTableView 默认会动画）
+    private func noteHeights(_ indexes: IndexSet) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            tableView.noteHeightOfRows(withIndexesChanged: indexes)
+        }
+    }
+
+    private var contentWidth: CGFloat { TranscriptColumn.width(in: measuredWidth) }
+
+    private func topPadding(for item: ListItem) -> CGFloat {
+        switch item {
+        case .loadEarlier: Self.firstRowTopPadding
+        case .row(let id): snapshots[id]?.isFirst == true ? Self.firstRowTopPadding : 0
+        default: 0
+        }
+    }
+
+    private func measure(_ item: ListItem) -> CGFloat {
+        let width = contentWidth
+        if case .empty = item {
+            guard let scrollView else { return 1 }
+            let clip = scrollView.contentView
+            return max(1, clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom)
+        }
+        if case .row(let id) = item, let config = markdownConfiguration(for: id) {
+            return topPadding(for: item) + TranscriptMarkdownView.height(for: config, width: width)
+        }
+        guard let content = hostedContent(for: item, reportsHeight: false) else { return 1 }
+        sizingHost.rootView = AnyView(content.frame(width: width))
+        let size = sizingHost.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        return max(1, topPadding(for: item) + ceil(size.height))
+    }
+
+    /// 托管行实际渲染高度与缓存不一致（图片加载完、卡片状态变化等）时修正该行
+    private func reportRenderedHeight(_ contentHeight: CGFloat, for item: ListItem) {
+        guard let index = items.firstIndex(of: item) else { return }
+        let height = topPadding(for: item) + ceil(contentHeight)
+        guard abs((heights[item] ?? 0) - height) > 0.5 else { return }
+        let wasPinned = scrollDriver.isPinnedToBottom
+        // 翻看历史时保持视口内容不动（上方的行变高不能把正在看的内容顶走）
+        let anchor = wasPinned ? nil : visibleAnchor()
+        heights[item] = height
+        // 图片加载、流式增长等被动变化
+        noteHeights(IndexSet(integer: index))
+        if let anchor { restore(anchor) }
+        if wasPinned, isActive { scrollDriver.followBottomAfterContentGrowth(animated: false) }
+    }
+
+    // MARK: - 行内容
+
+    private func markdownConfiguration(for rowId: String) -> TranscriptMarkdownView.Configuration? {
+        guard let snap = snapshots[rowId], case .replyMarkdown(_, let markdown) = snap.row.kind else { return nil }
+        return .init(markdown: markdown, chatFontSize: snap.chatFontSize, proactiveBar: snap.row.proactiveBar, bottomPadding: snap.row.bottomPadding)
+    }
+
+    private func hostedContent(for item: ListItem, reportsHeight: Bool) -> AnyView? {
+        let view: AnyView
+        switch item {
+        case .loadEarlier:
+            view = AnyView(LoadEarlierButton(hiddenCount: model.hiddenCount) { [weak self] in self?.model.loadMore() })
+        case .row(let id):
+            guard let snap = snapshots[id] else { return nil }
+            view = AnyView(rowView(snap))
+        case .tailThinking:
+            guard let bot = state.target(for: conversationId)?.bot, let startedAt = model.pendingStartDate else { return nil }
+            view = AnyView(AssistantThinkingView(state: state, bot: bot, startedAt: startedAt).padding(.bottom, DS.Spacing.section))
+        case .tailSubagents:
+            guard let bot = state.target(for: conversationId)?.bot else { return nil }
+            view = AnyView(SubagentPanel(state: state, bot: bot).padding(.bottom, DS.Spacing.section))
+        case .tailGroupTyping:
+            guard let group = state.target(for: conversationId)?.group else { return nil }
+            let busy = state.busyMembers(of: group)
+            view = AnyView(
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    ForEach(busy, id: \.bot.id) { GroupTypingRow(bot: $0.bot) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, DS.Spacing.section)
+            )
+        case .empty:
+            guard let target = state.target(for: conversationId) else { return nil }
+            view = AnyView(TranscriptEmptyState(state: state, target: target))
+        }
+        let environment = view
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.openURL, openURLAction)
+            .environment(\.fileLocationActions, ChatTranscriptView.fileLocationActions)
+            .environment(\.chatFontSize, state.featureSettings.chatFontSize)
+        guard reportsHeight else { return AnyView(environment) }
+        return AnyView(environment.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
+            self?.reportRenderedHeight(height, for: item)
+        })
+    }
+
+    private func rowView(_ snap: RowSnapshot) -> some View {
+        FlatTranscriptRowView(
+            row: snap.row,
+            senderBot: snap.senderBot,
+            surface: snap.surface,
+            mentionNames: snap.mentionNames,
+            language: snap.language,
+            chatFontSize: snap.chatFontSize,
+            isUserMessageExpanded: snap.isUserMessageExpanded,
+            hoverTracker: hoverTracker,
+            highlightTracker: highlightTracker,
+            onToggleUserMessageExpanded: { [weak self] in self?.toggleUserMessageExpanded($0) },
+            onRetryTask: { [weak self] in self?.state.retryTask($0) },
+            onQuoteMessage: { [weak self] taskId, source, followUpId, text in
+                guard let self else { return }
+                self.state.quoteMessage(taskId: taskId, source: source, followUpId: followUpId, text: text, for: self.conversationId)
+            },
+            onJumpToTarget: { [weak self] in self?.jump(to: $0) },
+            onMissingFile: { [weak self] title in
+                self?.state.statusBanner = L("「\(title)」原文件已移动或删除", "\"\(title)\" was moved or deleted")
+            },
+            onSurfaceAction: { [weak self] surface, name, context, data in
+                self?.state.submitSurfaceAction(surface, actionName: name, context: context, data: data)
+            }
+        )
+        .equatable()
+    }
+
+    private func toggleUserMessageExpanded(_ rowId: String) {
+        if expandedUserMessageRowIds.remove(rowId) == nil { expandedUserMessageRowIds.insert(rowId) }
+        animatesNextUpdate = true
+        apply(isInitialLoad: false)
+    }
+
+    /// 就地更新已显示的单元格（与 iOS `reconfigureItems` 一致）：SwiftUI 行内部的状态与过渡得以保留，行高随后跟上
+    private func reconfigure(_ indexes: IndexSet, animated: Bool) {
+        for row in indexes {
+            guard let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) else { continue }
+            if !configure(cell, for: items[row]) {
+                // 行类型变了（如正文与图片互换），换一个单元格
+                tableView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+            }
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? Self.rowResizeDuration : 0
+            tableView.noteHeightOfRows(withIndexesChanged: indexes)
+        }
+    }
+
+    private func senderBot(for row: TranscriptDisplayRow) -> Bot? {
+        switch row.kind {
+        case .botPill(let senderId, _, _), .groupReply(_, let senderId, _, _, _, _, _):
+            state.bots.first { $0.id == senderId }
+        case .notice(let task) where task.isGroupMemberTask:
+            state.bots.first { $0.id == task.botId }
+        default:
+            nil
+        }
+    }
+
+    // MARK: - NSTableView
+
+    func numberOfRows(in _: NSTableView) -> Int { measuredWidth > 0 ? items.count : 0 }
+
+    func tableView(_: NSTableView, heightOfRow row: Int) -> CGFloat {
+        let item = items[row]
+        if let cached = heights[item] { return cached }
+        let height = measure(item)
+        heights[item] = height
+        return height
+    }
+
+    func tableView(_: NSTableView, shouldSelectRow _: Int) -> Bool { false }
+
+    func tableView(_ tableView: NSTableView, viewFor _: NSTableColumn?, row: Int) -> NSView? {
+        let item = items[row]
+        let cell: NSView = if usesMarkdownCell(item) {
+            tableView.makeView(withIdentifier: MarkdownRowCell.identifier, owner: nil) as? MarkdownRowCell ?? MarkdownRowCell()
+        } else {
+            tableView.makeView(withIdentifier: HostedRowCell.identifier, owner: nil) as? HostedRowCell ?? HostedRowCell()
+        }
+        configure(cell, for: item)
+        return cell
+    }
+
+    private func usesMarkdownCell(_ item: ListItem) -> Bool {
+        if case .row(let id) = item { markdownConfiguration(for: id) != nil } else { false }
+    }
+
+    /// 把行内容配置到单元格上；单元格类型与行不匹配时返回 false
+    @discardableResult
+    private func configure(_ cell: NSView, for item: ListItem) -> Bool {
+        if case .row(let id) = item, let config = markdownConfiguration(for: id), let snap = snapshots[id] {
+            guard let cell = cell as? MarkdownRowCell else { return false }
+            cell.markdownView.configure(config)
+            cell.markdownView.onOpenURL = { [weak self] url in self?.openURLAction(url) }
+            cell.topPadding = topPadding(for: item)
+            let replyId = snap.row.kind.replyId
+            cell.onHover = { [weak self] hovering in
+                guard let replyId else { return }
+                self?.hoverTracker.setHovering(hovering, rowId: id, replyId: replyId)
+            }
+            return true
+        }
+        guard let cell = cell as? HostedRowCell else { return false }
+        cell.host.rootView = hostedContent(for: item, reportsHeight: true) ?? AnyView(EmptyView())
+        cell.topPadding = topPadding(for: item)
+        return true
+    }
+}

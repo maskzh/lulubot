@@ -53,7 +53,9 @@
   - 内容宽高上限与少量专用尺寸用 `DS.Layout`；
   - 主动推送 / 定时任务 Callout 样式用 `DS.Proactive`；
   - 内联标签三大暖色语义层级（协作 / 能力 / 上下文）的跨平台明暗色板统一用 `DS.SemanticColor`；
-  - 「点击查看原文 / 全文」类文本详情弹窗只能用统一入口（`TextDetailPopover.swift`）：SwiftUI 视图用 `.textDetailPopover(isPresented:text:header:)` / `.textDetailPopover(token:)`（系统 `.popover` + `.presentationCompactAdaptation(.popover)`），Mac 输入框 NSTextView 里的胶囊用 `TextDetailPopoverController`（系统 transient `NSPopover`，内容同一份）；都不抢窗口焦点，禁止自建 NSPanel 浮层或在其它文件直接构造 `TextDetailPopover`（`DesignTokenUsageTests` 守卫）。拷贝图标按钮统一复用 `CopyIconButton`（文案统一用「拷贝 / 已拷贝」）。
+  - 「点击查看原文 / 全文」类文本详情弹窗只能用统一入口（`TextDetailPopover.swift`）：SwiftUI 视图用 `.textDetailPopover(isPresented:text:header:)` / `.textDetailPopover(token:)`（Mac 系统 `.popover`，iOS 可拖动高度的 sheet），Mac 输入框 NSTextView 里的胶囊用 `TextDetailPopoverController`（系统 transient `NSPopover`，内容同一份）；都不抢窗口焦点，禁止自建 NSPanel 浮层或在其它文件直接构造 `TextDetailPopover`（`DesignTokenUsageTests` 守卫）。拷贝图标按钮统一复用 `CopyIconButton`（文案统一用「拷贝 / 已拷贝」，拷贝后同色打勾）。
+  - 对话里「点开看详情」（过程步骤、已提交卡片）统一用 `.transcriptDetail(...)`：Mac popover、iOS sheet，**不在对话里原地展开**（原地改行高会与贴底、行高测量、列表动画打架）；已提交卡片在对话里只显示标题与提交内容摘要（`BotSurface.submissionSummary`）。
+  - Markdown 正文只有一套渲染：原生 `TranscriptMarkdownView`（Lakr233/MarkdownView，主题只在这里配置）；SwiftUI 里嵌入用 `NativeMarkdownText`（群聊发言、等待处理说明），独占一段的图片按 `MarkdownDocument.segments` 切出后用图片视图显示。不要再新增 SwiftUI 自绘 Markdown。
 - 不在档位上的数值就近取档（如 3→2、5→4），确实需要新尺寸时先在 `DesignTokens.swift` 加具名令牌，再在组件里引用。组件内部可以起别名（如 `A2UIMetrics`），但取值必须来自 DS。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
@@ -81,7 +83,9 @@
 5. **窗口 Space、置顶与滚动位置契约**
    - 主窗口为标准应用窗口（`collectionBehavior = [.managed]`，不带 `.fullScreenAuxiliary` 与 `.nonactivatingPanel`），不允许叠在全屏 Space 上方，从全屏唤起时由系统切回桌面 Space；Bot 独立窗口支持在全屏 Space 上打开（未置顶 `[.moveToActiveSpace, .managed, .fullScreenAuxiliary]`，置顶 `[.canJoinAllSpaces, .managed, .fullScreenAuxiliary]`）。菜单栏图标由内置独立 `.accessory` Helper（`Contents/Helpers/LuluBotMenuBar.app`，`LSUIElement = true`）通过 `MenuBarIPC` 托管，确保主窗口进程序坞的同时，在任意全屏 Space 下菜单栏都能稳定显示与展开。
    - 窗口 frame 通过 `NSWindow.setFrameAutosaveName` 持久化；独立窗口置顶状态与上次选中 Bot 持久化在 `UserDefaults`。
-   - 对话流 Mac 端由原生 SwiftUI `List`（底层 `NSTableView` 复用池，按顶层 Markdown 块展平为细粒度行）承载，主窗口与 Bot 独立窗口共用同一套实现，100% 保留系统 `safeAreaBar` 软边缘模糊虚化；首次进入贴底，发送/重试时平滑滚底；**收到回复时**（仅在贴底阅读时，翻阅历史中不打扰）待回复预编译完成后按 `ReplyScrollPolicy` 判定：回复不超过视口高度滚到底部，超过则回复顶部对齐视口顶部；主窗口通过 `ConversationDeckLayout` + 原生 `NSScrollView.isHidden` 保活最近 6 个会话（LRU）实现零延迟切换与各自滚动位置保留（每个会话只订阅自己的 `BotConversationModel`，隐藏会话零陪跑重算）。
+   - 对话流 Mac 端由 `TranscriptTableController`（`NSTableView`）承载，与 iOS `ChatTranscriptCollectionController` 同构：回复正文用两端共用的原生 `TranscriptMarkdownView`（Lakr233/MarkdownView），其余行用 `NSHostingView` 托管 `LuluBotDesign` 共用行视图；行高**显示前精确算出**（Mac 按行测量缓存，iOS `ChatTranscriptRowHeights` + `UICollectionViewFlowLayout`，不用自适应估高，否则首次贴底与翻看历史会跳动），托管行实际高度变化时上报修正（贴底跟底、翻看历史保持视口）；行内容变化时**就地重配单元格**（对应 iOS `reconfigureItems`，不要 `reloadData(forRowIndexes:)`，否则行内 SwiftUI 状态与过渡丢失），仅用户展开 / 收起长消息时行高带动画且被点的行留在原地；单元格按自身宽度经 `TranscriptColumn` 推出居中阅读列，窗口缩放自动跟随。首次进入贴底，发送/重试时平滑滚底；收到回复时按 `ReplyScrollPolicy` 判定。主窗口共享一个滚动视图，切会话只换 `documentView`，`ConversationMountPool` 保活最近 6 张表格（每张约 5 MB，保留滚动位置、切换零延迟）。
+   - **窗口外壳（`ChatShell`）**：窗口内容是 `NSSplitViewController`（滚动边缘虚化只在这种结构下生效：侧栏一项、对话区一项，对话区挂 0 高顶部附属视图与底部占位附属视图），用私有 `setScrollPocketStyle:onEdge:` 设成 soft；侧栏、顶栏、输入框、回到底部按钮各是一块 SwiftUI 宿主，**用约束贴住对话区，不手算 frame**。附属视图里只放占位，不放真实内容（放了虚化会变硬边并带分隔线）。宿主视图默认会让出标题栏与窗口圆角安全区，自己按 DS 边距摆放的宿主要设 `safeAreaRegions = []`。
+   - **伸出宿主边界的浮层**统一用 `.anchoredPanel`（附着在主窗口上的不抢焦点子窗口），按窗口可用区域给尺寸建议；浮层修饰符**不能挂在 `GlassEffectContainer` 里面**（容器会把浮层的玻璃收走画回主窗口）。不跨宿主透传整套 `EnvironmentValues`。
 6. **文案与图标一致性**
    - 按钮和菜单项文案**不加省略号 `…`**（仅进行中状态如「正在编码…」与超长摘要截断保留 `…`）。
    - 系统权限列表使用共享 `PermissionRowLabel`（`24×24` 居中容器、`16pt` 统一字号），保持视觉等大与标题严格左对齐。
@@ -163,7 +167,7 @@
 5. **高性能渲染**
    - 对话数据经 `BotConversationModel` 后台预编译为不可变 `PreparedTranscriptItem`（Markdown 解析、附件提取、内联与附件图片头尺寸、文件可达性与属性全在后台线程完成），主线程渲染热路径（滚动、打字、悬停）严禁磁盘 I/O 与同步解析；按 Bot 细粒度隔离，后台其他 Bot 更新零联动刷新；历史轮次通过 `ReplyEntryView` / `CompletedReplyView` / `UserMessageView` / `MarkdownView` 实现 `Equatable` 隔离，回复悬停态仅由叶子 `HoverReplyActionBar` 观察。内联图片与附件图片共用 `ImagePixelSize.fitSize` 确定尺寸，加载前后行高严格一致。
    - **推送与缓存（Mac 与 iOS 共用）**：server 推给客户端的任务只走每个会话最近 `EngineProtocol.historyLimitPerConversation` 条的窗口（客户端从不显示更早的）；任务变化推 `.tasksChanged(TaskDelta)` 只带改动的条目，表达不了增量时才推整个窗口，禁止再整表推送；同一台 server 重连用 `EngineClient.reconnect()` 按事件位置补发；`EngineSession` 带 `SnapshotCache` 时按 server 地址把镜像与事件位置一起存盘，冷启动先显示缓存再补发（分享扩展不缓存）。改事件格式要递增 `EngineProtocol.version`。
-   - **会话视图保活与空闲预挂载（Mac 与 iOS 同构）**：对话流 Mac 用原生 `List` + `Equatable` 行单元、iOS 用原生 `ChatViewController`（`UICollectionView` + `TranscriptScrollEngine` + `ChatBottomDock`），两端共用 `ConversationMountPool`（LRU 容量 6）在快照就绪后按侧栏顺序空闲预挂载顶部会话（Mac 驱动 `QuickEntryView` 的 `ConversationDeckLayout` + 原生 `NSScrollView.isHidden`，iOS 驱动 `ConversationNavigationHost` 的 `ChatViewController` 复用池并在内存警告时释放非栈内页），实现点击即 `O(1)` 零阻塞切换。
+   - **会话视图保活（Mac 与 iOS 同构）**：两端共用 `ConversationMountPool`（LRU 容量 6）。Mac 保活的是脱离窗口的 `TranscriptTableController`（脱离窗口后行内计时与扫光自动停止，不需要额外闸门），不做空闲预挂载；iOS 驱动 `ConversationNavigationHost` 的 `ChatViewController` 复用池，快照就绪后按侧栏顺序空闲预挂载并在内存警告时释放非栈内页。
    - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LuluBotDesign/BreathingDot.swift` 与 `LayerAnimations.swift` 的 `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
 
 ---

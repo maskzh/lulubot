@@ -1,7 +1,7 @@
 import LuluBotCore
 import SwiftUI
 
-/// 共享的拷贝图标按钮（Mac 与 iOS 共用）：点击写入剪贴板、1.5 秒打勾反馈并在视图消失时自动取消复位任务
+/// 共享的拷贝图标按钮（Mac 与 iOS 共用）：点击写入剪贴板、1.5 秒同色打勾反馈并在视图消失时自动取消复位任务
 public struct CopyIconButton: View {
     public let text: String
     public let size: CGFloat
@@ -36,7 +36,7 @@ public struct CopyIconButton: View {
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.subheadline.weight(copied ? .semibold : .regular))
-                .foregroundStyle(copied ? Color.green : Color.secondary)
+                .foregroundStyle(.secondary)
                 .transaction { $0.animation = nil }
                 .frame(width: size, height: size)
                 .contentShape(Circle())

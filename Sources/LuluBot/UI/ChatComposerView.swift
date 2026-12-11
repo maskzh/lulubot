@@ -21,6 +21,14 @@ struct ChatComposerView: View {
     /// 文本区单行最小高度（与外层 36pt 胶囊动态配平上下内边距，确保中英文与发送按钮严格居中）
     private static let textMinHeight: CGFloat = 18
 
+    /// 状态提示与输入框之间的间距
+    private static let bannerSpacing: CGFloat = 10
+
+    /// 输入行底部一行输入框高度的条带（多行输入时浮层仍贴着最后一行上方，与原先位置一致）
+    private static func bottomLine(in size: CGSize, leading: CGFloat) -> CGRect {
+        CGRect(x: leading, y: size.height - fieldHeight, width: max(0, size.width - leading), height: fieldHeight)
+    }
+
     @State private var textHeight: CGFloat = textMinHeight
     @State private var isAddMenuPresented = false
     @State private var addMenuSelectedIndex = 0
@@ -72,7 +80,13 @@ struct ChatComposerView: View {
                 addButton
                 field
             }
-            .overlay(alignment: .bottom) {
+            // 往上弹的浮层都画在附着于窗口的子窗口里（输入区是底部附属视图，浮层要伸出它的边界）；锚点是输入行底部一行输入框的高度
+            .anchoredPanel(
+                isPresented: state.statusBanner != nil || state.isCapturingContext || state.isCapturingScreenshot,
+                placement: .aboveCenter,
+                spacing: Self.bannerSpacing,
+                anchorRect: { Self.bottomLine(in: $0, leading: 0) }
+            ) {
                 if let banner = state.statusBanner {
                     Button {
                         state.statusBanner = nil
@@ -86,9 +100,7 @@ struct ChatComposerView: View {
                             .glassEffect(.regular, in: .capsule)
                     }
                     .buttonStyle(.plain)
-                    .padding(.bottom, Self.fieldHeight + 10)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if state.isCapturingContext || state.isCapturingScreenshot {
+                } else {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
                         Text(state.isCapturingScreenshot ? L("正在框选截图…", "Capturing screenshot…") : L("正在读取选中内容…", "Reading selection…"))
@@ -98,25 +110,21 @@ struct ChatComposerView: View {
                     .padding(.horizontal, 10)
                     .frame(height: 26)
                     .glassEffect(.regular, in: .capsule)
-                    .padding(.bottom, Self.fieldHeight + 10)
-                    .transition(.opacity)
                 }
             }
-            .animation(DS.Motion.resolve(DS.Motion.standard, reduceMotion: reduceMotion), value: state.statusBanner)
-            .animation(DS.Motion.resolve(DS.Motion.quick, reduceMotion: reduceMotion), value: state.isCapturingContext || state.isCapturingScreenshot)
-            .overlay(alignment: .bottomLeading) {
-                if isAddMenuPresented {
-                    AddContextMenuPopover(
-                        selectedIndex: addMenuSelectedIndex,
-                        onHover: { addMenuSelectedIndex = $0 },
-                        onSelect: performAddMenuItem
-                    )
-                    .padding(.bottom, Self.fieldHeight + WindowLayout.popoverSpacing)
-                    .onHover { isHoveringAddArea = $0 }
-                    .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .bottomLeading).combined(with: .opacity))
-                }
+            .anchoredPanel(isPresented: isAddMenuPresented, placement: .aboveLeading, anchorRect: { Self.bottomLine(in: $0, leading: 0) }) {
+                AddContextMenuPopover(
+                    selectedIndex: addMenuSelectedIndex,
+                    onHover: { addMenuSelectedIndex = $0 },
+                    onSelect: performAddMenuItem
+                )
+                .onHover { isHoveringAddArea = $0 }
             }
-            .overlay(alignment: .bottomLeading) {
+            .anchoredPanel(
+                isPresented: activeMentionMatch != nil,
+                placement: .aboveLeading,
+                anchorRect: { Self.bottomLine(in: $0, leading: Self.fieldHeight + DS.Control.composerAddButtonSpacing) }
+            ) {
                 if let match = activeMentionMatch {
                     let mentionItems = MentionParser.filter(state.buildMentionCatalog(for: target), query: match.query)
                     MentionMenuView(
@@ -129,9 +137,6 @@ struct ChatComposerView: View {
                         },
                         onSelect: applyMention
                     )
-                    .padding(.leading, Self.fieldHeight + DS.Control.composerAddButtonSpacing)
-                    .padding(.bottom, Self.fieldHeight + WindowLayout.popoverSpacing)
-                    .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .bottomLeading).combined(with: .opacity))
                 }
             }
             .animation(DS.Motion.resolve(DS.Motion.popover, reduceMotion: reduceMotion), value: isAddMenuPresented)

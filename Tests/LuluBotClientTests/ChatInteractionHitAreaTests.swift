@@ -34,18 +34,16 @@ struct ChatInteractionHitAreaTests {
         #expect(hiddenSize == visibleSize, "隐藏态占位尺寸不应坍缩，visible=\(visibleSize), hidden=\(hiddenSize)")
     }
 
-    @Test("回复「过程 · N 步」折叠按钮：折叠态热区高度满足最小舒适点击高度")
+    @Test("回复「过程 · N 步」入口按钮：热区高度满足最小舒适点击高度")
     func taskProcessDisclosureMeetsMinimumHitHeight() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let view = TaskProcessDisclosure(
             steps: [TaskStep(text: "读取文件")],
             startedAt: now,
-            finishedAt: now.addingTimeInterval(3),
-            isExpanded: false,
-            onToggle: {}
+            finishedAt: now.addingTimeInterval(3)
         )
         let size = measureFittingSize(view)
-        #expect(size.height >= DS.Control.disclosureMinHeight, "过程折叠按钮高度过矮会导致点空，实际高度=\(size.height)")
+        #expect(size.height >= DS.Control.disclosureMinHeight, "过程入口按钮高度过矮会导致点空，实际高度=\(size.height)")
     }
 
     @Test("回复顶部原消息引用按钮：热区高度满足最小舒适点击高度")

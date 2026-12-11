@@ -223,8 +223,8 @@ struct BubbleWidthLayoutTests {
         let blocks = MarkdownCache.parseAndStyle("你好")
         let view = GroupReplyBubble(bot: bot) {
             GroupReplyContent(
+                text: "你好",
                 blocks: blocks,
-                fallbackText: "你好",
                 mentionNames: [],
                 imagePixelSizes: [:],
                 chatFontSize: .medium
@@ -254,8 +254,8 @@ struct BubbleWidthLayoutTests {
         let blocks = MarkdownCache.parseAndStyle("- 方案 A\n- 方案 B\n\n> 同意")
         let view = GroupReplyBubble(bot: bot) {
             GroupReplyContent(
+                text: "- 方案 A\n- 方案 B\n\n> 同意",
                 blocks: blocks,
-                fallbackText: "",
                 mentionNames: [],
                 imagePixelSizes: [:],
                 chatFontSize: .medium
@@ -286,8 +286,8 @@ struct BubbleWidthLayoutTests {
         let blocks = MarkdownCache.parseAndStyle(longText)
         let view = GroupReplyBubble(bot: bot) {
             GroupReplyContent(
+                text: longText,
                 blocks: blocks,
-                fallbackText: longText,
                 mentionNames: [],
                 imagePixelSizes: [:],
                 chatFontSize: .medium
@@ -317,8 +317,8 @@ struct BubbleWidthLayoutTests {
         let blocks = MarkdownCache.parseAndStyle("```swift\nlet value = 42\n```")
         let view = GroupReplyBubble(bot: bot) {
             GroupReplyContent(
+                text: "```swift\nlet value = 42\n```",
                 blocks: blocks,
-                fallbackText: "",
                 mentionNames: [],
                 imagePixelSizes: [:],
                 chatFontSize: .medium

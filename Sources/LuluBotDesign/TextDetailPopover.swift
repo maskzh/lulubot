@@ -5,7 +5,7 @@ import AppKit
 #endif
 
 // 「点击查看原文」类文本详情弹窗的唯一入口（Mac 与 iOS 共用）：
-// - SwiftUI 视图一律用 `.textDetailPopover(...)`，内部是系统 `.popover`，不抢窗口焦点；
+// - SwiftUI 视图一律用 `.textDetailPopover(...)`：Mac 是系统 `.popover`，不抢窗口焦点；iOS 是可拖动高度的 sheet；
 // - Mac 输入框 NSTextView 里的胶囊没有 SwiftUI 视图可挂，用 `TextDetailPopoverController`（系统 `NSPopover`）；
 // - 两者共用同一份内容视图 `TextDetailPopover`，外观、宽度与高度上限完全一致。
 // 其它文件不得直接构造 `TextDetailPopover`（DesignTokenUsageTests 守卫）。
@@ -46,6 +46,10 @@ struct TextDetailPopover<Header: View>: View {
                 )
             }
 
+            #if os(iOS)
+            // sheet 由用户拖动高度，正文在剩余空间里滚动
+            ScrollView { bodyText }
+            #else
             ViewThatFits(in: .vertical) {
                 bodyText
                 ScrollView {
@@ -53,9 +57,12 @@ struct TextDetailPopover<Header: View>: View {
                 }
             }
             .frame(maxHeight: DS.Layout.popoverMaxHeight)
+            #endif
         }
         .padding(DS.Spacing.xxl)
+        #if os(macOS)
         .frame(width: DS.Layout.popoverWidth)
+        #endif
     }
 }
 
@@ -88,32 +95,46 @@ private struct InlineTokenDetailContent: View {
 
 public extension View {
     /// 在当前视图上挂载文本详情弹窗（任意头部）
-    /// 方位默认交给系统自动选择（`arrowEdge` 为 nil）
+    /// Mac popover 方位默认交给系统自动选择（`arrowEdge` 为 nil）；iOS 为 sheet，忽略方位
     func textDetailPopover<Header: View>(
         isPresented: Binding<Bool>,
         text: String,
         arrowEdge: Edge? = nil,
         @ViewBuilder header: @escaping () -> Header
     ) -> some View {
+        #if os(iOS)
+        sheet(isPresented: isPresented) {
+            TextDetailPopover(text: text, header: header)
+                .detailSheetPresentation()
+        }
+        #else
         popover(isPresented: isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: arrowEdge) {
             TextDetailPopover(text: text, header: header)
-                .presentationCompactAdaptation(.popover)
         }
+        #endif
     }
 
     /// 在当前视图上挂载文本型内联标签的原文弹窗（`token` 非空且带可查看原文时弹出）；
-    /// 挂在胶囊自身上，或用 `attachmentAnchor: .rect(.rect(胶囊矩形))` 指向胶囊，方位默认由系统自动选择
+    /// 挂在胶囊自身上，或用 `attachmentAnchor: .rect(.rect(胶囊矩形))` 指向胶囊（Mac popover；iOS 为 sheet，忽略锚点与方位）
     func textDetailPopover(
         token: Binding<InlineToken?>,
         attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds),
         arrowEdge: Edge? = nil
     ) -> some View {
+        #if os(iOS)
+        sheet(item: token) { token in
+            if let text = token.previewableDetailText {
+                InlineTokenDetailContent(token: token, text: text)
+                    .detailSheetPresentation()
+            }
+        }
+        #else
         popover(item: token, attachmentAnchor: attachmentAnchor, arrowEdge: arrowEdge) { token in
             if let text = token.previewableDetailText {
                 InlineTokenDetailContent(token: token, text: text)
-                    .presentationCompactAdaptation(.popover)
             }
         }
+        #endif
     }
 }
 

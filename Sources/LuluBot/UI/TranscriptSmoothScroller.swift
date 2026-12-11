@@ -241,6 +241,13 @@ final class TranscriptSmoothScroller {
         )
     }
 
+    /// 解除绑定：共享滚动视图换给其他会话前调用，避免后台会话响应别人的滚动
+    func detach() {
+        cancelActiveAnimationPreservingVisiblePosition()
+        detachObserver()
+        scrollView = nil
+    }
+
     private func detachObserver() {
         if let liveScrollObserver {
             NotificationCenter.default.removeObserver(liveScrollObserver)

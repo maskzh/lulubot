@@ -144,8 +144,28 @@ final class FloatingPanel: NSPanel {
     private let preferredInitialSize: NSSize
     private let allowsFullScreenSpace: Bool
 
-    init<Content: View>(
+    convenience init<Content: View>(
         rootView: Content,
+        toolbarIdentifier: String = "LuluBotChatToolbar",
+        frameAutosaveName: String? = nil,
+        initialSize: NSSize = FloatingPanel.defaultSize,
+        minSize: NSSize = FloatingPanel.defaultMinSize,
+        allowsFullScreenSpace: Bool = false
+    ) {
+        let controller = NSHostingController(rootView: rootView)
+        controller.sizingOptions = []
+        self.init(
+            contentViewController: controller,
+            toolbarIdentifier: toolbarIdentifier,
+            frameAutosaveName: frameAutosaveName,
+            initialSize: initialSize,
+            minSize: minSize,
+            allowsFullScreenSpace: allowsFullScreenSpace
+        )
+    }
+
+    init(
+        contentViewController controller: NSViewController,
         toolbarIdentifier: String = "LuluBotChatToolbar",
         frameAutosaveName: String? = nil,
         initialSize: NSSize = FloatingPanel.defaultSize,
@@ -171,8 +191,6 @@ final class FloatingPanel: NSPanel {
         hasShadow = true
         hidesOnDeactivate = false
 
-        let controller = NSHostingController(rootView: rootView)
-        controller.sizingOptions = []
         contentViewController = controller
         WindowChrome.apply(
             to: self,

@@ -48,7 +48,7 @@ struct BotRail: View {
                         .glassEffect(.regular.interactive(), in: .circle)
                         .onHover(perform: onNewBotButtonHover)
                         .onGeometryChange(for: CGRect.self) {
-                            $0.frame(in: .named(QuickEntryView.rootCoordinateSpace))
+                            $0.frame(in: .named(ChatRailPane.coordinateSpace))
                         } action: {
                             onNewBotButtonFrameChange($0)
                         }

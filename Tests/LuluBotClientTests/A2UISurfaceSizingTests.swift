@@ -131,7 +131,7 @@ struct A2UISurfaceSizingTests {
         let root = VStack(alignment: .leading, spacing: 0) {
             InlineA2UISurfaceCard(
                 surface: surface,
-                initiallyExpanded: expanded,
+                showsFullContent: expanded,
                 onHeaderSize: { headerSize = $0 },
                 onAction: { _, _, _ in }
             )
@@ -155,7 +155,7 @@ struct A2UISurfaceSizingTests {
         return (cardSize, headerSize)
     }
 
-    @Test("已提交或已取消卡片默认折叠为标题区块，展开后恢复完整内容")
+    @Test("已提交或已取消卡片在对话里折叠为标题区块，详情里显示完整内容")
     func submittedAndDismissedCardsCollapseByDefaultAndExpandToFullHeight() {
         let activeInteractive = makeChartAndTableSurface()
         let activeBlocking = BotSurface(
@@ -228,7 +228,7 @@ struct A2UISurfaceSizingTests {
         let submittedInteractiveCollapsedHeight = measureCardHeight(InlineA2UISurfaceCard(surface: submittedInteractive) { _, _, _ in })
         let untitledResolvedCollapsedHeight = measureCardHeight(InlineA2UISurfaceCard(surface: untitledResolved) { _, _, _ in })
         let resolvedExpandedHeight = measureCardHeight(
-            InlineA2UISurfaceCard(surface: resolvedBlocking, initiallyExpanded: true) { _, _, _ in }
+            InlineA2UISurfaceCard(surface: resolvedBlocking, showsFullContent: true) { _, _, _ in }
         )
 
         #expect(activeHeight > 400)
@@ -265,7 +265,7 @@ struct A2UISurfaceSizingTests {
         #expect(A2UISurfaceControllerCache.hasCachedController(for: prewarmSurface.id))
     }
 
-    @Test("可折叠卡片在折叠与展开态下宽度恒定、标题栏高度不变，且展开态高度大于折叠态")
+    @Test("可折叠卡片折叠态与完整内容宽度恒定，折叠态只占标题区，完整内容明显更高")
     func collapsibleCardKeepsStableWidthAndHeaderHeightAcrossToggle() {
         let base = makeChartAndTableSurface()
         let shortTitleSurface = BotSurface(
@@ -298,7 +298,6 @@ struct A2UISurfaceSizingTests {
                 #expect(abs(collapsed.card.width - expanded.card.width) <= Self.layoutTolerance, "折叠与展开态卡片宽度应完全一致")
                 #expect(abs(collapsed.header.width - expanded.header.width) <= Self.layoutTolerance, "折叠与展开态标题栏宽度应完全一致")
                 #expect(collapsed.header.height > 30)
-                #expect(abs(collapsed.header.height - expanded.header.height) <= Self.layoutTolerance, "折叠与展开态标题栏高度应完全不变")
                 #expect(abs(collapsed.card.height - collapsed.header.height) <= Self.layoutTolerance, "折叠态卡片高度应严格等于标题栏高度")
                 #expect(expanded.card.height > collapsed.card.height + 200, "展开态高度应明显大于折叠态")
             }

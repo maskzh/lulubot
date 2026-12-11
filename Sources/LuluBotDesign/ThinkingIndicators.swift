@@ -8,25 +8,6 @@ import Observation
 import QuartzCore
 import SwiftUI
 
-/// 会话前台可见性闸门：每个已挂载会话持有一份稳定引用，
-/// 仅由耗时计时器与扫光动画等需要持续驱动的叶子视图订阅；
-/// 切换会话时只翻转该布尔值，避免触发整棵 `ChatTranscriptView` 重算，同时让后台隐藏会话停止 1Hz 计时与 CA 扫光合成。
-@MainActor
-@Observable
-public final class ConversationActivityGate {
-    /// 当前会话是否处于前台可见状态
-    public var isActive: Bool
-
-    public init(isActive: Bool = true) {
-        self.isActive = isActive
-    }
-}
-
-extension EnvironmentValues {
-    /// 当前对话流是否在前台可见（nil 视为始终可见，如独立窗口与 iOS 单页推入场景）
-    @Entry public var conversationActivityGate: ConversationActivityGate? = nil
-}
-
 // 思考态指示：扫光状态文字、进度胶囊与耗时（Mac 与 iOS 共用）。扫光由 Core Animation 驱动，避免整窗逐帧更新
 
 extension BotRuntimeStatus {
@@ -106,13 +87,11 @@ public struct ThinkingStatusLine: View {
 private struct ShimmeringStatusText: View {
     let text: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.conversationActivityGate) private var activityGate
     #if !canImport(AppKit)
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
 
     var body: some View {
-        let isActive = activityGate?.isActive ?? true
         if reduceMotion {
             Text(text)
                 .font(.callout.weight(.medium))
@@ -125,7 +104,7 @@ private struct ShimmeringStatusText: View {
             #else
             let descender = ShimmerLabel.font(for: dynamicTypeSize).descender
             #endif
-            ShimmerLabel(text: text, isAnimating: isActive)
+            ShimmerLabel(text: text)
                 .alignmentGuide(.firstTextBaseline) { $0.height + descender }
         }
     }
@@ -156,7 +135,6 @@ public struct MiniProgressPill: View {
 /// 独立 1 秒周期耗时计数（超过 3 秒后淡入，等宽数字零水平抖动）
 public struct ElapsedTimerBadge: View {
     let since: Date
-    @Environment(\.conversationActivityGate) private var activityGate
 
     public init(since: Date) {
         self.since = since
@@ -166,13 +144,10 @@ public struct ElapsedTimerBadge: View {
     private static let minimumSeconds = 3
 
     public var body: some View {
-        // 隐藏保活会话暂停 1Hz TimelineView，避免后台每秒唤醒主线程触发布局重算
-        if activityGate?.isActive ?? true {
-            TimelineView(.periodic(from: since, by: 1)) { context in
-                let seconds = max(0, Int(context.date.timeIntervalSince(since)))
-                if seconds >= Self.minimumSeconds {
-                    ElapsedLabel(seconds: seconds)
-                }
+        TimelineView(.periodic(from: since, by: 1)) { context in
+            let seconds = max(0, Int(context.date.timeIntervalSince(since)))
+            if seconds >= Self.minimumSeconds {
+                ElapsedLabel(seconds: seconds)
             }
         }
     }
