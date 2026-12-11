@@ -176,7 +176,7 @@ struct ConversationDetailView: View {
         }
     }
 
-    /// 定时任务区块：标题左对齐、数量放右侧；仅展示真实定时任务行，执行中/阻塞/异常状态放对应任务行右侧
+    /// 定时任务区块：标题左对齐；仅展示真实定时任务行，执行中/阻塞/异常状态放对应任务行右侧
     private func scheduleSection(for bot: Bot, schedules: [BotSchedule], onlineSessionStatus: BotRuntimeStatus?) -> some View {
         Section {
             if schedules.isEmpty, onlineSessionStatus != nil {
@@ -188,15 +188,7 @@ struct ConversationDetailView: View {
                 scheduleRow(schedule, activeStatus: mirror.activeRuntimeStatus(for: schedule, of: bot))
             }
         } header: {
-            HStack(spacing: DS.Spacing.sm) {
-                Text(L("定时任务", "Scheduled Tasks"))
-                Spacer(minLength: DS.Spacing.xs)
-                if !schedules.isEmpty {
-                    Text("\(schedules.count)")
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
+            Text(L("定时任务", "Scheduled Tasks"))
         }
     }
 

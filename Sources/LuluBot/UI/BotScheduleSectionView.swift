@@ -24,12 +24,6 @@ struct BotScheduleSectionView: View {
 
                     Spacer(minLength: DS.Spacing.xs)
 
-                    if !items.isEmpty {
-                        Text("\(items.count)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-
                     if let onlineSessionStatus {
                         scheduleSessionTerminalButton(status: onlineSessionStatus)
                     }
