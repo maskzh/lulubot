@@ -126,6 +126,7 @@
      - **禁止**把状态、错误伪装成列表行塞进内容区，也不额外加横幅；
      - 一次性的操作结果用顶部 toast；
      - 需要用户处理的问题，放在对应设置页里说明。
+   - **确认框**：二次确认（删除、设为 Lead、切换 Agent 等）一律用居中的 `.alert`（标题提问 + `message` 一句话说明后果 + 确认按钮 + `role: .cancel` 的「取消」，删除类确认按钮用 `role: .destructive`），禁止用 `confirmationDialog`（iOS 26 会变成贴着触发控件的气泡，遮挡内容）。
    - **标题**：`toolbarTitleDisplayMode(.inlineLarge)`，大标题和右侧按钮在同一行。
    - **导航与预挂载边界（`ConversationNavigationHost`）**：
      - `BotListView` / `ChatViewController` 托管在原生 `UINavigationController` 中，二级 push 经回调交由 `ConversationNavigationHost` 执行 `pushViewController`（不要写 `.navigationDestination`；`.sheet` 不受影响）；

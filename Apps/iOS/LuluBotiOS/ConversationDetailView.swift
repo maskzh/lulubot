@@ -147,14 +147,16 @@ struct ConversationDetailView: View {
             summaryInput = bot.summary ?? ""
         }
         .onDisappear { saveProfile(bot) }
-        .confirmationDialog(
-            L("切换 Agent 会结束当前会话并开启新话题", "Switching the Agent ends the current session and starts a new topic"),
-            isPresented: Binding(get: { pendingAgent != nil }, set: { if !$0 { pendingAgent = nil } }),
-            titleVisibility: .visible
+        .alert(
+            L("切换 Agent？", "Switch Agent?"),
+            isPresented: Binding(get: { pendingAgent != nil }, set: { if !$0 { pendingAgent = nil } })
         ) {
             Button(L("切换并开启新话题", "Switch & Start New Topic")) {
                 if let pendingAgent { session.perform(.switchBotAgent(bot, agent: pendingAgent)) }
             }
+            Button(L("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("切换 Agent 会结束当前会话并开启新话题。", "Switching the Agent ends the current session and starts a new topic."))
         }
         .alert(L("将「\(bot.name)」设为 Lead？", "Set \"\(bot.name)\" as Lead?"), isPresented: $isConfirmingMakeLead) {
             Button(L("设为 Lead", "Set as Lead")) {
@@ -294,11 +296,12 @@ struct ConversationDetailView: View {
         }
         .onAppear { nameInput = group.name }
         .onDisappear { renameGroup(group) }
-        .confirmationDialog(L("删除「\(group.name)」？", "Delete \"\(group.name)\"?"), isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+        .alert(L("删除「\(group.name)」？", "Delete \"\(group.name)\"?"), isPresented: $isConfirmingDelete) {
             Button(L("删除", "Delete"), role: .destructive) {
                 session.perform(.deleteGroup(group))
                 dismiss()
             }
+            Button(L("取消", "Cancel"), role: .cancel) {}
         }
     }
 
