@@ -98,7 +98,8 @@ struct EngineSessionTests {
             botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
             imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
             installedAgentIds: ["codex"], readCursors: [:], isRexInstalled: true, botModels: [bot.id: "gpt-5.4"],
-            botUsages: [bot.id: BotUsage(contextUsedPercent: 32, fiveHourUsedPercent: 18)]
+            botUsages: [bot.id: BotUsage(contextUsedPercent: 32, fiveHourUsedPercent: 18)],
+            homeDirectory: "/Users/server"
         )
         cache.save(.init(snapshot: completeSnapshot, cursor: cursor), for: endpoint)
 

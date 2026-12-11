@@ -159,7 +159,9 @@ public final class EngineSession {
         cacheSaveTask?.cancel()
         cacheSaveTask = nil
         guard let cache, mirror.hasLoadedSnapshot, let cursor = client.eventCursor else { return }
-        let entry = SnapshotCache.Entry(snapshot: mirror.snapshot(), cursor: cursor)
+        var snapshot = mirror.snapshot()
+        snapshot.homeDirectory = RemoteFiles.serverHomeDirectory
+        let entry = SnapshotCache.Entry(snapshot: snapshot, cursor: cursor)
         let endpoint = client.endpoint
         Task.detached(priority: .utility) { cache.save(entry, for: endpoint) }
     }
@@ -178,6 +180,8 @@ public final class EngineSession {
     /// 否则不设 resume 游标，连接后自动拉一次全量快照补齐新增字段（避免升级后漏同步 isRexInstalled 等字段）
     private func restoreCache(for client: EngineClient) {
         guard let entry = cache?.load(for: client.endpoint) else { return }
+        // 先恢复主目录：补发不带快照，回复附件要按它展开 ~
+        RemoteFiles.serverHomeDirectory = entry.snapshot.homeDirectory
         for event in entry.snapshot.events { handle(event) }
         mirror.hasLoadedSnapshot = true
         if entry.snapshot.hasCompleteCapabilityFields {

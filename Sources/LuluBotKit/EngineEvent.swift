@@ -82,7 +82,7 @@ public struct EngineSnapshot: Codable, Sendable {
 
     /// 快照是否包含当前版本客户端所需的全部可选能力字段；旧版缓存缺少任一字段时应放弃 delta resume 改拉全量快照
     public var hasCompleteCapabilityFields: Bool {
-        installedAgentIds != nil && readCursors != nil && isRexInstalled != nil && botModels != nil && botUsages != nil
+        installedAgentIds != nil && readCursors != nil && isRexInstalled != nil && botModels != nil && botUsages != nil && homeDirectory != nil
     }
 }
 
