@@ -2,18 +2,20 @@ import Foundation
 
 /// LuluBot 内置 MCP 工具分组：区分「核心必需（不可关闭）」与「Bot 级别可选能力」
 public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
-    /// 核心通信（reply / post / update_profile，及 Lead 的 Bot 管理），始终开启不可关闭
+    /// 核心通信（reply / post / bot_profile_update，及 Lead 的 Bot 管理），始终开启不可关闭
     case core
-    /// A2UI 交互卡片与表格/图表（render_card）
+    /// A2UI 交互卡片与表格/图表（render）
     case cards
-    /// 沙箱网页作品（publish_artifact / list_artifacts / read_artifact / delete_artifact）
+    /// 沙箱网页作品（artifact_publish / artifact_list / artifact_read / artifact_delete）
     case artifacts
-    /// Bot 间协作（list_bots / send_message）
+    /// Bot 间协作（bot_list / message_send）
     case collaboration
     /// 原生持久化定时任务（schedule_*）
     case schedules
     /// 编码子代理编排（subagent_*）
     case subagents
+    /// 长期记忆（bot_memory_*）与会话开始时的记忆召回
+    case memory
     /// Apple 服务（提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接）
     case appleServices
 
@@ -37,6 +39,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .collaboration: return L("Bot 协作", "Bot Collaboration")
         case .schedules: return L("定时任务", "Scheduled Tasks")
         case .subagents: return L("编码子代理", "Coding Subagents")
+        case .memory: return L("记忆", "Memory")
         case .appleServices: return L("Apple 服务", "Apple Services")
         }
     }
@@ -49,6 +52,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .collaboration: return L("查看其他 Bot 并跨 Bot 派发消息", "List other Bots and delegate tasks")
         case .schedules: return L("创建与管理持久化定时任务", "Create and manage persistent schedules")
         case .subagents: return L("在代码仓库启动并编排独立子代理", "Launch and orchestrate coding subagents")
+        case .memory: return L("记住长期有用的事实，会话开始时自动召回", "Remember lasting facts and recall them when a session starts")
         case .appleServices: return L("提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接", "Reminders, Calendar, Notes, Shortcuts, clipboard, and opening apps or links")
         }
     }
@@ -61,6 +65,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .collaboration: return "person.2"
         case .schedules: return "clock"
         case .subagents: return "terminal"
+        case .memory: return "brain"
         case .appleServices: return "apple.logo"
         }
     }

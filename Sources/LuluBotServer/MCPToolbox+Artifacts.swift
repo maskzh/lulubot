@@ -41,7 +41,7 @@ extension MCPToolbox {
 
         return [
             MCPTool(
-                name: "publish_artifact",
+                name: "artifact_publish",
                 group: .artifacts,
                 description: "发布一个沙箱托管的可交互网页作品（Artifact）或为已有作品发布新版本（v1 → v2 → …）。至少通过 html、files[\"index.html\"] 或 source_dir 提供入口 index.html。页面在严格 CSP 沙箱中运行（connect-src 'none'，建议内联 CSS/JS 自包含）。发布后请在 reply 中附上返回的跨端链接 [标题](artifact://<id>)，Mac 与 iPhone 均可直接在应用内打开。",
                 properties: [
@@ -84,7 +84,7 @@ extension MCPToolbox {
                 }
             ),
             MCPTool(
-                name: "list_artifacts",
+                name: "artifact_list",
                 group: .artifacts,
                 description: "列出已发布的 Artifacts 作品（id、标题、最新版本、更新时间与跨端链接）。",
                 properties: [
@@ -107,7 +107,7 @@ extension MCPToolbox {
                 }
             ),
             MCPTool(
-                name: "read_artifact",
+                name: "artifact_read",
                 group: .artifacts,
                 description: "读取指定 Artifact 的元信息、文件列表及指定文件源码（默认 index.html），便于在已有版本基础上继续迭代。",
                 properties: [
@@ -141,7 +141,7 @@ extension MCPToolbox {
                 }
             ),
             MCPTool(
-                name: "delete_artifact",
+                name: "artifact_delete",
                 group: .artifacts,
                 description: "永久删除指定 ID 的 Artifact 及其所有历史版本。",
                 properties: [

@@ -120,7 +120,7 @@ struct A2UIDataComponentsTests {
         #expect(A2UIChart(node: chartNode)?.title == "每日发布")
     }
 
-    @Test("提示词里的表格 / 图表示例能通过 render_card 的补标注与校验")
+    @Test("提示词里的表格 / 图表示例能通过 render 的补标注与校验")
     func instructionExampleIsValid() async throws {
         let template = BotInstructions.defaultTemplate
         let section = try #require(template.range(of: "表格与图表（Lulu Bot 扩展组件"))

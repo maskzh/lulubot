@@ -85,9 +85,9 @@ struct AgentIntegrationTests {
         // 并带上会话键（终端名），钩子据此记下 Agent 自己的会话 id
         let nonInteractive = ["GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "LULUBOT_SESSION_KEY=\(bot.herdrSessionName)"]
         #expect(Array(codexArgs.prefix(8)) == ["/usr/bin/env"] + nonInteractive + ["/bin/codex", "--approve-for-me", "-c", "projects.\"/ws/a\".trust_level=\"trusted\""])
-        // Codex 不读工作区 MCP 配置：lulubot 与 memory 通过 -c 传入，并带上 Bot 身份
+        // Codex 不读工作区 MCP 配置：lulubot（含记忆工具）通过 -c 传入，并带上 Bot 身份；不再单独注入 memory
         #expect(codexArgs.contains("mcp_servers.lulubot.command=\"\(helpers.mcpPath)\""))
-        #expect(codexArgs.contains("mcp_servers.memory.args=[\"memory\"]"))
+        #expect(!codexArgs.contains { $0.hasPrefix("mcp_servers.memory.") })
         #expect(codexArgs.contains("mcp_servers.lulubot.env={LULUBOT_BOT_ID=\"b1\"}"))
         #expect(codexArgs.contains("mcp_servers.lulubot.tool_timeout_sec=1800"))
         bot.hasConversation = true
@@ -96,8 +96,8 @@ struct AgentIntegrationTests {
         let claude = ExternalAgent(id: "c", name: "C", command: ["/bin/claude", "--session-id", "{bot_id}"],
                                    resumeCommand: ["/bin/claude", "--resume", "{bot_id}"], integration: .claudeCode)
         // LuluBot 自己的 MCP 工具预先放行，reply 不会停在确认弹窗
-        // 交互提问统一走 render_card：禁用自带提问与计划审批工具，并放宽 MCP 调用超时
-        let claudeAllow = ["--allowedTools", "mcp__lulubot", "mcp__memory", "--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
+        // 交互提问统一走 render：禁用自带提问与计划审批工具，并放宽 MCP 调用超时
+        let claudeAllow = ["--allowedTools", "mcp__lulubot", "--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
         let claudeTimeout = nonInteractive + ["MCP_TOOL_TIMEOUT=1800000"]
         #expect(claude.launchCommand(for: bot, helpers: helpers) == ["/usr/bin/env"] + claudeTimeout + ["/bin/claude", "--resume", "b1"] + claudeAllow)
         bot.hasConversation = false
@@ -107,7 +107,7 @@ struct AgentIntegrationTests {
         let args = agy.launchCommand(for: bot, helpers: helpers)
         #expect(Array(args.prefix(5)) == ["/usr/bin/env"] + nonInteractive + ["/bin/agy"])
         #expect(args[args.count - 2] == "--settings")
-        #expect(args.last == #"{"permissions":{"allow":["mcp(lulubot_lulubot/*)","mcp(lulubot_memory/*)"]},"trustedWorkspaces":["/ws/a"]}"#)
+        #expect(args.last == #"{"permissions":{"allow":["mcp(lulubot_lulubot/*)"]},"trustedWorkspaces":["/ws/a"]}"#)
 
         // Pi：按 {bot_id} 建立或恢复会话（启动与恢复同一条命令）；--approve 只对本次信任工作目录（加载 .pi 下的 MCP 与扩展），
         // 并强制上报 OSC 7501 状态
@@ -138,7 +138,7 @@ struct AgentIntegrationTests {
         #expect((servers?["lulubot"]?["env"] as? [String: String])?["LULUBOT_BOT_ID"] == bot.id)
         #expect(servers?["lulubot"]?["exposure"] as? String == "direct")
         #expect(servers?["lulubot"]?["timeout"] as? Int == 1800)
-        #expect(servers?["memory"]?["exposure"] as? String == "direct")
+        #expect(servers?["memory"] == nil)
 
         let ext = try String(contentsOf: ws.appendingPathComponent(".pi/extensions/lulubot-progress.ts"), encoding: .utf8)
         #expect(ext.contains(ws.appendingPathComponent(".lulubot/progress-hook.sh").path))
@@ -200,7 +200,7 @@ struct AgentIntegrationTests {
         let mcp = try JSONSerialization.jsonObject(with: Data(contentsOf: ws.appendingPathComponent(".mcp.json"))) as? [String: Any]
         let servers = mcp?["mcpServers"] as? [String: [String: Any]]
         #expect(servers?["lulubot"]?["command"] as? String == helpers.mcpPath)
-        #expect((servers?["memory"]?["env"] as? [String: String])?["LULUBOT_BOT_ID"] == bot.id)
+        #expect(servers?["memory"] == nil)
         let local = try JSONSerialization.jsonObject(with: Data(contentsOf: ws.appendingPathComponent(".claude/settings.local.json"))) as? [String: Any]
         #expect(local?["enableAllProjectMcpServers"] as? Bool == true)
         // 指令统一写 AGENTS.md，并显式让 Claude Code 在没有 CLAUDE.md 时读取它（不依赖用户全局设置）
@@ -227,7 +227,7 @@ struct AgentIntegrationTests {
 
         // 默认模板包含关键约定；Lead 段落只给 Lead
         let leadText = BotInstructions.render(BotInstructions.defaultTemplate, for: lead)
-        for key in ["reply", "post", "render_card", "task_id", "使用 memory 来管理记忆", "bot-lulu", "拿不准时写记忆", "create_bot"] {
+        for key in ["reply", "post", "render", "task_id", "bot_memory_*", "bot-lulu", "拿不准时写记忆", "bot_create"] {
             #expect(leadText.contains(key), "默认模板缺少 \(key)")
         }
         // 不再抑制过程说明：开工先 post 告知计划，收到补充先 post 确认；旧工具名 progress 不再出现
@@ -238,14 +238,14 @@ struct AgentIntegrationTests {
         // 其他 Bot 发来的请求不要调用 post
         #expect(leadText.contains("其他 Bot 发来的请求不要调用 `post`"))
         // 卡片表格收敛：纯表格直接用 Markdown 写在 reply 中，Table 仅在搭配图表/表单等富卡片内容时结合使用
-        #expect(leadText.contains("不要单独调用 `render_card` 渲染纯表格卡片"))
+        #expect(leadText.contains("不要单独调用 `render` 渲染纯表格卡片"))
         #expect(leadText.contains("`Table` 仅在搭配 `Chart`"))
         #expect(!leadText.contains("也可以用 interactive 卡片配表格或图表展示"))
         // 定时任务：优先使用原生 schedule_* 工具，触发消息格式清晰，结果用不带 task_id 的 post 汇报
         #expect(leadText.contains("schedule_create"))
         #expect(leadText.contains("[lulubot-schedule id=<id> name=<name>]"))
         #expect(leadText.contains("不带 `task_id` 的 `post`"))
-        #expect(!BotInstructions.render(BotInstructions.defaultTemplate, for: worker).contains("create_bot"))
+        #expect(!BotInstructions.render(BotInstructions.defaultTemplate, for: worker).contains("bot_create"))
         #expect(!leadText.contains("{{"))
 
         // 本机覆盖模板：存在且非空时优先，写进 Bot 的 AGENTS.md 托管块
@@ -296,7 +296,8 @@ struct AgentIntegrationTests {
 
         let after = (try JSONSerialization.jsonObject(with: Data(contentsOf: mcpURL)) as? [String: Any])?["mcpServers"] as? [String: Any] ?? [:]
         #expect(after["my-mcp"] != nil, "用户自己加的 MCP 保留")
-        #expect(after["lulubot"] != nil && after["memory"] != nil)
+        #expect(after["lulubot"] != nil)
+        #expect(after["memory"] == nil, "已并入 lulubot 的旧 memory 服务清掉")
         #expect(after["team-mcp"] == nil, "取消勾选的共享 MCP 移除")
         let fm = FileManager.default
         #expect(fm.fileExists(atPath: skills.appendingPathComponent("my-skill").path))
@@ -380,7 +381,7 @@ struct AgentIntegrationTests {
         #expect(added.activity?.kind == .writingFile && added.activity?.detail == "notes.md")
     }
 
-    @Test("记忆召回：Claude Code / Codex / agy 会话开始时用 ai-memory boot 召回本 Bot 记忆；指令文件说明用 memory 管理记忆")
+    @Test("记忆召回：Claude Code / Codex / agy 会话开始时用 ai-memory boot 召回本 Bot 记忆；指令文件说明用 bot_memory_* 管理记忆")
     func memoryBootHook() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -417,11 +418,21 @@ struct AgentIntegrationTests {
             #expect(output.contains("--namespace \(MemoryBootHook.sharedNamespace) --limit \(MemoryBootHook.recallLimit)"))
 
             let text = try String(contentsOf: ws.appendingPathComponent(instructions), encoding: .utf8)
-            #expect(text.contains("使用 memory 来管理记忆"))
+            #expect(text.contains("bot_memory_*"))
             // 角色设定与记忆的界限
             #expect(text.contains("角色设定"))
             #expect(text.contains("拿不准时写记忆"))
             #expect(text.contains("`\(MemoryBootHook.sharedNamespace)`"))
+
+            // 关闭记忆能力后重新准备：移除召回钩子，指令文件不再提记忆工具
+            let disabled = bot.togglingToolGroup(.memory, enabled: false)
+            try WorkspaceProvisioner.prepareWorkspace(for: disabled, agent: agent, helpers: fakeHelpers, sharedMCPs: [], sharedSkillsDir: root, memory: memory)
+            let reSettings = try JSONSerialization.jsonObject(with: Data(contentsOf: ws.appendingPathComponent(settingsPath))) as? [String: Any]
+            let reGroups = (reSettings?["hooks"] as? [String: Any])?["SessionStart"] as? [[String: Any]] ?? []
+            let reCommands = reGroups.compactMap { (($0["hooks"] as? [[String: Any]])?.first?["command"] as? String) }
+            #expect(!reCommands.contains { $0.contains(MemoryBootHook.scriptRelativePath) }, "\(agent.id) 关闭记忆后不应保留召回钩子")
+            let reText = try String(contentsOf: ws.appendingPathComponent(instructions), encoding: .utf8)
+            #expect(!reText.contains("bot_memory_"))
         }
 
         // agy：SessionStart 写在工作区插件 hooks.json，输出 JSON（injectSteps 系统消息）；任何情况都输出合法 JSON
@@ -718,8 +729,8 @@ struct AgentIntegrationTests {
         }
         let leadText = try String(contentsOfFile: lead.workspacePath + "/AGENTS.md", encoding: .utf8)
         let memberText = try String(contentsOfFile: member.workspacePath + "/AGENTS.md", encoding: .utf8)
-        #expect(leadText.contains("create_bot"))
-        #expect(!memberText.contains("create_bot"))
+        #expect(leadText.contains("bot_create"))
+        #expect(!memberText.contains("bot_create"))
         #expect(memberText.contains(member.memoryNamespace))
 
         try WorkspaceProvisioner.writeCustomInstructions("你是代码审查员", for: member, agent: plain)
@@ -903,7 +914,7 @@ struct AgentIntegrationTests {
         #expect(lulu.memoryNamespace == "bot-lulu")
     }
 
-    @Test("协作工具：非 lead 不能管理 Bot；lead 可创建；send_message 记录发起方并经 herdr 投递；reply 只能回传自己的任务")
+    @Test("协作工具：非 lead 不能管理 Bot；lead 可创建；message_send 记录发起方并经 herdr 投递；reply 只能回传自己的任务")
     func collaboration() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1488,7 +1499,7 @@ struct AgentIntegrationTests {
         #expect(Set(sessions).count == sessions.count)
     }
 
-    @Test("render_card blocking：卡片写入 surfaces.json，用户作答后返回动作并保留记录；用户取消时告知 Agent")
+    @Test("render blocking：卡片写入 surfaces.json，用户作答后返回动作并保留记录；用户取消时告知 Agent")
     func renderCardBlockingRoundTrip() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }

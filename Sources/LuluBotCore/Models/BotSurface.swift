@@ -116,7 +116,7 @@ public struct SurfaceActionRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// Bot 通过 render_card 渲染的 A2UI 交互卡片表面，持久化于 ~/.lulubot/surfaces.json
+/// Bot 通过 render 渲染的 A2UI 交互卡片表面，持久化于 ~/.lulubot/surfaces.json
 public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
     /// 交互模式：blocking 阻塞等待用户作答，interactive 立即返回并在消息流中持续可交互
     public enum Mode: String, Codable, Equatable, Sendable {
@@ -234,7 +234,7 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
         return try encoder.encode(envelope)
     }
 
-    /// interactive 卡片已提交、Bot 还没重新渲染：卡片自身显示「已提交」作为交互反馈（Bot 重新 render_card 时清掉 lastAction）
+    /// interactive 卡片已提交、Bot 还没重新渲染：卡片自身显示「已提交」作为交互反馈（Bot 重新 render 时清掉 lastAction）
     public var isAwaitingBot: Bool {
         mode == .interactive && status == .active && lastAction != nil
     }

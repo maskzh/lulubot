@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import LuluBotCore
 
-@Suite("BotSurface 与 A2UI render_card")
+@Suite("BotSurface 与 A2UI render")
 struct BotSurfaceTests {
     private let helpers = LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: "/opt/ai-memory")
 
@@ -136,7 +136,7 @@ struct BotSurfaceTests {
         }
     }
 
-    @Test("render_card interactive 模式立即返回、关联任务并支持传入 surface_id 原地更新")
+    @Test("render interactive 模式立即返回、关联任务并支持传入 surface_id 原地更新")
     func renderCardInteractiveAndInPlaceUpdate() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -198,7 +198,7 @@ struct BotSurfaceTests {
         #expect(store.surface(id: surfaceId)?.isAwaitingBot == false)
     }
 
-    @Test("render_card blocking 模式超时自动标记 dismissed 并返回提示")
+    @Test("render blocking 模式超时自动标记 dismissed 并返回提示")
     func renderCardBlockingTimeout() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -219,7 +219,7 @@ struct BotSurfaceTests {
         #expect(saved.status == .dismissed)
     }
 
-    @Test("render_card blocking 模式轮询被取消时自动标记 dismissed，且 setReply 不收录 blocking 卡片")
+    @Test("render blocking 模式轮询被取消时自动标记 dismissed，且 setReply 不收录 blocking 卡片")
     func renderCardBlockingCancellationAndSetReplyFiltering() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -285,7 +285,7 @@ struct BotSurfaceTests {
         #expect(roundTrip.surfaceIds == ["surf-a", "surf-b"])
     }
 
-    @Test("render_card 自动继承关联任务或当前运行中 IM 任务的 imSource 与 taskId")
+    @Test("render 自动继承关联任务或当前运行中 IM 任务的 imSource 与 taskId")
     func renderCardAutoInheritsIMSource() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }

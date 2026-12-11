@@ -392,10 +392,10 @@ public enum AgentHookHandler {
         if lower == "system_open" || lower.hasSuffix("_system_open") {
             return BotActivity(botId: botId, kind: .openingTarget, updatedAt: now)
         }
-        if lower == "render_card" || lower.hasSuffix("_render_card") {
+        if lower == "render" || lower.hasSuffix("__render") {
             return BotActivity(botId: botId, kind: .askingUser, updatedAt: now)
         }
-        if ["list_bots", "send_message", "create_bot", "update_bot", "delete_bot", "update_profile"].contains(lower) {
+        if ["bot_list", "message_send", "bot_create", "bot_update", "bot_delete", "bot_profile_update"].contains(lower) {
             return BotActivity(botId: botId, kind: .coordinatingBots, updatedAt: now)
         }
         return nil

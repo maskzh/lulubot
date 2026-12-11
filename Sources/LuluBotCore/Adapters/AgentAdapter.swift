@@ -30,7 +30,7 @@ public enum WorkspaceProvisioner {
         try? ProgressHookInstaller.writeScript(botId: bot.id, helpers: helpers, workspace: workspace, fileManager: fileManager)
         // 会话开始召回记忆：有内置 ai-memory 时才写脚本并挂钩子；失败只是少了召回，不影响投递
         var recallsMemory = false
-        if let memoryPath = helpers.memoryPath, let memory {
+        if let memoryPath = helpers.memoryPath, let memory, bot.isToolGroupEnabled(.memory) {
             recallsMemory = (try? MemoryBootHook.writeScript(
                 namespace: bot.memoryNamespace, memoryPath: memoryPath, location: memory, workspace: workspace, fileManager: fileManager
             )) != nil
@@ -39,7 +39,7 @@ public enum WorkspaceProvisioner {
         case .claudeCode:
             try mergeMCPServers(
                 servers,
-                managedNames: Set(helpers.mcpServers(botId: bot.id).keys).union(sharedMCPs.map(\.name)),
+                managedNames: Set(helpers.mcpServers(botId: bot.id).keys).union(sharedMCPs.map(\.name)).union(LuluBotHelpers.retiredMCPServerNames),
                 into: workspace.appendingPathComponent(".mcp.json"),
                 fileManager: fileManager
             )
@@ -77,12 +77,12 @@ public enum WorkspaceProvisioner {
                 fileManager: fileManager
             )
         case .pi:
-            // 鹿鹿的工具直接暴露给模型（默认的 codemode 要写脚本才能调用），并放宽超时以等 render_card 作答
+            // 鹿鹿的工具直接暴露给模型（默认的 codemode 要写脚本才能调用），并放宽超时以等 render 作答
             let ownNames = Set(helpers.mcpServers(botId: bot.id).keys)
             let timeoutSeconds = Int(BotCollaboration.renderCardTimeout.components.seconds)
             try mergeMCPServers(
                 servers,
-                managedNames: ownNames.union(sharedMCPs.map(\.name)),
+                managedNames: ownNames.union(sharedMCPs.map(\.name)).union(LuluBotHelpers.retiredMCPServerNames),
                 into: workspace.appendingPathComponent(".pi/mcp.json"),
                 fileManager: fileManager
             ) { name, spec in
@@ -155,7 +155,7 @@ public enum WorkspaceProvisioner {
 
     /// 本轮结束却没有调用 reply 时的提醒（沿用原 task_id）
     public static func formatReplyReminder(for task: DispatchTask) -> String {
-        "[lulubot-inbox task=\(task.id) 提醒] 你结束了本轮工作，但没有调用 reply，用户看不到你的任何回复。请用 lulubot 的 reply 工具（task_id=\(task.id)）把结论回复给用户；如果需要用户决定，用 render_card（mode=\"blocking\"）发起交互卡片。"
+        "[lulubot-inbox task=\(task.id) 提醒] 你结束了本轮工作，但没有调用 reply，用户看不到你的任何回复。请用 lulubot 的 reply 工具（task_id=\(task.id)）把结论回复给用户；如果需要用户决定，用 render（mode=\"blocking\"）发起交互卡片。"
     }
 
     private static func inboxLine(header: String, contextId: String, inboxDirPath: String, prompt: String) -> String {

@@ -116,7 +116,7 @@ struct MCPToolbox {
                 }
             ),
             MCPTool(
-                name: "update_profile",
+                name: "bot_profile_update",
                 group: .core,
                 description: "更新你自己的名字、一句话简介、头像或角色设定。头像可以是一个 emoji，也可以是图片文件的绝对路径（png/jpg，≤2 MB）；instructions 是你的长期角色设定，会整体替换原设定。只传需要修改的字段。",
                 properties: ["name": string, "summary": string, "avatar": string, "instructions": string],
@@ -131,7 +131,7 @@ struct MCPToolbox {
                 }
             ),
             MCPTool(
-                name: "render_card",
+                name: "render",
                 group: .cards,
                 description: "在 Lulu Bot 中渲染或原地更新一张 A2UI v1.0 卡片：向用户提问、收集表单（替代提问工具），或展示图表（Chart）及包含交互按钮的富卡片。纯文字表格、多项对比或清单请直接用 reply 中的 Markdown 表格，不要单独用本工具渲染纯表格卡片（Table 仅在搭配图表、表单/按钮等富卡片内容时结合使用）。支持两种模式：blocking（默认非此项，需显式传入）会在底部浮出并阻塞等待用户点击操作后返回动作与表单数据；interactive（默认）立即返回 surface_id 并在消息流中持续可交互，用户点击按钮后会回调给你，可传同一 surface_id 原地更新卡片。",
                 properties: [
@@ -188,7 +188,7 @@ struct MCPToolbox {
                 }
             ),
             MCPTool(
-                name: "list_bots",
+                name: "bot_list",
                 group: .collaboration,
                 description: "列出 Lulu Bot 中的所有 Bot：名字、使用的 Agent、当前状态与职责简介。",
                 properties: [:],
@@ -196,7 +196,7 @@ struct MCPToolbox {
                 handler: { _ in await collab.listBots() }
             ),
             MCPTool(
-                name: "send_message",
+                name: "message_send",
                 group: .collaboration,
                 description: "请另一个 Bot 处理一件事（异步）。对方完成后，它的结论会作为新消息自动转交给你，无需等待或轮询。",
                 properties: ["bot": string.merging(["description": "对方 Bot 的名字"]) { $1 }, "message": string],
@@ -440,7 +440,7 @@ struct MCPToolbox {
                 }
             ),
             MCPTool(
-                name: "calendar_list_events",
+                name: "calendar_events_list",
                 group: .appleServices,
                 description: "查询 Apple 日历中的日程安排。默认返回今天起未来 7 天的日程。",
                 properties: [
@@ -450,11 +450,11 @@ struct MCPToolbox {
                 ],
                 required: [],
                 handler: {
-                    try await mac("calendar_list_events", bridgeArgs($0, keys: ["start_date", "end_date", "calendar"]))
+                    try await mac("calendar_events_list", bridgeArgs($0, keys: ["start_date", "end_date", "calendar"]))
                 }
             ),
             MCPTool(
-                name: "calendar_create_event",
+                name: "calendar_events_create",
                 group: .appleServices,
                 description: "在 Apple 日历中创建一条日程。",
                 properties: [
@@ -468,7 +468,7 @@ struct MCPToolbox {
                 ],
                 required: ["title", "start_date"],
                 handler: {
-                    try await mac("calendar_create_event", bridgeArgs($0, keys: ["title", "start_date", "end_date", "all_day", "calendar", "location", "notes"]))
+                    try await mac("calendar_events_create", bridgeArgs($0, keys: ["title", "start_date", "end_date", "all_day", "calendar", "location", "notes"]))
                 }
             ),
             // MARK: - Apple 备忘录与快捷指令
@@ -563,10 +563,16 @@ struct MCPToolbox {
             baseURL: artifactBaseURL
         )
 
+        // MARK: - 记忆（没有内置 ai-memory 时不提供）
+        if let memoryPath = dispatcher.helpers.memoryPath {
+            let backend = AIMemoryCLI(executable: memoryPath, database: dispatcher.store.memoryDatabaseURL, home: dispatcher.store.memoryHomeURL)
+            allTools += Self.memoryTools(memory: BotMemory(backend: backend, caller: caller), isLead: caller.isLead)
+        }
+
         if caller.isLead {
             allTools += [
                 MCPTool(
-                    name: "create_bot",
+                    name: "bot_create",
                     group: .core,
                     description: "创建一个新 Bot。instructions 是它的角色设定（会写入它工作目录的指令文件）。",
                     properties: [
@@ -586,7 +592,7 @@ struct MCPToolbox {
                     }
                 ),
                 MCPTool(
-                    name: "update_bot",
+                    name: "bot_update",
                     group: .core,
                     description: "修改 Bot 的名字、简介或角色设定（instructions 会整体替换原设定）。",
                     properties: ["bot": string, "new_name": string, "summary": string, "instructions": string],
@@ -601,7 +607,7 @@ struct MCPToolbox {
                     }
                 ),
                 MCPTool(
-                    name: "delete_bot",
+                    name: "bot_delete",
                     group: .core,
                     description: "删除一个 Bot 并结束它的会话（工作目录保留）。删除前先向用户确认。",
                     properties: ["bot": string],
@@ -615,10 +621,10 @@ struct MCPToolbox {
 
         var parts = ["你是 Lulu Bot 中的 Bot「\(caller.name)」。用户单聊开工前和阶段进展用 post 同步，最终结论用 reply 回传"]
         if caller.isToolGroupEnabled(.collaboration) {
-            parts.append("用 list_bots / send_message 与其他 Bot 协作")
+            parts.append("用 bot_list / message_send 与其他 Bot 协作")
         }
         if caller.isToolGroupEnabled(.artifacts) {
-            parts.append("用 publish_artifact / list_artifacts / read_artifact / delete_artifact 发布与管理沙箱网页作品")
+            parts.append("用 artifact_publish / artifact_list / artifact_read / artifact_delete 发布与管理沙箱网页作品")
         }
         if caller.isToolGroupEnabled(.schedules) {
             parts.append("用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务")

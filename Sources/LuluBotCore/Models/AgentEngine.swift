@@ -109,7 +109,7 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         if integration == .codex {
             argv += Self.codexMCPArguments(helpers.mcpServers(botId: bot.id))
         }
-        // render_card blocking 模式会一直等到用户作答，放宽 MCP 工具调用的超时
+        // render blocking 模式会一直等到用户作答，放宽 MCP 工具调用的超时
         let timeoutSeconds = Int(BotCollaboration.renderCardTimeout.components.seconds)
         var extraEnv = Self.nonInteractiveEnvironment + ["\(Bot.sessionKeyEnvName)=\(bot.herdrSessionName)"]
         switch integration {
@@ -218,7 +218,7 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             return ["--settings", json]
         case .claudeCode:
-            // 交互提问统一走 lulubot 的 render_card（在 LuluBot 界面作答）；计划审批在卡片上看不到计划内容，一并禁用
+            // 交互提问统一走 lulubot 的 render（在 LuluBot 界面作答）；计划审批在卡片上看不到计划内容，一并禁用
             return ["--allowedTools"] + LuluBotHelpers.mcpServerNames.map { "mcp__\($0)" }
                 + ["--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
         case .pi:
@@ -347,12 +347,14 @@ public struct LuluBotHelpers: Sendable, Equatable {
         )
     }
 
-    /// LuluBot 注入的 MCP 服务名
-    static let mcpServerNames = ["lulubot", "memory"]
+    /// LuluBot 注入的 MCP 服务名（记忆工具已并入 lulubot）
+    static let mcpServerNames = ["lulubot"]
+    /// 以前注入过、现已不用的服务名：重新准备工作区时从配置里清掉
+    static let retiredMCPServerNames: Set<String> = ["memory"]
     /// agy 插件目录名（agy 只读取全局或插件 MCP）
     static let agyPluginName = "lulubot"
 
-    /// 注入给 Agent 的 MCP 服务：lulubot（协作与回传）+ memory
+    /// 注入给 Agent 的 MCP 服务：lulubot（协作、回传与记忆）
     public func mcpServers(botId: String?, environment: [String: String] = ProcessInfo.processInfo.environment) -> [String: MCPServerSpec] {
         var env = botId.map { ["LULUBOT_BOT_ID": $0] } ?? [:]
         // 自定义数据目录时一并传给 MCP，否则它会去默认目录找 Bot
@@ -360,9 +362,6 @@ public struct LuluBotHelpers: Sendable, Equatable {
         var servers = ["lulubot": MCPServerSpec(command: mcpPath, args: ["serve"], env: env)]
         if let mcpHTTP, let botId {
             servers["lulubot"] = MCPServerSpec(url: mcpHTTP.url(botId: botId), headers: ["Authorization": mcpHTTP.authorization])
-        }
-        if memoryPath != nil {
-            servers["memory"] = MCPServerSpec(command: mcpPath, args: ["memory"], env: env)
         }
         return servers
     }
