@@ -303,14 +303,23 @@ struct RemoteAttachmentList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             ForEach(items) { item in
-                if item.kind == .image, item.url.isFileURL {
-                    RemoteImageView(url: item.url, alt: item.title)
+                if item.url.isFileURL {
+                    switch item.kind {
+                    case .image:
+                        RemoteImageView(url: item.url, alt: item.title)
+                    case .video:
+                        VideoPreviewCard(item: item) { preview(item) }
+                    case .audio:
+                        AudioPlayerCard(item: item)
+                    case .file, .url:
+                        FileAttachmentCard(item: item) { preview(item) }
+                    }
                 } else {
+                    // 网页链接交给系统打开
                     Button {
-                        guard item.url.isFileURL else { return openURL(item.url) }
-                        Task { await RemoteMedia.previewRemote(item.url, displayName: item.title) }
+                        openURL(item.url)
                     } label: {
-                        Label(item.title, systemImage: symbol(for: item.kind))
+                        Label(item.title, systemImage: "link")
                             .font(.subheadline)
                             .lineLimit(1)
                             .padding(.horizontal, DS.Spacing.xl)
@@ -323,13 +332,7 @@ struct RemoteAttachmentList: View {
         }
     }
 
-    private func symbol(for kind: ContextAttachment.Kind) -> String {
-        switch kind {
-        case .image: "photo"
-        case .video: "film"
-        case .audio: "waveform"
-        case .url: "link"
-        case .file: "doc"
-        }
+    private func preview(_ item: MediaReference) {
+        Task { await RemoteMedia.previewRemote(item.url, displayName: item.title) }
     }
 }

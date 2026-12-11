@@ -183,6 +183,30 @@ public enum DS {
         public static let imageMaxHeight: CGFloat = pt(260)
         /// 图片下载完成前的占位高度
         public static let imagePlaceholderHeight: CGFloat = pt(120)
+        /// 音频 / 文件附件卡片宽度（iOS 收敛，保证小于全系 iPhone 可用屏宽）
+        #if os(iOS)
+        public static let mediaCardWidth: CGFloat = pt(264)
+        #else
+        public static let mediaCardWidth: CGFloat = pt(272)
+        #endif
+        /// 文件附件卡片最小宽度
+        public static let fileCardMinWidth: CGFloat = pt(196)
+        /// 视频预览卡片宽度（iOS 收敛，保证小于全系 iPhone 可用屏宽）
+        #if os(iOS)
+        public static let videoCardWidth: CGFloat = pt(256)
+        #else
+        public static let videoCardWidth: CGFloat = pt(264)
+        #endif
+        /// 视频预览卡片高度
+        public static let videoCardHeight: CGFloat = pt(156)
+        /// 视频卡片中央播放键直径
+        public static let videoPlayButtonSize: CGFloat = pt(44)
+        /// 音频卡片播放键直径
+        public static let audioPlayButtonSize: CGFloat = pt(32)
+        /// 音频卡片进度条高度
+        public static let audioProgressHeight: CGFloat = pt(4)
+        /// 文件卡片图标边长
+        public static let fileIconSize: CGFloat = pt(30)
         /// 思考 / 进度指示行高
         public static let indicatorRowHeight: CGFloat = pt(24)
         /// 进度条宽度
