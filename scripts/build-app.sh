@@ -91,19 +91,25 @@ if [[ "${CONFIG}" == "release" ]]; then
     "${MENUBAR_APP}/Contents/MacOS/lulubot-menubar"
 fi
 
-# 优先使用专用签名钥匙串里的固定签名身份（scripts/create-signing-cert.sh 创建，不弹系统窗口），否则 ad-hoc 签名。
-# ad-hoc 签名每次构建 cdhash 都会变化，系统会让辅助功能/屏幕录制授权失效。
+# 签名身份优先用带团队 ID 的 Apple Development 证书（登录钥匙串），找不到时回退专用钥匙串里的自签证书，
+# 都没有才 ad-hoc 签名。ad-hoc 签名每次构建 cdhash 都会变化，系统会让辅助功能/屏幕录制授权失效。
 # 不使用 --deep，避免覆盖内置 Herdr Core.app 的官方签名。
 source "${ROOT_DIR}/scripts/signing-env.sh"
-if ! unlock_signing_keychain; then
-  echo "未找到固定签名证书，正在创建..."
-  "${ROOT_DIR}/scripts/create-signing-cert.sh" || true
-fi
-if unlock_signing_keychain; then
-  SIGN=(codesign --force --keychain "${SIGN_KEYCHAIN}" --sign "${SIGN_IDENTITY}")
+resolve_signing_identity
+if [ -n "${SIGN_CODESIGN_KEYCHAIN}" ]; then
+  if ! unlock_signing_keychain; then
+    echo "未找到固定签名证书，正在创建..."
+    "${ROOT_DIR}/scripts/create-signing-cert.sh" || true
+  fi
+  if unlock_signing_keychain; then
+    SIGN=(codesign --force --keychain "${SIGN_CODESIGN_KEYCHAIN}" --sign "${SIGN_CODESIGN_IDENTITY}")
+  else
+    SIGN=(codesign --force --sign -)
+    echo "WARNING: 使用 ad-hoc 签名，重新构建后需重新授权。运行 scripts/create-signing-cert.sh 可固定签名身份。"
+  fi
 else
-  SIGN=(codesign --force --sign -)
-  echo "WARNING: 使用 ad-hoc 签名，重新构建后需重新授权。运行 scripts/create-signing-cert.sh 可固定签名身份。"
+  # Apple Development 证书在登录钥匙串里，不传 --keychain
+  SIGN=(codesign --force --sign "${SIGN_CODESIGN_IDENTITY}")
 fi
 # 附带的可执行文件需先单独签名，再签整个 App
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.mcp "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
@@ -115,5 +121,15 @@ fi
 "${SIGN[@]}" --identifier com.maskzh.LuluBot "${APP_BUNDLE}"
 
 codesign --verify --deep --strict "${APP_BUNDLE}"
+# 打印实际使用的身份，并核对 TeamIdentifier（Apple Development 必须带团队 ID）
+SIGN_INFO="$(codesign -dvv "${APP_BUNDLE}/Contents/MacOS/lulubot-server" 2>&1)"
+SIGN_AUTHORITY="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^Authority=//p' | head -1)"
+SIGN_TEAM="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^TeamIdentifier=//p' | head -1)"
+echo "签名身份：$(signing_identity_display_name)"
+echo "签名信息：Authority=${SIGN_AUTHORITY:-未知}，TeamIdentifier=${SIGN_TEAM:-not set}"
+if [ "${SIGN_USES_APPLE_DEVELOPMENT}" = "1" ] && [ "${SIGN_TEAM}" != "${SIGN_TEAM_ID}" ]; then
+  echo "签名身份异常：TeamIdentifier=${SIGN_TEAM:-not set}（期望 ${SIGN_TEAM_ID}）" >&2
+  exit 1
+fi
 echo "Built bundle: ${APP_BUNDLE}"
 echo "Install with: cp -R \"${APP_BUNDLE}\" /Applications/"

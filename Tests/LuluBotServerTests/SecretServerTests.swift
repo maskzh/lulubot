@@ -22,9 +22,131 @@ private final class EventBox {
     }
 }
 
+/// 读取会阻塞的假密钥存储：模拟钥匙串授权框打开期间 SecItem 一直不返回
+private final class BlockingSecretStore: SecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var value: String?
+    private var released = false
+    private var reads = 0
+
+    /// 已发生的读取次数（命中缓存时不应增加）
+    var readCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return reads
+    }
+
+    /// 是否已放行
+    var isReleased: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return released
+    }
+
+    /// 放行全部读取，之后读取都返回 value
+    func release(value: String?) {
+        lock.lock()
+        if released {
+            lock.unlock()
+            return
+        }
+        self.value = value
+        released = true
+        lock.unlock()
+        gate.signal()
+    }
+
+    func storedValue(named name: String) throws -> String? {
+        lock.lock()
+        reads += 1
+        let isReleased = released
+        lock.unlock()
+        // 未放行时一直等待，与钥匙串授权框未点击时一致
+        if !isReleased { gate.wait() }
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func storeValue(_ value: String?, named name: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        self.value = value?.isEmpty == false ? value : nil
+    }
+}
+
 @MainActor
 @Suite("密钥经 server 读写")
 struct SecretServerTests {
+    @Test("钥匙串读取阻塞时仍能握手与应答，放行后更新可用性并广播、后续命中缓存")
+    func blockedKeychainDoesNotStallServer() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let socketURL = URL(fileURLWithPath: "/tmp/lulubot-test-\(UUID().uuidString.prefix(8)).sock")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: socketURL)
+            try? FileManager.default.removeItem(atPath: socketURL.path + ".lock")
+        }
+        let store = BotStore(rootURL: root)
+        try store.bootstrap()
+        let dispatcher = BotDispatcher(
+            store: store,
+            runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []),
+            helpers: LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: "/opt/ai-memory")
+        )
+        let blocking = BlockingSecretStore()
+        let server = EngineServer(
+            engine: BotEngine(store: store, dispatcher: dispatcher),
+            socketURL: socketURL,
+            build: "test",
+            secretStore: blocking
+        )
+        // 兜底放行，避免实现阻塞主线程时用例自身卡死
+        let watchdog = DispatchQueue.global()
+        watchdog.asyncAfter(deadline: .now() + 5) { blocking.release(value: "sk-late") }
+        try server.start()
+
+        let client = EngineClient(socketURL: socketURL, serverURL: nil)
+        defer { client.stop() }
+        client.start()
+        let readyDeadline = ContinuousClock.now + .seconds(5)
+        while !client.isReady, ContinuousClock.now < readyDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(client.isReady)
+        let events = EventBox()
+        client.onEvent = { events.append($0) }
+
+        // 钥匙串仍阻塞：握手与快照应已完成，可用性先按未配置处理
+        #expect(!blocking.isReleased)
+        guard case .snapshot(let blockedSnapshot, _) = try await client.request(.snapshot) else {
+            Issue.record("应答应为 snapshot")
+            return
+        }
+        #expect(!blocking.isReleased)
+        #expect(blockedSnapshot.speechRecognitionAvailable == false)
+
+        blocking.release(value: "sk-late")
+        // 后台读完钥匙串后更新可用性并广播
+        let updateDeadline = ContinuousClock.now + .seconds(5)
+        while !events.hasSpeechRecognitionEvent(true), ContinuousClock.now < updateDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(events.hasSpeechRecognitionEvent(true))
+        guard case .snapshot(let updatedSnapshot, _) = try await client.request(.snapshot) else {
+            Issue.record("应答应为 snapshot")
+            return
+        }
+        #expect(updatedSnapshot.speechRecognitionAvailable == true)
+
+        // 已经缓存：连续查询不再读钥匙串
+        let readsBefore = blocking.readCount
+        _ = try await client.request(.secretStatus(name: SecretName.deepseekAPIKey))
+        _ = try await client.request(.secretStatus(name: SecretName.deepseekAPIKey))
+        #expect(blocking.readCount == readsBefore)
+    }
+
     @Test("设置、查询、清除只返回状态，明文不回传")
     func roundTripsThroughEngineServer() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
