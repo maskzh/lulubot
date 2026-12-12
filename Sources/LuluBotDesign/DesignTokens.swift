@@ -103,6 +103,24 @@ public enum DS {
         public static let xxxl: CGFloat = pt(24)
     }
 
+    /// 对话流块间距档位（只由 `TranscriptSpacing.gap` 使用；组件自身不带外边距）
+    public enum TranscriptGap {
+        /// T0 块内：引用→正文、来源标签→正文、分段、正文→附件 / Artifact / 挂载卡片、思考中→子代理
+        public static let block: CGFloat = Spacing.lg
+        /// T1 同一发言人连续：主消息→追发、post→post→正式回复、群聊同一成员连续
+        public static let sameSpeaker: CGFloat = Spacing.sm
+        /// T2 同一轮内换发言人：用户→回复 / 思考中 / notice、独立卡片前后
+        public static let speakerChange: CGFloat = Spacing.xxl
+        /// T3 轮次之间：回复 / 卡片 / notice → 下一轮
+        public static let turn: CGFloat = Spacing.xxxl
+        /// T4 分隔：时间分隔、新话题分割线上下各留同样的距离
+        public static let divider: CGFloat = Spacing.xxl
+        /// 列表顶部到第一块的留白
+        public static let listTop: CGFloat = Spacing.xl
+        /// 列表最后一块到输入框的留白：输入框即下一轮的位置，与轮次间距同档
+        public static let listBottom: CGFloat = turn
+    }
+
     /// 头像直径阶梯
     public enum Avatar {
         /// 引用胶囊、浮层里的发送方
@@ -351,7 +369,7 @@ public enum DS {
         public static let tabBarHorizontalPadding: CGFloat = (Control.capsuleHeight - tabItemHeight) / 2
         /// 「回到底部」圆形玻璃按钮直径（比 36pt 输入区按钮小一号，视觉轻盈不抢焦点）
         public static let jumpToBottomSize: CGFloat = pt(28)
-        /// 回复顶部「过程 · N 步」与原消息引用等折叠/跳转行按钮的最小点击高度（Mac 28pt，iOS 34pt）
+        /// 原消息引用等跳转行按钮的最小点击高度（Mac 28pt，iOS 34pt；靠 contentShape 外扩达到，不占布局）
         public static let disclosureMinHeight: CGFloat = pt(28)
         /// 折叠行右侧箭头图标的固定正方形边长（旋转 90° 时占位与重心保持恒定）
         public static let disclosureChevronSize: CGFloat = pt(12)

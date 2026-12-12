@@ -66,6 +66,8 @@ public struct UserMessageView: View, Equatable {
     static let bubbleRadius: CGFloat = DS.Radius.bubble
     /// 折叠态底部柔和渐隐遮罩高度
     private static let collapseFadeHeight: CGFloat = 44
+    /// IM 来源角标相对气泡左上角的外移量（气泡同时下移同样距离，角标不越出行顶）
+    private static let imBadgeOffset: CGFloat = DS.Spacing.xs
     /// 展开/收起按钮与内容区的顶部间距
     private static let collapseToggleTopSpacing: CGFloat = DS.Spacing.sm
     /// Mac 悬停操作栏距气泡底缘的对齐内边距（使单行 36pt 气泡时垂直居中，多行贴近底行）
@@ -155,12 +157,12 @@ public struct UserMessageView: View, Equatable {
             .overlay(alignment: .topLeading) {
                 if let imSource {
                     IMChannelStickerBadge(kind: imSource.channelKind)
-                        .offset(x: -5, y: -5)
+                        .offset(x: -Self.imBadgeOffset, y: -Self.imBadgeOffset)
                         .help(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
                         .accessibilityLabel(L("来自\(imSource.channelKind.displayName)", "via \(imSource.channelKind.displayName)"))
                 }
             }
-            .padding(.top, imSource == nil ? 0 : 5)
+            .padding(.top, imSource == nil ? 0 : Self.imBadgeOffset)
             .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
             .userBubbleContextMenu(text: resolved.plainText, onQuote: onQuote, onSelectText: { selectAllRevision += 1 })
 

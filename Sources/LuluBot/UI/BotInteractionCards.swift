@@ -39,7 +39,6 @@ struct BotInteractionDock: View {
         panel
             .frame(maxWidth: ChatComposerView.maxComposerWidth, alignment: .leading)
             .padding(.horizontal, WindowLayout.edgeHorizontalInset)
-            .padding(.top, DS.Spacing.sm)
             .padding(.bottom, WindowLayout.edgeVerticalInset)
             .frame(maxWidth: .infinity, alignment: .center)
     }
