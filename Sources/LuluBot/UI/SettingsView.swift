@@ -192,8 +192,6 @@ struct SettingsView: View {
                 featureToggle(L("划词浮条", "Selection Bar"), L("划选文字后在鼠标旁显示 Bot 快捷浮窗", "Show a floating Bot bar near selected text"), \.enableSelectionPopup, f.selectionPopup)
             }
 
-            DeepSeekAPIKeySection(state: state)
-
             Section {
                 onDemandCapabilityToggle(
                     L("提醒事项", "Reminders"),
@@ -229,6 +227,8 @@ struct SettingsView: View {
             } footer: {
                 Text(L("在对话中输入 @ 可直接提及以上能力，也支持通过 lulu:// 或 lulubot:// 链接唤起。", "Type @ in chat to invoke these tools, or launch via lulu:// / lulubot:// URLs."))
             }
+
+            DeepSeekAPIKeySection(state: state)
         }
         .formStyle(.grouped)
     }

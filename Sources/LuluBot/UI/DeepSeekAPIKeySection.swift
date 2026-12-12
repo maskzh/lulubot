@@ -12,37 +12,39 @@ struct DeepSeekAPIKeySection: View {
 
     private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var statusText: String {
+    private var usesEnvironment: Bool { status?.source == .environment }
+
+    /// 状态写在占位文字里，省掉单独的状态行
+    private var prompt: String {
         guard let status else { return L("读取中…", "Loading…") }
-        return status.isConfigured ? L("已配置", "Configured") : L("未配置", "Not Configured")
+        if usesEnvironment { return L("使用环境变量 DEEPSEEK_API_KEY", "Using DEEPSEEK_API_KEY environment variable") }
+        return status.isConfigured
+            ? L("已保存 · 输入新值按回车覆盖", "Saved · type a new key and press Return")
+            : L("未配置 · 输入后按回车保存", "Not set · type a key and press Return")
     }
 
     var body: some View {
         Section {
-            LabeledContent(L("状态", "Status")) {
-                Text(statusText)
-                    .foregroundStyle(status?.isConfigured == true ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-            }
-            SecureField(L("API Key", "API Key"), text: $key)
-                .onSubmit(save)
-            HStack {
-                Button(L("保存", "Save"), action: save)
-                    .disabled(trimmedKey.isEmpty || isSaving)
-                Button(L("清除", "Clear"), action: clear)
-                    .disabled(isSaving)
+            HStack(spacing: 6) {
+                SecureField("API Key", text: $key, prompt: Text(prompt))
+                    .labelsHidden()
+                    .onSubmit(save)
+                    .disabled(usesEnvironment || isSaving)
                 if isSaving {
                     ProgressView()
                         .controlSize(.small)
+                } else if status?.source == .keychain, key.isEmpty {
+                    Button(action: clear) {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L("清除已保存的密钥", "Remove the saved key"))
                 }
             }
             if let errorMessage {
                 Text(errorMessage)
                     .foregroundStyle(.orange)
-            }
-            if status?.source == .environment {
-                Text(L("当前使用环境变量 DEEPSEEK_API_KEY", "Using the DEEPSEEK_API_KEY environment variable"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
         } header: {
             Text("DeepSeek API Key")
