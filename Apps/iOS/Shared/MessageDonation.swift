@@ -44,16 +44,6 @@ enum MessageDonation {
         }
     }
 
-    /// 异步等待登记完成（分享扩展退出前调用，避免进程被挂起打断 XPC）
-    static func donateAndWait(_ conversation: ConversationShortcut) async {
-        let interaction = makeInteraction(for: conversation)
-        do {
-            try await interaction.donate()
-        } catch {
-            print("[MessageDonation] donateAndWait FAILED name=\(conversation.name): \(error)")
-        }
-    }
-
     /// 已删除的会话不再出现在分享推荐里
     static func forget(_ conversationIds: [String]) {
         guard !conversationIds.isEmpty else { return }
