@@ -91,13 +91,7 @@ struct ChatComposerView: View {
                     Button {
                         state.statusBanner = nil
                     } label: {
-                        Label(banner, systemImage: "info.circle.fill")
-                            .font(.callout)
-                            .foregroundStyle(.primary)
-                            .symbolRenderingMode(.hierarchical)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .glassEffect(.regular, in: .capsule)
+                        ToastCapsule(banner)
                     }
                     .buttonStyle(.plain)
                 } else {

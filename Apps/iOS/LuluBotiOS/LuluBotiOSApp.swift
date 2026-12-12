@@ -102,13 +102,7 @@ struct RootView: View {
         }
         .overlay(alignment: .top) {
             if let toast = state.session?.toast {
-                Text(toast)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, DS.Spacing.xxl)
-                    .padding(.vertical, DS.Spacing.md)
-                    .glassEffect(.regular, in: .capsule)
+                ToastCapsule(toast)
                     .padding(.horizontal, DS.Spacing.xxl)
                     .padding(.top, DS.Layout.toastTopOffset)
                     .allowsHitTesting(false)
