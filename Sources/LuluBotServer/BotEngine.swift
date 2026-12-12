@@ -102,6 +102,10 @@ public final class BotEngine {
     var scheduleDeliveryGenerations: [String: UInt64] = [:]
     /// 正在后台停止 `-sched` 独立定时会话的 Bot ID 集合（防止状态刷新时重复触发停止）
     var stoppingScheduleSessionBotIds: Set<String> = []
+    /// 正在后台回收空闲主会话的 Bot ID 集合（防止重复回收）
+    var reclaimingBotIds: Set<String> = []
+    /// 上次检查空闲回收的时间
+    var lastIdleReclaimCheckAt: Date?
     /// 各 Bot 当前会话已下发定时任务的签名缓存（按 botId + sessionMode 隔离）
     var schedulePromptTracker = SchedulePromptTracker()
     /// 定时任务投递失败提醒去重与状态追踪

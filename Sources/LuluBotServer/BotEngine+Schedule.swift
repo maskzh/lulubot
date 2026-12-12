@@ -31,7 +31,7 @@ extension BotEngine {
         }
     }
 
-    /// 启动轻量调度循环：定期检查到期任务并同步外部进程写入
+    /// 启动轻量调度循环：定期检查到期任务、同步外部进程写入，并按间隔回收空闲主会话
     func startScheduleLoop() {
         scheduleLoopTask?.cancel()
         scheduleLoopTask = Task { @MainActor [weak self] in
@@ -42,6 +42,7 @@ extension BotEngine {
                 guard !Task.isCancelled, let self else { return }
                 self.reloadSchedulesFromStore()
                 self.checkDueSchedules()
+                self.reclaimIdleSessionsIfDue()
             }
         }
     }
