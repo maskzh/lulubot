@@ -44,6 +44,7 @@
 - 令牌一律按 Mac 点数书写，iOS 的平台倍率（`ChatFontSize.platformScale`，16/13）只在 `DesignTokens.swift` 的私有 `pt()` 里换算一次并四舍五入取整（macOS 原样保留精确点数）。局部尺寸按倍率缩放取整，视口容器宽度（`popoverWidth` / `imageMaxWidth` / `tableCellMaxWidth` 等）按 iOS 可用屏宽封顶（通过 `#if os(iOS)` 收敛基准点值，保证不撑破 375pt iPhone 屏宽）。组件（`LuluBotDesign`、`Sources/LuluBot/UI`、`Apps/iOS`）**禁止**引用 `platformScale`，也不写 `数字 * 倍率` 或手写 `16 / 13`。`DesignTokenUsageTests` 会扫描源码拦截违规。
 - 组件只引用具名令牌与共享原语：
   - 间距用 `DS.Spacing`（2/4/6/8/10/12/16/20/24）；
+  - 对话流块间距只由 `TranscriptSpacing.gap(prev, next)`（档位 `DS.TranscriptGap`：块内 / 同一发言人连续 / 同轮换人 / 轮次之间 / 分隔）给出，两端共用：行组件零外边距，Builder 统一写入 `bottomPadding`（末行 0），尾行顶部留白与首尾留白由两端列表调用同一组函数（测量与显示共用）；Mac 悬停操作栏行计入其后的间距；
   - 圆角用 `DS.Radius`（浮动菜单行圆角 `DS.Popover.rowCornerRadius` 由 `cornerRadius - containerPadding` 派生，保证双端数学同心）；
   - 头像用 `DS.Avatar`（16/20/24/28/36/88）；
   - 卡片、角标等需要精确字号的地方用 `DS.FontSize`（11/11.5/12.5/13/14/16），其余用系统语义字号；

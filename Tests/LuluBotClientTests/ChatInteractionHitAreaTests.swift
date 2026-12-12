@@ -51,11 +51,12 @@ struct ChatInteractionHitAreaTests {
         #expect(withProcess.width > withoutProcess.width, "有过程时应多出一个图标按钮的宽度")
     }
 
-    @Test("回复顶部原消息引用按钮：热区高度满足最小舒适点击高度")
+    @Test("回复顶部原消息引用按钮：布局不靠最小高度撑出隐性留白，热区由 contentShape 外扩到最小舒适点击高度")
     func replyQuoteLabelMeetsMinimumHitHeight() {
         let view = ReplyQuoteLabel(quote: "这是一条原消息摘要", onTap: {})
         let size = measureFittingSize(view)
-        #expect(size.height >= DS.Control.disclosureMinHeight, "原消息引用按钮高度过矮会导致点空，实际高度=\(size.height)")
+        #expect(size.height < DS.Control.disclosureMinHeight, "引用标签不应再被最小高度撑高，实际高度=\(size.height)")
+        #expect(size.height + 2 * ReplyQuoteLabel.hitOutset >= DS.Control.disclosureMinHeight, "热区外扩后仍应满足最小点击高度，实际高度=\(size.height)")
     }
 
     @Test("用户消息气泡内联胶囊：用共用度量的可见高度，整只胶囊留在气泡内不被裁")

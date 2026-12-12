@@ -58,7 +58,7 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
     }
 
     public enum Kind: Equatable {
-        case timeSeparator(date: Date, isFirst: Bool)
+        case timeSeparator(date: Date)
         case reset(date: Date)
         case botPill(senderBotId: String, isReply: Bool, text: String)
         case userMessage(taskId: String, followUpId: String?, prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
@@ -101,7 +101,10 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
 
     public let id: String
     public let kind: Kind
-    public let bottomPadding: CGFloat
+    /// 参与块间距计算的描述（发言人、所属条目与任务）
+    public let block: TranscriptBlock
+    /// 到下一行的距离，由 `TranscriptSpacing.gap` 统一写入，末行为 0
+    public internal(set) var bottomPadding: CGFloat
     /// 主动推送消息的左侧竖条位置（nil 表示普通消息）
     public var proactiveBar: ProactiveBarPosition? = nil
     /// 挂在某条回复下的卡片所属回复 ID：不算回复正文（长按不出复制菜单），但收到回复时与正文一起参与滚动定位
@@ -123,19 +126,19 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         return kind.replyId
     }
 
-    public init(id: String, kind: Kind, bottomPadding: CGFloat, proactiveBar: ProactiveBarPosition? = nil) {
+    public init(id: String, kind: Kind, block: TranscriptBlock, bottomPadding: CGFloat = 0, proactiveBar: ProactiveBarPosition? = nil) {
         self.id = id
         self.kind = kind
+        self.block = block
         self.bottomPadding = bottomPadding
         self.proactiveBar = proactiveBar
     }
 }
 
-/// 对话行构建：把预编译条目按统一间距展平成细粒度行，并插入内联交互卡片（Mac 与 iOS 共用）
+/// 对话行构建：把预编译条目展平成细粒度行并插入内联交互卡片，再统一算一遍块间距（Mac 与 iOS 共用）
 public enum TranscriptRowBuilder {
-    /// 将预编译条目展平为细粒度行（保持与原排版像素级一致的间距），并插入内联 A2UI 交互卡片
-    /// - Parameter showsReplyActions: 回复下方是否常驻操作栏行（Mac 悬停显示，占位；iOS 改为长按菜单，不占位）。
-    ///   占位时正文与操作栏之间留 `md`、操作栏后留条目间隔；不占位时回复最后一行直接留条目间隔
+    /// 将预编译条目展平为细粒度行，并插入内联 A2UI 交互卡片；间距由 `TranscriptSpacing.gap` 统一写入
+    /// - Parameter showsReplyActions: 回复下方是否常驻操作栏行（Mac 悬停显示，占位；iOS 改为长按菜单，不占位）
     public static func rows(
         _ items: [PreparedTranscriptItem],
         surfaces: [BotSurface],
@@ -152,53 +155,38 @@ public enum TranscriptRowBuilder {
         )
         var emittedSurfaceIds = Set<String>()
 
-        func appendSurfaces(_ list: [BotSurface], bottomPadding: CGFloat, anchorReplyId: String? = nil) {
+        /// anchor 非 nil 时卡片挂在该回复下，算作回复的一块；否则是独立卡片
+        func appendSurfaces(_ list: [BotSurface], anchor: (replyId: String, block: TranscriptBlock)? = nil) {
             for surface in list where emittedSurfaceIds.insert(surface.id).inserted {
                 var row = TranscriptDisplayRow(
                     id: "surface-\(surface.id)",
                     kind: .a2uiSurface(surfaceId: surface.id),
-                    bottomPadding: bottomPadding
+                    block: anchor?.block ?? TranscriptBlock(role: .card, taskId: surface.taskId)
                 )
-                row.anchorReplyId = anchorReplyId
+                row.anchorReplyId = anchor?.replyId
                 rows.append(row)
             }
         }
 
-        if !placement.leading.isEmpty {
-            appendSurfaces(placement.leading, bottomPadding: DS.Spacing.lg)
-        }
+        appendSurfaces(placement.leading)
 
         for (index, item) in items.enumerated() {
             let timeline = item.timelineItem
-            let entryBottom: CGFloat = switch timeline.bottomSpacing {
-            case .sm: DS.Spacing.sm
-            case .md: DS.Spacing.md
-            case .lg: DS.Spacing.lg
-            case .section: DS.Spacing.section
-            }
 
             if let sepDate = timeline.timeSeparatorDate {
-                rows.append(TranscriptDisplayRow(
-                    id: "sep-\(item.id)",
-                    kind: .timeSeparator(date: sepDate, isFirst: timeline.isFirstEntry),
-                    bottomPadding: 0
-                ))
+                rows.append(TranscriptDisplayRow(id: "sep-\(item.id)", kind: .timeSeparator(date: sepDate), block: .divider))
             }
 
             switch timeline.entry {
             case .reset(let task):
-                rows.append(TranscriptDisplayRow(
-                    id: item.id,
-                    kind: .reset(date: task.createdAt),
-                    bottomPadding: 0
-                ))
+                rows.append(TranscriptDisplayRow(id: item.id, kind: .reset(date: task.createdAt), block: .divider))
 
             case .user(let task):
                 if let senderId = task.senderBotId {
                     rows.append(TranscriptDisplayRow(
                         id: item.id,
                         kind: .botPill(senderBotId: senderId, isReply: task.fromBotId == nil, text: task.userFacingPrompt),
-                        bottomPadding: entryBottom
+                        block: TranscriptBlock(role: .user, entryId: item.id, taskId: task.id, speaker: senderId)
                     ))
                 } else if task.isSystemMessage {
                     // 卡片回调只投递给 Bot，不在对话流里占一行：交互反馈由卡片自身的「已提交」给出
@@ -215,11 +203,11 @@ public enum TranscriptRowBuilder {
                             reachableFilePaths: item.reachableFilePaths,
                             attributedTexts: item.userAttributedTexts
                         ),
-                        bottomPadding: entryBottom
+                        block: TranscriptBlock(role: .user, entryId: item.id, taskId: task.id, speaker: TranscriptBlock.userSpeaker)
                     ))
                 }
                 if task.reply == nil, let linked = placement.byTaskId[task.id], !linked.isEmpty {
-                    appendSurfaces(linked, bottomPadding: entryBottom)
+                    appendSurfaces(linked)
                 }
 
             case .followUp(let task, let followUp):
@@ -235,7 +223,7 @@ public enum TranscriptRowBuilder {
                         reachableFilePaths: item.reachableFilePaths,
                         attributedTexts: item.userAttributedTexts
                     ),
-                    bottomPadding: entryBottom
+                    block: TranscriptBlock(role: .user, entryId: item.id, taskId: task.id, speaker: TranscriptBlock.userSpeaker)
                 ))
 
             case .reply(let task, let reply, let quote, let postIndex):
@@ -246,11 +234,16 @@ public enum TranscriptRowBuilder {
                     ? nil
                     : ReplyProcessInfo(steps: steps, startedAt: task.createdAt, finishedAt: reply.createdAt)
                 let showsActions = !isPost && showsReplyActions
-                let hasAttachments = !item.attachments.isEmpty
                 let artifacts = ArtifactReference.extractLinks(from: reply.text)
-                let hasArtifacts = !artifacts.isEmpty
-                // 不占位操作栏时，正式回复收尾即任务结束，直接留任务间隔（与 Mac 操作栏区块之后的观感一致）
-                let entryBottom = (showsReplyActions || isPost) ? entryBottom : DS.Spacing.section
+                // 群聊成员发言没有轮次归属，按发言人区分
+                let block = TranscriptBlock(
+                    role: .reply,
+                    entryId: item.id,
+                    taskId: task.isGroupMemberTask ? nil : task.id,
+                    speaker: task.botId,
+                    isPost: isPost
+                )
+                let barBlock = block.with(role: .actionBar)
 
                 if task.isGroupMemberTask {
                     rows.append(TranscriptDisplayRow(
@@ -264,20 +257,20 @@ public enum TranscriptRowBuilder {
                             imagePixelSizes: item.imagePixelSizes,
                             fileSubtitles: item.fileSubtitles
                         ),
-                        bottomPadding: (hasArtifacts || showsActions) ? DS.Spacing.sm : entryBottom
+                        block: block
                     ))
-                    if hasArtifacts {
+                    if !artifacts.isEmpty {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-art",
                             kind: .replyArtifacts(replyId: item.id, items: artifacts, isIndented: true),
-                            bottomPadding: showsActions ? DS.Spacing.xs : entryBottom
+                            block: block
                         ))
                     }
                     if showsActions {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-act",
                             kind: .replyActions(replyId: item.id, taskId: task.id, text: reply.text, date: reply.createdAt, process: nil, isIndented: true),
-                            bottomPadding: entryBottom
+                            block: barBlock
                         ))
                     }
                 } else {
@@ -287,36 +280,27 @@ public enum TranscriptRowBuilder {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-proactive",
                             kind: .proactiveHeader(replyId: item.id, label: task.label),
-                            bottomPadding: DS.Spacing.sm
+                            block: block
                         ))
                     }
                     if let quote {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-hdr",
-                            kind: .replyHeader(
-                                replyId: item.id,
-                                taskId: task.id,
-                                quote: quote
-                            ),
-                            bottomPadding: DS.Spacing.xs
+                            kind: .replyHeader(replyId: item.id, taskId: task.id, quote: quote),
+                            block: block
                         ))
                     }
 
                     // 正文按分段出行：首行 ID 固定为 -b0，预编译前的整段占位与回填后原地更新，不整批换行（换行会让钉底的滚动位置停在空白处）
-                    let segments = replySegments(text: reply.text, blocks: item.markdownBlocks)
-                    let lastSegmentIdx = segments.count - 1
-                    for (idx, segment) in segments.enumerated() {
-                        let pad: CGFloat = idx == lastSegmentIdx
-                            ? ((hasAttachments || hasArtifacts || showsActions) ? DS.Spacing.md : entryBottom)
-                            : MarkdownView.blockSpacing
+                    for (idx, segment) in replySegments(text: reply.text, blocks: item.markdownBlocks).enumerated() {
                         let kind: TranscriptDisplayRow.Kind = switch segment {
                         case .markdown(let markdown): .replyMarkdown(replyId: item.id, markdown: markdown)
                         case .image(let alt, let url): .replyBlock(replyId: item.id, block: .image(alt: alt, url: url), imagePixelSizes: item.imagePixelSizes)
                         }
-                        rows.append(TranscriptDisplayRow(id: "\(item.id)-b\(idx)", kind: kind, bottomPadding: pad))
+                        rows.append(TranscriptDisplayRow(id: "\(item.id)-b\(idx)", kind: kind, block: block))
                     }
 
-                    if hasAttachments {
+                    if !item.attachments.isEmpty {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-att",
                             kind: .replyAttachments(
@@ -325,15 +309,15 @@ public enum TranscriptRowBuilder {
                                 imagePixelSizes: item.imagePixelSizes,
                                 fileSubtitles: item.fileSubtitles
                             ),
-                            bottomPadding: (hasArtifacts || showsActions) ? DS.Spacing.md : entryBottom
+                            block: block
                         ))
                     }
 
-                    if hasArtifacts {
+                    if !artifacts.isEmpty {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-art",
                             kind: .replyArtifacts(replyId: item.id, items: artifacts, isIndented: false),
-                            bottomPadding: showsActions ? DS.Spacing.md : entryBottom
+                            block: block
                         ))
                     }
 
@@ -361,7 +345,7 @@ public enum TranscriptRowBuilder {
                             }
                         }
                         if !linked.isEmpty {
-                            appendSurfaces(linked, bottomPadding: showsActions ? DS.Spacing.md : entryBottom, anchorReplyId: item.id)
+                            appendSurfaces(linked, anchor: (item.id, block))
                         }
                     }
 
@@ -376,11 +360,11 @@ public enum TranscriptRowBuilder {
                                 process: process,
                                 isIndented: false
                             ),
-                            bottomPadding: entryBottom
+                            block: barBlock
                         ))
                     }
                     if task.reply == nil, let linked = placement.byTaskId[task.id], !linked.isEmpty {
-                        appendSurfaces(linked, bottomPadding: entryBottom)
+                        appendSurfaces(linked)
                     }
                 }
 
@@ -388,15 +372,26 @@ public enum TranscriptRowBuilder {
                 rows.append(TranscriptDisplayRow(
                     id: item.id,
                     kind: .notice(task: task),
-                    bottomPadding: entryBottom
+                    block: TranscriptBlock(
+                        role: .notice,
+                        entryId: item.id,
+                        taskId: task.isGroupMemberTask ? nil : task.id,
+                        speaker: task.botId
+                    )
                 ))
             }
 
             if let chronologicalSurfaces = placement.afterItemIndex[index], !chronologicalSurfaces.isEmpty {
-                appendSurfaces(chronologicalSurfaces, bottomPadding: DS.Spacing.lg)
+                appendSurfaces(chronologicalSurfaces)
             }
         }
 
+        // 块间距只在这里写入：每行到下一行的距离，末行为 0（首尾留白由列表给出）
+        for index in rows.indices {
+            rows[index].bottomPadding = index + 1 < rows.count
+                ? TranscriptSpacing.gap(rows[index].block, rows[index + 1].block)
+                : 0
+        }
         return rows
     }
 }
@@ -496,17 +491,13 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
         self.platformRow = platformRow
     }
 
-    /// 新话题分割线上下留白
-    private static var resetVerticalPadding: CGFloat { DS.Spacing.xl }
-
     public var body: some View {
         switch row.kind {
-        case .timeSeparator(let date, let isFirst):
-            TranscriptTimeSeparator(date: date, isFirst: isFirst)
+        case .timeSeparator(let date):
+            TranscriptTimeSeparator(date: date)
 
         case .reset(let date):
             ContextResetDivider(date: date)
-                .padding(.vertical, Self.resetVerticalPadding)
 
         case .botPill(_, let isReply, let text):
             BotMessagePill(sender: senderBot, isReply: isReply, text: text)

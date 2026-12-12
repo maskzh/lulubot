@@ -28,11 +28,19 @@ final class ChatTranscriptCollectionController: UIViewController {
     private struct RowSnapshot: Equatable {
         let row: TranscriptDisplayRow
         let isFirst: Bool
+        /// 列表最后一项（其后没有尾行）：底部加列表留白
+        var isLast = false
         let senderBot: Bot?
         let surface: BotSurface?
         let mentionNames: [String]
         let isUserMessageExpanded: Bool
         let dynamicTypeSize: DynamicTypeSize
+    }
+
+    /// 尾行的相邻关系：决定它的顶部留白与是否加列表底部留白
+    private struct TailLayout: Equatable {
+        let previous: TranscriptBlock?
+        let isLast: Bool
     }
 
     /// 对话正文字号档位
@@ -63,6 +71,10 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var dynamicTypeSize: DynamicTypeSize
     private var expandedUserMessageRowIds: Set<String> = []
     private var rowSnapshots: [String: RowSnapshot] = [:]
+    /// 当前列表项顺序：尾行的顶部留白取决于上一项
+    private var items: [ListItem] = []
+    /// 尾行上一次的相邻关系（上一块、是否末项），变化时重配该尾行
+    private var lastTailLayouts: [ListItem: TailLayout] = [:]
     private let rowHeights = ChatTranscriptRowHeights<ListItem>()
     private var pendingRenderedHeights: [ListItem: CGFloat] = [:]
     private var lastLoadEarlierCount: Int = 0
@@ -250,22 +262,57 @@ final class ChatTranscriptCollectionController: UIViewController {
         swipeQuoteController.resetCellIfNeeded(cell, quoteId: itemQuoteId)
     }
 
-    /// 行顶部留白：首行与「加载更早」与导航栏拉开距离
+    /// 列表项参与块间距的描述（「加载更早」不参与）
+    private func block(for item: ListItem, in snapshots: [String: RowSnapshot]) -> TranscriptBlock? {
+        switch item {
+        case .row(let rowId): snapshots[rowId]?.row.block
+        case .tailThinking: .thinking
+        case .tailSubagents: .subagents
+        case .tailGroupTyping: .groupTyping
+        case .loadEarlier: nil
+        }
+    }
+
+    /// 顶部留白：首项为列表顶部留白，尾行按与上一块的块间距（测量与显示共用，与 Mac `topPadding` 同一函数）
     private func topMargin(for item: ListItem) -> CGFloat {
         switch item {
-        case .loadEarlier: DS.Spacing.md
-        case .row(let rowId): rowSnapshots[rowId]?.isFirst == true ? DS.Spacing.md : 0
-        default: 0
+        case .loadEarlier:
+            return DS.TranscriptGap.listTop
+        case .row(let rowId):
+            return rowSnapshots[rowId]?.isFirst == true ? DS.TranscriptGap.listTop : 0
+        case .tailThinking, .tailSubagents, .tailGroupTyping:
+            guard let block = block(for: item, in: rowSnapshots), let index = items.firstIndex(of: item) else { return 0 }
+            return TranscriptSpacing.topPadding(after: index > 0 ? self.block(for: items[index - 1], in: rowSnapshots) : nil, for: block)
         }
+    }
+
+    /// 底部留白：只有列表最后一项加列表底部留白
+    private func bottomInset(for item: ListItem) -> CGFloat {
+        let isLast: Bool = switch item {
+        case .row(let rowId): rowSnapshots[rowId]?.isLast == true
+        case .tailThinking, .tailSubagents, .tailGroupTyping: items.last == item
+        case .loadEarlier: false
+        }
+        return isLast ? TranscriptSpacing.listBottomInset(after: block(for: item, in: rowSnapshots)) : 0
     }
 
     private func markdownConfiguration(for item: ListItem) -> TranscriptMarkdownView.Configuration? {
         guard case .row(let rowId) = item, let snap = rowSnapshots[rowId], case .replyMarkdown(_, let markdown) = snap.row.kind else { return nil }
-        return .init(markdown: markdown, chatFontSize: Self.chatFontSize, proactiveBar: snap.row.proactiveBar, bottomPadding: snap.row.bottomPadding)
+        return .init(
+            markdown: markdown,
+            chatFontSize: Self.chatFontSize,
+            proactiveBar: snap.row.proactiveBar,
+            bottomPadding: snap.row.bottomPadding + bottomInset(for: item)
+        )
     }
 
-    /// SwiftUI 托管行的内容（单元格显示与离屏测高共用同一份视图）
+    /// SwiftUI 托管行的内容（单元格显示与离屏测高共用同一份视图），末项带列表底部留白
     private func hostedContent(for item: ListItem) -> AnyView? {
+        let inset = bottomInset(for: item)
+        return rowContent(for: item).map { AnyView($0.padding(.bottom, inset)) }
+    }
+
+    private func rowContent(for item: ListItem) -> AnyView? {
         let openURLAction = OpenURLAction { [weak self] url in
             self?.handleOpenURL(url) == true ? .handled : .systemAction
         }
@@ -306,10 +353,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         case .tailThinking:
             guard let bot = mirror.target(for: conversationId)?.bot,
                   let startedAt = model.pendingStartDate else { return nil }
-            let hasSubagents = !mirror.subagents(for: bot).isEmpty
             return AnyView(
                 ChatThinkingTailView(mirror: mirror, bot: bot, startedAt: startedAt)
-                    .padding(.bottom, hasSubagents ? DS.Spacing.md : DS.Spacing.section)
                     .dynamicTypeSize(dynamicTypeSize)
             )
 
@@ -333,7 +378,6 @@ final class ChatTranscriptCollectionController: UIViewController {
                         }
                     }
                 }
-                .padding(.bottom, DS.Spacing.section)
                 .dynamicTypeSize(dynamicTypeSize)
             )
 
@@ -345,7 +389,6 @@ final class ChatTranscriptCollectionController: UIViewController {
                     ForEach(busy, id: \.bot.id) { GroupTypingRow(bot: $0.bot) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, DS.Spacing.section)
                 .dynamicTypeSize(dynamicTypeSize)
             )
         }
@@ -588,11 +631,7 @@ final class ChatTranscriptCollectionController: UIViewController {
                 dynamicTypeSize: dynamicTypeSize
             )
             nextSnapshots[row.id] = snap
-            let listItem = ListItem.row(row.id)
-            nextItems.append(listItem)
-            if forceReconfigureAll || rowSnapshots[row.id] != snap {
-                itemsToReconfigure.append(listItem)
-            }
+            nextItems.append(.row(row.id))
         }
 
         // 条件尾部行：空闲时不在 snapshot 中，消除 1pt EmptyView 占位
@@ -604,7 +643,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             let pendingStart = model.pendingStartDate
             if pendingStart != nil {
                 nextItems.append(.tailThinking)
-                if forceReconfigureAll || lastTailThinkingStart != pendingStart || (lastSubagentSignature.isEmpty != subagents.isEmpty) {
+                if forceReconfigureAll || lastTailThinkingStart != pendingStart {
                     itemsToReconfigure.append(.tailThinking)
                 }
             }
@@ -639,12 +678,34 @@ final class ChatTranscriptCollectionController: UIViewController {
             lastGroupBusyIds = []
         }
 
+        // 末项与尾行相邻关系定下来后再比对：末行要加列表底部留白，尾行的顶部留白取决于上一块
+        if case .row(let lastId) = nextItems.last { nextSnapshots[lastId]?.isLast = true }
+        for row in rows where forceReconfigureAll || rowSnapshots[row.id] != nextSnapshots[row.id] {
+            itemsToReconfigure.append(.row(row.id))
+        }
+        var nextTailLayouts: [ListItem: TailLayout] = [:]
+        for (index, item) in nextItems.enumerated() {
+            switch item {
+            case .tailThinking, .tailSubagents, .tailGroupTyping:
+                let layout = TailLayout(
+                    previous: index > 0 ? block(for: nextItems[index - 1], in: nextSnapshots) : nil,
+                    isLast: index == nextItems.count - 1
+                )
+                nextTailLayouts[item] = layout
+                if lastTailLayouts[item] != layout, !itemsToReconfigure.contains(item) { itemsToReconfigure.append(item) }
+            case .loadEarlier, .row:
+                break
+            }
+        }
+        lastTailLayouts = nextTailLayouts
+
         if swipeQuoteController.activeQuoteId != nil {
             swipeQuoteController.cancelActiveSwipe()
         }
         let wasPinnedToBottom = scrollDriver.isPinnedToBottom
         let previousIds = Set(dataSource.snapshot().itemIdentifiers)
         rowSnapshots = nextSnapshots
+        items = nextItems
         if forceReconfigureAll { rowHeights.invalidateAll() } else { rowHeights.invalidate(itemsToReconfigure) }
         // 翻看历史时内容变化（加载更早、上方的行变高）保持视口内容不动
         let anchor = wasPinnedToBottom || isInitialLoad ? nil : visibleAnchor()

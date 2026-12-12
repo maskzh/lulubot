@@ -130,7 +130,6 @@ struct ChatComposerView: View {
         }
         .frame(maxWidth: Self.maxComposerWidth)
         .padding(.horizontal, WindowLayout.edgeHorizontalInset)
-        .padding(.top, DS.Spacing.sm)
         .padding(.bottom, WindowLayout.edgeVerticalInset)
         .frame(maxWidth: .infinity)
         .onChange(of: draftPlainKey) { _, newValue in

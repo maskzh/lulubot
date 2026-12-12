@@ -112,15 +112,7 @@ public enum TranscriptEntry: Identifiable, Equatable, Sendable {
     }
 }
 
-/// 时间线条目的语义底部间距（由纯逻辑层计算，UI 层映射到 DS.Spacing）
-public enum TranscriptSpacingKind: Equatable, Sendable {
-    case sm
-    case md
-    case lg
-    case section
-}
-
-/// 已展开的扁平时间线行：包含时间分隔线判定、是否最新回复与底部间距，供原生列表直接 O(1) 渲染
+/// 已展开的扁平时间线行：包含时间分隔线判定，供原生列表直接 O(1) 渲染（块间距由设计层的行模型统一计算）
 public struct TranscriptTimelineItem: Identifiable, Equatable, Sendable {
     /// 两条消息间隔超过该时长时插入时间分隔（30 分钟，对齐系统「信息」）
     public static let defaultSeparatorGap: TimeInterval = 30 * 60
@@ -128,27 +120,12 @@ public struct TranscriptTimelineItem: Identifiable, Equatable, Sendable {
     public let entry: TranscriptEntry
     /// 非 nil 时在条目顶部展示时间分隔标签
     public let timeSeparatorDate: Date?
-    /// 是否是首条时间分隔（控制顶部微调间距）
-    public let isFirstEntry: Bool
-    /// 是否为当前时间线的最后一条正式回复（常驻显示操作栏）
-    public let isLatestReply: Bool
-    /// 条目底部留白语义
-    public let bottomSpacing: TranscriptSpacingKind
 
     public var id: String { entry.id }
 
-    public init(
-        entry: TranscriptEntry,
-        timeSeparatorDate: Date?,
-        isFirstEntry: Bool,
-        isLatestReply: Bool,
-        bottomSpacing: TranscriptSpacingKind
-    ) {
+    public init(entry: TranscriptEntry, timeSeparatorDate: Date?) {
         self.entry = entry
         self.timeSeparatorDate = timeSeparatorDate
-        self.isFirstEntry = isFirstEntry
-        self.isLatestReply = isLatestReply
-        self.bottomSpacing = bottomSpacing
     }
 
     public static func build(
@@ -156,25 +133,12 @@ public struct TranscriptTimelineItem: Identifiable, Equatable, Sendable {
         separatorGap: TimeInterval = defaultSeparatorGap
     ) -> [TranscriptTimelineItem] {
         let entries = TranscriptEntry.timeline(for: tasks)
-        let latestReplyId = entries.last { $0.isReply && !$0.isPost }?.id
         return entries.enumerated().map { index, entry in
             let previous = index > 0 ? entries[index - 1] : nil
-            let next = index + 1 < entries.count ? entries[index + 1] : nil
             let needsSeparator = !entry.isReset && (
                 previous.map { entry.date.timeIntervalSince($0.date) > separatorGap } ?? true
             )
-            let spacing: TranscriptSpacingKind = {
-                if entry.isReply { return entry.isPost ? .md : .lg }
-                guard entry.isUser, let next, next.task.id == entry.task.id else { return .section }
-                return next.isNotice ? .sm : (next.isReply ? .lg : .section)
-            }()
-            return TranscriptTimelineItem(
-                entry: entry,
-                timeSeparatorDate: needsSeparator ? entry.date : nil,
-                isFirstEntry: previous == nil,
-                isLatestReply: entry.id == latestReplyId,
-                bottomSpacing: spacing
-            )
+            return TranscriptTimelineItem(entry: entry, timeSeparatorDate: needsSeparator ? entry.date : nil)
         }
     }
 }

@@ -24,8 +24,8 @@ struct TranscriptTimelineTests {
         )
     }
 
-    @Test("按时间稳定展开用户消息、插话、过程回复与最终回复，并标记最新正式回复")
-    func timelineExpansionAndLatestReply() {
+    @Test("按时间稳定展开用户消息、插话、过程回复与最终回复（间距不在时间线层计算）")
+    func timelineExpansion() {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         var task = Self.makeTask(prompt: "帮我查一下日志", createdAt: base)
         task.followUps = [
@@ -41,15 +41,10 @@ struct TranscriptTimelineTests {
         #expect(items.count == 4)
         #expect(items[0].id == "u-\(task.id)")
         #expect(items[0].timeSeparatorDate == base)
-        #expect(items[0].isFirstEntry == true)
         #expect(items[1].id == "f-fu-1")
         #expect(items[1].timeSeparatorDate == nil)
         #expect(items[2].id == "p-\(task.id)-0")
-        #expect(items[2].isLatestReply == false)
-        #expect(items[2].bottomSpacing == .md)
         #expect(items[3].id == "r-\(task.id)")
-        #expect(items[3].isLatestReply == true)
-        #expect(items[3].bottomSpacing == .lg)
     }
 
     @Test("间隔超过 30 分钟插入时间分隔，中间插入其他任务时回复带原消息引用")
@@ -95,8 +90,6 @@ struct TranscriptTimelineTests {
 
         let items = TranscriptTimelineItem.build(for: [normal, proactive])
         #expect(items.map(\.id) == ["u-\(normal.id)", "r-\(normal.id)", "r-\(proactive.id)"])
-        #expect(items[2].isLatestReply == true)
-        #expect(items[2].bottomSpacing == .lg)
         if case .reply(_, let reply, let quote, let postIndex) = items[2].entry {
             #expect(reply.text == "定时早报")
             #expect(quote == nil)

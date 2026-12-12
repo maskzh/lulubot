@@ -35,14 +35,12 @@ public enum ChatTimeFormat {
     }
 }
 
-/// 对话内的时间分隔行
+/// 对话内的时间分隔行（上下留白由行间距给出）
 public struct TranscriptTimeSeparator: View {
     let date: Date
-    let isFirst: Bool
 
-    public init(date: Date, isFirst: Bool) {
+    public init(date: Date) {
         self.date = date
-        self.isFirst = isFirst
     }
 
     public var body: some View {
@@ -50,8 +48,6 @@ public struct TranscriptTimeSeparator: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
-            .padding(.top, isFirst ? DS.Spacing.xs : DS.Spacing.md)
-            .padding(.bottom, DS.Spacing.xl)
     }
 }
 
@@ -166,6 +162,8 @@ public struct ProactiveMessageHeader: View {
 public struct ReplyQuoteLabel: View {
     let quote: String
     let onTap: () -> Void
+    /// 点击热区上下外扩（不占布局）：标签不再靠最小高度撑高，热区仍覆盖到下方正文前的留白
+    static let hitOutset: CGFloat = DS.TranscriptGap.block
 
     public init(quote: String, onTap: @escaping () -> Void) {
         self.quote = quote
@@ -184,8 +182,7 @@ public struct ReplyQuoteLabel: View {
             }
             .padding(.leading, DS.Spacing.xs)
             .padding(.trailing, DS.Spacing.lg)
-            .frame(minHeight: DS.Control.disclosureMinHeight, alignment: .leading)
-            .contentShape(Rectangle())
+            .contentShape(Rectangle().inset(by: -Self.hitOutset))
         }
         .buttonStyle(.plain)
         .hoverTextButton()

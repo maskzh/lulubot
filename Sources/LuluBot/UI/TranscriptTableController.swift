@@ -25,6 +25,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     private struct RowSnapshot: Equatable {
         let row: TranscriptDisplayRow
         let isFirst: Bool
+        /// 列表最后一项（其后没有尾行）：底部加列表留白
+        var isLast = false
         let senderBot: Bot?
         let surface: BotSurface?
         let mentionNames: [String]
@@ -33,8 +35,6 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let chatFontSize: ChatFontSize
     }
 
-    /// 首行顶部留白（与输入框下方留白呼应）
-    private static let firstRowTopPadding: CGFloat = DS.Spacing.md
     /// 用户展开 / 收起时行高变化的动画时长（与 `DS.Motion.standard` 一致）
     private static let rowResizeDuration: TimeInterval = 0.22
 
@@ -264,6 +264,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         if rows.isEmpty, hiddenCount == 0, model.pendingStartDate == nil, !hasPendingBlocking {
             nextItems = [.empty]
         }
+        if case .row(let lastId) = nextItems.last { nextSnapshots[lastId]?.isLast = true }
 
         let wasPinned = scrollDriver.isPinnedToBottom
         let tailChanged = nextTailSignature != tailSignature
@@ -391,12 +392,40 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
 
     private var contentWidth: CGFloat { TranscriptColumn.width(in: measuredWidth) }
 
+    /// 列表项参与块间距的描述（「加载更早」与空状态不参与）
+    private func block(for item: ListItem) -> TranscriptBlock? {
+        switch item {
+        case .row(let id): snapshots[id]?.row.block
+        case .tailThinking: .thinking
+        case .tailSubagents: .subagents
+        case .tailGroupTyping: .groupTyping
+        case .loadEarlier, .empty: nil
+        }
+    }
+
+    /// 顶部留白：首项为列表顶部留白，尾行按与上一块的块间距（测量与显示共用，与 iOS `topMargin` 同一函数）
     private func topPadding(for item: ListItem) -> CGFloat {
         switch item {
-        case .loadEarlier: Self.firstRowTopPadding
-        case .row(let id): snapshots[id]?.isFirst == true ? Self.firstRowTopPadding : 0
-        default: 0
+        case .loadEarlier:
+            return DS.TranscriptGap.listTop
+        case .row(let id):
+            return snapshots[id]?.isFirst == true ? DS.TranscriptGap.listTop : 0
+        case .tailThinking, .tailSubagents, .tailGroupTyping:
+            guard let block = block(for: item), let index = items.firstIndex(of: item) else { return 0 }
+            return TranscriptSpacing.topPadding(after: index > 0 ? self.block(for: items[index - 1]) : nil, for: block)
+        case .empty:
+            return 0
         }
+    }
+
+    /// 底部留白：只有列表最后一项加列表底部留白
+    private func bottomInset(for item: ListItem) -> CGFloat {
+        let isLast: Bool = switch item {
+        case .row(let id): snapshots[id]?.isLast == true
+        case .tailThinking, .tailSubagents, .tailGroupTyping: items.last == item
+        case .loadEarlier, .empty: false
+        }
+        return isLast ? TranscriptSpacing.listBottomInset(after: block(for: item)) : 0
     }
 
     private func measure(_ item: ListItem) -> CGFloat {
@@ -434,7 +463,12 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
 
     private func markdownConfiguration(for rowId: String) -> TranscriptMarkdownView.Configuration? {
         guard let snap = snapshots[rowId], case .replyMarkdown(_, let markdown) = snap.row.kind else { return nil }
-        return .init(markdown: markdown, chatFontSize: snap.chatFontSize, proactiveBar: snap.row.proactiveBar, bottomPadding: snap.row.bottomPadding)
+        return .init(
+            markdown: markdown,
+            chatFontSize: snap.chatFontSize,
+            proactiveBar: snap.row.proactiveBar,
+            bottomPadding: snap.row.bottomPadding + bottomInset(for: .row(rowId))
+        )
     }
 
     private func hostedContent(for item: ListItem, reportsHeight: Bool) -> AnyView? {
@@ -447,15 +481,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             view = AnyView(rowView(snap))
         case .tailThinking:
             guard let bot = state.target(for: conversationId)?.bot, let startedAt = model.pendingStartDate else { return nil }
-            // 有子 Agent 面板时收紧间距，由下方独立的 .tailSubagents 行承接（与 iOS 一致）
-            let hasSubagents = !state.subagents(for: bot).isEmpty
-            view = AnyView(
-                AssistantThinkingView(state: state, bot: bot, startedAt: startedAt)
-                    .padding(.bottom, hasSubagents ? DS.Spacing.md : DS.Spacing.section)
-            )
+            view = AnyView(AssistantThinkingView(state: state, bot: bot, startedAt: startedAt))
         case .tailSubagents:
             guard let bot = state.target(for: conversationId)?.bot else { return nil }
-            view = AnyView(SubagentPanel(state: state, bot: bot).padding(.bottom, DS.Spacing.section))
+            view = AnyView(SubagentPanel(state: state, bot: bot))
         case .tailGroupTyping:
             guard let group = state.target(for: conversationId)?.group else { return nil }
             let busy = state.busyMembers(of: group)
@@ -464,7 +493,6 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
                     ForEach(busy, id: \.bot.id) { GroupTypingRow(bot: $0.bot) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, DS.Spacing.section)
             )
         case .empty:
             guard let target = state.target(for: conversationId) else { return nil }
@@ -472,6 +500,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         }
         let environment = view
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, bottomInset(for: item))
             .environment(\.openURL, openURLAction)
             .environment(\.fileLocationActions, ChatTranscriptView.fileLocationActions)
             .environment(\.chatFontSize, state.featureSettings.chatFontSize)
