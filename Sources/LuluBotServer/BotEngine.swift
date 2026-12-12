@@ -110,6 +110,8 @@ public final class BotEngine {
     var schedulePromptTracker = SchedulePromptTracker()
     /// 定时任务投递失败提醒去重与状态追踪
     var scheduleAlertTracker = ScheduleAlertTracker()
+    /// 各 Bot 的话题归档写入器（任务进入终态时追加 JSONL）
+    var topicArchives: [String: TopicArchiveWriter] = [:]
 
     public init(
         store: BotStore = BotStore(),
@@ -315,10 +317,11 @@ public final class BotEngine {
 
     private func resetSessionAndPrepare(for bot: Bot, switchingTo newAgent: ExternalAgent?) {
         for pending in tasks where pending.botId == bot.id && pending.status.isPending {
-            _ = try? store.updateTask(id: pending.id) {
+            guard let cancelled = try? store.updateTask(id: pending.id, {
                 $0.status = .cancelled
                 $0.completedAt = Date()
-            }
+            }) else { continue }
+            archiveTopicTaskIfNeeded(cancelled)
         }
         // 收口遗留的活跃 blocking 卡片，防止开启新话题后旧浮层仍挡住输入框
         _ = try? store.dismissActiveBlockingSurfaces { $0.botId == bot.id }
@@ -376,6 +379,20 @@ public final class BotEngine {
             try? store.removeAgentSessions { $0 == updated.herdrSessionName }
             await self?.refreshBotStates(terminalName: updated.herdrSessionName)
         }
+    }
+
+    /// 任务进入终态后追加到当前话题文件；群聊与定时会话不归档
+    func archiveTopicTaskIfNeeded(_ task: DispatchTask) {
+        guard task.groupId == nil, !task.status.isPending, task.status != .contextReset,
+              let bot = bots.first(where: { $0.id == task.botId }) else { return }
+        let writer = topicArchives[bot.id] ?? TopicArchiveWriter(workspacePath: bot.workspacePath)
+        topicArchives[bot.id] = writer
+        // 话题开始时间取该任务之前最后一条上下文重置标记；没有标记时由写入器用首次写入时间命名
+        let topicStart = tasks
+            .filter { $0.botId == bot.id && $0.groupId == nil && $0.status == .contextReset && $0.createdAt <= task.createdAt }
+            .map(\.createdAt)
+            .max()
+        writer.append(task, botName: bot.name, sessionId: bot.effectiveSessionId, topicStart: topicStart)
     }
 
     /// 首次启动引导：用选中的 Agent 创建 Lead「鹿鹿 / Lulu」

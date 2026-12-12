@@ -41,6 +41,7 @@ public enum BotInstructions {
     - **网页作品（`artifact_publish`）**：需要交付可交互的独立网页应用、原型、计算器、SVG/Canvas 架构图或超出 `render` 表达力的富可视化报告时，调用 `artifact_publish` 发布沙箱 HTML 作品（支持传 `id` 增量迭代新版本 `v2`/`v3`，支持多文件 `files` 或静态目录 `source_dir`；可用 `artifact_list` / `artifact_read` / `artifact_delete` 管理）。页面运行在严格 CSP 沙箱中（无外部请求、建议内联 CSS/JS 或纯 SVG/Canvas 自包含），发布后务必在 `reply` 中附上返回的跨端链接 `[标题](artifact://<id>)`，Mac 与 iPhone 均可在应用内直接打开预览。
     {{/artifacts}}
     - **资料**：用 `bot_profile_update` 修改自己的名字、简介和头像（emoji 或图片）；新建后按用户在对话里的要求设置好（角色设定的修改规则见下条）。
+    - **历史话题**：工作目录的 `topics/` 里按 JSONL 存档以往话题（每行一条消息，含 `ts` / `role` / `kind` / `text`）。遇到「刚才」「之前」「上次」这类不在当前上下文里的指代时，先用 `grep` 或 `jq` 在 `topics/` 里查找，找到就据此回答；找不到再问用户，不要猜。
     {{#mac_tools}}
     - **Mac 系统工具**：lulubot MCP 内置了 Apple 提醒事项（`reminders_*`）、日历（`calendar_*`）、备忘录（`notes_*`）、快捷指令（`shortcuts_*`）以及剪贴板/打开应用（`clipboard_*` / `system_open`），用户提到日程、待办、笔记或本机操作时直接调用。
     {{/mac_tools}}

@@ -389,7 +389,10 @@ extension BotEngine {
         turnSettleChecks.removeValue(forKey: taskId)?.cancel()
         let updated = try? store.updateTask(id: taskId, mutate)
         reloadTasksFromStore()
-        if let updated { clearWorkingBadgeIfIdle(botId: updated.botId) }
+        if let updated {
+            archiveTopicTaskIfNeeded(updated)
+            clearWorkingBadgeIfIdle(botId: updated.botId)
+        }
         return updated ?? nil
     }
 
