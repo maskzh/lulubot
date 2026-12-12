@@ -54,6 +54,8 @@ struct InlinePillRendererTests {
         #expect(!m.isTruncated)
         #expect(m.size.width == InlinePillRenderer.outerGap * 2 + InlinePillRenderer.horizontalPadding * 2
             + Self.iconSize.width + InlinePillRenderer.iconTitleGap + title)
+        // 标签与相邻文字只留 2pt 外留白（输入框与气泡共用）
+        #expect(InlinePillRenderer.outerGap == 2)
     }
 
     @Test("标题超过最大宽度时封顶并标记截断")

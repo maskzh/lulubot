@@ -18,6 +18,8 @@ public final class RemoteFiles {
     @ObservationIgnored private var probedPaths: Set<String> = []
     /// 正在下载的文件进度（server 路径 → 0...1），卡片据此画圆形进度
     public private(set) var downloadProgress: [String: Double] = [:]
+    /// 远程模式下已下载到本机缓存的 server 路径（卡片据此显示「已下载」角标）
+    public private(set) var downloadedPaths: Set<String> = []
     /// 下载分块大小：比协议上限小，进度更细（旧 server 按请求的长度返回，兼容）
     private static let progressChunkSize = 512 << 10
     @ObservationIgnored private var downloading: [String: Task<URL?, Never>] = [:]
@@ -46,7 +48,10 @@ public final class RemoteFiles {
         guard url.isFileURL else { return url }
         guard let client else { return url }
         let local = cacheRoot.appendingPathComponent(url.path)
-        if FileManager.default.fileExists(atPath: local.path) { return local }
+        if FileManager.default.fileExists(atPath: local.path) {
+            downloadedPaths.insert(url.path)
+            return local
+        }
         if let running = downloading[url.path] { return await running.value }
         let task = Task<URL?, Never> { @MainActor in
             defer {
@@ -59,6 +64,7 @@ public final class RemoteFiles {
             }) else { return nil }
             try? FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard (try? data.write(to: local, options: .atomic)) != nil else { return nil }
+            downloadedPaths.insert(url.path)
             revision += 1
             return local
         }
@@ -77,6 +83,28 @@ public final class RemoteFiles {
     }
 
     /// 已下载的本机文件
+    /// 文件卡片是否显示「已下载」角标（只读内存，渲染时可直接调用）
+    public func isDownloaded(_ path: String) -> Bool { downloadedPaths.contains(path) }
+
+    /// 查一次本机缓存，已下载就记下（卡片出现时在任务里调用，不在渲染路径读盘）
+    public func checkDownloaded(_ path: String) {
+        guard isRemote, !downloadedPaths.contains(path), cached(path) != nil else { return }
+        downloadedPaths.insert(path)
+    }
+
+    /// 是否提供「移除下载」：远程模式、已下载且不在下载中（只读内存，渲染时可直接调用）
+    public func canRemoveDownload(_ path: String) -> Bool {
+        isRemote && downloadedPaths.contains(path) && downloadProgress[path] == nil
+    }
+
+    /// 移除下载：只删客户端缓存里的那份，不碰 server 上的原文件；之后再打开会重新下载
+    public func removeDownload(_ path: String) {
+        guard canRemoveDownload(path) else { return }
+        try? FileManager.default.removeItem(at: cacheRoot.appendingPathComponent(path))
+        downloadedPaths.remove(path)
+        revision += 1
+    }
+
     public func cached(_ path: String) -> String? {
         guard isRemote else { return path }
         let local = cacheRoot.appendingPathComponent(path).path
@@ -95,6 +123,7 @@ public final class RemoteFiles {
         downloading.removeAll()
         missingPaths.removeAll()
         probedPaths.removeAll()
+        downloadedPaths.removeAll()
         revision += 1
     }
 }

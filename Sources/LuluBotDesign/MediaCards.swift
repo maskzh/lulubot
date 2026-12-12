@@ -233,9 +233,20 @@ public struct FileAttachmentCard: View {
                     Group {
                         if let progress = RemoteFiles.shared.downloadProgress[item.url.path] {
                             DownloadProgressRing(progress: progress)
-                                .foregroundStyle(.tint)
+                                .foregroundStyle(Color.secondary)
+                                .frame(width: DS.Layout.fileDownloadRingSize, height: DS.Layout.fileDownloadRingSize)
                         } else {
                             FileTypeIcon(url: item.url)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if RemoteFiles.shared.isDownloaded(item.url.path) {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .resizable()
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, Color.green)
+                                            .frame(width: DS.Layout.fileDownloadedBadgeSize, height: DS.Layout.fileDownloadedBadgeSize)
+                                            .accessibilityLabel(L("已下载", "Downloaded"))
+                                    }
+                                }
                         }
                     }
                         .frame(width: DS.Layout.fileIconSize, height: DS.Layout.fileIconSize)
@@ -278,6 +289,7 @@ public struct FileAttachmentCard: View {
         .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
         .hairlineBorder(cornerRadius: DS.Radius.lg, color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder)
         .onHover { isHovering = $0 }
+        .task(id: item.url) { RemoteFiles.shared.checkDownloaded(item.url.path) }
         .help(item.url.path)
         .contextMenu {
             Button(L("预览", "Preview"), systemImage: "eye", action: onPreview)
@@ -287,6 +299,12 @@ public struct FileAttachmentCard: View {
             }
             if item.url.isFileURL {
                 Button(L("拷贝路径", "Copy Path"), systemImage: "doc.on.doc") { copyToPasteboard(item.url.path) }
+            }
+            if item.url.isFileURL, RemoteFiles.shared.canRemoveDownload(item.url.path) {
+                Divider()
+                Button(L("移除下载", "Remove Download"), systemImage: "trash", role: .destructive) {
+                    RemoteFiles.shared.removeDownload(item.url.path)
+                }
             }
         }
     }
