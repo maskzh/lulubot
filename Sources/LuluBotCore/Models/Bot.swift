@@ -189,13 +189,8 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
             let name = agentName ?? "Agent"
             resolved.message = L("启动 \(name)", "Starting \(name)")
         } else if let activity {
-            // 统一优先级：钩子上报的工具动作 > Agent 自报的 OSC 7501 说明 > 钩子的思考阶段
-            let shown = activity.displayed(at: now)
-            let isToolAction = shown.kind != .thinking
-            let hasOwnMessage = !(resolved.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            if isToolAction || !hasOwnMessage {
-                resolved.message = shown.localizedMessage
-            }
+            // 钩子是实时通道：有活动时就以它为准；herdr 的 status.msg 靠轮询会话文件推断，常滞后一步
+            resolved.message = activity.displayed(at: now).localizedMessage
         }
         return resolved
     }

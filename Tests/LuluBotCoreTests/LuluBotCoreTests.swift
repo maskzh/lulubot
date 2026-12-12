@@ -797,7 +797,7 @@ struct LuluBotCoreTests {
         #expect(agyWorkingWithoutPending.state == .working)
         #expect(agyWorkingWithoutPending.message == nil)
 
-        // claude-code 仍保留其 OSC 7501 status.msg（思考态与无活动时不丢失）
+        // claude-code 无钩子活动时保留其 OSC 7501 status.msg；思考态以钩子活动为准
         let claudeReported = BotRuntimeStatus(state: .working, message: "Analyzing architecture")
         let claudeNoActivity = claudeReported.resolving(
             hasPendingTasks: true,
@@ -817,7 +817,49 @@ struct LuluBotCoreTests {
             now: now
         )
         #expect(claudeThinking.state == .working)
-        #expect(claudeThinking.message == "Analyzing architecture")
+        #expect(claudeThinking.message == thinkingActivity.localizedMessage)
+    }
+
+    @Test("思考阶段以钩子活动为准：herdr 轮询滞后的状态文案不顶回旧步骤")
+    func runtimeStatusPrefersFreshActivityOverStaleReportedMessage() {
+        let now = Date()
+        // herdr 轮询仍停在上一条慢命令上（更快的工具没有触发状态事件）
+        let staleReported = BotRuntimeStatus(state: .working, message: "运行 rtk git status")
+        // 钩子已上报「运行 rtk git diff」结束，处于最短展示时长内
+        let thinking = BotActivity(
+            botId: "bot-claude",
+            kind: .thinking,
+            step: 3,
+            previousKind: .runningCommand,
+            previousDetail: "rtk git diff",
+            updatedAt: now
+        )
+        let duringHold = staleReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: thinking,
+            now: now
+        )
+        #expect(duringHold.message == BotActivity(botId: "bot-claude", kind: .runningCommand, detail: "rtk git diff", updatedAt: now).localizedMessage)
+        // 最短展示时长结束后应回到钩子的思考态，而不是被 herdr 的滞后文案顶回旧命令
+        let afterHold = staleReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: thinking,
+            now: now.addingTimeInterval(BotActivityBridge.minimumToolDisplaySeconds + 0.1)
+        )
+        #expect(afterHold.message == BotActivity(botId: "bot-claude", kind: .thinking, updatedAt: now).localizedMessage)
+        // 没有钩子活动时仍以 herdr 文案兜底
+        let noActivity = staleReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: nil,
+            now: now
+        )
+        #expect(noActivity.message == "运行 rtk git status")
     }
 }
 
