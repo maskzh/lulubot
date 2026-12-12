@@ -326,7 +326,6 @@ public final class BotEngine {
         updated.hasConversation = false
         try? store.upsertBot(updated)
         // 新话题只针对单聊主会话；换 Agent 后群会话与定时任务独立后台会话也一并停掉并作废
-        try? store.removeAgentSessions { $0 == updated.herdrSessionName }
         if newAgent != nil {
             stopGroupSessions(of: updated) { _ in true }
             stopScheduleSession(of: updated)
@@ -365,8 +364,11 @@ public final class BotEngine {
         }
 
         let runtime = runtime
+        let store = store
         Task.detached { [weak self] in
             runtime.stop(bot: updated)
+            // 停掉之后再忘掉会话 id：旧 Agent 退出过程中的钩子可能把旧 id 写回
+            try? store.removeAgentSessions { $0 == updated.herdrSessionName }
             await self?.refreshBotStates(terminalName: updated.herdrSessionName)
         }
     }
