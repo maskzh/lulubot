@@ -213,12 +213,14 @@ struct GroupChatTests {
         #expect(quote == nil)
     }
 
-    @Test("任务上限：单聊共用一份，每个群各自一份，群聊不挤占单聊历史")
+    @Test("任务上限：单聊每个 Bot 一份，每个群各自一份，群聊不挤占单聊历史")
     func pruningKeepsSeparateBudgets() {
-        let solo = (0..<250).map { DispatchTask(botId: "b", botName: "B", prompt: "\($0)", inboxDirPath: "") }
-        let group = (0..<250).map { DispatchTask(botId: "b", botName: "B", prompt: "\($0)", groupId: "g", inboxDirPath: "") }
-        let pruned = BotStore.pruned(group + solo)
-        #expect(pruned.filter { $0.groupId == nil }.count == 200)
+        let soloA = (0..<250).map { DispatchTask(botId: "a", botName: "A", prompt: "\($0)", inboxDirPath: "", status: .completed) }
+        let soloB = (0..<250).map { DispatchTask(botId: "b", botName: "B", prompt: "\($0)", inboxDirPath: "", status: .completed) }
+        let group = (0..<250).map { DispatchTask(botId: "b", botName: "B", prompt: "\($0)", groupId: "g", inboxDirPath: "", status: .completed) }
+        let pruned = BotStore.pruned(soloA + soloB + group)
+        #expect(pruned.filter { $0.botId == "a" && $0.groupId == nil }.count == 200)
+        #expect(pruned.filter { $0.botId == "b" && $0.groupId == nil }.count == 200)
         #expect(pruned.filter { $0.groupId == "g" }.count == 200)
     }
 

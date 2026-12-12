@@ -338,6 +338,10 @@ public final class EngineServer {
                 if let path = try receiveUpload(uploadId: uploadId, name: name, offset: offset, data: data, isLast: isLast) {
                     return .text(path)
                 }
+            case .taskHistory(let conversationId, let beforeTaskId, let limit):
+                return .taskHistory(await engine.taskHistory(
+                    conversationId: conversationId, beforeTaskId: beforeTaskId, limit: limit
+                ))
             case .transcribeAudio(let wav):
                 return .text(try await transcriber.transcribe(wav))
             }

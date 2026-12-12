@@ -305,6 +305,8 @@ extension BotEngine {
             $0.status = .completed
             $0.completedAt = Date()
         }) else { return }
+        // 任务已结束，还没作答的 blocking 卡片不再有意义，按终态收口
+        dismissActiveBlockingSurfaces(forEndedTask: updated)
         if updated.groupId != nil {
             finishGroupTask(updated)
         } else {
@@ -387,7 +389,13 @@ extension BotEngine {
     @discardableResult
     private func finishTask(_ taskId: String, _ mutate: (inout DispatchTask) -> Void) -> DispatchTask? {
         turnSettleChecks.removeValue(forKey: taskId)?.cancel()
-        let updated = try? store.updateTask(id: taskId, mutate)
+        let updated = try? store.updateTask(id: taskId) { task in
+            mutate(&task)
+            // 终态时固化当时的 Agent 绑定，后续切换 Agent 不影响旧任务
+            if let bot = bots.first(where: { $0.id == task.botId }) {
+                captureTerminalAgentBinding(on: &task, bot: bot)
+            }
+        }
         reloadTasksFromStore()
         if let updated {
             archiveTopicTaskIfNeeded(updated)

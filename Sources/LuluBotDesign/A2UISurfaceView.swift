@@ -200,6 +200,8 @@ public struct InlineA2UISurfaceCard: View {
 
     let surface: BotSurface
     var chrome: Chrome = .inline
+    /// 历史归档卡片只读渲染：内容照常展示，动作按钮禁用
+    var isReadOnly: Bool = false
     /// blocking 活跃卡片右上角关闭（不回答）回调，nil 时不显示关闭按钮
     var onDismiss: (() -> Void)? = nil
     let onAction: (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
@@ -210,12 +212,14 @@ public struct InlineA2UISurfaceCard: View {
     public init(
         surface: BotSurface,
         chrome: Chrome = .inline,
+        isReadOnly: Bool = false,
         onDismiss: (() -> Void)? = nil,
         onAction: @escaping (String, [String: A2UIValue]?, [String: A2UIValue]?) -> Void
     ) {
         self.init(
             surface: surface,
             chrome: chrome,
+            isReadOnly: isReadOnly,
             showsFullContent: false,
             onDismiss: onDismiss,
             onHeaderSize: nil,
@@ -226,6 +230,7 @@ public struct InlineA2UISurfaceCard: View {
     init(
         surface: BotSurface,
         chrome: Chrome = .inline,
+        isReadOnly: Bool = false,
         showsFullContent: Bool,
         onDismiss: (() -> Void)? = nil,
         onHeaderSize: ((CGSize) -> Void)? = nil,
@@ -233,6 +238,7 @@ public struct InlineA2UISurfaceCard: View {
     ) {
         self.surface = surface
         self.chrome = chrome
+        self.isReadOnly = isReadOnly
         self.onDismiss = onDismiss
         self.onHeaderSize = onHeaderSize
         self.onAction = onAction
@@ -262,9 +268,9 @@ public struct InlineA2UISurfaceCard: View {
     /// 原地更新判定阈值（秒），避免创建与更新同秒误判
     private static let updatedBadgeThreshold: TimeInterval = 1
 
-    /// 已提交、等 Bot 处理时整张卡片禁用，避免重复提交
+    /// 已提交、等 Bot 处理时整张卡片禁用，避免重复提交；历史归档卡片一律只读
     private var isInteractive: Bool {
-        surface.status == .active && !surface.isAwaitingBot
+        !isReadOnly && surface.status == .active && !surface.isAwaitingBot
     }
 
     /// 已提交或已取消的内联卡片折叠为标题区块，点击弹出完整内容（浮层裸态与活跃可交互卡片不折叠）
@@ -380,7 +386,7 @@ public struct InlineA2UISurfaceCard: View {
             maxHeight: A2UIMetrics.detailPopoverMaxHeight
         ) {
             // 详情里的完整卡片：不画卡片底色与描边，背景由 popover / sheet 提供
-            InlineA2UISurfaceCard(surface: surface, chrome: .bare, showsFullContent: true, onAction: onAction)
+            InlineA2UISurfaceCard(surface: surface, chrome: .bare, isReadOnly: isReadOnly, showsFullContent: true, onAction: onAction)
         }
     }
 

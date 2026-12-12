@@ -119,10 +119,21 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     /// 本轮结束却没有回复时已提醒过 Agent（每个任务只提醒一次，避免循环）
     public var replyReminded: Bool
     public var errorMessage: String?
+    /// 终态时 Bot 绑定的 Agent id（切换 Agent 后旧任务保留旧值，旧任务没有该字段）
+    public var agentId: String? = nil
+    /// 终态时 Agent 的显示名
+    public var agentName: String? = nil
+    /// 终态时 Agent 的接入方式（如 claudeCode / pi）
+    public var integration: String? = nil
+    /// 终态时的 Agent 原始会话 id，可直接定位其会话记录文件
+    public var agentSessionId: String? = nil
+    /// 终态时的 Bot 工作目录（Claude Code 按 cwd 存放会话目录）
+    public var cwd: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, imSource, groupId, inboxDirPath, createdAt, completedAt
         case status, followUps, reply, postReplies, label, isSystemEvent, steps, awaitTurnAfter, replyReminded, errorMessage
+        case agentId, agentName, integration, agentSessionId, cwd
     }
 
     public init(
@@ -148,7 +159,12 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         steps: [TaskStep] = [],
         awaitTurnAfter: Int? = nil,
         replyReminded: Bool = false,
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        agentId: String? = nil,
+        agentName: String? = nil,
+        integration: String? = nil,
+        agentSessionId: String? = nil,
+        cwd: String? = nil
     ) {
         self.id = id
         self.botId = botId
@@ -173,6 +189,11 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.awaitTurnAfter = awaitTurnAfter
         self.replyReminded = replyReminded
         self.errorMessage = errorMessage
+        self.agentId = agentId
+        self.agentName = agentName
+        self.integration = integration
+        self.agentSessionId = agentSessionId
+        self.cwd = cwd
     }
 
     /// 回到空闲后需持续的秒数才算本轮结束：防止 Agent 两轮之间（如处理排队的插话前）的短暂空闲被误判
@@ -339,7 +360,12 @@ extension DispatchTask {
             steps: try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? [],
             awaitTurnAfter: try c.decodeIfPresent(Int.self, forKey: .awaitTurnAfter),
             replyReminded: try c.decodeIfPresent(Bool.self, forKey: .replyReminded) ?? false,
-            errorMessage: try c.decodeIfPresent(String.self, forKey: .errorMessage)
+            errorMessage: try c.decodeIfPresent(String.self, forKey: .errorMessage),
+            agentId: try c.decodeIfPresent(String.self, forKey: .agentId),
+            agentName: try c.decodeIfPresent(String.self, forKey: .agentName),
+            integration: try c.decodeIfPresent(String.self, forKey: .integration),
+            agentSessionId: try c.decodeIfPresent(String.self, forKey: .agentSessionId),
+            cwd: try c.decodeIfPresent(String.self, forKey: .cwd)
         )
     }
 }
@@ -359,6 +385,22 @@ extension DispatchTask {
     /// 回复是否发应用通知：Bot 间协作的内部回复、飞书等 IM 消息的回复（已在 IM 里回给对方）都不通知
     public var notifiesReply: Bool {
         fromBotId == nil && imSource == nil
+    }
+}
+
+/// 历史任务分页结果（server 一次「加载更早」的应答）
+public struct TaskHistoryPage: Codable, Sendable, Equatable {
+    /// 创建时间正序（旧的在前），与客户端列表口径一致
+    public var tasks: [DispatchTask]
+    /// 随这些任务一起归档的卡片
+    public var surfaces: [BotSurface]
+    /// 前面是否还有更早的任务
+    public var hasMore: Bool
+
+    public init(tasks: [DispatchTask], surfaces: [BotSurface], hasMore: Bool) {
+        self.tasks = tasks
+        self.surfaces = surfaces
+        self.hasMore = hasMore
     }
 }
 

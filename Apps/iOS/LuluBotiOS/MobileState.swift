@@ -93,6 +93,12 @@ final class MobileState {
         }
         let session = EngineSession(client: client, cache: .standard)
         let models = ConversationModels(mirror: session.mirror, chatFontSize: ChatFontSize.mobile, showsReplyActions: false)
+        models.earlierHistoryLoader = { [session] conversationId, beforeTaskId, limit in
+            guard case .taskHistory(let page) = try? await session.request(.taskHistory(
+                conversationId: conversationId, beforeTaskId: beforeTaskId, limit: limit
+            )) else { return nil }
+            return page
+        }
         session.onEvent = { [weak self] event, changed in
             if changed {
                 models.apply(event)

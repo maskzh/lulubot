@@ -12,6 +12,12 @@ public final class ConversationModels {
     private var chatFontSize: ChatFontSize
     /// 回复下方是否常驻操作栏（Mac 是，iOS 改为长按菜单）
     private let showsReplyActions: Bool
+    /// 更早历史加载器（由各端接到 server 的 taskHistory 请求）
+    public var earlierHistoryLoader: (@MainActor (String, String?, Int) async -> TaskHistoryPage?)? {
+        didSet {
+            for model in models.values { model.earlierHistoryLoader = earlierHistoryLoader }
+        }
+    }
 
     public init(mirror: EngineMirror, chatFontSize: ChatFontSize, showsReplyActions: Bool) {
         self.mirror = mirror
@@ -27,6 +33,7 @@ public final class ConversationModels {
         model.invalidateLocalizedCache(chatFontSize: chatFontSize)
         model.update(tasks: mirror.tasks(for: conversationId))
         model.update(surfaces: mirror.surfaces(for: conversationId))
+        model.earlierHistoryLoader = earlierHistoryLoader
         models[conversationId] = model
         return model
     }

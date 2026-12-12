@@ -1,6 +1,7 @@
 import Foundation
 import LuluBotClient
 import LuluBotCore
+import LuluBotKit
 import Observation
 import SwiftUI
 
@@ -52,11 +53,23 @@ public final class BotConversationModel {
 
     @ObservationIgnored private var tasks: [DispatchTask] = []
     @ObservationIgnored private var surfaces: [BotSurface] = []
+    /// 从 server 分页加载的更早任务（正序，早于推送窗口）
+    @ObservationIgnored private var earlierTasks: [DispatchTask] = []
+    /// 随更早任务一起归档的卡片
+    @ObservationIgnored private var earlierSurfaces: [BotSurface] = []
     @ObservationIgnored private var visibleTurnLimit: Int = initialVisibleTurnLimit
     @ObservationIgnored private var preparedItems: [PreparedTranscriptItem] = []
     @ObservationIgnored private var chatFontSize: ChatFontSize = .medium
+    @ObservationIgnored private var earlierLoadTask: Task<Void, Never>?
+
+    /// 更早一页历史的加载器（由 App / iOS 接到 server 的 taskHistory 请求）
+    public var earlierHistoryLoader: (@MainActor (String, String?, Int) async -> TaskHistoryPage?)?
 
     public private(set) var hiddenCount: Int = 0
+    /// 正在向 server 请求更早一页
+    public private(set) var isLoadingEarlier = false
+    /// 服务端是否还有更早的分页；nil 表示还没确认过（按推送窗口是否已满推断）
+    public private(set) var serverHasEarlierHistory: Bool?
     /// 展平后的细粒度列表行（直接供 SwiftUI List 渲染）
     public private(set) var displayRows: [TranscriptDisplayRow] = []
     /// 按引用分组 ID 索引的可引用消息原文（Bot 回复与用户消息共用，随 preparedItems 同步缓存）
@@ -87,6 +100,36 @@ public final class BotConversationModel {
         self.showsReplyActions = showsReplyActions
     }
 
+    /// 当前展示范围：更早分页 + 推送窗口，按 id 去重
+    private var combinedTasks: [DispatchTask] {
+        guard !earlierTasks.isEmpty else { return tasks }
+        let liveIds = Set(tasks.map(\.id))
+        return earlierTasks.filter { !liveIds.contains($0.id) } + tasks
+    }
+
+    /// 更早分页归档的卡片 + 当前卡片，按 id 去重（当前卡片优先，状态更新）
+    private var combinedSurfaces: [BotSurface] {
+        guard !earlierSurfaces.isEmpty else { return surfaces }
+        let liveIds = Set(surfaces.map(\.id))
+        return earlierSurfaces.filter { !liveIds.contains($0.id) } + surfaces
+    }
+
+    /// 是否展示「加载更早」：本地还有未展开的，或服务端可能还有更早的
+    public var hasEarlierMessages: Bool {
+        hiddenCount > 0
+            || (serverHasEarlierHistory ?? (combinedTasks.count >= EngineProtocol.historyLimitPerConversation))
+    }
+
+    /// 按 id 取卡片（含历史归档卡片）
+    public func surface(id: String) -> BotSurface? {
+        surfaces.first { $0.id == id } ?? earlierSurfaces.first { $0.id == id }
+    }
+
+    /// 是否为仅存在于历史归档里的卡片（渲染为只读）
+    public func isArchivedSurface(id: String) -> Bool {
+        !surfaces.contains { $0.id == id } && earlierSurfaces.contains { $0.id == id }
+    }
+
     /// 当该 Bot 的任务数组发生变化时更新（相同则直接跳过，零触发）
     public func update(tasks nextTasks: [DispatchTask]) {
         // 首次载入历史（即使为空）不算收到回复，标记已初始化后再检测后续到达
@@ -102,22 +145,50 @@ public final class BotConversationModel {
         surfaces = nextSurfaces
         displayRows = TranscriptRowBuilder.rows(
             preparedItems,
-            surfaces: surfaces,
+            surfaces: combinedSurfaces,
             hasHiddenHistory: hiddenCount > 0,
             showsReplyActions: showsReplyActions
         )
     }
 
-    /// 展开更早一页历史消息
+    /// 展开更早一页历史消息：先展开本地窗口，本地用完后再向 server 分页
     public func loadMore() {
-        guard hiddenCount > 0 else { return }
-        visibleTurnLimit += Self.initialVisibleTurnLimit
-        rebuildPreparedItems()
+        if hiddenCount > 0 {
+            visibleTurnLimit += Self.initialVisibleTurnLimit
+            rebuildPreparedItems()
+            return
+        }
+        guard hasEarlierMessages, !isLoadingEarlier, let loader = earlierHistoryLoader else { return }
+        isLoadingEarlier = true
+        let beforeTaskId = combinedTasks.first?.id
+        earlierLoadTask?.cancel()
+        earlierLoadTask = Task { [weak self] in
+            guard let self else { return }
+            let page = await loader(botId, beforeTaskId, EngineProtocol.historyPageSize)
+            guard !Task.isCancelled else { return }
+            isLoadingEarlier = false
+            guard let page else { return }
+            mergeEarlierPage(page)
+            rebuildPreparedItems()
+        }
+    }
+
+    /// 合并一页更早的历史：任务前插，并保证新加载的部分直接可见
+    private func mergeEarlierPage(_ page: TaskHistoryPage) {
+        let knownTaskIds = Set(earlierTasks.map(\.id))
+        let newTasks = page.tasks.filter { !knownTaskIds.contains($0.id) }
+        earlierTasks = newTasks + earlierTasks
+        let knownSurfaceIds = Set(earlierSurfaces.map(\.id))
+        earlierSurfaces += page.surfaces.filter { !knownSurfaceIds.contains($0.id) }
+        serverHasEarlierHistory = page.hasMore
+        if !newTasks.isEmpty {
+            visibleTurnLimit += newTasks.count
+        }
     }
 
     /// 展开全部历史消息（供基准测试使用）
     public func loadAll() {
-        let target = max(visibleTurnLimit, tasks.count)
+        let target = max(visibleTurnLimit, combinedTasks.count)
         guard target != visibleTurnLimit else { return }
         visibleTurnLimit = target
         rebuildPreparedItems()
@@ -140,7 +211,7 @@ public final class BotConversationModel {
         }
         guard let requiredLimit = TranscriptJumpResolver.requiredVisibleLimit(
             for: target,
-            in: tasks,
+            in: combinedTasks,
             currentLimit: visibleTurnLimit,
             pageSize: Self.initialVisibleTurnLimit
         ), requiredLimit > visibleTurnLimit else {
@@ -160,13 +231,14 @@ public final class BotConversationModel {
     }
 
     private func rebuildPreparedItems(detectsArrival: Bool = false) {
+        let allTasks = combinedTasks
         let displayed: [DispatchTask]
-        if tasks.count <= visibleTurnLimit {
-            displayed = tasks
+        if allTasks.count <= visibleTurnLimit {
+            displayed = allTasks
         } else {
-            displayed = Array(tasks.suffix(visibleTurnLimit))
+            displayed = Array(allTasks.suffix(visibleTurnLimit))
         }
-        hiddenCount = max(0, tasks.count - displayed.count)
+        hiddenCount = max(0, allTasks.count - displayed.count)
 
         // 已写入回复、只等 Agent 本轮收尾的任务不算思考中：回复（及其卡片）已经展示，不该再挂「思考中」
         let pending = displayed.filter { $0.status.isPending && $0.reply == nil }
@@ -304,7 +376,7 @@ public final class BotConversationModel {
             replyMenuSources = TranscriptRowBuilder.replyMenuSources(immediateItems)
             displayRows = TranscriptRowBuilder.rows(
                 immediateItems,
-                surfaces: surfaces,
+                surfaces: combinedSurfaces,
                 hasHiddenHistory: hiddenCount > 0,
                 showsReplyActions: showsReplyActions
             )
@@ -430,7 +502,7 @@ public final class BotConversationModel {
             replyMenuSources = TranscriptRowBuilder.replyMenuSources(updated)
             displayRows = TranscriptRowBuilder.rows(
                 updated,
-                surfaces: surfaces,
+                surfaces: combinedSurfaces,
                 hasHiddenHistory: hiddenCount > 0,
                 showsReplyActions: showsReplyActions
             )

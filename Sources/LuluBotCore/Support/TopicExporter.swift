@@ -28,6 +28,16 @@ public struct TopicArchiveEntry: Codable, Equatable, Sendable {
     public let text: String
     public let taskId: String
     public let bot: String
+    /// Bot 绑定的外部 Agent id（取不到时省略）
+    public let agentId: String?
+    /// Agent 显示名
+    public let agentName: String?
+    /// Agent 接入方式（如 claudeCode / pi）
+    public let integration: String?
+    /// Agent 原始会话 id，可直接定位其会话记录文件
+    public let agentSessionId: String?
+    /// Bot 工作目录（Claude Code 按 cwd 存放会话目录）
+    public let cwd: String?
     /// 该条消息的 inbox 目录（没有附件时省略）
     public let attachments: String?
 
@@ -38,6 +48,11 @@ public struct TopicArchiveEntry: Codable, Equatable, Sendable {
         text: String,
         taskId: String,
         bot: String,
+        agentId: String? = nil,
+        agentName: String? = nil,
+        integration: String? = nil,
+        agentSessionId: String? = nil,
+        cwd: String? = nil,
         attachments: String? = nil
     ) {
         self.ts = ts
@@ -46,6 +61,11 @@ public struct TopicArchiveEntry: Codable, Equatable, Sendable {
         self.text = text
         self.taskId = taskId
         self.bot = bot
+        self.agentId = agentId
+        self.agentName = agentName
+        self.integration = integration
+        self.agentSessionId = agentSessionId
+        self.cwd = cwd
         self.attachments = attachments
     }
 }
@@ -65,6 +85,7 @@ public enum TopicExporter {
     }
 
     /// 单个任务的消息行（按时间排序）；上下文重置标记、系统消息与群成员任务不归档
+    /// Agent 绑定信息从任务的终态快照上读取
     public static func entries(for task: DispatchTask, botName: String) -> [TopicArchiveEntry] {
         guard task.status != .contextReset, !task.isSystemMessage, !task.isGroupMemberTask else { return [] }
         var pending: [(index: Int, entry: TopicArchiveEntry)] = []
@@ -127,6 +148,11 @@ public enum TopicExporter {
             text: text,
             taskId: task.id,
             bot: botName,
+            agentId: task.agentId,
+            agentName: task.agentName,
+            integration: task.integration,
+            agentSessionId: task.agentSessionId,
+            cwd: task.cwd,
             attachments: attachments.isEmpty ? nil : attachments
         )
     }

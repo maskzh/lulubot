@@ -337,19 +337,26 @@ public struct ReplyActionBar: View {
 /// 消息流顶部「加载更早的 N 条消息」胶囊按钮（Mac 与 iOS 共用）
 public struct LoadEarlierButton: View {
     let hiddenCount: Int
+    /// 正在向 server 请求更早一页：显示转圈并禁用，避免重复点击
+    let isLoading: Bool
     let action: () -> Void
 
-    public init(hiddenCount: Int, action: @escaping () -> Void) {
+    public init(hiddenCount: Int, isLoading: Bool = false, action: @escaping () -> Void) {
         self.hiddenCount = hiddenCount
+        self.isLoading = isLoading
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
             HStack(spacing: DS.Spacing.sm) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.footnote.weight(.medium))
-                Text(L("加载更早的 \(hiddenCount) 条消息", "Load \(hiddenCount) earlier messages"))
+                if isLoading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.footnote.weight(.medium))
+                }
+                Text(title)
                     .font(.footnote.weight(.medium))
             }
             .foregroundStyle(Color.secondary)
@@ -362,5 +369,13 @@ public struct LoadEarlierButton: View {
         .tint(.primary)
         .frame(maxWidth: .infinity)
         .padding(.bottom, DS.Spacing.xl)
+        .disabled(isLoading)
+    }
+
+    /// 本地还有未展开的历史时给出条数；服务端分页时条数未知，用通用文案
+    private var title: String {
+        hiddenCount > 0
+            ? L("加载更早的 \(hiddenCount) 条消息", "Load \(hiddenCount) earlier messages")
+            : L("加载更早的消息", "Load earlier messages")
     }
 }

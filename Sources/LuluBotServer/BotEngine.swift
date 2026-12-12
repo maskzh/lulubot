@@ -150,6 +150,10 @@ public final class BotEngine {
             try? dispatcher.prepareWorkspace(for: lead)
         }
         reloadFromStore()
+        // 启动时清掉对不上现有 Bot/群的残留，并收口终态任务遗留的 active blocking 卡片
+        try? store.pruneOrphanedState()
+        reloadFromStore()
+        normalizeStaleBlockingSurfaces()
         // 幂等补齐所有 Bot 的工作区配置（如统一的实时过程钩子；鹿鹿安装位置变化时同步更新路径）
         for bot in bots {
             try? dispatcher.prepareWorkspace(for: bot)
@@ -217,6 +221,33 @@ public final class BotEngine {
     func reloadTasksFromStore() {
         let nextTasks = store.loadTasks()
         if tasks != nextTasks { tasks = nextTasks }
+    }
+
+    /// 读取更早的会话历史：解析归档可能较慢，放到后台线程避免卡住主线程
+    func taskHistory(conversationId: String, beforeTaskId: String?, limit: Int) async -> TaskHistoryPage {
+        // 单次最多取 4 页，避免异常请求撑大应答
+        let clampedLimit = max(1, min(limit, EngineProtocol.historyPageSize * 4))
+        let store = self.store
+        return await Task.detached(priority: .userInitiated) {
+            store.loadTaskHistory(conversationId: conversationId, beforeTaskId: beforeTaskId, limit: clampedLimit)
+        }.value
+    }
+
+    /// 启动时收口长期 active 的 blocking 卡片：所属任务已终态（或已归档且没有进行中任务）时置为已取消
+    func normalizeStaleBlockingSurfaces() {
+        let pendingTaskIds = Set(tasks.filter(\.status.isPending).map(\.id))
+        let pendingBotIds = Set(tasks.filter(\.status.isPending).map(\.botId))
+        let knownTaskIds = Set(tasks.map(\.id))
+        let changed = (try? store.dismissActiveBlockingSurfaces { surface in
+            if let taskId = surface.taskId {
+                // 任务还在但不进行中：必然已终态，直接收口
+                if knownTaskIds.contains(taskId) { return !pendingTaskIds.contains(taskId) }
+                // 任务已归档或删除：只有该 Bot 还有进行中任务时才可能是它在等待
+                return !pendingBotIds.contains(surface.botId)
+            }
+            return !pendingBotIds.contains(surface.botId)
+        }) ?? false
+        if changed { reloadSurfacesFromStore() }
     }
 
     func reloadFromStore() {
@@ -300,6 +331,13 @@ public final class BotEngine {
         subagentsByBot.removeValue(forKey: bot.id)
         schedulePromptTracker.clear(botId: bot.id)
         readCursors.removeValue(forKey: bot.id)
+        // 移除它在所有群里的成员关系（群历史发言保留）
+        for group in groups where group.memberIds.contains(bot.id) {
+            _ = try? store.updateGroup(id: group.id) { latest in
+                latest.memberIds.removeAll { $0 == bot.id }
+                latest.seenIds.removeValue(forKey: bot.id)
+            }
+        }
         try? store.deleteBot(id: bot.id)
         reloadFromStore()
     }
@@ -320,6 +358,8 @@ public final class BotEngine {
             guard let cancelled = try? store.updateTask(id: pending.id, {
                 $0.status = .cancelled
                 $0.completedAt = Date()
+                // 此时 Bot 仍是切换前的绑定，先固化再归档
+                captureTerminalAgentBinding(on: &$0, bot: bot)
             }) else { continue }
             archiveTopicTaskIfNeeded(cancelled)
         }
@@ -393,6 +433,17 @@ public final class BotEngine {
             .map(\.createdAt)
             .max()
         writer.append(task, botName: bot.name, sessionId: bot.effectiveSessionId, topicStart: topicStart)
+    }
+
+    /// 把 Bot 当前的 Agent 绑定固化到任务上；任务终态后不再随 Bot 切换变化
+    func captureTerminalAgentBinding(on task: inout DispatchTask, bot: Bot) {
+        let agent = store.agent(for: bot)
+        task.agentId = bot.agentId
+        task.agentName = agent?.name
+        task.integration = agent?.integration.rawValue
+        // 原始会话 id 优先取钩子记下的值，没有时回落到 Bot 的有效会话 id
+        task.agentSessionId = store.loadAgentSessions()[bot.herdrSessionName] ?? bot.effectiveSessionId
+        task.cwd = bot.workspacePath
     }
 
     /// 首次启动引导：用选中的 Agent 创建 Lead「鹿鹿 / Lulu」

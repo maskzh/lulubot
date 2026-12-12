@@ -117,6 +117,8 @@ public enum EngineRequest: Codable, Sendable {
     case readFile(path: String, offset: Int, length: Int)
     /// 分块上传文件，最后一块应答路径
     case uploadFile(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool)
+    /// 读取更早的会话历史：beforeTaskId 为当前最早已加载任务（nil 表示从最新一页开始）
+    case taskHistory(conversationId: String, beforeTaskId: String?, limit: Int)
     /// 语音转文字：16kHz 单声道 16-bit PCM WAV（`WAVAudio`），应答 `.text`（识别出的文字）；只有新版客户端会发
     case transcribeAudio(Data)
 }
@@ -134,6 +136,8 @@ public enum EngineReply: Codable, Sendable {
     case mcpSession(MCPSession?)
     case text(String)
     case tailnetStatus(TailnetStatus)
+    /// 更早的历史任务分页（含随任务归档的卡片）
+    case taskHistory(TaskHistoryPage)
     case failure(String)
 }
 
@@ -157,10 +161,13 @@ public enum ServerFrame: Codable, Sendable {
 
 public enum EngineProtocol {
     /// 协议版本：不兼容的变更时递增，版本不一致的连接直接拒绝
-    public static let version = 5
+    public static let version = 6
 
     /// 每个会话推给客户端的最近消息条数（更早的客户端从不显示，不推）
     public static let historyLimitPerConversation = 50
+
+    /// 每次「加载更早」请求的历史任务条数
+    public static let historyPageSize = 50
 
     /// 远程 WebSocket 的默认端口
     public static let defaultPort = 7788

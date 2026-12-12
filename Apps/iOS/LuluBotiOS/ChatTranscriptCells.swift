@@ -9,6 +9,8 @@ struct ChatRowCell: View {
     let row: TranscriptDisplayRow
     let senderBot: Bot?
     let surface: BotSurface?
+    /// 历史归档卡片只读，不响应交互
+    let isSurfaceReadOnly: Bool
     let mentionNames: [String]
     let chatFontSize: ChatFontSize
     let isUserMessageExpanded: Bool
@@ -66,7 +68,7 @@ struct ChatRowCell: View {
             RemoteAttachmentList(allItems: items)
         case .a2uiSurface:
             if let surface {
-                InlineA2UISurfaceCard(surface: surface) { name, context, data in
+                InlineA2UISurfaceCard(surface: surface, isReadOnly: isSurfaceReadOnly) { name, context, data in
                     onSurfaceAction(surface, name, context, data)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -96,6 +96,8 @@ struct FlatTranscriptRowView: View, Equatable {
     let senderBot: Bot?
     /// 内联 A2UI 卡片数据（仅 `.a2uiSurface` 行有）
     let surface: BotSurface?
+    /// 历史归档卡片只读渲染
+    let isSurfaceReadOnly: Bool
     /// 群发言里要高亮的 @ 名字（仅群聊发言行有）
     let mentionNames: [String]
     let language: ResolvedLanguage
@@ -114,6 +116,7 @@ struct FlatTranscriptRowView: View, Equatable {
         lhs.row == rhs.row
             && lhs.senderBot == rhs.senderBot
             && lhs.surface == rhs.surface
+            && lhs.isSurfaceReadOnly == rhs.isSurfaceReadOnly
             && lhs.mentionNames == rhs.mentionNames
             && lhs.language == rhs.language
             && lhs.chatFontSize == rhs.chatFontSize
@@ -227,7 +230,7 @@ struct FlatTranscriptRowView: View, Equatable {
 
         case .a2uiSurface:
             if let surface {
-                InlineA2UISurfaceCard(surface: surface) { actionName, context, data in
+                InlineA2UISurfaceCard(surface: surface, isReadOnly: isSurfaceReadOnly) { actionName, context, data in
                     onSurfaceAction(surface, actionName, context, data)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

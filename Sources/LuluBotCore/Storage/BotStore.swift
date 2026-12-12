@@ -5,8 +5,10 @@ public final class BotStore: @unchecked Sendable {
     private static let defaultRootFolderName = ".lulubot"
     /// 已停用的内置收件箱技能（规则已并入 AGENTS.md 托管块），启动时删掉共享目录里的旧副本
     public static let retiredInboxSkillName = "lulubot-inbox"
-    /// 最多持久化的历史任务数
-    private static let maxPersistedTasks = 200
+    /// 每个会话在 tasks.json 里保留的最近终态任务数；进行中任务永远保留、不占额度
+    private static let maxPersistedTasksPerConversation = 200
+    /// 被淘汰任务的归档文件名（与任务同目录）
+    private static let historyFileName = "history.jsonl"
     /// 最多持久化的历史交互卡片数（活跃卡片始终保留）
     private static let maxPersistedSurfaces = 200
     /// 自定义数据目录的环境变量
@@ -56,7 +58,12 @@ public final class BotStore: @unchecked Sendable {
 
     private let fileManager: FileManager
     private let encoder: JSONEncoder
+    /// 紧凑编码：tasks.json / surfaces.json / history.jsonl 每次变化都整份重写，去掉缩进节省体积（保留 sortedKeys）
+    private let compactEncoder: JSONEncoder
     private let decoder: JSONDecoder
+    /// 历史归档解析缓存（按文件大小失效），避免每次翻页重复读整份文件
+    private let historyCacheLock = NSLock()
+    private var historyCache: [String: (fileSize: Int, records: [TaskHistoryRecord])] = [:]
     /// Bot 工具（reply / post / 定时任务 / 子 Agent 等）写入数据后的回调，server 据此刷新状态并推给客户端
     public var onChange: (@Sendable () -> Void)?
 
@@ -98,6 +105,10 @@ public final class BotStore: @unchecked Sendable {
         self.encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         self.encoder.dateEncodingStrategy = .iso8601
 
+        self.compactEncoder = JSONEncoder()
+        self.compactEncoder.outputFormatting = [.sortedKeys]
+        self.compactEncoder.dateEncodingStrategy = .iso8601
+
         self.decoder = JSONDecoder()
         self.decoder.dateDecodingStrategy = .iso8601
     }
@@ -112,9 +123,9 @@ public final class BotStore: @unchecked Sendable {
         return decoded
     }
 
-    private func writeJSON<T: Encodable>(_ value: T, to url: URL) throws {
+    private func writeJSON<T: Encodable>(_ value: T, to url: URL, compact: Bool = false) throws {
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try encoder.encode(value)
+        let data = try (compact ? compactEncoder : encoder).encode(value)
         try data.write(to: url, options: .atomic)
     }
 
@@ -169,20 +180,52 @@ public final class BotStore: @unchecked Sendable {
     public func deleteBot(id: String) throws {
         try withLock {
             let bots = loadBots()
-            bots.first { $0.id == id }.map { removeAvatarFile($0.avatar) }
+            let target = bots.first { $0.id == id }
+            removeAvatarFile(target?.avatar)
             try writeJSON(bots.filter { $0.id != id }, to: botsFileURL)
             let remainingSurfaces = loadSurfaces().filter { $0.botId != id }
             if fileManager.fileExists(atPath: surfacesFileURL.path) {
-                try writeJSON(remainingSurfaces, to: surfacesFileURL)
+                try writeJSON(remainingSurfaces, to: surfacesFileURL, compact: true)
             }
             let remainingSchedules = loadSchedules().filter { $0.botId != id }
             if fileManager.fileExists(atPath: schedulesFileURL.path) {
                 try writeJSON(remainingSchedules, to: schedulesFileURL)
             }
+            // 只删它自己的单聊任务；群里的历史发言属于群的会话，保留
+            let remainingTasks = loadTasks().filter { !($0.botId == id && $0.groupId == nil) }
+            if fileManager.fileExists(atPath: tasksFileURL.path) {
+                try writeJSON(remainingTasks, to: tasksFileURL, compact: true)
+            }
             if var cursors = readReadCursorsUnlocked(), cursors.removeValue(forKey: id) != nil {
                 try writeReadCursorsUnlocked(cursors)
             }
+            let railOrder = loadRailOrder()
+            if railOrder.contains(id) {
+                try writeJSON(railOrder.filter { $0 != id }, to: railOrderFileURL)
+            }
+            if let target {
+                let sessions = loadAgentSessions()
+                let keptSessions = sessions.filter { !Self.isSession(of: target, key: $0.key) }
+                if keptSessions.count != sessions.count {
+                    try writeJSON(keptSessions, to: agentSessionsFileURL)
+                }
+                try? fileManager.removeItem(at: Self.historyFileURL(for: target))
+            }
         }
+    }
+
+    /// 是否属于该 Bot 的终端会话记录（主会话、定时后台会话、各群会话）
+    private static func isSession(of bot: Bot, key: String) -> Bool {
+        let base = bot.herdrSessionName
+        return key == base
+            || key == Bot.scheduleSessionName(base: base)
+            || key.hasPrefix(Bot.groupSessionName(base: base, groupId: ""))
+    }
+
+    /// 单聊会话的历史归档文件（放在 Bot 工作目录下）
+    private static func historyFileURL(for bot: Bot) -> URL {
+        URL(fileURLWithPath: bot.workspacePath, isDirectory: true)
+            .appendingPathComponent(historyFileName)
     }
 
     /// 删除不再使用的头像图片：只删头像目录里的文件，emoji 与目录外的路径不动
@@ -484,7 +527,7 @@ public final class BotStore: @unchecked Sendable {
             )
             tasks[idx].followUps.append(followUp)
             do {
-                try writeJSON(Self.pruned(tasks), to: tasksFileURL)
+                try persistTasks(tasks)
             } catch {
                 try? fileManager.removeItem(at: inboxDir)
                 throw error
@@ -543,7 +586,7 @@ public final class BotStore: @unchecked Sendable {
             var tasks = loadTasks()
             guard let idx = tasks.firstIndex(where: { $0.id == id }) else { return nil }
             mutate(&tasks[idx])
-            try writeJSON(Self.pruned(tasks), to: tasksFileURL)
+            try persistTasks(tasks)
             return tasks[idx]
         }
     }
@@ -650,7 +693,7 @@ public final class BotStore: @unchecked Sendable {
             } else {
                 surfaces.append(surface)
             }
-            try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL)
+            try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL, compact: true)
         }
     }
 
@@ -663,7 +706,7 @@ public final class BotStore: @unchecked Sendable {
             guard let index = surfaces.firstIndex(where: { $0.id == id }) else { return nil }
             mutate(&surfaces[index])
             if touch { surfaces[index].updatedAt = Date() }
-            try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL)
+            try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL, compact: true)
             return surfaces[index]
         }
     }
@@ -682,14 +725,14 @@ public final class BotStore: @unchecked Sendable {
                 changed = true
             }
             guard changed else { return false }
-            try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL)
+            try writeJSON(Self.prunedSurfaces(surfaces), to: surfacesFileURL, compact: true)
             return true
         }
     }
 
     public func removeSurface(id: String) throws {
         try withLock {
-            try writeJSON(loadSurfaces().filter { $0.id != id }, to: surfacesFileURL)
+            try writeJSON(loadSurfaces().filter { $0.id != id }, to: surfacesFileURL, compact: true)
         }
     }
 
@@ -722,22 +765,243 @@ public final class BotStore: @unchecked Sendable {
             } else {
                 tasks.insert(task, at: 0)
             }
-            try writeJSON(Self.pruned(tasks), to: tasksFileURL)
+            try persistTasks(tasks)
         }
     }
 
-    /// 按创建时间倒序保留：单聊任务共用一份上限，每个群的任务各自一份上限
+    /// 按会话（群 id，单聊为 Bot id）各自保留最近上限条终态任务；进行中任务永远保留
+    static func partitionTasks(_ tasks: [DispatchTask]) -> (kept: [DispatchTask], evicted: [DispatchTask]) {
+        var terminalCounts: [String: Int] = [:]
+        var kept: [DispatchTask] = []
+        var evicted: [DispatchTask] = []
+        for task in tasks {
+            if task.status.isPending {
+                kept.append(task)
+                continue
+            }
+            let key = task.groupId ?? task.botId
+            let count = terminalCounts[key, default: 0]
+            if count < maxPersistedTasksPerConversation {
+                terminalCounts[key] = count + 1
+                kept.append(task)
+            } else {
+                evicted.append(task)
+            }
+        }
+        return (kept, evicted)
+    }
+
+    /// 只返回裁剪后的任务（供既有调用方与单测）
     static func pruned(_ tasks: [DispatchTask]) -> [DispatchTask] {
-        var counts: [String: Int] = [:]
-        return tasks.filter { task in
-            let key = task.groupId ?? ""
-            counts[key, default: 0] += 1
-            return counts[key]! <= maxPersistedTasks
+        partitionTasks(tasks).kept
+    }
+
+    /// 裁剪并把淘汰任务连同卡片追加到 history.jsonl，再原子写回 tasks.json
+    private func persistTasks(_ tasks: [DispatchTask]) throws {
+        let (kept, evicted) = Self.partitionTasks(tasks)
+        guard !evicted.isEmpty else {
+            try writeJSON(kept, to: tasksFileURL, compact: true)
+            return
+        }
+
+        var surfaces = loadSurfaces()
+        var recordsByURL: [URL: [TaskHistoryRecord]] = [:]
+        var archivedSurfaceIds = Set<String>()
+        for task in evicted {
+            guard let url = historyFileURL(forConversation: task.groupId ?? task.botId) else { continue }
+            let linkedIds = Self.referencedSurfaceIds(of: task)
+            let linked = surfaces.filter { surface in
+                guard linkedIds.contains(surface.id) else { return false }
+                return surface.taskId == task.id || surface.taskId == nil
+            }
+            for surface in linked { archivedSurfaceIds.insert(surface.id) }
+            recordsByURL[url, default: []].append(TaskHistoryRecord(
+                task: task,
+                surfaces: linked.isEmpty ? nil : linked,
+                agentId: task.agentId,
+                agentName: task.agentName,
+                integration: task.integration,
+                agentSessionId: task.agentSessionId,
+                cwd: task.cwd
+            ))
+        }
+
+        for (url, records) in recordsByURL {
+            try appendHistory(records, to: url)
+        }
+        if !archivedSurfaceIds.isEmpty {
+            surfaces.removeAll { archivedSurfaceIds.contains($0.id) }
+            try writeJSON(surfaces, to: surfacesFileURL, compact: true)
+        }
+        try writeJSON(kept, to: tasksFileURL, compact: true)
+    }
+
+    /// 任务关联的卡片：绑定到该任务的，以及回复里引用的
+    private static func referencedSurfaceIds(of task: DispatchTask) -> Set<String> {
+        var ids = Set<String>()
+        for reply in [task.reply].compactMap({ $0 }) + task.postReplies {
+            ids.formUnion(reply.surfaceIds ?? [])
+        }
+        return ids
+    }
+
+    /// 会话的 history.jsonl 路径：群聊在群数据目录，单聊在 Bot 工作目录
+    private func historyFileURL(forConversation conversationId: String) -> URL? {
+        if let group = loadGroups().first(where: { $0.id == conversationId }) {
+            return groupsDataDirURL.appendingPathComponent(group.id, isDirectory: true)
+                .appendingPathComponent(Self.historyFileName)
+        }
+        guard let bot = loadBots().first(where: { $0.id == conversationId }) else { return nil }
+        return Self.historyFileURL(for: bot)
+    }
+
+    private func appendHistory(_ records: [TaskHistoryRecord], to url: URL) throws {
+        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var data = Data()
+        for record in records {
+            data.append(try compactEncoder.encode(record))
+            data.append(0x0A)
+        }
+        if !fileManager.fileExists(atPath: url.path) {
+            fileManager.createFile(atPath: url.path, contents: nil)
+        }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+    }
+
+    /// 加载更早的一页历史：tasks.json 中窗口外的余量与 history 归档合并后按创建时间正序分页
+    public func loadTaskHistory(conversationId: String, beforeTaskId: String?, limit: Int) -> TaskHistoryPage {
+        let records = loadHistoryRecords(forConversationId: conversationId)
+        var surfacesByTaskId: [String: [BotSurface]] = [:]
+        for record in records {
+            if let surfaces = record.surfaces, !surfaces.isEmpty {
+                surfacesByTaskId[record.task.id, default: []].append(contentsOf: surfaces)
+            }
+        }
+
+        // 当前任务优先于归档（崩溃产生的重复行以 tasks.json 为准）
+        var byId: [String: DispatchTask] = [:]
+        for record in records { byId[record.task.id] = record.task }
+        for task in loadTasks() where task.groupId ?? task.botId == conversationId { byId[task.id] = task }
+        let ordered = byId.values.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+
+        let end: Int
+        if let beforeTaskId, let index = ordered.firstIndex(where: { $0.id == beforeTaskId }) {
+            end = index
+        } else {
+            end = ordered.count
+        }
+        let start = max(0, end - max(limit, 0))
+        let page = Array(ordered[start..<end])
+
+        var seenSurfaceIds = Set<String>()
+        var pageSurfaces: [BotSurface] = []
+        for task in page {
+            for surface in surfacesByTaskId[task.id] ?? [] where seenSurfaceIds.insert(surface.id).inserted {
+                pageSurfaces.append(surface)
+            }
+        }
+        return TaskHistoryPage(tasks: page, surfaces: pageSurfaces, hasMore: start > 0)
+    }
+
+    private func loadHistoryRecords(forConversationId conversationId: String) -> [TaskHistoryRecord] {
+        guard let url = historyFileURL(forConversation: conversationId) else { return [] }
+        let size = (try? fileManager.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        historyCacheLock.lock()
+        if let cached = historyCache[url.path], cached.fileSize == size {
+            historyCacheLock.unlock()
+            return cached.records
+        }
+        historyCacheLock.unlock()
+
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let lineDecoder = JSONDecoder()
+        lineDecoder.dateDecodingStrategy = .iso8601
+        var records: [TaskHistoryRecord] = []
+        for line in data.split(separator: 0x0A) {
+            // 兼容 {"task":…,"surfaces":[…]}、{"task":…} 与裸 DispatchTask 三种写法；坏行跳过
+            if let record = try? lineDecoder.decode(TaskHistoryRecord.self, from: Data(line)) {
+                records.append(record)
+            } else if let task = try? lineDecoder.decode(DispatchTask.self, from: Data(line)) {
+                records.append(TaskHistoryRecord(task: task, surfaces: nil))
+            }
+        }
+        historyCacheLock.lock()
+        historyCache[url.path] = (size, records)
+        historyCacheLock.unlock()
+        return records
+    }
+
+    /// 启动时修剪对不上现有 Bot/群的条目：任务、卡片、已读游标、侧栏顺序与 Agent 会话记录
+    public func pruneOrphanedState() throws {
+        let bots = loadBots()
+        let groups = loadGroups()
+        let ids = Set(bots.map(\.id) + groups.map(\.id))
+        let sessionNames = Set(bots.map(\.herdrSessionName))
+
+        try withLock {
+            let tasks = loadTasks()
+            let keptTasks = tasks.filter { ids.contains($0.groupId ?? $0.botId) }
+            if keptTasks.count != tasks.count {
+                try writeJSON(keptTasks, to: tasksFileURL, compact: true)
+            }
+
+            let surfaces = loadSurfaces()
+            let keptSurfaces = surfaces.filter { ids.contains($0.botId) }
+            if keptSurfaces.count != surfaces.count {
+                try writeJSON(keptSurfaces, to: surfacesFileURL, compact: true)
+            }
+
+            if let cursors = readReadCursorsUnlocked() {
+                let keptCursors = cursors.filter { ids.contains($0.key) }
+                if keptCursors.count != cursors.count {
+                    try writeReadCursorsUnlocked(keptCursors)
+                }
+            }
+
+            let railOrder = loadRailOrder()
+            let keptOrder = railOrder.filter { ids.contains($0) }
+            if keptOrder.count != railOrder.count {
+                try writeJSON(keptOrder, to: railOrderFileURL)
+            }
+
+            let sessions = loadAgentSessions()
+            let keptSessions = sessions.filter { key, _ in Self.isLiveAgentSession(key, sessionNames: sessionNames) }
+            if keptSessions.count != sessions.count {
+                try writeJSON(keptSessions, to: agentSessionsFileURL)
+            }
+        }
+
+        pruneOrphanedHistoryFiles(bots: bots, groups: groups)
+    }
+
+    /// Agent 会话记录是否仍对得上现有 Bot：子 Agent 终端（sub-*）无法反推归属，一律保留
+    private static func isLiveAgentSession(_ key: String, sessionNames: Set<String>) -> Bool {
+        guard key.hasPrefix("bot-") else { return true }
+        if sessionNames.contains(key) { return true }
+        return sessionNames.contains { base in
+            key == Bot.scheduleSessionName(base: base)
+                || key.hasPrefix(Bot.groupSessionName(base: base, groupId: ""))
+        }
+    }
+
+    /// 清理已不存在会话的 history.jsonl（只删归档文件，不动工作目录里的其他内容）
+    private func pruneOrphanedHistoryFiles(bots: [Bot], groups: [BotGroup]) {
+        let botDirs = Set(bots.map { URL(fileURLWithPath: $0.workspacePath).lastPathComponent })
+        let groupIds = Set(groups.map(\.id))
+        let known: [(URL, Set<String>)] = [(botsDataDirURL, botDirs), (groupsDataDirURL, groupIds)]
+        for (directory, names) in known {
+            guard let items = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { continue }
+            for item in items where !names.contains(item.lastPathComponent) {
+                try? fileManager.removeItem(at: item.appendingPathComponent(Self.historyFileName))
+            }
         }
     }
 
     public func deleteTask(id: String) throws {
-        try withLock { try writeJSON(loadTasks().filter { $0.id != id }, to: tasksFileURL) }
+        try withLock { try writeJSON(loadTasks().filter { $0.id != id }, to: tasksFileURL, compact: true) }
     }
 
     // MARK: - 群聊
@@ -774,7 +1038,7 @@ public final class BotStore: @unchecked Sendable {
     public func deleteGroup(id: String) throws {
         try withLock {
             try writeJSON(loadGroups().filter { $0.id != id }, to: groupsFileURL)
-            try writeJSON(loadTasks().filter { $0.groupId != id }, to: tasksFileURL)
+            try writeJSON(loadTasks().filter { $0.groupId != id }, to: tasksFileURL, compact: true)
             if var cursors = readReadCursorsUnlocked(), cursors.removeValue(forKey: id) != nil {
                 try writeReadCursorsUnlocked(cursors)
             }
@@ -857,4 +1121,16 @@ struct LossyArray<Element: Decodable>: Decodable {
     }
 
     private struct SkippedElement: Decodable {}
+}
+
+/// history.jsonl 的一行：任务本身与随它一起归档的卡片（旧格式可能只有 task）
+/// Agent 绑定字段记录任务终态那一刻的值，旧记录省略
+struct TaskHistoryRecord: Codable, Sendable {
+    var task: DispatchTask
+    var surfaces: [BotSurface]?
+    var agentId: String?
+    var agentName: String?
+    var integration: String?
+    var agentSessionId: String?
+    var cwd: String?
 }

@@ -32,6 +32,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         var isLast = false
         let senderBot: Bot?
         let surface: BotSurface?
+        /// 历史归档卡片只读渲染
+        let isSurfaceReadOnly: Bool
         let mentionNames: [String]
         let isUserMessageExpanded: Bool
         let dynamicTypeSize: DynamicTypeSize
@@ -78,6 +80,8 @@ final class ChatTranscriptCollectionController: UIViewController {
     private let rowHeights = ChatTranscriptRowHeights<ListItem>()
     private var pendingRenderedHeights: [ListItem: CGFloat] = [:]
     private var lastLoadEarlierCount: Int = 0
+    /// 上一次「加载更早」的忙碌状态，变化时需要重配按钮
+    private var lastLoadEarlierLoading: Bool = false
     private var lastTailThinkingStart: Date?
     private var lastSubagentSignature: [SubagentTerminalInfo] = []
     private var lastTailShowsRex: Bool = false
@@ -320,7 +324,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         case .loadEarlier:
             let hiddenCount = model.hiddenCount
             return AnyView(
-                LoadEarlierButton(hiddenCount: hiddenCount) { [weak self] in
+                LoadEarlierButton(hiddenCount: hiddenCount, isLoading: model.isLoadingEarlier) { [weak self] in
                     self?.model.loadMore()
                 }
                 .dynamicTypeSize(dynamicTypeSize)
@@ -333,6 +337,7 @@ final class ChatTranscriptCollectionController: UIViewController {
                     row: snap.row,
                     senderBot: snap.senderBot,
                     surface: snap.surface,
+                    isSurfaceReadOnly: snap.isSurfaceReadOnly,
                     mentionNames: snap.mentionNames,
                     chatFontSize: Self.chatFontSize,
                     isUserMessageExpanded: snap.isUserMessageExpanded,
@@ -564,6 +569,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         guard isObserving else { return }
         withObservationTracking {
             _ = model.hiddenCount
+            _ = model.hasEarlierMessages
+            _ = model.isLoadingEarlier
             _ = model.displayRows
             _ = model.pendingStartDate
             _ = model.latestUserKey
@@ -606,18 +613,20 @@ final class ChatTranscriptCollectionController: UIViewController {
         var itemsToReconfigure: [ListItem] = []
         var nextSnapshots: [String: RowSnapshot] = Dictionary(minimumCapacity: rows.count)
 
-        if hiddenCount > 0 {
+        if model.hasEarlierMessages {
             nextItems.append(.loadEarlier)
-            if forceReconfigureAll || lastLoadEarlierCount != hiddenCount {
+            if forceReconfigureAll || lastLoadEarlierCount != hiddenCount || lastLoadEarlierLoading != model.isLoadingEarlier {
                 itemsToReconfigure.append(.loadEarlier)
             }
         }
         lastLoadEarlierCount = hiddenCount
+        lastLoadEarlierLoading = model.isLoadingEarlier
 
         for (index, row) in rows.enumerated() {
             let isFirst = hiddenCount == 0 && index == 0
             let senderBot = senderBot(for: row)
-            let surface: BotSurface? = if case .a2uiSurface(let sid) = row.kind { mirror.surface(id: sid) } else { nil }
+            let surfaceId: String? = if case .a2uiSurface(let sid) = row.kind { sid } else { nil }
+            let surface = surfaceId.flatMap { model.surface(id: $0) }
             let rowMentions: [String] = if case .groupReply = row.kind { mentionNames } else { [] }
             let isUserExpanded: Bool = if case .userMessage = row.kind { expandedUserMessageRowIds.contains(row.id) } else { false }
 
@@ -626,6 +635,7 @@ final class ChatTranscriptCollectionController: UIViewController {
                 isFirst: isFirst,
                 senderBot: senderBot,
                 surface: surface,
+                isSurfaceReadOnly: surfaceId.map { model.isArchivedSurface(id: $0) } ?? false,
                 mentionNames: rowMentions,
                 isUserMessageExpanded: isUserExpanded,
                 dynamicTypeSize: dynamicTypeSize

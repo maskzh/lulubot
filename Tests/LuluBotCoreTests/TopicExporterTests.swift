@@ -92,6 +92,33 @@ struct TopicExporterTests {
         #expect(jsonl.hasPrefix(#"{"bot":"小鹿","kind":"prompt","role":"user","taskId":"t-1","text":"你好","ts":"#))
     }
 
+    @Test("消息行带上终态时固化的 Agent 绑定与工作目录，取不到时省略字段")
+    func agentBindingFieldsAndOmitting() throws {
+        var task = Self.makeTask(prompt: "你好", at: Self.date(9, 0))
+        task.agentId = "agent-930849"
+        task.agentName = "自定义 Claude"
+        task.integration = "claudeCode"
+        task.agentSessionId = Self.firstSession
+        task.cwd = "/tmp/ws"
+        let jsonl = try #require(TopicExporter.jsonl(for: task, botName: "小鹿"))
+        let entries = try Self.decode(jsonl)
+        #expect(entries.allSatisfy {
+            $0.agentId == "agent-930849"
+                && $0.agentName == "自定义 Claude"
+                && $0.integration == "claudeCode"
+                && $0.agentSessionId == Self.firstSession
+                && $0.cwd == "/tmp/ws"
+        })
+        // 新增字段同样按字母序排在最前
+        #expect(jsonl.hasPrefix(#"{"agentId":"agent-930849","agentName":"自定义 Claude","agentSessionId":"aaaa1111-1111-1111-1111-111111111111","bot":"小鹿","cwd":"/tmp/ws","integration":"claudeCode","#))
+
+        // 旧任务没有绑定信息时整行省略这些字段
+        let plain = try #require(TopicExporter.jsonl(for: Self.makeTask(prompt: "你好", at: Self.date(9, 0)), botName: "小鹿"))
+        for key in ["agentId", "agentName", "agentSessionId", "cwd", "integration"] {
+            #expect(!plain.contains(#""# + key + #"":"#))
+        }
+    }
+
     @Test("空话题（没有用户消息）不生成内容")
     func emptyTopic() {
         let proactive = DispatchTask.proactiveMessage(
@@ -131,8 +158,31 @@ struct TopicExporterTests {
         #expect(entries.last?.kind == .reply)
     }
 
-    @Test("同一任务重复进入终态不重复写")
-    func writerSkipsDuplicates() throws {
+    @Test("写入器把任务上的 Agent 绑定与工作目录带进归档文件")
+    func writerIncludesAgentBinding() throws {
+        let workspace = Self.makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let writer = TopicArchiveWriter(workspacePath: workspace.path, timeZone: Self.timeZone)
+
+        var task = Self.makeFullTask()
+        task.agentId = "agent-930849"
+        task.agentName = "自定义 Claude"
+        task.integration = "claudeCode"
+        task.agentSessionId = Self.firstSession
+        task.cwd = workspace.path
+        #expect(writer.append(task, botName: "小鹿", sessionId: Self.firstSession, topicStart: Self.date(9, 0)))
+        let file = workspace.appendingPathComponent("topics/2026-12-12-0900-aaaa1111.jsonl")
+        let entries = try Self.decode(try String(contentsOf: file, encoding: .utf8))
+        #expect(entries.allSatisfy {
+            $0.agentId == "agent-930849"
+                && $0.agentName == "自定义 Claude"
+                && $0.integration == "claudeCode"
+                && $0.agentSessionId == Self.firstSession
+                && $0.cwd == workspace.path
+        })
+    }
+
+    @Test("同一任务重复进入终态不重复写")    func writerSkipsDuplicates() throws {
         let workspace = Self.makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
         let writer = TopicArchiveWriter(workspacePath: workspace.path, timeZone: Self.timeZone)

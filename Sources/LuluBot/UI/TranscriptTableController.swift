@@ -29,6 +29,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         var isLast = false
         let senderBot: Bot?
         let surface: BotSurface?
+        /// 历史归档卡片只读渲染
+        let isSurfaceReadOnly: Bool
         let mentionNames: [String]
         let isUserMessageExpanded: Bool
         let language: ResolvedLanguage
@@ -163,6 +165,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     private func observeNextChange() {
         withObservationTracking {
             _ = model.hiddenCount
+            _ = model.hasEarlierMessages
+            _ = model.isLoadingEarlier
             _ = model.displayRows
             _ = model.pendingStartDate
             _ = model.latestUserKey
@@ -221,9 +225,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         var nextItems: [ListItem] = []
         nextItems.reserveCapacity(rows.count + 3)
         var nextSnapshots: [String: RowSnapshot] = Dictionary(minimumCapacity: rows.count)
-        if hiddenCount > 0 { nextItems.append(.loadEarlier) }
+        if model.hasEarlierMessages { nextItems.append(.loadEarlier) }
         for (index, row) in rows.enumerated() {
-            let surface: BotSurface? = if case .a2uiSurface(let sid) = row.kind { state.surface(id: sid) } else { nil }
+            let surfaceId: String? = if case .a2uiSurface(let sid) = row.kind { sid } else { nil }
+            let surface = surfaceId.flatMap { model.surface(id: $0) }
             let isUserExpanded: Bool = if case .userMessage = row.kind { expandedUserMessageRowIds.contains(row.id) } else { false }
             let rowMentions: [String] = if case .groupReply = row.kind { mentionNames } else { [] }
             nextSnapshots[row.id] = RowSnapshot(
@@ -231,6 +236,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
                 isFirst: hiddenCount == 0 && index == 0,
                 senderBot: senderBot(for: row),
                 surface: surface,
+                isSurfaceReadOnly: surfaceId.map { model.isArchivedSurface(id: $0) } ?? false,
                 mentionNames: rowMentions,
                 isUserMessageExpanded: isUserExpanded,
                 language: language,
@@ -475,7 +481,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let view: AnyView
         switch item {
         case .loadEarlier:
-            view = AnyView(LoadEarlierButton(hiddenCount: model.hiddenCount) { [weak self] in self?.model.loadMore() })
+            view = AnyView(LoadEarlierButton(hiddenCount: model.hiddenCount, isLoading: model.isLoadingEarlier) { [weak self] in self?.model.loadMore() })
         case .row(let id):
             guard let snap = snapshots[id] else { return nil }
             view = AnyView(rowView(snap))
@@ -515,6 +521,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             row: snap.row,
             senderBot: snap.senderBot,
             surface: snap.surface,
+            isSurfaceReadOnly: snap.isSurfaceReadOnly,
             mentionNames: snap.mentionNames,
             language: snap.language,
             chatFontSize: snap.chatFontSize,

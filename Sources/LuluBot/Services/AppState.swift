@@ -275,6 +275,12 @@ final class AppState {
         // 只有正式连接本机 server 时用本地缓存（注入客户端的场景不读写缓存）
         session = EngineSession(client: client ?? Self.makeClient(), cache: client == nil ? .standard : nil)
         conversationModels = ConversationModels(mirror: session.mirror, chatFontSize: session.mirror.featureSettings.chatFontSize, showsReplyActions: true)
+        conversationModels.earlierHistoryLoader = { [session] conversationId, beforeTaskId, limit in
+            guard case .taskHistory(let page) = try? await session.request(.taskHistory(
+                conversationId: conversationId, beforeTaskId: beforeTaskId, limit: limit
+            )) else { return nil }
+            return page
+        }
         self.captureService = captureService
         selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
         session.onEvent = { [weak self] event, changed in self?.handle(event, changed: changed) }
