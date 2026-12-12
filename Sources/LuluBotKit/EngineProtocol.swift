@@ -121,6 +121,10 @@ public enum EngineRequest: Codable, Sendable {
     case taskHistory(conversationId: String, beforeTaskId: String?, limit: Int)
     /// 语音转文字：16kHz 单声道 16-bit PCM WAV（`WAVAudio`），应答 `.text`（识别出的文字）；只有新版客户端会发
     case transcribeAudio(Data)
+    /// 查询密钥状态（按名字，只返回是否已配置与来源，永不返回明文）；只有新版客户端会发
+    case secretStatus(name: String)
+    /// 设置或清除（value 为 nil 或空串）密钥，应答 `.secretStatus`；只有新版客户端会发
+    case setSecret(name: String, value: String?)
 }
 
 /// lulubot-server 对请求的应答
@@ -138,6 +142,8 @@ public enum EngineReply: Codable, Sendable {
     case tailnetStatus(TailnetStatus)
     /// 更早的历史任务分页（含随任务归档的卡片）
     case taskHistory(TaskHistoryPage)
+    /// 密钥状态（按名字，不含明文）
+    case secretStatus(SecretStatus)
     case failure(String)
 }
 
@@ -161,7 +167,7 @@ public enum ServerFrame: Codable, Sendable {
 
 public enum EngineProtocol {
     /// 协议版本：不兼容的变更时递增，版本不一致的连接直接拒绝
-    public static let version = 6
+    public static let version = 7
 
     /// 每个会话推给客户端的最近消息条数（更早的客户端从不显示，不推）
     public static let historyLimitPerConversation = 50

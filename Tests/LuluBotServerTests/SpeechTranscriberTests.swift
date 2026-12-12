@@ -27,9 +27,9 @@ private actor FakeASR {
     }
 
     func transcriber(key: String? = "sk-test") -> SpeechTranscriber {
-        SpeechTranscriber(
-            apiKey: { key },
-            keyFilePath: "~/.lulubot/shared/deepseek-api-key",
+        let store = InMemorySecretStore(key.map { [SecretName.deepseekAPIKey: $0] } ?? [:])
+        return SpeechTranscriber(
+            secrets: Secrets(store: store, environment: [:]),
             send: { await self.send($0) },
             sleep: { await self.slept($0) }
         )
@@ -85,7 +85,7 @@ struct SpeechTranscriberTests {
     @Test("未配置密钥、非 16-bit WAV、超 8MiB、超 120 秒时不发请求")
     func validatesBeforeSending() async throws {
         let fake = FakeASR([])
-        await #expect(throws: SpeechTranscriptionError.notConfigured(keyFilePath: "~/.lulubot/shared/deepseek-api-key")) {
+        await #expect(throws: SpeechTranscriptionError.notConfigured) {
             try await fake.transcriber(key: nil).transcribe(wav)
         }
         await #expect(throws: SpeechTranscriptionError.unsupportedAudio) {
@@ -101,26 +101,11 @@ struct SpeechTranscriberTests {
         #expect(await fake.requests.isEmpty)
     }
 
-    @Test("未配置时提示写明环境变量与密钥文件路径（用户目录缩写成 ~）")
-    func notConfiguredMessageNamesKeyFile() {
-        let store = BotStore(rootURL: URL(fileURLWithPath: "/Users/someone/.lulubot", isDirectory: true))
-        let path = SpeechTranscriber.displayPath(store.speechAPIKeyFileURL.path, home: "/Users/someone")
-        #expect(path == "~/.lulubot/shared/deepseek-api-key")
-        #expect(SpeechTranscriber.displayPath("/srv/lulubot/shared/deepseek-api-key", home: "/Users/someone") == "/srv/lulubot/shared/deepseek-api-key")
-        let message = SpeechTranscriptionError.notConfigured(keyFilePath: path).localizedDescription
-        #expect(message.contains("DEEPSEEK_API_KEY"))
-        #expect(message.contains("~/.lulubot/shared/deepseek-api-key"))
-    }
-
-    @Test("密钥：环境变量优先，其次 server 上的密钥文件，都没有为 nil")
-    func resolvesAPIKey() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("asr-key-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: file) }
-        #expect(SpeechTranscriber.resolveAPIKey(environment: [:], keyFileURL: file) == nil)
-        try "  sk-file\n".write(to: file, atomically: true, encoding: .utf8)
-        #expect(SpeechTranscriber.resolveAPIKey(environment: [:], keyFileURL: file) == "sk-file")
-        #expect(SpeechTranscriber.resolveAPIKey(environment: ["DEEPSEEK_API_KEY": "sk-env"], keyFileURL: file) == "sk-env")
-        #expect(SpeechTranscriber.resolveAPIKey(environment: ["DEEPSEEK_API_KEY": " "], keyFileURL: file) == "sk-file")
+    @Test("未配置时提示在设置里配置 DeepSeek API Key")
+    func notConfiguredMessagePointsToSettings() {
+        let message = SpeechTranscriptionError.notConfigured.localizedDescription
+        #expect(message.contains("DeepSeek API Key"))
+        #expect(message.contains("设置") || message.contains("Settings"))
     }
 }
 
@@ -170,7 +155,7 @@ struct TranscribeAudioServerTests {
             try await client.request(.transcribeAudio(wav))
             Issue.record("未配置密钥时应失败")
         } catch {
-            #expect(error.localizedDescription == SpeechTranscriptionError.notConfigured(keyFilePath: "~/.lulubot/shared/deepseek-api-key").localizedDescription)
+            #expect(error.localizedDescription == SpeechTranscriptionError.notConfigured.localizedDescription)
         }
     }
 }

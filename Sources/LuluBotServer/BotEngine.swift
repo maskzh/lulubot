@@ -26,6 +26,8 @@ public final class BotEngine {
     public internal(set) var agents: [ExternalAgent] = [] { didSet { emit(.agents(agents)) } }
     /// 本机已安装的 Agent id（手机新建 Bot 时据此列出可选 Agent）
     public internal(set) var installedAgentIds: [String] = [] { didSet { emit(.installedAgents(installedAgentIds)) } }
+    /// 语音识别是否可用（由 server 按 DeepSeek API Key 状态写入，客户端据此决定长按说话是否可用）
+    public internal(set) var speechRecognitionAvailable = false { didSet { emit(.speechRecognitionAvailable(speechRecognitionAvailable)) } }
     public internal(set) var groups: [BotGroup] = [] { didSet { emit(.groups(groups)) } }
     /// 侧栏会话（Bot 与群聊混排）保存的顺序
     public internal(set) var railOrder: [String] = [] { didSet { emit(.railOrder(railOrder)) } }
@@ -137,7 +139,7 @@ public final class BotEngine {
             scheduleSessionStatuses: scheduleSessionStatuses, imStatuses: imStatuses,
             featureSettings: featureSettings, sharedSkills: sharedSkills, installedAgentIds: installedAgentIds,
             readCursors: readCursors, isRexInstalled: isRexInstalled, botModels: botModels, botUsages: botUsages,
-            homeDirectory: NSHomeDirectory()
+            homeDirectory: NSHomeDirectory(), speechRecognitionAvailable: speechRecognitionAvailable
         )
     }
 

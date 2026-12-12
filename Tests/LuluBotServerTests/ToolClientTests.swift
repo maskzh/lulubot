@@ -135,8 +135,8 @@ struct ToolClientTests {
     }
 
     @Test("BotEngine 快照透传宿主机 Rex 安装状态且保持当前协议版本")
-    func snapshotPropagatesRexAvailabilityWithoutProtocolBump() throws {
-        #expect(EngineProtocol.version == 6)
+    func snapshotPropagatesRexAvailability() throws {
+        #expect(EngineProtocol.version == 7)
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("lulubot-rex-engine-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -268,9 +268,9 @@ struct ToolClientTests {
         #expect(activities[bot.id]?.step == 1)
     }
 
-    @Test("Hook 模型同步：仅主会话更新并广播，定时/群/子代理不覆盖，重置/切 Agent/删除均清理且协议保持 v6")
+    @Test("Hook 模型同步：仅主会话更新并广播，定时/群/子代理不覆盖，重置/切 Agent/删除均清理且协议保持 v7")
     func hookModelUpdatesAndLifecycleCleanup() async throws {
-        #expect(EngineProtocol.version == 6)
+        #expect(EngineProtocol.version == 7)
         let (server, bot, cleanup) = try makeServer()
         defer { cleanup() }
 

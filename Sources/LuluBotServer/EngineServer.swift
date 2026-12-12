@@ -54,6 +54,8 @@ public final class EngineServer {
     private var pendingMacCalls: [String: (provider: ObjectIdentifier, continuation: CheckedContinuation<String, Error>)] = [:]
     /// 语音转文字（测试替换成假实现）
     var transcriber: SpeechTranscriber
+    /// 密钥读取（环境变量优先，其次钥匙串）；测试替换成内存实现
+    var secrets: Secrets
 
     public init(
         engine: BotEngine,
@@ -66,13 +68,24 @@ public final class EngineServer {
         tailnetExecutableURL: URL? = nil
     ) {
         self.engine = engine
-        transcriber = .live(store: engine.store)
+        let secrets = Secrets(store: Self.makeSecretStore(), environment: ProcessInfo.processInfo.environment)
+        self.secrets = secrets
+        transcriber = .live(secrets: secrets)
         tailnet = TailnetNode(executableURL: tailnetExecutableURL ?? TailnetNode.defaultExecutableURL, stateDirectory: engine.store.rootURL.appendingPathComponent("tailnet", isDirectory: true))
         self.remoteAccessPort = remoteAccessPort
         self.mcpPort = mcpPort
         self.socketURL = socketURL
         self.build = build
         self.listenAddress = listenAddress
+    }
+
+    /// 系统密钥存储：Apple 平台用登录钥匙串，其它平台只能依赖环境变量
+    private static func makeSecretStore() -> any SecretStore {
+        #if os(macOS)
+        KeychainSecretStore()
+        #else
+        UnavailableSecretStore()
+        #endif
     }
 
     /// 实际监听的 WebSocket / HTTP 端口
@@ -119,6 +132,8 @@ public final class EngineServer {
         try? FileManager.default.removeItem(at: uploadsURL)
         startMCPListener()
 
+        // 启动时按密钥状态初始化语音识别可用性（先于订阅，不产生事件）
+        engine.speechRecognitionAvailable = secrets.status(named: SecretName.deepseekAPIKey).isConfigured
         engine.onEvent = { [weak self] event in self?.broadcast(event) }
         engine.start()
         applyRemoteAccessSetting()
@@ -344,6 +359,16 @@ public final class EngineServer {
                 ))
             case .transcribeAudio(let wav):
                 return .text(try await transcriber.transcribe(wav))
+            case .secretStatus(let name):
+                return .secretStatus(secrets.status(named: name))
+            case .setSecret(let name, let value):
+                try secrets.set(value, named: name)
+                let status = secrets.status(named: name)
+                // 密钥变化后立即更新并推送语音识别可用性
+                if name == SecretName.deepseekAPIKey {
+                    engine.speechRecognitionAvailable = status.isConfigured
+                }
+                return .secretStatus(status)
             }
             return .ok
         } catch {
@@ -431,3 +456,16 @@ public final class EngineServer {
         }
     }
 }
+
+#if !os(macOS)
+/// 非 Apple 平台没有钥匙串：密钥只能通过环境变量提供
+private struct UnavailableSecretStore: SecretStore {
+    func storedValue(named name: String) throws -> String? { nil }
+
+    func storeValue(_ value: String?, named name: String) throws {
+        guard value?.isEmpty != false else {
+            throw SecretError.storageUnavailable
+        }
+    }
+}
+#endif

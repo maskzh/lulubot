@@ -41,8 +41,6 @@ public final class BotStore: @unchecked Sendable {
     public let featureSettingsFileURL: URL
     public let sharedDirURL: URL
     public let sharedMCPsFileURL: URL
-    /// 语音识别（DeepSeek）的 API Key：纯文本一行，用户自己放置；环境变量 DEEPSEEK_API_KEY 优先
-    public let speechAPIKeyFileURL: URL
     public let sharedSkillsDirURL: URL
     public let botsDataDirURL: URL
     /// 群聊列表
@@ -92,7 +90,6 @@ public final class BotStore: @unchecked Sendable {
         self.featureSettingsFileURL = stateDir.appendingPathComponent("features.json")
         self.sharedDirURL = resolvedRoot.appendingPathComponent("shared", isDirectory: true)
         self.sharedMCPsFileURL = sharedDirURL.appendingPathComponent("mcps.json")
-        self.speechAPIKeyFileURL = sharedDirURL.appendingPathComponent("deepseek-api-key")
         self.sharedSkillsDirURL = sharedDirURL.appendingPathComponent("skills", isDirectory: true)
         self.botsDataDirURL = resolvedRoot.appendingPathComponent("bots", isDirectory: true)
         self.groupsFileURL = stateDir.appendingPathComponent("groups.json")

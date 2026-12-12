@@ -99,7 +99,8 @@ struct EngineSessionTests {
             imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
             installedAgentIds: ["codex"], readCursors: [:], isRexInstalled: true, botModels: [bot.id: "gpt-5.4"],
             botUsages: [bot.id: BotUsage(contextUsedPercent: 32, fiveHourUsedPercent: 18)],
-            homeDirectory: "/Users/server"
+            homeDirectory: "/Users/server",
+            speechRecognitionAvailable: true
         )
         cache.save(.init(snapshot: completeSnapshot, cursor: cursor), for: endpoint)
 
@@ -111,6 +112,7 @@ struct EngineSessionTests {
         #expect(completeSession.mirror.botModels[bot.id] == "gpt-5.4")
         #expect(completeSession.mirror.botUsages[bot.id]?.contextUsedPercent == 32)
         #expect(completeSession.mirror.botUsages[bot.id]?.fiveHourUsedPercent == 18)
+        #expect(completeSession.mirror.speechRecognitionAvailable == true)
         #expect(completeClient.eventCursor == cursor)
     }
 
@@ -156,5 +158,23 @@ struct EngineSessionVoiceTests {
         #expect(session.toast != nil)
         #expect(session.drafts.draft(for: "a").segments == [.text("原有内容")])
         #expect(session.transcribingConversationIds.isEmpty)
+    }
+
+    @Test("语音识别可用性随事件与快照同步，未上报或未配置时不能长按说话")
+    func speechRecognitionAvailabilityGatesVoiceInput() {
+        let client = EngineClient(endpoint: .unix(path: "/tmp/lulubot-voice-\(UUID().uuidString).sock"), kind: .mobile)
+        let session = EngineSession(client: client)
+        defer { client.stop() }
+        #expect(!session.canTranscribeVoice)
+
+        #expect(session.mirror.apply(.speechRecognitionAvailable(true)))
+        #expect(session.canTranscribeVoice)
+
+        let restored = EngineMirror()
+        for event in session.mirror.snapshot().events { restored.apply(event) }
+        #expect(restored.speechRecognitionAvailable == true)
+
+        #expect(session.mirror.apply(.speechRecognitionAvailable(false)))
+        #expect(!session.canTranscribeVoice)
     }
 }

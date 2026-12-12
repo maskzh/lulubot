@@ -22,6 +22,7 @@ struct SnapshotCacheTests {
         mirror.apply(.readCursors([:]))
         mirror.apply(.rexInstalled(true))
         mirror.apply(.botModels(["a": "gpt-5.4"]))
+        mirror.apply(.speechRecognitionAvailable(true))
         return mirror
     }
 

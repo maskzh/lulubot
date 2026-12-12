@@ -42,6 +42,11 @@ final class ChatVoiceInput {
 
     private func begin(session: EngineSession, conversationId: String) {
         guard hold == nil else { return }
+        // 未配置密钥时不启动录音、不请求麦克风权限，只提示去 Mac 设置
+        guard session.canTranscribeVoice else {
+            session.toast = EngineSession.speechRecognitionUnavailableMessage
+            return
+        }
         switch VoiceRecorder.isPermissionGranted {
         case nil:
             // 首次使用：只弹授权框，这次按住不录音

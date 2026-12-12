@@ -48,7 +48,7 @@ journalctl -u lulubot-server -f
 - `--listen` 只绑定私网地址（推荐 Tailscale，流量已加密）；远程连接不鉴权、不加密，绝不能暴露到公网。
 - `KillMode=process`：重启 server 不影响 herdr-core 中运行的 Bot。
 - 数据目录为该用户的 `~/.lulubot`（可用 `LULUBOT_HOME` 改到别处）。
-- iOS 长按输入框说话由 server 调 DeepSeek 语音识别：在 server 的环境变量 `DEEPSEEK_API_KEY` 里配置密钥，或写进 `~/.lulubot/shared/deepseek-api-key`（一行纯文本，建议 `chmod 600`；Mac 上由 App 拉起的 server 拿不到 shell 的环境变量，用这个文件）。未配置时 iOS 提示「未配置语音识别」。
+- iOS 长按输入框说话由 server 调 DeepSeek 语音识别：密钥通过环境变量 `DEEPSEEK_API_KEY` 提供给 Linux 上的 server（必需）；Mac 上由 App 拉起的 server 拿不到 shell 的环境变量，改用设置 → 能力 → DeepSeek API Key 写入登录钥匙串。未配置时提示「未配置 DeepSeek API Key」。
 
 ## 5. 连接
 

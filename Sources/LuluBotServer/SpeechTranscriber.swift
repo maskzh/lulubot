@@ -6,8 +6,8 @@ import LuluBotCore
 
 /// 语音识别失败的原因（文案直接作为提示显示在客户端）
 enum SpeechTranscriptionError: LocalizedError, Equatable {
-    /// 未配置密钥（带 server 上密钥文件的路径，提示里显示）
-    case notConfigured(keyFilePath: String)
+    /// 未配置密钥（在设置里配置或提供环境变量）
+    case notConfigured
     case unsupportedAudio
     case tooLarge
     case tooLong
@@ -16,10 +16,10 @@ enum SpeechTranscriptionError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured(let keyFilePath):
+        case .notConfigured:
             L(
-                "未配置语音识别：请在 server 上设置环境变量 \(SpeechTranscriber.apiKeyEnvName)，或把密钥写入 \(keyFilePath)",
-                "Speech recognition isn't configured: set \(SpeechTranscriber.apiKeyEnvName) on the server, or put the key in \(keyFilePath)"
+                "未配置 DeepSeek API Key：请在 设置 → DeepSeek API Key 中配置",
+                "DeepSeek API Key isn't configured: set it in Settings → DeepSeek API Key"
             )
         case .unsupportedAudio:
             L("语音识别只支持 16-bit PCM WAV", "Speech recognition only supports 16-bit PCM WAV")
@@ -36,15 +36,15 @@ enum SpeechTranscriptionError: LocalizedError, Equatable {
 }
 
 /// 语音转文字：把客户端传来的 WAV 交给 DeepSeek ASR（`POST /v1/tools/asr`，multipart 字段 `file`）。
-/// 密钥只在 server 上：环境变量优先，其次 `BotStore.speechAPIKeyFileURL`；密钥不进日志与错误文案
+/// 密钥只在 server 上（环境变量优先，其次钥匙串）；密钥不进日志与错误文案
 struct SpeechTranscriber: Sendable {
     /// 发一次 HTTP 请求，返回状态码与响应体（测试注入假实现）
     typealias Send = @Sendable (URLRequest) async throws -> (status: Int, body: Data)
 
     /// DeepSeek 语音识别接口
     static let endpoint = URL(string: "https://api.deepseek.com/v1/tools/asr")!
-    /// 读取 API Key 的环境变量名
-    static let apiKeyEnvName = "DEEPSEEK_API_KEY"
+    /// 从密钥存储读取的 DeepSeek API Key 名字
+    static let apiKeyName = SecretName.deepseekAPIKey
     /// 接口允许的最大音频体积（8 MiB）
     static let maxBytes = 8 << 20
     /// 接口允许的最长音频时长（秒）
@@ -62,30 +62,25 @@ struct SpeechTranscriber: Sendable {
     /// 错误文案里保留的服务端原话最大字符数
     private static let maxErrorMessageLength = 200
 
-    let apiKey: @Sendable () -> String?
-    /// 密钥文件路径（用户目录缩写成 ~），只用于未配置时的提示
-    let keyFilePath: String
+    /// 密钥来源（环境变量优先，其次钥匙串）
+    let secrets: Secrets
     let send: Send
     let sleep: @Sendable (Duration) async throws -> Void
 
     init(
-        apiKey: @escaping @Sendable () -> String?,
-        keyFilePath: String,
+        secrets: Secrets,
         send: @escaping Send,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
-        self.apiKey = apiKey
-        self.keyFilePath = keyFilePath
+        self.secrets = secrets
         self.send = send
         self.sleep = sleep
     }
 
-    /// 真实环境：每次调用时重新读取密钥（改了文件不用重启 server）
-    static func live(store: BotStore) -> SpeechTranscriber {
-        let keyFileURL = store.speechAPIKeyFileURL
-        return SpeechTranscriber(
-            apiKey: { resolveAPIKey(environment: ProcessInfo.processInfo.environment, keyFileURL: keyFileURL) },
-            keyFilePath: displayPath(keyFileURL.path, home: NSHomeDirectory()),
+    /// 真实环境：每次识别时重新读取密钥（改了钥匙串不用重启 server）
+    static func live(secrets: Secrets) -> SpeechTranscriber {
+        SpeechTranscriber(
+            secrets: secrets,
             send: { request in
                 let (data, response) = try await URLSession.shared.data(for: request)
                 return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
@@ -93,24 +88,9 @@ struct SpeechTranscriber: Sendable {
         )
     }
 
-    /// 用户目录下的路径缩写成 `~/…`
-    static func displayPath(_ path: String, home: String) -> String {
-        let prefix = home.hasSuffix("/") ? home : home + "/"
-        return path.hasPrefix(prefix) ? "~/" + path.dropFirst(prefix.count) : path
-    }
-
-    /// 环境变量优先，其次密钥文件（去掉首尾空白）；都没有返回 nil
-    static func resolveAPIKey(environment: [String: String], keyFileURL: URL) -> String? {
-        if let value = environment[apiKeyEnvName]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
-            return value
-        }
-        let fromFile = (try? String(contentsOf: keyFileURL, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return fromFile?.isEmpty == false ? fromFile : nil
-    }
-
     /// 识别一段 WAV，返回文字（可能为空串，表示没听到内容）
     func transcribe(_ wav: Data) async throws -> String {
-        guard let key = apiKey() else { throw SpeechTranscriptionError.notConfigured(keyFilePath: keyFilePath) }
+        guard let key = secrets.value(named: Self.apiKeyName) else { throw SpeechTranscriptionError.notConfigured }
         guard let info = WAVAudio.info(of: wav), info.bitsPerSample == WAVAudio.bitsPerSample else {
             throw SpeechTranscriptionError.unsupportedAudio
         }

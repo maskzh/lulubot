@@ -192,6 +192,8 @@ struct SettingsView: View {
                 featureToggle(L("划词浮条", "Selection Bar"), L("划选文字后在鼠标旁显示 Bot 快捷浮窗", "Show a floating Bot bar near selected text"), \.enableSelectionPopup, f.selectionPopup)
             }
 
+            DeepSeekAPIKeySection(state: state)
+
             Section {
                 onDemandCapabilityToggle(
                     L("提醒事项", "Reminders"),

@@ -43,6 +43,8 @@ public struct EngineSnapshot: Codable, Sendable {
     public var botUsages: [String: BotUsage]?
     /// server 所在机器的主目录：远程客户端据此展开回复里 ~ 开头的路径（旧版 server 没有）
     public var homeDirectory: String?
+    /// 语音识别是否可用（DeepSeek API Key 已配置；旧版 server 没有）
+    public var speechRecognitionAvailable: Bool?
 
     public init(
         bots: [Bot], agents: [ExternalAgent], groups: [BotGroup], railOrder: [String], tasks: [DispatchTask],
@@ -55,7 +57,8 @@ public struct EngineSnapshot: Codable, Sendable {
         isRexInstalled: Bool? = nil,
         botModels: [String: String]? = nil,
         botUsages: [String: BotUsage]? = nil,
-        homeDirectory: String? = nil
+        homeDirectory: String? = nil,
+        speechRecognitionAvailable: Bool? = nil
     ) {
         self.bots = bots
         self.agents = agents
@@ -78,11 +81,12 @@ public struct EngineSnapshot: Codable, Sendable {
         self.botModels = botModels
         self.homeDirectory = homeDirectory
         self.botUsages = botUsages
+        self.speechRecognitionAvailable = speechRecognitionAvailable
     }
 
     /// 快照是否包含当前版本客户端所需的全部可选能力字段；旧版缓存缺少任一字段时应放弃 delta resume 改拉全量快照
     public var hasCompleteCapabilityFields: Bool {
-        installedAgentIds != nil && readCursors != nil && isRexInstalled != nil && botModels != nil && botUsages != nil && homeDirectory != nil
+        installedAgentIds != nil && readCursors != nil && isRexInstalled != nil && botModels != nil && botUsages != nil && homeDirectory != nil && speechRecognitionAvailable != nil
     }
 }
 
@@ -113,6 +117,8 @@ public enum EngineEvent: Codable, Sendable {
     case readCursors([String: Date])
     /// server 所在机器是否已安装 Rex（移动端据此决定是否展示 Rex 入口）
     case rexInstalled(Bool)
+    /// 语音识别是否可用（DeepSeek API Key 已配置，客户端据此决定长按说话是否可用）
+    case speechRecognitionAvailable(Bool)
     /// 各 Bot 主会话最近一次通过 Hook 上报的模型名
     case botModels([String: String])
     /// 各 Bot 当前上下文与配额用量

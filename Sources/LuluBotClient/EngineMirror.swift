@@ -43,6 +43,8 @@ public final class EngineMirror {
     public private(set) var readCursors: [String: Date]?
     /// server 所在机器是否已安装 Rex（旧版 server 未上报时为 nil）
     public private(set) var isRexInstalled: Bool?
+    /// 语音识别是否可用（旧版 server 未上报时为 nil，按不可用处理）
+    public private(set) var speechRecognitionAvailable: Bool?
 
     /// 已拿到当前 server 的首份快照
     public internal(set) var hasLoadedSnapshot = false
@@ -88,7 +90,8 @@ public final class EngineMirror {
             readCursors: readCursors,
             isRexInstalled: isRexInstalled,
             botModels: botModels,
-            botUsages: botUsages
+            botUsages: botUsages,
+            speechRecognitionAvailable: speechRecognitionAvailable
         )
     }
 
@@ -168,6 +171,9 @@ public final class EngineMirror {
         case .rexInstalled(let next):
             guard isRexInstalled != next else { return false }
             isRexInstalled = next
+        case .speechRecognitionAvailable(let next):
+            guard speechRecognitionAvailable != next else { return false }
+            speechRecognitionAvailable = next
         case .botModels(let next):
             guard botModels != next else { return false }
             botModels = next
@@ -440,6 +446,7 @@ extension EngineSnapshot {
         ] + (installedAgentIds.map { [.installedAgents($0)] } ?? [])
             + (readCursors.map { [.readCursors($0)] } ?? [])
             + (isRexInstalled.map { [.rexInstalled($0)] } ?? [])
+            + (speechRecognitionAvailable.map { [.speechRecognitionAvailable($0)] } ?? [])
             + (botModels.map { [.botModels($0)] } ?? [])
             + (botUsages.map { [.botUsages($0)] } ?? [])
     }
