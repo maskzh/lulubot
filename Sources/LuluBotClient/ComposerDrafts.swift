@@ -104,11 +104,8 @@ public final class ComposerDrafts {
                 current.segments[index] = .token(token)
                 return
             }
-            var next = current.segments
-            if Self.needsSpace(after: next.last) { next.append(.text(" ")) }
-            next.append(.token(token))
-            next.append(.text(" "))
-            current.segments = Self.coalesced(next)
+            // 不在前后补空格：间距由胶囊外留白提供，转成文本时由 `joinedText` 按需分隔
+            current.segments = Self.coalesced(current.segments + [.token(token)])
         }
     }
 
@@ -254,19 +251,20 @@ public final class ComposerDrafts {
 
     /// 发给 Agent 的正文：划词选区胶囊展开为选中的原文（超长截断），其余同 `plainText`
     private static func agentText(_ segments: [MessageSegment], context: ContextEnvelope) -> String {
-        segments.map { segment in
+        segments.joinedText { segment in
             guard case .token(let token) = segment, token.kind == .selection,
                   let selected = (context.selectedText ?? token.detail)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !selected.isEmpty else {
                 return [segment].plainText
             }
             return selected.count > maxInlineSelectionLength ? String(selected.prefix(maxInlineSelectionLength)) + "…" : selected
-        }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        }.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// 触发符前是否补空格：只在紧贴文字时补，保证 `@` 位于词首；紧跟胶囊时由外留白提供间距
     private static func needsSpace(after last: MessageSegment?) -> Bool {
         switch last {
-        case .token?: return true
+        case .token?: return false
         case .text(let s)?: return !s.isEmpty && !s.hasSuffix(" ") && !s.hasSuffix("\n")
         case nil: return false
         }

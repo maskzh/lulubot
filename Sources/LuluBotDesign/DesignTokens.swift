@@ -369,8 +369,9 @@ public enum DS {
         public static let composerMaxHeight: CGFloat = pt(148)
         /// 输入框内联微胶囊最小高度（与单行正文最小高度齐平，不撑高单行输入胶囊）
         public static let composerInlinePillMinHeight: CGFloat = pt(18)
-        /// 输入框内联微胶囊左右外留白
-        public static let composerInlinePillOuterGap: CGFloat = Spacing.xxs
+        /// 内联微胶囊左右外留白（输入框与已发送气泡共用）：标签与相邻文字之间不再存空格，间距全由它提供，
+        /// 取 4pt 略宽于正文空格，让标签与文字分得开又不显得断开
+        public static let composerInlinePillOuterGap: CGFloat = Spacing.xs
         /// 输入框内联微胶囊左右内边距
         public static let composerInlinePillHorizontalPadding: CGFloat = pt(7)
         /// 输入框内联微胶囊图标与标题间距

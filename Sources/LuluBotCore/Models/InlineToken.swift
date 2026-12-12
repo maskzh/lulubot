@@ -237,12 +237,31 @@ public enum MessageSegment: Codable, Equatable, Hashable, Sendable {
 public extension Array where Element == MessageSegment {
     /// 展开为自然可读的纯文本（标签以 `@标题` 表达，用于复制与发给 Agent）
     var plainText: String {
-        map { segment in
+        joinedText { segment in
             switch segment {
             case .text(let s): return s
             case .token(let t): return "@\(t.title)"
             }
-        }.joined()
+        }
+    }
+
+    /// 逐段转成文本后拼接：标签与紧贴的非空白字符之间补一个空格，避免「@研究员的」这类粘连。
+    /// 草稿里标签与文字之间不存空格（间距由胶囊外留白提供），只在转成文本时按需分隔
+    func joinedText(_ render: (MessageSegment) -> String) -> String {
+        var result = ""
+        var lastWasToken = false
+        for segment in self {
+            let piece = render(segment)
+            guard let first = piece.first else { continue }
+            let isToken: Bool
+            if case .token = segment { isToken = true } else { isToken = false }
+            if (isToken || lastWasToken), let last = result.last, !last.isWhitespace, !first.isWhitespace {
+                result.append(" ")
+            }
+            result += piece
+            lastWasToken = isToken
+        }
+        return result
     }
 
     /// 提取所有内联标签

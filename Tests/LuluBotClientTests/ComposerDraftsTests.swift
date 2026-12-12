@@ -98,13 +98,66 @@ struct ComposerDraftsTests {
         #expect(drafts.context(for: "g1").quotedMessages.count == 1)
         #expect(drafts.draft(for: "g1").activeMentionQuery?.query == "运")
 
-        // 选中 `@` 候选插入胶囊：替换 `@运` 并在前后补空格、递增 revision
+        // 选中 `@` 候选插入胶囊：替换 `@运`、递增 revision，不再自动补空格（间距由胶囊外留白提供）
         let mention = MentionItem(id: "bot:b2", category: .bot, title: "运维", subtitle: "", symbol: "person", referenceName: "运维")
         drafts.insertInlineToken(InlineToken.fromMention(mention), replacingActiveQuery: true, for: "g1")
         #expect(drafts.draft(for: "g1").revision == revisionBeforeTyping + 1)
         #expect(drafts.draft(for: "g1").segments.inlineTokens.map(\.kind) == [.quote, .bot])
-        #expect(drafts.draft(for: "g1").segments.last == .text(" "))
+        guard case .token(let inserted) = drafts.draft(for: "g1").segments.last else {
+            Issue.record("末尾应是刚插入的胶囊，不再补空格")
+            return
+        }
+        #expect(inserted.kind == .bot)
+        #expect(drafts.draft(for: "g1").segments.dropLast().last == .text(" 问一下 "))
         #expect(drafts.context(for: "g1").quotedMessages.count == 1)
+    }
+
+    @Test("插入标签不在前后补空格，草稿保持用户看到的样子")
+    func insertTokenAddsNoSpaces() {
+        let drafts = ComposerDrafts()
+        let token = InlineToken(kind: .memory, title: "记忆", symbol: "brain", referenceName: "记忆")
+        drafts.setPlainText("请用", for: "b1")
+        drafts.insertInlineToken(token, for: "b1")
+        #expect(drafts.draft(for: "b1").segments == [.text("请用"), .token(token)])
+        // 标签后直接打字：草稿里紧贴，发出去的文本补分隔
+        drafts.syncFromEditor([.text("请用"), .token(token), .text("记一下")], for: "b1")
+        let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
+        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _) = ComposerDrafts.request(
+            to: .bot(bot), segments: drafts.draft(for: "b1").segments, context: ContextEnvelope(), catalog: []
+        ) else {
+            Issue.record("单聊应发 dispatchUserMessage")
+            return
+        }
+        #expect(displayPrompt == "请用 @记忆 记一下")
+        #expect(prompt.hasSuffix("请用 @记忆 记一下"))
+        #expect(sent == [.text("请用"), .token(token), .text("记一下")])
+    }
+
+    @Test("标签后输入 @ 触发符不补空格，仍能识别正在输入的提及")
+    func textTriggerAfterTokenAddsNoSpace() {
+        let drafts = ComposerDrafts()
+        let token = InlineToken(kind: .memory, title: "记忆", symbol: "brain", referenceName: "记忆")
+        drafts.insertInlineToken(token, for: "b1")
+        drafts.appendTextTrigger("@", for: "b1")
+        #expect(drafts.draft(for: "b1").segments == [.token(token), .text("@")])
+        #expect(drafts.draft(for: "b1").activeMentionQuery?.query == "")
+        // 文字后面仍补空格，保证 @ 位于词首
+        drafts.setPlainText("看看", for: "b2")
+        drafts.appendTextTrigger("@", for: "b2")
+        #expect(drafts.draft(for: "b2").segments == [.text("看看 @")])
+    }
+
+    @Test("划词胶囊展开为原文后与相邻文字之间同样补分隔")
+    func selectionExpansionIsSeparated() {
+        let token = InlineToken(kind: .selection, title: "选区", symbol: "text.quote", detail: "Hello", contextKey: "selection")
+        let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
+        guard case .dispatchUserMessage(_, let prompt, _, _, _) = ComposerDrafts.request(
+            to: .bot(bot), segments: [.text("翻译"), .token(token), .text("成中文")], context: ContextEnvelope(), catalog: []
+        ) else {
+            Issue.record("单聊应发 dispatchUserMessage")
+            return
+        }
+        #expect(prompt == "翻译 Hello 成中文")
     }
 
     @Test("appendPlainText 在空草稿与已有胶囊/文本后追加内容并递增 revision")
@@ -165,7 +218,7 @@ struct ComposerDraftsTests {
             .token(bot),
             .text(" 帮我看看结束")
         ])
-        #expect(extracted.plainText == "你好 @引用片段@运维 帮我看看结束")
+        #expect(extracted.plainText == "你好 @引用片段 @运维 帮我看看结束")
     }
 
     @Test("划词选区胶囊发送时，Agent 收到选中的原文（超长截断），气泡仍显示胶囊")
