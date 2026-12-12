@@ -104,7 +104,8 @@ struct RootView: View {
                 ToastCapsule(toast)
                     .padding(.horizontal, DS.Spacing.xxl)
                     .padding(.top, DS.Layout.toastTopOffset)
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(state.session?.toastTapConversationId != nil)
+                    .onTapGesture { state.openReplyToastConversation() }
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
