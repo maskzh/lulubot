@@ -126,18 +126,22 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// 把「恢复最近一次」换成「恢复指定会话」：agy 的 `--continue` / `-c` → `--conversation <id>`，codex 的 `--last` → `<id>`；
-    /// Claude Code / Pi 本来就按 `{bot_id}` 恢复，模板里没有对应参数时原样返回
+    /// Claude Code 的 `--resume {bot_id}` → `--resume <id>`（终端里 /clear 后会话 id 会变）；Pi 按 `{bot_id}` 恢复，模板里没有对应参数时原样返回
     static func resuming(_ template: [String], conversationId: String, integration: AgentIntegration) -> [String] {
         let latestFlags: Set<String>
         let replacement: [String]
         switch integration {
+        case .claudeCode:
+            return template.enumerated().map { index, arg in
+                index > 0 && template[index - 1] == "--resume" && arg.contains("{bot_id}") ? conversationId : arg
+            }
         case .agy:
             latestFlags = ["--continue", "-c"]
             replacement = ["--conversation", conversationId]
         case .codex:
             latestFlags = ["--last"]
             replacement = [conversationId]
-        case .claudeCode, .pi:
+        case .pi:
             return template
         }
         return template.flatMap { latestFlags.contains($0) ? replacement : [$0] }
