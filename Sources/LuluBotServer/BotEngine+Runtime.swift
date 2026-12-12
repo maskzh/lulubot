@@ -284,7 +284,7 @@ extension BotEngine {
             markConversationReadToLatest(bot.id)
             emit(.clearNotifications(botId: bot.id))
         } catch {
-            toast(L("发送失败：\(error.localizedDescription)", "Send failed: \(error.localizedDescription)"))
+            toast(L("发送失败：\(error.localizedDescription)", "Send failed: \(error.localizedDescription)"), conversationId: bot.id)
         }
         Task { await refreshBotStates(terminalName: bot.herdrSessionName) }
     }

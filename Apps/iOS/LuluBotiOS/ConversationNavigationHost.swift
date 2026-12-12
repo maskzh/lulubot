@@ -95,6 +95,7 @@ final class ConversationStackContainerController: UIViewController {
         navController.navigationBar.prefersLargeTitles = true
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
+        navController.delegate = self
         addChild(navController)
         navController.view.frame = view.bounds
         navController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -326,5 +327,13 @@ final class ConversationStackContainerController: UIViewController {
         }
         cachedControllers.removeAll()
         mountPool.evictAll()
+    }
+}
+
+extension ConversationStackContainerController: UINavigationControllerDelegate {
+    /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话
+    func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        let visible = navigationController.viewControllers.compactMap { $0 as? ChatViewController }.last?.conversationId
+        if state.visibleConversationId != visible { state.visibleConversationId = visible }
     }
 }

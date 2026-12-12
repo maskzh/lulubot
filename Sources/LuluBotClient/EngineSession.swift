@@ -17,10 +17,15 @@ public final class EngineSession {
     public private(set) var remoteConnected: Bool?
     /// 远程握手被拒的原因
     public private(set) var remoteRejection: String?
-    /// 轻提示（操作失败、server 推来的提示），赋值后自动消失
+    /// 轻提示（操作失败、server 推来的提示），赋值后自动消失；直接赋值的是本机操作提示，视为全局提示
     public var toast: String? {
-        didSet { scheduleToastDismiss() }
+        didSet {
+            toastConversationId = nil
+            scheduleToastDismiss()
+        }
     }
+    /// 当前提示所属会话（Bot 或群 id），nil 为与会话无关的全局提示
+    public private(set) var toastConversationId: String?
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     /// 正在发送草稿的会话（期间禁用发送按钮，防止重复发送）
     public private(set) var sendingConversationIds: Set<String> = []
@@ -146,6 +151,18 @@ public final class EngineSession {
     /// 单聊 @ 目录（Mac 用本机扫描到的 Bot 专属技能，iOS 用共享技能）
     @ObservationIgnored public var mentionCatalog: (ChatTarget) -> [MentionItem] = { _ in [] }
 
+    /// 显示一条提示；conversationId 不为空时只在打开着该会话的页面上显示
+    public func showToast(_ message: String, conversationId: String?) {
+        toast = message
+        toastConversationId = conversationId
+    }
+
+    /// 打开着 conversationId 的页面上应显示的提示：全局提示照常显示，会话提示只在打开的正是该会话时显示
+    public func toast(visibleIn conversationId: String?) -> String? {
+        guard let toast, toastConversationId == nil || toastConversationId == conversationId else { return nil }
+        return toast
+    }
+
     private func scheduleToastDismiss() {
         toastDismissTask?.cancel()
         guard let message = toast else { return }
@@ -222,7 +239,7 @@ public final class EngineSession {
     }
 
     private func handle(_ event: EngineEvent) {
-        if case .toast(let message) = event { toast = message }
+        if case .toast(let message, let conversationId) = event { showToast(message, conversationId: conversationId) }
         let changed = mirror.apply(event)
         if changed { scheduleCacheSave() }
         onEvent?(event, changed)

@@ -51,7 +51,7 @@ struct RemoteConnectionTests {
         var toasts: [String] = []
         let app = EngineClient(endpoint: endpoint, kind: .app)
         app.onSnapshot = { snapshotBots = $0.bots.map(\.id) }
-        app.onEvent = { if case .toast(let text) = $0 { toasts.append(text) } }
+        app.onEvent = { if case .toast(let text, _) = $0 { toasts.append(text) } }
         app.start()
         #expect(await app.waitUntilReady(timeout: .seconds(3)))
         #expect(snapshotBots == [bot.id])
@@ -70,7 +70,7 @@ struct RemoteConnectionTests {
         let app = EngineClient(endpoint: endpoint, kind: .app)
         app.onSnapshot = { _ in snapshots += 1 }
         app.onConnectionChange = { changes.append($0) }
-        app.onEvent = { if case .toast(let text) = $0 { toasts.append(text) } }
+        app.onEvent = { if case .toast(let text, _) = $0 { toasts.append(text) } }
         app.start()
         #expect(await app.waitUntilReady(timeout: .seconds(3)))
         app.reconnect()
@@ -92,7 +92,7 @@ struct RemoteConnectionTests {
         let app = EngineClient(endpoint: endpoint, kind: .app)
         app.onSnapshot = { _ in snapshots += 1 }
         app.onConnectionChange = { changes.append($0) }
-        app.onEvent = { if case .toast(let text) = $0 { toasts.append(text) } }
+        app.onEvent = { if case .toast(let text, _) = $0 { toasts.append(text) } }
         app.start()
         #expect(await app.waitUntilReady(timeout: .seconds(3)))
         app.pause()

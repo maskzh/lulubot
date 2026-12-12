@@ -82,12 +82,13 @@ struct ChatComposerView: View {
             }
             // 往上弹的浮层都画在附着于窗口的子窗口里（输入区是底部附属视图，浮层要伸出它的边界）；锚点是输入行底部一行输入框的高度
             .anchoredPanel(
-                isPresented: state.statusBanner != nil || state.isCapturingContext || state.isCapturingScreenshot,
+                isPresented: state.session.toast(visibleIn: target?.id) != nil || state.isCapturingContext || state.isCapturingScreenshot,
                 placement: .aboveCenter,
                 spacing: Self.bannerSpacing,
                 anchorRect: { Self.bottomLine(in: $0, leading: 0) }
             ) {
-                if let banner = state.statusBanner {
+                // 其他会话的提示不在这里显示
+                if let banner = state.session.toast(visibleIn: target?.id) {
                     Button {
                         state.statusBanner = nil
                     } label: {

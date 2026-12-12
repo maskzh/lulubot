@@ -185,8 +185,9 @@ public final class BotEngine {
         emit(.notify(kind, botId: bot.id, conversationId: conversationId))
     }
 
-    func toast(_ message: String) {
-        emit(.toast(message))
+    /// - conversationId：提示所属会话（Bot 或群 id），nil 为与会话无关的全局提示
+    func toast(_ message: String, conversationId: String? = nil) {
+        emit(.toast(message, conversationId: conversationId))
     }
 
     // MARK: - 持久化同步
@@ -362,9 +363,9 @@ public final class BotEngine {
             toast(L(
                 "已将「\(updated.name)」切换为 \(newAgent.name) 并开启新话题",
                 "Switched \"\(updated.name)\" to \(newAgent.name) with a new topic"
-            ))
+            ), conversationId: updated.id)
         } else {
-            toast(L("已为「\(updated.name)」开启新话题", "Started a new topic with \"\(updated.name)\""))
+            toast(L("已为「\(updated.name)」开启新话题", "Started a new topic with \"\(updated.name)\""), conversationId: updated.id)
         }
 
         let runtime = runtime

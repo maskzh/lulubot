@@ -108,7 +108,7 @@ extension BotEngine {
             current.recordManualRun(at: Date())
         }
         reloadSchedulesFromStore()
-        toast(L("已触发定时任务「\(schedule.name)」", "Triggered scheduled task \"\(schedule.name)\""))
+        toast(L("已触发定时任务「\(schedule.name)」", "Triggered scheduled task \"\(schedule.name)\""), conversationId: bot.id)
         deliverScheduledTrigger(for: updated ?? schedule, to: bot, toastOnError: true)
     }
 
@@ -125,13 +125,13 @@ extension BotEngine {
             case .cron(let expr):
                 guard let parsed = try? CronExpression(expr),
                       let next = parsed.nextFireDate(after: now) else {
-                    toast(L("Cron 表达式无效，无法启用", "Invalid cron expression"))
+                    toast(L("Cron 表达式无效，无法启用", "Invalid cron expression"), conversationId: schedule.botId)
                     return
                 }
                 nextFireAt = next
             case .once(let fireAt):
                 guard fireAt > now else {
-                    toast(L("一次性任务时间已过，无法重新启用", "One-time schedule is in the past"))
+                    toast(L("一次性任务时间已过，无法重新启用", "One-time schedule is in the past"), conversationId: schedule.botId)
                     return
                 }
                 nextFireAt = fireAt
@@ -369,7 +369,7 @@ extension BotEngine {
                         self.toast(L(
                             "触发定时任务「\(scheduleName)」失败：\(deliveryError)",
                             "Failed to trigger \"\(scheduleName)\": \(deliveryError)"
-                        ))
+                        ), conversationId: bot.id)
                     } else if self.scheduleAlertTracker.recordDeliveryFailure(
                         scheduleId: scheduleId,
                         message: deliveryError

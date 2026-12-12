@@ -101,7 +101,7 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) {
-            if let toast = state.session?.toast {
+            if let toast = state.session?.toast(visibleIn: state.visibleConversationId) {
                 ToastCapsule(toast)
                     .padding(.horizontal, DS.Spacing.xxl)
                     .padding(.top, DS.Layout.toastTopOffset)
@@ -109,7 +109,7 @@ struct RootView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(DS.Motion.standard, value: state.session?.toast)
+        .animation(DS.Motion.standard, value: state.session?.toast(visibleIn: state.visibleConversationId))
         // 连上 server 且快照就绪后自动发出分享扩展排队的待发送消息
         .onChange(of: state.session?.remoteConnected, initial: true) { _, connected in
             if connected == true { state.flushPendingShares() }
