@@ -67,6 +67,20 @@ struct InlinePillRendererTests {
         #expect(long.size.height == short.size.height)
     }
 
+    @Test("胶囊端头是正圆弧：斜 45° 方向上距圆心半径以内在路径内、以外在路径外")
+    func capsuleEndsAreCircular() {
+        let rect = CGRect(x: 2, y: 0.5, width: 80, height: 18)
+        let path = InlinePillRenderer.capsulePath(rect)
+        let r = rect.height / 2
+        let center = CGPoint(x: rect.minX + r, y: rect.midY)
+        let diagonal = CGFloat(2).squareRoot() / 2
+        func point(_ distance: CGFloat) -> CGPoint {
+            CGPoint(x: center.x - distance * diagonal, y: center.y - distance * diagonal)
+        }
+        #expect(path.contains(point(r * 0.98)))
+        #expect(!path.contains(point(r * 1.02)))
+    }
+
     @Test("输入框配色按 tone 与明暗取 DS.SemanticColor")
     func composerColors() {
         for kind in [InlineToken.Kind.bot, .skill, .file] {

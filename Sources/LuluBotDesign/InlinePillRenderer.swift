@@ -69,7 +69,7 @@ public struct InlinePillMetrics: Equatable, Sendable {
 }
 
 /// 输入框与已发送气泡共用的内联微胶囊度量与绘制：度量用 CoreText，胶囊用 CoreGraphics；
-/// 字体推导、SF Symbol 图标、胶囊端头形状与标题的系统文字绘制按平台分开（见各处 `#if`）
+/// 字体推导、SF Symbol 图标与标题的系统文字绘制按平台分开（见各处 `#if`）
 public enum InlinePillRenderer {
     /// 胶囊左右外留白
     static let outerGap: CGFloat = DS.Control.composerInlinePillOuterGap
@@ -193,11 +193,8 @@ public enum InlinePillRenderer {
     /// 圆弧的贝塞尔控制点系数，与 AppKit `NSBezierPath(roundedRect:)` 相同，保证与改造前逐像素一致
     static let arcControlRatio: CGFloat = 0.55228
 
-    /// 胶囊路径。两端改造前本就不同，此处原样保留：
-    /// macOS 是正圆弧端头（与 `NSBezierPath(roundedRect:xRadius:yRadius:)` 元素一致）；
-    /// iOS 是 `UIBezierPath(roundedRect:cornerRadius:)` 的连续曲率端头
+    /// 胶囊路径：两端统一为正圆弧端头（元素与 `NSBezierPath(roundedRect:xRadius:yRadius:)` 一致，与 SwiftUI `Capsule()` 同形）
     static func capsulePath(_ rect: CGRect) -> CGPath {
-        #if canImport(AppKit)
         let r = rect.height / 2
         let k = r * arcControlRatio
         let path = CGMutablePath()
@@ -215,9 +212,6 @@ public enum InlinePillRenderer {
                       control1: CGPoint(x: rect.maxX, y: rect.maxY - r + k), control2: CGPoint(x: rect.maxX - r + k, y: rect.maxY))
         path.closeSubpath()
         return path
-        #else
-        return UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2).cgPath
-        #endif
     }
 
     // MARK: - 排版
