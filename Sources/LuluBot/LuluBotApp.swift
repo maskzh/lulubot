@@ -565,13 +565,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openWindow(for: targetId)
             }
             return true
-        case .openInTerminal:
+        case .openSessionTerminal:
             guard let targetBot = activeBot(for: standaloneBotId) else { return false }
-            appState.openAttachInTerminal(for: targetBot)
-            return true
-        case .openInRex:
-            guard let targetBot = activeBot(for: standaloneBotId) else { return false }
-            appState.openInRex(for: targetBot)
+            appState.sessionTerminalAction(for: targetBot).action()
             return true
         case .newTopic:
             guard let targetBot = activeBot(for: standaloneBotId) else { return false }

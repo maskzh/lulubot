@@ -211,7 +211,7 @@ private struct ChatComposerContainer: View {
                         voice.handle(event, session: session, conversationId: conversationId)
                     }
                 )
-                ChatComposerActionButton(session: session, target: target)
+                ChatComposerActionButton(session: session, target: target, voice: voice)
                     .frame(height: DS.Control.capsuleHeight)
                     .padding(.trailing, DS.Control.composerButtonInset)
             }
@@ -327,10 +327,11 @@ private struct ChatComposerInputHost: View {
     }
 }
 
-/// 独立发送 / 停止按钮：隔离 pending 与 sending 状态订阅，切换时不触发同排 TextField 重建
+/// 独立发送 / 停止 / 语音按钮：隔离 pending 与 sending 状态订阅，切换时不触发同排 TextField 重建
 private struct ChatComposerActionButton: View {
     let session: EngineSession
     let target: ChatTarget
+    let voice: ChatVoiceInput
 
     private var mirror: EngineMirror { session.mirror }
     private var drafts: ComposerDrafts { session.drafts }
@@ -340,16 +341,69 @@ private struct ChatComposerActionButton: View {
         let pending = mirror.tasks(for: conversationId).last { $0.status.isPending }
         let isSending = session.sendingConversationIds.contains(conversationId)
         let canSubmit = drafts.hasContent(for: conversationId) && !isSending
-        ComposerSendButton(canSubmit: canSubmit, canStop: pending != nil, isSending: isSending) {
-            ConversationShortcuts.donate(target, mirror: mirror)
-            Task { await session.submitDraft(to: target) }
-        } onStop: {
-            if let group = target.group {
-                session.perform(.stopConversation(group.id))
-            } else if let pending {
-                session.perform(.cancelTask(pending))
+        let kind = ComposerActionResolver.kind(
+            canSubmit: canSubmit,
+            canStop: pending != nil,
+            isSending: isSending,
+            canTranscribeVoice: session.canTranscribeVoice
+        )
+        if kind == .voice {
+            // 空草稿、无进行中任务且语音可用：发送箭头换成按住说话
+            ChatVoiceHoldButton(size: DS.Control.composerButtonSize) { event in
+                voice.handle(event, session: session, conversationId: conversationId)
+            }
+        } else {
+            ComposerSendButton(canSubmit: canSubmit, canStop: pending != nil, isSending: isSending) {
+                ConversationShortcuts.donate(target, mirror: mirror)
+                Task { await session.submitDraft(to: target) }
+            } onStop: {
+                if let group = target.group {
+                    session.perform(.stopConversation(group.id))
+                } else if let pending {
+                    session.perform(.cancelTask(pending))
+                }
             }
         }
+    }
+}
+
+/// 按住说话按钮：外观同停止按钮（玻璃圆形、主前景色）；按住录音、松手识别，移出圆形后松手即取消
+private struct ChatVoiceHoldButton: View {
+    let size: CGFloat
+    let onEvent: (VoiceHoldEvent) -> Void
+
+    @State private var isHolding = false
+
+    var body: some View {
+        Image(systemName: "waveform")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: .circle)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isHolding {
+                            isHolding = true
+                            onEvent(.began)
+                        }
+                        onEvent(.moved(isInside: Self.contains(value.location, size: size)))
+                    }
+                    .onEnded { _ in
+                        isHolding = false
+                        onEvent(.ended)
+                    }
+            )
+            .accessibilityLabel(L("按住说话", "Hold to Talk"))
+    }
+
+    /// 手势坐标是否仍落在圆形按钮内（移出后松手即取消）
+    private static func contains(_ location: CGPoint, size: CGFloat) -> Bool {
+        let radius = size / 2
+        let dx = location.x - radius
+        let dy = location.y - radius
+        return dx * dx + dy * dy <= radius * radius
     }
 }
 

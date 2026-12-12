@@ -446,20 +446,23 @@ struct LuluBotCoreTests {
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiSlash, characters: "、", modifiers: .command, scope: .standaloneBot) == .showShortcuts)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiO, characters: "o", modifiers: [.command, .option], scope: .mainChat) == .togglePopoutWindow)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiO, characters: "o", modifiers: [.command, .option], scope: .standaloneBot) == .togglePopoutWindow)
-        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: [.command, .option], scope: .mainChat) == .openInTerminal)
+        // ⌥⌘T 统一为「打开会话终端」：按 Rex 安装情况路由，两个窗口都响应
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: [.command, .option], scope: .mainChat) == .openSessionTerminal)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: [.command, .option], scope: .standaloneBot) == .openSessionTerminal)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: .command, scope: .mainChat) == nil)
-        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .standaloneBot) == .openInRex)
-        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "®", modifiers: [.command, .option], scope: .mainChat) == .openInRex)
+        // ⌥⌘R 已移除，不再匹配
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .standaloneBot) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "®", modifiers: [.command, .option], scope: .mainChat) == nil)
         // 有 Rex 时仅展示 Rex 入口（不重复展示终端项）；未安装 Rex 时仅展示终端入口
         let botItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first { $0.id == "bot-actions" }?.items ?? []
         #expect(!botItems.contains { $0.id == "finder" })
         #expect(!botItems.contains { $0.id == "terminal" })
-        #expect(botItems.first { $0.id == "rex" }?.shortcuts == ["⌥⌘R"])
-        // 未安装 Rex：不出现 Rex 入口，⌥⌘R 回退终端并标注在终端项上
+        #expect(botItems.first { $0.id == "rex" }?.shortcuts == ["⌥⌘T"])
+        // 未安装 Rex：不出现 Rex 入口，终端入口同样只标注 ⌥⌘T
         let noRexItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space", rexInstalled: false)
             .first { $0.id == "bot-actions" }?.items ?? []
         #expect(!noRexItems.contains { $0.id == "rex" })
-        #expect(noRexItems.first { $0.id == "terminal" }?.shortcuts == ["⌥⌘T", "⌥⌘R"])
+        #expect(noRexItems.first { $0.id == "terminal" }?.shortcuts == ["⌥⌘T"])
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .settings) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .mainChat) == .newTopic)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .standaloneBot) == .newTopic)
@@ -483,6 +486,21 @@ struct LuluBotCoreTests {
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 18, characters: "1", modifiers: .command, scope: .mainChat) == .selectBotIndex(0))
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 20, characters: "3", modifiers: .command, scope: .settings) == .selectSettingsTab(2))
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 21, characters: "4", modifiers: .command, scope: .settings) == nil)
+    }
+
+    @Test("输入框右侧按钮形态：发送中优先，其次停止/发送，空内容且语音可用时显示语音，否则灰色箭头")
+    func composerActionKindResolution() {
+        // 发送中优先于其它状态
+        #expect(ComposerActionResolver.kind(canSubmit: false, canStop: false, isSending: true, canTranscribeVoice: true) == .sending)
+        // 草稿为空且有进行中任务：停止按钮
+        #expect(ComposerActionResolver.kind(canSubmit: false, canStop: true, isSending: false, canTranscribeVoice: true) == .stop)
+        // 有内容时始终是发送按钮，即使语音可用
+        #expect(ComposerActionResolver.kind(canSubmit: true, canStop: true, isSending: false, canTranscribeVoice: true) == .send)
+        #expect(ComposerActionResolver.kind(canSubmit: true, canStop: false, isSending: false, canTranscribeVoice: false) == .send)
+        // 空内容、无任务、未发送且语音可用：语音按钮
+        #expect(ComposerActionResolver.kind(canSubmit: false, canStop: false, isSending: false, canTranscribeVoice: true) == .voice)
+        // 语音不可用：保持灰色禁用箭头
+        #expect(ComposerActionResolver.kind(canSubmit: false, canStop: false, isSending: false, canTranscribeVoice: false) == .disabled)
     }
 
     @Test("多模态文件分类、Markdown 独立图片块解析与本地媒体引用提取")

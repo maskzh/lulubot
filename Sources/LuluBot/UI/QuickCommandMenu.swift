@@ -112,7 +112,7 @@ struct QuickCommandMenuPopover: View {
             actionRow(symbol: SessionTerminalEntry.symbolName, title: L("在终端中打开会话", "Open in Terminal"), shortcut: "⌥⌘T", primary: primaryStyle, secondary: secondaryStyle)
 
         case .openInRex:
-            actionRow(symbol: SessionTerminalEntry.symbolName, title: L("在 Rex 中打开会话", "Open in Rex"), shortcut: "⌥⌘R", primary: primaryStyle, secondary: secondaryStyle)
+            actionRow(symbol: SessionTerminalEntry.symbolName, title: L("在 Rex 中打开会话", "Open in Rex"), shortcut: "⌥⌘T", primary: primaryStyle, secondary: secondaryStyle)
 
         case .resetContext:
             actionRow(symbol: "plus.bubble", title: L("开启新话题", "New Topic"), shortcut: "⌥⌘N", primary: primaryStyle, secondary: secondaryStyle)

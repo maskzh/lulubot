@@ -65,10 +65,12 @@ public final class EngineServer {
         remoteAccessPort: Int = EngineProtocol.defaultPort,
         mcpPort: Int? = nil,
         // 测试注入假的辅助进程；缺省按安装位置查找
-        tailnetExecutableURL: URL? = nil
+        tailnetExecutableURL: URL? = nil,
+        // 缺省不碰系统钥匙串（测试进程读钥匙串会弹授权框卡死），正式入口传 systemSecretStore()
+        secretStore: any SecretStore = UnavailableSecretStore()
     ) {
         self.engine = engine
-        let secrets = Secrets(store: Self.makeSecretStore(), environment: ProcessInfo.processInfo.environment)
+        let secrets = Secrets(store: secretStore, environment: ProcessInfo.processInfo.environment)
         self.secrets = secrets
         transcriber = .live(secrets: secrets)
         tailnet = TailnetNode(executableURL: tailnetExecutableURL ?? TailnetNode.defaultExecutableURL, stateDirectory: engine.store.rootURL.appendingPathComponent("tailnet", isDirectory: true))
@@ -80,7 +82,7 @@ public final class EngineServer {
     }
 
     /// 系统密钥存储：Apple 平台用登录钥匙串，其它平台只能依赖环境变量
-    private static func makeSecretStore() -> any SecretStore {
+    public static func systemSecretStore() -> any SecretStore {
         #if os(macOS)
         KeychainSecretStore()
         #else
@@ -457,15 +459,15 @@ public final class EngineServer {
     }
 }
 
-#if !os(macOS)
-/// 非 Apple 平台没有钥匙串：密钥只能通过环境变量提供
-private struct UnavailableSecretStore: SecretStore {
-    func storedValue(named name: String) throws -> String? { nil }
+/// 不持久化的密钥存储：非 Apple 平台与测试缺省使用，密钥只能通过环境变量提供
+public struct UnavailableSecretStore: SecretStore {
+    public init() {}
 
-    func storeValue(_ value: String?, named name: String) throws {
+    public func storedValue(named name: String) throws -> String? { nil }
+
+    public func storeValue(_ value: String?, named name: String) throws {
         guard value?.isEmpty != false else {
             throw SecretError.storageUnavailable
         }
     }
 }
-#endif

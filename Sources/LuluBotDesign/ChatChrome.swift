@@ -135,14 +135,16 @@ public struct ComposerSendButton: View {
 
     public var body: some View {
         let size = DS.Control.composerButtonSize
-        if isSending {
+        // Mac 端不支持按住说话，语音分支恒不出现
+        switch ComposerActionResolver.kind(canSubmit: canSubmit, canStop: canStop, isSending: isSending, canTranscribeVoice: false) {
+        case .sending:
             ProgressView()
                 .controlSize(.small)
                 .frame(width: size, height: size)
                 .background(.primary.opacity(Self.disabledFillOpacity), in: Circle())
                 .accessibilityLabel(L("正在发送", "Sending"))
                 .help(L("正在发送", "Sending"))
-        } else if !canSubmit, canStop {
+        case .stop:
             Button(action: onStop) {
                 Image(systemName: "stop.fill")
                     .font(.caption2.weight(.bold))
@@ -154,7 +156,7 @@ public struct ComposerSendButton: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel(L("停止", "Stop"))
             .help(L("停止 (⌘.)", "Stop (⌘.)"))
-        } else if canSubmit {
+        case .send:
             Button(action: onSubmit) {
                 Image(systemName: "arrow.up")
                     .font(.subheadline.weight(.bold))
@@ -166,7 +168,7 @@ public struct ComposerSendButton: View {
             .buttonStyle(.plain)
             .accessibilityLabel(L("发送", "Send"))
             .help(L("发送 (↩)", "Send (↩)"))
-        } else {
+        case .voice, .disabled:
             Image(systemName: "arrow.up")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(.primary.opacity(Self.disabledForegroundOpacity))

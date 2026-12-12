@@ -33,9 +33,8 @@ public enum AppShortcutAction: Equatable, Sendable {
     case toggleAddMenu
     case showShortcuts
     case togglePopoutWindow
-    case openInTerminal
-    /// 在 Rex 中打开会话（未安装 Rex 时回退到终端）
-    case openInRex
+    /// 打开会话终端（有 Rex 用 Rex，否则回退系统终端）
+    case openSessionTerminal
     case newTopic
     /// 独立 Bot 窗口置于最前 / 取消置顶
     case toggleWindowPin
@@ -216,17 +215,14 @@ public enum KeyboardShortcutMatcher {
             }
         }
 
-        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 在终端中打开会话、⌥⌘R 在 Rex 中打开会话、⌥⌘N 开启新话题
+        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 打开会话终端、⌥⌘N 开启新话题
         if scope == .mainChat || scope == .standaloneBot {
             if modifiers == [.command, .option] {
                 if lower == "o" || keyCode == KeyCode.ansiO {
                     return .togglePopoutWindow
                 }
                 if lower == "t" || keyCode == KeyCode.ansiT {
-                    return .openInTerminal
-                }
-                if lower == "r" || keyCode == KeyCode.ansiR {
-                    return .openInRex
+                    return .openSessionTerminal
                 }
                 if lower == "n" || keyCode == KeyCode.ansiN {
                     return .newTopic
@@ -301,19 +297,19 @@ public enum KeyboardShortcutMatcher {
     }
 
     /// 快捷键一览表分组（供「更多 → 快捷键」纯展示面板使用）
-    /// - Parameter rexInstalled: 有 Rex 时仅展示 Rex 入口；未安装 Rex 时仅展示终端入口（⌥⌘R 同样回退到终端）
+    /// - Parameter rexInstalled: 有 Rex 时仅展示 Rex 入口；未安装 Rex 时仅展示终端入口（两种情况统一为 ⌥⌘T）
     public static func referenceSections(quickEntryDisplay: String, rexInstalled: Bool = true) -> [ShortcutReferenceSection] {
         var botActionItems = [
             ShortcutReferenceItem(id: "popout", title: L("在新窗口 / 主窗口中打开", "Open in New / Main Window"), shortcuts: ["⌥⌘O"]),
         ]
         switch SessionTerminalEntry.resolve(isRexInstalled: rexInstalled, platform: .macOS) {
         case .rex:
-            botActionItems.append(ShortcutReferenceItem(id: "rex", title: L("在 Rex 中打开会话", "Open Session in Rex"), shortcuts: ["⌥⌘R"]))
+            botActionItems.append(ShortcutReferenceItem(id: "rex", title: L("在 Rex 中打开会话", "Open Session in Rex"), shortcuts: ["⌥⌘T"]))
         case .terminal, nil:
             botActionItems.append(ShortcutReferenceItem(
                 id: "terminal",
                 title: L("在终端中打开会话", "Open Session in Terminal"),
-                shortcuts: ["⌥⌘T", "⌥⌘R"]
+                shortcuts: ["⌥⌘T"]
             ))
         }
         botActionItems.append(ShortcutReferenceItem(id: "new-topic", title: L("开启新话题", "New Topic"), shortcuts: ["⌥⌘N"]))
