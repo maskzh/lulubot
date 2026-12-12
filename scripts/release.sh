@@ -12,14 +12,16 @@ CASK_TOKEN="lulubot"
 APP_NAME="LuluBot"
 # shellcheck source=signing-env.sh
 source "${ROOT_DIR}/scripts/signing-env.sh"
+resolve_signing_identity
 
 VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${ROOT_DIR}/AppBundle/Info.plist")"
 TAG="${CASK_TOKEN}-v${VERSION}"
 ZIP_PATH="${ROOT_DIR}/dist/${APP_NAME}.zip"
 
-# 发布必须使用固定签名身份：ad-hoc 签名每版都会变，用户升级后辅助功能 / 屏幕录制授权会失效
-if ! unlock_signing_keychain; then
-  echo "缺少固定签名证书「${SIGN_IDENTITY}」，先运行 scripts/create-signing-cert.sh" >&2
+# 发布必须使用固定签名身份：Apple Development 或自签证书均可；ad-hoc 签名每版都会变，
+# 用户升级后辅助功能 / 屏幕录制授权会失效
+if [ -n "${SIGN_CODESIGN_KEYCHAIN}" ] && ! unlock_signing_keychain; then
+  echo "缺少固定签名证书「${SIGN_IDENTITY}」，也未找到 Apple Development 证书；先运行 scripts/create-signing-cert.sh" >&2
   exit 1
 fi
 if gh release view "${TAG}" -R "${TAP_REPO}" >/dev/null 2>&1; then

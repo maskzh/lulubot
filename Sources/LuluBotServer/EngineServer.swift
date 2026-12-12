@@ -21,6 +21,8 @@ public final class EngineServer {
     private static let exitDelay: Duration = .milliseconds(100)
     /// 等待 App 执行 Mac 系统能力的上限（含系统授权弹窗）
     private static let macInvokeTimeout: Duration = .seconds(60)
+    /// 钥匙串访问串行队列：可能弹出系统授权框并长时间阻塞，统一放这里执行，不占主线程
+    private static let secretQueue = DispatchQueue(label: "com.maskzh.LuluBot.secret-access")
 
     public let engine: BotEngine
     let socketURL: URL
@@ -56,6 +58,8 @@ public final class EngineServer {
     var transcriber: SpeechTranscriber
     /// 密钥读取（环境变量优先，其次钥匙串）；测试替换成内存实现
     var secrets: Secrets
+    /// 密钥状态缓存：后台读到后写入，避免每个请求都读钥匙串
+    private var secretStatuses: [String: SecretStatus] = [:]
 
     public init(
         engine: BotEngine,
@@ -134,11 +138,45 @@ public final class EngineServer {
         try? FileManager.default.removeItem(at: uploadsURL)
         startMCPListener()
 
-        // 启动时按密钥状态初始化语音识别可用性（先于订阅，不产生事件）
-        engine.speechRecognitionAvailable = secrets.status(named: SecretName.deepseekAPIKey).isConfigured
+        // 启动时先用环境变量判断语音识别可用性；钥匙串放后台读（可能弹授权框阻塞）
+        engine.speechRecognitionAvailable = Secrets(store: UnavailableSecretStore(), environment: secrets.environment)
+            .status(named: SecretName.deepseekAPIKey).isConfigured
         engine.onEvent = { [weak self] event in self?.broadcast(event) }
         engine.start()
         applyRemoteAccessSetting()
+        refreshSecretStatus()
+    }
+
+    /// 在后台串行队列执行可能阻塞的钥匙串访问
+    private static func onSecretQueue<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            secretQueue.async {
+                continuation.resume(with: Result { try operation() })
+            }
+        }
+    }
+
+    /// 后台读取密钥状态，读到后更新缓存与语音识别可用性（变化时经 engine 广播）
+    private func refreshSecretStatus() {
+        let name = SecretName.deepseekAPIKey
+        let secrets = secrets
+        Task { @MainActor [weak self] in
+            guard let status = try? await Self.onSecretQueue({ secrets.status(named: name) }),
+                  let self, self.secretStatuses[name] == nil else { return }
+            self.secretStatuses[name] = status
+            self.engine.speechRecognitionAvailable = status.isConfigured
+        }
+    }
+
+    /// 密钥状态：优先读缓存，未命中时在后台读钥匙串并缓存
+    private func secretStatus(named name: String) async throws -> SecretStatus {
+        if let cached = secretStatuses[name] { return cached }
+        let secrets = secrets
+        let status = try await Self.onSecretQueue { secrets.status(named: name) }
+        // 等待期间可能已被启动刷新或 setSecret 写入，以先写入的为准
+        if let cached = secretStatuses[name] { return cached }
+        secretStatuses[name] = status
+        return status
     }
 
     /// 节点名：电脑名-lulubot（Linux 取主机名）
@@ -362,10 +400,15 @@ public final class EngineServer {
             case .transcribeAudio(let wav):
                 return .text(try await transcriber.transcribe(wav))
             case .secretStatus(let name):
-                return .secretStatus(secrets.status(named: name))
+                return .secretStatus(try await secretStatus(named: name))
             case .setSecret(let name, let value):
-                try secrets.set(value, named: name)
-                let status = secrets.status(named: name)
+                let secrets = secrets
+                // 写入与读回放同一次后台执行，保证读到的是刚写入的状态
+                let status = try await Self.onSecretQueue {
+                    try secrets.set(value, named: name)
+                    return secrets.status(named: name)
+                }
+                secretStatuses[name] = status
                 // 密钥变化后立即更新并推送语音识别可用性
                 if name == SecretName.deepseekAPIKey {
                     engine.speechRecognitionAvailable = status.isConfigured

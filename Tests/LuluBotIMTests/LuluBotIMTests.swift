@@ -294,7 +294,14 @@ struct LuluBotIMTests {
         let bot = Bot(id: "bot-1", name: "测试", agentId: "claude-code", workspacePath: "/tmp/bot-1", imChannels: [channel])
 
         await manager.sync(bots: [bot])
-        let driver = try #require(await factory.lastDriver)
+        // 假工厂在后台登记驱动，等待它完成，避免并行跑测试时偶发读不到
+        var found: MockIMDriver?
+        let deadline = ContinuousClock.now + .seconds(2)
+        while found == nil, ContinuousClock.now < deadline {
+            found = await factory.lastDriver
+            if found == nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        let driver = try #require(found)
         #expect(await driver.startCount == 1)
 
         // 相同配置再次 sync 不重启

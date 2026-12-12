@@ -90,7 +90,10 @@ struct SpeechTranscriber: Sendable {
 
     /// 识别一段 WAV，返回文字（可能为空串，表示没听到内容）
     func transcribe(_ wav: Data) async throws -> String {
-        guard let key = secrets.value(named: Self.apiKeyName) else { throw SpeechTranscriptionError.notConfigured }
+        // 读钥匙串可能弹授权框阻塞，放后台执行
+        let secrets = self.secrets
+        let key = await Task.detached(priority: .userInitiated) { secrets.value(named: Self.apiKeyName) }.value
+        guard let key else { throw SpeechTranscriptionError.notConfigured }
         guard let info = WAVAudio.info(of: wav), info.bitsPerSample == WAVAudio.bitsPerSample else {
             throw SpeechTranscriptionError.unsupportedAudio
         }
