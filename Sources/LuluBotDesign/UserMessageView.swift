@@ -1,7 +1,8 @@
 import LuluBotCore
 import SwiftUI
 
-/// 用户已发送消息气泡（与输入框 1:1 对齐的纯 SwiftUI 内联微胶囊：悬停提示详情，点按交由系统 Quick Look / 浏览器打开）
+/// 用户已发送消息气泡：正文由原生 `NativeInlineText` 排版，内联胶囊与文字同排（与输入框共用度量与绘制），
+/// 点按 / 悬停 / 菜单按 `InlinePillActions` 执行
 public struct UserMessageView: View, Equatable {
     let prompt: String
     let segments: [MessageSegment]?
@@ -73,6 +74,8 @@ public struct UserMessageView: View, Equatable {
     private static let hoverActionSlotWidth: CGFloat = DS.Bubble.userLeadingInset - DS.Spacing.xs
 
     @State private var measuredContentHeight: CGFloat?
+    /// 气泡菜单「选择文本」的请求序号（iOS 递增一次就全选一次正文）
+    @State private var selectAllRevision = 0
     #if os(macOS)
     @State private var isHoveringRow = false
     #endif
@@ -106,11 +109,12 @@ public struct UserMessageView: View, Equatable {
             let displaySegments = isCollapsed ? collapsePlan.collapsedSegments : resolved
 
             let bubble = VStack(alignment: .leading, spacing: 0) {
-                SentMessageContentView(
+                NativeInlineText(
                     segments: displaySegments,
                     chatFontSize: chatFontSize,
-                    reachableFilePaths: reachableFilePaths,
                     attributedTexts: attributedTexts,
+                    reachableFilePaths: reachableFilePaths,
+                    selectAllRevision: selectAllRevision,
                     onJumpToQuote: onJumpToQuote
                 )
                 .fixedSize(horizontal: false, vertical: true)
@@ -158,7 +162,7 @@ public struct UserMessageView: View, Equatable {
             }
             .padding(.top, imSource == nil ? 0 : 5)
             .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
-            .userBubbleContextMenu(text: resolved.plainText, onQuote: onQuote)
+            .userBubbleContextMenu(text: resolved.plainText, onQuote: onQuote, onSelectText: { selectAllRevision += 1 })
 
             #if os(macOS)
             HStack(alignment: .bottom, spacing: DS.Spacing.xs) {
@@ -250,229 +254,6 @@ private struct IMChannelStickerBadge: View {
     }
 }
 
-/// 纯 SwiftUI 段落渲染：按显式换行拆行，行内由 `FlowLayout` 混排微胶囊与正文，零 AppKit 层级穿透
-private struct SentMessageContentView: View {
-    let segments: [MessageSegment]
-    let chatFontSize: ChatFontSize
-    let reachableFilePaths: Set<String>?
-    let attributedTexts: [String: AttributedString]
-    let onJumpToQuote: (TranscriptJumpTarget) -> Void
-
-    private enum LineItem: Identifiable {
-        case text(id: String, value: String)
-        case token(InlineToken)
-
-        var id: String {
-            switch self {
-            case .text(let id, _): return id
-            case .token(let t): return "tok-\(t.id)"
-            }
-        }
-    }
-
-    private var lines: [[LineItem]] {
-        var result: [[LineItem]] = [[]]
-        var textCounter = 0
-
-        func appendText(_ raw: String) {
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { return }
-            result[result.count - 1].append(.text(id: "txt-\(textCounter)", value: trimmed))
-            textCounter += 1
-        }
-
-        for segment in segments {
-            switch segment {
-            case .token(let token):
-                result[result.count - 1].append(.token(token))
-            case .text(let s):
-                let parts = s.split(separator: "\n", omittingEmptySubsequences: false)
-                for (idx, part) in parts.enumerated() {
-                    if idx > 0 { result.append([]) }
-                    appendText(String(part))
-                }
-            }
-        }
-        return result.filter { !$0.isEmpty }
-    }
-
-    /// 优先使用后台预编译的带链接 AttributedString（品牌色底上白色 + 下划线），未命中缓存时回退纯文本
-    @ViewBuilder
-    private func textSegmentView(_ value: String) -> some View {
-        Group {
-            if let attributed = attributedTexts[value] {
-                Text(attributed)
-                    .tint(BrandTheme.onAccent)
-            } else {
-                Text(value)
-            }
-        }
-        .font(.system(size: chatFontSize.bodyPointSize))
-        .foregroundStyle(BrandTheme.onAccent)
-        .lineSpacing(3)
-        .fixedSize(horizontal: false, vertical: true)
-        .chatTextSelection()
-    }
-
-    var body: some View {
-        let parsedLines = lines
-        if segments.inlineTokens.isEmpty {
-            textSegmentView(segments.plainText)
-        } else {
-            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-                ForEach(Array(parsedLines.enumerated()), id: \.offset) { _, items in
-                    if items.count == 1, case .text(_, let value) = items[0] {
-                        textSegmentView(value)
-                    } else {
-                        FlowLayout(horizontalSpacing: DS.Spacing.sm, verticalSpacing: DS.Spacing.xs) {
-                            ForEach(items) { item in
-                                switch item {
-                                case .token(let token):
-                                    SentInlinePillView(
-                                        token: token,
-                                        reachableFilePaths: reachableFilePaths,
-                                        onJumpToQuote: onJumpToQuote
-                                    )
-                                case .text(_, let value):
-                                    textSegmentView(value)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// 已发送气泡内的单个原子微胶囊：与输入框 1:1 视觉一致；点按经环境 `openURL` 打开（各端在那里决定 Quick Look、下载或交给浏览器）
-private struct SentInlinePillView: View {
-    let token: InlineToken
-    let reachableFilePaths: Set<String>?
-    let onJumpToQuote: (TranscriptJumpTarget) -> Void
-
-    @State private var isHoveringPill = false
-    /// 正在展示原文弹窗的胶囊（弹窗锚定胶囊自身）
-    @State private var presentedDetailToken: InlineToken?
-    @Environment(\.openURL) private var openURL
-    @Environment(\.fileLocationActions) private var fileLocationActions
-
-    /// 气泡是实心品牌色，微胶囊统一用白色前景，不再按类型着色
-    private var tint: Color { BrandTheme.onAccent }
-
-    private var rawURL: URL? {
-        token.openURL
-    }
-
-    /// `.quote` 胶囊指向的原消息跳转目标
-    private var quoteTarget: TranscriptJumpTarget? {
-        token.quoteJumpTarget
-    }
-
-    /// 文本型胶囊（`.selection` / `.quote`）携带的可查看原文
-    private var previewableText: String? {
-        token.previewableDetailText
-    }
-
-    private var isInteractive: Bool {
-        rawURL != nil || quoteTarget != nil || previewableText != nil
-    }
-
-    /// 渲染期只读预探测集合或内存缓存，绝不在 body 中调用 FileManager.fileExists
-    private var isReachableURL: Bool {
-        guard let url = rawURL else { return false }
-        if token.kind == .url { return true }
-        if let reachableFilePaths { return reachableFilePaths.contains(url.path) }
-        return MediaMetadataCache.shared.cachedReachablePaths(from: [url.path]).reachable.contains(url.path)
-    }
-
-    var body: some View {
-        Group {
-            if let url = rawURL {
-                Button {
-                    openURL(url)
-                } label: {
-                    pillBody
-                }
-                .buttonStyle(.plain)
-                .linkPointer()
-            } else if let target = quoteTarget {
-                Button {
-                    onJumpToQuote(target)
-                } label: {
-                    pillBody
-                }
-                .buttonStyle(.plain)
-                .linkPointer()
-            } else if previewableText != nil {
-                Button {
-                    presentedDetailToken = token
-                } label: {
-                    pillBody
-                }
-                .buttonStyle(.plain)
-                .linkPointer()
-            } else {
-                pillBody
-            }
-        }
-        .onHover { isHoveringPill = $0 }
-        .textDetailPopover(token: $presentedDetailToken)
-        .help(rawURL != nil && !isReachableURL ? L("原文件已移动或删除", "Original file was moved or deleted") : (token.detail ?? token.title))
-        .contextMenu {
-            if let text = previewableText {
-                Button(L("查看原文", "View Full Text"), systemImage: "text.quote") {
-                    presentedDetailToken = token
-                }
-                Button(L("拷贝原文", "Copy Text"), systemImage: "doc.on.doc") {
-                    copyToPasteboard(text)
-                }
-            }
-            if let url = rawURL {
-                if url.isFileURL, isReachableURL {
-                    Button(L("快速查看", "Quick Look"), systemImage: "eye") { openURL(url) }
-                    if let fileLocationActions {
-                        Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") {
-                            fileLocationActions.open(url)
-                        }
-                        Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                            fileLocationActions.reveal(url)
-                        }
-                    }
-                } else if !url.isFileURL {
-                    Button(L("在浏览器中打开", "Open in Browser"), systemImage: "safari") { openURL(url) }
-                }
-                Button(L("拷贝路径", "Copy Path"), systemImage: "doc.on.doc") {
-                    copyToPasteboard(url.isFileURL ? url.path : url.absoluteString)
-                }
-            }
-        }
-    }
-
-    private var pillBody: some View {
-        HStack(spacing: DS.Control.composerInlinePillIconGap) {
-            Image(systemName: token.symbol)
-                .font(.system(size: DS.Control.inlinePillIconSize, weight: .semibold))
-            Text(token.title)
-                .font(.system(size: DS.Control.inlinePillFontSize, weight: .medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .foregroundStyle(tint)
-        .frame(maxWidth: DS.Control.inlinePillMaxWidth)
-        .padding(.horizontal, DS.Control.inlinePillHorizontalPadding)
-        .padding(.vertical, DS.Control.inlinePillVerticalPadding)
-        .frame(minHeight: DS.Control.inlinePillVisualHeight)
-        .background(tint.opacity(isHoveringPill && isInteractive ? 0.22 : 0.15), in: Capsule())
-        .overlay {
-            Capsule()
-                .strokeBorder(tint.opacity(0.32), lineWidth: DS.Stroke.hairline)
-        }
-        .frame(minHeight: DS.Control.inlinePillMinHeight)
-        .contentShape(Capsule())
-    }
-}
-
 /// 文件的「在默认应用中打开 / 在访达中显示」：只有 Mac 注入，iOS 不提供；
 /// 遵守 `Equatable`（按稳定身份令牌判等），避免外层重绘时击穿对话流子视图的 `.equatable()` 隔离。
 public struct FileLocationActions: Equatable, Sendable {
@@ -507,9 +288,9 @@ extension View {
         #endif
     }
 
-    /// 用户气泡右键 / 长按菜单（Mac 与 iOS 共用）：支持拷贝与引用
+    /// 用户气泡右键 / 长按菜单（Mac 与 iOS 共用）：支持拷贝与引用；iOS 长按留给菜单，划词经「选择文本」进入
     @ViewBuilder
-    func userBubbleContextMenu(text: String, onQuote: ((String) -> Void)?) -> some View {
+    func userBubbleContextMenu(text: String, onQuote: ((String) -> Void)?, onSelectText: (() -> Void)? = nil) -> some View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             contextMenu {
@@ -517,6 +298,11 @@ extension View {
                 if let onQuote {
                     Button(L("引用", "Quote"), systemImage: InlineToken.quoteSymbol) { onQuote(trimmed) }
                 }
+                #if os(iOS)
+                if let onSelectText {
+                    Button(L("选择文本", "Select Text"), systemImage: "text.cursor", action: onSelectText)
+                }
+                #endif
             }
         } else {
             self

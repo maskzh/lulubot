@@ -83,7 +83,7 @@
 5. **窗口 Space、置顶与滚动位置契约**
    - 主窗口为标准应用窗口（`collectionBehavior = [.managed]`，不带 `.fullScreenAuxiliary` 与 `.nonactivatingPanel`），不允许叠在全屏 Space 上方，从全屏唤起时由系统切回桌面 Space；Bot 独立窗口支持在全屏 Space 上打开（未置顶 `[.moveToActiveSpace, .managed, .fullScreenAuxiliary]`，置顶 `[.canJoinAllSpaces, .managed, .fullScreenAuxiliary]`）。菜单栏图标由内置独立 `.accessory` Helper（`Contents/Helpers/LuluBotMenuBar.app`，`LSUIElement = true`）通过 `MenuBarIPC` 托管，确保主窗口进程序坞的同时，在任意全屏 Space 下菜单栏都能稳定显示与展开。
    - 窗口 frame 通过 `NSWindow.setFrameAutosaveName` 持久化；独立窗口置顶状态与上次选中 Bot 持久化在 `UserDefaults`。
-   - 对话流 Mac 端由 `TranscriptTableController`（`NSTableView`）承载，与 iOS `ChatTranscriptCollectionController` 同构：回复正文用两端共用的原生 `TranscriptMarkdownView`（Lakr233/MarkdownView），其余行用 `NSHostingView` 托管 `LuluBotDesign` 共用行视图；行高**显示前精确算出**（Mac 按行测量缓存，iOS `ChatTranscriptRowHeights` + `UICollectionViewFlowLayout`，不用自适应估高，否则首次贴底与翻看历史会跳动），托管行实际高度变化时上报修正（贴底跟底、翻看历史保持视口）；行内容变化时**就地重配单元格**（对应 iOS `reconfigureItems`，不要 `reloadData(forRowIndexes:)`，否则行内 SwiftUI 状态与过渡丢失），仅用户展开 / 收起长消息时行高带动画且被点的行留在原地；单元格按自身宽度经 `TranscriptColumn` 推出居中阅读列，窗口缩放自动跟随。首次进入贴底，发送/重试时平滑滚底；收到回复时按 `ReplyScrollPolicy` 判定。主窗口共享一个滚动视图，切会话只换 `documentView`，`ConversationMountPool` 保活最近 10 张表格（每张约 5 MB，保留滚动位置、切换零延迟）。
+   - 对话流 Mac 端由 `TranscriptTableController`（`NSTableView`）承载，与 iOS `ChatTranscriptCollectionController` 同构：回复正文用两端共用的原生 `TranscriptMarkdownView`（Lakr233/MarkdownView），用户气泡正文用同一层 Litext 标签的 `TranscriptInlineTextView`（内联胶囊是 `InlinePillAttachment`，与输入框共用 `InlinePillRenderer` 度量与绘制，只占正文字面高度、不撑高行），其余行用 `NSHostingView` 托管 `LuluBotDesign` 共用行视图；行高**显示前精确算出**（Mac 按行测量缓存，iOS `ChatTranscriptRowHeights` + `UICollectionViewFlowLayout`，不用自适应估高，否则首次贴底与翻看历史会跳动），托管行实际高度变化时上报修正（贴底跟底、翻看历史保持视口）；行内容变化时**就地重配单元格**（对应 iOS `reconfigureItems`，不要 `reloadData(forRowIndexes:)`，否则行内 SwiftUI 状态与过渡丢失），仅用户展开 / 收起长消息时行高带动画且被点的行留在原地；单元格按自身宽度经 `TranscriptColumn` 推出居中阅读列，窗口缩放自动跟随。首次进入贴底，发送/重试时平滑滚底；收到回复时按 `ReplyScrollPolicy` 判定。主窗口共享一个滚动视图，切会话只换 `documentView`，`ConversationMountPool` 保活最近 10 张表格（每张约 5 MB，保留滚动位置、切换零延迟）。
    - **窗口外壳（`ChatShell`）**：窗口内容是 `NSSplitViewController`（滚动边缘虚化只在这种结构下生效：侧栏一项、对话区一项，对话区上下各挂一个 1pt 高的占位附属视图：高度为 0 时系统关掉该侧虚化，跟随输入框变高时系统改走玻璃样式口袋且算出非法尺寸不显示；虚化范围跟随内容内边距），用私有 `setScrollPocketStyle:onEdge:` 设成 soft；侧栏、顶栏、输入框、回到底部按钮各是一块 SwiftUI 宿主，**用约束贴住对话区，不手算 frame**。附属视图里只放占位，不放真实内容（放了虚化会变硬边并带分隔线）。宿主视图默认会让出标题栏与窗口圆角安全区，自己按 DS 边距摆放的宿主要设 `safeAreaRegions = []`。
    - **伸出宿主边界的浮层**统一用 `.anchoredPanel`（附着在主窗口上的不抢焦点子窗口），按窗口可用区域给尺寸建议；浮层修饰符**不能挂在 `GlassEffectContainer` 里面**（容器会把浮层的玻璃收走画回主窗口）。不跨宿主透传整套 `EnvironmentValues`。
 6. **文案与图标一致性**
@@ -94,7 +94,7 @@
    - `⌥⌘O`：在新窗口 / 主窗口中打开；`⌥⌘T`：在终端中打开会话；`⌥⌘R`：在 Rex 中打开会话（仅安装 Rex 时出现入口，失败回退终端）；`⌥⌘N`：开启新话题；`⌥⌘P`：独立窗口置于最前 / 取消置顶；`⌘K`：更多菜单；`⌘U`：添加菜单；`⌘/`：快捷键一览；`⌘,`：应用设置；`⌘L`：聚焦输入框；`⌘.`：停止当前回复。
 8. **交互状态规范（悬停 / 按下 / 禁用 / 焦点 / 选中）**
    - 悬停浅底：整行 / 胶囊 / 标签 / 头像统一 `DS.Surface.hoverFill`（= `subtleTintFill`，系统分级样式，深浅色自适应），过渡 `DS.Motion.hover`（0.12s 淡入淡出）；图标按钮同系统用中性 `DS.Surface.iconHoverFill`（`.fill.tertiary`），即时出现不做淡入。只在 SwiftUI 里用，不要转成 `CGColor` 塞进 CALayer。共享入口在 `DesignSystem.swift`，新增可点击元素按类套用，禁止内联 `@State isHovering` 重写。
-   - 通用：按下、禁用沿用 `.buttonStyle(.plain)` / 系统样式自带表现（禁用时不显示悬停）；键盘焦点用系统焦点环（品牌色，见第 1 条）；光标保持箭头，只有链接类（消息里可打开的微胶囊）用 `.pointerStyle(.link)`。
+   - 通用：按下、禁用沿用 `.buttonStyle(.plain)` / 系统样式自带表现（禁用时不显示悬停）；键盘焦点用系统焦点环（品牌色，见第 1 条）；光标保持箭头，只有链接类用链接光标（SwiftUI 用 `.pointerStyle(.link)`；气泡里可打开的微胶囊是原生 `InlinePillView`，用 cursor rect）。
 
    | 类别 | 示例 | 悬停 | 选中 | 共享入口 |
    | --- | --- | --- | --- | --- |
@@ -106,7 +106,7 @@
    | Liquid Glass 按钮 | 侧栏 `+`、输入框 `+` / 停止、顶栏 Bot 胶囊、顶栏更多、独立窗口顶栏置顶 / 更多（玻璃胶囊内）、回到底部、权限警示 | 玻璃按钮（含放在玻璃胶囊 / 容器里的按钮）不加自绘悬停，只用 `.glassEffect(.regular.interactive())` 的按下反馈 | — | — |
    | 输入胶囊 | 底部输入框 `field` | 交互玻璃（见第 2 条），按下放大反馈，不加自绘悬停；聚焦只由文字光标体现 | — | — |
    | 媒体 / 文件卡片 | 图片、视频、文件、音频卡片 | 描边 `DS.Stroke.hoverBorder`，按需浮现操作图标 | — | `.hairlineBorder(color:)` |
-   | 链接 | 已发送气泡里的附件 / 链接微胶囊 | 底色加深 + 链接光标 | — | `.pointerStyle(.link)` |
+   | 链接 | 已发送气泡里的附件 / 链接微胶囊 | 底色加深 + 链接光标 | — | `InlinePillActions`（原生 `InlinePillView` 执行） |
    | 系统控件 | 默认 / bordered 按钮、`Menu`、`Toggle`、`Picker`、菜单栏菜单 | 系统自带，不改 | 系统自带 | — |
 
 9. **iOS 独立页面（会话列表、服务器设置）以 Apple 自家 App 为准，不自创样式**

@@ -288,7 +288,7 @@ struct GroupChatTests {
         let result = GroupChat.tokenizingMentions(in: [.text("@Lulu Pro 和 @Lulu 看看，邮箱 a@Lulu"), .token(existing)], bots: bots)
         let titles = result.inlineTokens.map(\.title)
         #expect(titles == ["Lulu Pro", "Lulu", "Lulu"])
-        #expect(result.plainText == "@Lulu Pro 和 @Lulu 看看，邮箱 a@Lulu@Lulu")
+        #expect(result.plainText == "@Lulu Pro 和 @Lulu 看看，邮箱 a@Lulu @Lulu")
     }
 
     @Test("旧版任务记录没有 groupId 时照常解码")
