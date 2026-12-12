@@ -220,7 +220,7 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
             "surfaceId": .string(surfaceId),
             "catalogId": .string(BotSurface.basicCatalogURI),
             "sendDataModel": .bool(true),
-            "components": .array(components.map { .object($0) })
+            "components": .array(droppingDuplicateChildren(components).map { .object($0) })
         ]
         if let data {
             createSurface["dataModel"] = .object(data)
@@ -254,6 +254,36 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
             }
         }
         return components.map { $0.mapValues(normalize) }
+    }
+
+    /// 去掉父容器 children 里对「已是某组件单个 child」的重复引用（Bot 常把 Button 的标签 Text 也列进 Column，
+    /// 不去掉时同一段文字既是按钮标签又单独渲染一行）
+    public static func droppingDuplicateChildren(_ components: [[String: A2UIValue]]) -> [[String: A2UIValue]] {
+        let owned = Set(components.compactMap { component -> String? in
+            guard case .string(let id)? = component["child"] else { return nil }
+            return id
+        })
+        guard !owned.isEmpty else { return components }
+        func filtered(_ list: [A2UIValue]) -> [A2UIValue] {
+            list.filter { item in
+                guard case .string(let id) = item else { return true }
+                return !owned.contains(id)
+            }
+        }
+        return components.map { component in
+            var cleaned = component
+            switch component["children"] {
+            case .array(let list)?:
+                cleaned["children"] = .array(filtered(list))
+            case .object(var object)?:
+                guard case .array(let list)? = object["explicitList"] else { return component }
+                object["explicitList"] = .array(filtered(list))
+                cleaned["children"] = .object(object)
+            default:
+                return component
+            }
+            return cleaned
+        }
     }
 
     /// 任务回复要并进的 IM 卡片：回复引用的、发往同一 IM 会话的最后一张；没有时为 nil（回复单独发）

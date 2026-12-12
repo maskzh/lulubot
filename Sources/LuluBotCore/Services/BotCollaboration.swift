@@ -179,7 +179,9 @@ public struct BotCollaboration: Sendable {
             }
         }
 
-        let components = BotSurface.taggingExtensionComponents(BotSurface.normalizingBindings(components))
+        let components = BotSurface.droppingDuplicateChildren(
+            BotSurface.taggingExtensionComponents(BotSurface.normalizingBindings(components))
+        )
         do {
             try await A2UISurfaceValidator.validate(
                 surfaceId: resolvedSurfaceId,

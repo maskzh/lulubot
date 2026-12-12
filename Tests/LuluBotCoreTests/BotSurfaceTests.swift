@@ -1,3 +1,4 @@
+import A2UICore
 import BasicCatalog
 import Foundation
 import Testing
@@ -347,5 +348,30 @@ struct BotSurfaceTests {
         // 只有单个 path 键的对象才是绑定，其余原样保留
         #expect(normalized[0] == components[0])
         try await A2UISurfaceValidator.validate(surfaceId: "path-key", components: normalized, data: ["note": .string("")])
+    }
+
+    @Test("Button 的 child 文字又被列进父容器 children 时只作按钮标签，不再渲染成独立一行")
+    @MainActor
+    func buttonChildListedInParentIsNotRenderedTwice() throws {
+        let components: [[String: A2UIValue]] = [
+            ["id": .string("root"), "component": .string("Column"), "children": .array([.string("intro"), .string("submit"), .string("submit_text")])],
+            ["id": .string("intro"), "component": .string("Text"), "text": .string("开工前需要你定三件事")],
+            ["id": .string("submit"), "component": .string("Button"), "child": .string("submit_text"), "variant": .string("primary"),
+             "action": .object(["event": .object(["name": .string("confirm")])])],
+            ["id": .string("submit_text"), "component": .string("Text"), "text": .string("确认并开工")],
+        ]
+        let processor = MessageProcessor(
+            catalogs: [BasicCatalog.makeCatalog(version: .v10)],
+            validationConfig: ValidationConfig(protocolVersion: .v10)
+        )
+        defer { processor.dispose() }
+        let envelope = try BotSurface.makeCreateSurfaceEnvelopeData(surfaceId: "dup-child", components: components, data: nil)
+        processor.process(messages: try AgentToRendererMessage.parseAll(from: envelope, protocolVersion: .v10))
+        let root = try #require(processor.surfaceGroupModel["dup-child"]?.rootNode)
+        #expect(root.children(for: "children").map(\.id) == ["intro", "submit"])
+        // 存盘与飞书翻译读的是 components，render 入口同样要去掉重复引用
+        let cleaned = BotSurface.droppingDuplicateChildren(components)
+        #expect(cleaned[0]["children"] == .array([.string("intro"), .string("submit")]))
+        #expect(Array(cleaned[1...]) == Array(components[1...]))
     }
 }
