@@ -233,7 +233,7 @@ public struct FileAttachmentCard: View {
                     Group {
                         if let progress = RemoteFiles.shared.downloadProgress[item.url.path] {
                             DownloadProgressRing(progress: progress)
-                                .foregroundStyle(Color.blue)
+                                .foregroundStyle(Color.secondary)
                                 .frame(width: DS.Layout.fileDownloadRingSize, height: DS.Layout.fileDownloadRingSize)
                         } else {
                             FileTypeIcon(url: item.url)
