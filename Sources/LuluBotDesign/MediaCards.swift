@@ -300,6 +300,12 @@ public struct FileAttachmentCard: View {
             if item.url.isFileURL {
                 Button(L("拷贝路径", "Copy Path"), systemImage: "doc.on.doc") { copyToPasteboard(item.url.path) }
             }
+            if item.url.isFileURL, RemoteFiles.shared.canRemoveDownload(item.url.path) {
+                Divider()
+                Button(L("移除下载", "Remove Download"), systemImage: "trash", role: .destructive) {
+                    RemoteFiles.shared.removeDownload(item.url.path)
+                }
+            }
         }
     }
 }

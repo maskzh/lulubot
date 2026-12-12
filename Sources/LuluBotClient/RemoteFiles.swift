@@ -92,6 +92,19 @@ public final class RemoteFiles {
         downloadedPaths.insert(path)
     }
 
+    /// 是否提供「移除下载」：远程模式、已下载且不在下载中（只读内存，渲染时可直接调用）
+    public func canRemoveDownload(_ path: String) -> Bool {
+        isRemote && downloadedPaths.contains(path) && downloadProgress[path] == nil
+    }
+
+    /// 移除下载：只删客户端缓存里的那份，不碰 server 上的原文件；之后再打开会重新下载
+    public func removeDownload(_ path: String) {
+        guard canRemoveDownload(path) else { return }
+        try? FileManager.default.removeItem(at: cacheRoot.appendingPathComponent(path))
+        downloadedPaths.remove(path)
+        revision += 1
+    }
+
     public func cached(_ path: String) -> String? {
         guard isRemote else { return path }
         let local = cacheRoot.appendingPathComponent(path).path

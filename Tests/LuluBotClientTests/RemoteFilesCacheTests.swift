@@ -54,4 +54,28 @@ struct RemoteFilesCacheTests {
         files.reset(client: nil)
         #expect(!files.isDownloaded(path))
     }
+    @Test("移除下载：只删客户端缓存，移除后不再算已下载；本机模式不提供这一项")
+    func removeDownloadDeletesCacheOnly() throws {
+        let files = RemoteFiles.shared
+        let path = "/attachments/doc-\(UUID().uuidString.prefix(8)).pdf"
+        files.reset(client: nil)
+        #expect(!files.canRemoveDownload(path))
+
+        let client = EngineClient(endpoint: .webSocket(host: "remove-\(UUID().uuidString.prefix(8))", port: 7788), serverURL: nil, kind: .mobile)
+        files.reset(client: client)
+        let root = files.cacheRoot
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = root.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: local)
+        files.checkDownloaded(path)
+        #expect(files.canRemoveDownload(path))
+
+        files.removeDownload(path)
+        #expect(!files.isDownloaded(path))
+        #expect(!FileManager.default.fileExists(atPath: local.path))
+        #expect(files.cached(path) == nil)
+        #expect(!files.canRemoveDownload(path))
+        files.reset(client: nil)
+    }
 }
