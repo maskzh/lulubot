@@ -44,6 +44,8 @@ private final class ChatShellController: NSSplitViewController {
     private let composerWidth: ComposerWidth
     /// 「回到底部」按钮：摆在输入框上方，不随内容滚动
     private let jumpButtonHost = JumpButtonHostingView(rootView: AnyView(EmptyView()))
+    /// 轻提示：挂在顶栏下方居中，不接收点击
+    private let toastHost: PassthroughHostingView<ChatToastPane>
     private let dropRing = DropRingView()
     private var onboarding: NSHostingView<AnyView>?
 
@@ -56,7 +58,10 @@ private final class ChatShellController: NSSplitViewController {
         let composerWidth = ComposerWidth()
         self.composerWidth = composerWidth
         composer = NSHostingView(rootView: ChatComposerPane(state: state, context: context, actions: actions, width: composerWidth))
+        toastHost = PassthroughHostingView(rootView: ChatToastPane(state: state, context: context))
         super.init(nibName: nil, bundle: nil)
+        toastHost.sizingOptions = []
+        toastHost.safeAreaRegions = []
         topBar.sizingOptions = []
         // 顶栏自己按 DS 边距摆放，不再让出标题栏与窗口圆角的安全区
         topBar.safeAreaRegions = []
@@ -101,11 +106,13 @@ private final class ChatShellController: NSSplitViewController {
         view.addSubview(topBar)
         view.addSubview(composer)
         view.addSubview(jumpButtonHost)
+        view.addSubview(toastHost)
         view.addSubview(dropRing)
         // 顶栏、输入框与拖放描边用约束贴住对话区，跟随分栏布局变化
         topBar.translatesAutoresizingMaskIntoConstraints = false
         composer.translatesAutoresizingMaskIntoConstraints = false
         jumpButtonHost.translatesAutoresizingMaskIntoConstraints = false
+        toastHost.translatesAutoresizingMaskIntoConstraints = false
         dropRing.translatesAutoresizingMaskIntoConstraints = false
         let inset = DS.Spacing.xxs
         NSLayoutConstraint.activate([
@@ -119,6 +126,11 @@ private final class ChatShellController: NSSplitViewController {
             // 回到底部按钮贴在输入框上方居中（与原先对话区底部浮层位置一致）
             jumpButtonHost.centerXAnchor.constraint(equalTo: deck.view.centerXAnchor),
             jumpButtonHost.bottomAnchor.constraint(equalTo: composer.topAnchor),
+            // 轻提示区横跨对话区、紧贴顶栏下方，提示在其中顶部居中
+            toastHost.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor),
+            toastHost.trailingAnchor.constraint(equalTo: deck.view.trailingAnchor),
+            toastHost.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            toastHost.heightAnchor.constraint(equalToConstant: ChatToastPane.height),
             dropRing.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor, constant: inset),
             dropRing.trailingAnchor.constraint(equalTo: deck.view.trailingAnchor, constant: -inset),
             dropRing.topAnchor.constraint(equalTo: deck.view.topAnchor, constant: inset),
@@ -363,6 +375,33 @@ private final class TranscriptDeckController: NSViewController {
 }
 
 /// 回到底部按钮的宿主：按钮隐藏时不拦截点击（宿主视图对空白处也会返回自己）
+/// 不接收任何点击的托管视图：盖在对话区上方时点击与滚动都落到下面的表格
+final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_: NSPoint) -> NSView? { nil }
+}
+
+/// 聊天页顶部的轻提示（与 iOS 同款 `ToastCapsule`，从顶部滑入）：只显示全局提示与本会话的提示
+struct ChatToastPane: View {
+    /// 轻提示区高度：容纳两行提示，超出部分不裁切
+    static let height: CGFloat = DS.Control.capsuleHeight * 2
+
+    let state: AppState
+    let context: ChatWindowContext
+
+    var body: some View {
+        let toast = state.session.toast(visibleIn: context.target?.id)
+        VStack {
+            if let toast {
+                ToastCapsule(toast)
+                    .padding(.horizontal, DS.Spacing.xxl)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(DS.Motion.standard, value: toast)
+    }
+}
+
 final class JumpButtonHostingView: NSHostingView<AnyView> {
     var isActive: () -> Bool = { false }
     override func hitTest(_ point: NSPoint) -> NSView? {
