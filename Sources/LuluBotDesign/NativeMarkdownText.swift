@@ -16,52 +16,69 @@ public struct NativeMarkdownText: View {
     }
 
     public var body: some View {
-        NativeMarkdownRepresentable(configuration: configuration, fillsWidth: fillsWidth) { openURL($0) }
+        NativeTranscriptTextRepresentable<TranscriptMarkdownView>(configuration: configuration, fillsWidth: fillsWidth) { view in
+            view.configure(configuration)
+            view.onOpenURL = { openURL($0) }
+        }
     }
 }
+
+/// 可嵌进 SwiftUI 的对话原生文本视图：尺寸只由配置与宽度决定，能在显示前静态算出
+@MainActor
+protocol NativeTranscriptTextView: TranscriptPlatformView {
+    associatedtype Configuration: Equatable
+    init()
+    static func size(for configuration: Configuration, width: CGFloat) -> CGSize
+}
+
+extension TranscriptMarkdownView: NativeTranscriptTextView {}
 
 /// 未给出建议宽度（求理想尺寸）时按这个宽度排版
 private let idealLayoutWidth: CGFloat = DS.Layout.cardMaxWidth
 
 @MainActor
-private func fittingSize(_ configuration: TranscriptMarkdownView.Configuration, fillsWidth: Bool, proposal: ProposedViewSize) -> CGSize {
+private func fittingSize<View: NativeTranscriptTextView>(
+    _ type: View.Type,
+    _ configuration: View.Configuration,
+    fillsWidth: Bool,
+    proposal: ProposedViewSize
+) -> CGSize {
     let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? idealLayoutWidth
-    let size = TranscriptMarkdownView.size(for: configuration, width: width)
+    let size = View.size(for: configuration, width: width)
     return fillsWidth ? CGSize(width: width, height: size.height) : size
 }
 
+/// 回复正文与用户气泡正文共用的 SwiftUI 桥接：`update` 里把配置与回调交给原生视图
 #if canImport(UIKit)
-private struct NativeMarkdownRepresentable: UIViewRepresentable {
-    let configuration: TranscriptMarkdownView.Configuration
+struct NativeTranscriptTextRepresentable<View: NativeTranscriptTextView>: UIViewRepresentable {
+    let configuration: View.Configuration
     let fillsWidth: Bool
-    let onOpenURL: (URL) -> Void
+    let update: (View) -> Void
 
-    func makeUIView(context _: Context) -> TranscriptMarkdownView { TranscriptMarkdownView() }
+    func makeUIView(context _: Context) -> View { View() }
 
-    func updateUIView(_ view: TranscriptMarkdownView, context _: Context) {
-        view.configure(configuration)
-        view.onOpenURL = onOpenURL
+    func updateUIView(_ view: View, context _: Context) {
+        update(view)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView _: TranscriptMarkdownView, context _: Context) -> CGSize? {
-        fittingSize(configuration, fillsWidth: fillsWidth, proposal: proposal)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView _: View, context _: Context) -> CGSize? {
+        fittingSize(View.self, configuration, fillsWidth: fillsWidth, proposal: proposal)
     }
 }
 #elseif canImport(AppKit)
-private struct NativeMarkdownRepresentable: NSViewRepresentable {
-    let configuration: TranscriptMarkdownView.Configuration
+struct NativeTranscriptTextRepresentable<View: NativeTranscriptTextView>: NSViewRepresentable {
+    let configuration: View.Configuration
     let fillsWidth: Bool
-    let onOpenURL: (URL) -> Void
+    let update: (View) -> Void
 
-    func makeNSView(context _: Context) -> TranscriptMarkdownView { TranscriptMarkdownView() }
+    func makeNSView(context _: Context) -> View { View() }
 
-    func updateNSView(_ view: TranscriptMarkdownView, context _: Context) {
-        view.configure(configuration)
-        view.onOpenURL = onOpenURL
+    func updateNSView(_ view: View, context _: Context) {
+        update(view)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView _: TranscriptMarkdownView, context _: Context) -> CGSize? {
-        fittingSize(configuration, fillsWidth: fillsWidth, proposal: proposal)
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView _: View, context _: Context) -> CGSize? {
+        fittingSize(View.self, configuration, fillsWidth: fillsWidth, proposal: proposal)
     }
 }
 #endif

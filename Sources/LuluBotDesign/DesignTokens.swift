@@ -351,19 +351,11 @@ public enum DS {
         public static let disclosureMinHeight: CGFloat = pt(28)
         /// 折叠行右侧箭头图标的固定正方形边长（旋转 90° 时占位与重心保持恒定）
         public static let disclosureChevronSize: CGFloat = pt(12)
-        /// 已发送用户气泡内联微胶囊最小点击热区高度（Mac 26pt，iOS 32pt，通过透明外扩保证点击不缩水）
-        public static let inlinePillMinHeight: CGFloat = pt(26)
-        /// 已发送用户气泡内联微胶囊可见外观最小高度（Mac 20pt，iOS 25pt，与输入框胶囊紧凑对齐）
-        public static let inlinePillVisualHeight: CGFloat = pt(20)
-        /// 已发送用户气泡内联微胶囊水平内边距（与输入框胶囊 7pt 对齐）
-        public static let inlinePillHorizontalPadding: CGFloat = pt(7)
-        /// 已发送用户气泡内联微胶囊垂直内边距
-        public static let inlinePillVerticalPadding: CGFloat = Spacing.xxs
         /// 内联微胶囊标题字号（Mac 11pt，iOS 14pt，输入框与已发送气泡共用）
         public static let inlinePillFontSize: CGFloat = FontSize.xs
         /// 内联微胶囊图标字号（Mac 9.5pt，iOS 12pt，输入框与已发送气泡共用）
         public static let inlinePillIconSize: CGFloat = pt(9.5)
-        /// 已发送用户气泡内联微胶囊最大宽度
+        /// 划词浮条里标签的最大宽度（气泡胶囊已改用共用度量，此值只剩浮条在用）
         public static let inlinePillMaxWidth: CGFloat = pt(216)
         /// 输入框最大高度（Mac 约 7 行 148pt，iOS 按倍率换算约 6 行后开启滚动）
         public static let composerMaxHeight: CGFloat = pt(148)

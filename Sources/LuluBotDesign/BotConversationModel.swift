@@ -455,33 +455,12 @@ public final class BotConversationModel {
         }
     }
 
-    /// 提取用户气泡实际会渲染的纯文本片段，与 SentMessageContentView 的拆行规则严格一致
+    /// 提取用户气泡实际会渲染的文本段（与 `TranscriptInlineTextView` 的分段口径一致，按段查链接标注）
     private static func extractUserTextFragments(prompt: String, segments: [MessageSegment]?) -> [String] {
-        let effective: [MessageSegment]
         if let segments, segments.hasContent {
-            effective = segments
-        } else if !prompt.isEmpty {
-            effective = [.text(prompt)]
-        } else {
-            return []
+            return TranscriptInlineTextView.Configuration.textFragments(segments)
         }
-
-        if effective.inlineTokens.isEmpty {
-            let plain = effective.plainText
-            return plain.isEmpty ? [] : [plain]
-        }
-
-        var fragments: [String] = []
-        for segment in effective {
-            guard case .text(let s) = segment else { continue }
-            for part in s.split(separator: "\n", omittingEmptySubsequences: false) {
-                let trimmed = String(part).trimmingCharacters(in: .whitespaces)
-                if !trimmed.isEmpty {
-                    fragments.append(trimmed)
-                }
-            }
-        }
-        return fragments
+        return prompt.isEmpty ? [] : [prompt]
     }
 
     /// 从内存缓存拆分已命中与待后台预编译的用户文本片段

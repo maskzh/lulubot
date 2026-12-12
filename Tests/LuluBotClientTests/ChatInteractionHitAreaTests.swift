@@ -58,8 +58,8 @@ struct ChatInteractionHitAreaTests {
         #expect(size.height >= DS.Control.disclosureMinHeight, "原消息引用按钮高度过矮会导致点空，实际高度=\(size.height)")
     }
 
-    @Test("用户消息气泡内联微胶囊：视觉与点击高度饱满且不压扁")
-    func sentInlinePillMeetsComfortableHeight() {
+    @Test("用户消息气泡内联胶囊：用共用度量的可见高度，整只胶囊留在气泡内不被裁")
+    func sentInlinePillUsesSharedMetrics() {
         let token = InlineToken(kind: .selection, title: "选中的文本片段", symbol: "text.quote", detail: "完整原文内容")
         let view = UserMessageView(
             prompt: "@选中的文本片段",
@@ -67,18 +67,15 @@ struct ChatInteractionHitAreaTests {
             date: Date(timeIntervalSince1970: 1_700_000_000)
         )
         let size = measureFittingSize(view)
-        // 气泡总高 = 上下内边距 (DS.Bubble.verticalPadding * 2) + 胶囊最小高度
-        let expectedMinBubbleHeight = DS.Bubble.verticalPadding * 2 + DS.Control.inlinePillMinHeight
-        #expect(size.height >= expectedMinBubbleHeight, "含单个内联胶囊的用户气泡过扁（胶囊高度不足），实际气泡高度=\(size.height)")
+        let body = NSFont.systemFont(ofSize: ChatFontSize.medium.bodyPointSize)
+        let pill = InlinePillRenderer.metrics(token: token, bodyFont: body, pillFont: InlinePillRenderer.pillFont(forBody: body))
+        let expectedMinBubbleHeight = DS.Bubble.verticalPadding * 2 + pill.size.height
+        #expect(size.height >= expectedMinBubbleHeight, "含单个内联胶囊的用户气泡应容下整只胶囊，实际气泡高度=\(size.height)")
     }
 
     @Test("输入区草稿标签与热区设计令牌满足最小舒适点击尺寸")
     func hitAreaDesignTokensMeetThresholds() {
         #expect(DS.Control.disclosureMinHeight >= 28)
-        #expect(DS.Control.inlinePillMinHeight >= 26)
-        #expect(DS.Control.inlinePillVisualHeight >= DS.Control.composerInlinePillMinHeight)
-        #expect(DS.Control.inlinePillVisualHeight <= DS.Control.inlinePillMinHeight)
-        #expect(DS.Control.inlinePillHorizontalPadding == DS.Control.composerInlinePillHorizontalPadding)
         #expect(DS.Control.inlinePillFontSize == DS.FontSize.xs)
         #expect(DS.Control.composerInlinePillMinHeight >= 18)
     }

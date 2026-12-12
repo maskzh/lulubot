@@ -190,7 +190,9 @@ let package = Package(
                 "LuluBotKit",
                 "LuluBotCore",
                 "LuluBotDesign",
-                .target(name: "LuluBotMenuBarKit", condition: .when(platforms: [.macOS]))
+                .target(name: "LuluBotMenuBarKit", condition: .when(platforms: [.macOS])),
+                // 气泡原生排版测试直接读 Litext 的行信息
+                .product(name: "Litext", package: "Litext")
             ],
             path: "Tests/LuluBotClientTests"
         ),

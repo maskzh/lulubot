@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 统一自动换行的流式布局（媒体卡片组与气泡内联微胶囊混排共用；超宽子视图自动按容器宽折行不溢出）
+/// 统一自动换行的流式布局（媒体卡片组共用；超宽子视图自动按容器宽折行不溢出）
 public struct FlowLayout: Layout {
     var alignment: HorizontalAlignment = .leading
     var horizontalSpacing: CGFloat = 6
@@ -10,12 +10,6 @@ public struct FlowLayout: Layout {
         self.alignment = alignment
         self.horizontalSpacing = spacing
         self.verticalSpacing = spacing
-    }
-
-    public init(alignment: HorizontalAlignment = .leading, horizontalSpacing: CGFloat, verticalSpacing: CGFloat) {
-        self.alignment = alignment
-        self.horizontalSpacing = horizontalSpacing
-        self.verticalSpacing = verticalSpacing
     }
 
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
