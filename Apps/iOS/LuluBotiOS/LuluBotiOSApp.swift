@@ -17,9 +17,8 @@ struct LuluBotiOSApp: App {
             RootView(state: state)
                 .modifier(OneStepSmallerType())
                 .onOpenURL { url in
-                    if let conversationId = PendingShareConfig.conversationId(from: url) {
-                        NavigationRequest.shared.conversationId = conversationId
-                        state.flushPendingShares()
+                    if PendingShareConfig.isShare(url) {
+                        state.applyPendingShares()
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
@@ -110,12 +109,12 @@ struct RootView: View {
             }
         }
         .animation(DS.Motion.standard, value: state.session?.toast(visibleIn: state.visibleConversationId))
-        // 连上 server 且快照就绪后自动发出分享扩展排队的待发送消息
+        // 连上 server 且快照就绪后把分享扩展排队的内容放进草稿
         .onChange(of: state.session?.remoteConnected, initial: true) { _, connected in
-            if connected == true { state.flushPendingShares() }
+            if connected == true { state.applyPendingShares() }
         }
         .onChange(of: state.mirror?.hasLoadedSnapshot, initial: true) { _, loaded in
-            if loaded == true { state.flushPendingShares() }
+            if loaded == true { state.applyPendingShares() }
         }
     }
 }

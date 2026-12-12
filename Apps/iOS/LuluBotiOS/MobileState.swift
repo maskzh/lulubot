@@ -16,8 +16,6 @@ final class MobileState {
     let tailnet = BuiltInTailnet()
     /// 各会话的对话模型（与 Mac 共用，换 server 重连时保留）
     @ObservationIgnored private(set) var conversationModels: ConversationModels?
-    /// 正在消费分享扩展排队的待发送消息（防止并发重复发送）
-    @ObservationIgnored private var isFlushingShares = false
     /// 前后台重连决策状态机
     @ObservationIgnored private var foregroundResume = ForegroundResumeCoordinator()
     /// 场景是否处于前台活跃状态（仅前台活跃且授权通知时同步桌面角标）
@@ -25,8 +23,14 @@ final class MobileState {
     /// 上一次已同步到系统的 App 图标角标数（避免重复写系统通知中心）
     @ObservationIgnored private var lastSyncedBadgeCount: Int?
 
-    /// 导航栈里最上层的聊天页所属会话（含其上推入的会话详情页），用于只显示该会话的提示
-    var visibleConversationId: String?
+    /// 导航栈里最上层的聊天页所属会话（含其上推入的会话详情页），用于只显示该会话的提示；
+    /// 同时记下最近打开的会话，分享内容优先落到这里
+    var visibleConversationId: String? {
+        didSet {
+            guard let visibleConversationId, visibleConversationId != oldValue else { return }
+            SharedStore.lastConversationId = visibleConversationId
+        }
+    }
 
     var mirror: EngineMirror? { session?.mirror }
 
@@ -106,7 +110,7 @@ final class MobileState {
             }
         }
         session.onConnected = { [weak self] in
-            self?.flushPendingShares()
+            self?.applyPendingShares()
         }
         session.start()
         conversationModels = models
@@ -149,7 +153,7 @@ final class MobileState {
         if shouldResume {
             performForegroundResume()
         } else {
-            flushPendingShares()
+            applyPendingShares()
         }
         syncAppBadgeIfAuthorized()
     }
@@ -187,46 +191,60 @@ final class MobileState {
         }
     }
 
-    /// 消费分享扩展排队的待发送消息：必须确认连接真正就绪且快照已加载才取出队列，避免 pause 状态分裂提前清空钥匙串
-    func flushPendingShares() {
-        guard !isFlushingShares,
-              let session,
+    /// 消费分享扩展排队的内容：连接就绪且快照加载后，文字与链接、附件放进目标会话草稿并跳过去（不自动发送）
+    func applyPendingShares() {
+        guard let session,
               session.isConnectionReady,
               session.mirror.hasLoadedSnapshot else { return }
         let items = SharedStore.drainPendingShares()
         guard !items.isEmpty else { return }
-        isFlushingShares = true
-        Task {
-            defer { isFlushingShares = false }
-            for (index, item) in items.enumerated() {
-                guard let target = session.mirror.target(for: item.conversationId) else { continue }
-                if !item.text.isEmpty {
-                    session.drafts.appendPlainText(item.text, for: target.id)
-                }
-                for attachment in item.attachments {
-                    if let url = Self.stagePendingAttachment(attachment) {
-                        let kind = ContextAttachment.Kind(rawValue: attachment.kindRawValue) ?? .file
-                        session.drafts.addAttachment(
-                            ContextAttachment(kind: kind, displayName: attachment.displayName, pathOrURL: url.path, isTemporary: true),
-                            for: target.id
-                        )
-                    }
-                }
-                ConversationShortcuts.donate(target, mirror: session.mirror)
-                let sent = await session.submitDraft(to: target)
-                if !sent && !session.isConnectionReady {
-                    // 瞬时断连时当前条保留在草稿中供用户重发，尚未尝试的后续分享重新入队等待重连后自动消费
-                    for remaining in items.dropFirst(index + 1) {
-                        SharedStore.enqueuePendingShare(remaining)
-                    }
-                    break
+        var lastTarget: ChatTarget?
+        var unresolved: [PendingShare] = []
+        for item in items {
+            guard let target = Self.shareTarget(preferredId: item.conversationId, in: session.mirror) else {
+                unresolved.append(item)
+                continue
+            }
+            if !item.text.isEmpty {
+                session.drafts.appendPlainText(item.text, for: target.id)
+            }
+            for attachment in item.attachments {
+                if let content = Self.draftAttachment(for: attachment) {
+                    session.drafts.addAttachment(content, for: target.id)
                 }
             }
-            // 发送期间若又有新分享入队且连接仍健康，顺带继续消费
-            if session.isConnectionReady && !SharedStore.pendingShares().isEmpty {
-                flushPendingShares()
-            }
+            lastTarget = target
         }
+        // 暂时没有可落到的会话（如刚清空 Bot）时留回队列，等有会话后再放
+        for item in unresolved {
+            SharedStore.enqueuePendingShare(item)
+        }
+        if let lastTarget {
+            NavigationRequest.shared.conversationId = lastTarget.id
+        }
+    }
+
+    /// 分享内容的目标会话：优先分享面板里点选的会话，其次最近打开的会话，最后第一个 Bot
+    private static func shareTarget(preferredId: String?, in mirror: EngineMirror) -> ChatTarget? {
+        if let preferredId, let target = mirror.target(for: preferredId) { return target }
+        let candidates = mirror.railIds.compactMap(mirror.target(for:)).map {
+            ShareTargetCandidate(id: $0.id, isGroup: $0.group != nil)
+        }
+        guard let id = ShareTargetResolver.resolve(lastOpenedId: SharedStore.lastConversationId, candidates: candidates) else {
+            return nil
+        }
+        return mirror.target(for: id)
+    }
+
+    /// 把分享交接项组装成草稿附件：链接直接用网址，其余落盘到临时目录
+    private static func draftAttachment(for attachment: PendingShareAttachment) -> ContextAttachment? {
+        let kind = ContextAttachment.Kind(rawValue: attachment.kindRawValue) ?? .file
+        if kind == .url {
+            guard let url = String(data: attachment.data, encoding: .utf8), !url.isEmpty else { return nil }
+            return ContextAttachment(kind: .url, displayName: attachment.displayName, pathOrURL: url)
+        }
+        guard let file = stagePendingAttachment(attachment) else { return nil }
+        return ContextAttachment(kind: kind, displayName: attachment.displayName, pathOrURL: file.path, isTemporary: true)
     }
 
     /// 把分享扩展写入钥匙串的附件落盘到本机临时目录供 `sendDraft` 上传

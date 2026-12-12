@@ -1,7 +1,8 @@
 import Foundation
 import Security
 
-/// 分享扩展与主 App 交接的待发送附件（经共享钥匙串传递，兼容个人开发者账号）
+/// 分享扩展与主 App 交接的附件（经共享钥匙串传递，兼容个人开发者账号）；
+/// 链接用 `.url` 类型、data 里存网址字符串，其余类型 data 是文件内容
 struct PendingShareAttachment: Codable, Equatable, Sendable {
     /// 对应 `ContextAttachment.Kind.rawValue`（不依赖 LuluBotCore，方便 Widget 扩展共用本文件）
     let kindRawValue: String
@@ -9,37 +10,35 @@ struct PendingShareAttachment: Codable, Equatable, Sendable {
     let data: Data
 }
 
-/// 分享扩展排队的待发送消息：由主 App 拉起并连上 server 后统一经 `sendDraft` 发出
+/// 分享扩展排队的分享内容：由主 App 取出后放进目标会话的输入框（不自动发送）
 struct PendingShare: Codable, Identifiable, Equatable, Sendable {
     let id: String
-    let conversationId: String
+    /// 分享面板顶部点选的 Bot 会话 ID；普通入口分享时为空，由主 App 回退到最近打开的会话
+    let conversationId: String?
     let text: String
     let attachments: [PendingShareAttachment]
 }
 
 /// 分享交接的体积限制与 URL 约定
 enum PendingShareConfig {
-    /// 拉起主 App 立即发送分享内容的 URL Scheme
+    /// 拉起主 App 处理分享内容的 URL Scheme
     static let urlScheme = "lulubot"
     /// 拉起主 App 处理分享的 URL host
     static let shareHost = "share"
     /// 单附件写入共享钥匙串的最大字节数（2 MB，兼顾截图与钥匙串上限）
     static let maxAttachmentBytes = 2 * 1024 * 1024
 
-    /// 构造拉起主 App 并跳到目标会话的深链
-    static func openURL(for conversationId: String) -> URL? {
+    /// 拉起主 App 处理分享的深链（内容已在共享队列里，落到哪个会话由主 App 结合分享意图与最近会话决定）
+    static var shareURL: URL? {
         var components = URLComponents()
         components.scheme = urlScheme
         components.host = shareHost
-        components.path = "/\(conversationId)"
         return components.url
     }
 
-    /// 从拉起 URL 解析目标会话 ID
-    static func conversationId(from url: URL) -> String? {
-        guard url.scheme == urlScheme, url.host == shareHost else { return nil }
-        let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return id.isEmpty ? nil : id
+    /// 是否为拉起主 App 处理分享的深链
+    static func isShare(_ url: URL) -> Bool {
+        url.scheme == urlScheme && url.host == shareHost
     }
 }
 
@@ -63,6 +62,8 @@ enum SharedStore {
     private static let conversationsAccount = "conversations"
     /// 分享扩展待发送队列的条目名
     private static let pendingSharesAccount = "pendingShares"
+    /// 最近打开的会话的条目名（分享内容默认落到这里）
+    private static let lastConversationAccount = "lastConversationId"
 
     static var serverAddress: String {
         get {
@@ -83,7 +84,19 @@ enum SharedStore {
         write(data, to: conversationsAccount)
     }
 
-    /// 追加一条待主 App 发送的分享消息；返回是否成功写入钥匙串
+    /// 最近打开的会话 ID：主 App 进入聊天页时写入，分享内容优先落到这个会话
+    static var lastConversationId: String? {
+        get { read(lastConversationAccount).flatMap { String(data: $0, encoding: .utf8) } }
+        set {
+            guard let newValue, !newValue.isEmpty else {
+                SecItemDelete(query(lastConversationAccount) as CFDictionary)
+                return
+            }
+            write(Data(newValue.utf8), to: lastConversationAccount)
+        }
+    }
+
+    /// 追加一条待主 App 落进草稿的分享内容；返回是否成功写入钥匙串
     @discardableResult
     static func enqueuePendingShare(_ item: PendingShare) -> Bool {
         var items = pendingShares()
