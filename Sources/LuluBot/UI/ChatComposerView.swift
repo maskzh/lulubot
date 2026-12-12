@@ -21,7 +21,7 @@ struct ChatComposerView: View {
     /// 文本区单行最小高度（与外层 36pt 胶囊动态配平上下内边距，确保中英文与发送按钮严格居中）
     private static let textMinHeight: CGFloat = 18
 
-    /// 状态提示与输入框之间的间距
+    /// 读取中状态与输入框之间的间距
     private static let bannerSpacing: CGFloat = 10
 
     /// 输入行底部一行输入框高度的条带（多行输入时浮层仍贴着最后一行上方，与原先位置一致）
@@ -82,35 +82,21 @@ struct ChatComposerView: View {
             }
             // 往上弹的浮层都画在附着于窗口的子窗口里（输入区是底部附属视图，浮层要伸出它的边界）；锚点是输入行底部一行输入框的高度
             .anchoredPanel(
-                isPresented: state.statusBanner != nil || state.isCapturingContext || state.isCapturingScreenshot,
+                isPresented: state.isCapturingContext || state.isCapturingScreenshot,
                 placement: .aboveCenter,
                 spacing: Self.bannerSpacing,
                 anchorRect: { Self.bottomLine(in: $0, leading: 0) }
             ) {
-                if let banner = state.statusBanner {
-                    Button {
-                        state.statusBanner = nil
-                    } label: {
-                        Label(banner, systemImage: "info.circle.fill")
-                            .font(.callout)
-                            .foregroundStyle(.primary)
-                            .symbolRenderingMode(.hierarchical)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .glassEffect(.regular, in: .capsule)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text(state.isCapturingScreenshot ? L("正在框选截图…", "Capturing screenshot…") : L("正在读取选中内容…", "Reading selection…"))
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .glassEffect(.regular, in: .capsule)
+                // 轻提示挂在聊天页顶部（见 ChatToastPane），这里只显示读取中的状态
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(state.isCapturingScreenshot ? L("正在框选截图…", "Capturing screenshot…") : L("正在读取选中内容…", "Reading selection…"))
                 }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .glassEffect(.regular, in: .capsule)
             }
             .anchoredPanel(isPresented: isAddMenuPresented, placement: .aboveLeading, anchorRect: { Self.bottomLine(in: $0, leading: 0) }) {
                 AddContextMenuPopover(

@@ -119,8 +119,9 @@ public enum EngineEvent: Codable, Sendable {
     case botUsages([String: BotUsage])
     case notify(BotNotificationKind, botId: String, conversationId: String?)
     case clearNotifications(botId: String)
-    /// 轻量提示（操作失败、已触发等）
-    case toast(String)
+    /// 轻量提示（操作失败、已触发等）；conversationId 为所属会话（Bot 或群 id），客户端只在打开的正是该会话时显示，nil 为全局提示。
+    /// 新增字段可缺省：旧 server 发来的没有它，旧客户端忽略它，不升协议版本
+    case toast(String, conversationId: String? = nil)
 }
 
 /// 任务列表的增量：改动的任务原位替换，新任务按 server 顺序插在最前（server 新的在前），删掉的按 id 移除

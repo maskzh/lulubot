@@ -100,13 +100,27 @@ struct BotEngineTests {
         let (engine, root) = try makeEngine()
         defer { try? FileManager.default.removeItem(at: root) }
         var toasts: [String] = []
-        engine.onEvent = { if case .toast(let message) = $0 { toasts.append(message) } }
+        engine.onEvent = { if case .toast(let message, _) = $0 { toasts.append(message) } }
         let schedule = BotSchedule(id: "s1", botId: "missing", name: "日报", kind: .cron(expression: "0 9 * * *"), prompt: "写日报")
 
         engine.runScheduleNow(schedule)
 
         #expect(toasts.count == 1)
         #expect(engine.schedules.isEmpty)
+    }
+
+    @Test("开启新话题的提示带所属会话，只在该 Bot 的对话里显示")
+    func resetContextToastIsScopedToBot() throws {
+        let (engine, root) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bot = try engine.dispatcher.createBot(name: "A", summary: nil, agentId: "codex", instructions: nil)
+        engine.reloadFromStore()
+        var scopes: [String?] = []
+        engine.onEvent = { if case .toast(_, let conversationId) = $0 { scopes.append(conversationId) } }
+
+        engine.resetBotContext(bot)
+
+        #expect(scopes == [bot.id])
     }
 
     @Test("独立后台定时会话执行中时跳过同任务重叠触发，避免每分钟堆积锁死执行中")

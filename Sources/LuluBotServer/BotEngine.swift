@@ -102,6 +102,10 @@ public final class BotEngine {
     var scheduleDeliveryGenerations: [String: UInt64] = [:]
     /// 正在后台停止 `-sched` 独立定时会话的 Bot ID 集合（防止状态刷新时重复触发停止）
     var stoppingScheduleSessionBotIds: Set<String> = []
+    /// 正在后台回收空闲主会话的 Bot ID 集合（防止重复回收）
+    var reclaimingBotIds: Set<String> = []
+    /// 上次检查空闲回收的时间
+    var lastIdleReclaimCheckAt: Date?
     /// 各 Bot 当前会话已下发定时任务的签名缓存（按 botId + sessionMode 隔离）
     var schedulePromptTracker = SchedulePromptTracker()
     /// 定时任务投递失败提醒去重与状态追踪
@@ -181,8 +185,9 @@ public final class BotEngine {
         emit(.notify(kind, botId: bot.id, conversationId: conversationId))
     }
 
-    func toast(_ message: String) {
-        emit(.toast(message))
+    /// - conversationId：提示所属会话（Bot 或群 id），nil 为与会话无关的全局提示
+    func toast(_ message: String, conversationId: String? = nil) {
+        emit(.toast(message, conversationId: conversationId))
     }
 
     // MARK: - 持久化同步
@@ -326,7 +331,6 @@ public final class BotEngine {
         updated.hasConversation = false
         try? store.upsertBot(updated)
         // 新话题只针对单聊主会话；换 Agent 后群会话与定时任务独立后台会话也一并停掉并作废
-        try? store.removeAgentSessions { $0 == updated.herdrSessionName }
         if newAgent != nil {
             stopGroupSessions(of: updated) { _ in true }
             stopScheduleSession(of: updated)
@@ -359,14 +363,17 @@ public final class BotEngine {
             toast(L(
                 "已将「\(updated.name)」切换为 \(newAgent.name) 并开启新话题",
                 "Switched \"\(updated.name)\" to \(newAgent.name) with a new topic"
-            ))
+            ), conversationId: updated.id)
         } else {
-            toast(L("已为「\(updated.name)」开启新话题", "Started a new topic with \"\(updated.name)\""))
+            toast(L("已为「\(updated.name)」开启新话题", "Started a new topic with \"\(updated.name)\""), conversationId: updated.id)
         }
 
         let runtime = runtime
+        let store = store
         Task.detached { [weak self] in
             runtime.stop(bot: updated)
+            // 停掉之后再忘掉会话 id：旧 Agent 退出过程中的钩子可能把旧 id 写回
+            try? store.removeAgentSessions { $0 == updated.herdrSessionName }
             await self?.refreshBotStates(terminalName: updated.herdrSessionName)
         }
     }

@@ -35,6 +35,23 @@ struct GroupSessionTests {
         #expect(!ExternalAgent.agy.launchCommand(for: bot, helpers: helpers, conversationId: "conv-1").contains("conv-1"))
     }
 
+    @Test("Claude Code 在终端里 /clear 后会话 id 改变：恢复时按记下的 id，而不是 Bot 的初始会话 id")
+    func claudeResumesClearedConversation() {
+        let helpers = LuluBotHelpers(mcpPath: "/x/lulubot-mcp", memoryPath: nil)
+        var bot = Bot(name: "Alice", agentId: ExternalAgent.claudeCode.id, workspacePath: "/tmp/alice")
+        bot.hasConversation = true
+        let resumed = ExternalAgent.claudeCode.launchCommand(for: bot, helpers: helpers, conversationId: "cleared-id")
+        #expect(resumed.contains("cleared-id"))
+        #expect(!resumed.contains(bot.effectiveSessionId))
+        // 没记下会话 id 时仍按 Bot 的会话 id 恢复
+        let fallback = ExternalAgent.claudeCode.launchCommand(for: bot, helpers: helpers)
+        #expect(fallback.contains(bot.effectiveSessionId) && fallback.contains("--resume"))
+        // 全新启动不受记录影响
+        bot.hasConversation = false
+        let fresh = ExternalAgent.claudeCode.launchCommand(for: bot, helpers: helpers, conversationId: "cleared-id")
+        #expect(!fresh.contains("cleared-id") && fresh.contains("--session-id"))
+    }
+
     @Test("记录、读取、按条件清除终端的 Agent 会话 id")
     func agentSessionStore() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lulubot-session-\(UUID().uuidString)")

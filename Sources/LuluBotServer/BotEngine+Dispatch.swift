@@ -49,7 +49,7 @@ extension BotEngine {
             markConversationReadToLatest(surface.botId)
             emit(.clearNotifications(botId: surface.botId))
         } catch {
-            toast(L("提交失败：\(error.localizedDescription)", "Submit failed: \(error.localizedDescription)"))
+            toast(L("提交失败：\(error.localizedDescription)", "Submit failed: \(error.localizedDescription)"), conversationId: surface.botId)
             return
         }
 
@@ -117,7 +117,7 @@ extension BotEngine {
             reloadTasksFromStore()
             deliver(task: task, to: bot)
         } catch {
-            toast(L("卡片回调投递失败：\(error.localizedDescription)", "Card callback failed: \(error.localizedDescription)"))
+            toast(L("卡片回调投递失败：\(error.localizedDescription)", "Card callback failed: \(error.localizedDescription)"), conversationId: bot.id)
         }
     }
 
@@ -334,7 +334,7 @@ extension BotEngine {
             )
             deliver(task: forwarded, to: requester)
         } catch {
-            toast(L("转交「\(task.botName)」的回复失败：\(error.localizedDescription)", "Failed to forward reply from \"\(task.botName)\": \(error.localizedDescription)"))
+            toast(L("转交「\(task.botName)」的回复失败：\(error.localizedDescription)", "Failed to forward reply from \"\(task.botName)\": \(error.localizedDescription)"), conversationId: requester.id)
         }
     }
 

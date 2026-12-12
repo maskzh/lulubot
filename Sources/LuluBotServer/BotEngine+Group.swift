@@ -95,7 +95,7 @@ extension BotEngine {
                 }
             }
         } catch {
-            toast(L("群聊投递失败：\(error.localizedDescription)", "Group delivery failed: \(error.localizedDescription)"))
+            toast(L("群聊投递失败：\(error.localizedDescription)", "Group delivery failed: \(error.localizedDescription)"), conversationId: groupId)
         }
     }
 

@@ -25,6 +25,9 @@ final class MobileState {
     /// 上一次已同步到系统的 App 图标角标数（避免重复写系统通知中心）
     @ObservationIgnored private var lastSyncedBadgeCount: Int?
 
+    /// 导航栈里最上层的聊天页所属会话（含其上推入的会话详情页），用于只显示该会话的提示
+    var visibleConversationId: String?
+
     var mirror: EngineMirror? { session?.mirror }
 
     /// 底层连接是否已健康就绪（同时满足 remoteConnected == true 且 client.isReady == true）
