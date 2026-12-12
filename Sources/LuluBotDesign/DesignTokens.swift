@@ -557,28 +557,6 @@ public enum DS {
 
 #if canImport(AppKit)
 public extension DS.SemanticColor {
-    /// macOS 输入框内联微胶囊的动态色板（自动跟随 `NSAppearance` 浅/深色外观）
-    struct NSPillPalette {
-        public let text: NSColor
-        public let icon: NSColor
-        public let background: NSColor
-        public let border: NSColor
-    }
-
-    nonisolated static func nsPalette(for kind: InlineToken.Kind) -> NSPillPalette {
-        let s = spec(for: kind)
-        return NSPillPalette(
-            text: makeDynamicNSColor(light: s.lightText, dark: s.darkText),
-            icon: makeDynamicNSColor(light: s.lightIcon, dark: s.darkIcon),
-            background: makeDynamicNSColor(light: s.lightBackground, dark: s.darkBackground),
-            border: makeDynamicNSColor(light: s.lightBorder, dark: s.darkBorder)
-        )
-    }
-
-    nonisolated static func nsColor(for kind: InlineToken.Kind) -> NSColor {
-        nsPalette(for: kind).text
-    }
-
     nonisolated fileprivate static func makeDynamicNSColor(light: DS.InlineTokenRGBA, dark: DS.InlineTokenRGBA) -> NSColor {
         NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -596,38 +574,6 @@ public extension BrandTheme {
 }
 
 public extension DS.SemanticColor {
-    /// iOS 输入框内联微胶囊的动态色板（自动跟随 `UITraitCollection` 浅/深色外观）
-    struct UIPillPalette {
-        public let text: UIColor
-        public let icon: UIColor
-        public let background: UIColor
-        public let border: UIColor
-
-        /// 解析为指定 `traitCollection` 下的确定色板，供 `UIGraphicsImageRenderer` 直接绘制
-        public func resolved(with traitCollection: UITraitCollection) -> UIPillPalette {
-            UIPillPalette(
-                text: text.resolvedColor(with: traitCollection),
-                icon: icon.resolvedColor(with: traitCollection),
-                background: background.resolvedColor(with: traitCollection),
-                border: border.resolvedColor(with: traitCollection)
-            )
-        }
-    }
-
-    static func uiPalette(for kind: InlineToken.Kind) -> UIPillPalette {
-        let s = spec(for: kind)
-        return UIPillPalette(
-            text: makeDynamicUIColor(light: s.lightText, dark: s.darkText),
-            icon: makeDynamicUIColor(light: s.lightIcon, dark: s.darkIcon),
-            background: makeDynamicUIColor(light: s.lightBackground, dark: s.darkBackground),
-            border: makeDynamicUIColor(light: s.lightBorder, dark: s.darkBorder)
-        )
-    }
-
-    static func uiColor(for kind: InlineToken.Kind) -> UIColor {
-        uiPalette(for: kind).text
-    }
-
     fileprivate static func makeDynamicUIColor(light: DS.InlineTokenRGBA, dark: DS.InlineTokenRGBA) -> UIColor {
         UIColor { traits in
             let c = traits.userInterfaceStyle == .dark ? dark : light
