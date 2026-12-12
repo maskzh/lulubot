@@ -27,6 +27,8 @@ final class MobileState {
 
     /// 导航栈里最上层的聊天页所属会话（含其上推入的会话详情页），用于只显示该会话的提示
     var visibleConversationId: String?
+    /// 当前展示的新回复提示（连续回复只保留最新一条）
+    private var pendingReplyToast: ReplyToastItem?
 
     var mirror: EngineMirror? { session?.mirror }
 
@@ -104,6 +106,7 @@ final class MobileState {
                 models.apply(event)
                 self?.syncAppBadgeIfAuthorized()
             }
+            self?.handleReplyToast(event)
         }
         session.onConnected = { [weak self] in
             self?.flushPendingShares()
@@ -176,6 +179,34 @@ final class MobileState {
     private func performForegroundResume() {
         tailnet.resume()
         connect()
+    }
+
+    /// 收到 Bot 最终回复时，在没打开该会话且 App 在前台的情况下弹应用内提示
+    private func handleReplyToast(_ event: EngineEvent) {
+        guard case .notify(.reply(let summary), let botId, let conversationId) = event else { return }
+        let targetId = conversationId ?? botId
+        guard ReplyToastPolicy.shouldPresent(
+            conversationId: targetId,
+            visibleConversationId: visibleConversationId,
+            isForeground: isSceneActive
+        ), let bot = mirror?.bots.first(where: { $0.id == botId }) else { return }
+        let item = ReplyToastPolicy.merge(
+            pending: pendingReplyToast,
+            incoming: ReplyToastItem(
+                conversationId: targetId,
+                message: ReplyToastPolicy.message(botName: bot.name, reply: summary)
+            )
+        )
+        pendingReplyToast = item
+        session?.showReplyToast(item.message, conversationId: item.conversationId)
+    }
+
+    /// 点击新回复提示：跳到对应会话并收起提示
+    func openReplyToastConversation() {
+        guard let item = pendingReplyToast else { return }
+        pendingReplyToast = nil
+        session?.toast = nil
+        NavigationRequest.shared.conversationId = item.conversationId
     }
 
     private func bindRemoteMedia(to session: EngineSession) {

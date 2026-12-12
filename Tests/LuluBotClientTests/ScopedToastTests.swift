@@ -30,6 +30,18 @@ struct ScopedToastTests {
         #expect(session.toast(visibleIn: "bot-b") == "发送失败")
     }
 
+    @Test("新回复提示在该会话之外可见，并带点击跳转目标")
+    func replyToastHiddenInItsConversation() {
+        let session = makeSession()
+        session.showReplyToast("Lulu：发布完成", conversationId: "bot-a")
+        #expect(session.toast(visibleIn: nil) == "Lulu：发布完成")
+        #expect(session.toast(visibleIn: "bot-b") == "Lulu：发布完成")
+        #expect(session.toast(visibleIn: "bot-a") == nil)
+        #expect(session.toastTapConversationId == "bot-a")
+        session.toast = "发送失败"
+        #expect(session.toastTapConversationId == nil)
+    }
+
     @Test("提示事件带所属会话可往返编码；旧格式缺少会话字段时视为全局提示，旧客户端也能读新格式")
     func toastEventCompatibility() throws {
         let encoded = try JSONEncoder().encode(EngineEvent.toast("新话题", conversationId: "bot-a"))
