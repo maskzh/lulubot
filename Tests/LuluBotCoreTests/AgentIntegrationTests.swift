@@ -368,7 +368,7 @@ struct AgentIntegrationTests {
         try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: agent, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
         #expect(try String(contentsOf: hooksURL, encoding: .utf8) == "{ broken")
 
-        // Codex 的载荷与 Claude 同构；apply_patch 归一为文件编辑并取出文件名
+        // Codex 的载荷与 Claude 同构；apply_patch 归一为文件编辑并取出文件名；shell 类工具归一为运行命令并保留完整命令
         let patch = AgentHookHandler.process(
             inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: Sources/App.swift\n@@\n-a\n+b\n*** End Patch\n"}}"#.utf8),
             botId: bot.id
@@ -379,6 +379,24 @@ struct AgentIntegrationTests {
             botId: bot.id
         )
         #expect(added.activity?.kind == .writingFile && added.activity?.detail == "notes.md")
+        let codexExec = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"exec_command","tool_input":{"cmd":"cd /Users/demo/project && swift test --filter LuluBotCoreTests | tail -n 20"}}"#.utf8),
+            botId: bot.id
+        )
+        #expect(codexExec.activity?.kind == .runningCommand)
+        #expect(codexExec.activity?.detail == "cd /Users/demo/project && swift test --filter LuluBotCoreTests | tail -n 20")
+        let codexShellCmd = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"shell_command","tool_input":{"command":"git log --oneline -n 10 -- Sources/LuluBotCore/Services/BotActivityBridge.swift"}}"#.utf8),
+            botId: bot.id
+        )
+        #expect(codexShellCmd.activity?.kind == .runningCommand)
+        #expect(codexShellCmd.activity?.detail == "git log --oneline -n 10 -- Sources/LuluBotCore/Services/BotActivityBridge.swift")
+        let codexShellArgv = AgentHookHandler.process(
+            inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"shell","tool_input":{"command":["/usr/bin/env","swift","test","--parallel","--filter","LuluBotCoreTests"]}}"#.utf8),
+            botId: bot.id
+        )
+        #expect(codexShellArgv.activity?.kind == .runningCommand)
+        #expect(codexShellArgv.activity?.detail == "/usr/bin/env swift test --parallel --filter LuluBotCoreTests")
     }
 
     @Test("记忆召回：Claude Code / Codex / agy 会话开始时用 ai-memory boot 召回本 Bot 记忆；指令文件说明用 bot_memory_* 管理记忆")
@@ -542,7 +560,7 @@ struct AgentIntegrationTests {
             inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cd /repo && swift test --parallel","description":"Run tests"}}"#.utf8),
             botId: botId
         )
-        #expect(bashOut.activity?.kind == .runningCommand && bashOut.activity?.detail == "swift test --parallel")
+        #expect(bashOut.activity?.kind == .runningCommand && bashOut.activity?.detail == "cd /repo && swift test --parallel")
         let mcpOut = AgentHookHandler.process(
             inputData: Data(#"{"hook_event_name":"PreToolUse","tool_name":"mcp__lulubot__reply","tool_input":{}}"#.utf8),
             botId: botId
@@ -637,7 +655,24 @@ struct AgentIntegrationTests {
         let compoundInput = Data(#"""
         {"hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"cd /repo && SDKROOT=/x swift build -c release","toolSummary":"Build app"}}}
         """#.utf8)
-        #expect(AgentHookHandler.process(inputData: compoundInput, botId: botId, now: now).activity?.detail == "swift build -c release")
+        #expect(AgentHookHandler.process(inputData: compoundInput, botId: botId, now: now).activity?.detail == "cd /repo && SDKROOT=/x swift build -c release")
+
+        // 超长命令（>60 字符、>4 词、含管道、长路径、多行与多余空白）仅折叠为空格单行，不做截断
+        let longMultilineInput = Data(#"""
+        {"hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"  /usr/local/bin/swift   test \\\n  --filter LuluBotCoreTests && /opt/homebrew/bin/rg -n \"BotActivityBridge\" Sources/LuluBotCore/Services/BotActivityBridge.swift | head -n 5  "}}}
+        """#.utf8)
+        let longOutcome = AgentHookHandler.process(inputData: longMultilineInput, botId: botId, now: now)
+        #expect(longOutcome.activity?.kind == .runningCommand)
+        #expect(longOutcome.activity?.detail == #"/usr/local/bin/swift test \ --filter LuluBotCoreTests && /opt/homebrew/bin/rg -n "BotActivityBridge" Sources/LuluBotCore/Services/BotActivityBridge.swift | head -n 5"#)
+
+        // 极端长命令（如整段 heredoc）只保留兜底上限内的前缀，避免整段写入活动与事件
+        let hugeCommand = "cat <<'EOF' > notes.md " + String(repeating: "x", count: AgentHookHandler.detailMaxLength * 2)
+        let hugeInput = try JSONSerialization.data(withJSONObject: [
+            "hookEventName": "PreToolUse",
+            "toolCall": ["name": "run_command", "args": ["CommandLine": hugeCommand]]
+        ])
+        let hugeDetail = try #require(AgentHookHandler.process(inputData: hugeInput, botId: botId, now: now).activity?.detail)
+        #expect(hugeDetail == String(hugeCommand.prefix(AgentHookHandler.detailMaxLength)) + "…")
 
         let mcpMemoryInput = Data(#"""
         {"hookEventName":"PreToolUse","toolCall":{"id":"t4","name":"call_mcp_tool","args":{"ServerName":"lulubot_memory","ToolName":"memory_store"}}}

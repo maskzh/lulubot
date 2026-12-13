@@ -189,8 +189,24 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
             let name = agentName ?? "Agent"
             resolved.message = L("启动 \(name)", "Starting \(name)")
         } else if let activity {
-            // 钩子是实时通道：有活动时就以它为准；herdr 的 status.msg 靠轮询会话文件推断，常滞后一步
-            resolved.message = activity.displayed(at: now).localizedMessage
+            let shown = activity.displayed(at: now)
+            if shown.kind != .thinking {
+                // 优先级 1：钩子正在执行工具或处于最短展示保留期内
+                resolved.message = shown.localizedMessage
+            } else {
+                // 优先级 2：回落到 herdr 主动上报的状态（status.msg / foregroundCommand）；
+                // 刚结束工具后仅接受晚于工具结束时间的 status.msg，避免陈旧轮询文案顶回旧步骤
+                let hasFreshMessage: Bool
+                if let msg = resolved.message?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
+                    hasFreshMessage = activity.previousKind == nil || (statusSince.map { $0 > activity.updatedAt } ?? false)
+                } else {
+                    hasFreshMessage = false
+                }
+                if !hasFreshMessage {
+                    let hasForeground = !(resolved.foregroundCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    resolved.message = hasForeground ? nil : shown.localizedMessage
+                }
+            }
         }
         return resolved
     }

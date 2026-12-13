@@ -223,6 +223,9 @@ open -a /Applications/LuluBot.app
 sleep 1
 pgrep -l LuluBot
 
+# 3'. worktree / 分支验收：不装进 /Applications，用隔离数据目录直接运行 dist 包（见下方「本机运行开发版」）
+LULUBOT_HOME="$(mktemp -d /tmp/lulubot-dev.XXXX)" dist/LuluBot.app/Contents/MacOS/LuluBot
+
 # 4. iOS 端（Xcode 工程引用仓库根的 SwiftPM 包；真机需在 Xcode 里为 LuluBotiOS target 选签名 Team）
 #    a2ui 自带构建插件与宏：命令行需跳过信任校验（在 Xcode 里首次构建时点「信任」也可）
 #    内置 Tailscale 的静态库不入库，首次构建与改动 Tools/tailnet 后先运行（Go 构建缓存让重复运行很快）
@@ -233,6 +236,11 @@ xcodebuild -project Apps/iOS/LuluBotiOS.xcodeproj -scheme LuluBotiOS -destinatio
 
 - 签名证书存于专用钥匙串（`scripts/signing-env.sh` 定义路径），由 `scripts/create-signing-cert.sh` 纯命令行创建，`build-app.sh` 签名前自动解锁，远程访问也不会弹窗；私钥丢失只能换新证书，所有用户升级时要重新授权，务必备份 `~/.config/lulubot/` 里的 p12 与口令。
 - 分发：`scripts/release.sh` 用固定证书打 release 包，上传到 `maskzh/homebrew-tap` 的 Release（`lulubot-v<版本>`）并更新 `Casks/lulubot.rb`；版本号取自 `AppBundle/Info.plist`，同一版本只能发一次。用户安装：`brew install --cask maskzh/tap/lulubot`。
+- **本机运行开发版必须隔离数据目录，严禁碰正在使用的 `~/.lulubot`**：
+  - 只有 main 的 Release 版才能装进 `/Applications`（第 3 步）。worktree 或分支构建的 `dist/LuluBot.app` 必须带上 `LULUBOT_HOME=<临时目录>` 再启动，不要直接 `open` 它，也不要双击打开。开发版和正式版的 Bundle ID 相同，不隔离的话会和正式版共用 `~/.lulubot`。
+  - 不隔离会出的问题：两个 `lulubot-server` 同时运行；两个 `lulubot-tailnet` 用同一份 `tailnet/` 状态和同一个主机名抢节点身份，手机端连不上；旧分支还会按老目录布局在 `~/.lulubot` 根目录写 `server.sock`、`features.json` 等文件，协议版本也和正式版不一致。
+  - 分支里没有 `LULUBOT_HOME`（`BotStore.homeEnvName`）的话，不能在本机启动 App 或 server，只跑 `swift test`。
+  - 验收完只结束自己启动的进程（按 PID），再删掉临时目录。发现正式版异常时，先用 `ps` 查一下有没有 `dist/` 路径下的 `lulubot-server` / `lulubot-tailnet`，再检查 `~/.lulubot` 根目录有没有多出 `server.sock` 等文件。
 
 
 > **提示**：在 CommandLineTools 环境下如遇 SDK 路径差异，可前置 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`。修改 UI 后建议结合 `LULUBOT_DEBUG_UI=1` 触发各界面路由并截图验收。

@@ -173,10 +173,8 @@ public enum AgentHookHandler {
         }
     }
 
-    /// 文案细节（文件名、命令）的最大长度
-    static let detailMaxLength = 60
-    /// 命令摘要保留的最多词数（如 `swift build -c release`）
-    static let commandMaxTokens = 4
+    /// 文案细节的兜底上限（字符数）：完整命令照常保留、由界面单行截断，只拦住整段 heredoc 这类极端长度
+    static let detailMaxLength = 500
 
     /// 根据生命周期事件推进活动状态机（previous 为该 Bot 当前落盘的活动，过期或不存在视为新回合）：
     /// - 新回合（agy 首次 PreInvocation / Claude UserPromptSubmit）→「思考中」
@@ -287,9 +285,9 @@ public enum AgentHookHandler {
         case "Write": return call("write_file", input)
         case "NotebookEdit": return call("edit_file", ["file_path": input["notebook_path"] ?? ""])
         case "apply_patch": return normalizeCodexPatch(input["command"] as? String ?? "")
-        case "Bash":
+        case "Bash", "shell", "shell_command", "exec_command":
             var args: [String: Any] = [:]
-            args["CommandLine"] = input["command"]
+            args["CommandLine"] = input["command"] ?? input["cmd"]
             args["toolSummary"] = input["description"]
             return call("run_command", args)
         case "Grep", "Glob", "LS": return call("grep_search", input)
@@ -324,10 +322,10 @@ public enum AgentHookHandler {
             let path = firstString(in: args, keys: ["Path", "path", "TargetFile", "file_path"])
             return BotActivity(botId: botId, kind: .writingFile, detail: fileDisplayName(path), updatedAt: now)
 
-        case "run_command":
-            let summary = summarizeCommandLine(firstString(in: args, keys: ["CommandLine", "command"]))
+        case "run_command", "shell", "shell_command", "exec_command":
+            let command = commandString(in: args, keys: ["CommandLine", "command", "cmd"])
                 ?? firstString(in: args, keys: ["toolSummary"])
-            return BotActivity(botId: botId, kind: .runningCommand, detail: sanitizeDetail(summary), updatedAt: now)
+            return BotActivity(botId: botId, kind: .runningCommand, detail: sanitizeDetail(command), updatedAt: now)
 
         case "search_web", "web_search":
             return BotActivity(botId: botId, kind: .searchingWeb, updatedAt: now)
@@ -406,45 +404,31 @@ public enum AgentHookHandler {
         return nil
     }
 
+    private static func commandString(in dict: [String: Any], keys: [String]) -> String? {
+        for key in keys {
+            if let value = dict[key] as? String {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            } else if let parts = dict[key] as? [String] {
+                let joined = parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !joined.isEmpty { return joined }
+            }
+        }
+        return nil
+    }
+
     private static func fileDisplayName(_ path: String?) -> String? {
         guard let path, !path.isEmpty else { return nil }
         let name = URL(fileURLWithPath: path).lastPathComponent
         return sanitizeDetail(name)
     }
 
-    private static func summarizeCommandLine(_ line: String?) -> String? {
-        guard let line, !line.isEmpty else { return nil }
-        // 复合命令取第一个有意义的片段（跳过 cd / 环境变量赋值），如 `cd repo && swift test` → `swift test`
-        let segments = line
-            .replacingOccurrences(of: "&&", with: "\n")
-            .replacingOccurrences(of: "||", with: "\n")
-            .split(whereSeparator: { $0 == "\n" || $0 == ";" || $0 == "|" })
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        let chosen = segments.first { segment in
-            let tokens = segment.split(whereSeparator: \.isWhitespace).drop { $0.contains("=") && !$0.hasPrefix("-") }
-            guard let first = tokens.first else { return false }
-            return first != "cd"
-        } ?? segments.first ?? line
-        let parts = chosen.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !parts.isEmpty else { return nil }
-        let tokens = parts.drop(while: { $0.contains("=") && !$0.hasPrefix("-") })
-        let meaningful = Array((tokens.isEmpty ? parts[...] : tokens).prefix(commandMaxTokens))
-        guard let first = meaningful.first else { return nil }
-        // 可执行文件与长路径参数只保留文件名，例如 `/usr/bin/swift test` → `swift test`
-        let shortened = [URL(fileURLWithPath: first).lastPathComponent] + meaningful.dropFirst().map { arg in
-            arg.contains("/") && arg.count > 24 ? URL(fileURLWithPath: arg).lastPathComponent : arg
-        }
-        return shortened.joined(separator: " ")
-    }
-
     private static func sanitizeDetail(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let singleLine = raw
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
         guard !singleLine.isEmpty else { return nil }
-        return singleLine.count > Self.detailMaxLength ? String(singleLine.prefix(Self.detailMaxLength)) + "…" : singleLine
+        return singleLine.count > detailMaxLength ? String(singleLine.prefix(detailMaxLength)) + "…" : singleLine
     }
 }

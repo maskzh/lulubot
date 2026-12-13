@@ -735,86 +735,96 @@ struct LuluBotCoreTests {
         #expect(env.isEmpty)
     }
 
-    @Test("状态合并忽略 agy 的 OSC 7501 会话标题文案，保留工具动作与 Claude Code 自报文案")
+    @Test("状态合并忽略 agy 与 Pi 的 OSC 7501 会话标题文案，保留工具动作与 Claude Code / Codex 自报文案")
     func runtimeStatusResolvingIgnoresAgySessionTitleMessage() {
         let now = Date()
         let agyReported = BotRuntimeStatus(state: .working, message: "Simple Greeting")
 
-        // agy 无钩子活动时：保留 working 状态，但不露出旧会话标题
-        let agyNoActivity = agyReported.resolving(
-            hasPendingTasks: true,
-            agentIntegration: .agy,
-            agentName: ExternalAgent.agy.name,
-            activity: nil,
-            now: now
-        )
-        #expect(agyNoActivity.state == .working)
-        #expect(agyNoActivity.message == nil)
+        // agy 与 pi 无钩子活动时：保留 working 状态，但不露出旧会话标题
+        for (integration, name) in [(AgentIntegration.agy, ExternalAgent.agy.name), (.pi, ExternalAgent.pi.name)] {
+            let noActivity = agyReported.resolving(
+                hasPendingTasks: true,
+                agentIntegration: integration,
+                agentName: name,
+                activity: nil,
+                now: now
+            )
+            #expect(noActivity.state == .working)
+            #expect(noActivity.message == nil)
 
-        // agy 处于钩子思考态时：展示本地思考文案而非 "Simple Greeting"
-        let thinkingActivity = BotActivity(botId: "bot-agy", kind: .thinking, updatedAt: now)
-        let agyThinking = agyReported.resolving(
-            hasPendingTasks: true,
-            agentIntegration: .agy,
-            agentName: ExternalAgent.agy.name,
-            activity: thinkingActivity,
-            now: now
-        )
-        #expect(agyThinking.state == .working)
-        #expect(agyThinking.message == thinkingActivity.localizedMessage)
-        #expect(agyThinking.message != "Simple Greeting")
+            // 处于钩子思考态时：展示本地思考文案而非 "Simple Greeting"
+            let thinkingActivity = BotActivity(botId: "bot-\(integration.rawValue)", kind: .thinking, updatedAt: now)
+            let thinking = agyReported.resolving(
+                hasPendingTasks: true,
+                agentIntegration: integration,
+                agentName: name,
+                activity: thinkingActivity,
+                now: now
+            )
+            #expect(thinking.state == .working)
+            #expect(thinking.message == thinkingActivity.localizedMessage)
+            #expect(thinking.message != "Simple Greeting")
 
-        // agy 工具调用阶段：照常展示具体工具动作
-        let toolActivity = BotActivity(botId: "bot-agy", kind: .readingFile, detail: "AppState.swift", updatedAt: now)
-        let agyTool = agyReported.resolving(
-            hasPendingTasks: true,
-            agentIntegration: .agy,
-            agentName: ExternalAgent.agy.name,
-            activity: toolActivity,
-            now: now
-        )
-        #expect(agyTool.state == .working)
-        #expect(agyTool.message == toolActivity.localizedMessage)
+            // 工具调用阶段：照常展示具体工具动作
+            let toolActivity = BotActivity(botId: "bot-\(integration.rawValue)", kind: .readingFile, detail: "AppState.swift", updatedAt: now)
+            let tool = agyReported.resolving(
+                hasPendingTasks: true,
+                agentIntegration: integration,
+                agentName: name,
+                activity: toolActivity,
+                now: now
+            )
+            #expect(tool.state == .working)
+            #expect(tool.message == toolActivity.localizedMessage)
 
-        // agy 无进行中任务但处于 working 时：同样不露出旧会话标题，保留 working 状态
-        let agyWorkingWithoutPending = agyReported.resolving(
-            hasPendingTasks: false,
-            agentIntegration: .agy,
-            agentName: ExternalAgent.agy.name,
-            activity: nil,
-            now: now
-        )
-        #expect(agyWorkingWithoutPending.state == .working)
-        #expect(agyWorkingWithoutPending.message == nil)
+            // 无进行中任务但处于 working 时：同样不露出旧会话标题，保留 working 状态
+            let workingWithoutPending = agyReported.resolving(
+                hasPendingTasks: false,
+                agentIntegration: integration,
+                agentName: name,
+                activity: nil,
+                now: now
+            )
+            #expect(workingWithoutPending.state == .working)
+            #expect(workingWithoutPending.message == nil)
+        }
 
-        // claude-code 无钩子活动时保留其 OSC 7501 status.msg；思考态以钩子活动为准
-        let claudeReported = BotRuntimeStatus(state: .working, message: "Analyzing architecture")
-        let claudeNoActivity = claudeReported.resolving(
-            hasPendingTasks: true,
-            agentIntegration: .claudeCode,
-            agentName: ExternalAgent.claudeCode.name,
-            activity: nil,
-            now: now
-        )
-        #expect(claudeNoActivity.state == .working)
-        #expect(claudeNoActivity.message == "Analyzing architecture")
+        // claude-code 与 codex 在无钩子活动或初始思考态时保留 herdr 主动上报的 status.msg（优先级 2）
+        let reported = BotRuntimeStatus(state: .working, message: "Analyzing architecture")
+        let initialThinking = BotActivity(botId: "bot-agent", kind: .thinking, updatedAt: now)
+        for (integration, name) in [(AgentIntegration.claudeCode, ExternalAgent.claudeCode.name), (.codex, ExternalAgent.codex.name)] {
+            let noActivity = reported.resolving(
+                hasPendingTasks: true,
+                agentIntegration: integration,
+                agentName: name,
+                activity: nil,
+                now: now
+            )
+            #expect(noActivity.state == .working)
+            #expect(noActivity.message == "Analyzing architecture")
 
-        let claudeThinking = claudeReported.resolving(
-            hasPendingTasks: true,
-            agentIntegration: .claudeCode,
-            agentName: ExternalAgent.claudeCode.name,
-            activity: thinkingActivity,
-            now: now
-        )
-        #expect(claudeThinking.state == .working)
-        #expect(claudeThinking.message == thinkingActivity.localizedMessage)
+            let thinking = reported.resolving(
+                hasPendingTasks: true,
+                agentIntegration: integration,
+                agentName: name,
+                activity: initialThinking,
+                now: now
+            )
+            #expect(thinking.state == .working)
+            #expect(thinking.message == "Analyzing architecture")
+        }
     }
 
-    @Test("思考阶段以钩子活动为准：herdr 轮询滞后的状态文案不顶回旧步骤")
+    @Test("状态优先级：Hook 工具动作 > 新鲜 herdr 上报状态 / 前台命令 > 思考中，并防止陈旧轮询文案顶回")
     func runtimeStatusPrefersFreshActivityOverStaleReportedMessage() {
         let now = Date()
-        // herdr 轮询仍停在上一条慢命令上（更快的工具没有触发状态事件）
-        let staleReported = BotRuntimeStatus(state: .working, message: "运行 rtk git status")
+        // herdr 轮询仍停在上一条慢命令上（无 statusSince 或 statusSince <= activity.updatedAt）
+        let staleReportedNoTimestamp = BotRuntimeStatus(state: .working, message: "运行 rtk git status")
+        let staleReportedOldTimestamp = BotRuntimeStatus(
+            state: .working,
+            message: "运行 rtk git status",
+            statusSince: now.addingTimeInterval(-2)
+        )
         // 钩子已上报「运行 rtk git diff」结束，处于最短展示时长内
         let thinking = BotActivity(
             botId: "bot-claude",
@@ -824,7 +834,16 @@ struct LuluBotCoreTests {
             previousDetail: "rtk git diff",
             updatedAt: now
         )
-        let duringHold = staleReported.resolving(
+        let afterHoldTime = now.addingTimeInterval(BotActivityBridge.minimumToolDisplaySeconds + 0.1)
+
+        // 优先级 1：1.2s 保留期内展示 Hook 上一步工具文案，即使 herdr 有新文案也不覆盖
+        let freshReported = BotRuntimeStatus(
+            state: .working,
+            message: "Synthesizing answer",
+            statusSince: now.addingTimeInterval(0.5),
+            foregroundCommand: "swift test"
+        )
+        let duringHold = freshReported.resolving(
             hasPendingTasks: true,
             agentIntegration: .claudeCode,
             agentName: ExternalAgent.claudeCode.name,
@@ -832,17 +851,48 @@ struct LuluBotCoreTests {
             now: now
         )
         #expect(duringHold.message == BotActivity(botId: "bot-claude", kind: .runningCommand, detail: "rtk git diff", updatedAt: now).localizedMessage)
-        // 最短展示时长结束后应回到钩子的思考态，而不是被 herdr 的滞后文案顶回旧命令
-        let afterHold = staleReported.resolving(
+
+        // 最短展示时长结束后：陈旧的 herdr 文案（无时间戳或早于工具结束时间）不顶回旧命令，落回「思考中」
+        for stale in [staleReportedNoTimestamp, staleReportedOldTimestamp] {
+            let afterHoldStale = stale.resolving(
+                hasPendingTasks: true,
+                agentIntegration: .claudeCode,
+                agentName: ExternalAgent.claudeCode.name,
+                activity: thinking,
+                now: afterHoldTime
+            )
+            #expect(afterHoldStale.message == BotActivity(botId: "bot-claude", kind: .thinking, updatedAt: now).localizedMessage)
+        }
+
+        // 最短展示时长结束后：晚于工具结束时间的 herdr 新上报状态（优先级 2）正常生效
+        let afterHoldFresh = freshReported.resolving(
             hasPendingTasks: true,
             agentIntegration: .claudeCode,
             agentName: ExternalAgent.claudeCode.name,
             activity: thinking,
-            now: now.addingTimeInterval(BotActivityBridge.minimumToolDisplaySeconds + 0.1)
+            now: afterHoldTime
         )
-        #expect(afterHold.message == BotActivity(botId: "bot-claude", kind: .thinking, updatedAt: now).localizedMessage)
+        #expect(afterHoldFresh.message == "Synthesizing answer")
+
+        // 最短展示时长结束后：无有效 status.msg（如 agy 被过滤或陈旧被忽略）但有实时 foregroundCommand 时，置空 message 以回落到前台命令
+        let agyWithForeground = BotRuntimeStatus(
+            state: .working,
+            message: "Simple Greeting",
+            statusSince: now.addingTimeInterval(0.5),
+            foregroundCommand: "swift build"
+        )
+        let agyAfterHold = agyWithForeground.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .agy,
+            agentName: ExternalAgent.agy.name,
+            activity: thinking,
+            now: afterHoldTime
+        )
+        #expect(agyAfterHold.message == nil)
+        #expect(agyAfterHold.foregroundCommand == "swift build")
+
         // 没有钩子活动时仍以 herdr 文案兜底
-        let noActivity = staleReported.resolving(
+        let noActivity = staleReportedNoTimestamp.resolving(
             hasPendingTasks: true,
             agentIntegration: .claudeCode,
             agentName: ExternalAgent.claudeCode.name,
@@ -850,6 +900,28 @@ struct LuluBotCoreTests {
             now: now
         )
         #expect(noActivity.message == "运行 rtk git status")
+
+        // 阻塞等待确认与离线启动中保持最高优先级不变
+        let blocked = BotRuntimeStatus(state: .blocked, blocked: BotBlockedPrompt(kind: .permission, message: "Allow?"))
+        let resolvedBlocked = blocked.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: thinking,
+            now: now
+        )
+        #expect(resolvedBlocked == blocked)
+
+        let offline = BotRuntimeStatus.offline
+        let resolvedOffline = offline.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .codex,
+            agentName: ExternalAgent.codex.name,
+            activity: thinking,
+            now: now
+        )
+        #expect(resolvedOffline.state == .working)
+        #expect(resolvedOffline.message == L("启动 \(ExternalAgent.codex.name)", "Starting \(ExternalAgent.codex.name)"))
     }
 }
 

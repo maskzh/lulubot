@@ -62,13 +62,16 @@ public struct ThinkingStatusLine: View {
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.orange)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             } else {
                 ShimmeringStatusText(text: label)
             }
             if let progress, !isWaitingForUser {
                 MiniProgressPill(progress: progress)
+                    .fixedSize()
             }
             ElapsedTimerBadge(since: startedAt)
+                .fixedSize()
         }
         .frame(minHeight: DS.Layout.indicatorRowHeight, alignment: .leading)
     }
@@ -88,6 +91,7 @@ private struct ShimmeringStatusText: View {
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
         } else {
             // 平台视图没有文字基线，按当前解析字体的下沉量对齐到同行文字基线
             #if canImport(AppKit)
@@ -155,6 +159,7 @@ public struct ElapsedLabel: View {
         Text(formatted)
             .font(.subheadline.monospacedDigit())
             .foregroundStyle(.tertiary)
+            .lineLimit(1)
     }
 
     private var formatted: String {
