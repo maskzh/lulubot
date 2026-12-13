@@ -173,24 +173,29 @@ public struct ComposerSendButton: View {
             .accessibilityLabel(L("停止", "Stop"))
             .help(L("停止 (⌘.)", "Stop (⌘.)"))
         case .send:
+            #if canImport(UIKit)
             if let sendNowHint {
-                // 有进行中任务且输入框有内容：单击发送，长按立即发送；视觉保持不变
+                // iOS 有进行中任务且输入框有内容：单击发送，长按立即发送；视觉保持不变
                 sendIcon
                     .accessibilityHidden(true)
                     .overlay {
                         SendNowPressOverlay(
                             accessibilityLabel: L("发送", "Send"),
-                            help: L("发送 (↩) · 长按立即发送 (⌃↩)", "Send (↩) · Hold to Send Now (⌃↩)"),
                             menu: { SendNowMenu.model(hint: sendNowHint, action: { onSubmitNow() }) },
                             onTap: onSubmit
                         )
                     }
             } else {
-                Button(action: onSubmit) { sendIcon }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L("发送", "Send"))
-                    .help(L("发送 (↩)", "Send (↩)"))
+                sendButton(help: L("发送 (↩)", "Send (↩)"))
             }
+            #else
+            // Mac 不提供长按菜单；有进行中任务时提示 ⌃↩ 立即发送
+            sendButton(
+                help: sendNowHint == nil
+                    ? L("发送 (↩)", "Send (↩)")
+                    : L("发送 (↩) · 立即发送 (⌃↩)", "Send (↩) · Send Now (⌃↩)")
+            )
+            #endif
         case .voice, .disabled:
             Image(systemName: "arrow.up")
                 .font(.subheadline.weight(.bold))
@@ -200,6 +205,14 @@ public struct ComposerSendButton: View {
                 .accessibilityLabel(L("发送", "Send"))
                 .help(L("发送 (↩)", "Send (↩)"))
         }
+    }
+
+    /// 普通发送按钮（Mac 与没有立即发送菜单的场景共用）
+    private func sendButton(help: String) -> some View {
+        Button(action: onSubmit) { sendIcon }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("发送", "Send"))
+            .help(help)
     }
 
     /// 品牌色圆形发送图标（立即发送的长按命中层覆盖在它之上，视觉不随交互方式变化）
