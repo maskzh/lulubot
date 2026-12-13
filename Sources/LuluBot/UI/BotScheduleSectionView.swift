@@ -22,6 +22,12 @@ struct BotScheduleSectionView: View {
                         .font(DS.Typography.sectionHeader)
                         .foregroundStyle(.secondary)
 
+                    Spacer(minLength: DS.Spacing.xs)
+
+                    if let onlineSessionStatus {
+                        scheduleSessionTerminalButton(status: onlineSessionStatus)
+                    }
+
                     if items.contains(where: { $0.sessionMode == .isolated }) {
                         ScheduleAgentMenu(bot: bot, agents: state.mirror.switchableAgents(for: bot)) { next in
                             var updated = bot
@@ -29,12 +35,6 @@ struct BotScheduleSectionView: View {
                             state.updateBot(updated)
                         }
                         .disabled(state.isRemote && state.remoteConnected != true)
-                    }
-
-                    Spacer(minLength: DS.Spacing.xs)
-
-                    if let onlineSessionStatus {
-                        scheduleSessionTerminalButton(status: onlineSessionStatus)
                     }
                 }
 

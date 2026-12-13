@@ -7,8 +7,8 @@ public struct ScheduleAgentMenu: View {
     private let agents: [ExternalAgent]
     private let onSelect: (String?) -> Void
 
-    /// 图标边长
-    private static var iconSize: CGFloat { DS.Avatar.xs }
+    /// 图标边长：与分组标题文字等高
+    private static var iconSize: CGFloat { DS.Spacing.xl }
 
     /// - agents：可选的 Agent（已安装的）；onSelect 传 nil 表示跟随主会话
     public init(bot: Bot, agents: [ExternalAgent], onSelect: @escaping (String?) -> Void) {

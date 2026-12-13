@@ -192,6 +192,7 @@ struct ConversationDetailView: View {
         } header: {
             HStack(spacing: DS.Spacing.md) {
                 Text(L("定时任务", "Scheduled Tasks"))
+                Spacer(minLength: DS.Spacing.xs)
                 if schedules.contains(where: { $0.sessionMode == .isolated }) {
                     ScheduleAgentMenu(bot: bot, agents: mirror.switchableAgents(for: bot)) { next in
                         var updated = bot
