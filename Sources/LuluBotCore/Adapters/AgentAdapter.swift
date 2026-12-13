@@ -154,10 +154,9 @@ public enum WorkspaceProvisioner {
     public static func formatDispatchMessage(for task: DispatchTask, origin: [(String, String?)]) -> String {
         BotMessageEnvelope.wrap(
             [("task", task.id)] + origin + [
-                ("kind", BotMessageEnvelope.isForwardedReply(task) ? BotMessageEnvelope.Kind.reply.rawValue : nil),
-                ("context", contextField(id: task.id, inboxDirPath: task.inboxDirPath))
+                ("kind", BotMessageEnvelope.isForwardedReply(task) ? BotMessageEnvelope.Kind.reply.rawValue : nil)
             ],
-            body: task.prompt
+            body: withAttachments(task.prompt, task.attachments)
         )
     }
 
@@ -165,10 +164,9 @@ public enum WorkspaceProvisioner {
     public static func formatFollowUpMessage(_ followUp: TaskFollowUp, of task: DispatchTask, origin: [(String, String?)]) -> String {
         BotMessageEnvelope.wrap(
             [("task", task.id)] + origin + [
-                ("kind", BotMessageEnvelope.Kind.followup.rawValue),
-                ("context", contextField(id: followUp.id, inboxDirPath: followUp.inboxDirPath))
+                ("kind", BotMessageEnvelope.Kind.followup.rawValue)
             ],
-            body: followUp.prompt
+            body: withAttachments(followUp.prompt, followUp.attachments)
         )
     }
 
@@ -180,9 +178,10 @@ public enum WorkspaceProvisioner {
         )
     }
 
-    /// 有上下文（选中文字、截图、附件）时给出收件箱目录
-    private static func contextField(id: String, inboxDirPath: String) -> String? {
-        ContextEnvelope.load(inboxDirPath: inboxDirPath)?.hasPayload == true ? "inbox/\(id)" : nil
+    /// 消息带的截图、附件、引用以子标签内联在正文前，Agent 拿到路径即可直接读取
+    private static func withAttachments(_ prompt: String, _ attachments: MessageAttachments?) -> String {
+        let elements = attachments?.agentElements ?? ""
+        return elements.isEmpty ? prompt : elements + "\n" + prompt
     }
 
     /// 读取指令文件中 LuluBot 托管块之外、由用户或 lead 编写的角色设定

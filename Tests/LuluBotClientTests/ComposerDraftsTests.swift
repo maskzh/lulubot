@@ -17,7 +17,7 @@ struct ComposerDraftsTests {
         #expect(tokens.count == 1)
         #expect(tokens.first?.kind == .quote)
         #expect(tokens.first?.quoteJumpTarget == .reply(taskId: "t1"))
-        #expect(drafts.context(for: "b1").quotedMessages.map(\.text) == ["原回复"])
+        #expect(drafts.attachments(for: "b1").quotedMessages.map(\.text) == ["原回复"])
         #expect(!drafts.quoteMessage(taskId: "t2", text: "  ", for: "b1"))
     }
 
@@ -40,7 +40,7 @@ struct ComposerDraftsTests {
             .followUp(taskId: "t1", followUpId: "fu1"),
             .reply(taskId: "t1")
         ])
-        let quotes = drafts.context(for: "b1").quotedMessages
+        let quotes = drafts.attachments(for: "b1").quotedMessages
         #expect(quotes.count == 3)
         #expect(quotes[0].source == .user && quotes[0].followUpId == nil)
         #expect(quotes[1].source == .user && quotes[1].followUpId == "fu1")
@@ -48,23 +48,23 @@ struct ComposerDraftsTests {
 
         // 群聊用户发言同样走 .user 来源并可正常编解码
         #expect(drafts.quoteMessage(taskId: "gp1", source: .user, text: "@Lulu 看看这个方案", for: "g1"))
-        let encoded = try JSONEncoder().encode(drafts.context(for: "g1").quotedMessages)
+        let encoded = try JSONEncoder().encode(drafts.attachments(for: "g1").quotedMessages)
         let decoded = try JSONDecoder().decode([QuotedMessage].self, from: encoded)
         #expect(decoded.first?.source == .user)
         #expect(decoded.first?.jumpTarget == .userMessage(taskId: "gp1"))
     }
 
-    @Test("移除胶囊同时清掉对应上下文载荷")
+    @Test("移除胶囊同时清掉对应附件")
     func removeTokenPrunesContext() throws {
         let drafts = ComposerDrafts()
-        let item = ContextAttachment(kind: .image, displayName: "a.png", pathOrURL: "/tmp/a.png")
+        let item = AttachmentItem(kind: .image, displayName: "a.png", pathOrURL: "/tmp/a.png")
         drafts.addAttachment(item, for: "b1")
         drafts.quoteMessage(taskId: "t1", text: "回复", for: "b1")
-        #expect(drafts.context(for: "b1").attachments.count == 1)
-        let token = try #require(drafts.draft(for: "b1").segments.inlineTokens.first { $0.contextKey == item.id })
+        #expect(drafts.attachments(for: "b1").items.count == 1)
+        let token = try #require(drafts.draft(for: "b1").segments.inlineTokens.first { $0.attachmentKey == item.id })
         drafts.removeInlineToken(id: token.id, for: "b1")
-        #expect(drafts.context(for: "b1").attachments.isEmpty)
-        #expect(drafts.context(for: "b1").quotedMessages.count == 1)
+        #expect(drafts.attachments(for: "b1").items.isEmpty)
+        #expect(drafts.attachments(for: "b1").quotedMessages.count == 1)
         #expect(drafts.draft(for: "b1").segments.inlineTokens.map(\.kind) == [.quote])
     }
 
@@ -85,7 +85,7 @@ struct ComposerDraftsTests {
     @Test("内联编辑回写保留胶囊与 @ 替换，删除胶囊自动清理上下文且不递增 revision")
     func syncFromEditorAndMentionReplacement() throws {
         let drafts = ComposerDrafts()
-        let item = ContextAttachment(kind: .image, displayName: "photo.jpg", pathOrURL: "/tmp/photo.jpg")
+        let item = AttachmentItem(kind: .image, displayName: "photo.jpg", pathOrURL: "/tmp/photo.jpg")
         drafts.addAttachment(item, for: "g1")
         drafts.quoteMessage(taskId: "t1", text: "回复", for: "g1")
 
@@ -94,8 +94,8 @@ struct ComposerDraftsTests {
         // 模拟用户在编辑器里删掉了图片胶囊，并继续输入 `@运`
         drafts.syncFromEditor([.token(quoteToken), .text(" 问一下 @运")], for: "g1")
         #expect(drafts.draft(for: "g1").revision == revisionBeforeTyping)
-        #expect(drafts.context(for: "g1").attachments.isEmpty)
-        #expect(drafts.context(for: "g1").quotedMessages.count == 1)
+        #expect(drafts.attachments(for: "g1").items.isEmpty)
+        #expect(drafts.attachments(for: "g1").quotedMessages.count == 1)
         #expect(drafts.draft(for: "g1").activeMentionQuery?.query == "运")
 
         // 选中 `@` 候选插入胶囊：替换 `@运`、递增 revision，不再自动补空格（间距由胶囊外留白提供）
@@ -109,7 +109,7 @@ struct ComposerDraftsTests {
         }
         #expect(inserted.kind == .bot)
         #expect(drafts.draft(for: "g1").segments.dropLast().last == .text(" 问一下 "))
-        #expect(drafts.context(for: "g1").quotedMessages.count == 1)
+        #expect(drafts.attachments(for: "g1").quotedMessages.count == 1)
     }
 
     @Test("插入标签不在前后补空格，草稿保持用户看到的样子")
@@ -123,7 +123,7 @@ struct ComposerDraftsTests {
         drafts.syncFromEditor([.text("请用"), .token(token), .text("记一下")], for: "b1")
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
         guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _) = ComposerDrafts.request(
-            to: .bot(bot), segments: drafts.draft(for: "b1").segments, context: ContextEnvelope(), catalog: []
+            to: .bot(bot), segments: drafts.draft(for: "b1").segments, catalog: []
         ) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
@@ -149,10 +149,10 @@ struct ComposerDraftsTests {
 
     @Test("划词胶囊展开为原文后与相邻文字之间同样补分隔")
     func selectionExpansionIsSeparated() {
-        let token = InlineToken(kind: .selection, title: "选区", symbol: "text.quote", detail: "Hello", contextKey: "selection")
+        let token = InlineToken(kind: .selection, title: "选区", symbol: "text.quote", detail: "Hello", attachmentKey: "selection")
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
         guard case .dispatchUserMessage(_, let prompt, _, _, _) = ComposerDrafts.request(
-            to: .bot(bot), segments: [.text("翻译"), .token(token), .text("成中文")], context: ContextEnvelope(), catalog: []
+            to: .bot(bot), segments: [.text("翻译"), .token(token), .text("成中文")], catalog: []
         ) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
@@ -177,7 +177,7 @@ struct ComposerDraftsTests {
         #expect(drafts.draft(for: "b1").revision == revBeforeEmpty)
 
         // 已有胶囊时保留胶囊并追加文本
-        drafts.addAttachment(ContextAttachment(kind: .file, displayName: "doc.pdf", pathOrURL: "/tmp/doc.pdf"), for: "b2")
+        drafts.addAttachment(AttachmentItem(kind: .file, displayName: "doc.pdf", pathOrURL: "/tmp/doc.pdf"), for: "b2")
         drafts.appendPlainText("请查收", for: "b2")
         #expect(drafts.draft(for: "b2").segments.inlineTokens.count == 1)
         #expect(drafts.draft(for: "b2").segments.plainText.contains("请查收"))
@@ -223,12 +223,12 @@ struct ComposerDraftsTests {
 
     @Test("划词选区胶囊发送时，Agent 收到选中的原文（超长截断），气泡仍显示胶囊")
     func selectionTokenExpandsToSelectedTextInAgentPrompt() {
-        let token = InlineToken(kind: .selection, title: "Feishu Selection (10 chars)", symbol: "text.quote", detail: "Hello Worl", contextKey: "selection")
+        let token = InlineToken(kind: .selection, title: "Feishu Selection (10 chars)", symbol: "text.quote", detail: "Hello Worl", attachmentKey: "selection")
         let segments: [MessageSegment] = [.text("翻译 "), .token(token)]
-        let context = ContextEnvelope(selectedText: "Hello World")
+        let attachments = MessageAttachments(selectedText: "Hello World")
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
 
-        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _) = ComposerDrafts.request(to: .bot(bot), segments: segments, context: context, catalog: []) else {
+        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _) = ComposerDrafts.request(to: .bot(bot), segments: segments, attachments: attachments, catalog: []) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
         }
@@ -236,22 +236,22 @@ struct ComposerDraftsTests {
         #expect(displayPrompt == "翻译 @Feishu Selection (10 chars)")
         #expect(sent == segments)
 
-        // 群聊同样展开；上下文里没有原文时退回胶囊的 detail
+        // 群聊同样展开；附件里没有原文时退回胶囊的 detail
         let group = BotGroup(id: "g", name: "群", memberIds: ["b1"])
-        guard case .postGroupMessage(_, let groupPrompt, let groupSegments, _) = ComposerDrafts.request(to: .group(group), segments: segments, context: ContextEnvelope(), catalog: []) else {
+        guard case .postGroupMessage(_, let groupPrompt, let groupSegments, _) = ComposerDrafts.request(to: .group(group), segments: segments, catalog: []) else {
             Issue.record("群聊应发 postGroupMessage")
             return
         }
         #expect(groupPrompt == "翻译 Hello Worl")
         #expect(groupSegments == segments)
 
-        // 超过上限截断并加省略号，完整内容仍在 context.json
-        let long = String(repeating: "字", count: ComposerDrafts.maxInlineSelectionLength + 10)
-        guard case .dispatchUserMessage(_, let longPrompt, _, _, _) = ComposerDrafts.request(to: .bot(bot), segments: [.token(token)], context: ContextEnvelope(selectedText: long), catalog: []) else {
+        // 超过上限截断并加省略号，完整原文投递时放进 <selection>
+        let long = String(repeating: "字", count: MessageAttachments.maxInlineSelectionLength + 10)
+        guard case .dispatchUserMessage(_, let longPrompt, _, _, _) = ComposerDrafts.request(to: .bot(bot), segments: [.token(token)], attachments: MessageAttachments(selectedText: long), catalog: []) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
         }
-        #expect(longPrompt == String(long.prefix(ComposerDrafts.maxInlineSelectionLength)) + "…")
+        #expect(longPrompt == String(long.prefix(MessageAttachments.maxInlineSelectionLength)) + "…")
     }
 }
 

@@ -27,20 +27,20 @@ public struct ComposerDraft: Equatable, Sendable {
 @Observable
 public final class ComposerDrafts {
     public private(set) var drafts: [String: ComposerDraft] = [:]
-    public private(set) var contexts: [String: ContextEnvelope] = [:]
+    public private(set) var attachmentsByID: [String: MessageAttachments] = [:]
     public init() {}
 
     public func draft(for id: String) -> ComposerDraft {
         drafts[id] ?? ComposerDraft(botKey: id)
     }
 
-    public func context(for id: String) -> ContextEnvelope {
-        contexts[id] ?? ContextEnvelope()
+    public func attachments(for id: String) -> MessageAttachments {
+        attachmentsByID[id] ?? MessageAttachments()
     }
 
-    /// 草稿或上下文里是否有可发送的内容
+    /// 草稿或附件里是否有可发送的内容
     public func hasContent(for id: String) -> Bool {
-        Self.trimmedSegments(draft(for: id).segments).hasContent || context(for: id).hasPayload
+        Self.trimmedSegments(draft(for: id).segments).hasContent || !attachments(for: id).isEmpty
     }
 
     private func mutate(_ id: String, bumpRevision: Bool = true, _ change: (inout ComposerDraft) -> Void) {
@@ -51,15 +51,15 @@ public final class ComposerDrafts {
         drafts[id] = current
     }
 
-    public func updateContext(for id: String, _ change: (inout ContextEnvelope) -> Void) {
-        var env = context(for: id)
+    public func updateAttachments(for id: String, _ change: (inout MessageAttachments) -> Void) {
+        var env = attachments(for: id)
         change(&env)
-        contexts[id] = env
+        attachmentsByID[id] = env
     }
 
     public func setPlainText(_ text: String, for id: String) {
         mutate(id) { $0.segments = text.isEmpty ? [] : [.text(text)] }
-        pruneUnusedContext(keeping: [], for: id)
+        pruneUnusedAttachments(keeping: [], for: id)
     }
 
     /// 编辑器打字或 Backspace 删除后回写片段（不递增 revision 避免光标跳动；同步清理已被删掉的内联上下文）
@@ -67,7 +67,7 @@ public final class ComposerDrafts {
         if draft(for: id).segments != segments {
             mutate(id, bumpRevision: false) { $0.segments = segments }
         }
-        pruneUnusedContext(keeping: Set(segments.inlineTokens.compactMap(\.contextKey)), for: id)
+        pruneUnusedAttachments(keeping: Set(segments.inlineTokens.compactMap(\.attachmentKey)), for: id)
     }
 
     /// 在末尾插入纯文本触发符
@@ -88,7 +88,7 @@ public final class ComposerDrafts {
         }
     }
 
-    /// 插入原子化内联胶囊（同 contextKey 已存在时原地替换，避免重复叠加）
+    /// 插入原子化内联胶囊（同 attachmentKey 已存在时原地替换，避免重复叠加）
     public func insertInlineToken(_ token: InlineToken, replacingActiveQuery: Bool = false, for id: String) {
         mutate(id) { current in
             if replacingActiveQuery, case .text(var tail) = current.segments.last,
@@ -97,8 +97,8 @@ public final class ComposerDrafts {
                 current.segments.removeLast()
                 if !tail.isEmpty { current.segments.append(.text(tail)) }
             }
-            if let key = token.contextKey, let index = current.segments.firstIndex(where: {
-                if case .token(let existing) = $0 { return existing.contextKey == key }
+            if let key = token.attachmentKey, let index = current.segments.firstIndex(where: {
+                if case .token(let existing) = $0 { return existing.attachmentKey == key }
                 return false
             }) {
                 current.segments[index] = .token(token)
@@ -109,14 +109,14 @@ public final class ComposerDrafts {
         }
     }
 
-    /// 移除一个内联胶囊及其上下文载荷
+    /// 移除一个内联胶囊及其对应附件
     public func removeInlineToken(id tokenId: String, for id: String) {
         let segments = Self.coalesced(draft(for: id).segments.filter {
             if case .token(let token) = $0 { return token.id != tokenId }
             return true
         })
         mutate(id) { $0.segments = segments }
-        pruneUnusedContext(keeping: Set(segments.inlineTokens.compactMap(\.contextKey)), for: id)
+        pruneUnusedAttachments(keeping: Set(segments.inlineTokens.compactMap(\.attachmentKey)), for: id)
     }
 
     /// 在草稿末尾追加纯文本（已有内容时以分隔符衔接；会递增 revision 驱动编辑器同步）
@@ -142,8 +142,8 @@ public final class ComposerDrafts {
     }
 
     /// 添加附件：载荷进上下文，胶囊进草稿
-    public func addAttachment(_ item: ContextAttachment, for id: String) {
-        updateContext(for: id) { $0.attachments.append(item) }
+    public func addAttachment(_ item: AttachmentItem, for id: String) {
+        updateAttachments(for: id) { $0.items.append(item) }
         insertInlineToken(InlineToken.fromAttachment(item), for: id)
     }
 
@@ -159,7 +159,7 @@ public final class ComposerDrafts {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         var target: QuotedMessage?
-        updateContext(for: id) { env in
+        updateAttachments(for: id) { env in
             if let existing = env.quotedMessages.first(where: {
                 $0.taskId == taskId && $0.source == source && $0.followUpId == followUpId && $0.text == trimmed
             }) {
@@ -178,18 +178,18 @@ public final class ComposerDrafts {
     /// 发送成功后清空（revision 以发送时为基准递增，编辑器据此整体重排）
     public func clear(for id: String, revision: Int) {
         drafts[id] = ComposerDraft(botKey: id, segments: [], revision: revision + 1)
-        contexts[id] = ContextEnvelope()
+        attachmentsByID[id] = MessageAttachments()
     }
 
     /// 恢复发送失败前的草稿与上下文
-    public func restore(_ draft: ComposerDraft, context: ContextEnvelope, for id: String) {
+    public func restore(_ draft: ComposerDraft, attachments: MessageAttachments, for id: String) {
         mutate(id) { $0.segments = draft.segments }
-        contexts[id] = context
+        attachmentsByID[id] = attachments
     }
 
-    private func pruneUnusedContext(keeping activeKeys: Set<String>, for id: String) {
-        guard var env = contexts[id], env.hasPayload, env.prune(keeping: activeKeys) else { return }
-        contexts[id] = env
+    private func pruneUnusedAttachments(keeping activeKeys: Set<String>, for id: String) {
+        guard var env = attachmentsByID[id], !env.isEmpty, env.prune(keeping: activeKeys) else { return }
+        attachmentsByID[id] = env
     }
 
     /// 汇总内联能力/技能/Bot 标签（以及手打的纯文本 @ 引用），在给 Agent 的提示前加结构化能力前缀
@@ -227,37 +227,34 @@ public final class ComposerDrafts {
         return prefixes.isEmpty ? base : "[\(prefixes.joined(separator: "、"))] \(base)"
     }
 
-    /// 划词选区直接内联进 Agent 提示的最大字符数（超出截断，完整原文仍在 context.json）
-    public static let maxInlineSelectionLength = 2000
-
     /// 把已整理的草稿片段组装成发送请求：气泡显示胶囊，发给 Agent 的提示里展开内容
-    public static func request(to target: ChatTarget, segments trimmed: [MessageSegment], context: ContextEnvelope, catalog: [MentionItem]) -> EngineRequest {
+    public static func request(to target: ChatTarget, segments trimmed: [MessageSegment], attachments: MessageAttachments = MessageAttachments(), catalog: [MentionItem]) -> EngineRequest {
         let text = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let agentText = agentText(trimmed, context: context)
+        let agentText = agentText(trimmed, attachments: attachments)
         let segments = trimmed.isEmpty ? nil : trimmed
         switch target {
         case .bot(let bot):
             let base = agentText.isEmpty ? L("请分析附带的上下文内容并给出简明结论。", "Please analyze the attached context and give a concise conclusion.") : agentText
-            return .dispatchUserMessage(bot, prompt: prompt(base, segments: trimmed, catalog: catalog), displayPrompt: text, segments: segments, context: context)
+            return .dispatchUserMessage(bot, prompt: prompt(base, segments: trimmed, catalog: catalog), displayPrompt: text, segments: segments, attachments: attachments)
         case .group(let group):
             return .postGroupMessage(
                 groupId: group.id,
                 prompt: agentText.isEmpty ? L("请看附带的内容", "Please check the attached content") : agentText,
                 segments: segments,
-                context: context
+                attachments: attachments
             )
         }
     }
 
     /// 发给 Agent 的正文：划词选区胶囊展开为选中的原文（超长截断），其余同 `plainText`
-    private static func agentText(_ segments: [MessageSegment], context: ContextEnvelope) -> String {
+    private static func agentText(_ segments: [MessageSegment], attachments: MessageAttachments) -> String {
         segments.joinedText { segment in
             guard case .token(let token) = segment, token.kind == .selection,
-                  let selected = (context.selectedText ?? token.detail)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let selected = (attachments.selectedText ?? token.detail)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !selected.isEmpty else {
                 return [segment].plainText
             }
-            return selected.count > maxInlineSelectionLength ? String(selected.prefix(maxInlineSelectionLength)) + "…" : selected
+            return selected.count > MessageAttachments.maxInlineSelectionLength ? String(selected.prefix(MessageAttachments.maxInlineSelectionLength)) + "…" : selected
         }.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -374,17 +371,17 @@ public enum ComposerAttributedTextCodec {
 
 extension EngineClient {
     /// 远程 server 读不到本机文件：截图与附件先上传，换成 server 上的路径
-    public func uploadingFiles(in envelope: ContextEnvelope) async throws -> ContextEnvelope {
-        var context = envelope
-        if let path = context.screenshotTempPath {
-            context.screenshotTempPath = try await upload(fileURL: URL(fileURLWithPath: path))
+    public func uploadingFiles(in attachments: MessageAttachments) async throws -> MessageAttachments {
+        var uploaded = attachments
+        if let path = uploaded.screenshotPath {
+            uploaded.screenshotPath = try await upload(fileURL: URL(fileURLWithPath: path))
         }
-        for index in context.attachments.indices where context.attachments[index].kind != .url {
-            context.attachments[index].pathOrURL = try await upload(fileURL: URL(fileURLWithPath: context.attachments[index].pathOrURL))
+        for index in uploaded.items.indices where uploaded.items[index].kind != .url {
+            uploaded.items[index].pathOrURL = try await upload(fileURL: URL(fileURLWithPath: uploaded.items[index].pathOrURL))
             // 上传目录会清空，需拷进 inbox
-            context.attachments[index].isTemporary = true
+            uploaded.items[index].isTemporary = true
         }
-        return context
+        return uploaded
     }
 }
 
@@ -396,10 +393,10 @@ extension EngineSession {
         let current = drafts.draft(for: id)
         var trimmed = ComposerDrafts.trimmedSegments(current.segments)
         if case .group = target { trimmed = GroupChat.tokenizingMentions(in: trimmed, bots: mirror.bots) }
-        let envelope = drafts.context(for: id)
-        guard trimmed.hasContent || envelope.hasPayload else { return }
-        let context = isRemote ? try await client.uploadingFiles(in: envelope) : envelope
-        try await request(ComposerDrafts.request(to: target, segments: trimmed, context: context, catalog: mentionCatalog))
+        let draftAttachments = drafts.attachments(for: id)
+        guard trimmed.hasContent || !draftAttachments.isEmpty else { return }
+        let attachments = isRemote ? try await client.uploadingFiles(in: draftAttachments) : draftAttachments
+        try await request(ComposerDrafts.request(to: target, segments: trimmed, attachments: attachments, catalog: mentionCatalog))
         drafts.clear(for: id, revision: current.revision)
     }
 }

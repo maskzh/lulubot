@@ -49,16 +49,16 @@ public struct GroupChat: Sendable {
         memberIds.compactMap { id in bots.first { $0.id == id }?.name }.joined(separator: "、")
     }
 
-    /// 用户在群里发言（附带的上下文归档到群目录；@ 到的群外 Bot 随之入群）
+    /// 用户在群里发言（附件文件归档到群目录；@ 到的群外 Bot 随之入群）
     @discardableResult
     public func postUserMessage(
         groupId: String,
         prompt: String,
         segments: [MessageSegment]? = nil,
-        context: ContextEnvelope = ContextEnvelope()
+        attachments: MessageAttachments = MessageAttachments()
     ) throws -> DispatchTask {
         guard let group = store.loadGroups().first(where: { $0.id == groupId }) else { throw Failure.groupNotFound }
-        let post = try store.writeGroupPost(for: group, prompt: prompt, displayPrompt: prompt, segments: segments, context: context)
+        let post = try store.writeGroupPost(for: group, prompt: prompt, displayPrompt: prompt, segments: segments, attachments: attachments)
         try inviteMentionedBots(in: prompt, groupId: groupId)
         return post
     }
@@ -110,18 +110,18 @@ public struct GroupChat: Sendable {
             let unseen = messages.filter { $0.senderBotId != memberId && !seen.contains($0.id) }
             // 没被触发时不记已看过：这些消息留到下次触发时作为上下文一起投递
             guard unseen.contains(where: { Self.triggers($0, bot, bots: bots) }) else { continue }
-            // 用户发言带的附件、截图等上下文：取未看过里最近一条带上下文的发言，一并归档到成员的 inbox
-            let context = unseen.reversed().lazy
-                .compactMap { message in tasks.first { $0.id == message.id && $0.isGroupPost }?.loadContext() }
-                .first { $0.hasPayload } ?? ContextEnvelope()
+            // 用户发言带的附件：取未看过里最近一条带附件的发言，一并转给成员
+            let attachments = unseen.reversed().lazy
+                .compactMap { message in tasks.first { $0.id == message.id && $0.isGroupPost }?.attachments }
+                .first ?? MessageAttachments()
             let prompt = Self.prompt(group: group, recipient: bot, unseen: unseen, bots: bots, isFollowUp: running != nil)
             if let running {
-                guard let (updated, followUp) = try store.appendFollowUp(toTask: running.id, for: bot, prompt: prompt, context: context) else {
+                guard let (updated, followUp) = try store.appendFollowUp(toTask: running.id, for: bot, prompt: prompt, attachments: attachments) else {
                     continue
                 }
                 deliveries.append(.followUp(followUp, of: updated, bot))
             } else {
-                let task = try store.writeInboxBundle(for: bot, prompt: prompt, groupId: groupId, context: context)
+                let task = try store.writeTask(for: bot, prompt: prompt, groupId: groupId, attachments: attachments)
                 deliveries.append(.task(task, bot))
             }
             // 已看过只保留仍存在的消息（群消息随任务一起裁剪），记录不会无限增长

@@ -106,13 +106,12 @@ extension BotEngine {
         let displayPrompt = L("卡片操作：\(cardTitle) · \(record.name)", "Card action: \(cardTitle) · \(record.name)")
 
         do {
-            let task = try store.writeInboxBundle(
+            let task = try store.writeTask(
                 for: bot,
                 prompt: prompt,
                 displayPrompt: displayPrompt,
                 imSource: imSource,
-                isSystemEvent: true,
-                context: ContextEnvelope()
+                isSystemEvent: true
             )
             reloadTasksFromStore()
             deliver(task: task, to: bot)
@@ -129,7 +128,7 @@ extension BotEngine {
         prompt: String,
         displayPrompt: String,
         segments: [MessageSegment]?,
-        context: ContextEnvelope
+        attachments: MessageAttachments = MessageAttachments()
     ) throws {
         markConversationReadToLatest(bot.id)
         reloadTasksFromStore()
@@ -143,17 +142,17 @@ extension BotEngine {
                prompt: prompt,
                displayPrompt: displayPrompt,
                segments: segments,
-               context: context
+               attachments: attachments
            ) {
             reloadTasksFromStore()
             deliverFollowUp(followUp, of: updated, to: bot)
         } else {
-            let task = try store.writeInboxBundle(
+            let task = try store.writeTask(
                 for: bot,
                 prompt: prompt,
                 displayPrompt: displayPrompt,
                 segments: segments,
-                context: context
+                attachments: attachments
             )
             deliver(task: task, to: bot)
         }
@@ -327,12 +326,11 @@ extension BotEngine {
               let requester = bots.first(where: { $0.id == fromId }),
               let summary = task.reply?.text else { return }
         do {
-            let forwarded = try store.writeInboxBundle(
+            let forwarded = try store.writeTask(
                 for: requester,
                 prompt: summary,
                 displayPrompt: summary,
-                senderBotId: task.botId,
-                context: ContextEnvelope()
+                senderBotId: task.botId
             )
             deliver(task: forwarded, to: requester)
         } catch {

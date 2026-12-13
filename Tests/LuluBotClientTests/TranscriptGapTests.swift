@@ -20,8 +20,7 @@ struct TranscriptGapTests {
         status: DispatchTaskStatus = .completed
     ) -> DispatchTask {
         var task = DispatchTask(
-            id: id, botId: botId, botName: botId.uppercased(), prompt: "问题 \(id)", groupId: groupId,
-            inboxDirPath: "/tmp/\(id)", createdAt: Date(timeIntervalSince1970: seconds), status: status
+            id: id, botId: botId, botName: botId.uppercased(), prompt: "问题 \(id)", groupId: groupId, createdAt: Date(timeIntervalSince1970: seconds), status: status
         )
         if let reply {
             task.reply = TaskReply(text: "\(reply) \(id)", createdAt: Date(timeIntervalSince1970: seconds + 1))
@@ -96,8 +95,8 @@ struct TranscriptGapTests {
     func sameSpeakerRuns() throws {
         var task = Self.task("t1", at: 0, reply: nil)
         task.followUps = [
-            TaskFollowUp(id: "fu1", prompt: "补充一", inboxDirPath: "/tmp/fu1", createdAt: Date(timeIntervalSince1970: 1)),
-            TaskFollowUp(id: "fu2", prompt: "补充二", inboxDirPath: "/tmp/fu2", createdAt: Date(timeIntervalSince1970: 2)),
+            TaskFollowUp(id: "fu1", prompt: "补充一", createdAt: Date(timeIntervalSince1970: 1)),
+            TaskFollowUp(id: "fu2", prompt: "补充二", createdAt: Date(timeIntervalSince1970: 2)),
         ]
         task.postReplies = [
             TaskReply(text: "进展一", createdAt: Date(timeIntervalSince1970: 3)),
@@ -182,7 +181,7 @@ struct TranscriptGapTests {
     @Test("分隔上下对称 T4：时间分隔与新话题分割线自身不带留白，间距全由行给出")
     func dividersAreSymmetric() throws {
         let reset = DispatchTask(
-            id: "x1", botId: "a", botName: "A", prompt: "", inboxDirPath: "/tmp/x1",
+            id: "x1", botId: "a", botName: "A", prompt: "",
             createdAt: Date(timeIntervalSince1970: 3700), status: .contextReset
         )
         let tasks = [Self.task("t1", at: 0), Self.task("t2", at: 3600), reset, Self.task("t3", at: 3710)]

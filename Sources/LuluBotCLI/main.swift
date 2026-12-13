@@ -90,7 +90,7 @@ default:
     let bot = findBot(arguments[0], in: snapshot.bots)
     let message = arguments.dropFirst().joined(separator: " ")
     do {
-        try await client.request(.dispatchUserMessage(bot, prompt: message, displayPrompt: message, segments: nil, context: ContextEnvelope()))
+        try await client.request(.dispatchUserMessage(bot, prompt: message, displayPrompt: message, segments: nil))
     } catch {
         fail("发送失败：\(error.localizedDescription)")
     }

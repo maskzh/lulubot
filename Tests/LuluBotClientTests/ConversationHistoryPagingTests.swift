@@ -19,7 +19,6 @@ struct ConversationHistoryPagingTests {
             botId: botId,
             botName: "Bot",
             prompt: "\(index)",
-            inboxDirPath: "",
             createdAt: base.addingTimeInterval(TimeInterval(index)),
             completedAt: base.addingTimeInterval(TimeInterval(index)),
             status: .completed,

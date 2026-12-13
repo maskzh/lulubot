@@ -40,7 +40,7 @@ extension AppState {
         drafts.removeActiveMentionQuery(for: id)
     }
 
-    /// 插入原子化内联 `@` 胶囊（同 contextKey 已存在时原地替换，避免重复叠加）
+    /// 插入原子化内联 `@` 胶囊（同 attachmentKey 已存在时原地替换，避免重复叠加）
     func insertInlineToken(_ token: InlineToken, replacingActiveQuery: Bool = false, for botId: String?) {
         guard let id = botId ?? selectedBot?.id else { return }
         drafts.insertInlineToken(token, replacingActiveQuery: replacingActiveQuery, for: id)
@@ -61,14 +61,14 @@ extension AppState {
         bumpFocus(for: id)
     }
 
-    func contextEnvelope(for botId: String?) -> ContextEnvelope {
-        guard let botId else { return ContextEnvelope() }
-        return drafts.context(for: botId)
+    func attachments(for botId: String?) -> MessageAttachments {
+        guard let botId else { return MessageAttachments() }
+        return drafts.attachments(for: botId)
     }
 
-    func updateContext(for botId: String?, _ mutate: (inout ContextEnvelope) -> Void) {
+    func updateAttachments(for botId: String?, _ mutate: (inout MessageAttachments) -> Void) {
         guard let id = botId ?? selectedBot?.id else { return }
-        drafts.updateContext(for: id, mutate)
+        drafts.updateAttachments(for: id, mutate)
     }
 
     func focusRevision(for botId: String?) -> Int {
@@ -145,7 +145,7 @@ extension AppState {
     }
 
     /// 划词浮条异步读取前台应用选区（优先多路 AX，必要时经「拷贝菜单启用门控」无感快照回退）
-    func captureSelectionForPopup(for app: NSRunningApplication) async -> ContextEnvelope? {
+    func captureSelectionForPopup(for app: NSRunningApplication) async -> MessageAttachments? {
         await captureService.captureSelectionForPopup(
             for: app,
             allowClipboardFallback: effectiveFeatures.clipboardFallback.isActive
@@ -153,7 +153,7 @@ extension AppState {
     }
 
     /// 划词浮条选定目标：切到目标会话并把选区胶囊填入输入框，聚焦等待用户编辑发送
-    func prepareSelectionForCompose(_ captured: ContextEnvelope, target: ChatTarget) {
+    func prepareSelectionForCompose(_ captured: MessageAttachments, target: ChatTarget) {
         focusConversation(for: target.id)
         applyCapturedSelection(captured, for: target.id)
         bumpFocus(for: target.id)
@@ -166,27 +166,27 @@ extension AppState {
             title: InlineToken.quoteTitle(from: text),
             symbol: "text.quote",
             detail: String(text.prefix(1200)),
-            contextKey: "selection"
+            attachmentKey: "selection"
         )
     }
 
     @discardableResult
-    private func applyCapturedSelection(_ captured: ContextEnvelope, for botId: String? = nil) -> Bool {
+    private func applyCapturedSelection(_ captured: MessageAttachments, for botId: String? = nil) -> Bool {
         let resolvedBotId = botId ?? selectedBot?.id
-        if !captured.attachments.isEmpty {
-            updateContext(for: resolvedBotId) { env in
+        if !captured.items.isEmpty {
+            updateAttachments(for: resolvedBotId) { env in
                 env.appName = captured.appName
                 env.bundleIdentifier = captured.bundleIdentifier
                 env.windowTitle = captured.windowTitle
-                env.attachments.append(contentsOf: captured.attachments)
+                env.items.append(contentsOf: captured.items)
             }
-            for item in captured.attachments {
+            for item in captured.items {
                 insertInlineToken(InlineToken.fromAttachment(item), for: resolvedBotId)
             }
             return true
         }
         guard let text = captured.selectedText, !text.isEmpty else { return false }
-        updateContext(for: resolvedBotId) { env in
+        updateAttachments(for: resolvedBotId) { env in
             env.appName = captured.appName
             env.bundleIdentifier = captured.bundleIdentifier
             env.windowTitle = captured.windowTitle
@@ -208,14 +208,14 @@ extension AppState {
         Task {
             try? await Task.sleep(for: .milliseconds(120))
             if let path = await captureService.captureInteractiveRegion() {
-                updateContext(for: resolvedBotId) { $0.screenshotTempPath = path }
+                updateAttachments(for: resolvedBotId) { $0.screenshotPath = path }
                 let token = InlineToken(
                     kind: .screenshot,
                     title: L("框选截图", "Screenshot"),
                     symbol: "crop",
                     detail: path,
                     openPathOrURL: path,
-                    contextKey: "screenshot"
+                    attachmentKey: "screenshot"
                 )
                 insertInlineToken(token, for: resolvedBotId)
             }
@@ -245,17 +245,17 @@ extension AppState {
     }
 
     private func appendAttachments(
-        _ items: [ContextAttachment],
+        _ items: [AttachmentItem],
         kindOverride: InlineToken.Kind? = nil,
         symbolOverride: String? = nil,
         detailOverride: String? = nil,
         for botId: String? = nil
     ) {
         let resolvedBotId = botId ?? selectedBot?.id
-        var newlyAdded: [ContextAttachment] = []
-        updateContext(for: resolvedBotId) { env in
-            for item in items where !env.attachments.contains(where: { $0.pathOrURL == item.pathOrURL }) {
-                env.attachments.append(item)
+        var newlyAdded: [AttachmentItem] = []
+        updateAttachments(for: resolvedBotId) { env in
+            for item in items where !env.items.contains(where: { $0.pathOrURL == item.pathOrURL }) {
+                env.items.append(item)
                 newlyAdded.append(item)
             }
         }
@@ -273,7 +273,7 @@ extension AppState {
     func prepareContextFromService(selectedText: String?, filePaths: [String]) {
         statusBanner = nil
         if let text = selectedText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-            applyCapturedSelection(ContextEnvelope(selectedText: text))
+            applyCapturedSelection(MessageAttachments(selectedText: text))
         }
         if !filePaths.isEmpty {
             addDroppedURLs(filePaths.map { URL(fileURLWithPath: $0) })

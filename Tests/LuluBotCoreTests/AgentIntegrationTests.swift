@@ -619,16 +619,6 @@ struct AgentIntegrationTests {
         let botId = "bot-agy-123"
         let now = Date(timeIntervalSince1970: 1_795_920_000)
 
-        let readContextInput = Data(#"""
-        {"hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"read_file","args":{"Path":"/ws/inbox/20261129/context.json"}}}
-        """#.utf8)
-        let readContext = AgentHookHandler.process(inputData: readContextInput, botId: botId, now: now)
-        #expect(readContext.activity?.kind == .readingContext)
-        L10n.preferredLanguage = .zhHans
-        #expect(readContext.activity?.localizedMessage == "读取上下文")
-        L10n.preferredLanguage = .english
-        #expect(readContext.activity?.localizedMessage == "Reading context")
-
         let editInput = Data(#"""
         {"hookEventName":"PreToolUse","toolCall":{"id":"t2","name":"edit_file","args":{"Path":"/repo/Sources/ChatTranscriptView.swift"}}}
         """#.utf8)
@@ -968,13 +958,13 @@ struct AgentIntegrationTests {
         #expect(logLines(log).contains { $0.contains("|send \(member.herdrSessionName) <lulubot task=\"\(supplement.id)\" from=\"bot\" bot=\"\(writer.name)\" kind=\"reply\">") })
 
         // 用户发起的任务再次回复：正常告知已回复过（不是报错），也不会覆盖原回复
-        let fromUser = try store.writeInboxBundle(for: writer, prompt: "用户的事", context: ContextEnvelope())
+        let fromUser = try store.writeTask(for: writer, prompt: "用户的事")
         #expect(try await writerTools.reply(taskId: fromUser.id, text: "好了").contains("任务已完成"))
         #expect(try await writerTools.reply(taskId: fromUser.id, text: "再说一遍").contains("已经回复过"))
         #expect(store.loadTasks().first { $0.id == fromUser.id }?.reply?.text == "好了")
 
         // 用户已停止的任务不再接收回复
-        let other = try store.writeInboxBundle(for: writer, prompt: "另一件事", context: ContextEnvelope())
+        let other = try store.writeTask(for: writer, prompt: "另一件事")
         try store.updateTask(id: other.id) { $0.status = .cancelled }
         await #expect(throws: BotCollaboration.Failure.self) { try await writerTools.reply(taskId: other.id, text: "迟到的回复") }
     }
@@ -994,7 +984,7 @@ struct AgentIntegrationTests {
         let writerTools = BotCollaboration(dispatcher: dispatcher, caller: writer)
 
         // 用户任务：不去重，调用一次显示一条；任务照常进行，没有最终回复
-        var task = try store.writeInboxBundle(for: writer, prompt: "排查崩溃", context: ContextEnvelope())
+        var task = try store.writeTask(for: writer, prompt: "排查崩溃")
         try store.updateTask(id: task.id) { $0.status = .running }
         let result = try await writerTools.post(taskId: task.id, text: "已定位到原因，开始改动")
         #expect(result.contains("已显示给用户") && result.contains("不要重复"))
@@ -1038,7 +1028,7 @@ struct AgentIntegrationTests {
         let writer = try dispatcher.createBot(name: "Writer", summary: nil, agentId: "plain", instructions: nil)
         let tools = BotCollaboration(dispatcher: dispatcher, caller: writer)
 
-        let running = try store.writeInboxBundle(for: writer, prompt: "排查崩溃", context: ContextEnvelope())
+        let running = try store.writeTask(for: writer, prompt: "排查崩溃")
         try store.updateTask(id: running.id) { $0.status = .running; $0.awaitTurnAfter = 3 }
         let before = try #require(store.loadTasks().first { $0.id == running.id })
 
@@ -1048,7 +1038,7 @@ struct AgentIntegrationTests {
         #expect(message.botId == writer.id && message.reply?.text == "早报：今天 3 个会议")
         // 以「已有回复的进行中记录」写入：App 照最终 reply 的逻辑立即完成并通知
         #expect(message.status == .running && message.fromBotId == nil && message.senderBotId == nil)
-        #expect(message.prompt.isEmpty && message.inboxDirPath.isEmpty && message.awaitTurnAfter == nil)
+        #expect(message.prompt.isEmpty && message.attachments == nil && message.awaitTurnAfter == nil)
         #expect(store.loadTasks().first { $0.id == running.id } == before)
         #expect(logLines(log).filter { $0.contains("|send ") }.isEmpty)
 
@@ -1068,7 +1058,7 @@ struct AgentIntegrationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = BotStore(rootURL: root)
         try store.bootstrap()
-        let task = DispatchTask(botId: "b", botName: "B", prompt: "p", inboxDirPath: "/tmp/x")
+        let task = DispatchTask(botId: "b", botName: "B", prompt: "p")
         try store.upsertTask(task)
         try store.updateTask(id: task.id) { $0.postReplies.append(TaskReply(text: "进展")) }
         let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store.tasksFileURL)) as? [[String: Any]]).first
@@ -1088,7 +1078,7 @@ struct AgentIntegrationTests {
         let store = BotStore(rootURL: root)
         try store.bootstrap()
         let bot = Bot(name: "B", agentId: "codex", workspacePath: root.appendingPathComponent("b").path)
-        let task = try store.writeInboxBundle(for: bot, prompt: "p", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "p")
         try store.appendStep(toTask: task.id, text: "读取 a.swift")
         try store.appendStep(toTask: task.id, text: "读取 a.swift")
         try store.appendStep(toTask: task.id, text: "运行 swift test")
@@ -1106,7 +1096,7 @@ struct AgentIntegrationTests {
         let store = BotStore(rootURL: root)
         try store.bootstrap()
         let bot = Bot(name: "B", agentId: "codex", workspacePath: root.appendingPathComponent("b").path)
-        let task = try store.writeInboxBundle(for: bot, prompt: "p", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "p")
         let updated = try #require(try store.appendStep(toTask: task.id, text: "读取 a.swift"))
         #expect(updated.steps.map(\.text) == ["读取 a.swift"])
 
@@ -1138,22 +1128,21 @@ struct AgentIntegrationTests {
         let bot = try dispatcher.createBot(name: "Coder", summary: nil, agentId: "plain", instructions: nil)
 
         try "3".write(to: root.appendingPathComponent("turn"), atomically: true, encoding: .utf8)
-        let task = try store.writeInboxBundle(for: bot, prompt: "写个脚本", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "写个脚本")
         _ = try store.updateTask(id: task.id) { $0.status = .running }
         try await dispatcher.deliver(task: task, to: bot)
         #expect(store.loadTasks().first { $0.id == task.id }?.awaitTurnAfter == 3)
 
         try "4".write(to: root.appendingPathComponent("turn"), atomically: true, encoding: .utf8)
-        var context = ContextEnvelope()
-        context.selectedText = "参考这段"
-        let (updated, followUp) = try #require(try store.appendFollowUp(toTask: task.id, for: bot, prompt: "改用 Python", context: context))
+        let attachments = MessageAttachments(selectedText: "参考这段")
+        let (updated, followUp) = try #require(try store.appendFollowUp(toTask: task.id, for: bot, prompt: "改用 Python", attachments: attachments))
         try await dispatcher.deliverFollowUp(followUp, of: updated, to: bot)
 
         let tasks = store.loadTasks().filter { $0.botId == bot.id }
         #expect(tasks.count == 1)
         #expect(tasks.first?.followUps.map(\.prompt) == ["改用 Python"])
         #expect(tasks.first?.awaitTurnAfter == 4)
-        #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) <lulubot task=\"\(task.id)\" from=\"user\" kind=\"followup\" context=\"inbox/\(followUp.id)\">") })
+        #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) <lulubot task=\"\(task.id)\" from=\"user\" kind=\"followup\">") })
 
         // 本轮结束却没有 reply：同一 task_id 提醒一次，并推进基线、记下已提醒
         try "5".write(to: root.appendingPathComponent("turn"), atomically: true, encoding: .utf8)
@@ -1228,7 +1217,7 @@ struct AgentIntegrationTests {
     @Test("本轮结束判定：turn 超过基线且空闲持续一段时间才算结束；尚未送达、仍在工作或刚空闲都不算；Agent 退出单独报告")
     func turnProgressFollowsHerdrTurn() {
         let now = Date()
-        var task = DispatchTask(botId: "b", botName: "B", prompt: "p", inboxDirPath: "", status: .running)
+        var task = DispatchTask(botId: "b", botName: "B", prompt: "p", status: .running)
         let idleLong = BotRuntimeStatus(state: .idle, turn: 4, statusSince: now.addingTimeInterval(-5))
 
         // 还没送达（没有基线）
@@ -1381,7 +1370,7 @@ struct AgentIntegrationTests {
         var bot = try dispatcher.createBot(name: "R", summary: nil, agentId: "fake", instructions: nil)
         bot.hasConversation = true
         try store.upsertBot(bot)
-        let task = try store.writeInboxBundle(for: bot, prompt: "hi", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "hi")
 
         try await dispatcher.deliver(task: task, to: bot)
         let runs = logLines(log).filter { $0.hasPrefix("run ") }
@@ -1429,7 +1418,7 @@ struct AgentIntegrationTests {
         try store.saveAgents(store.loadAgents() + [agent])
         let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
         let bot = try dispatcher.createBot(name: "R", summary: nil, agentId: "fake", instructions: nil)
-        let task = try store.writeInboxBundle(for: bot, prompt: "hi", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "hi")
 
         try await dispatcher.deliver(task: task, to: bot)
         #expect(logLines(log).filter { $0.hasPrefix("run ") }.count == 2)
@@ -1460,7 +1449,7 @@ struct AgentIntegrationTests {
         try store.saveAgents(store.loadAgents() + [agent])
         let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
         let bot = try dispatcher.createBot(name: "R", summary: nil, agentId: "fake", instructions: nil)
-        let task = try store.writeInboxBundle(for: bot, prompt: "hi", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "hi")
 
         await #expect(throws: RuntimeExecutionError.self) {
             try await dispatcher.deliver(task: task, to: bot)
@@ -1602,13 +1591,13 @@ struct AgentIntegrationTests {
         let bot = try dispatcher.createBot(name: "Coder", summary: nil, agentId: "plain", instructions: nil)
         let inboxRoot = URL(fileURLWithPath: bot.workspacePath, isDirectory: true).appendingPathComponent("inbox", isDirectory: true)
 
-        let task = try store.writeInboxBundle(for: bot, prompt: "初始问题", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "初始问题")
         _ = try store.updateTask(id: task.id) { $0.status = .running }
         let beforeInboxEntries = Set((try? FileManager.default.contentsOfDirectory(atPath: inboxRoot.path)) ?? [])
 
         // 已 setReply 但状态仍为 running（尚未被 BotEngine 收口）
         #expect(try store.setReply(toTask: task.id, text: "已回复"))
-        let repliedAttempt = try store.appendFollowUp(toTask: task.id, for: bot, prompt: "迟到补充 1", context: ContextEnvelope())
+        let repliedAttempt = try store.appendFollowUp(toTask: task.id, for: bot, prompt: "迟到补充 1")
         #expect(repliedAttempt == nil)
         #expect(store.loadTasks().first { $0.id == task.id }?.followUps.isEmpty == true)
         let afterRepliedInboxEntries = Set((try? FileManager.default.contentsOfDirectory(atPath: inboxRoot.path)) ?? [])
@@ -1616,7 +1605,7 @@ struct AgentIntegrationTests {
 
         // 已 completed 的任务同样拒绝
         _ = try store.updateTask(id: task.id) { $0.status = .completed }
-        let completedAttempt = try store.appendFollowUp(toTask: task.id, for: bot, prompt: "迟到补充 2", context: ContextEnvelope())
+        let completedAttempt = try store.appendFollowUp(toTask: task.id, for: bot, prompt: "迟到补充 2")
         #expect(completedAttempt == nil)
         #expect(store.loadTasks().first { $0.id == task.id }?.followUps.isEmpty == true)
         let afterCompletedInboxEntries = Set((try? FileManager.default.contentsOfDirectory(atPath: inboxRoot.path)) ?? [])
@@ -1636,9 +1625,9 @@ struct AgentIntegrationTests {
         let tools = BotCollaboration(dispatcher: dispatcher, caller: bot)
 
         // 场景 1：任务先 appendFollowUp，再 reply 完成，随后 Agent 消费到迟到补充并调用 post 与 reply
-        let task = try store.writeInboxBundle(for: bot, prompt: "写个脚本", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "写个脚本")
         _ = try store.updateTask(id: task.id) { $0.status = .running }
-        let (_, followUp) = try #require(try store.appendFollowUp(toTask: task.id, for: bot, prompt: "顺便加个单测", context: ContextEnvelope()))
+        let (_, followUp) = try #require(try store.appendFollowUp(toTask: task.id, for: bot, prompt: "顺便加个单测"))
         let firstReplyResult = try await tools.reply(taskId: task.id, text: "脚本已写好")
         #expect(firstReplyResult == "已送达用户，任务已完成。不需要再次调用 reply。")
         // BotStore 使用秒级 ISO8601 持久化时间，将前期时间戳前移数秒以模拟真实时序
@@ -1648,14 +1637,13 @@ struct AgentIntegrationTests {
             botId: bot.id,
             botName: bot.name,
             prompt: task.prompt,
-            inboxDirPath: task.inboxDirPath,
             createdAt: earlier,
             completedAt: earlier.addingTimeInterval(10),
             status: .completed,
             reply: TaskReply(text: "脚本已写好", createdAt: earlier.addingTimeInterval(10))
         )
         backdated.followUps = [
-            TaskFollowUp(id: followUp.id, prompt: followUp.prompt, inboxDirPath: followUp.inboxDirPath, createdAt: earlier.addingTimeInterval(5))
+            TaskFollowUp(id: followUp.id, prompt: followUp.prompt, createdAt: earlier.addingTimeInterval(5))
         ]
         try store.upsertTask(backdated)
 
@@ -1684,7 +1672,7 @@ struct AgentIntegrationTests {
         #expect(entries.allSatisfy { !$0.task.isProactive })
 
         // 场景 2：无 followUps 的已完成任务保持原行为：拒绝 post、拦截重复 reply
-        let plainTask = try store.writeInboxBundle(for: bot, prompt: "你好", context: ContextEnvelope())
+        let plainTask = try store.writeTask(for: bot, prompt: "你好")
         _ = try store.updateTask(id: plainTask.id) { $0.status = .running }
         _ = try await tools.reply(taskId: plainTask.id, text: "你好！")
         _ = try store.updateTask(id: plainTask.id) {
@@ -1752,7 +1740,7 @@ struct AgentIntegrationTests {
         let bot = try dispatcher.createBot(name: "CodexBot", summary: nil, agentId: "fake-codex", instructions: nil)
 
         // 1. 冷启动首条任务：第 1 次被吞后自动补发，第 2 次确认送达，基线记录第 2 次回执 turn
-        let firstTask = try store.writeInboxBundle(for: bot, prompt: "你好 Codex", context: ContextEnvelope())
+        let firstTask = try store.writeTask(for: bot, prompt: "你好 Codex")
         _ = try store.updateTask(id: firstTask.id) { $0.status = .running }
         try await dispatcher.deliver(task: firstTask, to: bot)
         #expect(logLines(log).filter { $0.hasPrefix("send ") }.count == 2)
@@ -1760,7 +1748,7 @@ struct AgentIntegrationTests {
 
         // 2. 热会话：复用存活会话，只发一次且不再读取屏幕做首条确认
         let readsBeforeHot = logLines(log).filter { $0.hasPrefix("read ") }.count
-        let hotTask = try store.writeInboxBundle(for: bot, prompt: "第二条消息", context: ContextEnvelope())
+        let hotTask = try store.writeTask(for: bot, prompt: "第二条消息")
         _ = try store.updateTask(id: hotTask.id) { $0.status = .running }
         try await dispatcher.deliver(task: hotTask, to: bot)
         try await dispatcher.deliverDirectMessage("定时触发消息", to: bot)

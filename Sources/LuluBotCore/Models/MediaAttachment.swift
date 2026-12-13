@@ -12,7 +12,7 @@ public enum MediaFileClassifier {
         "mp3", "m4a", "wav", "aac", "flac", "ogg", "aiff", "aif", "opus"
     ]
 
-    public static func kind(forPath path: String) -> ContextAttachment.Kind {
+    public static func kind(forPath path: String) -> AttachmentItem.Kind {
         let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
         if imageExtensions.contains(ext) { return .image }
         if videoExtensions.contains(ext) { return .video }
@@ -20,12 +20,12 @@ public enum MediaFileClassifier {
         return .file
     }
 
-    public static func kind(for url: URL) -> ContextAttachment.Kind {
+    public static func kind(for url: URL) -> AttachmentItem.Kind {
         guard url.isFileURL else { return .url }
         return kind(forPath: url.path)
     }
 
-    public static func symbol(for kind: ContextAttachment.Kind, path: String? = nil) -> String {
+    public static func symbol(for kind: AttachmentItem.Kind, path: String? = nil) -> String {
         switch kind {
         case .image: return "photo"
         case .video: return "film"
@@ -48,13 +48,13 @@ public enum MediaFileClassifier {
 /// 聊天记录中可预览的多模态媒体/文件条目（用户消息附件与 Bot 回复引用共用）
 public struct MediaReference: Identifiable, Equatable, Hashable, Sendable {
     public let id: String
-    public let kind: ContextAttachment.Kind
+    public let kind: AttachmentItem.Kind
     public let title: String
     public let url: URL
 
     public var isRemote: Bool { !url.isFileURL }
 
-    public init(id: String? = nil, kind: ContextAttachment.Kind, title: String, url: URL) {
+    public init(id: String? = nil, kind: AttachmentItem.Kind, title: String, url: URL) {
         self.id = id ?? url.absoluteString
         self.kind = kind
         self.title = title

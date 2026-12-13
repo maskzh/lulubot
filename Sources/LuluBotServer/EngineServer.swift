@@ -351,8 +351,8 @@ public final class EngineServer {
                 engine.submitSurfaceAction(surface, actionName: actionName, context: context, data: data)
             case .dismissSurface(let surface): engine.dismissSurface(surface)
 
-            case .dispatchUserMessage(let bot, let prompt, let displayPrompt, let segments, let context):
-                try engine.dispatchUserMessage(to: bot, prompt: prompt, displayPrompt: displayPrompt, segments: segments, context: context)
+            case .dispatchUserMessage(let bot, let prompt, let displayPrompt, let segments, let attachments):
+                try engine.dispatchUserMessage(to: bot, prompt: prompt, displayPrompt: displayPrompt, segments: segments, attachments: attachments)
             case .retryTask(let task): engine.retryTask(task)
             case .cancelTask(let task): engine.cancelTask(task)
             case .stopConversation(let id): engine.stopConversation(id)
@@ -364,8 +364,8 @@ public final class EngineServer {
             case .deleteGroup(let group): engine.deleteGroup(group)
             case .renameGroup(let group, let name): engine.renameGroup(group, to: name)
             case .removeMember(let bot, let group): engine.removeMember(bot, from: group)
-            case .postGroupMessage(let groupId, let prompt, let segments, let context):
-                try engine.postGroupMessage(groupId: groupId, prompt: prompt, segments: segments, context: context)
+            case .postGroupMessage(let groupId, let prompt, let segments, let attachments):
+                try engine.postGroupMessage(groupId: groupId, prompt: prompt, segments: segments, attachments: attachments)
 
             case .runScheduleNow(let schedule): engine.runScheduleNow(schedule)
             case .toggleScheduleEnabled(let schedule): engine.toggleScheduleEnabled(schedule)

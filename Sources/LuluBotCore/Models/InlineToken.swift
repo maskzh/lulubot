@@ -38,8 +38,8 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var openPathOrURL: String?
     /// 工具 / 技能 / Bot 的规范引用名
     public var referenceName: String?
-    /// 关联到 ContextEnvelope 的键（"selection"、"screenshot" 或 attachment.id），删掉标签时同步清理底层载荷
-    public var contextKey: String?
+    /// 关联到 MessageAttachments 的键（"selection"、"screenshot" 或 attachment.id），删掉标签时同步清理底层载荷
+    public var attachmentKey: String?
     /// 被引用原消息所属的任务 ID（仅 `.quote` 标签使用，点击胶囊可跳转定位到原消息）
     public var sourceTaskId: String?
     /// 被引用原消息的来源类型（Bot 回复或用户发言，仅 `.quote` 标签使用）
@@ -55,7 +55,7 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         detail: String? = nil,
         openPathOrURL: String? = nil,
         referenceName: String? = nil,
-        contextKey: String? = nil,
+        attachmentKey: String? = nil,
         sourceTaskId: String? = nil,
         sourceKind: QuotedMessage.Source? = nil,
         sourceFollowUpId: String? = nil
@@ -67,7 +67,7 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         self.detail = detail
         self.openPathOrURL = openPathOrURL
         self.referenceName = referenceName
-        self.contextKey = contextKey
+        self.attachmentKey = attachmentKey
         self.sourceTaskId = sourceTaskId
         self.sourceKind = sourceKind
         self.sourceFollowUpId = sourceFollowUpId
@@ -143,7 +143,7 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
     /// 转换为统一的多模态媒体预览项
     public var mediaReference: MediaReference? {
         guard isMediaAttachment, let url = openURL, url.isFileURL else { return nil }
-        let mediaKind: ContextAttachment.Kind = switch kind {
+        let mediaKind: AttachmentItem.Kind = switch kind {
         case .screenshot, .image: .image
         case .video: .video
         case .audio: .audio
@@ -153,8 +153,8 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
         return MediaReference(id: id, kind: mediaKind, title: title, url: url)
     }
 
-    /// 从 ContextAttachment 构造文件 / 图片 / 视频 / 音频 / 链接内联标签
-    public static func fromAttachment(_ item: ContextAttachment, kindOverride: Kind? = nil, symbolOverride: String? = nil, detailOverride: String? = nil) -> InlineToken {
+    /// 从 AttachmentItem 构造文件 / 图片 / 视频 / 音频 / 链接内联标签
+    public static func fromAttachment(_ item: AttachmentItem, kindOverride: Kind? = nil, symbolOverride: String? = nil, detailOverride: String? = nil) -> InlineToken {
         let kind: Kind = kindOverride ?? {
             switch item.kind {
             case .image: return .image
@@ -171,7 +171,7 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
             symbol: symbol,
             detail: detailOverride ?? item.pathOrURL,
             openPathOrURL: item.pathOrURL,
-            contextKey: item.id
+            attachmentKey: item.id
         )
     }
 
@@ -183,7 +183,7 @@ public struct InlineToken: Codable, Equatable, Hashable, Sendable, Identifiable 
             title: quoteTitle(from: trimmed),
             symbol: Self.quoteSymbol,
             detail: trimmed.isEmpty ? nil : String(trimmed.prefix(Self.quoteDetailMaxLength)),
-            contextKey: quote.id,
+            attachmentKey: quote.id,
             sourceTaskId: quote.taskId,
             sourceKind: quote.source,
             sourceFollowUpId: quote.followUpId

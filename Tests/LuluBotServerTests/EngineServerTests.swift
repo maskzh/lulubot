@@ -85,7 +85,7 @@ struct EngineServerTests {
         }
         #expect(snapshot.bots.map(\.id) == [bot.id])
 
-        try await client.request(.dispatchUserMessage(bot, prompt: "看一下", displayPrompt: "看一下", segments: nil, context: ContextEnvelope()))
+        try await client.request(.dispatchUserMessage(bot, prompt: "看一下", displayPrompt: "看一下", segments: nil))
         for _ in 0..<50 where latestTasks.isEmpty {
             try await Task.sleep(for: .milliseconds(20))
         }

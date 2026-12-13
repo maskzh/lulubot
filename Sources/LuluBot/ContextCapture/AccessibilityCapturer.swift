@@ -49,7 +49,7 @@ final class AccessibilityCapturer {
     func captureSelectionForPopup(
         for app: NSRunningApplication,
         allowClipboardFallback: Bool
-    ) async -> ContextEnvelope? {
+    ) async -> MessageAttachments? {
         guard Self.isAccessibilityTrusted(prompt: false) else { return nil }
         let pid = app.processIdentifier
         let appName = app.localizedName
@@ -63,8 +63,7 @@ final class AccessibilityCapturer {
         case .blocked:
             return nil
         case .text(let selected, let windowTitle):
-            return ContextEnvelope(
-                capturedAt: Date(),
+            return MessageAttachments(
                 appName: appName,
                 bundleIdentifier: bundleID,
                 windowTitle: windowTitle,
@@ -78,8 +77,7 @@ final class AccessibilityCapturer {
             guard let copiedText = await captureTextViaEnabledCopyMenu(pid: pid) else {
                 return nil
             }
-            return ContextEnvelope(
-                capturedAt: Date(),
+            return MessageAttachments(
                 appName: appName,
                 bundleIdentifier: bundleID,
                 windowTitle: windowTitle,
@@ -89,9 +87,8 @@ final class AccessibilityCapturer {
     }
 
     /// 异步采集目标 App 的选中文本（优先多路 AX，失败时用非阻塞无感 ⌘C 剪贴板快照回退）
-    func captureSelection(for app: NSRunningApplication, allowClipboardFallback: Bool = true) async -> ContextEnvelope {
-        var envelope = ContextEnvelope(
-            capturedAt: Date(),
+    func captureSelection(for app: NSRunningApplication, allowClipboardFallback: Bool = true) async -> MessageAttachments {
+        var envelope = MessageAttachments(
             appName: app.localizedName,
             bundleIdentifier: app.bundleIdentifier
         )
@@ -122,9 +119,9 @@ final class AccessibilityCapturer {
            NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
             switch await captureSelectionViaClipboardFallback() {
             case .files(let urls):
-                envelope.attachments = urls.map { url in
+                envelope.items = urls.map { url in
                     let kind = MediaFileClassifier.kind(for: url)
-                    return ContextAttachment(
+                    return AttachmentItem(
                         kind: kind,
                         displayName: url.lastPathComponent,
                         pathOrURL: url.path
@@ -134,8 +131,8 @@ final class AccessibilityCapturer {
                 let tempURL = FileManager.default.temporaryDirectory
                     .appendingPathComponent("selection-\(UUID().uuidString.prefix(6)).png")
                 if (try? pngData.write(to: tempURL, options: .atomic)) != nil {
-                    envelope.attachments = [
-                        ContextAttachment(
+                    envelope.items = [
+                        AttachmentItem(
                             kind: .image,
                             displayName: L("选中的图片", "Selected Image"),
                             pathOrURL: tempURL.path,

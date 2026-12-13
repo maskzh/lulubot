@@ -73,9 +73,9 @@ extension BotEngine {
     }
 
     /// 用户在群里发言，并投递给被触发的成员
-    public func postGroupMessage(groupId: String, prompt: String, segments: [MessageSegment]?, context: ContextEnvelope) throws {
+    public func postGroupMessage(groupId: String, prompt: String, segments: [MessageSegment]?, attachments: MessageAttachments = MessageAttachments()) throws {
         markConversationReadToLatest(groupId)
-        try groupChat.postUserMessage(groupId: groupId, prompt: prompt, segments: segments, context: context)
+        try groupChat.postUserMessage(groupId: groupId, prompt: prompt, segments: segments, attachments: attachments)
         reloadTasksFromStore()
         reloadGroupsFromStore()
         deliverGroupMessages(groupId: groupId)

@@ -4,7 +4,7 @@ import Security
 /// 分享扩展与主 App 交接的附件（经共享钥匙串传递，兼容个人开发者账号）；
 /// 链接用 `.url` 类型、data 里存网址字符串，其余类型 data 是文件内容
 struct PendingShareAttachment: Codable, Equatable, Sendable {
-    /// 对应 `ContextAttachment.Kind.rawValue`（不依赖 LuluBotCore，方便 Widget 扩展共用本文件）
+    /// 对应 `AttachmentItem.Kind.rawValue`（不依赖 LuluBotCore，方便 Widget 扩展共用本文件）
     let kindRawValue: String
     let displayName: String
     let data: Data

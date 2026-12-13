@@ -38,8 +38,8 @@ public struct TopicArchiveEntry: Codable, Equatable, Sendable {
     public let agentSessionId: String?
     /// Bot 工作目录（Claude Code 按 cwd 存放会话目录）
     public let cwd: String?
-    /// 该条消息的 inbox 目录（没有附件时省略）
-    public let attachments: String?
+    /// 该条消息带的截图与附件路径或链接（没有时省略）
+    public let attachments: [String]?
 
     public init(
         ts: Date,
@@ -53,7 +53,7 @@ public struct TopicArchiveEntry: Codable, Equatable, Sendable {
         integration: String? = nil,
         agentSessionId: String? = nil,
         cwd: String? = nil,
-        attachments: String? = nil
+        attachments: [String]? = nil
     ) {
         self.ts = ts
         self.role = role
@@ -94,22 +94,22 @@ public enum TopicExporter {
         if !task.isProactive {
             let prompt = task.userFacingPrompt
             if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                pending.append((nextIndex, entry(task, botName: botName, role: .user, kind: .prompt, text: prompt, at: task.createdAt, attachments: task.inboxDirPath)))
+                pending.append((nextIndex, entry(task, botName: botName, role: .user, kind: .prompt, text: prompt, at: task.createdAt, attachments: task.attachments)))
                 nextIndex += 1
             }
             for followUp in task.followUps {
                 let text = followUp.userFacingPrompt
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-                pending.append((nextIndex, entry(task, botName: botName, role: .user, kind: .followup, text: text, at: followUp.createdAt, attachments: followUp.inboxDirPath)))
+                pending.append((nextIndex, entry(task, botName: botName, role: .user, kind: .followup, text: text, at: followUp.createdAt, attachments: followUp.attachments)))
                 nextIndex += 1
             }
         }
         for post in task.postReplies {
-            pending.append((nextIndex, entry(task, botName: botName, role: .bot, kind: .post, text: post.text, at: post.createdAt, attachments: "")))
+            pending.append((nextIndex, entry(task, botName: botName, role: .bot, kind: .post, text: post.text, at: post.createdAt, attachments: nil)))
             nextIndex += 1
         }
         if let reply = task.reply {
-            pending.append((nextIndex, entry(task, botName: botName, role: .bot, kind: .reply, text: reply.text, at: reply.createdAt, attachments: "")))
+            pending.append((nextIndex, entry(task, botName: botName, role: .bot, kind: .reply, text: reply.text, at: reply.createdAt, attachments: nil)))
             nextIndex += 1
         }
         // 同一时间保持原有先后
@@ -139,7 +139,7 @@ public enum TopicExporter {
         kind: TopicArchiveEntry.Kind,
         text: String,
         at date: Date,
-        attachments: String
+        attachments: MessageAttachments?
     ) -> TopicArchiveEntry {
         TopicArchiveEntry(
             ts: date,
@@ -153,7 +153,7 @@ public enum TopicExporter {
             integration: task.integration,
             agentSessionId: task.agentSessionId,
             cwd: task.cwd,
-            attachments: attachments.isEmpty ? nil : attachments
+            attachments: attachments.map { [$0.screenshotPath].compactMap { $0 } + $0.items.map(\.pathOrURL) }.flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 }

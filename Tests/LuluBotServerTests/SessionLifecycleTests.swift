@@ -150,7 +150,7 @@ struct SessionLifecycleTests {
         let root = tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let fixture = try makeFixture(root: root)
-        let task = DispatchTask(botId: fixture.bot.id, botName: fixture.bot.name, prompt: "hi", inboxDirPath: root.path, status: .running)
+        let task = DispatchTask(botId: fixture.bot.id, botName: fixture.bot.name, prompt: "hi", status: .running)
         try fixture.engine.store.upsertTask(task)
         fixture.engine.reloadFromStore()
         markLongIdle(fixture)

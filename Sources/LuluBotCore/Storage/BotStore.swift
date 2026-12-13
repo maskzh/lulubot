@@ -1,6 +1,6 @@
 import Foundation
 
-/// 管理 ~/.lulubot 下的 Bot 配置、共享 MCP/Skills、任务收件箱与统一原子 JSON 持久化
+/// 管理 ~/.lulubot 下的 Bot 配置、共享 MCP/Skills、任务与附件归档、统一原子 JSON 持久化
 public final class BotStore: @unchecked Sendable {
     private static let defaultRootFolderName = ".lulubot"
     /// 已停用的内置收件箱技能（规则已并入 AGENTS.md 托管块），启动时删掉共享目录里的旧副本
@@ -427,9 +427,9 @@ public final class BotStore: @unchecked Sendable {
             .sorted()
     }
 
-    // MARK: - 收件箱 Context Bundle 与任务历史
+    // MARK: - 任务与附件归档
 
-    public func writeInboxBundle(
+    public func writeTask(
         for bot: Bot,
         prompt: String,
         displayPrompt: String? = nil,
@@ -439,10 +439,10 @@ public final class BotStore: @unchecked Sendable {
         imSource: IMMessageSource? = nil,
         groupId: String? = nil,
         isSystemEvent: Bool = false,
-        context: ContextEnvelope
+        attachments: MessageAttachments = MessageAttachments()
     ) throws -> DispatchTask {
         let taskId = DispatchTask.makeTaskId()
-        let (inboxDir, persistedSegments) = try writeInbox(id: taskId, baseDir: bot.workspacePath, prompt: prompt, segments: segments, context: context)
+        let (archived, persistedSegments) = try archiveAttachments(attachments, id: taskId, baseDir: bot.workspacePath, segments: segments)
         let task = DispatchTask(
             id: taskId,
             botId: bot.id,
@@ -454,7 +454,7 @@ public final class BotStore: @unchecked Sendable {
             senderBotId: senderBotId,
             imSource: imSource,
             groupId: groupId,
-            inboxDirPath: inboxDir.path,
+            attachments: archived,
             status: .queued,
             isSystemEvent: isSystemEvent
         )
@@ -462,17 +462,17 @@ public final class BotStore: @unchecked Sendable {
         return task
     }
 
-    /// 用户在群里发言：以 botId 为群 id 的已完成任务落盘（上下文归档到群目录），作为群消息与成员投递的来源
+    /// 用户在群里发言：以 botId 为群 id 的已完成任务落盘（附件文件归档到群目录），作为群消息与成员投递的来源
     public func writeGroupPost(
         for group: BotGroup,
         prompt: String,
         displayPrompt: String? = nil,
         segments: [MessageSegment]? = nil,
-        context: ContextEnvelope
+        attachments: MessageAttachments
     ) throws -> DispatchTask {
         let taskId = DispatchTask.makeTaskId()
         let baseDir = groupsDataDirURL.appendingPathComponent(group.id, isDirectory: true).path
-        let (inboxDir, persistedSegments) = try writeInbox(id: taskId, baseDir: baseDir, prompt: prompt, segments: segments, context: context)
+        let (archived, persistedSegments) = try archiveAttachments(attachments, id: taskId, baseDir: baseDir, segments: segments)
         let now = Date()
         let task = DispatchTask(
             id: taskId,
@@ -482,7 +482,7 @@ public final class BotStore: @unchecked Sendable {
             displayPrompt: displayPrompt,
             segments: persistedSegments,
             groupId: group.id,
-            inboxDirPath: inboxDir.path,
+            attachments: archived,
             createdAt: now,
             completedAt: now,
             status: .completed
@@ -491,14 +491,14 @@ public final class BotStore: @unchecked Sendable {
         return task
     }
 
-    /// 给进行中的任务追加一条用户补充（自带上下文单独归档到 inbox/<补充 id>）；任务已回复或不再进行中时返回 nil 且不落盘
+    /// 给进行中的任务追加一条用户补充（附件文件单独归档到 inbox/<补充 id>）；任务已回复或不再进行中时返回 nil 且不落盘
     public func appendFollowUp(
         toTask taskId: String,
         for bot: Bot,
         prompt: String,
         displayPrompt: String? = nil,
         segments: [MessageSegment]? = nil,
-        context: ContextEnvelope
+        attachments: MessageAttachments = MessageAttachments()
     ) throws -> (DispatchTask, TaskFollowUp)? {
         try withLock {
             var tasks = loadTasks()
@@ -508,25 +508,19 @@ public final class BotStore: @unchecked Sendable {
                 return nil
             }
             let followUpId = DispatchTask.makeTaskId()
-            let (inboxDir, persistedSegments) = try writeInbox(
-                id: followUpId,
-                baseDir: bot.workspacePath,
-                prompt: prompt,
-                segments: segments,
-                context: context
-            )
+            let (archived, persistedSegments) = try archiveAttachments(attachments, id: followUpId, baseDir: bot.workspacePath, segments: segments)
             let followUp = TaskFollowUp(
                 id: followUpId,
                 prompt: prompt,
                 displayPrompt: displayPrompt,
                 segments: persistedSegments,
-                inboxDirPath: inboxDir.path
+                attachments: archived
             )
             tasks[idx].followUps.append(followUp)
             do {
                 try persistTasks(tasks)
             } catch {
-                try? fileManager.removeItem(at: inboxDir)
+                try? fileManager.removeItem(at: Self.inboxDir(id: followUpId, baseDir: bot.workspacePath))
                 throw error
             }
             return (tasks[idx], followUp)
@@ -588,33 +582,36 @@ public final class BotStore: @unchecked Sendable {
         }
     }
 
-    /// 归档一条消息的上下文（截图、附件、prompt）到 inbox/<id>，返回目录与重映射到持久路径的消息片段
-    private func writeInbox(
+    /// 消息附件文件的归档目录
+    static func inboxDir(id: String, baseDir: String) -> URL {
+        URL(fileURLWithPath: baseDir, isDirectory: true).appendingPathComponent("inbox/\(id)", isDirectory: true)
+    }
+
+    /// 把截图与临时附件拷进 inbox/<id>（没有要拷的文件时不建目录），返回改为持久路径的附件（为空时 nil）与消息片段
+    private func archiveAttachments(
+        _ attachments: MessageAttachments,
         id: String,
         baseDir: String,
-        prompt: String,
-        segments: [MessageSegment]?,
-        context: ContextEnvelope
-    ) throws -> (URL, [MessageSegment]?) {
-        let inboxDir = URL(fileURLWithPath: baseDir, isDirectory: true)
-            .appendingPathComponent("inbox/\(id)", isDirectory: true)
-        try fileManager.createDirectory(at: inboxDir, withIntermediateDirectories: true)
-
-        var persistedContext = context
+        segments: [MessageSegment]?
+    ) throws -> (MessageAttachments?, [MessageSegment]?) {
+        guard !attachments.isEmpty else { return (nil, segments) }
+        let inboxDir = Self.inboxDir(id: id, baseDir: baseDir)
+        var persisted = attachments
         var persistedPathsByKey: [String: String] = [:]
 
-        if let screenshotPath = context.screenshotTempPath,
+        if let screenshotPath = attachments.screenshotPath,
            fileManager.fileExists(atPath: screenshotPath) {
+            try fileManager.createDirectory(at: inboxDir, withIntermediateDirectories: true)
             let dest = inboxDir.appendingPathComponent("screenshot.png")
             try replaceItem(at: dest, copyingFrom: URL(fileURLWithPath: screenshotPath))
-            persistedContext.screenshotTempPath = dest.path
+            persisted.screenshotPath = dest.path
             persistedPathsByKey["screenshot"] = dest.path
         }
 
-        if !context.attachments.isEmpty {
+        if !attachments.items.isEmpty {
             let attachmentsDir = inboxDir.appendingPathComponent("attachments", isDirectory: true)
             let maxArchiveBytes: Int64 = 50 * 1024 * 1024
-            persistedContext.attachments = try context.attachments.map { item in
+            persisted.items = try attachments.items.map { item in
                 let shouldArchive: Bool = {
                     guard item.kind != .url, fileManager.fileExists(atPath: item.pathOrURL) else { return false }
                     if item.isTemporary { return true }
@@ -650,7 +647,7 @@ public final class BotStore: @unchecked Sendable {
         // 将临时路径重映射为 inbox 持久路径，确保历史气泡里的标签随时可点击打开且悬停详情一致
         let persistedSegments: [MessageSegment]? = segments?.map { segment in
             guard case .token(var token) = segment else { return segment }
-            if let key = token.contextKey, let permanentPath = persistedPathsByKey[key] {
+            if let key = token.attachmentKey, let permanentPath = persistedPathsByKey[key] {
                 if token.detail == token.openPathOrURL {
                     token.detail = permanentPath
                 }
@@ -659,9 +656,7 @@ public final class BotStore: @unchecked Sendable {
             return .token(token)
         }
 
-        try writeJSON(persistedContext, to: inboxDir.appendingPathComponent("context.json"))
-        try prompt.write(to: inboxDir.appendingPathComponent("prompt.md"), atomically: true, encoding: .utf8)
-        return (inboxDir, persistedSegments)
+        return (persisted, persistedSegments)
     }
 
     private func replaceItem(at destination: URL, copyingFrom source: URL) throws {

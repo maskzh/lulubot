@@ -311,7 +311,7 @@ private struct ChatComposerInputHost: View {
             let destination = directory.appendingPathComponent("pasted.\(ext)")
             guard (try? dataToWrite.write(to: destination, options: .atomic)) != nil else { return }
 
-            let attachment = ContextAttachment(
+            let attachment = AttachmentItem(
                 kind: .image,
                 displayName: destination.lastPathComponent,
                 pathOrURL: destination.path,

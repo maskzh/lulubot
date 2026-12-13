@@ -51,21 +51,21 @@ enum ShareQueue {
     /// 链接以共享附件的形式传递：data 里存网址字符串，主 App 组装成链接胶囊
     private static func linkAttachment(for url: URL) -> PendingShareAttachment {
         PendingShareAttachment(
-            kindRawValue: ContextAttachment.Kind.url.rawValue,
+            kindRawValue: AttachmentItem.Kind.url.rawValue,
             displayName: url.host ?? url.absoluteString,
             data: Data(url.absoluteString.utf8)
         )
     }
 
     /// 把临时附件读入内存供共享钥匙串传递；超限图片经共享压缩器缩放转 JPEG，仍超限则返回 nil
-    private static func packAttachment(_ item: ContextAttachment) -> PendingShareAttachment? {
+    private static func packAttachment(_ item: AttachmentItem) -> PendingShareAttachment? {
         let url = URL(fileURLWithPath: item.pathOrURL)
         if item.kind == .image {
             guard let optimized = ImageUploadOptimizer.optimize(fileAt: url, policy: .sharePolicy) else { return nil }
             let displayName = optimized.wasReencoded
                 ? "\(url.deletingPathExtension().lastPathComponent).\(optimized.fileExtension)"
                 : item.displayName
-            return PendingShareAttachment(kindRawValue: ContextAttachment.Kind.image.rawValue, displayName: displayName, data: optimized.data)
+            return PendingShareAttachment(kindRawValue: AttachmentItem.Kind.image.rawValue, displayName: displayName, data: optimized.data)
         }
         guard let raw = try? Data(contentsOf: url), raw.count <= PendingShareConfig.maxAttachmentBytes else { return nil }
         return PendingShareAttachment(kindRawValue: item.kind.rawValue, displayName: item.displayName, data: raw)
@@ -91,7 +91,7 @@ enum ShareQueueError: LocalizedError {
 enum SharedItem: Sendable {
     case text(String)
     case link(URL)
-    case file(ContextAttachment)
+    case file(AttachmentItem)
 }
 
 /// 读取分享内容；系统在后台队列回调，放在非隔离的类型里，避免回调闭包被推断为主线程隔离
@@ -143,6 +143,6 @@ enum SharedItemLoader {
         } catch {
             return nil
         }
-        return .file(ContextAttachment(kind: MediaFileClassifier.kind(forPath: target.path), displayName: name, pathOrURL: target.path, isTemporary: true))
+        return .file(AttachmentItem(kind: MediaFileClassifier.kind(forPath: target.path), displayName: name, pathOrURL: target.path, isTemporary: true))
     }
 }

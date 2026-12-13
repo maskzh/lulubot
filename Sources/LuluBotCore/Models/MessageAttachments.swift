@@ -1,7 +1,7 @@
 import Foundation
 
-/// 附加到本次投递的外部文件/图片/链接项
-public struct ContextAttachment: Codable, Equatable, Sendable, Identifiable {
+/// 消息附带的一个文件/图片/链接
+public struct AttachmentItem: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
         case file
         case image
@@ -14,7 +14,7 @@ public struct ContextAttachment: Codable, Equatable, Sendable, Identifiable {
     public var kind: Kind
     public var displayName: String
     public var pathOrURL: String
-    /// 是否为临时文件（true 时落盘阶段会拷贝进 inbox/attachments/）
+    /// 是否为临时文件（true 时发送时会拷贝进 inbox/<id>/attachments/）
     public var isTemporary: Bool
 
     public init(
@@ -32,7 +32,7 @@ public struct ContextAttachment: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// 用户引用的一条历史消息（Bot 回复或用户发言），随 context.json 传递给 Agent
+/// 用户引用的一条历史消息（Bot 回复或用户发言），随附件内联给 Agent
 public struct QuotedMessage: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// 被引用原消息的发送方类型
     public enum Source: String, Codable, Hashable, Sendable {
@@ -40,7 +40,7 @@ public struct QuotedMessage: Codable, Equatable, Hashable, Sendable, Identifiabl
         case user
     }
 
-    /// 与 InlineToken.contextKey 对应的唯一标识
+    /// 与 InlineToken.attachmentKey 对应的唯一标识
     public let id: String
     /// 被引用原消息所属的任务 ID
     public let taskId: String
@@ -79,63 +79,44 @@ public struct QuotedMessage: Codable, Equatable, Hashable, Sendable, Identifiabl
     }
 }
 
-/// 从 macOS 系统采集到的精简结构化上下文信封（聚焦核心输入：选中文字、框选截图、剪贴板/拖放附件与引用回复）
-/// 本结构即是待发送状态本身，移除原先冗余易失步的 ContextSelection
-public struct ContextEnvelope: Codable, Equatable, Sendable {
-    public var capturedAt: Date
+/// 一条消息带的附件：划词选区、截图、文件/图片/链接与引用的历史消息
+/// 草稿里是待发送状态，发送后归档进任务记录，投递时内联成 `<attachment>` 等子标签
+public struct MessageAttachments: Codable, Equatable, Sendable {
     public var appName: String?
     public var bundleIdentifier: String?
     public var windowTitle: String?
     public var selectedText: String?
-    public var screenshotTempPath: String?
-    public var attachments: [ContextAttachment]
+    public var screenshotPath: String?
+    public var items: [AttachmentItem]
     /// 用户引用的历史回复列表（支持一条消息同时引用多条回复）
     public var quotedMessages: [QuotedMessage]
 
-    private enum CodingKeys: String, CodingKey {
-        case capturedAt, appName, bundleIdentifier, windowTitle
-        case selectedText, screenshotTempPath, attachments, quotedMessages
-    }
-
     public init(
-        capturedAt: Date = Date(),
         appName: String? = nil,
         bundleIdentifier: String? = nil,
         windowTitle: String? = nil,
         selectedText: String? = nil,
-        screenshotTempPath: String? = nil,
-        attachments: [ContextAttachment] = [],
+        screenshotPath: String? = nil,
+        items: [AttachmentItem] = [],
         quotedMessages: [QuotedMessage] = []
     ) {
-        self.capturedAt = capturedAt
         self.appName = appName
         self.bundleIdentifier = bundleIdentifier
         self.windowTitle = windowTitle
         self.selectedText = selectedText
-        self.screenshotTempPath = screenshotTempPath
-        self.attachments = attachments
+        self.screenshotPath = screenshotPath
+        self.items = items
         self.quotedMessages = quotedMessages
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt) ?? Date()
-        appName = try c.decodeIfPresent(String.self, forKey: .appName)
-        bundleIdentifier = try c.decodeIfPresent(String.self, forKey: .bundleIdentifier)
-        windowTitle = try c.decodeIfPresent(String.self, forKey: .windowTitle)
-        selectedText = try c.decodeIfPresent(String.self, forKey: .selectedText)
-        screenshotTempPath = try c.decodeIfPresent(String.self, forKey: .screenshotTempPath)
-        attachments = try c.decodeIfPresent([ContextAttachment].self, forKey: .attachments) ?? []
-        quotedMessages = try c.decodeIfPresent([QuotedMessage].self, forKey: .quotedMessages) ?? []
+    /// 是否带了任何附件
+    public var isEmpty: Bool {
+        (selectedText?.isEmpty ?? true)
+            && screenshotPath == nil
+            && items.isEmpty
+            && quotedMessages.isEmpty
     }
 
-    /// 是否包含用户可发送的实质上下文内容
-    public var hasPayload: Bool {
-        !(selectedText?.isEmpty ?? true)
-            || screenshotTempPath != nil
-            || !attachments.isEmpty
-            || !quotedMessages.isEmpty
-    }
 
     public mutating func clearSelection() {
         selectedText = nil
@@ -145,10 +126,10 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
     }
 
     public mutating func clearScreenshot() {
-        screenshotTempPath = nil
+        screenshotPath = nil
     }
 
-    /// 按草稿中仍保留的内联胶囊 contextKey 清理已被删除的上下文载荷，返回是否有变动
+    /// 按草稿中仍保留的内联胶囊 attachmentKey 清理已被删除的附件，返回是否有变动
     @discardableResult
     public mutating func prune(keeping activeKeys: Set<String>) -> Bool {
         var changed = false
@@ -156,16 +137,43 @@ public struct ContextEnvelope: Codable, Equatable, Sendable {
             clearSelection()
             changed = true
         }
-        if screenshotTempPath != nil && !activeKeys.contains("screenshot") {
+        if screenshotPath != nil && !activeKeys.contains("screenshot") {
             clearScreenshot()
             changed = true
         }
-        let beforeAttachments = attachments.count
-        attachments.removeAll { !activeKeys.contains($0.id) }
-        if attachments.count != beforeAttachments { changed = true }
+        let beforeItems = items.count
+        items.removeAll { !activeKeys.contains($0.id) }
+        if items.count != beforeItems { changed = true }
         let beforeQuotes = quotedMessages.count
         quotedMessages.removeAll { !activeKeys.contains($0.id) }
         if quotedMessages.count != beforeQuotes { changed = true }
         return changed
+    }
+}
+
+extension MessageAttachments {
+    /// 划词选区直接展开进消息正文的最大字符数（超出截断，完整原文放进 `<selection>`）
+    public static let maxInlineSelectionLength = 2000
+
+    /// 内联给 Agent 的子标签：划词来源、截图与附件（绝对路径）、引用原文；划词原文已展开在正文里，超长时才在这里附全文
+    var agentElements: String {
+        typealias E = BotMessageEnvelope
+        var lines: [String] = []
+        if let selectedText, !selectedText.isEmpty {
+            let fullText = selectedText.count > Self.maxInlineSelectionLength ? E.escapeClosingTags(selectedText, tags: ["selection"]) : ""
+            if appName != nil || windowTitle != nil || !fullText.isEmpty {
+                lines.append(E.element("selection", [("app", appName), ("window", windowTitle)], body: fullText))
+            }
+        }
+        if let screenshotPath {
+            lines.append(E.element("attachment", [("kind", "image"), ("name", "screenshot.png"), ("path", screenshotPath)], body: ""))
+        }
+        lines += items.map {
+            E.element("attachment", [("kind", $0.kind.rawValue), ("name", $0.displayName), ("path", $0.pathOrURL)], body: "")
+        }
+        lines += quotedMessages.map {
+            E.element("quote", [("from", $0.source.rawValue)], body: E.escapeClosingTags($0.text, tags: ["quote"]))
+        }
+        return lines.joined(separator: "\n")
     }
 }

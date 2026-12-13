@@ -24,7 +24,6 @@ struct TranscriptDisplayRegressionTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "历史问题",
-            inboxDirPath: "/tmp/hist",
             createdAt: baseDate,
             completedAt: baseDate.addingTimeInterval(3),
             status: .completed,
@@ -46,7 +45,6 @@ struct TranscriptDisplayRegressionTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "新问题",
-            inboxDirPath: "/tmp/fresh",
             createdAt: baseDate.addingTimeInterval(60),
             completedAt: baseDate.addingTimeInterval(62),
             status: .completed,
@@ -102,14 +100,12 @@ struct TranscriptDisplayRegressionTests {
             botId: "b1",
             botName: "Lulu",
             prompt: "排查阻塞卡片位置",
-            inboxDirPath: "/tmp/t-blocking-order",
             createdAt: base,
             status: .running,
             followUps: [
                 TaskFollowUp(
                     id: "fu-after-card",
                     prompt: "继续改一下",
-                    inboxDirPath: "/tmp/fu-after-card",
                     createdAt: base.addingTimeInterval(120)
                 )
             ],

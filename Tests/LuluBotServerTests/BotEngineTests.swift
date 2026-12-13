@@ -27,7 +27,7 @@ struct BotEngineTests {
         let (engine, root) = try makeEngine()
         defer { try? FileManager.default.removeItem(at: root) }
         let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
-        let task = try engine.store.writeInboxBundle(for: bot, prompt: "看一下发布", context: ContextEnvelope())
+        let task = try engine.store.writeTask(for: bot, prompt: "看一下发布")
         _ = try engine.store.updateTask(id: task.id) { $0.status = .running }
         var events: [EngineEvent] = []
         engine.onEvent = { events.append($0) }
@@ -59,8 +59,8 @@ struct BotEngineTests {
         let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
         engine.storeDidChange()
 
-        try engine.dispatchUserMessage(to: bot, prompt: "第一条", displayPrompt: "第一条", segments: nil, context: ContextEnvelope())
-        try engine.dispatchUserMessage(to: bot, prompt: "补充一句", displayPrompt: "补充一句", segments: nil, context: ContextEnvelope())
+        try engine.dispatchUserMessage(to: bot, prompt: "第一条", displayPrompt: "第一条", segments: nil)
+        try engine.dispatchUserMessage(to: bot, prompt: "补充一句", displayPrompt: "补充一句", segments: nil)
 
         let userTasks = engine.tasks.filter { $0.botId == bot.id }
         #expect(userTasks.count == 1)
@@ -75,7 +75,7 @@ struct BotEngineTests {
         let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
         engine.storeDidChange()
 
-        try engine.dispatchUserMessage(to: bot, prompt: "第一条", displayPrompt: "第一条", segments: nil, context: ContextEnvelope())
+        try engine.dispatchUserMessage(to: bot, prompt: "第一条", displayPrompt: "第一条", segments: nil)
         let firstTask = try #require(engine.tasks.first { $0.botId == bot.id })
         #expect(firstTask.status == .running)
 
@@ -83,7 +83,7 @@ struct BotEngineTests {
         #expect(try engine.store.setReply(toTask: firstTask.id, text: "第一条已回复"))
         #expect(engine.tasks.first { $0.id == firstTask.id }?.reply == nil)
 
-        try engine.dispatchUserMessage(to: bot, prompt: "第二条", displayPrompt: "第二条", segments: nil, context: ContextEnvelope())
+        try engine.dispatchUserMessage(to: bot, prompt: "第二条", displayPrompt: "第二条", segments: nil)
 
         let userTasks = engine.tasks.filter { $0.botId == bot.id }
         #expect(userTasks.count == 2)
@@ -378,7 +378,7 @@ struct BotEngineTests {
         let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
 
         // 场景 1：cancelTask 收口对应任务及无 taskId 的遗留 blocking 卡片，保留 interactive 卡片
-        let cancelledTask = try engine.store.writeInboxBundle(for: bot, prompt: "任务 A", context: ContextEnvelope())
+        let cancelledTask = try engine.store.writeTask(for: bot, prompt: "任务 A")
         _ = try engine.store.updateTask(id: cancelledTask.id) { $0.status = .running }
         try engine.store.upsertSurface(BotSurface(id: "blk-cancel-linked", botId: bot.id, taskId: cancelledTask.id, mode: .blocking, status: .active, components: []))
         try engine.store.upsertSurface(BotSurface(id: "blk-cancel-unlinked", botId: bot.id, taskId: nil, mode: .blocking, status: .active, components: []))
@@ -391,7 +391,7 @@ struct BotEngineTests {
         #expect(engine.store.surface(id: "int-keep")?.status == .active)
 
         // 场景 2：failTask 收口对应任务的活跃 blocking 卡片
-        let failedTask = try engine.store.writeInboxBundle(for: bot, prompt: "任务 B", context: ContextEnvelope())
+        let failedTask = try engine.store.writeTask(for: bot, prompt: "任务 B")
         _ = try engine.store.updateTask(id: failedTask.id) { $0.status = .running }
         try engine.store.upsertSurface(BotSurface(id: "blk-fail", botId: bot.id, taskId: failedTask.id, mode: .blocking, status: .active, components: []))
         engine.storeDidChange()

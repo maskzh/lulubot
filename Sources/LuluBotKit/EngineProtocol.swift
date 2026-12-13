@@ -76,7 +76,7 @@ public enum EngineRequest: Codable, Sendable {
     case submitSurfaceAction(BotSurface, actionName: String, context: [String: A2UIValue]?, data: [String: A2UIValue]?)
     case dismissSurface(BotSurface)
 
-    case dispatchUserMessage(Bot, prompt: String, displayPrompt: String, segments: [MessageSegment]?, context: ContextEnvelope)
+    case dispatchUserMessage(Bot, prompt: String, displayPrompt: String, segments: [MessageSegment]?, attachments: MessageAttachments = MessageAttachments())
     case retryTask(DispatchTask)
     case cancelTask(DispatchTask)
     case stopConversation(String)
@@ -90,7 +90,7 @@ public enum EngineRequest: Codable, Sendable {
     case deleteGroup(BotGroup)
     case renameGroup(BotGroup, name: String)
     case removeMember(Bot, group: BotGroup)
-    case postGroupMessage(groupId: String, prompt: String, segments: [MessageSegment]?, context: ContextEnvelope)
+    case postGroupMessage(groupId: String, prompt: String, segments: [MessageSegment]?, attachments: MessageAttachments = MessageAttachments())
 
     case runScheduleNow(BotSchedule)
     case toggleScheduleEnabled(BotSchedule)
@@ -168,7 +168,7 @@ public enum ServerFrame: Codable, Sendable {
 
 public enum EngineProtocol {
     /// 协议版本：不兼容的变更时递增，版本不一致的连接直接拒绝
-    public static let version = 7
+    public static let version = 8
 
     /// 每个会话推给客户端的最近消息条数（更早的客户端从不显示，不推）
     public static let historyLimitPerConversation = 50

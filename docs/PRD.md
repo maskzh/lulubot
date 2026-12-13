@@ -69,7 +69,7 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 │    L3: ScreenCaptureKit 窗口截图                         │
 ├─────────────────────────────────────────────────────────┤
 │ 2. Bot 抽象与任务调度层 (LuluBotCore)                     │
-│    Bot 元数据 · Context Bundle 落盘 · 任务队列与结果监听   │
+│    Bot 元数据 · 附件归档 · 任务队列与结果监听   │
 ├─────────────────────────────────────────────────────────┤
 │ 3. 共享能力层 (~/.lulubot/shared/)                        │
 │    共享记忆 MCP (ai-memory) · 共享 MCP Pool · 共享 Skills │
@@ -85,18 +85,18 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 
 ## 5. 关键设计决策
 
-### 4.1 上下文投递：Context Bundle 落盘 + 短引用注入
-避免将大段文本/AX 树直接写入 PTY（易引发转义、换行提前提交、终端刷屏问题）。每次发送时，App 将本次勾选的上下文落盘到 Bot 工作区的独立任务目录：
+### 4.1 附件投递：文件归档 + 子标签内联
+避免将大段文本/AX 树直接写入 PTY（易引发转义、换行提前提交、终端刷屏问题），也不让 Agent 先读一份清单再去读文件。消息带的截图与临时附件拷进 Bot 工作区的独立目录（没有要拷的文件时不建目录），附件信息（`MessageAttachments`）存在任务记录上：
 
 ```text
 <bot-workspace>/inbox/<task-id>/
-├── context.json      # app, bundleId, windowTitle, selectedText, browserURL, selectedFilePaths
-├── prompt.md         # 用户原始指令
-├── ax_tree.md        # 可选：L2 裁剪版窗口语义树
-└── screenshot.png    # 可选：L3 ScreenCaptureKit 窗口截图
+├── screenshot.png    # 可选：框选截图
+└── attachments/      # 可选：剪贴板 / 拖放 / IM 渠道的临时文件
 ```
 
-投递给会话的消息统一用 XML 标签包裹：`<lulubot task="<id>" from="<来源>" kind="<类型>" context="inbox/<id>">正文</lulubot>`（`from` 取 `user` / `bot`（附 `bot` 名）/ `group`（附 `group` 群名，正文为 `<members>` 与逐条 `<message from>`）/ `card`（正文为 `<action>`）/ IM 渠道（附 `chat="dm|group"`）；`kind` 取 `followup` / `reminder` / `reply`，新任务不写；没有的属性不写），正文保留换行；定时任务为 `<lulubot schedule="<id>" name="名字">`。怎么回应各类消息只写在 Bot 的 AGENTS.md 托管块，消息本身只带数据（`BotMessageEnvelope`）。
+投递时附件以子标签内联在正文前：`<attachment kind="image|file|video|audio|url" name="…" path="绝对路径或链接"/>`、`<quote from="reply|user">引用原文</quote>`、`<selection app="…" window="…"/>`（划词原文已展开在正文里，这里只标来源），Agent 拿到路径直接读取。
+
+投递给会话的消息统一用 XML 标签包裹：`<lulubot task="<id>" from="<来源>" kind="<类型>">正文</lulubot>`（`from` 取 `user` / `bot`（附 `bot` 名）/ `group`（附 `group` 群名，正文为 `<members>` 与逐条 `<message from>`）/ `card`（正文为 `<action>`）/ IM 渠道（附 `chat="dm|group"`）；`kind` 取 `followup` / `reminder` / `reply`，新任务不写；没有的属性不写），正文保留换行；定时任务为 `<lulubot schedule="<id>" name="名字">`。怎么回应各类消息只写在 Bot 的 AGENTS.md 托管块，消息本身只带数据（`BotMessageEnvelope`）。
 
 ### 4.2 轻量结果回显机制
 - Agent 通过内置 `lulubot-mcp` 的 `reply` 工具回复用户（不依赖脆弱的 PTY ANSI 输出解析），一个任务只回复一次，收到回复任务即完成。
@@ -126,7 +126,7 @@ L4 终极兜底：截图（整窗 / 交互框选）+ Apple Vision 离线本地 O
 ## 6. 当前 MVP 状态（已完成）
 
 - [x] SwiftPM 纯原生 macOS App（macOS 26+，Swift 6 严格并发模式，零第三方依赖；UI 遵循系统标准控件与 Liquid Glass）
-- [x] `LuluBotCore` 核心库与单元测试（5/5 passed）：`BotStore`、`ContextSelection`、`writeInboxBundle`、`ClaudeCodeAdapter`、`AgyAdapter`、`JSONRPCRequest`
+- [x] `LuluBotCore` 核心库与单元测试（5/5 passed）：`BotStore`、`ContextSelection`、`writeTask`、`ClaudeCodeAdapter`、`AgyAdapter`、`JSONRPCRequest`
 - [x] `HerdrSocketClient`（POSIX Unix Domain Socket JSON-RPC 2.0）+ `HerdrCoreRuntime` + `LocalFallbackRuntime`
 - [x] L1/L2/L3 系统界面上下文采集（`AccessibilityCapturer` + `ScreenCapturer` + `ContextCaptureService`）
 - [x] 全局快捷键 `⌥ Space` 唤起浮窗、Context Chips 一键开关、Menu Bar 管理面板、新建 Bot 表单、结果回显卡片（复制 / 粘贴回原窗口 / 打开终端 attach）

@@ -6,7 +6,7 @@ import Testing
 struct ReplyNotificationTests {
     @Test("桌面端发起的回复通知；Bot 间协作与飞书等 IM 消息的回复不通知（已在 IM 里回过）")
     func notifiesOnlyDesktopReplies() {
-        let desktop = DispatchTask(botId: "b", botName: "B", prompt: "hi", inboxDirPath: "")
+        let desktop = DispatchTask(botId: "b", botName: "B", prompt: "hi")
         #expect(desktop.notifiesReply)
         var fromBot = desktop
         fromBot.fromBotId = "other"

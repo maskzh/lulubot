@@ -38,7 +38,7 @@ public struct IMIncomingAttachment: Equatable, Sendable {
     }
 
     public let kind: Kind
-    /// 本地临时文件路径（由 BotStore.writeInboxBundle 归档至 Bot 收件箱）
+    /// 本地临时文件路径（由 BotStore.writeTask 归档至 Bot 的 inbox）
     public let localPath: String
     public let fileName: String?
 
@@ -49,20 +49,20 @@ public struct IMIncomingAttachment: Equatable, Sendable {
     }
 }
 
-/// IM 入站消息转换后的投递载荷（用于写入收件箱、构造气泡内联胶囊与投递给 Agent）
+/// IM 入站消息转换后的投递载荷（用于写入任务、构造气泡内联胶囊与投递给 Agent）
 public struct IMInboxPayload: Equatable, Sendable {
-    public let context: ContextEnvelope
+    public let attachments: MessageAttachments
     public let segments: [MessageSegment]?
     public let displayPrompt: String
     public let effectivePrompt: String
 
     public init(
-        context: ContextEnvelope,
+        attachments: MessageAttachments,
         segments: [MessageSegment]?,
         displayPrompt: String,
         effectivePrompt: String
     ) {
-        self.context = context
+        self.attachments = attachments
         self.segments = segments
         self.displayPrompt = displayPrompt
         self.effectivePrompt = effectivePrompt
@@ -123,9 +123,9 @@ public struct IMIncomingMessage: Equatable, Sendable {
         )
     }
 
-    /// 组装收件箱上下文、气泡内联附件胶囊与投递提示词（同时供新任务与进行中补充复用）
+    /// 组装消息附件、气泡内联附件胶囊与投递提示词（同时供新任务与进行中补充复用）
     public func buildInboxPayload() -> IMInboxPayload {
-        var envelope = ContextEnvelope()
+        var messageAttachments = MessageAttachments()
         var segments: [MessageSegment] = []
 
         for attachment in attachments {
@@ -134,13 +134,13 @@ public struct IMIncomingMessage: Equatable, Sendable {
                 ? URL(fileURLWithPath: attachment.localPath).lastPathComponent
                 : trimmedName
             let resolvedKind = Self.resolveAttachmentKind(attachment, fileName: fileName)
-            let item = ContextAttachment(
+            let item = AttachmentItem(
                 kind: resolvedKind,
                 displayName: fileName,
                 pathOrURL: attachment.localPath,
                 isTemporary: true
             )
-            envelope.attachments.append(item)
+            messageAttachments.items.append(item)
             if !segments.isEmpty {
                 segments.append(.text(" "))
             }
@@ -160,7 +160,7 @@ public struct IMIncomingMessage: Equatable, Sendable {
         let effectivePrompt = displayPrompt.isEmpty ? Self.attachmentOnlyFallbackPrompt : displayPrompt
 
         return IMInboxPayload(
-            context: envelope,
+            attachments: messageAttachments,
             segments: segments.isEmpty ? nil : segments,
             displayPrompt: displayPrompt,
             effectivePrompt: effectivePrompt
@@ -171,7 +171,7 @@ public struct IMIncomingMessage: Equatable, Sendable {
     private static func resolveAttachmentKind(
         _ attachment: IMIncomingAttachment,
         fileName: String
-    ) -> ContextAttachment.Kind {
+    ) -> AttachmentItem.Kind {
         switch attachment.kind {
         case .image:
             return .image

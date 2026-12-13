@@ -64,7 +64,7 @@ extension BotEngine {
         try await imManager.testConnection(config: config)
     }
 
-    /// 处理 IM 入站消息：封装收件箱上下文并投递给目标 Bot（同会话进行中时合并为补充）
+    /// 处理 IM 入站消息：封装附件并投递给目标 Bot（同会话进行中时合并为补充）
     func handleIncomingIMMessage(_ message: IMIncomingMessage, forBotId botId: String) {
         guard let bot = bots.first(where: { $0.id == botId }) else { return }
         let policy = bot.imChannels.first(where: { $0.id == message.channelId })?.policy ?? IMChannelPolicy()
@@ -90,18 +90,18 @@ extension BotEngine {
                    prompt: payload.effectivePrompt,
                    displayPrompt: payload.displayPrompt,
                    segments: payload.segments,
-                   context: payload.context
+                   attachments: payload.attachments
                ) {
                 reloadTasksFromStore()
                 deliverFollowUp(followUp, of: updated, to: bot)
             } else {
-                let task = try store.writeInboxBundle(
+                let task = try store.writeTask(
                     for: bot,
                     prompt: payload.effectivePrompt,
                     displayPrompt: payload.displayPrompt,
                     segments: payload.segments,
                     imSource: source,
-                    context: payload.context
+                    attachments: payload.attachments
                 )
                 deliver(task: task, to: bot)
             }

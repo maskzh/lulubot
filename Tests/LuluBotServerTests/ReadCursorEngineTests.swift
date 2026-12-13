@@ -33,7 +33,6 @@ struct ReadCursorEngineTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "旧消息",
-            inboxDirPath: "",
             createdAt: oldTime,
             completedAt: oldTime.addingTimeInterval(5),
             status: .completed,
@@ -67,7 +66,6 @@ struct ReadCursorEngineTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "q1",
-            inboxDirPath: "",
             createdAt: t1,
             completedAt: t1,
             status: .completed,
@@ -78,7 +76,6 @@ struct ReadCursorEngineTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "q2",
-            inboxDirPath: "",
             createdAt: t2,
             completedAt: t2,
             status: .completed,
@@ -143,7 +140,6 @@ struct ReadCursorEngineTests {
             botName: bot1.name,
             prompt: "hi",
             groupId: group.id,
-            inboxDirPath: "",
             createdAt: later,
             completedAt: later,
             status: .completed,
@@ -152,7 +148,7 @@ struct ReadCursorEngineTests {
         engine.reloadFromStore()
         #expect(UnreadCalculator.unreadCount(for: group.id, tasks: engine.tasks, surfaces: [], readCursor: engine.readCursors[group.id]) == 1)
 
-        try engine.postGroupMessage(groupId: group.id, prompt: "收到", segments: nil, context: ContextEnvelope())
+        try engine.postGroupMessage(groupId: group.id, prompt: "收到", segments: nil)
         #expect(UnreadCalculator.unreadCount(for: group.id, tasks: engine.tasks, surfaces: [], readCursor: engine.readCursors[group.id]) == 0)
     }
 }

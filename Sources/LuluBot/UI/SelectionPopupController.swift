@@ -26,7 +26,7 @@ final class SelectionPopupController {
     private static let logger = Logger(subsystem: "com.maskzh.LuluBot", category: "SelectionPopup")
 
     private let state: AppState
-    private let onSelectTarget: (ContextEnvelope, ChatTarget) -> Void
+    private let onSelectTarget: (MessageAttachments, ChatTarget) -> Void
 
     private var isEnabled = false
     private var triggerEvaluator = SelectionTriggerEvaluator()
@@ -47,7 +47,7 @@ final class SelectionPopupController {
 
     init(
         state: AppState,
-        onSelectTarget: @escaping (ContextEnvelope, ChatTarget) -> Void
+        onSelectTarget: @escaping (MessageAttachments, ChatTarget) -> Void
     ) {
         self.state = state
         self.onSelectTarget = onSelectTarget
@@ -246,7 +246,7 @@ final class SelectionPopupController {
         }
     }
 
-    private func present(envelope: ContextEnvelope, anchor: CGPoint) {
+    private func present(envelope: MessageAttachments, anchor: CGPoint) {
         let targets = Array(state.railTargets.prefix(Self.maxVisibleTargets))
         guard !targets.isEmpty else { return }
 

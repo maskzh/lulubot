@@ -22,8 +22,8 @@ public struct TaskFollowUp: Codable, Equatable, Sendable, Identifiable {
     /// 用户实际输入的原文（不含能力前缀）
     public var displayPrompt: String?
     public var segments: [MessageSegment]?
-    /// 这条补充自带上下文的 inbox 目录
-    public let inboxDirPath: String
+    /// 这条补充带的附件（没有时为 nil）
+    public var attachments: MessageAttachments?
     public let createdAt: Date
 
     public init(
@@ -31,14 +31,14 @@ public struct TaskFollowUp: Codable, Equatable, Sendable, Identifiable {
         prompt: String,
         displayPrompt: String? = nil,
         segments: [MessageSegment]? = nil,
-        inboxDirPath: String,
+        attachments: MessageAttachments? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
         self.prompt = prompt
         self.displayPrompt = displayPrompt
         self.segments = segments
-        self.inboxDirPath = inboxDirPath
+        self.attachments = attachments
         self.createdAt = createdAt
     }
 
@@ -100,7 +100,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var imSource: IMMessageSource?
     /// 群聊投递的任务所属群 id（reply 写进群里；本轮结束没有 reply 视为不发言）
     public var groupId: String?
-    public let inboxDirPath: String
+    /// 用户消息带的附件（没有时为 nil）
+    public var attachments: MessageAttachments?
     public let createdAt: Date
     public var completedAt: Date?
     public var status: DispatchTaskStatus
@@ -131,7 +132,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var cwd: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, imSource, groupId, inboxDirPath, createdAt, completedAt
+        case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, imSource, groupId, attachments, createdAt, completedAt
         case status, followUps, reply, postReplies, label, isSystemEvent, steps, awaitTurnAfter, replyReminded, errorMessage
         case agentId, agentName, integration, agentSessionId, cwd
     }
@@ -147,7 +148,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         senderBotId: String? = nil,
         imSource: IMMessageSource? = nil,
         groupId: String? = nil,
-        inboxDirPath: String,
+        attachments: MessageAttachments? = nil,
         createdAt: Date = Date(),
         completedAt: Date? = nil,
         status: DispatchTaskStatus = .queued,
@@ -176,7 +177,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.senderBotId = senderBotId
         self.imSource = imSource
         self.groupId = groupId
-        self.inboxDirPath = inboxDirPath
+        self.attachments = attachments
         self.createdAt = createdAt
         self.completedAt = completedAt
         self.status = status
@@ -240,11 +241,6 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         isSystemEvent || prompt.hasPrefix(Self.surfaceCallbackPromptPrefix)
     }
 
-    /// 读取投递时落盘的上下文（选中文字、截图、附件）
-    public func loadContext() -> ContextEnvelope? {
-        ContextEnvelope.load(inboxDirPath: inboxDirPath)
-    }
-
     public static func makeTaskId() -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss"
@@ -253,7 +249,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         return "\(ts)-\(suffix)"
     }
 
-    /// 构造一条 Bot 主动消息记录：没有用户消息与 inbox 目录，以「已有回复的进行中任务」写入，
+    /// 构造一条 Bot 主动消息记录：没有用户消息，以「已有回复的进行中任务」写入，
     /// 由 App 按最终 reply 的逻辑立即完成并通知
     public static func proactiveMessage(for bot: Bot, text: String, label: String? = nil, at date: Date = Date()) -> DispatchTask {
         let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -262,7 +258,6 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
             botId: bot.id,
             botName: bot.name,
             prompt: "",
-            inboxDirPath: "",
             createdAt: date,
             status: .running,
             reply: TaskReply(text: text, createdAt: date),
@@ -298,7 +293,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         return trimmed
     }
 
-    /// 构造一条「已开启新话题」分割线记录（不占用 inbox 目录）
+    /// 构造一条「已开启新话题」分割线记录
     public static func contextResetMarker(for bot: Bot, at date: Date = Date()) -> DispatchTask {
         let label = L("已开启新话题", "New topic")
         return DispatchTask(
@@ -307,22 +302,10 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
             botName: bot.name,
             prompt: label,
             displayPrompt: label,
-            inboxDirPath: "",
             createdAt: date,
             completedAt: date,
             status: .contextReset
         )
-    }
-}
-
-extension ContextEnvelope {
-    /// 读取某条消息投递时归档在 inbox 目录里的上下文
-    public static func load(inboxDirPath: String) -> ContextEnvelope? {
-        let url = URL(fileURLWithPath: inboxDirPath).appendingPathComponent("context.json")
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(ContextEnvelope.self, from: data)
     }
 }
 
@@ -346,7 +329,7 @@ extension DispatchTask {
             senderBotId: try c.decodeIfPresent(String.self, forKey: .senderBotId),
             imSource: try c.decodeIfPresent(IMMessageSource.self, forKey: .imSource),
             groupId: try c.decodeIfPresent(String.self, forKey: .groupId),
-            inboxDirPath: try c.decode(String.self, forKey: .inboxDirPath),
+            attachments: try c.decodeIfPresent(MessageAttachments.self, forKey: .attachments),
             createdAt: try c.decode(Date.self, forKey: .createdAt),
             completedAt: try c.decodeIfPresent(Date.self, forKey: .completedAt),
             status: try c.decode(DispatchTaskStatus.self, forKey: .status),

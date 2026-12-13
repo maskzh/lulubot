@@ -348,7 +348,6 @@ struct LuluBotIMTests {
             botName: "Bot",
             prompt: "visible",
             imSource: IMMessageSource(channelId: "feishu", channelKind: .feishu, chatId: "c1", messageId: "m1", chatType: .direct, showInDesktopTranscript: true),
-            inboxDirPath: "/tmp/t1",
             status: .completed,
             reply: TaskReply(text: "r1")
         )
@@ -358,7 +357,6 @@ struct LuluBotIMTests {
             botName: "Bot",
             prompt: "hidden",
             imSource: IMMessageSource(channelId: "feishu", channelKind: .feishu, chatId: "c1", messageId: "m2", chatType: .direct, showInDesktopTranscript: false),
-            inboxDirPath: "/tmp/t2",
             status: .completed,
             reply: TaskReply(text: "r2")
         )
@@ -634,7 +632,7 @@ struct LuluBotIMTests {
         #expect(imgToken.title == "shot.png")
         #expect(imgToken.symbol == "photo")
         #expect(imgToken.openPathOrURL == "/tmp/shot.png")
-        #expect(imgToken.contextKey == imagePayload.context.attachments.first?.id)
+        #expect(imgToken.attachmentKey == imagePayload.attachments.items.first?.id)
 
         // 2. 纯文件：PDF 走 .file + doc.richtext；以文件形式发来的视频/音频自动细分为 .video / .audio
         let fileMsg = IMIncomingMessage(
@@ -717,13 +715,13 @@ struct LuluBotIMTests {
             ]
         )
         let firstPayload = firstMsg.buildInboxPayload()
-        let task = try store.writeInboxBundle(
+        let task = try store.writeTask(
             for: bot,
             prompt: firstPayload.effectivePrompt,
             displayPrompt: firstPayload.displayPrompt,
             segments: firstPayload.segments,
             imSource: firstMsg.messageSource(),
-            context: firstPayload.context
+            attachments: firstPayload.attachments
         )
         _ = try store.updateTask(id: task.id) { $0.status = .running }
 
@@ -747,7 +745,7 @@ struct LuluBotIMTests {
             prompt: followUpPayload.effectivePrompt,
             displayPrompt: followUpPayload.displayPrompt,
             segments: followUpPayload.segments,
-            context: followUpPayload.context
+            attachments: followUpPayload.attachments
         ))
 
         // 删除原始临时文件，验证归档后的路径仍完整可达

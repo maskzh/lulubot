@@ -3,7 +3,6 @@ import Foundation
 /// Bot 实时过程活动快照（由 agy 插件 hook 等轻量通道上报，用于补充未提供 OSC 7501 `msg` 的实时思考态提示）
 public struct BotActivity: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
-        case readingContext
         case readingFile
         case editingFile
         case writingFile
@@ -67,7 +66,6 @@ public struct BotActivity: Codable, Equatable, Sendable {
         let d = (detail?.isEmpty == false) ? detail : nil
         switch kind {
         case .thinking: return L("思考中", "Thinking")
-        case .readingContext: return L("读取上下文", "Reading context")
         case .readingFile: return d.map { L("读取 \($0)", "Reading \($0)") } ?? L("读取文件", "Reading file")
         case .editingFile: return d.map { L("编辑 \($0)", "Editing \($0)") } ?? L("编辑文件", "Editing file")
         case .writingFile: return d.map { L("写入 \($0)", "Writing \($0)") } ?? L("写入文件", "Writing file")
@@ -316,9 +314,6 @@ public enum AgentHookHandler {
         switch name {
         case "read_file", "view_file":
             let path = firstString(in: args, keys: ["Path", "path", "AbsolutePath", "file_path"])
-            if let path, path.lowercased().contains("inbox/") && path.lowercased().contains("context.json") {
-                return BotActivity(botId: botId, kind: .readingContext, updatedAt: now)
-            }
             return BotActivity(botId: botId, kind: .readingFile, detail: fileDisplayName(path), updatedAt: now)
 
         case "edit_file", "replace_file_content", "multi_replace_file_content":

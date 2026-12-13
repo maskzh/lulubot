@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class SelectionPopupState {
-    var envelope: ContextEnvelope?
+    var envelope: MessageAttachments?
     /// 点过「更多」：展开显示全部会话
     var isExpanded = false
 }

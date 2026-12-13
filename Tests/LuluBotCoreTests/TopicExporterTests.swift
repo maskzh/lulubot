@@ -20,7 +20,7 @@ struct TopicExporterTests {
         id: String = "t-1",
         prompt: String,
         displayPrompt: String? = nil,
-        inboxDirPath: String = "",
+        attachments: MessageAttachments? = nil,
         status: DispatchTaskStatus = .completed,
         isSystemEvent: Bool = false,
         at createdAt: Date
@@ -31,7 +31,7 @@ struct TopicExporterTests {
             botName: "小鹿",
             prompt: prompt,
             displayPrompt: displayPrompt,
-            inboxDirPath: inboxDirPath,
+            attachments: attachments,
             createdAt: createdAt,
             status: status,
             isSystemEvent: isSystemEvent
@@ -43,11 +43,17 @@ struct TopicExporterTests {
         var task = makeTask(
             prompt: "帮我看下构建脚本",
             displayPrompt: "帮我看下构建脚本",
-            inboxDirPath: "/tmp/inbox/a",
+            attachments: MessageAttachments(screenshotPath: "/ws/inbox/t-1/screenshot.png", items: [
+                AttachmentItem(kind: .url, displayName: "文档", pathOrURL: "https://example.com/doc")
+            ]),
             at: date(9, 15)
         )
         task.followUps = [
-            TaskFollowUp(id: "fu-1", prompt: "顺便看下签名", displayPrompt: "顺便看下签名", inboxDirPath: "/tmp/inbox/f", createdAt: date(9, 16))
+            TaskFollowUp(
+                id: "fu-1", prompt: "顺便看下签名", displayPrompt: "顺便看下签名",
+                attachments: MessageAttachments(items: [AttachmentItem(kind: .file, displayName: "a.pdf", pathOrURL: "/ws/inbox/fu-1/attachments/a.pdf")]),
+                createdAt: date(9, 16)
+            )
         ]
         task.postReplies = [
             TaskReply(text: "先读一下脚本", createdAt: date(9, 17))
@@ -82,7 +88,13 @@ struct TopicExporterTests {
         #expect(entries.map(\.text) == ["帮我看下构建脚本", "顺便看下签名", "先读一下脚本", "构建脚本在 scripts 下"])
         #expect(entries.map(\.taskId) == ["t-1", "t-1", "t-1", "t-1"])
         #expect(entries.allSatisfy { $0.bot == "小鹿" })
-        #expect(entries.map(\.attachments) == ["/tmp/inbox/a", "/tmp/inbox/f", nil, nil])
+        // 附件记为截图与各附件的路径或链接，没有附件时省略
+        #expect(entries.map(\.attachments) == [
+            ["/ws/inbox/t-1/screenshot.png", "https://example.com/doc"],
+            ["/ws/inbox/fu-1/attachments/a.pdf"],
+            nil,
+            nil
+        ])
     }
 
     @Test("键按字母序编码，没有附件时省略 attachments")

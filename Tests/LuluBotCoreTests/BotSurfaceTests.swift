@@ -144,7 +144,7 @@ struct BotSurfaceTests {
         let store = BotStore(rootURL: root.appendingPathComponent("home"))
         let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
         let bot = try dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
-        let task = try store.writeInboxBundle(for: bot, prompt: "帮我准备发布", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "帮我准备发布")
         let collab = BotCollaboration(dispatcher: dispatcher, caller: bot)
 
         let raw = try await collab.renderCard(
@@ -227,7 +227,7 @@ struct BotSurfaceTests {
         let store = BotStore(rootURL: root.appendingPathComponent("home"))
         let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []), helpers: helpers)
         let bot = try dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
-        let task = try store.writeInboxBundle(for: bot, prompt: "检查配置", context: ContextEnvelope())
+        let task = try store.writeTask(for: bot, prompt: "检查配置")
         let collab = BotCollaboration(dispatcher: dispatcher, caller: bot)
 
         let blockingTask = Task {
@@ -302,11 +302,10 @@ struct BotSurfaceTests {
             messageId: "om_msg_1",
             chatType: .direct
         )
-        var runningTask = try store.writeInboxBundle(
+        var runningTask = try store.writeTask(
             for: bot,
             prompt: "[飞书单聊] 帮我审批发布",
-            imSource: feishuSource,
-            context: ContextEnvelope()
+            imSource: feishuSource
         )
         runningTask.status = .running
         try store.upsertTask(runningTask)

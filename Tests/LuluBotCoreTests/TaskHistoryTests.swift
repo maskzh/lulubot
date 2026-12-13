@@ -32,7 +32,6 @@ struct TaskHistoryTests {
             botName: bot.name,
             prompt: "\(index)",
             groupId: groupId,
-            inboxDirPath: "",
             createdAt: base.addingTimeInterval(TimeInterval(index)),
             completedAt: base.addingTimeInterval(TimeInterval(index)),
             status: status
@@ -307,7 +306,7 @@ struct TaskHistoryTests {
 
         let validSolo = makeTask(bot, index: 0, base: base)
         let validGroup = makeTask(bot, index: 1, base: base, groupId: group.id)
-        let orphan = DispatchTask(botId: "ghost", botName: "Ghost", prompt: "旧", inboxDirPath: "", status: .completed)
+        let orphan = DispatchTask(botId: "ghost", botName: "Ghost", prompt: "旧", status: .completed)
         for task in [validSolo, validGroup, orphan] { try store.upsertTask(task) }
         try store.upsertSurface(BotSurface(id: "surf-valid", botId: bot.id, components: []))
         try store.upsertSurface(BotSurface(id: "surf-orphan", botId: "ghost", components: []))

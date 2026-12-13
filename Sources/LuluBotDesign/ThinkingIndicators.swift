@@ -21,7 +21,7 @@ extension BotRuntimeStatus {
         switch state {
         case .working:
             if let msg = message?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
-                return Self.humanizedStatusMessage(msg)
+                return msg
             }
             if let foregroundCommand {
                 return L("运行 \(foregroundCommand)", "Running \(foregroundCommand)")
@@ -37,15 +37,6 @@ extension BotRuntimeStatus {
         case .idle, .blocked:
             return L("思考中", "Thinking")
         }
-    }
-
-    /// 隐藏内部 inbox/context.json 路径实现细节，仅针对读上下文替换为自然提示
-    private static func humanizedStatusMessage(_ raw: String) -> String {
-        let lower = raw.lowercased()
-        if lower.contains("inbox/") && lower.contains("context.json") {
-            return L("读取上下文", "Reading context")
-        }
-        return raw
     }
 }
 

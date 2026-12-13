@@ -46,26 +46,25 @@ struct GroupChatTests {
         #expect(try f.chat.createGroup(name: "", memberIds: [f.alice.id, f.bob.id]).name == "Alice、Bob")
     }
 
-    @Test("用户发言落盘为群任务（附件归档到群目录），投递给所有成员并带上上下文")
-    func userMessageFansOutWithContext() throws {
+    @Test("用户发言落盘为群任务（附件归档到群目录），投递给所有成员并带上附件")
+    func userMessageFansOutWithAttachments() throws {
         let f = try makeFixture()
         defer { try? FileManager.default.removeItem(at: f.root) }
         let group = try f.chat.createGroup(name: "产品组", memberIds: [f.alice.id, f.bob.id])
         let file = f.root.appendingPathComponent("brief.txt")
         try "需求".write(to: file, atomically: true, encoding: .utf8)
-        var context = ContextEnvelope()
-        context.attachments = [ContextAttachment(kind: .file, displayName: "brief.txt", pathOrURL: file.path, isTemporary: true)]
+        let attachments = MessageAttachments(items: [AttachmentItem(kind: .file, displayName: "brief.txt", pathOrURL: file.path, isTemporary: true)])
 
-        let post = try f.chat.postUserMessage(groupId: group.id, prompt: "周会议题有哪些？", context: context)
+        let post = try f.chat.postUserMessage(groupId: group.id, prompt: "周会议题有哪些？", attachments: attachments)
         #expect(post.isGroupPost && post.status == .completed)
-        #expect(post.inboxDirPath.hasPrefix(f.store.groupsDataDirURL.path))
+        #expect(post.attachments?.items.first?.pathOrURL.hasPrefix(f.store.groupsDataDirURL.path) == true)
 
         let deliveries = try f.chat.prepareDeliveries(groupId: group.id)
         #expect(Set(deliveries.map(\.bot.id)) == [f.alice.id, f.bob.id])
         for task in deliveries.map(\.task) {
             #expect(task.isGroupMemberTask)
             #expect(task.prompt.contains("<members>") && task.prompt.contains("周会议题有哪些？"))
-            #expect(task.loadContext()?.attachments.map(\.displayName) == ["brief.txt"])
+            #expect(task.attachments?.items.map(\.displayName) == ["brief.txt"])
         }
         // 已投递过的消息不会重复投递
         #expect(try f.chat.prepareDeliveries(groupId: group.id).isEmpty)
@@ -114,8 +113,7 @@ struct GroupChatTests {
         }
         // 与第一条同一秒、id 更小：按时间排序会排在它前面
         try f.store.upsertTask(DispatchTask(
-            id: "0", botId: group.id, botName: group.name, prompt: "同一秒的插话", groupId: group.id,
-            inboxDirPath: "", createdAt: post.createdAt, status: .completed
+            id: "0", botId: group.id, botName: group.name, prompt: "同一秒的插话", groupId: group.id, createdAt: post.createdAt, status: .completed
         ))
         #expect(Set(try f.chat.prepareDeliveries(groupId: group.id).map(\.bot.id)) == [f.alice.id, f.bob.id])
     }
@@ -179,14 +177,14 @@ struct GroupChatTests {
         // 历史消息都放在过去，之后的「继续」才会排在最后
         let start = Date().addingTimeInterval(-100)
         try f.store.upsertTask(DispatchTask(
-            botId: group.id, botName: group.name, prompt: "开始讨论", groupId: group.id, inboxDirPath: "",
+            botId: group.id, botName: group.name, prompt: "开始讨论", groupId: group.id,
             createdAt: start, status: .completed
         ))
         for index in 0..<BotGroup.maxBotMessagesPerUserMessage {
             let (speaker, other) = index.isMultiple(of: 2) ? (f.alice, f.bob) : (f.bob, f.alice)
             let time = start.addingTimeInterval(Double(index + 1))
             try f.store.upsertTask(DispatchTask(
-                botId: speaker.id, botName: speaker.name, prompt: "", groupId: group.id, inboxDirPath: "",
+                botId: speaker.id, botName: speaker.name, prompt: "", groupId: group.id,
                 createdAt: time, status: .completed,
                 reply: TaskReply(text: "@\(other.name) 观点 \(index)", createdAt: time)
             ))
@@ -215,9 +213,9 @@ struct GroupChatTests {
 
     @Test("任务上限：单聊每个 Bot 一份，每个群各自一份，群聊不挤占单聊历史")
     func pruningKeepsSeparateBudgets() {
-        let soloA = (0..<250).map { DispatchTask(botId: "a", botName: "A", prompt: "\($0)", inboxDirPath: "", status: .completed) }
-        let soloB = (0..<250).map { DispatchTask(botId: "b", botName: "B", prompt: "\($0)", inboxDirPath: "", status: .completed) }
-        let group = (0..<250).map { DispatchTask(botId: "b", botName: "B", prompt: "\($0)", groupId: "g", inboxDirPath: "", status: .completed) }
+        let soloA = (0..<250).map { DispatchTask(botId: "a", botName: "A", prompt: "\($0)", status: .completed) }
+        let soloB = (0..<250).map { DispatchTask(botId: "b", botName: "B", prompt: "\($0)", status: .completed) }
+        let group = (0..<250).map { DispatchTask(botId: "b", botName: "B", prompt: "\($0)", groupId: "g", status: .completed) }
         let pruned = BotStore.pruned(soloA + soloB + group)
         #expect(pruned.filter { $0.botId == "a" && $0.groupId == nil }.count == 200)
         #expect(pruned.filter { $0.botId == "b" && $0.groupId == nil }.count == 200)
@@ -231,7 +229,7 @@ struct GroupChatTests {
         let group = try f.chat.createGroup(name: "产品组", memberIds: [f.alice.id, f.bob.id])
         try f.chat.postUserMessage(groupId: group.id, prompt: "大家好")
         _ = try f.chat.prepareDeliveries(groupId: group.id)
-        let solo = try f.store.writeInboxBundle(for: f.alice, prompt: "单聊", context: ContextEnvelope())
+        let solo = try f.store.writeTask(for: f.alice, prompt: "单聊")
 
         try f.store.deleteGroup(id: group.id)
         #expect(f.store.loadGroups().isEmpty)
@@ -340,8 +338,7 @@ struct GroupChatTests {
         let dave = Bot(name: "Dave", agentId: ExternalAgent.agy.id, workspacePath: f.root.appendingPathComponent("bots/Dave").path)
         try f.store.upsertBot(dave)
         let bobLateTask = DispatchTask(
-            botId: bobDisabled.id, botName: bobDisabled.name, prompt: "旧任务", groupId: group.id,
-            inboxDirPath: "", status: .completed, reply: TaskReply(text: "@Alice @Dave 帮我看一下")
+            botId: bobDisabled.id, botName: bobDisabled.name, prompt: "旧任务", groupId: group.id, status: .completed, reply: TaskReply(text: "@Alice @Dave 帮我看一下")
         )
         try f.store.upsertTask(bobLateTask)
         try f.chat.recordCompletion(of: bobLateTask)

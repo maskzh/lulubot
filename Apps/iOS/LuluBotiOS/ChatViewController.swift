@@ -550,7 +550,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private nonisolated static func importPhotoProvider(
         _ provider: NSItemProvider,
         conversationId: String,
-        onReady: @escaping @MainActor @Sendable (ContextAttachment) -> Void
+        onReady: @escaping @MainActor @Sendable (AttachmentItem) -> Void
     ) {
         let isVideo = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
         let typeIdentifier = isVideo ? UTType.movie.identifier : UTType.image.identifier
@@ -567,7 +567,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 destination = directory.appendingPathComponent("\(isVideo ? "video" : "photo").\(ext)")
                 guard (try? FileManager.default.copyItem(at: url, to: destination)) != nil else { return }
             }
-            let attachment = ContextAttachment(
+            let attachment = AttachmentItem(
                 kind: isVideo ? .video : .image,
                 displayName: destination.lastPathComponent,
                 pathOrURL: destination.path,
@@ -588,7 +588,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 let destination = self.stagingURL(named: source.lastPathComponent)
                 guard (try? FileManager.default.copyItem(at: source, to: destination)) != nil else { continue }
                 self.drafts.addAttachment(
-                    ContextAttachment(
+                    AttachmentItem(
                         kind: MediaFileClassifier.kind(forPath: destination.path),
                         displayName: source.lastPathComponent,
                         pathOrURL: destination.path,

@@ -127,26 +127,26 @@ struct LuluBotCoreTests {
         #expect(store.listSharedSkills() == ["linked-skill", "plain-skill"])
     }
 
-    @Test("ContextEnvelope 直接表达有效载荷与清理动作")
-    func contextEnvelopePayloadLifecycle() {
-        var env = ContextEnvelope(appName: "Safari", windowTitle: "GitHub")
-        // 仅有窗口元信息无实质内容时不视作有效载荷
-        #expect(!env.hasPayload)
+    @Test("MessageAttachments 判空与清理动作")
+    func attachmentsEmptinessLifecycle() {
+        var env = MessageAttachments(appName: "Safari", windowTitle: "GitHub")
+        // 仅有窗口元信息时视作没有附件
+        #expect(env.isEmpty)
 
         env.selectedText = "herdr-core"
-        #expect(env.hasPayload)
+        #expect(!env.isEmpty)
         env.clearSelection()
-        #expect(!env.hasPayload)
+        #expect(env.isEmpty)
         #expect(env.appName == nil)
 
-        env.screenshotTempPath = "/tmp/shot.png"
-        #expect(env.hasPayload)
+        env.screenshotPath = "/tmp/shot.png"
+        #expect(!env.isEmpty)
         env.clearScreenshot()
-        #expect(!env.hasPayload)
+        #expect(env.isEmpty)
     }
 
-    @Test("writeInboxBundle 正确落盘 context.json、screenshot.png 与临时附件")
-    func inboxBundlePersistence() throws {
+    @Test("writeTask 拷贝截图与临时附件到 inbox，附件记在任务上，不写 context.json / prompt.md")
+    func attachmentsPersistence() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -162,12 +162,12 @@ struct LuluBotCoreTests {
         let fakePasted = root.appendingPathComponent("pasted.png")
         try Data([0x89, 0x50, 0x4E, 0x47]).write(to: fakePasted)
 
-        let context = ContextEnvelope(
+        let attachments = MessageAttachments(
             appName: "Finder",
             selectedText: "测试选中",
-            screenshotTempPath: fakeShot.path,
-            attachments: [
-                ContextAttachment(
+            screenshotPath: fakeShot.path,
+            items: [
+                AttachmentItem(
                     kind: .image,
                     displayName: "剪贴板图片",
                     pathOrURL: fakePasted.path,
@@ -176,19 +176,24 @@ struct LuluBotCoreTests {
             ]
         )
 
-        let task = try store.writeInboxBundle(for: bot, prompt: "[使用技能 x] 帮我总结", displayPrompt: "帮我总结", context: context)
+        let task = try store.writeTask(for: bot, prompt: "[使用技能 x] 帮我总结", displayPrompt: "帮我总结", attachments: attachments)
         #expect(task.userFacingPrompt == "帮我总结")
-        // 气泡回显用的上下文可以从落盘的 context.json 读回
-        let reloaded = try #require(task.loadContext())
+        // 附件随任务记录持久化，路径改为 inbox 下的副本
+        let reloaded = try #require(store.loadTasks().first { $0.id == task.id }?.attachments)
+        let inboxDir = workspace.appendingPathComponent("inbox/\(task.id)").path
         #expect(reloaded.selectedText == "测试选中")
-        #expect(reloaded.attachments.count == 1)
-        #expect(reloaded.screenshotTempPath == "\(task.inboxDirPath)/screenshot.png")
+        #expect(reloaded.screenshotPath == "\(inboxDir)/screenshot.png")
+        #expect(reloaded.items.map(\.pathOrURL) == ["\(inboxDir)/attachments/pasted.png"])
         let fm = FileManager.default
-        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/context.json"))
-        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/screenshot.png"))
-        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/prompt.md"))
-        #expect(fm.fileExists(atPath: "\(task.inboxDirPath)/attachments"))
-        #expect(store.loadTasks().first?.id == task.id)
+        #expect(fm.fileExists(atPath: "\(inboxDir)/screenshot.png"))
+        #expect(fm.fileExists(atPath: "\(inboxDir)/attachments/pasted.png"))
+        #expect(!fm.fileExists(atPath: "\(inboxDir)/context.json"))
+        #expect(!fm.fileExists(atPath: "\(inboxDir)/prompt.md"))
+
+        // 没有附件的消息不建 inbox 目录，任务上也不记附件
+        let plain = try store.writeTask(for: bot, prompt: "你好")
+        #expect(plain.attachments == nil)
+        #expect(!fm.fileExists(atPath: workspace.appendingPathComponent("inbox/\(plain.id)").path))
     }
 
     @Test("EffectiveFeatures 门控与缺失权限汇总（缺失字段取默认值）")
@@ -338,7 +343,7 @@ struct LuluBotCoreTests {
             title: "框选截图",
             symbol: "crop",
             openPathOrURL: tempShot.path,
-            contextKey: "screenshot"
+            attachmentKey: "screenshot"
         )
         let toolToken = InlineToken(
             kind: .tool,
@@ -355,12 +360,12 @@ struct LuluBotCoreTests {
         ]
         #expect(segments.plainText == "帮我看看 @框选截图 并用 @memory 记录")
 
-        let task = try store.writeInboxBundle(
+        let task = try store.writeTask(
             for: bot,
             prompt: "[使用工具 memory] \(segments.plainText)",
             displayPrompt: segments.plainText,
             segments: segments,
-            context: ContextEnvelope(screenshotTempPath: tempShot.path)
+            attachments: MessageAttachments(screenshotPath: tempShot.path)
         )
 
         let reloaded = store.loadTasks().first { $0.id == task.id }
@@ -642,7 +647,7 @@ struct LuluBotCoreTests {
         #expect(shortToken.symbol == InlineToken.quoteSymbol)
         #expect(shortToken.title == "已完成部署")
         #expect(shortToken.detail == "已完成部署")
-        #expect(shortToken.contextKey == "quote-short")
+        #expect(shortToken.attachmentKey == "quote-short")
         #expect(shortToken.sourceTaskId == "task-1")
         #expect(shortToken.openURL == nil)
         #expect(!shortToken.isMediaAttachment)
@@ -669,58 +674,43 @@ struct LuluBotCoreTests {
         #expect(decoded == segments)
         #expect(decoded.inlineTokens.first?.sourceTaskId == "task-2")
 
-        let legacyJSON = #"{"id":"tok-old","kind":"quote","title":"旧引用","symbol":"text.quote","contextKey":"quote-old"}"#.data(using: .utf8)!
+        let legacyJSON = #"{"id":"tok-old","kind":"quote","title":"旧引用","symbol":"text.quote","attachmentKey":"quote-old"}"#.data(using: .utf8)!
         let legacyToken = try JSONDecoder().decode(InlineToken.self, from: legacyJSON)
         #expect(legacyToken.sourceTaskId == nil)
     }
 
-    @Test("ContextEnvelope.quotedMessages 编解码、兼容旧 JSON、hasPayload 与 inbox 落盘")
-    func contextEnvelopeQuotedMessagesCodableAndPayload() throws {
-        var env = ContextEnvelope()
-        #expect(!env.hasPayload)
-
+    @Test("引用随任务记录持久化")
+    func quotedMessagesPersistOnTask() throws {
         let q1 = QuotedMessage(id: "quote-a", taskId: "task-1", text: "第一条回复全文")
         let q2 = QuotedMessage(id: "quote-b", taskId: "task-2", text: "第二条回复全文")
-        env.quotedMessages = [q1, q2]
-        #expect(env.hasPayload)
+        let env = MessageAttachments(quotedMessages: [q1, q2])
+        #expect(!env.isEmpty)
 
-        let encoded = try JSONEncoder().encode(env)
-        let decoded = try JSONDecoder().decode(ContextEnvelope.self, from: encoded)
-        #expect(decoded.quotedMessages == [q1, q2])
-        #expect(decoded.hasPayload)
-
-        // 旧版 context.json 不含 quotedMessages 字段时可缺省解码为空数组
-        let legacyJSON = Data("{\"capturedAt\":0,\"attachments\":[]}".utf8)
-        let legacyDecoded = try JSONDecoder().decode(ContextEnvelope.self, from: legacyJSON)
-        #expect(legacyDecoded.quotedMessages.isEmpty)
-        #expect(!legacyDecoded.hasPayload)
-
-        // 落盘到 inbox/<id>/context.json 后可读回完整引用
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = BotStore(rootURL: root)
         try store.bootstrap()
         let bot = Bot(name: "Demo", agentId: ExternalAgent.agy.id, workspacePath: root.appendingPathComponent("bots/demo").path)
-        let task = try store.writeInboxBundle(
+        let task = try store.writeTask(
             for: bot,
             prompt: "@第一条回复全文 展开讲讲",
             displayPrompt: "@第一条回复全文 展开讲讲",
             segments: [.token(InlineToken.fromQuote(q1)), .text(" 展开讲讲")],
-            context: env
+            attachments: env
         )
-        let reloaded = try #require(task.loadContext())
-        #expect(reloaded.quotedMessages == [q1, q2])
-        #expect(reloaded.hasPayload)
+        #expect(store.loadTasks().first { $0.id == task.id }?.attachments?.quotedMessages == [q1, q2])
+        // 只有引用、没有文件时不建 inbox 目录
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("bots/demo/inbox/\(task.id)").path))
     }
 
-    @Test("删除草稿中的引用胶囊时同步清理 ContextEnvelope.quotedMessages")
-    func contextEnvelopePruneRemovesDeletedQuotes() {
+    @Test("删除草稿中的引用胶囊时同步清理 MessageAttachments.quotedMessages")
+    func attachmentsPruneRemovesDeletedQuotes() {
         let q1 = QuotedMessage(id: "quote-1", taskId: "task-1", text: "回复一")
         let q2 = QuotedMessage(id: "quote-2", taskId: "task-2", text: "回复二")
-        let attachment = ContextAttachment(id: "att-1", kind: .file, displayName: "a.txt", pathOrURL: "/tmp/a.txt")
-        var env = ContextEnvelope(
+        let attachment = AttachmentItem(id: "att-1", kind: .file, displayName: "a.txt", pathOrURL: "/tmp/a.txt")
+        var env = MessageAttachments(
             selectedText: "选中内容",
-            attachments: [attachment],
+            items: [attachment],
             quotedMessages: [q1, q2]
         )
 
@@ -734,15 +724,15 @@ struct LuluBotCoreTests {
         #expect(removedOne)
         #expect(env.quotedMessages == [q2])
         #expect(env.selectedText == "选中内容")
-        #expect(env.attachments == [attachment])
+        #expect(env.items == [attachment])
 
-        // 全部胶囊删空后所有载荷清空，hasPayload 为 false
+        // 全部胶囊删空后所有附件清空
         let removedAll = env.prune(keeping: [])
         #expect(removedAll)
         #expect(env.quotedMessages.isEmpty)
         #expect(env.selectedText == nil)
-        #expect(env.attachments.isEmpty)
-        #expect(!env.hasPayload)
+        #expect(env.items.isEmpty)
+        #expect(env.isEmpty)
     }
 
     @Test("状态合并忽略 agy 的 OSC 7501 会话标题文案，保留工具动作与 Claude Code 自报文案")

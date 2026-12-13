@@ -54,13 +54,12 @@ public struct BotCollaboration: Sendable {
         }
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Failure.invalid("消息不能为空") }
-        var task = try store.writeInboxBundle(
+        var task = try store.writeTask(
             for: target,
             prompt: text,
             displayPrompt: text,
             fromBotId: caller.id,
-            senderBotId: caller.id,
-            context: ContextEnvelope()
+            senderBotId: caller.id
         )
         task.status = .running
         try store.upsertTask(task)
@@ -323,7 +322,7 @@ public struct BotCollaboration: Sendable {
         if task.reply != nil, let groupId = task.groupId, !body.isEmpty {
             // 群任务已回复过（回复途中才送达的插话）：作为该成员对插话的一条新发言发到群里，等这一轮结束时随其他新消息一起投递
             try store.upsertTask(DispatchTask(
-                botId: caller.id, botName: caller.name, prompt: "", groupId: groupId, inboxDirPath: "",
+                botId: caller.id, botName: caller.name, prompt: "", groupId: groupId,
                 status: .completed, reply: TaskReply(text: body)
             ))
             store.notifyChanged()
@@ -384,12 +383,11 @@ public struct BotCollaboration: Sendable {
 
     /// 补充回答作为新消息投递给发起方（与首次回复的转交一致：不带 fromBotId，发起方的回复面向用户）
     private func forwardSupplement(_ body: String, to requester: Bot) async throws {
-        var task = try store.writeInboxBundle(
+        var task = try store.writeTask(
             for: requester,
             prompt: body,
             displayPrompt: body,
-            senderBotId: caller.id,
-            context: ContextEnvelope()
+            senderBotId: caller.id
         )
         task.status = .running
         try store.upsertTask(task)

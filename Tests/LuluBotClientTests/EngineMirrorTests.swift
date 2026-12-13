@@ -9,8 +9,7 @@ import LuluBotKit
 struct EngineMirrorTests {
     private func task(_ id: String, bot: String, group: String? = nil, status: DispatchTaskStatus = .completed, at seconds: TimeInterval) -> DispatchTask {
         var task = DispatchTask(
-            id: id, botId: bot, botName: bot, prompt: id, groupId: group,
-            inboxDirPath: "/tmp/\(id)", createdAt: Date(timeIntervalSince1970: seconds)
+            id: id, botId: bot, botName: bot, prompt: id, groupId: group, createdAt: Date(timeIntervalSince1970: seconds)
         )
         task.status = status
         return task
@@ -202,8 +201,7 @@ struct EngineMirrorTests {
 struct LatestUserMessageTests {
     private func task(_ id: String, bot: String = "a", at seconds: TimeInterval, configure: (inout DispatchTask) -> Void = { _ in }) -> DispatchTask {
         var task = DispatchTask(
-            id: id, botId: bot, botName: bot, prompt: id, groupId: nil,
-            inboxDirPath: "/tmp/\(id)", createdAt: Date(timeIntervalSince1970: seconds)
+            id: id, botId: bot, botName: bot, prompt: id, groupId: nil, createdAt: Date(timeIntervalSince1970: seconds)
         )
         configure(&task)
         return task

@@ -22,7 +22,6 @@ struct ReplyProcessMenuTests {
             botName: "A",
             prompt: prompt ?? "问题 \(id)",
             groupId: groupId,
-            inboxDirPath: "/tmp/\(id)",
             createdAt: Date(timeIntervalSince1970: seconds),
             steps: steps
         )

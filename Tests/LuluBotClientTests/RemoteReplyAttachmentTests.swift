@@ -27,7 +27,7 @@ struct RemoteReplyAttachmentTests {
     @Test("回复附件按模型注入的 fileExists 判断（远程文件本机不存在也要出卡片）")
     func modelUsesInjectedFileExists() async throws {
         let path = "/nonexistent-\(UUID().uuidString)/demo.mp3"
-        var task = DispatchTask(id: "r1", botId: "a", botName: "A", prompt: "问题", groupId: nil, inboxDirPath: "/tmp/r1", createdAt: Date(timeIntervalSince1970: 1))
+        var task = DispatchTask(id: "r1", botId: "a", botName: "A", prompt: "问题", groupId: nil, createdAt: Date(timeIntervalSince1970: 1))
         task.status = .completed
         task.reply = TaskReply(text: "文件在 `\(path)`", createdAt: Date(timeIntervalSince1970: 2))
         let model = BotConversationModel(botId: "a", fileExists: { _ in true })
@@ -50,7 +50,7 @@ struct RemoteReplyAttachmentTests {
         let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("谱-\(UUID().uuidString).pdf")
         try Data("x".utf8).write(to: pdf)
         defer { try? FileManager.default.removeItem(at: pdf) }
-        var task = DispatchTask(id: "r3", botId: "a", botName: "A", prompt: "问题", groupId: nil, inboxDirPath: "/tmp/r3", createdAt: Date(timeIntervalSince1970: 1))
+        var task = DispatchTask(id: "r3", botId: "a", botName: "A", prompt: "问题", groupId: nil, createdAt: Date(timeIntervalSince1970: 1))
         task.status = .completed
         task.reply = TaskReply(text: "已下载到本机：\n\n`\(pdf.path)`", createdAt: Date(timeIntervalSince1970: 2))
         let model = BotConversationModel(botId: "a", fileExists: { FileManager.default.fileExists(atPath: $0) })

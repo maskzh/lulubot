@@ -39,7 +39,6 @@ struct StateMaintenanceTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "你好",
-            inboxDirPath: "",
             createdAt: Date(timeIntervalSince1970: 1_700_000_000),
             status: .running
         )
@@ -132,13 +131,13 @@ struct StateMaintenanceTests {
         let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
         engine.storeDidChange()
 
-        let ended = try engine.store.writeInboxBundle(for: bot, prompt: "做完了", context: ContextEnvelope())
+        let ended = try engine.store.writeTask(for: bot, prompt: "做完了")
         _ = try engine.store.updateTask(id: ended.id) { $0.status = .completed; $0.completedAt = Date() }
         try engine.store.upsertSurface(BotSurface(
             id: "surf-ended", botId: bot.id, taskId: ended.id, mode: .blocking, components: []
         ))
 
-        let running = try engine.store.writeInboxBundle(for: bot, prompt: "进行中", context: ContextEnvelope())
+        let running = try engine.store.writeTask(for: bot, prompt: "进行中")
         _ = try engine.store.updateTask(id: running.id) { $0.status = .running }
         try engine.store.upsertSurface(BotSurface(
             id: "surf-running", botId: bot.id, taskId: running.id, mode: .blocking, components: []
@@ -159,7 +158,7 @@ struct StateMaintenanceTests {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         for index in 0..<260 {
             try engine.store.upsertTask(DispatchTask(
-                botId: bot.id, botName: bot.name, prompt: "\(index)", inboxDirPath: "",
+                botId: bot.id, botName: bot.name, prompt: "\(index)",
                 createdAt: base.addingTimeInterval(TimeInterval(index)),
                 completedAt: base.addingTimeInterval(TimeInterval(index)),
                 status: .completed

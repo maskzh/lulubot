@@ -399,7 +399,7 @@ private struct TranscriptJumpPulseModifier: ViewModifier {
     }
 }
 
-extension ContextAttachment.Kind {
+extension AttachmentItem.Kind {
     var symbol: String {
         MediaFileClassifier.symbol(for: self)
     }

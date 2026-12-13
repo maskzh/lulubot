@@ -18,7 +18,6 @@ struct TranscriptTimelineTests {
             prompt: prompt,
             fromBotId: fromBotId,
             senderBotId: senderBotId,
-            inboxDirPath: "/tmp/inbox",
             createdAt: createdAt,
             status: status
         )
@@ -29,7 +28,7 @@ struct TranscriptTimelineTests {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         var task = Self.makeTask(prompt: "帮我查一下日志", createdAt: base)
         task.followUps = [
-            TaskFollowUp(id: "fu-1", prompt: "顺便看下错误码", inboxDirPath: "/tmp/inbox", createdAt: base.addingTimeInterval(10))
+            TaskFollowUp(id: "fu-1", prompt: "顺便看下错误码", createdAt: base.addingTimeInterval(10))
         ]
         task.postReplies = [
             TaskReply(text: "正在拉取日志…", createdAt: base.addingTimeInterval(20))
@@ -138,7 +137,7 @@ struct TranscriptTimelineTests {
         #expect(emptyRoundTripped.isProactive == true)
 
         // 普通任务缺省 label 解码为 nil
-        let normal = DispatchTask(botId: "b1", botName: "Bot", prompt: "你好", inboxDirPath: "/tmp/in", createdAt: base)
+        let normal = DispatchTask(botId: "b1", botName: "Bot", prompt: "你好", createdAt: base)
         let normalRoundTripped = try decoder.decode(DispatchTask.self, from: try encoder.encode(normal))
         #expect(normalRoundTripped.label == nil)
         #expect(normalRoundTripped.isProactive == false)
@@ -258,13 +257,12 @@ struct TranscriptTimelineTests {
                 botId: "b",
                 botName: "Bot",
                 prompt: "消息 \(i)",
-                inboxDirPath: "/tmp",
                 createdAt: base.addingTimeInterval(Double(i * 10)),
                 status: .completed
             )
         }
         tasks[2].followUps = [
-            TaskFollowUp(id: "fu-old", prompt: "旧追发", inboxDirPath: "/tmp/fu-old", createdAt: base.addingTimeInterval(22))
+            TaskFollowUp(id: "fu-old", prompt: "旧追发", createdAt: base.addingTimeInterval(22))
         ]
         let limit = TranscriptJumpResolver.requiredVisibleLimit(
             for: .followUp(taskId: "t-2", followUpId: "fu-old"),
@@ -291,7 +289,6 @@ struct TranscriptTimelineTests {
                 botId: "b",
                 botName: "Bot",
                 prompt: "消息 \(i)",
-                inboxDirPath: "/tmp",
                 createdAt: base.addingTimeInterval(Double(i * 10)),
                 status: .completed
             )
@@ -304,7 +301,6 @@ struct TranscriptTimelineTests {
             botId: "b",
             botName: "Bot",
             prompt: "",
-            inboxDirPath: "/tmp",
             createdAt: base.addingTimeInterval(500),
             status: .completed,
             label: ""
@@ -315,7 +311,6 @@ struct TranscriptTimelineTests {
             botId: "b",
             botName: "Bot",
             prompt: "等待中",
-            inboxDirPath: "/tmp",
             createdAt: base.addingTimeInterval(510),
             status: .running
         )
@@ -347,7 +342,6 @@ struct TranscriptTimelineTests {
             botName: "Bot",
             prompt: "[A2UI 卡片回调 surface_id=s1] 用户触发了动作「submit」",
             displayPrompt: "卡片操作：确认发布 · submit",
-            inboxDirPath: "/tmp/inbox",
             createdAt: base,
             status: .completed,
             isSystemEvent: true
@@ -466,7 +460,6 @@ struct TranscriptTimelineTests {
             TaskFollowUp(
                 id: "fu-1",
                 prompt: "顺便也看下悬停按钮",
-                inboxDirPath: "/tmp/fu-1",
                 createdAt: base.addingTimeInterval(120)
             )
         ]

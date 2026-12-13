@@ -9,8 +9,7 @@ import LuluBotKit
 struct TaskDeltaTests {
     private func task(_ id: String, bot: String = "a", status: DispatchTaskStatus = .completed, at seconds: TimeInterval) -> DispatchTask {
         var task = DispatchTask(
-            id: id, botId: bot, botName: bot, prompt: id, groupId: nil,
-            inboxDirPath: "/tmp/\(id)", createdAt: Date(timeIntervalSince1970: seconds)
+            id: id, botId: bot, botName: bot, prompt: id, groupId: nil, createdAt: Date(timeIntervalSince1970: seconds)
         )
         task.status = status
         return task
@@ -50,8 +49,7 @@ struct TaskDeltaTests {
 struct RecentTasksWindowTests {
     private func task(_ id: String, bot: String, at seconds: TimeInterval) -> DispatchTask {
         DispatchTask(
-            id: id, botId: bot, botName: bot, prompt: id, groupId: nil,
-            inboxDirPath: "/tmp/\(id)", createdAt: Date(timeIntervalSince1970: seconds)
+            id: id, botId: bot, botName: bot, prompt: id, groupId: nil, createdAt: Date(timeIntervalSince1970: seconds)
         )
     }
 

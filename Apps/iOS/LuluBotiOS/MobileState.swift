@@ -263,14 +263,14 @@ final class MobileState {
     }
 
     /// 把分享交接项组装成草稿附件：链接直接用网址，其余落盘到临时目录
-    private static func draftAttachment(for attachment: PendingShareAttachment) -> ContextAttachment? {
-        let kind = ContextAttachment.Kind(rawValue: attachment.kindRawValue) ?? .file
+    private static func draftAttachment(for attachment: PendingShareAttachment) -> AttachmentItem? {
+        let kind = AttachmentItem.Kind(rawValue: attachment.kindRawValue) ?? .file
         if kind == .url {
             guard let url = String(data: attachment.data, encoding: .utf8), !url.isEmpty else { return nil }
-            return ContextAttachment(kind: .url, displayName: attachment.displayName, pathOrURL: url)
+            return AttachmentItem(kind: .url, displayName: attachment.displayName, pathOrURL: url)
         }
         guard let file = stagePendingAttachment(attachment) else { return nil }
-        return ContextAttachment(kind: kind, displayName: attachment.displayName, pathOrURL: file.path, isTemporary: true)
+        return AttachmentItem(kind: kind, displayName: attachment.displayName, pathOrURL: file.path, isTemporary: true)
     }
 
     /// 把分享扩展写入钥匙串的附件落盘到本机临时目录供 `sendDraft` 上传

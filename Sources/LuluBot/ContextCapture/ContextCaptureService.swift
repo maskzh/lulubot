@@ -53,9 +53,9 @@ final class ContextCaptureService {
 
     // MARK: - 1. 选中文字
 
-    func captureSelection(features: EffectiveFeatures) async -> ContextEnvelope {
+    func captureSelection(features: EffectiveFeatures) async -> MessageAttachments {
         guard let target = resolveTargetApp(), features.selectionCapture.isActive else {
-            return ContextEnvelope()
+            return MessageAttachments()
         }
         return await axCapturer.captureSelection(
             for: target,
@@ -64,7 +64,7 @@ final class ContextCaptureService {
     }
 
     /// 划词浮条专用选区读取：优先多路 AX 无侵入读取，AX 为空时按开关走「拷贝菜单启用门控」的无感快照回退
-    func captureSelectionForPopup(for app: NSRunningApplication, allowClipboardFallback: Bool) async -> ContextEnvelope? {
+    func captureSelectionForPopup(for app: NSRunningApplication, allowClipboardFallback: Bool) async -> MessageAttachments? {
         guard Self.isCaptureCandidate(app),
               !SelectionCapturePolicy.shouldIgnoreBundle(app.bundleIdentifier) else {
             return nil
@@ -95,7 +95,7 @@ final class ContextCaptureService {
     // MARK: - 3. 剪贴板与拖放文件解析
 
     enum ClipboardReadResult {
-        case items([ContextAttachment])
+        case items([AttachmentItem])
         case empty
         case failure(String)
     }
@@ -116,7 +116,7 @@ final class ContextCaptureService {
                 .appendingPathComponent("clipboard-\(UUID().uuidString.prefix(6)).png")
             do {
                 try pngData.write(to: tempURL, options: .atomic)
-                let item = ContextAttachment(
+                let item = AttachmentItem(
                     kind: .image,
                     displayName: L("剪贴板图片", "Clipboard Image"),
                     pathOrURL: tempURL.path,
@@ -135,7 +135,7 @@ final class ContextCaptureService {
                 .appendingPathComponent("clipboard-\(UUID().uuidString.prefix(6)).txt")
             do {
                 try raw.write(to: tempURL, atomically: true, encoding: .utf8)
-                let item = ContextAttachment(
+                let item = AttachmentItem(
                     kind: .file,
                     displayName: L("剪贴板文字 (\(raw.count)字)", "Clipboard Text (\(raw.count) chars)"),
                     pathOrURL: tempURL.path,
@@ -150,13 +150,13 @@ final class ContextCaptureService {
         return .empty
     }
 
-    func attachments(from urls: [URL]) -> [ContextAttachment] {
+    func attachments(from urls: [URL]) -> [AttachmentItem] {
         urls.map { url in
             if url.isFileURL {
                 let kind = MediaFileClassifier.kind(forPath: url.path)
-                return ContextAttachment(kind: kind, displayName: url.lastPathComponent, pathOrURL: url.path)
+                return AttachmentItem(kind: kind, displayName: url.lastPathComponent, pathOrURL: url.path)
             }
-            return ContextAttachment(kind: .url, displayName: url.host ?? url.absoluteString, pathOrURL: url.absoluteString)
+            return AttachmentItem(kind: .url, displayName: url.host ?? url.absoluteString, pathOrURL: url.absoluteString)
         }
     }
 

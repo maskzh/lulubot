@@ -59,8 +59,7 @@ struct ArtifactURLResolutionTests {
     @Test("回复正文含 artifact:// 链接时自动生成原生 Artifact 卡片行")
     func generatesArtifactCardRowInTranscript() {
         var task = DispatchTask(
-            id: "t-art", botId: "a", botName: "Lulu", prompt: "做个计算器",
-            inboxDirPath: "/tmp/t-art", createdAt: Date(timeIntervalSince1970: 100)
+            id: "t-art", botId: "a", botName: "Lulu", prompt: "做个计算器", createdAt: Date(timeIntervalSince1970: 100)
         )
         task.status = .completed
         task.reply = TaskReply(
