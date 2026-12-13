@@ -107,7 +107,7 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         guard !argv.isEmpty else { return [] }
         argv += trustArguments(workspace: bot.workspacePath)
         if integration == .codex {
-            argv += Self.codexMCPArguments(helpers.mcpServers(botId: bot.id))
+            argv += Self.codexMCPArguments(helpers.mcpServers(botId: bot.id, sessionKey: bot.herdrSessionName))
         }
         // render blocking 模式会一直等到用户作答，放宽 MCP 工具调用的超时
         let timeoutSeconds = Int(BotCollaboration.renderCardTimeout.components.seconds)
@@ -358,14 +358,24 @@ public struct LuluBotHelpers: Sendable, Equatable {
     /// agy 插件目录名（agy 只读取全局或插件 MCP）
     static let agyPluginName = "lulubot"
 
+    /// Claude Code 配置里的会话标识：启动时按环境变量展开（未设置时为空，视为主会话）
+    static let claudeSessionHeaderValue = "${\(Bot.sessionKeyEnvName):-}"
+
     /// 注入给 Agent 的 MCP 服务：lulubot（协作、回传与记忆）
-    public func mcpServers(botId: String?, environment: [String: String] = ProcessInfo.processInfo.environment) -> [String: MCPServerSpec] {
+    /// - sessionKey：HTTP 接入时随请求带上的会话标识，nil 时不带
+    public func mcpServers(
+        botId: String?,
+        sessionKey: String? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: MCPServerSpec] {
         var env = botId.map { ["LULUBOT_BOT_ID": $0] } ?? [:]
         // 自定义数据目录时一并传给 MCP，否则它会去默认目录找 Bot
         if let home = environment[BotStore.homeEnvName], !home.isEmpty { env[BotStore.homeEnvName] = home }
         var servers = ["lulubot": MCPServerSpec(command: mcpPath, args: ["serve"], env: env)]
         if let mcpHTTP, let botId {
-            servers["lulubot"] = MCPServerSpec(url: mcpHTTP.url(botId: botId), headers: ["Authorization": mcpHTTP.authorization])
+            var headers = ["Authorization": mcpHTTP.authorization]
+            headers[MCPHTTPAccess.sessionHeaderName] = sessionKey
+            servers["lulubot"] = MCPServerSpec(url: mcpHTTP.url(botId: botId), headers: headers)
         }
         return servers
     }

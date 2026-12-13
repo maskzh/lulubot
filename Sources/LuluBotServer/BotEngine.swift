@@ -313,8 +313,13 @@ public final class BotEngine {
     // MARK: - Bot 与外部 Agent 生命周期
 
     public func updateBot(_ bot: Bot) {
+        let previous = bots.first { $0.id == bot.id }
         try? store.upsertBot(bot)
         try? dispatcher.prepareWorkspace(for: bot)
+        // 换了定时任务的 Agent：停掉旧的后台会话并作废会话记录，下次触发时用新 Agent 重新开
+        if let previous, previous.scheduleSession(hasConversation: false).agentId != bot.scheduleSession(hasConversation: false).agentId {
+            stopScheduleSession(of: bot)
+        }
         reloadFromStore()
     }
 
@@ -573,7 +578,7 @@ public final class BotEngine {
     }
 
     public func removeAgent(_ agent: ExternalAgent) {
-        guard !agent.isBuiltin, !bots.contains(where: { $0.agentId == agent.id }) else { return }
+        guard !agent.isBuiltin, !bots.contains(where: { $0.agentId == agent.id || $0.scheduleAgentId == agent.id }) else { return }
         try? store.saveAgents(agents.filter { $0.id != agent.id })
         reloadFromStore()
     }

@@ -37,8 +37,10 @@ public enum WorkspaceProvisioner {
         }
         switch agent.integration {
         case .claudeCode:
+            var claudeServers = servers
+            claudeServers.merge(helpers.mcpServers(botId: bot.id, sessionKey: LuluBotHelpers.claudeSessionHeaderValue)) { _, own in own }
             try mergeMCPServers(
-                servers,
+                claudeServers,
                 managedNames: Set(helpers.mcpServers(botId: bot.id).keys).union(sharedMCPs.map(\.name)).union(LuluBotHelpers.retiredMCPServerNames),
                 into: workspace.appendingPathComponent(".mcp.json"),
                 fileManager: fileManager

@@ -10,8 +10,8 @@ import NIOPosix
 final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
-    /// 处理一条请求：Bot id + JSON-RPC 请求体 → 响应体；Bot 不存在时为 nil
-    typealias Handle = @MainActor @Sendable (String, Data) async -> Data?
+    /// 处理一条请求：Bot id + 会话标识（请求头，可能为空）+ JSON-RPC 请求体 → 响应体；Bot 不存在时为 nil
+    typealias Handle = @MainActor @Sendable (String, String?, Data) async -> Data?
 
     /// 单个请求体的大小上限
     static let maxBodyBytes = 8 << 20
@@ -89,8 +89,9 @@ final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         let eventLoop = context.eventLoop
         let bound = NIOLoopBound(context, eventLoop: eventLoop)
         let handle = handle
+        let sessionKey = request.headers[MCPHTTPAccess.sessionHeaderName].first
         Task { @MainActor in
-            let response = await handle(botId, body)
+            let response = await handle(botId, sessionKey, body)
             eventLoop.execute { self.finish(response, streamed: streams, on: bound.value) }
         }
     }

@@ -265,6 +265,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var imChannels: [IMChannelConfig]
     /// 该 Bot 显式关闭的可选内置 MCP 工具组（默认空集即全部开启；`.core` 不可关闭）
     public var disabledToolGroups: Set<BotToolGroup>
+    /// 定时任务独立后台会话使用的外部 Agent id，nil 时跟随主会话
+    public var scheduleAgentId: String?
 
     /// 传给外部 Agent 的有效会话 UUID（旧记录未设置时兼容沿用 Bot.id）
     public var effectiveSessionId: String {
@@ -288,7 +290,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         sessionId: String? = nil,
         hotKey: HotKeyCombo? = nil,
         imChannels: [IMChannelConfig] = [],
-        disabledToolGroups: Set<BotToolGroup> = []
+        disabledToolGroups: Set<BotToolGroup> = [],
+        scheduleAgentId: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -308,6 +311,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.hotKey = hotKey
         self.imChannels = imChannels
         self.disabledToolGroups = disabledToolGroups.filter { !$0.isRequired }
+        self.scheduleAgentId = scheduleAgentId
     }
 }
 
@@ -343,6 +347,7 @@ extension Bot {
         imChannels = try c.decodeIfPresent([IMChannelConfig].self, forKey: .imChannels) ?? []
         let rawDisabled = try c.decodeIfPresent([String].self, forKey: .disabledToolGroups) ?? []
         disabledToolGroups = Set(rawDisabled.compactMap(BotToolGroup.init(rawValue:)).filter { !$0.isRequired })
+        scheduleAgentId = try c.decodeIfPresent(String.self, forKey: .scheduleAgentId)
     }
 
     /// 判断某个内置 MCP 工具组对当前 Bot 是否开启（核心组始终开启）
@@ -392,10 +397,12 @@ extension Bot {
     /// 群会话终端名里群 id 前缀的位数
     static let groupSessionIdLength = 6
 
-    /// 该 Bot 专用的定时任务独立后台会话：Bot id、工作目录、记忆与 MCP 身份不变，只换 herdr 终端与 Agent 会话，与主会话彻底解耦
+    /// 该 Bot 专用的定时任务独立后台会话：Bot id、工作目录、记忆与 MCP 身份不变，换 herdr 终端与 Agent 会话，
+    /// Agent 可单独指定（scheduleAgentId），与主会话彻底解耦
     /// - hasConversation：该定时任务后台会话是否已记下 Agent 会话 id（之后按 id 恢复）
     public func scheduleSession(hasConversation: Bool) -> Bot {
         var session = self
+        session.agentId = scheduleAgentId ?? agentId
         session.herdrSessionName = Self.scheduleSessionName(base: herdrSessionName)
         session.sessionId = Self.derivedSessionId(botId: id, scope: Self.scheduleSessionScope)
         session.hasConversation = hasConversation
@@ -405,6 +412,15 @@ extension Bot {
     /// 定时任务独立后台会话的终端名：`<Bot 终端名>-sched`
     public static func scheduleSessionName(base: String) -> String {
         "\(base)\(scheduleSessionSuffix)"
+    }
+
+    /// lulubot 工具的调用方：定时任务后台会话只保留核心通信，其余会话按 Bot 自己的开关
+    /// - sessionKey：MCP 请求带来的会话终端名，缺省视为主会话
+    public func mcpCaller(sessionKey: String?) -> Bot {
+        guard sessionKey == Self.scheduleSessionName(base: herdrSessionName) else { return self }
+        var caller = self
+        caller.disabledToolGroups = Set(BotToolGroup.optionalGroups)
+        return caller
     }
 
     /// 定时任务独立后台会话的终端名后缀

@@ -31,6 +31,8 @@ struct MCPHTTPInjectionTests {
         #expect(servers["lulubot"]?["type"] as? String == "http")
         #expect(servers["lulubot"]?["url"] as? String == "http://127.0.0.1:7789/mcp/\(bot.id)")
         #expect((servers["lulubot"]?["headers"] as? [String: String])?["Authorization"] == "Bearer t0ken")
+        // 会话标识由启动时的环境变量展开，server 据此认出定时任务后台会话
+        #expect((servers["lulubot"]?["headers"] as? [String: String])?[MCPHTTPAccess.sessionHeaderName] == "${LULUBOT_SESSION_KEY:-}")
         #expect(servers["lulubot"]?["command"] == nil)
         #expect(servers["memory"] == nil)
     }
@@ -66,9 +68,42 @@ struct MCPHTTPInjectionTests {
         let bot = Bot(name: "X", agentId: "codex", workspacePath: "/tmp/ws")
         let argv = ExternalAgent.codex.launchCommand(for: bot, helpers: helpers)
         #expect(argv.contains("mcp_servers.lulubot.url=\"\(access.url(botId: bot.id))\""))
-        #expect(argv.contains("mcp_servers.lulubot.http_headers={\"Authorization\"=\"Bearer t0ken\"}"))
+        #expect(argv.contains("mcp_servers.lulubot.http_headers={\"Authorization\"=\"Bearer t0ken\",\"\(MCPHTTPAccess.sessionHeaderName)\"=\"\(bot.herdrSessionName)\"}"))
         #expect(!argv.contains { $0.hasPrefix("mcp_servers.lulubot.command=") })
         #expect(!argv.contains { $0.hasPrefix("mcp_servers.memory.") })
+    }
+
+    @Test("定时任务后台会话：Agent 可单独指定，MCP 请求带上后台会话标识")
+    func scheduleSessionAgentAndHeader() {
+        var bot = Bot(name: "X", agentId: "claude-code", workspacePath: "/tmp/ws")
+        #expect(bot.scheduleSession(hasConversation: false).agentId == "claude-code")
+        bot.scheduleAgentId = "codex"
+        let session = bot.scheduleSession(hasConversation: false)
+        #expect(session.agentId == "codex")
+        #expect(bot.agentId == "claude-code")
+        let argv = ExternalAgent.codex.launchCommand(for: session, helpers: helpers)
+        #expect(argv.contains { $0.contains("\"\(MCPHTTPAccess.sessionHeaderName)\"=\"\(session.herdrSessionName)\"") })
+    }
+
+    @Test("MCP 调用方：定时任务后台会话只保留核心通信，主会话与群会话不受影响")
+    func scheduleSessionCallerIsCoreOnly() {
+        let bot = Bot(name: "X", agentId: "claude-code", workspacePath: "/tmp/ws")
+        let sched = bot.mcpCaller(sessionKey: Bot.scheduleSessionName(base: bot.herdrSessionName))
+        #expect(BotToolGroup.allCases.filter { sched.isToolGroupEnabled($0) } == [.core])
+        #expect(bot.mcpCaller(sessionKey: nil) == bot)
+        #expect(bot.mcpCaller(sessionKey: "") == bot)
+        #expect(bot.mcpCaller(sessionKey: bot.herdrSessionName) == bot)
+        #expect(bot.mcpCaller(sessionKey: Bot.groupSessionName(base: bot.herdrSessionName, groupId: "g1")) == bot)
+    }
+
+    @Test("旧记录没有定时任务 Agent 字段时跟随主会话")
+    func legacyBotDecodesWithoutScheduleAgent() throws {
+        let bot = Bot(name: "X", agentId: "claude-code", workspacePath: "/tmp/ws")
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(bot)) as! [String: Any]
+        json.removeValue(forKey: "scheduleAgentId")
+        let decoded = try JSONDecoder().decode(Bot.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(decoded.scheduleAgentId == nil)
+        #expect(decoded.scheduleSession(hasConversation: false).agentId == "claude-code")
     }
 
     @Test("server 没起本机入口时退回 stdio")

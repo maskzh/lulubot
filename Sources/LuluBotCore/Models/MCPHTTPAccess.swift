@@ -6,6 +6,8 @@ public struct MCPHTTPAccess: Sendable, Equatable {
     public static let defaultPort = 7789
     /// 请求路径前缀，后接 Bot id
     public static let pathPrefix = "/mcp/"
+    /// 请求头：发起调用的会话终端名（见 Bot.sessionKeyEnvName），server 据此区分主会话与定时任务后台会话
+    public static let sessionHeaderName = "X-LuluBot-Session"
     /// 访问令牌文件名（存于数据目录的 run/，仅当前用户可读）
     static let tokenFileName = "mcp-token"
     /// 令牌的随机字节数
