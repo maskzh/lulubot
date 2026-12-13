@@ -419,8 +419,9 @@ extension Bot {
         name.hasPrefix("\(base)\(scheduleSessionMarker)")
     }
 
-    /// 定时任务后台会话可用的可选工具组白名单：排除定时任务（防止自我繁殖死循环）、交互卡片（后台无人响应会卡住）与 Bot 协作（防止互相触发）
-    static let scheduleSessionToolGroups: Set<BotToolGroup> = [.artifacts, .subagents, .memory, .appleServices]
+    /// 定时任务后台会话可用的可选工具组白名单：排除定时任务（防止自我繁殖死循环）、交互卡片（后台无人响应会卡住）、
+    /// Bot 协作（防止互相触发）与编码子代理（子代理归属主会话，后台会话里起会错位）
+    static let scheduleSessionToolGroups: Set<BotToolGroup> = [.artifacts, .memory, .appleServices]
 
     /// lulubot 工具的调用方：定时任务后台会话按白名单与 Bot 自身开关取交集，其余会话按 Bot 自己的开关
     /// - sessionKey：MCP 请求带来的会话终端名，缺省视为主会话

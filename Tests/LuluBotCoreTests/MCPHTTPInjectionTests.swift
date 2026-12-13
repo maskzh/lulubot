@@ -88,17 +88,17 @@ struct MCPHTTPInjectionTests {
         #expect(argv.contains { $0.contains("\"\(MCPHTTPAccess.sessionHeaderName)\"=\"\(session.herdrSessionName)\"") })
     }
 
-    @Test("MCP 调用方：定时任务后台会话按白名单开放工具组（排除定时任务、卡片与协作），主会话与群会话不受影响")
+    @Test("MCP 调用方：定时任务后台会话按白名单开放工具组（排除定时任务、卡片、协作与子代理），主会话与群会话不受影响")
     func scheduleSessionCallerUsesWhitelist() {
         var bot = Bot(name: "X", agentId: "claude-code", workspacePath: "/tmp/ws")
         let schedKey = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: "sched-x-0001")
         let sched = bot.mcpCaller(sessionKey: schedKey)
-        #expect(BotToolGroup.allCases.filter { sched.isToolGroupEnabled($0) } == [.core, .artifacts, .subagents, .memory, .appleServices])
+        #expect(BotToolGroup.allCases.filter { sched.isToolGroupEnabled($0) } == [.core, .artifacts, .memory, .appleServices])
         // 白名单与 Bot 自身开关取交集：Bot 关掉的能力在后台会话里也关
-        bot = bot.togglingToolGroup(.subagents, enabled: false)
+        bot = bot.togglingToolGroup(.memory, enabled: false)
         let restricted = bot.mcpCaller(sessionKey: schedKey)
-        #expect(!restricted.isToolGroupEnabled(.subagents))
-        #expect(restricted.isToolGroupEnabled(.memory))
+        #expect(!restricted.isToolGroupEnabled(.memory))
+        #expect(restricted.isToolGroupEnabled(.artifacts))
         #expect(bot.mcpCaller(sessionKey: nil) == bot)
         #expect(bot.mcpCaller(sessionKey: "") == bot)
         #expect(bot.mcpCaller(sessionKey: bot.herdrSessionName) == bot)
