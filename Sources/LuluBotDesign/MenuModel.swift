@@ -36,6 +36,8 @@ public struct MenuAction {
     }
 
     public let title: String
+    /// 菜单项副标题（标题下方的小字说明；Mac 与 iOS 都用系统菜单的 subtitle 样式）
+    public let subtitle: String?
     public let icon: MenuIcon?
     public let isChecked: Bool
     public let isEnabled: Bool
@@ -47,6 +49,7 @@ public struct MenuAction {
 
     public init(
         title: String,
+        subtitle: String? = nil,
         icon: MenuIcon? = nil,
         isChecked: Bool = false,
         isEnabled: Bool = true,
@@ -56,6 +59,7 @@ public struct MenuAction {
         handler: @escaping @MainActor () -> Void
     ) {
         self.title = title
+        self.subtitle = subtitle
         self.icon = icon
         self.isChecked = isChecked
         self.isEnabled = isEnabled
@@ -85,6 +89,7 @@ public struct MenuElement {
     /// 普通菜单项
     public static func action(
         title: String,
+        subtitle: String? = nil,
         icon: MenuIcon? = nil,
         isChecked: Bool = false,
         isEnabled: Bool = true,
@@ -95,6 +100,7 @@ public struct MenuElement {
     ) -> MenuElement {
         MenuElement(.action(MenuAction(
             title: title,
+            subtitle: subtitle,
             icon: icon,
             isChecked: isChecked,
             isEnabled: isEnabled,

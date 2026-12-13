@@ -351,8 +351,15 @@ public final class EngineServer {
                 engine.submitSurfaceAction(surface, actionName: actionName, context: context, data: data)
             case .dismissSurface(let surface): engine.dismissSurface(surface)
 
-            case .dispatchUserMessage(let bot, let prompt, let displayPrompt, let segments, let attachments):
-                try engine.dispatchUserMessage(to: bot, prompt: prompt, displayPrompt: displayPrompt, segments: segments, attachments: attachments)
+            case .dispatchUserMessage(let bot, let prompt, let displayPrompt, let segments, let attachments, let sendNow):
+                try engine.dispatchUserMessage(
+                    to: bot,
+                    prompt: prompt,
+                    displayPrompt: displayPrompt,
+                    segments: segments,
+                    attachments: attachments,
+                    sendNow: sendNow ?? false
+                )
             case .retryTask(let task): engine.retryTask(task)
             case .cancelTask(let task): engine.cancelTask(task)
             case .stopConversation(let id): engine.stopConversation(id)

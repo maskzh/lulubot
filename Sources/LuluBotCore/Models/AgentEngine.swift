@@ -36,6 +36,16 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
     public var skillsRelativePath: String {
         self == .claudeCode ? ".claude/skills" : ".agents/skills"
     }
+
+    /// 「立即发送」菜单项的副标题：说明补键对当前任务的影响（claude-code / agy 不打断当前任务）
+    public var sendNowHint: String {
+        switch self {
+        case .claudeCode, .agy:
+            return L("插入当前任务，不打断", "Insert into the current task without interrupting")
+        case .codex, .pi:
+            return L("中断当前步骤后发送", "Interrupt the current step, then send")
+        }
+    }
 }
 
 /// 外部 Agent：在 herdr-core 终端里常驻的任意 CLI；状态完全来自 herdr（程序自身上报的 OSC 7501）

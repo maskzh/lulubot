@@ -68,6 +68,24 @@ struct BotEngineTests {
         #expect(engine.botStatuses[bot.id]?.state == .working)
     }
 
+    @Test("立即发送标记只进入补充记录：没有进行中任务时照常新建任务")
+    func sendNowOnlyAppliesToFollowUps() throws {
+        let (engine, root) = try makeEngine()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bot = try engine.dispatcher.createBot(name: "Ops", summary: nil, agentId: "codex", instructions: nil)
+        engine.storeDidChange()
+
+        // 没有进行中任务：立即发送等同普通发送，不产生补充（也就不会补键）
+        try engine.dispatchUserMessage(to: bot, prompt: "现在发", displayPrompt: "现在发", segments: nil, sendNow: true)
+        let first = try #require(engine.tasks.first { $0.botId == bot.id })
+        #expect(first.followUps.isEmpty)
+
+        // 有进行中任务：成为带立即发送标记的补充
+        try engine.dispatchUserMessage(to: bot, prompt: "马上改", displayPrompt: "马上改", segments: nil, sendNow: true)
+        let merged = try #require(engine.tasks.first { $0.id == first.id })
+        #expect(merged.followUps.map(\.sendNow) == [true])
+    }
+
     @Test("竞态窗口：store.setReply 落盘后、未触发 storeDidChange 前派发新消息，旧任务收口完成且新消息独立建任务")
     func dispatchUserMessageAfterUnobservedReplyCompletesOldAndCreatesNewTask() throws {
         let (engine, root) = try makeEngine()

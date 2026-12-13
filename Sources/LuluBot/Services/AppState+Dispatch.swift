@@ -24,12 +24,12 @@ extension AppState {
     // MARK: - 任务投递
 
     /// 发送单聊草稿（与 iOS 共用 `EngineSession.submitDraft`）
-    func dispatchDraft(for targetBot: Bot? = nil) {
+    func dispatchDraft(for targetBot: Bot? = nil, sendNow: Bool = false) {
         guard let bot = targetBot ?? selectedBot else {
             statusBanner = L("请先创建一个 Bot", "Create a Bot first")
             return
         }
-        Task { await session.submitDraft(to: .bot(bot)) }
+        Task { await session.submitDraft(to: .bot(bot), sendNow: sendNow) }
     }
 
     /// 重新投递失败或已停止的任务（复用原 inbox 与上下文）

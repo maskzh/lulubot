@@ -123,12 +123,14 @@ extension BotEngine {
     // MARK: - 任务投递
 
     /// 用户在桌面端给 Bot 发消息：该 Bot 有用户发起、尚未回复的任务时并入为补充，否则新建任务
+    /// - sendNow：补充要立即发送（单聊专用）；没有进行中任务时等同普通发送
     public func dispatchUserMessage(
         to bot: Bot,
         prompt: String,
         displayPrompt: String,
         segments: [MessageSegment]?,
-        attachments: MessageAttachments = MessageAttachments()
+        attachments: MessageAttachments = MessageAttachments(),
+        sendNow: Bool = false
     ) throws {
         markConversationReadToLatest(bot.id)
         reloadTasksFromStore()
@@ -142,7 +144,8 @@ extension BotEngine {
                prompt: prompt,
                displayPrompt: displayPrompt,
                segments: segments,
-               attachments: attachments
+               attachments: attachments,
+               sendNow: sendNow
            ) {
             reloadTasksFromStore()
             deliverFollowUp(followUp, of: updated, to: bot)

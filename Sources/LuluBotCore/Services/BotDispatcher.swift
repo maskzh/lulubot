@@ -44,9 +44,12 @@ public struct BotDispatcher: Sendable {
         try await send(WorkspaceProvisioner.formatDispatchMessage(for: task, origin: origin(of: task)), forTask: task.id, to: session(of: bot, groupId: task.groupId))
     }
 
-    /// 投递插话：沿用原任务 task_id，并把基线 turn 推进到这条补充送达时
+    /// 投递插话：沿用原任务 task_id，并把基线 turn 推进到这条补充送达时；要求立即发送时再按 Agent 补键
     public func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) async throws {
         try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task, origin: origin(of: task)), forTask: task.id, to: session(of: bot, groupId: task.groupId))
+        // 立即发送只支持单聊；群会话各成员的投递节奏不同，第一版不补键
+        guard followUp.sendNow, task.groupId == nil, let agent = store.agent(for: bot) else { return }
+        await runtime.sendNow(to: bot, integration: agent.integration)
     }
 
     /// 本轮结束却没有回复：提醒 Agent 用 reply 回复（每个任务只提醒一次）

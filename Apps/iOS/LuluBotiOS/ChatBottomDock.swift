@@ -357,16 +357,28 @@ private struct ChatComposerActionButton: View {
             canTranscribeVoice: session.canTranscribeVoice
         )
         let isRecording = voice.isRecording(conversationId)
+        // 立即发送菜单：仅单聊且有进行中任务时提供（副标题按 Agent 区分）
+        let sendNowHint = pending != nil ? target.bot.flatMap { mirror.agent(for: $0)?.integration.sendNowHint } : nil
         if isRecording || kind == .voice {
             // 空草稿、无进行中任务且语音可用：发送箭头换成语音按钮（点一下开始，再点一下结束；录音中保持红色）
             VoiceToggleButton(size: DS.Control.composerButtonSize, isRecording: isRecording) {
                 voice.toggle(session: session, conversationId: conversationId)
             }
         } else {
-            ComposerSendButton(canSubmit: canSubmit, canStop: pending != nil, isSending: isSending) {
-                ConversationShortcuts.donate(target, mirror: mirror)
-                Task { await session.submitDraft(to: target) }
-            } onStop: {
+            ComposerSendButton(
+                canSubmit: canSubmit,
+                canStop: pending != nil,
+                isSending: isSending,
+                sendNowHint: sendNowHint,
+                onSubmit: {
+                    ConversationShortcuts.donate(target, mirror: mirror)
+                    Task { await session.submitDraft(to: target) }
+                },
+                onSubmitNow: {
+                    ConversationShortcuts.donate(target, mirror: mirror)
+                    Task { await session.submitDraft(to: target, sendNow: true) }
+                }
+            ) {
                 if let group = target.group {
                     session.perform(.stopConversation(group.id))
                 } else if let pending {

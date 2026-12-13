@@ -122,7 +122,7 @@ struct ComposerDraftsTests {
         // 标签后直接打字：草稿里紧贴，发出去的文本补分隔
         drafts.syncFromEditor([.text("请用"), .token(token), .text("记一下")], for: "b1")
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
-        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _) = ComposerDrafts.request(
+        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _, _) = ComposerDrafts.request(
             to: .bot(bot), segments: drafts.draft(for: "b1").segments, catalog: []
         ) else {
             Issue.record("单聊应发 dispatchUserMessage")
@@ -151,7 +151,7 @@ struct ComposerDraftsTests {
     func selectionExpansionIsSeparated() {
         let token = InlineToken(kind: .selection, title: "选区", symbol: "text.quote", detail: "Hello", attachmentKey: "selection")
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
-        guard case .dispatchUserMessage(_, let prompt, _, _, _) = ComposerDrafts.request(
+        guard case .dispatchUserMessage(_, let prompt, _, _, _, _) = ComposerDrafts.request(
             to: .bot(bot), segments: [.text("翻译"), .token(token), .text("成中文")], catalog: []
         ) else {
             Issue.record("单聊应发 dispatchUserMessage")
@@ -228,7 +228,7 @@ struct ComposerDraftsTests {
         let attachments = MessageAttachments(selectedText: "Hello World")
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
 
-        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _) = ComposerDrafts.request(to: .bot(bot), segments: segments, attachments: attachments, catalog: []) else {
+        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _, _) = ComposerDrafts.request(to: .bot(bot), segments: segments, attachments: attachments, catalog: []) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
         }
@@ -247,11 +247,40 @@ struct ComposerDraftsTests {
 
         // 超过上限截断并加省略号，完整原文投递时放进 <selection>
         let long = String(repeating: "字", count: MessageAttachments.maxInlineSelectionLength + 10)
-        guard case .dispatchUserMessage(_, let longPrompt, _, _, _) = ComposerDrafts.request(to: .bot(bot), segments: [.token(token)], attachments: MessageAttachments(selectedText: long), catalog: []) else {
+        guard case .dispatchUserMessage(_, let longPrompt, _, _, _, _) = ComposerDrafts.request(to: .bot(bot), segments: [.token(token)], attachments: MessageAttachments(selectedText: long), catalog: []) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
         }
         #expect(longPrompt == String(long.prefix(MessageAttachments.maxInlineSelectionLength)) + "…")
+    }
+
+    @Test("立即发送标记随单聊请求下发；旧 JSON 缺该字段仍可解码")
+    func sendNowTravelsWithRequestAndDecodesTolerantly() throws {
+        let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
+        let request = ComposerDrafts.request(to: .bot(bot), segments: [.text("马上改")], catalog: [], sendNow: true)
+        guard case .dispatchUserMessage(_, _, _, _, _, let sendNow) = request else {
+            Issue.record("单聊应发 dispatchUserMessage")
+            return
+        }
+        #expect(sendNow == true)
+        // 普通发送不带该标记
+        guard case .dispatchUserMessage(_, _, _, _, _, let plain) = ComposerDrafts.request(to: .bot(bot), segments: [.text("慢慢改")], catalog: []) else {
+            Issue.record("单聊应发 dispatchUserMessage")
+            return
+        }
+        #expect(plain == nil)
+
+        // 去掉 sendNow 模拟旧版客户端 JSON：解码为 nil，按普通发送处理
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        var payload = try #require(object["dispatchUserMessage"] as? [String: Any])
+        payload.removeValue(forKey: "sendNow")
+        object["dispatchUserMessage"] = payload
+        let decoded = try JSONDecoder().decode(EngineRequest.self, from: JSONSerialization.data(withJSONObject: object))
+        guard case .dispatchUserMessage(_, _, _, _, _, let oldSendNow) = decoded else {
+            Issue.record("解码后应是 dispatchUserMessage")
+            return
+        }
+        #expect(oldSendNow == nil)
     }
 }
 

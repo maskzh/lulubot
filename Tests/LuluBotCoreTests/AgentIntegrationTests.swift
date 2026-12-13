@@ -1188,6 +1188,62 @@ struct AgentIntegrationTests {
         #expect(logLines(log).contains { $0.contains("|send \(bot.herdrSessionName) <lulubot task=\"\(task.id)\" from=\"user\" kind=\"reminder\">") })
     }
 
+    @Test("立即发送：sendNow 的补充投递后按 Agent 补键，普通补充不补键")
+    func followUpSendNowPressesKeys() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        let agents = [
+            ExternalAgent(id: "cc", name: "Claude", command: ["/usr/bin/true"], integration: .claudeCode),
+            ExternalAgent(id: "cx", name: "Codex", command: ["/usr/bin/true"], integration: .codex),
+            ExternalAgent(id: "pi", name: "Pi", command: ["/usr/bin/true"], integration: .pi),
+            ExternalAgent(id: "agy", name: "Agy", command: ["/usr/bin/true"], integration: .agy)
+        ]
+        try store.saveAgents(store.loadAgents() + agents)
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+
+        func startTask(agentId: String) async throws -> Bot {
+            let bot = try dispatcher.createBot(name: agentId, summary: nil, agentId: agentId, instructions: nil)
+            let task = try store.writeTask(for: bot, prompt: "写个脚本")
+            _ = try store.updateTask(id: task.id) { $0.status = .running }
+            try await dispatcher.deliver(task: task, to: bot)
+            return bot
+        }
+
+        func sendFollowUp(_ bot: Bot, sendNow: Bool) async throws {
+            let task = try #require(store.loadTasks().first { $0.botId == bot.id })
+            let (updated, followUp) = try #require(
+                try store.appendFollowUp(toTask: task.id, for: bot, prompt: "马上改", sendNow: sendNow)
+            )
+            try await dispatcher.deliverFollowUp(followUp, of: updated, to: bot)
+        }
+
+        let claude = try await startTask(agentId: "cc")
+        try await sendFollowUp(claude, sendNow: true)
+        #expect(logLines(log).contains { $0.contains("|keys \(claude.herdrSessionName) ctrl+enter") })
+
+        let codex = try await startTask(agentId: "cx")
+        try await sendFollowUp(codex, sendNow: true)
+        #expect(logLines(log).contains { $0.contains("|keys \(codex.herdrSessionName) esc") })
+
+        let pi = try await startTask(agentId: "pi")
+        try await sendFollowUp(pi, sendNow: true)
+        let piKeys = logLines(log)
+            .filter { $0.contains("|keys \(pi.herdrSessionName) ") }
+            .map { $0.components(separatedBy: "\(pi.herdrSessionName) ").last ?? "" }
+        #expect(piKeys == ["esc", "enter"])
+
+        let agy = try await startTask(agentId: "agy")
+        try await sendFollowUp(agy, sendNow: true)
+        #expect(!logLines(log).contains { $0.contains("|keys \(agy.herdrSessionName)") })
+
+        let normal = try await startTask(agentId: "cc")
+        try await sendFollowUp(normal, sendNow: false)
+        #expect(!logLines(log).contains { $0.contains("|keys \(normal.herdrSessionName)") })
+    }
+
     @Test("任务记录容错：旧版进程写入的缺字段记录照常读取；单条损坏只跳过该条，不清空整个历史")
     func tasksDecodeTolerantly() throws {
         let root = try makeTempDir()

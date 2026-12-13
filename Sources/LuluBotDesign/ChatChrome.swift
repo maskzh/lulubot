@@ -121,20 +121,27 @@ public struct ComposerSendButton: View {
     let canSubmit: Bool
     let canStop: Bool
     let isSending: Bool
+    /// 立即发送菜单的副标题（nil 表示当前不提供立即发送：群聊或 Agent 空闲）
+    let sendNowHint: String?
     let onSubmit: () -> Void
+    let onSubmitNow: () -> Void
     let onStop: () -> Void
 
     public init(
         canSubmit: Bool,
         canStop: Bool,
         isSending: Bool = false,
+        sendNowHint: String? = nil,
         onSubmit: @escaping () -> Void,
+        onSubmitNow: @escaping () -> Void = {},
         onStop: @escaping () -> Void
     ) {
         self.canSubmit = canSubmit
         self.canStop = canStop
         self.isSending = isSending
+        self.sendNowHint = sendNowHint
         self.onSubmit = onSubmit
+        self.onSubmitNow = onSubmitNow
         self.onStop = onStop
     }
 
@@ -144,13 +151,12 @@ public struct ComposerSendButton: View {
     private static let disabledFillOpacity: Double = 0.08
 
     public var body: some View {
-        let size = DS.Control.composerButtonSize
         // 语音按钮由调用方在 .voice 时另行放置（VoiceToggleButton），这里只处理发送与停止
         switch ComposerActionResolver.kind(canSubmit: canSubmit, canStop: canStop, isSending: isSending, canTranscribeVoice: false) {
         case .sending:
             ProgressView()
                 .controlSize(.small)
-                .frame(width: size, height: size)
+                .frame(width: DS.Control.composerButtonSize, height: DS.Control.composerButtonSize)
                 .background(.primary.opacity(Self.disabledFillOpacity), in: Circle())
                 .accessibilityLabel(L("正在发送", "Sending"))
                 .help(L("正在发送", "Sending"))
@@ -159,7 +165,7 @@ public struct ComposerSendButton: View {
                 Image(systemName: "stop.fill")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.primary)
-                    .frame(width: size, height: size)
+                    .frame(width: DS.Control.composerButtonSize, height: DS.Control.composerButtonSize)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -167,26 +173,43 @@ public struct ComposerSendButton: View {
             .accessibilityLabel(L("停止", "Stop"))
             .help(L("停止 (⌘.)", "Stop (⌘.)"))
         case .send:
-            Button(action: onSubmit) {
-                Image(systemName: "arrow.up")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: size, height: size)
-                    .background(BrandTheme.accent, in: Circle())
-                    .contentShape(Circle())
+            if let sendNowHint {
+                // 有进行中任务且输入框有内容：单击发送，长按立即发送；视觉保持不变
+                sendIcon
+                    .accessibilityHidden(true)
+                    .overlay {
+                        SendNowPressOverlay(
+                            accessibilityLabel: L("发送", "Send"),
+                            help: L("发送 (↩) · 长按立即发送 (⌃↩)", "Send (↩) · Hold to Send Now (⌃↩)"),
+                            menu: { SendNowMenu.model(hint: sendNowHint, action: { onSubmitNow() }) },
+                            onTap: onSubmit
+                        )
+                    }
+            } else {
+                Button(action: onSubmit) { sendIcon }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L("发送", "Send"))
+                    .help(L("发送 (↩)", "Send (↩)"))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("发送", "Send"))
-            .help(L("发送 (↩)", "Send (↩)"))
         case .voice, .disabled:
             Image(systemName: "arrow.up")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(.primary.opacity(Self.disabledForegroundOpacity))
-                .frame(width: size, height: size)
+                .frame(width: DS.Control.composerButtonSize, height: DS.Control.composerButtonSize)
                 .background(.primary.opacity(Self.disabledFillOpacity), in: Circle())
                 .accessibilityLabel(L("发送", "Send"))
                 .help(L("发送 (↩)", "Send (↩)"))
         }
+    }
+
+    /// 品牌色圆形发送图标（立即发送的长按命中层覆盖在它之上，视觉不随交互方式变化）
+    private var sendIcon: some View {
+        Image(systemName: "arrow.up")
+            .font(.subheadline.weight(.bold))
+            .foregroundStyle(.white)
+            .frame(width: DS.Control.composerButtonSize, height: DS.Control.composerButtonSize)
+            .background(BrandTheme.accent, in: Circle())
+            .contentShape(Circle())
     }
 }
 

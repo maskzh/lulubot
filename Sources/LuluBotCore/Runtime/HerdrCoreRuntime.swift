@@ -366,6 +366,30 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         try runHC(["keys", bot.herdrSessionName] + keys, cwd: bot.workspacePath)
     }
 
+    /// 「立即发送」：插话送进队列后，按 Agent 的补键序列催促立刻处理。
+    /// 投递已经成功，补键失败只放弃催促，不影响任务本身
+    public func sendNow(to bot: Bot, integration: AgentIntegration) async {
+        for step in SendNowPlan.plan(for: integration).steps {
+            switch step {
+            case .waitForQueue:
+                try? await Task.sleep(for: .milliseconds(SendNow.queueSettleMilliseconds))
+            case .press(let keys):
+                try? pressKeys(bot: bot, keys: keys)
+            case .waitUntilIdle:
+                await waitUntilIdle(bot: bot)
+            }
+        }
+    }
+
+    /// 等终端退出 working（最多 `SendNow.idleTimeoutSeconds`）
+    private func waitUntilIdle(bot: Bot) async {
+        let deadline = Date().addingTimeInterval(SendNow.idleTimeoutSeconds)
+        while Date() < deadline {
+            if await queryStatus(for: bot).state != .working { return }
+            try? await Task.sleep(for: .milliseconds(SendNow.idlePollMilliseconds))
+        }
+    }
+
     /// 通过 herdr-core interrupt 向运行中的 Agent 终端发送停止中断键（不杀掉会话，便于继续对话）
     public func interrupt(bot: Bot, timeoutSeconds: Int = 3) throws {
         try runHC(["interrupt", "--timeout", "\(timeoutSeconds)", bot.herdrSessionName], cwd: bot.workspacePath)

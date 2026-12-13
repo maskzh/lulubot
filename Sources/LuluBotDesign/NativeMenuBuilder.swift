@@ -67,6 +67,7 @@ public enum NativeMenuBuilder {
         }
         return UIAction(
             title: action.title,
+            subtitle: action.subtitle,
             image: action.icon?.uiImage,
             identifier: nil,
             discoverabilityTitle: nil,
@@ -114,6 +115,7 @@ public enum NativeMenuBuilder {
                 setImage(action.icon, on: item, tint: action.role == .destructive ? .systemRed : nil)
                 item.isEnabled = action.isEnabled
                 item.state = action.isChecked ? .on : .off
+                item.subtitle = action.subtitle
                 if action.keyEquivalent != nil {
                     item.keyEquivalentModifierMask = action.keyEquivalentModifiers.nsFlags
                 }

@@ -76,7 +76,8 @@ public enum EngineRequest: Codable, Sendable {
     case submitSurfaceAction(BotSurface, actionName: String, context: [String: A2UIValue]?, data: [String: A2UIValue]?)
     case dismissSurface(BotSurface)
 
-    case dispatchUserMessage(Bot, prompt: String, displayPrompt: String, segments: [MessageSegment]?, attachments: MessageAttachments = MessageAttachments())
+    /// 用户发消息；有进行中任务时并入为补充。`sendNow` 为真表示补充要立即发送（单聊；旧 JSON 没有该字段）
+    case dispatchUserMessage(Bot, prompt: String, displayPrompt: String, segments: [MessageSegment]?, attachments: MessageAttachments = MessageAttachments(), sendNow: Bool? = nil)
     case retryTask(DispatchTask)
     case cancelTask(DispatchTask)
     case stopConversation(String)

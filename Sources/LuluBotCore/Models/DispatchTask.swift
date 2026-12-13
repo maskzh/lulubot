@@ -25,6 +25,8 @@ public struct TaskFollowUp: Codable, Equatable, Sendable, Identifiable {
     /// 这条补充带的附件（没有时为 nil）
     public var attachments: MessageAttachments?
     public let createdAt: Date
+    /// 用户要求立即发送：投递后按 Agent 补键催它立刻处理（旧数据没有该字段，按普通补充处理）
+    public var sendNow: Bool
 
     public init(
         id: String = DispatchTask.makeTaskId(),
@@ -32,7 +34,8 @@ public struct TaskFollowUp: Codable, Equatable, Sendable, Identifiable {
         displayPrompt: String? = nil,
         segments: [MessageSegment]? = nil,
         attachments: MessageAttachments? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        sendNow: Bool = false
     ) {
         self.id = id
         self.prompt = prompt
@@ -40,6 +43,23 @@ public struct TaskFollowUp: Codable, Equatable, Sendable, Identifiable {
         self.segments = segments
         self.attachments = attachments
         self.createdAt = createdAt
+        self.sendNow = sendNow
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, prompt, displayPrompt, segments, attachments, createdAt, sendNow
+    }
+
+    /// 新增字段一律可缺省解码：新旧版本混跑时互相读得懂
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        prompt = try container.decode(String.self, forKey: .prompt)
+        displayPrompt = try container.decodeIfPresent(String.self, forKey: .displayPrompt)
+        segments = try container.decodeIfPresent([MessageSegment].self, forKey: .segments)
+        attachments = try container.decodeIfPresent(MessageAttachments.self, forKey: .attachments)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        sendNow = try container.decodeIfPresent(Bool.self, forKey: .sendNow) ?? false
     }
 
     public var userFacingPrompt: String { displayPrompt ?? prompt }

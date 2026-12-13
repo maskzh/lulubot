@@ -18,6 +18,8 @@ struct ChatComposerTextView: NSViewRepresentable {
     let isMentionMenuOpen: Bool
     let onSegmentsChanged: ([MessageSegment]) -> Void
     let onSubmit: () -> Void
+    /// ⌃↩：立即发送（没有进行中任务时等同普通发送）
+    let onSendNow: () -> Void
     let onMentionMoveUp: () -> Void
     let onMentionMoveDown: () -> Void
     let onMentionConfirm: () -> Void
@@ -516,9 +518,13 @@ final class ComposerNSTextView: NSTextView {
             return
         }
 
-        // Return / Keypad Enter：单独按或 ⌘↩ 发送，⇧↩ / ⌥↩ 插入换行
+        // Return / Keypad Enter：单独按或 ⌘↩ 发送，⌃↩ 立即发送，⇧↩ / ⌥↩ 插入换行
         if event.keyCode == KeyboardShortcutMatcher.KeyCode.returnKey
             || event.keyCode == KeyboardShortcutMatcher.KeyCode.keypadEnter {
+            if modifiers == .control {
+                coordinator?.parent.onSendNow()
+                return
+            }
             if modifiers == .shift || modifiers == .option {
                 insertNewline(nil)
                 return

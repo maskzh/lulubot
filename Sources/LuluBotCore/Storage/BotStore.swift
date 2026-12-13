@@ -498,7 +498,8 @@ public final class BotStore: @unchecked Sendable {
         prompt: String,
         displayPrompt: String? = nil,
         segments: [MessageSegment]? = nil,
-        attachments: MessageAttachments = MessageAttachments()
+        attachments: MessageAttachments = MessageAttachments(),
+        sendNow: Bool = false
     ) throws -> (DispatchTask, TaskFollowUp)? {
         try withLock {
             var tasks = loadTasks()
@@ -514,7 +515,8 @@ public final class BotStore: @unchecked Sendable {
                 prompt: prompt,
                 displayPrompt: displayPrompt,
                 segments: persistedSegments,
-                attachments: archived
+                attachments: archived,
+                sendNow: sendNow
             )
             tasks[idx].followUps.append(followUp)
             do {

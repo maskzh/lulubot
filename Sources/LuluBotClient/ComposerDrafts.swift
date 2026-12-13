@@ -228,14 +228,28 @@ public final class ComposerDrafts {
     }
 
     /// 把已整理的草稿片段组装成发送请求：气泡显示胶囊，发给 Agent 的提示里展开内容
-    public static func request(to target: ChatTarget, segments trimmed: [MessageSegment], attachments: MessageAttachments = MessageAttachments(), catalog: [MentionItem]) -> EngineRequest {
+    /// - sendNow：立即发送（只对单聊有意义；没有进行中任务时 server 按普通发送处理）
+    public static func request(
+        to target: ChatTarget,
+        segments trimmed: [MessageSegment],
+        attachments: MessageAttachments = MessageAttachments(),
+        catalog: [MentionItem],
+        sendNow: Bool = false
+    ) -> EngineRequest {
         let text = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
         let agentText = agentText(trimmed, attachments: attachments)
         let segments = trimmed.isEmpty ? nil : trimmed
         switch target {
         case .bot(let bot):
             let base = agentText.isEmpty ? L("请分析附带的上下文内容并给出简明结论。", "Please analyze the attached context and give a concise conclusion.") : agentText
-            return .dispatchUserMessage(bot, prompt: prompt(base, segments: trimmed, catalog: catalog), displayPrompt: text, segments: segments, attachments: attachments)
+            return .dispatchUserMessage(
+                bot,
+                prompt: prompt(base, segments: trimmed, catalog: catalog),
+                displayPrompt: text,
+                segments: segments,
+                attachments: attachments,
+                sendNow: sendNow ? true : nil
+            )
         case .group(let group):
             return .postGroupMessage(
                 groupId: group.id,
@@ -388,7 +402,8 @@ extension EngineClient {
 extension EngineSession {
     /// 发送会话草稿（Mac 与 iOS 同一流程）：远程先上传附件，群聊把手打的「@名字」转成 Bot 标签；成功后清空草稿，失败抛错并保留草稿
     /// - Parameter mentionCatalog: 单聊可 @ 的能力目录，据此给 Agent 的提示加能力前缀
-    public func sendDraft(to target: ChatTarget, mentionCatalog: [MentionItem] = []) async throws {
+    /// - Parameter sendNow: 立即发送（单聊有进行中任务时 server 投递后补键催促）
+    public func sendDraft(to target: ChatTarget, mentionCatalog: [MentionItem] = [], sendNow: Bool = false) async throws {
         let id = target.id
         let current = drafts.draft(for: id)
         var trimmed = ComposerDrafts.trimmedSegments(current.segments)
@@ -396,7 +411,7 @@ extension EngineSession {
         let draftAttachments = drafts.attachments(for: id)
         guard trimmed.hasContent || !draftAttachments.isEmpty else { return }
         let attachments = isRemote ? try await client.uploadingFiles(in: draftAttachments) : draftAttachments
-        try await request(ComposerDrafts.request(to: target, segments: trimmed, attachments: attachments, catalog: mentionCatalog))
+        try await request(ComposerDrafts.request(to: target, segments: trimmed, attachments: attachments, catalog: mentionCatalog, sendNow: sendNow))
         drafts.clear(for: id, revision: current.revision)
     }
 }

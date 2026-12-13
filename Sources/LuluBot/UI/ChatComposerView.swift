@@ -66,6 +66,12 @@ struct ChatComposerView: View {
         return state.tasks(for: target.id).last(where: { $0.status.isPending })
     }
 
+    /// 立即发送菜单副标题：仅单聊且 Agent 有进行中任务时提供（群聊第一版不支持）
+    private var sendNowHint: String? {
+        guard pendingTask != nil, let bot, let agent = state.agent(for: bot) else { return nil }
+        return agent.integration.sendNowHint
+    }
+
     private var canSubmit: Bool {
         guard let target, !state.session.sendingConversationIds.contains(target.id) else { return false }
         return state.drafts.hasContent(for: target.id)
@@ -203,7 +209,8 @@ struct ChatComposerView: View {
                 onSegmentsChanged: { segments in
                     state.syncDraftFromEditor(segments, for: target?.id)
                 },
-                onSubmit: submit,
+                onSubmit: { submit() },
+                onSendNow: { submit(sendNow: true) },
                 onMentionMoveUp: { shiftMention(-1) },
                 onMentionMoveDown: { shiftMention(1) },
                 onMentionConfirm: {
@@ -252,7 +259,14 @@ struct ChatComposerView: View {
                 state.voiceInput.toggle(session: state.session, conversationId: conversationId)
             }
         } else {
-            ComposerSendButton(canSubmit: canSubmit, canStop: pendingTask != nil, isSending: isSending, onSubmit: submit) {
+            ComposerSendButton(
+                canSubmit: canSubmit,
+                canStop: pendingTask != nil,
+                isSending: isSending,
+                sendNowHint: sendNowHint,
+                onSubmit: { submit() },
+                onSubmitNow: { submit(sendNow: true) }
+            ) {
                 guard let pendingTask else { return }
                 if let group = target?.group { state.stopConversation(group.id) } else { state.cancelTask(pendingTask) }
             }
@@ -282,11 +296,11 @@ struct ChatComposerView: View {
         state.bumpFocus(for: target?.id)
     }
 
-    private func submit() {
+    private func submit(sendNow: Bool = false) {
         guard canSubmit else { return }
         switch target {
         case .group(let group): state.dispatchGroupDraft(group)
-        case .bot(let bot): state.dispatchDraft(for: bot)
+        case .bot(let bot): state.dispatchDraft(for: bot, sendNow: sendNow)
         case nil: break
         }
     }

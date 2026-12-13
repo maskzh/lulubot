@@ -133,8 +133,9 @@ public final class EngineSession {
     }
 
     /// 发送会话草稿：没有内容时提示，发送中不重复发送，失败时提示并保留草稿；返回是否成功发出
+    /// - Parameter sendNow: 立即发送（单聊有进行中任务时补键催促 Agent 立刻处理）
     @discardableResult
-    public func submitDraft(to target: ChatTarget) async -> Bool {
+    public func submitDraft(to target: ChatTarget, sendNow: Bool = false) async -> Bool {
         guard !sendingConversationIds.contains(target.id) else { return false }
         guard drafts.hasContent(for: target.id) else {
             toast = L("请输入指令或附加内容", "Enter a message or attach content")
@@ -143,7 +144,7 @@ public final class EngineSession {
         sendingConversationIds.insert(target.id)
         defer { sendingConversationIds.remove(target.id) }
         do {
-            try await sendDraft(to: target, mentionCatalog: mentionCatalog(target))
+            try await sendDraft(to: target, mentionCatalog: mentionCatalog(target), sendNow: sendNow)
             return true
         } catch {
             toast = L("发送失败：\(error.localizedDescription)", "Failed to send: \(error.localizedDescription)")
