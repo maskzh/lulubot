@@ -458,10 +458,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         if navigationItem.rightBarButtonItem != nil, let last = lastMenuState, last.showsRex == showsRex, last.status == status { return }
         lastMenuState = (showsRex, status)
         var actions: [UIAction] = []
-        if status != .connected {
-            // 连接中或异常时在菜单顶部给出状态说明
-            actions.append(UIAction(title: status.title, attributes: .disabled) { _ in })
-        }
         if showsRex {
             actions.append(UIAction(
                 title: L("用 Rex 打开", "Open in Rex"),
@@ -481,7 +477,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         // 更多按钮兼作连接状态指示：连接中图标呼吸闪动，异常时换成空心感叹号
         let item = UIBarButtonItem(
             image: UIImage(systemName: status.isFailing ? ServerConnectionStatus.warningSymbol : "ellipsis"),
-            menu: UIMenu(children: actions)
+            // 连接中或异常时用菜单标题给出状态说明
+            menu: UIMenu(title: status == .connected ? "" : status.title, children: actions)
         )
         if status == .connecting {
             item.addSymbolEffect(.pulse)

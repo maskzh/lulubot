@@ -199,45 +199,56 @@ private struct ChatComposerContainer: View {
     let onPickFiles: () -> Void
 
     var body: some View {
-        // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
-        HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
-            addMenu
-                .zIndex(1)
-            HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                ChatComposerInputHost(
-                    drafts: session.drafts,
-                    conversationId: target.id,
-                    placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
-                    focusBridge: focusBridge,
-                    isTranscribing: session.transcribingConversationIds.contains(target.id),
-                    onVoiceHold: { [session, voice, conversationId = target.id] event in
-                        voice.handle(event, session: session, conversationId: conversationId)
-                    }
-                )
-                ChatComposerActionButton(session: session, target: target, voice: voice)
-                    .frame(height: DS.Control.capsuleHeight)
-                    .padding(.trailing, DS.Control.composerButtonInset)
+        // 融合距离等于两者间距：静止时分开，按压放大时才粘连
+        GlassEffectContainer(spacing: DS.Control.composerAddButtonSpacing) {
+            HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
+                ComposerAddMenu(onPickPhotos: onPickPhotos, onPickFiles: onPickFiles)
+                    .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .zIndex(1)
+                HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+                    ChatComposerInputHost(
+                        drafts: session.drafts,
+                        conversationId: target.id,
+                        placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
+                        focusBridge: focusBridge,
+                        isTranscribing: session.transcribingConversationIds.contains(target.id),
+                        onVoiceHold: { [session, voice, conversationId = target.id] event in
+                            voice.handle(event, session: session, conversationId: conversationId)
+                        }
+                    )
+                    ChatComposerActionButton(session: session, target: target, voice: voice)
+                        .frame(height: DS.Control.capsuleHeight)
+                        .padding(.trailing, DS.Control.composerButtonInset)
+                }
+                .frame(minHeight: DS.Control.capsuleHeight)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
             }
-            .frame(minHeight: DS.Control.capsuleHeight)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
         }
+    }
+}
+
+/// 「+」菜单用 UIKit 按钮承载：SwiftUI 的 Menu 每逢视图更新都会刷新展开中的菜单，替换掉正被按住的菜单项，
+/// 会话运行中（输入栏频繁更新）点选项松手时就会失效；UIKit 菜单只在创建时设置一次
+private struct ComposerAddMenu: UIViewRepresentable {
+    let onPickPhotos: () -> Void
+    let onPickFiles: () -> Void
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        let symbol = UIImage.SymbolConfiguration(textStyle: .body).applying(UIImage.SymbolConfiguration(weight: .semibold))
+        button.setImage(UIImage(systemName: "plus", withConfiguration: symbol), for: .normal)
+        button.tintColor = .label
+        button.showsMenuAsPrimaryAction = true
+        button.menu = UIMenu(children: [
+            UIAction(title: L("照片", "Photos"), image: UIImage(systemName: "photo.on.rectangle")) { [onPickPhotos] _ in onPickPhotos() },
+            UIAction(title: L("文件", "Files"), image: UIImage(systemName: "folder")) { [onPickFiles] _ in onPickFiles() }
+        ])
+        button.accessibilityLabel = L("添加内容", "Add Content")
+        return button
     }
 
-    private var addMenu: some View {
-        Menu {
-            Button(L("照片", "Photos"), systemImage: "photo.on.rectangle") { onPickPhotos() }
-            Button(L("文件", "Files"), systemImage: "folder") { onPickFiles() }
-        } label: {
-            Image(systemName: "plus")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
-                .contentShape(Circle())
-        }
-        .tint(.primary)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(L("添加内容", "Add Content"))
-    }
+    func updateUIView(_ button: UIButton, context: Context) {}
 }
 
 /// 独立内联富文本输入宿主：只订阅本会话草稿与焦点信号，完全隔离引擎运行态与发送按钮状态变化
