@@ -174,6 +174,11 @@
    - **会话视图保活（Mac 与 iOS 同构）**：两端共用 `ConversationMountPool`（LRU 容量 6）。Mac 保活的是脱离窗口的 `TranscriptTableController`（脱离窗口后行内计时与扫光自动停止，不需要额外闸门），不做空闲预挂载；iOS 驱动 `ConversationNavigationHost` 的 `ChatViewController` 复用池，快照就绪后按侧栏顺序空闲预挂载并在内存警告时释放非栈内页。
    - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LuluBotDesign/BreathingDot.swift` 与 `LayerAnimations.swift` 的 `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
 
+6. **SwiftUI 与原生（UIKit / AppKit）的分工**
+   - SwiftUI 只承载以展示为主、刷新不频繁的界面（设置、列表、详情、卡片内容）；对刷新时机敏感、要精确控制交互的部分一律用原生：菜单、输入框、手势、模态弹出、对话流。判断标准：会话运行中（任务进度、思考态持续推送）会被频繁重绘的区域，不放系统交互控件的 SwiftUI 实现。
+   - SwiftUI `Menu` 每逢视图更新都会刷新展开中的菜单（`updateVisibleMenu`，`EquatableView` 也挡不住），按住的菜单项被替换后松手不触发；需要常驻的菜单按钮用 `UIButton.menu` + `showsMenuAsPrimaryAction`（Mac 用 `NSMenu`），菜单只在创建时设置（见 iOS `ChatBottomDock` 的 `ComposerAddMenu`）。
+   - 遇到偶发的交互失效先抓证据（真机日志 / 探针）确认是否为 SwiftUI 刷新导致，确认后把那一块换成原生实现，不在 SwiftUI 上叠重试、延时、屏蔽等补丁。
+
 ---
 
 ## 4. 用户环境与钩子注入原则
