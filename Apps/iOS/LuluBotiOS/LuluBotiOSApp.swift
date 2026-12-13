@@ -100,16 +100,33 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) {
-            if let toast = state.session?.toast(visibleIn: state.visibleConversationId) {
-                ToastCapsule(toast)
-                    .padding(.horizontal, DS.Spacing.xxl)
-                    .padding(.top, DS.Layout.toastTopOffset)
-                    .allowsHitTesting(state.session?.toastTapConversationId != nil)
-                    .onTapGesture { state.openReplyToastConversation() }
+            VStack(spacing: DS.Spacing.md) {
+                if let notice = state.session?.notice(visibleIn: state.visibleConversationId) {
+                    NoticeBanner(title: notice.title, message: notice.message) {
+                        if let bot = notice.botId.flatMap({ id in state.mirror?.bots.first { $0.id == id } }) {
+                            BotAvatar(bot: bot, size: DS.Avatar.xl)
+                        }
+                    }
+                    .id(notice.id)
+                    .contentShape(.rect)
+                    .onTapGesture { state.openNoticeConversation() }
+                    // 上滑收起
+                    .gesture(DragGesture(minimumDistance: DS.Spacing.lg).onEnded { value in
+                        if value.translation.height < 0 { state.session?.dismissNotice() }
+                    })
                     .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                if let toast = state.session?.toast(visibleIn: state.visibleConversationId) {
+                    ToastCapsule(toast)
+                        .allowsHitTesting(false)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
+            .padding(.horizontal, DS.Spacing.xxl)
+            .padding(.top, DS.Layout.toastTopOffset)
         }
         .animation(DS.Motion.standard, value: state.session?.toast(visibleIn: state.visibleConversationId))
+        .animation(DS.Motion.standard, value: state.session?.notice(visibleIn: state.visibleConversationId))
         // 连上 server 且快照就绪后把分享扩展排队的内容放进草稿
         .onChange(of: state.session?.remoteConnected, initial: true) { _, connected in
             if connected == true { state.applyPendingShares() }

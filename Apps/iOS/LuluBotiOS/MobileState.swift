@@ -31,9 +31,6 @@ final class MobileState {
             SharedStore.lastConversationId = visibleConversationId
         }
     }
-    /// 当前展示的新回复提示（连续回复只保留最新一条）
-    private var pendingReplyToast: ReplyToastItem?
-
     var mirror: EngineMirror? { session?.mirror }
 
     /// 底层连接是否已健康就绪（同时满足 remoteConnected == true 且 client.isReady == true）
@@ -185,7 +182,7 @@ final class MobileState {
         connect()
     }
 
-    /// 收到 Bot 最终回复时，在没打开该会话且 App 在前台的情况下弹应用内提示
+    /// 收到 Bot 最终回复时，在没打开该会话且 App 在前台的情况下弹应用内通知（新回复替换旧通知）
     private func handleReplyToast(_ event: EngineEvent) {
         guard case .notify(.reply(let summary), let botId, let conversationId) = event else { return }
         let targetId = conversationId ?? botId
@@ -194,23 +191,21 @@ final class MobileState {
             visibleConversationId: visibleConversationId,
             isForeground: isSceneActive
         ), let bot = mirror?.bots.first(where: { $0.id == botId }) else { return }
-        let item = ReplyToastPolicy.merge(
-            pending: pendingReplyToast,
-            incoming: ReplyToastItem(
-                conversationId: targetId,
-                message: ReplyToastPolicy.message(botName: bot.name, reply: summary)
-            )
-        )
-        pendingReplyToast = item
-        session?.showReplyToast(item.message, conversationId: item.conversationId)
+        let groupName = targetId == botId ? nil : mirror?.groups.first(where: { $0.id == targetId })?.name
+        session?.showNotice(InAppNotice(
+            title: ReplyToastPolicy.title(botName: bot.name, groupName: groupName),
+            message: ReplyToastPolicy.summary(summary),
+            botId: botId,
+            conversationId: targetId,
+            duration: ReplyToastPolicy.duration
+        ))
     }
 
-    /// 点击新回复提示：跳到对应会话并收起提示
-    func openReplyToastConversation() {
-        guard let item = pendingReplyToast else { return }
-        pendingReplyToast = nil
-        session?.toast = nil
-        NavigationRequest.shared.conversationId = item.conversationId
+    /// 点击应用内通知：跳到所属会话并收起通知
+    func openNoticeConversation() {
+        guard let conversationId = session?.notice?.conversationId else { return }
+        session?.dismissNotice()
+        NavigationRequest.shared.conversationId = conversationId
     }
 
     private func bindRemoteMedia(to session: EngineSession) {

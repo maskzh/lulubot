@@ -21,18 +21,15 @@ public final class EngineSession {
     public var toast: String? {
         didSet {
             toastConversationId = nil
-            toastHiddenInConversationId = nil
-            toastTapConversationId = nil
             scheduleToastDismiss()
         }
     }
     /// 当前提示所属会话（Bot 或群 id），nil 为与会话无关的全局提示
     public private(set) var toastConversationId: String?
-    /// 提示只在该会话之外显示（新回复提醒：正在看该会话时不打扰）
-    private var toastHiddenInConversationId: String?
-    /// 点击提示时要跳转的会话 id，nil 为不可点击
-    public private(set) var toastTapConversationId: String?
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
+    /// 应用内通知横幅（如新回复提醒），与轻提示分开显示，按自身停留时长自动消失
+    public private(set) var notice: InAppNotice?
+    @ObservationIgnored private var noticeDismissTask: Task<Void, Never>?
     /// 正在发送草稿的会话（期间禁用发送按钮，防止重复发送）
     public private(set) var sendingConversationIds: Set<String> = []
     /// 正在识别语音的会话（期间输入框显示「识别中…」且不可编辑）
@@ -163,19 +160,33 @@ public final class EngineSession {
         toastConversationId = conversationId
     }
 
-    /// 显示新回复提示：该会话之外可见，点击可跳到该会话
-    public func showReplyToast(_ message: String, conversationId: String) {
-        toast = message
-        toastHiddenInConversationId = conversationId
-        toastTapConversationId = conversationId
-    }
-
-    /// 打开着 conversationId 的页面上应显示的提示：全局提示照常显示，会话提示只在打开的正是该会话时显示，
-    /// 新回复提示则只在没打开该会话时显示
+    /// 打开着 conversationId 的页面上应显示的提示：全局提示照常显示，会话提示只在打开的正是该会话时显示
     public func toast(visibleIn conversationId: String?) -> String? {
         guard let toast else { return nil }
-        if let hidden = toastHiddenInConversationId { return conversationId == hidden ? nil : toast }
         return toastConversationId == nil || toastConversationId == conversationId ? toast : nil
+    }
+
+    /// 显示应用内通知（替换当前通知），停留 notice.duration 后自动消失
+    public func showNotice(_ notice: InAppNotice) {
+        self.notice = notice
+        noticeDismissTask?.cancel()
+        noticeDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: notice.duration)
+            guard !Task.isCancelled, self?.notice?.id == notice.id else { return }
+            self?.notice = nil
+        }
+    }
+
+    /// 立即收起应用内通知
+    public func dismissNotice() {
+        noticeDismissTask?.cancel()
+        notice = nil
+    }
+
+    /// 打开着 conversationId 的页面上应显示的通知：所属会话正开着时不显示
+    public func notice(visibleIn conversationId: String?) -> InAppNotice? {
+        guard let notice, notice.conversationId == nil || notice.conversationId != conversationId else { return nil }
+        return notice
     }
 
     private func scheduleToastDismiss() {

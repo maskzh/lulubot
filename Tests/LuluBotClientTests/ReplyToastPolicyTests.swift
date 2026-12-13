@@ -19,20 +19,14 @@ struct ReplyToastPolicyTests {
         #expect(ReplyToastPolicy.summary("  \n ") == "")
     }
 
-    @Test("提示文案为「Bot 名：摘要」，摘要为空时只显示 Bot 名")
-    func messageJoinsNameAndSummary() {
-        #expect(ReplyToastPolicy.message(botName: "Lulu", reply: "发布完成\n耗时 3 分钟") == "Lulu：发布完成 耗时 3 分钟")
-        #expect(ReplyToastPolicy.message(botName: "Lulu", reply: " \n") == "Lulu")
-        #expect(ReplyToastPolicy.message(botName: "Lulu", reply: String(repeating: "字", count: 70), limit: 4) == "Lulu：字字字字…")
+    @Test("标题：单聊为 Bot 名，群聊为「群名 · Bot 名」")
+    func titleIncludesGroup() {
+        #expect(ReplyToastPolicy.title(botName: "Lulu", groupName: nil) == "Lulu")
+        #expect(ReplyToastPolicy.title(botName: "Lulu", groupName: "发布群") == "发布群 · Lulu")
     }
 
-    @Test("连续回复只保留最新一条，不排队刷屏")
-    func mergesToLatest() {
-        let first = ReplyToastItem(conversationId: "bot-a", message: "A：一")
-        let second = ReplyToastItem(conversationId: "bot-a", message: "A：二")
-        let other = ReplyToastItem(conversationId: "bot-b", message: "B：三")
-        #expect(ReplyToastPolicy.merge(pending: first, incoming: second) == second)
-        #expect(ReplyToastPolicy.merge(pending: first, incoming: other) == other)
-        #expect(ReplyToastPolicy.merge(pending: nil, incoming: first) == first)
+    @Test("新回复通知比普通通知停留更久")
+    func replyNoticeStaysLonger() {
+        #expect(ReplyToastPolicy.duration > InAppNotice.defaultDuration)
     }
 }
