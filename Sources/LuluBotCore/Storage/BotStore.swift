@@ -215,7 +215,7 @@ public final class BotStore: @unchecked Sendable {
     private static func isSession(of bot: Bot, key: String) -> Bool {
         let base = bot.herdrSessionName
         return key == base
-            || key == Bot.scheduleSessionName(base: base)
+            || Bot.isScheduleSessionName(key, base: base)
             || key.hasPrefix(Bot.groupSessionName(base: base, groupId: ""))
     }
 
@@ -974,7 +974,7 @@ public final class BotStore: @unchecked Sendable {
         guard key.hasPrefix("bot-") else { return true }
         if sessionNames.contains(key) { return true }
         return sessionNames.contains { base in
-            key == Bot.scheduleSessionName(base: base)
+            Bot.isScheduleSessionName(key, base: base)
                 || key.hasPrefix(Bot.groupSessionName(base: base, groupId: ""))
         }
     }

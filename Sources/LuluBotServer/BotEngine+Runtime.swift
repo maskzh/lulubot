@@ -43,77 +43,26 @@ extension BotEngine {
             name.hasPrefix("sub-") || subagentsByBot.values.contains { $0.contains { $0.address == name } }
         } ?? false
         let matchedBots = terminalName.map { name in bots.filter { $0.herdrSessionName == name || botStatuses[$0.id]?.address == name } } ?? []
-        let matchedScheduleBots = terminalName.map { name in
-            bots.filter { Bot.scheduleSessionName(base: $0.herdrSessionName) == name || scheduleSessionStatuses[$0.id]?.address == name }
+        let isolatedSessions = isolatedScheduleSessions()
+        let matchedScheduleSessions = terminalName.map { name in
+            isolatedSessions.filter { $0.session.herdrSessionName == name || scheduleSessionStatuses[$0.schedule.id]?.address == name }
         } ?? []
-        let isScheduleSessionName = terminalName != nil && !matchedScheduleBots.isEmpty
+        let isScheduleSessionName = terminalName != nil && !matchedScheduleSessions.isEmpty
         let groupSessions = runningGroupSessions().filter { terminalName == nil || $0.session.herdrSessionName == terminalName }
         let isGroupSessionName = terminalName != nil && !groupSessions.isEmpty
         let shouldRefreshBots = !isSubagentName && !isGroupSessionName && !isScheduleSessionName
         let shouldRefreshSubagents = terminalName == nil || isSubagentName || (matchedBots.isEmpty && !isGroupSessionName && !isScheduleSessionName)
         let runtime = runtime
-        // 定时任务独立后台会话状态独立追踪，不污染主会话状态点与标题；离线或重启时仅清 isolated 缓存
-        let scheduleTargets: [Bot] = if isScheduleSessionName {
-            matchedScheduleBots
-        } else if terminalName == nil {
-            hasLoadedInitialRuntimeStates
-                ? bots.filter { bot in
-                    scheduleSessionStatuses[bot.id] != nil
-                        || schedules.contains { $0.botId == bot.id && $0.sessionMode == .isolated }
-                }
-                : bots
-        } else {
-            []
-        }
+        // 独立定时任务会话按任务各自追踪，不污染主会话状态点与标题
+        let scheduleTargets = isScheduleSessionName ? matchedScheduleSessions : (terminalName == nil ? isolatedSessions : [])
         if !scheduleTargets.isEmpty {
             let shouldNotifyTransition = hasLoadedInitialRuntimeStates
-            await withTaskGroup(of: (String, BotRuntimeStatus).self) { group in
-                for bot in scheduleTargets {
-                    let session = bot.scheduleSession(hasConversation: false)
-                    group.addTask { (bot.id, await runtime.queryStatus(for: session)) }
+            await withTaskGroup(of: (BotSchedule, Bot, BotRuntimeStatus).self) { group in
+                for (schedule, bot, session) in scheduleTargets {
+                    group.addTask { (schedule, bot, await runtime.queryStatus(for: session)) }
                 }
-                for await (botId, snapshot) in group {
-                    var status = snapshot
-                    status.title = nil
-                    let isActiveOrAlert = Self.hasActiveScheduleStatus(status)
-                    let hasIsolated = schedules.contains { $0.botId == botId && $0.sessionMode == .isolated }
-                    // 已无任何 isolated 定时任务但残留空闲 -sched 进程：自动回收，避免后台常驻与误报「已就绪」
-                    if !hasIsolated, status.state == .idle, !isActiveOrAlert {
-                        if !stoppingScheduleSessionBotIds.contains(botId),
-                           let bot = bots.first(where: { $0.id == botId }) {
-                            stopScheduleSession(of: bot)
-                        }
-                        continue
-                    }
-                    if !hasIsolated, status.state == .offline, scheduleSessionStatuses[botId] == nil {
-                        continue
-                    }
-                    if isActiveOrAlert {
-                        status.activeScheduleId = activeIsolatedScheduleIds[botId]
-                    } else {
-                        activeIsolatedScheduleIds.removeValue(forKey: botId)
-                        status.activeScheduleId = nil
-                    }
-                    let previousStatus = scheduleSessionStatuses[botId]
-                    let previousState = previousStatus?.state
-                    if scheduleSessionStatuses[botId] != status {
-                        scheduleSessionStatuses[botId] = status
-                    }
-                    let wentOffline = previousState != nil && previousState != .offline && status.state == .offline
-                    let terminalReplaced = previousStatus?.address != nil && status.address != nil && previousStatus?.address != status.address
-                    if wentOffline || terminalReplaced {
-                        schedulePromptTracker.clear(botId: botId, sessionMode: .isolated)
-                    }
-                    if shouldNotifyTransition,
-                       let alert = ScheduleAlertTracker.sessionAlertTransition(from: previousStatus, to: status),
-                       let bot = bots.first(where: { $0.id == botId }) {
-                        switch alert {
-                        case .blocked(let prompt):
-                            notify(.scheduleSessionBlocked(prompt: prompt), bot: bot)
-                        case .error(let message):
-                            notify(.scheduleSessionError(message: message), bot: bot)
-                        }
-                    }
+                for await (schedule, bot, snapshot) in group {
+                    applyScheduleSessionStatus(snapshot, schedule: schedule, bot: bot, notifyTransition: shouldNotifyTransition)
                 }
             }
         }
@@ -147,14 +96,7 @@ extension BotEngine {
                     } else {
                         status.activeScheduleId = activeMainScheduleIds[botId]
                     }
-                    let previousStatus = botStatuses[botId]
-                    let previousState = previousStatus?.state
                     if botStatuses[botId] != status { botStatuses[botId] = status }
-                    let wentOffline = previousState != nil && previousState != .offline && status.state == .offline
-                    let terminalReplaced = previousStatus?.address != nil && status.address != nil && previousStatus?.address != status.address
-                    if wentOffline || terminalReplaced {
-                        schedulePromptTracker.clear(botId: botId, sessionMode: .main)
-                    }
                     recordProcessStep(botId: botId)
                     settlePendingTasks(botId: botId, status: status)
                     if let bot = bots.first(where: { $0.id == botId }),

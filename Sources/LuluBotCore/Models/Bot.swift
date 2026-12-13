@@ -397,21 +397,26 @@ extension Bot {
     /// 群会话终端名里群 id 前缀的位数
     static let groupSessionIdLength = 6
 
-    /// 该 Bot 专用的定时任务独立后台会话：Bot id、工作目录、记忆与 MCP 身份不变，换 herdr 终端与 Agent 会话，
-    /// Agent 可单独指定（scheduleAgentId），与主会话彻底解耦
-    /// - hasConversation：该定时任务后台会话是否已记下 Agent 会话 id（之后按 id 恢复）
-    public func scheduleSession(hasConversation: Bool) -> Bot {
+    /// 独立定时任务专用的后台会话：一个任务一条会话；Bot id、工作目录、记忆与 MCP 身份不变，换 herdr 终端与 Agent 会话，
+    /// Agent 可单独指定（scheduleAgentId），会话 id 随任务的会话代数轮换（跑满轮次后换新会话）
+    /// - hasConversation：该会话是否已记下 Agent 会话 id（之后按 id 恢复）
+    public func scheduleSession(for schedule: BotSchedule, hasConversation: Bool) -> Bot {
         var session = self
         session.agentId = scheduleAgentId ?? agentId
-        session.herdrSessionName = Self.scheduleSessionName(base: herdrSessionName)
-        session.sessionId = Self.derivedSessionId(botId: id, scope: Self.scheduleSessionScope)
+        session.herdrSessionName = Self.scheduleSessionName(base: herdrSessionName, scheduleId: schedule.id)
+        session.sessionId = Self.derivedSessionId(botId: id, scope: "\(Self.scheduleSessionScope)/\(schedule.id)/\(schedule.sessionEpoch)")
         session.hasConversation = hasConversation
         return session
     }
 
-    /// 定时任务独立后台会话的终端名：`<Bot 终端名>-sched`
-    public static func scheduleSessionName(base: String) -> String {
-        "\(base)\(scheduleSessionSuffix)"
+    /// 独立定时任务后台会话的终端名：`<Bot 终端名>-<任务 id>`（任务 id 以 `sched-` 开头）
+    public static func scheduleSessionName(base: String, scheduleId: String) -> String {
+        "\(base)-\(scheduleId)"
+    }
+
+    /// 是否为该 Bot 的独立定时任务后台会话终端名
+    public static func isScheduleSessionName(_ name: String, base: String) -> Bool {
+        name.hasPrefix("\(base)\(scheduleSessionMarker)")
     }
 
     /// 定时任务后台会话可用的可选工具组白名单：排除定时任务（防止自我繁殖死循环）、交互卡片（后台无人响应会卡住）与 Bot 协作（防止互相触发）
@@ -420,18 +425,17 @@ extension Bot {
     /// lulubot 工具的调用方：定时任务后台会话按白名单与 Bot 自身开关取交集，其余会话按 Bot 自己的开关
     /// - sessionKey：MCP 请求带来的会话终端名，缺省视为主会话
     public func mcpCaller(sessionKey: String?) -> Bot {
-        guard sessionKey == Self.scheduleSessionName(base: herdrSessionName) else { return self }
+        guard let sessionKey, Self.isScheduleSessionName(sessionKey, base: herdrSessionName) else { return self }
         var caller = self
         caller.disabledToolGroups.formUnion(Set(BotToolGroup.optionalGroups).subtracting(Self.scheduleSessionToolGroups))
         return caller
     }
 
-    /// 定时任务独立后台会话的终端名后缀
-    static let scheduleSessionSuffix = "-sched"
-    /// 定时任务独立后台会话派生 UUID 的作用域标识
+    /// 独立定时任务后台会话终端名中的标记段（`<Bot 终端名>-sched-…`）
+    static let scheduleSessionMarker = "-sched-"
+    /// 定时任务后台会话派生 UUID 的作用域标识
     private static let scheduleSessionScope = "schedule"
 
-    /// 由 Bot 与作用域确定的固定 UUID（Claude Code 的 `--session-id` 需要 UUID；同一作用域重启后仍能恢复同一会话）
     static func derivedSessionId(botId: String, scope: String) -> String {
         var bytes = MD5.hash(Data("\(botId)/\(scope)".utf8))
         // 标成 RFC 4122 第 3 版（基于名字的 MD5）UUID

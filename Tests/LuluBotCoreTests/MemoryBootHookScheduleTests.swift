@@ -34,6 +34,6 @@ struct MemoryBootHookScheduleTests {
     @Test("主会话召回记忆，定时任务后台会话跳过")
     func skipsScheduleSession() throws {
         #expect(try runScript(sessionKey: "bot-x").contains("remembered"))
-        #expect(try runScript(sessionKey: Bot.scheduleSessionName(base: "bot-x")).isEmpty)
+        #expect(try runScript(sessionKey: Bot.scheduleSessionName(base: "bot-x", scheduleId: "sched-poll-0001")).isEmpty)
     }
 }

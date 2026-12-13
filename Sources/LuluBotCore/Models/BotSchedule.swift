@@ -98,6 +98,8 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
     private static let maxIdSlugLength = 16
     /// 定时任务 ID 尾部随机十六进制字符数
     private static let idRandomHexLength = 4
+    /// 独立会话默认跑满多少轮后换新会话（控制上下文膨胀）
+    public static let defaultSessionRotateRuns = 30
 
     public let id: String
     public let botId: String
@@ -112,6 +114,12 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
     public var lastStatus: ScheduleRunStatus?
     public var fireCount: Int
     public var maxRuns: Int?
+    /// 独立会话跑满多少轮后换新会话；nil 时用 `defaultSessionRotateRuns`
+    public var sessionRotateRuns: Int?
+    /// 独立会话代数：每次换新会话递增，参与派生 Agent 会话 id
+    public var sessionEpoch: Int
+    /// 当前代会话已跑的轮数
+    public var sessionRuns: Int
 
     public init(
         id: String,
@@ -126,7 +134,10 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         nextFireAt: Date? = nil,
         lastStatus: ScheduleRunStatus? = nil,
         fireCount: Int = 0,
-        maxRuns: Int? = nil
+        maxRuns: Int? = nil,
+        sessionRotateRuns: Int? = nil,
+        sessionEpoch: Int = 0,
+        sessionRuns: Int = 0
     ) {
         self.id = id
         self.botId = botId
@@ -141,6 +152,9 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         self.lastStatus = lastStatus
         self.fireCount = fireCount
         self.maxRuns = maxRuns
+        self.sessionRotateRuns = sessionRotateRuns
+        self.sessionEpoch = sessionEpoch
+        self.sessionRuns = sessionRuns
     }
 
     /// 容错解码：缺少 `sessionMode` 时按任务类型推导默认值
@@ -161,6 +175,9 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         lastStatus = try c.decodeIfPresent(ScheduleRunStatus.self, forKey: .lastStatus)
         fireCount = try c.decodeIfPresent(Int.self, forKey: .fireCount) ?? 0
         maxRuns = try c.decodeIfPresent(Int.self, forKey: .maxRuns)
+        sessionRotateRuns = try c.decodeIfPresent(Int.self, forKey: .sessionRotateRuns)
+        sessionEpoch = try c.decodeIfPresent(Int.self, forKey: .sessionEpoch) ?? 0
+        sessionRuns = try c.decodeIfPresent(Int.self, forKey: .sessionRuns) ?? 0
     }
 
     /// 生成可读的短定时任务 ID：`sched-<slug>-<4hex>`
@@ -212,6 +229,23 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         lastStatus = .triggered
     }
 
+    /// 实际生效的换会话轮数
+    public var effectiveSessionRotateRuns: Int {
+        sessionRotateRuns ?? Self.defaultSessionRotateRuns
+    }
+
+    /// 投递前登记独立会话的一轮：当前会话已跑满轮数时换代（返回 true，调用方需停掉旧会话），再计入本轮；主会话任务不计轮次
+    public mutating func beginSessionRound() -> Bool {
+        guard sessionMode == .isolated else { return false }
+        let rotated = sessionRuns >= effectiveSessionRotateRuns
+        if rotated {
+            sessionEpoch += 1
+            sessionRuns = 0
+        }
+        sessionRuns += 1
+        return rotated
+    }
+
     /// 上一轮执行尚未结束时跳过本次重叠周期：仅顺延下次触发时间，不累加执行次数
     public mutating func skipOverlappedTick(at now: Date, calendar: Calendar = .current) {
         guard enabled, case .cron(let expression) = kind else { return }
@@ -224,139 +258,19 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
     /// 原生定时任务主动推送的标准来源前缀（界面渲染时按当前语言本地化为「定时任务」/「Scheduled Task」）
     public static let proactiveLabelPrefix = "定时任务"
 
+    /// 本轮是否需要下发完整 prompt：主会话任务每次都发（主会话上下文不归任务所有）；独立会话只在每代会话首轮发，
+    /// 之后靠会话上下文，换代轮数限制了上下文被压缩遗忘的风险
+    public var needsFullPrompt: Bool {
+        sessionMode == .main || sessionRuns <= 1
+    }
+
     /// 生成投递给 Bot 会话的定时任务触发消息
-    /// - Parameter includePrompt: 首次下发或规则变更时为 `true`（附完整 prompt）；同会话内后续触发为 `false`（仅一行短提醒）
+    /// - Parameter includePrompt: 为 `true` 时附完整 prompt，否则只发一行短提醒
     public static func formatTriggerMessage(for schedule: BotSchedule, includePrompt: Bool = true) -> String {
         BotMessageEnvelope.wrap(
             [("schedule", schedule.id), ("name", schedule.name)],
             body: includePrompt ? schedule.prompt : "按本会话此前收到的指令执行。"
         )
-    }
-}
-
-/// 按 `(botId, sessionMode)` 独立记录各会话中已下发过的定时任务签名，用于同会话内首次下发完整 prompt、后续仅发短提醒
-public struct SchedulePromptTracker: Sendable, Equatable {
-    /// 用于判断定时任务定义是否发生变更的签名
-    public struct Signature: Equatable, Hashable, Sendable {
-        public let name: String
-        public let prompt: String
-
-        public init(schedule: BotSchedule) {
-            self.name = schedule.name
-            self.prompt = schedule.prompt
-        }
-    }
-
-    /// 缓存分桶键：同一 Bot 的主会话与独立后台定时会话互不干扰
-    public struct BucketKey: Hashable, Sendable {
-        public let botId: String
-        public let sessionMode: ScheduleSessionMode
-
-        public init(botId: String, sessionMode: ScheduleSessionMode) {
-            self.botId = botId
-            self.sessionMode = sessionMode
-        }
-    }
-
-    private struct SessionState: Equatable, Sendable {
-        /// 绑定到该会话的唯一标识，变更时自动失效
-        var sessionKey: String
-        /// 会话重置/终端重启代数：避免异步投递完成后将旧记录写回已清空的缓存
-        var generation: UInt64
-        /// schedule.id -> 当前会话已成功下发的任务签名
-        var delivered: [String: Signature]
-    }
-
-    private var statesByBucket: [BucketKey: SessionState] = [:]
-
-    public init() {}
-
-    /// 生成指定 Bot 与会话模式的唯一会话标识
-    public static func sessionKey(for bot: Bot, mode: ScheduleSessionMode) -> String {
-        switch mode {
-        case .main:
-            return "\(bot.agentId)::main::\(bot.effectiveSessionId)"
-        case .isolated:
-            return "\(bot.agentId)::isolated::\(bot.scheduleSession(hasConversation: false).effectiveSessionId)"
-        }
-    }
-
-    /// 读取指定 Bot 对应会话模式的当前缓存代数（用于校验异步投递期间是否发生过会话重置）
-    public func generation(for botId: String, sessionMode: ScheduleSessionMode) -> UInt64 {
-        statesByBucket[BucketKey(botId: botId, sessionMode: sessionMode)]?.generation ?? 0
-    }
-
-    /// 判定本次触发是否需要下发完整 prompt；独立后台会话长期复用、上下文会被压缩且无法查 schedule_list，始终全量下发
-    public func shouldSendFullPrompt(for schedule: BotSchedule, bot: Bot) -> Bool {
-        if schedule.sessionMode == .isolated { return true }
-        let bucket = BucketKey(botId: bot.id, sessionMode: schedule.sessionMode)
-        let key = Self.sessionKey(for: bot, mode: schedule.sessionMode)
-        guard let state = statesByBucket[bucket], state.sessionKey == key else {
-            return true
-        }
-        return state.delivered[schedule.id] != Signature(schedule: schedule)
-    }
-
-    /// 生成本次应投递的触发消息（不直接写入缓存，需在投递成功后调用 `markDelivered`）
-    public func triggerMessage(for schedule: BotSchedule, bot: Bot) -> String {
-        BotSchedule.formatTriggerMessage(
-            for: schedule,
-            includePrompt: shouldSendFullPrompt(for: schedule, bot: bot)
-        )
-    }
-
-    /// 投递成功后记录该任务已在对应会话下发；若期间发生过会话重置（generation 变化），忽略本次写入
-    public mutating func markDelivered(
-        for schedule: BotSchedule,
-        bot: Bot,
-        expectedGeneration: UInt64? = nil
-    ) {
-        let bucket = BucketKey(botId: bot.id, sessionMode: schedule.sessionMode)
-        let key = Self.sessionKey(for: bot, mode: schedule.sessionMode)
-        let currentGen = statesByBucket[bucket]?.generation ?? 0
-        if let expectedGeneration, expectedGeneration != currentGen {
-            return
-        }
-        var state = statesByBucket[bucket] ?? SessionState(sessionKey: key, generation: currentGen, delivered: [:])
-        if state.sessionKey != key {
-            state.sessionKey = key
-            state.delivered.removeAll()
-        }
-        state.delivered[schedule.id] = Signature(schedule: schedule)
-        statesByBucket[bucket] = state
-    }
-
-    /// 清空指定 Bot 的已下发缓存；`sessionMode` 为 `nil` 时同时清空主会话与独立后台会话
-    public mutating func clear(botId: String, sessionMode: ScheduleSessionMode? = nil) {
-        let modes = sessionMode.map { [$0] } ?? ScheduleSessionMode.allCases
-        for mode in modes {
-            let bucket = BucketKey(botId: botId, sessionMode: mode)
-            let nextGen = (statesByBucket[bucket]?.generation ?? 0) &+ 1
-            statesByBucket[bucket] = SessionState(sessionKey: "", generation: nextGen, delivered: [:])
-        }
-    }
-
-    /// 移除单条定时任务在所有会话模式下的缓存记录（删除定时任务时调用）
-    public mutating func remove(scheduleId: String, botId: String) {
-        for mode in ScheduleSessionMode.allCases {
-            statesByBucket[BucketKey(botId: botId, sessionMode: mode)]?.delivered.removeValue(forKey: scheduleId)
-        }
-    }
-
-    /// 按最新 Bot 列表同步：已删除的 Bot 移除缓存，会话标识发生变化的对应模式自动失效
-    public mutating func sync(bots: [Bot]) {
-        let liveById = Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0) })
-        for bucket in Array(statesByBucket.keys) {
-            guard let bot = liveById[bucket.botId] else {
-                statesByBucket.removeValue(forKey: bucket)
-                continue
-            }
-            if let state = statesByBucket[bucket],
-               !state.sessionKey.isEmpty,
-               state.sessionKey != Self.sessionKey(for: bot, mode: bucket.sessionMode) {
-                clear(botId: bucket.botId, sessionMode: bucket.sessionMode)
-            }
-        }
     }
 }
 

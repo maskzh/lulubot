@@ -15,9 +15,9 @@ extension AppState {
         session.mirror.enabledScheduleCount(for: bot)
     }
 
-    /// 指定 Bot 定时任务独立后台会话（`-sched`）的当前运行态
-    func scheduleSessionStatus(of bot: Bot) -> BotRuntimeStatus? {
-        scheduleSessionStatuses[bot.id]
+    /// 独立定时任务后台会话在线时的运行态
+    func onlineScheduleSessionStatus(for schedule: BotSchedule) -> BotRuntimeStatus? {
+        session.mirror.onlineScheduleSessionStatus(for: schedule)
     }
 
     /// 解析指定定时任务当前应展示在行尾的运行态（Mac 与 iOS 共用）
@@ -35,12 +35,12 @@ extension AppState {
         session.mirror.scheduleAlertSummary(for: bot)
     }
 
-    /// 在系统终端中 attach 到该 Bot 的 `-sched` 后台定时会话（用于排查 blocked / error）
-    func openScheduleSessionInTerminal(for bot: Bot) {
-        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName)
+    /// 在系统终端中 attach 到该定时任务的后台会话（用于排查 blocked / error）
+    func openScheduleSessionInTerminal(for schedule: BotSchedule, of bot: Bot) {
+        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id)
         let title = L(
-            "\(L10n.appName) · \(bot.name) 定时会话（关闭窗口不中断后台）",
-            "\(L10n.appName) · \(bot.name) Schedule Session (Closing keeps background running)"
+            "\(L10n.appName) · \(bot.name) · \(schedule.name)（关闭窗口不中断后台）",
+            "\(L10n.appName) · \(bot.name) · \(schedule.name) (Closing keeps background running)"
         )
         captureService.openTerminal(running: runtime.attachShellCommand(forTerminal: sessionName), title: title)
     }

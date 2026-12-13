@@ -35,7 +35,6 @@ struct ConversationDetailView: View {
     private func botForm(_ bot: Bot) -> some View {
         let status = mirror.status(of: bot)
         let schedules = mirror.schedules(for: bot)
-        let onlineScheduleSession = mirror.scheduleSessionStatuses[bot.id].flatMap { $0.state == .offline ? nil : $0 }
         return Form {
             Section {
                 VStack(spacing: DS.Spacing.md) {
@@ -116,8 +115,8 @@ struct ConversationDetailView: View {
             } footer: {
                 Text(L("核心通信（回复、过程汇报）始终开启；调整后下次开启新话题时更新工具列表。", "Core messaging (reply & progress) is always enabled; tool list refreshes on a new topic."))
             }
-            if !schedules.isEmpty || onlineScheduleSession != nil {
-                scheduleSection(for: bot, schedules: schedules, onlineSessionStatus: onlineScheduleSession)
+            if !schedules.isEmpty {
+                scheduleSection(for: bot, schedules: schedules)
             }
             Section {
                 Button(L("删除 Bot", "Delete Bot"), role: .destructive) { isConfirmingDelete = true }
@@ -180,13 +179,8 @@ struct ConversationDetailView: View {
     }
 
     /// 定时任务区块：标题左对齐；仅展示真实定时任务行，执行中/阻塞/异常状态放对应任务行右侧
-    private func scheduleSection(for bot: Bot, schedules: [BotSchedule], onlineSessionStatus: BotRuntimeStatus?) -> some View {
+    private func scheduleSection(for bot: Bot, schedules: [BotSchedule]) -> some View {
         Section {
-            if schedules.isEmpty, onlineSessionStatus != nil {
-                Text(L("后台定时会话已就绪", "Background schedule session ready"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
             ForEach(schedules) { schedule in
                 scheduleRow(schedule, activeStatus: mirror.activeRuntimeStatus(for: schedule, of: bot))
             }

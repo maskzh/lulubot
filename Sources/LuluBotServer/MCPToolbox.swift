@@ -215,7 +215,8 @@ struct MCPToolbox {
                     "delay_seconds": integer.merging(["description": "相对当前时间的延迟秒数（一次性任务）；与 cron / fire_at 三选一"]) { $1 },
                     "fire_at": string.merging(["description": "一次性触发的绝对时间（ISO-8601，如 \"2026-12-05T09:00:00+08:00\"）；与 cron / delay_seconds 三选一"]) { $1 },
                     "session_mode": ["type": "string", "enum": ["isolated", "main"], "description": "可选，执行会话模式：isolated（独立后台会话，cron 默认，不干扰主会话）或 main（主会话，一次性任务默认，可感知当前对话上下文）"],
-                    "max_runs": integer.merging(["description": "可选，最大触发次数，达到后自动暂停"]) { $1 }
+                    "max_runs": integer.merging(["description": "可选，最大触发次数，达到后自动暂停"]) { $1 },
+                    "session_rotate_runs": integer.merging(["description": "可选，独立会话跑满多少轮后换新会话（默认 \(BotSchedule.defaultSessionRotateRuns)），控制上下文膨胀；跨轮需要保留的状态请写文件"]) { $1 }
                 ],
                 required: ["name", "prompt"],
                 handler: { args in
@@ -226,7 +227,8 @@ struct MCPToolbox {
                         delaySeconds: intArg(args, "delay_seconds"),
                         fireAt: text(args, "fire_at"),
                         sessionMode: text(args, "session_mode"),
-                        maxRuns: intArg(args, "max_runs")
+                        maxRuns: intArg(args, "max_runs"),
+                        sessionRotateRuns: intArg(args, "session_rotate_runs")
                     )
                 }
             ),
@@ -259,7 +261,8 @@ struct MCPToolbox {
                     "cron": string.merging(["description": "可选，新的 5 段 Cron 表达式（与 fire_at 互斥）"]) { $1 },
                     "fire_at": string.merging(["description": "可选，新的一次性触发时间 ISO-8601（与 cron 互斥）"]) { $1 },
                     "enabled": boolean.merging(["description": "可选，启用（true）或暂停（false）"]) { $1 },
-                    "max_runs": integer.merging(["description": "可选，新的最大触发次数"]) { $1 }
+                    "max_runs": integer.merging(["description": "可选，新的最大触发次数"]) { $1 },
+                    "session_rotate_runs": integer.merging(["description": "可选，新的换会话轮数"]) { $1 }
                 ],
                 required: ["id"],
                 handler: { args in
@@ -270,7 +273,8 @@ struct MCPToolbox {
                         cron: text(args, "cron"),
                         fireAt: text(args, "fire_at"),
                         enabled: boolArg(args, "enabled"),
-                        maxRuns: intArg(args, "max_runs")
+                        maxRuns: intArg(args, "max_runs"),
+                        sessionRotateRuns: intArg(args, "session_rotate_runs")
                     )
                 }
             ),

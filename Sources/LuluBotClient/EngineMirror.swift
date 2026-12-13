@@ -586,21 +586,18 @@ extension EngineMirror {
         schedules.filter { $0.botId == bot.id }
     }
 
-    /// 解析指定定时任务当前应展示的运行态快照：
-    /// - 优先按 `activeScheduleId` 精确匹配对应任务行（独立后台会话与主会话均支持）
-    /// - 兼容旧版或服务重启后尚未携带 `activeScheduleId` 的场景：仅当该 Bot 只有 1 条已启用的独立定时任务时兜底归属到该行
+    /// 独立定时任务后台会话在线时的运行态（会话未启动或已回收时为 nil）
+    public func onlineScheduleSessionStatus(for schedule: BotSchedule) -> BotRuntimeStatus? {
+        scheduleSessionStatuses[schedule.id].flatMap { $0.state == .offline ? nil : $0 }
+    }
+
+    /// 解析指定定时任务当前应展示在行尾的运行态快照（独立任务看自己的会话，主会话任务按 `activeScheduleId` 匹配）
     public func activeRuntimeStatus(for schedule: BotSchedule, of bot: Bot) -> BotRuntimeStatus? {
         switch schedule.sessionMode {
         case .isolated:
-            guard let status = scheduleSessionStatuses[bot.id],
+            guard let status = scheduleSessionStatuses[schedule.id],
                   Self.isDisplayableScheduleStatus(status) else { return nil }
-            if let activeId = status.activeScheduleId {
-                return activeId == schedule.id ? status : nil
-            }
-            let enabledIsolated = schedules.filter {
-                $0.botId == bot.id && $0.sessionMode == .isolated && $0.enabled
-            }
-            return enabledIsolated.count == 1 && enabledIsolated[0].id == schedule.id ? status : nil
+            return status
         case .main:
             guard let status = botStatuses[bot.id],
                   status.activeScheduleId == schedule.id,
@@ -628,13 +625,18 @@ extension EngineMirror {
         }
     }
 
-    /// 聚合判断该 Bot 的定时任务或 `-sched` 后台会话是否存在需要感知的异常
+    /// 该 Bot 各独立定时任务后台会话的运行态
+    private func scheduleSessionStatusList(of bot: Bot) -> [BotRuntimeStatus] {
+        schedules.compactMap { $0.botId == bot.id ? scheduleSessionStatuses[$0.id] : nil }
+    }
+
+    /// 聚合判断该 Bot 的定时任务或其后台会话是否存在需要感知的异常
     public func scheduleAlertLevel(for bot: Bot) -> ScheduleAlertLevel? {
-        let sessionStatus = scheduleSessionStatuses[bot.id]
-        if ScheduleAlertTracker.normalizedErrorMessage(from: sessionStatus) != nil {
+        let sessionStatuses = scheduleSessionStatusList(of: bot)
+        if sessionStatuses.contains(where: { ScheduleAlertTracker.normalizedErrorMessage(from: $0) != nil }) {
             return .error
         }
-        if sessionStatus?.state == .blocked {
+        if sessionStatuses.contains(where: { $0.state == .blocked }) {
             return .warning
         }
         let hasFailedSchedule = schedules.contains { item in
@@ -648,10 +650,10 @@ extension EngineMirror {
     /// 顶栏胶囊辅助说明中展示的定时任务异常补充提示
     public func scheduleAlertSummary(for bot: Bot) -> String? {
         var parts: [String] = []
-        let sessionStatus = scheduleSessionStatuses[bot.id]
-        if sessionStatus?.state == .blocked {
+        let sessionStatuses = scheduleSessionStatusList(of: bot)
+        if sessionStatuses.contains(where: { $0.state == .blocked }) {
             parts.append(L("后台定时会话等待确认", "Schedule session needs input"))
-        } else if ScheduleAlertTracker.normalizedErrorMessage(from: sessionStatus) != nil {
+        } else if sessionStatuses.contains(where: { ScheduleAlertTracker.normalizedErrorMessage(from: $0) != nil }) {
             parts.append(L("后台定时会话异常", "Schedule session error"))
         }
         let failedCount = schedules.reduce(0) { count, item in

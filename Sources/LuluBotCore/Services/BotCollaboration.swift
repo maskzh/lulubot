@@ -432,9 +432,10 @@ public struct BotCollaboration: Sendable {
         let bot = try findBot(name)
         guard bot.id != caller.id else { throw Failure.invalid("lead 不能删除自己") }
         dispatcher.runtime.stop(bot: bot)
-        let scheduleSession = bot.scheduleSession(hasConversation: false)
-        dispatcher.runtime.stop(bot: scheduleSession)
-        try? store.removeAgentSessions { $0 == bot.herdrSessionName || $0 == scheduleSession.herdrSessionName }
+        for schedule in store.schedules(for: bot.id) where schedule.sessionMode == .isolated {
+            dispatcher.runtime.stop(bot: bot.scheduleSession(for: schedule, hasConversation: false))
+        }
+        try? store.removeAgentSessions { $0 == bot.herdrSessionName || Bot.isScheduleSessionName($0, base: bot.herdrSessionName) }
         try store.deleteBot(id: bot.id)
         store.notifyChanged()
         return "已删除「\(bot.name)」（工作目录保留在磁盘上）"

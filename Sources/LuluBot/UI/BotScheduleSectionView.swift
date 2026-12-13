@@ -12,9 +12,7 @@ struct BotScheduleSectionView: View {
 
     var body: some View {
         let items = state.schedules(for: bot)
-        let sessionStatus = state.scheduleSessionStatus(of: bot)
-        let onlineSessionStatus = sessionStatus.flatMap { $0.state == .offline ? nil : $0 }
-        if !items.isEmpty || onlineSessionStatus != nil {
+        if !items.isEmpty {
             Divider()
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 HStack(spacing: DS.Spacing.sm) {
@@ -23,10 +21,6 @@ struct BotScheduleSectionView: View {
                         .foregroundStyle(.secondary)
 
                     Spacer(minLength: DS.Spacing.xs)
-
-                    if let onlineSessionStatus {
-                        scheduleSessionTerminalButton(status: onlineSessionStatus)
-                    }
 
                     if items.contains(where: { $0.sessionMode == .isolated }) {
                         ScheduleAgentMenu(bot: bot, agents: state.mirror.switchableAgents(for: bot)) { next in
@@ -45,7 +39,7 @@ struct BotScheduleSectionView: View {
         }
     }
 
-    private func scheduleSessionTerminalButton(status: BotRuntimeStatus) -> some View {
+    private func scheduleSessionTerminalButton(for schedule: BotSchedule, status: BotRuntimeStatus) -> some View {
         let badge = ScheduleSessionBadge.make(from: status)
         let entry = state.sessionTerminalEntry
         let buttonHelp: String
@@ -68,14 +62,16 @@ struct BotScheduleSectionView: View {
             help: buttonHelp
         ) {
             switch entry {
-            case .rex: state.openScheduleSessionInRex(for: bot)
-            case .terminal: state.openScheduleSessionInTerminal(for: bot)
+            case .rex: state.openScheduleSessionInRex(for: schedule, of: bot)
+            case .terminal: state.openScheduleSessionInTerminal(for: schedule, of: bot)
             }
         }
     }
 
-    private func sessionTooltipText(for status: BotRuntimeStatus, label: String) -> String {
-        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName)
+    private func sessionTooltipText(for schedule: BotSchedule, status: BotRuntimeStatus, label: String) -> String {
+        let sessionName = schedule.sessionMode == .isolated
+            ? Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id)
+            : bot.herdrSessionName
         var lines = [L("后台定时会话（\(sessionName)）：\(label)", "Schedule Session (\(sessionName)): \(label)")]
         if let detail = ScheduleSessionBadge.detailMessage(from: status) {
             lines.append(detail)
@@ -110,10 +106,14 @@ struct BotScheduleSectionView: View {
             if let activeStatus, let activeBadge {
                 ScheduleSessionStatusBadge(badge: activeBadge)
                     .fixedSize()
-                    .help(sessionTooltipText(for: activeStatus, label: activeBadge.label))
+                    .help(sessionTooltipText(for: schedule, status: activeStatus, label: activeBadge.label))
             }
 
             HStack(spacing: BotPopoverRowActionButton.spacing) {
+                if let onlineStatus = state.onlineScheduleSessionStatus(for: schedule) {
+                    scheduleSessionTerminalButton(for: schedule, status: onlineStatus)
+                }
+
                 BotPopoverRowActionButton(
                     systemName: schedule.enabled ? "pause.circle" : "play.circle",
                     accessibilityLabel: schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"),

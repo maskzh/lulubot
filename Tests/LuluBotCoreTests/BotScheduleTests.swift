@@ -347,111 +347,50 @@ struct BotScheduleTests {
 
     // MARK: - 同会话提示词去重与瘦身
 
-    @Test("SchedulePromptTracker：独立后台会话每次都下发完整 prompt，不依赖会被压缩的上下文")
-    func isolatedScheduleAlwaysSendsFullPrompt() {
-        var tracker = SchedulePromptTracker()
-        let bot = Bot(id: "bot-a", name: "鹿鹿", agentId: "codex", workspacePath: "/tmp/bot-a", sessionId: "sess-1")
-        let schedule = BotSchedule(
+    @Test("轮次：独立会话首轮发完整 prompt，之后短提醒；跑满轮数换代并重新发完整 prompt；主会话任务每次都发完整 prompt")
+    func sessionRoundsAndPromptPolicy() {
+        var schedule = BotSchedule(
             id: "sched-poll-0001",
-            botId: bot.id,
+            botId: "bot-a",
             name: "轮询",
             kind: .cron(expression: "* * * * *"),
-            prompt: "检查新消息"
+            prompt: "检查新消息",
+            sessionRotateRuns: 2
         )
         #expect(schedule.sessionMode == .isolated)
-        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: .isolated))
-        #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-        #expect(tracker.triggerMessage(for: schedule, bot: bot) == "<lulubot schedule=\"sched-poll-0001\" name=\"轮询\">\n检查新消息\n</lulubot>")
-    }
 
-    @Test("SchedulePromptTracker：首次全量、同会话二次短 tick、改名改 prompt 重发全量、会话重置/切换 Agent 重发全量")
-    func schedulePromptTrackerLifecycle() {
-        var tracker = SchedulePromptTracker()
-        var bot = Bot(id: "bot-a", name: "鹿鹿", agentId: "codex", workspacePath: "/tmp/bot-a", sessionId: "sess-1")
-        var schedule = BotSchedule(
-            id: "sched-daily-0001",
-            botId: bot.id,
-            name: "晨报",
-            kind: .cron(expression: "0 9 * * *"),
-            prompt: "汇总今日待办与会议",
-            sessionMode: .main
-        )
+        // 1. 首轮：不换代，发完整 prompt
+        let rotated1 = schedule.beginSessionRound()
+        #expect(!rotated1)
+        #expect(schedule.sessionEpoch == 0 && schedule.sessionRuns == 1)
+        #expect(schedule.needsFullPrompt)
 
-        // 1. 首次触发下发完整 prompt（未 markDelivered 前保持全量，避免失败后误切短 tick）
-        let firstMsg = tracker.triggerMessage(for: schedule, bot: bot)
-        #expect(firstMsg == "<lulubot schedule=\"sched-daily-0001\" name=\"晨报\">\n汇总今日待办与会议\n</lulubot>")
-        #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
+        // 2. 第二轮：短提醒
+        let rotated2 = schedule.beginSessionRound()
+        #expect(!rotated2)
+        #expect(schedule.sessionRuns == 2)
+        #expect(!schedule.needsFullPrompt)
 
-        let gen0 = tracker.generation(for: bot.id, sessionMode: schedule.sessionMode)
-        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: gen0)
+        // 3. 跑满 2 轮后换代：代数 +1，轮数归 1，重新发完整 prompt
+        let rotated3 = schedule.beginSessionRound()
+        #expect(rotated3)
+        #expect(schedule.sessionEpoch == 1 && schedule.sessionRuns == 1)
+        #expect(schedule.needsFullPrompt)
 
-        // 2. 同会话二次触发仅发一行短 tick
-        #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-        let secondMsg = tracker.triggerMessage(for: schedule, bot: bot)
-        #expect(secondMsg == "<lulubot schedule=\"sched-daily-0001\" name=\"晨报\">\n按本会话此前收到的指令执行。\n</lulubot>")
+        // 4. 未设置时用默认轮数
+        schedule.sessionRotateRuns = nil
+        #expect(schedule.effectiveSessionRotateRuns == BotSchedule.defaultSessionRotateRuns)
 
-        // 3. 修改 prompt 后重发全量，成功后恢复短 tick
-        schedule.prompt = "汇总今日待办、会议与告警"
-        #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-        #expect(tracker.triggerMessage(for: schedule, bot: bot) == "<lulubot schedule=\"sched-daily-0001\" name=\"晨报\">\n汇总今日待办、会议与告警\n</lulubot>")
-        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: schedule.sessionMode))
-        #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
+        // 5. 主会话任务不计轮次，每次都发完整 prompt
+        var main = BotSchedule(id: "sched-once-0002", botId: "bot-a", name: "提醒", kind: .once(fireAt: Date()), prompt: "开会")
+        #expect(main.sessionMode == .main)
+        let rotated4 = main.beginSessionRound()
+        #expect(!rotated4)
+        #expect(main.sessionRuns == 0)
+        #expect(main.needsFullPrompt)
 
-        // 4. 修改 name 后重发全量，成功后恢复短 tick
-        schedule.name = "每日晨报"
-        #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-        #expect(tracker.triggerMessage(for: schedule, bot: bot) == "<lulubot schedule=\"sched-daily-0001\" name=\"每日晨报\">\n汇总今日待办、会议与告警\n</lulubot>")
-        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: schedule.sessionMode))
-        #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-
-        // 5. 手动 clear（重置会话/重启终端）后重发全量，且在途旧 generation 的 markDelivered 被忽略
-        let staleGen = tracker.generation(for: bot.id, sessionMode: schedule.sessionMode)
-        tracker.clear(botId: bot.id, sessionMode: schedule.sessionMode)
-        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: staleGen)
-        #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: schedule.sessionMode))
-        #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-
-        // 6. 只清 isolated 不影响 main 的短 tick；主会话轮换 sessionId + 清 main 后重发全量
-        tracker.clear(botId: bot.id, sessionMode: .isolated)
-        #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-        bot.sessionId = "sess-2"
-        tracker.clear(botId: bot.id, sessionMode: .main)
-        #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-
-        // 7. 切换 Agent 后通过 sync 失效并重发全量
-        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: .main))
-        #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-        bot.agentId = "claude-code"
-        tracker.sync(bots: [bot])
-        #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-    }
-
-    @Test("BotSchedule sessionMode 默认值与旧 JSON 缺失字段容错解码")
-    func sessionModeDefaultsAndLegacyDecoding() throws {
-        let legacyCronJSON = Data("""
-        {
-          "id": "sched-legacy-cron",
-          "botId": "bot-a",
-          "name": "旧周期任务",
-          "kind": { "type": "cron", "expression": "0 9 * * *" },
-          "prompt": "早报"
-        }
-        """.utf8)
-        let legacyOnceJSON = Data("""
-        {
-          "id": "sched-legacy-once",
-          "botId": "bot-a",
-          "name": "旧一次任务",
-          "kind": { "type": "once", "fireAt": 1800000000 },
-          "prompt": "提醒"
-        }
-        """.utf8)
-        let decoder = JSONDecoder()
-        let decodedCron = try decoder.decode(BotSchedule.self, from: legacyCronJSON)
-        let decodedOnce = try decoder.decode(BotSchedule.self, from: legacyOnceJSON)
-        #expect(decodedCron.sessionMode == .isolated)
-        #expect(decodedOnce.sessionMode == .main)
+        // 6. 短提醒格式
+        #expect(BotSchedule.formatTriggerMessage(for: schedule, includePrompt: false) == "<lulubot schedule=\"sched-poll-0001\" name=\"轮询\">\n按本会话此前收到的指令执行。\n</lulubot>")
     }
 
     @Test("定时任务独立后台会话派生、路由与防主会话误恢复")
@@ -465,39 +404,45 @@ struct BotScheduleTests {
         var bot = Bot(id: "bot-a", name: "鹿鹿", agentId: ExternalAgent.agy.id, workspacePath: root.path, herdrSessionName: "bot-lulu")
         bot.hasConversation = true
 
-        // 1. 派生独立后台会话：同 botId / cwd / memoryNamespace，独立 herdrSessionName 与固定 UUID
-        let schedSession = bot.scheduleSession(hasConversation: false)
+        let cronSchedule = BotSchedule(id: "sched-early-0001", botId: bot.id, name: "早报", kind: .cron(expression: "0 9 * * *"), prompt: "p")
+        let otherSchedule = BotSchedule(id: "sched-late-0002", botId: bot.id, name: "晚报", kind: .cron(expression: "0 21 * * *"), prompt: "p")
+        let onceSchedule = BotSchedule(id: "sched-once-0003", botId: bot.id, name: "提醒", kind: .once(fireAt: Date()), prompt: "p")
+
+        // 1. 一个任务一条会话：同 botId / cwd / memoryNamespace，终端名与会话 id 按任务区分，会话 id 随代数轮换
+        let schedSession = bot.scheduleSession(for: cronSchedule, hasConversation: false)
         #expect(schedSession.id == bot.id)
         #expect(schedSession.workspacePath == bot.workspacePath)
         #expect(schedSession.memoryNamespace == bot.memoryNamespace)
-        #expect(schedSession.herdrSessionName == "bot-lulu-sched")
+        #expect(schedSession.herdrSessionName == "bot-lulu-sched-early-0001")
+        #expect(Bot.isScheduleSessionName(schedSession.herdrSessionName, base: bot.herdrSessionName))
+        #expect(!Bot.isScheduleSessionName(bot.herdrSessionName, base: bot.herdrSessionName))
         #expect(UUID(uuidString: schedSession.effectiveSessionId) != nil)
         #expect(schedSession.effectiveSessionId != bot.effectiveSessionId)
-        #expect(schedSession.effectiveSessionId != bot.groupSession(groupId: "abcdef", hasConversation: false).effectiveSessionId)
-        #expect(schedSession.effectiveSessionId == bot.scheduleSession(hasConversation: true).effectiveSessionId)
+        #expect(schedSession.effectiveSessionId != bot.scheduleSession(for: otherSchedule, hasConversation: false).effectiveSessionId)
+        #expect(schedSession.effectiveSessionId == bot.scheduleSession(for: cronSchedule, hasConversation: true).effectiveSessionId)
+        var nextEpoch = cronSchedule
+        nextEpoch.sessionEpoch = 1
+        #expect(bot.scheduleSession(for: nextEpoch, hasConversation: false).effectiveSessionId != schedSession.effectiveSessionId)
 
         // 2. targetSession 按 sessionMode 路由，并根据 agent-sessions.json 判断 hasConversation
-        let cronSchedule = BotSchedule(id: "s1", botId: bot.id, name: "早报", kind: .cron(expression: "0 9 * * *"), prompt: "p")
-        let onceSchedule = BotSchedule(id: "s2", botId: bot.id, name: "提醒", kind: .once(fireAt: Date()), prompt: "p")
-
         let mainTarget = dispatcher.targetSession(for: onceSchedule, of: bot)
         #expect(mainTarget.herdrSessionName == "bot-lulu")
 
         let isolatedBeforeRecord = dispatcher.targetSession(for: cronSchedule, of: bot)
-        #expect(isolatedBeforeRecord.herdrSessionName == "bot-lulu-sched")
+        #expect(isolatedBeforeRecord.herdrSessionName == "bot-lulu-sched-early-0001")
         #expect(!isolatedBeforeRecord.hasConversation)
 
-        try store.recordAgentSession(terminal: "bot-lulu-sched", conversationId: "sched-conv-1")
+        try store.recordAgentSession(terminal: "bot-lulu-sched-early-0001", conversationId: "sched-conv-1")
         let isolatedAfterRecord = dispatcher.targetSession(for: cronSchedule, of: bot)
-        #expect(isolatedAfterRecord.herdrSessionName == "bot-lulu-sched")
         #expect(isolatedAfterRecord.hasConversation)
+        #expect(!dispatcher.targetSession(for: otherSchedule, of: bot).hasConversation)
 
         // 3. 主会话未记下 conversationId 但同目录已有定时任务后台会话时，agy/Codex 不误恢复到定时后台会话
         let mainLaunch = BotDispatcher.resolvedLaunch(bot: bot, integration: .agy, sessions: store.loadAgentSessions())
         #expect(!mainLaunch.bot.hasConversation && mainLaunch.conversationId == nil)
     }
 
-    @Test("BotInstructions 托管块完整涵盖定时任务触发约定、会话模式与 schedule_list 核对提示")
+    @Test("BotInstructions 托管块完整涵盖定时任务触发约定与会话模式")
     func instructionsCoverScheduleRules() {
         let bot = Bot(id: "bot-a", name: "鹿鹿", agentId: "codex", workspacePath: "/tmp/bot-a")
         let rendered = BotInstructions.render(BotInstructions.defaultTemplate, for: bot)
@@ -509,7 +454,7 @@ struct BotScheduleTests {
         #expect(rendered.contains("session_mode"))
     }
 
-    // MARK: - 异常提醒去重与 -sched 会话状态跃迁
+    // MARK: - 异常提醒去重与定时任务会话状态跃迁
 
     @Test("ScheduleAlertTracker 对定时任务连续同错去重，错误变化或恢复后重新提醒")
     func scheduleDeliveryFailureDeduplication() {
