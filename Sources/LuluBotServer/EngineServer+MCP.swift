@@ -32,7 +32,7 @@ extension EngineServer {
         }
     }
 
-    /// - sessionKey：请求头带来的会话标识，定时任务后台会话只开放核心通信工具
+    /// - sessionKey：请求头带来的会话标识，定时任务后台会话按白名单开放工具
     func respondMCP(botId: String, sessionKey: String?, body: Data) async -> Data? {
         guard let session = mcpSession(botId: botId, cwds: [], sessionKey: sessionKey) else { return nil }
         let mcp = MCPProtocol(name: "lulubot", instructions: session.instructions, toolsJSON: session.tools) { [weak self] name, arguments in

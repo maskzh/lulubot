@@ -347,6 +347,23 @@ struct BotScheduleTests {
 
     // MARK: - 同会话提示词去重与瘦身
 
+    @Test("SchedulePromptTracker：独立后台会话每次都下发完整 prompt，不依赖会被压缩的上下文")
+    func isolatedScheduleAlwaysSendsFullPrompt() {
+        var tracker = SchedulePromptTracker()
+        let bot = Bot(id: "bot-a", name: "鹿鹿", agentId: "codex", workspacePath: "/tmp/bot-a", sessionId: "sess-1")
+        let schedule = BotSchedule(
+            id: "sched-poll-0001",
+            botId: bot.id,
+            name: "轮询",
+            kind: .cron(expression: "* * * * *"),
+            prompt: "检查新消息"
+        )
+        #expect(schedule.sessionMode == .isolated)
+        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: .isolated))
+        #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
+        #expect(tracker.triggerMessage(for: schedule, bot: bot) == "<lulubot schedule=\"sched-poll-0001\" name=\"轮询\">\n检查新消息\n</lulubot>")
+    }
+
     @Test("SchedulePromptTracker：首次全量、同会话二次短 tick、改名改 prompt 重发全量、会话重置/切换 Agent 重发全量")
     func schedulePromptTrackerLifecycle() {
         var tracker = SchedulePromptTracker()
@@ -356,7 +373,8 @@ struct BotScheduleTests {
             botId: bot.id,
             name: "晨报",
             kind: .cron(expression: "0 9 * * *"),
-            prompt: "汇总今日待办与会议"
+            prompt: "汇总今日待办与会议",
+            sessionMode: .main
         )
 
         // 1. 首次触发下发完整 prompt（未 markDelivered 前保持全量，避免失败后误切短 tick）
@@ -394,37 +412,18 @@ struct BotScheduleTests {
         tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: schedule.sessionMode))
         #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
 
-        // 6. 按 (botId, sessionMode) 隔离：主会话重置只影响 main，不影响 isolated；反之亦然
-        let mainSchedule = BotSchedule(
-            id: "sched-once-0002",
-            botId: bot.id,
-            name: "提醒开会",
-            kind: .once(fireAt: Date()),
-            prompt: "提醒开会"
-        )
-        #expect(mainSchedule.sessionMode == .main)
-        #expect(schedule.sessionMode == .isolated)
-        tracker.markDelivered(for: mainSchedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: .main))
-        #expect(!tracker.shouldSendFullPrompt(for: mainSchedule, bot: bot))
+        // 6. 只清 isolated 不影响 main 的短 tick；主会话轮换 sessionId + 清 main 后重发全量
+        tracker.clear(botId: bot.id, sessionMode: .isolated)
         #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-
-        // 主会话轮换 sessionId + 仅清 main：main 需重发全量，isolated 仍保持短 tick
         bot.sessionId = "sess-2"
         tracker.clear(botId: bot.id, sessionMode: .main)
-        #expect(tracker.shouldSendFullPrompt(for: mainSchedule, bot: bot))
-        #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
-
-        // 恢复 main 后再仅清 isolated：isolated 需重发全量，main 仍保持短 tick
-        tracker.markDelivered(for: mainSchedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: .main))
-        tracker.clear(botId: bot.id, sessionMode: .isolated)
-        #expect(!tracker.shouldSendFullPrompt(for: mainSchedule, bot: bot))
         #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
 
-        // 7. 切换 Agent 后通过 sync 两种模式同时失效并重发全量
-        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: .isolated))
+        // 7. 切换 Agent 后通过 sync 失效并重发全量
+        tracker.markDelivered(for: schedule, bot: bot, expectedGeneration: tracker.generation(for: bot.id, sessionMode: .main))
+        #expect(!tracker.shouldSendFullPrompt(for: schedule, bot: bot))
         bot.agentId = "claude-code"
         tracker.sync(bots: [bot])
-        #expect(tracker.shouldSendFullPrompt(for: mainSchedule, bot: bot))
         #expect(tracker.shouldSendFullPrompt(for: schedule, bot: bot))
     }
 
