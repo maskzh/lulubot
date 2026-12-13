@@ -409,9 +409,10 @@ extension Bot {
         return session
     }
 
-    /// 独立定时任务后台会话的终端名：`<Bot 终端名>-<任务 id>`（任务 id 以 `sched-` 开头）
+    /// 独立定时任务后台会话的终端名：`<Bot 终端名>-sched-<任务 id 的短哈希>`；herdr 终端名最多 32 个字符，任务 id 太长不能直接拼
     public static func scheduleSessionName(base: String, scheduleId: String) -> String {
-        "\(base)-\(scheduleId)"
+        let digest = MD5.hash(Data(scheduleId.utf8)).prefix(scheduleSessionHashBytes)
+        return "\(base)\(scheduleSessionMarker)\(digest.map { String(format: "%02x", $0) }.joined())"
     }
 
     /// 是否为该 Bot 的独立定时任务后台会话终端名
@@ -434,6 +435,8 @@ extension Bot {
 
     /// 独立定时任务后台会话终端名中的标记段（`<Bot 终端名>-sched-…`）
     static let scheduleSessionMarker = "-sched-"
+    /// 定时任务会话终端名里任务 id 哈希取的字节数（4 字节即 8 位十六进制）
+    private static let scheduleSessionHashBytes = 4
     /// 定时任务后台会话派生 UUID 的作用域标识
     private static let scheduleSessionScope = "schedule"
 
