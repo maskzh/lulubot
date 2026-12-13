@@ -367,6 +367,31 @@ struct ToolClientTests {
         #expect(text.contains("confirm"))
     }
 
+    @Test("subagent_start 的 agent 只列本机已安装的 Agent 并带名称；都没装时不给枚举")
+    func subagentStartAgentEnumListsInstalledOnly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dispatcher = BotDispatcher(
+            store: BotStore(rootURL: root),
+            runtime: HerdrCoreRuntime(bundledHCPath: "/nonexistent", hcCandidatePaths: []),
+            helpers: helpers
+        )
+        let bot = Bot(name: "Ops", agentId: "shell-coder", workspacePath: root.appendingPathComponent("ws").path)
+        let installed = ExternalAgent(id: "shell-coder", name: "Shell Coder", command: ["/bin/sh"], integration: .claudeCode)
+        let missing = ExternalAgent(id: "ghost-coder", name: "Ghost Coder", command: ["/nonexistent/ghost-coder"], integration: .codex)
+
+        let toolbox = MCPToolbox(caller: bot, dispatcher: dispatcher, agents: [installed, missing], invokeMac: { _ in "" })
+        let agentProperty = try #require(toolbox.tools.first { $0.name == "subagent_start" }?.properties["agent"])
+        #expect(agentProperty["enum"] as? [String] == ["shell-coder"])
+        let description = agentProperty["description"] as? String ?? ""
+        #expect(description.contains("shell-coder（Shell Coder）"))
+        #expect(!description.contains("ghost-coder"))
+
+        let noneInstalled = MCPToolbox(caller: bot, dispatcher: dispatcher, agents: [missing], invokeMac: { _ in "" })
+        let emptyProperty = try #require(noneInstalled.tools.first { $0.name == "subagent_start" }?.properties["agent"])
+        #expect(emptyProperty["enum"] == nil)
+    }
+
     @Test("MCPToolbox 提示词与 post 工具描述包含开工先 post、补充同步与群聊/Bot 约束")
     func mcpToolboxPostPromptGuidance() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -378,7 +403,7 @@ struct ToolClientTests {
             helpers: helpers
         )
         let bot = Bot(name: "Ops", agentId: "codex", workspacePath: root.appendingPathComponent("ws").path)
-        let toolbox = MCPToolbox(caller: bot, dispatcher: dispatcher, agentIds: ["codex"], invokeMac: { _ in "" })
+        let toolbox = MCPToolbox(caller: bot, dispatcher: dispatcher, agents: [ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)], invokeMac: { _ in "" })
 
         #expect(toolbox.instructions.contains("你是 Lulu Bot 中的 Bot「Ops」。用户单聊开工前和阶段进展用 post 同步，最终结论用 reply 回传"))
         let postTool = try #require(toolbox.tools.first { $0.name == "post" })

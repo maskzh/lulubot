@@ -202,7 +202,7 @@ struct ArtifactServerTests {
         let toolbox = MCPToolbox(
             caller: fullBot,
             dispatcher: dispatcher,
-            agentIds: ["claude-code"],
+            agents: [ExternalAgent(id: "claude-code", name: "Claude Code", command: ["claude"], integration: .claudeCode)],
             artifactBaseURL: "http://127.0.0.1:7788",
             invokeMac: { _ in "" }
         )
@@ -232,7 +232,7 @@ struct ArtifactServerTests {
         let restricted = MCPToolbox(
             caller: minimalBot,
             dispatcher: dispatcher,
-            agentIds: ["claude-code"],
+            agents: [ExternalAgent(id: "claude-code", name: "Claude Code", command: ["claude"], integration: .claudeCode)],
             invokeMac: { _ in "" }
         )
         let exposedNames = Set(restricted.tools.map(\.name))
