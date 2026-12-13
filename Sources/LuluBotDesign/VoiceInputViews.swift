@@ -44,7 +44,7 @@ public struct VoiceToggleButton: View {
 }
 
 /// 录音浮层：悬在输入框上方的玻璃胶囊，显示「正在听…」/「松手取消」、音量波形与倒计时；
-/// 传入 onCancel 时左侧带 ✕ 按钮（点按录音时用来丢弃这段录音，Mac 上 Esc 同效）
+/// 传入 onCancel 时右侧带 ✕ 按钮（点按录音时用来丢弃这段录音，Mac 上 Esc 同效）
 public struct VoiceRecordingHUD: View {
     let hold: VoiceHold?
     let levels: [Float]
@@ -60,6 +60,15 @@ public struct VoiceRecordingHUD: View {
         if let hold {
             let isCancelling = !hold.isInside
             HStack(spacing: DS.Spacing.lg) {
+                Image(systemName: isCancelling ? "xmark.circle.fill" : "mic.fill")
+                    .foregroundStyle(isCancelling ? Color.red : BrandTheme.accent)
+                Text(isCancelling ? L("松手取消", "Release to Cancel") : L("正在听…", "Listening…"))
+                    .foregroundStyle(isCancelling ? Color.red : Color.primary)
+                VoiceLevelWave(levels: levels)
+                    .opacity(isCancelling ? 0.3 : 1)
+                Text(timerInterval: hold.startedAt...hold.deadline, countsDown: true)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.secondary)
                 if let onCancel {
                     Button(action: onCancel) {
                         Image(systemName: "xmark.circle.fill")
@@ -71,24 +80,19 @@ public struct VoiceRecordingHUD: View {
                     .accessibilityLabel(L("取消录音", "Cancel Recording"))
                     .help(L("取消录音（Esc）", "Cancel Recording (Esc)"))
                 }
-                Image(systemName: isCancelling ? "xmark.circle.fill" : "mic.fill")
-                    .foregroundStyle(isCancelling ? Color.red : BrandTheme.accent)
-                Text(isCancelling ? L("松手取消", "Release to Cancel") : L("正在听…", "Listening…"))
-                    .foregroundStyle(isCancelling ? Color.red : Color.primary)
-                VoiceLevelWave(levels: levels)
-                    .opacity(isCancelling ? 0.3 : 1)
-                Text(timerInterval: hold.startedAt...hold.deadline, countsDown: true)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.secondary)
             }
             .font(.subheadline)
             .padding(.horizontal, DS.Spacing.xxl)
             .frame(height: DS.Control.capsuleHeight)
             .glassEffect(.regular, in: .capsule)
             .fixedSize()
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .contain)
+            .transition(Self.transition)
         }
     }
+
+    /// 出现与消失：原地淡入淡出并轻微缩放，不位移
+    public static let transition: AnyTransition = .opacity.combined(with: .scale(scale: 0.92))
 }
 
 /// 音量波形：最近若干次音量画成竖条

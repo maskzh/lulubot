@@ -93,6 +93,7 @@ struct ChatBottomDock: View {
     let session: EngineSession
     let conversationId: String
     let focusBridge: ChatComposerFocusBridge
+    let voice: VoiceInputController
     let onPickPhotos: () -> Void
     let onPickFiles: () -> Void
     let onHeightChange: (CGFloat) -> Void
@@ -154,6 +155,7 @@ private struct ChatDockOverlayContainer: View {
                 session: session,
                 target: target,
                 focusBridge: focusBridge,
+                voice: voice,
                 onPickPhotos: onPickPhotos,
                 onPickFiles: onPickFiles
             )
@@ -190,49 +192,33 @@ private struct ChatComposerContainer: View {
     let session: EngineSession
     let target: ChatTarget
     let focusBridge: ChatComposerFocusBridge
+    let voice: VoiceInputController
     let onPickPhotos: () -> Void
     let onPickFiles: () -> Void
 
-    @State private var voice = VoiceInputController.makeForIOS()
-
     var body: some View {
-        VStack(spacing: DS.Spacing.md) {
-            // 点按录音的浮层放进布局（宿主视图按内容定高，画在外面点不到 ✕）；按住说话时仍悬浮，避免输入框位移导致误判移出
-            if voice.isTapRecording {
-                VoiceRecordingHUD(hold: voice.hold, levels: voice.levels) { voice.cancel() }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
+        HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
+            addMenu
+                .zIndex(1)
+            HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+                ChatComposerInputHost(
+                    drafts: session.drafts,
+                    conversationId: target.id,
+                    placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
+                    focusBridge: focusBridge,
+                    isTranscribing: session.transcribingConversationIds.contains(target.id),
+                    onVoiceHold: { [session, voice, conversationId = target.id] event in
+                        voice.handle(event, session: session, conversationId: conversationId)
+                    }
+                )
+                ChatComposerActionButton(session: session, target: target, voice: voice)
+                    .frame(height: DS.Control.capsuleHeight)
+                    .padding(.trailing, DS.Control.composerButtonInset)
             }
-            // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
-            HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
-                addMenu
-                    .zIndex(1)
-                HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                    ChatComposerInputHost(
-                        drafts: session.drafts,
-                        conversationId: target.id,
-                        placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
-                        focusBridge: focusBridge,
-                        isTranscribing: session.transcribingConversationIds.contains(target.id),
-                        onVoiceHold: { [session, voice, conversationId = target.id] event in
-                            voice.handle(event, session: session, conversationId: conversationId)
-                        }
-                    )
-                    ChatComposerActionButton(session: session, target: target, voice: voice)
-                        .frame(height: DS.Control.capsuleHeight)
-                        .padding(.trailing, DS.Control.composerButtonInset)
-                }
-                .frame(minHeight: DS.Control.capsuleHeight)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
-            }
-            // 按住说话的浮层悬在输入区上方，不参与布局；画在玻璃容器之外
-            .overlay(alignment: .top) {
-                if !voice.isTapRecording {
-                    VoiceRecordingHUD(hold: voice.hold, levels: voice.levels)
-                        .alignmentGuide(.top) { $0[.bottom] + DS.Spacing.md }
-                }
-            }
+            .frame(minHeight: DS.Control.capsuleHeight)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
         }
-        .animation(DS.Motion.standard, value: voice.isTapRecording)
     }
 
     private var addMenu: some View {

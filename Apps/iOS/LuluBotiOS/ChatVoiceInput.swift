@@ -32,3 +32,18 @@ struct ChatVoiceTranscribingLabel: View {
         .allowsHitTesting(false)
     }
 }
+
+/// 录音浮层宿主内容：点按录音带 ✕ 取消；按住说话靠拖出松手取消，不显示 ✕
+struct ChatVoiceHUDHostView: View {
+    let voice: VoiceInputController
+
+    var body: some View {
+        VStack {
+            if voice.isRecording {
+                VoiceRecordingHUD(hold: voice.hold, levels: voice.levels, onCancel: voice.isTapRecording ? { voice.cancel() } : nil)
+            }
+        }
+        .padding(.bottom, DS.Spacing.md)
+        .animation(DS.Motion.quick, value: voice.isRecording)
+    }
+}

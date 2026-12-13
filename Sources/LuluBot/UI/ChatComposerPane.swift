@@ -30,21 +30,12 @@ struct ChatComposerPane: View {
                 } else {
                     // 输入框始终保留（草稿、焦点不受影响），被卡片盖住时不可点
                     ZStack(alignment: .bottom) {
-                        VStack(spacing: DS.Spacing.md) {
-                            // 录音浮层放进布局（画在输入区宿主视图之外会点不到），录音时把输入区撑高
-                            if state.voiceInput.isRecording(target.id) {
-                                VoiceRecordingHUD(hold: state.voiceInput.hold, levels: state.voiceInput.levels) {
-                                    state.voiceInput.cancel()
-                                }
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                            }
-                            ChatComposerView(
-                                state: state,
-                                target: target,
-                                addMenuToggleTrigger: context.addMenuToggle,
-                                onRegionScreenshot: actions.onRegionScreenshot
-                            )
-                        }
+                        ChatComposerView(
+                            state: state,
+                            target: target,
+                            addMenuToggleTrigger: context.addMenuToggle,
+                            onRegionScreenshot: actions.onRegionScreenshot
+                        )
                         .opacity(blockingSurfaces.isEmpty ? 1 : 0)
                         .allowsHitTesting(blockingSurfaces.isEmpty)
                         if !blockingSurfaces.isEmpty {
@@ -59,11 +50,29 @@ struct ChatComposerPane: View {
                 }
             }
             .animation(DS.Motion.standard, value: pendingBot?.id)
-            .animation(DS.Motion.standard, value: state.voiceInput.isRecording(target.id))
             .animation(DS.Motion.standard, value: blockingSurfaces.map(\.id))
             .environment(\.chatFontSize, state.featureSettings.chatFontSize)
             // 按实际宽度定宽，intrinsic 高度才按真实换行计算
             .frame(width: width.value > 0 ? width.value : nil)
         }
+    }
+}
+
+/// 录音浮层（挂在输入框上方的独立浮动宿主里，不占输入区布局）：只在当前会话正在录音时显示
+struct ChatVoiceHUDPane: View {
+    let state: AppState
+    let context: ChatWindowContext
+
+    var body: some View {
+        let isRecording = context.target.map { state.voiceInput.isRecording($0.id) } ?? false
+        VStack {
+            if isRecording {
+                VoiceRecordingHUD(hold: state.voiceInput.hold, levels: state.voiceInput.levels) {
+                    state.voiceInput.cancel()
+                }
+            }
+        }
+        .padding(.bottom, DS.Spacing.md)
+        .animation(DS.Motion.quick, value: isRecording)
     }
 }

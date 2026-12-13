@@ -44,6 +44,8 @@ private final class ChatShellController: NSSplitViewController {
     private let composerWidth: ComposerWidth
     /// 「回到底部」按钮：摆在输入框上方，不随内容滚动
     private let jumpButtonHost = JumpButtonHostingView(rootView: AnyView(EmptyView()))
+    /// 录音浮层：摆在输入框上方，只在录音时接收点击
+    private let voiceHUDHost = JumpButtonHostingView(rootView: AnyView(EmptyView()))
     /// 轻提示：挂在顶栏下方居中，不接收点击
     private let toastHost: PassthroughHostingView<ChatToastPane>
     private let dropRing = DropRingView()
@@ -68,6 +70,9 @@ private final class ChatShellController: NSSplitViewController {
         deck.onDropTargetChange = { [weak self] in self?.dropRing.isHidden = !$0 }
         deck.onActiveControllerChange = { [weak self] in self?.showJumpButton(for: $0) }
         jumpButtonHost.sizingOptions = [.intrinsicContentSize]
+        voiceHUDHost.rootView = AnyView(ChatVoiceHUDPane(state: state, context: context))
+        voiceHUDHost.sizingOptions = [.intrinsicContentSize]
+        voiceHUDHost.isActive = { [weak state] in state?.voiceInput.isRecording ?? false }
         jumpButtonHost.safeAreaRegions = []
     }
 
@@ -106,12 +111,14 @@ private final class ChatShellController: NSSplitViewController {
         view.addSubview(topBar)
         view.addSubview(composer)
         view.addSubview(jumpButtonHost)
+        view.addSubview(voiceHUDHost)
         view.addSubview(toastHost)
         view.addSubview(dropRing)
         // 顶栏、输入框与拖放描边用约束贴住对话区，跟随分栏布局变化
         topBar.translatesAutoresizingMaskIntoConstraints = false
         composer.translatesAutoresizingMaskIntoConstraints = false
         jumpButtonHost.translatesAutoresizingMaskIntoConstraints = false
+        voiceHUDHost.translatesAutoresizingMaskIntoConstraints = false
         toastHost.translatesAutoresizingMaskIntoConstraints = false
         dropRing.translatesAutoresizingMaskIntoConstraints = false
         let inset = DS.Spacing.xxs
@@ -126,6 +133,9 @@ private final class ChatShellController: NSSplitViewController {
             // 回到底部按钮贴在输入框上方居中（与原先对话区底部浮层位置一致）
             jumpButtonHost.centerXAnchor.constraint(equalTo: deck.view.centerXAnchor),
             jumpButtonHost.bottomAnchor.constraint(equalTo: composer.topAnchor),
+            // 录音浮层同样贴在输入框上方居中，盖在回到底部按钮之上
+            voiceHUDHost.centerXAnchor.constraint(equalTo: deck.view.centerXAnchor),
+            voiceHUDHost.bottomAnchor.constraint(equalTo: composer.topAnchor),
             // 轻提示区横跨对话区、紧贴顶栏下方，提示在其中顶部居中
             toastHost.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor),
             toastHost.trailingAnchor.constraint(equalTo: deck.view.trailingAnchor),

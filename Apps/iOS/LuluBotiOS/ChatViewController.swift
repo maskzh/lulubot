@@ -36,6 +36,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var dockHeightConstraint: NSLayoutConstraint!
     private var titleHost: UIHostingController<AnyView>!
     private var jumpButtonHost: UIHostingController<AnyView>!
+    /// 录音浮层：独立浮在输入栏上方，不占输入栏布局（避免出现时输入框跳动）
+    private var voiceHUDHost: UIHostingController<AnyView>!
+    /// 语音输入（波形按钮点按录音、输入框按住说话共用）
+    private let voice = VoiceInputController.makeForIOS()
 
     private var isObservingTarget = false
     private var isObservingReadState = false
@@ -116,6 +120,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // 离开聊天页时丢弃未结束的录音
+        voice.cancel()
         isVisibleOnScreen = false
         syncReadState()
         mentionOverlayController.setVisibleOnScreen(false)
@@ -256,6 +262,25 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             jumpButtonHost.view.bottomAnchor.constraint(equalTo: dockHost.view.topAnchor),
         ])
         jumpButtonHost.didMove(toParent: self)
+        setupVoiceHUD()
+    }
+
+    private func setupVoiceHUD() {
+        let voice = voice
+        voiceHUDHost = UIHostingController(rootView: AnyView(
+            ChatVoiceHUDHostView(voice: voice).dynamicTypeSize(dynamicTypeSize)
+        ))
+        voiceHUDHost.sizingOptions = [.intrinsicContentSize]
+        voiceHUDHost.safeAreaRegions = []
+        voiceHUDHost.view.backgroundColor = .clear
+        voiceHUDHost.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(voiceHUDHost)
+        view.addSubview(voiceHUDHost.view)
+        NSLayoutConstraint.activate([
+            voiceHUDHost.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            voiceHUDHost.view.bottomAnchor.constraint(equalTo: dockHost.view.topAnchor),
+        ])
+        voiceHUDHost.didMove(toParent: self)
     }
 
     private func makeTitleRootView() -> AnyView {
@@ -275,6 +300,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 session: session,
                 conversationId: conversationId,
                 focusBridge: focusBridge,
+                voice: voice,
                 onPickPhotos: { [weak self] in self?.presentPhotoPicker() },
                 onPickFiles: { [weak self] in self?.presentFilePicker() },
                 onHeightChange: { [weak self] height in self?.updateDockHeight(height) }
