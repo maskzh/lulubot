@@ -23,7 +23,7 @@ struct IdleReclaimTests {
             hasPendingTasks: pending,
             hasLiveSubagents: subagents,
             isAutoConfirming: autoConfirming,
-            nextMainScheduleAt: nextSchedule
+            nextScheduleAt: nextSchedule
         )
     }
 

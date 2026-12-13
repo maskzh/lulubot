@@ -154,7 +154,7 @@
    - 业务编排只写在 `BotEngine`，`AppState` 不直接改业务状态；`BotEngine` 不依赖 AppKit / SwiftUI。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
    - App 升级后 herdr 里的会话不会自己重启（会话里的 `lulubot-mcp` 仍是旧代码）：终端启动时打上 `lulubot_build` 标签（`LuluBotHelpers.buildId`），投递前发现标签不一致且 Agent 空闲时，以恢复会话方式换成新版本；忙时先沿用。持久化模型新增字段一律可缺省解码，保证新旧版本混跑时互相读得懂。
-   - 空闲回收：单聊主会话上报空闲满 `IdleReclaim.idleSeconds`（60 分钟）且没有进行中任务、子代理、正在执行或时限内要触发的主会话定时任务时，server 随定时任务循环（每 `IdleReclaim.checkIntervalSeconds` 检查一次）结束其终端（`hc kill` + `rm`），不动会话 id 与 `hasConversation`，下次投递按会话 id 恢复；群会话与 `-sched` 不在此回收。herdr 不提供终端是否被 attach，在终端 / Rex 中打开着也会被回收。
+   - 空闲回收：单聊主会话上报空闲满 `IdleReclaim.idleSeconds`（60 分钟）且没有进行中任务、子代理、正在执行或时限内要触发的主会话定时任务时，server 随定时任务循环（每 `IdleReclaim.checkIntervalSeconds` 检查一次）结束其终端（`hc kill` + `rm`），不动会话 id 与 `hasConversation`，下次投递按会话 id 恢复；独立定时任务会话（一个任务一条，`<Bot 终端名>-<任务 id>`）按同样时限回收（下次触发也须在时限之后，高频任务因此常驻），保留会话记录以便恢复；独立会话每跑满 `sessionRotateRuns`（默认 30）轮换新会话；群会话不在此回收。herdr 不提供终端是否被 attach，在终端 / Rex 中打开着也会被回收。
 2. **任务与回复机制**
    - **一个任务一个回复**：一条用户消息 + 回复前的补充（插话，`followUps`，沿用同一 task_id 投递并标「补充」）+ Agent 的一次 `reply`。用户发起、尚未回复的任务进行中再发消息一律并入该任务；其他 Bot 的 `bot_message_send` 始终独立成任务。同一任务再次 `reply` 正常返回「已回复过」，不覆盖。
    - **Bot 间消息**：其他 Bot 的请求与转交回来的回复都记录 `senderBotId`，对话里显示为居中的单行胶囊（点按浮层看全文），正文不再加「来自」前缀；回传给其他 Bot 的回复只在发起方显示，不在自己的对话里重复；回传后的更正 / 补充对同一任务再次 `reply`，作为补充回答转交给发起方（用户任务再次 reply 仍是「已回复过」）。全程由 Agent 自行处理，不需要人介入。

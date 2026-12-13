@@ -73,17 +73,17 @@ public struct BotDispatcher: Sendable {
         try markConversationStartedIfNeeded(for: bot)
     }
 
-    /// 定时任务独立后台会话（已记下 Agent 会话 id 即视为有对话可恢复）
-    public func scheduleSession(of bot: Bot) -> Bot {
-        let name = Bot.scheduleSessionName(base: bot.herdrSessionName)
-        return bot.scheduleSession(hasConversation: store.loadAgentSessions()[name] != nil)
+    /// 独立定时任务的后台会话（已记下 Agent 会话 id 即视为有对话可恢复）
+    public func scheduleSession(for schedule: BotSchedule, of bot: Bot) -> Bot {
+        let name = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id)
+        return bot.scheduleSession(for: schedule, hasConversation: store.loadAgentSessions()[name] != nil)
     }
 
     /// 按定时任务的会话模式解析实际投递的目标会话
     public func targetSession(for schedule: BotSchedule, of bot: Bot) -> Bot {
         switch schedule.sessionMode {
         case .main: return bot
-        case .isolated: return scheduleSession(of: bot)
+        case .isolated: return scheduleSession(for: schedule, of: bot)
         }
     }
 
@@ -173,9 +173,8 @@ public struct BotDispatcher: Sendable {
     static func resolvedLaunch(bot: Bot, integration: AgentIntegration, sessions: [String: String]) -> (bot: Bot, conversationId: String?) {
         if let conversationId = sessions[bot.herdrSessionName] { return (bot, conversationId) }
         let groupPrefix = Bot.groupSessionName(base: bot.herdrSessionName, groupId: "")
-        let scheduleName = Bot.scheduleSessionName(base: bot.herdrSessionName)
         guard bot.hasConversation, integration != .claudeCode,
-              sessions.keys.contains(where: { $0.hasPrefix(groupPrefix) || $0 == scheduleName }) else { return (bot, nil) }
+              sessions.keys.contains(where: { $0.hasPrefix(groupPrefix) || Bot.isScheduleSessionName($0, base: bot.herdrSessionName) }) else { return (bot, nil) }
         var fresh = bot
         fresh.hasConversation = false
         return (fresh, nil)

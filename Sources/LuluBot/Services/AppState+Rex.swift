@@ -48,12 +48,12 @@ extension AppState {
         }
     }
 
-    /// 定时任务后台会话（`-sched`）在 Rex 中打开，失败自动回退到系统终端
-    func openScheduleSessionInRex(for bot: Bot) {
+    /// 定时任务后台会话在 Rex 中打开，失败自动回退到系统终端
+    func openScheduleSessionInRex(for schedule: BotSchedule, of bot: Bot) {
         guard ensureLocalSession() else { return }
-        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName)
+        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id)
         openInRex(owner: bot, terminalName: sessionName) { [weak self] in
-            self?.openScheduleSessionInTerminal(for: bot)
+            self?.openScheduleSessionInTerminal(for: schedule, of: bot)
         }
     }
 

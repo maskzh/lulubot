@@ -265,22 +265,23 @@ struct EngineMirrorScheduleBadgeTests {
         #expect(mirror.scheduleAlertLevel(for: b) == .warning)
         #expect(mirror.scheduleAlertSummary(for: b) != nil)
 
-        // 后台定时会话 blocked 为 warning
+        // 某个任务的后台会话 blocked 为 warning（按任务 id 归属到所属 Bot）
         mirror.apply(.scheduleSessionStatuses([
-            "a": BotRuntimeStatus(state: .blocked, message: "waiting")
+            "s1": BotRuntimeStatus(state: .blocked, message: "waiting")
         ]))
         #expect(mirror.scheduleAlertLevel(for: a) == .warning)
         #expect(mirror.scheduleAlertSummary(for: a) != nil)
 
         // 后台定时会话上报错误为 error（优先级最高）
         mirror.apply(.scheduleSessionStatuses([
-            "a": BotRuntimeStatus(state: .idle, errorMessage: "rate limit")
+            "s1": BotRuntimeStatus(state: .idle, errorMessage: "rate limit")
         ]))
         #expect(mirror.scheduleAlertLevel(for: a) == .error)
         #expect(mirror.scheduleAlertSummary(for: a) != nil)
+        #expect(mirror.scheduleAlertLevel(for: b) == .warning)
     }
 
-    @Test("按 activeScheduleId 将运行态精确归属到对应定时任务行，并兼容无 ID 时的单启用独立任务兜底")
+    @Test("独立任务按自己的会话展示运行态，主会话任务按 activeScheduleId 归属")
     func resolvesActiveRuntimeStatusPerScheduleRow() throws {
         let a = bot("a")
         let mirror = EngineMirror()
@@ -301,31 +302,28 @@ struct EngineMirrorScheduleBadgeTests {
         )
         mirror.apply(.schedules([iso1, iso2, mainSched]))
 
-        // 1. 独立会话带 activeScheduleId：仅精确命中目标任务行
+        // 1. 独立任务各看自己的会话：只命中该任务行
         mirror.apply(.scheduleSessionStatuses([
-            a.id: BotRuntimeStatus(state: .working, message: "轮询中", activeScheduleId: iso1.id)
+            iso1.id: BotRuntimeStatus(state: .working, message: "轮询中", activeScheduleId: iso1.id)
         ]))
         #expect(mirror.activeRuntimeStatus(for: iso1, of: a)?.state == .working)
         #expect(mirror.activeRuntimeStatus(for: iso2, of: a) == nil)
         #expect(mirror.activeRuntimeStatus(for: mainSched, of: a) == nil)
+        #expect(mirror.onlineScheduleSessionStatus(for: iso1) != nil)
+        #expect(mirror.onlineScheduleSessionStatus(for: iso2) == nil)
 
-        // 2. 多条已启用独立任务但运行态未带 activeScheduleId：不误猜归属
+        // 2. 两个任务的会话可同时执行
         mirror.apply(.scheduleSessionStatuses([
-            a.id: BotRuntimeStatus(state: .working, message: "轮询中", activeScheduleId: nil)
+            iso1.id: BotRuntimeStatus(state: .working),
+            iso2.id: BotRuntimeStatus(state: .blocked)
         ]))
-        #expect(mirror.activeRuntimeStatus(for: iso1, of: a) == nil)
-        #expect(mirror.activeRuntimeStatus(for: iso2, of: a) == nil)
-
-        // 3. 仅有 1 条已启用独立任务且运行态未带 activeScheduleId：平滑兜底到该任务行
-        var pausedIso2 = iso2
-        pausedIso2.enabled = false
-        mirror.apply(.schedules([iso1, pausedIso2, mainSched]))
         #expect(mirror.activeRuntimeStatus(for: iso1, of: a)?.state == .working)
-        #expect(mirror.activeRuntimeStatus(for: pausedIso2, of: a) == nil)
+        #expect(mirror.activeRuntimeStatus(for: iso2, of: a)?.state == .blocked)
 
-        // 4. 会话回到空闲无错时不再显示执行中
-        mirror.apply(.scheduleSessionStatuses([a.id: BotRuntimeStatus(state: .idle)]))
+        // 3. 会话回到空闲无错时不再显示执行中，但仍算在线（可打开终端）
+        mirror.apply(.scheduleSessionStatuses([iso1.id: BotRuntimeStatus(state: .idle)]))
         #expect(mirror.activeRuntimeStatus(for: iso1, of: a) == nil)
+        #expect(mirror.onlineScheduleSessionStatus(for: iso1) != nil)
 
         // 5. 主会话带 activeScheduleId 时准确归属到主会话定时任务；普通对话（activeScheduleId == nil）不误标
         mirror.apply(.botStatuses([a.id: BotRuntimeStatus(state: .working, activeScheduleId: nil)]))

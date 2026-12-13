@@ -145,8 +145,8 @@ struct BotEngineTests {
         )
         try engine.store.upsertSchedule(schedule)
         engine.reloadFromStore()
-        // 模拟 -sched 终端仍在执行上一轮
-        engine.scheduleSessionStatuses[bot.id] = BotRuntimeStatus(state: .working, message: "轮询中")
+        // 模拟该任务的会话仍在执行上一轮
+        engine.scheduleSessionStatuses[schedule.id] = BotRuntimeStatus(state: .working, message: "轮询中")
 
         engine.checkDueSchedules(now: now)
 
@@ -158,7 +158,7 @@ struct BotEngineTests {
         #expect(!engine.firingScheduleIds.contains(schedule.id))
     }
 
-    @Test("暂停正在执行的独立定时任务：立即落盘暂停、清除卡死执行态并中断/停止后台会话")
+    @Test("暂停正在执行的独立定时任务：立即落盘暂停、清除执行态并停掉该任务的会话")
     func pauseRunningIsolatedSchedulePersistsAndStopsSession() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -221,7 +221,8 @@ struct BotEngineTests {
         )
         try store.upsertSchedule(schedule)
         engine.reloadFromStore()
-        engine.scheduleSessionStatuses[bot.id] = BotRuntimeStatus(state: .working, message: "Polling")
+        engine.scheduleSessionStatuses[schedule.id] = BotRuntimeStatus(state: .working, message: "Polling")
+        let schedName = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id)
 
         engine.toggleScheduleEnabled(schedule)
 
@@ -229,23 +230,17 @@ struct BotEngineTests {
         let stored = try #require(store.schedule(id: schedule.id))
         #expect(stored.enabled == false)
         #expect(stored.nextFireAt == nil)
-        #expect(engine.scheduleSessionStatuses[bot.id]?.state != .working)
+        #expect(engine.scheduleSessionStatuses[schedule.id] == nil)
 
-        // 2. 等待后台中断/停止动作完成并刷新状态（高负载并发测试下轮询等待，避免固定 sleep 时序抖动）
+        // 2. 等待后台停止动作完成（高负载并发测试下轮询等待，避免固定 sleep 时序抖动）
         let deadline = ContinuousClock.now + .seconds(3)
         while ContinuousClock.now < deadline {
             let calls = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
-            if calls.contains("interrupt"),
-               calls.contains("kill \(bot.herdrSessionName)-sched"),
-               engine.scheduleSessionStatuses[bot.id]?.state == .offline {
-                break
-            }
+            if calls.contains("kill \(schedName)") { break }
             try await Task.sleep(for: .milliseconds(25))
         }
         let calls = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
-        #expect(calls.contains("interrupt"))
-        #expect(calls.contains("kill \(bot.herdrSessionName)-sched"))
-        #expect(engine.scheduleSessionStatuses[bot.id]?.state == .offline)
+        #expect(calls.contains("kill \(schedName)"))
 
         // 3. 即使后续触发周期到来，也不会被误改回启用或再次触发
         engine.checkDueSchedules(now: now.addingTimeInterval(120))
@@ -348,27 +343,27 @@ struct BotEngineTests {
 
         // 1. 触发后立即在 scheduleSessionStatuses 中标记 activeScheduleId
         engine.checkDueSchedules(now: now)
-        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == schedule.id)
-        #expect(engine.scheduleSessionStatuses[bot.id]?.state == .working)
+        #expect(engine.scheduleSessionStatuses[schedule.id]?.activeScheduleId == schedule.id)
+        #expect(engine.scheduleSessionStatuses[schedule.id]?.state == .working)
 
         // 2. 刷新状态仍为 working 时保持 activeScheduleId
-        await engine.refreshBotStates(terminalName: Bot.scheduleSessionName(base: bot.herdrSessionName))
-        #expect(engine.scheduleSessionStatuses[bot.id]?.state == .working)
-        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == schedule.id)
+        await engine.refreshBotStates(terminalName: Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id))
+        #expect(engine.scheduleSessionStatuses[schedule.id]?.state == .working)
+        #expect(engine.scheduleSessionStatuses[schedule.id]?.activeScheduleId == schedule.id)
 
         // 3. 终端回到空闲后自动清除 activeScheduleId
         try "idle".write(to: stateFile, atomically: true, encoding: .utf8)
-        await engine.refreshBotStates(terminalName: Bot.scheduleSessionName(base: bot.herdrSessionName))
-        #expect(engine.scheduleSessionStatuses[bot.id]?.state == .idle)
-        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == nil)
+        await engine.refreshBotStates(terminalName: Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id))
+        #expect(engine.scheduleSessionStatuses[schedule.id]?.state == .idle)
+        #expect(engine.scheduleSessionStatuses[schedule.id]?.activeScheduleId == nil)
 
         // 4. 再次运行后直接删除任务：立即清除 activeScheduleId 与 working 状态
         try "working".write(to: stateFile, atomically: true, encoding: .utf8)
         engine.runScheduleNow(schedule)
-        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == schedule.id)
+        #expect(engine.scheduleSessionStatuses[schedule.id]?.activeScheduleId == schedule.id)
         engine.deleteSchedule(schedule)
-        #expect(engine.scheduleSessionStatuses[bot.id]?.activeScheduleId == nil)
-        #expect(engine.scheduleSessionStatuses[bot.id]?.state != .working)
+        #expect(engine.scheduleSessionStatuses[schedule.id]?.activeScheduleId == nil)
+        #expect(engine.scheduleSessionStatuses[schedule.id]?.state != .working)
     }
 
     @Test("任务取消、失败与开启新话题时自动收口遗留的活跃 blocking 卡片，不影响 interactive 卡片")

@@ -61,7 +61,7 @@ public enum MemoryBootHook {
           exit 0
         }
         # 定时任务后台会话只做定时任务，不召回记忆
-        case "$\#(Bot.sessionKeyEnvName)" in *\#(Bot.scheduleSessionSuffix)) emit "" ;; esac
+        case "$\#(Bot.sessionKeyEnvName)" in *\#(Bot.scheduleSessionMarker)*) emit "" ;; esac
         memory=\#(q(memoryPath))
         db=\#(q(location.database.path))
         [ -x "$memory" ] && [ -f "$db" ] || emit ""

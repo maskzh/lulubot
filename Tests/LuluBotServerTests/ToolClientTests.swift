@@ -79,8 +79,8 @@ struct ToolClientTests {
         #expect(appTasks.contains { $0.id == task.id && $0.status == .completed })
         #expect(toolEvents == 0)
 
-        // 定时任务后台会话（stdio 进程带上自己的会话标识）：只开放核心通信，其他工具被拦下
-        let sched = Bot.scheduleSessionName(base: bot.herdrSessionName)
+        // 定时任务后台会话（stdio 进程带上自己的会话标识）：按白名单开放，交互卡片等被拦下
+        let sched = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: "sched-poll-0001")
         let schedReply = try await tool.request(.mcpSession(botId: bot.id, cwds: [], sessionKey: sched))
         guard case .mcpSession(let schedSession?) = schedReply else {
             Issue.record("未识别出后台会话调用方：\(schedReply)")
@@ -305,9 +305,9 @@ struct ToolClientTests {
         #expect(server.engine.botModels[bot.id] == "gpt-5.4")
         #expect(server.engine.snapshot.botModels?[bot.id] == "gpt-5.4")
 
-        // 2. 定时任务后台会话（-sched）、群会话（-g...）、子代理（sub-...）均不得覆盖主会话模型
+        // 2. 定时任务后台会话（-sched-…）、群会话（-g...）、子代理（sub-...）均不得覆盖主会话模型
         let schedPayload = Data(#"{"hook_event_name":"SessionStart","model":"sched-model"}"#.utf8)
-        try await tool.request(.hook(botId: bot.id, sessionKey: Bot.scheduleSessionName(base: bot.herdrSessionName), payload: schedPayload))
+        try await tool.request(.hook(botId: bot.id, sessionKey: Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: "sched-poll-0001"), payload: schedPayload))
         let groupPayload = Data(#"{"hook_event_name":"PreToolUse","model":"group-model"}"#.utf8)
         try await tool.request(.hook(botId: bot.id, sessionKey: Bot.groupSessionName(base: bot.herdrSessionName, groupId: "grp123456"), payload: groupPayload))
         let subagentPayload = Data(#"{"hook_event_name":"PreToolUse","model":"subagent-model"}"#.utf8)

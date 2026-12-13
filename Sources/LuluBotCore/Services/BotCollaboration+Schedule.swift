@@ -12,6 +12,7 @@ extension BotCollaboration {
         fireAt: String? = nil,
         sessionMode: String? = nil,
         maxRuns: Int? = nil,
+        sessionRotateRuns: Int? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> String {
@@ -22,6 +23,7 @@ extension BotCollaboration {
         if let maxRuns, maxRuns < 1 {
             throw Failure.invalid("max_runs 必须是大于 0 的整数")
         }
+        try Self.validateSessionRotateRuns(sessionRotateRuns)
         let parsedSessionMode = try Self.parseSessionMode(sessionMode)
 
         let trimmedCron = cron?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -75,7 +77,8 @@ extension BotCollaboration {
             enabled: true,
             createdAt: now,
             nextFireAt: nextFireAt,
-            maxRuns: maxRuns
+            maxRuns: maxRuns,
+            sessionRotateRuns: sessionRotateRuns
         )
         try dispatcher.store.upsertSchedule(schedule)
         dispatcher.store.notifyChanged()
@@ -116,6 +119,7 @@ extension BotCollaboration {
         fireAt: String? = nil,
         enabled: Bool? = nil,
         maxRuns: Int? = nil,
+        sessionRotateRuns: Int? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> String {
@@ -136,6 +140,7 @@ extension BotCollaboration {
         if let maxRuns, maxRuns < 1 {
             throw Failure.invalid("max_runs 必须是大于 0 的整数")
         }
+        try Self.validateSessionRotateRuns(sessionRotateRuns)
 
         var updatedKind = existing.kind
         var ruleChanged = false
@@ -208,6 +213,13 @@ extension BotCollaboration {
             item.nextFireAt = nextFireAt
             if let maxRuns {
                 item.maxRuns = maxRuns
+            }
+            if let sessionRotateRuns {
+                item.sessionRotateRuns = sessionRotateRuns
+            }
+            // 名称或指令变了：本代会话下一轮重新下发完整 prompt
+            if item.name != existing.name || item.prompt != existing.prompt {
+                item.sessionRuns = 0
             }
         }) else {
             throw Failure.invalid("未找到定时任务「\(trimmedId)」")
@@ -287,6 +299,12 @@ extension BotCollaboration {
         }
     }
 
+    private static func validateSessionRotateRuns(_ value: Int?) throws {
+        if let value, value < 1 {
+            throw Failure.invalid("session_rotate_runs 必须是大于 0 的整数")
+        }
+    }
+
     private static func formatSessionModeShort(_ mode: ScheduleSessionMode) -> String {
         switch mode {
         case .isolated: return "独立会话"
@@ -300,6 +318,7 @@ extension BotCollaboration {
             "- name: \(schedule.name)",
             "- status: \(schedule.enabled ? "已启用" : "已暂停")",
             "- session_mode: \(formatSessionMode(schedule.sessionMode))",
+            "- session_rotate_runs: \(schedule.effectiveSessionRotateRuns)（独立会话跑满后换新会话，当前会话已跑 \(schedule.sessionRuns) 轮）",
             "- rule: \(formatRule(schedule.kind))",
             "- next_fire_at: \(schedule.nextFireAt.map(formatLocalDate) ?? "无")"
         ]

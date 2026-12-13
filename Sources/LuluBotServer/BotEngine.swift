@@ -58,7 +58,7 @@ public final class BotEngine {
     public internal(set) var botActivities: [String: BotActivity] = [:] { didSet { emit(.botActivities(botActivities)) } }
     /// 各 Bot 当前运行中的子 Agent 终端列表（key 为 Bot.id）
     public internal(set) var subagentsByBot: [String: [SubagentTerminalInfo]] = [:] { didSet { emit(.subagents(subagentsByBot)) } }
-    /// 各 Bot 定时任务独立后台会话的运行态快照
+    /// 各独立定时任务后台会话的运行态快照（key 为 scheduleId）
     public internal(set) var scheduleSessionStatuses: [String: BotRuntimeStatus] = [:] {
         didSet { emit(.scheduleSessionStatuses(scheduleSessionStatuses)) }
     }
@@ -96,20 +96,16 @@ public final class BotEngine {
     var scheduleLoopTask: Task<Void, Never>?
     /// 正在投递中的定时任务 ID 集合（防止重入重复触发）
     var firingScheduleIds: Set<String> = []
-    /// 各 Bot 当前正在独立后台定时会话（`-sched`）中执行的定时任务 ID
-    var activeIsolatedScheduleIds: [String: String] = [:]
     /// 各 Bot 当前正在主会话中执行的定时任务 ID
     var activeMainScheduleIds: [String: String] = [:]
     /// 各定时任务投递代次（暂停或删除时递增，用于丢弃仍在后台投递中的旧结果）
     var scheduleDeliveryGenerations: [String: UInt64] = [:]
-    /// 正在后台停止 `-sched` 独立定时会话的 Bot ID 集合（防止状态刷新时重复触发停止）
-    var stoppingScheduleSessionBotIds: Set<String> = []
+    /// 正在后台停止独立定时会话的任务 ID 集合（防止状态刷新时重复触发停止）
+    var stoppingScheduleIds: Set<String> = []
     /// 正在后台回收空闲主会话的 Bot ID 集合（防止重复回收）
     var reclaimingBotIds: Set<String> = []
     /// 上次检查空闲回收的时间
     var lastIdleReclaimCheckAt: Date?
-    /// 各 Bot 当前会话已下发定时任务的签名缓存（按 botId + sessionMode 隔离）
-    var schedulePromptTracker = SchedulePromptTracker()
     /// 定时任务投递失败提醒去重与状态追踪
     var scheduleAlertTracker = ScheduleAlertTracker()
     /// 各 Bot 的话题归档写入器（任务进入终态时追加 JSONL）
@@ -261,7 +257,6 @@ public final class BotEngine {
             if botModels != prunedModels { botModels = prunedModels }
             let prunedUsages = botUsages.filter { activeBotIds.contains($0.key) }
             if botUsages != prunedUsages { botUsages = prunedUsages }
-            schedulePromptTracker.sync(bots: nextBots)
             syncIMChannels()
         }
         let nextAgents = store.loadAgents()
@@ -317,8 +312,8 @@ public final class BotEngine {
         try? store.upsertBot(bot)
         try? dispatcher.prepareWorkspace(for: bot)
         // 换了定时任务的 Agent：停掉旧的后台会话并作废会话记录，下次触发时用新 Agent 重新开
-        if let previous, previous.scheduleSession(hasConversation: false).agentId != bot.scheduleSession(hasConversation: false).agentId {
-            stopScheduleSession(of: bot)
+        if let previous, (previous.scheduleAgentId ?? previous.agentId) != (bot.scheduleAgentId ?? bot.agentId) {
+            stopScheduleSessions(of: bot)
         }
         reloadFromStore()
     }
@@ -327,7 +322,7 @@ public final class BotEngine {
         guard !bot.isLead else { return }
         runtime.stop(bot: bot)
         stopGroupSessions(of: bot) { _ in true }
-        stopScheduleSession(of: bot)
+        stopScheduleSessions(of: bot)
         activeMainScheduleIds.removeValue(forKey: bot.id)
         botStatuses.removeValue(forKey: bot.id)
         sessionTitles.removeValue(forKey: bot.id)
@@ -336,7 +331,6 @@ public final class BotEngine {
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id)
         subagentsByBot.removeValue(forKey: bot.id)
-        schedulePromptTracker.clear(botId: bot.id)
         readCursors.removeValue(forKey: bot.id)
         // 移除它在所有群里的成员关系（群历史发言保留）
         for group in groups where group.memberIds.contains(bot.id) {
@@ -383,7 +377,7 @@ public final class BotEngine {
         // 新话题只针对单聊主会话；换 Agent 后群会话与定时任务独立后台会话也一并停掉并作废
         if newAgent != nil {
             stopGroupSessions(of: updated) { _ in true }
-            stopScheduleSession(of: updated)
+            stopScheduleSessions(of: updated)
             try? dispatcher.prepareWorkspace(for: updated)
         }
         activeMainScheduleIds.removeValue(forKey: bot.id)
@@ -405,8 +399,6 @@ public final class BotEngine {
         botActivities.removeValue(forKey: bot.id)
         activityBridge.clear(botId: bot.id)
         subagentsByBot.removeValue(forKey: bot.id)
-        // 重置主会话只清 main 缓存（不影响独立后台定时会话）；切换 Agent 清全部模式缓存
-        schedulePromptTracker.clear(botId: bot.id, sessionMode: newAgent == nil ? .main : nil)
         emit(.clearNotifications(botId: bot.id))
         reloadFromStore()
         if let newAgent {

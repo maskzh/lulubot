@@ -78,9 +78,10 @@ struct MCPHTTPInjectionTests {
     @Test("定时任务后台会话：Agent 可单独指定，MCP 请求带上后台会话标识")
     func scheduleSessionAgentAndHeader() {
         var bot = Bot(name: "X", agentId: "claude-code", workspacePath: "/tmp/ws")
-        #expect(bot.scheduleSession(hasConversation: false).agentId == "claude-code")
+        let schedule = BotSchedule(id: "sched-x-0001", botId: bot.id, name: "x", kind: .cron(expression: "* * * * *"), prompt: "p")
+        #expect(bot.scheduleSession(for: schedule, hasConversation: false).agentId == "claude-code")
         bot.scheduleAgentId = "codex"
-        let session = bot.scheduleSession(hasConversation: false)
+        let session = bot.scheduleSession(for: schedule, hasConversation: false)
         #expect(session.agentId == "codex")
         #expect(bot.agentId == "claude-code")
         let argv = ExternalAgent.codex.launchCommand(for: session, helpers: helpers)
@@ -90,7 +91,7 @@ struct MCPHTTPInjectionTests {
     @Test("MCP 调用方：定时任务后台会话按白名单开放工具组（排除定时任务、卡片与协作），主会话与群会话不受影响")
     func scheduleSessionCallerUsesWhitelist() {
         var bot = Bot(name: "X", agentId: "claude-code", workspacePath: "/tmp/ws")
-        let schedKey = Bot.scheduleSessionName(base: bot.herdrSessionName)
+        let schedKey = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: "sched-x-0001")
         let sched = bot.mcpCaller(sessionKey: schedKey)
         #expect(BotToolGroup.allCases.filter { sched.isToolGroupEnabled($0) } == [.core, .artifacts, .subagents, .memory, .appleServices])
         // 白名单与 Bot 自身开关取交集：Bot 关掉的能力在后台会话里也关
