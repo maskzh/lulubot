@@ -230,7 +230,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             let surfaceId: String? = if case .a2uiSurface(let sid) = row.kind { sid } else { nil }
             let surface = surfaceId.flatMap { model.surface(id: $0) }
             let isUserExpanded: Bool = if case .userMessage = row.kind { expandedUserMessageRowIds.contains(row.id) } else { false }
-            let rowMentions: [String] = if case .groupReply = row.kind { mentionNames } else { [] }
+            let rowMentions: [String] = row.isGroupMember ? mentionNames : []
             nextSnapshots[row.id] = RowSnapshot(
                 row: row,
                 isFirst: hiddenCount == 0 && index == 0,
@@ -473,7 +473,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             markdown: markdown,
             chatFontSize: snap.chatFontSize,
             proactiveBar: snap.row.proactiveBar,
-            bottomPadding: snap.row.bottomPadding + bottomInset(for: .row(rowId))
+            bottomPadding: snap.row.bottomPadding + bottomInset(for: .row(rowId)),
+            mentionNames: snap.mentionNames
         )
     }
 
@@ -568,7 +569,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
 
     private func senderBot(for row: TranscriptDisplayRow) -> Bot? {
         switch row.kind {
-        case .botPill(let senderId, _, _), .groupReply(_, let senderId, _, _, _, _, _):
+        case .botPill(let senderId, _, _), .groupSpeaker(_, let senderId):
             state.bots.first { $0.id == senderId }
         case .notice(let task) where task.isGroupMemberTask:
             state.bots.first { $0.id == task.botId }

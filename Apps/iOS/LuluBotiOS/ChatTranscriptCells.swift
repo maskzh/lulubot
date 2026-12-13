@@ -54,15 +54,9 @@ struct ChatRowCell: View {
                 }
             )
             .equatable()
-        case .groupReply(_, _, let blocks, let fallbackText, let items, let imagePixelSizes, _):
+        case .groupSpeaker:
             if let senderBot {
-                GroupReplyBubble(bot: senderBot) {
-                    GroupReplyContent(text: fallbackText, blocks: blocks, mentionNames: mentionNames, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize) {
-                        if !items.isEmpty {
-                            RemoteAttachmentList(allItems: items)
-                        }
-                    }
-                }
+                GroupSpeakerHeader(bot: senderBot) { EmptyView() }
             }
         case .replyAttachments(_, let items, _, _):
             RemoteAttachmentList(allItems: items)

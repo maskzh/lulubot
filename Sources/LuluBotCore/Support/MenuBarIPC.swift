@@ -47,7 +47,7 @@ public enum MenuBarIPC {
     /// 菜单栏下拉列表中的单个会话条目（单聊 Bot 与群聊统一建模，按侧栏顺序排列）
     public struct ConversationItem: Codable, Equatable, Sendable, Identifiable {
         /// 群聊拼图头像最多携带的成员数量（与 `GroupAvatar` 一致）
-        public static let maxGroupAvatarMembers = 4
+        public static let maxGroupAvatarMembers = BotGroup.maxMembers
 
         public let id: String
         public let name: String

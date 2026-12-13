@@ -399,7 +399,8 @@ final class ChatTranscriptCollectionController: UIViewController {
             markdown: markdown,
             chatFontSize: Self.chatFontSize,
             proactiveBar: snap.row.proactiveBar,
-            bottomPadding: snap.row.bottomPadding + bottomInset(for: item)
+            bottomPadding: snap.row.bottomPadding + bottomInset(for: item),
+            mentionNames: snap.mentionNames
         )
     }
 
@@ -708,7 +709,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             let senderBot = senderBot(for: row)
             let surfaceId: String? = if case .a2uiSurface(let sid) = row.kind { sid } else { nil }
             let surface = surfaceId.flatMap { model.surface(id: $0) }
-            let rowMentions: [String] = if case .groupReply = row.kind { mentionNames } else { [] }
+            let rowMentions: [String] = row.isGroupMember ? mentionNames : []
             let isUserExpanded: Bool = if case .userMessage = row.kind { expandedUserMessageRowIds.contains(row.id) } else { false }
 
             let snap = RowSnapshot(
@@ -918,7 +919,7 @@ final class ChatTranscriptCollectionController: UIViewController {
 
     private func senderBot(for row: TranscriptDisplayRow) -> Bot? {
         switch row.kind {
-        case .botPill(let senderId, _, _), .groupReply(_, let senderId, _, _, _, _, _):
+        case .botPill(let senderId, _, _), .groupSpeaker(_, let senderId):
             return mirror.bots.first { $0.id == senderId }
         case .notice(let task) where task.isGroupMemberTask:
             return mirror.bots.first { $0.id == task.botId }

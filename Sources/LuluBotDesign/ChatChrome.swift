@@ -39,6 +39,8 @@ public struct BotSessionHeader: View {
             Text(bot.name)
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth)
                 .fixedSize()
             if enabledScheduleCount > 0 || scheduleAlertLevel != nil {
                 HStack(spacing: DS.Spacing.xxs) {

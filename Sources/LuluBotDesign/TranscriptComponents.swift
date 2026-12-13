@@ -268,8 +268,6 @@ public struct ReplyActionBar: View {
     let date: Date
     /// 有过程步骤时才显示「查看过程」按钮
     let process: ReplyProcessInfo?
-    /// 群聊回复：与气泡左缘对齐（让开头像）
-    let isIndented: Bool
     let onQuote: () -> Void
     @State private var isProcessPresented = false
 
@@ -277,13 +275,11 @@ public struct ReplyActionBar: View {
         text: String,
         date: Date,
         process: ReplyProcessInfo? = nil,
-        isIndented: Bool,
         onQuote: @escaping () -> Void
     ) {
         self.text = text
         self.date = date
         self.process = process
-        self.isIndented = isIndented
         self.onQuote = onQuote
     }
 
@@ -332,7 +328,6 @@ public struct ReplyActionBar: View {
                 .padding(.leading, DS.Spacing.xs)
         }
         .buttonStyle(.plain)
-        .padding(.leading, isIndented ? GroupBubbleStyle.contentIndent : 0)
     }
 }
 

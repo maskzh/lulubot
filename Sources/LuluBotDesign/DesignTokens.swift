@@ -361,6 +361,8 @@ public enum DS {
         public static let sessionHeaderLeadingPadding: CGFloat = (Control.capsuleHeight - Avatar.md) / 2
         /// 顶栏会话胶囊右侧内边距（配合内容自带尾距，为名称与状态徽标留出舒展边距）
         public static let sessionHeaderTrailingPadding: CGFloat = Spacing.lg
+        /// 顶栏会话胶囊里名称的最大宽度：超长 Bot 名 / 群名截断，胶囊不压到两侧按钮（iOS 约 172pt，留出返回与菜单按钮）
+        public static let sessionHeaderTitleMaxWidth: CGFloat = pt(140)
         /// 输入区左侧「+」按钮与输入框本体之间的水平间距（双端共用，保证用户消息左留白与输入框精确对齐）
         public static let composerAddButtonSpacing: CGFloat = Spacing.md
         /// 行内小图标按钮（Bot 详情浮层、子 Agent 行、文件行等）的统一圆形热区直径

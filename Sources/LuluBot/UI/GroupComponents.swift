@@ -83,6 +83,8 @@ struct GroupInfoPopover: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                // 超长群名在输入框内横向滚动，不把弹窗撑出边界
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
 
             VStack(spacing: DS.Spacing.xxs) {
@@ -112,7 +114,7 @@ struct GroupInfoPopover: View {
                     }
                     .padding(.horizontal, DS.Spacing.md)
                     .padding(.vertical, DS.Spacing.xs)
-                    .hoverRow(in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+                    .hoverNeutralRow(in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
                 }
             }
 

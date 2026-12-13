@@ -76,6 +76,8 @@ struct TranscriptEmptyState: View {
                 .background { FawnSpots().frame(width: Self.avatarSize * Self.spotsScale, height: Self.avatarSize * Self.spotsScale) }
                 Text(target.name)
                     .font(.title2.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
             }
         } description: {
             switch target {
@@ -98,7 +100,7 @@ struct FlatTranscriptRowView: View, Equatable {
     let surface: BotSurface?
     /// 历史归档卡片只读渲染
     let isSurfaceReadOnly: Bool
-    /// 群发言里要高亮的 @ 名字（仅群聊发言行有）
+    /// 群发言里要高亮的 @ 名字（仅群聊成员发言的行有）
     let mentionNames: [String]
     let language: ResolvedLanguage
     let chatFontSize: ChatFontSize
@@ -172,7 +174,7 @@ struct FlatTranscriptRowView: View, Equatable {
         }
     }
 
-    /// 依赖 Mac 能力的行：带内联胶囊的用户消息、群聊发言、附件（Quick Look）、交互卡片与悬停操作栏
+    /// 依赖 Mac 能力的行：带内联胶囊的用户消息、群聊发言头、附件（Quick Look）、交互卡片与悬停操作栏
     @ViewBuilder
     private var macRow: some View {
         switch row.kind {
@@ -195,17 +197,9 @@ struct FlatTranscriptRowView: View, Equatable {
             )
             .equatable()
 
-        case .groupReply(_, _, let blocks, let fallbackText, let attachments, let imagePixelSizes, let fileSubtitles):
+        case .groupSpeaker:
             if let senderBot {
-                GroupReplyBubble(bot: senderBot) {
-                    GroupReplyContent(text: fallbackText, blocks: blocks, mentionNames: mentionNames, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize) {
-                        if !attachments.isEmpty {
-                            MediaAttachmentGallery(items: attachments, alignment: .leading, imagePixelSizes: imagePixelSizes, fileSubtitles: fileSubtitles)
-                                .equatable()
-                        }
-                    }
-                }
-                .textSelection(.enabled)
+                GroupSpeakerHeader(bot: senderBot) { EmptyView() }
             }
 
         case .replyAttachments(_, let items, let imagePixelSizes, let fileSubtitles):
@@ -217,13 +211,12 @@ struct FlatTranscriptRowView: View, Equatable {
             )
             .equatable()
 
-        case .replyActions(let replyId, let taskId, let text, let date, let process, let isIndented):
+        case .replyActions(let replyId, let taskId, let text, let date, let process):
             HoverReplyActionBar(
                 replyId: replyId,
                 text: text,
                 date: date,
                 process: process,
-                isIndented: isIndented,
                 hoverTracker: hoverTracker,
                 onQuote: { onQuoteMessage(taskId, .reply, nil, text) }
             )

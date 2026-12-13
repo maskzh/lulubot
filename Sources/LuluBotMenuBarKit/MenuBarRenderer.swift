@@ -135,12 +135,6 @@ public enum MenuBarMenuBuilder {
     private static let groupMemberGap: CGFloat = 0.6
     /// 无成员群聊兜底符号字号（pt）
     private static let groupFallbackSymbolSize: CGFloat = 10
-    /// 群聊拼图几何布局（直径比例与相对圆心偏移，与 `GroupAvatar` 保持一致）
-    private static let groupLayouts: [Int: (diameter: CGFloat, offsets: [CGPoint])] = [
-        2: (0.56, [CGPoint(x: -0.16, y: -0.16), CGPoint(x: 0.16, y: 0.16)]),
-        3: (0.48, [CGPoint(x: 0, y: -0.2), CGPoint(x: -0.2, y: 0.15), CGPoint(x: 0.2, y: 0.15)]),
-        4: (0.44, [CGPoint(x: -0.2, y: -0.2), CGPoint(x: 0.2, y: -0.2), CGPoint(x: -0.2, y: 0.2), CGPoint(x: 0.2, y: 0.2)]),
-    ]
 
     private static var symbolCache: [String: NSImage] = [:]
     private static var avatarCache: [String: NSImage] = [:]
@@ -294,7 +288,7 @@ public enum MenuBarMenuBuilder {
         NSBezierPath(ovalIn: bounds).fill()
         ctx.restoreGState()
 
-        guard let layout = groupLayouts[shown.count] else {
+        guard let layout = GroupAvatarLayout.layout(memberCount: shown.count) else {
             if let fallback = symbol("person.2", pointSize: groupFallbackSymbolSize) {
                 let s = fallback.size
                 fallback.draw(in: NSRect(

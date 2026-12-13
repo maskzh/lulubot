@@ -375,14 +375,24 @@ final class ComposerNSTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if textStorage?.length == 0 && !hasMarkedText() && !placeholderString.isEmpty {
+            // 单行尾部截断，超长群名不画到发送按钮下面
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingTail
+            let resolvedFont = font ?? ChatComposerTextView.preferredBodyFont
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: font ?? ChatComposerTextView.preferredBodyFont,
-                .foregroundColor: NSColor.placeholderTextColor
+                .font: resolvedFont,
+                .foregroundColor: NSColor.placeholderTextColor,
+                .paragraphStyle: paragraph
             ]
             let inset = textContainerInset
             let pad = textContainer?.lineFragmentPadding ?? 2
-            let point = NSPoint(x: inset.width + pad, y: inset.height)
-            (placeholderString as NSString).draw(at: point, withAttributes: attrs)
+            let rect = NSRect(
+                x: inset.width + pad,
+                y: inset.height,
+                width: max(0, bounds.width - (inset.width + pad) * 2),
+                height: ceil(resolvedFont.ascender - resolvedFont.descender + resolvedFont.leading)
+            )
+            (placeholderString as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
         }
     }
 

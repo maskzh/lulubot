@@ -41,7 +41,7 @@ struct ReplyProcessMenuTests {
 
         #expect(!model.displayRows.contains { if case .replyHeader = $0.kind { true } else { false } })
         let actionRow = try #require(model.displayRows.first { if case .replyActions = $0.kind { true } else { false } })
-        guard case .replyActions(_, _, _, _, let process, _) = actionRow.kind else {
+        guard case .replyActions(_, _, _, _, let process) = actionRow.kind else {
             Issue.record("不是操作栏行")
             return
         }
@@ -54,7 +54,7 @@ struct ReplyProcessMenuTests {
         let macModel = BotConversationModel(botId: "a", fileExists: { _ in true }, showsReplyActions: true)
         macModel.update(tasks: [task("t1", at: 0, text: "回复内容")])
         let actionRow = try #require(macModel.displayRows.first { if case .replyActions = $0.kind { true } else { false } })
-        guard case .replyActions(_, _, _, _, let process, _) = actionRow.kind else {
+        guard case .replyActions(_, _, _, _, let process) = actionRow.kind else {
             Issue.record("不是操作栏行")
             return
         }
@@ -123,9 +123,9 @@ struct ReplyProcessMenuTests {
         let source = try #require(model.replyMenuSources["r-m1"])
         #expect(source.showsCopy)
         #expect(source.process == nil)
-        // 群聊气泡不参与列表长按菜单，避免抢走成员发言原本的交互
+        // 通栏正文与单聊一样参与长按菜单
         let row = try #require(model.displayRows.first { $0.kind.replyId == "r-m1" })
-        #expect(row.replyMenuId == nil)
+        #expect(row.replyMenuId == "r-m1")
     }
 
     @Test("只有过程没有正文的回复：菜单只显示查看过程")

@@ -218,13 +218,13 @@ struct UnreadAndMenuBarTests {
         #expect(luluDescriptor.usesLuluAvatar == true)
         #expect(emojiDescriptor.usesLuluAvatar == false)
 
-        // 群成员头像列表自动按上限截断（最多 4 位）
-        let fiveMembers = (1...5).map { MenuBarIPC.AvatarDescriptor(name: "M\($0)", avatar: nil) }
+        // 群成员头像列表自动按上限截断（与群成员上限一致）
+        let overLimitMembers = (1...(BotGroup.maxMembers + 1)).map { MenuBarIPC.AvatarDescriptor(name: "M\($0)", avatar: nil) }
         let groupItem = MenuBarIPC.ConversationItem(
             id: "grp-1",
             name: "研发群",
             isGroup: true,
-            memberAvatars: fiveMembers,
+            memberAvatars: overLimitMembers,
             unreadCount: 9,
             hotKey: nil
         )

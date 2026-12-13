@@ -43,10 +43,10 @@ struct ChatInteractionHitAreaTests {
             finishedAt: now.addingTimeInterval(3)
         )
         let withProcess = measureFittingSize(
-            ReplyActionBar(text: "回复内容", date: now, process: process, isIndented: false, onQuote: {})
+            ReplyActionBar(text: "回复内容", date: now, process: process, onQuote: {})
         )
         let withoutProcess = measureFittingSize(
-            ReplyActionBar(text: "回复内容", date: now, isIndented: false, onQuote: {})
+            ReplyActionBar(text: "回复内容", date: now, onQuote: {})
         )
         #expect(withProcess.width > withoutProcess.width, "有过程时应多出一个图标按钮的宽度")
     }

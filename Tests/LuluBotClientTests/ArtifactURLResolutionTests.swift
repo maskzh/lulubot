@@ -73,9 +73,8 @@ struct ArtifactURLResolutionTests {
             return false
         }
         #expect(artifactRow != nil)
-        if case .replyArtifacts(_, let items, let indented)? = artifactRow?.kind {
+        if case .replyArtifacts(_, let items)? = artifactRow?.kind {
             #expect(items.map(\.title) == ["复利计算器"])
-            #expect(indented == false)
         }
     }
 }

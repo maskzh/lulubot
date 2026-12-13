@@ -66,17 +66,17 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         case proactiveHeader(replyId: String, label: String?)
         /// 回复顶部的原消息引用行（没有引用时不生成该行，不留空白占位）
         case replyHeader(replyId: String, taskId: String, quote: String)
-        /// 群聊成员的发言：头像 + 名字 + 整条气泡（不拆块、不显示过程）
-        case groupReply(replyId: String, senderBotId: String, blocks: [MarkdownBlock], fallbackText: String, attachments: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
+        /// 群聊成员发言的发言头：小头像 + 名字（同一成员连续发言只在第一条出现）
+        case groupSpeaker(replyId: String, senderBotId: String)
         /// 回复正文的一段 Markdown 原文，由各端原生 Markdown 视图整段排版
         case replyMarkdown(replyId: String, markdown: String)
         /// 回复里独占一段的图片（沿用内联图片视图，保持加载前后行高一致）
         case replyBlock(replyId: String, block: MarkdownBlock, imagePixelSizes: [String: CGSize])
         case replyAttachments(replyId: String, items: [MediaReference], imagePixelSizes: [String: CGSize], fileSubtitles: [String: String])
-        /// Bot 回复中发布的 Artifact 作品卡片（isIndented 用于群聊气泡对齐）
-        case replyArtifacts(replyId: String, items: [ArtifactLink], isIndented: Bool)
-        /// isIndented：群聊里与气泡左缘对齐（让出头像位）；process 有步骤时悬停操作栏显示「查看过程」
-        case replyActions(replyId: String, taskId: String, text: String, date: Date, process: ReplyProcessInfo?, isIndented: Bool)
+        /// Bot 回复中发布的 Artifact 作品卡片
+        case replyArtifacts(replyId: String, items: [ArtifactLink])
+        /// process 有步骤时悬停操作栏显示「查看过程」
+        case replyActions(replyId: String, taskId: String, text: String, date: Date, process: ReplyProcessInfo?)
         case notice(task: DispatchTask)
         /// 内联 A2UI 交互卡片（interactive 卡片及已提交/已取消的 blocking 卡片留痕）
         case a2uiSurface(surfaceId: String)
@@ -86,12 +86,12 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
             switch self {
             case .proactiveHeader(let id, _),
                  .replyHeader(let id, _, _),
-                 .groupReply(let id, _, _, _, _, _, _),
+                 .groupSpeaker(let id, _),
                  .replyMarkdown(let id, _),
                  .replyBlock(let id, _, _),
                  .replyAttachments(let id, _, _, _),
-                 .replyArtifacts(let id, _, _),
-                 .replyActions(let id, _, _, _, _, _):
+                 .replyArtifacts(let id, _),
+                 .replyActions(let id, _, _, _, _):
                 return id
             default:
                 return nil
@@ -105,6 +105,8 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
     public let block: TranscriptBlock
     /// 到下一行的距离，由 `TranscriptSpacing.gap` 统一写入，末行为 0
     public internal(set) var bottomPadding: CGFloat
+    /// 群聊成员发言的行：正文高亮 @ 的成员名
+    public var isGroupMember = false
     /// 主动推送消息的左侧竖条位置（nil 表示普通消息）
     public var proactiveBar: ProactiveBarPosition? = nil
     /// 挂在某条回复下的卡片所属回复 ID：不算回复正文（长按不出复制菜单），但收到回复时与正文一起参与滚动定位
@@ -120,11 +122,8 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         return nil
     }
 
-    /// 可长按出回复菜单的回复 ID：群聊气泡与内联卡片有自己的交互，不参与
-    public var replyMenuId: String? {
-        if case .groupReply = kind { return nil }
-        return kind.replyId
-    }
+    /// 可长按出回复菜单的回复 ID
+    public var replyMenuId: String? { kind.replyId }
 
     public init(id: String, kind: Kind, block: TranscriptBlock, bottomPadding: CGFloat = 0, proactiveBar: ProactiveBarPosition? = nil) {
         self.id = id
@@ -170,12 +169,17 @@ public enum TranscriptRowBuilder {
 
         appendSurfaces(placement.leading)
 
+        // 上一条是哪位群成员的发言（中间隔了别的内容就清空），用于合并连续发言的发言头
+        var lastGroupSpeaker: String?
         for (index, item) in items.enumerated() {
             let timeline = item.timelineItem
 
             if let sepDate = timeline.timeSeparatorDate {
                 rows.append(TranscriptDisplayRow(id: "sep-\(item.id)", kind: .timeSeparator(date: sepDate), block: .divider))
+                lastGroupSpeaker = nil
             }
+            let groupSpeakerBefore = lastGroupSpeaker
+            lastGroupSpeaker = nil
 
             switch timeline.entry {
             case .reset(let task):
@@ -245,37 +249,18 @@ public enum TranscriptRowBuilder {
                 )
                 let barBlock = block.with(role: .actionBar)
 
-                if task.isGroupMemberTask {
+                // 群聊成员发言：同一成员连续发言只在第一条放发言头，正文与单聊同样通栏
+                let groupRowStart = rows.count
+                if task.isGroupMemberTask, groupSpeakerBefore != task.botId {
                     rows.append(TranscriptDisplayRow(
-                        id: "\(item.id)-grp",
-                        kind: .groupReply(
-                            replyId: item.id,
-                            senderBotId: task.botId,
-                            blocks: item.markdownBlocks,
-                            fallbackText: reply.text,
-                            attachments: item.attachments,
-                            imagePixelSizes: item.imagePixelSizes,
-                            fileSubtitles: item.fileSubtitles
-                        ),
+                        id: "\(item.id)-spk",
+                        kind: .groupSpeaker(replyId: item.id, senderBotId: task.botId),
                         block: block
                     ))
-                    if !artifacts.isEmpty {
-                        rows.append(TranscriptDisplayRow(
-                            id: "\(item.id)-art",
-                            kind: .replyArtifacts(replyId: item.id, items: artifacts, isIndented: true),
-                            block: block
-                        ))
-                    }
-                    if showsActions {
-                        rows.append(TranscriptDisplayRow(
-                            id: "\(item.id)-act",
-                            kind: .replyActions(replyId: item.id, taskId: task.id, text: reply.text, date: reply.createdAt, process: nil, isIndented: true),
-                            block: barBlock
-                        ))
-                    }
-                } else {
+                }
+                do {
                     let replyRowStart = rows.count
-                    let isProactiveReply = task.isProactive && !isPost
+                    let isProactiveReply = task.isProactive && !isPost && !task.isGroupMemberTask
                     if isProactiveReply {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-proactive",
@@ -316,7 +301,7 @@ public enum TranscriptRowBuilder {
                     if !artifacts.isEmpty {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-art",
-                            kind: .replyArtifacts(replyId: item.id, items: artifacts, isIndented: false),
+                            kind: .replyArtifacts(replyId: item.id, items: artifacts),
                             block: block
                         ))
                     }
@@ -357,8 +342,7 @@ public enum TranscriptRowBuilder {
                                 taskId: task.id,
                                 text: reply.text,
                                 date: reply.createdAt,
-                                process: process,
-                                isIndented: false
+                                process: task.isGroupMemberTask ? nil : process
                             ),
                             block: barBlock
                         ))
@@ -366,6 +350,10 @@ public enum TranscriptRowBuilder {
                     if task.reply == nil, let linked = placement.byTaskId[task.id], !linked.isEmpty {
                         appendSurfaces(linked)
                     }
+                }
+                if task.isGroupMemberTask {
+                    for rowIndex in groupRowStart..<rows.count { rows[rowIndex].isGroupMember = true }
+                    lastGroupSpeaker = task.botId
                 }
 
             case .notice(let task):
@@ -383,6 +371,7 @@ public enum TranscriptRowBuilder {
 
             if let chronologicalSurfaces = placement.afterItemIndex[index], !chronologicalSurfaces.isEmpty {
                 appendSurfaces(chronologicalSurfaces)
+                lastGroupSpeaker = nil
             }
         }
 
@@ -466,7 +455,7 @@ extension View {
     }
 }
 
-/// 对话行正文：通用行在这里渲染；依赖平台能力的行（用户消息、群聊发言、附件、交互卡片、回复操作栏）由各端的 platformRow 渲染
+/// 对话行正文：通用行在这里渲染；依赖平台能力的行（用户消息、群聊发言头、附件、交互卡片、回复操作栏）由各端的 platformRow 渲染
 public struct TranscriptRowBody<PlatformRow: View>: View {
     let row: TranscriptDisplayRow
     let senderBot: Bot?
@@ -516,9 +505,8 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .chatTextSelection()
 
-        case .replyArtifacts(_, let items, let isIndented):
+        case .replyArtifacts(_, let items):
             ArtifactCardStack(items: items)
-                .padding(.leading, isIndented ? GroupBubbleStyle.contentIndent : 0)
 
         case .notice(let task):
             // 群聊里标明是哪位成员的状态
@@ -531,7 +519,7 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
             }
 
         // 回复正文由各端列表的原生单元格绘制，不经过这里
-        case .replyMarkdown, .userMessage, .groupReply, .replyAttachments, .replyActions, .a2uiSurface:
+        case .replyMarkdown, .userMessage, .groupSpeaker, .replyAttachments, .replyActions, .a2uiSurface:
             platformRow()
         }
     }

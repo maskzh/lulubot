@@ -45,12 +45,11 @@ struct HoverReplyActionBar: View {
     let text: String
     let date: Date
     let process: ReplyProcessInfo?
-    let isIndented: Bool
     var hoverTracker: ReplyHoverTracker
     let onQuote: () -> Void
 
     var body: some View {
-        ReplyActionBar(text: text, date: date, process: process, isIndented: isIndented, onQuote: onQuote)
+        ReplyActionBar(text: text, date: date, process: process, onQuote: onQuote)
             .opacity(hoverTracker.hoveredReplyId == replyId ? 1 : 0)
     }
 }
