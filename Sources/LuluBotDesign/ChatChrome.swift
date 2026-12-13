@@ -42,8 +42,16 @@ public struct BotSessionHeader: View {
                 .fixedSize()
             if enabledScheduleCount > 0 || scheduleAlertLevel != nil {
                 HStack(spacing: DS.Spacing.xxs) {
-                    Image(systemName: enabledScheduleCount > 0 ? "clock.fill" : "clock.badge.exclamationmark.fill")
-                        .font(.caption2.weight(.semibold))
+                    if enabledScheduleCount > 0 {
+                        Image(systemName: "clock.fill")
+                            .font(.caption2.weight(.semibold))
+                    } else {
+                        // 感叹号用错误红，和时钟区分开（时钟为红时退回品牌色）
+                        Image(systemName: "clock.badge.exclamationmark.fill")
+                            .font(.caption2.weight(.semibold))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.red, scheduleAlertLevel == .error ? BrandTheme.accent : scheduleBadgeForeground)
+                    }
                     if enabledScheduleCount > 0 {
                         Text("\(enabledScheduleCount)")
                             .font(.caption2.weight(.semibold).monospacedDigit())

@@ -190,7 +190,16 @@ struct ConversationDetailView: View {
                 scheduleRow(schedule, activeStatus: mirror.activeRuntimeStatus(for: schedule, of: bot))
             }
         } header: {
-            Text(L("定时任务", "Scheduled Tasks"))
+            HStack(spacing: DS.Spacing.md) {
+                Text(L("定时任务", "Scheduled Tasks"))
+                if schedules.contains(where: { $0.sessionMode == .isolated }) {
+                    ScheduleAgentMenu(bot: bot, agents: mirror.switchableAgents(for: bot)) { next in
+                        var updated = bot
+                        updated.scheduleAgentId = next
+                        session.perform(.updateBot(updated))
+                    }
+                }
+            }
         }
     }
 

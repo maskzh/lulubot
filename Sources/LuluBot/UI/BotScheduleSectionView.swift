@@ -22,6 +22,15 @@ struct BotScheduleSectionView: View {
                         .font(DS.Typography.sectionHeader)
                         .foregroundStyle(.secondary)
 
+                    if items.contains(where: { $0.sessionMode == .isolated }) {
+                        ScheduleAgentMenu(bot: bot, agents: state.mirror.switchableAgents(for: bot)) { next in
+                            var updated = bot
+                            updated.scheduleAgentId = next
+                            state.updateBot(updated)
+                        }
+                        .disabled(state.isRemote && state.remoteConnected != true)
+                    }
+
                     Spacer(minLength: DS.Spacing.xs)
 
                     if let onlineSessionStatus {
@@ -29,50 +38,11 @@ struct BotScheduleSectionView: View {
                     }
                 }
 
-                if items.contains(where: { $0.sessionMode == .isolated }) {
-                    scheduleAgentRow
-                }
-
                 ForEach(items) { schedule in
                     scheduleRow(schedule)
                 }
             }
         }
-    }
-
-    /// 后台定时会话的 Agent：默认跟随主会话，可单独换成其他 Agent（只保留核心通信工具）
-    private var scheduleAgentRow: some View {
-        let choices = state.mirror.switchableAgents(for: bot)
-        let followTag = ""
-        return HStack(spacing: DS.Spacing.md) {
-            Text(L("后台会话 Agent", "Background Agent"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: DS.Spacing.xs)
-            Picker("", selection: Binding(
-                get: { bot.scheduleAgentId ?? followTag },
-                set: { nextId in
-                    let next = nextId == followTag ? nil : nextId
-                    guard next != bot.scheduleAgentId else { return }
-                    var updated = bot
-                    updated.scheduleAgentId = next
-                    state.updateBot(updated)
-                }
-            )) {
-                Text(L("跟随主会话", "Same as Chat")).tag(followTag)
-                if let current = bot.scheduleAgentId, !choices.contains(where: { $0.id == current }) {
-                    Text(state.agent(for: current)?.name ?? current).tag(current)
-                }
-                ForEach(choices) { agent in
-                    Text(agent.name).tag(agent.id)
-                }
-            }
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
-            .disabled(state.isRemote && state.remoteConnected != true)
-        }
-        .help(L("独立后台跑的定时任务用这个 Agent，只提供核心通信工具", "Agent for background scheduled tasks; only core messaging tools are available"))
     }
 
     private func scheduleSessionTerminalButton(status: BotRuntimeStatus) -> some View {
