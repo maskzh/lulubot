@@ -40,11 +40,20 @@ struct MCPToolbox {
     init(
         caller: Bot,
         dispatcher: BotDispatcher,
-        agentIds: [String],
+        agents: [ExternalAgent],
         artifactBaseURL: String? = nil,
         invokeMac: @escaping @Sendable (SystemActionRequest) async throws -> String
     ) {
         self.caller = caller
+        let agentIds = agents.map(\.id)
+        let installedAgents = agents.filter(\.isInstalled)
+        let subagentAgentProperty: [String: Any] = installedAgents.isEmpty
+            ? ["type": "string", "description": "可选，使用的外部 Agent；本机当前未检测到已安装的外部 Agent"]
+            : [
+                "type": "string",
+                "enum": installedAgents.map(\.id),
+                "description": "可选，使用的外部 Agent（本机已安装：\(installedAgents.map { "\($0.id)（\($0.name)）" }.joined(separator: "、"))）；留空默认使用当前 Bot 的 Agent"
+            ]
         let collab = BotCollaboration(dispatcher: dispatcher, caller: caller)
         let subagents = SubagentCoordinator(store: dispatcher.store, runtime: dispatcher.runtime, caller: caller)
         func mac(_ action: String, _ arguments: [String: String] = [:]) async throws -> String {
@@ -298,7 +307,7 @@ struct MCPToolbox {
                 properties: [
                     "cwd": string.merging(["description": "目标代码仓库或工作目录路径（支持 ~）"]) { $1 },
                     "task": string.merging(["description": "派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"]) { $1 },
-                    "agent": ["type": "string", "enum": agentIds, "description": "可选，使用的外部 Agent ID（如 claude-code / codex / agy）；留空默认使用当前 Bot 的 Agent"],
+                    "agent": subagentAgentProperty,
                     "name": string.merging(["description": "可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子代理 ID"]) { $1 }
                 ],
                 required: ["cwd", "task"],
@@ -314,7 +323,7 @@ struct MCPToolbox {
             MCPTool(
                 name: "subagent_list",
                 group: .subagents,
-                description: "列出当前 Bot 启动的所有编码子代理（ID、所用 Agent、工作目录与实时状态）及本机可用的外部 Agent 列表。",
+                description: "列出当前 Bot 启动的所有编码子代理（ID、所用 Agent、工作目录与实时状态）。",
                 properties: [
                     "include_finished": boolean.merging(["description": "是否包含已结束的子代理，默认 true"]) { $1 }
                 ],

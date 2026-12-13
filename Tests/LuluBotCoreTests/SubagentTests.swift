@@ -206,6 +206,7 @@ struct SubagentTests {
         // 3. 列表与等待（自动附带尾部输出）
         let listed = await coordinator.list()
         #expect(listed.contains("sub-fix-a1b2"))
+        #expect(!listed.contains("可用 Agent"))
 
         let waited = try await coordinator.wait(id: "sub-fix-a1b2", timeoutSeconds: 30, tailLines: 40)
         #expect(waited.contains("All 35 tests passed."))

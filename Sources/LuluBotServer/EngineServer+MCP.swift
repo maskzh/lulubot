@@ -10,7 +10,7 @@ extension EngineServer {
         let toolbox = MCPToolbox(
             caller: caller,
             dispatcher: engine.dispatcher,
-            agentIds: engine.agents.map(\.id),
+            agents: engine.agents,
             artifactBaseURL: artifactLocalBaseURL
         ) { _ in "" }
         return MCPSession(caller: caller, instructions: toolbox.instructions, tools: toolbox.listingJSON)
@@ -47,7 +47,7 @@ extension EngineServer {
             throw ToolError("找不到 Bot：\(botId)")
         }
         let dispatcher = engine.dispatcher
-        let agentIds = engine.agents.map(\.id)
+        let agents = engine.agents
         let artifactBaseURL = artifactLocalBaseURL
         let invokeMac: @Sendable (SystemActionRequest) async throws -> String = { [weak self] request in
             guard let self else { throw ToolError("lulubot-server 正在退出") }
@@ -57,7 +57,7 @@ extension EngineServer {
             try await MCPToolbox(
                 caller: caller,
                 dispatcher: dispatcher,
-                agentIds: agentIds,
+                agents: agents,
                 artifactBaseURL: artifactBaseURL,
                 invokeMac: invokeMac
             )

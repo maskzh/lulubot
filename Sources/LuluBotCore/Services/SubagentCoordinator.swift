@@ -87,14 +87,10 @@ public struct SubagentCoordinator: Sendable {
             parentSessionName: caller.herdrSessionName,
             includeFinished: includeFinished
         )
-        let installedAgents = store.loadAgents().filter(\.isInstalled).map { "\($0.id)（\($0.name)）" }
-        let agentsLine = installedAgents.isEmpty ? "本机未检测到外部 Agent" : "可用 Agent：\(installedAgents.joined(separator: "、"))"
-
         guard !items.isEmpty else {
-            return "当前没有由「\(caller.name)」启动的子代理。\n\(agentsLine)"
+            return "当前没有由「\(caller.name)」启动的子代理。"
         }
-        let lines = items.map { formatSummaryLine($0) }
-        return lines.joined(separator: "\n") + "\n\n" + agentsLine
+        return items.map { formatSummaryLine($0) }.joined(separator: "\n")
     }
 
     // MARK: - 等待（阻塞直至完成 / 阻塞 / 退出 / 超时，自动附带尾部输出）
