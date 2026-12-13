@@ -1,7 +1,7 @@
 import LuluBotCore
 import SwiftUI
 
-/// 语音按钮（iOS 与 Mac 共用）：空闲时为玻璃圆形波形，点一下开始录音；录音中变成红底跳动波形，再点一下结束并识别
+/// 语音按钮（iOS 与 Mac 共用）：空闲时为玻璃圆形话筒，点一下开始录音；录音中变成红底脉冲话筒，再点一下结束并识别
 public struct VoiceToggleButton: View {
     let size: CGFloat
     let isRecording: Bool
@@ -16,10 +16,10 @@ public struct VoiceToggleButton: View {
     public var body: some View {
         if isRecording {
             Button(action: action) {
-                Image(systemName: "waveform")
+                Image(systemName: "mic.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
-                    .symbolEffect(.variableColor.iterative, isActive: true)
+                    .symbolEffect(.pulse, isActive: true)
                     .frame(width: size, height: size)
                     .background(Color.red, in: Circle())
                     .contentShape(Circle())
@@ -29,7 +29,7 @@ public struct VoiceToggleButton: View {
             .help(L("点一下结束并识别", "Click to stop and transcribe"))
         } else {
             Button(action: action) {
-                Image(systemName: "waveform")
+                Image(systemName: "mic")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .frame(width: size, height: size)

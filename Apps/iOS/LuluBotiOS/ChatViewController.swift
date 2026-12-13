@@ -38,7 +38,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var jumpButtonHost: UIHostingController<AnyView>!
     /// 录音浮层：独立浮在输入栏上方，不占输入栏布局（避免出现时输入框跳动）
     private var voiceHUDHost: UIHostingController<AnyView>!
-    /// 语音输入（波形按钮点按录音、输入框按住说话共用）
+    /// 语音输入（话筒按钮点按录音、输入框按住说话共用）
     private let voice = VoiceInputController.makeForIOS()
 
     private var isObservingTarget = false
