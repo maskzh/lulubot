@@ -50,8 +50,10 @@ cp "${HC_DIR}/LICENSE" "${HC_DIR}/THIRD-PARTY-NOTICES" "${APP_BUNDLE}/Contents/R
 
 # 内置独立菜单栏 Helper（纯 LSUIElement / .accessory，确保全屏 Space 下菜单栏 100% 稳定展开）
 MENUBAR_APP="${APP_BUNDLE}/Contents/Helpers/LuluBotMenuBar.app"
-mkdir -p "${MENUBAR_APP}/Contents/MacOS"
+mkdir -p "${MENUBAR_APP}/Contents/MacOS" "${MENUBAR_APP}/Contents/Resources"
 cp "${BIN_DIR}/lulubot-menubar" "${MENUBAR_APP}/Contents/MacOS/lulubot-menubar"
+# 沿用主 App 图标，活动监视器等处不再显示空白图标
+cp "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/Assets.car" "${MENUBAR_APP}/Contents/Resources/"
 cat > "${MENUBAR_APP}/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -61,6 +63,10 @@ cat > "${MENUBAR_APP}/Contents/Info.plist" <<'EOF'
 	<string>lulubot-menubar</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.maskzh.LuluBot.menubar</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleName</key>
 	<string>LuluBot MenuBar</string>
 	<key>CFBundlePackageType</key>

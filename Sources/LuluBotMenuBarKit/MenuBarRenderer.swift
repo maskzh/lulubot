@@ -178,6 +178,7 @@ public enum MenuBarMenuBuilder {
                 item.target = target
                 item.tag = index
                 item.image = conversationAvatar(for: conversation)
+                item.subtitle = conversation.activity
                 if conversation.unreadCount > 0 {
                     item.badge = NSMenuItemBadge(count: conversation.unreadCount)
                 }

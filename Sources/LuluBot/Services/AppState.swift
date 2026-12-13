@@ -232,7 +232,8 @@ final class AppState {
                     isGroup: false,
                     avatar: resolvedMenuBarAvatar(bot.avatar),
                     unreadCount: unreadCount(for: bot.id),
-                    hotKey: bot.hotKey
+                    hotKey: bot.hotKey,
+                    activity: MenuBarIPC.ConversationItem.activityText(for: status(of: bot))
                 )
             case .group(let group):
                 let memberAvatars = members(of: target)

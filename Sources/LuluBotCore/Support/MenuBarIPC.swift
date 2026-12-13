@@ -58,6 +58,8 @@ public enum MenuBarIPC {
         public let memberAvatars: [AvatarDescriptor]
         public let unreadCount: Int
         public let hotKey: HotKeyCombo?
+        /// 工作状态副标题（如「工作中 · 执行 git push」），空闲或离线时为 nil
+        public let activity: String?
 
         public init(
             id: String,
@@ -66,7 +68,8 @@ public enum MenuBarIPC {
             avatar: String? = nil,
             memberAvatars: [AvatarDescriptor] = [],
             unreadCount: Int,
-            hotKey: HotKeyCombo? = nil
+            hotKey: HotKeyCombo? = nil,
+            activity: String? = nil
         ) {
             self.id = id
             self.name = name
@@ -75,6 +78,25 @@ public enum MenuBarIPC {
             self.memberAvatars = Array(memberAvatars.prefix(Self.maxGroupAvatarMembers))
             self.unreadCount = unreadCount
             self.hotKey = hotKey
+            self.activity = activity
+        }
+
+        /// 副标题里当前动作最多保留的字符数（菜单宽度有限，超出截断）
+        static let activityMessageLimit = 40
+
+        /// 由 Bot 的展示状态生成菜单副标题：工作中带上当前动作，等待确认单独标出，其余状态不显示
+        public static func activityText(for status: BotRuntimeStatus) -> String? {
+            switch status.state {
+            case .working:
+                var message = status.message?.split(whereSeparator: \.isNewline).first.map(String.init)?
+                    .trimmingCharacters(in: .whitespaces) ?? ""
+                if message.count > activityMessageLimit { message = String(message.prefix(activityMessageLimit)) + "…" }
+                return message.isEmpty ? status.state.title : "\(status.state.title) · \(message)"
+            case .blocked:
+                return status.state.title
+            case .idle, .running, .offline:
+                return nil
+            }
         }
 
         /// 单聊头像描述（用于统一头像渲染管线）
