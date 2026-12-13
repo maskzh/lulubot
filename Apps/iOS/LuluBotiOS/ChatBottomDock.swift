@@ -106,6 +106,7 @@ struct ChatBottomDock: View {
                 session: session,
                 target: target,
                 focusBridge: focusBridge,
+                voice: voice,
                 onPickPhotos: onPickPhotos,
                 onPickFiles: onPickFiles
             )
@@ -140,6 +141,7 @@ private struct ChatDockOverlayContainer: View {
     let session: EngineSession
     let target: ChatTarget
     let focusBridge: ChatComposerFocusBridge
+    let voice: VoiceInputController
     let onPickPhotos: () -> Void
     let onPickFiles: () -> Void
 
