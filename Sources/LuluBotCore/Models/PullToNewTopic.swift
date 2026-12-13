@@ -3,7 +3,7 @@ import Foundation
 /// 聊天页底部继续上拉开启新话题的判定（与平台无关，iOS 列表只负责上报越界距离）
 public enum PullToNewTopic {
     /// 拉过这个距离（pt）松手即开启新话题
-    public static let threshold: Double = 80
+    public static let threshold: Double = 110
 
     /// 越过底部继续上拉的距离（未越过为 0）
     /// - offsetY：当前滚动偏移；viewportHeight：可视高度；contentHeight：内容高度；insetTop / insetBottom：生效的上下边距

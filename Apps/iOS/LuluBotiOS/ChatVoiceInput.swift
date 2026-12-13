@@ -44,6 +44,7 @@ struct ChatVoiceHUDHostView: View {
             }
         }
         .padding(.bottom, DS.Spacing.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .animation(DS.Motion.quick, value: voice.isRecording)
     }
 }

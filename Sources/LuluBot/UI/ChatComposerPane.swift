@@ -73,6 +73,7 @@ struct ChatVoiceHUDPane: View {
             }
         }
         .padding(.bottom, DS.Spacing.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .animation(DS.Motion.quick, value: isRecording)
     }
 }

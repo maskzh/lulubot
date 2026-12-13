@@ -270,17 +270,21 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         voiceHUDHost = UIHostingController(rootView: AnyView(
             ChatVoiceHUDHostView(voice: voice).dynamicTypeSize(dynamicTypeSize)
         ))
-        voiceHUDHost.sizingOptions = [.intrinsicContentSize]
+        // 固定整行高度（不按内容缩放）：浮层消失动画才能在原位播完，不会闪到别处
+        voiceHUDHost.sizingOptions = []
         voiceHUDHost.safeAreaRegions = []
         voiceHUDHost.view.backgroundColor = .clear
         voiceHUDHost.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(voiceHUDHost)
         view.addSubview(voiceHUDHost.view)
         NSLayoutConstraint.activate([
-            voiceHUDHost.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            voiceHUDHost.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            voiceHUDHost.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            voiceHUDHost.view.heightAnchor.constraint(equalToConstant: DS.Control.capsuleHeight + DS.Spacing.md),
             voiceHUDHost.view.bottomAnchor.constraint(equalTo: dockHost.view.topAnchor),
         ])
         voiceHUDHost.didMove(toParent: self)
+        observeVoiceRecording()
     }
 
     private func makeTitleRootView() -> AnyView {
@@ -355,6 +359,15 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             }
         }
         appLifecycleObservers = [activeObserver, resignObserver]
+    }
+
+    /// 整行浮层只在录音时接收触摸，平时不挡住下面的列表
+    private func observeVoiceRecording() {
+        withObservationTracking {
+            voiceHUDHost.view.isUserInteractionEnabled = voice.isRecording
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeVoiceRecording() }
+        }
     }
 
     private func startObservingReadState() {

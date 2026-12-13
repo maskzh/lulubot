@@ -71,7 +71,8 @@ private final class ChatShellController: NSSplitViewController {
         deck.onActiveControllerChange = { [weak self] in self?.showJumpButton(for: $0) }
         jumpButtonHost.sizingOptions = [.intrinsicContentSize]
         voiceHUDHost.rootView = AnyView(ChatVoiceHUDPane(state: state, context: context))
-        voiceHUDHost.sizingOptions = [.intrinsicContentSize]
+        // 固定整行高度（不按内容缩放）：浮层消失动画才能在原位播完，不会闪到别处
+        voiceHUDHost.sizingOptions = []
         voiceHUDHost.isActive = { [weak state] in state?.voiceInput.isRecording ?? false }
         jumpButtonHost.safeAreaRegions = []
     }
@@ -134,7 +135,9 @@ private final class ChatShellController: NSSplitViewController {
             jumpButtonHost.centerXAnchor.constraint(equalTo: deck.view.centerXAnchor),
             jumpButtonHost.bottomAnchor.constraint(equalTo: composer.topAnchor),
             // 录音浮层同样贴在输入框上方居中，盖在回到底部按钮之上
-            voiceHUDHost.centerXAnchor.constraint(equalTo: deck.view.centerXAnchor),
+            voiceHUDHost.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor),
+            voiceHUDHost.trailingAnchor.constraint(equalTo: deck.view.trailingAnchor),
+            voiceHUDHost.heightAnchor.constraint(equalToConstant: DS.Control.capsuleHeight + DS.Spacing.md),
             voiceHUDHost.bottomAnchor.constraint(equalTo: composer.topAnchor),
             // 轻提示区横跨对话区、紧贴顶栏下方，提示在其中顶部居中
             toastHost.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor),

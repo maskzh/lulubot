@@ -60,6 +60,12 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var isPullArmed = false
     /// 触发后提示淡出的时长（秒）
     private static let pullHintFadeDuration: TimeInterval = 0.18
+    /// 拉过阈值时提示弹一下的放大倍数
+    private static let pullHintArmedPopScale: CGFloat = 1.12
+    /// 弹回原大小的弹簧时长（秒）
+    private static let pullHintPopDuration: TimeInterval = 0.35
+    /// 弹回的弹簧阻尼（越小回弹越明显）
+    private static let pullHintPopDamping: CGFloat = 0.5
     var onOpenArtifact: ((ArtifactReference) -> Void)?
 
     private(set) var collectionView: UICollectionView!
@@ -163,28 +169,62 @@ final class ChatTranscriptCollectionController: UIViewController {
     private func updatePullHint(_ distance: CGFloat) {
         guard onPullToNewTopic != nil, distance > 0 else {
             pullHintLabel.alpha = 0
-            isPullArmed = false
+            if isPullArmed {
+                isPullArmed = false
+                pullHintLabel.attributedText = Self.pullHintText(armed: false, font: pullHintLabel.font)
+            }
             return
         }
         let armed = PullToNewTopic.shouldTrigger(overscroll: Double(distance))
         if armed != isPullArmed {
             isPullArmed = armed
-            if armed { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+            pullHintLabel.attributedText = Self.pullHintText(armed: armed, font: pullHintLabel.font)
+            if armed {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                // 变成品牌色的同时弹一下，提示松手即触发
+                pullHintLabel.transform = CGAffineTransform(scaleX: Self.pullHintArmedPopScale, y: Self.pullHintArmedPopScale)
+                UIView.animate(withDuration: Self.pullHintPopDuration, delay: 0, usingSpringWithDamping: Self.pullHintPopDamping, initialSpringVelocity: 0) {
+                    self.pullHintLabel.transform = .identity
+                }
+            }
+        } else if pullHintLabel.attributedText == nil {
+            pullHintLabel.attributedText = Self.pullHintText(armed: armed, font: pullHintLabel.font)
         }
-        pullHintLabel.text = armed ? L("松手开启新话题", "Release to Start a New Topic") : L("上拉开启新话题", "Pull Up to Start a New Topic")
         pullHintLabel.alpha = CGFloat(PullToNewTopic.progress(overscroll: Double(distance)))
         let height = pullHintLabel.font.lineHeight
         let visibleBottom = collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
-        pullHintLabel.frame = CGRect(
-            x: 0,
-            y: visibleBottom - (distance + height) / 2,
-            width: collectionView.bounds.width,
-            height: height
-        )
+        // 用 bounds + center 定位，弹动的 transform 不影响位置
+        pullHintLabel.bounds = CGRect(x: 0, y: 0, width: collectionView.bounds.width, height: height)
+        pullHintLabel.center = CGPoint(x: collectionView.bounds.midX, y: visibleBottom - distance / 2)
+    }
+
+    /// 提示文案：未到阈值为灰色「上拉开启新话题」；到阈值为品牌色图标加「松手开启新话题」
+    private static func pullHintText(armed: Bool, font: UIFont) -> NSAttributedString {
+        guard armed else {
+            return NSAttributedString(
+                string: L("上拉开启新话题", "Pull Up to Start a New Topic"),
+                attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel]
+            )
+        }
+        let color = BrandTheme.uiAccent
+        let text = NSMutableAttributedString()
+        if let image = UIImage(systemName: "plus.bubble.fill", withConfiguration: UIImage.SymbolConfiguration(font: font))?
+            .withTintColor(color, renderingMode: .alwaysOriginal) {
+            text.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
+            text.append(NSAttributedString(string: " "))
+        }
+        text.append(NSAttributedString(
+            string: L("松手开启新话题", "Release to Start a New Topic"),
+            attributes: [.font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold), .foregroundColor: color]
+        ))
+        return text
     }
 
     private func releasePull(_ distance: CGFloat) {
-        defer { isPullArmed = false }
+        defer {
+            isPullArmed = false
+            pullHintLabel.attributedText = Self.pullHintText(armed: false, font: pullHintLabel.font)
+        }
         guard let onPullToNewTopic, PullToNewTopic.shouldTrigger(overscroll: Double(distance)) else { return }
         UIView.animate(withDuration: Self.pullHintFadeDuration) { self.pullHintLabel.alpha = 0 }
         onPullToNewTopic()
