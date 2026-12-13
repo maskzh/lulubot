@@ -55,6 +55,8 @@
 	<string>Lulu Bot accesses Calendar so your Bots can inspect and create calendar events.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Lulu Bot uses the microphone to turn your speech into text in the message box.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Lulu Bot accesses Reminders so your Bots can view, create, and complete reminders.</string>
 	<key>NSScreenCaptureUsageDescription</key>

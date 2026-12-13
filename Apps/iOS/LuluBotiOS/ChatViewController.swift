@@ -179,6 +179,13 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func setupTranscript() {
+        // 单聊在底部继续上拉开启新话题（群聊没有新话题）
+        if mirror.target(for: conversationId)?.bot != nil {
+            transcriptController.onPullToNewTopic = { [weak self] in
+                guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
+                self.session.perform(.resetBotContext(current))
+            }
+        }
         transcriptController.onQuoteFocused = { [weak self] in
             self?.focusBridge.requestFocus()
         }

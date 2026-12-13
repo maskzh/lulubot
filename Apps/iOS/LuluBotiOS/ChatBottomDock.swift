@@ -193,36 +193,46 @@ private struct ChatComposerContainer: View {
     let onPickPhotos: () -> Void
     let onPickFiles: () -> Void
 
-    @State private var voice = ChatVoiceInput()
+    @State private var voice = VoiceInputController.makeForIOS()
 
     var body: some View {
-        // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
-        HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
-            addMenu
-                .zIndex(1)
-            HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                ChatComposerInputHost(
-                    drafts: session.drafts,
-                    conversationId: target.id,
-                    placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
-                    focusBridge: focusBridge,
-                    isTranscribing: session.transcribingConversationIds.contains(target.id),
-                    onVoiceHold: { [session, voice, conversationId = target.id] event in
-                        voice.handle(event, session: session, conversationId: conversationId)
-                    }
-                )
-                ChatComposerActionButton(session: session, target: target, voice: voice)
-                    .frame(height: DS.Control.capsuleHeight)
-                    .padding(.trailing, DS.Control.composerButtonInset)
+        VStack(spacing: DS.Spacing.md) {
+            // 点按录音的浮层放进布局（宿主视图按内容定高，画在外面点不到 ✕）；按住说话时仍悬浮，避免输入框位移导致误判移出
+            if voice.isTapRecording {
+                VoiceRecordingHUD(hold: voice.hold, levels: voice.levels) { voice.cancel() }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .frame(minHeight: DS.Control.capsuleHeight)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
+            // 不与输入胶囊共用 GlassEffectContainer，避免 Menu 展开时与输入框产生玻璃层穿透
+            HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
+                addMenu
+                    .zIndex(1)
+                HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+                    ChatComposerInputHost(
+                        drafts: session.drafts,
+                        conversationId: target.id,
+                        placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
+                        focusBridge: focusBridge,
+                        isTranscribing: session.transcribingConversationIds.contains(target.id),
+                        onVoiceHold: { [session, voice, conversationId = target.id] event in
+                            voice.handle(event, session: session, conversationId: conversationId)
+                        }
+                    )
+                    ChatComposerActionButton(session: session, target: target, voice: voice)
+                        .frame(height: DS.Control.capsuleHeight)
+                        .padding(.trailing, DS.Control.composerButtonInset)
+                }
+                .frame(minHeight: DS.Control.capsuleHeight)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))
+            }
+            // 按住说话的浮层悬在输入区上方，不参与布局；画在玻璃容器之外
+            .overlay(alignment: .top) {
+                if !voice.isTapRecording {
+                    VoiceRecordingHUD(hold: voice.hold, levels: voice.levels)
+                        .alignmentGuide(.top) { $0[.bottom] + DS.Spacing.md }
+                }
+            }
         }
-        // 录音浮层悬在输入区上方，不参与布局；画在玻璃容器之外
-        .overlay(alignment: .top) {
-            ChatVoiceRecordingHUD(voice: voice)
-                .alignmentGuide(.top) { $0[.bottom] + DS.Spacing.md }
-        }
+        .animation(DS.Motion.standard, value: voice.isTapRecording)
     }
 
     private var addMenu: some View {
@@ -331,7 +341,7 @@ private struct ChatComposerInputHost: View {
 private struct ChatComposerActionButton: View {
     let session: EngineSession
     let target: ChatTarget
-    let voice: ChatVoiceInput
+    let voice: VoiceInputController
 
     private var mirror: EngineMirror { session.mirror }
     private var drafts: ComposerDrafts { session.drafts }
@@ -347,10 +357,11 @@ private struct ChatComposerActionButton: View {
             isSending: isSending,
             canTranscribeVoice: session.canTranscribeVoice
         )
-        if kind == .voice {
-            // 空草稿、无进行中任务且语音可用：发送箭头换成按住说话
-            ChatVoiceHoldButton(size: DS.Control.composerButtonSize) { event in
-                voice.handle(event, session: session, conversationId: conversationId)
+        let isRecording = voice.isRecording(conversationId)
+        if isRecording || kind == .voice {
+            // 空草稿、无进行中任务且语音可用：发送箭头换成语音按钮（点一下开始，再点一下结束；录音中保持红色）
+            VoiceToggleButton(size: DS.Control.composerButtonSize, isRecording: isRecording) {
+                voice.toggle(session: session, conversationId: conversationId)
             }
         } else {
             ComposerSendButton(canSubmit: canSubmit, canStop: pending != nil, isSending: isSending) {
@@ -367,44 +378,5 @@ private struct ChatComposerActionButton: View {
     }
 }
 
-/// 按住说话按钮：外观同停止按钮（玻璃圆形、主前景色）；按住录音、松手识别，移出圆形后松手即取消
-private struct ChatVoiceHoldButton: View {
-    let size: CGFloat
-    let onEvent: (VoiceHoldEvent) -> Void
-
-    @State private var isHolding = false
-
-    var body: some View {
-        Image(systemName: "waveform")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .frame(width: size, height: size)
-            .contentShape(Circle())
-            .glassEffect(.regular.interactive(), in: .circle)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if !isHolding {
-                            isHolding = true
-                            onEvent(.began)
-                        }
-                        onEvent(.moved(isInside: Self.contains(value.location, size: size)))
-                    }
-                    .onEnded { _ in
-                        isHolding = false
-                        onEvent(.ended)
-                    }
-            )
-            .accessibilityLabel(L("按住说话", "Hold to Talk"))
-    }
-
-    /// 手势坐标是否仍落在圆形按钮内（移出后松手即取消）
-    private static func contains(_ location: CGPoint, size: CGFloat) -> Bool {
-        let radius = size / 2
-        let dx = location.x - radius
-        let dy = location.y - radius
-        return dx * dx + dy * dy <= radius * radius
-    }
-}
 
 

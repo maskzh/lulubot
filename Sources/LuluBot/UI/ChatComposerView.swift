@@ -278,11 +278,30 @@ struct ChatComposerView: View {
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.fieldRadius))
     }
 
+    @ViewBuilder
     private var sendOrStopButton: some View {
-        let isSending = target.map { state.session.sendingConversationIds.contains($0.id) } ?? false
-        return ComposerSendButton(canSubmit: canSubmit, canStop: pendingTask != nil, isSending: isSending, onSubmit: submit) {
-            guard let pendingTask else { return }
-            if let group = target?.group { state.stopConversation(group.id) } else { state.cancelTask(pendingTask) }
+        let conversationId = target?.id
+        // 识别中与发送中一样显示转圈
+        let isSending = conversationId.map {
+            state.session.sendingConversationIds.contains($0) || state.session.transcribingConversationIds.contains($0)
+        } ?? false
+        let isRecording = conversationId.map(state.voiceInput.isRecording) ?? false
+        let kind = ComposerActionResolver.kind(
+            canSubmit: canSubmit,
+            canStop: pendingTask != nil,
+            isSending: isSending,
+            canTranscribeVoice: state.session.canTranscribeVoice
+        )
+        if let conversationId, isRecording || kind == .voice {
+            // 空草稿且语音可用：发送箭头换成语音按钮（录音中保持红色，直到再点一下结束）
+            VoiceToggleButton(size: DS.Control.composerButtonSize, isRecording: isRecording) {
+                state.voiceInput.toggle(session: state.session, conversationId: conversationId)
+            }
+        } else {
+            ComposerSendButton(canSubmit: canSubmit, canStop: pendingTask != nil, isSending: isSending, onSubmit: submit) {
+                guard let pendingTask else { return }
+                if let group = target?.group { state.stopConversation(group.id) } else { state.cancelTask(pendingTask) }
+            }
         }
     }
 

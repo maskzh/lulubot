@@ -52,6 +52,14 @@ final class ChatTranscriptCollectionController: UIViewController {
     let conversationId: String
     let model: BotConversationModel
     var onQuoteFocused: (() -> Void)?
+    /// 在底部继续上拉过阈值后松手：开启新话题（nil 时不启用，如群聊）
+    var onPullToNewTopic: (() -> Void)?
+    /// 上拉时浮在消息下方的提示
+    private let pullHintLabel = UILabel()
+    /// 当前是否已拉过阈值（越过时震一下）
+    private var isPullArmed = false
+    /// 触发后提示淡出的时长（秒）
+    private static let pullHintFadeDuration: TimeInterval = 0.18
     var onOpenArtifact: ((ArtifactReference) -> Void)?
 
     private(set) var collectionView: UICollectionView!
@@ -138,6 +146,50 @@ final class ChatTranscriptCollectionController: UIViewController {
         scrollDriver.handleLayoutSubviews()
     }
 
+    // MARK: - 上拉开启新话题
+
+    private func setupPullHint() {
+        pullHintLabel.font = .preferredFont(forTextStyle: .footnote)
+        pullHintLabel.adjustsFontForContentSizeCategory = true
+        pullHintLabel.textColor = .secondaryLabel
+        pullHintLabel.textAlignment = .center
+        pullHintLabel.alpha = 0
+        collectionView.addSubview(pullHintLabel)
+        scrollDriver.onBottomOverscroll = { [weak self] distance in self?.updatePullHint(distance) }
+        scrollDriver.onBottomOverscrollReleased = { [weak self] distance in self?.releasePull(distance) }
+    }
+
+    /// 提示放在消息下方露出的空白里，随拉动距离渐显；拉过阈值时换文案并震一下
+    private func updatePullHint(_ distance: CGFloat) {
+        guard onPullToNewTopic != nil, distance > 0 else {
+            pullHintLabel.alpha = 0
+            isPullArmed = false
+            return
+        }
+        let armed = PullToNewTopic.shouldTrigger(overscroll: Double(distance))
+        if armed != isPullArmed {
+            isPullArmed = armed
+            if armed { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        }
+        pullHintLabel.text = armed ? L("松手开启新话题", "Release to Start a New Topic") : L("上拉开启新话题", "Pull Up to Start a New Topic")
+        pullHintLabel.alpha = CGFloat(PullToNewTopic.progress(overscroll: Double(distance)))
+        let height = pullHintLabel.font.lineHeight
+        let visibleBottom = collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
+        pullHintLabel.frame = CGRect(
+            x: 0,
+            y: visibleBottom - (distance + height) / 2,
+            width: collectionView.bounds.width,
+            height: height
+        )
+    }
+
+    private func releasePull(_ distance: CGFloat) {
+        defer { isPullArmed = false }
+        guard let onPullToNewTopic, PullToNewTopic.shouldTrigger(overscroll: Double(distance)) else { return }
+        UIView.animate(withDuration: Self.pullHintFadeDuration) { self.pullHintLabel.alpha = 0 }
+        onPullToNewTopic()
+    }
+
     func markPrewarming(_ prewarming: Bool) {
         if !prewarming, isViewLoaded {
             scrollDriver.handlePrewarmFinished()
@@ -200,6 +252,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         }
         scrollDriver.attach(collectionView)
         swipeQuoteController.attach(to: collectionView)
+        setupPullHint()
 
         view.addSubview(collectionView)
         NSLayoutConstraint.activate([

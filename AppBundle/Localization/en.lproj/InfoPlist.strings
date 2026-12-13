@@ -4,3 +4,4 @@
 "NSCalendarsFullAccessUsageDescription" = "Lulu Bot accesses Calendar so your Bots can inspect and create calendar events.";
 "NSRemindersFullAccessUsageDescription" = "Lulu Bot accesses Reminders so your Bots can view, create, and complete reminders.";
 "NSScreenCaptureUsageDescription" = "Lulu Bot needs Screen Recording permission to capture selected regions for your Bots.";
+"NSMicrophoneUsageDescription" = "Lulu Bot uses the microphone to turn your speech into text in the message box.";

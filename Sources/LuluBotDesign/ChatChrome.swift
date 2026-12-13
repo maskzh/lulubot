@@ -143,7 +143,7 @@ public struct ComposerSendButton: View {
 
     public var body: some View {
         let size = DS.Control.composerButtonSize
-        // Mac 端不支持按住说话，语音分支恒不出现
+        // 语音按钮由调用方在 .voice 时另行放置（VoiceToggleButton），这里只处理发送与停止
         switch ComposerActionResolver.kind(canSubmit: canSubmit, canStop: canStop, isSending: isSending, canTranscribeVoice: false) {
         case .sending:
             ProgressView()

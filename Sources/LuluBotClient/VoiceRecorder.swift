@@ -1,10 +1,11 @@
 import AVFoundation
+import Foundation
 import LuluBotCore
 import os
 
-/// 麦克风采集：AVAudioEngine 取硬件格式 → AVAudioConverter 统一转成 16kHz / 单声道 / 16-bit PCM，结束时封成 WAV。
-/// 不假定硬件采样率；路由变化（插拔耳机）后按新的输入格式重建转换器与采集
-final class VoiceRecorder: @unchecked Sendable {
+/// 麦克风采集（iOS 与 Mac 共用）：AVAudioEngine 取硬件格式 → AVAudioConverter 统一转成 16kHz / 单声道 / 16-bit PCM，结束时封成 WAV。
+/// 不假定硬件采样率；iOS 路由变化（插拔耳机）后按新的输入格式重建转换器与采集
+public final class VoiceRecorder: @unchecked Sendable {
     /// 每次采集回调的帧数（约 0.1 秒，音量波形随之刷新）
     private static let tapBufferSize: AVAudioFrameCount = 4_096
     /// 音量换算的下限（dBFS），低于它视为静音
@@ -28,34 +29,51 @@ final class VoiceRecorder: @unchecked Sendable {
     }
 
     /// 每次采集回调的音量（0...1，主线程回调）
-    var onLevel: (@MainActor (Float) -> Void)?
+    public var onLevel: (@MainActor (Float) -> Void)?
+
+    public init() {}
 
     /// 麦克风权限：未决定时弹系统授权框，返回是否已允许
-    static func requestPermission() async -> Bool {
+    public static func requestPermission() async -> Bool {
+        #if os(iOS)
         switch AVAudioApplication.shared.recordPermission {
         case .granted: return true
         case .denied: return false
         default: return await AVAudioApplication.requestRecordPermission()
         }
+        #else
+        return await AVCaptureDevice.requestAccess(for: .audio)
+        #endif
     }
 
     /// 是否已经授权（未决定时为 nil）
-    static var isPermissionGranted: Bool? {
+    public static var isPermissionGranted: Bool? {
+        #if os(iOS)
         switch AVAudioApplication.shared.recordPermission {
         case .granted: true
         case .denied: false
         default: nil
         }
+        #else
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: true
+        case .notDetermined: nil
+        default: false
+        }
+        #endif
     }
 
-    func start() throws {
+    public func start() throws {
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement)
         try session.setActive(true)
+        #endif
         state.withLock { $0 = Capture() }
         try installTap()
         engine.prepare()
         try engine.start()
+        #if os(iOS)
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -65,17 +83,18 @@ final class VoiceRecorder: @unchecked Sendable {
             guard reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .override else { return }
             self?.restartAfterRouteChange()
         }
+        #endif
     }
 
     /// 停止采集并返回 WAV（没有采到数据时为 nil）
-    func stop() -> Data? {
+    public func stop() -> Data? {
         teardown()
         let pcm = state.withLock { $0.pcm }
         return pcm.isEmpty ? nil : WAVAudio.wav(pcm16: pcm)
     }
 
     /// 取消：丢弃已采集的数据
-    func cancel() {
+    public func cancel() {
         teardown()
         state.withLock { $0.pcm = Data() }
     }
@@ -85,7 +104,9 @@ final class VoiceRecorder: @unchecked Sendable {
         routeObserver = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
     }
 
     /// 输入格式变了（换了麦克风）：按新格式重建转换器重新采集，已采到的数据保留

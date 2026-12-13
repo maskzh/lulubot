@@ -22,6 +22,10 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
     var contextMenuPreview: ((UIContextMenuConfiguration) -> UITargetedPreview?)?
     /// 每行的精确尺寸（列表代理只有一个，由滚动控制器转交给列表控制器）
     var itemSize: (IndexPath) -> CGSize = { _ in .zero }
+    /// 越过底部继续上拉的距离（pt，拖动中实时上报，未越过或已松手为 0）
+    var onBottomOverscroll: ((CGFloat) -> Void)?
+    /// 松手时越过底部的距离（pt）
+    var onBottomOverscrollReleased: ((CGFloat) -> Void)?
 
     private weak var collectionView: UICollectionView?
     private let resolveIndexPath: (String) -> IndexPath?
@@ -169,8 +173,28 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        onBottomOverscroll?(scrollView.isDragging ? Self.bottomOverscroll(of: scrollView) : 0)
         guard !isAdjustingBottomInset else { return }
         syncScrollGeometryToEngine()
+    }
+
+    func scrollViewWillEndDragging(
+        _ scrollView: UIScrollView,
+        withVelocity velocity: CGPoint,
+        targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        onBottomOverscrollReleased?(Self.bottomOverscroll(of: scrollView))
+    }
+
+    /// 越过底部继续上拉的距离
+    private static func bottomOverscroll(of scrollView: UIScrollView) -> CGFloat {
+        CGFloat(PullToNewTopic.overscroll(
+            offsetY: scrollView.contentOffset.y,
+            viewportHeight: scrollView.bounds.height,
+            contentHeight: scrollView.contentSize.height,
+            insetTop: scrollView.adjustedContentInset.top,
+            insetBottom: scrollView.adjustedContentInset.bottom
+        ))
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {

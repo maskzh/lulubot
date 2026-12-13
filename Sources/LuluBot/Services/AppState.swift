@@ -20,6 +20,8 @@ final class AppState {
 
     /// 到 lulubot-server 的连接与引擎状态镜像（与 iOS 共用）
     let session: EngineSession
+    /// 输入框语音按钮（点一下开始、再点一下结束录音，与 iOS 共用）
+    let voiceInput = VoiceInputController(levelCount: DS.Layout.voiceWaveBarCount)
     var client: EngineClient { session.client }
     var isRemote: Bool { session.isRemote }
     var remoteConnected: Bool? { session.remoteConnected }

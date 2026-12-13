@@ -4,3 +4,4 @@
 "NSCalendarsFullAccessUsageDescription" = "Lulu Bot 需要访问「日历」，以便 Bot 按你的指令查询与创建日程安排。";
 "NSRemindersFullAccessUsageDescription" = "Lulu Bot 需要访问「提醒事项」，以便 Bot 按你的指令查看、新建与完成待办。";
 "NSScreenCaptureUsageDescription" = "Lulu Bot 需要屏幕录制权限以框选截取屏幕区域交给 Bot。";
+"NSMicrophoneUsageDescription" = "Lulu Bot 需要使用麦克风，把你说的话转成文字填进输入框。";

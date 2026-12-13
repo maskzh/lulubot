@@ -48,6 +48,14 @@ public struct VoiceHold: Equatable, Sendable {
     public var deadline: Date { startedAt.addingTimeInterval(Self.maximumDuration) }
 }
 
+/// 按住说话的手势事件（按钮或输入框的长按手势上报）
+public enum VoiceHoldEvent: Equatable, Sendable {
+    case began
+    /// 手指（鼠标）是否还在按钮或输入框区域内
+    case moved(isInside: Bool)
+    case ended
+}
+
 /// 把识别出的文字接到草稿末尾时用的分隔
 public enum DictationJoiner {
     /// 已有内容与新文字之间的分隔：空草稿或末尾已是空白时不加；两侧都是 ASCII 字母数字（英文单词）时加一个空格；中文等其余情况直接相连
