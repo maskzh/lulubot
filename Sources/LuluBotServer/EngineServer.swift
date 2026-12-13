@@ -375,10 +375,10 @@ public final class EngineServer {
             case .removeIMChannel(let id, let bot): engine.removeIMChannel(id: id, for: bot)
             case .testIMConnection(let config): return .imTest(try await engine.testIMConnection(config))
 
-            case .mcpSession(let botId, let cwds):
-                return .mcpSession(mcpSession(botId: botId, cwds: cwds))
-            case .mcpCall(let botId, let tool, let arguments):
-                return .text(try await callTool(botId: botId, tool: tool, arguments: arguments))
+            case .mcpSession(let botId, let cwds, let sessionKey):
+                return .mcpSession(mcpSession(botId: botId, cwds: cwds, sessionKey: sessionKey))
+            case .mcpCall(let botId, let sessionKey, let tool, let arguments):
+                return .text(try await callTool(botId: botId, sessionKey: sessionKey, tool: tool, arguments: arguments))
             case .hook(let botId, let sessionKey, let payload):
                 engine.handleHook(botId: botId, sessionKey: sessionKey, payload: payload)
             case .statusLine(let botId, let sessionKey, let payload):

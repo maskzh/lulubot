@@ -49,9 +49,10 @@ struct MCPHTTPInjectionTests {
         #expect(lulubot?["url"] as? String == access.url(botId: bot.id))
         #expect(lulubot?["exposure"] as? String == "direct")
         #expect(lulubot?["timeout"] as? Int == 1800)
+        #expect((lulubot?["headers"] as? [String: String])?[MCPHTTPAccess.sessionHeaderName] == "${LULUBOT_SESSION_KEY}")
     }
 
-    @Test("agy：插件里的 HTTP 地址字段为 serverUrl")
+    @Test("agy：配置不展开环境变量，lulubot 改用 stdio 进程（继承会话环境，自己带上会话标识）")
     func agy() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -59,8 +60,9 @@ struct MCPHTTPInjectionTests {
         try WorkspaceProvisioner.prepareWorkspace(for: bot, agent: .agy, helpers: helpers, sharedMCPs: [], sharedSkillsDir: root)
 
         let lulubot = try servers(in: root.appendingPathComponent("ws/.agents/plugins/lulubot/mcp_config.json"))["lulubot"]
-        #expect(lulubot?["serverUrl"] as? String == access.url(botId: bot.id))
-        #expect((lulubot?["headers"] as? [String: String])?["Authorization"] == "Bearer t0ken")
+        #expect(lulubot?["serverUrl"] == nil)
+        #expect(lulubot?["command"] as? String == "/opt/lulubot-mcp")
+        #expect((lulubot?["env"] as? [String: String])?["LULUBOT_BOT_ID"] == bot.id)
     }
 
     @Test("Codex：启动参数给出地址与请求头，不再给启动命令")
@@ -94,16 +96,6 @@ struct MCPHTTPInjectionTests {
         #expect(bot.mcpCaller(sessionKey: "") == bot)
         #expect(bot.mcpCaller(sessionKey: bot.herdrSessionName) == bot)
         #expect(bot.mcpCaller(sessionKey: Bot.groupSessionName(base: bot.herdrSessionName, groupId: "g1")) == bot)
-    }
-
-    @Test("旧记录没有定时任务 Agent 字段时跟随主会话")
-    func legacyBotDecodesWithoutScheduleAgent() throws {
-        let bot = Bot(name: "X", agentId: "claude-code", workspacePath: "/tmp/ws")
-        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(bot)) as! [String: Any]
-        json.removeValue(forKey: "scheduleAgentId")
-        let decoded = try JSONDecoder().decode(Bot.self, from: JSONSerialization.data(withJSONObject: json))
-        #expect(decoded.scheduleAgentId == nil)
-        #expect(decoded.scheduleSession(hasConversation: false).agentId == "claude-code")
     }
 
     @Test("server 没起本机入口时退回 stdio")

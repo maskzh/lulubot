@@ -62,7 +62,7 @@ struct ToolClientTests {
         #expect(await app.waitUntilReady(timeout: .seconds(3)))
         #expect(await tool.waitUntilReady(timeout: .seconds(3)))
 
-        let reply = try await tool.request(.mcpSession(botId: nil, cwds: ["/elsewhere", bot.workspacePath + "/sub"]))
+        let reply = try await tool.request(.mcpSession(botId: nil, cwds: ["/elsewhere", bot.workspacePath + "/sub"], sessionKey: nil))
         guard case .mcpSession(let session?) = reply else {
             Issue.record("未识别出调用方：\(reply)")
             return
@@ -70,7 +70,7 @@ struct ToolClientTests {
         #expect(session.caller.id == bot.id)
         #expect(session.tools.contains(#""name":"reply""#))
 
-        let result = try await tool.request(.mcpCall(botId: bot.id, tool: "reply", arguments: #"{"task_id":"\#(task.id)","text":"已发布"}"#))
+        let result = try await tool.request(.mcpCall(botId: bot.id, sessionKey: nil, tool: "reply", arguments: #"{"task_id":"\#(task.id)","text":"已发布"}"#))
         guard case .text = result else {
             Issue.record("工具没有返回文本：\(result)")
             return
@@ -78,6 +78,19 @@ struct ToolClientTests {
         try await waitUntil { appTasks.contains { $0.id == task.id && $0.status == .completed } }
         #expect(appTasks.contains { $0.id == task.id && $0.status == .completed })
         #expect(toolEvents == 0)
+
+        // 定时任务后台会话（stdio 进程带上自己的会话标识）：只开放核心通信，其他工具被拦下
+        let sched = Bot.scheduleSessionName(base: bot.herdrSessionName)
+        let schedReply = try await tool.request(.mcpSession(botId: bot.id, cwds: [], sessionKey: sched))
+        guard case .mcpSession(let schedSession?) = schedReply else {
+            Issue.record("未识别出后台会话调用方：\(schedReply)")
+            return
+        }
+        #expect(schedSession.tools.contains(#""name":"reply""#))
+        #expect(!schedSession.tools.contains(#""name":"render""#))
+        await #expect(throws: (any Error).self) {
+            try await tool.request(.mcpCall(botId: bot.id, sessionKey: sched, tool: "render", arguments: "{}"))
+        }
     }
 
     @Test("Mac 系统能力转给在线的 App 执行；没有 App 在线时立即报错")
@@ -89,7 +102,7 @@ struct ToolClientTests {
         #expect(await tool.waitUntilReady(timeout: .seconds(3)))
 
         await #expect(throws: EngineClient.ClientError.self) {
-            try await tool.request(.mcpCall(botId: bot.id, tool: "clipboard_read", arguments: "{}"))
+            try await tool.request(.mcpCall(botId: bot.id, sessionKey: nil, tool: "clipboard_read", arguments: "{}"))
         }
 
         let app = EngineClient(socketURL: server.socketURL, serverURL: nil, kind: .app)
@@ -101,7 +114,7 @@ struct ToolClientTests {
         app.start()
         #expect(await app.waitUntilReady(timeout: .seconds(3)))
 
-        let result = try await tool.request(.mcpCall(botId: bot.id, tool: "clipboard_read", arguments: "{}"))
+        let result = try await tool.request(.mcpCall(botId: bot.id, sessionKey: nil, tool: "clipboard_read", arguments: "{}"))
         guard case .text(let text) = result else {
             Issue.record("工具没有返回文本：\(result)")
             return
@@ -244,7 +257,7 @@ struct ToolClientTests {
         #expect(snapshotBots.contains { $0.id == bot.id })
 
         await #expect(throws: EngineClient.ClientError.self) {
-            try await tool.request(.mcpCall(botId: bot.id, tool: "clipboard_read", arguments: "{}"))
+            try await tool.request(.mcpCall(botId: bot.id, sessionKey: nil, tool: "clipboard_read", arguments: "{}"))
         }
         #expect(invoked == 0)
     }
@@ -342,7 +355,7 @@ struct ToolClientTests {
         #expect(await app.waitUntilReady(timeout: .seconds(3)))
 
         let arguments = #"{"mode":"blocking","title":"发布确认","components":[{"id":"root","component":"Text","text":"确认发布？"}]}"#
-        let call = Task { try await tool.request(.mcpCall(botId: bot.id, tool: "render", arguments: arguments)) }
+        let call = Task { try await tool.request(.mcpCall(botId: bot.id, sessionKey: nil, tool: "render", arguments: arguments)) }
         try await waitUntil { surfaces.contains { $0.status == .active } }
         let surface = try #require(surfaces.first { $0.status == .active })
 

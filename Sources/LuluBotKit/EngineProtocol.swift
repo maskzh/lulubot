@@ -100,10 +100,11 @@ public enum EngineRequest: Codable, Sendable {
     case removeIMChannel(id: String, bot: Bot)
     case testIMConnection(IMChannelConfig)
 
-    /// lulubot-mcp 启动时识别调用方：优先按 botId，否则按父进程链上的工作目录匹配 Bot 工作区
-    case mcpSession(botId: String?, cwds: [String])
+    /// lulubot-mcp 启动时识别调用方：优先按 botId，否则按父进程链上的工作目录匹配 Bot 工作区；
+    /// sessionKey 为所在会话的终端名，定时任务后台会话只开放核心通信工具
+    case mcpSession(botId: String?, cwds: [String], sessionKey: String?)
     /// 以该 Bot 的身份执行一个 MCP 工具（arguments 为 JSON 对象文本），应答 `.text`
-    case mcpCall(botId: String, tool: String, arguments: String)
+    case mcpCall(botId: String, sessionKey: String?, tool: String, arguments: String)
     /// Agent 生命周期钩子上报（payload 为钩子 stdin 原文，sessionKey 为该终端的会话键）
     case hook(botId: String, sessionKey: String?, payload: Data)
     /// Claude Code statusLine 用量上报（payload 为 statusLine stdin JSON 原文）

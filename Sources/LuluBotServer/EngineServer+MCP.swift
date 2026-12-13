@@ -5,7 +5,7 @@ import LuluBotKit
 /// lulubot MCP：调用方识别、工具清单（含记忆工具）、本机 HTTP 入口与工具执行
 extension EngineServer {
     /// 识别调用方 Bot 并给出工具清单与说明
-    func mcpSession(botId: String?, cwds: [String], sessionKey: String? = nil) -> MCPSession? {
+    func mcpSession(botId: String?, cwds: [String], sessionKey: String?) -> MCPSession? {
         guard let caller = engine.resolveCaller(botId: botId, cwds: cwds)?.mcpCaller(sessionKey: sessionKey) else { return nil }
         let toolbox = MCPToolbox(
             caller: caller,
@@ -33,7 +33,7 @@ extension EngineServer {
     }
 
     /// - sessionKey：请求头带来的会话标识，定时任务后台会话只开放核心通信工具
-    func respondMCP(botId: String, sessionKey: String? = nil, body: Data) async -> Data? {
+    func respondMCP(botId: String, sessionKey: String?, body: Data) async -> Data? {
         guard let session = mcpSession(botId: botId, cwds: [], sessionKey: sessionKey) else { return nil }
         let mcp = MCPProtocol(name: "lulubot", instructions: session.instructions, toolsJSON: session.tools) { [weak self] name, arguments in
             guard let self else { throw ToolError("lulubot-server 正在退出") }
@@ -42,7 +42,7 @@ extension EngineServer {
         return await mcp.respond(to: body)
     }
 
-    func callTool(botId: String, sessionKey: String? = nil, tool: String, arguments: String) async throws -> String {
+    func callTool(botId: String, sessionKey: String?, tool: String, arguments: String) async throws -> String {
         guard let caller = engine.bots.first(where: { $0.id == botId })?.mcpCaller(sessionKey: sessionKey) else {
             throw ToolError("找不到 Bot：\(botId)")
         }

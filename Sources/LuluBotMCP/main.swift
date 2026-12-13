@@ -29,7 +29,11 @@ func loadSession() async -> MCPSession? {
         FileHandle.standardError.write(Data("无法连接 lulubot-server，请确认 LuluBot 已打开\n".utf8))
         return nil
     }
-    let reply = try? await client.request(.mcpSession(botId: environment["LULUBOT_BOT_ID"], cwds: BotIdentity.ancestorDirectories()))
+    let reply = try? await client.request(.mcpSession(
+        botId: environment["LULUBOT_BOT_ID"],
+        cwds: BotIdentity.ancestorDirectories(),
+        sessionKey: environment[Bot.sessionKeyEnvName]
+    ))
     guard case .mcpSession(let session) = reply else { return nil }
     return session
 }
@@ -62,7 +66,12 @@ default:
         exit(0)
     }
     await MCPServer(name: "lulubot", instructions: session.instructions, tools: session.tools) { name, argumentsJSON in
-        let reply = try await client.request(.mcpCall(botId: session.caller.id, tool: name, arguments: argumentsJSON))
+        let reply = try await client.request(.mcpCall(
+            botId: session.caller.id,
+            sessionKey: environment[Bot.sessionKeyEnvName],
+            tool: name,
+            arguments: argumentsJSON
+        ))
         guard case .text(let text) = reply else { return "" }
         return text
     }.run()

@@ -358,8 +358,10 @@ public struct LuluBotHelpers: Sendable, Equatable {
     /// agy 插件目录名（agy 只读取全局或插件 MCP）
     static let agyPluginName = "lulubot"
 
-    /// Claude Code 配置里的会话标识：启动时按环境变量展开（未设置时为空，视为主会话）
+    /// Claude Code 配置里的会话标识：启动时按环境变量展开（手动在工作区启动时没有该变量，展开为空即主会话）
     static let claudeSessionHeaderValue = "${\(Bot.sessionKeyEnvName):-}"
+    /// Pi 配置里的会话标识：启动时按环境变量展开
+    static let piSessionHeaderValue = "${\(Bot.sessionKeyEnvName)}"
 
     /// 注入给 Agent 的 MCP 服务：lulubot（协作、回传与记忆）
     /// - sessionKey：HTTP 接入时随请求带上的会话标识，nil 时不带
@@ -368,16 +370,24 @@ public struct LuluBotHelpers: Sendable, Equatable {
         sessionKey: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> [String: MCPServerSpec] {
-        var env = botId.map { ["LULUBOT_BOT_ID": $0] } ?? [:]
-        // 自定义数据目录时一并传给 MCP，否则它会去默认目录找 Bot
-        if let home = environment[BotStore.homeEnvName], !home.isEmpty { env[BotStore.homeEnvName] = home }
-        var servers = ["lulubot": MCPServerSpec(command: mcpPath, args: ["serve"], env: env)]
+        var servers = stdioMCPServers(botId: botId, environment: environment)
         if let mcpHTTP, let botId {
             var headers = ["Authorization": mcpHTTP.authorization]
             headers[MCPHTTPAccess.sessionHeaderName] = sessionKey
             servers["lulubot"] = MCPServerSpec(url: mcpHTTP.url(botId: botId), headers: headers)
         }
         return servers
+    }
+
+    /// 以 stdio 进程注入的 lulubot：进程继承 Agent 的环境变量，自己带上会话标识（配置里不能引用环境变量的 Agent 用它）
+    public func stdioMCPServers(
+        botId: String?,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: MCPServerSpec] {
+        var env = botId.map { ["LULUBOT_BOT_ID": $0] } ?? [:]
+        // 自定义数据目录时一并传给 MCP，否则它会去默认目录找 Bot
+        if let home = environment[BotStore.homeEnvName], !home.isEmpty { env[BotStore.homeEnvName] = home }
+        return ["lulubot": MCPServerSpec(command: mcpPath, args: ["serve"], env: env)]
     }
 }
 

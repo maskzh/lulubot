@@ -70,9 +70,12 @@ public enum WorkspaceProvisioner {
             // MCP 通过启动参数传入，见 ExternalAgent.launchCommand；钩子与 Claude Code 同构，写在工作区（启动时打开 codex_hooks）
             try mergeProgressHooks(into: workspace.appendingPathComponent(".codex/hooks.json"), workspace: workspace, recallsMemory: recallsMemory, fileManager: fileManager)
         case .agy:
-            // 工作区插件：只在该 Bot 的工作目录生效，不改 agy 自己的配置目录
+            // 工作区插件：只在该 Bot 的工作目录生效，不改 agy 自己的配置目录；
+            // agy 的配置不展开环境变量，lulubot 改用 stdio 进程，由它带上所在会话的标识
+            var agyServers = servers
+            agyServers.merge(helpers.stdioMCPServers(botId: bot.id)) { _, own in own }
             try installAgyPlugin(
-                servers: servers,
+                servers: agyServers,
                 workspace: workspace,
                 recallsMemory: recallsMemory,
                 pluginsDir: workspace.appendingPathComponent(".agents/plugins"),
@@ -82,8 +85,10 @@ public enum WorkspaceProvisioner {
             // 鹿鹿的工具直接暴露给模型（默认的 codemode 要写脚本才能调用），并放宽超时以等 render 作答
             let ownNames = Set(helpers.mcpServers(botId: bot.id).keys)
             let timeoutSeconds = Int(BotCollaboration.renderCardTimeout.components.seconds)
+            var piServers = servers
+            piServers.merge(helpers.mcpServers(botId: bot.id, sessionKey: LuluBotHelpers.piSessionHeaderValue)) { _, own in own }
             try mergeMCPServers(
-                servers,
+                piServers,
                 managedNames: ownNames.union(sharedMCPs.map(\.name)).union(LuluBotHelpers.retiredMCPServerNames),
                 into: workspace.appendingPathComponent(".pi/mcp.json"),
                 fileManager: fileManager
