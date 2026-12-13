@@ -393,6 +393,19 @@ struct BotScheduleTests {
         #expect(BotSchedule.formatTriggerMessage(for: schedule, includePrompt: false) == "<lulubot schedule=\"sched-poll-0001\" name=\"轮询\">\n按本会话此前收到的指令执行。\n</lulubot>")
     }
 
+    @Test("定时任务会话终端名符合 herdr 规范：真实长度的任务 id 也不超过 32 个字符，且不同任务互不相同")
+    func scheduleSessionNameFitsHerdrLimit() throws {
+        let pattern = try Regex("^[a-z0-9][a-z0-9_.-]{0,31}$")
+        let ids = ["sched-longxiajiqungaoj-643c", "sched-feishu-sdk-sheng-2f18", BotSchedule.makeId(name: "一个非常非常长的定时任务名字用来测试截断")]
+        let names = ids.map { Bot.scheduleSessionName(base: "bot-950c7b", scheduleId: $0) }
+        for name in names {
+            #expect(name.count <= 32)
+            #expect(name.wholeMatch(of: pattern) != nil)
+            #expect(Bot.isScheduleSessionName(name, base: "bot-950c7b"))
+        }
+        #expect(Set(names).count == names.count)
+    }
+
     @Test("定时任务独立后台会话派生、路由与防主会话误恢复")
     func isolatedScheduleSessionDerivationAndRouting() throws {
         let root = try makeTempDir()
@@ -413,7 +426,7 @@ struct BotScheduleTests {
         #expect(schedSession.id == bot.id)
         #expect(schedSession.workspacePath == bot.workspacePath)
         #expect(schedSession.memoryNamespace == bot.memoryNamespace)
-        #expect(schedSession.herdrSessionName == "bot-lulu-sched-early-0001")
+        #expect(schedSession.herdrSessionName == Bot.scheduleSessionName(base: "bot-lulu", scheduleId: cronSchedule.id))
         #expect(Bot.isScheduleSessionName(schedSession.herdrSessionName, base: bot.herdrSessionName))
         #expect(!Bot.isScheduleSessionName(bot.herdrSessionName, base: bot.herdrSessionName))
         #expect(UUID(uuidString: schedSession.effectiveSessionId) != nil)
@@ -429,10 +442,10 @@ struct BotScheduleTests {
         #expect(mainTarget.herdrSessionName == "bot-lulu")
 
         let isolatedBeforeRecord = dispatcher.targetSession(for: cronSchedule, of: bot)
-        #expect(isolatedBeforeRecord.herdrSessionName == "bot-lulu-sched-early-0001")
+        #expect(isolatedBeforeRecord.herdrSessionName == schedSession.herdrSessionName)
         #expect(!isolatedBeforeRecord.hasConversation)
 
-        try store.recordAgentSession(terminal: "bot-lulu-sched-early-0001", conversationId: "sched-conv-1")
+        try store.recordAgentSession(terminal: schedSession.herdrSessionName, conversationId: "sched-conv-1")
         let isolatedAfterRecord = dispatcher.targetSession(for: cronSchedule, of: bot)
         #expect(isolatedAfterRecord.hasConversation)
         #expect(!dispatcher.targetSession(for: otherSchedule, of: bot).hasConversation)
