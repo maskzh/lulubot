@@ -207,6 +207,21 @@
 
 ## 5. 构建、测试、签名与验收命令
 
+**worktree 复用依赖**：新建 worktree 的 `.build` 为空，`swift build` / `swift test` 会重新克隆全部依赖，其中最慢的是 `swift-json-schema` 的子模块 `JSONTestSuite`（约 85M，从 GitHub 拉取，国内网络常常十几分钟甚至卡住；表现为 `swift-test` 长时间 0% CPU、没有编译子进程、`.build` 里只有依赖 checkout 而没有编译产物）。`Package.resolved` 与主仓库一致时先复用主仓库依赖：
+
+- 复制依赖再构建：`cp -a <主仓库>/.build/checkouts .build/`（含隐藏文件，不要用软链）；版本不一致或有依赖变更时照常让 SwiftPM 自行解析。
+- SwiftPM 仍要更新子模块时，把子模块的 Git URL 临时指向主仓库里已完整的副本（只对本次命令生效，不改全局配置）；缺少 `protocol.file.allow=always` 会报 `transport 'file' not allowed`：
+  ```bash
+  GIT_CONFIG_COUNT=3 \
+  GIT_CONFIG_KEY_0="url.file://<主仓库>/.build/checkouts/swift-json-schema/.git/modules/Tests/OrderedJSONTests/JSONTestSuite.insteadOf" \
+  GIT_CONFIG_VALUE_0="https://github.com/nst/JSONTestSuite" \
+  GIT_CONFIG_KEY_1="url.file://<主仓库>/.build/checkouts/swift-json-schema/.git/modules/Tests/JSONValidationTests/JSON-Schema-Test-Suite.insteadOf" \
+  GIT_CONFIG_VALUE_1="https://github.com/json-schema-org/JSON-Schema-Test-Suite.git" \
+  GIT_CONFIG_KEY_2="protocol.file.allow" \
+  GIT_CONFIG_VALUE_2="always" \
+  swift test
+  ```
+
 ```bash
 # 1. 运行单元测试（全部通过且零 Swift 6 告警）
 swift test
