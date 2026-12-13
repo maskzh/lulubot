@@ -46,9 +46,15 @@ public struct BotDispatcher: Sendable {
 
     /// 投递插话：沿用原任务 task_id，并把基线 turn 推进到这条补充送达时；要求立即发送时再按 Agent 补键
     public func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) async throws {
-        try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task, origin: origin(of: task)), forTask: task.id, to: session(of: bot, groupId: task.groupId))
         // 立即发送只支持单聊；群会话各成员的投递节奏不同，第一版不补键
-        guard followUp.sendNow, task.groupId == nil, let agent = store.agent(for: bot) else { return }
+        let wantsSendNow = followUp.sendNow && task.groupId == nil
+        // send 回执没有状态时用投递前查询兜底：发送后终端必然已进入 working，再查就晚了
+        let preSendState = wantsSendNow ? await runtime.queryStatus(for: bot).state : nil
+        let receipt = try await send(WorkspaceProvisioner.formatFollowUpMessage(followUp, of: task, origin: origin(of: task)), forTask: task.id, to: session(of: bot, groupId: task.groupId))
+        guard wantsSendNow, let agent = store.agent(for: bot) else { return }
+        // 投递时终端已空闲：消息会直接作为新一轮提交，补键只会把这一轮打断 / 吞掉
+        let wasWorking = receipt?.status.map { $0 == BotRuntimeState.working.rawValue } ?? (preSendState == .working)
+        guard wasWorking else { return }
         await runtime.sendNow(to: bot, integration: agent.integration)
     }
 
@@ -97,10 +103,11 @@ public struct BotDispatcher: Sendable {
         return bot.groupSession(groupId: groupId, hasConversation: store.loadAgentSessions()[name] != nil)
     }
 
-    private func send(_ message: String, forTask taskId: String, to bot: Bot) async throws {
-        let sentTurn = try await dispatchMessage(message, to: bot)
+    @discardableResult
+    private func send(_ message: String, forTask taskId: String, to bot: Bot) async throws -> HerdrSendReceipt? {
+        let receipt = try await dispatchMessage(message, to: bot)
         let baseline: Int
-        if let sentTurn {
+        if let sentTurn = receipt?.turn {
             baseline = sentTurn
         } else {
             baseline = await runtime.queryStatus(for: bot).turn ?? 0
@@ -110,10 +117,11 @@ public struct BotDispatcher: Sendable {
             $0.awaitTurnAfter = baseline
         }
         try markConversationStartedIfNeeded(for: bot)
+        return receipt
     }
 
-    /// 按需拉起会话并投递一条消息，返回送入时的 turn；终端在查状态之后才真正退出时，重新拉起会话后再投递一次
-    private func dispatchMessage(_ message: String, to bot: Bot) async throws -> Int? {
+    /// 按需拉起会话并投递一条消息，返回送入时的回执；终端在查状态之后才真正退出时，重新拉起会话后再投递一次
+    private func dispatchMessage(_ message: String, to bot: Bot) async throws -> HerdrSendReceipt? {
         do {
             return try await dispatchOnce(message, to: bot)
         } catch where HerdrCoreRuntime.isFinishedError(error) {
@@ -122,15 +130,17 @@ public struct BotDispatcher: Sendable {
         }
     }
 
-    private func dispatchOnce(_ message: String, to bot: Bot) async throws -> Int? {
+    private func dispatchOnce(_ message: String, to bot: Bot) async throws -> HerdrSendReceipt? {
         let didStart = try await ensureAgentSession(for: bot)
         if didStart {
-            return try await runtime.dispatchInitialTask(
+            // 刚启动的终端必然不在 working；首条任务也不走立即发送
+            let turn = try await runtime.dispatchInitialTask(
                 name: bot.herdrSessionName,
                 message: message,
                 cwd: bot.workspacePath,
                 displayName: bot.name
             )
+            return HerdrSendReceipt(turn: turn, status: nil)
         }
         return try await runtime.dispatch(to: bot, message: message)
     }

@@ -31,6 +31,17 @@ public enum RuntimeExecutionError: Error, LocalizedError {
     }
 }
 
+/// herdr-core `send` 回执：消息送进去那一刻的 turn 与终端状态（忙时为 "working"，空闲时为 "idle"；旧版可能没有状态）
+public struct HerdrSendReceipt: Equatable, Sendable {
+    public let turn: Int?
+    public let status: String?
+
+    public init(turn: Int?, status: String?) {
+        self.turn = turn
+        self.status = status
+    }
+}
+
 /// herdr-core 中由 Bot 启动的编码子 Agent 终端快照
 public struct SubagentTerminalInfo: Codable, Equatable, Sendable, Identifiable {
     public var id: String { name }
@@ -171,13 +182,13 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         return true
     }
 
-    /// 投递一条消息，返回消息送进去时的 turn（herdr 未给出时为 nil）
+    /// 投递一条消息，回执带消息送进去时的 turn 与终端状态（herdr 未给出时为 nil）
     @discardableResult
-    public func dispatch(to bot: Bot, message: String) async throws -> Int? {
+    public func dispatch(to bot: Bot, message: String) async throws -> HerdrSendReceipt {
         do {
             let output = try await runHCWhenSettled(["send", bot.herdrSessionName, message], cwd: bot.workspacePath)
             let record = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any]
-            return record?["turn"] as? Int
+            return HerdrSendReceipt(turn: record?["turn"] as? Int, status: record?["status"] as? String)
         } catch {
             // 正在等待用户处理（提问 / 授权 / 登录），交给界面上的处理卡片
             throw Self.isBlockedError(error) ? RuntimeExecutionError.sessionBlocked(bot.name) : error

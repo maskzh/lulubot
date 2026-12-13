@@ -57,7 +57,10 @@ struct AgentIntegrationTests {
             fi
             # 与真实 herdr 一致：返回消息送进去时的 turn（由 turn 文件模拟），并记录最近一次投递供 read 回显
             if [ "$2" != "--force" ]; then printf '%s\\n' "$3" > '\(dir.path)/last_sent'; fi
-            printf '{"sent":true,"turn":%s}\\n' "$(cat '\(dir.path)/turn' 2>/dev/null || echo 0)" ;;
+            # 模拟 herdr send 回执里的发送时刻状态（有 send-status 文件时带上，如 working / idle）
+            status=''
+            if [ -f '\(dir.path)/send-status' ]; then status=',"status":"'$(cat '\(dir.path)/send-status')'"'; fi
+            printf '{"sent":true,"turn":%s%s}\\n' "$(cat '\(dir.path)/turn' 2>/dev/null || echo 0)" "$status" ;;
           read)
             cat '\(dir.path)/last_sent' 2>/dev/null || true ;;
         esac
@@ -1193,6 +1196,8 @@ struct AgentIntegrationTests {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let (hc, log) = try makeFakeHC(in: root)
+        // send 回执带「发送时刻 working」：此时补键才是对的
+        try "working".write(to: root.appendingPathComponent("send-status"), atomically: true, encoding: .utf8)
         let store = BotStore(rootURL: root.appendingPathComponent("home"))
         try store.bootstrap()
         let agents = [
@@ -1242,6 +1247,47 @@ struct AgentIntegrationTests {
         let normal = try await startTask(agentId: "cc")
         try await sendFollowUp(normal, sendNow: false)
         #expect(!logLines(log).contains { $0.contains("|keys \(normal.herdrSessionName)") })
+    }
+
+    @Test("立即发送：投递时终端已空闲不补键（消息已是新一轮，补键会把这一轮吞掉）")
+    func followUpSendNowSkipsKeysWhenTerminalIdle() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        try store.saveAgents(store.loadAgents() + [ExternalAgent(id: "cx", name: "Codex", command: ["/usr/bin/true"], integration: .codex)])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "cx", summary: nil, agentId: "cx", instructions: nil)
+        let task = try store.writeTask(for: bot, prompt: "写个脚本")
+        _ = try store.updateTask(id: task.id) { $0.status = .running }
+        try await dispatcher.deliver(task: task, to: bot)
+
+        // 终端空闲（没有 working / send-status）：消息会直接提交为新一轮，不能再补 esc
+        let (updated, followUp) = try #require(try store.appendFollowUp(toTask: task.id, for: bot, prompt: "马上改", sendNow: true))
+        try await dispatcher.deliverFollowUp(followUp, of: updated, to: bot)
+        #expect(!logLines(log).contains { $0.contains("|keys \(bot.herdrSessionName)") })
+    }
+
+    @Test("立即发送：send 回执没有状态时用投递前查询的状态决定是否补键")
+    func followUpSendNowFallsBackToPreSendStatus() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (hc, log) = try makeFakeHC(in: root)
+        let store = BotStore(rootURL: root.appendingPathComponent("home"))
+        try store.bootstrap()
+        try store.saveAgents(store.loadAgents() + [ExternalAgent(id: "cx", name: "Codex", command: ["/usr/bin/true"], integration: .codex)])
+        let dispatcher = BotDispatcher(store: store, runtime: HerdrCoreRuntime(bundledHCPath: hc.path, hcCandidatePaths: []), helpers: helpers)
+        let bot = try dispatcher.createBot(name: "cx", summary: nil, agentId: "cx", instructions: nil)
+        let task = try store.writeTask(for: bot, prompt: "写个脚本")
+        _ = try store.updateTask(id: task.id) { $0.status = .running }
+        try await dispatcher.deliver(task: task, to: bot)
+
+        // 只有 get 显示 working（send 回执不带 status）：回退到投递前查询
+        try Data().write(to: root.appendingPathComponent("working"))
+        let (updated, followUp) = try #require(try store.appendFollowUp(toTask: task.id, for: bot, prompt: "马上改", sendNow: true))
+        try await dispatcher.deliverFollowUp(followUp, of: updated, to: bot)
+        #expect(logLines(log).contains { $0.contains("|keys \(bot.herdrSessionName) esc") })
     }
 
     @Test("任务记录容错：旧版进程写入的缺字段记录照常读取；单条损坏只跳过该条，不清空整个历史")
