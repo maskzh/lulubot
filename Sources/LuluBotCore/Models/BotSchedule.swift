@@ -286,8 +286,9 @@ public struct SchedulePromptTracker: Sendable, Equatable {
         statesByBucket[BucketKey(botId: botId, sessionMode: sessionMode)]?.generation ?? 0
     }
 
-    /// 判定本次触发是否需要下发完整 prompt
+    /// 判定本次触发是否需要下发完整 prompt；独立后台会话长期复用、上下文会被压缩且无法查 schedule_list，始终全量下发
     public func shouldSendFullPrompt(for schedule: BotSchedule, bot: Bot) -> Bool {
+        if schedule.sessionMode == .isolated { return true }
         let bucket = BucketKey(botId: bot.id, sessionMode: schedule.sessionMode)
         let key = Self.sessionKey(for: bot, mode: schedule.sessionMode)
         guard let state = statesByBucket[bucket], state.sessionKey == key else {
