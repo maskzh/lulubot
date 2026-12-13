@@ -178,8 +178,10 @@ public enum MenuBarMenuBuilder {
                 item.target = target
                 item.tag = index
                 item.image = conversationAvatar(for: conversation)
-                item.subtitle = conversation.activity
-                if conversation.unreadCount > 0 {
+                // 工作状态优先占用徽标位，不在工作时显示未读数
+                if let activity = conversation.activity {
+                    item.badge = NSMenuItemBadge(string: activity)
+                } else if conversation.unreadCount > 0 {
                     item.badge = NSMenuItemBadge(count: conversation.unreadCount)
                 }
                 item.apply(hotKey: conversation.hotKey)
