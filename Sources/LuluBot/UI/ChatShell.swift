@@ -9,7 +9,7 @@ import SwiftUI
 /// - 窗口内容是 `NSSplitViewController`：侧栏项托管头像栏，对话区是共享 `NSScrollView`（切换会话时换表格）。
 /// - 对话区上下各挂一个 1pt 高的占位附属视图，系统据此生成滚动边缘虚化；虚化范围跟随内容内边距（顶栏、输入框高度）；
 ///   嵌在 SwiftUI 里的滚动视图拿不到这个效果，所以外壳必须是 AppKit。
-/// - 顶栏盖在标题栏一行，是对话区上方一块尺寸刚好的 SwiftUI 视图；往外弹的菜单走 `anchoredPanel` 子窗口。
+/// - 顶栏盖在标题栏一行，是对话区上方一块尺寸刚好的 SwiftUI 视图；往外弹的浮层走 `anchoredPanel` 子窗口（菜单用原生 `NSMenu`）。
 enum ChatShell {
     /// 主窗口：侧栏 + 当前选中的会话
     @MainActor

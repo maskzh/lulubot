@@ -105,7 +105,7 @@ struct ReplyProcessMenuTests {
         // 同一条回复的所有行共享同一个 quoteGroupId，菜单拿到同一份数据
         let replyRows = model.displayRows.filter { $0.quoteGroupId == "r-t1" }
         #expect(!replyRows.isEmpty)
-        #expect(replyRows.allSatisfy { $0.contextMenuReplyId == "r-t1" })
+        #expect(replyRows.allSatisfy { $0.replyMenuId == "r-t1" })
 
         let post = try #require(model.replyMenuSources["p-t2-0"])
         #expect(post.text == "补发的过程说明")
@@ -125,7 +125,7 @@ struct ReplyProcessMenuTests {
         #expect(source.process == nil)
         // 群聊气泡不参与列表长按菜单，避免抢走成员发言原本的交互
         let row = try #require(model.displayRows.first { $0.kind.replyId == "r-m1" })
-        #expect(row.contextMenuReplyId == nil)
+        #expect(row.replyMenuId == nil)
     }
 
     @Test("只有过程没有正文的回复：菜单只显示查看过程")

@@ -4,9 +4,8 @@ import Foundation
 
 /// 统一负责桌面上下文输入与终端接管：
 /// 1. 选区采集（AX + 无感 ⌘C 回退）
-/// 2. 交互式框选截图
-/// 3. 剪贴板与拖放文件解析
-/// 4. 打开系统终端接管 herdr 会话
+/// 2. 剪贴板与拖放文件解析
+/// 3. 打开系统终端接管 herdr 会话
 @MainActor
 final class ContextCaptureService {
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff"]
@@ -75,24 +74,7 @@ final class ContextCaptureService {
         )
     }
 
-    // MARK: - 2. 框选截图（图片直接交给 Agent）
-
-    func captureInteractiveRegion() async -> String? {
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lulubot-region-\(UUID().uuidString.prefix(8)).png")
-        do {
-            try await ProcessRunner.runAsync(
-                executable: "/usr/sbin/screencapture",
-                arguments: ["-i", "-x", tempURL.path],
-                timeout: 120
-            )
-        } catch {
-            return nil
-        }
-        return FileManager.default.fileExists(atPath: tempURL.path) ? tempURL.path : nil
-    }
-
-    // MARK: - 3. 剪贴板与拖放文件解析
+    // MARK: - 2. 剪贴板与拖放文件解析
 
     enum ClipboardReadResult {
         case items([AttachmentItem])
@@ -160,7 +142,7 @@ final class ContextCaptureService {
         }
     }
 
-    // MARK: - 4. 打开终端接管会话
+    // MARK: - 3. 打开终端接管会话
 
     private static func escapeAppleScriptString(_ text: String) -> String {
         text

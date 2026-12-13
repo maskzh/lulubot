@@ -144,3 +144,15 @@ public struct InlinePillActionHandler {
         }
     }
 }
+
+extension InlinePillActions {
+    /// 把胶囊菜单项转成共享菜单模型：Mac 与 iOS 用同一份定义构建原生菜单
+    @MainActor
+    func menuModel(perform: @escaping @MainActor (MenuItem) -> Void) -> MenuModel {
+        MenuModel(elements: menuItems.map { item in
+            .action(title: item.title, icon: .systemImage(item.systemImage)) {
+                perform(item)
+            }
+        })
+    }
+}

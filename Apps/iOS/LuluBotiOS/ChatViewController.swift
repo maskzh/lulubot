@@ -457,20 +457,14 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         let status = ServerConnectionStatus(session: session)
         if navigationItem.rightBarButtonItem != nil, let last = lastMenuState, last.showsRex == showsRex, last.status == status { return }
         lastMenuState = (showsRex, status)
-        var actions: [UIAction] = []
+        var elements: [MenuElement] = []
         if showsRex {
-            actions.append(UIAction(
-                title: L("用 Rex 打开", "Open in Rex"),
-                image: UIImage(systemName: SessionTerminalEntry.symbolName)
-            ) { [weak self] _ in
+            elements.append(.action(title: L("用 Rex 打开", "Open in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
                 guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
                 self.session.openInRex(current)
             })
         }
-        actions.append(UIAction(
-            title: L("开启新话题", "New Topic"),
-            image: UIImage(systemName: "plus.bubble")
-        ) { [weak self] _ in
+        elements.append(.action(title: L("开启新话题", "New Topic"), icon: .systemImage("plus.bubble")) { [weak self] in
             guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
             self.session.perform(.resetBotContext(current))
         })
@@ -478,7 +472,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         let item = UIBarButtonItem(
             image: UIImage(systemName: status.isFailing ? ServerConnectionStatus.warningSymbol : "ellipsis"),
             // 连接中或异常时用菜单标题给出状态说明
-            menu: UIMenu(title: status == .connected ? "" : status.title, children: actions)
+            menu: NativeMenuBuilder.uiMenu(MenuModel(title: status == .connected ? "" : status.title, elements: elements))
         )
         if status == .connecting {
             item.addSymbolEffect(.pulse)

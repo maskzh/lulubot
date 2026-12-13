@@ -240,10 +240,10 @@ private struct ComposerAddMenu: UIViewRepresentable {
         button.setImage(UIImage(systemName: "plus", withConfiguration: symbol), for: .normal)
         button.tintColor = .label
         button.showsMenuAsPrimaryAction = true
-        button.menu = UIMenu(children: [
-            UIAction(title: L("照片", "Photos"), image: UIImage(systemName: "photo.on.rectangle")) { [onPickPhotos] _ in onPickPhotos() },
-            UIAction(title: L("文件", "Files"), image: UIImage(systemName: "folder")) { [onPickFiles] _ in onPickFiles() }
-        ])
+        button.menu = NativeMenuBuilder.uiMenu(MenuModel(elements: [
+            .action(title: L("照片", "Photos"), icon: .systemImage("photo.on.rectangle")) { [onPickPhotos] in onPickPhotos() },
+            .action(title: L("文件", "Files"), icon: .systemImage("folder")) { [onPickFiles] in onPickFiles() }
+        ]))
         button.accessibilityLabel = L("添加内容", "Add Content")
         return button
     }

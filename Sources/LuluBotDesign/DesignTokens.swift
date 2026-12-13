@@ -328,14 +328,29 @@ public enum DS {
 
     /// 所有浮动菜单（`+`、`@`、`⌘K`、侧栏新建 Bot）共享的同心几何规范
     public enum Popover {
-        public static let cornerRadius: CGFloat = Radius.popover
-        /// 外圆角减去内边距，保证双端数学严格同心（Mac 16 - 6 = 10pt，iOS 20 - 7 = 13pt）
+        /// 浮层外框圆角：对齐各端原生菜单（iOS 27 UIMenu 实测约 34pt，macOS 27 NSMenu 实测约 12pt）
+        #if os(iOS)
+        public static let cornerRadius: CGFloat = 34
+        #else
+        public static let cornerRadius: CGFloat = 12
+        #endif
+        /// 外圆角减去内边距，保证双端数学严格同心（Mac 12 - 6 = 6pt，iOS 34 - 7 = 27pt）
         public static let containerPadding: CGFloat = Spacing.sm
         public static let rowCornerRadius: CGFloat = cornerRadius - containerPadding
         public static let rowHorizontalPadding: CGFloat = Spacing.md
         public static let rowVerticalPadding: CGFloat = Spacing.sm
         public static let iconSize: CGFloat = pt(28)
         public static let iconTextSpacing: CGFloat = Spacing.lg
+        /// 菜单外框与触发按钮之间的间距（双端所有菜单统一）
+        public static let anchorSpacing: CGFloat = Spacing.md
+        /// Mac 浮层仿系统菜单的柔和阴影：不透明度
+        public static let shadowOpacity: Double = 0.16
+        /// Mac 浮层阴影模糊半径
+        public static let shadowRadius: CGFloat = 18
+        /// Mac 浮层阴影向下偏移
+        public static let shadowOffsetY: CGFloat = 8
+        /// Mac 浮层窗口四周给阴影留的透明余量（需大于模糊半径 + 偏移）
+        public static let shadowMargin: CGFloat = 40
     }
 
     /// 标准控件尺寸规范

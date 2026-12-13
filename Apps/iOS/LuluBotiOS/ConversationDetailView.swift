@@ -54,18 +54,19 @@ struct ConversationDetailView: View {
                     .onSubmit { saveProfile(bot) }
             }
             Section {
-                Picker("Agent", selection: Binding(
-                    get: { bot.agentId },
-                    set: { id in
-                        guard id != bot.agentId, let agent = mirror.agents.first(where: { $0.id == id }) else { return }
+                LabeledContent("Agent") {
+                    AgentPicker(
+                        agents: mirror.agents,
+                        selectedId: bot.agentId,
+                        fallbackName: bot.agentId
+                    ) { agent in
+                        guard agent.id != bot.agentId else { return }
                         if mirror.switchingAgentEndsConversation(bot) {
                             pendingAgent = agent
                         } else {
                             session.perform(.switchBotAgent(bot, agent: agent))
                         }
                     }
-                )) {
-                    ForEach(mirror.agents) { Text($0.name).tag($0.id) }
                 }
                 if let model = mirror.botModels[bot.id] {
                     LabeledContent(L("模型", "Model")) {
@@ -236,14 +237,21 @@ struct ConversationDetailView: View {
             Button(L("立即执行", "Run Now")) { session.perform(.runScheduleNow(schedule)) }
                 .tint(BrandTheme.accent)
         }
-        .contextMenu {
-            Button(L("立即执行", "Run Now"), systemImage: "bolt") { session.perform(.runScheduleNow(schedule)) }
-            Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable"), systemImage: schedule.enabled ? "pause" : "play") {
-                session.perform(.toggleScheduleEnabled(schedule))
-            }
-            Button(L("删除", "Delete"), systemImage: "trash", role: .destructive) { session.perform(.deleteSchedule(schedule)) }
-        } preview: {
-            Text(schedule.statusDetail).padding()
+        .nativeContextActions {
+            MenuModel(elements: [
+                .action(title: L("立即执行", "Run Now"), icon: .systemImage("bolt")) {
+                    session.perform(.runScheduleNow(schedule))
+                },
+                .action(
+                    title: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable"),
+                    icon: .systemImage(schedule.enabled ? "pause" : "play")
+                ) {
+                    session.perform(.toggleScheduleEnabled(schedule))
+                },
+                .action(title: L("删除", "Delete"), icon: .systemImage("trash"), role: .destructive) {
+                    session.perform(.deleteSchedule(schedule))
+                }
+            ])
         }
     }
 

@@ -284,10 +284,10 @@ final class ChatTranscriptCollectionController: UIViewController {
             self?.swipeQuoteController.resetCellIfNeeded(cell, quoteId: nil)
         }
         scrollDriver.itemSize = { [weak self] indexPath in self?.itemSize(at: indexPath) ?? .zero }
-        scrollDriver.contextMenuConfiguration = { [weak self] collectionView, indexPaths, point in
-            self?.contextMenuConfiguration(in: collectionView, indexPaths: indexPaths, point: point)
+        scrollDriver.cellMenuConfiguration = { [weak self] collectionView, indexPaths, point in
+            self?.cellMenuConfiguration(in: collectionView, indexPaths: indexPaths, point: point)
         }
-        scrollDriver.contextMenuPreview = { [weak self] configuration in
+        scrollDriver.cellMenuPreview = { [weak self] configuration in
             self?.targetedPreview(for: configuration)
         }
         scrollDriver.attach(collectionView)
@@ -522,7 +522,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     // MARK: - 回复长按菜单
 
     /// 长按回复任意一行：按 quoteGroupId 归到整条回复，菜单作用于整条回复
-    private func contextMenuConfiguration(
+    private func cellMenuConfiguration(
         in _: UICollectionView,
         indexPaths: [IndexPath],
         point _: CGPoint
@@ -537,46 +537,34 @@ final class ChatTranscriptCollectionController: UIViewController {
     private func replyMenuSource(at indexPath: IndexPath) -> ReplyMenuSource? {
         guard case .row(let rowId) = dataSource.itemIdentifier(for: indexPath),
               let snap = rowSnapshots[rowId],
-              let replyId = snap.row.contextMenuReplyId else { return nil }
+              let replyId = snap.row.replyMenuId else { return nil }
         return model.replyMenuSources[replyId]
     }
 
     /// 菜单项顺序固定：拷贝 / 引用 / 选择文本 / 查看过程（无过程或无引用时不显示对应项）
     private func replyMenu(for source: ReplyMenuSource) -> UIMenu {
-        var actions: [UIAction] = []
+        var elements: [MenuElement] = []
         if source.showsCopy {
-            actions.append(UIAction(
-                title: L("拷贝", "Copy"),
-                image: UIImage(systemName: "doc.on.doc")
-            ) { _ in
+            elements.append(.action(title: L("拷贝", "Copy"), icon: .systemImage("doc.on.doc")) {
                 copyToPasteboard(source.text)
             })
         }
         if source.showsQuote {
-            actions.append(UIAction(
-                title: L("引用", "Quote"),
-                image: UIImage(systemName: InlineToken.quoteSymbol)
-            ) { [weak self] _ in
+            elements.append(.action(title: L("引用", "Quote"), icon: .systemImage(InlineToken.quoteSymbol)) { [weak self] in
                 Task { @MainActor [weak self] in self?.quoteMessage(quoteId: source.replyId) }
             })
         }
         if source.showsSelectText {
-            actions.append(UIAction(
-                title: L("选择文本", "Select Text"),
-                image: UIImage(systemName: "text.cursor")
-            ) { [weak self] _ in
+            elements.append(.action(title: L("选择文本", "Select Text"), icon: .systemImage("text.cursor")) { [weak self] in
                 Task { @MainActor [weak self] in self?.beginTextSelection(replyId: source.replyId) }
             })
         }
         if let process = source.process {
-            actions.append(UIAction(
-                title: L("查看过程", "Show process"),
-                image: UIImage(systemName: ReplyProcessInfo.symbolName)
-            ) { [weak self] _ in
+            elements.append(.action(title: L("查看过程", "Show process"), icon: .systemImage(ReplyProcessInfo.symbolName)) { [weak self] in
                 Task { @MainActor [weak self] in self?.presentProcessDetail(process) }
             })
         }
-        return UIMenu(title: "", children: actions)
+        return NativeMenuBuilder.uiMenu(MenuModel(elements: elements))
     }
 
     /// 一条回复拆成多行时，把可见的同组行拼成整体预览，避免只高亮其中一段

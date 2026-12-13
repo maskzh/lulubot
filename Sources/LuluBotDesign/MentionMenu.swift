@@ -175,6 +175,8 @@ public struct MentionMenuView: View {
             }
         }
         .frame(maxWidth: Self.maxWidth)
+        // 滚动条与内容不越过圆角
+        .clipShape(.rect(cornerRadius: DS.Popover.cornerRadius))
         .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
     }
 

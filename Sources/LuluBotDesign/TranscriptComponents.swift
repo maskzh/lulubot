@@ -111,8 +111,10 @@ public struct BotMessagePill: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
-        .contextMenu {
-            Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
+        .nativeContextActions {
+            MenuModel(elements: [
+                .action(title: L("拷贝", "Copy"), icon: .systemImage("doc.on.doc")) { copyToPasteboard(text) }
+            ])
         }
     }
 }

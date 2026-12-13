@@ -1,7 +1,7 @@
 import LuluBotCore
 import SwiftUI
 
-/// 定时任务后台会话的 Agent 切换入口（Mac 与 iOS 共用）：显示当前生效 Agent 的图标，点开菜单选择「跟随主会话」或其他 Agent
+/// 定时任务后台会话的 Agent 切换入口（Mac 与 iOS 共用）：显示当前生效 Agent 的图标，点开原生菜单选择「跟随主会话」或其他 Agent
 public struct ScheduleAgentMenu: View {
     private let bot: Bot
     private let agents: [ExternalAgent]
@@ -19,28 +19,42 @@ public struct ScheduleAgentMenu: View {
 
     public var body: some View {
         let effectiveId = bot.scheduleAgentId ?? bot.agentId
-        let mainName = agents.first { $0.id == bot.agentId }?.name ?? bot.agentId
-        Menu {
-            Toggle(isOn: Binding(get: { bot.scheduleAgentId == nil }, set: { if $0 { onSelect(nil) } })) {
-                Text(L("跟随主会话（\(mainName)）", "Same as Chat (\(mainName))"))
-            }
-            Divider()
-            ForEach(agents) { agent in
-                Toggle(isOn: Binding(get: { bot.scheduleAgentId == agent.id }, set: { if $0 { onSelect(agent.id) } })) {
-                    Label { Text(agent.name) } icon: { Image(AgentBrandIcon.imageName(for: agent)) }
-                }
-            }
-        } label: {
-            if let agent = agents.first(where: { $0.id == effectiveId }) {
-                AgentBrandIcon(agent: agent, size: Self.iconSize)
-            } else {
-                Image(systemName: "cpu")
-            }
+        let icon: MenuIcon = if let agent = agents.first(where: { $0.id == effectiveId }) {
+            .assetImage(AgentBrandIcon.imageName(for: agent))
+        } else {
+            .systemImage("cpu")
         }
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
+        NativeMenuButton(
+            icon: icon,
+            iconSize: Self.iconSize,
+            accessibilityLabel: L("后台会话 Agent", "Background Agent"),
+            help: L("后台定时任务使用的 Agent（只提供核心通信工具）", "Agent for background scheduled tasks (core messaging tools only)"),
+            menu: menu
+        )
         .fixedSize()
-        .help(L("后台定时任务使用的 Agent（只提供核心通信工具）", "Agent for background scheduled tasks (core messaging tools only)"))
-        .accessibilityLabel(L("后台会话 Agent", "Background Agent"))
+    }
+
+    /// 菜单在打开前按当前 bot 状态构建：勾选项与点击动作同原来 SwiftUI `Menu` 一致
+    private func menu() -> MenuModel {
+        let mainName = agents.first { $0.id == bot.agentId }?.name ?? bot.agentId
+        var elements: [MenuElement] = [
+            .action(
+                title: L("跟随主会话（\(mainName)）", "Same as Chat (\(mainName))"),
+                isChecked: bot.scheduleAgentId == nil
+            ) {
+                onSelect(nil)
+            },
+            .separator
+        ]
+        for agent in agents {
+            elements.append(.action(
+                title: agent.name,
+                icon: .assetImage(AgentBrandIcon.imageName(for: agent)),
+                isChecked: bot.scheduleAgentId == agent.id
+            ) {
+                onSelect(agent.id)
+            })
+        }
+        return MenuModel(elements: elements)
     }
 }

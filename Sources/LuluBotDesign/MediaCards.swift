@@ -146,11 +146,16 @@ private struct ImageThumbnailCard: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .help(item.title)
-        .contextMenu {
-            if let fileLocationActions, item.url.isFileURL {
-                Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") { fileLocationActions.open(item.url) }
-                Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") { fileLocationActions.reveal(item.url) }
-            }
+        .nativeContextActions {
+            guard let fileLocationActions, item.url.isFileURL else { return MenuModel(elements: []) }
+            return MenuModel(elements: [
+                .action(title: L("在默认应用中打开", "Open in Default App"), icon: .systemImage("arrow.up.forward.square")) {
+                    fileLocationActions.open(item.url)
+                },
+                .action(title: L("在访达中显示", "Reveal in Finder"), icon: .systemImage("folder")) {
+                    fileLocationActions.reveal(item.url)
+                }
+            ])
         }
         .task(id: item.url) {
             if let cached = AttachmentThumbnails.cached(item.url) {
@@ -291,21 +296,32 @@ public struct FileAttachmentCard: View {
         .onHover { isHovering = $0 }
         .task(id: item.url) { RemoteFiles.shared.checkDownloaded(item.url.path) }
         .help(item.url.path)
-        .contextMenu {
-            Button(L("预览", "Preview"), systemImage: "eye", action: onPreview)
+        .nativeContextActions {
+            var elements: [MenuElement] = [
+                .action(title: L("预览", "Preview"), icon: .systemImage("eye")) {
+                    onPreview()
+                }
+            ]
             if let fileLocationActions, item.url.isFileURL {
-                Button(L("在默认应用中打开", "Open in Default App"), systemImage: "arrow.up.forward.square") { fileLocationActions.open(item.url) }
-                Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") { fileLocationActions.reveal(item.url) }
+                elements.append(.action(title: L("在默认应用中打开", "Open in Default App"), icon: .systemImage("arrow.up.forward.square")) {
+                    fileLocationActions.open(item.url)
+                })
+                elements.append(.action(title: L("在访达中显示", "Reveal in Finder"), icon: .systemImage("folder")) {
+                    fileLocationActions.reveal(item.url)
+                })
             }
             if item.url.isFileURL {
-                Button(L("拷贝路径", "Copy Path"), systemImage: "doc.on.doc") { copyToPasteboard(item.url.path) }
+                elements.append(.action(title: L("拷贝路径", "Copy Path"), icon: .systemImage("doc.on.doc")) {
+                    copyToPasteboard(item.url.path)
+                })
             }
             if item.url.isFileURL, RemoteFiles.shared.canRemoveDownload(item.url.path) {
-                Divider()
-                Button(L("移除下载", "Remove Download"), systemImage: "trash", role: .destructive) {
+                elements.append(.separator)
+                elements.append(.action(title: L("移除下载", "Remove Download"), icon: .systemImage("trash"), role: .destructive) {
                     RemoteFiles.shared.removeDownload(item.url.path)
-                }
+                })
             }
+            return MenuModel(elements: elements)
         }
     }
 }

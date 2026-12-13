@@ -10,7 +10,6 @@ struct ChatComposerView: View {
     /// 对话对象（单聊 Bot 或群聊），草稿、上下文与焦点都按它的会话 id 存
     let target: ChatTarget?
     let addMenuToggleTrigger: Int
-    let onRegionScreenshot: () -> Void
 
     /// 宽屏下的输入框最大宽度（取统一内容宽度）
     static var maxComposerWidth: CGFloat { WindowLayout.maxContentWidth }
@@ -31,9 +30,7 @@ struct ChatComposerView: View {
 
     @State private var textHeight: CGFloat = textMinHeight
     @State private var isAddMenuPresented = false
-    @State private var addMenuSelectedIndex = 0
-    @State private var isHoveringAddArea = false
-    @State private var addMenuMonitor = PopoverEventMonitor()
+    @State private var addMenuAnchor = NativeMenuAnchorBox()
     @State private var mentionSelectedIndex = 0
     /// 键盘移动 @ 菜单选中项的次数：只有键盘移动才滚动到选中项，悬停不滚动（避免边缘行来回抖）
     @State private var mentionKeyboardRevision = 0
@@ -82,7 +79,7 @@ struct ChatComposerView: View {
             }
             // 往上弹的浮层都画在附着于窗口的子窗口里（输入区是底部附属视图，浮层要伸出它的边界）；锚点是输入行底部一行输入框的高度
             .anchoredPanel(
-                isPresented: state.isCapturingContext || state.isCapturingScreenshot,
+                isPresented: state.isCapturingContext,
                 placement: .aboveCenter,
                 spacing: Self.bannerSpacing,
                 anchorRect: { Self.bottomLine(in: $0, leading: 0) }
@@ -90,7 +87,7 @@ struct ChatComposerView: View {
                 // 轻提示挂在聊天页顶部（见 ChatToastPane），这里只显示读取中的状态
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
-                    Text(state.isCapturingScreenshot ? L("正在框选截图…", "Capturing screenshot…") : L("正在读取选中内容…", "Reading selection…"))
+                    Text(L("正在读取选中内容…", "Reading selection…"))
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -98,18 +95,11 @@ struct ChatComposerView: View {
                 .frame(height: 26)
                 .glassEffect(.regular, in: .capsule)
             }
-            .anchoredPanel(isPresented: isAddMenuPresented, placement: .aboveLeading, anchorRect: { Self.bottomLine(in: $0, leading: 0) }) {
-                AddContextMenuPopover(
-                    selectedIndex: addMenuSelectedIndex,
-                    onHover: { addMenuSelectedIndex = $0 },
-                    onSelect: performAddMenuItem
-                )
-                .onHover { isHoveringAddArea = $0 }
-            }
             .anchoredPanel(
                 isPresented: activeMentionMatch != nil,
                 placement: .aboveLeading,
-                anchorRect: { Self.bottomLine(in: $0, leading: Self.fieldHeight + DS.Control.composerAddButtonSpacing) }
+                anchorRect: { Self.bottomLine(in: $0, leading: Self.fieldHeight + DS.Control.composerAddButtonSpacing) },
+                castsMenuShadow: true
             ) {
                 if let match = activeMentionMatch {
                     let mentionItems = MentionParser.filter(state.buildMentionCatalog(for: target), query: match.query)
@@ -123,6 +113,8 @@ struct ChatComposerView: View {
                         },
                         onSelect: applyMention
                     )
+                    // 浮层窗口按内容测量尺寸，可伸缩的列表会被量成最窄宽度，这里固定为设计宽度
+                    .frame(width: DS.Layout.mentionMenuWidth)
                 }
             }
             .animation(DS.Motion.resolve(DS.Motion.popover, reduceMotion: reduceMotion), value: isAddMenuPresented)
@@ -135,34 +127,19 @@ struct ChatComposerView: View {
         .onChange(of: draftPlainKey) { _, newValue in
             if suppressedMentionKey != newValue { suppressedMentionKey = nil }
             mentionSelectedIndex = 0
-            if activeMentionMatch != nil, isAddMenuPresented {
-                closeAddMenu()
-            }
         }
         .onChange(of: activeMentionMatch != nil) { _, isOpen in
             if isOpen, let bot { state.refreshSkills(for: bot) }
         }
         .onChange(of: addMenuToggleTrigger) { _, _ in
-            toggleAddMenu()
+            presentAddMenu()
         }
-        .onChange(of: isAddMenuPresented) { _, open in
-            if open {
-                addMenuMonitor.start(
-                    isHoveringPopover: { isHoveringAddArea },
-                    onNavigate: handleAddMenuNavigation,
-                    onDismiss: closeAddMenu
-                )
-            } else {
-                addMenuMonitor.stop()
-            }
-        }
-        .onDisappear { addMenuMonitor.stop() }
     }
 
     /// 圆形 Liquid Glass「+」按钮：纯 SwiftUI 层承载交互玻璃，点击时 `+` 顺滑弹簧旋转变形为 `×`
     private var addButton: some View {
         Button {
-            toggleAddMenu()
+            presentAddMenu()
         } label: {
             Image(systemName: "plus")
                 .font(.body.weight(.semibold))
@@ -175,63 +152,40 @@ struct ChatComposerView: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
-        .onHover { isHoveringAddArea = $0 }
+        .nativeMenuAnchor(addMenuAnchor)
         .accessibilityLabel(isAddMenuPresented ? L("关闭添加菜单", "Close Add Menu") : L("添加内容", "Add Content"))
         .help(isAddMenuPresented ? L("关闭菜单 (Esc)", "Close Menu (Esc)") : L("添加内容 (⌘U)", "Add Content (⌘U)"))
     }
 
-    private func toggleAddMenu() {
-        withAnimation(DS.Motion.resolve(DS.Motion.morph, reduceMotion: reduceMotion)) {
-            isAddMenuPresented.toggle()
-            if isAddMenuPresented {
-                addMenuSelectedIndex = 0
-                if activeMentionMatch != nil {
-                    suppressedMentionKey = draftPlainKey
-                }
-            }
+    /// 在「+」按钮处弹出原生菜单：先渲染按钮的旋转形态，再进入菜单跟踪（⌘U 与点按共用）
+    private func presentAddMenu() {
+        guard !isAddMenuPresented else { return }
+        isAddMenuPresented = true
+        // 菜单打开时输入焦点留在原窗口，@ 菜单让位
+        if activeMentionMatch != nil {
+            suppressedMentionKey = draftPlainKey
         }
-    }
-
-    private func closeAddMenu() {
-        withAnimation(DS.Motion.resolve(DS.Motion.morph, reduceMotion: reduceMotion)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + NativeMenuPresenter.animationLeadTime) {
+            NativeMenuPresenter.present(addMenuModel(), from: addMenuAnchor, placement: .aboveLeading)
             isAddMenuPresented = false
         }
     }
 
-    private func performAddMenuItem(_ item: AddMenuItem) {
-        closeAddMenu()
-        switch item {
-        case .screenshot:
-            onRegionScreenshot()
-        case .chooseFiles:
-            state.chooseFilesToAttach(for: target?.id)
-        case .clipboard:
-            state.attachFromClipboard(for: target?.id, includePlainText: true)
-        case .photos:
-            state.choosePhotosToAttach(for: target?.id)
-        }
+    /// 「+」菜单：文件 / 照片
+    private func addMenuModel() -> MenuModel {
+        MenuModel(elements: AddMenuItem.allCases.map { item in
+            .action(title: item.title, icon: .systemImage(item.symbol)) {
+                performAddMenuItem(item)
+            }
+        })
     }
 
-    private func handleAddMenuNavigation(_ nav: ListNavigationAction) -> Bool {
-        let items = AddMenuItem.allCases
-        let count = items.count
-        switch nav {
-        case .moveUp:
-            addMenuSelectedIndex = (addMenuSelectedIndex - 1 + count) % count
-            return true
-        case .moveDown:
-            addMenuSelectedIndex = (addMenuSelectedIndex + 1) % count
-            return true
-        case .confirm:
-            if items.indices.contains(addMenuSelectedIndex) {
-                performAddMenuItem(items[addMenuSelectedIndex])
-            }
-            return true
-        case .cancel:
-            closeAddMenu()
-            return true
-        case .expand, .collapse:
-            return false
+    private func performAddMenuItem(_ item: AddMenuItem) {
+        switch item {
+        case .chooseFiles:
+            state.chooseFilesToAttach(for: target?.id)
+        case .photos:
+            state.choosePhotosToAttach(for: target?.id)
         }
     }
 
@@ -338,86 +292,25 @@ struct ChatComposerView: View {
     }
 }
 
-/// `+` 菜单项枚举（菜单展示与键盘上下选择共用同一数据源）
+/// `+` 菜单项枚举（菜单展示与动作共用同一数据源）
 private enum AddMenuItem: Int, CaseIterable, Identifiable {
-    case photos
     case chooseFiles
-    case clipboard
-    case screenshot
+    case photos
 
     var id: Int { rawValue }
 
     var symbol: String {
         switch self {
-        case .screenshot: return "crop"
         case .chooseFiles: return "doc"
-        case .clipboard: return "doc.on.clipboard"
         case .photos: return "photo.on.rectangle"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .screenshot: return DS.SemanticColor.color(for: .screenshot)
-        case .chooseFiles: return DS.SemanticColor.color(for: .file)
-        case .clipboard: return DS.SemanticColor.color(for: .selection)
-        case .photos: return DS.SemanticColor.color(for: .image)
         }
     }
 
     var title: String {
         switch self {
-        case .screenshot: return L("框选截图", "Capture Screenshot")
-        case .chooseFiles: return L("选择文件", "Choose Files")
-        case .clipboard: return L("剪贴板", "Clipboard")
+        case .chooseFiles: return L("文件", "Files")
         case .photos: return L("照片", "Photos")
         }
     }
 }
 
-/// 仿 Apple Messages 向上展开的「+」内容与附件菜单（职责纯粹：只负责把外部内容插入对话，支持 ↑↓ / ⌃P ⌃N / ↩ / Esc）
-private struct AddContextMenuPopover: View {
-    let selectedIndex: Int
-    let onHover: (Int) -> Void
-    let onSelect: (AddMenuItem) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-            ForEach(Array(AddMenuItem.allCases.enumerated()), id: \.element.id) { index, item in
-                AddContextMenuRow(
-                    symbol: item.symbol,
-                    color: item.color,
-                    title: item.title,
-                    isSelected: index == selectedIndex,
-                    action: { onSelect(item) }
-                )
-                .onHover { if $0 { onHover(index) } }
-            }
-        }
-        .padding(DS.Popover.containerPadding)
-        .frame(width: 204)
-        .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
-    }
-}
-
-private struct AddContextMenuRow: View {
-    let symbol: String
-    let color: Color
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: DS.Popover.iconTextSpacing) {
-                ComposerPopoverBadge(symbol: symbol, color: color)
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 0)
-            }
-            .popoverRowSurface(isSelected: isSelected)
-        }
-        .buttonStyle(.plain)
-    }
-}

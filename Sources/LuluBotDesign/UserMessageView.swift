@@ -295,16 +295,23 @@ extension View {
     func userBubbleContextMenu(text: String, onQuote: ((String) -> Void)?, onSelectText: (() -> Void)? = nil) -> some View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            contextMenu {
-                Button(L("拷贝", "Copy"), systemImage: "doc.on.doc") { copyToPasteboard(text) }
+            nativeContextActions {
+                var elements: [MenuElement] = [
+                    .action(title: L("拷贝", "Copy"), icon: .systemImage("doc.on.doc")) { copyToPasteboard(text) }
+                ]
                 if let onQuote {
-                    Button(L("引用", "Quote"), systemImage: InlineToken.quoteSymbol) { onQuote(trimmed) }
+                    elements.append(.action(title: L("引用", "Quote"), icon: .systemImage(InlineToken.quoteSymbol)) {
+                        onQuote(trimmed)
+                    })
                 }
                 #if os(iOS)
                 if let onSelectText {
-                    Button(L("选择文本", "Select Text"), systemImage: "text.cursor", action: onSelectText)
+                    elements.append(.action(title: L("选择文本", "Select Text"), icon: .systemImage("text.cursor")) {
+                        onSelectText()
+                    })
                 }
                 #endif
+                return MenuModel(elements: elements)
             }
         } else {
             self

@@ -33,8 +33,7 @@ struct ChatComposerPane: View {
                         ChatComposerView(
                             state: state,
                             target: target,
-                            addMenuToggleTrigger: context.addMenuToggle,
-                            onRegionScreenshot: actions.onRegionScreenshot
+                            addMenuToggleTrigger: context.addMenuToggle
                         )
                         .opacity(blockingSurfaces.isEmpty ? 1 : 0)
                         .allowsHitTesting(blockingSurfaces.isEmpty)

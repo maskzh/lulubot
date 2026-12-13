@@ -76,8 +76,8 @@
    - 需要伸出玻璃控件、叠在玻璃之上的装饰必须画在 `GlassEffectContainer` **之外**：容器内的内容会被合成进玻璃而被盖住，按下时还会被裁切。离屏截图画不出玻璃，这类效果必须真机验收。
    - 输入胶囊 `field` 使用交互玻璃 `.glassEffect(.regular.interactive(), in: ...)`：点击有按下放大反馈（同「信息」App 输入框），已真机验收悬停、聚焦均无玻璃折射色漂移。
    - 单行输入胶囊高度固定 `WindowLayout.controlHeight`（`36pt`），圆角 `DS.Radius.bubble`（`18pt`），内部发送按钮 `26pt`、上下右边距 `5pt`（`13 + 5 = 18` 严格同心）；`NSTextView.textContainerInset = .zero` 并动态计算垂直内边距确保单行严格垂直居中。
-3. **浮动菜单统一使用 `PopoverEventMonitor`**
-   - 所有无三角 Liquid Glass 浮动菜单（新建 Bot、`⌘K` 更多、`+` 添加、`@` 提及）统一采用 `DS.Popover.*` 同心圆角（`16pt` 外框 / `6pt` 内边距 / `10pt` 行圆角）与 `.popoverRowSurface(...)`，并通过 `PopoverEventMonitor` 统一管理外部点击收起与 `↑↓ / ⌃P ⌃N / ↩ / Esc` 键盘导航，禁止手写重复的 `NSEvent.addLocalMonitorForEvents`。
+3. **自绘浮动浮层（仅 `@` 提及）**
+   - 仅 `@` 提及面板保留自绘浮动浮层，统一采用 `DS.Popover.*` 同心圆角（`16pt` 外框 / `6pt` 内边距 / `10pt` 行圆角）与 `.popoverRowSurface(...)`；新建 Bot、`⌘K` 更多、`+` 添加等菜单一律改用原生 `NSMenu`（见第 3 节第 6 条），不套用浮动菜单样式。
 4. **Quick Look 预览与 `NSTextView` 响应链**
    - 本地文件预览统一走 `QuickLookPresenter.shared.preview(url:)`（macOS 官方 `QLPreviewPanel`）。
    - `ComposerNSTextView.acceptsPreviewPanelControl(_:)` **必须返回 `false`**，防止输入框劫持 `QLPreviewPanel` 控制权导致预览空白。
@@ -103,7 +103,7 @@
    | 文字按钮 / 行内小图标 | 「查看终端内容」、「不回答」、代码块复制、嵌在输入框内的小图标（显示密码、快捷键槽位清除）、弹窗关闭 | 只提亮前景 secondary→primary，不加底 | — | `.hoverTextButton()` |
    | 可点击整行 / 胶囊 / 标签 / 头像 | 问卷选项行（`DS.Radius.sm`）、引导页 Agent 行、设置分页标签（`Capsule`）、Bot 间消息胶囊、「加载更早消息」、侧栏 Bot 头像（`Circle`） | 按元素自身形状铺浅底，不改前景 | 选中用各自既有样式（`selectionTintFill` / `tabPillFill` / 品牌色外环），选中时不叠加悬停底 | `.hoverRow(in:isSelected:)` |
    | 卡片内可点击区块 | A2UI 卡片可折叠标题栏 | 内缩圆角块铺中性灰底 `DS.Surface.iconHoverFill`（即时，不用品牌色、不淡入），不改前景 | — | `.hoverNeutralRow(in:)` |
-   | 浮动菜单行 | 新建 Bot、`⌘K`、`+`、`@` 菜单 | 悬停即移动高亮（与键盘选中同一态） | 中性浅灰 `DS.Surface.menuHighlightFill`（删除行同样灰底、红字） | `.popoverRowSurface(isSelected:)` + `PopoverEventMonitor` |
+   | 自绘浮动浮层行（`@` 提及） | `@` 菜单 | 悬停即移动高亮（与键盘选中同一态） | 中性浅灰 `DS.Surface.menuHighlightFill` | `.popoverRowSurface(isSelected:)` |
    | Liquid Glass 按钮 | 侧栏 `+`、输入框 `+` / 停止、顶栏 Bot 胶囊、顶栏更多、独立窗口顶栏置顶 / 更多（玻璃胶囊内）、回到底部、权限警示 | 玻璃按钮（含放在玻璃胶囊 / 容器里的按钮）不加自绘悬停，只用 `.glassEffect(.regular.interactive())` 的按下反馈 | — | — |
    | 输入胶囊 | 底部输入框 `field` | 交互玻璃（见第 2 条），按下放大反馈，不加自绘悬停；聚焦只由文字光标体现 | — | — |
    | 媒体 / 文件卡片 | 图片、视频、文件、音频卡片 | 描边 `DS.Stroke.hoverBorder`，按需浮现操作图标 | — | `.hairlineBorder(color:)` |
@@ -177,6 +177,7 @@
 6. **SwiftUI 与原生（UIKit / AppKit）的分工**
    - SwiftUI 只承载以展示为主、刷新不频繁的界面（设置、列表、详情、卡片内容）；对刷新时机敏感、要精确控制交互的部分一律用原生：菜单、输入框、手势、模态弹出、对话流。判断标准：会话运行中（任务进度、思考态持续推送）会被频繁重绘的区域，不放系统交互控件的 SwiftUI 实现。
    - SwiftUI `Menu` 每逢视图更新都会刷新展开中的菜单（`updateVisibleMenu`，`EquatableView` 也挡不住），按住的菜单项被替换后松手不触发；需要常驻的菜单按钮用 `UIButton.menu` + `showsMenuAsPrimaryAction`（Mac 用 `NSMenu`），菜单只在创建时设置（见 iOS `ChatBottomDock` 的 `ComposerAddMenu`）。
+   - **两端菜单统一走一套模型**：`Sources/LuluBotDesign/MenuModel.swift` 的 `MenuModel` 声明菜单项 / 分组 / 子菜单，由 `NativeMenuButton`、`.nativeContextActions`、`NativeMenuBuilder` 渲染成 iOS `UIMenu` 与 Mac `NSMenu`；禁止再使用 SwiftUI `Menu` 与 `.contextMenu`（`DesignTokenUsageTests` 守卫）。
    - 遇到偶发的交互失效先抓证据（真机日志 / 探针）确认是否为 SwiftUI 刷新导致，确认后把那一块换成原生实现，不在 SwiftUI 上叠重试、延时、屏蔽等补丁。
 
 ---

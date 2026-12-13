@@ -17,9 +17,9 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
     /// 单元格移出可见区域进入复用池前的回调（用于兜底复位右滑 transform）
     var onCellDidEndDisplaying: ((UICollectionViewCell) -> Void)?
     /// 长按回复的上下文菜单配置（列表代理只有一个，由列表控制器提供）
-    var contextMenuConfiguration: ((UICollectionView, [IndexPath], CGPoint) -> UIContextMenuConfiguration?)?
+    var cellMenuConfiguration: ((UICollectionView, [IndexPath], CGPoint) -> UIContextMenuConfiguration?)?
     /// 上下文菜单高亮 / 收起时的预览（同一条回复拆成多行时整体预览）
-    var contextMenuPreview: ((UIContextMenuConfiguration) -> UITargetedPreview?)?
+    var cellMenuPreview: ((UIContextMenuConfiguration) -> UITargetedPreview?)?
     /// 每行的精确尺寸（列表代理只有一个，由滚动控制器转交给列表控制器）
     var itemSize: (IndexPath) -> CGSize = { _ in .zero }
     /// 越过底部继续上拉的距离（pt，拖动中实时上报，未越过或已松手为 0）
@@ -222,21 +222,21 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
         contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        contextMenuConfiguration?(collectionView, indexPaths, point)
+        cellMenuConfiguration?(collectionView, indexPaths, point)
     }
 
     func collectionView(
         _: UICollectionView,
         previewForHighlightingContextMenuWithConfiguration configuration: UIContextMenuConfiguration
     ) -> UITargetedPreview? {
-        contextMenuPreview?(configuration)
+        cellMenuPreview?(configuration)
     }
 
     func collectionView(
         _: UICollectionView,
         previewForDismissingContextMenuWithConfiguration configuration: UIContextMenuConfiguration
     ) -> UITargetedPreview? {
-        contextMenuPreview?(configuration)
+        cellMenuPreview?(configuration)
     }
 
     func collectionView(_: UICollectionView, layout _: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {

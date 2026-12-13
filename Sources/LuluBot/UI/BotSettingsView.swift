@@ -208,37 +208,26 @@ struct BotInfoPopover: View {
     /// Agent 切换行：直接展示原生选择器，选中其他 Agent 时复用确认/切换流程
     private func agentSwitchRow(for bot: Bot) -> some View {
         let choices = state.mirror.switchableAgents(for: bot)
-        let hasCurrentChoice = choices.contains { $0.id == bot.agentId }
         let fallbackName = state.agent(for: bot)?.name ?? bot.agentId
         return HStack(spacing: DS.Spacing.md) {
             Text("Agent")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: DS.Spacing.xs)
-            Picker("", selection: Binding(
-                get: { bot.agentId },
-                set: { nextId in
-                    if let editing = editingField { finishEditing(editing) }
-                    guard nextId != bot.agentId,
-                          let target = choices.first(where: { $0.id == nextId }) else { return }
-                    if state.mirror.switchingAgentEndsConversation(bot) {
-                        pendingSwitchAgent = target
-                    } else {
-                        state.switchBotAgent(bot, to: target)
-                    }
-                }
-            )) {
-                if !hasCurrentChoice {
-                    Text(fallbackName).tag(bot.agentId)
-                }
-                ForEach(choices) { agent in
-                    Text(agent.name).tag(agent.id)
+            AgentPicker(
+                agents: choices,
+                selectedId: bot.agentId,
+                fallbackName: fallbackName,
+                isEnabled: choices.count > 1 && !(state.isRemote && state.remoteConnected != true)
+            ) { target in
+                if let editing = editingField { finishEditing(editing) }
+                guard target.id != bot.agentId else { return }
+                if state.mirror.switchingAgentEndsConversation(bot) {
+                    pendingSwitchAgent = target
+                } else {
+                    state.switchBotAgent(bot, to: target)
                 }
             }
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
-            .disabled(choices.count <= 1 || (state.isRemote && state.remoteConnected != true))
         }
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }

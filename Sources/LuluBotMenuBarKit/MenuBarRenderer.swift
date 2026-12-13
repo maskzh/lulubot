@@ -178,6 +178,10 @@ public enum MenuBarMenuBuilder {
                 item.target = target
                 item.tag = index
                 item.image = conversationAvatar(for: conversation)
+                // macOS 27 起菜单图片默认隐藏，头像要始终显示
+                if #available(macOS 27.0, *) {
+                    item.preferredImageVisibility = .visible
+                }
                 // 工作状态优先占用徽标位，不在工作时显示未读数
                 if let activity = conversation.activity {
                     item.badge = NSMenuItemBadge(string: activity)

@@ -196,34 +196,6 @@ extension AppState {
         return true
     }
 
-    func captureRegionScreenshot(for botId: String? = nil, hidePanel: @escaping () -> Void, showPanel: @escaping () -> Void) {
-        guard effectiveFeatures.screenshot.isActive else {
-            permissions.request(.screenRecording)
-            return
-        }
-        isCapturingScreenshot = true
-        statusBanner = nil
-        let resolvedBotId = botId ?? selectedBot?.id
-        hidePanel()
-        Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            if let path = await captureService.captureInteractiveRegion() {
-                updateAttachments(for: resolvedBotId) { $0.screenshotPath = path }
-                let token = InlineToken(
-                    kind: .screenshot,
-                    title: L("框选截图", "Screenshot"),
-                    symbol: "crop",
-                    detail: path,
-                    openPathOrURL: path,
-                    attachmentKey: "screenshot"
-                )
-                insertInlineToken(token, for: resolvedBotId)
-            }
-            isCapturingScreenshot = false
-            showPanel()
-        }
-    }
-
     @discardableResult
     func attachFromClipboard(for botId: String? = nil, includePlainText: Bool = true) -> Bool {
         statusBanner = nil

@@ -50,16 +50,22 @@ struct BotListView: View {
                 .listRowInsets(Self.rowInsets)
                 // 列表顶部不画分隔线
                 .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
-                .contextMenu {
+                .nativeContextActions {
                     if mirror.unreadCount(for: target.id) > 0 {
-                        Button(L("标为已读", "Mark as Read"), systemImage: "envelope.open") {
-                            session.markRead(conversationId: target.id)
-                        }
-                    } else if mirror.canMarkUnread(target.id) {
-                        Button(L("标为未读", "Mark as Unread"), systemImage: "envelope.badge") {
-                            session.markUnread(conversationId: target.id)
-                        }
+                        return MenuModel(elements: [
+                            .action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
+                                session.markRead(conversationId: target.id)
+                            }
+                        ])
                     }
+                    if mirror.canMarkUnread(target.id) {
+                        return MenuModel(elements: [
+                            .action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
+                                session.markUnread(conversationId: target.id)
+                            }
+                        ])
+                    }
+                    return MenuModel(elements: [])
                 }
             }
             // 长按拖动排序（与 Mac 侧栏共用 `EngineMirror.moveRail`）
@@ -83,27 +89,14 @@ struct BotListView: View {
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Section(L("新建 Bot", "New Bot")) {
-                        ForEach(creatableAgents) { agent in
-                            Button { create(agent: agent) } label: {
-                                Label {
-                                    Text(agent.name)
-                                } icon: {
-                                    // 菜单默认把图标染成单色，品牌图标保留原色
-                                    Image(AgentBrandIcon.imageName(for: agent)).renderingMode(.original)
-                                }
-                            }
-                        }
-                    }
-                    if mirror.bots.count >= BotGroup.minMembers {
-                        Button(L("新建群聊", "New Group"), systemImage: "person.2.fill") { isShowingNewGroup = true }
-                    }
-                } label: {
-                    Label(L("新建 Bot", "New Bot"), systemImage: "plus")
-                }
-                .tint(.primary)
-                .disabled(session.remoteConnected != true || creatableAgents.isEmpty)
+                NativeMenuButton(
+                    icon: .systemImage("plus"),
+                    iconSize: DS.Spacing.section,
+                    hitSize: DS.Control.capsuleHeight,
+                    accessibilityLabel: L("新建 Bot", "New Bot"),
+                    isEnabled: session.remoteConnected == true && !creatableAgents.isEmpty,
+                    menu: createMenuModel
+                )
             }
             ToolbarItem(placement: .topBarTrailing) {
                 // 连接状态直接画在服务器按钮上：正常为服务器图标，连接中转圈，异常为警示图标
@@ -141,6 +134,23 @@ struct BotListView: View {
         Task {
             if let bot = await session.createBot(.createBot(agent: agent)) { onSelectConversation(bot.id) }
         }
+    }
+
+    /// 新建菜单：各可用 Agent（品牌图标保留原色）；Bot 足够多时提供新建群聊
+    private func createMenuModel() -> MenuModel {
+        var elements: [MenuElement] = [
+            .group(title: L("新建 Bot", "New Bot"), creatableAgents.map { agent in
+                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
+                    create(agent: agent)
+                }
+            })
+        ]
+        if mirror.bots.count >= BotGroup.minMembers {
+            elements.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
+                isShowingNewGroup = true
+            })
+        }
+        return MenuModel(elements: elements)
     }
 
     /// 正常为服务器图标，连接中转圈，断开或被拒绝为警示图标（工具栏统一单色）；各状态同一尺寸

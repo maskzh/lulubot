@@ -38,6 +38,14 @@ struct DesignTokenUsageTests {
     ]
     /// 文本详情弹窗的统一入口文件（唯一允许直接构造 `TextDetailPopover` 的位置）
     private static let textDetailPopoverEntryFile = "Sources/LuluBotDesign/TextDetailPopover.swift"
+    /// 需要检查菜单实现的源码目录（SwiftPM 全部源码 + iOS App）
+    private static let menuScanDirectories = ["Sources", "Apps/iOS"]
+    /// SwiftUI `Menu { ... }` 构造
+    private static let swiftUIMenuBracePattern = #"(?<![A-Za-z0-9_])Menu\s*\{"#
+    /// SwiftUI `Menu(...)` 构造（不匹配文案里的「Menu (Esc)」等空格写法）
+    private static let swiftUIMenuCallPattern = #"(?<![A-Za-z0-9_])Menu\("#
+    /// SwiftUI 右键 / 长按菜单修饰符
+    private static let swiftUIContextMenuPattern = #"\.contextMenu\b"#
 
     /// 枚举 UI 目录下所有 Swift 源码文件（返回相对路径与 URL）
     private static func uiSwiftFiles() -> [(relativePath: String, url: URL)] {
@@ -179,5 +187,40 @@ struct DesignTokenUsageTests {
             }
         }
         #expect(offenders.isEmpty, "点击查看原文类弹窗请用 .textDetailPopover(...) 或 TextDetailPopoverController：\(offenders)")
+    }
+
+    /// 枚举菜单检查目录下的全部 Swift 源码
+    private static func menuScanFiles() -> [(relativePath: String, url: URL)] {
+        var result: [(String, URL)] = []
+        for directory in Self.menuScanDirectories {
+            let base = Self.repoRoot.appendingPathComponent(directory)
+            guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
+            for case let url as URL in files where url.pathExtension == "swift" {
+                let relative = String(url.path.dropFirst(Self.repoRoot.path.count + 1))
+                result.append((relative, url))
+            }
+        }
+        return result
+    }
+
+    @Test("菜单统一走共享模型，禁止 SwiftUI Menu 与 .contextMenu")
+    func noSwiftUIMenus() throws {
+        let patterns = [
+            Self.swiftUIMenuBracePattern,
+            Self.swiftUIMenuCallPattern,
+            Self.swiftUIContextMenuPattern
+        ].compactMap { try? NSRegularExpression(pattern: $0) }
+        var offenders: [String] = []
+        for (relative, url) in Self.menuScanFiles() {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                for pattern in patterns where pattern.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil {
+                    offenders.append("\(relative):\(index + 1)")
+                    break
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "菜单请改用 LuluBotDesign 的 MenuModel 与原生渲染器（MenuModel.swift / NativeMenuButton / nativeContextActions）：\(offenders)")
     }
 }

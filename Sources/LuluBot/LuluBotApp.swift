@@ -835,19 +835,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
             onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
-            onRegionScreenshot: { [weak self] in
-                guard let self else { return }
-                self.appState.captureRegionScreenshot(
-                    for: botId,
-                    hidePanel: { [weak self] in self?.botPanels[botId]?.orderOut(nil) },
-                    showPanel: { [weak self] in
-                        self?.botPanels[botId]?.orderFrontRegardless()
-                        self?.appState.bumpFocus(for: botId)
-                        NSApp.activate()
-                        self?.botPanels[botId]?.makeKey()
-                    }
-                )
-            },
             onTogglePin: { [weak self] in self?.toggleStandalonePin(for: botId) }
         )
         let panel = FloatingPanel(
@@ -904,20 +891,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenWindow: { [weak self] target in self?.openWindow(for: target.id) },
             onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
             onOpenSettings: { [weak self] in self?.showSettings() },
-            onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
-            onRegionScreenshot: { [weak self] in
-                guard let self else { return }
-                let botId = self.appState.selectedTarget?.id
-                self.appState.captureRegionScreenshot(
-                    for: botId,
-                    hidePanel: { [weak self] in self?.chatPanel?.orderOut(nil) },
-                    showPanel: { [weak self] in
-                        self?.chatPanel?.orderFrontCentered()
-                        self?.appState.bumpFocus(for: botId)
-                        self?.chatPanel?.makeKey()
-                    }
-                )
-            }
+            onShowPermissions: { [weak self] in self?.showSettings(section: .general) }
         )
         let panel = FloatingPanel(
             contentViewController: ChatShell.mainController(state: appState, actions: actions),

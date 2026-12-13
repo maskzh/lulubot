@@ -24,7 +24,7 @@ enum WindowLayout {
     /// 顶部柔和渐隐遮罩高度（edgeVerticalInset + controlHeight + 渐隐余量）
     static let topFadeHeight: CGFloat = edgeVerticalInset + controlHeight + 18
     /// 浮动菜单相对触发按钮的间距（+ 菜单、@ 菜单、⌘K 更多菜单统一）
-    static let popoverSpacing: CGFloat = 8
+    static let popoverSpacing: CGFloat = DS.Popover.anchorSpacing
     /// 顶部「更多」菜单距顶边偏移（edgeVerticalInset + controlHeight + popoverSpacing）
     static let topMenuOffset: CGFloat = edgeVerticalInset + controlHeight + popoverSpacing
     /// 对话阅读区与输入框统一的最大宽度
@@ -112,46 +112,5 @@ struct SheetHeader<Trailing: View>: View {
 extension SheetHeader where Trailing == EmptyView {
     init(title: String, onClose: @escaping () -> Void) {
         self.init(title: title, onClose: onClose) { EmptyView() }
-    }
-}
-
-// MARK: - 统一浮动菜单本地事件监听（消除 4 处重复的 NSEvent 监听与泄漏风险）
-
-/// 浮动菜单打开期间的本地事件监听器：统一处理「点外部自动收起」与「↑↓ / ⌃P ⌃N / ↩ / Esc 列表键盘导航」
-@MainActor
-final class PopoverEventMonitor {
-    private nonisolated(unsafe) var monitor: Any?
-
-    func start(
-        isHoveringPopover: @escaping @MainActor () -> Bool,
-        onNavigate: @escaping @MainActor (ListNavigationAction) -> Bool,
-        onDismiss: @escaping @MainActor () -> Void
-    ) {
-        stop()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { event in
-            if event.type == .keyDown {
-                guard let action = KeyboardShortcutMatcher.listNavigation(for: event) else {
-                    return event
-                }
-                return onNavigate(action) ? nil : event
-            }
-            if !isHoveringPopover() {
-                Task { @MainActor in onDismiss() }
-            }
-            return event
-        }
-    }
-
-    func stop() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-    }
-
-    deinit {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-        }
     }
 }

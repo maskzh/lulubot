@@ -86,7 +86,6 @@ final class AppState {
     /// 各会话的输入草稿与待发送上下文（与 iOS 共用）
     var drafts: ComposerDrafts { session.drafts }
     var isCapturingContext: Bool = false
-    var isCapturingScreenshot: Bool = false
 
     /// 轻量瞬态提示（与 iOS 共用 `EngineSession.toast`，赋值后自动消失）
     var statusBanner: String? {

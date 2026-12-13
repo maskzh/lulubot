@@ -121,7 +121,7 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
     }
 
     /// 可长按出回复菜单的回复 ID：群聊气泡与内联卡片有自己的交互，不参与
-    public var contextMenuReplyId: String? {
+    public var replyMenuId: String? {
         if case .groupReply = kind { return nil }
         return kind.replyId
     }

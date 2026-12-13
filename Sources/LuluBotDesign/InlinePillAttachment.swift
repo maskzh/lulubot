@@ -159,26 +159,9 @@ final class InlinePillView: TranscriptPlatformView, TextLabel.AttachmentRepresen
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard !actions.menuItems.isEmpty else { return super.menu(for: event) }
-        let menu = NSMenu()
-        for item in actions.menuItems {
-            let menuItem = NSMenuItem(title: item.title, action: #selector(handleMenuItem(_:)), keyEquivalent: "")
-            menuItem.image = NSImage(systemSymbolName: item.systemImage, accessibilityDescription: nil)
-            menuItem.target = self
-            menuItem.representedObject = MenuItemBox(item)
-            menu.addItem(menuItem)
-        }
-        return menu
-    }
-
-    @objc private func handleMenuItem(_ sender: NSMenuItem) {
-        guard let box = sender.representedObject as? MenuItemBox else { return }
-        perform(box.item)
-    }
-
-    /// 菜单项载荷（`representedObject` 需要对象）
-    private final class MenuItemBox: NSObject {
-        let item: InlinePillActions.MenuItem
-        init(_ item: InlinePillActions.MenuItem) { self.item = item }
+        return NativeMenuBuilder.nsMenu(actions.menuModel { [weak self] item in
+            self?.perform(item)
+        })
     }
     #endif
 }
@@ -186,12 +169,11 @@ final class InlinePillView: TranscriptPlatformView, TextLabel.AttachmentRepresen
 #if canImport(UIKit)
 extension InlinePillView: UIContextMenuInteractionDelegate {
     func contextMenuInteraction(_: UIContextMenuInteraction, configurationForMenuAtLocation _: CGPoint) -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        guard !actions.menuItems.isEmpty else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
-            return UIMenu(children: actions.menuItems.map { item in
-                UIAction(title: item.title, image: UIImage(systemName: item.systemImage)) { [weak self] _ in
-                    self?.perform(item)
-                }
+            return NativeMenuBuilder.uiMenu(actions.menuModel { [weak self] item in
+                self?.perform(item)
             })
         }
     }

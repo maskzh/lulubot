@@ -2,27 +2,24 @@ import AppKit
 import LuluBotDesign
 import SwiftUI
 
-/// 浮动菜单相对锚点的位置
+/// 浮动浮层相对锚点的位置
 enum AnchoredPanelPlacement {
-    /// 锚点上方，左缘对齐（输入框的「+」菜单、@ 菜单）
+    /// 锚点上方，左缘对齐（输入框的 @ 菜单）
     case aboveLeading
     /// 锚点上方，水平居中（输入框上方的状态提示）
     case aboveCenter
-    /// 锚点下方，右缘对齐（顶栏 ⌘K 更多菜单）
-    case belowTrailing
-    /// 锚点右侧，顶边对齐（侧栏「+」新建菜单）
-    case trailingTop
 }
 
 extension View {
-    /// 在附着于当前窗口的无边框子窗口里显示浮动菜单：可以伸出所在视图的边界，不抢焦点，随窗口移动。
-    /// 外部点击与键盘导航仍由 `PopoverEventMonitor` 统一处理。
+    /// 在附着于当前窗口的无边框子窗口里显示浮动浮层：可以伸出所在视图的边界，不抢焦点，随窗口移动。
+    /// 只承载非菜单类浮层（@ 提及、读取中提示）；菜单统一走 `LuluBotDesign` 的原生菜单渲染器。
     /// - Parameter anchorRect: 锚点在本视图坐标（左上为原点）里的范围，默认整个视图
     func anchoredPanel(
         isPresented: Bool,
         placement: AnchoredPanelPlacement,
         spacing: CGFloat = WindowLayout.popoverSpacing,
         anchorRect: ((CGSize) -> CGRect)? = nil,
+        castsMenuShadow: Bool = false,
         @ViewBuilder content: () -> some View
     ) -> some View {
         background(
@@ -31,6 +28,7 @@ extension View {
                 placement: placement,
                 spacing: spacing,
                 anchorRect: anchorRect,
+                castsMenuShadow: castsMenuShadow,
                 content: isPresented ? AnyView(content()) : nil
             )
         )
@@ -42,6 +40,7 @@ private struct AnchoredPanelAnchor: NSViewRepresentable {
     let placement: AnchoredPanelPlacement
     let spacing: CGFloat
     let anchorRect: ((CGSize) -> CGRect)?
+    let castsMenuShadow: Bool
     let content: AnyView?
 
     func makeCoordinator() -> AnchoredPanelPresenter { AnchoredPanelPresenter() }
@@ -58,6 +57,7 @@ private struct AnchoredPanelAnchor: NSViewRepresentable {
         presenter.placement = placement
         presenter.spacing = spacing
         presenter.anchorRect = anchorRect
+        presenter.castsMenuShadow = castsMenuShadow
         if isPresented, let content {
             presenter.show(content)
         } else {
@@ -92,6 +92,7 @@ private struct PanelContent: View {
     let content: AnyView
     let anchor: UnitPoint
     let appearance: PanelAppearance
+    let castsMenuShadow: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 浮层收起时的缩放比例
@@ -99,6 +100,12 @@ private struct PanelContent: View {
 
     var body: some View {
         content
+            .shadow(
+                color: .black.opacity(castsMenuShadow ? DS.Popover.shadowOpacity : 0),
+                radius: DS.Popover.shadowRadius,
+                y: DS.Popover.shadowOffsetY
+            )
+            .padding(castsMenuShadow ? DS.Popover.shadowMargin : 0)
             .scaleEffect(appearance.isShown || reduceMotion ? 1 : Self.collapsedScale, anchor: anchor)
             .opacity(appearance.isShown ? 1 : 0)
             .animation(DS.Motion.resolve(DS.Motion.popover, reduceMotion: reduceMotion), value: appearance.isShown)
@@ -114,6 +121,9 @@ final class AnchoredPanelPresenter {
     var placement: AnchoredPanelPlacement = .aboveLeading
     var spacing: CGFloat = 0
     var anchorRect: ((CGSize) -> CGRect)?
+    /// 像系统菜单一样在内容外投柔和阴影（@ 面板）；窗口四周留出透明余量容纳阴影
+    var castsMenuShadow = false
+    private var margin: CGFloat { castsMenuShadow ? DS.Popover.shadowMargin : 0 }
     private var panel: MenuPanel?
     private var host: PanelHostingController?
     private var appearance = PanelAppearance()
@@ -123,15 +133,13 @@ final class AnchoredPanelPresenter {
         switch placement {
         case .aboveLeading: .bottomLeading
         case .aboveCenter: .bottom
-        case .belowTrailing: .topTrailing
-        case .trailingTop: .topLeading
         }
     }
 
     // 不透传父视图的环境：整套环境里带着宿主窗口信息，内容会被画回主窗口
     func show(_ content: AnyView) {
         guard let anchorView, let window = anchorView.window else { return }
-        let root = AnyView(PanelContent(content: content, anchor: scaleAnchor, appearance: appearance))
+        let root = AnyView(PanelContent(content: content, anchor: scaleAnchor, appearance: appearance, castsMenuShadow: castsMenuShadow))
         if let host, let panel {
             host.rootView = root
             if panel.parent !== window {
@@ -157,6 +165,7 @@ final class AnchoredPanelPresenter {
         panel.orderFront(nil)
         let appearance = appearance
         DispatchQueue.main.async { appearance.isShown = true }
+
     }
 
     func hide() {
@@ -179,19 +188,20 @@ final class AnchoredPanelPresenter {
         let available = window.contentLayoutRect.size
         let proposal = NSSize(width: available.width, height: available.height - 2 * WindowLayout.edgeVerticalInset)
         let fitting = host.sizeThatFits(in: proposal)
-        let size = NSSize(width: ceil(min(fitting.width, proposal.width)), height: ceil(min(fitting.height, proposal.height)))
+        let frameSize = NSSize(width: ceil(min(fitting.width, proposal.width)), height: ceil(min(fitting.height, proposal.height)))
+        // 下面按可见内容定位，最后再把阴影余量加回窗口外框
+        let size = NSSize(width: frameSize.width - 2 * margin, height: frameSize.height - 2 * margin)
         guard size.width > 0, size.height > 0 else { return }
         let local = anchorRect?(anchorView.bounds.size) ?? anchorView.bounds
         let anchor = window.convertToScreen(anchorView.convert(local, to: nil))
         var origin: NSPoint = switch placement {
         case .aboveLeading: NSPoint(x: anchor.minX, y: anchor.maxY + spacing)
         case .aboveCenter: NSPoint(x: anchor.midX - size.width / 2, y: anchor.maxY + spacing)
-        case .belowTrailing: NSPoint(x: anchor.maxX - size.width, y: anchor.minY - spacing - size.height)
-        case .trailingTop: NSPoint(x: anchor.maxX + spacing, y: anchor.maxY - size.height)
         }
         let limits = window.frame.insetBy(dx: 0, dy: WindowLayout.edgeVerticalInset)
         origin.y = min(max(origin.y, limits.minY), max(limits.minY, limits.maxY - size.height))
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        panel.setFrame(NSRect(origin: NSPoint(x: origin.x - margin, y: origin.y - margin), size: frameSize), display: true)
+
     }
 }
 

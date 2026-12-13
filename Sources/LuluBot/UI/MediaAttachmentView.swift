@@ -260,13 +260,18 @@ struct InlineMarkdownImageView: View {
             }
             .buttonStyle(.plain)
             .onHover { isHovering = $0 }
-            .contextMenu {
-                Button(L("打开", "Open"), systemImage: "arrow.up.forward.square") { RemoteFiles.shared.open(url) }
-                if url.isFileURL {
-                    Button(L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                        RemoteFiles.shared.reveal(url)
+            .nativeContextActions {
+                var elements: [MenuElement] = [
+                    .action(title: L("打开", "Open"), icon: .systemImage("arrow.up.forward.square")) {
+                        RemoteFiles.shared.open(url)
                     }
+                ]
+                if url.isFileURL {
+                    elements.append(.action(title: L("在访达中显示", "Reveal in Finder"), icon: .systemImage("folder")) {
+                        RemoteFiles.shared.reveal(url)
+                    })
                 }
+                return MenuModel(elements: elements)
             }
 
             if !alt.isEmpty {

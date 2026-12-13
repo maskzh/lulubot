@@ -10,9 +10,9 @@ import SwiftUI
 struct BotRail: View {
     @Bindable var state: AppState
     let isNewBotMenuPresented: Bool
+    /// 「+」按钮的原生菜单锚点
+    let newBotMenuAnchor: NativeMenuAnchorBox
     let onToggleNewBotMenu: () -> Void
-    let onNewBotButtonHover: (Bool) -> Void
-    let onNewBotButtonFrameChange: (CGRect) -> Void
     let onOpenWindow: (ChatTarget) -> Void
     let onRequestDelete: (Bot) -> Void
     let onRequestDeleteGroup: (BotGroup) -> Void
@@ -46,12 +46,7 @@ struct BotRail: View {
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .circle)
-                        .onHover(perform: onNewBotButtonHover)
-                        .onGeometryChange(for: CGRect.self) {
-                            $0.frame(in: .named(ChatRailPane.coordinateSpace))
-                        } action: {
-                            onNewBotButtonFrameChange($0)
-                        }
+                        .nativeMenuAnchor(newBotMenuAnchor)
                         .accessibilityLabel(isNewBotMenuPresented ? L("关闭新建 Bot 菜单", "Close New Bot Menu") : L("新建 Bot", "New Bot"))
                         .help(isNewBotMenuPresented ? L("关闭菜单 (Esc)", "Close Menu (Esc)") : L("新建 Bot", "New Bot"))
                     }
@@ -120,38 +115,58 @@ struct BotRail: View {
             return NSItemProvider(object: target.id as NSString)
         }
         .onDrop(of: [.text], delegate: RailDropDelegate(target: target, state: state, draggingId: $draggingId))
-        .contextMenu {
-            Button(L("在新窗口中打开", "Open in New Window"), systemImage: "macwindow.badge.plus") { onOpenWindow(target) }
-            if let bot = target.bot {
-                switch state.sessionTerminalEntry {
-                case .rex:
-                    Button(L("在 Rex 中打开会话", "Open Session in Rex"), systemImage: SessionTerminalEntry.symbolName) { state.openInRex(for: bot) }
-                case .terminal:
-                    Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: SessionTerminalEntry.symbolName) { state.openAttachInTerminal(for: bot) }
-                }
-                Button(L("开启新话题", "New Topic"), systemImage: "plus.bubble") { state.resetBotContext(bot) }
+        .nativeContextActions { railMenuModel(for: target) }
+    }
+
+    /// 侧栏会话项的右键菜单：窗口入口、终端 / Rex、新话题、已读状态与删除
+    private func railMenuModel(for target: ChatTarget) -> MenuModel {
+        var elements: [MenuElement] = [
+            .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
+                onOpenWindow(target)
             }
-            if state.unreadCount(for: target.id) > 0 {
-                Button(L("标为已读", "Mark as Read"), systemImage: "envelope.open") {
-                    state.markRead(conversationId: target.id)
-                }
-            } else if state.canMarkUnread(target.id) {
-                Button(L("标为未读", "Mark as Unread"), systemImage: "envelope.badge") {
-                    state.markUnread(conversationId: target.id)
-                }
+        ]
+        if let bot = target.bot {
+            switch state.sessionTerminalEntry {
+            case .rex:
+                elements.append(.action(title: L("在 Rex 中打开会话", "Open Session in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
+                    state.openInRex(for: bot)
+                })
+            case .terminal:
+                elements.append(.action(title: L("在终端中打开会话", "Open Session in Terminal"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
+                    state.openAttachInTerminal(for: bot)
+                })
             }
-            switch target {
-            case .bot(let bot):
-                if !bot.isLead {
-                    Button(L("设为 Lead", "Set as Lead"), systemImage: "star") { state.makeLead(bot) }
-                    Divider()
-                    Button(L("删除 Bot", "Delete Bot"), systemImage: "trash", role: .destructive) { onRequestDelete(bot) }
-                }
-            case .group(let group):
-                Divider()
-                Button(L("删除群聊", "Delete Group"), systemImage: "trash", role: .destructive) { onRequestDeleteGroup(group) }
-            }
+            elements.append(.action(title: L("开启新话题", "New Topic"), icon: .systemImage("plus.bubble")) {
+                state.resetBotContext(bot)
+            })
         }
+        if state.unreadCount(for: target.id) > 0 {
+            elements.append(.action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
+                state.markRead(conversationId: target.id)
+            })
+        } else if state.canMarkUnread(target.id) {
+            elements.append(.action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
+                state.markUnread(conversationId: target.id)
+            })
+        }
+        switch target {
+        case .bot(let bot):
+            if !bot.isLead {
+                elements.append(.action(title: L("设为 Lead", "Set as Lead"), icon: .systemImage("star")) {
+                    state.makeLead(bot)
+                })
+                elements.append(.separator)
+                elements.append(.action(title: L("删除 Bot", "Delete Bot"), icon: .systemImage("trash"), role: .destructive) {
+                    onRequestDelete(bot)
+                })
+            }
+        case .group(let group):
+            elements.append(.separator)
+            elements.append(.action(title: L("删除群聊", "Delete Group"), icon: .systemImage("trash"), role: .destructive) {
+                onRequestDeleteGroup(group)
+            })
+        }
+        return MenuModel(elements: elements)
     }
 
     private func shortcutHelp(for target: ChatTarget) -> String {
@@ -237,71 +252,5 @@ struct SidebarBotItem: View {
             // 悬停时选中圈位置露出一圈浅底
             .hoverRow(in: Circle(), isSelected: isSelected)
     }
-}
 
-/// 新建 Bot 浮动菜单（与 `+`、`@`、`⌘K` 共用同一套无三角 Liquid Glass 菜单规范，支持 ↑↓ / ⌃P ⌃N / ↩ / Esc）
-struct NewBotAgentPopover: View {
-    let agents: [ExternalAgent]
-    let selectedIndex: Int
-    let onHoverIndex: (Int) -> Void
-    let onSelect: (ExternalAgent) -> Void
-    /// 新建群聊（Bot 不足 2 个时为空，不显示该行）
-    let onNewGroup: (() -> Void)?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-            Text(L("新建 Bot", "New Bot"))
-                .font(DS.Typography.sectionHeader)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, DS.Spacing.lg)
-                .padding(.top, DS.Spacing.xs)
-                .padding(.bottom, DS.Spacing.xs)
-
-            if agents.isEmpty {
-                Text(L("未检测到可用 Agent", "No installed Agents found"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, DS.Spacing.lg)
-                    .padding(.vertical, DS.Spacing.md)
-            } else {
-                ForEach(Array(agents.enumerated()), id: \.element.id) { index, agent in
-                    Button {
-                        onSelect(agent)
-                    } label: {
-                        HStack(spacing: DS.Spacing.md) {
-                            AgentBrandIcon(agent: agent, size: 22)
-                            Text(agent.name)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Spacer(minLength: DS.Spacing.md)
-                        }
-                        .popoverRowSurface(isSelected: index == selectedIndex)
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { if $0 { onHoverIndex(index) } }
-                }
-            }
-
-            if let onNewGroup {
-                Divider()
-                    .padding(.vertical, DS.Spacing.xs)
-                Button(action: onNewGroup) {
-                    HStack(spacing: DS.Spacing.md) {
-                        Image(systemName: "person.2.fill")
-                            .font(.callout)
-                            .frame(width: 22, height: 22)
-                        Text(L("新建群聊", "New Group"))
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        Spacer(minLength: DS.Spacing.md)
-                    }
-                    .popoverRowSurface(isSelected: selectedIndex == agents.count)
-                }
-                .buttonStyle(.plain)
-                .onHover { if $0 { onHoverIndex(agents.count) } }
-            }
-        }
-        .padding(DS.Popover.containerPadding)
-        .frame(width: 192)
-    }
 }

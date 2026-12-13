@@ -14,7 +14,6 @@ struct ChatWindowActions {
     var onBotDeleted: (String) -> Void
     var onOpenSettings: () -> Void = {}
     var onShowPermissions: () -> Void
-    var onRegionScreenshot: () -> Void
     /// 独立窗口：置顶开关
     var onTogglePin: (() -> Void)? = nil
 }
@@ -57,18 +56,11 @@ struct ChatRailPane: View {
     @Bindable var state: AppState
     let actions: ChatWindowActions
 
-    /// 新建菜单锚点所在的坐标空间（`BotRail` 按此上报「+」按钮位置）
-    nonisolated static let coordinateSpace = "chat-rail"
-
     @State private var pendingDeleteBot: Bot?
     @State private var pendingDeleteGroup: BotGroup?
     @State private var isNewGroupSheetPresented = false
     @State private var isNewBotMenuPresented = false
-    @State private var newBotButtonFrame: CGRect = .zero
-    @State private var newBotSelectedIndex = 0
-    @State private var isHoveringNewBotArea = false
-    @State private var newBotMonitor = PopoverEventMonitor()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var newBotMenuAnchor = NativeMenuAnchorBox()
 
     private var installedAgents: [ExternalAgent] {
         state.agents.filter(state.isAgentInstalled)
@@ -77,17 +69,13 @@ struct ChatRailPane: View {
     /// 至少有 2 个 Bot 时显示新建群聊入口（未开启协作的 Bot 在选人列表内以禁用态呈现）
     private var canCreateGroup: Bool { state.bots.count >= BotGroup.minMembers }
 
-    /// 新建菜单的行数：各 Agent + 可选的「新建群聊」
-    private var newBotMenuRowCount: Int { installedAgents.count + (canCreateGroup ? 1 : 0) }
-
     var body: some View {
         let _ = state.featureSettings.language
         BotRail(
             state: state,
             isNewBotMenuPresented: isNewBotMenuPresented,
+            newBotMenuAnchor: newBotMenuAnchor,
             onToggleNewBotMenu: toggleNewBotMenu,
-            onNewBotButtonHover: { isHoveringNewBotArea = $0 },
-            onNewBotButtonFrameChange: { newBotButtonFrame = $0 },
             onOpenWindow: { actions.onOpenWindow?($0) },
             onRequestDelete: { pendingDeleteBot = $0 },
             onRequestDeleteGroup: { pendingDeleteGroup = $0 },
@@ -97,34 +85,6 @@ struct ChatRailPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // 与 macOS 27 系统应用一致：侧栏铺满整高、用系统侧栏材质（浅色 / 深色自动适配），靠底色与内容区区分，不画分隔线
         .background { SidebarMaterial().ignoresSafeArea() }
-        .coordinateSpace(name: Self.coordinateSpace)
-        // 紧贴「+」按钮右缘弹出，与其他浮动菜单同样的间距
-        .anchoredPanel(isPresented: isNewBotMenuPresented, placement: .trailingTop, anchorRect: { _ in newBotButtonFrame }) {
-            NewBotAgentPopover(
-                agents: installedAgents,
-                selectedIndex: clampedNewBotIndex,
-                onHoverIndex: { newBotSelectedIndex = $0 },
-                onSelect: { agent in
-                    closeNewBotMenu()
-                    state.createBot(agent: agent)
-                },
-                onNewGroup: newGroupAction
-            )
-            .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
-            .onHover { isHoveringNewBotArea = $0 }
-        }
-        .onChange(of: isNewBotMenuPresented) { _, open in
-            if open {
-                newBotMonitor.start(
-                    isHoveringPopover: { isHoveringNewBotArea },
-                    onNavigate: handleNewBotNavigation,
-                    onDismiss: closeNewBotMenu
-                )
-            } else {
-                newBotMonitor.stop()
-            }
-        }
-        .onDisappear { newBotMonitor.stop() }
         .sheet(isPresented: $isNewGroupSheetPresented) {
             NewGroupSheet(
                 bots: state.bots,
@@ -163,59 +123,40 @@ struct ChatRailPane: View {
         }
     }
 
-    private var clampedNewBotIndex: Int {
-        guard newBotMenuRowCount > 0 else { return 0 }
-        return min(max(newBotSelectedIndex, 0), newBotMenuRowCount - 1)
-    }
-
-    private var newGroupAction: (() -> Void)? {
-        guard canCreateGroup else { return nil }
-        return { openNewGroupSheet() }
-    }
-
     private func openNewGroupSheet() {
-        closeNewBotMenu()
         isNewGroupSheetPresented = true
     }
 
+    /// 在「+」按钮处弹出原生新建菜单：先渲染按钮的旋转形态，再进入菜单跟踪
     private func toggleNewBotMenu() {
-        withAnimation(DS.Motion.resolve(DS.Motion.morph, reduceMotion: reduceMotion)) {
-            isNewBotMenuPresented.toggle()
-            if isNewBotMenuPresented { newBotSelectedIndex = 0 }
-        }
-    }
-
-    private func closeNewBotMenu() {
-        withAnimation(DS.Motion.resolve(DS.Motion.morph, reduceMotion: reduceMotion)) {
+        guard !isNewBotMenuPresented else { return }
+        isNewBotMenuPresented = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + NativeMenuPresenter.animationLeadTime) {
+            NativeMenuPresenter.present(newBotMenuModel(), from: newBotMenuAnchor, placement: .trailingTop)
             isNewBotMenuPresented = false
         }
     }
 
-    private func handleNewBotNavigation(_ nav: ListNavigationAction) -> Bool {
+    /// 新建菜单：各已安装 Agent；Bot 足够多时提供新建群聊
+    private func newBotMenuModel() -> MenuModel {
+        var elements: [MenuElement] = []
         let agents = installedAgents
-        let count = newBotMenuRowCount
-        switch nav {
-        case .moveUp:
-            if count > 0 { newBotSelectedIndex = (clampedNewBotIndex - 1 + count) % count }
-            return true
-        case .moveDown:
-            if count > 0 { newBotSelectedIndex = (clampedNewBotIndex + 1) % count }
-            return true
-        case .confirm:
-            if agents.indices.contains(clampedNewBotIndex) {
-                let chosen = agents[clampedNewBotIndex]
-                closeNewBotMenu()
-                state.createBot(agent: chosen)
-            } else if canCreateGroup, clampedNewBotIndex == agents.count {
-                openNewGroupSheet()
+        if agents.isEmpty {
+            elements.append(.action(title: L("未检测到可用 Agent", "No installed Agents found"), isEnabled: false) {})
+        } else {
+            for agent in agents {
+                elements.append(.action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
+                    state.createBot(agent: agent)
+                })
             }
-            return true
-        case .cancel:
-            closeNewBotMenu()
-            return true
-        case .expand, .collapse:
-            return false
         }
+        if canCreateGroup {
+            elements.append(.separator)
+            elements.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
+                openNewGroupSheet()
+            })
+        }
+        return MenuModel(title: L("新建 Bot", "New Bot"), elements: [.group(title: L("新建 Bot", "New Bot"), elements)])
     }
 }
 
@@ -228,9 +169,8 @@ struct ChatTopBarPane: View {
     let actions: ChatWindowActions
 
     @State private var isBotInfoPresented = false
-    @State private var isMoreMenuPresented = false
     @State private var isShortcutsPresented = false
-    @State private var isHoveringMoreArea = false
+    @State private var moreMenuAnchor = NativeMenuAnchorBox()
     @State private var pendingMakeLeadBot: Bot?
     @State private var pendingDeleteBot: Bot?
     @State private var pendingDeleteGroup: BotGroup?
@@ -238,16 +178,6 @@ struct ChatTopBarPane: View {
 
     /// 独立窗口顶栏玻璃胶囊里「置顶」「更多」两个按钮的宽度
     private static let pillButtonWidth: CGFloat = 34
-
-    /// 顶栏最右侧按钮在顶栏里的位置（更多菜单向下右对齐的锚点）
-    private static func trailingControlRect(in size: CGSize) -> CGRect {
-        CGRect(
-            x: size.width - WindowLayout.edgeHorizontalInset - WindowLayout.controlHeight,
-            y: WindowLayout.edgeVerticalInset,
-            width: WindowLayout.controlHeight,
-            height: WindowLayout.controlHeight
-        )
-    }
 
     /// 顶栏总高度：上边距 + 胶囊高度（与 unified 标题栏同高）
     static var height: CGFloat { WindowLayout.edgeVerticalInset + WindowLayout.controlHeight }
@@ -259,37 +189,8 @@ struct ChatTopBarPane: View {
             .padding(.top, WindowLayout.edgeVerticalInset)
             .padding(.horizontal, WindowLayout.edgeHorizontalInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            // 更多菜单（⌘K）挂在玻璃容器之外：挂在容器里时，菜单的玻璃会被容器收走、画回主窗口
-            .anchoredPanel(isPresented: isMoreMenuPresented && target != nil, placement: .belowTrailing, anchorRect: Self.trailingControlRect) {
-                if let target {
-                    QuickCommandMenuPopover(
-                        state: state,
-                        target: target,
-                        isStandalone: context.isStandalone,
-                        isHoveringAnchorArea: { isHoveringMoreArea },
-                        onClose: { isMoreMenuPresented = false },
-                        onOpenWindow: { target in
-                            isMoreMenuPresented = false
-                            actions.onOpenWindow?(target)
-                        },
-                        onFocusInMainWindow: { target in
-                            isMoreMenuPresented = false
-                            actions.onFocusInMainWindow?(target)
-                        },
-                        onRequestDeleteGroup: { group in
-                            isMoreMenuPresented = false
-                            pendingDeleteGroup = group
-                        }
-                    )
-                    .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
-                    .onHover { isHoveringMoreArea = $0 }
-                }
-            }
-            .onChange(of: context.moreMenuToggle) { _, _ in isMoreMenuPresented.toggle() }
-            .onChange(of: context.shortcutsToggle) { _, _ in
-                isMoreMenuPresented = false
-                isShortcutsPresented.toggle()
-            }
+            .onChange(of: context.moreMenuToggle) { _, _ in presentMoreMenu() }
+            .onChange(of: context.shortcutsToggle) { _, _ in isShortcutsPresented.toggle() }
             .onChange(of: context.botInfoToggle) { _, _ in isBotInfoPresented.toggle() }
             .sheet(isPresented: $isShortcutsPresented) {
                 ShortcutsReferenceSheet(
@@ -415,21 +316,31 @@ struct ChatTopBarPane: View {
             case .group(let group): GroupInfoPopover(groupId: group.id, state: state)
             }
         }
-        .contextMenu {
+        .nativeContextActions {
+            var elements: [MenuElement] = []
             if let onOpenWindow = actions.onOpenWindow {
-                Button(L("在新窗口中打开", "Open in New Window"), systemImage: "macwindow.badge.plus") { onOpenWindow(target) }
+                elements.append(.action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
+                    onOpenWindow(target)
+                })
             }
             if let onFocusInMainWindow = actions.onFocusInMainWindow {
-                Button(L("在主窗口中打开", "Open in Main Window"), systemImage: "macwindow") { onFocusInMainWindow(target) }
+                elements.append(.action(title: L("在主窗口中打开", "Open in Main Window"), icon: .systemImage("macwindow")) {
+                    onFocusInMainWindow(target)
+                })
             }
             if let bot = target.bot {
                 switch state.sessionTerminalEntry {
                 case .rex:
-                    Button(L("在 Rex 中打开会话", "Open Session in Rex"), systemImage: SessionTerminalEntry.symbolName) { state.openInRex(for: bot) }
+                    elements.append(.action(title: L("在 Rex 中打开会话", "Open Session in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
+                        state.openInRex(for: bot)
+                    })
                 case .terminal:
-                    Button(L("在终端中打开会话", "Open Session in Terminal"), systemImage: SessionTerminalEntry.symbolName) { state.openAttachInTerminal(for: bot) }
+                    elements.append(.action(title: L("在终端中打开会话", "Open Session in Terminal"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
+                        state.openAttachInTerminal(for: bot)
+                    })
                 }
             }
+            return MenuModel(elements: elements)
         }
     }
 
@@ -451,7 +362,7 @@ struct ChatTopBarPane: View {
                 .accessibilityLabel(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
                 .help(isPinned ? L("取消置顶 (⌥⌘P)", "Unpin Window (⌥⌘P)") : L("置于最前 (⌥⌘P)", "Pin on Top (⌥⌘P)"))
 
-                Button { isMoreMenuPresented.toggle() } label: {
+                Button { presentMoreMenu() } label: {
                     Image(systemName: "ellipsis")
                         .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
@@ -459,7 +370,7 @@ struct ChatTopBarPane: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .onHover { isHoveringMoreArea = $0 }
+                .nativeMenuAnchor(moreMenuAnchor)
                 .accessibilityLabel(L("更多", "More"))
                 .help(L("更多 (⌘K)", "More (⌘K)"))
             }
@@ -467,7 +378,7 @@ struct ChatTopBarPane: View {
             .frame(height: WindowLayout.controlHeight)
             .glassEffect(.regular.interactive(), in: .capsule)
         } else {
-            Button { isMoreMenuPresented.toggle() } label: {
+            Button { presentMoreMenu() } label: {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.medium))
                     .foregroundStyle(.primary)
@@ -476,10 +387,83 @@ struct ChatTopBarPane: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .onHover { isHoveringMoreArea = $0 }
+            .nativeMenuAnchor(moreMenuAnchor)
             .accessibilityLabel(L("更多", "More"))
             .help(L("更多 (⌘K)", "More (⌘K)"))
         }
+    }
+
+    /// 在「更多」按钮处弹出原生菜单（⌘K 与点按共用）
+    private func presentMoreMenu() {
+        guard let target = context.target else { return }
+        NativeMenuPresenter.present(moreMenuModel(for: target), from: moreMenuAnchor, placement: .belowTrailing)
+    }
+
+    /// 更多菜单：窗口入口、终端 / Rex、新话题；群聊另有删除
+    private func moreMenuModel(for target: ChatTarget) -> MenuModel {
+        let openModifiers: MenuKeyModifiers = [.command, .option]
+        var elements: [MenuElement] = []
+        if context.isStandalone {
+            elements.append(.action(
+                title: L("在主窗口中打开", "Open in Main Window"),
+                icon: .systemImage("macwindow"),
+                keyEquivalent: "o",
+                keyEquivalentModifiers: openModifiers
+            ) {
+                actions.onFocusInMainWindow?(target)
+            })
+        } else {
+            elements.append(.action(
+                title: L("在新窗口中打开", "Open in New Window"),
+                icon: .systemImage("macwindow.badge.plus"),
+                keyEquivalent: "o",
+                keyEquivalentModifiers: openModifiers
+            ) {
+                actions.onOpenWindow?(target)
+            })
+        }
+
+        switch target {
+        case .bot(let bot):
+            switch state.sessionTerminalEntry {
+            case .rex:
+                elements.append(.action(
+                    title: L("在 Rex 中打开会话", "Open in Rex"),
+                    icon: .systemImage(SessionTerminalEntry.symbolName),
+                    keyEquivalent: "t",
+                    keyEquivalentModifiers: openModifiers
+                ) {
+                    state.openInRex(for: bot)
+                })
+            case .terminal:
+                elements.append(.action(
+                    title: L("在终端中打开会话", "Open in Terminal"),
+                    icon: .systemImage(SessionTerminalEntry.symbolName),
+                    keyEquivalent: "t",
+                    keyEquivalentModifiers: openModifiers
+                ) {
+                    state.openAttachInTerminal(for: bot)
+                })
+            }
+            elements.append(.action(
+                title: L("开启新话题", "New Topic"),
+                icon: .systemImage("plus.bubble"),
+                keyEquivalent: "n",
+                keyEquivalentModifiers: openModifiers
+            ) {
+                state.resetBotContext(bot)
+            })
+        case .group(let group):
+            elements.append(.separator)
+            elements.append(.action(
+                title: L("删除群聊", "Delete Group"),
+                icon: .systemImage("trash"),
+                role: .destructive
+            ) {
+                pendingDeleteGroup = group
+            })
+        }
+        return MenuModel(elements: elements)
     }
 }
 
