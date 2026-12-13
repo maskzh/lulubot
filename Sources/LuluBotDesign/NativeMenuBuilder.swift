@@ -111,7 +111,7 @@ public enum NativeMenuBuilder {
                 item.target = box
                 // target 不持有对象，用 representedObject 保住闭包
                 item.representedObject = box
-                setImage(action.icon, on: item)
+                setImage(action.icon, on: item, tint: action.role == .destructive ? .systemRed : nil)
                 item.isEnabled = action.isEnabled
                 item.state = action.isChecked ? .on : .off
                 if action.keyEquivalent != nil {
@@ -128,9 +128,14 @@ public enum NativeMenuBuilder {
         }
     }
 
-    /// macOS 27 起 AppKit 默认隐藏菜单项图片，模型里给了图标就要求始终显示
-    private static func setImage(_ icon: MenuIcon?, on item: NSMenuItem) {
-        guard let image = icon?.nsImage else { return }
+    /// macOS 27 起 AppKit 默认隐藏菜单项图片，模型里给了图标就要求始终显示；
+    /// tint 用于删除类菜单项：系统符号图标与红色标题同色（模板图会被菜单染成文字色）
+    private static func setImage(_ icon: MenuIcon?, on item: NSMenuItem, tint: NSColor? = nil) {
+        guard var image = icon?.nsImage else { return }
+        if let tint, image.isTemplate, let tinted = image.withSymbolConfiguration(.init(paletteColors: [tint])) {
+            tinted.isTemplate = false
+            image = tinted
+        }
         item.image = image
         if #available(macOS 27.0, *) {
             item.preferredImageVisibility = .visible
