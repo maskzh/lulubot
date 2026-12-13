@@ -208,16 +208,8 @@ final class AppState {
         mirror.unreadCount(for: conversationId)
     }
 
-    func canMarkUnread(_ conversationId: String) -> Bool {
-        mirror.canMarkUnread(conversationId)
-    }
-
     func markRead(conversationId: String, at date: Date? = nil) {
         session.markRead(conversationId: conversationId, at: date)
-    }
-
-    func markUnread(conversationId: String) {
-        session.markUnread(conversationId: conversationId)
     }
 
     /// 构造菜单栏（Helper 与开发态共用）的完整状态载荷：包含活跃任务、总未读与全部单聊/群聊头像及未读数

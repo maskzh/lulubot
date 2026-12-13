@@ -50,23 +50,6 @@ struct BotListView: View {
                 .listRowInsets(Self.rowInsets)
                 // 列表顶部不画分隔线
                 .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
-                .nativeContextActions {
-                    if mirror.unreadCount(for: target.id) > 0 {
-                        return MenuModel(elements: [
-                            .action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
-                                session.markRead(conversationId: target.id)
-                            }
-                        ])
-                    }
-                    if mirror.canMarkUnread(target.id) {
-                        return MenuModel(elements: [
-                            .action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
-                                session.markUnread(conversationId: target.id)
-                            }
-                        ])
-                    }
-                    return MenuModel(elements: [])
-                }
             }
             // 长按拖动排序（与 Mac 侧栏共用 `EngineMirror.moveRail`）
             .onMove { source, destination in

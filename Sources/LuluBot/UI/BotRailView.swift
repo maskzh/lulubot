@@ -118,43 +118,16 @@ struct BotRail: View {
         .nativeContextActions { railMenuModel(for: target) }
     }
 
-    /// 侧栏会话项的右键菜单：窗口入口、终端 / Rex、新话题、已读状态与删除
+    /// 侧栏会话项的右键菜单：只放不必先切到该会话也常用的操作（新窗口、删除），会话级操作在顶部胶囊与详情弹窗里
     private func railMenuModel(for target: ChatTarget) -> MenuModel {
         var elements: [MenuElement] = [
             .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
                 onOpenWindow(target)
             }
         ]
-        if let bot = target.bot {
-            switch state.sessionTerminalEntry {
-            case .rex:
-                elements.append(.action(title: L("在 Rex 中打开会话", "Open Session in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
-                    state.openInRex(for: bot)
-                })
-            case .terminal:
-                elements.append(.action(title: L("在终端中打开会话", "Open Session in Terminal"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
-                    state.openAttachInTerminal(for: bot)
-                })
-            }
-            elements.append(.action(title: L("开启新话题", "New Topic"), icon: .systemImage("plus.bubble")) {
-                state.resetBotContext(bot)
-            })
-        }
-        if state.unreadCount(for: target.id) > 0 {
-            elements.append(.action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
-                state.markRead(conversationId: target.id)
-            })
-        } else if state.canMarkUnread(target.id) {
-            elements.append(.action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
-                state.markUnread(conversationId: target.id)
-            })
-        }
         switch target {
         case .bot(let bot):
             if !bot.isLead {
-                elements.append(.action(title: L("设为 Lead", "Set as Lead"), icon: .systemImage("star")) {
-                    state.makeLead(bot)
-                })
                 elements.append(.separator)
                 elements.append(.action(title: L("删除 Bot", "Delete Bot"), icon: .systemImage("trash"), role: .destructive) {
                     onRequestDelete(bot)
