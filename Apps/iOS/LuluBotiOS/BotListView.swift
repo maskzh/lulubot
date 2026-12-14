@@ -78,8 +78,8 @@ struct BotListView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 NativeMenuButton(
                     icon: .systemImage("plus"),
-                    iconSize: DS.Spacing.section,
-                    hitSize: DS.Control.capsuleHeight,
+                    iconSize: DS.FontSize.lg,
+                    hitSize: Self.serverIconSize,
                     accessibilityLabel: L("新建 Bot", "New Bot"),
                     isEnabled: session.remoteConnected == true && !creatableAgents.isEmpty,
                     menu: createMenuModel
