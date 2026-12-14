@@ -32,7 +32,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         /// 历史归档卡片只读渲染
         let isSurfaceReadOnly: Bool
         let mentionNames: [String]
-        let isUserMessageExpanded: Bool
+        let isRowExpanded: Bool
         let language: ResolvedLanguage
         let chatFontSize: ChatFontSize
     }
@@ -58,7 +58,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     /// 行高缓存（按当前列宽，宽度变化时整体清空）
     private var heights: [ListItem: CGFloat] = [:]
     private var measuredWidth: CGFloat = 0
-    private var expandedUserMessageRowIds: Set<String> = []
+    private var expandedRowIds: Set<String> = []
     /// 下一次刷新由用户展开 / 收起触发，行高变化带动画（流式增长等其他刷新不带）
     private var animatesNextUpdate = false
     private var tailSignature: [AnyHashable] = []
@@ -229,7 +229,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         for (index, row) in rows.enumerated() {
             let surfaceId: String? = if case .a2uiSurface(let sid) = row.kind { sid } else { nil }
             let surface = surfaceId.flatMap { model.surface(id: $0) }
-            let isUserExpanded: Bool = if case .userMessage = row.kind { expandedUserMessageRowIds.contains(row.id) } else { false }
+            let isRowExpanded: Bool = switch row.kind {
+            case .userMessage, .replyAttachments: expandedRowIds.contains(row.id)
+            default: false
+            }
             let rowMentions: [String] = row.isGroupMember ? mentionNames : []
             nextSnapshots[row.id] = RowSnapshot(
                 row: row,
@@ -238,7 +241,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
                 surface: surface,
                 isSurfaceReadOnly: surfaceId.map { model.isArchivedSurface(id: $0) } ?? false,
                 mentionNames: rowMentions,
-                isUserMessageExpanded: isUserExpanded,
+                isRowExpanded: isRowExpanded,
                 language: language,
                 chatFontSize: chatFontSize
             )
@@ -526,10 +529,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             mentionNames: snap.mentionNames,
             language: snap.language,
             chatFontSize: snap.chatFontSize,
-            isUserMessageExpanded: snap.isUserMessageExpanded,
+            isRowExpanded: snap.isRowExpanded,
             hoverTracker: hoverTracker,
             highlightTracker: highlightTracker,
-            onToggleUserMessageExpanded: { [weak self] in self?.toggleUserMessageExpanded($0) },
+            onToggleRowExpanded: { [weak self] in self?.toggleRowExpanded($0) },
             onRetryTask: { [weak self] in self?.state.retryTask($0) },
             onQuoteMessage: { [weak self] taskId, source, followUpId, text in
                 guard let self else { return }
@@ -546,8 +549,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         .equatable()
     }
 
-    private func toggleUserMessageExpanded(_ rowId: String) {
-        if expandedUserMessageRowIds.remove(rowId) == nil { expandedUserMessageRowIds.insert(rowId) }
+    private func toggleRowExpanded(_ rowId: String) {
+        if expandedRowIds.remove(rowId) == nil { expandedRowIds.insert(rowId) }
         animatesNextUpdate = true
         apply(isInitialLoad: false)
     }

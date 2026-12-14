@@ -153,6 +153,16 @@ struct MediaAttachmentGallery: View, Equatable {
     let alignment: HorizontalAlignment
     var imagePixelSizes: [String: CGSize] = [:]
     var fileSubtitles: [String: String] = [:]
+    var isExpanded: Bool = false
+    var onToggleExpanded: () -> Void = {}
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.items == rhs.items
+            && lhs.alignment == rhs.alignment
+            && lhs.imagePixelSizes == rhs.imagePixelSizes
+            && lhs.fileSubtitles == rhs.fileSubtitles
+            && lhs.isExpanded == rhs.isExpanded
+    }
 
     private var imageItems: [MediaReference] { items.filter { $0.kind == .image } }
     /// 图片以外的本地文件（视频、音频、文档等）都用文件卡片
@@ -164,12 +174,14 @@ struct MediaAttachmentGallery: View, Equatable {
                 imageGrid
             }
             if !fileItems.isEmpty {
-                FlowLayout(alignment: alignment, spacing: DS.Spacing.md) {
-                    ForEach(fileItems) { item in
-                        FileAttachmentCard(item: item, subtitle: fileSubtitles[item.url.path]) {
-                            QuickLookPresenter.shared.preview(url: item.url)
-                        }
-                    }
+                FileAttachmentList(
+                    items: fileItems,
+                    alignment: alignment,
+                    subtitles: fileSubtitles,
+                    isExpanded: isExpanded,
+                    onToggleExpanded: onToggleExpanded
+                ) { item in
+                    QuickLookPresenter.shared.preview(url: item.url)
                 }
             }
         }

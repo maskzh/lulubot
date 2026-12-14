@@ -228,9 +228,11 @@ struct RemoteImageView: View {
     }
 }
 
-/// 回复附件：图片直接显示，其余文件为可点开的文件行
+/// 回复附件：图片直接显示，其余文件超过 2 个时默认折叠，网页链接交给系统打开
 struct RemoteAttachmentList: View {
     let allItems: [MediaReference]
+    var isExpanded: Bool = false
+    var onToggleExpanded: () -> Void = {}
 
     @Environment(\.openURL) private var openURL
 
@@ -243,32 +245,31 @@ struct RemoteAttachmentList: View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             // 图片与 Mac 一致：单图按比例显示，多图方形缩略图换行排列
             let images = items.filter { $0.kind == .image && $0.url.isFileURL }
+            let files = items.filter { $0.kind != .image && $0.url.isFileURL }
+            let links = items.filter { !$0.url.isFileURL }
             if !images.isEmpty {
                 ImageAttachmentGrid(items: images) { preview($0) }
             }
-            ForEach(items.filter { !($0.kind == .image && $0.url.isFileURL) }) { item in
-                if item.url.isFileURL {
-                    switch item.kind {
-                    case .image:
-                        EmptyView()
-                    case .video, .audio, .file, .url:
-                        // 图片以外都用文件卡片，交给系统预览
-                        FileAttachmentCard(item: item) { preview(item) }
-                    }
-                } else {
-                    // 网页链接交给系统打开
-                    Button {
-                        openURL(item.url)
-                    } label: {
-                        Label(item.title, systemImage: "link")
-                            .font(.subheadline)
-                            .lineLimit(1)
-                            .padding(.horizontal, DS.Spacing.xl)
-                            .padding(.vertical, DS.Spacing.md)
-                            .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+            if !files.isEmpty {
+                FileAttachmentList(
+                    items: files,
+                    isExpanded: isExpanded,
+                    onToggleExpanded: onToggleExpanded
+                ) { preview($0) }
+            }
+            ForEach(links) { item in
+                // 网页链接交给系统打开
+                Button {
+                    openURL(item.url)
+                } label: {
+                    Label(item.title, systemImage: "link")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .padding(.horizontal, DS.Spacing.xl)
+                        .padding(.vertical, DS.Spacing.md)
+                        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
                 }
+                .buttonStyle(.plain)
             }
         }
         .task(id: allItems.map(\.url)) {

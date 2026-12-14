@@ -107,10 +107,10 @@ struct FlatTranscriptRowView: View, Equatable {
     let mentionNames: [String]
     let language: ResolvedLanguage
     let chatFontSize: ChatFontSize
-    let isUserMessageExpanded: Bool
+    let isRowExpanded: Bool
     let hoverTracker: ReplyHoverTracker
     let highlightTracker: JumpHighlightTracker
-    let onToggleUserMessageExpanded: (String) -> Void
+    let onToggleRowExpanded: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
     let onQuoteMessage: (String, QuotedMessage.Source, String?, String) -> Void
     let onJumpToTarget: (TranscriptJumpTarget) -> Void
@@ -125,7 +125,7 @@ struct FlatTranscriptRowView: View, Equatable {
             && lhs.mentionNames == rhs.mentionNames
             && lhs.language == rhs.language
             && lhs.chatFontSize == rhs.chatFontSize
-            && lhs.isUserMessageExpanded == rhs.isUserMessageExpanded
+            && lhs.isRowExpanded == rhs.isRowExpanded
     }
 
     private var pulseStyle: TranscriptJumpPulseModifier.Style {
@@ -191,8 +191,8 @@ struct FlatTranscriptRowView: View, Equatable {
                 chatFontSize: chatFontSize,
                 reachableFilePaths: reachableFilePaths,
                 attributedTexts: attributedTexts,
-                isExpanded: isUserMessageExpanded,
-                onToggleExpanded: { onToggleUserMessageExpanded(row.id) },
+                isExpanded: isRowExpanded,
+                onToggleExpanded: { onToggleRowExpanded(row.id) },
                 onJumpToQuote: onJumpToTarget,
                 onQuote: { text in
                     onQuoteMessage(taskId, .user, followUpId, text)
@@ -210,7 +210,9 @@ struct FlatTranscriptRowView: View, Equatable {
                 items: items,
                 alignment: .leading,
                 imagePixelSizes: imagePixelSizes,
-                fileSubtitles: fileSubtitles
+                fileSubtitles: fileSubtitles,
+                isExpanded: isRowExpanded,
+                onToggleExpanded: { onToggleRowExpanded(row.id) }
             )
             .equatable()
 

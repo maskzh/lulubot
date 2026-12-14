@@ -13,8 +13,8 @@ struct ChatRowCell: View {
     let isSurfaceReadOnly: Bool
     let mentionNames: [String]
     let chatFontSize: ChatFontSize
-    let isUserMessageExpanded: Bool
-    let onToggleUserMessageExpanded: (String) -> Void
+    let isRowExpanded: Bool
+    let onToggleRowExpanded: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
     let onQuoteMessage: (String, QuotedMessage.Source, String?, String) -> Void
     let onJumpToTarget: (TranscriptJumpTarget) -> Void
@@ -46,8 +46,8 @@ struct ChatRowCell: View {
                 chatFontSize: chatFontSize,
                 reachableFilePaths: reachableFilePaths,
                 attributedTexts: attributedTexts,
-                isExpanded: isUserMessageExpanded,
-                onToggleExpanded: { onToggleUserMessageExpanded(row.id) },
+                isExpanded: isRowExpanded,
+                onToggleExpanded: { onToggleRowExpanded(row.id) },
                 onJumpToQuote: onJumpToTarget,
                 onQuote: { text in
                     onQuoteMessage(taskId, .user, followUpId, text)
@@ -59,7 +59,11 @@ struct ChatRowCell: View {
                 GroupSpeakerHeader(bot: senderBot) { EmptyView() }
             }
         case .replyAttachments(_, let items, _, _):
-            RemoteAttachmentList(allItems: items)
+            RemoteAttachmentList(
+                allItems: items,
+                isExpanded: isRowExpanded,
+                onToggleExpanded: { onToggleRowExpanded(row.id) }
+            )
         case .a2uiSurface:
             if let surface {
                 InlineA2UISurfaceCard(surface: surface, isReadOnly: isSurfaceReadOnly) { name, context, data in
