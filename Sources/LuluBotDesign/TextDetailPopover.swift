@@ -10,36 +10,51 @@ import AppKit
 // - 两者共用同一份内容视图 `TextDetailPopover`，外观、宽度与高度上限完全一致。
 // 其它文件不得直接构造 `TextDetailPopover`（DesignTokenUsageTests 守卫）。
 
-/// 文本详情弹窗内容：「头部 + 拷贝按钮 + 滚动原文」
+/// 文本详情弹窗内容：「头部 + 拷贝按钮 + 滚动正文（纯文本或原生 Markdown）」
 struct TextDetailPopover<Header: View>: View {
     let text: String
     let copyHelp: String
     /// 正文最大高度（Mac；放在消息区里空间不够时由调用方压低）
     let maxHeight: CGFloat
+    /// 是否用原生 `NativeMarkdownText`（`TranscriptMarkdownView`）渲染正文（如 Bot 互聊消息）
+    let rendersMarkdown: Bool
     private let header: Header
+
+    @Environment(\.chatFontSize) private var chatFontSize
 
     init(
         text: String,
         copyHelp: String = L("拷贝原文", "Copy Text"),
         maxHeight: CGFloat = DS.Layout.popoverMaxHeight,
+        rendersMarkdown: Bool = false,
         @ViewBuilder header: () -> Header
     ) {
         self.text = text
         self.copyHelp = copyHelp
         self.maxHeight = maxHeight
+        self.rendersMarkdown = rendersMarkdown
         self.header = header()
     }
 
-    private var bodyText: some View {
-        Text(text)
-            .font(.body)
-            .lineSpacing(DS.Typography.lineSpacing)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var bodyContent: some View {
+        Group {
+            if rendersMarkdown {
+                NativeMarkdownText(text, chatFontSize: chatFontSize, fillsWidth: true)
+            } else {
+                Text(text)
+                    .font(.body)
+                    .lineSpacing(DS.Typography.lineSpacing)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, DS.Spacing.xxl)
+        .padding(.top, DS.Spacing.sm)
+        .padding(.bottom, DS.Spacing.xxl)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: DS.Spacing.sm) {
                 header
                 Spacer(minLength: DS.Spacing.sm)
@@ -49,21 +64,23 @@ struct TextDetailPopover<Header: View>: View {
                     copyHelp: copyHelp
                 )
             }
+            .padding(.top, DS.Spacing.xxl)
+            .padding(.horizontal, DS.Spacing.xxl)
+            .padding(.bottom, DS.Spacing.sm)
 
             #if os(iOS)
-            // sheet 由用户拖动高度，正文在剩余空间里滚动
-            ScrollView { bodyText }
+            // sheet 由用户拖动高度，ScrollView 贴满左右与底边（滚动条贴边、内容顺着底边自然滑出）
+            ScrollView { bodyContent }
             #else
             ViewThatFits(in: .vertical) {
-                bodyText
+                bodyContent
                 ScrollView {
-                    bodyText
+                    bodyContent
                 }
             }
             .frame(maxHeight: maxHeight)
             #endif
         }
-        .padding(DS.Spacing.xxl)
         #if os(macOS)
         .frame(width: DS.Layout.popoverWidth)
         #endif
@@ -103,16 +120,17 @@ public extension View {
     func textDetailPopover<Header: View>(
         isPresented: Binding<Bool>,
         text: String,
+        rendersMarkdown: Bool = false,
         @ViewBuilder header: @escaping () -> Header
     ) -> some View {
         #if os(iOS)
         sheet(isPresented: isPresented) {
-            TextDetailPopover(text: text, header: header)
+            TextDetailPopover(text: text, rendersMarkdown: rendersMarkdown, header: header)
                 .detailSheetPresentation()
         }
         #else
         containedPopover(isPresented: isPresented, maxHeight: DS.Layout.popoverMaxHeight) { maxHeight in
-            TextDetailPopover(text: text, maxHeight: maxHeight, header: header)
+            TextDetailPopover(text: text, maxHeight: maxHeight, rendersMarkdown: rendersMarkdown, header: header)
         }
         #endif
     }

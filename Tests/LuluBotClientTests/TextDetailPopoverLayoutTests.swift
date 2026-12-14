@@ -38,6 +38,74 @@ struct TextDetailPopoverLayoutTests {
         #expect(longSize.height <= upperBound)
     }
 
+    @Test("超长内容滚动容器贴满弹窗左右与底边，滚动条不内缩且底部不被外边距截断")
+    @MainActor
+    func longContentScrollViewTouchesPopoverEdges() throws {
+        let longText = (1...40).map { "第 \($0) 行：验证滚动条贴边与底部无外边距截断。" }.joined(separator: "\n")
+        let view = TextDetailPopover(text: longText) {
+            Text("原文")
+                .font(.headline)
+        }
+        let hosting = NSHostingView(rootView: view)
+        hosting.invalidateIntrinsicContentSize()
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.layoutSubtreeIfNeeded()
+
+        func firstScrollView(in root: NSView) -> NSScrollView? {
+            if let sv = root as? NSScrollView { return sv }
+            for child in root.subviews {
+                if let hit = firstScrollView(in: child) { return hit }
+            }
+            return nil
+        }
+
+        let scrollView = try #require(firstScrollView(in: hosting))
+        let frameInHosting = scrollView.convert(scrollView.bounds, to: hosting)
+        // 左右与底边严格贴合弹窗边界（误差 1pt 内），无外层 DS.Spacing.xxl 缩进
+        #expect(abs(frameInHosting.minX - hosting.bounds.minX) <= 1)
+        #expect(abs(frameInHosting.maxX - hosting.bounds.maxX) <= 1)
+        let touchesBottom = hosting.isFlipped
+            ? abs(frameInHosting.maxY - hosting.bounds.maxY) <= 1
+            : abs(frameInHosting.minY - hosting.bounds.minY) <= 1
+        #expect(touchesBottom)
+    }
+
+    @Test("开启 rendersMarkdown 时使用原生 TranscriptMarkdownView 渲染且高度约束正常")
+    @MainActor
+    func markdownDetailPopoverUsesTranscriptMarkdownViewAndBoundsHeight() throws {
+        func render(_ text: String) -> (hosting: NSHostingView<TextDetailPopover<Text>>, size: CGSize) {
+            let view = TextDetailPopover(text: text, rendersMarkdown: true) {
+                Text("Lulu 回复")
+                    .font(.headline)
+            }
+            let hosting = NSHostingView(rootView: view)
+            hosting.invalidateIntrinsicContentSize()
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+            return (hosting, size)
+        }
+
+        func containsMarkdownView(in root: NSView) -> Bool {
+            if root is TranscriptMarkdownView { return true }
+            return root.subviews.contains { containsMarkdownView(in: $0) }
+        }
+
+        let short = render("**重点结论**：已确认完成。")
+        #expect(containsMarkdownView(in: short.hosting))
+        #expect(short.size.height > 40)
+        #expect(short.size.height < 140)
+
+        let longMarkdown = (1...35).map { "- **条目 \($0)**：这是一条带 `code` 的 Markdown 协作记录。" }.joined(separator: "\n")
+        let long = render(longMarkdown)
+        #expect(containsMarkdownView(in: long.hosting))
+        #expect(long.size.height >= DS.Layout.popoverMaxHeight)
+        #expect(long.size.height <= DS.Layout.popoverMaxHeight + 100)
+    }
+
     @Test("输入框胶囊原文弹窗用系统 NSPopover：宽度与 SwiftUI 入口一致、不抢第一响应者、同胶囊再点收起")
     @MainActor
     func composerTokenPopoverKeepsFirstResponderAndToggles() throws {

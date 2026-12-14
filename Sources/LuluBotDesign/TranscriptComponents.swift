@@ -100,7 +100,7 @@ public struct BotMessagePill: View {
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
         .help(L("查看全文", "Show full message"))
-        .textDetailPopover(isPresented: $isDetailPresented, text: text) {
+        .textDetailPopover(isPresented: $isDetailPresented, text: text, rendersMarkdown: true) {
             if let sender {
                 BotAvatar(bot: sender, size: Self.detailAvatarSize)
             }
