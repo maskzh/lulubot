@@ -69,15 +69,28 @@ struct BotSharedWorkspaceTests {
         let bot = Bot(name: "A", agentId: "claude-code", workspacePath: ws.path)
         let expectedSharedPaths = ExternalAgent.trustPaths(for: shared.path)
 
-        // Claude Code：追加 --add-dir
+        // Claude Code：通过 --settings 注入共享目录权限，不再使用会触发启动确认弹窗的 --add-dir
         let claudeArgs = ExternalAgent.claudeCode.launchCommand(for: bot, helpers: helpers, sharedWorkspacePath: shared.path)
+        #expect(!claudeArgs.contains("--add-dir"))
+        let claudeSettingsIdx = try #require(claudeArgs.firstIndex(of: "--settings"))
+        let claudeSettingsJSON = claudeArgs[claudeSettingsIdx + 1]
+        let claudeParsed = try JSONSerialization.jsonObject(with: Data(claudeSettingsJSON.utf8)) as? [String: Any]
+        let claudePermissions = try #require(claudeParsed?["permissions"] as? [String: Any])
+        let additionalDirs = claudePermissions["additionalDirectories"] as? [String] ?? []
+        let allowRules = claudePermissions["allow"] as? [String] ?? []
+        #expect(additionalDirs == expectedSharedPaths)
         for path in expectedSharedPaths {
-            let idx = claudeArgs.firstIndex(of: path)
-            #expect(idx != nil && idx! > 0 && claudeArgs[idx! - 1] == "--add-dir")
+            #expect(path.hasPrefix("/"))
+            let doubleSlashPattern = "/\(path)/**"
+            #expect(doubleSlashPattern.hasPrefix("//"))
+            #expect(allowRules.contains("Read(\(doubleSlashPattern))"))
+            #expect(allowRules.contains("Edit(\(doubleSlashPattern))"))
+            #expect(allowRules.contains("Write(\(doubleSlashPattern))"))
         }
-        // 未传时不加 --add-dir
+        // 未传时不加 --add-dir 也不加 --settings
         let claudeDefault = ExternalAgent.claudeCode.launchCommand(for: bot, helpers: helpers)
         #expect(!claudeDefault.contains("--add-dir"))
+        #expect(!claudeDefault.contains("--settings"))
 
         // Codex：追加 -c sandbox_workspace_write.writable_roots=[...]，并正确转义引号与反斜杠
         let codexArgs = ExternalAgent.codex.launchCommand(for: bot, helpers: helpers, sharedWorkspacePath: shared.path)

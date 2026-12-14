@@ -249,7 +249,22 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
             var args = ["--allowedTools"] + LuluBotHelpers.mcpServerNames.map { "mcp__\($0)" }
                 + ["--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
             if !sharedPaths.isEmpty {
-                args += sharedPaths.flatMap { ["--add-dir", $0] }
+                // 改用 --settings 注入共享目录权限，避免 --add-dir 启动时弹目录确认弹窗；Claude Code 以 // 表示绝对路径规则
+                let allow = sharedPaths.flatMap { path -> [String] in
+                    var normalized = path
+                    while normalized.count > 1 && normalized.hasSuffix("/") { normalized.removeLast() }
+                    let pattern = normalized == "/" ? "//**" : "/\(normalized)/**"
+                    return Self.claudeSharedDirectoryTools.map { "\($0)(\(pattern))" }
+                }
+                let settings: [String: Any] = [
+                    "permissions": [
+                        "additionalDirectories": sharedPaths,
+                        "allow": allow,
+                    ],
+                ]
+                let json = (try? JSONSerialization.data(withJSONObject: settings, options: [.withoutEscapingSlashes, .sortedKeys]))
+                    .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                args += ["--settings", json]
             }
             return args
         case .pi:
@@ -257,6 +272,9 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
             return ["--approve"]
         }
     }
+
+    /// Claude Code 对共享协作目录预先放行的文件读写工具
+    private static let claudeSharedDirectoryTools = ["Read", "Edit", "Write"]
 
     private static func tomlQuoted(_ value: String) -> String {
         "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
