@@ -215,8 +215,12 @@ public enum DS {
         public static let attachmentImageMaxHeight: CGFloat = pt(210)
         /// 附件单图尺寸未知时的占位宽度
         public static let attachmentImagePlaceholderWidth: CGFloat = pt(200)
-        /// 文件附件卡片最小宽度
-        public static let fileCardMinWidth: CGFloat = pt(196)
+        /// 文件附件卡片固定宽度（双端单行横向滚动：Mac 220pt 宽窗放 3 张、默认窗 2 张 + 露头；iOS 222pt 展示 1 张 + 露头）
+        #if os(iOS)
+        public static let fileCardWidth: CGFloat = pt(180)
+        #else
+        public static let fileCardWidth: CGFloat = pt(220)
+        #endif
         /// 文件卡片图标边长
         public static let fileIconSize: CGFloat = pt(30)
         /// 文件卡片下载进度环直径（比图标小一圈，居中放在图标位里，切换时卡片不抖动）

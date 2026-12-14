@@ -228,11 +228,9 @@ struct RemoteImageView: View {
     }
 }
 
-/// 回复附件：图片直接显示，其余文件超过 2 个时默认折叠，网页链接交给系统打开
+/// 回复附件：图片直接显示，其余文件单行横向滚动展示，网页链接交给系统打开
 struct RemoteAttachmentList: View {
     let allItems: [MediaReference]
-    var isExpanded: Bool = false
-    var onToggleExpanded: () -> Void = {}
 
     @Environment(\.openURL) private var openURL
 
@@ -251,11 +249,7 @@ struct RemoteAttachmentList: View {
                 ImageAttachmentGrid(items: images) { preview($0) }
             }
             if !files.isEmpty {
-                FileAttachmentList(
-                    items: files,
-                    isExpanded: isExpanded,
-                    onToggleExpanded: onToggleExpanded
-                ) { preview($0) }
+                FileAttachmentList(items: files, edgeBleed: DS.Spacing.xxl) { preview($0) }
             }
             ForEach(links) { item in
                 // 网页链接交给系统打开

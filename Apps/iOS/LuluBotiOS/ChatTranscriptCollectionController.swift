@@ -713,7 +713,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             let surface = surfaceId.flatMap { model.surface(id: $0) }
             let rowMentions: [String] = row.isGroupMember ? mentionNames : []
             let isRowExpanded: Bool = switch row.kind {
-            case .userMessage, .replyAttachments: expandedRowIds.contains(row.id)
+            case .userMessage: expandedRowIds.contains(row.id)
             default: false
             }
 

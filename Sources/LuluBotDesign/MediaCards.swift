@@ -207,107 +207,41 @@ struct DownloadProgressRing: View {
     }
 }
 
-// MARK: - 回复文件卡片折叠列表（Mac 与 iOS 共用；超过 2 个默认折叠）
+// MARK: - 回复文件卡片单行横向列表（Mac 与 iOS 共用）
 
-/// 回复下方文件卡片的折叠策略：超过 2 个时默认只展示前 2 个，其余折叠在展开按钮后
-public enum FileAttachmentCollapse {
-    /// 折叠态默认展示的文件卡片数量上限
-    public static let defaultVisibleCount = 2
-
-    /// 是否需要折叠
-    public static func isCollapsible(count: Int) -> Bool {
-        count > defaultVisibleCount
-    }
-
-    /// 按展开状态返回当前应展示的文件切片
-    public static func visibleItems(_ items: [MediaReference], isExpanded: Bool) -> [MediaReference] {
-        guard !isExpanded, isCollapsible(count: items.count) else { return items }
-        return Array(items.prefix(defaultVisibleCount))
-    }
-
-    /// 折叠时隐藏的文件数量
-    public static func hiddenCount(total: Int) -> Int {
-        max(0, total - defaultVisibleCount)
-    }
-
-    /// 展开 / 收起按钮文案
-    public static func toggleTitle(total: Int, isExpanded: Bool, language: ResolvedLanguage? = nil) -> String {
-        let pick: (String, String) -> String = { zh, en in
-            if let language { return language == .en ? en : zh }
-            return L(zh, en)
-        }
-        if isExpanded {
-            return pick("收起", "Show less")
-        }
-        let hidden = hiddenCount(total: total)
-        return pick(
-            "展开其余 \(hidden) 个文件",
-            hidden == 1 ? "Show 1 more file" : "Show \(hidden) more files"
-        )
-    }
-}
-
-/// 回复下方的文件卡片列表：Mac 横向换行排布、iOS 纵向排布，超过 2 个时两端统一折叠
+/// 回复下方的文件卡片列表：所有文件单行展示并支持横向滚动，不折叠
 public struct FileAttachmentList: View {
     let items: [MediaReference]
-    let alignment: HorizontalAlignment
     let subtitles: [String: String]
-    let isExpanded: Bool
-    let onToggleExpanded: () -> Void
+    /// 左右延伸边距（iOS 传入对话流水平边距，使卡片滑出时贴屏幕边缘自然裁切）
+    let edgeBleed: CGFloat
     let onPreview: (MediaReference) -> Void
 
     public init(
         items: [MediaReference],
-        alignment: HorizontalAlignment = .leading,
         subtitles: [String: String] = [:],
-        isExpanded: Bool = false,
-        onToggleExpanded: @escaping () -> Void = {},
+        edgeBleed: CGFloat = 0,
         onPreview: @escaping (MediaReference) -> Void
     ) {
         self.items = items
-        self.alignment = alignment
         self.subtitles = subtitles
-        self.isExpanded = isExpanded
-        self.onToggleExpanded = onToggleExpanded
+        self.edgeBleed = edgeBleed
         self.onPreview = onPreview
     }
 
     public var body: some View {
-        let visibleItems = FileAttachmentCollapse.visibleItems(items, isExpanded: isExpanded)
-        VStack(alignment: alignment, spacing: DS.Spacing.md) {
-            #if os(macOS)
-            FlowLayout(alignment: alignment, spacing: DS.Spacing.md) {
-                ForEach(visibleItems) { item in
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: DS.Spacing.md) {
+                ForEach(items) { item in
                     FileAttachmentCard(item: item, subtitle: subtitles[item.url.path]) {
                         onPreview(item)
                     }
                 }
-            }
-            #else
-            VStack(alignment: alignment, spacing: DS.Spacing.md) {
-                ForEach(visibleItems) { item in
-                    FileAttachmentCard(item: item, subtitle: subtitles[item.url.path]) {
-                        onPreview(item)
-                    }
-                }
-            }
-            #endif
-
-            if FileAttachmentCollapse.isCollapsible(count: items.count) {
-                Button(action: onToggleExpanded) {
-                    HStack(spacing: DS.Spacing.xs) {
-                        Text(FileAttachmentCollapse.toggleTitle(total: items.count, isExpanded: isExpanded))
-                            .font(.subheadline.weight(.medium))
-                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .padding(.vertical, DS.Spacing.xxs)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .hoverTextButton()
             }
         }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .contentMargins(.horizontal, edgeBleed, for: .scrollContent)
+        .padding(.horizontal, -edgeBleed)
     }
 }
 
@@ -336,7 +270,7 @@ public struct FileAttachmentCard: View {
     }
 
     public var body: some View {
-        HStack(spacing: DS.Spacing.lg) {
+        HStack(spacing: DS.Spacing.xs) {
             Button(action: onPreview) {
                 HStack(spacing: DS.Spacing.lg) {
                     Group {
@@ -371,11 +305,10 @@ public struct FileAttachmentCard: View {
                             .lineLimit(1)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            Spacer(minLength: DS.Spacing.xs)
 
             if let fileLocationActions, item.url.isFileURL {
                 Button {
@@ -394,7 +327,7 @@ public struct FileAttachmentCard: View {
         }
         .padding(.horizontal, DS.Spacing.lg)
         .padding(.vertical, DS.Spacing.md)
-        .frame(minWidth: DS.Layout.fileCardMinWidth, maxWidth: DS.Layout.mediaCardWidth)
+        .frame(width: DS.Layout.fileCardWidth, alignment: .leading)
         .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
         .hairlineBorder(cornerRadius: DS.Radius.lg, color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder)
         .onHover { isHovering = $0 }
