@@ -35,7 +35,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         /// 历史归档卡片只读渲染
         let isSurfaceReadOnly: Bool
         let mentionNames: [String]
-        let isUserMessageExpanded: Bool
+        let isRowExpanded: Bool
         let dynamicTypeSize: DynamicTypeSize
     }
 
@@ -85,7 +85,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     var scrollAwayState: ChatScrollAwayState { scrollDriver.scrollAwayState }
 
     private var dynamicTypeSize: DynamicTypeSize
-    private var expandedUserMessageRowIds: Set<String> = []
+    private var expandedRowIds: Set<String> = []
     private var rowSnapshots: [String: RowSnapshot] = [:]
     /// 当前列表项顺序：尾行的顶部留白取决于上一项
     private var items: [ListItem] = []
@@ -436,8 +436,8 @@ final class ChatTranscriptCollectionController: UIViewController {
                     isSurfaceReadOnly: snap.isSurfaceReadOnly,
                     mentionNames: snap.mentionNames,
                     chatFontSize: Self.chatFontSize,
-                    isUserMessageExpanded: snap.isUserMessageExpanded,
-                    onToggleUserMessageExpanded: { [weak self] id in self?.toggleUserMessageExpanded(id) },
+                    isRowExpanded: snap.isRowExpanded,
+                    onToggleRowExpanded: { [weak self] id in self?.toggleRowExpanded(id) },
                     onRetryTask: { [weak self] task in self?.session.perform(.retryTask(task)) },
                     onQuoteMessage: { [weak self] taskId, source, followUpId, text in
                         self?.quoteMessage(taskId: taskId, source: source, followUpId: followUpId, text: text)
@@ -712,7 +712,10 @@ final class ChatTranscriptCollectionController: UIViewController {
             let surfaceId: String? = if case .a2uiSurface(let sid) = row.kind { sid } else { nil }
             let surface = surfaceId.flatMap { model.surface(id: $0) }
             let rowMentions: [String] = row.isGroupMember ? mentionNames : []
-            let isUserExpanded: Bool = if case .userMessage = row.kind { expandedUserMessageRowIds.contains(row.id) } else { false }
+            let isRowExpanded: Bool = switch row.kind {
+            case .userMessage, .replyAttachments: expandedRowIds.contains(row.id)
+            default: false
+            }
 
             let snap = RowSnapshot(
                 row: row,
@@ -721,7 +724,7 @@ final class ChatTranscriptCollectionController: UIViewController {
                 surface: surface,
                 isSurfaceReadOnly: surfaceId.map { model.isArchivedSurface(id: $0) } ?? false,
                 mentionNames: rowMentions,
-                isUserMessageExpanded: isUserExpanded,
+                isRowExpanded: isRowExpanded,
                 dynamicTypeSize: dynamicTypeSize
             )
             nextSnapshots[row.id] = snap
@@ -910,11 +913,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         collectionView.contentOffset.y = targetY
     }
 
-    private func toggleUserMessageExpanded(_ rowId: String) {
-        if expandedUserMessageRowIds.contains(rowId) {
-            expandedUserMessageRowIds.remove(rowId)
+    private func toggleRowExpanded(_ rowId: String) {
+        if expandedRowIds.contains(rowId) {
+            expandedRowIds.remove(rowId)
         } else {
-            expandedUserMessageRowIds.insert(rowId)
+            expandedRowIds.insert(rowId)
         }
         applyDataAndScrollTriggers(isInitialLoad: false)
     }
