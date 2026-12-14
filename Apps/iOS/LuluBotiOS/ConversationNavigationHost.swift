@@ -90,9 +90,9 @@ final class ConversationStackContainerController: UIViewController {
         view.addSubview(stagingView)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
-        rootHostingController.navigationItem.largeTitleDisplayMode = .inline
+        rootHostingController.navigationItem.largeTitleDisplayMode = .never
         navController.view.backgroundColor = .systemBackground
-        navController.navigationBar.prefersLargeTitles = true
+        navController.navigationBar.prefersLargeTitles = false
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self

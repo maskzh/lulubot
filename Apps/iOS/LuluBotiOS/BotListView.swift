@@ -69,8 +69,12 @@ struct BotListView: View {
             }
         }
         .navigationTitle(L10n.appName)
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .toolbarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                // 连接状态直接画在设置按钮上：正常为桌面图标，连接中转圈，异常为警示图标
+                Button { isShowingSettings = true } label: { serverButtonLabel }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 NativeMenuButton(
                     icon: .systemImage("plus"),
@@ -80,10 +84,6 @@ struct BotListView: View {
                     isEnabled: session.remoteConnected == true && !creatableAgents.isEmpty,
                     menu: createMenuModel
                 )
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                // 连接状态直接画在服务器按钮上：正常为服务器图标，连接中转圈，异常为警示图标
-                Button { isShowingSettings = true } label: { serverButtonLabel }
             }
         }
         // 拿到快照（含冷启动本地缓存）后把会话交给分享与控制中心
@@ -136,14 +136,16 @@ struct BotListView: View {
         return MenuModel(elements: elements)
     }
 
-    /// 正常为服务器图标，连接中转圈，断开或被拒绝为警示图标（工具栏统一单色）；各状态同一尺寸
+    /// 正常为镂空桌面图标，连接中转圈，断开或被拒绝为警示图标（工具栏统一单色）；各状态同一尺寸
     private var serverButtonLabel: some View {
         let status = ServerConnectionStatus(session: session)
         // 不用 Label：工具栏里图标不是图片（转圈）时会改显示文字标题；文字只作读屏说明
         return Group {
             switch status {
             case .connecting: ProgressView()
-            case .connected: Image(systemName: ServerSettingsView.symbolName)
+            case .connected:
+                Image(systemName: ServerSettingsView.symbolName)
+                    .symbolRenderingMode(.monochrome)
             case .disconnected, .rejected: Image(systemName: ServerConnectionStatus.warningSymbol)
             }
         }
