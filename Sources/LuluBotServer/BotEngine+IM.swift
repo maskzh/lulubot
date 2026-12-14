@@ -79,7 +79,7 @@ extension BotEngine {
                 $0.botId == bot.id
                     && $0.status == .running
                     && $0.fromBotId == nil
-                    && $0.reply == nil
+                    && ($0.reply == nil || !$0.followUps.isEmpty)
                     && $0.imSource?.channelId == source.channelId
                     && $0.imSource?.chatId == source.chatId
             }

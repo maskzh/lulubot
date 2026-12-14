@@ -249,4 +249,53 @@ struct SessionLifecycleTests {
         await fixture.engine.refreshBotStates(terminalName: fixture.bot.herdrSessionName)
         #expect(fixture.engine.botStatuses[fixture.bot.id]?.state == .blocked)
     }
+
+    @Test("带追发补充的单聊任务收到 reply 时不提前结束，等 Agent 回合落定空闲后再完成且最新 reply 成为正式回复")
+    func taskWithFollowUpStaysRunningUntilTurnSettlesAfterReply() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try makeFixture(root: root)
+        try "working".write(to: fixture.stateFile, atomically: true, encoding: .utf8)
+        try "2".write(to: fixture.turnFile, atomically: true, encoding: .utf8)
+
+        let earlier = Date().addingTimeInterval(-10)
+        var task = DispatchTask(
+            botId: fixture.bot.id,
+            botName: fixture.bot.name,
+            prompt: "改一下弹窗边距",
+            createdAt: earlier,
+            status: .running,
+            reply: TaskReply(text: "先答复边距方案", createdAt: earlier.addingTimeInterval(2)),
+            awaitTurnAfter: 2
+        )
+        task.followUps = [
+            TaskFollowUp(id: "fu-1", prompt: "bot 互聊也用 markdown", createdAt: earlier.addingTimeInterval(1))
+        ]
+        try fixture.engine.store.upsertTask(task)
+        fixture.engine.reloadFromStore()
+
+        // 追发已挂在任务上且 Agent 仍在 working：收到首次 reply 不应提前标完成或熄灭 working
+        fixture.engine.completeRepliedTasks()
+        await fixture.engine.refreshBotStates(terminalName: fixture.bot.herdrSessionName)
+        let running = try #require(fixture.engine.tasks.first { $0.id == task.id })
+        #expect(running.status == .running)
+        #expect(fixture.engine.botStatuses[fixture.bot.id]?.state == .working)
+
+        // 下回合 Agent 处理完追发再次 reply：旧 reply 归入 postReplies，新 reply 成为正式回复
+        let replaced = try fixture.engine.store.replaceReplyArchivingPrevious(toTask: task.id, text: "两项都已改好")
+        #expect(replaced)
+        fixture.engine.reloadFromStore()
+        fixture.engine.completeRepliedTasks()
+        #expect(fixture.engine.tasks.first { $0.id == task.id }?.status == .running)
+
+        // 终端回到 idle 且 turn 推进到 3（> 基线 2），任务正常收口完成
+        try "idle".write(to: fixture.stateFile, atomically: true, encoding: .utf8)
+        try "3".write(to: fixture.turnFile, atomically: true, encoding: .utf8)
+        await fixture.engine.refreshBotStates(terminalName: fixture.bot.herdrSessionName)
+
+        let completed = try #require(fixture.engine.tasks.first { $0.id == task.id })
+        #expect(completed.status == .completed)
+        #expect(completed.reply?.text == "两项都已改好")
+        #expect(completed.postReplies.map(\.text) == ["先答复边距方案"])
+    }
 }

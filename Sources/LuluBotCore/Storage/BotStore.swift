@@ -510,7 +510,7 @@ public final class BotStore: @unchecked Sendable {
             var tasks = loadTasks()
             guard let idx = tasks.firstIndex(where: { $0.id == taskId }),
                   tasks[idx].status == .running,
-                  tasks[idx].reply == nil else {
+                  tasks[idx].reply == nil || (tasks[idx].groupId == nil && tasks[idx].fromBotId == nil && !tasks[idx].followUps.isEmpty) else {
                 return nil
             }
             let followUpId = DispatchTask.makeTaskId()
@@ -550,6 +550,30 @@ public final class BotStore: @unchecked Sendable {
             didSet = true
         }
         return didSet
+    }
+
+    /// 单聊带追发的任务再次回复：把前一条回复按原时间归入 `postReplies`，新内容写入 `reply`
+    @discardableResult
+    public func replaceReplyArchivingPrevious(toTask taskId: String, text: String) throws -> Bool {
+        var didReplace = false
+        try updateTask(id: taskId) { task in
+            guard task.groupId == nil, task.fromBotId == nil,
+                  !task.followUps.isEmpty,
+                  task.status != .cancelled, task.status != .failed,
+                  let previous = task.reply else { return }
+            task.postReplies.append(previous)
+            task.postReplies.sort { $0.createdAt < $1.createdAt }
+            let existingSurfaceIds = Set(task.postReplies.flatMap { $0.surfaceIds ?? [] })
+            let linkedSurfaceIds = loadSurfaces()
+                .filter { $0.taskId == taskId && $0.mode == .interactive && !existingSurfaceIds.contains($0.id) }
+                .map(\.id)
+            task.reply = TaskReply(
+                text: text,
+                surfaceIds: linkedSurfaceIds.isEmpty ? nil : linkedSurfaceIds
+            )
+            didReplace = true
+        }
+        return didReplace
     }
 
     /// 追加一条带 task_id 的 post 过程说明；单聊用户任务已有补充且已回复时也允许追加（迟到补充兜底），其余已回复或已结束任务返回 false

@@ -136,7 +136,7 @@ extension BotEngine {
         reloadTasksFromStore()
         completeRepliedTasks()
         // 不并入 IM 渠道发起的任务，避免回复错发
-        let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil && $0.imSource == nil && $0.groupId == nil && $0.reply == nil }
+        let running = tasks.first { $0.botId == bot.id && $0.status == .running && $0.fromBotId == nil && $0.imSource == nil && $0.groupId == nil && ($0.reply == nil || !$0.followUps.isEmpty) }
         if let running,
            let (updated, followUp) = try store.appendFollowUp(
                toTask: running.id,
@@ -247,8 +247,13 @@ extension BotEngine {
     // MARK: - 任务结束判定（收到回复即完成；没有回复时以 herdr 的 turn 兜底）
 
     /// 已收到回复的进行中任务：立即完成，不等本轮收尾
+    /// 无追发的任务收到 reply 即可提前完成；带追发的单聊任务需等 Agent 回合真正落定，避免误杀排队中的追发
+    private func canCompleteImmediatelyOnReply(_ task: DispatchTask) -> Bool {
+        task.reply != nil && (task.groupId != nil || task.fromBotId != nil || task.followUps.isEmpty)
+    }
+
     func completeRepliedTasks() {
-        for task in tasks where task.status == .running && task.reply != nil {
+        for task in tasks where task.status == .running && canCompleteImmediatelyOnReply(task) {
             completeTask(task)
         }
     }
@@ -257,7 +262,7 @@ extension BotEngine {
     /// - groupId：nil 为单聊会话，否则为该 Bot 在这个群里的会话（各会话只判定自己的任务）
     func settlePendingTasks(botId: String, groupId: String? = nil, status: BotRuntimeStatus) {
         for task in tasks where task.botId == botId && task.groupId == groupId && task.status == .running {
-            if task.reply != nil {
+            if canCompleteImmediatelyOnReply(task) {
                 completeTask(task)
                 continue
             }
@@ -366,7 +371,7 @@ extension BotEngine {
 
     /// 记录 Bot 进行中任务的一步过程：钩子上报的工具动作（Claude / agy）或 herdr 看到的前台命令（各 Agent 通用）
     func recordProcessStep(botId: String) {
-        guard let task = tasks.first(where: { $0.botId == botId && $0.status == .running && $0.reply == nil }) else { return }
+        guard let task = tasks.first(where: { $0.botId == botId && $0.status == .running && ($0.reply == nil || !$0.followUps.isEmpty) }) else { return }
         var texts: [String] = []
         if let activity = botActivities[botId], activity.updatedAt >= task.createdAt,
            ![.thinking, .preparingReply].contains(activity.kind) {

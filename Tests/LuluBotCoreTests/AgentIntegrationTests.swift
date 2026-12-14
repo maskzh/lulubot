@@ -1766,7 +1766,7 @@ struct AgentIntegrationTests {
         _ = try store.updateTask(id: task.id) { $0.status = .running }
         let (_, followUp) = try #require(try store.appendFollowUp(toTask: task.id, for: bot, prompt: "顺便加个单测"))
         let firstReplyResult = try await tools.reply(taskId: task.id, text: "脚本已写好")
-        #expect(firstReplyResult == "已送达用户，任务已完成。不需要再次调用 reply。")
+        #expect(firstReplyResult == "已送达用户。如还有尚未处理的补充消息，处理完后再调用一次 reply。")
         // BotStore 使用秒级 ISO8601 持久化时间，将前期时间戳前移数秒以模拟真实时序
         let earlier = Date().addingTimeInterval(-30)
         var backdated = DispatchTask(
@@ -1794,17 +1794,18 @@ struct AgentIntegrationTests {
         #expect(allTasks.count == 1)
         #expect(allTasks.allSatisfy { !$0.isProactive })
         let saved = try #require(allTasks.first { $0.id == task.id })
-        #expect(saved.reply?.text == "脚本已写好")
-        #expect(saved.postReplies.map(\.text) == ["收到补充，正在补单测", "单测已补齐"])
+        // 前一条回复归入 postReplies，新回复成为正式 reply（列表预览、操作栏与引用均落在新回复上）
+        #expect(saved.reply?.text == "单测已补齐")
+        #expect(saved.postReplies.map(\.text) == ["脚本已写好", "收到补充，正在补单测"])
 
-        // 核对时间线顺序：user -> followUp -> first reply -> late post -> late reply，且不带 Proactive 标记
+        // 核对时间线顺序：user -> followUp -> first reply(post) -> late post -> final reply，且不带 Proactive 标记
         let entries = TranscriptEntry.timeline(for: [saved])
         #expect(entries.map(\.id) == [
             "u-\(saved.id)",
             "f-\(followUp.id)",
-            "r-\(saved.id)",
             "p-\(saved.id)-0",
-            "p-\(saved.id)-1"
+            "p-\(saved.id)-1",
+            "r-\(saved.id)"
         ])
         #expect(entries.allSatisfy { !$0.task.isProactive })
 
