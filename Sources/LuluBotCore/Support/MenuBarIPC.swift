@@ -22,6 +22,11 @@ public enum MenuBarIPC {
     /// 菜单栏未读数字展示上限（超过显示 99+）
     public static let maxDisplayedUnreadCount = 99
 
+    /// 顶部菜单栏小鹿是否展示工作点：有进行中任务，或下拉列表里有会话处于工作中 / 待处理
+    public static func hasActiveWork(activeTaskCount: Int, conversations: [ConversationItem]) -> Bool {
+        activeTaskCount > 0 || conversations.contains { $0.activity != nil }
+    }
+
     /// 格式化顶部菜单栏图标右侧的未读总数文本（0 时返回空串）
     public static func unreadTitle(for totalUnread: Int) -> String {
         guard totalUnread > 0 else { return "" }

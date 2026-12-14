@@ -243,7 +243,7 @@ final class AppState {
             }
         }
         return MenuBarIPC.StatePayload(
-            hasActiveTasks: activeTaskCount > 0,
+            hasActiveTasks: MenuBarIPC.hasActiveWork(activeTaskCount: activeTaskCount, conversations: items),
             totalUnread: totalUnreadCount,
             conversations: items
         )

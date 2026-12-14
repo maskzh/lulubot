@@ -96,6 +96,16 @@ extension BotEngine {
                     } else {
                         status.activeScheduleId = activeMainScheduleIds[botId]
                     }
+                    if let suppressedTurn = finishedTaskWorkingTurns[botId] {
+                        if !hasPendingSingleTask,
+                           activeMainScheduleIds[botId] == nil,
+                           status.state == .working,
+                           status.turn == suppressedTurn {
+                            status.state = .idle
+                        } else {
+                            finishedTaskWorkingTurns.removeValue(forKey: botId)
+                        }
+                    }
                     if botStatuses[botId] != status { botStatuses[botId] = status }
                     recordProcessStep(botId: botId)
                     settlePendingTasks(botId: botId, status: status)

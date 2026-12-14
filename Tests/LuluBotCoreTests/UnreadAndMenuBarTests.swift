@@ -249,5 +249,14 @@ struct UnreadAndMenuBarTests {
         let encoded = MenuBarIPC.encodeState(payload)
         #expect(encoded != nil)
         #expect(encoded.flatMap(MenuBarIPC.decodeState(from:)) == payload)
+
+        // 顶部工作点与下拉会话状态口径一致：无进行中任务但有会话处于工作中 / 待处理时也亮起
+        let idleItem = MenuBarIPC.ConversationItem(id: "b1", name: "Lulu", isGroup: false, unreadCount: 0)
+        let workingItem = MenuBarIPC.ConversationItem(id: "b2", name: "Lumi", isGroup: false, unreadCount: 0, activity: L("工作中", "Working"))
+        let blockedItem = MenuBarIPC.ConversationItem(id: "b3", name: "Dev", isGroup: false, unreadCount: 0, activity: L("待处理", "Needs Action"))
+        #expect(!MenuBarIPC.hasActiveWork(activeTaskCount: 0, conversations: [idleItem]))
+        #expect(MenuBarIPC.hasActiveWork(activeTaskCount: 1, conversations: [idleItem]))
+        #expect(MenuBarIPC.hasActiveWork(activeTaskCount: 0, conversations: [idleItem, workingItem]))
+        #expect(MenuBarIPC.hasActiveWork(activeTaskCount: 0, conversations: [idleItem, blockedItem]))
     }
 }

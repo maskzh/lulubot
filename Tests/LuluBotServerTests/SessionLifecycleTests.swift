@@ -14,6 +14,7 @@ struct SessionLifecycleTests {
         let bot: Bot
         let logFile: URL
         let stateFile: URL
+        let turnFile: URL
 
         var calls: String { (try? String(contentsOf: logFile, encoding: .utf8)) ?? "" }
 
@@ -33,7 +34,9 @@ struct SessionLifecycleTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let logFile = root.appendingPathComponent("hc-calls.log")
         let stateFile = root.appendingPathComponent("state.txt")
+        let turnFile = root.appendingPathComponent("turn.txt")
         try "idle".write(to: stateFile, atomically: true, encoding: .utf8)
+        try "2".write(to: turnFile, atomically: true, encoding: .utf8)
         let hc = root.appendingPathComponent("fake-hc")
         let script = """
         #!/bin/sh
@@ -55,10 +58,11 @@ struct SessionLifecycleTests {
             ;;
           get)
             STATE="$(cat "\(stateFile.path)" 2>/dev/null || echo finished)"
+            TURN="$(cat "\(turnFile.path)" 2>/dev/null || echo 2)"
             if [ "$STATE" = "finished" ]; then
               echo '{"state":"finished","exit_code":0}'
             else
-              echo "{\\"state\\":\\"live\\",\\"status\\":{\\"state\\":\\"$STATE\\"},\\"status_ms\\":1000,\\"turn\\":2}"
+              echo "{\\"state\\":\\"live\\",\\"status\\":{\\"state\\":\\"$STATE\\"},\\"status_ms\\":1000,\\"turn\\":$TURN}"
             fi
             exit 0
             ;;
@@ -81,7 +85,7 @@ struct SessionLifecycleTests {
         let engine = BotEngine(store: store, dispatcher: dispatcher)
         let bot = try dispatcher.createBot(name: "Lulu", summary: nil, agentId: agentId, instructions: nil)
         engine.reloadFromStore()
-        return Fixture(engine: engine, bot: bot, logFile: logFile, stateFile: stateFile)
+        return Fixture(engine: engine, bot: bot, logFile: logFile, stateFile: stateFile, turnFile: turnFile)
     }
 
     /// 按 Claude Code 方式接入的假 Agent（命令用系统自带的 /bin/sh，保证「已安装」）
@@ -188,5 +192,61 @@ struct SessionLifecycleTests {
         let freshRun = fixture.calls.split(separator: "\n").last { $0.hasPrefix("run ") }.map(String.init) ?? ""
         #expect(freshRun.contains("--session-id \(reset.effectiveSessionId)"))
         #expect(!freshRun.contains("--resume"))
+    }
+
+    @Test("任务回复完成后若 Agent 仍在同轮收尾，状态保持空闲不被顶回 working；进入下一轮或阻塞时恢复展示")
+    func completedTaskSuppressesSameTurnTrailingWorking() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try makeFixture(root: root)
+        try "working".write(to: fixture.stateFile, atomically: true, encoding: .utf8)
+        try "2".write(to: fixture.turnFile, atomically: true, encoding: .utf8)
+
+        // 进行中任务已收到回复，但终端仍处于同一轮（turn=2）的收尾输出
+        var task = DispatchTask(
+            botId: fixture.bot.id,
+            botName: fixture.bot.name,
+            prompt: "hi",
+            status: .running,
+            reply: TaskReply(text: "done"),
+            awaitTurnAfter: 2
+        )
+        try fixture.engine.store.upsertTask(task)
+        fixture.engine.reloadFromStore()
+        await fixture.engine.refreshBotStates(terminalName: fixture.bot.herdrSessionName)
+
+        // 任务完成后，即使再次刷新 herdr 仍回报 working(turn=2)，也不应把状态顶回 working
+        fixture.engine.completeRepliedTasks()
+        await fixture.engine.refreshBotStates(terminalName: fixture.bot.herdrSessionName)
+        #expect(fixture.engine.botStatuses[fixture.bot.id]?.state == .idle)
+
+        // 终端完成收尾进入 idle(turn=3)，随后开始新一轮 working(turn=3) 时正常展示 working
+        try "idle".write(to: fixture.stateFile, atomically: true, encoding: .utf8)
+        try "3".write(to: fixture.turnFile, atomically: true, encoding: .utf8)
+        await fixture.engine.refreshBotStates(terminalName: fixture.bot.herdrSessionName)
+        #expect(fixture.engine.botStatuses[fixture.bot.id]?.state == .idle)
+
+        try "working".write(to: fixture.stateFile, atomically: true, encoding: .utf8)
+        await fixture.engine.refreshBotStates(terminalName: fixture.bot.herdrSessionName)
+        #expect(fixture.engine.botStatuses[fixture.bot.id]?.state == .working)
+
+        // 再次进入同轮收尾抑制后，若终端出现 blocked 必须立刻恢复展示
+        task = DispatchTask(
+            botId: fixture.bot.id,
+            botName: fixture.bot.name,
+            prompt: "next",
+            status: .running,
+            reply: TaskReply(text: "ok"),
+            awaitTurnAfter: 3
+        )
+        try fixture.engine.store.upsertTask(task)
+        fixture.engine.reloadFromStore()
+        fixture.engine.completeRepliedTasks()
+        await fixture.engine.refreshBotStates(terminalName: fixture.bot.herdrSessionName)
+        #expect(fixture.engine.botStatuses[fixture.bot.id]?.state == .idle)
+
+        try "blocked".write(to: fixture.stateFile, atomically: true, encoding: .utf8)
+        await fixture.engine.refreshBotStates(terminalName: fixture.bot.herdrSessionName)
+        #expect(fixture.engine.botStatuses[fixture.bot.id]?.state == .blocked)
     }
 }

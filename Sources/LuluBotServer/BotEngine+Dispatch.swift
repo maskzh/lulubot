@@ -193,6 +193,7 @@ extension BotEngine {
     func deliver(task: DispatchTask, to bot: Bot) {
         if task.groupId == nil {
             activeMainScheduleIds.removeValue(forKey: bot.id)
+            finishedTaskWorkingTurns.removeValue(forKey: bot.id)
         }
         _ = try? store.updateTask(id: task.id) {
             $0.status = .running
@@ -210,6 +211,9 @@ extension BotEngine {
     }
 
     func deliverFollowUp(_ followUp: TaskFollowUp, of task: DispatchTask, to bot: Bot) {
+        if task.groupId == nil {
+            finishedTaskWorkingTurns.removeValue(forKey: bot.id)
+        }
         markWorking(bot)
         let dispatcher = dispatcher
         sendInBackground(taskId: task.id, terminalName: dispatcher.session(of: bot, groupId: task.groupId).herdrSessionName) {
@@ -400,13 +404,20 @@ extension BotEngine {
         reloadTasksFromStore()
         if let updated {
             archiveTopicTaskIfNeeded(updated)
-            clearWorkingBadgeIfIdle(botId: updated.botId)
+            clearWorkingBadgeIfIdle(for: updated)
         }
         return updated ?? nil
     }
 
-    /// 任务结束或取消后若该 Bot 无其他进行中任务，立即把状态点切回 idle，保留已有 herdr 遥测字段
-    private func clearWorkingBadgeIfIdle(botId: String) {
+    /// 任务结束或取消后若该 Bot 无其他进行中任务，立即把状态点切回 idle，并记录同轮 turn 避免被收尾 working 顶回
+    private func clearWorkingBadgeIfIdle(for task: DispatchTask) {
+        let botId = task.botId
+        if task.groupId == nil,
+           activeMainScheduleIds[botId] == nil,
+           !tasks.contains(where: { $0.botId == botId && $0.groupId == nil && $0.status.isPending }),
+           let turn = botStatuses[botId]?.turn ?? task.awaitTurnAfter {
+            finishedTaskWorkingTurns[botId] = turn
+        }
         guard !tasks.contains(where: { $0.botId == botId && $0.status.isPending }) else { return }
         botActivities.removeValue(forKey: botId)
         activityBridge.clear(botId: botId)
