@@ -5,8 +5,8 @@ import SwiftUI
 
 /// 服务器设置：内置 Tailscale 登录后，手动查找 tailnet 上的服务端并点选一台连接（第一次用只找到一台时自动选上）
 struct ServerSettingsView: View {
-    /// 设置入口与空态共用的 SF Symbol（镂空桌面图标）
-    static let symbolName = "display"
+    /// 设置入口与空态共用的 SF Symbol（镂空齿轮设置图标）
+    static let symbolName = "gearshape"
 
     @Bindable var state: MobileState
     @Environment(\.dismiss) private var dismiss
