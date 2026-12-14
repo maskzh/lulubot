@@ -14,33 +14,33 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
 
     private var previewURL: URL?
     private var anchorScreenRect: CGRect?
-    private var remoteFetchTask: Task<Void, Never>?
 
     private override init() {
         super.init()
     }
 
     /// 本地文件（含图片）走系统 Quick Look，网页交由默认浏览器
-    func preview(url: URL, isLocal: Bool = false, sourceScreenRect: CGRect? = nil) {
+    func preview(url: URL, isLocal: Bool = false, sourceScreenRect: CGRect? = nil, onMissing: (() -> Void)? = nil) {
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             NSWorkspace.shared.open(url)
         case .systemQuickLook:
-            previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect)
+            previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, onMissing: onMissing)
         }
     }
 
-    private func previewWithSystemQuickLook(url: URL, isLocal: Bool, sourceScreenRect: CGRect?) {
-        // 远程时先下载到本机（取消前一次未完成下载，避免连点乱序弹出）
+    private func previewWithSystemQuickLook(url: URL, isLocal: Bool, sourceScreenRect: CGRect?, onMissing: (() -> Void)? = nil) {
+        // 远程时先下载到本机（统一由 RemoteFiles 管理取消与顶部加载交互）
         if url.isFileURL, RemoteFiles.shared.isRemote, !isLocal {
-            if let cached = RemoteFiles.shared.cached(url.path) {
-                previewWithSystemQuickLook(url: URL(fileURLWithPath: cached), isLocal: true, sourceScreenRect: sourceScreenRect)
-                return
-            }
-            remoteFetchTask?.cancel()
-            remoteFetchTask = Task { @MainActor [weak self] in
-                guard let local = await RemoteFiles.shared.fetch(url), !Task.isCancelled else { return }
-                self?.previewWithSystemQuickLook(url: local, isLocal: true, sourceScreenRect: sourceScreenRect)
+            Task { @MainActor [weak self] in
+                switch await RemoteFiles.shared.fetchForPresentation(url) {
+                case .ready(let local):
+                    self?.previewWithSystemQuickLook(url: local, isLocal: true, sourceScreenRect: sourceScreenRect)
+                case .cancelled:
+                    break
+                case .failed:
+                    onMissing?()
+                }
             }
             return
         }

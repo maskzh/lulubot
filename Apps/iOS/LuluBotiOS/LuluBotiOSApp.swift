@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
@@ -116,6 +117,12 @@ struct RootView: View {
                     })
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
+                if let download = RemoteFiles.shared.activeDownload {
+                    RemoteDownloadToast(download) {
+                        RemoteFiles.shared.cancelActiveDownload()
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
                 if let toast = state.session?.toast(visibleIn: state.visibleConversationId) {
                     ToastCapsule(toast)
                         .allowsHitTesting(false)
@@ -125,6 +132,7 @@ struct RootView: View {
             .padding(.horizontal, DS.Spacing.xxl)
             .padding(.top, DS.Layout.toastTopOffset)
         }
+        .animation(DS.Motion.standard, value: RemoteFiles.shared.activeDownload)
         .animation(DS.Motion.standard, value: state.session?.toast(visibleIn: state.visibleConversationId))
         .animation(DS.Motion.standard, value: state.session?.notice(visibleIn: state.visibleConversationId))
         // 连上 server 且快照就绪后把分享扩展排队的内容放进草稿

@@ -83,7 +83,8 @@ public enum TextEntityDetector {
     ]
 
     /// 识别文本中的所有可交互实体，按位置升序排列且互不重叠
-    public static func detect(in text: String, options: Options = .all) -> [TextEntity] {
+    /// - Parameter homeDirectory: 展开 `~/` 时使用的主目录（远程模式传 server 主目录，nil 时按本机展开）
+    public static func detect(in text: String, options: Options = .all, homeDirectory: String? = nil) -> [TextEntity] {
         guard !text.isEmpty else { return [] }
         let ns = text as NSString
         let fullRange = NSRange(location: 0, length: ns.length)
@@ -127,7 +128,7 @@ public enum TextEntityDetector {
                 let raw = ns.substring(with: candidateRange)
                 let trimmed = trimTrailingPunctuation(raw)
                 guard !trimmed.isEmpty,
-                      let fileURL = resolveLocalFileURL(from: trimmed, requireMultiSegmentAbsolute: true) else {
+                      let fileURL = resolveLocalFileURL(from: trimmed, requireMultiSegmentAbsolute: true, homeDirectory: homeDirectory) else {
                     continue
                 }
 
@@ -143,10 +144,10 @@ public enum TextEntityDetector {
     }
 
     /// 识别单段文本（如行内代码）是否整体为 URL 或本地路径，返回规范化 URL
-    public static func detectStandaloneURL(in text: String) -> URL? {
+    public static func detectStandaloneURL(in text: String, homeDirectory: String? = nil) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let entities = detect(in: trimmed)
+        let entities = detect(in: trimmed, homeDirectory: homeDirectory)
         guard entities.count == 1,
               let entity = entities.first,
               entity.range.location == 0,
@@ -157,30 +158,43 @@ public enum TextEntityDetector {
     }
 
     /// 规范化 Markdown 显式链接目标：支持 file://、~/...、/绝对路径（含行号后缀）与常规 URL
-    public static func normalizeLinkDestination(_ destination: String) -> URL? {
+    public static func normalizeLinkDestination(_ destination: String, homeDirectory: String? = nil) -> URL? {
         let trimmed = destination.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let lower = trimmed.lowercased()
         if lower.hasPrefix("file://") || trimmed.hasPrefix("~/") || trimmed.hasPrefix("/") {
-            return resolveLocalFileURL(from: trimmed, requireMultiSegmentAbsolute: false)
+            return resolveLocalFileURL(from: trimmed, requireMultiSegmentAbsolute: false, homeDirectory: homeDirectory)
         }
         return URL(string: trimmed)
+    }
+
+    /// 展开 `~` / `~/...` 路径：提供 `homeDirectory` 时按远程 server 主目录展开，否则回退本机主目录
+    public static func expandTildePath(_ path: String, homeDirectory: String? = nil) -> String {
+        if let homeDirectory, !homeDirectory.isEmpty, path == "~" || path.hasPrefix("~/") {
+            let normalizedHome = homeDirectory.count > 1 && homeDirectory.hasSuffix("/")
+                ? String(homeDirectory.dropLast())
+                : homeDirectory
+            return normalizedHome + path.dropFirst()
+        }
+        return (path as NSString).expandingTildeInPath
     }
 
     /// 将纯文本标注为带 `.link` 的 AttributedString
     /// - Parameters:
     ///   - text: 原始纯文本
     ///   - options: 启用的实体检测类型
+    ///   - homeDirectory: 展开 `~/` 时使用的主目录（远程模式传 server 主目录，nil 时按本机展开）
     ///   - applyBase: 对所有分段应用的基础样式（例如 Markdown 的 inlinePresentationIntent）
     ///   - applyEntity: 对识别出的实体片段应用的附加样式（默认已设置 `.link`，可按需定制颜色或下划线）
     public static func annotate(
         _ text: String,
         options: Options = .all,
+        homeDirectory: String? = nil,
         applyBase: (inout AttributedString) -> Void = { _ in },
         applyEntity: (TextEntity, inout AttributedString) -> Void = { _, _ in }
     ) -> AttributedString {
         guard !text.isEmpty else { return AttributedString() }
-        let entities = detect(in: text, options: options)
+        let entities = detect(in: text, options: options, homeDirectory: homeDirectory)
         if entities.isEmpty {
             var piece = AttributedString(text)
             applyBase(&piece)
@@ -267,7 +281,11 @@ public enum TextEntityDetector {
     }
 
     /// 将本地路径文本规范化为 `file://` URL（零磁盘 I/O）
-    private static func resolveLocalFileURL(from raw: String, requireMultiSegmentAbsolute: Bool) -> URL? {
+    private static func resolveLocalFileURL(
+        from raw: String,
+        requireMultiSegmentAbsolute: Bool,
+        homeDirectory: String? = nil
+    ) -> URL? {
         let stripped = stripLineSuffix(from: raw)
         guard !stripped.isEmpty else { return nil }
         let lower = stripped.lowercased()
@@ -289,7 +307,7 @@ public enum TextEntityDetector {
         if stripped.hasPrefix("~/") {
             let suffix = String(stripped.dropFirst(2))
             guard !suffix.isEmpty, suffix.contains(where: isMeaningfulPathCharacter) else { return nil }
-            let expanded = (stripped as NSString).expandingTildeInPath
+            let expanded = expandTildePath(stripped, homeDirectory: homeDirectory)
             return URL(fileURLWithPath: expanded).standardizedFileURL
         }
 

@@ -410,8 +410,28 @@ extension EngineSession {
         if case .group = target { trimmed = GroupChat.tokenizingMentions(in: trimmed, bots: mirror.bots) }
         let draftAttachments = drafts.attachments(for: id)
         guard trimmed.hasContent || !draftAttachments.isEmpty else { return }
+        let localEntries = isRemote ? Self.localUploadEntries(from: draftAttachments) : []
         let attachments = isRemote ? try await client.uploadingFiles(in: draftAttachments) : draftAttachments
-        try await request(ComposerDrafts.request(to: target, segments: trimmed, attachments: attachments, catalog: mentionCatalog, sendNow: sendNow))
+        if isRemote, !localEntries.isEmpty {
+            RemoteFiles.shared.stagePendingUploads(localEntries, conversationId: id)
+        }
+        do {
+            try await request(ComposerDrafts.request(to: target, segments: trimmed, attachments: attachments, catalog: mentionCatalog, sendNow: sendNow))
+        } catch {
+            if isRemote { RemoteFiles.shared.discardPendingUploads(for: id) }
+            throw error
+        }
         drafts.clear(for: id, revision: current.revision)
+    }
+
+    private static func localUploadEntries(from attachments: MessageAttachments) -> [(key: String, localURL: URL)] {
+        var entries: [(key: String, localURL: URL)] = []
+        if let screenshotPath = attachments.screenshotPath, !screenshotPath.isEmpty {
+            entries.append((key: RemoteFiles.screenshotAttachmentKey, localURL: URL(fileURLWithPath: screenshotPath)))
+        }
+        for item in attachments.items where item.kind != .url && !item.pathOrURL.isEmpty {
+            entries.append((key: item.id, localURL: URL(fileURLWithPath: item.pathOrURL)))
+        }
+        return entries
     }
 }

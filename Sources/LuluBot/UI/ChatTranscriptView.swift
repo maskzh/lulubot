@@ -36,7 +36,10 @@ enum ChatTranscriptView {
             return .handled
         }
         if RemoteFiles.shared.isRemote {
-            QuickLookPresenter.shared.preview(url: url)
+            let name = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+            QuickLookPresenter.shared.preview(url: url) {
+                state.statusBanner = L("「\(name)」不存在或已清理", "\"\(name)\" no longer exists")
+            }
             return .handled
         }
         var isDirectory: ObjCBool = false

@@ -3,6 +3,7 @@ import AppKit
 #else
 import UIKit
 #endif
+import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
@@ -41,32 +42,46 @@ public struct MarkdownView: View, Equatable {
 /// 解析结果缓存（同时预渲染行内代码样式，避免每次滚动/悬停重复遍历 AttributedString runs）
 @MainActor
 public enum MarkdownCache {
-    /// 最多缓存的文档数（覆盖多个 Bot 历史回复与过程说明）
-    private static let capacity = 512
-    private static var storage = BoundedCache<String, [MarkdownBlock]>(capacity: capacity)
-
-    public static func cachedBlocks(for markdown: String) -> [MarkdownBlock]? {
-        storage[markdown]
+    private struct CacheKey: Hashable {
+        let markdown: String
+        let homeDirectory: String?
     }
 
-    public static func store(_ blocks: [MarkdownBlock], for markdown: String) {
-        storage[markdown] = blocks
+    /// 最多缓存的文档数（覆盖多个 Bot 历史回复与过程说明）
+    private static let capacity = 512
+    private static var storage = BoundedCache<CacheKey, [MarkdownBlock]>(capacity: capacity)
+
+    public static func cachedBlocks(for markdown: String, homeDirectory: String? = RemoteFiles.serverHomeDirectory) -> [MarkdownBlock]? {
+        storage[CacheKey(markdown: markdown, homeDirectory: homeDirectory)]
+    }
+
+    public static func store(_ blocks: [MarkdownBlock], for markdown: String, homeDirectory: String? = RemoteFiles.serverHomeDirectory) {
+        storage[CacheKey(markdown: markdown, homeDirectory: homeDirectory)] = blocks
     }
 
     public static func invalidateAll() {
-        storage = BoundedCache<String, [MarkdownBlock]>(capacity: capacity)
+        storage = BoundedCache<CacheKey, [MarkdownBlock]>(capacity: capacity)
     }
 
-    public static func blocks(for markdown: String, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> [MarkdownBlock] {
-        if let cached = storage[markdown] { return cached }
-        let parsed = parseAndStyle(markdown, codePointSize: codePointSize)
-        storage[markdown] = parsed
+    public static func blocks(
+        for markdown: String,
+        codePointSize: CGFloat = ChatFontSize.medium.codePointSize,
+        homeDirectory: String? = RemoteFiles.serverHomeDirectory
+    ) -> [MarkdownBlock] {
+        let key = CacheKey(markdown: markdown, homeDirectory: homeDirectory)
+        if let cached = storage[key] { return cached }
+        let parsed = parseAndStyle(markdown, codePointSize: codePointSize, homeDirectory: homeDirectory)
+        storage[key] = parsed
         return parsed
     }
 
     /// 后台线程可直接调用的纯解析 + 预着色函数
-    public nonisolated static func parseAndStyle(_ markdown: String, codePointSize: CGFloat = ChatFontSize.medium.codePointSize) -> [MarkdownBlock] {
-        MarkdownDocument.parse(markdown).map { prestyle($0, codePointSize: codePointSize) }
+    public nonisolated static func parseAndStyle(
+        _ markdown: String,
+        codePointSize: CGFloat = ChatFontSize.medium.codePointSize,
+        homeDirectory: String? = nil
+    ) -> [MarkdownBlock] {
+        MarkdownDocument.parse(markdown, homeDirectory: homeDirectory).map { prestyle($0, codePointSize: codePointSize) }
     }
 
     nonisolated private static func prestyle(_ block: MarkdownBlock, codePointSize: CGFloat) -> MarkdownBlock {
