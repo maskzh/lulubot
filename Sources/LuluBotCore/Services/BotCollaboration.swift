@@ -330,10 +330,10 @@ public struct BotCollaboration: Sendable {
             return "已作为新发言发到群聊「\(name)」。"
         }
         if task.reply != nil {
-            // 单聊用户任务在 reply 之前已收到过补充：Agent 晚一步消费到该补充后再次 reply，作为补充回复追加
+            // 单聊用户任务在 reply 之前已收到过补充：Agent 晚一步消费到该补充后再次 reply，将前一条归入 postReplies，新内容成为最终 reply
             if task.groupId == nil, task.fromBotId == nil, !task.followUps.isEmpty {
                 guard !body.isEmpty else { return Self.alreadyRepliedMessage }
-                guard try store.appendPost(toTask: taskId, text: body) else { return Self.alreadyRepliedMessage }
+                guard try store.replaceReplyArchivingPrevious(toTask: taskId, text: body) else { return Self.alreadyRepliedMessage }
                 store.notifyChanged()
                 return "补充回复已送达用户。"
             }
@@ -352,6 +352,9 @@ public struct BotCollaboration: Sendable {
         }
         if let requester {
             return "已回传给「\(requester.name)」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。"
+        }
+        if !task.followUps.isEmpty {
+            return "已送达用户。如还有尚未处理的补充消息，处理完后再调用一次 reply。"
         }
         return "已送达用户，任务已完成。不需要再次调用 reply。"
     }
