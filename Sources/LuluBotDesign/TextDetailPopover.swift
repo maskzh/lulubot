@@ -109,7 +109,11 @@ private struct InlineTokenDetailContent: View {
     var maxHeight: CGFloat = DS.Layout.popoverMaxHeight
 
     var body: some View {
-        TextDetailPopover(text: text, maxHeight: maxHeight) {
+        TextDetailPopover(
+            text: text,
+            maxHeight: maxHeight,
+            rendersMarkdown: token.kind == .quote
+        ) {
             InlineTokenDetailHeader(token: token)
         }
     }

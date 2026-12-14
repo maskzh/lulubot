@@ -106,6 +106,50 @@ struct TextDetailPopoverLayoutTests {
         #expect(long.size.height <= DS.Layout.popoverMaxHeight + 100)
     }
 
+    @Test("引用胶囊弹窗使用原生 Markdown 渲染，划词胶囊保持纯文本")
+    @MainActor
+    func quoteTokenPopoverRendersMarkdownWhileSelectionStaysPlainText() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 200, y: 200, width: 480, height: 320),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
+        window.contentView = textView
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+
+        let anchor = NSRect(x: 20, y: 200, width: 60, height: 18)
+        func click(at time: TimeInterval) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: time,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        func containsMarkdownView(in root: NSView) -> Bool {
+            if root is TranscriptMarkdownView { return true }
+            return root.subviews.contains { containsMarkdownView(in: $0) }
+        }
+        func popoverView() -> NSView? {
+            NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }?.contentViewController?.view
+        }
+
+        let controller = TextDetailPopoverController()
+        let quoteToken = InlineToken(kind: .quote, title: "引用", symbol: InlineToken.quoteSymbol, detail: "**加粗引用**\n- 列表项")
+        controller.toggle(token: quoteToken, relativeTo: anchor, of: textView, preferredEdge: .minY, triggeringEvent: try click(at: 10))
+        let quoteView = try #require(popoverView())
+        #expect(containsMarkdownView(in: quoteView))
+
+        let selectionToken = InlineToken(kind: .selection, title: "选区", symbol: "text.quote", detail: "**纯文本划词**")
+        controller.toggle(token: selectionToken, relativeTo: anchor, of: textView, preferredEdge: .minY, triggeringEvent: try click(at: 11))
+        let selectionView = try #require(popoverView())
+        #expect(!containsMarkdownView(in: selectionView))
+
+        controller.toggle(token: selectionToken, relativeTo: anchor, of: textView, preferredEdge: .minY, triggeringEvent: try click(at: 12))
+    }
+
     @Test("输入框胶囊原文弹窗用系统 NSPopover：宽度与 SwiftUI 入口一致、不抢第一响应者、同胶囊再点收起")
     @MainActor
     func composerTokenPopoverKeepsFirstResponderAndToggles() throws {
