@@ -275,6 +275,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
+        // 关闭延迟内容触摸：避免 iOS 27 的 UIGestureDelayedEventComponentDispatcher 对正文链接重复派发两次 touchesEnded
+        collectionView.delaysContentTouches = false
         collectionView.keyboardDismissMode = .interactive
         collectionView.contentInsetAdjustmentBehavior = .automatic
         // 顶部导航与底部悬浮输入栏下统一采用原生柔边虚化（上下对齐、双端一致）
