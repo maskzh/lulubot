@@ -293,6 +293,7 @@ extension BotEngine {
             scheduleSessionStatuses[schedule.id] = status
         case .main:
             activeMainScheduleIds[bot.id] = schedule.id
+            finishedTaskWorkingTurns.removeValue(forKey: bot.id)
             var status = botStatuses[bot.id] ?? .offline
             status.state = .working
             status.activeScheduleId = schedule.id

@@ -98,6 +98,8 @@ public final class BotEngine {
     var firingScheduleIds: Set<String> = []
     /// 各 Bot 当前正在主会话中执行的定时任务 ID
     var activeMainScheduleIds: [String: String] = [:]
+    /// 已结束单聊任务对应的 herdr turn（key 为 Bot id）：回复完但 Agent 仍在同轮收尾时，不把展示状态顶回 working
+    var finishedTaskWorkingTurns: [String: Int] = [:]
     /// 各定时任务投递代次（暂停或删除时递增，用于丢弃仍在后台投递中的旧结果）
     var scheduleDeliveryGenerations: [String: UInt64] = [:]
     /// 正在后台停止独立定时会话的任务 ID 集合（防止状态刷新时重复触发停止）
@@ -324,6 +326,7 @@ public final class BotEngine {
         stopGroupSessions(of: bot) { _ in true }
         stopScheduleSessions(of: bot)
         activeMainScheduleIds.removeValue(forKey: bot.id)
+        finishedTaskWorkingTurns.removeValue(forKey: bot.id)
         botStatuses.removeValue(forKey: bot.id)
         sessionTitles.removeValue(forKey: bot.id)
         botModels.removeValue(forKey: bot.id)
@@ -381,6 +384,7 @@ public final class BotEngine {
             try? dispatcher.prepareWorkspace(for: updated)
         }
         activeMainScheduleIds.removeValue(forKey: bot.id)
+        finishedTaskWorkingTurns.removeValue(forKey: bot.id)
         try? store.upsertTask(DispatchTask.contextResetMarker(for: updated))
 
         botStatuses[bot.id] = .offline

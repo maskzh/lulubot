@@ -50,10 +50,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func observeIconState() {
         withObservationTracking {
+            let payload = state.menuBarStatePayload()
             MenuBarStatusRenderer.apply(
                 to: statusItem,
-                hasActiveTasks: state.activeTaskCount > 0,
-                totalUnread: state.totalUnreadCount
+                hasActiveTasks: payload.hasActiveTasks,
+                totalUnread: payload.totalUnread
             )
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeIconState() }
