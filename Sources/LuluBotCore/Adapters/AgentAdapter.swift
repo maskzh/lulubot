@@ -15,6 +15,7 @@ public enum WorkspaceProvisioner {
         sharedMCPs: [SharedMCPServer],
         sharedSkillsDir: URL,
         memory: MemoryBootHook.Location? = nil,
+        sharedWorkspacePath: String? = nil,
         instructionsTemplate: String = BotInstructions.defaultTemplate,
         fileManager: FileManager = .default
     ) throws {
@@ -112,7 +113,7 @@ public enum WorkspaceProvisioner {
 
         try upsertInstructionsFile(
             at: workspace.appendingPathComponent(agent.integration.instructionsFileName),
-            block: BotInstructions.render(instructionsTemplate, for: bot),
+            block: BotInstructions.render(instructionsTemplate, for: bot, sharedWorkspacePath: sharedWorkspacePath),
             fileManager: fileManager
         )
     }

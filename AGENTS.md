@@ -34,6 +34,8 @@
 
 **不重复造轮子**：有系统能力就用系统能力，有现成组件就复用，界面优先用系统原生组件；自建前先确认系统与仓库里确实没有（如自建 NSPanel 浮层已改为系统 popover、自建图片查看器已改为 Quick Look）。
 
+**已弃用功能**：群聊（`BotGroup` / `GroupChat`）已弃用，不再维护和迭代。
+
 ---
 
 ## 2. 设计系统与 macOS 27 HIG 硬性红线
@@ -150,7 +152,7 @@
    - 两级退出：⌘Q、程序坞「退出」只退出主应用——收起所有窗口、离开程序坞、回到菜单栏常驻（`applicationShouldTerminate` 返回取消），server 与 herdr-core 中的 Bot 继续运行；菜单栏「退出 Lulu Bot」（`quitCompletely`）先请 server `shutdown`（停 IM、定时任务并 `hc server stop`）并等它应答，再退出 App。打开主窗口或设置时切换为常规应用（出现在程序坞并激活），Bot 独立窗口不进程序坞，点程序坞图标且无可见窗口时打开主窗口。
    - `BotEngine.start()` 与事件流重连必须立即执行全量 `refreshBotStates()`、`refreshSubagents()`（`refreshBotStates()` 同时判定进行中任务是否结束）。
    - server 是 `~/.lulubot` 的唯一写者：Bot 工具（reply / post / 卡片 / 定时任务 / 子 Agent）与钩子都经 socket 在 server 内执行，写入后经 `BotStore.onChange` 刷新并推给 App；进程间不再用 `DistributedNotificationCenter`（只剩 App 与菜单栏 Helper 之间的界面通道）。Mac 系统能力（日历、提醒事项、备忘录、快捷指令、剪贴板、打开应用）由 server 以 `invoke` 帧转给最近连上的 App 执行，App 不在线时立即报错。
-   - `~/.lulubot` 目录布局（路径只在 `BotStore` 定义）：`state/` 运行状态 JSON，`memory/` 记忆库（`memory.db`）与 ai-memory 独立 HOME（`home/`），`run/` socket、进程锁与 MCP 令牌，`logs/` 日志；`bots/`、`artifacts/`、`avatars/`、`activity/`、`group-messages/`、`groups/`、`shared/`、`tailnet/` 等数据目录在根下。新增文件按这个分类放，不要直接放在根目录。
+   - `~/.lulubot` 目录布局（路径只在 `BotStore` 定义）：`state/` 运行状态 JSON，`memory/` 记忆库（`memory.db`）与 ai-memory 独立 HOME（`home/`），`run/` socket、进程锁与 MCP 令牌，`logs/` 日志；`bots/`（含跨 Bot 共享协作目录 `bots/shared/`）、`artifacts/`、`avatars/`、`activity/`、`group-messages/`、`groups/`、`shared/`、`tailnet/` 等数据目录在根下。新增文件按这个分类放，不要直接放在根目录。
    - 业务编排只写在 `BotEngine`，`AppState` 不直接改业务状态；`BotEngine` 不依赖 AppKit / SwiftUI。
    - `HerdrCoreRuntime` 的所有 `async` 查询/读取方法必须使用 `ProcessRunner.runAsync`，禁止在 `@MainActor` 调用路径中同步阻塞。
    - App 升级后 herdr 里的会话不会自己重启（会话里的 `lulubot-mcp` 仍是旧代码）：终端启动时打上 `lulubot_build` 标签（`LuluBotHelpers.buildId`），投递前发现标签不一致且 Agent 空闲时，以恢复会话方式换成新版本；忙时先沿用。持久化模型新增字段一律可缺省解码，保证新旧版本混跑时互相读得懂。
@@ -166,7 +168,7 @@
    - `ExternalAgent.subagentLaunchCommand(cwd:)` 启动子 Agent 时**严禁**向目标 Git 仓库写入 `.mcp.json`、`CLAUDE.md`、`AGENTS.md` 或 `.agents/`，且必须剥离主 Bot 的 `--session-id` / `--resume` 参数。
 4. **重置上下文与身份隔离**
    - 外部 Agent 会话使用 `bot.effectiveSessionId`（重置上下文时轮换 `bot.sessionId` 为新 UUID 并将 `hasConversation = false`），而 MCP 身份与记忆命名空间始终绑定 `bot.id` 与 `bot.memoryNamespace`，确保重置上下文不丢长期记忆与聊天记录。
-   - 新建 Bot 的工作目录、herdr 会话名、记忆命名空间统一为 `bot-<id 前 6 位>`，不含名字（改名不移动目录：会话记录按目录路径存，移动就恢复不了）；只有引导创建的内置 Lulu 用 `lulu`（会话名 `bot-lulu`）。
+   - 新建 Bot 的工作目录、herdr 会话名、记忆命名空间统一为 `bot-<id 前 6 位>`，不含名字（改名不移动目录：会话记录按目录路径存，移动就恢复不了）；只有引导创建的内置 Lulu 用 `lulu`（会话名 `bot-lulu`）。跨 Bot 共享协作目录固定为 `bots/shared/`（启动时自动创建并向各 Agent 放行访问，不参与孤儿历史清理；禁止根目录散放文件，统一按发起方 `task_id` 建 `bots/shared/<task_id>/` 并按角色分文件写入）。
    - Agent 命令统一经用户登录 shell（`LoginShell.wrap` → `zsh -ilc`）启动，支持 `.zshrc` 里的 alias / 函数；Lulu Bot 不设置也不清除 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`，Agent 自身配置完全由用户 shell 决定（设置里没有「配置目录」）。
 5. **高性能渲染**
    - 对话数据经 `BotConversationModel` 后台预编译为不可变 `PreparedTranscriptItem`（Markdown 解析、附件提取、内联与附件图片头尺寸、文件可达性与属性全在后台线程完成），主线程渲染热路径（滚动、打字、悬停）严禁磁盘 I/O 与同步解析；按 Bot 细粒度隔离，后台其他 Bot 更新零联动刷新；历史轮次通过 `ReplyEntryView` / `CompletedReplyView` / `UserMessageView` / `MarkdownView` 实现 `Equatable` 隔离，回复悬停态仅由叶子 `HoverReplyActionBar` 观察。内联图片与附件图片共用 `ImagePixelSize.fitSize` 确定尺寸，加载前后行高严格一致。

@@ -35,6 +35,7 @@ public struct BotDispatcher: Sendable {
             sharedMCPs: store.loadSharedMCPs(),
             sharedSkillsDir: store.sharedSkillsDirURL,
             memory: MemoryBootHook.Location(database: store.memoryDatabaseURL, home: store.memoryHomeURL),
+            sharedWorkspacePath: store.botsSharedDirURL.path,
             instructionsTemplate: BotInstructions.template(sharedDir: store.sharedDirURL)
         )
     }
@@ -152,9 +153,15 @@ public struct BotDispatcher: Sendable {
         guard agent.isInstalledRechecked else { throw DispatchError.agentNotInstalled(agent.name) }
         try prepareWorkspace(for: bot)
         let launch = Self.resolvedLaunch(bot: bot, integration: agent.integration, sessions: store.loadAgentSessions())
+        let sharedWorkspacePath = store.botsSharedDirURL.path
         let didStart = try await runtime.ensureSession(
             for: bot,
-            command: LoginShell.wrap(agent.launchCommand(for: launch.bot, helpers: helpers, conversationId: launch.conversationId)),
+            command: LoginShell.wrap(agent.launchCommand(
+                for: launch.bot,
+                helpers: helpers,
+                conversationId: launch.conversationId,
+                sharedWorkspacePath: sharedWorkspacePath
+            )),
             trustPrompt: agent.startupTrustPrompt,
             buildId: helpers.buildId
         )
@@ -164,7 +171,11 @@ public struct BotDispatcher: Sendable {
             fresh.hasConversation = false
             return try await runtime.ensureSession(
                 for: fresh,
-                command: LoginShell.wrap(agent.launchCommand(for: fresh, helpers: helpers)),
+                command: LoginShell.wrap(agent.launchCommand(
+                    for: fresh,
+                    helpers: helpers,
+                    sharedWorkspacePath: sharedWorkspacePath
+                )),
                 trustPrompt: agent.startupTrustPrompt,
                 buildId: helpers.buildId
             )

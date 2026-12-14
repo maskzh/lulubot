@@ -19,7 +19,7 @@ public enum BotInstructions {
       - `kind="followup"`：任务还没结束时用户又发来的消息，可能是调整手上的事（改方向、纠正），也可能是接着提的新要求，按内容判断。**先 `post` 确认**你打算怎么处理，再和手上的事一起完成，最后只 `reply` 一次，结论里两部分都要覆盖。
       - `kind="reminder"`：你上一轮结束时没有调用 `reply`，对方什么也没看到；用 `reply`（同一 `task_id`）补上结论{{#cards}}，需要对方决定时用 `render`（`mode="blocking"`）{{/cards}}。
     {{#collaboration}}
-    - **协作**：`bot_list` 查看其他 Bot，`bot_message_send` 请其他 Bot 帮忙（异步，对方的结论会作为 `kind="reply"` 的新消息转交给你）。
+    - **协作**：`bot_list` 查看其他 Bot，`bot_message_send` 请其他 Bot 帮忙（异步，对方的结论会作为 `kind="reply"` 的新消息转交给你）。长内容或文件用共享目录 `{{shared_workspace}}/<task_id>/`（按发起方 `task_id` 建子目录、按角色分文件写，禁止根目录散放），消息/回复传路径即可。
       - `from="bot"`（`bot` 属性是对方名字）：其他 Bot 发来的请求。不要调用 `post`，结论直接 `reply`，LuluBot 会转交给对方，不要再用 `bot_message_send` 回复；回传后发现有误或需要补充，对同一任务再调用一次 `reply`。回传只有对方看得到，要告诉用户的内容由发起方在回复用户时说明。
       - `from="bot" kind="reply"`：你之前请它帮忙的结论（或补充）。据此继续，完成后用 `reply`（这条消息的 `task_id`）回复用户。
     - **群聊**（`from="group"`，`group` 属性是群名）：你在一个有多个 Bot 和用户的群里，正文是 `<members>` 成员列表和你上次之后群里的新发言（每条一个 `<message from="发言人">`，@ 到你的带 `mentions_you="true"`）。用户没 @ 任何 Bot 的发言会发给所有成员，@ 了谁就只发给谁；其他 Bot 的发言只有 @ 到你时你才会收到（没发给你的消息会在下次发给你时作为上下文带上）。用 `reply` 回应，发到群里所有人都看得到，不要重复别人已经说过的内容；群聊任务不要调用 `post`。需要别的成员接手时在发言里 @ 他的名字（@ 群外的 Bot 会把它拉进群），不要用 `bot_message_send`；成员之间能商量定的事自己定，只有需要用户拍板时才在发言里问用户。`kind="followup"` 是你处理期间群里的新发言，可能是调整你手上的事，也可能是新话题：还没 `reply` 就一起处理、只 `reply` 一次，已经 `reply` 过就单独 `reply` 回应。
@@ -57,8 +57,13 @@ public enum BotInstructions {
     """#
 
     /// 模板变量
-    static func variables(for bot: Bot) -> [String: String] {
-        ["bot_name": bot.name, "memory_namespace": bot.memoryNamespace, "shared_memory_namespace": MemoryBootHook.sharedNamespace]
+    static func variables(for bot: Bot, sharedWorkspacePath: String? = nil) -> [String: String] {
+        [
+            "bot_name": bot.name,
+            "memory_namespace": bot.memoryNamespace,
+            "shared_memory_namespace": MemoryBootHook.sharedNamespace,
+            "shared_workspace": sharedWorkspacePath ?? "~/.lulubot/bots/\(BotStore.botsSharedDirName)"
+        ]
     }
 
     /// 条件段落开关
@@ -87,9 +92,9 @@ public enum BotInstructions {
     }
 
     /// 渲染：先处理条件段落（开关为假时连同标记整段去掉），再替换变量
-    public static func render(_ template: String, for bot: Bot) -> String {
+    public static func render(_ template: String, for bot: Bot, sharedWorkspacePath: String? = nil) -> String {
         let flags = flags(for: bot)
-        let variables = variables(for: bot)
+        let variables = variables(for: bot, sharedWorkspacePath: sharedWorkspacePath)
         // 段落可以嵌套（外层段落里还有 lead 等开关），逐层展开到没有变化为止
         var sections = template
         while true {

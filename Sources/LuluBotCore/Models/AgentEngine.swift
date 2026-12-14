@@ -108,14 +108,20 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
     /// 为 Bot 生成启动命令：选择启动/恢复模板 → 替换 {bot_id} → 追加信任与 MCP 参数 → 用 env 带上会话环境变量。
     /// 配置目录等 Agent 自身的环境由用户 shell 决定（见 LoginShell），这里不干预
     /// - conversationId：钩子记下的 Agent 会话 id；有它时恢复指定会话，而不是「该目录最近一次」（单聊与群会话共用工作目录，按目录恢复会串）
-    public func launchCommand(for bot: Bot, helpers: LuluBotHelpers, conversationId: String? = nil) -> [String] {
+    /// - sharedWorkspacePath：跨 Bot 共享协作目录路径，传入时向对应 Agent 放行该目录访问
+    public func launchCommand(
+        for bot: Bot,
+        helpers: LuluBotHelpers,
+        conversationId: String? = nil,
+        sharedWorkspacePath: String? = nil
+    ) -> [String] {
         var template = bot.hasConversation ? (resumeCommand ?? command) : command
         if bot.hasConversation, let conversationId {
             template = Self.resuming(template, conversationId: conversationId, integration: integration)
         }
         var argv = template.map { $0.replacingOccurrences(of: "{bot_id}", with: bot.effectiveSessionId) }
         guard !argv.isEmpty else { return [] }
-        argv += trustArguments(workspace: bot.workspacePath)
+        argv += trustArguments(workspace: bot.workspacePath, sharedWorkspacePath: sharedWorkspacePath)
         if integration == .codex {
             argv += Self.codexMCPArguments(helpers.mcpServers(botId: bot.id, sessionKey: bot.herdrSessionName))
         }
@@ -218,48 +224,60 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         return Array(Set(paths)).sorted()
     }
 
-    /// 默认信任 Bot 工作目录（不弹信任确认），并预先放行 LuluBot 自己的 MCP 工具（reply 等不弹授权确认）
-    func trustArguments(workspace: String) -> [String] {
+    /// 默认信任 Bot 工作目录（不弹信任确认），并预先放行 LuluBot 自己的 MCP 工具（reply 等不弹授权确认）与共享协作目录
+    func trustArguments(workspace: String, sharedWorkspacePath: String? = nil) -> [String] {
         let paths = Self.trustPaths(for: workspace)
+        let sharedPaths = sharedWorkspacePath.flatMap { $0.isEmpty ? nil : Self.trustPaths(for: $0) } ?? []
         switch integration {
         case .codex:
-            return paths.flatMap { ["-c", "projects.\"\($0)\".trust_level=\"trusted\""] }
+            var args = paths.flatMap { ["-c", "projects.\"\($0)\".trust_level=\"trusted\""] }
+            if !sharedPaths.isEmpty {
+                let roots = sharedPaths.map(Self.tomlQuoted).joined(separator: ",")
+                args += ["-c", "sandbox_workspace_write.writable_roots=[\(roots)]"]
+            }
+            return args
         case .agy:
             // agy 插件中的服务名为「插件名_服务名」；--settings 只对本次会话生效
             let allow = LuluBotHelpers.mcpServerNames.map { "mcp(\(LuluBotHelpers.agyPluginName)_\($0)/*)" }
-            let settings: [String: Any] = ["trustedWorkspaces": paths, "permissions": ["allow": allow]]
+            let trustedWorkspaces = Array(Set(paths + sharedPaths)).sorted()
+            let settings: [String: Any] = ["trustedWorkspaces": trustedWorkspaces, "permissions": ["allow": allow]]
             let json = (try? JSONSerialization.data(withJSONObject: settings, options: [.withoutEscapingSlashes, .sortedKeys]))
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             return ["--settings", json]
         case .claudeCode:
             // 交互提问统一走 lulubot 的 render（在 LuluBot 界面作答）；计划审批在卡片上看不到计划内容，一并禁用
-            return ["--allowedTools"] + LuluBotHelpers.mcpServerNames.map { "mcp__\($0)" }
+            var args = ["--allowedTools"] + LuluBotHelpers.mcpServerNames.map { "mcp__\($0)" }
                 + ["--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]
+            if !sharedPaths.isEmpty {
+                args += sharedPaths.flatMap { ["--add-dir", $0] }
+            }
+            return args
         case .pi:
             // 只对本次信任工作目录：加载工作区 .pi/mcp.json 与过程扩展，不写 Pi 的信任记录
             return ["--approve"]
         }
     }
 
+    private static func tomlQuoted(_ value: String) -> String {
+        "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
     static func codexMCPArguments(_ servers: [String: MCPServerSpec]) -> [String] {
-        func quoted(_ value: String) -> String {
-            "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-        }
         func inlineTable(_ values: [String: String]) -> String {
-            "{" + values.sorted(by: { $0.key < $1.key }).map { "\(quoted($0.key))=\(quoted($0.value))" }.joined(separator: ",") + "}"
+            "{" + values.sorted(by: { $0.key < $1.key }).map { "\(tomlQuoted($0.key))=\(tomlQuoted($0.value))" }.joined(separator: ",") + "}"
         }
         return servers.sorted(by: { $0.key < $1.key }).flatMap { name, spec in
             if let url = spec.url {
-                var args = ["-c", "mcp_servers.\(name).url=\(quoted(url))"]
+                var args = ["-c", "mcp_servers.\(name).url=\(tomlQuoted(url))"]
                 if !spec.headers.isEmpty { args += ["-c", "mcp_servers.\(name).http_headers=\(inlineTable(spec.headers))"] }
                 return args
             }
             var args = [
-                "-c", "mcp_servers.\(name).command=\(quoted(spec.command))",
-                "-c", "mcp_servers.\(name).args=[\(spec.args.map(quoted).joined(separator: ","))]"
+                "-c", "mcp_servers.\(name).command=\(tomlQuoted(spec.command))",
+                "-c", "mcp_servers.\(name).args=[\(spec.args.map(tomlQuoted).joined(separator: ","))]"
             ]
             if !spec.env.isEmpty {
-                let env = spec.env.sorted(by: { $0.key < $1.key }).map { "\($0.key)=\(quoted($0.value))" }.joined(separator: ",")
+                let env = spec.env.sorted(by: { $0.key < $1.key }).map { "\($0.key)=\(tomlQuoted($0.value))" }.joined(separator: ",")
                 args += ["-c", "mcp_servers.\(name).env={\(env)}"]
             }
             return args

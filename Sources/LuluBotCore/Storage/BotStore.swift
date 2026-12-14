@@ -13,6 +13,8 @@ public final class BotStore: @unchecked Sendable {
     private static let maxPersistedSurfaces = 200
     /// 自定义数据目录的环境变量
     public static let homeEnvName = "LULUBOT_HOME"
+    /// Bot 间共享协作目录名（位于 bots/ 下，存放跨 Bot 共享的上下文与产物）
+    public static let botsSharedDirName = "shared"
 
     public let rootURL: URL
     /// 运行状态 JSON（Bot、任务、定时任务、群聊等）所在目录
@@ -43,6 +45,8 @@ public final class BotStore: @unchecked Sendable {
     public let sharedMCPsFileURL: URL
     public let sharedSkillsDirURL: URL
     public let botsDataDirURL: URL
+    /// Bot 间共享协作目录（~/.lulubot/bots/shared）
+    public let botsSharedDirURL: URL
     /// 群聊列表
     public let groupsFileURL: URL
     /// 侧栏会话（Bot 与群聊混排）的显示顺序
@@ -92,6 +96,7 @@ public final class BotStore: @unchecked Sendable {
         self.sharedMCPsFileURL = sharedDirURL.appendingPathComponent("mcps.json")
         self.sharedSkillsDirURL = sharedDirURL.appendingPathComponent("skills", isDirectory: true)
         self.botsDataDirURL = resolvedRoot.appendingPathComponent("bots", isDirectory: true)
+        self.botsSharedDirURL = botsDataDirURL.appendingPathComponent(Self.botsSharedDirName, isDirectory: true)
         self.groupsFileURL = stateDir.appendingPathComponent("groups.json")
         self.railOrderFileURL = stateDir.appendingPathComponent("rail-order.json")
         self.readCursorsFileURL = stateDir.appendingPathComponent("read-cursors.json")
@@ -144,7 +149,7 @@ public final class BotStore: @unchecked Sendable {
 
     /// 确保基础目录结构已初始化，并清理停用的内置技能
     public func bootstrap() throws {
-        for dir in [rootURL, stateDirURL, runDirURL, logsDirURL, sharedDirURL, sharedSkillsDirURL, botsDataDirURL] {
+        for dir in [rootURL, stateDirURL, runDirURL, logsDirURL, sharedDirURL, sharedSkillsDirURL, botsDataDirURL, botsSharedDirURL] {
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
 
@@ -983,7 +988,8 @@ public final class BotStore: @unchecked Sendable {
 
     /// 清理已不存在会话的 history.jsonl（只删归档文件，不动工作目录里的其他内容）
     private func pruneOrphanedHistoryFiles(bots: [Bot], groups: [BotGroup]) {
-        let botDirs = Set(bots.map { URL(fileURLWithPath: $0.workspacePath).lastPathComponent })
+        var botDirs = Set(bots.map { URL(fileURLWithPath: $0.workspacePath).lastPathComponent })
+        botDirs.insert(Self.botsSharedDirName)
         let groupIds = Set(groups.map(\.id))
         let known: [(URL, Set<String>)] = [(botsDataDirURL, botDirs), (groupsDataDirURL, groupIds)]
         for (directory, names) in known {

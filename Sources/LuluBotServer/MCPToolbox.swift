@@ -207,7 +207,7 @@ struct MCPToolbox {
             MCPTool(
                 name: "bot_message_send",
                 group: .collaboration,
-                description: "请另一个 Bot 处理一件事（异步）。对方完成后，它的结论会作为新消息自动转交给你，无需等待或轮询。",
+                description: "请另一个 Bot 处理一件事（异步）。对方完成后，它的结论会作为新消息自动转交给你，无需等待或轮询。长内容写共享目录传路径。",
                 properties: ["bot": string.merging(["description": "对方 Bot 的名字"]) { $1 }, "message": string],
                 required: ["bot", "message"],
                 handler: { try await collab.sendMessage(to: try requiredText($0, "bot"), message: try requiredText($0, "message")) }
