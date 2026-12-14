@@ -2,6 +2,7 @@ import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
+import UIKit
 
 /// 会话列表：Bot 与群聊按侧栏顺序混排，显示运行状态与最近一条回复
 struct BotListView: View {
@@ -15,8 +16,6 @@ struct BotListView: View {
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
-    /// 服务器按钮图标的固定尺寸：各状态图标宽窄不一，统一外框避免切换状态时按钮抖动
-    private static let serverIconSize: CGFloat = 24
 
     private var mirror: EngineMirror { session.mirror }
 
@@ -70,22 +69,15 @@ struct BotListView: View {
         }
         .navigationTitle(L10n.appName)
         .toolbarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                // 连接状态直接画在设置按钮上：正常为桌面图标，连接中转圈，异常为警示图标
-                Button { isShowingSettings = true } label: { serverButtonLabel }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                NativeMenuButton(
-                    icon: .systemImage("plus"),
-                    iconSize: DS.FontSize.lg,
-                    hitSize: Self.serverIconSize,
-                    accessibilityLabel: L("新建 Bot", "New Bot"),
-                    isEnabled: session.remoteConnected == true && !creatableAgents.isEmpty,
-                    menu: createMenuModel
-                )
-            }
-        }
+        .background(
+            BotListToolbarBridge(
+                status: ServerConnectionStatus(session: session),
+                canCreate: session.remoteConnected == true && !creatableAgents.isEmpty,
+                onOpenSettings: { isShowingSettings = true },
+                createMenu: createMenuModel
+            )
+            .allowsHitTesting(false)
+        )
         // 拿到快照（含冷启动本地缓存）后把会话交给分享与控制中心
         .onChange(of: mirror.hasLoadedSnapshot, initial: true) { _, loaded in
             if loaded {
@@ -134,23 +126,6 @@ struct BotListView: View {
             })
         }
         return MenuModel(elements: elements)
-    }
-
-    /// 正常为镂空桌面图标，连接中转圈，断开或被拒绝为警示图标（工具栏统一单色）；各状态同一尺寸
-    private var serverButtonLabel: some View {
-        let status = ServerConnectionStatus(session: session)
-        // 不用 Label：工具栏里图标不是图片（转圈）时会改显示文字标题；文字只作读屏说明
-        return Group {
-            switch status {
-            case .connecting: ProgressView()
-            case .connected:
-                Image(systemName: ServerSettingsView.symbolName)
-                    .symbolRenderingMode(.monochrome)
-            case .disconnected, .rejected: Image(systemName: ServerConnectionStatus.warningSymbol)
-            }
-        }
-        .frame(width: Self.serverIconSize, height: Self.serverIconSize)
-        .accessibilityLabel(status == .connected ? L("设置", "Settings") : status.title)
     }
 
     /// 还没拿到首份快照时的居中空状态：连接中、断开重连或被拒绝，异常时给出去服务器设置的入口
@@ -235,6 +210,120 @@ struct BotListView: View {
             return latest?.userFacingPrompt ?? bot.summary ?? ""
         }
         return MarkdownDocument.plainPreview(text)
+    }
+}
+
+/// iOS 首页导航栏原生按钮桥接：左右统一用系统原生 `UIBarButtonItem(image:)`，
+/// 确保镂空桌面图标与 `+` 在尺寸、字重、玻璃透亮度和正圆外形上完全一致；右侧菜单用 deferred 构建避免被 SwiftUI 刷新打断
+private struct BotListToolbarBridge: UIViewControllerRepresentable {
+    let status: ServerConnectionStatus
+    let canCreate: Bool
+    let onOpenSettings: () -> Void
+    let createMenu: @MainActor () -> MenuModel
+
+    func makeUIViewController(context: Context) -> Controller {
+        Controller()
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.sync(
+            status: status,
+            canCreate: canCreate,
+            onOpenSettings: onOpenSettings,
+            createMenu: createMenu
+        )
+    }
+
+    @MainActor
+    final class Controller: UIViewController {
+        /// 连接中转圈按钮的固定边长（与系统栏位图标同高，保持圆形玻璃）
+        private static let connectingSpinnerSide: CGFloat = 24
+
+        private var lastStatus: ServerConnectionStatus?
+        private var currentStatus: ServerConnectionStatus = .connecting
+        private var canCreate = false
+        private var onOpenSettings: () -> Void = {}
+        private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
+        private var rightItem: UIBarButtonItem?
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            applyIfAttached(forceLeft: true)
+        }
+
+        func sync(
+            status: ServerConnectionStatus,
+            canCreate: Bool,
+            onOpenSettings: @escaping () -> Void,
+            createMenu: @escaping @MainActor () -> MenuModel
+        ) {
+            self.currentStatus = status
+            self.canCreate = canCreate
+            self.onOpenSettings = onOpenSettings
+            self.createMenu = createMenu
+            applyIfAttached(forceLeft: false)
+        }
+
+        private func applyIfAttached(forceLeft: Bool) {
+            guard let navItem = parent?.navigationItem else { return }
+
+            if forceLeft || lastStatus != currentStatus || navItem.leftBarButtonItem == nil {
+                lastStatus = currentStatus
+                navItem.leftBarButtonItem = makeLeftItem(for: currentStatus)
+            }
+
+            if rightItem == nil {
+                let item = UIBarButtonItem(
+                    image: UIImage(systemName: "plus"),
+                    menu: UIMenu(children: [
+                        UIDeferredMenuElement.uncached { [weak self] completion in
+                            let build: @MainActor () -> [UIMenuElement] = {
+                                guard let self else { return [] }
+                                return NativeMenuBuilder.uiMenu(self.createMenu()).children
+                            }
+                            if Thread.isMainThread {
+                                MainActor.assumeIsolated { completion(build()) }
+                            } else {
+                                DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }
+                            }
+                        }
+                    ])
+                )
+                item.accessibilityLabel = L("新建 Bot", "New Bot")
+                rightItem = item
+            }
+            rightItem?.isEnabled = canCreate
+            if navItem.rightBarButtonItem !== rightItem {
+                navItem.rightBarButtonItem = rightItem
+            }
+        }
+
+        private func makeLeftItem(for status: ServerConnectionStatus) -> UIBarButtonItem {
+            let item: UIBarButtonItem
+            switch status {
+            case .connecting:
+                let button = UIButton(type: .system)
+                button.frame = CGRect(x: 0, y: 0, width: Self.connectingSpinnerSide, height: Self.connectingSpinnerSide)
+                let spinner = UIActivityIndicatorView(style: .medium)
+                spinner.isUserInteractionEnabled = false
+                spinner.center = CGPoint(x: Self.connectingSpinnerSide / 2, y: Self.connectingSpinnerSide / 2)
+                spinner.startAnimating()
+                button.addSubview(spinner)
+                button.addAction(UIAction { [weak self] _ in self?.onOpenSettings() }, for: .touchUpInside)
+                item = UIBarButtonItem(customView: button)
+            case .connected:
+                let image = UIImage(
+                    systemName: ServerSettingsView.symbolName,
+                    withConfiguration: UIImage.SymbolConfiguration.preferringMonochrome()
+                )
+                item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() })
+            case .disconnected, .rejected:
+                let image = UIImage(systemName: ServerConnectionStatus.warningSymbol)
+                item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() })
+            }
+            item.accessibilityLabel = status == .connected ? L("设置", "Settings") : status.title
+            return item
+        }
     }
 }
 
