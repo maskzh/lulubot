@@ -214,7 +214,7 @@ struct BotListView: View {
 }
 
 /// iOS 首页导航栏原生按钮桥接：左右统一用系统原生 `UIBarButtonItem(image:)`，
-/// 确保镂空桌面图标与 `+` 在尺寸、字重、玻璃透亮度和正圆外形上完全一致；右侧菜单用 deferred 构建避免被 SwiftUI 刷新打断
+/// 确保左侧设置图标与右侧 `+` 在尺寸、字重、玻璃透亮度和正圆外形上完全一致；右侧菜单用 deferred 构建避免被 SwiftUI 刷新打断
 private struct BotListToolbarBridge: UIViewControllerRepresentable {
     let status: ServerConnectionStatus
     let canCreate: Bool
