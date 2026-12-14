@@ -61,6 +61,7 @@ private final class ChatShellController: NSSplitViewController {
         self.composerWidth = composerWidth
         composer = NSHostingView(rootView: ChatComposerPane(state: state, context: context, actions: actions, width: composerWidth))
         toastHost = PassthroughHostingView(rootView: ChatToastPane(state: state, context: context))
+        toastHost.allowsHitTesting = { RemoteFiles.shared.activeDownload != nil }
         super.init(nibName: nil, bundle: nil)
         toastHost.sizingOptions = []
         toastHost.safeAreaRegions = []
@@ -388,12 +389,16 @@ private final class TranscriptDeckController: NSViewController {
 }
 
 /// 回到底部按钮的宿主：按钮隐藏时不拦截点击（宿主视图对空白处也会返回自己）
-/// 不接收任何点击的托管视图：盖在对话区上方时点击与滚动都落到下面的表格
+/// 不接收点击的托管视图：盖在对话区上方时点击与滚动都落到下面的表格；`allowsHitTesting` 为真时才开放交互（如取消下载）
 final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
-    override func hitTest(_: NSPoint) -> NSView? { nil }
+    var allowsHitTesting: () -> Bool = { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        allowsHitTesting() ? super.hitTest(point) : nil
+    }
 }
 
-/// 聊天页顶部的轻提示（与 iOS 同款 `ToastCapsule`，从顶部滑入）：只显示全局提示与本会话的提示
+/// 聊天页顶部的轻提示与远程下载加载胶囊（与 iOS 同款 `ToastCapsule` / `RemoteDownloadToast`，从顶部滑入）
 struct ChatToastPane: View {
     /// 轻提示区高度：容纳两行提示，超出部分不裁切
     static let height: CGFloat = DS.Control.capsuleHeight * 2
@@ -402,15 +407,25 @@ struct ChatToastPane: View {
     let context: ChatWindowContext
 
     var body: some View {
+        let download = RemoteFiles.shared.activeDownload
         let toast = state.session.toast(visibleIn: context.target?.id)
-        VStack {
+        VStack(spacing: DS.Spacing.md) {
+            if let download {
+                RemoteDownloadToast(download) {
+                    RemoteFiles.shared.cancelActiveDownload()
+                }
+                .padding(.horizontal, DS.Spacing.xxl)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if let toast {
                 ToastCapsule(toast)
+                    .allowsHitTesting(false)
                     .padding(.horizontal, DS.Spacing.xxl)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(DS.Motion.standard, value: download)
         .animation(DS.Motion.standard, value: toast)
     }
 }

@@ -10,7 +10,11 @@ extension RemoteFiles {
             NSWorkspace.shared.open(url)
             return
         }
-        Task { if let local = await fetch(url) { NSWorkspace.shared.open(local) } }
+        Task {
+            if case .ready(let local) = await fetchForPresentation(url) {
+                NSWorkspace.shared.open(local)
+            }
+        }
     }
 
     func reveal(_ url: URL) {
@@ -18,6 +22,10 @@ extension RemoteFiles {
             NSWorkspace.shared.activateFileViewerSelecting([url])
             return
         }
-        Task { if let local = await fetch(url) { NSWorkspace.shared.activateFileViewerSelecting([local]) } }
+        Task {
+            if case .ready(let local) = await fetchForPresentation(url) {
+                NSWorkspace.shared.activateFileViewerSelecting([local])
+            }
+        }
     }
 }

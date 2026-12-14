@@ -23,8 +23,6 @@ enum RemoteMedia {
     private static var loadingThumbnailPaths: Set<String> = []
     /// 当前系统 QuickLook 预览控制器代理（关闭回调自动清空）
     private static var activePreview: PreviewCoordinator?
-    /// 远程非图片文件下载任务（连点新文件时取消旧下载，防止乱序弹出）
-    private static var remoteQuickLookTask: Task<Void, Never>?
     /// 提示回调（文件不存在、已清理或连接断开时弹 toast）
     static var onToast: ((String) -> Void)?
     /// 当前是否处于已连接状态（用于区分「连接已断开」与「文件不存在或已清理」）
@@ -92,24 +90,14 @@ enum RemoteMedia {
         case .externalURL:
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
         case .systemQuickLook:
-            if let cached = RemoteFiles.shared.cached(url.path),
-               FileManager.default.fileExists(atPath: cached) {
-                presentQuickLook(localURL: URL(fileURLWithPath: cached))
-                return
-            }
-            remoteQuickLookTask?.cancel()
-            let task = Task { @MainActor in
-                if let local = await RemoteFiles.shared.fetch(url),
-                   !Task.isCancelled,
-                   FileManager.default.fileExists(atPath: local.path) {
-                    presentQuickLook(localURL: local)
-                    return
-                }
-                guard !Task.isCancelled else { return }
+            switch await RemoteFiles.shared.fetchForPresentation(url, displayName: name) {
+            case .ready(let local):
+                presentQuickLook(localURL: local)
+            case .cancelled:
+                break
+            case .failed:
                 onToast?(missingFileMessage(displayName: name, isRemote: true))
             }
-            remoteQuickLookTask = task
-            await task.value
         }
     }
 

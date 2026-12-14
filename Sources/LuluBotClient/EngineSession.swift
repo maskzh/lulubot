@@ -266,7 +266,16 @@ public final class EngineSession {
     }
 
     private func handle(_ event: EngineEvent) {
-        if case .toast(let message, let conversationId) = event { showToast(message, conversationId: conversationId) }
+        switch event {
+        case .toast(let message, let conversationId):
+            showToast(message, conversationId: conversationId)
+        case .tasks(let tasks):
+            RemoteFiles.shared.claimPendingUploads(in: tasks)
+        case .tasksChanged(let delta):
+            RemoteFiles.shared.claimPendingUploads(in: delta.upserted)
+        default:
+            break
+        }
         let changed = mirror.apply(event)
         if changed { scheduleCacheSave() }
         onEvent?(event, changed)
