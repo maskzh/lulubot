@@ -1,7 +1,7 @@
 import LuluBotCore
 import SwiftUI
 
-/// 语音按钮（iOS 与 Mac 共用）：空闲时为玻璃圆形话筒，点一下开始录音；录音中变成红底脉冲话筒，再点一下结束并识别
+/// 语音按钮（iOS 与 Mac 共用）：空闲时为纯话筒图标，点一下开始录音；录音中变成红底脉冲话筒，再点一下结束并识别
 public struct VoiceToggleButton: View {
     let size: CGFloat
     let isRecording: Bool
@@ -36,7 +36,6 @@ public struct VoiceToggleButton: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel(L("语音输入", "Dictate"))
             .help(L("点一下开始说话，再点一下结束", "Click to start dictating, click again to stop"))
         }
