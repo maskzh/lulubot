@@ -84,11 +84,12 @@ struct RootView: View {
                         description: Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
                     )
                     .navigationTitle(L10n.appName)
-                    .toolbarTitleDisplayMode(.inlineLarge)
+                    .toolbarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
+                        ToolbarItem(placement: .topBarLeading) {
                             Button { isShowingServer = true } label: {
                                 Label(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName)
+                                    .symbolRenderingMode(.monochrome)
                             }
                             .tint(.primary)
                         }
