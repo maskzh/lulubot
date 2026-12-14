@@ -210,9 +210,7 @@ struct FlatTranscriptRowView: View, Equatable {
                 items: items,
                 alignment: .leading,
                 imagePixelSizes: imagePixelSizes,
-                fileSubtitles: fileSubtitles,
-                isExpanded: isRowExpanded,
-                onToggleExpanded: { onToggleRowExpanded(row.id) }
+                fileSubtitles: fileSubtitles
             )
             .equatable()
 
