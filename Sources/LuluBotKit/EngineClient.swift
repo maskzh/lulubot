@@ -47,6 +47,8 @@ public final class EngineClient {
     public private(set) var isReady = false
     private var nextId = 0
     private var pending: [Int: CheckedContinuation<EngineReply, Error>] = [:]
+    /// 握手阶段正在等待的快照请求 id：收到应答时同步写入镜像与游标，避免同批次紧跟的事件帧先执行后被快照覆盖
+    private var pendingHandshakeSnapshotId: Int?
     /// 握手完成前发起的请求
     private var outbox: [ClientFrame] = []
     private var retryDelay = initialRetryDelay
@@ -161,6 +163,7 @@ public final class EngineClient {
         }
         isReady = false
         awaitingHello = false
+        pendingHandshakeSnapshotId = nil
         failSentRequests()
     }
 
@@ -174,6 +177,7 @@ public final class EngineClient {
         }
         isReady = false
         awaitingHello = false
+        pendingHandshakeSnapshotId = nil
         failSentRequests()
         outbox.removeAll()
         let waiters = readyWaiters.values
@@ -297,7 +301,7 @@ public final class EngineClient {
         serverURL.map(EngineProtocol.buildId(of:)) ?? "unknown"
     }
 
-    private func handle(_ frame: ServerFrame) {
+    func handle(_ frame: ServerFrame) {
         switch frame {
         case .event(let event, let seq):
             if let current = cursor { cursor = EventCursor(epoch: current.epoch, seq: seq) }
@@ -331,6 +335,13 @@ public final class EngineClient {
                 replaceServer()
             }
         case .reply(let id, let reply):
+            if id == pendingHandshakeSnapshotId {
+                pendingHandshakeSnapshotId = nil
+                if case .snapshot(let snapshot, let cursor) = reply, !isStopped {
+                    self.cursor = cursor
+                    onSnapshot?(snapshot)
+                }
+            }
             pending.removeValue(forKey: id)?.resume(returning: reply)
         }
     }
@@ -343,9 +354,10 @@ public final class EngineClient {
     }
 
     /// 握手阶段直接发出的请求
-    private func sendDirect(_ request: EngineRequest) async -> EngineReply? {
+    private func sendDirect(_ request: EngineRequest, isHandshakeSnapshot: Bool = false) async -> EngineReply? {
         nextId += 1
         let id = nextId
+        if isHandshakeSnapshot { pendingHandshakeSnapshotId = id }
         return try? await withCheckedThrowingContinuation { (continuation: CheckedContinuation<EngineReply, Error>) in
             pending[id] = continuation
             connection?.send(ClientFrame(id: id, request: request))
@@ -360,10 +372,8 @@ public final class EngineClient {
             if let cursor, case .ok = await sendDirect(.resume(cursor)) { resumed = true }
             guard current == generation, !isStopped else { return }
             if !resumed {
-                guard case .snapshot(let snapshot, let cursor) = await sendDirect(.snapshot) else { return }
+                guard case .snapshot = await sendDirect(.snapshot, isHandshakeSnapshot: true) else { return }
                 guard current == generation, !isStopped else { return }
-                self.cursor = cursor
-                onSnapshot?(snapshot)
             }
         }
         guard current == generation, !isStopped else { return }
@@ -404,6 +414,7 @@ public final class EngineClient {
             onConnectionChange?(false)
         }
         isReady = false
+        pendingHandshakeSnapshotId = nil
         failSentRequests()
         guard !isStopped else {
             outbox.removeAll()

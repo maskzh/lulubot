@@ -177,4 +177,40 @@ struct EngineSessionVoiceTests {
         #expect(session.mirror.apply(.speechRecognitionAvailable(false)))
         #expect(!session.canTranscribeVoice)
     }
+
+    @Test("握手快照后同批次紧跟的 speechRecognitionAvailable(true) 事件不被陈旧快照覆盖")
+    func eventImmediatelyAfterSnapshotIsNotClobbered() async {
+        let client = EngineClient(endpoint: .unix(path: "/tmp/lulubot-order-\(UUID().uuidString).sock"), serverURL: nil, kind: .app)
+        let session = EngineSession(client: client)
+        client.onSnapshot = { snapshot in
+            for event in snapshot.events { _ = session.mirror.apply(event) }
+            session.mirror.hasLoadedSnapshot = true
+        }
+        client.onEvent = { event in
+            _ = session.mirror.apply(event)
+        }
+        defer { client.stop() }
+
+        // 模拟握手 hello 完成，进入 finishHandshake 发出 .snapshot（请求 id = 1）
+        client.handle(.reply(id: 0, .hello(protocolVersion: EngineProtocol.version, build: "test")))
+        await Task.yield()
+
+        // 模拟同一批 socket 读入：先收到 speechRecognitionAvailable=false 的快照应答，紧接着同轮收到 seq+1 的 true 事件
+        let staleSnapshot = EngineSnapshot(
+            bots: [], agents: [], groups: [], railOrder: [], tasks: [],
+            surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
+            botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
+            imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
+            installedAgentIds: [], readCursors: [:], isRexInstalled: true,
+            botModels: [:], botUsages: [:], homeDirectory: "/Users/test",
+            speechRecognitionAvailable: false
+        )
+        client.handle(.reply(id: 1, .snapshot(staleSnapshot, cursor: EventCursor(epoch: "e1", seq: 16))))
+        client.handle(.event(.speechRecognitionAvailable(true), seq: 17))
+        await Task.yield()
+
+        #expect(session.mirror.speechRecognitionAvailable == true)
+        #expect(session.canTranscribeVoice)
+        #expect(client.eventCursor == EventCursor(epoch: "e1", seq: 17))
+    }
 }
