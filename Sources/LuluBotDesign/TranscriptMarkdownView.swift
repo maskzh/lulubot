@@ -4,6 +4,7 @@ import Litext
 #elseif canImport(AppKit)
 import AppKit
 #endif
+import LuluBotClient
 import LuluBotCore
 import SwiftUI
 // 只按类型导入：本模块自己也有名为 MarkdownView 的 SwiftUI 视图
@@ -124,10 +125,11 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         textView.defersLayoutDuringContentUpdate = true
         textView.throttleInterval = nil
         textView.linkHandler = { [weak self] payload, _, _ in
-            switch payload {
-            case .url(let url): self?.onOpenURL(url)
-            case .string(let string): if let url = URL(string: string) { self?.onOpenURL(url) }
+            let resolved: URL? = switch payload {
+            case .url(let url): Self.resolvedLinkURL(for: url)
+            case .string(let string): Self.resolvedLinkURL(for: string)
             }
+            if let resolved { self?.onOpenURL(resolved) }
         }
         #if canImport(AppKit) && !canImport(UIKit)
         bar.wantsLayer = true
@@ -237,6 +239,23 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         #elseif canImport(AppKit)
         needsLayout = true
         #endif
+    }
+
+    /// 规范化正文字符串链接目标：支持 file://、~/...（按远程 server 主目录展开）、/绝对路径、中文路径及行号后缀
+    nonisolated static func resolvedLinkURL(
+        for destination: String,
+        homeDirectory: String? = RemoteFiles.serverHomeDirectory
+    ) -> URL? {
+        TextEntityDetector.normalizeLinkDestination(destination, homeDirectory: homeDirectory)
+    }
+
+    /// 规范化正文 URL 链接目标：file:// 剥离行号后缀与冗余路径，其余原样返回
+    nonisolated static func resolvedLinkURL(
+        for url: URL,
+        homeDirectory: String? = RemoteFiles.serverHomeDirectory
+    ) -> URL {
+        guard url.isFileURL else { return url }
+        return TextEntityDetector.normalizeLinkDestination(url.absoluteString, homeDirectory: homeDirectory) ?? url
     }
 
     private static func content(for configuration: Configuration) -> MarkdownContent {

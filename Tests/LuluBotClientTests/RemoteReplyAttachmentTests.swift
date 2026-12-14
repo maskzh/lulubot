@@ -6,7 +6,7 @@ import Testing
 
 /// 远程客户端（iOS）：回复里提到的是 server 上的路径，本机并不存在，也不能按本机的 ~ 展开
 @MainActor
-@Suite("远程回复附件")
+@Suite("远程回复附件", .serialized)
 struct RemoteReplyAttachmentTests {
     /// 后台预编译完成等待上限
     private static let waitLimit: Duration = .seconds(2)
@@ -67,5 +67,82 @@ struct RemoteReplyAttachmentTests {
         }
         #expect(attachments().map(\.url.path) == [pdf.standardizedFileURL.path])
         #expect(attachments().first?.kind == .file)
+    }
+
+    @Test("用户消息里的 ~ 路径按 server 主目录展开，且切换 server 主目录后不串缓存")
+    func userMessageTildeExpandsWithServerHome() async throws {
+        let previousHome = RemoteFiles.serverHomeDirectory
+        defer { RemoteFiles.serverHomeDirectory = previousHome }
+
+        let prompt = "看下 ~/notes/remote-\(UUID().uuidString).md"
+
+        RemoteFiles.serverHomeDirectory = "/Users/server-a"
+        let taskA = DispatchTask(id: "u1", botId: "a", botName: "A", prompt: prompt, groupId: nil, createdAt: Date(timeIntervalSince1970: 1))
+        let modelA = BotConversationModel(botId: "a", fileExists: { _ in true })
+        modelA.update(tasks: [taskA])
+
+        let userLinkPath: (BotConversationModel) -> String? = { model in
+            for row in model.displayRows {
+                if case .userMessage(_, _, _, _, _, _, _, let attributedTexts) = row.kind,
+                   let attributed = attributedTexts[prompt],
+                   let url = attributed.runs.compactMap(\.link).first {
+                    return url.path
+                }
+            }
+            return nil
+        }
+
+        let deadlineA = ContinuousClock.now + Self.waitLimit
+        while userLinkPath(modelA) == nil, ContinuousClock.now < deadlineA {
+            try await Task.sleep(for: Self.pollInterval)
+        }
+        #expect(userLinkPath(modelA)?.hasPrefix("/Users/server-a/notes/remote-") == true)
+
+        RemoteFiles.serverHomeDirectory = "/Users/server-b"
+        let taskB = DispatchTask(id: "u2", botId: "b", botName: "B", prompt: prompt, groupId: nil, createdAt: Date(timeIntervalSince1970: 2))
+        let modelB = BotConversationModel(botId: "b", fileExists: { _ in true })
+        modelB.update(tasks: [taskB])
+
+        let deadlineB = ContinuousClock.now + Self.waitLimit
+        while userLinkPath(modelB) == nil, ContinuousClock.now < deadlineB {
+            try await Task.sleep(for: Self.pollInterval)
+        }
+        #expect(userLinkPath(modelB)?.hasPrefix("/Users/server-b/notes/remote-") == true)
+
+        // 切回 server-a 时应直接命中 server-a 的缓存（同步立即可得，不串到 server-b）
+        RemoteFiles.serverHomeDirectory = "/Users/server-a"
+        let taskC = DispatchTask(id: "u3", botId: "c", botName: "C", prompt: prompt, groupId: nil, createdAt: Date(timeIntervalSince1970: 3))
+        let modelC = BotConversationModel(botId: "c", fileExists: { _ in true })
+        modelC.update(tasks: [taskC])
+        #expect(userLinkPath(modelC)?.hasPrefix("/Users/server-a/notes/remote-") == true)
+    }
+
+    @Test("回复正文链接点击规范化：支持 ~/、绝对路径、中文路径与行号后缀")
+    func transcriptMarkdownLinkNormalization() {
+        let remoteHome = "/Users/server-user"
+        #expect(
+            TranscriptMarkdownView.resolvedLinkURL(for: "~/notes/a.md#L5", homeDirectory: remoteHome)
+                == URL(fileURLWithPath: "/Users/server-user/notes/a.md").standardizedFileURL
+        )
+        #expect(
+            TranscriptMarkdownView.resolvedLinkURL(for: "/Users/server-user/app.swift:12:5", homeDirectory: remoteHome)
+                == URL(fileURLWithPath: "/Users/server-user/app.swift").standardizedFileURL
+        )
+        #expect(
+            TranscriptMarkdownView.resolvedLinkURL(for: "file:///Users/server-user/文档/说明.md#L10", homeDirectory: remoteHome)
+                == URL(fileURLWithPath: "/Users/server-user/文档/说明.md").standardizedFileURL
+        )
+        #expect(
+            TranscriptMarkdownView.resolvedLinkURL(for: URL(string: "file:///Users/server-user/app.swift:12")!, homeDirectory: remoteHome)
+                == URL(fileURLWithPath: "/Users/server-user/app.swift").standardizedFileURL
+        )
+        #expect(
+            TranscriptMarkdownView.resolvedLinkURL(for: "https://example.com/a?x=1", homeDirectory: remoteHome)
+                == URL(string: "https://example.com/a?x=1")
+        )
+        #expect(
+            TranscriptMarkdownView.resolvedLinkURL(for: "artifact://demo/v2", homeDirectory: remoteHome)
+                == URL(string: "artifact://demo/v2")
+        )
     }
 }

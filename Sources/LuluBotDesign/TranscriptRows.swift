@@ -1,4 +1,5 @@
 import Foundation
+import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
@@ -390,7 +391,7 @@ extension TranscriptRowBuilder {
     static func replySegments(text: String, blocks: [MarkdownBlock]) -> [MarkdownSegment] {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let hasStandaloneImage = blocks.contains { if case .image = $0 { true } else { false } }
-        return hasStandaloneImage ? MarkdownDocument.segments(text) : [.markdown(text)]
+        return hasStandaloneImage ? MarkdownDocument.segments(text, homeDirectory: RemoteFiles.serverHomeDirectory) : [.markdown(text)]
     }
 }
 

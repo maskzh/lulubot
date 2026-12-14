@@ -158,4 +158,37 @@ struct TextEntityDetectorTests {
         #expect(linkRun?.inlinePresentationIntent?.contains(.stronglyEmphasized) == true)
         #expect(linkRun?.inlinePresentationIntent?.contains(.emphasized) == true)
     }
+
+    @Test("指定远程 homeDirectory 时 ~ 路径按远程主目录展开（覆盖检测、行内代码、链接规范化与 Markdown 解析）")
+    func remoteHomeDirectoryExpansion() {
+        let remoteHome = "/Users/server-user/"
+        let expected = URL(fileURLWithPath: "/Users/server-user/notes/a.md").standardizedFileURL
+
+        let entities = TextEntityDetector.detect(in: "见 ~/notes/a.md:12。", homeDirectory: remoteHome)
+        #expect(entities.count == 1)
+        #expect(entities[0].url == expected)
+
+        #expect(TextEntityDetector.detectStandaloneURL(in: "~/notes/a.md#L5", homeDirectory: remoteHome) == expected)
+        #expect(TextEntityDetector.normalizeLinkDestination("~/notes/a.md#L5", homeDirectory: remoteHome) == expected)
+        #expect(
+            TextEntityDetector.normalizeLinkDestination("file:///Users/server-user/文档/说明.md#L10-L20", homeDirectory: remoteHome)
+                == URL(fileURLWithPath: "/Users/server-user/文档/说明.md").standardizedFileURL
+        )
+
+        let annotated = TextEntityDetector.annotate("看 ~/notes/a.md", homeDirectory: remoteHome)
+        #expect(annotated.runs.compactMap(\.link).first == expected)
+
+        let md = "查看 `~/notes/a.md:10`、[配置](~/notes/a.md#L5) 与 ~/notes/a.md。\n\n![图](~/Pictures/demo.png)"
+        let blocks = MarkdownDocument.parse(md, homeDirectory: remoteHome)
+        guard case .paragraph(let para) = blocks.first else {
+            Issue.record("首块应为段落")
+            return
+        }
+        let links = para.runs.compactMap(\.link)
+        #expect(links == [expected, expected, expected])
+
+        let segments = MarkdownDocument.segments(md, homeDirectory: remoteHome)
+        let imageSegment = segments.first { if case .image = $0 { true } else { false } }
+        #expect(imageSegment == .image(alt: "图", url: URL(fileURLWithPath: "/Users/server-user/Pictures/demo.png")))
+    }
 }

@@ -42,14 +42,16 @@ public enum MarkdownSegment: Equatable, Sendable {
 /// 基于 swift-markdown（cmark-gfm：表格、删除线、任务列表、自动链接）的块级解析；
 /// 行内样式转成 Foundation 的 inlinePresentationIntent / link 属性，供 SwiftUI Text 直接渲染
 public enum MarkdownDocument {
-    public static func parse(_ markdown: String) -> [MarkdownBlock] {
+    public static func parse(_ markdown: String, homeDirectory: String? = nil) -> [MarkdownBlock] {
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         // 关闭智能标点：正文里的 --flag、直引号要原样保留
-        return Document(parsing: markdown, options: .disableSmartOpts).blockChildren.compactMap(block)
+        return Document(parsing: markdown, options: .disableSmartOpts).blockChildren.compactMap {
+            block($0, homeDirectory: homeDirectory)
+        }
     }
 
     /// 回复正文的渲染分段：独占一段的图片单独成段，其余相邻块按原文合并成一段 Markdown（交给原生 Markdown 视图整段排版）
-    public static func segments(_ markdown: String) -> [MarkdownSegment] {
+    public static func segments(_ markdown: String, homeDirectory: String? = nil) -> [MarkdownSegment] {
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let document = Document(parsing: markdown, options: .disableSmartOpts)
         let utf8 = Array(markdown.utf8)
@@ -72,7 +74,7 @@ public enum MarkdownDocument {
         var textStart = 0
         for child in document.blockChildren {
             guard let paragraph = child as? Paragraph,
-                  case .image(let alt, let url) = standaloneImage(paragraph),
+                  case .image(let alt, let url) = standaloneImage(paragraph, homeDirectory: homeDirectory),
                   let range = paragraph.range else { continue }
             let start = offset(range.lowerBound)
             if let pending = text(from: textStart, to: start) {
@@ -108,25 +110,25 @@ public enum MarkdownDocument {
             .joined(separator: " ")
     }
 
-    private static func block(_ markup: any BlockMarkup) -> MarkdownBlock? {
+    private static func block(_ markup: any BlockMarkup, homeDirectory: String?) -> MarkdownBlock? {
         switch markup {
         case let paragraph as Paragraph:
-            if let image = standaloneImage(paragraph) { return image }
-            return .paragraph(inline(paragraph))
+            if let image = standaloneImage(paragraph, homeDirectory: homeDirectory) { return image }
+            return .paragraph(inline(paragraph, homeDirectory: homeDirectory))
         case let heading as Heading:
-            return .heading(level: heading.level, inline(heading))
+            return .heading(level: heading.level, inline(heading, homeDirectory: homeDirectory))
         case let code as CodeBlock:
             var text = code.code
             while text.hasSuffix("\n") { text.removeLast() }
             return .codeBlock(language: code.language.flatMap { $0.isEmpty ? nil : $0 }, code: text)
         case let quote as BlockQuote:
-            return .blockQuote(quote.blockChildren.compactMap(block))
+            return .blockQuote(quote.blockChildren.compactMap { block($0, homeDirectory: homeDirectory) })
         case let list as OrderedList:
-            return .list(ordered: true, start: Int(list.startIndex), items: list.listItems.map(listItem))
+            return .list(ordered: true, start: Int(list.startIndex), items: list.listItems.map { listItem($0, homeDirectory: homeDirectory) })
         case let list as UnorderedList:
-            return .list(ordered: false, start: 1, items: list.listItems.map(listItem))
+            return .list(ordered: false, start: 1, items: list.listItems.map { listItem($0, homeDirectory: homeDirectory) })
         case let table as Table:
-            return tableBlock(table)
+            return tableBlock(table, homeDirectory: homeDirectory)
         case is ThematicBreak:
             return .thematicBreak
         case let html as HTMLBlock:
@@ -139,12 +141,12 @@ public enum MarkdownDocument {
         }
     }
 
-    private static func listItem(_ item: ListItem) -> MarkdownListItem {
+    private static func listItem(_ item: ListItem, homeDirectory: String?) -> MarkdownListItem {
         let checkbox = item.checkbox.map { $0 == .checked }
-        return MarkdownListItem(checkbox: checkbox, blocks: item.blockChildren.compactMap(block))
+        return MarkdownListItem(checkbox: checkbox, blocks: item.blockChildren.compactMap { block($0, homeDirectory: homeDirectory) })
     }
 
-    private static func tableBlock(_ table: Table) -> MarkdownBlock {
+    private static func tableBlock(_ table: Table, homeDirectory: String?) -> MarkdownBlock {
         let alignments: [MarkdownColumnAlignment] = table.columnAlignments.map {
             switch $0 {
             case .center: return .center
@@ -154,7 +156,7 @@ public enum MarkdownDocument {
         }
         // 单元格数不足列数时补齐空单元格
         func cells(_ row: some Sequence<Table.Cell>) -> [AttributedString] {
-            var result = row.map { inline($0) }
+            var result = row.map { inline($0, homeDirectory: homeDirectory) }
             if result.count < alignments.count {
                 result += Array(repeating: AttributedString(), count: alignments.count - result.count)
             }
@@ -164,7 +166,7 @@ public enum MarkdownDocument {
     }
 
     /// 仅包含单张图片（可夹空白）的段落提取为独立图片块
-    private static func standaloneImage(_ paragraph: Paragraph) -> MarkdownBlock? {
+    private static func standaloneImage(_ paragraph: Paragraph, homeDirectory: String?) -> MarkdownBlock? {
         var image: Image?
         for child in paragraph.inlineChildren {
             if let found = child as? Image {
@@ -174,33 +176,39 @@ public enum MarkdownDocument {
                 return nil
             }
         }
-        guard let image, let source = image.source, let url = resolvedURL(source) else { return nil }
+        guard let image, let source = image.source, let url = resolvedURL(source, homeDirectory: homeDirectory) else { return nil }
         return .image(alt: image.plainText.trimmingCharacters(in: .whitespacesAndNewlines), url: url)
     }
 
     /// 本地相对/绝对路径（可含 ~）统一规范化为 file:// URL
-    private static func resolvedURL(_ source: String) -> URL? {
+    private static func resolvedURL(_ source: String, homeDirectory: String?) -> URL? {
         if let url = URL(string: source), url.scheme != nil { return url }
-        return URL(fileURLWithPath: (source as NSString).expandingTildeInPath)
+        return URL(fileURLWithPath: TextEntityDetector.expandTildePath(source, homeDirectory: homeDirectory))
     }
 
-    private static func inline(_ container: some InlineContainer) -> AttributedString {
+    private static func inline(_ container: some InlineContainer, homeDirectory: String?) -> AttributedString {
         var result = AttributedString()
         for child in container.inlineChildren {
-            append(child, intent: [], link: nil, to: &result)
+            append(child, intent: [], link: nil, homeDirectory: homeDirectory, to: &result)
         }
         return result
     }
 
-    private static func inline(_ cell: Table.Cell) -> AttributedString {
+    private static func inline(_ cell: Table.Cell, homeDirectory: String?) -> AttributedString {
         var result = AttributedString()
         for child in cell.inlineChildren {
-            append(child, intent: [], link: nil, to: &result)
+            append(child, intent: [], link: nil, homeDirectory: homeDirectory, to: &result)
         }
         return result
     }
 
-    private static func append(_ markup: any InlineMarkup, intent: InlinePresentationIntent, link: URL?, to result: inout AttributedString) {
+    private static func append(
+        _ markup: any InlineMarkup,
+        intent: InlinePresentationIntent,
+        link: URL?,
+        homeDirectory: String?,
+        to result: inout AttributedString
+    ) {
         func styled(_ text: String, _ extra: InlinePresentationIntent = []) -> AttributedString {
             var piece = AttributedString(text)
             let combined = intent.union(extra)
@@ -210,13 +218,13 @@ public enum MarkdownDocument {
         }
         func children(_ parent: any InlineMarkup, _ extra: InlinePresentationIntent = [], link nested: URL? = nil) {
             for case let child as any InlineMarkup in parent.children {
-                append(child, intent: intent.union(extra), link: nested ?? link, to: &result)
+                append(child, intent: intent.union(extra), link: nested ?? link, homeDirectory: homeDirectory, to: &result)
             }
         }
         switch markup {
         case let text as Text:
             if link == nil {
-                result += TextEntityDetector.annotate(text.string) { piece in
+                result += TextEntityDetector.annotate(text.string, homeDirectory: homeDirectory) { piece in
                     if !intent.isEmpty { piece.inlinePresentationIntent = intent }
                 }
             } else {
@@ -224,7 +232,7 @@ public enum MarkdownDocument {
             }
         case let code as InlineCode:
             var piece = styled(code.code, .code)
-            if link == nil, let detectedURL = TextEntityDetector.detectStandaloneURL(in: code.code) {
+            if link == nil, let detectedURL = TextEntityDetector.detectStandaloneURL(in: code.code, homeDirectory: homeDirectory) {
                 piece.link = detectedURL
             }
             result += piece
@@ -235,11 +243,11 @@ public enum MarkdownDocument {
         case is Strikethrough:
             children(markup, .strikethrough)
         case let linkNode as Link:
-            children(markup, link: linkNode.destination.flatMap(TextEntityDetector.normalizeLinkDestination))
+            children(markup, link: linkNode.destination.flatMap { TextEntityDetector.normalizeLinkDestination($0, homeDirectory: homeDirectory) })
         case let image as Image:
             // 段落中夹杂的图片保留 alt 文本并标记图片地址
             var piece = styled(image.plainText)
-            piece.imageURL = image.source.flatMap(resolvedURL)
+            piece.imageURL = image.source.flatMap { resolvedURL($0, homeDirectory: homeDirectory) }
             result += piece
         // 软换行按换行展示：agent 习惯逐行输出，合并成一行会丢失排版
         case is SoftBreak, is LineBreak:

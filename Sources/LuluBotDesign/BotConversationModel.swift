@@ -8,32 +8,42 @@ import SwiftUI
 /// 缓存回复文本的媒体引用提取结果（由后台预编译管线填充，视图热路径零正则与磁盘 I/O）
 @MainActor
 private enum ReplyAttachmentCache {
-    /// 最多缓存的回复数（与 MarkdownCache 一致）
-    private static let capacity = 512
-    private static var storage = BoundedCache<String, [MediaReference]>(capacity: capacity)
-
-    static func cachedAttachments(for markdown: String) -> [MediaReference]? {
-        storage[markdown]
+    private struct CacheKey: Hashable {
+        let markdown: String
+        let homeDirectory: String?
     }
 
-    static func store(_ attachments: [MediaReference], for markdown: String) {
-        storage[markdown] = attachments
+    /// 最多缓存的回复数（与 MarkdownCache 一致）
+    private static let capacity = 512
+    private static var storage = BoundedCache<CacheKey, [MediaReference]>(capacity: capacity)
+
+    static func cachedAttachments(for markdown: String, homeDirectory: String?) -> [MediaReference]? {
+        storage[CacheKey(markdown: markdown, homeDirectory: homeDirectory)]
+    }
+
+    static func store(_ attachments: [MediaReference], for markdown: String, homeDirectory: String?) {
+        storage[CacheKey(markdown: markdown, homeDirectory: homeDirectory)] = attachments
     }
 }
 
 /// 缓存用户消息文本段的实体标注结果（由后台预编译管线填充，视图热路径零正则与 NSDataDetector）
 @MainActor
 private enum UserTextEntityCache {
-    /// 最多缓存的用户文本段数（与 MarkdownCache 一致）
-    private static let capacity = 512
-    private static var storage = BoundedCache<String, AttributedString>(capacity: capacity)
-
-    static func cachedAttributed(for text: String) -> AttributedString? {
-        storage[text]
+    private struct CacheKey: Hashable {
+        let text: String
+        let homeDirectory: String?
     }
 
-    static func store(_ attributed: AttributedString, for text: String) {
-        storage[text] = attributed
+    /// 最多缓存的用户文本段数（与 MarkdownCache 一致）
+    private static let capacity = 512
+    private static var storage = BoundedCache<CacheKey, AttributedString>(capacity: capacity)
+
+    static func cachedAttributed(for text: String, homeDirectory: String?) -> AttributedString? {
+        storage[CacheKey(text: text, homeDirectory: homeDirectory)]
+    }
+
+    static func store(_ attributed: AttributedString, for text: String, homeDirectory: String?) {
+        storage[CacheKey(text: text, homeDirectory: homeDirectory)] = attributed
     }
 }
 
@@ -59,6 +69,8 @@ public final class BotConversationModel {
     @ObservationIgnored private var earlierSurfaces: [BotSurface] = []
     @ObservationIgnored private var visibleTurnLimit: Int = initialVisibleTurnLimit
     @ObservationIgnored private var preparedItems: [PreparedTranscriptItem] = []
+    /// 上次预编译使用的远程主目录（切换 server 后需按新主目录重算 ~ 路径）
+    @ObservationIgnored private var preparedHomeDirectory: String?
     @ObservationIgnored private var chatFontSize: ChatFontSize = .medium
     @ObservationIgnored private var earlierLoadTask: Task<Void, Never>?
 
@@ -250,7 +262,10 @@ public final class BotConversationModel {
         let timeline = TranscriptTimelineItem.build(for: displayed)
         let latestReplyId = timeline.last { $0.entry.isReply }?.id
         arrivalTracker.recordTimeline(latestReplyId: latestReplyId, detectsArrival: detectsArrival)
-        let existingById = Dictionary(uniqueKeysWithValues: preparedItems.map { ($0.id, $0) })
+        let homeDirectory = RemoteFiles.serverHomeDirectory
+        let homeChanged = preparedHomeDirectory != homeDirectory
+        preparedHomeDirectory = homeDirectory
+        let existingById = homeChanged ? [:] : Dictionary(uniqueKeysWithValues: preparedItems.map { ($0.id, $0) })
 
         var immediateItems: [PreparedTranscriptItem] = []
         immediateItems.reserveCapacity(timeline.count)
@@ -265,8 +280,8 @@ public final class BotConversationModel {
 
             switch item.entry {
             case .reply(_, let reply, _, _):
-                let cachedBlocks = MarkdownCache.cachedBlocks(for: reply.text)
-                let cachedAttachments = ReplyAttachmentCache.cachedAttachments(for: reply.text)
+                let cachedBlocks = MarkdownCache.cachedBlocks(for: reply.text, homeDirectory: homeDirectory)
+                let cachedAttachments = ReplyAttachmentCache.cachedAttachments(for: reply.text, homeDirectory: homeDirectory)
                 if let blocks = cachedBlocks, let attachments = cachedAttachments {
                     let (pixelSizes, subtitles, missingImages, missingSubtitles) = collectCachedMedia(
                         blocks: blocks,
@@ -312,7 +327,7 @@ public final class BotConversationModel {
                 let textFragments = (task.senderBotId == nil && !task.isSystemMessage)
                     ? Self.extractUserTextFragments(prompt: task.userFacingPrompt, segments: task.segments)
                     : []
-                let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments)
+                let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments, homeDirectory: homeDirectory)
                 let needsUserJob = !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty
                 immediateItems.append(PreparedTranscriptItem(
                     timelineItem: item,
@@ -336,7 +351,7 @@ public final class BotConversationModel {
                 let filePaths = Self.localTokenPaths(in: followUp.segments)
                 let cachedReachable = MediaMetadataCache.shared.cachedReachablePaths(from: filePaths)
                 let textFragments = Self.extractUserTextFragments(prompt: followUp.userFacingPrompt, segments: followUp.segments)
-                let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments)
+                let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments, homeDirectory: homeDirectory)
                 let needsFollowUpJob = !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty
                 immediateItems.append(PreparedTranscriptItem(
                     timelineItem: item,
@@ -397,10 +412,16 @@ public final class BotConversationModel {
         let fileExists = fileExists
         prepareTask = Task { [weak self] in
             let results = await Task.detached(priority: .userInitiated) {
-                Self.executeBackgroundJobs(jobsSnapshot, language: language, codePointSize: codePointSize, fileExists: fileExists)
+                Self.executeBackgroundJobs(
+                    jobsSnapshot,
+                    language: language,
+                    codePointSize: codePointSize,
+                    homeDirectory: homeDirectory,
+                    fileExists: fileExists
+                )
             }.value
             guard !Task.isCancelled, let self, self.generation == targetGen else { return }
-            self.applyBackgroundResults(results)
+            self.applyBackgroundResults(results, homeDirectory: homeDirectory)
         }
     }
 
@@ -436,7 +457,7 @@ public final class BotConversationModel {
         return (pixelSizes, subtitles, missingImages, missingSubtitles)
     }
 
-    private func applyBackgroundResults(_ results: [BackgroundPrepareResult]) {
+    private func applyBackgroundResults(_ results: [BackgroundPrepareResult], homeDirectory: String?) {
         guard !results.isEmpty else { return }
         let byId = Dictionary(uniqueKeysWithValues: results.map { ($0.itemId, $0) })
         var updated = preparedItems
@@ -448,10 +469,10 @@ public final class BotConversationModel {
             // 回填全局内存缓存，后续任何地方都是 O(1) 命中
             if let markdown = res.markdown {
                 if let blocks = res.blocks {
-                    MarkdownCache.store(blocks, for: markdown)
+                    MarkdownCache.store(blocks, for: markdown, homeDirectory: homeDirectory)
                 }
                 if let attachments = res.attachments {
-                    ReplyAttachmentCache.store(attachments, for: markdown)
+                    ReplyAttachmentCache.store(attachments, for: markdown, homeDirectory: homeDirectory)
                 }
             }
             for (path, size) in res.imagePixelSizes {
@@ -464,7 +485,7 @@ public final class BotConversationModel {
                 MediaMetadataCache.shared.storeFileSubtitle(subtitle, forPath: path)
             }
             for (rawText, attributed) in res.userAttributedTexts {
-                UserTextEntityCache.store(attributed, for: rawText)
+                UserTextEntityCache.store(attributed, for: rawText, homeDirectory: homeDirectory)
             }
 
             let mergedSizes = item.imagePixelSizes.merging(res.imagePixelSizes) { _, new in new }
@@ -536,12 +557,12 @@ public final class BotConversationModel {
     }
 
     /// 从内存缓存拆分已命中与待后台预编译的用户文本片段
-    private static func collectCachedUserTexts(from fragments: [String]) -> (cached: [String: AttributedString], uncached: [String]) {
+    private static func collectCachedUserTexts(from fragments: [String], homeDirectory: String?) -> (cached: [String: AttributedString], uncached: [String]) {
         var cached: [String: AttributedString] = [:]
         var uncached: [String] = []
         var seenUncached = Set<String>()
         for text in fragments {
-            if let hit = UserTextEntityCache.cachedAttributed(for: text) {
+            if let hit = UserTextEntityCache.cachedAttributed(for: text, homeDirectory: homeDirectory) {
                 cached[text] = hit
             } else if seenUncached.insert(text).inserted {
                 uncached.append(text)
@@ -551,8 +572,8 @@ public final class BotConversationModel {
     }
 
     /// 后台预编译用户消息文本：识别链接与本地路径，在品牌底色上统一渲染为白色 + 下划线
-    nonisolated private static func annotateUserBubbleText(_ text: String) -> AttributedString {
-        TextEntityDetector.annotate(text, applyEntity: { _, piece in
+    nonisolated private static func annotateUserBubbleText(_ text: String, homeDirectory: String?) -> AttributedString {
+        TextEntityDetector.annotate(text, homeDirectory: homeDirectory, applyEntity: { _, piece in
             piece.swiftUI.foregroundColor = BrandTheme.onAccent
             piece.swiftUI.underlineStyle = .single
         })
@@ -588,19 +609,20 @@ public final class BotConversationModel {
         _ jobs: [BackgroundPrepareJob],
         language: ResolvedLanguage,
         codePointSize: CGFloat,
+        homeDirectory: String?,
         fileExists: (String) -> Bool
     ) -> [BackgroundPrepareResult] {
         jobs.map { job in
             switch job {
             case .fullReply(let itemId, let markdown):
-                let blocks = MarkdownCache.parseAndStyle(markdown, codePointSize: codePointSize)
+                let blocks = MarkdownCache.parseAndStyle(markdown, codePointSize: codePointSize, homeDirectory: homeDirectory)
                 let inlineURLs = ImagePixelSize.localImageURLs(in: blocks)
                 let inlineSet = Set(inlineURLs.map(\.standardizedFileURL))
                 let attachments = MediaReferenceExtractor.extract(
                     from: markdown,
                     excludingURLs: inlineSet,
                     fileExists: fileExists,
-                    homeDirectory: RemoteFiles.serverHomeDirectory
+                    homeDirectory: homeDirectory
                 )
                 let allImages = Set(inlineURLs + attachments.filter { $0.kind == .image && $0.url.isFileURL }.map(\.url))
                 var pixelSizes: [String: CGSize] = [:]
@@ -653,7 +675,7 @@ public final class BotConversationModel {
                 }
                 var attributed: [String: AttributedString] = [:]
                 for text in Set(textFragments) {
-                    attributed[text] = annotateUserBubbleText(text)
+                    attributed[text] = annotateUserBubbleText(text, homeDirectory: homeDirectory)
                 }
                 return BackgroundPrepareResult(
                     itemId: itemId,
