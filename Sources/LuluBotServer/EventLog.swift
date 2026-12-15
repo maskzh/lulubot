@@ -23,7 +23,7 @@ struct EventLog {
     /// 记录事件，返回编码后的帧
     mutating func append(_ event: EngineEvent) -> Data? {
         seq += 1
-        guard let data = try? JSONEncoder().encode(ServerFrame.event(event, seq: seq)) else { return nil }
+        guard let data = try? EngineProtocol.encode(ServerFrame.event(event, seq: seq)) else { return nil }
         entries.append((seq, data))
         bytes += data.count
         while bytes > byteBudget, head < entries.count - 1 {

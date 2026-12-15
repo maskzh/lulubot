@@ -86,8 +86,8 @@ struct ConversationHistoryPagingTests {
     @Test("taskHistory 请求与应答可编解码")
     func taskHistoryCodableRoundTrip() throws {
         let requestFrame = ClientFrame(id: 7, request: .taskHistory(conversationId: "c-1", beforeTaskId: "t-1", limit: 50))
-        let requestData = try JSONEncoder().encode(requestFrame)
-        let decodedRequest = try JSONDecoder().decode(ClientFrame.self, from: requestData)
+        let requestData = try EngineProtocol.encode(requestFrame)
+        let decodedRequest = try EngineProtocol.decode(ClientFrame.self, from: requestData)
         guard case .taskHistory(let conversationId, let beforeTaskId, let limit) = decodedRequest.request else {
             Issue.record("应为 taskHistory 请求")
             return
@@ -98,8 +98,8 @@ struct ConversationHistoryPagingTests {
 
         let page = TaskHistoryPage(tasks: [], surfaces: [], hasMore: true)
         let replyFrame = ServerFrame.reply(id: 7, .taskHistory(page))
-        let replyData = try JSONEncoder().encode(replyFrame)
-        let decodedReply = try JSONDecoder().decode(ServerFrame.self, from: replyData)
+        let replyData = try EngineProtocol.encode(replyFrame)
+        let decodedReply = try EngineProtocol.decode(ServerFrame.self, from: replyData)
         guard case .reply(_, .taskHistory(let decodedPage)) = decodedReply else {
             Issue.record("应为 taskHistory 应答")
             return

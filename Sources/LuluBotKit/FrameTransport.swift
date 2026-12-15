@@ -113,7 +113,7 @@ public final class FrameConnection {
     }
 
     public func send<T: Encodable>(_ value: T) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
+        guard let data = try? EngineProtocol.encode(value) else { return }
         send(encoded: data)
     }
 

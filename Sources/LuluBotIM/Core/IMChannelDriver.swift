@@ -8,6 +8,54 @@ public enum IMConnectionState: Codable, Equatable, Sendable {
     case connected(botDisplayName: String?)
     case failed(String)
 
+    private enum CodingKeys: String, CodingKey {
+        case state
+        case botDisplayName
+        case message
+    }
+
+    /// 连接态标识：未连接
+    private static let disconnectedState = "disconnected"
+    /// 连接态标识：连接中
+    private static let connectingState = "connecting"
+    /// 连接态标识：已连接
+    private static let connectedState = "connected"
+    /// 连接态标识：连接失败
+    private static let failedState = "failed"
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let state = try c.decode(String.self, forKey: .state)
+        switch state {
+        case Self.disconnectedState:
+            self = .disconnected
+        case Self.connectingState:
+            self = .connecting
+        case Self.connectedState:
+            self = .connected(botDisplayName: try c.decodeIfPresent(String.self, forKey: .botDisplayName))
+        case Self.failedState:
+            self = .failed(try c.decodeIfPresent(String.self, forKey: .message) ?? "")
+        default:
+            self = .disconnected
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .disconnected:
+            try c.encode(Self.disconnectedState, forKey: .state)
+        case .connecting:
+            try c.encode(Self.connectingState, forKey: .state)
+        case .connected(let botDisplayName):
+            try c.encode(Self.connectedState, forKey: .state)
+            try c.encodeIfPresent(botDisplayName, forKey: .botDisplayName)
+        case .failed(let message):
+            try c.encode(Self.failedState, forKey: .state)
+            try c.encode(message, forKey: .message)
+        }
+    }
+
     public var isConnected: Bool {
         if case .connected = self { return true }
         return false

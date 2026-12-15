@@ -1,0 +1,412 @@
+package transport
+
+import (
+	"bufio"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/maskzh/lulubot/server/internal/artifact"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/store"
+)
+
+// 服务端传输层权限、超时与停机常量。
+const (
+	// socketPerm Unix Domain Socket 文件权限（仅当前用户可连接）。
+	socketPerm os.FileMode = 0o600
+	// lockPerm 单实例锁文件权限（仅当前用户可读写）。
+	lockPerm os.FileMode = 0o600
+	// runDirPerm run 目录创建权限。
+	runDirPerm os.FileMode = 0o755
+	// probeDialTimeout 探测已有实例是否存活的连接超时。
+	probeDialTimeout = 300 * time.Millisecond
+	// httpShutdownTimeout HTTP/WebSocket 服务优雅停机等待上限。
+	httpShutdownTimeout = 2 * time.Second
+	// headerUpgradeWebSocket WebSocket 协议升级头值。
+	headerUpgradeWebSocket = "websocket"
+	// errMsgNotHandshaked 远程客户端未先握手时的标准错误描述。
+	errMsgNotHandshaked = "未握手"
+	// errMsgInvalidToken 远程客户端鉴权令牌不匹配时的错误描述。
+	errMsgInvalidToken = "访问令牌无效"
+)
+
+// ErrAlreadyRunning 相同 Unix Socket 路径上已有存活服务端实例。
+var ErrAlreadyRunning = errors.New("已有 lulubot server 在运行")
+
+// StopReason 标识服务端退出原因（仅退出服务端进程或彻底关停）。
+type StopReason int
+
+// 服务端退出原因常量。
+const (
+	// StopReasonNone 尚未触发停止。
+	StopReasonNone StopReason = iota
+	// StopReasonSignal 收到操作系统信号退出。
+	StopReasonSignal
+	// StopReasonStopServer 收到 stopServer RPC 仅退出服务端进程。
+	StopReasonStopServer
+	// StopReasonShutdown 收到 shutdown RPC 彻底关停。
+	StopReasonShutdown
+)
+
+// RequestHandler 由业务引擎实现的请求处理与连接生命周期回调接口。
+type RequestHandler interface {
+	HandleHello(conn *Conn, frameID int, params protocol.HelloParams) protocol.EngineReply
+	HandleRequest(conn *Conn, frame protocol.ClientFrame) (reply *protocol.EngineReply, stopReason StopReason)
+	HandleDisconnect(connID uint64)
+}
+
+// ServerConfig 启动传输层服务端所需参数。
+type ServerConfig struct {
+	SocketPath    string
+	ListenAddr    string
+	Token         string
+	Build         string
+	ArtifactStore *store.ArtifactStore
+	Handler       RequestHandler
+}
+
+// Server 同时托管本机 Unix Domain Socket 与可选远程 WebSocket + Artifact HTTP 服务。
+type Server struct {
+	cfg        ServerConfig
+	lockFile   *os.File
+	unixLn     net.Listener
+	httpLn     net.Listener
+	httpServer *http.Server
+	nextConnID atomic.Uint64
+
+	mu         sync.Mutex
+	conns      map[uint64]*Conn
+	handshaked map[uint64]protocol.ClientKind
+	stopOnce   sync.Once
+	doneCh     chan struct{}
+	stopReason StopReason
+}
+
+// NewServer 创建传输层 Server。
+func NewServer(cfg ServerConfig) *Server {
+	return &Server{
+		cfg:        cfg,
+		conns:      make(map[uint64]*Conn),
+		handshaked: make(map[uint64]protocol.ClientKind),
+		doneCh:     make(chan struct{}),
+	}
+}
+
+// Start 抢占单实例锁并启动 Unix Socket 及可选远程 WebSocket/HTTP 监听。
+func (s *Server) Start() error {
+	if s.cfg.SocketPath == "" {
+		return fmt.Errorf("SocketPath 不能为空")
+	}
+	if isUnixServing(s.cfg.SocketPath) {
+		return fmt.Errorf("%w：%s", ErrAlreadyRunning, s.cfg.SocketPath)
+	}
+	if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), runDirPerm); err != nil {
+		return err
+	}
+
+	lockPath := s.cfg.SocketPath + ".lock"
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, lockPerm)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lockFile.Close()
+		return fmt.Errorf("%w：%s", ErrAlreadyRunning, s.cfg.SocketPath)
+	}
+	s.lockFile = lockFile
+
+	_ = os.Remove(s.cfg.SocketPath)
+	unixLn, err := net.Listen("unix", s.cfg.SocketPath)
+	if err != nil {
+		s.releaseLock()
+		return err
+	}
+	if err := os.Chmod(s.cfg.SocketPath, socketPerm); err != nil {
+		_ = unixLn.Close()
+		s.releaseLock()
+		return err
+	}
+	s.unixLn = unixLn
+
+	if s.cfg.ListenAddr != "" {
+		httpLn, err := net.Listen("tcp", s.cfg.ListenAddr)
+		if err != nil {
+			_ = unixLn.Close()
+			_ = os.Remove(s.cfg.SocketPath)
+			s.releaseLock()
+			return err
+		}
+		s.httpLn = httpLn
+		s.httpServer = &http.Server{Handler: s.buildHTTPHandler()}
+		go func() {
+			_ = s.httpServer.Serve(httpLn)
+		}()
+	}
+
+	go s.acceptUnixLoop()
+	return nil
+}
+
+// Done 返回服务端退出信号通道（stopServer/shutdown/Close 触发后关闭）。
+func (s *Server) Done() <-chan struct{} {
+	return s.doneCh
+}
+
+// StopReason 返回触发服务端退出的原因。
+func (s *Server) StopReason() StopReason {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopReason
+}
+
+// WebSocketAddr 返回实际绑定的远程 TCP 地址（如 127.0.0.1:7788），未开启远程监听时为空。
+func (s *Server) WebSocketAddr() string {
+	if s.httpLn == nil {
+		return ""
+	}
+	return s.httpLn.Addr().String()
+}
+
+// Close 优雅关闭所有监听与活跃连接，移除 socket 文件并释放单实例锁。
+func (s *Server) Close() {
+	s.stopWithReason(StopReasonSignal)
+}
+
+func (s *Server) stopWithReason(reason StopReason) {
+	s.stopOnce.Do(func() {
+		s.mu.Lock()
+		s.stopReason = reason
+		active := make([]*Conn, 0, len(s.conns))
+		for _, c := range s.conns {
+			active = append(active, c)
+		}
+		s.mu.Unlock()
+
+		if s.unixLn != nil {
+			_ = s.unixLn.Close()
+		}
+		if s.httpServer != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
+			_ = s.httpServer.Shutdown(ctx)
+			cancel()
+		}
+		for _, c := range active {
+			c.Close()
+		}
+		if s.cfg.SocketPath != "" {
+			_ = os.Remove(s.cfg.SocketPath)
+		}
+		s.releaseLock()
+		close(s.doneCh)
+	})
+}
+
+func (s *Server) releaseLock() {
+	if s.lockFile != nil {
+		_ = syscall.Flock(int(s.lockFile.Fd()), syscall.LOCK_UN)
+		_ = s.lockFile.Close()
+		s.lockFile = nil
+	}
+}
+
+func (s *Server) acceptUnixLoop() {
+	for {
+		nc, err := s.unixLn.Accept()
+		if err != nil {
+			return
+		}
+		go s.serveUnixConn(nc)
+	}
+}
+
+func (s *Server) serveUnixConn(nc net.Conn) {
+	id := s.nextConnID.Add(1)
+	conn := newUnixConn(id, nc)
+	s.registerConn(conn)
+	defer s.unregisterConn(conn)
+
+	reader := bufio.NewReaderSize(nc, unixReaderBufferSize)
+	for {
+		raw, err := readNDJSONFrame(reader, protocol.MaxFrameSize)
+		if err != nil {
+			return
+		}
+		if shouldClose := s.dispatchRawFrame(conn, raw); shouldClose {
+			return
+		}
+	}
+}
+
+func (s *Server) buildHTTPHandler() http.Handler {
+	artifactHandler := artifact.NewHandler(s.cfg.ArtifactStore)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawPath := r.URL.Path
+		if rawPath == protocol.WebSocketPath && strings.EqualFold(r.Header.Get("Upgrade"), headerUpgradeWebSocket) {
+			ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+				InsecureSkipVerify: true,
+			})
+			if err != nil {
+				return
+			}
+			ws.SetReadLimit(protocol.MaxFrameSize)
+			s.serveWebSocketConn(r.Context(), ws, r.RemoteAddr)
+			return
+		}
+		artifactHandler.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) serveWebSocketConn(ctx context.Context, ws *websocket.Conn, peer string) {
+	id := s.nextConnID.Add(1)
+	conn := newWebSocketConn(id, ws, peer)
+	s.registerConn(conn)
+	defer s.unregisterConn(conn)
+
+	for {
+		msgType, raw, err := ws.Read(ctx)
+		if err != nil {
+			return
+		}
+		if msgType != websocket.MessageText && msgType != websocket.MessageBinary {
+			continue
+		}
+		if shouldClose := s.dispatchRawFrame(conn, raw); shouldClose {
+			return
+		}
+	}
+}
+
+func (s *Server) registerConn(conn *Conn) {
+	s.mu.Lock()
+	s.conns[conn.ID()] = conn
+	s.mu.Unlock()
+}
+
+func (s *Server) unregisterConn(conn *Conn) {
+	s.mu.Lock()
+	delete(s.conns, conn.ID())
+	delete(s.handshaked, conn.ID())
+	s.mu.Unlock()
+	conn.Close()
+	if s.cfg.Handler != nil {
+		s.cfg.Handler.HandleDisconnect(conn.ID())
+	}
+}
+
+func (s *Server) isHandshaked(connID uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.handshaked[connID]
+	return ok
+}
+
+func (s *Server) markHandshaked(connID uint64, kind protocol.ClientKind) {
+	s.mu.Lock()
+	s.handshaked[connID] = kind
+	s.mu.Unlock()
+}
+
+// dispatchRawFrame 解析单帧并处理远程握手鉴权拦截与业务路由；返回 true 表示需立即关闭连接。
+func (s *Server) dispatchRawFrame(conn *Conn, raw []byte) bool {
+	var frame protocol.ClientFrame
+	if err := json.Unmarshal(raw, &frame); err != nil || frame.Method == "" {
+		return conn.IsRemote()
+	}
+
+	if frame.Method == protocol.MethodHello {
+		return s.handleHelloFrame(conn, frame)
+	}
+
+	// 远程连接在完成 hello 握手前发送任何其它方法请求，立即返回 unauthenticated 并断开连接
+	if conn.IsRemote() && !s.isHandshaked(conn.ID()) {
+		reply := protocol.ErrorReply(protocol.ErrCodeUnauthenticated, errMsgNotHandshaked)
+		_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, reply))
+		return true
+	}
+
+	if s.cfg.Handler == nil {
+		conn.SendFrame(protocol.NewReplyFrame(frame.ID, protocol.OKReply()))
+		return false
+	}
+
+	reply, stopReason := s.cfg.Handler.HandleRequest(conn, frame)
+	if reply != nil {
+		if stopReason != StopReasonNone {
+			_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, *reply))
+			go s.stopWithReason(stopReason)
+			return false
+		}
+		conn.SendFrame(protocol.NewReplyFrame(frame.ID, *reply))
+	} else if stopReason != StopReasonNone {
+		go s.stopWithReason(stopReason)
+	}
+	return false
+}
+
+func (s *Server) handleHelloFrame(conn *Conn, frame protocol.ClientFrame) bool {
+	var params protocol.HelloParams
+	if err := frame.DecodeParams(&params); err != nil {
+		reply := protocol.ErrorReply(protocol.ErrCodeInvalidParams, fmt.Sprintf("hello 参数不合法：%v", err))
+		_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, reply))
+		return conn.IsRemote()
+	}
+
+	// 1. 协议版本校验
+	if params.ProtocolVersion != protocol.Version {
+		msg := fmt.Sprintf("协议版本不一致：server %d，客户端 %d", protocol.Version, params.ProtocolVersion)
+		reply := protocol.ErrorReply(protocol.ErrCodeProtocolMismatch, msg)
+		_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, reply))
+		return conn.IsRemote()
+	}
+
+	// 2. 可选令牌校验（配置了 token 时远程必须匹配；本机显式传了 token 也须匹配）
+	if s.cfg.Token != "" {
+		if conn.IsRemote() {
+			if params.Token == nil || subtle.ConstantTimeCompare([]byte(*params.Token), []byte(s.cfg.Token)) != 1 {
+				reply := protocol.ErrorReply(protocol.ErrCodeUnauthorized, errMsgInvalidToken)
+				_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, reply))
+				return true
+			}
+		} else if params.Token != nil && subtle.ConstantTimeCompare([]byte(*params.Token), []byte(s.cfg.Token)) != 1 {
+			reply := protocol.ErrorReply(protocol.ErrCodeUnauthorized, errMsgInvalidToken)
+			_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, reply))
+			return false
+		}
+	}
+
+	if !params.Client.IsValid() {
+		params.Client = protocol.ClientKindTool
+	}
+	s.markHandshaked(conn.ID(), params.Client)
+
+	var reply protocol.EngineReply
+	if s.cfg.Handler != nil {
+		reply = s.cfg.Handler.HandleHello(conn, frame.ID, params)
+	} else {
+		reply = protocol.HelloReply(protocol.Version, s.cfg.Build)
+	}
+	conn.SendFrame(protocol.NewReplyFrame(frame.ID, reply))
+	return false
+}
+
+func isUnixServing(socketPath string) bool {
+	nc, err := net.DialTimeout("unix", socketPath, probeDialTimeout)
+	if err != nil {
+		return false
+	}
+	_ = nc.Close()
+	return true
+}

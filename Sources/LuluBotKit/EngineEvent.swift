@@ -2,8 +2,21 @@ import Foundation
 import LuluBotCore
 import LuluBotIM
 
+/// IM 渠道连接状态条目（Protocol v9 线格式数组元素，避免非字符串键字典编成键值交替数组）
+public struct IMChannelStatusEntry: Codable, Equatable, Sendable {
+    public var botId: String
+    public var channelId: String
+    public var status: IMConnectionState
+
+    public init(botId: String, channelId: String, status: IMConnectionState) {
+        self.botId = botId
+        self.channelId = channelId
+        self.status = status
+    }
+}
+
 /// 需要提醒用户的事件种类（由客户端决定是否、如何展示）
-public enum BotNotificationKind: Codable, Equatable, Sendable {
+public enum BotNotificationKind: Equatable, Sendable {
     case reply(summary: String)
     case taskFailed(reason: String)
     case question(title: String)
@@ -15,7 +28,7 @@ public enum BotNotificationKind: Codable, Equatable, Sendable {
 }
 
 /// 引擎状态快照：客户端连上后先拿全量，再按 `EngineEvent` 增量更新
-public struct EngineSnapshot: Codable, Sendable {
+public struct EngineSnapshot: Sendable {
     public var bots: [Bot]
     public var agents: [ExternalAgent]
     public var groups: [BotGroup]
@@ -91,7 +104,7 @@ public struct EngineSnapshot: Codable, Sendable {
 }
 
 /// 引擎推给客户端的增量事件：状态切片整体替换，其余为一次性动作
-public enum EngineEvent: Codable, Sendable {
+public enum EngineEvent: Sendable {
     case bots([Bot])
     case agents([ExternalAgent])
     /// server 所在机器上已安装的 Agent id（手机无法自己探测）

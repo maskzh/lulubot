@@ -37,10 +37,40 @@ public struct MCPSession: Codable, Sendable {
     }
 }
 
+/// Protocol v9 标准错误对象（线格式 `{"code": "...", "message": "..."}`）
+public struct RPCError: Codable, Equatable, Sendable {
+    /// 默认通用失败错误码
+    public static let failedCode = "failed"
+    /// 协议版本不匹配错误码
+    public static let protocolMismatchCode = "protocol_mismatch"
+    /// 未握手错误码
+    public static let unauthenticatedCode = "unauthenticated"
+    /// 鉴权令牌无效错误码
+    public static let unauthorizedCode = "unauthorized"
+    /// 事件游标已过期错误码
+    public static let cursorExpiredCode = "cursor_expired"
+    /// 请求参数不合法错误码
+    public static let invalidParamsCode = "invalid_params"
+    /// 目标资源不存在错误码
+    public static let notFoundCode = "not_found"
+    /// 尚未实现的方法错误码
+    public static let notImplementedCode = "not_implemented"
+    /// 未知方法错误码
+    public static let unknownMethodCode = "unknown_method"
+
+    public let code: String
+    public let message: String
+
+    public init(code: String = Self.failedCode, message: String) {
+        self.code = code
+        self.message = message
+    }
+}
+
 /// 客户端向 lulubot-server 发起的操作（一一对应 `BotEngine` 的公开方法）
-public enum EngineRequest: Codable, Sendable {
-    /// 握手：交换协议版本与构建标识，客户端据此决定是否替换旧版本 server
-    case hello(protocolVersion: Int, build: String, client: ClientKind)
+public enum EngineRequest: Sendable {
+    /// 握手：交换协议版本、构建标识与可选鉴权令牌，客户端据此决定是否替换旧版本 server
+    case hello(protocolVersion: Int, build: String, client: ClientKind, token: String? = nil)
     /// 拉全量快照并开始订阅事件
     case snapshot
     /// 从该位置补发事件并订阅
@@ -50,7 +80,7 @@ public enum EngineRequest: Codable, Sendable {
     case reload
     /// 只退出 server 进程（替换新版本时用），herdr-core 与 Bot 照常运行
     case stopServer
-    /// 彻底退出：停掉 IM、定时任务与 herdr-core 后退出（菜单栏「退出鹿鹿」）
+    /// 彻底退出：停掉 IM、定时任务与 herdr-core 后退出
     case shutdown
 
     case updateFeatureSettings(FeatureSettings)
@@ -64,9 +94,9 @@ public enum EngineRequest: Codable, Sendable {
     case updateAgent(ExternalAgent)
     case removeAgent(ExternalAgent)
     case stopSubagent(name: String)
-    /// 查询独立 Tailscale 节点的状态（应答 `.tailnetStatus`；只有新版客户端会问，不走广播以免旧客户端解码失败）
+    /// 查询独立 Tailscale 节点的状态
     case tailnetStatus
-    /// 独立 Tailscale 节点退出登录（应答 `.ok`）
+    /// 独立 Tailscale 节点退出登录
     case tailnetLogout
     /// 在 Mac 上用 Rex 打开 Bot 或它的子 Agent 的会话（server 转给在线的 App 执行）
     case openInRex(Bot, subagentName: String?)
@@ -76,7 +106,7 @@ public enum EngineRequest: Codable, Sendable {
     case submitSurfaceAction(BotSurface, actionName: String, context: [String: A2UIValue]?, data: [String: A2UIValue]?)
     case dismissSurface(BotSurface)
 
-    /// 用户发消息；有进行中任务时并入为补充。`sendNow` 为真表示补充要立即发送（单聊；旧 JSON 没有该字段）
+    /// 用户发消息；有进行中任务时并入为补充。`sendNow` 为真表示补充要立即发送
     case dispatchUserMessage(Bot, prompt: String, displayPrompt: String, segments: [MessageSegment]?, attachments: MessageAttachments = MessageAttachments(), sendNow: Bool? = nil)
     case retryTask(DispatchTask)
     case cancelTask(DispatchTask)
@@ -101,8 +131,7 @@ public enum EngineRequest: Codable, Sendable {
     case removeIMChannel(id: String, bot: Bot)
     case testIMConnection(IMChannelConfig)
 
-    /// lulubot-mcp 启动时识别调用方：优先按 botId，否则按父进程链上的工作目录匹配 Bot 工作区；
-    /// sessionKey 为所在会话的终端名，定时任务后台会话按白名单开放工具
+    /// lulubot-mcp 启动时识别调用方
     case mcpSession(botId: String?, cwds: [String], sessionKey: String?)
     /// 以该 Bot 的身份执行一个 MCP 工具（arguments 为 JSON 对象文本），应答 `.text`
     case mcpCall(botId: String, sessionKey: String?, tool: String, arguments: String)
@@ -121,16 +150,16 @@ public enum EngineRequest: Codable, Sendable {
     case uploadFile(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool)
     /// 读取更早的会话历史：beforeTaskId 为当前最早已加载任务（nil 表示从最新一页开始）
     case taskHistory(conversationId: String, beforeTaskId: String?, limit: Int)
-    /// 语音转文字：16kHz 单声道 16-bit PCM WAV（`WAVAudio`），应答 `.text`（识别出的文字）；只有新版客户端会发
+    /// 语音转文字：16kHz 单声道 16-bit PCM WAV（`WAVAudio`），应答 `.text`
     case transcribeAudio(Data)
-    /// 查询密钥状态（按名字，只返回是否已配置与来源，永不返回明文）；只有新版客户端会发
+    /// 查询密钥状态（按名字，只返回是否已配置与来源，永不返回明文）
     case secretStatus(name: String)
-    /// 设置或清除（value 为 nil 或空串）密钥，应答 `.secretStatus`；只有新版客户端会发
+    /// 设置或清除（value 为 nil 或空串）密钥，应答 `.secretStatus`
     case setSecret(name: String, value: String?)
 }
 
 /// lulubot-server 对请求的应答
-public enum EngineReply: Codable, Sendable {
+public enum EngineReply: Sendable {
     case ok
     case hello(protocolVersion: Int, build: String)
     case snapshot(EngineSnapshot, cursor: EventCursor)
@@ -149,8 +178,8 @@ public enum EngineReply: Codable, Sendable {
     case failure(String)
 }
 
-/// 客户端 → server 的一帧
-public struct ClientFrame: Codable, Sendable {
+/// 客户端 → server 的一帧（Protocol v9：`{"id": ..., "method": "...", "params": {...}}`）
+public struct ClientFrame: Sendable {
     public let id: Int
     public let request: EngineRequest
 
@@ -161,15 +190,21 @@ public struct ClientFrame: Codable, Sendable {
 }
 
 /// server → 客户端的一帧：请求应答、广播事件，或请 App 执行 Mac 系统能力（以 `macResult` 回传）
-public enum ServerFrame: Codable, Sendable {
+public enum ServerFrame: Sendable {
     case reply(id: Int, EngineReply)
     case event(EngineEvent, seq: Int)
     case invoke(SystemActionRequest)
 }
 
+/// 客户端入站帧解码结果：已知帧直接交付，未知事件静默降级但保留 `seq` 推进游标
+public enum InboundServerFrame: Sendable {
+    case frame(ServerFrame)
+    case unknownEvent(name: String, seq: Int?)
+}
+
 public enum EngineProtocol {
-    /// 协议版本：不兼容的变更时递增，版本不一致的连接直接拒绝
-    public static let version = 8
+    /// 协议版本：Protocol v9 为跨语言显式 JSON-RPC 风格线协议
+    public static let version = 9
 
     /// 每个会话推给客户端的最近消息条数（更早的客户端从不显示，不推）
     public static let historyLimitPerConversation = 50
@@ -179,6 +214,48 @@ public enum EngineProtocol {
 
     /// 远程 WebSocket 的默认端口
     public static let defaultPort = 7788
+
+    /// 构造遵循 Protocol v9 规范（RFC3339 时间 + Base64 二进制 + 键名排序）的 JSON 编码器
+    public static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(RFC3339DateCodec.format(date))
+        }
+        encoder.dataEncodingStrategy = .base64
+        return encoder
+    }
+
+    /// 构造遵循 Protocol v9 规范（兼容有无亚秒的 RFC3339 时间 + Base64 二进制）的 JSON 解码器
+    public static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            guard let date = RFC3339DateCodec.parse(raw) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "无效的 RFC3339 时间字符串：\(raw)")
+            }
+            return date
+        }
+        decoder.dataDecodingStrategy = .base64
+        return decoder
+    }
+
+    /// 按 Protocol v9 编码任意消息
+    public static func encode<T: Encodable>(_ value: T) throws -> Data {
+        try makeEncoder().encode(value)
+    }
+
+    /// 按 Protocol v9 解码任意消息
+    public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        try makeDecoder().decode(type, from: data)
+    }
+
+    /// 解码服务端入站帧（对不认识的 `event` 静默返回 `.unknownEvent` 而不抛错）
+    public static func decodeServerFrame(from data: Data) throws -> InboundServerFrame {
+        try makeDecoder().decode(InboundServerFrame.self, from: data)
+    }
 
     /// 本机 unix socket 路径（`~/.lulubot/run/server.sock`，随 `LULUBOT_HOME` 隔离）
     public static func socketURL(store: BotStore = BotStore()) -> URL {

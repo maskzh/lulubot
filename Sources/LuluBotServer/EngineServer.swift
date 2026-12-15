@@ -164,7 +164,9 @@ public final class EngineServer {
             guard let status = try? await Self.onSecretQueue({ secrets.status(named: name) }),
                   let self, self.secretStatuses[name] == nil else { return }
             self.secretStatuses[name] = status
-            self.engine.speechRecognitionAvailable = status.isConfigured
+            if self.engine.speechRecognitionAvailable != status.isConfigured {
+                self.engine.speechRecognitionAvailable = status.isConfigured
+            }
         }
     }
 
@@ -219,7 +221,7 @@ public final class EngineServer {
         client.start(
             onFrame: { [weak self, weak client] data in
                 guard let self, let client else { return }
-                guard let frame = try? JSONDecoder().decode(ClientFrame.self, from: data) else {
+                guard let frame = try? EngineProtocol.decode(ClientFrame.self, from: data) else {
                     // 无法识别即断开
                     if client.isRemote { client.close() }
                     return
@@ -253,7 +255,7 @@ public final class EngineServer {
     private func handle(_ frame: ClientFrame, from client: FrameConnection) {
         let key = ObjectIdentifier(client)
         // 同步处理，保证订阅不漏事件
-        if case .hello(let version, let clientBuild, let kind) = frame.request {
+        if case .hello(let version, let clientBuild, let kind, _) = frame.request {
             let reply = hello(version: version, kind: kind, from: client)
             if client.isRemote {
                 if case .failure(let reason) = reply {

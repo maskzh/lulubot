@@ -9,10 +9,10 @@ import Testing
 struct EngineServerTests {
     private let helpers = LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: "/opt/ai-memory")
 
-    @Test("旧版客户端的 arrangeRail 请求带 pinned 字段时仍能解码（忽略该字段）")
+    @Test("arrangeRail 请求带额外未知字段（如 pinned）时仍能解码并静默忽略未知字段")
     func legacyArrangeRailRequestDecodes() throws {
-        let json = #"{"arrangeRail":{"_0":["a","b"],"pinned":["a"]}}"#
-        let request = try JSONDecoder().decode(EngineRequest.self, from: Data(json.utf8))
+        let json = #"{"method":"arrangeRail","params":{"order":["a","b"],"pinned":["a"]}}"#
+        let request = try EngineProtocol.decode(EngineRequest.self, from: Data(json.utf8))
         guard case .arrangeRail(let order) = request else {
             Issue.record("应解码为 arrangeRail")
             return

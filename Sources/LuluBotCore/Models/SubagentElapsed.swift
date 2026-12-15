@@ -3,6 +3,42 @@ import Foundation
 public enum SubagentElapsed: Codable, Equatable, Sendable {
     case working(since: Date)
     case stopped(seconds: Int)
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case since
+        case seconds
+    }
+
+    /// 计时态类型标识：工作中
+    private static let workingType = "working"
+    /// 计时态类型标识：已停止
+    private static let stoppedType = "stopped"
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case Self.workingType:
+            self = .working(since: try c.decode(Date.self, forKey: .since))
+        case Self.stoppedType:
+            self = .stopped(seconds: try c.decode(Int.self, forKey: .seconds))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "未知的 SubagentElapsed 类型：\(type)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .working(let since):
+            try c.encode(Self.workingType, forKey: .type)
+            try c.encode(since, forKey: .since)
+        case .stopped(let seconds):
+            try c.encode(Self.stoppedType, forKey: .type)
+            try c.encode(seconds, forKey: .seconds)
+        }
+    }
 }
 
 extension SubagentTerminalInfo {

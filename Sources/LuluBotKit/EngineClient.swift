@@ -276,8 +276,8 @@ public final class EngineClient {
                 self.connection = connection
                 connection.start(
                     onFrame: { [weak self] data in
-                        guard let frame = try? JSONDecoder().decode(ServerFrame.self, from: data) else { return }
-                        self?.handle(frame)
+                        guard let inbound = try? EngineProtocol.decodeServerFrame(from: data) else { return }
+                        self?.handle(inbound)
                     },
                     onClose: { [weak self, weak connection] in
                         guard let self, let connection, self.connection === connection else { return }
@@ -299,6 +299,18 @@ public final class EngineClient {
 
     private var expectedBuild: String {
         serverURL.map(EngineProtocol.buildId(of:)) ?? "unknown"
+    }
+
+    func handle(_ inbound: InboundServerFrame) {
+        switch inbound {
+        case .frame(let frame):
+            handle(frame)
+        case .unknownEvent(_, let seq):
+            // 未知事件静默忽略，但若携带有效 seq 仍推进游标
+            if let seq, let current = cursor {
+                cursor = EventCursor(epoch: current.epoch, seq: seq)
+            }
+        }
     }
 
     func handle(_ frame: ServerFrame) {
