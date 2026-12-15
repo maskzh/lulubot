@@ -225,8 +225,6 @@ public enum DS {
         public static let fileIconSize: CGFloat = pt(30)
         /// 文件卡片下载进度环直径（比图标小一圈，居中放在图标位里，切换时卡片不抖动）
         public static let fileDownloadRingSize: CGFloat = pt(22)
-        /// 文件卡片「已下载」角标直径（压在图标右下角）
-        public static let fileDownloadedBadgeSize: CGFloat = pt(12)
         /// 思考 / 进度指示行高
         public static let indicatorRowHeight: CGFloat = pt(24)
         /// 进度条宽度

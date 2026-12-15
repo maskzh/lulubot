@@ -269,43 +269,52 @@ public struct FileAttachmentCard: View {
         return ext.isEmpty ? L("文件", "File") : ext
     }
 
+    /// 非 Mac 端（无访达定位按钮）且文件已下载完毕时，在卡片右侧同位置展示已下载图标
+    private var showsTrailingDownloadedIcon: Bool {
+        fileLocationActions == nil
+            && item.url.isFileURL
+            && RemoteFiles.shared.downloadProgress[item.url.path] == nil
+            && RemoteFiles.shared.isDownloaded(item.url.path)
+    }
+
     public var body: some View {
         HStack(spacing: DS.Spacing.xs) {
             Button(action: onPreview) {
-                HStack(spacing: DS.Spacing.lg) {
-                    Group {
-                        if let progress = RemoteFiles.shared.downloadProgress[item.url.path] {
-                            DownloadProgressRing(progress: progress)
-                                .foregroundStyle(Color.secondary)
-                                .frame(width: DS.Layout.fileDownloadRingSize, height: DS.Layout.fileDownloadRingSize)
-                        } else {
-                            FileTypeIcon(url: item.url)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if RemoteFiles.shared.isDownloaded(item.url.path) {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .resizable()
-                                            .symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, Color.green)
-                                            .frame(width: DS.Layout.fileDownloadedBadgeSize, height: DS.Layout.fileDownloadedBadgeSize)
-                                            .accessibilityLabel(L("已下载", "Downloaded"))
-                                    }
-                                }
+                HStack(spacing: DS.Spacing.xs) {
+                    HStack(spacing: DS.Spacing.lg) {
+                        Group {
+                            if let progress = RemoteFiles.shared.downloadProgress[item.url.path] {
+                                DownloadProgressRing(progress: progress)
+                                    .foregroundStyle(Color.secondary)
+                                    .frame(width: DS.Layout.fileDownloadRingSize, height: DS.Layout.fileDownloadRingSize)
+                            } else {
+                                FileTypeIcon(url: item.url)
+                            }
+                        }
+                        .frame(width: DS.Layout.fileIconSize, height: DS.Layout.fileIconSize)
+                        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                            Text(item.title)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Text(subtitle ?? MediaMetadataCache.shared.cachedFileSubtitle(for: item.url) ?? fallbackSubtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
-                        .frame(width: DS.Layout.fileIconSize, height: DS.Layout.fileIconSize)
-                    VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                        Text(item.title)
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text(subtitle ?? MediaMetadataCache.shared.cachedFileSubtitle(for: item.url) ?? fallbackSubtitle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if showsTrailingDownloadedIcon {
+                        Image(systemName: "checkmark.circle.fill")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.green)
+                            .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                            .accessibilityLabel(L("已下载", "Downloaded"))
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
