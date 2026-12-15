@@ -501,15 +501,77 @@ struct GoServerInteropTests {
         #expect(unknownErr["code"] as? String == RPCError.unknownMethodCode)
         rawConn.close()
 
-        // 13. stopServer 优雅退出 Go Server 进程
-        try await unixClient.request(.stopServer)
-        unixClient.stop()
+        // 13. shutdownServer 真正发出 .shutdown 并优雅退出 Go Server 进程（回归验证 isStopped 不再吞掉 .shutdown）
+        await unixClient.shutdownServer()
         wsClient.stop()
         resumedClient.stop()
 
         let exited = try await waitUntil(timeout: .seconds(5)) { !serverProcess.isRunning }
-        #expect(exited, "stopServer 后 Go server 进程应优雅退出")
+        #expect(exited, "shutdownServer 后 Go server 进程应优雅退出")
         #expect(serverProcess.terminationStatus == 0)
+    }
+
+    @Test("升级兼容：旧 Protocol v8 server 忽略 v9 hello 时，超时补发 v8 stopServer 帧避免死锁")
+    func legacyV8HandshakeTimeoutSendsV8StopFrame() async throws {
+        let dir = URL(fileURLWithPath: "/tmp/lb-v8-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let socketPath = dir.appendingPathComponent("server.sock").path
+        let fakeBin = dir.appendingPathComponent("fake-lulubot")
+        try "#!/bin/sh\nexit 0\n".write(to: fakeBin, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin.path)
+
+        // 起一个最小 POSIX Unix Socket 监听，模拟旧 v8 server：吞掉 v9 hello 不回复，等待客户端发来 v8 stopServer
+        let listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(listenFD >= 0)
+        defer { close(listenFD) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            socketPath.utf8CString.withUnsafeBytes { src in
+                buf.copyMemory(from: UnsafeRawBufferPointer(start: src.baseAddress, count: min(buf.count, src.count)))
+            }
+        }
+        let bindOK = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                bind(listenFD, sa, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+            }
+        }
+        #expect(bindOK)
+        #expect(listen(listenFD, 4) == 0)
+
+        let received = OutputCollector()
+        let acceptTask = Task.detached {
+            let clientFD = accept(listenFD, nil, nil)
+            guard clientFD >= 0 else { return }
+            defer { close(clientFD) }
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = read(clientFD, &buf, buf.count)
+                if n <= 0 { break }
+                received.append(Data(buf[0..<n]))
+                if received.snapshot().contains(#""stopServer""#) {
+                    break
+                }
+            }
+        }
+
+        let client = EngineClient(
+            endpoint: .unix(path: socketPath),
+            serverURL: fakeBin,
+            kind: .app
+        )
+        client.localHandshakeTimeout = .milliseconds(150)
+        client.start()
+        defer { client.stop() }
+
+        let gotLegacyStop = try await waitUntil(timeout: .seconds(3)) {
+            received.snapshot().contains(#"{"id":0,"request":{"stopServer":{}}}"#)
+        }
+        acceptTask.cancel()
+        #expect(gotLegacyStop, "旧版 v8 server 不回复 v9 hello 时应超时补发 v8 stopServer 控制帧，实际收到：\(received.snapshot())")
     }
 
     @Test("单二进制 lulubot 路径解析：优先 Contents/Helpers/lulubot，开发态兼容 LULUBOT_SERVER_BIN 与同级目录")

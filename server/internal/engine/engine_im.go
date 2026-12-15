@@ -160,7 +160,7 @@ func (e *Engine) handleIncomingIMMessage(botID string, message im.IncomingMessag
 	); err != nil {
 		name := imChannelDisplayName(message.ChannelKind)
 		e.doAsync(func() {
-			e.toastLocked(fmt.Sprintf("%s消息投递失败：%v", name, err), targetBot.ID)
+			e.toastLocked(fmt.Sprintf("%s消息投递失败：%v", name, err), "")
 		})
 	}
 }
@@ -201,7 +201,7 @@ func (e *Engine) forwardReplyToIMIfNeededLocked(task protocol.DispatchTask) {
 		if err := e.imManager.SendReply(e.ctx, botID, src, md); err != nil {
 			name := imChannelDisplayName(src.ChannelKind)
 			e.doAsync(func() {
-				e.toastLocked(fmt.Sprintf("回传%s回复失败：%v", name, err), botID)
+				e.toastLocked(fmt.Sprintf("回传%s回复失败：%v", name, err), "")
 			})
 		}
 	}(task.BotID, source, replyText)

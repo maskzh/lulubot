@@ -63,12 +63,23 @@ func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status 
 			termName := e.sessionForTask(bot, groupID).HerdrSessionName
 			taskID := tk.ID
 			delay := progress.Remaining + turnSettleTimerPadding
-			e.turnSettleChecks[taskID] = time.AfterFunc(delay, func() {
-				e.doAsync(func() {
-					delete(e.turnSettleChecks, taskID)
-				})
+			var timer *time.Timer
+			timer = time.AfterFunc(delay, func() {
+				matched := false
+				if !e.doSync(func() {
+					if e.turnSettleChecks[taskID] == timer {
+						delete(e.turnSettleChecks, taskID)
+						matched = true
+					}
+				}) {
+					return
+				}
+				if !matched || e.ctx.Err() != nil {
+					return
+				}
 				e.refreshBotStates(e.ctx, termName)
 			})
+			e.turnSettleChecks[taskID] = timer
 		case turnProgressEnded:
 			var latest *protocol.DispatchTask
 			for _, cur := range e.store.LoadTasks() {

@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -129,19 +130,23 @@ func TestKeychainStore_MockCommands(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("仅在 macOS 校验 KeychainStore 命令参数")
 	}
-	var calls [][]string
+	type mockCall struct {
+		stdin string
+		args  []string
+	}
+	var calls []mockCall
 	store := &KeychainStore{
 		service: KeychainService,
-		run: func(args ...string) ([]byte, []byte, int, error) {
+		run: func(stdin string, args ...string) ([]byte, []byte, int, error) {
 			cp := append([]string(nil), args...)
-			calls = append(calls, cp)
+			calls = append(calls, mockCall{stdin: stdin, args: cp})
 			switch args[0] {
 			case "find-generic-password":
 				if len(calls) == 1 {
 					return nil, []byte("The specified item could not be found in the keychain."), securityExitItemNotFound, errors.New("exit status 44")
 				}
 				return []byte("sk-keychain-val\n"), nil, 0, nil
-			case "add-generic-password":
+			case "-i":
 				return nil, nil, 0, nil
 			case "delete-generic-password":
 				return nil, []byte("not found"), securityExitItemNotFound, errors.New("exit status 44")
@@ -155,14 +160,23 @@ func TestKeychainStore_MockCommands(t *testing.T) {
 	if v, ok, err := store.StoredValue(DeepSeekAPIKey); err != nil || ok || v != "" {
 		t.Fatalf("未命中时应返回 false 且无错，实际=(%q, %v, %v)", v, ok, err)
 	}
-	// 2. 写入参数校验。
+	// 2. 写入参数校验：通过 security -i 标准输入与 -X hex 传值，argv 严禁出现密钥明文。
 	secretVal := "sk-super-secret"
 	if err := store.StoreValue(DeepSeekAPIKey, &secretVal); err != nil {
 		t.Fatalf("写入失败：%v", err)
 	}
-	wantAdd := []string{"add-generic-password", "-U", "-s", KeychainService, "-a", DeepSeekAPIKey, "-w", secretVal}
-	if !reflect.DeepEqual(calls[1], wantAdd) {
-		t.Fatalf("add 命令参数不匹配：\ngot:  %v\nwant: %v", calls[1], wantAdd)
+	wantArgs := []string{"-i"}
+	if !reflect.DeepEqual(calls[1].args, wantArgs) {
+		t.Fatalf("add 命令参数不匹配：\ngot:  %v\nwant: %v", calls[1].args, wantArgs)
+	}
+	for _, arg := range calls[1].args {
+		if strings.Contains(arg, secretVal) {
+			t.Fatalf("命令行参数泄露了密钥明文：%v", calls[1].args)
+		}
+	}
+	wantHex := hex.EncodeToString([]byte(secretVal))
+	if !strings.Contains(calls[1].stdin, "add-generic-password") || !strings.Contains(calls[1].stdin, "-X "+wantHex) {
+		t.Fatalf("stdin 脚本不符：%q", calls[1].stdin)
 	}
 	// 3. 命中返回去换行后的值。
 	if v, ok, err := store.StoredValue(DeepSeekAPIKey); err != nil || !ok || v != "sk-keychain-val" {
@@ -176,7 +190,7 @@ func TestKeychainStore_MockCommands(t *testing.T) {
 	// 5. 错误信息不能泄露密钥明文。
 	failStore := &KeychainStore{
 		service: KeychainService,
-		run: func(args ...string) ([]byte, []byte, int, error) {
+		run: func(_ string, args ...string) ([]byte, []byte, int, error) {
 			return nil, []byte("permission denied"), 36, errors.New("exit status 36")
 		},
 	}

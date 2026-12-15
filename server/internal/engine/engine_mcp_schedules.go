@@ -80,6 +80,34 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller protocol.Bot
 	if targetID == "" {
 		return "", mcp.ToolError{Message: "id 不能为空"}
 	}
+	apply := func(existing protocol.BotSchedule) (protocol.BotSchedule, error) {
+		if existing.BotID != caller.ID {
+			return protocol.BotSchedule{}, mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权修改", targetID)}
+		}
+		updated, err := schedule.ApplyUpdate(existing, schedule.UpdateParams{
+			Name:              params.Name,
+			Prompt:            params.Prompt,
+			Cron:              params.Cron,
+			FireAt:            params.FireAt,
+			Enabled:           params.Enabled,
+			MaxRuns:           params.MaxRuns,
+			SessionRotateRuns: params.SessionRotateRuns,
+		}, b.eng.clock(), time.Local)
+		if err != nil {
+			return protocol.BotSchedule{}, mcp.ToolError{Message: err.Error()}
+		}
+		return updated, nil
+	}
+	if b.eng.scheduler != nil {
+		updated, err := b.eng.scheduler.Update(targetID, apply)
+		if err != nil {
+			if err == schedule.ErrScheduleNotFound {
+				return "", mcp.ToolError{Message: fmt.Sprintf("未找到定时任务「%s」，请先用 schedule_list 查看", targetID)}
+			}
+			return "", err
+		}
+		return "已更新定时任务：\n" + formatScheduleDetail(updated, false), nil
+	}
 	var existing *protocol.BotSchedule
 	for _, sc := range b.eng.store.LoadSchedules() {
 		if sc.ID == targetID {
@@ -91,20 +119,9 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller protocol.Bot
 	if existing == nil {
 		return "", mcp.ToolError{Message: fmt.Sprintf("未找到定时任务「%s」，请先用 schedule_list 查看", targetID)}
 	}
-	if existing.BotID != caller.ID {
-		return "", mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权修改", targetID)}
-	}
-	updated, err := schedule.ApplyUpdate(*existing, schedule.UpdateParams{
-		Name:              params.Name,
-		Prompt:            params.Prompt,
-		Cron:              params.Cron,
-		FireAt:            params.FireAt,
-		Enabled:           params.Enabled,
-		MaxRuns:           params.MaxRuns,
-		SessionRotateRuns: params.SessionRotateRuns,
-	}, b.eng.clock(), time.Local)
+	updated, err := apply(*existing)
 	if err != nil {
-		return "", mcp.ToolError{Message: err.Error()}
+		return "", err
 	}
 	if err := b.eng.store.UpsertSchedule(updated); err != nil {
 		return "", err

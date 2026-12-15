@@ -87,15 +87,40 @@ func reportAgentPayload(method string, args []string, stdin io.Reader) {
 		sessionKey = &sk
 	}
 
-	payload, err := io.ReadAll(io.LimitReader(stdin, maxHookPayloadBytes))
-	if err != nil || len(payload) == 0 {
+	deadline := time.Now().Add(hookReportTimeout)
+	payload, ok := readAllWithTimeout(io.LimitReader(stdin, maxHookPayloadBytes), hookReportTimeout)
+	if !ok || len(payload) == 0 {
 		return
 	}
-	_, _ = callUnixRPC(homeDir, hookReportTimeout, method, hookRPCParams{
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return
+	}
+	_, _ = callUnixRPC(homeDir, remaining, method, hookRPCParams{
 		BotID:      botID,
 		SessionKey: sessionKey,
 		Payload:    payload,
 	})
+}
+
+func readAllWithTimeout(r io.Reader, timeout time.Duration) ([]byte, bool) {
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	ch := make(chan readResult, 1)
+	go func() {
+		data, err := io.ReadAll(r)
+		ch <- readResult{data: data, err: err}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res.data, res.err == nil
+	case <-timer.C:
+		return nil, false
+	}
 }
 
 func flagValue(args []string, name string) string {

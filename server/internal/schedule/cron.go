@@ -122,8 +122,8 @@ func (c *CronExpression) NextFireTime(after time.Time, loc *time.Location) (time
 		loc = time.Local
 	}
 	base := after.In(loc)
-	// 从 after 所在分钟的下一整分钟开始搜索
-	candidate := time.Date(base.Year(), base.Month(), base.Day(), base.Hour(), base.Minute(), 0, 0, loc).Add(time.Minute)
+	// 从 after 的精确绝对时刻推进到下一整分钟（避免夏令时回拨重叠小时内 time.Date 倒退 1 小时）
+	candidate := base.Add(-time.Duration(base.Second())*time.Second - time.Duration(base.Nanosecond()) + time.Minute)
 	maxYear := candidate.Year() + CronMaxSearchYears
 
 	for {

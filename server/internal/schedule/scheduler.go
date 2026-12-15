@@ -35,6 +35,8 @@ type Hooks struct {
 	ClearActive func(schedule protocol.BotSchedule, bot protocol.Bot)
 	// StopSession 停掉独立定时任务后台会话；forgetConversation 为 true 时同步作废会话记录。
 	StopSession func(schedule protocol.BotSchedule, bot protocol.Bot, forgetConversation bool)
+	// ClearSessionStatus 当所属 Bot 已被删除时兜底清除残留的独立定时会话状态缓存。
+	ClearSessionStatus func(scheduleID string)
 	// InterruptMainSession 中断正在执行该主会话定时任务的 Bot 主会话。
 	InterruptMainSession func(schedule protocol.BotSchedule, bot protocol.Bot)
 	// Deliver 执行实际消息投递（Rotated 为 true 且 PreviousSession 非空时先停旧会话再投递）。
@@ -192,7 +194,8 @@ func (s *Scheduler) CheckDue(ctx context.Context) {
 			continue
 		}
 
-		if !s.tryAcquireFiring(item.ID) {
+		gen, acquired := s.tryAcquireFiring(item.ID)
+		if !acquired {
 			continue
 		}
 
@@ -208,11 +211,11 @@ func (s *Scheduler) CheckDue(ctx context.Context) {
 		})
 		s.emitSchedulesChanged()
 		if !found || !shouldDeliver {
-			s.releaseFiring(item.ID)
+			s.releaseFiring(item.ID, gen)
 			continue
 		}
 
-		s.deliverTrigger(ctx, updated, bot, rotated, false)
+		s.deliverTrigger(ctx, updated, bot, gen, rotated, false)
 	}
 }
 
@@ -227,7 +230,8 @@ func (s *Scheduler) RunNow(ctx context.Context, scheduleID string) error {
 		s.emitToast(targetBotNotFoundMessage, "")
 		return ErrBotNotFound
 	}
-	if !s.tryAcquireFiring(current.ID) {
+	gen, acquired := s.tryAcquireFiring(current.ID)
+	if !acquired {
 		return nil
 	}
 
@@ -238,12 +242,12 @@ func (s *Scheduler) RunNow(ctx context.Context, scheduleID string) error {
 		rotated = BeginSessionRound(cur)
 	})
 	if !found {
-		s.releaseFiring(current.ID)
+		s.releaseFiring(current.ID, gen)
 		return ErrScheduleNotFound
 	}
 	s.emitSchedulesChanged()
 	s.emitToast(fmt.Sprintf("已触发定时任务「%s」", updated.Name), bot.ID)
-	s.deliverTrigger(ctx, updated, bot, rotated, true)
+	s.deliverTrigger(ctx, updated, bot, gen, rotated, true)
 	return nil
 }
 
@@ -284,6 +288,40 @@ func (s *Scheduler) ToggleEnabled(scheduleID string) (protocol.BotSchedule, erro
 	return updated, nil
 }
 
+// Update 在串行写锁下读取并更新指定定时任务；若从启用变为暂停则同步执行 Deactivate 停会话。
+func (s *Scheduler) Update(scheduleID string, mutate func(protocol.BotSchedule) (protocol.BotSchedule, error)) (protocol.BotSchedule, error) {
+	s.storeMu.Lock()
+	var prev, updated protocol.BotSchedule
+	found := false
+	for _, item := range s.store.LoadSchedules() {
+		if item.ID != scheduleID {
+			continue
+		}
+		prev = item
+		found = true
+		var err error
+		updated, err = mutate(item)
+		if err != nil {
+			s.storeMu.Unlock()
+			return protocol.BotSchedule{}, err
+		}
+		if err := s.store.UpsertSchedule(updated); err != nil {
+			s.storeMu.Unlock()
+			return protocol.BotSchedule{}, err
+		}
+		break
+	}
+	s.storeMu.Unlock()
+	if !found {
+		return protocol.BotSchedule{}, ErrScheduleNotFound
+	}
+	s.emitSchedulesChanged()
+	if prev.Enabled && !updated.Enabled {
+		s.Deactivate(updated, false)
+	}
+	return updated, nil
+}
+
 // Delete 删除定时任务、清理告警去重状态并停掉对应会话（作废会话记录）。
 func (s *Scheduler) Delete(scheduleID string) (bool, error) {
 	current, existed := s.findSchedule(scheduleID)
@@ -308,6 +346,9 @@ func (s *Scheduler) Deactivate(sched protocol.BotSchedule, deleted bool) {
 
 	bot, ok := s.findBot(sched.BotID)
 	if !ok {
+		if s.hooks.ClearSessionStatus != nil {
+			s.hooks.ClearSessionStatus(sched.ID)
+		}
 		return
 	}
 	switch sched.SessionMode {
@@ -342,9 +383,12 @@ func (s *Scheduler) ReconcileExternalDeactivations(previous, current []protocol.
 	}
 }
 
-func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedule, bot protocol.Bot, rotated, manual bool) {
+func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedule, bot protocol.Bot, gen uint64, rotated, manual bool) {
 	s.mu.Lock()
-	gen := s.generations[sched.ID]
+	if s.generations[sched.ID] != gen {
+		s.mu.Unlock()
+		return
+	}
 	s.mu.Unlock()
 
 	var previousSession *protocol.Bot
@@ -383,6 +427,13 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 		Manual:          manual,
 	}
 
+	s.mu.Lock()
+	if s.generations[sched.ID] != gen {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+
 	if s.hooks.MarkActive != nil {
 		s.hooks.MarkActive(sched, bot)
 	}
@@ -397,15 +448,19 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 		}
 
 		s.mu.Lock()
-		delete(s.firing, sched.ID)
 		stale := s.generations[sched.ID] != gen
+		if !stale {
+			delete(s.firing, sched.ID)
+		}
 		s.mu.Unlock()
 
-		// 投递期间任务被暂停或删除：丢弃本次结果；若已送达独立会话则停掉它
+		// 投递期间任务被暂停或删除：丢弃本次结果；仅在任务仍不存在或仍处于暂停态时才停掉独立会话（避免误杀重新启用后的新一轮投递）
 		if stale {
 			if deliverErr == nil && sched.SessionMode == protocol.ScheduleSessionIsolated && s.hooks.StopSession != nil {
-				_, stillExists := s.findSchedule(sched.ID)
-				s.hooks.StopSession(sched, bot, !stillExists)
+				cur, stillExists := s.findSchedule(sched.ID)
+				if !stillExists || !cur.Enabled {
+					s.hooks.StopSession(sched, bot, !stillExists)
+				}
 			}
 			return
 		}
@@ -445,20 +500,22 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 	}()
 }
 
-func (s *Scheduler) tryAcquireFiring(scheduleID string) bool {
+func (s *Scheduler) tryAcquireFiring(scheduleID string) (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.firing[scheduleID]; exists {
-		return false
+		return 0, false
 	}
 	s.firing[scheduleID] = struct{}{}
-	return true
+	return s.generations[scheduleID], true
 }
 
-func (s *Scheduler) releaseFiring(scheduleID string) {
+func (s *Scheduler) releaseFiring(scheduleID string, gen uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.firing, scheduleID)
+	if s.generations[scheduleID] == gen {
+		delete(s.firing, scheduleID)
+	}
 }
 
 func (s *Scheduler) findBot(botID string) (protocol.Bot, bool) {

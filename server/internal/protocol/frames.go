@@ -613,9 +613,15 @@ type SubagentsEventData struct {
 
 // MarshalJSON 保证 subagentsByBot 编码为 {} 且内部切片为 []。
 func (d SubagentsEventData) MarshalJSON() ([]byte, error) {
-	if d.SubagentsByBot == nil {
-		d.SubagentsByBot = map[string][]SubagentTerminalInfo{}
+	sanitized := make(map[string][]SubagentTerminalInfo, len(d.SubagentsByBot))
+	for k, v := range d.SubagentsByBot {
+		if v == nil {
+			sanitized[k] = []SubagentTerminalInfo{}
+		} else {
+			sanitized[k] = v
+		}
 	}
+	d.SubagentsByBot = sanitized
 	type alias SubagentsEventData
 	return json.Marshal(alias(d))
 }

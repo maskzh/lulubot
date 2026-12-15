@@ -385,3 +385,121 @@ func TestServerHTTPHandlerReuse(t *testing.T) {
 		t.Fatalf("hello 应答异常: err=%v frame=%+v", err, in.Frame)
 	}
 }
+
+func TestDefaultMCPPortMatchesContract(t *testing.T) {
+	if DefaultMCPPort != 7789 {
+		t.Fatalf("DefaultMCPPort 必须与契约 7789 一致，实际=%d", DefaultMCPPort)
+	}
+}
+
+func TestStopServerHoldsLockUntilOnStopFinishesBeforeClientEOF(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "lb-tr-*")
+	if err != nil {
+		t.Fatalf("创建临时 socket 目录失败: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sockPath := filepath.Join(dir, "s.sock")
+	onStopStarted := make(chan struct{})
+	allowOnStopFinish := make(chan struct{})
+	onStopFinished := make(chan struct{})
+
+	handler := &stopTestHandler{}
+	srv := NewServer(ServerConfig{
+		SocketPath: sockPath,
+		Build:      "v-old",
+		Handler:    handler,
+		OnStop: func(reason StopReason) {
+			close(onStopStarted)
+			<-allowOnStopFinish
+			close(onStopFinished)
+		},
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("旧 server 启动失败: %v", err)
+	}
+
+	conn, err := net.DialTimeout("unix", sockPath, time.Second)
+	if err != nil {
+		t.Fatalf("连接旧 server 失败: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	// 1. 发送 hello + stopServer
+	hello, _ := protocol.NewClientFrame(0, protocol.MethodHello, protocol.HelloParams{
+		ProtocolVersion: protocol.Version, Build: "v-new", Client: protocol.ClientKindApp,
+	})
+	stopReq, _ := protocol.NewClientFrame(1, protocol.MethodStopServer, nil)
+	for _, f := range []protocol.ClientFrame{hello, stopReq} {
+		raw, _ := json.Marshal(f)
+		if _, err := conn.Write(append(raw, '\n')); err != nil {
+			t.Fatalf("写请求失败: %v", err)
+		}
+	}
+
+	// 读取 hello + stopServer 的 .ok 应答，并启动协程监听客户端何时观察到 EOF
+	reader := bufio.NewReader(conn)
+	for i := 0; i < 2; i++ {
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatalf("读取第 %d 个应答失败: %v", i, err)
+		}
+	}
+	eofCh := make(chan struct{})
+	go func() {
+		_, _ = reader.ReadBytes('\n')
+		close(eofCh)
+	}()
+
+	select {
+	case <-onStopStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("未触发 OnStop")
+	}
+
+	// OnStop 尚未完成时，客户端连接不得提前关闭，且单实例锁仍被旧 server 持有
+	select {
+	case <-eofCh:
+		t.Fatalf("OnStop 完成前不应提前关闭客户端连接")
+	case <-time.After(50 * time.Millisecond):
+	}
+	rival := NewServer(ServerConfig{SocketPath: sockPath, Build: "v-new"})
+	if err := rival.Start(); !errors.Is(err, ErrAlreadyRunning) {
+		rival.Close()
+		t.Fatalf("OnStop 完成前新 server 抢锁应报 ErrAlreadyRunning，实际=%v", err)
+	}
+
+	// 放行 OnStop 完成后，客户端收到 EOF，此时新 server 立即启动必须成功无竞态
+	close(allowOnStopFinish)
+	select {
+	case <-eofCh:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("OnStop 完成后客户端应收到 EOF")
+	}
+	select {
+	case <-onStopFinished:
+	default:
+		t.Fatalf("客户端收到 EOF 时 OnStop 必须已完成")
+	}
+
+	replacement := NewServer(ServerConfig{SocketPath: sockPath, Build: "v-new"})
+	if err := replacement.Start(); err != nil {
+		t.Fatalf("收到客户端 EOF 后立即拉起新 server 必须成功，实际=%v", err)
+	}
+	replacement.Close()
+}
+
+type stopTestHandler struct{}
+
+func (*stopTestHandler) HandleHello(_ *Conn, _ int, _ protocol.HelloParams) protocol.EngineReply {
+	return protocol.HelloReply(protocol.Version, "v-old")
+}
+
+func (*stopTestHandler) HandleRequest(_ *Conn, frame protocol.ClientFrame) (*protocol.EngineReply, StopReason) {
+	if frame.Method == protocol.MethodStopServer {
+		r := protocol.OKReply()
+		return &r, StopReasonStopServer
+	}
+	r := protocol.OKReply()
+	return &r, StopReasonNone
+}
+
+func (*stopTestHandler) HandleDisconnect(uint64) {}

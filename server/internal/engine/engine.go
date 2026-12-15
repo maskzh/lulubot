@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,6 +76,7 @@ type Options struct {
 	Clock                 func() time.Time
 	RexInstalledDetector  func() bool
 	AgentInstalledLookup  func(executable string) bool
+	LoginShell            *adapter.LoginShell
 	IMManager             *im.Manager
 	Secrets               *secrets.Secrets
 	Transcriber           *asr.Transcriber
@@ -102,6 +104,8 @@ type Engine struct {
 	clock                 func() time.Time
 	rexInstalledDetector  func() bool
 	agentInstalledLookup  func(executable string) bool
+	hasCustomAgentLookup  bool
+	loginShell            *adapter.LoginShell
 	mcpPortOpt            *int
 	mcpHandlerOpts        []mcp.HTTPHandlerOption
 	imManager             *im.Manager
@@ -161,6 +165,7 @@ type Engine struct {
 	hasLoadedInitialRuntimeStates bool
 	hasLoadedInitialSubagents     bool
 	turnSettleChecks              map[string]*time.Timer
+	blockedRecheckTimers          map[string]*time.Timer
 	finishedTaskWorkingTurns      map[string]int
 	activeMainScheduleIDs         map[string]string
 	stoppingScheduleIDs           map[string]struct{}
@@ -174,13 +179,14 @@ type Engine struct {
 	eventLog    *transport.EventLog
 	subscribers map[uint64]*transport.Conn
 
-	ctx      context.Context
-	cancel   context.CancelFunc
-	cmdCh    chan func()
-	stopOnce sync.Once
-	stopCh   chan struct{}
-	doneCh   chan struct{}
-	bgWG     sync.WaitGroup
+	ctx          context.Context
+	cancel       context.CancelFunc
+	cmdCh        chan func()
+	stopOnce     sync.Once
+	shutdownOnce sync.Once
+	stopCh       chan struct{}
+	doneCh       chan struct{}
+	bgWG         sync.WaitGroup
 }
 
 // New 创建业务引擎实例（需调用 Start 后处理请求）。
@@ -197,9 +203,21 @@ func New(st store.Store, opts Options) *Engine {
 	if rexDetector == nil {
 		rexDetector = defaultRexInstalledDetector
 	}
+	loginShell := opts.LoginShell
+	hasCustomLookup := opts.AgentInstalledLookup != nil
 	agentLookup := opts.AgentInstalledLookup
 	if agentLookup == nil {
-		agentLookup = defaultAgentInstalledLookup
+		if loginShell == nil {
+			loginShell = adapter.NewLoginShell("", nil)
+		}
+		ls := loginShell
+		agentLookup = func(executable string) bool {
+			if defaultAgentInstalledLookup(executable) {
+				return true
+			}
+			avail, ok := ls.IsCachedAvailable(executable)
+			return ok && avail
+		}
 	}
 	build := opts.Build
 	if build == "" {
@@ -223,8 +241,18 @@ func New(st store.Store, opts Options) *Engine {
 	}
 	herdr := opts.Runtime
 	if herdr == nil {
+		// 默认数据目录 ~/.lulubot 且未设置 LULUBOT_HOME 时必须沿用 "lulubot"，与 Mac App 端 HerdrCoreRuntime 一致；
+		// 仅在显式设置 LULUBOT_HOME 或使用非默认数据目录（如隔离测试目录）时派生 lulubot-<hash>。
+		sessionEnv := strings.TrimSpace(os.Getenv(store.HomeEnvName))
+		if sessionEnv == "" && st.RootDir() != "" {
+			defaultRoot := filepath.Clean(filepath.Join(home, store.DefaultRootFolderName))
+			if filepath.Clean(st.RootDir()) != defaultRoot {
+				sessionEnv = st.RootDir()
+			}
+		}
 		herdr = rt.NewHerdrRuntime(rt.HerdrOptions{
-			SessionName: rt.CoreSessionName(map[string]string{store.HomeEnvName: st.RootDir()}),
+			SessionName: rt.CoreSessionName(map[string]string{store.HomeEnvName: sessionEnv}),
+			LoginShell:  loginShell,
 		})
 	}
 	renderTimeout := opts.RenderCardTimeout
@@ -291,6 +319,8 @@ func New(st store.Store, opts Options) *Engine {
 		clock:                      clockFn,
 		rexInstalledDetector:       rexDetector,
 		agentInstalledLookup:       agentLookup,
+		hasCustomAgentLookup:       hasCustomLookup,
+		loginShell:                 loginShell,
 		mcpPortOpt:                 opts.MCPPort,
 		mcpHandlerOpts:             opts.MCPHandlerOptions,
 		imManager:                  imMgr,
@@ -329,6 +359,7 @@ func New(st store.Store, opts Options) *Engine {
 		syncedIMSurfaceUpdatedAt:   make(map[string]time.Time),
 		sendingIMSurfaceIDs:        make(map[string]struct{}),
 		turnSettleChecks:           make(map[string]*time.Timer),
+		blockedRecheckTimers:       make(map[string]*time.Timer),
 		finishedTaskWorkingTurns:   make(map[string]int),
 		activeMainScheduleIDs:      make(map[string]string),
 		stoppingScheduleIDs:        make(map[string]struct{}),
@@ -344,6 +375,15 @@ func New(st store.Store, opts Options) *Engine {
 		doneCh:                     make(chan struct{}),
 	}
 	e.scheduler = e.newScheduler()
+	if e.runtime != nil {
+		e.runtime.SetOnAutoConfirmEnded(func(terminalName string) {
+			e.bgWG.Add(1)
+			go func() {
+				defer e.bgWG.Done()
+				e.refreshBotStates(e.ctx, terminalName)
+			}()
+		})
+	}
 	return e
 }
 
@@ -399,6 +439,10 @@ func (e *Engine) Stop() {
 				timer.Stop()
 				delete(e.turnSettleChecks, id)
 			}
+			for term, timer := range e.blockedRecheckTimers {
+				timer.Stop()
+				delete(e.blockedRecheckTimers, term)
+			}
 		})
 		close(e.stopCh)
 	})
@@ -409,14 +453,16 @@ func (e *Engine) Stop() {
 	}
 }
 
-// Shutdown 彻底停止引擎并关闭托管的 herdr-core 守护进程。
+// Shutdown 彻底停止引擎并关闭托管的 herdr-core 守护进程（幂等）。
 func (e *Engine) Shutdown() {
 	e.Stop()
-	if e.runtime != nil && e.runtime.IsAvailable() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), rt.ControlCommandTimeout)
-		defer cancel()
-		e.runtime.StopServer(stopCtx)
-	}
+	e.shutdownOnce.Do(func() {
+		if e.runtime != nil && e.runtime.IsAvailable() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), rt.ControlCommandTimeout)
+			defer cancel()
+			e.runtime.StopServer(stopCtx)
+		}
+	})
 }
 
 // SetMacInvoker 注入反向 Mac 系统能力调用器（通常由 transport.Server.InvokeMac 提供）。

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -121,23 +122,25 @@ func (e *Engine) reloadLocked(broadcast bool) {
 	}
 
 	nextAgents := e.store.LoadAgents()
-	if !reflect.DeepEqual(e.agents, nextAgents) {
+	agentsChanged := !reflect.DeepEqual(e.agents, nextAgents)
+	if agentsChanged {
 		e.agents = nextAgents
 		if broadcast {
 			e.broadcastLocked(protocol.EventAgents, protocol.AgentsEventData{Agents: e.agents})
 		}
 	}
 
-	nextInstalled := make([]string, 0, len(e.agents))
-	for _, agent := range e.agents {
-		if exe := agent.ExecutableName(); exe != "" && e.agentInstalledLookup(exe) {
-			nextInstalled = append(nextInstalled, agent.ID)
+	e.recomputeInstalledAgentsLocked(broadcast)
+	if agentsChanged && !e.hasCustomAgentLookup && e.loginShell != nil {
+		missing := make([]string, 0, len(e.agents))
+		for _, agent := range e.agents {
+			exe := agent.ExecutableName()
+			if exe != "" && !defaultAgentInstalledLookup(exe) {
+				missing = append(missing, exe)
+			}
 		}
-	}
-	if !reflect.DeepEqual(e.installedAgentIDs, nextInstalled) {
-		e.installedAgentIDs = nextInstalled
-		if broadcast {
-			e.broadcastLocked(protocol.EventInstalledAgents, protocol.InstalledAgentsEventData{AgentIDs: e.installedAgentIDs})
+		if len(missing) > 0 {
+			e.refreshShellAgentsAsync(missing)
 		}
 	}
 
@@ -259,6 +262,65 @@ func defaultRexInstalledDetector() bool {
 		if err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
 			return true
 		}
+	}
+	return false
+}
+
+func (e *Engine) recomputeInstalledAgentsLocked(broadcast bool) {
+	nextInstalled := make([]string, 0, len(e.agents))
+	for _, agent := range e.agents {
+		if exe := agent.ExecutableName(); exe != "" && e.agentInstalledLookup(exe) {
+			nextInstalled = append(nextInstalled, agent.ID)
+		}
+	}
+	if !reflect.DeepEqual(e.installedAgentIDs, nextInstalled) {
+		e.installedAgentIDs = nextInstalled
+		if broadcast {
+			e.broadcastLocked(protocol.EventInstalledAgents, protocol.InstalledAgentsEventData{AgentIDs: e.installedAgentIDs})
+		}
+	}
+}
+
+func (e *Engine) refreshShellAgentsAsync(executables []string) {
+	if e.loginShell == nil || len(executables) == 0 {
+		return
+	}
+	ls := e.loginShell
+	e.bgWG.Add(1)
+	go func() {
+		defer e.bgWG.Done()
+		ls.Refresh(e.ctx, executables)
+		if e.ctx.Err() != nil {
+			return
+		}
+		e.doAsync(func() {
+			e.recomputeInstalledAgentsLocked(true)
+		})
+	}()
+}
+
+// isAgentInstalledRechecked 启动前实时复查外部 Agent 是否已安装（先查静态 PATH，再回退 LoginShell.Recheck）。
+func (e *Engine) isAgentInstalledRechecked(ctx context.Context, executable string) bool {
+	if executable == "" {
+		return false
+	}
+	if e.hasCustomAgentLookup {
+		return e.agentInstalledLookup(executable)
+	}
+	if defaultAgentInstalledLookup(executable) {
+		return true
+	}
+	if e.loginShell == nil {
+		return false
+	}
+	if ctx == nil {
+		ctx = e.ctx
+	}
+	if e.loginShell.Recheck(ctx, executable) {
+		e.doAsync(func() {
+			e.recomputeInstalledAgentsLocked(true)
+		})
+		return true
 	}
 	return false
 }

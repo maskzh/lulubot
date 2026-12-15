@@ -223,6 +223,13 @@ func (h *HerdrRuntime) SessionName() string {
 	return h.sessionName
 }
 
+// SetOnAutoConfirmEnded 注册目录信任自动确认结束回调（供引擎立刻复查终端是否仍阻塞）。
+func (h *HerdrRuntime) SetOnAutoConfirmEnded(fn func(terminalName string)) {
+	h.mu.Lock()
+	h.onAutoConfirmEnded = fn
+	h.mu.Unlock()
+}
+
 // ResolveHCBinary 按显式内置路径 → .app Helpers → 同目录 → 候选路径 → PATH 顺序定位 hc / herdr-core。
 func (h *HerdrRuntime) ResolveHCBinary() string {
 	if h.bundledHCPath != "" && isExecutable(h.bundledHCPath) {
@@ -466,9 +473,9 @@ func (h *HerdrRuntime) DispatchToTerminal(ctx context.Context, name, message, cw
 // DispatchInitialTask 向刚启动终端投递首条任务并采样确认已接收（无接收证据时有限补发）。
 func (h *HerdrRuntime) DispatchInitialTask(ctx context.Context, name, message, cwd, displayName string) (*int, error) {
 	initialStatus := h.QueryTerminalStatus(ctx, name)
-	initialScreen := h.ReadTerminalOutput(ctx, name, 0)
+	initialScreen, readOK := h.readTerminalOutputChecked(ctx, name, 0)
 	needle := stripWhitespace(message)
-	canMatchEcho := needle != "" && initialScreen != "" && !strings.Contains(stripWhitespace(initialScreen), needle)
+	canMatchEcho := needle != "" && readOK && !strings.Contains(stripWhitespace(initialScreen), needle)
 
 	for attempt := 0; attempt < h.timings.InitialDeliveryAttempt; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -629,9 +636,14 @@ func (h *HerdrRuntime) WaitChildren(ctx context.Context, parentSessionName, mode
 
 // ReadTerminalOutput 读取终端最近 lines 行输出（lines=0 表示读取当前可见屏幕）。
 func (h *HerdrRuntime) ReadTerminalOutput(ctx context.Context, name string, lines int) string {
+	out, _ := h.readTerminalOutputChecked(ctx, name, lines)
+	return out
+}
+
+func (h *HerdrRuntime) readTerminalOutputChecked(ctx context.Context, name string, lines int) (string, bool) {
 	hc := h.ResolveHCBinary()
 	if hc == "" {
-		return ""
+		return "", false
 	}
 	if lines < 0 {
 		lines = 0
@@ -643,9 +655,9 @@ func (h *HerdrRuntime) ReadTerminalOutput(ctx context.Context, name string, line
 		ExtraEnv:   map[string]string{"HC_SESSION": h.sessionName},
 	})
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return out
+	return out, true
 }
 
 // QueryTerminalStatus 查询单个终端的运行态快照。
@@ -858,9 +870,10 @@ func (h *HerdrRuntime) waitUntilReady(ctx context.Context, terminalName string, 
 		defer func() {
 			h.mu.Lock()
 			delete(h.autoConfirmingTerminals, terminalName)
+			cb := h.onAutoConfirmEnded
 			h.mu.Unlock()
-			if h.onAutoConfirmEnded != nil {
-				h.onAutoConfirmEnded(terminalName)
+			if cb != nil {
+				cb(terminalName)
 			}
 		}()
 	}

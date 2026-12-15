@@ -39,6 +39,33 @@ func (s *FileStore) UpsertTask(task protocol.DispatchTask) error {
 	})
 }
 
+// UpdateTask 在文件锁内原子读取、校验并修改指定任务；mutate 返回 false 时放弃写入并返回 updated=false。
+func (s *FileStore) UpdateTask(id string, mutate func(*protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error) {
+	var result protocol.DispatchTask
+	var updated bool
+	err := s.withLock(func() error {
+		tasks := s.LoadTasks()
+		for i := range tasks {
+			if tasks[i].ID != id {
+				continue
+			}
+			cand := tasks[i]
+			if !mutate(&cand) {
+				return nil
+			}
+			tasks[i] = cand
+			if err := s.persistTasksUnlocked(tasks); err != nil {
+				return err
+			}
+			result = cand
+			updated = true
+			return nil
+		}
+		return nil
+	})
+	return result, updated, err
+}
+
 // DeleteTask 按 ID 删除任务。
 func (s *FileStore) DeleteTask(id string) error {
 	return s.withLock(func() error {

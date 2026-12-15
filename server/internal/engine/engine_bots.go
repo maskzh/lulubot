@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
@@ -26,8 +25,8 @@ const (
 	defaultLeadSummary = "你的主助手，也负责创建和管理其他 Bot"
 	// defaultLeadDirName 默认主助手的工作目录名。
 	defaultLeadDirName = "lulu"
-	// luluAvatarMarker 内置小鹿形象头像标识。
-	luluAvatarMarker = "lulu"
+	// luluAvatarMarker 内置小鹿形象头像标识（与 Swift Bot.luluAvatar 保持一致）。
+	luluAvatarMarker = "builtin:lulu"
 	// newBotBaseName 界面快速新建 Bot 的默认前缀名。
 	newBotBaseName = "新 Bot"
 	// botShortIDLength 新建 Bot 默认目录与会话短 ID 长度。
@@ -282,6 +281,7 @@ func (e *Engine) deleteBot(bot protocol.Bot) {
 
 		e.stopGroupSessionsLocked(target, func(string) bool { return true })
 		e.stopScheduleSessionsLocked(target)
+		e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool { return sf.BotID == target.ID })
 		delete(e.activeMainScheduleIDs, target.ID)
 		delete(e.finishedTaskWorkingTurns, target.ID)
 		if _, ok := e.botStatuses[target.ID]; ok {
@@ -313,22 +313,7 @@ func (e *Engine) deleteBot(bot protocol.Bot) {
 			delete(e.readCursors, target.ID)
 			e.broadcastReadCursorsLocked()
 		}
-		for _, grp := range e.groups {
-			if slices.Contains(grp.MemberIDs, target.ID) {
-				updated := grp
-				kept := make([]string, 0, len(grp.MemberIDs))
-				for _, mid := range grp.MemberIDs {
-					if mid != target.ID {
-						kept = append(kept, mid)
-					}
-				}
-				updated.MemberIDs = kept
-				if updated.SeenIDs != nil {
-					delete(updated.SeenIDs, target.ID)
-				}
-				_ = e.store.UpsertGroup(updated)
-			}
-		}
+		_ = e.groupSvc.RemoveBotFromAllGroups(target.ID)
 		_ = e.store.DeleteBot(target.ID)
 		e.reloadLocked(true)
 	})

@@ -117,9 +117,11 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 				liveNames[item.Name] = struct{}{}
 			}
 		}
+		nowCheck := e.clock().UTC()
 		for oldName := range prevByName {
 			if _, ok := liveNames[oldName]; !ok {
-				e.blockedAlerts.shouldAlert(oldName, protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, false)
+				e.scheduleBlockedRecheckLocked(oldName, protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, nowCheck)
+				e.blockedAlerts.shouldAlert(oldName, protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, false, nowCheck)
 			}
 		}
 		for botID, items := range nextMap {
@@ -128,7 +130,8 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 				continue
 			}
 			for _, item := range items {
-				if e.blockedAlerts.shouldAlert(item.Name, item.Status, e.runtime.IsAutoConfirming(item.Name)) && shouldNotifyTransition {
+				e.scheduleBlockedRecheckLocked(item.Name, item.Status, nowCheck)
+				if e.blockedAlerts.shouldAlert(item.Name, item.Status, e.runtime.IsAutoConfirming(item.Name), nowCheck) && shouldNotifyTransition {
 					name := item.Name
 					var msg *string
 					if item.Status.Blocked != nil && item.Status.Blocked.Message != nil {
@@ -215,7 +218,9 @@ func (e *Engine) stopSubagent(name string) {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
 		return
 	}
+	e.bgWG.Add(1)
 	go func() {
+		defer e.bgWG.Done()
 		e.runtime.StopTerminal(e.ctx, name)
 		e.refreshSubagents(e.ctx)
 	}()
@@ -261,15 +266,16 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 		e.reclaimingBotIDs[bot.ID] = struct{}{}
 		since := st.StatusSince
 		target := bot
+		e.bgWG.Add(1)
 		go func() {
+			defer e.bgWG.Done()
 			latest := e.runtime.QueryTerminalStatus(e.ctx, target.HerdrSessionName)
 			stillIdle := latest.State == protocol.BotStateIdle && sameTimestampPtr(latest.StatusSince, since)
 			if stillIdle {
 				var hasPending bool
-				e.doSync(func() {
+				if e.doSync(func() {
 					hasPending = e.hasPendingMainTaskLocked(target.ID)
-				})
-				if !hasPending {
+				}) && !hasPending {
 					e.runtime.StopTerminal(e.ctx, target.HerdrSessionName)
 				}
 			}

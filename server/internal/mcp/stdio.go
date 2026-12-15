@@ -91,7 +91,9 @@ func DialSocketClient(ctx context.Context, socketPath string, timeout time.Durat
 		reader: bufio.NewReaderSize(conn, stdioReaderBufferSize),
 		nextID: 1,
 	}
-	reply, err := c.request(ctx, protocol.MethodHello, protocol.HelloParams{
+	helloCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	reply, err := c.request(helloCtx, protocol.MethodHello, protocol.HelloParams{
 		ProtocolVersion: protocol.Version,
 		Build:           stdioClientBuild,
 		Client:          protocol.ClientKindTool,
@@ -271,14 +273,19 @@ func (b *StdioBridge) Run(ctx context.Context) error {
 	if cwds == nil {
 		if b.cfg.CWDResolver != nil {
 			cwds = b.cfg.CWDResolver()
-		} else {
+		} else if botID == "" {
+			// 仅未显式提供 botID 时回溯父进程链，避免 macOS 上无谓派生 lsof/ps 子进程。
 			cwds = AncestorDirectories()
+		} else {
+			cwds = []string{}
 		}
 	}
 
 	var proto *Protocol
 	if b.cfg.Client != nil {
-		session, err := b.cfg.Client.MCPSession(ctx, botID, cwds, sessionKey)
+		sessionCtx, cancel := context.WithTimeout(ctx, DefaultConnectTimeout)
+		session, err := b.cfg.Client.MCPSession(sessionCtx, botID, cwds, sessionKey)
+		cancel()
 		if err != nil {
 			_, _ = fmt.Fprintf(errOut, "无法获取 MCP 会话：%v\n", err)
 		}

@@ -205,10 +205,16 @@ func (c *TSNetController) Start(hostname string) error {
 
 // Stop 优雅停止内嵌 tsnet 节点与 HTTPS 服务，并等待后台协程退出。
 func (c *TSNetController) Stop() error {
+	return c.stopInternal(true)
+}
+
+func (c *TSNetController) stopInternal(emitDisabled bool) error {
 	c.mu.Lock()
 	if !c.running && c.node == nil && c.httpSrv == nil && c.ln == nil {
 		c.mu.Unlock()
-		c.setStatus(StatusDisabled())
+		if emitDisabled {
+			c.setStatus(StatusDisabled())
+		}
 		return nil
 	}
 	c.gen++
@@ -240,7 +246,9 @@ func (c *TSNetController) Stop() error {
 		closeErr = node.Close()
 	}
 	c.wg.Wait()
-	c.setStatus(StatusDisabled())
+	if emitDisabled {
+		c.setStatus(StatusDisabled())
+	}
 	return closeErr
 }
 
@@ -273,37 +281,67 @@ func (c *TSNetController) Logout() error {
 		return err
 	}
 
-	_ = c.Stop()
+	// 登出后保持 starting 过渡，不经过 disabled 闪烁再重新拉起等待登录
+	_ = c.stopInternal(false)
 	return c.Start(hostname)
 }
 
 func (c *TSNetController) runSession(ctx context.Context, gen uint64, node Node) {
 	defer c.wg.Done()
+	var ln net.Listener
+	defer func() {
+		// 若会话因异常退出且仍是当前代次，释放底层节点并复位 running，允许后续 Start 重新拉起
+		c.mu.Lock()
+		isCurrent := c.gen == gen
+		if isCurrent {
+			c.running = false
+			c.hostname = ""
+			c.cancel = nil
+			c.httpSrv = nil
+			c.ln = nil
+			c.node = nil
+		}
+		c.mu.Unlock()
+		if isCurrent {
+			if ln != nil {
+				_ = ln.Close()
+			}
+			_ = node.Close()
+		}
+	}()
 
 	var innerWG sync.WaitGroup
+	loginCtx, loginCancel := context.WithCancel(ctx)
+	defer loginCancel()
 	innerWG.Add(1)
 	go func() {
 		defer innerWG.Done()
-		node.WatchLogin(ctx, func(authURL string) {
+		node.WatchLogin(loginCtx, func(authURL string) {
+			if loginCtx.Err() != nil {
+				return
+			}
 			c.setStatusForGen(gen, StatusNeedsLogin(authURL))
 			c.logf("Tailscale 节点需要登录：%s", authURL)
 		})
 	}()
 
 	if err := node.Up(ctx); err != nil {
+		loginCancel()
+		innerWG.Wait()
 		if ctx.Err() == nil {
 			c.setStatusForGen(gen, StatusFailed(err.Error()))
 		}
-		innerWG.Wait()
 		return
 	}
+	loginCancel()
 
-	ln, err := node.ListenTLS("tcp", DefaultListenAddr)
+	var err error
+	ln, err = node.ListenTLS("tcp", DefaultListenAddr)
 	if err != nil {
+		innerWG.Wait()
 		if ctx.Err() == nil {
 			c.setStatusForGen(gen, StatusFailed(err.Error()))
 		}
-		innerWG.Wait()
 		return
 	}
 

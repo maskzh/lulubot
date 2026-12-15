@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -223,12 +222,13 @@ func renderTopicJSONL(task protocol.DispatchTask, botName string) string {
 	})
 
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
 	for _, it := range items {
-		if err := enc.Encode(it.entry); err != nil {
+		line, err := protocol.MarshalDisk(it.entry, false)
+		if err != nil {
 			return ""
 		}
+		buf.Write(line)
+		buf.WriteByte('\n')
 	}
 	return buf.String()
 }

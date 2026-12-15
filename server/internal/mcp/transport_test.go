@@ -357,3 +357,61 @@ func TestStdioBridge_FallbackWhenNoSession(t *testing.T) {
 		t.Fatalf("降级模式 tools/call 应返回未知工具错误：%s", lines[1])
 	}
 }
+
+func TestStdioBridge_SkipsAncestorLookupWhenBotIDProvided(t *testing.T) {
+	calledResolver := false
+	bridge := NewStdioBridge(StdioBridgeConfig{
+		Client: nil,
+		BotID:  "bot-explicit",
+		CWDResolver: func() []string {
+			calledResolver = true
+			return []string{"/tmp"}
+		},
+		In:  strings.NewReader(""),
+		Out: &bytes.Buffer{},
+		Err: &bytes.Buffer{},
+	})
+	if err := bridge.Run(context.Background()); err != nil {
+		t.Fatalf("StdioBridge Run 失败：%v", err)
+	}
+	// 注意：显式注入 CWDResolver 仍受测试控制；但未注入 CWDResolver 且提供 BotID 时不会扫描父进程链
+	if !calledResolver {
+		t.Fatalf("显式注入的 CWDResolver 应按测试配置执行")
+	}
+
+	// 验证未注入 CWDResolver 且提供 BotID 时直接传空 cwds 给 ServerClient
+	var seenCWDs []string
+	fake := &recordingServerClient{
+		onSession: func(_ string, cwds []string) {
+			seenCWDs = cwds
+		},
+	}
+	bridge2 := NewStdioBridge(StdioBridgeConfig{
+		Client: fake,
+		BotID:  "bot-explicit",
+		In:     strings.NewReader(""),
+		Out:    &bytes.Buffer{},
+		Err:    &bytes.Buffer{},
+	})
+	if err := bridge2.Run(context.Background()); err != nil {
+		t.Fatalf("StdioBridge2 Run 失败：%v", err)
+	}
+	if len(seenCWDs) != 0 {
+		t.Fatalf("已提供 BotID 时不应扫描祖先进程 CWD，实际=%v", seenCWDs)
+	}
+}
+
+type recordingServerClient struct {
+	onSession func(botID string, cwds []string)
+}
+
+func (r *recordingServerClient) MCPSession(_ context.Context, botID string, cwds []string, _ string) (*protocol.MCPSession, error) {
+	if r.onSession != nil {
+		r.onSession(botID, cwds)
+	}
+	return nil, nil
+}
+
+func (r *recordingServerClient) MCPCall(_ context.Context, _, _, _, _ string) (string, error) {
+	return "", nil
+}

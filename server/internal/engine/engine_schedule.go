@@ -53,6 +53,16 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 				e.stopScheduleSessionLocked(sched, bot, forgetConversation)
 			})
 		},
+		ClearSessionStatus: func(scheduleID string) {
+			e.doSync(func() {
+				if _, ok := e.scheduleSessionStatuses[scheduleID]; ok {
+					delete(e.scheduleSessionStatuses, scheduleID)
+					e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
+						ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
+					})
+				}
+			})
+		},
 		InterruptMainSession: func(sched protocol.BotSchedule, bot protocol.Bot) {
 			e.doSync(func() {
 				e.interruptMainScheduleSessionLocked(sched, bot)
@@ -65,7 +75,7 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 			return e.deliverDirectMessage(ctx, req.Message, req.TargetSession)
 		},
 		OnSchedulesChanged: func() {
-			e.doAsync(func() {
+			e.doSync(func() {
 				e.reloadSchedulesLocked(true, false)
 			})
 		},

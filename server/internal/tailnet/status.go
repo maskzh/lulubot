@@ -1,10 +1,22 @@
 package tailnet
 
 import (
+	"context"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+// macOS 设备名查询常量。
+const (
+	// scutilBinaryPath macOS 系统配置查询工具路径。
+	scutilBinaryPath = "/usr/sbin/scutil"
+	// scutilTimeout 读取 macOS ComputerName 的超时上限。
+	scutilTimeout = 2 * time.Second
 )
 
 // TailnetHostname 按 Lulu Bot 统一规则生成 tailnet 节点名：
@@ -37,8 +49,15 @@ func TailnetHostname(deviceName string) string {
 	return strings.Join(filtered, "-")
 }
 
-// DefaultHostname 根据当前宿主机主机名生成默认 tailnet 节点名。
+// DefaultHostname 根据当前宿主机设备名生成默认 tailnet 节点名（macOS 优先读取 ComputerName，与 Swift 端一致）。
 func DefaultHostname() string {
+	if runtime.GOOS == "darwin" {
+		for _, key := range []string{"ComputerName", "LocalHostName"} {
+			if name := readMacOSScutilName(key); name != "" {
+				return TailnetHostname(name)
+			}
+		}
+	}
 	host, err := os.Hostname()
 	if err != nil {
 		return HostnameSuffix
@@ -48,6 +67,16 @@ func DefaultHostname() string {
 		trimmed = trimmed[:len(trimmed)-len(localHostSuffix)]
 	}
 	return TailnetHostname(trimmed)
+}
+
+func readMacOSScutilName(key string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), scutilTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, scutilBinaryPath, "--get", key).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // StatusDisabled 构造未启用状态。

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -14,24 +15,19 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-// mutateTask 在任务写锁下原子读取、修改并保存指定任务，返回更新后的任务快照。
+// mutateTask 在任务写锁与文件锁下原子读取、修改并保存指定任务，返回更新后的任务快照。
 func (e *Engine) mutateTask(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool) {
 	e.taskStoreMu.Lock()
 	defer e.taskStoreMu.Unlock()
 
-	tasks := e.store.LoadTasks()
-	for i := range tasks {
-		if tasks[i].ID != taskID {
-			continue
-		}
-		tk := tasks[i]
-		mutate(&tk)
-		if err := e.store.UpsertTask(tk); err != nil {
-			return protocol.DispatchTask{}, false
-		}
-		return tk, true
+	updated, ok, err := e.store.UpdateTask(taskID, func(tk *protocol.DispatchTask) bool {
+		mutate(tk)
+		return true
+	})
+	if err != nil || !ok {
+		return protocol.DispatchTask{}, false
 	}
-	return protocol.DispatchTask{}, false
+	return updated, true
 }
 
 // --- 单聊任务投递 ---
@@ -91,7 +87,8 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		}
 	})
 
-	if displayPrompt == "" {
+	hasAttachments := attachments != nil && ((attachments.ScreenshotPath != nil && *attachments.ScreenshotPath != "") || len(attachments.Items) > 0)
+	if displayPrompt == "" && !hasAttachments && len(segments) == 0 {
 		displayPrompt = prompt
 	}
 	now := e.clock().UTC()
@@ -112,16 +109,25 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			CreatedAt:     protocol.NewTimestamp(now),
 			SendNow:       sendNow,
 		}
+		merged := false
 		updated, ok := e.mutateTask(runningTask.ID, func(tk *protocol.DispatchTask) {
+			canMerge := tk.Status == protocol.TaskStatusRunning &&
+				(tk.Reply == nil || (tk.GroupID == nil && tk.FromBotID == nil && len(tk.FollowUps) > 0))
+			if !canMerge {
+				return
+			}
 			tk.FollowUps = append(append([]protocol.TaskFollowUp(nil), tk.FollowUps...), fu)
+			merged = true
 		})
-		if ok {
+		if ok && merged {
 			e.doSync(func() {
 				e.reloadTasksLocked(true)
 				e.deliverFollowUpLocked(fu, updated, targetBot)
 			})
 			return nil
 		}
+		// 并发合并窗口内原任务已结束：清理本次归档的 inbox 目录，退回创建新任务
+		_ = os.RemoveAll(filepath.Join(targetBot.WorkspacePath, "inbox", fuID))
 	}
 
 	taskID := makeTaskID(now)
@@ -417,7 +423,7 @@ func (e *Engine) ensureAgentSession(ctx context.Context, bot protocol.Bot) (bool
 	if !ok {
 		return false, fmt.Errorf("未找到外部 Agent「%s」", bot.AgentID)
 	}
-	if exe := agent.ExecutableName(); exe != "" && !e.agentInstalledLookup(exe) {
+	if exe := agent.ExecutableName(); exe != "" && !e.isAgentInstalledRechecked(ctx, exe) {
 		return false, fmt.Errorf("本机未安装 %s", agent.Name)
 	}
 	if err := e.prepareWorkspace(bot); err != nil {

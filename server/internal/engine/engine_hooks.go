@@ -172,12 +172,32 @@ func (e *Engine) activityFilePath(botID string) string {
 
 func (e *Engine) writeActivityFile(act protocol.BotActivity) {
 	path := e.activityFilePath(act.BotID)
-	_ = os.MkdirAll(filepath.Dir(path), activityDirPerm)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, activityDirPerm); err != nil {
+		return
+	}
 	data, err := protocol.MarshalDisk(act, false)
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(path, data, activityFilePerm)
+	tmp, err := os.CreateTemp(dir, ".activity-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	_ = os.Chmod(tmpPath, activityFilePerm)
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+	}
 }
 
 func (e *Engine) clearActivityFile(botID string) {
@@ -304,6 +324,9 @@ func normalizeClaudeToolCall(name string, input map[string]any) map[string]any {
 		return map[string]any{"name": "write_file", "args": input}
 	case "NotebookEdit":
 		return map[string]any{"name": "edit_file", "args": map[string]any{"file_path": input["notebook_path"]}}
+	case "apply_patch":
+		patch, _ := input["command"].(string)
+		return normalizeCodexPatch(patch)
 	case "Bash", "shell", "shell_command", "exec_command":
 		args := map[string]any{}
 		if v, ok := input["command"]; ok {
@@ -358,7 +381,7 @@ func parseToolActivity(toolCall map[string]any, botID string, nowTS protocol.Tim
 	case "write_file", "write_to_file":
 		return makeAct("writingFile", fileDisplayDetail(firstHookStr(args, "Path", "path", "TargetFile", "file_path")))
 	case "run_command", "shell", "shell_command", "exec_command":
-		cmd := firstHookStr(args, "CommandLine", "command", "cmd", "toolSummary")
+		cmd := firstHookCommandStr(args, "CommandLine", "command", "cmd", "toolSummary")
 		return makeAct("runningCommand", sanitizeActivityDetail(cmd))
 	case "search_web", "web_search":
 		return makeAct("searchingWeb", nil)
@@ -474,10 +497,61 @@ func formatActivityMessage(act protocol.BotActivity) string {
 	}
 }
 
+func normalizeCodexPatch(patch string) map[string]any {
+	type rule struct {
+		prefix  string
+		unified string
+	}
+	rules := []rule{
+		{prefix: "*** Add File: ", unified: "write_file"},
+		{prefix: "*** Update File: ", unified: "edit_file"},
+		{prefix: "*** Delete File: ", unified: "edit_file"},
+	}
+	for _, line := range strings.Split(patch, "\n") {
+		for _, r := range rules {
+			if strings.HasPrefix(line, r.prefix) {
+				target := strings.TrimSpace(strings.TrimPrefix(line, r.prefix))
+				return map[string]any{"name": r.unified, "args": map[string]any{"file_path": target}}
+			}
+		}
+	}
+	return map[string]any{"name": "edit_file", "args": map[string]any{}}
+}
+
 func firstHookStr(dict map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if s, ok := dict[k].(string); ok && strings.TrimSpace(s) != "" {
 			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+func firstHookCommandStr(dict map[string]any, keys ...string) string {
+	for _, k := range keys {
+		v, exists := dict[k]
+		if !exists {
+			continue
+		}
+		switch typed := v.(type) {
+		case string:
+			if trimmed := strings.TrimSpace(typed); trimmed != "" {
+				return trimmed
+			}
+		case []string:
+			if joined := strings.TrimSpace(strings.Join(typed, " ")); joined != "" {
+				return joined
+			}
+		case []any:
+			parts := make([]string, 0, len(typed))
+			for _, elem := range typed {
+				if s, ok := elem.(string); ok {
+					parts = append(parts, s)
+				}
+			}
+			if joined := strings.TrimSpace(strings.Join(parts, " ")); joined != "" {
+				return joined
+			}
 		}
 	}
 	return ""

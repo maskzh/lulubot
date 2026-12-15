@@ -81,7 +81,9 @@ func (b *engineMCPBackend) UpdateProfile(_ context.Context, caller protocol.Bot,
 			return "", err
 		}
 	}
-	_ = b.eng.prepareWorkspace(target)
+	if err := b.eng.prepareWorkspace(target); err != nil {
+		return "", err
+	}
 	b.notifyStoreChanged()
 	if target.Summary != nil && *target.Summary != "" {
 		return fmt.Sprintf("已更新：%s — %s", target.Name, *target.Summary), nil
@@ -235,7 +237,9 @@ func (b *engineMCPBackend) UpdateBot(_ context.Context, caller protocol.Bot, par
 			return "", err
 		}
 	}
-	_ = b.eng.prepareWorkspace(bot)
+	if err := b.eng.prepareWorkspace(bot); err != nil {
+		return "", err
+	}
 	b.notifyStoreChanged()
 	return fmt.Sprintf("已更新「%s」", bot.Name), nil
 }
@@ -287,7 +291,7 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 func (b *engineMCPBackend) storeAvatar(raw string, bot protocol.Bot) (string, error) {
 	expanded := expandHomePath(raw)
 	if !strings.HasPrefix(expanded, "/") {
-		if len([]rune(raw)) > maxEmojiRunes {
+		if !isValidEmojiAvatar(raw) {
 			return "", mcp.ToolError{Message: "头像需要是一个 emoji，或图片文件的绝对路径"}
 		}
 		return raw, nil
@@ -331,11 +335,47 @@ func botStateTitle(state string) string {
 	case protocol.BotStateWorking:
 		return "工作中"
 	case protocol.BotStateBlocked:
-		return "等待处理"
+		return "等待确认"
 	case protocol.BotStateRunning:
 		return "运行中"
 	default:
 		return "未启动"
+	}
+}
+
+func isValidEmojiAvatar(raw string) bool {
+	runes := []rune(strings.TrimSpace(raw))
+	if len(runes) == 0 || len(runes) > maxEmojiRunes {
+		return false
+	}
+	hasEmoji := false
+	for _, r := range runes {
+		if isEmojiScalar(r) {
+			hasEmoji = true
+		} else if r != '\u200d' && r != '\ufe0f' && r != '\ufe0e' && r != '\u20e3' && !(r >= 0x1F3FB && r <= 0x1F3FF) {
+			return false
+		}
+	}
+	return hasEmoji
+}
+
+func isEmojiScalar(r rune) bool {
+	switch {
+	case r >= 0x1F300 && r <= 0x1FAFF:
+		return true
+	case r >= 0x2600 && r <= 0x27BF:
+		return true
+	case r >= 0x2300 && r <= 0x23FF:
+		return true
+	case r >= 0x1F1E6 && r <= 0x1F1FF:
+		return true
+	case r == 0x203C || r == 0x2049 || r == 0x2122 || r == 0x2139 ||
+		(r >= 0x2194 && r <= 0x21AA) || (r >= 0x25AA && r <= 0x25FE) ||
+		r == 0x2B05 || r == 0x2B06 || r == 0x2B07 || r == 0x2B1B || r == 0x2B1C || r == 0x2B50 || r == 0x2B55 ||
+		r == 0x3030 || r == 0x303D || r == 0x3297 || r == 0x3299:
+		return true
+	default:
+		return false
 	}
 }
 

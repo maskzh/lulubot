@@ -55,6 +55,13 @@ func NewLoginShell(shellPath string, extraEnv map[string]string) *LoginShell {
 	}
 }
 
+// NewLoginShellWithProbe 创建注入自定义探测函数的登录 shell 助手（供测试隔离真实 shell）。
+func NewLoginShellWithProbe(shellPath string, probe func(ctx context.Context, name string) bool) *LoginShell {
+	ls := NewLoginShell(shellPath, nil)
+	ls.probeFn = probe
+	return ls
+}
+
 // Path 返回当前使用的登录 shell 路径。
 func (s *LoginShell) Path() string {
 	return s.shellPath
@@ -219,6 +226,17 @@ func isShellSafe(value string) bool {
 		}
 	}
 	return true
+}
+
+// IsCachedAvailable 仅查询已缓存的登录 shell 探测结果，不派生子进程（供引擎主循环无阻塞调用）。
+func (s *LoginShell) IsCachedAvailable(name string) (bool, bool) {
+	if s == nil || name == "" {
+		return false, false
+	}
+	s.mu.RLock()
+	val, ok := s.cache[name]
+	s.mu.RUnlock()
+	return val, ok
 }
 
 // IsAvailable 判断命令在登录 shell 中是否可用（优先读缓存，支持 alias 与函数）。

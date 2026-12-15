@@ -503,3 +503,10 @@ func TestA2UIFeishuTranslator_FullComponentsAndReadOnly(t *testing.T) {
 		t.Fatalf("只读卡片缺少提交状态页脚：%s", roStr)
 	}
 }
+
+func TestResolveLocalImagePathDoesNotDoubleUnescape(t *testing.T) {
+	got, ok := ResolveLocalImagePath("file:///tmp/a%2520b.png")
+	if !ok || got != "/tmp/a%20b.png" {
+		t.Fatalf("file:// URL 不应二次解码，期望 /tmp/a%%20b.png，实际=(%q, %v)", got, ok)
+	}
+}

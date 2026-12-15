@@ -156,7 +156,8 @@ func combineAttachmentBody(prompt string, att *protocol.MessageAttachments) stri
 	return elements + "\n" + prompt
 }
 
-// computeTaskDelta 对比新旧任务窗口，计算客户端可直接合并的增量变更。
+// computeTaskDelta 对比新旧任务窗口，计算客户端可直接合并的增量变更；
+// 若按客户端合并规则应用后的任务顺序与 newWindow 不一致，返回 false 通知调用方退回全量 tasks 推送。
 func computeTaskDelta(oldWindow, newWindow []protocol.DispatchTask) (protocol.TaskDelta, bool) {
 	oldByID := make(map[string]protocol.DispatchTask, len(oldWindow))
 	for _, tk := range oldWindow {
@@ -177,5 +178,45 @@ func computeTaskDelta(oldWindow, newWindow []protocol.DispatchTask) (protocol.Ta
 			removed = append(removed, tk.ID)
 		}
 	}
-	return protocol.TaskDelta{Upserted: upserted, RemovedIDs: removed}, true
+	delta := protocol.TaskDelta{Upserted: upserted, RemovedIDs: removed}
+	if !taskDeltaMatchesOrder(oldWindow, newWindow, delta) {
+		return protocol.TaskDelta{}, false
+	}
+	return delta, true
+}
+
+// taskDeltaMatchesOrder 模拟 Swift 客户端 TaskDelta.applied(to:) 的合并顺序并校验是否与 newWindow 逐项一致。
+func taskDeltaMatchesOrder(oldWindow, newWindow []protocol.DispatchTask, delta protocol.TaskDelta) bool {
+	removed := make(map[string]struct{}, len(delta.RemovedIDs))
+	for _, id := range delta.RemovedIDs {
+		removed[id] = struct{}{}
+	}
+	pending := make(map[string]struct{}, len(delta.Upserted))
+	for _, tk := range delta.Upserted {
+		pending[tk.ID] = struct{}{}
+	}
+	keptIDs := make([]string, 0, len(oldWindow))
+	for _, tk := range oldWindow {
+		if _, isRemoved := removed[tk.ID]; isRemoved {
+			continue
+		}
+		delete(pending, tk.ID)
+		keptIDs = append(keptIDs, tk.ID)
+	}
+	appliedIDs := make([]string, 0, len(newWindow))
+	for _, tk := range delta.Upserted {
+		if _, stillNew := pending[tk.ID]; stillNew {
+			appliedIDs = append(appliedIDs, tk.ID)
+		}
+	}
+	appliedIDs = append(appliedIDs, keptIDs...)
+	if len(appliedIDs) != len(newWindow) {
+		return false
+	}
+	for i, tk := range newWindow {
+		if appliedIDs[i] != tk.ID {
+			return false
+		}
+	}
+	return true
 }

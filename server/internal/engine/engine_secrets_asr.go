@@ -8,7 +8,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/secrets"
 )
 
-// refreshInitialSecretStatus 在后台读取持久化密钥存储并同步语音识别可用状态（避免启动阶段阻塞主循环）。
+// refreshInitialSecretStatus 在后台读取持久化密钥存储并同步语音识别可用状态（不持锁执行外部钥匙串命令，避免阻塞后续 RPC）。
 func (e *Engine) refreshInitialSecretStatus() {
 	if e.secrets == nil {
 		return
@@ -17,15 +17,17 @@ func (e *Engine) refreshInitialSecretStatus() {
 	go func() {
 		defer e.bgWG.Done()
 		e.secretMu.Lock()
-		if _, cached := e.secretStatuses[secrets.DeepSeekAPIKey]; cached {
-			e.secretMu.Unlock()
+		_, cached := e.secretStatuses[secrets.DeepSeekAPIKey]
+		e.secretMu.Unlock()
+		if cached {
 			return
 		}
 		status := e.secrets.Status(secrets.DeepSeekAPIKey)
-		if _, cached := e.secretStatuses[secrets.DeepSeekAPIKey]; !cached {
-			e.secretStatuses[secrets.DeepSeekAPIKey] = status
+		e.secretMu.Lock()
+		if existing, exists := e.secretStatuses[secrets.DeepSeekAPIKey]; exists {
+			status = existing
 		} else {
-			status = e.secretStatuses[secrets.DeepSeekAPIKey]
+			e.secretStatuses[secrets.DeepSeekAPIKey] = status
 		}
 		e.secretMu.Unlock()
 
@@ -33,18 +35,26 @@ func (e *Engine) refreshInitialSecretStatus() {
 	}()
 }
 
-// secretStatus 查询指定密钥的配置状态（优先命中缓存，绝不返回明文）。
+// secretStatus 查询指定密钥的配置状态（优先命中缓存，不持锁执行外部钥匙串命令，绝不返回明文）。
 func (e *Engine) secretStatus(name string) protocol.SecretStatus {
 	if e.secrets == nil {
 		return protocol.SecretStatus{IsConfigured: false}
 	}
 	e.secretMu.Lock()
-	defer e.secretMu.Unlock()
 	if cached, ok := e.secretStatuses[name]; ok {
+		e.secretMu.Unlock()
 		return cached
 	}
+	e.secretMu.Unlock()
+
 	status := e.secrets.Status(name)
+	e.secretMu.Lock()
+	if cached, ok := e.secretStatuses[name]; ok {
+		e.secretMu.Unlock()
+		return cached
+	}
 	e.secretStatuses[name] = status
+	e.secretMu.Unlock()
 	return status
 }
 
@@ -53,12 +63,11 @@ func (e *Engine) setSecret(name string, value *string) (protocol.SecretStatus, e
 	if e.secrets == nil {
 		return protocol.SecretStatus{}, secrets.ErrStorageUnavailable
 	}
-	e.secretMu.Lock()
 	if err := e.secrets.Set(name, value); err != nil {
-		e.secretMu.Unlock()
 		return protocol.SecretStatus{}, err
 	}
 	status := e.secrets.Status(name)
+	e.secretMu.Lock()
 	e.secretStatuses[name] = status
 	e.secretMu.Unlock()
 

@@ -41,6 +41,8 @@ type Conn struct {
 	id        uint64
 	isRemote  bool
 	peer      string
+	ctx       context.Context
+	cancel    context.CancelFunc
 	sendCh    chan outboundItem
 	closeOnce sync.Once
 	closedCh  chan struct{}
@@ -48,10 +50,13 @@ type Conn struct {
 }
 
 func newConn(id uint64, isRemote bool, peer string, writeFn func([]byte) error, closeFn func()) *Conn {
+	ctx, cancel := context.WithCancel(context.Background())
 	c := &Conn{
 		id:       id,
 		isRemote: isRemote,
 		peer:     peer,
+		ctx:      ctx,
+		cancel:   cancel,
 		sendCh:   make(chan outboundItem, outboundQueueCapacity),
 		closedCh: make(chan struct{}),
 		closeFn:  closeFn,
@@ -84,6 +89,14 @@ func (c *Conn) IsRemote() bool { return c.isRemote }
 
 // Peer 返回对端地址描述（用于日志）。
 func (c *Conn) Peer() string { return c.peer }
+
+// Context 返回随该连接生命周期取消的上下文（连接断开时取消，供长阻塞 RPC 感知断连）。
+func (c *Conn) Context() context.Context {
+	if c == nil || c.ctx == nil {
+		return context.Background()
+	}
+	return c.ctx
+}
 
 // SendRaw 异步发送已编码的原始 JSON 帧字节（队列满时关闭慢客户端，避免阻塞引擎主循环）。
 func (c *Conn) SendRaw(data []byte) {
@@ -130,6 +143,9 @@ func (c *Conn) SendFrameSync(frame protocol.ServerFrame) error {
 // Close 关闭底层传输连接并停止写协程。
 func (c *Conn) Close() {
 	c.closeOnce.Do(func() {
+		if c.cancel != nil {
+			c.cancel()
+		}
 		close(c.closedCh)
 		if c.closeFn != nil {
 			c.closeFn()

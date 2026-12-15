@@ -59,12 +59,20 @@ type FeishuWebSocketClient struct {
 	initialBackoff time.Duration
 	maxBackoff     time.Duration
 
-	mu       sync.Mutex
-	stopped  bool
-	cancel   context.CancelFunc
-	done     chan struct{}
-	chunksMu sync.Mutex
-	chunks   map[string]*feishuChunkBucket
+	mu        sync.Mutex
+	stopped   bool
+	cancel    context.CancelFunc
+	done      chan struct{}
+	onBotInfo func(FeishuBotInfo)
+	chunksMu  sync.Mutex
+	chunks    map[string]*feishuChunkBucket
+}
+
+// SetOnBotInfo 注册获取机器人信息成功后的回调（供驱动层异步缓存 open_id，无需在 Start 同步阻塞）。
+func (c *FeishuWebSocketClient) SetOnBotInfo(fn func(FeishuBotInfo)) {
+	c.mu.Lock()
+	c.onBotInfo = fn
+	c.mu.Unlock()
 }
 
 // NewFeishuWebSocketClient 构造飞书 WebSocket 长连接客户端。
@@ -151,7 +159,15 @@ func (c *FeishuWebSocketClient) connectionLoop(
 			onStateChange(StateConnecting())
 		}
 
-		botInfo, _ := c.api.FetchBotInfo(ctx)
+		botInfo, infoErr := c.api.FetchBotInfo(ctx)
+		if infoErr == nil {
+			c.mu.Lock()
+			cb := c.onBotInfo
+			c.mu.Unlock()
+			if cb != nil {
+				cb(botInfo)
+			}
+		}
 		endpoint, err := c.api.FetchWSEndpoint(ctx)
 		if err != nil {
 			if c.isStopped() || ctx.Err() != nil {
@@ -164,9 +180,11 @@ func (c *FeishuWebSocketClient) connectionLoop(
 			if c.isStopped() || ctx.Err() != nil {
 				break
 			}
-			conn, _, dialErr := websocket.Dial(ctx, endpoint.URL, &websocket.DialOptions{
+			dialCtx, dialCancel := context.WithTimeout(ctx, feishuRequestTimeout)
+			conn, _, dialErr := websocket.Dial(dialCtx, endpoint.URL, &websocket.DialOptions{
 				HTTPClient: c.api.HTTPClient(),
 			})
+			dialCancel()
 			if dialErr != nil {
 				if c.isStopped() || ctx.Err() != nil {
 					break

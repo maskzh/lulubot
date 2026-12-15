@@ -65,13 +65,9 @@ func ResolveLocalImagePath(rawDestination string) (string, bool) {
 	}
 
 	if strings.HasPrefix(lowered, fileSchemePrefix) {
-		if parsed, err := url.Parse(trimmed); err == nil && strings.EqualFold(parsed.Scheme, "file") && parsed.Path != "" {
-			if decoded, err := url.PathUnescape(parsed.Path); err == nil && strings.HasPrefix(decoded, "/") {
-				return filepath.Clean(decoded), true
-			}
-			if strings.HasPrefix(parsed.Path, "/") {
-				return filepath.Clean(parsed.Path), true
-			}
+		if parsed, err := url.Parse(trimmed); err == nil && strings.EqualFold(parsed.Scheme, "file") && strings.HasPrefix(parsed.Path, "/") {
+			// url.Parse 已完成一次路径百分号解码，直接使用 parsed.Path 避免二次解码误伤含字面 %20 的文件名。
+			return filepath.Clean(parsed.Path), true
 		}
 		// 兼容未做百分号编码的 file:///path/含空格或中文.png。
 		remainder := trimmed[len(fileSchemePrefix):]

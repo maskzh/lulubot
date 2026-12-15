@@ -69,6 +69,7 @@ type Store interface {
 
 	LoadTasks() []protocol.DispatchTask
 	UpsertTask(task protocol.DispatchTask) error
+	UpdateTask(id string, mutate func(*protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error)
 	DeleteTask(id string) error
 	LoadTaskHistory(conversationID string, beforeTaskID *string, limit int) protocol.TaskHistoryPage
 

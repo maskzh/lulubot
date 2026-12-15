@@ -221,7 +221,7 @@ func (e *Engine) handleUploadFile(params protocol.UploadFileParams) protocol.Eng
 	safeID := sanitizeUploadID(params.UploadID)
 	normalizedName := strings.ReplaceAll(params.Name, "\\", "/")
 	safeName := filepath.Base(normalizedName)
-	if safeID == "" || safeName == "" || safeName == "." || safeName == ".." || params.Offset < 0 {
+	if safeID == "" || safeName == "" || safeName == "." || safeName == ".." || safeName == "/" || params.Offset < 0 {
 		return protocol.ErrorReply(protocol.ErrCodeInvalidParams, "上传文件名不合法")
 	}
 

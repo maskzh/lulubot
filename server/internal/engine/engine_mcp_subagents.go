@@ -48,7 +48,7 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	if err != nil {
 		return "", err
 	}
-	if exe := agent.ExecutableName(); exe != "" && !b.eng.agentInstalledLookup(exe) {
+	if exe := agent.ExecutableName(); exe != "" && !b.eng.isAgentInstalledRechecked(ctx, exe) {
 		return "", mcp.ToolError{Message: fmt.Sprintf("本机未安装 %s", agent.Name)}
 	}
 
@@ -267,6 +267,15 @@ func (b *engineMCPBackend) resolveSubagentAgent(caller protocol.Bot, requestedID
 		if strings.EqualFold(ag.ID, targetID) || strings.EqualFold(ag.Name, targetID) {
 			return ag, nil
 		}
+	}
+	var installed []string
+	for _, ag := range agents {
+		if exe := ag.ExecutableName(); exe == "" || b.eng.agentInstalledLookup(exe) {
+			installed = append(installed, ag.ID)
+		}
+	}
+	if len(installed) > 0 {
+		return protocol.ExternalAgent{}, mcp.ToolError{Message: fmt.Sprintf("未找到外部 Agent「%s」；可选：%s", targetID, strings.Join(installed, "、"))}
 	}
 	return protocol.ExternalAgent{}, mcp.ToolError{Message: fmt.Sprintf("未找到外部 Agent「%s」", targetID)}
 }

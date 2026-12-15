@@ -343,6 +343,87 @@ func TestTSNetControllerUpFailure(t *testing.T) {
 	})
 }
 
+func TestTSNetControllerRecoverableAfterUpFailureAndLogoutNoDisabledFlicker(t *testing.T) {
+	var mu sync.Mutex
+	var nodes []*fakeTSNetNode
+	var statuses []string
+
+	ctrl := NewTSNetController(TSNetOptions{
+		StateDir:       t.TempDir(),
+		StatusInterval: 50 * time.Millisecond,
+		OnStatusChange: func(s protocol.TailnetStatus) {
+			mu.Lock()
+			statuses = append(statuses, s.State)
+			mu.Unlock()
+		},
+		NewNode: func(cfg NodeConfig) (Node, error) {
+			mu.Lock()
+			idx := len(nodes)
+			n := newFakeTSNetNode(cfg, fmt.Sprintf("https://login.example/%d", idx+1), cfg.Hostname+".ts.net", "mac")
+			if idx == 0 {
+				n.upErr = errors.New("transient-up-err")
+				close(n.upGate)
+			}
+			nodes = append(nodes, n)
+			mu.Unlock()
+			return n, nil
+		},
+	})
+	defer func() { _ = ctrl.Stop() }()
+
+	// 1. 首次启动 Up 失败后，应复位 running 并关闭泄漏节点
+	if err := ctrl.Start("recover-lulubot"); err != nil {
+		t.Fatalf("首次 Start 失败: %v", err)
+	}
+	waitCond(t, 2*time.Second, "首次失败且旧节点已关闭", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(nodes) == 0 {
+			return false
+		}
+		nodes[0].mu.Lock()
+		closed := nodes[0].closed
+		nodes[0].mu.Unlock()
+		return ctrl.Status().State == protocol.TailnetStateFailed && closed
+	})
+
+	// 2. 同名再次 Start 不得被旧 running=true 吞掉，应成功拉起第 2 个节点并上线
+	if err := ctrl.Start("recover-lulubot"); err != nil {
+		t.Fatalf("失败后重连 Start 失败: %v", err)
+	}
+	waitCond(t, 2*time.Second, "第 2 个节点进入 needsLogin", func() bool {
+		st := ctrl.Status()
+		return st.State == protocol.TailnetStateNeedsLogin && st.AuthURL != nil && strings.Contains(*st.AuthURL, "/2")
+	})
+	mu.Lock()
+	second := nodes[1]
+	mu.Unlock()
+	close(second.upGate)
+	waitCond(t, 2*time.Second, "第 2 个节点进入 running", func() bool {
+		return ctrl.Status().State == protocol.TailnetStateRunning
+	})
+
+	// 3. Logout 期间不得经过 disabled 闪烁
+	mu.Lock()
+	statuses = nil
+	mu.Unlock()
+	if err := ctrl.Logout(); err != nil {
+		t.Fatalf("Logout 失败: %v", err)
+	}
+	waitCond(t, 2*time.Second, "登出后进入 needsLogin", func() bool {
+		st := ctrl.Status()
+		return st.State == protocol.TailnetStateNeedsLogin && st.AuthURL != nil && strings.Contains(*st.AuthURL, "/3")
+	})
+	mu.Lock()
+	historyCopy := append([]string(nil), statuses...)
+	mu.Unlock()
+	for _, st := range historyCopy {
+		if st == protocol.TailnetStateDisabled {
+			t.Fatalf("Logout 过程不应闪烁 disabled 状态: %v", historyCopy)
+		}
+	}
+}
+
 func waitCond(t *testing.T, timeout time.Duration, desc string, fn func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

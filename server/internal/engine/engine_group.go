@@ -21,12 +21,19 @@ func (e *Engine) createGroup(name string, memberIDs []string) (protocol.BotGroup
 
 func (e *Engine) deleteGroup(grp protocol.BotGroup) {
 	e.doSync(func() {
+		memberIDs := grp.MemberIDs
+		for _, latest := range e.groups {
+			if latest.ID == grp.ID {
+				memberIDs = latest.MemberIDs
+				break
+			}
+		}
 		for _, tk := range e.tasks {
 			if tk.GroupID != nil && *tk.GroupID == grp.ID && protocol.IsPendingTaskStatus(tk.Status) {
 				e.cancelTaskLocked(tk)
 			}
 		}
-		for _, memberID := range grp.MemberIDs {
+		for _, memberID := range memberIDs {
 			if bot, ok := e.findBotLocked(memberID); ok {
 				e.stopGroupSessionsLocked(bot, func(gid string) bool { return gid == grp.ID })
 			}

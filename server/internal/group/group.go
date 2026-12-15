@@ -1,6 +1,8 @@
 package group
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -467,6 +469,40 @@ func (s *Service) RecordCompletion(task protocol.DispatchTask) ([]string, error)
 	return s.inviteMentionedBotsLocked(task.Reply.Text, *task.GroupID)
 }
 
+// RemoveBotFromAllGroups 在群服务写锁下从所有群聊中移除指定 Bot（深拷贝 SeenIDs 避免共享 map 竞态）。
+func (s *Service) RemoveBotFromAllGroups(botID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, grp := range s.store.LoadGroups() {
+		if !slices.Contains(grp.MemberIDs, botID) {
+			continue
+		}
+		updated := grp
+		kept := make([]string, 0, len(grp.MemberIDs))
+		for _, mid := range grp.MemberIDs {
+			if mid != botID {
+				kept = append(kept, mid)
+			}
+		}
+		updated.MemberIDs = kept
+		if grp.SeenIDs != nil {
+			cloned := make(map[string][]string, len(grp.SeenIDs))
+			for k, v := range grp.SeenIDs {
+				if k == botID {
+					continue
+				}
+				cloned[k] = append([]string(nil), v...)
+			}
+			updated.SeenIDs = cloned
+		}
+		if err := s.store.UpsertGroup(updated); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // PrepareDeliveries 为群中被触发的成员写好任务或补充投递并更新 seenIds，返回待发送投递列表。
 func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 	s.mu.Lock()
@@ -586,10 +622,21 @@ func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 				CreatedAt:   protocol.NowTimestamp(),
 				SendNow:     false,
 			}
-			updated := running
-			updated.FollowUps = append(append([]protocol.TaskFollowUp(nil), running.FollowUps...), fu)
-			if err := s.store.UpsertTask(updated); err != nil {
+			updated, merged, err := s.store.UpdateTask(running.ID, func(tk *protocol.DispatchTask) bool {
+				if tk.Status != protocol.TaskStatusRunning || tk.Reply != nil {
+					return false
+				}
+				tk.FollowUps = append(append([]protocol.TaskFollowUp(nil), tk.FollowUps...), fu)
+				return true
+			})
+			if err != nil {
+				_ = os.RemoveAll(filepath.Join(bot.WorkspacePath, "inbox", followUpID))
 				return nil, err
+			}
+			if !merged {
+				// 并发窗口内成员已回复或结束本轮：清理归档目录并跳过本次 seenIds 推进，留待本轮结束后作为新任务补投
+				_ = os.RemoveAll(filepath.Join(bot.WorkspacePath, "inbox", followUpID))
+				continue
 			}
 			deliveries = append(deliveries, Delivery{
 				Kind:      DeliveryKindFollowUp,

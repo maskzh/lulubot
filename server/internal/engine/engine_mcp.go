@@ -186,13 +186,32 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 			if body == "" {
 				return alreadyRepliedMessage, nil
 			}
+			var allInteractive []string
+			for _, sf := range b.eng.store.LoadSurfaces() {
+				if sf.Mode == protocol.SurfaceModeInteractive && sf.TaskID != nil && *sf.TaskID == taskID {
+					allInteractive = append(allInteractive, sf.ID)
+				}
+			}
 			replaced := false
 			b.eng.mutateTask(taskID, func(tk *protocol.DispatchTask) {
-				if tk.Reply == nil {
+				if tk.Reply == nil || tk.Status == protocol.TaskStatusCancelled || tk.Status == protocol.TaskStatusFailed {
 					return
 				}
 				tk.PostReplies = append(tk.PostReplies, *tk.Reply)
-				tk.Reply = &protocol.TaskReply{Text: body, CreatedAt: nowTS}
+				sortTaskRepliesByTime(tk.PostReplies)
+				usedSurfaces := make(map[string]struct{})
+				for _, pr := range tk.PostReplies {
+					for _, sid := range pr.SurfaceIDs {
+						usedSurfaces[sid] = struct{}{}
+					}
+				}
+				var newSurfaces []string
+				for _, sid := range allInteractive {
+					if _, used := usedSurfaces[sid]; !used {
+						newSurfaces = append(newSurfaces, sid)
+					}
+				}
+				tk.Reply = &protocol.TaskReply{Text: body, CreatedAt: nowTS, SurfaceIDs: newSurfaces}
 				replaced = true
 			})
 			if !replaced {
@@ -289,7 +308,8 @@ func (b *engineMCPBackend) Post(_ context.Context, caller protocol.Bot, taskID, 
 	appended := false
 	nowTS := protocol.NewTimestamp(now)
 	b.eng.mutateTask(taskID, func(tk *protocol.DispatchTask) {
-		if !protocol.IsPendingTaskStatus(tk.Status) || tk.Reply != nil {
+		canLateFollowUp := tk.GroupID == nil && tk.FromBotID == nil && tk.Reply != nil && len(tk.FollowUps) > 0
+		if !protocol.IsPendingTaskStatus(tk.Status) || (tk.Reply != nil && !canLateFollowUp) {
 			return
 		}
 		tk.PostReplies = append(tk.PostReplies, protocol.TaskReply{Text: body, CreatedAt: nowTS})
@@ -321,4 +341,12 @@ func (b *engineMCPBackend) groupName(groupID string) string {
 		}
 	}
 	return ""
+}
+
+func sortTaskRepliesByTime(replies []protocol.TaskReply) {
+	for i := 1; i < len(replies); i++ {
+		for j := i; j > 0 && replies[j].CreatedAt.Before(replies[j-1].CreatedAt.Time); j-- {
+			replies[j], replies[j-1] = replies[j-1], replies[j]
+		}
+	}
 }

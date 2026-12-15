@@ -77,6 +77,7 @@ type ServerConfig struct {
 	Build             string
 	ArtifactStore     *store.ArtifactStore
 	Handler           RequestHandler
+	OnStop            func(reason StopReason)
 	MCPPort           *int
 	MCPRunDir         string
 	MCPHandler        mcp.HTTPRequestHandler
@@ -86,8 +87,8 @@ type ServerConfig struct {
 
 // Server 同时托管本机 Unix Domain Socket、可选远程 WebSocket + Artifact HTTP 与本机 MCP HTTP 服务。
 type Server struct {
-	cfg        ServerConfig
-	lockFile   *os.File
+	cfg             ServerConfig
+	lockFile        *os.File
 	unixLn          net.Listener
 	httpLn          net.Listener
 	httpServer      *http.Server
@@ -101,6 +102,7 @@ type Server struct {
 	macProviders    []uint64
 	pendingMacCalls map[string]*pendingMacCall
 	mcpServer       *mcp.HTTPServer
+	onStopOnce      sync.Once
 	stopOnce        sync.Once
 	doneCh          chan struct{}
 	stopReason      StopReason
@@ -198,12 +200,51 @@ func (s *Server) StopReason() StopReason {
 	return s.stopReason
 }
 
-// WebSocketAddr 返回实际绑定的远程 TCP 地址（如 127.0.0.1:7788），未开启远程监听时为空。
+// WebSocketAddr 返回实际绑定的远程/回环 TCP 地址（如 127.0.0.1:7788），未开启 HTTP 监听时为空。
 func (s *Server) WebSocketAddr() string {
-	if s.httpLn == nil {
+	s.mu.Lock()
+	ln := s.httpLn
+	s.mu.Unlock()
+	if ln == nil {
 		return ""
 	}
-	return s.httpLn.Addr().String()
+	return ln.Addr().String()
+}
+
+// StartHTTPListener 在尚未通过 --listen 绑定 HTTP 监听时，额外启动本机回环 HTTP/WebSocket 监听（用于本机 Artifact 预览）。
+func (s *Server) StartHTTPListener(addr string) (string, error) {
+	if strings.TrimSpace(addr) == "" {
+		return "", fmt.Errorf("监听地址不能为空")
+	}
+	s.mu.Lock()
+	if s.httpLn != nil {
+		existing := s.httpLn.Addr().String()
+		s.mu.Unlock()
+		return existing, nil
+	}
+	s.mu.Unlock()
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	hs := &http.Server{Handler: s.HTTPHandler()}
+
+	s.mu.Lock()
+	if s.httpLn != nil {
+		existing := s.httpLn.Addr().String()
+		s.mu.Unlock()
+		_ = ln.Close()
+		return existing, nil
+	}
+	s.httpLn = ln
+	s.httpServer = hs
+	s.mu.Unlock()
+
+	go func() {
+		_ = hs.Serve(ln)
+	}()
+	return ln.Addr().String(), nil
 }
 
 // Close 优雅关闭所有监听与活跃连接，移除 socket 文件并释放单实例锁。
@@ -211,35 +252,54 @@ func (s *Server) Close() {
 	s.stopWithReason(StopReasonSignal)
 }
 
+func (s *Server) runOnStopOnce(reason StopReason) {
+	if s.cfg.OnStop == nil {
+		return
+	}
+	s.onStopOnce.Do(func() {
+		s.cfg.OnStop(reason)
+	})
+}
+
 func (s *Server) stopWithReason(reason StopReason) {
 	s.stopOnce.Do(func() {
 		s.mu.Lock()
 		s.stopReason = reason
-		active := make([]*Conn, 0, len(s.conns))
-		for _, c := range s.conns {
-			active = append(active, c)
-		}
+		httpSrv := s.httpServer
 		failedCalls := s.failAllPendingMacCallsLocked()
 		s.mu.Unlock()
 
 		notifyMacCallsError(failedCalls, ErrMacProviderDisconnected)
+		// 1. 先停接入层监听，不再接受新连接
 		s.closeMCPListener()
-
 		if s.unixLn != nil {
 			_ = s.unixLn.Close()
 		}
-		if s.httpServer != nil {
+		if httpSrv != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
-			_ = s.httpServer.Shutdown(ctx)
+			_ = httpSrv.Shutdown(ctx)
 			cancel()
 		}
-		for _, c := range active {
-			c.Close()
-		}
+
+		// 2. 在仍持有单实例锁且尚未断开现有客户端时完成引擎停机，避免新实例抢锁后与旧实例产生双写/误杀 herdr-core 竞态
+		s.runOnStopOnce(reason)
+
+		// 3. 移除 socket 文件并释放单实例锁
 		if s.cfg.SocketPath != "" {
 			_ = os.Remove(s.cfg.SocketPath)
 		}
 		s.releaseLock()
+
+		// 4. 最后断开所有活跃客户端：客户端观察到 EOF 并拉起新实例时，锁与旧引擎资源均已完全释放
+		s.mu.Lock()
+		active := make([]*Conn, 0, len(s.conns))
+		for _, c := range s.conns {
+			active = append(active, c)
+		}
+		s.mu.Unlock()
+		for _, c := range active {
+			c.Close()
+		}
 		close(s.doneCh)
 	})
 }
@@ -416,6 +476,10 @@ func (s *Server) runHandlerFrame(conn *Conn, frame protocol.ClientFrame) {
 	reply, stopReason := s.cfg.Handler.HandleRequest(conn, frame)
 	if reply != nil {
 		if stopReason != StopReasonNone {
+			// shutdown 须在返回 .ok 之前完成引擎与 herdr-core 停机，确保调用方收到应答即可安全退出
+			if stopReason == StopReasonShutdown {
+				s.runOnStopOnce(stopReason)
+			}
 			_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, *reply))
 			go s.stopWithReason(stopReason)
 			return

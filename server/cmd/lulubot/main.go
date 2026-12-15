@@ -157,6 +157,13 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		Build:         build,
 		ArtifactStore: st.ArtifactStore(),
 		Handler:       eng,
+		OnStop: func(reason transport.StopReason) {
+			if reason == transport.StopReasonShutdown {
+				eng.Shutdown()
+			} else {
+				eng.Stop()
+			}
+		},
 	})
 	if err := srv.Start(); err != nil {
 		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
@@ -177,7 +184,19 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	eng.SetMacInvoker(srv.InvokeMac)
 	if wsAddr := srv.WebSocketAddr(); wsAddr != "" {
-		eng.SetArtifactBaseURL("http://" + wsAddr)
+		if baseURL := artifactBaseURLForListenAddr(wsAddr); baseURL != "" {
+			eng.SetArtifactBaseURL(baseURL)
+		}
+	} else {
+		// 未指定 --listen 时默认在本机回环 127.0.0.1:7788 托管 Artifact 与本机 WebSocket（端口冲突时仅告警不阻塞启动）
+		loopbackAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(protocol.DefaultPort))
+		if boundAddr, err := srv.StartHTTPListener(loopbackAddr); err == nil {
+			if baseURL := artifactBaseURLForListenAddr(boundAddr); baseURL != "" {
+				eng.SetArtifactBaseURL(baseURL)
+			}
+		} else {
+			logErr("本机 Artifact HTTP 回环监听（%s）启动失败：%v", loopbackAddr, err)
+		}
 	}
 	if *mcpPort >= 0 {
 		if access, err := srv.StartMCPListener(*mcpPort, st.RunDir(), eng.RespondMCPHTTP); err == nil {
@@ -218,13 +237,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	case <-sigCtx.Done():
 		logOut("收到退出信号，正在停止 lulubot server…")
 		srv.Close()
-		eng.Stop()
 	case <-srv.Done():
-		if srv.StopReason() == transport.StopReasonShutdown {
-			eng.Shutdown()
-		} else {
-			eng.Stop()
-		}
 		logOut("lulubot server 已退出")
 	}
 	return exitCodeOK
@@ -256,7 +269,7 @@ func runStatus(stdout, stderr io.Writer) int {
 			line += fmt.Sprintf("  进行中 %d", pending)
 		}
 		if act, ok := snap.BotActivities[bot.ID]; ok && act.Kind != "" {
-			line += "  " + act.Kind
+			line += "  " + formatStatusActivity(act)
 		}
 		_, _ = fmt.Fprintln(stdout, line)
 	}
@@ -404,6 +417,9 @@ func callUnixRPC(homeDir string, timeout time.Duration, method string, params an
 	if err != nil {
 		return protocol.EngineReply{}, fmt.Errorf("无法连接 lulubot server，请先启动服务：%w", err)
 	}
+	if len(replies) >= 1 && replies[0].Frame != nil && replies[0].Frame.Reply != nil && replies[0].Frame.Reply.Error != nil {
+		return *replies[0].Frame.Reply, nil
+	}
 	if len(replies) < 2 || replies[1].Frame == nil || replies[1].Frame.Reply == nil {
 		return protocol.EngineReply{}, fmt.Errorf("lulubot server 没有返回应答")
 	}
@@ -455,6 +471,58 @@ func currentBuildID() string {
 		return "unknown"
 	}
 	return fmt.Sprintf("%d-%d", info.Size(), info.ModTime().Unix())
+}
+
+func artifactBaseURLForListenAddr(addr string) string {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil || port == "" {
+		return ""
+	}
+	switch host {
+	case "", "0.0.0.0", "::", "::0":
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
+func formatStatusActivity(act protocol.BotActivity) string {
+	detail := ""
+	if act.Detail != nil {
+		detail = strings.TrimSpace(*act.Detail)
+	}
+	withDetail := func(prefix string) string {
+		if detail != "" {
+			return prefix + " " + detail
+		}
+		return prefix
+	}
+	switch act.Kind {
+	case "thinking":
+		return "思考中"
+	case "readingFile":
+		return withDetail("读取")
+	case "editingFile":
+		return withDetail("编辑")
+	case "writingFile":
+		return withDetail("写入")
+	case "runningCommand":
+		return withDetail("执行")
+	case "searching":
+		return withDetail("搜索")
+	case "browsingWeb":
+		return withDetail("查阅网页")
+	case "callingTool":
+		return withDetail("调用")
+	case "delegating":
+		return withDetail("委派")
+	case "updatingTasks":
+		return "整理任务"
+	default:
+		if detail != "" {
+			return act.Kind + " " + detail
+		}
+		return act.Kind
+	}
 }
 
 func previewLine(text string) string {

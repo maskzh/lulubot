@@ -52,7 +52,7 @@ func (e *Engine) sendNewSurfaceToIMAsync(surface protocol.BotSurface, source pro
 			name := imChannelDisplayName(source.ChannelKind)
 			e.doAsync(func() {
 				delete(e.sendingIMSurfaceIDs, surface.ID)
-				e.toastLocked(fmt.Sprintf("发送%s卡片失败：%v", name, err), surface.BotID)
+				e.toastLocked(fmt.Sprintf("发送%s卡片失败：%v", name, err), "")
 			})
 			return
 		}
@@ -86,7 +86,7 @@ func (e *Engine) patchSurfaceToIMAsync(surface protocol.BotSurface, source proto
 		if err := e.imManager.UpdateCard(e.ctx, surface.BotID, source.ChannelID, messageID, surface); err != nil {
 			name := imChannelDisplayName(source.ChannelKind)
 			e.doAsync(func() {
-				e.toastLocked(fmt.Sprintf("更新%s卡片失败：%v", name, err), surface.BotID)
+				e.toastLocked(fmt.Sprintf("更新%s卡片失败：%v", name, err), "")
 			})
 		}
 	}()

@@ -73,12 +73,15 @@ func (d *FeishuChannelDriver) Start(
 	d.driverCancel = cancel
 	d.mu.Unlock()
 
-	// 启动前预取一次机器人 open_id，供群聊 @Bot 精准匹配。
-	if info, err := d.api.FetchBotInfo(driverCtx); err == nil && info.OpenID != "" {
+	// 由后台长连接循环拉取机器人 open_id 后异步回填，避免 Start 同步阻塞启动与配置 RPC。
+	d.wsClient.SetOnBotInfo(func(info FeishuBotInfo) {
+		if info.OpenID == "" {
+			return
+		}
 		d.mu.Lock()
 		d.cachedBotOpenID = info.OpenID
 		d.mu.Unlock()
-	}
+	})
 
 	d.wsClient.Start(
 		driverCtx,

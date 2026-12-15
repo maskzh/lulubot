@@ -765,3 +765,161 @@ func TestBuildAndUpdateScheduleValidationAndMissingBotAutoDisable(t *testing.T) 
 	}
 }
 
+func TestCronNextFireTimeDSTFallBackDoesNotJumpBackwards(t *testing.T) {
+	ny := loadLocation(t, "America/New_York")
+	expr, err := ParseCron("* * * * *")
+	if err != nil {
+		t.Fatalf("ParseCron 失败: %v", err)
+	}
+	// 2026-11-01 01:30:00 EST (-0500) 位于美国夏令时回拨后的第二个 01:xx 小时内
+	// UTC 06:30:00 == 01:30:00 EST (-0500)
+	after := time.Date(2026, 11, 1, 6, 30, 15, 0, time.UTC).In(ny)
+	next, ok := expr.NextFireTime(after, ny)
+	if !ok {
+		t.Fatalf("NextFireTime 应返回有效时间")
+	}
+	if !next.After(after) {
+		t.Fatalf("夏令时回拨期间 NextFireTime 严禁倒退: after=%v next=%v", after, next)
+	}
+	want := time.Date(2026, 11, 1, 6, 31, 0, 0, time.UTC).In(ny)
+	if !next.Equal(want) {
+		t.Fatalf("期望 %v，实际=%v", want, next)
+	}
+}
+
+func TestStaleDeliveryDoesNotClearReenabledFiringOrStopNewSession(t *testing.T) {
+	st, bot := newScheduleFixture(t)
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	expr := "0 9 * * *"
+	sched := protocol.BotSchedule{
+		ID:          "sched-race-1",
+		BotID:       bot.ID,
+		Name:        "竞态回归",
+		Kind:        protocol.ScheduleKind{Type: protocol.ScheduleKindCron, Expression: &expr},
+		Prompt:      "巡检",
+		SessionMode: protocol.ScheduleSessionIsolated,
+		Enabled:     true,
+		CreatedAt:   protocol.NewTimestamp(now.Add(-time.Hour)),
+	}
+	if err := st.UpsertSchedule(sched); err != nil {
+		t.Fatalf("写入任务失败: %v", err)
+	}
+
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondEntered := make(chan struct{})
+	releaseSecond := make(chan struct{})
+
+	var mu sync.Mutex
+	deliverCalls := 0
+	stopSessionCalls := 0
+
+	scheduler := NewScheduler(st, Hooks{
+		Deliver: func(_ context.Context, _ DeliveryRequest) error {
+			mu.Lock()
+			deliverCalls++
+			call := deliverCalls
+			mu.Unlock()
+			if call == 1 {
+				close(firstEntered)
+				<-releaseFirst
+			} else {
+				close(secondEntered)
+				<-releaseSecond
+			}
+			return nil
+		},
+		StopSession: func(_ protocol.BotSchedule, _ protocol.Bot, _ bool) {
+			mu.Lock()
+			stopSessionCalls++
+			mu.Unlock()
+		},
+	}, WithClock(func() time.Time { return now }), WithLocation(time.UTC))
+
+	// 1. 触发第 1 次投递并阻塞在 Deliver 中
+	if err := scheduler.RunNow(context.Background(), sched.ID); err != nil {
+		t.Fatalf("第 1 次 RunNow 失败: %v", err)
+	}
+	<-firstEntered
+
+	// 2. 暂停（gen++，触发 1 次 StopSession）后立即重新启用并触发第 2 次投递
+	if _, err := scheduler.ToggleEnabled(sched.ID); err != nil {
+		t.Fatalf("暂停失败: %v", err)
+	}
+	if _, err := scheduler.ToggleEnabled(sched.ID); err != nil {
+		t.Fatalf("重新启用失败: %v", err)
+	}
+	if err := scheduler.RunNow(context.Background(), sched.ID); err != nil {
+		t.Fatalf("第 2 次 RunNow 失败: %v", err)
+	}
+	<-secondEntered
+
+	mu.Lock()
+	stopsBeforeStaleFinish := stopSessionCalls
+	mu.Unlock()
+
+	// 3. 放行过期的第 1 次投递：不得清除第 2 次的 firing 锁，也不得再次 StopSession 误杀新会话
+	close(releaseFirst)
+	time.Sleep(50 * time.Millisecond)
+
+	if !scheduler.IsFiring(sched.ID) {
+		t.Fatalf("过期投递收尾误删了新一轮投递的 firing 锁")
+	}
+	mu.Lock()
+	stopsAfterStaleFinish := stopSessionCalls
+	mu.Unlock()
+	if stopsAfterStaleFinish != stopsBeforeStaleFinish {
+		t.Fatalf("过期投递在任务已重新启用时不应调用 StopSession（before=%d after=%d）", stopsBeforeStaleFinish, stopsAfterStaleFinish)
+	}
+
+	close(releaseSecond)
+	scheduler.Wait()
+}
+
+func TestDeactivateClearsSessionStatusWhenBotMissingAndUpdateDeactivatesSync(t *testing.T) {
+	st, bot := newScheduleFixture(t)
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	expr := "0 9 * * *"
+	sched := protocol.BotSchedule{
+		ID:          "sched-upd-1",
+		BotID:       bot.ID,
+		Name:        "同步暂停测试",
+		Kind:        protocol.ScheduleKind{Type: protocol.ScheduleKindCron, Expression: &expr},
+		Prompt:      "巡检",
+		SessionMode: protocol.ScheduleSessionIsolated,
+		Enabled:     true,
+		CreatedAt:   protocol.NewTimestamp(now),
+	}
+	_ = st.UpsertSchedule(sched)
+
+	stopped := 0
+	clearedID := ""
+	scheduler := NewScheduler(st, Hooks{
+		StopSession: func(_ protocol.BotSchedule, _ protocol.Bot, _ bool) {
+			stopped++
+		},
+		ClearSessionStatus: func(scheduleID string) {
+			clearedID = scheduleID
+		},
+	}, WithClock(func() time.Time { return now }), WithLocation(time.UTC))
+
+	// 1. Update 由启用改为暂停应同步触发 Deactivate + StopSession
+	_, err := scheduler.Update(sched.ID, func(cur protocol.BotSchedule) (protocol.BotSchedule, error) {
+		cur.Enabled = false
+		return cur, nil
+	})
+	if err != nil {
+		t.Fatalf("Update 失败: %v", err)
+	}
+	if stopped != 1 || scheduler.Generation(sched.ID) != 1 {
+		t.Fatalf("Update 暂停应同步递增代次并停会话: stopped=%d gen=%d", stopped, scheduler.Generation(sched.ID))
+	}
+
+	// 2. 删除 Bot 后 Deactivate 应调用 ClearSessionStatus 避免状态泄漏
+	_ = st.DeleteBot(bot.ID)
+	scheduler.Deactivate(sched, true)
+	if clearedID != sched.ID {
+		t.Fatalf("Bot 已删除时 Deactivate 应回调 ClearSessionStatus，实际=%q", clearedID)
+	}
+}
+

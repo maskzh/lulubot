@@ -293,7 +293,8 @@ func NewFeishuAPIClient(cfg protocol.FeishuChannelConfig, opts ...FeishuAPIOptio
 		config:  cfg,
 		baseURL: FeishuBaseURL(cfg.Domain),
 		tempDir: filepath.Join(os.TempDir(), feishuTempSubdir),
-		client:  &http.Client{Timeout: feishuRequestTimeout},
+		// 不设置全局 Client.Timeout，由各请求按 context.WithTimeout 独立控制（如 UploadImage 60s 不被 30s 截断）。
+		client:  &http.Client{},
 		now:     time.Now,
 	}
 	for _, opt := range opts {

@@ -19,46 +19,81 @@ const (
 	eventStreamReconnectDelay = time.Second
 	// subagentTerminalPrefix 编码子代理终端名前缀。
 	subagentTerminalPrefix = "sub-"
-	// authBlockedGraceDuration auth 类阻塞先等 Agent 自行完成登录的宽限时长。
-	authBlockedGraceDuration = 15 * time.Second
+	// authBlockedGraceDuration auth 类阻塞先等 Agent 自行完成登录的宽限时长（与 Swift selfResolvingGrace=30s 一致）。
+	authBlockedGraceDuration = 30 * time.Second
+	// blockedRecheckPadding 宽限期复查定时器附加的微小缓冲，避免触发时仍差几毫秒未到窗尾。
+	blockedRecheckPadding = 100 * time.Millisecond
 )
 
 // blockedAlertTracker 追踪各终端是否已对当前阻塞态发过提醒，防止状态刷新重复打扰。
 type blockedAlertTracker struct {
-	alerted map[string]string
+	alerted map[string]struct{}
 }
 
 func newBlockedAlertTracker() *blockedAlertTracker {
-	return &blockedAlertTracker{alerted: make(map[string]string)}
+	return &blockedAlertTracker{alerted: make(map[string]struct{})}
 }
 
-func (t *blockedAlertTracker) shouldAlert(terminal string, status protocol.BotRuntimeStatus, autoConfirming bool) bool {
+func (t *blockedAlertTracker) shouldAlert(terminal string, status protocol.BotRuntimeStatus, autoConfirming bool, now time.Time) bool {
 	if status.State != protocol.BotStateBlocked {
 		delete(t.alerted, terminal)
 		return false
 	}
-	if autoConfirming {
+	if autoConfirming || blockedRecheckDelay(status, now) > 0 {
 		return false
 	}
-	key := "blocked"
-	if status.Blocked != nil {
-		key = status.Blocked.Kind
-		if status.Blocked.Message != nil {
-			key += ":" + strings.TrimSpace(*status.Blocked.Message)
-		}
-	}
-	if prev, ok := t.alerted[terminal]; ok && prev == key {
+	if _, already := t.alerted[terminal]; already {
 		return false
 	}
-	t.alerted[terminal] = key
+	t.alerted[terminal] = struct{}{}
 	return true
 }
 
-func blockedRecheckDelay(status protocol.BotRuntimeStatus) time.Duration {
-	if status.State == protocol.BotStateBlocked && status.Blocked != nil && status.Blocked.Kind == "auth" {
-		return authBlockedGraceDuration
+func blockedRecheckDelay(status protocol.BotRuntimeStatus, now time.Time) time.Duration {
+	if status.State != protocol.BotStateBlocked || status.Blocked == nil || status.Blocked.Kind != "auth" {
+		return 0
+	}
+	since := now
+	if status.StatusSince != nil {
+		since = status.StatusSince.Time
+	}
+	remaining := authBlockedGraceDuration - now.Sub(since)
+	if remaining > 0 {
+		return remaining
 	}
 	return 0
+}
+
+// scheduleBlockedRecheckLocked 按阻塞宽限期为指定终端去重安排一次性复查定时器。
+func (e *Engine) scheduleBlockedRecheckLocked(terminal string, status protocol.BotRuntimeStatus, now time.Time) {
+	delay := blockedRecheckDelay(status, now)
+	if delay <= 0 {
+		if existing, ok := e.blockedRecheckTimers[terminal]; ok {
+			existing.Stop()
+			delete(e.blockedRecheckTimers, terminal)
+		}
+		return
+	}
+	if _, exists := e.blockedRecheckTimers[terminal]; exists {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(delay+blockedRecheckPadding, func() {
+		matched := false
+		if !e.doSync(func() {
+			if e.blockedRecheckTimers[terminal] == timer {
+				delete(e.blockedRecheckTimers, terminal)
+				matched = true
+			}
+		}) {
+			return
+		}
+		if !matched || e.ctx.Err() != nil {
+			return
+		}
+		e.refreshBotStates(e.ctx, terminal)
+	})
+	e.blockedRecheckTimers[terminal] = timer
 }
 
 // startFollowingEvents 启动后台协程持续消费 `hc events --json`，并在启动时执行一次全量状态同步。
@@ -67,7 +102,7 @@ func (e *Engine) startFollowingEvents() {
 	go func() {
 		defer e.bgWG.Done()
 		e.runtime.EnsureServerCurrent(e.ctx, "")
-		e.refreshBotStates(e.ctx, "")
+		isFirstConnect := true
 
 		for {
 			if e.ctx.Err() != nil {
@@ -75,6 +110,9 @@ func (e *Engine) startFollowingEvents() {
 			}
 			evCh, err := e.runtime.FollowEvents(e.ctx)
 			if err == nil {
+				// 首次启动及每次断线重连后都执行一次全量状态同步，补回断连窗口内漏掉的终态迁移
+				e.refreshBotStates(e.ctx, "")
+				isFirstConnect = false
 				for ev := range evCh {
 					if ev.Type == "title" && ev.Terminal != "" {
 						e.applySessionTitleEvent(ev.Terminal, ev.Title)
@@ -86,6 +124,9 @@ func (e *Engine) startFollowingEvents() {
 						e.refreshBotStates(e.ctx, "")
 					}
 				}
+			} else if isFirstConnect {
+				e.refreshBotStates(e.ctx, "")
+				isFirstConnect = false
 			}
 			select {
 			case <-e.ctx.Done():
@@ -335,13 +376,9 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 				e.recordProcessStepLocked(botID)
 				e.settlePendingTasksLocked(botID, nil, st)
 
-				if delay := blockedRecheckDelay(st); delay > 0 {
-					term := r.bot.HerdrSessionName
-					time.AfterFunc(delay, func() {
-						e.refreshBotStates(e.ctx, term)
-					})
-				}
-				if e.blockedAlerts.shouldAlert(r.bot.HerdrSessionName, st, e.runtime.IsAutoConfirming(r.bot.HerdrSessionName)) && shouldNotifyTransition {
+				now := e.clock().UTC()
+				e.scheduleBlockedRecheckLocked(r.bot.HerdrSessionName, st, now)
+				if e.blockedAlerts.shouldAlert(r.bot.HerdrSessionName, st, e.runtime.IsAutoConfirming(r.bot.HerdrSessionName), now) && shouldNotifyTransition {
 					e.notifyLocked(r.bot, protocol.BotNotificationKind{
 						Kind:   protocol.NotifyKindBlocked,
 						Prompt: st.Blocked,

@@ -25,6 +25,7 @@ func newRealTSNetNode(cfg NodeConfig) (Node, error) {
 		AuthKey:       cfg.AuthKey,
 		AdvertiseTags: cfg.AdvertiseTags,
 		Logf:          func(string, ...any) {},
+		UserLogf:      func(string, ...any) {},
 	}
 	return &realTSNetNode{srv: srv}, nil
 }

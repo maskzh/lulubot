@@ -219,3 +219,37 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("server 离线时 statusline 必须静默退出 0, got %d", code)
 	}
 }
+
+func TestArtifactBaseURLAndStatusActivityAndHookTimeout(t *testing.T) {
+	// 1. 0.0.0.0 / :: 绑定地址归一化为 127.0.0.1
+	cases := map[string]string{
+		"0.0.0.0:7788":   "http://127.0.0.1:7788",
+		"[::]:7788":      "http://127.0.0.1:7788",
+		"127.0.0.1:8899": "http://127.0.0.1:8899",
+	}
+	for in, want := range cases {
+		if got := artifactBaseURLForListenAddr(in); got != want {
+			t.Fatalf("artifactBaseURLForListenAddr(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	// 2. status 活动文案格式化
+	file := "main.go"
+	if got := formatStatusActivity(protocol.BotActivity{Kind: "readingFile", Detail: &file}); got != "读取 main.go" {
+		t.Fatalf("formatStatusActivity 不符: %q", got)
+	}
+
+	// 3. stdin 卡死时 readAllWithTimeout 必须在超时后及时返回，绝不永久阻塞
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("创建管道失败: %v", err)
+	}
+	defer func() { _ = pw.Close(); _ = pr.Close() }()
+	start := time.Now()
+	if data, ok := readAllWithTimeout(pr, 40*time.Millisecond); ok || len(data) != 0 {
+		t.Fatalf("卡死 stdin 应超时返回 false: ok=%v len=%d", ok, len(data))
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("stdin 超时返回过慢: %v", elapsed)
+	}
+}

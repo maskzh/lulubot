@@ -685,3 +685,55 @@ func TestGroupSessionDerivationAndMemberManagement(t *testing.T) {
 		t.Fatalf("达到成员下限时不应允许继续移出: removed=%v err=%v", removedAgain, err)
 	}
 }
+
+func TestRemoveBotFromAllGroupsClonesSeenIDsAndAtomicUpdateTask(t *testing.T) {
+	f := newGroupFixture(t)
+	grp, err := f.svc.CreateGroup("开发群", []string{f.alice.ID, f.bob.ID, f.carol.ID})
+	if err != nil {
+		t.Fatalf("建群失败: %v", err)
+	}
+	grp.SeenIDs = map[string][]string{
+		f.alice.ID: {"m1"},
+		f.carol.ID: {"m1"},
+	}
+	if err := f.store.UpsertGroup(grp); err != nil {
+		t.Fatalf("写入 SeenIDs 失败: %v", err)
+	}
+	if err := f.svc.RemoveBotFromAllGroups(f.carol.ID); err != nil {
+		t.Fatalf("RemoveBotFromAllGroups 失败: %v", err)
+	}
+	loaded := f.store.LoadGroups()
+	if len(loaded) != 1 || len(loaded[0].MemberIDs) != 2 {
+		t.Fatalf("Carol 应被移出群聊: %+v", loaded)
+	}
+	if _, exists := loaded[0].SeenIDs[f.carol.ID]; exists {
+		t.Fatalf("Carol 的 SeenIDs 应已清除: %+v", loaded[0].SeenIDs)
+	}
+
+	// 验证 UpdateTask 原子条件校验：当任务已有 Reply 时拒绝追加 followUp
+	now := protocol.NowTimestamp()
+	gid := grp.ID
+	tk := protocol.DispatchTask{
+		ID:        "tk-atomic-1",
+		BotID:     f.alice.ID,
+		BotName:   f.alice.Name,
+		Prompt:    "p",
+		GroupID:   &gid,
+		CreatedAt: now,
+		Status:    protocol.TaskStatusRunning,
+		Reply:     &protocol.TaskReply{Text: "已回复", CreatedAt: now},
+	}
+	if err := f.store.UpsertTask(tk); err != nil {
+		t.Fatalf("写入任务失败: %v", err)
+	}
+	_, updated, err := f.store.UpdateTask(tk.ID, func(cur *protocol.DispatchTask) bool {
+		if cur.Status != protocol.TaskStatusRunning || cur.Reply != nil {
+			return false
+		}
+		cur.FollowUps = append(cur.FollowUps, protocol.TaskFollowUp{ID: "fu-x", Prompt: "x", CreatedAt: now})
+		return true
+	})
+	if err != nil || updated {
+		t.Fatalf("已有 Reply 的任务不应允许原子追加 followUp: updated=%v err=%v", updated, err)
+	}
+}

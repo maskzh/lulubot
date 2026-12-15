@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 
@@ -98,6 +99,11 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		})
 		e.syncCurrentIMChannels()
 		e.applyTailnetSetting()
+		e.bgWG.Add(1)
+		go func() {
+			defer e.bgWG.Done()
+			e.refreshBotStates(e.ctx, "")
+		}()
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodMarkRead:
@@ -389,7 +395,14 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if params.SessionKey != nil {
 			sk = *params.SessionKey
 		}
-		text, err := e.handleMCPCall(e.ctx, params.BotID, sk, params.Tool, params.Arguments)
+		callCtx, cancelCall := context.WithCancel(e.ctx)
+		if conn != nil {
+			connCtx := conn.Context()
+			stopWatch := context.AfterFunc(connCtx, cancelCall)
+			defer stopWatch()
+		}
+		defer cancelCall()
+		text, err := e.handleMCPCall(callCtx, params.BotID, sk, params.Tool, params.Arguments)
 		if err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}

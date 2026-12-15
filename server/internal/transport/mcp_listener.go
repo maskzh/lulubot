@@ -14,8 +14,8 @@ import (
 
 // 本机 Streamable HTTP MCP 监听默认常量。
 const (
-	// DefaultMCPPort 本机 Streamable HTTP MCP 服务的默认监听端口。
-	DefaultMCPPort = 17788
+	// DefaultMCPPort 本机 Streamable HTTP MCP 服务的默认监听端口（与 Swift 端约定 7789 一致）。
+	DefaultMCPPort = mcp.DefaultHTTPPort
 	// mcpShutdownTimeout 本机 MCP HTTP 服务优雅停机等待上限。
 	mcpShutdownTimeout = 2 * time.Second
 )
