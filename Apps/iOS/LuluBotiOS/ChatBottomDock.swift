@@ -50,7 +50,7 @@ struct ChatHeaderCapsuleView: View {
             BotSessionHeader(
                 bot: bot,
                 status: mirror.status(of: bot),
-                agentName: mirror.agent(for: bot)?.name,
+                agent: mirror.agent(for: bot),
                 enabledScheduleCount: mirror.enabledScheduleCount(for: bot),
                 scheduleAlertLevel: mirror.scheduleAlertLevel(for: bot),
                 scheduleAlertSummary: mirror.scheduleAlertSummary(for: bot)

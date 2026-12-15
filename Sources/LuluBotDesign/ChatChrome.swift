@@ -4,11 +4,67 @@ import SwiftUI
 
 // 对话页的外框组件：顶部 Bot 胶囊、用户气泡外观、输入框发送 / 停止按钮（Mac 与 iOS 共用）
 
-/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + 已启用定时任务计数
+/// Bot 定时任务状态胶囊：启用计数与告警色（顶部会话胶囊与 iOS 首页列表共用）
+public struct BotScheduleBadge: View {
+    let enabledCount: Int
+    let alertLevel: ScheduleAlertLevel?
+
+    /// 告警胶囊浅底不透明度
+    private static let alertBadgeFillOpacity: Double = 0.14
+
+    public init(enabledCount: Int, alertLevel: ScheduleAlertLevel? = nil) {
+        self.enabledCount = enabledCount
+        self.alertLevel = alertLevel
+    }
+
+    public var body: some View {
+        if enabledCount > 0 || alertLevel != nil {
+            HStack(spacing: DS.Spacing.xxs) {
+                if enabledCount > 0 {
+                    Image(systemName: "clock.fill")
+                        .font(.caption2.weight(.semibold))
+                } else {
+                    // 感叹号用错误红，和时钟区分开（时钟为红时退回品牌色）
+                    Image(systemName: "clock.badge.exclamationmark.fill")
+                        .font(.caption2.weight(.semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.red, alertLevel == .error ? BrandTheme.accent : foregroundColor)
+                }
+                if enabledCount > 0 {
+                    Text("\(enabledCount)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                }
+            }
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, DS.Spacing.xxs)
+            .background(backgroundStyle, in: Capsule())
+            .fixedSize()
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch alertLevel {
+        case .error: return .red
+        case .warning: return .orange
+        case nil: return BrandTheme.accent
+        }
+    }
+
+    private var backgroundStyle: AnyShapeStyle {
+        switch alertLevel {
+        case .error: return AnyShapeStyle(Color.red.opacity(Self.alertBadgeFillOpacity))
+        case .warning: return AnyShapeStyle(Color.orange.opacity(Self.alertBadgeFillOpacity))
+        case nil: return AnyShapeStyle(BrandTheme.subtleTintFill)
+        }
+    }
+}
+
+/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + Agent 品牌图标 + 已启用定时任务计数
 public struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
-    let agentName: String?
+    let agent: ExternalAgent?
     var enabledScheduleCount: Int = 0
     var scheduleAlertLevel: ScheduleAlertLevel? = nil
     var scheduleAlertSummary: String? = nil
@@ -16,77 +72,49 @@ public struct BotSessionHeader: View {
     public init(
         bot: Bot,
         status: BotRuntimeStatus,
-        agentName: String?,
+        agent: ExternalAgent? = nil,
         enabledScheduleCount: Int = 0,
         scheduleAlertLevel: ScheduleAlertLevel? = nil,
         scheduleAlertSummary: String? = nil
     ) {
         self.bot = bot
         self.status = status
-        self.agentName = agentName
+        self.agent = agent
         self.enabledScheduleCount = enabledScheduleCount
         self.scheduleAlertLevel = scheduleAlertLevel
         self.scheduleAlertSummary = scheduleAlertSummary
     }
 
     private static let avatarSize: CGFloat = DS.Avatar.md
-    /// 告警胶囊浅底不透明度
-    private static let alertBadgeFillOpacity: Double = 0.14
+    /// 名称右侧 Agent 品牌图标边长（略小于正文字高，视觉克制不抢名称焦点）
+    private static let agentIconSize: CGFloat = DS.FontSize.sm
 
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
-            Text(bot.name)
-                .font(.body.weight(.semibold))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth)
-                .fixedSize()
-            if enabledScheduleCount > 0 || scheduleAlertLevel != nil {
-                HStack(spacing: DS.Spacing.xxs) {
-                    if enabledScheduleCount > 0 {
-                        Image(systemName: "clock.fill")
-                            .font(.caption2.weight(.semibold))
-                    } else {
-                        // 感叹号用错误红，和时钟区分开（时钟为红时退回品牌色）
-                        Image(systemName: "clock.badge.exclamationmark.fill")
-                            .font(.caption2.weight(.semibold))
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.red, scheduleAlertLevel == .error ? BrandTheme.accent : scheduleBadgeForeground)
-                    }
-                    if enabledScheduleCount > 0 {
-                        Text("\(enabledScheduleCount)")
-                            .font(.caption2.weight(.semibold).monospacedDigit())
-                    }
+            HStack(spacing: DS.Spacing.sm) {
+                Text(bot.name)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth)
+                    .fixedSize()
+                if let agent {
+                    AgentBrandIcon(agent: agent, size: Self.agentIconSize)
+                        .accessibilityLabel(agent.name)
                 }
-                .foregroundStyle(scheduleBadgeForeground)
-                .padding(.horizontal, DS.Spacing.sm)
-                .padding(.vertical, DS.Spacing.xxs)
-                .background(scheduleBadgeBackground, in: Capsule())
+                BotScheduleBadge(
+                    enabledCount: enabledScheduleCount,
+                    alertLevel: scheduleAlertLevel
+                )
             }
         }
         .padding(.trailing, DS.Spacing.xs)
         .help(helpText)
     }
 
-    private var scheduleBadgeForeground: Color {
-        switch scheduleAlertLevel {
-        case .error: return .red
-        case .warning: return .orange
-        case nil: return BrandTheme.accent
-        }
-    }
-
-    private var scheduleBadgeBackground: AnyShapeStyle {
-        switch scheduleAlertLevel {
-        case .error: return AnyShapeStyle(Color.red.opacity(Self.alertBadgeFillOpacity))
-        case .warning: return AnyShapeStyle(Color.orange.opacity(Self.alertBadgeFillOpacity))
-        case nil: return AnyShapeStyle(BrandTheme.subtleTintFill)
-        }
-    }
-
     private var helpText: String {
-        var parts = [agentName, statusText].compactMap { $0 }
+        var parts = [agent?.name, statusText].compactMap { $0 }
         if enabledScheduleCount > 0 {
             parts.append(L("\(enabledScheduleCount) 个定时任务已启用", "\(enabledScheduleCount) scheduled tasks enabled"))
         }
