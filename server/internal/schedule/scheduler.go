@@ -54,8 +54,8 @@ type Hooks struct {
 // Option 调度器可选配置函数。
 type Option func(*Scheduler)
 
-// WithLocation 指定 Cron 计算使用的时区（默认 time.Local）。
-func WithLocation(loc *time.Location) Option {
+// withLocation 指定 Cron 计算使用的时区（默认 time.Local）。
+func withLocation(loc *time.Location) Option {
 	return func(s *Scheduler) {
 		if loc != nil {
 			s.loc = loc
@@ -93,7 +93,7 @@ type Scheduler struct {
 	storeMu     sync.Mutex
 	firing      map[string]struct{}
 	generations map[string]uint64
-	alerts      *ScheduleAlertTracker
+	alerts      *scheduleAlertTracker
 	wg          sync.WaitGroup
 }
 
@@ -107,7 +107,7 @@ func NewScheduler(st store.Store, hooks Hooks, opts ...Option) *Scheduler {
 		checkInterval: DefaultCheckInterval,
 		firing:        make(map[string]struct{}),
 		generations:   make(map[string]uint64),
-		alerts:        NewAlertTracker(),
+		alerts:        newAlertTracker(),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -117,21 +117,16 @@ func NewScheduler(st store.Store, hooks Hooks, opts ...Option) *Scheduler {
 	return s
 }
 
-// Alerts 返回内部失败提醒去重追踪器。
-func (s *Scheduler) Alerts() *ScheduleAlertTracker {
-	return s.alerts
-}
-
-// IsFiring 查询指定定时任务当前是否处于在途投递状态。
-func (s *Scheduler) IsFiring(scheduleID string) bool {
+// isFiring 查询指定定时任务当前是否处于在途投递状态。
+func (s *Scheduler) isFiring(scheduleID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.firing[scheduleID]
 	return ok
 }
 
-// Generation 返回指定定时任务当前的投递代次（暂停或删除时递增）。
-func (s *Scheduler) Generation(scheduleID string) uint64 {
+// generation 返回指定定时任务当前的投递代次（暂停或删除时递增）。
+func (s *Scheduler) generation(scheduleID string) uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.generations[scheduleID]
@@ -163,7 +158,7 @@ func (s *Scheduler) CheckDue(ctx context.Context) {
 	items := s.store.LoadSchedules()
 
 	for _, item := range items {
-		if !IsDue(item, now) || s.IsFiring(item.ID) {
+		if !isDue(item, now) || s.isFiring(item.ID) {
 			continue
 		}
 
@@ -183,10 +178,10 @@ func (s *Scheduler) CheckDue(ctx context.Context) {
 			if item.Kind.Type == protocol.ScheduleKindCron {
 				// 上一轮尚未结束：跳过本次重叠周期并顺延下次触发时间，不累加执行次数
 				_, _ = s.updateSchedule(item.ID, func(cur *protocol.BotSchedule) {
-					if !IsDue(*cur, now) {
+					if !isDue(*cur, now) {
 						return
 					}
-					SkipOverlappedTick(cur, now, s.loc)
+					skipOverlappedTick(cur, now, s.loc)
 				})
 				s.emitSchedulesChanged()
 			}
@@ -202,11 +197,11 @@ func (s *Scheduler) CheckDue(ctx context.Context) {
 		shouldDeliver := false
 		rotated := false
 		updated, found := s.updateSchedule(item.ID, func(cur *protocol.BotSchedule) {
-			if !IsDue(*cur, now) {
+			if !isDue(*cur, now) {
 				return
 			}
-			AdvanceOnFire(cur, now, s.loc)
-			rotated = BeginSessionRound(cur)
+			advanceOnFire(cur, now, s.loc)
+			rotated = beginSessionRound(cur)
 			shouldDeliver = true
 		})
 		s.emitSchedulesChanged()
@@ -238,8 +233,8 @@ func (s *Scheduler) RunNow(ctx context.Context, scheduleID string) error {
 	now := s.now()
 	rotated := false
 	updated, found := s.updateSchedule(current.ID, func(cur *protocol.BotSchedule) {
-		RecordManualRun(cur, now)
-		rotated = BeginSessionRound(cur)
+		recordManualRun(cur, now)
+		rotated = beginSessionRound(cur)
 	})
 	if !found {
 		s.releaseFiring(current.ID, gen)
@@ -283,7 +278,7 @@ func (s *Scheduler) ToggleEnabled(scheduleID string) (protocol.BotSchedule, erro
 	}
 	s.emitSchedulesChanged()
 	if !targetEnabled {
-		s.Deactivate(current, false)
+		s.deactivate(current, false)
 	}
 	return updated, nil
 }
@@ -317,7 +312,7 @@ func (s *Scheduler) Update(scheduleID string, mutate func(protocol.BotSchedule) 
 	}
 	s.emitSchedulesChanged()
 	if prev.Enabled && !updated.Enabled {
-		s.Deactivate(updated, false)
+		s.deactivate(updated, false)
 	}
 	return updated, nil
 }
@@ -332,13 +327,13 @@ func (s *Scheduler) Delete(scheduleID string) (bool, error) {
 	}
 	s.emitSchedulesChanged()
 	if existed {
-		s.Deactivate(current, true)
+		s.deactivate(current, true)
 	}
 	return deleted, nil
 }
 
-// Deactivate 暂停或删除定时任务后清理在途状态：移出 firing、递增投递代次并清理关联会话。
-func (s *Scheduler) Deactivate(sched protocol.BotSchedule, deleted bool) {
+// deactivate 暂停或删除定时任务后清理在途状态：移出 firing、递增投递代次并清理关联会话。
+func (s *Scheduler) deactivate(sched protocol.BotSchedule, deleted bool) {
 	s.mu.Lock()
 	delete(s.firing, sched.ID)
 	s.generations[sched.ID]++
@@ -373,12 +368,12 @@ func (s *Scheduler) ReconcileExternalDeactivations(previous, current []protocol.
 		updated, exists := currentByID[old.ID]
 		if !exists {
 			s.alerts.Remove(old.ID)
-			s.Deactivate(old, true)
+			s.deactivate(old, true)
 			continue
 		}
 		// fireCount 未递增却由启用变为暂停，说明是外部显式暂停而非到期自动停用
 		if old.Enabled && !updated.Enabled && old.FireCount == updated.FireCount {
-			s.Deactivate(updated, false)
+			s.deactivate(updated, false)
 		}
 	}
 }
@@ -415,8 +410,8 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 		targetSession = ScheduleSession(bot, sched, hasConv)
 	}
 
-	includePrompt := ShouldSendFullPrompt(sched, hasConv)
-	message := FormatTriggerMessage(sched, includePrompt)
+	includePrompt := shouldSendFullPrompt(sched, hasConv)
+	message := formatTriggerMessage(sched, includePrompt)
 	req := DeliveryRequest{
 		Schedule:        sched,
 		Bot:             bot,

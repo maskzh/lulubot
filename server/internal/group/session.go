@@ -2,8 +2,6 @@ package group
 
 import (
 	"crypto/md5"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,36 +15,36 @@ import (
 
 // 群聊核心约束与会话常量。
 const (
-	// MinMembers 群聊成员数量下限。
-	MinMembers = 2
-	// MaxMembers 群聊成员数量上限。
-	MaxMembers = 6
-	// MaxBotMessagesPerUserMessage 用户每次发言后，Bot 之间最多连续发言条数（防止无限循环接话）。
-	MaxBotMessagesPerUserMessage = 12
-	// MaxContextMessages 投递给成员时最多附带的未读消息条数（更早的消息折叠为 omitted）。
-	MaxContextMessages = 20
+	// minMembers 群聊成员数量下限。
+	minMembers = 2
+	// maxMembers 群聊成员数量上限。
+	maxMembers = 6
+	// maxBotMessagesPerUserMessage 用户每次发言后，Bot 之间最多连续发言条数（防止无限循环接话）。
+	maxBotMessagesPerUserMessage = 12
+	// maxContextMessages 投递给成员时最多附带的未读消息条数（更早的消息折叠为 omitted）。
+	maxContextMessages = 20
 	// GroupSessionMarker 群聊独立会话终端名中的标记段（<Bot 终端名>-g<群 ID 前缀>）。
 	GroupSessionMarker = "-g"
-	// GroupSessionIDLength 群聊终端名中截取的群 ID 前缀长度。
-	GroupSessionIDLength = 6
-	// EnvelopeTag 投递消息外层 XML 封包标签名。
-	EnvelopeTag = "lulubot"
-	// MessageTag 群聊单条发言的 XML 标签名。
-	MessageTag = "message"
+	// groupSessionIDLength 群聊终端名中截取的群 ID 前缀长度。
+	groupSessionIDLength = 6
+	// envelopeTag 投递消息外层 XML 封包标签名。
+	envelopeTag = "lulubot"
+	// messageTag 群聊单条发言的 XML 标签名。
+	messageTag = "message"
 	// KindFollowUp 对进行中任务补充消息的类型标识。
 	KindFollowUp = "followup"
 	// KindReminder 本轮结束未调用 reply 时的提醒类型标识。
 	KindReminder = "reminder"
-	// UserSenderName 群消息中用户发言的默认显示名。
-	UserSenderName = "用户"
-	// BotTokenKind 内联 @ Bot 胶囊的类型标识。
-	BotTokenKind = "bot"
-	// BotTokenSymbol 内联 @ Bot 胶囊的默认图标标识。
-	BotTokenSymbol = "person.crop.circle"
-	// MaxArchiveBytes 非临时图片附件归档到 inbox 目录的最大字节数（50 MiB）。
-	MaxArchiveBytes int64 = 50 * 1024 * 1024
-	// MaxInlineSelectionLength 划词选区直接展开进正文的最大字符数（超出在 <selection> 附全文）。
-	MaxInlineSelectionLength = 2000
+	// userSenderName 群消息中用户发言的默认显示名。
+	userSenderName = "用户"
+	// botTokenKind 内联 @ Bot 胶囊的类型标识。
+	botTokenKind = "bot"
+	// botTokenSymbol 内联 @ Bot 胶囊的默认图标标识。
+	botTokenSymbol = "person.crop.circle"
+	// maxArchiveBytes 非临时图片附件归档到 inbox 目录的最大字节数（50 MiB）。
+	maxArchiveBytes int64 = 50 * 1024 * 1024
+	// maxInlineSelectionLength 划词选区直接展开进正文的最大字符数（超出在 <selection> 附全文）。
+	maxInlineSelectionLength = 2000
 	// groupsSubdirName 群聊数据目录在根目录下的子目录名。
 	groupsSubdirName = "groups"
 	// inboxSubdirName 任务附件归档子目录名。
@@ -72,35 +70,35 @@ const (
 // 群聊领域错误。
 var (
 	// ErrInvalidMembers 群成员数量不合法或包含不存在的 Bot。
-	ErrInvalidMembers = fmt.Errorf("群聊需要 %d–%d 个已存在的 Bot", MinMembers, MaxMembers)
+	ErrInvalidMembers = fmt.Errorf("群聊需要 %d–%d 个已存在的 Bot", minMembers, maxMembers)
 	// ErrCollaborationDisabled 目标 Bot 未开启协作能力。
 	ErrCollaborationDisabled = errors.New("Bot 未开启协作能力，无法加入群聊")
 	// ErrGroupNotFound 群聊不存在。
 	ErrGroupNotFound = errors.New("群聊已不存在")
 )
 
-// CollaborationDisabledError 携带具体 Bot 名称的协作未开启错误。
-type CollaborationDisabledError struct {
+// collaborationDisabledError 携带具体 Bot 名称的协作未开启错误。
+type collaborationDisabledError struct {
 	BotName string
 }
 
 // Error 返回可读错误说明。
-func (e *CollaborationDisabledError) Error() string {
+func (e *collaborationDisabledError) Error() string {
 	return fmt.Sprintf("Bot「%s」未开启协作能力，无法加入群聊", e.BotName)
 }
 
 // Unwrap 支持使用 errors.Is(err, ErrCollaborationDisabled) 匹配。
-func (e *CollaborationDisabledError) Unwrap() error {
+func (e *collaborationDisabledError) Unwrap() error {
 	return ErrCollaborationDisabled
 }
 
-// IsCollaborationEnabled 判断 Bot 是否开启了协作工具组。
-func IsCollaborationEnabled(bot protocol.Bot) bool {
+// isCollaborationEnabled 判断 Bot 是否开启了协作工具组。
+func isCollaborationEnabled(bot protocol.Bot) bool {
 	return !slices.Contains(bot.DisabledToolGroups, protocol.ToolGroupCollaboration)
 }
 
-// IsGroupPost 判断任务是否为用户在群里的发言（botId == groupId）。
-func IsGroupPost(task protocol.DispatchTask) bool {
+// isGroupPost 判断任务是否为用户在群里的发言（botId == groupId）。
+func isGroupPost(task protocol.DispatchTask) bool {
 	return task.GroupID != nil && *task.GroupID != "" && task.BotID == *task.GroupID
 }
 
@@ -112,19 +110,19 @@ func IsGroupMemberTask(task protocol.DispatchTask) bool {
 // SessionName 生成 Bot 在指定群聊中的独立终端名：<Bot 终端名>-g<群 ID 前缀>。
 func SessionName(baseSessionName, groupID string) string {
 	prefix := groupID
-	if len(prefix) > GroupSessionIDLength {
-		prefix = prefix[:GroupSessionIDLength]
+	if len(prefix) > groupSessionIDLength {
+		prefix = prefix[:groupSessionIDLength]
 	}
 	return baseSessionName + GroupSessionMarker + prefix
 }
 
-// IsGroupSessionName 判断终端名是否属于指定 Bot 的群聊独立会话。
-func IsGroupSessionName(name, baseSessionName string) bool {
+// isGroupSessionName 判断终端名是否属于指定 Bot 的群聊独立会话。
+func isGroupSessionName(name, baseSessionName string) bool {
 	return strings.HasPrefix(name, baseSessionName+GroupSessionMarker)
 }
 
-// DerivedSessionID 基于 botId 与 scope 计算确定性的 RFC 4122 v3（MD5）小写 UUID。
-func DerivedSessionID(botID, scope string) string {
+// derivedSessionID 基于 botId 与 scope 计算确定性的 RFC 4122 v3（MD5）小写 UUID。
+func derivedSessionID(botID, scope string) string {
 	sum := md5.Sum([]byte(botID + "/" + scope))
 	// 标为 RFC 4122 第 3 版（基于名字的 MD5）UUID
 	sum[6] = (sum[6] & 0x0f) | 0x30
@@ -136,24 +134,24 @@ func DerivedSessionID(botID, scope string) string {
 func GroupSession(bot protocol.Bot, groupID string, hasConversation bool) protocol.Bot {
 	session := bot
 	session.HerdrSessionName = SessionName(bot.HerdrSessionName, groupID)
-	derived := DerivedSessionID(bot.ID, groupID)
+	derived := derivedSessionID(bot.ID, groupID)
 	session.SessionID = &derived
 	session.HasConversation = hasConversation
 	return session
 }
 
-// DataDir 返回指定群聊在根目录下的归档数据目录路径（<rootDir>/groups/<groupID>）。
-func DataDir(rootDir, groupID string) string {
+// dataDir 返回指定群聊在根目录下的归档数据目录路径（<rootDir>/groups/<groupID>）。
+func dataDir(rootDir, groupID string) string {
 	return filepath.Join(rootDir, groupsSubdirName, groupID)
 }
 
-// InboxDir 返回单条任务或补充消息的附件归档目录（<baseDir>/inbox/<id>）。
-func InboxDir(baseDir, id string) string {
+// inboxDir 返回单条任务或补充消息的附件归档目录（<baseDir>/inbox/<id>）。
+func inboxDir(baseDir, id string) string {
 	return filepath.Join(baseDir, inboxSubdirName, id)
 }
 
-// HasAttachments 判断附件结构是否包含任何实质内容。
-func HasAttachments(att *protocol.MessageAttachments) bool {
+// hasAttachments 判断附件结构是否包含任何实质内容。
+func hasAttachments(att *protocol.MessageAttachments) bool {
 	if att == nil {
 		return false
 	}
@@ -173,11 +171,11 @@ func ArchiveAttachments(
 	baseDir string,
 	segments []protocol.MessageSegment,
 ) (*protocol.MessageAttachments, []protocol.MessageSegment, error) {
-	if !HasAttachments(attachments) {
+	if !hasAttachments(attachments) {
 		return nil, cloneSegments(segments), nil
 	}
 
-	inbox := InboxDir(baseDir, id)
+	inbox := inboxDir(baseDir, id)
 	persisted := cloneAttachments(*attachments)
 	persistedPathsByKey := make(map[string]string)
 
@@ -243,7 +241,7 @@ func shouldArchiveItem(item protocol.AttachmentItem) bool {
 	if item.Kind != attachmentKindImage {
 		return false
 	}
-	return info.Size() > 0 && info.Size() <= MaxArchiveBytes
+	return info.Size() > 0 && info.Size() <= maxArchiveBytes
 }
 
 func copyFileReplace(srcPath, dstPath string) error {
@@ -337,19 +335,4 @@ func strPtrEqual(a, b *string) bool {
 		return false
 	}
 	return *a == *b
-}
-
-// newUUID 生成随机 UUID v4 小写字符串。
-func newUUID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%s-%s-%s-%s-%s",
-		hex.EncodeToString(b[0:4]),
-		hex.EncodeToString(b[4:6]),
-		hex.EncodeToString(b[6:8]),
-		hex.EncodeToString(b[8:10]),
-		hex.EncodeToString(b[10:16]),
-	)
 }

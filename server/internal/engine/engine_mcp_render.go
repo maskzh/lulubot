@@ -11,6 +11,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // memoryBackendAdapter 将 memory.Client 适配为 mcp.MemoryBackend。
@@ -92,7 +93,7 @@ func convertMemoryRecords(src []memory.Record) []mcp.MemoryRecord {
 
 // RenderCard 渲染或原地更新 A2UI 卡片：interactive 立即返回；blocking 阻塞等待 submitSurfaceAction / dismissSurface / 超时。
 func (b *engineMCPBackend) RenderCard(ctx context.Context, caller protocol.Bot, params mcp.RenderCardParams) (string, error) {
-	surfaceID := newUUID()
+	surfaceID := util.NewUUID()
 	if params.SurfaceID != nil && strings.TrimSpace(*params.SurfaceID) != "" {
 		surfaceID = strings.TrimSpace(*params.SurfaceID)
 	}

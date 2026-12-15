@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // ArtifactStore 相关文件名与限额常量。
@@ -217,7 +218,7 @@ func (a *ArtifactStore) Publish(params PublishParams) (protocol.ArtifactMeta, er
 	}
 	for rel, data := range payload {
 		filePath := filepath.Join(targetDir, filepath.FromSlash(rel))
-		if err := writeFileAtomic(filePath, data, filePerm); err != nil {
+		if err := util.WriteFileAtomic(filePath, data, filePerm); err != nil {
 			return protocol.ArtifactMeta{}, err
 		}
 	}

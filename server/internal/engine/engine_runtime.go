@@ -68,21 +68,18 @@ func blockedRecheckDelay(status protocol.BotRuntimeStatus, now time.Time) time.D
 func (e *Engine) scheduleBlockedRecheckLocked(terminal string, status protocol.BotRuntimeStatus, now time.Time) {
 	delay := blockedRecheckDelay(status, now)
 	if delay <= 0 {
-		if existing, ok := e.blockedRecheckTimers[terminal]; ok {
-			existing.Stop()
-			delete(e.blockedRecheckTimers, terminal)
-		}
+		e.turnState.cancelBlockedRecheck(terminal)
 		return
 	}
-	if _, exists := e.blockedRecheckTimers[terminal]; exists {
+	if _, exists := e.turnState.blockedRecheckTimers[terminal]; exists {
 		return
 	}
 	var timer *time.Timer
 	timer = time.AfterFunc(delay+blockedRecheckPadding, func() {
 		matched := false
 		if !e.doSync(func() {
-			if e.blockedRecheckTimers[terminal] == timer {
-				delete(e.blockedRecheckTimers, terminal)
+			if e.turnState.blockedRecheckTimers[terminal] == timer {
+				delete(e.turnState.blockedRecheckTimers, terminal)
 				matched = true
 			}
 		}) {
@@ -93,25 +90,23 @@ func (e *Engine) scheduleBlockedRecheckLocked(terminal string, status protocol.B
 		}
 		e.refreshBotStates(e.ctx, terminal)
 	})
-	e.blockedRecheckTimers[terminal] = timer
+	e.turnState.blockedRecheckTimers[terminal] = timer
 }
 
 // startFollowingEvents 启动后台协程持续消费 `hc events --json`，并在启动时执行一次全量状态同步。
 func (e *Engine) startFollowingEvents() {
-	e.bgWG.Add(1)
-	go func() {
-		defer e.bgWG.Done()
-		e.runtime.EnsureServerCurrent(e.ctx, "")
+	e.spawn(func(ctx context.Context) {
+		e.runtime.EnsureServerCurrent(ctx, "")
 		isFirstConnect := true
 
 		for {
-			if e.ctx.Err() != nil {
+			if ctx.Err() != nil {
 				return
 			}
-			evCh, err := e.runtime.FollowEvents(e.ctx)
+			evCh, err := e.runtime.FollowEvents(ctx)
 			if err == nil {
 				// 首次启动及每次断线重连后都执行一次全量状态同步，补回断连窗口内漏掉的终态迁移
-				e.refreshBotStates(e.ctx, "")
+				e.refreshBotStates(ctx, "")
 				isFirstConnect = false
 				for ev := range evCh {
 					if ev.Type == "title" && ev.Terminal != "" {
@@ -119,22 +114,22 @@ func (e *Engine) startFollowingEvents() {
 						continue
 					}
 					if ev.Terminal != "" {
-						e.refreshBotStates(e.ctx, ev.Terminal)
+						e.refreshBotStates(ctx, ev.Terminal)
 					} else {
-						e.refreshBotStates(e.ctx, "")
+						e.refreshBotStates(ctx, "")
 					}
 				}
 			} else if isFirstConnect {
-				e.refreshBotStates(e.ctx, "")
+				e.refreshBotStates(ctx, "")
 				isFirstConnect = false
 			}
 			select {
-			case <-e.ctx.Done():
+			case <-ctx.Done():
 				return
 			case <-time.After(eventStreamReconnectDelay):
 			}
 		}
-	}()
+	})
 }
 
 func (e *Engine) applySessionTitleEvent(terminal, title string) {
@@ -360,12 +355,12 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 					st.ActiveScheduleID = &s
 				}
 
-				if suppressedTurn, ok := e.finishedTaskWorkingTurns[botID]; ok {
+				if suppressedTurn, ok := e.turnState.finishedWorkingTurns[botID]; ok {
 					if !hasPendingSingle && e.activeMainScheduleIDs[botID] == "" &&
 						st.State == protocol.BotStateWorking && st.Turn != nil && *st.Turn == suppressedTurn {
 						st.State = protocol.BotStateIdle
 					} else {
-						delete(e.finishedTaskWorkingTurns, botID)
+						delete(e.turnState.finishedWorkingTurns, botID)
 					}
 				}
 
@@ -445,7 +440,10 @@ func (e *Engine) answerBlocked(bot protocol.Bot, text string) {
 		e.markConversationReadToLatestLocked(bot.ID)
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: bot.ID})
 	})
-	go e.refreshBotStates(e.ctx, bot.HerdrSessionName)
+	termName := bot.HerdrSessionName
+	e.spawn(func(ctx context.Context) {
+		e.refreshBotStates(ctx, termName)
+	})
 }
 
 func (e *Engine) respondToPermission(bot protocol.Bot, allow bool) {
@@ -460,5 +458,8 @@ func (e *Engine) respondToPermission(bot protocol.Bot, allow bool) {
 		e.markConversationReadToLatestLocked(bot.ID)
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: bot.ID})
 	})
-	go e.refreshBotStates(e.ctx, bot.HerdrSessionName)
+	termName := bot.HerdrSessionName
+	e.spawn(func(ctx context.Context) {
+		e.refreshBotStates(ctx, termName)
+	})
 }

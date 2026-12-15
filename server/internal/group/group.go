@@ -13,25 +13,26 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// Message 从群任务记录推导出的一条群聊消息（用户发言的 SenderBotID 为 nil，成员发言为其 Bot ID）。
-type Message struct {
+// groupMessage 从群任务记录推导出的一条群聊消息（用户发言的 SenderBotID 为 nil，成员发言为其 Bot ID）。
+type groupMessage struct {
 	ID          string
 	SenderBotID *string
 	Text        string
 	CreatedAt   time.Time
 }
 
-// MessagesFromTasks 从全量任务列表中提取指定群的消息并按 (CreatedAt, ID) 升序排列。
-func MessagesFromTasks(tasks []protocol.DispatchTask, groupID string) []Message {
-	messages := make([]Message, 0)
+// messagesFromTasks 从全量任务列表中提取指定群的消息并按 (CreatedAt, ID) 升序排列。
+func messagesFromTasks(tasks []protocol.DispatchTask, groupID string) []groupMessage {
+	messages := make([]groupMessage, 0)
 	for _, task := range tasks {
 		if task.GroupID == nil || *task.GroupID != groupID {
 			continue
 		}
-		if IsGroupPost(task) {
-			messages = append(messages, Message{
+		if isGroupPost(task) {
+			messages = append(messages, groupMessage{
 				ID:          task.ID,
 				SenderBotID: nil,
 				Text:        task.UserFacingPrompt(),
@@ -43,7 +44,7 @@ func MessagesFromTasks(tasks []protocol.DispatchTask, groupID string) []Message 
 			continue
 		}
 		senderID := task.BotID
-		messages = append(messages, Message{
+		messages = append(messages, groupMessage{
 			ID:          task.ID,
 			SenderBotID: &senderID,
 			Text:        task.Reply.Text,
@@ -79,26 +80,26 @@ type Delivery struct {
 	GroupName string
 }
 
-// RouteResult 单条群消息的纯路由计算结果。
-type RouteResult struct {
+// routeResult 单条群消息的纯路由计算结果。
+type routeResult struct {
 	// Recipients 应接收该消息的群成员列表（含新拉入群的 Bot，已过滤自发消息与未开启协作的 Bot）。
 	Recipients []protocol.Bot
 	// InvitedBotIDs 消息中 @ 到且满足协作条件与成员上限的群外 Bot ID 列表（按 bots 顺序）。
 	InvitedBotIDs []string
 }
 
-// MentionsBot 判断消息文本是否包含对指定 Bot 的 @ 提及。
-func MentionsBot(text string, bot protocol.Bot) bool {
+// mentionsBot 判断消息文本是否包含对指定 Bot 的 @ 提及。
+func mentionsBot(text string, bot protocol.Bot) bool {
 	return bot.Name != "" && strings.Contains(text, "@"+bot.Name)
 }
 
-// Triggers 判断一条群消息是否应触发指定成员回应：
+// triggers 判断一条群消息是否应触发指定成员回应：
 // 1. 接收方或发送方 Bot 未开启协作时均不触发；
 // 2. 过滤自发消息不回环；
 // 3. 显式 @ 了该成员时触发；
 // 4. 未显式 @ 任何 Bot 的用户发言触发全体开启协作的成员。
-func Triggers(msg Message, bot protocol.Bot, bots []protocol.Bot) bool {
-	if !IsCollaborationEnabled(bot) {
+func triggers(msg groupMessage, bot protocol.Bot, bots []protocol.Bot) bool {
+	if !isCollaborationEnabled(bot) {
 		return false
 	}
 	if msg.SenderBotID != nil {
@@ -106,32 +107,32 @@ func Triggers(msg Message, bot protocol.Bot, bots []protocol.Bot) bool {
 			return false
 		}
 		for _, candidate := range bots {
-			if candidate.ID == *msg.SenderBotID && !IsCollaborationEnabled(candidate) {
+			if candidate.ID == *msg.SenderBotID && !isCollaborationEnabled(candidate) {
 				return false
 			}
 		}
 	}
-	if MentionsBot(msg.Text, bot) {
+	if mentionsBot(msg.Text, bot) {
 		return true
 	}
 	if msg.SenderBotID != nil {
 		return false
 	}
 	for _, candidate := range bots {
-		if MentionsBot(msg.Text, candidate) {
+		if mentionsBot(msg.Text, candidate) {
 			return false
 		}
 	}
 	return true
 }
 
-// FindMentionedOutsideBots 提取消息中被 @ 且已开启协作的群外 Bot ID 列表（不超过群成员上限）。
-func FindMentionedOutsideBots(text string, group protocol.BotGroup, bots []protocol.Bot) []string {
+// findMentionedOutsideBots 提取消息中被 @ 且已开启协作的群外 Bot ID 列表（不超过群成员上限）。
+func findMentionedOutsideBots(text string, group protocol.BotGroup, bots []protocol.Bot) []string {
 	existing := make(map[string]struct{}, len(group.MemberIDs))
 	for _, id := range group.MemberIDs {
 		existing[id] = struct{}{}
 	}
-	remaining := MaxMembers - len(group.MemberIDs)
+	remaining := maxMembers - len(group.MemberIDs)
 	if remaining <= 0 {
 		return nil
 	}
@@ -140,7 +141,7 @@ func FindMentionedOutsideBots(text string, group protocol.BotGroup, bots []proto
 		if len(invited) >= remaining {
 			break
 		}
-		if !IsCollaborationEnabled(bot) || !MentionsBot(text, bot) {
+		if !isCollaborationEnabled(bot) || !mentionsBot(text, bot) {
 			continue
 		}
 		if _, inGroup := existing[bot.ID]; inGroup {
@@ -152,8 +153,8 @@ func FindMentionedOutsideBots(text string, group protocol.BotGroup, bots []proto
 	return invited
 }
 
-// RouteMessage 计算单条群消息的路由目标及需要自动拉入群的群外 Bot 列表。
-func RouteMessage(msg Message, group protocol.BotGroup, bots []protocol.Bot) RouteResult {
+// routeMessage 计算单条群消息的路由目标及需要自动拉入群的群外 Bot 列表。
+func routeMessage(msg groupMessage, group protocol.BotGroup, bots []protocol.Bot) routeResult {
 	botByID := make(map[string]protocol.Bot, len(bots))
 	for _, b := range bots {
 		botByID[b.ID] = b
@@ -162,12 +163,12 @@ func RouteMessage(msg Message, group protocol.BotGroup, bots []protocol.Bot) Rou
 	var invited []string
 	canInvite := true
 	if msg.SenderBotID != nil {
-		if sender, ok := botByID[*msg.SenderBotID]; ok && !IsCollaborationEnabled(sender) {
+		if sender, ok := botByID[*msg.SenderBotID]; ok && !isCollaborationEnabled(sender) {
 			canInvite = false
 		}
 	}
 	if canInvite {
-		invited = FindMentionedOutsideBots(msg.Text, group, bots)
+		invited = findMentionedOutsideBots(msg.Text, group, bots)
 	}
 
 	effectiveMembers := make([]string, 0, len(group.MemberIDs)+len(invited))
@@ -180,18 +181,18 @@ func RouteMessage(msg Message, group protocol.BotGroup, bots []protocol.Bot) Rou
 		if !ok {
 			continue
 		}
-		if Triggers(msg, bot, bots) {
+		if triggers(msg, bot, bots) {
 			recipients = append(recipients, bot)
 		}
 	}
-	return RouteResult{
+	return routeResult{
 		Recipients:    recipients,
 		InvitedBotIDs: invited,
 	}
 }
 
-// DefaultName 生成未命名群聊的默认名称（成员名用顿号拼接）。
-func DefaultName(memberIDs []string, bots []protocol.Bot) string {
+// defaultName 生成未命名群聊的默认名称（成员名用顿号拼接）。
+func defaultName(memberIDs []string, bots []protocol.Bot) string {
 	botByID := make(map[string]protocol.Bot, len(bots))
 	for _, b := range bots {
 		botByID[b.ID] = b
@@ -205,12 +206,12 @@ func DefaultName(memberIDs []string, bots []protocol.Bot) string {
 	return strings.Join(names, "、")
 }
 
-// TokenizeMentions 将消息文本片段中手打的 @Bot名 转为与 @ 菜单一致的内联 Bot 胶囊：
+// tokenizeMentions 将消息文本片段中手打的 @Bot名 转为与 @ 菜单一致的内联 Bot 胶囊：
 // 仅匹配已开启协作的 Bot，名字长的优先匹配，@ 前紧邻字母或数字（如邮箱）时不转换。
-func TokenizeMentions(segments []protocol.MessageSegment, bots []protocol.Bot) []protocol.MessageSegment {
+func tokenizeMentions(segments []protocol.MessageSegment, bots []protocol.Bot) []protocol.MessageSegment {
 	eligible := make([]protocol.Bot, 0, len(bots))
 	for _, bot := range bots {
-		if IsCollaborationEnabled(bot) && bot.Name != "" {
+		if isCollaborationEnabled(bot) && bot.Name != "" {
 			eligible = append(eligible, bot)
 		}
 	}
@@ -259,10 +260,10 @@ func TokenizeMentions(segments []protocol.MessageSegment, bots []protocol.Bot) [
 					}
 					refName := bot.Name
 					tok := protocol.InlineToken{
-						ID:            newUUID(),
-						Kind:          BotTokenKind,
+						ID:            util.NewUUID(),
+						Kind:          botTokenKind,
 						Title:         bot.Name,
-						Symbol:        BotTokenSymbol,
+						Symbol:        botTokenSymbol,
 						Detail:        bot.Summary,
 						ReferenceName: &refName,
 					}
@@ -318,7 +319,7 @@ func (s *Service) CreateGroup(name string, memberIDs []string) (protocol.BotGrou
 		seen[id] = struct{}{}
 		members = append(members, id)
 	}
-	if len(members) < MinMembers || len(members) > MaxMembers {
+	if len(members) < minMembers || len(members) > maxMembers {
 		return protocol.BotGroup{}, ErrInvalidMembers
 	}
 	for _, id := range members {
@@ -326,17 +327,17 @@ func (s *Service) CreateGroup(name string, memberIDs []string) (protocol.BotGrou
 		if !ok {
 			return protocol.BotGroup{}, ErrInvalidMembers
 		}
-		if !IsCollaborationEnabled(bot) {
-			return protocol.BotGroup{}, &CollaborationDisabledError{BotName: bot.Name}
+		if !isCollaborationEnabled(bot) {
+			return protocol.BotGroup{}, &collaborationDisabledError{BotName: bot.Name}
 		}
 	}
 
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
-		trimmed = DefaultName(members, bots)
+		trimmed = defaultName(members, bots)
 	}
 	grp := protocol.BotGroup{
-		ID:        newUUID(),
+		ID:        util.NewUUID(),
 		Name:      trimmed,
 		MemberIDs: members,
 		CreatedAt: protocol.NowTimestamp(),
@@ -373,7 +374,7 @@ func (s *Service) RemoveMember(groupID, botID string) (protocol.BotGroup, bool, 
 	if !ok {
 		return protocol.BotGroup{}, false, ErrGroupNotFound
 	}
-	if len(grp.MemberIDs) <= MinMembers {
+	if len(grp.MemberIDs) <= minMembers {
 		return grp, false, nil
 	}
 	kept := make([]string, 0, len(grp.MemberIDs))
@@ -411,8 +412,8 @@ func (s *Service) PostUserMessage(
 		return protocol.DispatchTask{}, nil, ErrGroupNotFound
 	}
 
-	taskID := newUUID()
-	archived, persistedSegments, err := ArchiveAttachments(attachments, taskID, DataDir(s.store.RootDir(), grp.ID), segments)
+	taskID := util.NewUUID()
+	archived, persistedSegments, err := ArchiveAttachments(attachments, taskID, dataDir(s.store.RootDir(), grp.ID), segments)
 	if err != nil {
 		return protocol.DispatchTask{}, nil, err
 	}
@@ -463,7 +464,7 @@ func (s *Service) RecordCompletion(task protocol.DispatchTask) ([]string, error)
 			break
 		}
 	}
-	if sender == nil || !IsCollaborationEnabled(*sender) {
+	if sender == nil || !isCollaborationEnabled(*sender) {
 		return nil, nil
 	}
 	return s.inviteMentionedBotsLocked(task.Reply.Text, *task.GroupID)
@@ -513,7 +514,7 @@ func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 		return nil, nil
 	}
 	tasks := s.store.LoadTasks()
-	messages := MessagesFromTasks(tasks, groupID)
+	messages := messagesFromTasks(tasks, groupID)
 	if len(messages) == 0 {
 		return nil, nil
 	}
@@ -527,7 +528,7 @@ func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 		}
 	}
 	botStreak := len(messages) - 1 - lastUserIdx
-	if botStreak >= MaxBotMessagesPerUserMessage {
+	if botStreak >= maxBotMessagesPerUserMessage {
 		return nil, nil
 	}
 
@@ -537,7 +538,7 @@ func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 		if tk.GroupID == nil || *tk.GroupID != groupID {
 			continue
 		}
-		if IsGroupPost(tk) {
+		if isGroupPost(tk) {
 			postByID[tk.ID] = tk
 		}
 		if IsGroupMemberTask(tk) && protocol.IsPendingTaskStatus(tk.Status) {
@@ -565,7 +566,7 @@ func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 
 	for _, memberID := range grp.MemberIDs {
 		bot, exists := botByID[memberID]
-		if !exists || !IsCollaborationEnabled(bot) {
+		if !exists || !isCollaborationEnabled(bot) {
 			continue
 		}
 		running, hasPending := pendingByBot[memberID]
@@ -578,7 +579,7 @@ func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 		for _, id := range grp.SeenIDs[memberID] {
 			seenSet[id] = struct{}{}
 		}
-		unseen := make([]Message, 0)
+		unseen := make([]groupMessage, 0)
 		for _, m := range messages {
 			if m.SenderBotID != nil && *m.SenderBotID == memberID {
 				continue
@@ -590,7 +591,7 @@ func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 		// 没被触发时不记已看过：这些消息留到下次触发时作为上下文一起投递
 		triggered := false
 		for _, m := range unseen {
-			if Triggers(m, bot, bots) {
+			if triggers(m, bot, bots) {
 				triggered = true
 				break
 			}
@@ -602,15 +603,15 @@ func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 		// 取未看过消息中最近一条带附件的用户发言附件一并转给成员
 		var latestAttachments *protocol.MessageAttachments
 		for i := len(unseen) - 1; i >= 0; i-- {
-			if post, isPost := postByID[unseen[i].ID]; isPost && HasAttachments(post.Attachments) {
+			if post, isPost := postByID[unseen[i].ID]; isPost && hasAttachments(post.Attachments) {
 				latestAttachments = post.Attachments
 				break
 			}
 		}
 
-		prompt := BuildPrompt(grp, bot, unseen, bots, hasPending)
+		prompt := buildPrompt(grp, bot, unseen, bots, hasPending)
 		if hasPending {
-			followUpID := newUUID()
+			followUpID := util.NewUUID()
 			archived, _, err := ArchiveAttachments(latestAttachments, followUpID, bot.WorkspacePath, nil)
 			if err != nil {
 				return nil, err
@@ -646,7 +647,7 @@ func (s *Service) PrepareDeliveries(groupID string) ([]Delivery, error) {
 				GroupName: grp.Name,
 			})
 		} else {
-			taskID := newUUID()
+			taskID := util.NewUUID()
 			archived, _, err := ArchiveAttachments(latestAttachments, taskID, bot.WorkspacePath, nil)
 			if err != nil {
 				return nil, err
@@ -709,7 +710,7 @@ func (s *Service) inviteMentionedBotsLocked(text, groupID string) ([]string, err
 	if !ok {
 		return nil, nil
 	}
-	invited := FindMentionedOutsideBots(text, grp, s.store.LoadBots())
+	invited := findMentionedOutsideBots(text, grp, s.store.LoadBots())
 	if len(invited) == 0 {
 		return nil, nil
 	}

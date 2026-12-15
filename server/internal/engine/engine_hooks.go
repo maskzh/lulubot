@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 钩子活动与过程步骤常量。
@@ -21,8 +22,6 @@ const (
 	activityDetailMaxRunes = 500
 	// activityFilePerm 活动 JSON 文件默认写入权限。
 	activityFilePerm os.FileMode = 0o644
-	// activityDirPerm 活动目录默认创建权限。
-	activityDirPerm os.FileMode = 0o755
 )
 
 // handleHook 解析 Agent 生命周期钩子载荷，记录会话 ID、更新模型名、推进活动并追加任务过程步骤。
@@ -172,32 +171,11 @@ func (e *Engine) activityFilePath(botID string) string {
 
 func (e *Engine) writeActivityFile(act protocol.BotActivity) {
 	path := e.activityFilePath(act.BotID)
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, activityDirPerm); err != nil {
-		return
-	}
 	data, err := protocol.MarshalDisk(act, false)
 	if err != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(dir, ".activity-*.tmp")
-	if err != nil {
-		return
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return
-	}
-	_ = os.Chmod(tmpPath, activityFilePerm)
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-	}
+	_ = util.WriteFileAtomic(path, data, activityFilePerm)
 }
 
 func (e *Engine) clearActivityFile(botID string) {

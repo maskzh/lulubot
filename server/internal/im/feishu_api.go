@@ -3,8 +3,6 @@ package im
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 飞书 OpenAPI 客户端与 Markdown 卡片格式化常量。
@@ -537,7 +536,7 @@ func (c *FeishuAPIClient) UploadImage(ctx context.Context, filePath string) (str
 	if err != nil {
 		return "", err
 	}
-	boundary := "LuluBotBoundary-" + randomHex(12)
+	boundary := "LuluBotBoundary-" + util.RandomHex(12)
 	safeName := sanitizedMultipartFileName(filepath.Base(cleaned))
 	body := buildImageUploadMultipartBody(boundary, feishuUploadImageTypeMessage, safeName, mimeType, fileData)
 
@@ -582,7 +581,7 @@ func (c *FeishuAPIClient) DownloadImage(ctx context.Context, messageID, imageKey
 	if err := os.MkdirAll(c.tempDir, 0o755); err != nil {
 		return "", err
 	}
-	filePath := filepath.Join(c.tempDir, randomHex(16)+"."+ext)
+	filePath := filepath.Join(c.tempDir, util.RandomHex(16)+"."+ext)
 	if err := os.WriteFile(filePath, data, 0o600); err != nil {
 		return "", err
 	}
@@ -605,7 +604,7 @@ func (c *FeishuAPIClient) DownloadFile(ctx context.Context, messageID, fileKey, 
 		return "", &APIError{Code: resp.StatusCode, Message: "failed to download file"}
 	}
 	safeName := sanitizedFileName(fileName, fileKey)
-	dir := filepath.Join(c.tempDir, randomHex(16))
+	dir := filepath.Join(c.tempDir, util.RandomHex(16))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -880,10 +879,4 @@ func sanitizedFileName(raw, fallback string) string {
 		return fallback
 	}
 	return base
-}
-
-func randomHex(nBytes int) string {
-	buf := make([]byte, nBytes)
-	_, _ = rand.Read(buf)
-	return hex.EncodeToString(buf)
 }

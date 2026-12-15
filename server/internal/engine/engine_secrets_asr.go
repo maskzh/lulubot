@@ -13,9 +13,7 @@ func (e *Engine) refreshInitialSecretStatus() {
 	if e.secrets == nil {
 		return
 	}
-	e.bgWG.Add(1)
-	go func() {
-		defer e.bgWG.Done()
+	e.spawn(func(_ context.Context) {
 		e.secretMu.Lock()
 		_, cached := e.secretStatuses[secrets.DeepSeekAPIKey]
 		e.secretMu.Unlock()
@@ -32,7 +30,7 @@ func (e *Engine) refreshInitialSecretStatus() {
 		e.secretMu.Unlock()
 
 		e.updateSpeechRecognitionAvailable(status.IsConfigured)
-	}()
+	})
 }
 
 // secretStatus 查询指定密钥的配置状态（优先命中缓存，不持锁执行外部钥匙串命令，绝不返回明文）。

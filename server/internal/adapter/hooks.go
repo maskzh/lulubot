@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/memory"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 钩子脚本路径与运行参数常量。
@@ -227,7 +228,7 @@ export default function (pi: any) {
 	if existing, err := os.ReadFile(target); err == nil && string(existing) == source {
 		return nil
 	}
-	return writeFileAtomic(target, []byte(source), 0o644)
+	return util.WriteFileAtomic(target, []byte(source), 0o644)
 }
 
 // AgyHooksConfig 生成 agy 工作区插件 hooks.json 的初始结构。
@@ -341,7 +342,7 @@ func MergeClaudeStatusLine(settings map[string]any, command string) {
 func writeScriptIfChanged(path, script string) error {
 	existing, err := os.ReadFile(path)
 	if err != nil || string(existing) != script {
-		if err := writeFileAtomic(path, []byte(script), scriptFilePerm); err != nil {
+		if err := util.WriteFileAtomic(path, []byte(script), scriptFilePerm); err != nil {
 			return err
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 工作区准备与 Agent 接入常量。
@@ -750,7 +751,7 @@ func writeJSONPretty(path string, v any) error {
 		return err
 	}
 	data = append(data, '\n')
-	return writeFileAtomic(path, data, 0o644)
+	return util.WriteFileAtomic(path, data, 0o644)
 }
 
 func mustCompactJSON(v any) string {
@@ -759,40 +760,6 @@ func mustCompactJSON(v any) string {
 		return "{}"
 	}
 	return string(data)
-}
-
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
 }
 
 func toSet(items []string) map[string]struct{} {

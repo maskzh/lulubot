@@ -62,7 +62,7 @@ func newScheduleFixture(t *testing.T) (*store.FileStore, protocol.Bot) {
 }
 
 func TestCronParsingAndMatching(t *testing.T) {
-	expr, err := ParseCron("*/15 9-17/2 1,15 * 1-5")
+	expr, err := parseCron("*/15 9-17/2 1,15 * 1-5")
 	if err != nil {
 		t.Fatalf("解析合法 Cron 失败: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestCronParsingAndMatching(t *testing.T) {
 	}
 
 	// 单值带步长（如 10/20 -> 10, 30, 50）
-	singleStep, err := ParseCron("10/20 * * * *")
+	singleStep, err := parseCron("10/20 * * * *")
 	if err != nil {
 		t.Fatalf("解析单值步长失败: %v", err)
 	}
@@ -92,11 +92,11 @@ func TestCronParsingAndMatching(t *testing.T) {
 	}
 
 	// 周日 0 与 7 等价
-	sun0, err := ParseCron("0 8 * * 0")
+	sun0, err := parseCron("0 8 * * 0")
 	if err != nil {
 		t.Fatalf("解析周日 0 失败: %v", err)
 	}
-	sun7, err := ParseCron("0 8 * * 7")
+	sun7, err := parseCron("0 8 * * 7")
 	if err != nil {
 		t.Fatalf("解析周日 7 失败: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestCronCrossDayMonthLeapYearAndTimezone(t *testing.T) {
 	shanghai := loadLocation(t, "Asia/Shanghai")
 
 	// 跨天：23:55 之后每天 00:10 -> 次日 00:10
-	daily, _ := ParseCron("10 0 * * *")
+	daily, _ := parseCron("10 0 * * *")
 	lateNight := time.Date(2026, 12, 4, 23, 55, 0, 0, shanghai)
 	got, ok := daily.NextFireTime(lateNight, shanghai)
 	want := time.Date(2026, 12, 5, 0, 10, 0, 0, shanghai)
@@ -128,7 +128,7 @@ func TestCronCrossDayMonthLeapYearAndTimezone(t *testing.T) {
 	}
 
 	// 跨月：31 号在 4 月不存在，应跳到 5 月 31 日
-	day31, _ := ParseCron("0 9 31 * *")
+	day31, _ := parseCron("0 9 31 * *")
 	apr1 := time.Date(2026, 4, 1, 0, 0, 0, 0, shanghai)
 	got, ok = day31.NextFireTime(apr1, shanghai)
 	want = time.Date(2026, 5, 31, 9, 0, 0, 0, shanghai)
@@ -137,7 +137,7 @@ func TestCronCrossDayMonthLeapYearAndTimezone(t *testing.T) {
 	}
 
 	// 闰年 2 月 29 日：2026 非闰年，应跳到 2028-02-29 09:30
-	leap, _ := ParseCron("30 9 29 2 *")
+	leap, _ := parseCron("30 9 29 2 *")
 	in2026 := time.Date(2026, 3, 1, 0, 0, 0, 0, shanghai)
 	got, ok = leap.NextFireTime(in2026, shanghai)
 	want = time.Date(2028, 2, 29, 9, 30, 0, 0, shanghai)
@@ -146,13 +146,13 @@ func TestCronCrossDayMonthLeapYearAndTimezone(t *testing.T) {
 	}
 
 	// 永不成立的日期（2 月 31 日）：超过搜索上限返回 false
-	impossible, _ := ParseCron("0 9 31 2 *")
+	impossible, _ := parseCron("0 9 31 2 *")
 	if _, ok := impossible.NextFireTime(in2026, shanghai); ok {
 		t.Fatalf("2 月 31 日应返回无下次触发时间")
 	}
 
 	// Vixie Cron 语义：日与周均非通配时取并集（每月 15 日 或 每周一）
-	unionExpr, _ := ParseCron("0 9 15 * 1")
+	unionExpr, _ := parseCron("0 9 15 * 1")
 	// 2026-12-06 是周日，12-07 是周一（满足 dow），早于 12-15
 	sun := time.Date(2026, 12, 6, 10, 0, 0, 0, shanghai)
 	got, ok = unionExpr.NextFireTime(sun, shanghai)
@@ -162,7 +162,7 @@ func TestCronCrossDayMonthLeapYearAndTimezone(t *testing.T) {
 	}
 
 	// 时区差异：同一绝对时刻在 UTC 与 Asia/Shanghai 下各自按目标时区 09:00 触发
-	nineAM, _ := ParseCron("0 9 * * *")
+	nineAM, _ := parseCron("0 9 * * *")
 	utcInstant := time.Date(2026, 12, 4, 2, 0, 0, 0, time.UTC) // 上海时间 10:00
 	gotUTC, okUTC := nineAM.NextFireTime(utcInstant, time.UTC)
 	gotCN, okCN := nineAM.NextFireTime(utcInstant, shanghai)
@@ -193,11 +193,11 @@ func TestCronInvalidExpressions(t *testing.T) {
 		"1-2-3 * * * *",
 	}
 	for _, raw := range invalidCases {
-		_, err := ParseCron(raw)
+		_, err := parseCron(raw)
 		if err == nil {
 			t.Fatalf("非法 Cron %q 应报错", raw)
 		}
-		var parseErr *CronParseError
+		var parseErr *cronParseError
 		if !errors.As(err, &parseErr) {
 			t.Fatalf("非法 Cron %q 应返回 CronParseError，实际: %T %v", raw, err, err)
 		}
@@ -221,13 +221,13 @@ func TestDueEvaluationMaxRunsRotationAndPromptPolicy(t *testing.T) {
 		CreatedAt:   protocol.NewTimestamp(t0.Add(-5 * time.Minute)),
 		NextFireAt:  &t0TS,
 	}
-	if IsDue(once, t0.Add(-time.Second)) {
+	if isDue(once, t0.Add(-time.Second)) {
 		t.Fatalf("未到触发时间不应到期")
 	}
-	if !IsDue(once, t0) {
+	if !isDue(once, t0) {
 		t.Fatalf("到达触发时间应判定为到期")
 	}
-	AdvanceOnFire(&once, t0, shanghai)
+	advanceOnFire(&once, t0, shanghai)
 	if once.Enabled || once.NextFireAt != nil || once.FireCount != 1 || once.LastStatus == nil || once.LastStatus.Type != protocol.ScheduleRunTriggered {
 		t.Fatalf("一次性任务触发后状态异常: %+v", once)
 	}
@@ -247,7 +247,7 @@ func TestDueEvaluationMaxRunsRotationAndPromptPolicy(t *testing.T) {
 		NextFireAt:  &t0TS,
 		MaxRuns:     &maxRuns,
 	}
-	AdvanceOnFire(&limited, t0, shanghai)
+	advanceOnFire(&limited, t0, shanghai)
 	t1 := time.Date(2026, 12, 4, 10, 0, 0, 0, shanghai)
 	if !limited.Enabled || limited.FireCount != 1 || limited.NextFireAt == nil || !limited.NextFireAt.Time.Equal(t1) {
 		t.Fatalf("第 1 次触发后状态异常: %+v", limited)
@@ -255,23 +255,23 @@ func TestDueEvaluationMaxRunsRotationAndPromptPolicy(t *testing.T) {
 
 	manualCopy := limited
 	manualTime := time.Date(2026, 12, 4, 9, 30, 0, 0, shanghai)
-	RecordManualRun(&manualCopy, manualTime)
+	recordManualRun(&manualCopy, manualTime)
 	if !manualCopy.Enabled || manualCopy.FireCount != 2 || !manualCopy.NextFireAt.Time.Equal(t1) || !manualCopy.LastFiredAt.Time.Equal(manualTime) {
 		t.Fatalf("手动执行不应改变原定时周期: %+v", manualCopy)
 	}
 
-	AdvanceOnFire(&limited, t1, shanghai)
+	advanceOnFire(&limited, t1, shanghai)
 	if limited.Enabled || limited.NextFireAt != nil || limited.FireCount != 2 {
 		t.Fatalf("达到 maxRuns 后应自动暂停: %+v", limited)
 	}
 
 	// 3. 触发封包格式（完整指令 / 简短提醒 / XML 转义）
-	fullMsg := FormatTriggerMessage(once, true)
+	fullMsg := formatTriggerMessage(once, true)
 	wantFull := "<lulubot schedule=\"sched-once-1111\" name=\"开会提醒\">\n提醒开会\n</lulubot>"
 	if fullMsg != wantFull {
 		t.Fatalf("完整触发封包不符:\ngot:  %q\nwant: %q", fullMsg, wantFull)
 	}
-	shortMsg := FormatTriggerMessage(once, false)
+	shortMsg := formatTriggerMessage(once, false)
 	wantShort := "<lulubot schedule=\"sched-once-1111\" name=\"开会提醒\">\n按本会话此前收到的指令执行。\n</lulubot>"
 	if shortMsg != wantShort {
 		t.Fatalf("简短提醒封包不符:\ngot:  %q\nwant: %q", shortMsg, wantShort)
@@ -290,10 +290,10 @@ func TestDueEvaluationMaxRunsRotationAndPromptPolicy(t *testing.T) {
 		Enabled:           true,
 		SessionRotateRuns: &rotateRuns,
 	}
-	if rotated := BeginSessionRound(&poll); rotated || poll.SessionEpoch != 0 || poll.SessionRuns != 1 || !NeedsFullPrompt(poll) {
+	if rotated := beginSessionRound(&poll); rotated || poll.SessionEpoch != 0 || poll.SessionRuns != 1 || !needsFullPrompt(poll) {
 		t.Fatalf("首轮轮次状态异常: rotated=%v sched=%+v", rotated, poll)
 	}
-	if rotated := BeginSessionRound(&poll); rotated || poll.SessionRuns != 2 || NeedsFullPrompt(poll) {
+	if rotated := beginSessionRound(&poll); rotated || poll.SessionRuns != 2 || needsFullPrompt(poll) {
 		t.Fatalf("第二轮应发简短提醒: rotated=%v sched=%+v", rotated, poll)
 	}
 	// 指令变更 -> SessionRuns 重置为 0，下一轮重发完整指令
@@ -305,22 +305,22 @@ func TestDueEvaluationMaxRunsRotationAndPromptPolicy(t *testing.T) {
 	if updatedPoll.SessionRuns != 0 {
 		t.Fatalf("指令变更后应重置 SessionRuns=0，实际: %d", updatedPoll.SessionRuns)
 	}
-	if rotated := BeginSessionRound(&updatedPoll); rotated || updatedPoll.SessionRuns != 1 || !NeedsFullPrompt(updatedPoll) {
+	if rotated := beginSessionRound(&updatedPoll); rotated || updatedPoll.SessionRuns != 1 || !needsFullPrompt(updatedPoll) {
 		t.Fatalf("指令变更后的下一轮应下发完整指令: rotated=%v sched=%+v", rotated, updatedPoll)
 	}
 
 	// 跑满 2 轮后换代：sessionEpoch +1、sessionRuns 归 1、重新下发完整指令
-	BeginSessionRound(&updatedPoll) // sessionRuns = 2
-	if rotated := BeginSessionRound(&updatedPoll); !rotated || updatedPoll.SessionEpoch != 1 || updatedPoll.SessionRuns != 1 || !NeedsFullPrompt(updatedPoll) {
+	beginSessionRound(&updatedPoll) // sessionRuns = 2
+	if rotated := beginSessionRound(&updatedPoll); !rotated || updatedPoll.SessionEpoch != 1 || updatedPoll.SessionRuns != 1 || !needsFullPrompt(updatedPoll) {
 		t.Fatalf("跑满轮数后应换代并重新发完整指令: rotated=%v sched=%+v", rotated, updatedPoll)
 	}
 	updatedPoll.SessionRotateRuns = nil
-	if EffectiveSessionRotateRuns(updatedPoll) != DefaultSessionRotateRuns {
-		t.Fatalf("未设置换代轮数时应回退默认值 %d", DefaultSessionRotateRuns)
+	if EffectiveSessionRotateRuns(updatedPoll) != defaultSessionRotateRuns {
+		t.Fatalf("未设置换代轮数时应回退默认值 %d", defaultSessionRotateRuns)
 	}
 
 	// 5. 主会话任务不计轮次，每次都发完整指令
-	if rotated := BeginSessionRound(&once); rotated || once.SessionRuns != 0 || !NeedsFullPrompt(once) {
+	if rotated := beginSessionRound(&once); rotated || once.SessionRuns != 0 || !needsFullPrompt(once) {
 		t.Fatalf("主会话任务不应计轮次: rotated=%v sched=%+v", rotated, once)
 	}
 }
@@ -330,7 +330,7 @@ func TestScheduleSessionNamingAndDerivation(t *testing.T) {
 	ids := []string{
 		"sched-longxiajiqungaoj-643c",
 		"sched-feishu-sdk-sheng-2f18",
-		MakeID("a very very long schedule task name for truncation test", "abcd"),
+		makeID("a very very long schedule task name for truncation test", "abcd"),
 	}
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
@@ -338,7 +338,7 @@ func TestScheduleSessionNamingAndDerivation(t *testing.T) {
 		if len(name) > 32 || !pattern.MatchString(name) {
 			t.Fatalf("终端名不符合 herdr 规范: %q (len=%d)", name, len(name))
 		}
-		if !IsScheduleSessionName(name, "bot-950c7b") {
+		if !isScheduleSessionName(name, "bot-950c7b") {
 			t.Fatalf("IsScheduleSessionName 应返回 true: %q", name)
 		}
 		seen[name] = struct{}{}
@@ -361,7 +361,7 @@ func TestScheduleSessionNamingAndDerivation(t *testing.T) {
 }
 
 func TestAlertTrackerDeduplicationAndSessionTransitions(t *testing.T) {
-	tracker := NewAlertTracker()
+	tracker := newAlertTracker()
 
 	if !tracker.RecordDeliveryFailure("s1", "连接超时") {
 		t.Fatalf("首次失败应通知")
@@ -497,12 +497,12 @@ func TestSchedulerCheckDueOverlapRotationFiringAndGenerationCancel(t *testing.T)
 			<-deliverRelease
 			return nil
 		},
-	}, WithLocation(shanghai), WithClock(func() time.Time { return now }))
+	}, withLocation(shanghai), WithClock(func() time.Time { return now }))
 
 	// 1. 扫描到期任务：busySched 跳过重叠周期并顺延，rotSched 换代投递；投递期间重复扫描被 firing 拦截
 	sched.CheckDue(context.Background())
 	<-deliverStart
-	if !sched.IsFiring(rotSched.ID) {
+	if !sched.isFiring(rotSched.ID) {
 		t.Fatalf("rotSched 投递期间应处于 firing 集合中")
 	}
 	// 并发重入 CheckDue 与 RunNow 不应二次触发
@@ -560,17 +560,17 @@ func TestSchedulerCheckDueOverlapRotationFiringAndGenerationCancel(t *testing.T)
 		OnRefreshState: func(_ string) {
 			refreshCalls.Add(1)
 		},
-	}, WithLocation(shanghai), WithClock(func() time.Time { return now }))
+	}, withLocation(shanghai), WithClock(func() time.Time { return now }))
 
 	if err := sched2.RunNow(context.Background(), rotSched.ID); err != nil {
 		t.Fatalf("手动触发失败: %v", err)
 	}
 	<-inFlightStart
-	genBefore := sched2.Generation(rotSched.ID)
+	genBefore := sched2.generation(rotSched.ID)
 	if _, err := sched2.ToggleEnabled(rotSched.ID); err != nil {
 		t.Fatalf("暂停任务失败: %v", err)
 	}
-	if sched2.Generation(rotSched.ID) != genBefore+1 {
+	if sched2.generation(rotSched.ID) != genBefore+1 {
 		t.Fatalf("暂停任务后投递代次应递增")
 	}
 	close(inFlightDone)
@@ -629,7 +629,7 @@ func TestSchedulerDeliveryFailureDedupAndReconcile(t *testing.T) {
 				stoppedDeleted.Add(1)
 			}
 		},
-	}, WithLocation(shanghai), WithClock(func() time.Time { return curNow }))
+	}, withLocation(shanghai), WithClock(func() time.Time { return curNow }))
 
 	// 第一次失败：告警 1 次，SessionRuns 归零
 	sched.CheckDue(context.Background())
@@ -747,7 +747,7 @@ func TestBuildAndUpdateScheduleValidationAndMissingBotAutoDisable(t *testing.T) 
 	if err := st.UpsertSchedule(orphan); err != nil {
 		t.Fatalf("写入孤儿任务失败: %v", err)
 	}
-	scheduler := NewScheduler(st, Hooks{}, WithLocation(shanghai), WithClock(func() time.Time { return now }), WithCheckInterval(10*time.Millisecond))
+	scheduler := NewScheduler(st, Hooks{}, withLocation(shanghai), WithClock(func() time.Time { return now }), WithCheckInterval(10*time.Millisecond))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -767,7 +767,7 @@ func TestBuildAndUpdateScheduleValidationAndMissingBotAutoDisable(t *testing.T) 
 
 func TestCronNextFireTimeDSTFallBackDoesNotJumpBackwards(t *testing.T) {
 	ny := loadLocation(t, "America/New_York")
-	expr, err := ParseCron("* * * * *")
+	expr, err := parseCron("* * * * *")
 	if err != nil {
 		t.Fatalf("ParseCron 失败: %v", err)
 	}
@@ -834,7 +834,7 @@ func TestStaleDeliveryDoesNotClearReenabledFiringOrStopNewSession(t *testing.T) 
 			stopSessionCalls++
 			mu.Unlock()
 		},
-	}, WithClock(func() time.Time { return now }), WithLocation(time.UTC))
+	}, WithClock(func() time.Time { return now }), withLocation(time.UTC))
 
 	// 1. 触发第 1 次投递并阻塞在 Deliver 中
 	if err := scheduler.RunNow(context.Background(), sched.ID); err != nil {
@@ -862,7 +862,7 @@ func TestStaleDeliveryDoesNotClearReenabledFiringOrStopNewSession(t *testing.T) 
 	close(releaseFirst)
 	time.Sleep(50 * time.Millisecond)
 
-	if !scheduler.IsFiring(sched.ID) {
+	if !scheduler.isFiring(sched.ID) {
 		t.Fatalf("过期投递收尾误删了新一轮投递的 firing 锁")
 	}
 	mu.Lock()
@@ -901,7 +901,7 @@ func TestDeactivateClearsSessionStatusWhenBotMissingAndUpdateDeactivatesSync(t *
 		ClearSessionStatus: func(scheduleID string) {
 			clearedID = scheduleID
 		},
-	}, WithClock(func() time.Time { return now }), WithLocation(time.UTC))
+	}, WithClock(func() time.Time { return now }), withLocation(time.UTC))
 
 	// 1. Update 由启用改为暂停应同步触发 Deactivate + StopSession
 	_, err := scheduler.Update(sched.ID, func(cur protocol.BotSchedule) (protocol.BotSchedule, error) {
@@ -911,13 +911,13 @@ func TestDeactivateClearsSessionStatusWhenBotMissingAndUpdateDeactivatesSync(t *
 	if err != nil {
 		t.Fatalf("Update 失败: %v", err)
 	}
-	if stopped != 1 || scheduler.Generation(sched.ID) != 1 {
-		t.Fatalf("Update 暂停应同步递增代次并停会话: stopped=%d gen=%d", stopped, scheduler.Generation(sched.ID))
+	if stopped != 1 || scheduler.generation(sched.ID) != 1 {
+		t.Fatalf("Update 暂停应同步递增代次并停会话: stopped=%d gen=%d", stopped, scheduler.generation(sched.ID))
 	}
 
 	// 2. 删除 Bot 后 Deactivate 应调用 ClearSessionStatus 避免状态泄漏
 	_ = st.DeleteBot(bot.ID)
-	scheduler.Deactivate(sched, true)
+	scheduler.deactivate(sched, true)
 	if clearedID != sched.ID {
 		t.Fatalf("Bot 已删除时 Deactivate 应回调 ClearSessionStatus，实际=%q", clearedID)
 	}

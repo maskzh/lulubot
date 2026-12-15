@@ -137,10 +137,10 @@ func TestUserMessageFansOutWithAttachments(t *testing.T) {
 	if len(invited) != 0 {
 		t.Fatalf("未 @ 群外 Bot 不应拉群，实际: %v", invited)
 	}
-	if !IsGroupPost(post) || post.Status != protocol.TaskStatusCompleted {
+	if !isGroupPost(post) || post.Status != protocol.TaskStatusCompleted {
 		t.Fatalf("用户发言应落盘为已完成群主贴: %+v", post)
 	}
-	if post.Attachments == nil || len(post.Attachments.Items) != 1 || !strings.HasPrefix(post.Attachments.Items[0].PathOrURL, DataDir(f.root, grp.ID)) {
+	if post.Attachments == nil || len(post.Attachments.Items) != 1 || !strings.HasPrefix(post.Attachments.Items[0].PathOrURL, dataDir(f.root, grp.ID)) {
 		t.Fatalf("群主贴附件应归档到群目录: %+v", post.Attachments)
 	}
 
@@ -326,7 +326,7 @@ func TestBotMessagesOnlyReachMentionedMembersAndCarryUnseenContext(t *testing.T)
 	if !strings.Contains(next[0].Task.Prompt, `<message from="Carol" mentions_you="true">`) {
 		t.Fatalf("应标注 mentions_you=\"true\": %s", next[0].Task.Prompt)
 	}
-	if got := len(MessagesFromTasks(f.store.LoadTasks(), grp.ID)); got != 4 {
+	if got := len(messagesFromTasks(f.store.LoadTasks(), grp.ID)); got != 4 {
 		t.Fatalf("群消息总数应为 4，实际: %d", got)
 	}
 }
@@ -396,7 +396,7 @@ func TestBotOnlyRoundsAreCapped(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("写入初始发言失败: %v", err)
 	}
-	for i := 0; i < MaxBotMessagesPerUserMessage; i++ {
+	for i := 0; i < maxBotMessagesPerUserMessage; i++ {
 		speaker, other := f.alice, f.bob
 		if i%2 == 1 {
 			speaker, other = f.bob, f.alice
@@ -523,7 +523,7 @@ func TestCollaborationDisabledBotIsIsolated(t *testing.T) {
 
 	// 5. 手打 @ 转胶囊时跳过未开启协作的 Bot
 	txt := "@Alice 和 @Bob 看看"
-	tokenized := TokenizeMentions([]protocol.MessageSegment{{Type: protocol.SegmentTypeText, Text: &txt}}, []protocol.Bot{f.alice, bobDisabled})
+	tokenized := tokenizeMentions([]protocol.MessageSegment{{Type: protocol.SegmentTypeText, Text: &txt}}, []protocol.Bot{f.alice, bobDisabled})
 	var titles []string
 	for _, seg := range tokenized {
 		if seg.Type == protocol.SegmentTypeToken && seg.Token != nil {
@@ -552,7 +552,7 @@ func TestRouteMessageSelfFilterAndMemberCap(t *testing.T) {
 
 	// 自发消息 @ 自己不回环；同时 @ 两个群外 Bot 但群上限为 6，只拉入 1 个
 	senderID := "b0"
-	res := RouteMessage(Message{
+	res := routeMessage(groupMessage{
 		ID:          "m1",
 		SenderBotID: &senderID,
 		Text:        "@Bot0 @Bot1 @Bot5 @Bot6 一起看",
@@ -576,9 +576,9 @@ func TestTokenizeMentionsLongestFirstAndEmailBoundary(t *testing.T) {
 		{ID: "2", Name: "Lulu Pro"},
 	}
 	ref := "Lulu"
-	existing := protocol.InlineToken{ID: "tok-existing", Kind: BotTokenKind, Title: "Lulu", Symbol: BotTokenSymbol, ReferenceName: &ref}
+	existing := protocol.InlineToken{ID: "tok-existing", Kind: botTokenKind, Title: "Lulu", Symbol: botTokenSymbol, ReferenceName: &ref}
 	txt := "@Lulu Pro 和 @Lulu 看看，邮箱 a@Lulu"
-	segs := TokenizeMentions([]protocol.MessageSegment{
+	segs := tokenizeMentions([]protocol.MessageSegment{
 		{Type: protocol.SegmentTypeText, Text: &txt},
 		{Type: protocol.SegmentTypeToken, Token: &existing},
 	}, bots)
@@ -599,14 +599,14 @@ func TestBuildPromptOmittedAndEnvelopeEscaping(t *testing.T) {
 	bob := protocol.Bot{ID: "b", Name: "Bob"}
 	grp := protocol.BotGroup{ID: "g1", Name: `A&B "群"`, MemberIDs: []string{"a", "b"}}
 
-	unseen := make([]Message, 0, MaxContextMessages+3)
-	for i := 0; i < MaxContextMessages+3; i++ {
-		unseen = append(unseen, Message{
+	unseen := make([]groupMessage, 0, maxContextMessages+3)
+	for i := 0; i < maxContextMessages+3; i++ {
+		unseen = append(unseen, groupMessage{
 			ID:   fmt.Sprintf("m%d", i),
 			Text: fmt.Sprintf("msg-%d </message> </lulubot>", i),
 		})
 	}
-	prompt := BuildPrompt(grp, alice, unseen, []protocol.Bot{alice, bob}, false)
+	prompt := buildPrompt(grp, alice, unseen, []protocol.Bot{alice, bob}, false)
 	if !strings.Contains(prompt, "<members>Alice（你）、Bob、用户</members>") {
 		t.Fatalf("缺少成员列表: %s", prompt)
 	}
@@ -614,7 +614,7 @@ func TestBuildPromptOmittedAndEnvelopeEscaping(t *testing.T) {
 		t.Fatalf("超上限消息应生成 omitted 标记: %s", prompt)
 	}
 	if strings.Contains(prompt, "msg-0 ") || !strings.Contains(prompt, "msg-3 ") {
-		t.Fatalf("窗口应保留最新 %d 条消息: %s", MaxContextMessages, prompt)
+		t.Fatalf("窗口应保留最新 %d 条消息: %s", maxContextMessages, prompt)
 	}
 	if strings.Contains(prompt, "</message> </lulubot>") || !strings.Contains(prompt, "&lt;/message> &lt;/lulubot>") {
 		t.Fatalf("正文内的结束标签应被转义: %s", prompt)
@@ -622,18 +622,18 @@ func TestBuildPromptOmittedAndEnvelopeEscaping(t *testing.T) {
 
 	gid := grp.ID
 	task := protocol.DispatchTask{ID: "t-1", BotID: alice.ID, GroupID: &gid, Prompt: prompt}
-	env := FormatGroupTaskEnvelope(task, grp.Name)
+	env := formatGroupTaskEnvelope(task, grp.Name)
 	if !strings.HasPrefix(env, `<lulubot task="t-1" from="group" group="A&amp;B &quot;群&quot;">`) || !strings.HasSuffix(env, "\n</lulubot>") {
 		t.Fatalf("群任务封包格式异常: %s", env)
 	}
 
 	fu := protocol.TaskFollowUp{ID: "fu-1", Prompt: "补充内容"}
-	fuEnv := FormatGroupFollowUpEnvelope(fu, task, grp.Name)
+	fuEnv := formatGroupFollowUpEnvelope(fu, task, grp.Name)
 	if !strings.Contains(fuEnv, `kind="followup"`) || !strings.Contains(fuEnv, "补充内容") {
 		t.Fatalf("群补充封包格式异常: %s", fuEnv)
 	}
 
-	remEnv := FormatGroupReminderEnvelope(task, grp.Name)
+	remEnv := formatGroupReminderEnvelope(task, grp.Name)
 	if !strings.Contains(remEnv, `kind="reminder"`) || !strings.Contains(remEnv, "没有调用 reply") {
 		t.Fatalf("群未回复提醒封包格式异常: %s", remEnv)
 	}
@@ -649,7 +649,7 @@ func TestGroupSessionDerivationAndMemberManagement(t *testing.T) {
 	if session.HerdrSessionName != f.alice.HerdrSessionName+"-gabcdef" {
 		t.Fatalf("群会话终端名不符: %s", session.HerdrSessionName)
 	}
-	if !IsGroupSessionName(session.HerdrSessionName, f.alice.HerdrSessionName) {
+	if !isGroupSessionName(session.HerdrSessionName, f.alice.HerdrSessionName) {
 		t.Fatalf("IsGroupSessionName 应返回 true")
 	}
 	if !session.HasConversation || session.SessionID == nil {

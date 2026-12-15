@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/group"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 话题 JSONL 归档与会话轮换常量。
@@ -276,7 +278,7 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 		if newAgent != nil {
 			updated.AgentID = newAgent.ID
 		}
-		newSID := newUUID()
+		newSID := util.NewUUID()
 		updated.SessionID = &newSID
 		updated.HasConversation = false
 		_ = e.store.UpsertBot(updated)
@@ -286,7 +288,7 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 			e.stopScheduleSessionsLocked(updated)
 		}
 		delete(e.activeMainScheduleIDs, existing.ID)
-		delete(e.finishedTaskWorkingTurns, existing.ID)
+		delete(e.turnState.finishedWorkingTurns, existing.ID)
 
 		marker := newContextResetTask(updated, now)
 		_ = e.store.UpsertTask(marker)
@@ -337,13 +339,14 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 	if newAgent != nil {
 		_ = e.prepareWorkspace(updated)
 	}
-	go func(target protocol.Bot) {
+	target := updated
+	e.spawn(func(ctx context.Context) {
 		if e.runtime != nil && e.runtime.IsAvailable() {
-			e.runtime.StopTerminal(e.ctx, target.HerdrSessionName)
+			e.runtime.StopTerminal(ctx, target.HerdrSessionName)
 		}
 		_ = e.store.RemoveAgentSessions(func(name string) bool { return name == target.HerdrSessionName })
-		e.refreshBotStates(e.ctx, target.HerdrSessionName)
-	}(updated)
+		e.refreshBotStates(ctx, target.HerdrSessionName)
+	})
 }
 
 func newContextResetTask(bot protocol.Bot, now time.Time) protocol.DispatchTask {

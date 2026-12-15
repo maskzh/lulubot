@@ -102,25 +102,23 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 }
 
 func (e *Engine) startScheduleLoop() {
-	e.bgWG.Add(1)
-	go func() {
-		defer e.bgWG.Done()
-		e.scheduler.CheckDue(e.ctx)
+	e.spawn(func(ctx context.Context) {
+		e.scheduler.CheckDue(ctx)
 		ticker := time.NewTicker(e.scheduleCheckInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-e.ctx.Done():
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				e.doSync(func() {
 					e.reloadSchedulesLocked(true, true)
 					e.reclaimIdleSessionsIfDueLocked(e.clock())
 				})
-				e.scheduler.CheckDue(e.ctx)
+				e.scheduler.CheckDue(ctx)
 			}
 		}
-	}()
+	})
 }
 
 func (e *Engine) reloadSchedulesLocked(broadcast, reconcileExternal bool) {
@@ -137,7 +135,9 @@ func (e *Engine) reloadSchedulesLocked(broadcast, reconcileExternal bool) {
 		// 外部（如 MCP schedule_update/schedule_delete）修改了 schedules.json，异步清理已暂停/删除的会话
 		prevCopy := append([]protocol.BotSchedule(nil), prev...)
 		nextCopy := append([]protocol.BotSchedule(nil), next...)
-		go e.scheduler.ReconcileExternalDeactivations(prevCopy, nextCopy)
+		e.spawn(func(_ context.Context) {
+			e.scheduler.ReconcileExternalDeactivations(prevCopy, nextCopy)
+		})
 	}
 }
 
@@ -214,7 +214,7 @@ func (e *Engine) markScheduleActiveLocked(sched protocol.BotSchedule, bot protoc
 		return
 	}
 	e.activeMainScheduleIDs[bot.ID] = sched.ID
-	delete(e.finishedTaskWorkingTurns, bot.ID)
+	delete(e.turnState.finishedWorkingTurns, bot.ID)
 	st := e.botStatuses[bot.ID]
 	st.State = protocol.BotStateWorking
 	st.ActiveScheduleID = &sid
@@ -261,14 +261,14 @@ func (e *Engine) stopScheduleSessionLocked(sched protocol.BotSchedule, bot proto
 	e.stoppingScheduleIDs[sched.ID] = struct{}{}
 	schedID := sched.ID
 	termName := sess.HerdrSessionName
-	go func() {
+	e.spawn(func(ctx context.Context) {
 		if e.runtime != nil && e.runtime.IsAvailable() {
-			e.runtime.StopTerminal(e.ctx, termName)
+			e.runtime.StopTerminal(ctx, termName)
 		}
 		e.doAsync(func() {
 			delete(e.stoppingScheduleIDs, schedID)
 		})
-	}()
+	})
 }
 
 func (e *Engine) stopScheduleSessionsLocked(bot protocol.Bot) {
@@ -296,10 +296,10 @@ func (e *Engine) interruptMainScheduleSessionLocked(sched protocol.BotSchedule, 
 	}
 	if !e.hasPendingMainTaskLocked(bot.ID) && e.runtime != nil && e.runtime.IsAvailable() {
 		termName := bot.HerdrSessionName
-		go func() {
-			_ = e.runtime.InterruptTerminal(e.ctx, termName, 3)
-			e.refreshBotStates(e.ctx, termName)
-		}()
+		e.spawn(func(ctx context.Context) {
+			_ = e.runtime.InterruptTerminal(ctx, termName, 3)
+			e.refreshBotStates(ctx, termName)
+		})
 	}
 }
 

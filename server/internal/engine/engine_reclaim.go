@@ -218,12 +218,10 @@ func (e *Engine) stopSubagent(name string) {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
 		return
 	}
-	e.bgWG.Add(1)
-	go func() {
-		defer e.bgWG.Done()
-		e.runtime.StopTerminal(e.ctx, name)
-		e.refreshSubagents(e.ctx)
-	}()
+	e.spawn(func(ctx context.Context) {
+		e.runtime.StopTerminal(ctx, name)
+		e.refreshSubagents(ctx)
+	})
 }
 
 // --- 空闲会话回收 ---
@@ -266,24 +264,22 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 		e.reclaimingBotIDs[bot.ID] = struct{}{}
 		since := st.StatusSince
 		target := bot
-		e.bgWG.Add(1)
-		go func() {
-			defer e.bgWG.Done()
-			latest := e.runtime.QueryTerminalStatus(e.ctx, target.HerdrSessionName)
+		e.spawn(func(ctx context.Context) {
+			latest := e.runtime.QueryTerminalStatus(ctx, target.HerdrSessionName)
 			stillIdle := latest.State == protocol.BotStateIdle && sameTimestampPtr(latest.StatusSince, since)
 			if stillIdle {
 				var hasPending bool
 				if e.doSync(func() {
 					hasPending = e.hasPendingMainTaskLocked(target.ID)
 				}) && !hasPending {
-					e.runtime.StopTerminal(e.ctx, target.HerdrSessionName)
+					e.runtime.StopTerminal(ctx, target.HerdrSessionName)
 				}
 			}
 			e.doSync(func() {
 				delete(e.reclaimingBotIDs, target.ID)
 			})
-			e.refreshBotStates(e.ctx, target.HerdrSessionName)
-		}()
+			e.refreshBotStates(ctx, target.HerdrSessionName)
+		})
 	}
 }
 

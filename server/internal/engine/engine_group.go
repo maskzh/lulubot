@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/maskzh/lulubot/server/internal/group"
@@ -87,11 +88,12 @@ func (e *Engine) stopGroupSessionsLocked(bot protocol.Bot, matches func(groupID 
 		return ok
 	})
 	if e.runtime != nil && e.runtime.IsAvailable() {
-		go func(targets []protocol.Bot) {
+		targets := sessions
+		e.spawn(func(ctx context.Context) {
 			for _, s := range targets {
-				e.runtime.StopTerminal(e.ctx, s.HerdrSessionName)
+				e.runtime.StopTerminal(ctx, s.HerdrSessionName)
 			}
-		}(sessions)
+		})
 	}
 }
 

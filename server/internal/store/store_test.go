@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 func strPtr(s string) *string { return &s }
@@ -152,7 +153,7 @@ func TestFileStoreDiskCompatibilityAndRoundTrip(t *testing.T) {
 		t.Fatalf("agent-sessions.json 往返失败")
 	}
 	uploadFile := filepath.Join(st.UploadsDir(), "u1", "a.txt")
-	if err := writeFileAtomic(uploadFile, []byte("hi"), 0o644); err != nil {
+	if err := util.WriteFileAtomic(uploadFile, []byte("hi"), 0o644); err != nil {
 		t.Fatalf("写入上传测试文件失败: %v", err)
 	}
 	if err := st.ResetUploads(); err != nil {

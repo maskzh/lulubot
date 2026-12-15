@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // Bot 与工作区管理相关常量。
@@ -31,21 +31,9 @@ const (
 	newBotBaseName = "新 Bot"
 	// botShortIDLength 新建 Bot 默认目录与会话短 ID 长度。
 	botShortIDLength = 6
-	// uuidByteLength 生成随机 UUID v4 使用的字节数。
-	uuidByteLength = 16
 	// contextResetPromptText 开启新话题分割线展示文案。
 	contextResetPromptText = "已开启新话题"
 )
-
-// newUUID 生成小写随机 UUID v4 字符串。
-func newUUID() string {
-	var b [uuidByteLength]byte
-	_, _ = rand.Read(b[:])
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
 
 func (e *Engine) findBotLocked(botID string) (protocol.Bot, bool) {
 	for _, b := range e.bots {
@@ -119,7 +107,7 @@ func (e *Engine) createBotRecord(name string, summary *string, agentID string, i
 		return err == nil
 	}
 
-	id := newUUID()
+	id := util.NewUUID()
 	var dir, session string
 	if directoryName != "" {
 		candidate := directoryName
@@ -283,7 +271,7 @@ func (e *Engine) deleteBot(bot protocol.Bot) {
 		e.stopScheduleSessionsLocked(target)
 		e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool { return sf.BotID == target.ID })
 		delete(e.activeMainScheduleIDs, target.ID)
-		delete(e.finishedTaskWorkingTurns, target.ID)
+		delete(e.turnState.finishedWorkingTurns, target.ID)
 		if _, ok := e.botStatuses[target.ID]; ok {
 			delete(e.botStatuses, target.ID)
 			e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
@@ -320,7 +308,10 @@ func (e *Engine) deleteBot(bot protocol.Bot) {
 	if proceed {
 		e.syncCurrentIMChannels()
 		if e.runtime != nil && e.runtime.IsAvailable() {
-			go e.runtime.StopTerminal(e.ctx, target.HerdrSessionName)
+			termName := target.HerdrSessionName
+			e.spawn(func(ctx context.Context) {
+				e.runtime.StopTerminal(ctx, termName)
+			})
 		}
 	}
 }
@@ -370,7 +361,7 @@ func (e *Engine) removeAgentLocked(agent protocol.ExternalAgent) {
 }
 
 func (e *Engine) openInRex(ctx context.Context, bot protocol.Bot, subagentName string) error {
-	req := rt.BuildOpenInRexRequest(newUUID(), bot, subagentName)
+	req := rt.BuildOpenInRexRequest(util.NewUUID(), bot, subagentName)
 	resp, err := e.invokeMac(ctx, req)
 	if err != nil {
 		return err

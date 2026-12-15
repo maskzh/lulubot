@@ -8,6 +8,7 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/group"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 任务 ID、封包与回合判定相关常量。
@@ -39,7 +40,7 @@ type turnProgressResult struct {
 }
 
 func makeTaskID(now time.Time) string {
-	hexID := strings.ReplaceAll(newUUID(), "-", "")
+	hexID := strings.ReplaceAll(util.NewUUID(), "-", "")
 	return fmt.Sprintf("%s-%s", now.Local().Format(taskIDTimeLayout), hexID[:taskIDSuffixLength])
 }
 

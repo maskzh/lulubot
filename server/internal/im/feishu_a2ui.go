@@ -3,10 +3,9 @@ package im
 import (
 	"encoding/json"
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
 
+	"github.com/maskzh/lulubot/server/internal/a2ui"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
@@ -26,14 +25,8 @@ const (
 	CallbackKeyContext = "lulubot_context"
 	// FeishuFormName 自动包装表单容器的默认名称。
 	FeishuFormName = "lulubot_form"
-	// a2uiRootComponentID A2UI 组件树约定的根组件 ID。
-	a2uiRootComponentID = "root"
 	// feishuTablePageSize 飞书表格单页展示行数。
 	feishuTablePageSize = 10
-	// a2uiTableComponentName LuluBot 扩展表格组件名。
-	a2uiTableComponentName = "Table"
-	// a2uiChartComponentName LuluBot 扩展图表组件名。
-	a2uiChartComponentName = "Chart"
 )
 
 // TranslateA2UIToObject 将 BotSurface 转译为飞书 Card JSON 2.0 字典（可选传入已上传本地图片的「原始 url -> image_key」映射）。
@@ -55,7 +48,7 @@ func TranslateA2UIToObject(surface protocol.BotSurface, resolvedImageKeys map[st
 		dataModel = map[string]protocol.A2UIValue{}
 	}
 
-	scan := scanA2UITree(a2uiRootComponentID, componentsByID)
+	scan := scanA2UITree(a2ui.RootComponentID, componentsByID)
 	shouldWrapForm := !isReadOnly && scan.hasInputs
 	submitButtonID := ""
 	if shouldWrapForm {
@@ -72,7 +65,7 @@ func TranslateA2UIToObject(surface protocol.BotSurface, resolvedImageKeys map[st
 		visited:           make(map[string]struct{}),
 	}
 
-	elements := tc.translateComponent(a2uiRootComponentID, false)
+	elements := tc.translateComponent(a2ui.RootComponentID, false)
 
 	if isReadOnly {
 		if len(elements) > 0 {
@@ -183,10 +176,10 @@ func ExtractSurfaceImageURLs(surface protocol.BotSurface) []string {
 	var urls []string
 	for _, comp := range surface.Components {
 		compType, ok := comp["component"]
-		if !ok || compType.Kind != protocol.A2UIKindString || compType.Str != "Image" {
+		if !ok || compType.Kind != protocol.A2UIKindString || compType.Str != a2ui.ComponentImage {
 			continue
 		}
-		raw, ok := resolveA2UIStringInData(comp["url"], dataModel)
+		raw, ok := a2ui.ResolveString(comp["url"], dataModel)
 		if !ok {
 			continue
 		}
@@ -219,7 +212,7 @@ func scanA2UITree(rootID string, componentsByID map[string]map[string]protocol.A
 
 func isA2UIInputComponent(compType string) bool {
 	switch compType {
-	case "TextField", "CheckBox", "ChoicePicker", "DateTimeInput":
+	case a2ui.ComponentTextField, a2ui.ComponentCheckBox, a2ui.ComponentChoicePicker, a2ui.ComponentDateTimeInput:
 		return true
 	default:
 		return false
@@ -249,7 +242,7 @@ func scanA2UINode(
 	if isA2UIInputComponent(compType) {
 		res.hasInputs = true
 	}
-	if compType == "Button" && extractA2UIActionName(comp) != "" {
+	if compType == a2ui.ComponentButton && a2ui.ActionName(comp) != "" {
 		if res.firstActionButtonID == "" {
 			res.firstActionButtonID = id
 		}
@@ -257,7 +250,7 @@ func scanA2UINode(
 			res.primaryActionButtonID = id
 		}
 	}
-	for _, childID := range a2uiChildIDs(comp) {
+	for _, childID := range a2ui.ChildIDs(comp) {
 		scanA2UINode(childID, componentsByID, visited, res)
 	}
 }
@@ -288,31 +281,31 @@ func (c *a2uiTranslationContext) translateComponent(id string, insideColumnSet b
 	}
 
 	switch typeVal.Str {
-	case "Text":
+	case a2ui.ComponentText:
 		return c.translateText(comp)
-	case "Divider":
+	case a2ui.ComponentDivider:
 		return []map[string]any{{"tag": "hr"}}
-	case "Column":
+	case a2ui.ComponentColumn:
 		return c.translateColumn(comp, insideColumnSet)
-	case "Row":
+	case a2ui.ComponentRow:
 		return c.translateRow(comp, insideColumnSet)
-	case "Card":
+	case a2ui.ComponentCard:
 		return c.translateCard(comp, insideColumnSet)
-	case "Image":
+	case a2ui.ComponentImage:
 		return c.translateImage(comp)
-	case "TextField":
+	case a2ui.ComponentTextField:
 		return c.translateTextField(comp, id)
-	case "CheckBox":
+	case a2ui.ComponentCheckBox:
 		return c.translateCheckBox(comp, id)
-	case "ChoicePicker":
+	case a2ui.ComponentChoicePicker:
 		return c.translateChoicePicker(comp, id)
-	case "DateTimeInput":
+	case a2ui.ComponentDateTimeInput:
 		return c.translateDateTimeInput(comp, id)
-	case "Button":
+	case a2ui.ComponentButton:
 		return c.translateButton(comp, id)
-	case a2uiTableComponentName:
+	case a2ui.ComponentTable:
 		return c.translateTable(comp)
-	case a2uiChartComponentName:
+	case a2ui.ComponentChart:
 		return c.translateChart(comp)
 	default:
 		return nil
@@ -347,14 +340,14 @@ func (c *a2uiTranslationContext) translateText(comp map[string]protocol.A2UIValu
 
 func (c *a2uiTranslationContext) translateColumn(comp map[string]protocol.A2UIValue, insideColumnSet bool) []map[string]any {
 	var result []map[string]any
-	for _, childID := range a2uiChildIDs(comp) {
+	for _, childID := range a2ui.ChildIDs(comp) {
 		result = append(result, c.translateComponent(childID, insideColumnSet)...)
 	}
 	return result
 }
 
 func (c *a2uiTranslationContext) translateRow(comp map[string]protocol.A2UIValue, insideColumnSet bool) []map[string]any {
-	children := a2uiChildIDs(comp)
+	children := a2ui.ChildIDs(comp)
 	if len(children) == 0 {
 		return nil
 	}
@@ -389,7 +382,7 @@ func (c *a2uiTranslationContext) translateRow(comp map[string]protocol.A2UIValue
 
 func (c *a2uiTranslationContext) translateCard(comp map[string]protocol.A2UIValue, insideColumnSet bool) []map[string]any {
 	var result []map[string]any
-	for _, childID := range a2uiChildIDs(comp) {
+	for _, childID := range a2ui.ChildIDs(comp) {
 		result = append(result, c.translateComponent(childID, insideColumnSet)...)
 	}
 	return result
@@ -656,7 +649,7 @@ func (c *a2uiTranslationContext) translateButton(comp map[string]protocol.A2UIVa
 		return nil
 	}
 
-	actionName := extractA2UIActionName(comp)
+	actionName := a2ui.ActionName(comp)
 	buttonLabel := c.resolveButtonLabel(comp)
 	if buttonLabel == "" {
 		buttonLabel = actionName
@@ -735,13 +728,13 @@ func (c *a2uiTranslationContext) translateTable(comp map[string]protocol.A2UIVal
 		}
 		label := keyVal.Str
 		if lv, ok := item.Object["label"]; ok {
-			if s, ok := a2uiDisplayText(lv); ok {
+			if s, ok := a2ui.DisplayText(lv); ok {
 				label = s
 			}
 		}
 		align := "left"
 		if av, ok := item.Object["align"]; ok {
-			if s, ok := a2uiDisplayText(av); ok {
+			if s, ok := a2ui.DisplayText(av); ok {
 				switch s {
 				case "center":
 					align = "center"
@@ -778,7 +771,7 @@ func (c *a2uiTranslationContext) translateTable(comp map[string]protocol.A2UIVal
 			for i, col := range parsedCols {
 				cell := ""
 				if cv, exists := item.Object[col.key]; exists {
-					if s, ok := a2uiDisplayText(cv); ok {
+					if s, ok := a2ui.DisplayText(cv); ok {
 						cell = s
 					}
 				}
@@ -808,7 +801,7 @@ func (c *a2uiTranslationContext) translateChart(comp map[string]protocol.A2UIVal
 	if !ok {
 		return nil
 	}
-	kind, ok := a2uiDisplayText(typeVal)
+	kind, ok := a2ui.DisplayText(typeVal)
 	if !ok || (kind != "bar" && kind != "line" && kind != "pie") {
 		return nil
 	}
@@ -833,7 +826,7 @@ func (c *a2uiTranslationContext) translateChart(comp map[string]protocol.A2UIVal
 		if !ok {
 			continue
 		}
-		label, ok := a2uiDisplayText(lv)
+		label, ok := a2ui.DisplayText(lv)
 		if !ok {
 			continue
 		}
@@ -841,14 +834,14 @@ func (c *a2uiTranslationContext) translateChart(comp map[string]protocol.A2UIVal
 		if !ok {
 			continue
 		}
-		num, ok := a2uiNumberValue(vv)
+		num, ok := a2ui.NumberValue(vv)
 		if !ok {
 			continue
 		}
 		var ser string
 		var hasSer bool
 		if sv, exists := item.Object["series"]; exists {
-			if s, ok := a2uiDisplayText(sv); ok {
+			if s, ok := a2ui.DisplayText(sv); ok {
 				ser = s
 				hasSer = true
 				hasSeries = true
@@ -894,7 +887,7 @@ func (c *a2uiTranslationContext) translateChart(comp map[string]protocol.A2UIVal
 		}
 	}
 	if titleVal, ok := c.resolveValue(comp["title"]); ok {
-		if title, ok := a2uiDisplayText(titleVal); ok && title != "" {
+		if title, ok := a2ui.DisplayText(titleVal); ok && title != "" {
 			spec["title"] = map[string]any{"text": title}
 		}
 	}
@@ -907,64 +900,19 @@ func (c *a2uiTranslationContext) translateChart(comp map[string]protocol.A2UIVal
 }
 
 func (c *a2uiTranslationContext) resolveValue(val protocol.A2UIValue) (protocol.A2UIValue, bool) {
-	if val.Kind == protocol.A2UIKindNull {
-		return protocol.A2UIValue{}, false
-	}
-	if val.Kind == protocol.A2UIKindObject {
-		if pathVal, ok := val.Object["@path"]; ok && pathVal.Kind == protocol.A2UIKindString {
-			return lookupA2UIPath(pathVal.Str, c.dataModel)
-		}
-	}
-	return val, true
+	return a2ui.ResolveValue(val, c.dataModel)
 }
 
 func (c *a2uiTranslationContext) resolveString(val protocol.A2UIValue) (string, bool) {
-	resolved, ok := c.resolveValue(val)
-	if !ok {
-		return "", false
-	}
-	return a2uiScalarString(resolved)
+	return a2ui.ResolveString(val, c.dataModel)
 }
 
 func (c *a2uiTranslationContext) resolveBool(val protocol.A2UIValue) (bool, bool) {
-	resolved, ok := c.resolveValue(val)
-	if !ok {
-		return false, false
-	}
-	switch resolved.Kind {
-	case protocol.A2UIKindBool:
-		return resolved.Bool, true
-	case protocol.A2UIKindString:
-		s := strings.TrimSpace(strings.ToLower(resolved.Str))
-		if s == "true" || s == "yes" || s == "1" {
-			return true, true
-		}
-		return false, true
-	default:
-		return false, false
-	}
+	return a2ui.ResolveBool(val, c.dataModel)
 }
 
 func (c *a2uiTranslationContext) resolveStringArray(val protocol.A2UIValue) []string {
-	resolved, ok := c.resolveValue(val)
-	if !ok {
-		return nil
-	}
-	switch resolved.Kind {
-	case protocol.A2UIKindArray:
-		out := make([]string, 0, len(resolved.Array))
-		for _, item := range resolved.Array {
-			if s, ok := a2uiScalarString(item); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	case protocol.A2UIKindString:
-		if resolved.Str != "" {
-			return []string{resolved.Str}
-		}
-	}
-	return nil
+	return a2ui.ResolveStringArray(val, c.dataModel)
 }
 
 func (c *a2uiTranslationContext) resolveButtonLabel(comp map[string]protocol.A2UIValue) string {
@@ -1025,7 +973,7 @@ func (c *a2uiTranslationContext) extractStaticContext(comp map[string]protocol.A
 	resolved := make(map[string]any, len(rawCtx))
 	for k, v := range rawCtx {
 		if rv, ok := c.resolveValue(v); ok {
-			if obj, ok := a2uiToAny(rv); ok {
+			if obj, ok := a2ui.ToAny(rv); ok {
 				resolved[k] = obj
 			}
 		}
@@ -1034,185 +982,10 @@ func (c *a2uiTranslationContext) extractStaticContext(comp map[string]protocol.A
 }
 
 func (c *a2uiTranslationContext) fieldName(comp map[string]protocol.A2UIValue, valueKey, fallbackID string) string {
-	if val, ok := comp[valueKey]; ok && val.Kind == protocol.A2UIKindObject {
-		if pathVal, ok := val.Object["@path"]; ok && pathVal.Kind == protocol.A2UIKindString {
-			if normalized := strings.Trim(pathVal.Str, "/"); normalized != "" {
-				return normalized
-			}
+	if path, ok := a2ui.BindingPath(comp[valueKey]); ok {
+		if normalized := strings.Trim(path, "/"); normalized != "" {
+			return normalized
 		}
 	}
 	return fallbackID
-}
-
-func resolveA2UIStringInData(val protocol.A2UIValue, dataModel map[string]protocol.A2UIValue) (string, bool) {
-	if val.Kind == protocol.A2UIKindNull {
-		return "", false
-	}
-	resolved := val
-	if val.Kind == protocol.A2UIKindObject {
-		if pathVal, ok := val.Object["@path"]; ok && pathVal.Kind == protocol.A2UIKindString {
-			var found bool
-			resolved, found = lookupA2UIPath(pathVal.Str, dataModel)
-			if !found {
-				return "", false
-			}
-		}
-	}
-	return a2uiScalarString(resolved)
-}
-
-func lookupA2UIPath(path string, root map[string]protocol.A2UIValue) (protocol.A2UIValue, bool) {
-	parts := strings.Split(path, "/")
-	segments := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p != "" {
-			segments = append(segments, p)
-		}
-	}
-	if len(segments) == 0 {
-		return protocol.A2UIObject(root), true
-	}
-	current := protocol.A2UIObject(root)
-	for _, seg := range segments {
-		if current.Kind != protocol.A2UIKindObject {
-			return protocol.A2UIValue{}, false
-		}
-		next, exists := current.Object[seg]
-		if !exists {
-			return protocol.A2UIValue{}, false
-		}
-		current = next
-	}
-	return current, true
-}
-
-func a2uiChildIDs(comp map[string]protocol.A2UIValue) []string {
-	var ids []string
-	if single, ok := comp["child"]; ok && single.Kind == protocol.A2UIKindString && single.Str != "" {
-		ids = append(ids, single.Str)
-	}
-	if children, ok := comp["children"]; ok {
-		switch children.Kind {
-		case protocol.A2UIKindArray:
-			for _, item := range children.Array {
-				if item.Kind == protocol.A2UIKindString && item.Str != "" {
-					ids = append(ids, item.Str)
-				}
-			}
-		case protocol.A2UIKindObject:
-			if list, ok := children.Object["explicitList"]; ok && list.Kind == protocol.A2UIKindArray {
-				for _, item := range list.Array {
-					if item.Kind == protocol.A2UIKindString && item.Str != "" {
-						ids = append(ids, item.Str)
-					}
-				}
-			}
-		}
-	}
-	return ids
-}
-
-func extractA2UIActionName(comp map[string]protocol.A2UIValue) string {
-	actionVal, ok := comp["action"]
-	if !ok || actionVal.Kind != protocol.A2UIKindObject {
-		return ""
-	}
-	if eventVal, ok := actionVal.Object["event"]; ok && eventVal.Kind == protocol.A2UIKindObject {
-		if nameVal, ok := eventVal.Object["name"]; ok && nameVal.Kind == protocol.A2UIKindString && nameVal.Str != "" {
-			return nameVal.Str
-		}
-	}
-	if nameVal, ok := actionVal.Object["name"]; ok && nameVal.Kind == protocol.A2UIKindString && nameVal.Str != "" {
-		return nameVal.Str
-	}
-	return ""
-}
-
-func a2uiScalarString(v protocol.A2UIValue) (string, bool) {
-	switch v.Kind {
-	case protocol.A2UIKindString:
-		return v.Str, true
-	case protocol.A2UIKindInt:
-		return strconv.FormatInt(v.Int, 10), true
-	case protocol.A2UIKindFloat:
-		return strconv.FormatFloat(v.Float, 'f', -1, 64), true
-	case protocol.A2UIKindBool:
-		if v.Bool {
-			return "true", true
-		}
-		return "false", true
-	default:
-		return "", false
-	}
-}
-
-func a2uiDisplayText(v protocol.A2UIValue) (string, bool) {
-	switch v.Kind {
-	case protocol.A2UIKindString:
-		return v.Str, true
-	case protocol.A2UIKindInt:
-		return strconv.FormatInt(v.Int, 10), true
-	case protocol.A2UIKindFloat:
-		if math.Round(v.Float) == v.Float && math.Abs(v.Float) < 1e15 {
-			return strconv.FormatInt(int64(v.Float), 10), true
-		}
-		return strconv.FormatFloat(v.Float, 'f', -1, 64), true
-	case protocol.A2UIKindBool:
-		if v.Bool {
-			return "true", true
-		}
-		return "false", true
-	default:
-		return "", false
-	}
-}
-
-func a2uiNumberValue(v protocol.A2UIValue) (float64, bool) {
-	switch v.Kind {
-	case protocol.A2UIKindInt:
-		return float64(v.Int), true
-	case protocol.A2UIKindFloat:
-		return v.Float, true
-	case protocol.A2UIKindString:
-		f, err := strconv.ParseFloat(strings.TrimSpace(v.Str), 64)
-		if err != nil {
-			return 0, false
-		}
-		return f, true
-	default:
-		return 0, false
-	}
-}
-
-func a2uiToAny(v protocol.A2UIValue) (any, bool) {
-	switch v.Kind {
-	case protocol.A2UIKindNull:
-		return nil, false
-	case protocol.A2UIKindBool:
-		return v.Bool, true
-	case protocol.A2UIKindInt:
-		return v.Int, true
-	case protocol.A2UIKindFloat:
-		return v.Float, true
-	case protocol.A2UIKindString:
-		return v.Str, true
-	case protocol.A2UIKindArray:
-		out := make([]any, 0, len(v.Array))
-		for _, item := range v.Array {
-			if converted, ok := a2uiToAny(item); ok {
-				out = append(out, converted)
-			}
-		}
-		return out, true
-	case protocol.A2UIKindObject:
-		out := make(map[string]any, len(v.Object))
-		for k, val := range v.Object {
-			if converted, ok := a2uiToAny(val); ok {
-				out[k] = converted
-			}
-		}
-		return out, true
-	default:
-		return nil, false
-	}
 }

@@ -218,8 +218,8 @@ func (e *Engine) reloadSurfacesLocked(broadcast bool) {
 	for _, sf := range nextSurfaces {
 		if sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive {
 			nextKnown[sf.ID] = struct{}{}
-			if e.hasInitializedSurfaces {
-				if _, seen := e.knownBlockingSurfaceIDs[sf.ID]; !seen {
+			if e.surfaceSync.initialized {
+				if _, seen := e.surfaceSync.knownBlockingIDs[sf.ID]; !seen {
 					if bot, ok := e.findBotLocked(sf.BotID); ok {
 						title := "交互卡片"
 						if sf.Title != nil && strings.TrimSpace(*sf.Title) != "" {
@@ -234,8 +234,8 @@ func (e *Engine) reloadSurfacesLocked(broadcast bool) {
 			}
 		}
 	}
-	e.knownBlockingSurfaceIDs = nextKnown
-	e.syncSurfacesToIMLocked(nextSurfaces, !e.hasInitializedSurfaces)
+	e.surfaceSync.knownBlockingIDs = nextKnown
+	e.syncSurfacesToIMLocked(nextSurfaces, !e.surfaceSync.initialized)
 }
 
 func (e *Engine) refreshRexInstalledLocked(broadcast bool) {
@@ -286,17 +286,15 @@ func (e *Engine) refreshShellAgentsAsync(executables []string) {
 		return
 	}
 	ls := e.loginShell
-	e.bgWG.Add(1)
-	go func() {
-		defer e.bgWG.Done()
-		ls.Refresh(e.ctx, executables)
-		if e.ctx.Err() != nil {
+	e.spawn(func(ctx context.Context) {
+		ls.Refresh(ctx, executables)
+		if ctx.Err() != nil {
 			return
 		}
 		e.doAsync(func() {
 			e.recomputeInstalledAgentsLocked(true)
 		})
-	}()
+	})
 }
 
 // isAgentInstalledRechecked 启动前实时复查外部 Agent 是否已安装（先查静态 PATH，再回退 LoginShell.Recheck）。

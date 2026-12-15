@@ -10,6 +10,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 指令文件与托管块常量。
@@ -209,7 +210,7 @@ func UpsertInstructionsFile(filePath, body string) error {
 	} else {
 		updated = existing + "\n\n" + block + "\n"
 	}
-	return writeFileAtomic(filePath, []byte(updated), 0o644)
+	return util.WriteFileAtomic(filePath, []byte(updated), 0o644)
 }
 
 // WithoutManagedBlock 去除托管块，仅保留用户或 lead 编写的角色设定。
@@ -250,5 +251,5 @@ func WriteCustomInstructions(text string, bot protocol.Bot) error {
 	if trimmed != "" {
 		content = trimmed + "\n\n" + block
 	}
-	return writeFileAtomic(path, []byte(content), 0o644)
+	return util.WriteFileAtomic(path, []byte(content), 0o644)
 }

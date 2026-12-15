@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // Mac 反向调用常量与标准错误。
@@ -43,7 +44,7 @@ func (s *Server) HasMacProvider() bool {
 // InvokeMac 向最近连上的在线 Mac App 连接发送反向 invoke 帧，并阻塞等待 macResult 回传或超时。
 func (s *Server) InvokeMac(ctx context.Context, req protocol.SystemActionRequest) (protocol.SystemActionResponse, error) {
 	if req.ID == "" {
-		req.ID = newUUIDv4()
+		req.ID = util.NewUUID()
 	}
 	if req.CreatedAt.IsZero() {
 		req.CreatedAt = protocol.NowTimestamp()

@@ -48,12 +48,9 @@ func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status 
 		progress := evaluateTurnProgress(tk, status, now, e.turnSettleDuration)
 		switch progress.Kind {
 		case turnProgressInProgress:
-			if timer, ok := e.turnSettleChecks[tk.ID]; ok {
-				timer.Stop()
-				delete(e.turnSettleChecks, tk.ID)
-			}
+			e.turnState.cancelSettle(tk.ID)
 		case turnProgressSettling:
-			if _, exists := e.turnSettleChecks[tk.ID]; exists {
+			if _, exists := e.turnState.settleChecks[tk.ID]; exists {
 				continue
 			}
 			bot, ok := e.findBotLocked(botID)
@@ -67,8 +64,8 @@ func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status 
 			timer = time.AfterFunc(delay, func() {
 				matched := false
 				if !e.doSync(func() {
-					if e.turnSettleChecks[taskID] == timer {
-						delete(e.turnSettleChecks, taskID)
+					if e.turnState.settleChecks[taskID] == timer {
+						delete(e.turnState.settleChecks, taskID)
 						matched = true
 					}
 				}) {
@@ -79,7 +76,7 @@ func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status 
 				}
 				e.refreshBotStates(e.ctx, termName)
 			})
-			e.turnSettleChecks[taskID] = timer
+			e.turnState.settleChecks[taskID] = timer
 		case turnProgressEnded:
 			var latest *protocol.DispatchTask
 			for _, cur := range e.store.LoadTasks() {
@@ -110,10 +107,7 @@ func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status 
 }
 
 func (e *Engine) remindReplyLocked(task protocol.DispatchTask, bot protocol.Bot) {
-	if timer, ok := e.turnSettleChecks[task.ID]; ok {
-		timer.Stop()
-		delete(e.turnSettleChecks, task.ID)
-	}
+	e.turnState.cancelSettle(task.ID)
 	_, _ = e.mutateTask(task.ID, func(tk *protocol.DispatchTask) {
 		tk.ReplyReminded = true
 		tk.AwaitTurnAfter = nil
@@ -209,10 +203,7 @@ func (e *Engine) failTaskLocked(taskID, reason string) {
 }
 
 func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool) {
-	if timer, ok := e.turnSettleChecks[taskID]; ok {
-		timer.Stop()
-		delete(e.turnSettleChecks, taskID)
-	}
+	e.turnState.cancelSettle(taskID)
 	updated, ok := e.mutateTask(taskID, func(tk *protocol.DispatchTask) {
 		mutate(tk)
 		if bot, found := e.findBotLocked(tk.BotID); found {
@@ -241,9 +232,9 @@ func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
 	}
 	if task.GroupID == nil && e.activeMainScheduleIDs[botID] == "" && !hasPendingSingle {
 		if st, ok := e.botStatuses[botID]; ok && st.Turn != nil {
-			e.finishedTaskWorkingTurns[botID] = *st.Turn
+			e.turnState.finishedWorkingTurns[botID] = *st.Turn
 		} else if task.AwaitTurnAfter != nil {
-			e.finishedTaskWorkingTurns[botID] = *task.AwaitTurnAfter
+			e.turnState.finishedWorkingTurns[botID] = *task.AwaitTurnAfter
 		}
 	}
 	if hasPendingAny {
@@ -260,7 +251,10 @@ func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
 		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
 	}
 	if bot, ok := e.findBotLocked(botID); ok {
-		go e.refreshBotStates(e.ctx, bot.HerdrSessionName)
+		termName := bot.HerdrSessionName
+		e.spawn(func(ctx context.Context) {
+			e.refreshBotStates(ctx, termName)
+		})
 	}
 }
 

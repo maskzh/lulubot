@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 本机 MCP Streamable HTTP 服务与令牌持久化常量。
@@ -34,8 +36,6 @@ const (
 	TokenByteCount = 32
 	// TokenFilePerm 令牌文件权限（仅当前用户可读写）。
 	TokenFilePerm os.FileMode = 0o600
-	// tokenDirPerm 创建 run 目录使用的默认权限。
-	tokenDirPerm os.FileMode = 0o755
 	// MaxBodyBytes 单个 MCP HTTP 请求体大小上限（8 MiB）。
 	MaxBodyBytes = 8 << 20
 	// DefaultKeepAliveInterval SSE 流式响应发送保活注释的默认时间间隔（15 秒）。
@@ -79,38 +79,9 @@ func LoadOrCreateToken(runDir string) (string, error) {
 		return "", fmt.Errorf("生成 MCP 访问令牌失败：%w", err)
 	}
 	token := hex.EncodeToString(raw[:])
-	if err := os.MkdirAll(runDir, tokenDirPerm); err != nil {
-		return "", fmt.Errorf("创建运行时目录失败：%w", err)
+	if err := util.WriteFileAtomic(tokenPath, []byte(token), TokenFilePerm); err != nil {
+		return "", fmt.Errorf("写入 MCP 访问令牌失败：%w", err)
 	}
-	tmp, err := os.CreateTemp(runDir, ".mcp-token-*")
-	if err != nil {
-		return "", fmt.Errorf("创建临时令牌文件失败：%w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(TokenFilePerm); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if _, err := tmp.WriteString(token); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmpPath, tokenPath); err != nil {
-		return "", err
-	}
-	if err := os.Chmod(tokenPath, TokenFilePerm); err != nil {
-		return "", err
-	}
-	cleanup = false
 	return token, nil
 }
 

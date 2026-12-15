@@ -30,47 +30,19 @@ func (e *Engine) mutateSurface(surfaceID string, mutate func(sf *protocol.BotSur
 }
 
 func (e *Engine) registerBlockingSurfaceWaiter(surfaceID string) chan struct{} {
-	e.surfaceWaitMu.Lock()
-	defer e.surfaceWaitMu.Unlock()
-	ch := make(chan struct{}, 1)
-	e.blockingSurfaceWaiters[surfaceID] = ch
-	return ch
+	return e.surfaceWaiters.register(surfaceID)
 }
 
 func (e *Engine) unregisterBlockingSurfaceWaiter(surfaceID string, ch chan struct{}) {
-	e.surfaceWaitMu.Lock()
-	defer e.surfaceWaitMu.Unlock()
-	if cur, ok := e.blockingSurfaceWaiters[surfaceID]; ok && cur == ch {
-		delete(e.blockingSurfaceWaiters, surfaceID)
-	}
+	e.surfaceWaiters.unregister(surfaceID, ch)
 }
 
 func (e *Engine) notifySurfaceWaiter(surfaceID string) {
-	e.surfaceWaitMu.Lock()
-	ch, ok := e.blockingSurfaceWaiters[surfaceID]
-	e.surfaceWaitMu.Unlock()
-	if !ok {
-		return
-	}
-	select {
-	case ch <- struct{}{}:
-	default:
-	}
+	e.surfaceWaiters.wake(surfaceID)
 }
 
 func (e *Engine) wakeAllBlockingSurfaceWaiters() {
-	e.surfaceWaitMu.Lock()
-	waiters := make([]chan struct{}, 0, len(e.blockingSurfaceWaiters))
-	for _, ch := range e.blockingSurfaceWaiters {
-		waiters = append(waiters, ch)
-	}
-	e.surfaceWaitMu.Unlock()
-	for _, ch := range waiters {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
-	}
+	e.surfaceWaiters.wakeAll()
 }
 
 func (e *Engine) normalizeStaleBlockingSurfacesLocked() {

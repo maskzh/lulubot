@@ -25,22 +25,22 @@ type SessionAlert struct {
 	ErrorMessage string
 }
 
-// ScheduleAlertTracker 定时任务投递失败提醒去重与后台会话异常跃迁判定（并发安全）。
+// scheduleAlertTracker 定时任务投递失败提醒去重与后台会话异常跃迁判定（并发安全）。
 // 仅对首次失败、错误内容变化或恢复后再次失败返回提醒，避免周期性失败造成通知刷屏。
-type ScheduleAlertTracker struct {
+type scheduleAlertTracker struct {
 	mu                           sync.Mutex
 	lastNotifiedFailureBySchedID map[string]string
 }
 
-// NewAlertTracker 创建定时任务异常提醒去重追踪器。
-func NewAlertTracker() *ScheduleAlertTracker {
-	return &ScheduleAlertTracker{
+// newAlertTracker 创建定时任务异常提醒去重追踪器。
+func newAlertTracker() *scheduleAlertTracker {
+	return &scheduleAlertTracker{
 		lastNotifiedFailureBySchedID: make(map[string]string),
 	}
 }
 
 // RecordDeliveryFailure 记录自动触发失败：同任务同错误（忽略首尾空白）返回 false，首次失败或错误内容变化返回 true。
-func (t *ScheduleAlertTracker) RecordDeliveryFailure(scheduleID, message string) bool {
+func (t *scheduleAlertTracker) RecordDeliveryFailure(scheduleID, message string) bool {
 	normalized := strings.TrimSpace(message)
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -52,14 +52,14 @@ func (t *ScheduleAlertTracker) RecordDeliveryFailure(scheduleID, message string)
 }
 
 // RecordDeliverySuccess 定时任务投递成功恢复后清除失败去重记录，后续再次失败时重新提醒。
-func (t *ScheduleAlertTracker) RecordDeliverySuccess(scheduleID string) {
+func (t *scheduleAlertTracker) RecordDeliverySuccess(scheduleID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.lastNotifiedFailureBySchedID, scheduleID)
 }
 
 // Remove 删除定时任务时清理对应去重记录。
-func (t *ScheduleAlertTracker) Remove(scheduleID string) {
+func (t *scheduleAlertTracker) Remove(scheduleID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.lastNotifiedFailureBySchedID, scheduleID)
@@ -74,8 +74,8 @@ func SessionAlertTransition(previous *protocol.BotRuntimeStatus, current protoco
 			Blocked: current.Blocked,
 		}
 	}
-	prevErr := NormalizedErrorMessage(previous)
-	currErr := NormalizedErrorMessage(&current)
+	prevErr := normalizedErrorMessage(previous)
+	currErr := normalizedErrorMessage(&current)
 	if prevErr == "" && currErr != "" {
 		return &SessionAlert{
 			Kind:         SessionAlertError,
@@ -85,8 +85,8 @@ func SessionAlertTransition(previous *protocol.BotRuntimeStatus, current protoco
 	return nil
 }
 
-// NormalizedErrorMessage 提取去除首尾空白后的非空错误信息。
-func NormalizedErrorMessage(status *protocol.BotRuntimeStatus) string {
+// normalizedErrorMessage 提取去除首尾空白后的非空错误信息。
+func normalizedErrorMessage(status *protocol.BotRuntimeStatus) string {
 	if status == nil || status.ErrorMessage == nil {
 		return ""
 	}

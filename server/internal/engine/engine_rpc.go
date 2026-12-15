@@ -99,11 +99,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		})
 		e.syncCurrentIMChannels()
 		e.applyTailnetSetting()
-		e.bgWG.Add(1)
-		go func() {
-			defer e.bgWG.Done()
-			e.refreshBotStates(e.ctx, "")
-		}()
+		e.spawn(func(ctx context.Context) {
+			e.refreshBotStates(ctx, "")
+		})
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodMarkRead:

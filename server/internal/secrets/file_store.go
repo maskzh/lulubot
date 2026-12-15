@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 文件密钥存储权限常量。
@@ -90,33 +92,8 @@ func (f *FileSecretStore) writeMapLocked(values map[string]string) error {
 		return fmt.Errorf("序列化密钥数据失败：%w", err)
 	}
 	data = append(data, '\n')
-
-	tmp, err := os.CreateTemp(dir, ".secrets-*.tmp")
-	if err != nil {
-		return fmt.Errorf("创建临时密钥文件失败：%w", err)
+	if err := util.WriteFileAtomic(f.path, data, secretFileMode); err != nil {
+		return fmt.Errorf("写入密钥文件失败：%w", err)
 	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if err := tmp.Chmod(secretFileMode); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("设置密钥文件权限失败：%w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("写入临时密钥文件失败：%w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("关闭临时密钥文件失败：%w", err)
-	}
-	if err := os.Rename(tmpPath, f.path); err != nil {
-		return fmt.Errorf("替换密钥文件失败：%w", err)
-	}
-	cleanup = false
 	return nil
 }

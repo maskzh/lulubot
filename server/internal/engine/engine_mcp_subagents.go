@@ -68,7 +68,9 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	if _, err := b.eng.runtime.DispatchInitialTask(ctx, termName, trimmedTask, resolvedCWD, termName); err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
 	}
-	go b.eng.refreshSubagents(b.eng.ctx)
+	b.eng.spawn(func(ctx context.Context) {
+		b.eng.refreshSubagents(ctx)
+	})
 	return fmt.Sprintf("已启动编码子代理：\n- id: %s\n- agent: %s (%s)\n- cwd: %s\n- status: 运行中（已投递初始任务）\n\n接下来可用 `subagent_wait` 等待完成或阻塞并获取输出，`subagent_send` 追问或纠偏，完成后调用 `subagent_stop` 清理。", termName, agent.Name, agent.ID, resolvedCWD), nil
 }
 
@@ -243,7 +245,9 @@ func (b *engineMCPBackend) SubagentStop(ctx context.Context, caller protocol.Bot
 		return "", err
 	}
 	b.eng.runtime.StopTerminal(ctx, trimmedID)
-	go b.eng.refreshSubagents(b.eng.ctx)
+	b.eng.spawn(func(ctx context.Context) {
+		b.eng.refreshSubagents(ctx)
+	})
 	return fmt.Sprintf("已停止并清理子代理「%s」。", trimmedID), nil
 }
 

@@ -1,19 +1,16 @@
 package transport
 
 import (
-	"crypto/rand"
 	"encoding/json"
-	"fmt"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 事件环形缓冲区常量。
 const (
 	// DefaultEventByteBudget 事件环形缓冲区的默认字节预算（8 MiB）。
 	DefaultEventByteBudget = 8 << 20
-	// uuidByteCount UUID v4 的随机字节长度。
-	uuidByteCount = 16
 	// shrinkThresholdDivisor 当头部已淘汰数量超过总长度一半时触发切片收缩。
 	shrinkThresholdDivisor = 2
 )
@@ -39,7 +36,7 @@ func NewEventLog(byteBudget int) *EventLog {
 		byteBudget = DefaultEventByteBudget
 	}
 	return &EventLog{
-		epoch:      newUUIDv4(),
+		epoch:      util.NewUUID(),
 		byteBudget: byteBudget,
 	}
 }
@@ -93,13 +90,4 @@ func (l *EventLog) EventsAfter(cursor protocol.EventCursor) ([][]byte, bool) {
 		}
 	}
 	return out, true
-}
-
-func newUUIDv4() string {
-	var b [uuidByteCount]byte
-	_, _ = rand.Read(b[:])
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

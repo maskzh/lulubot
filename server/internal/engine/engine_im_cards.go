@@ -22,21 +22,21 @@ func (e *Engine) syncSurfacesToIMLocked(currentSurfaces []protocol.BotSurface, i
 		source := *sf.IMSource
 		if sf.IMMessageID != nil && *sf.IMMessageID != "" {
 			if isInitialLoad {
-				e.syncedIMSurfaceUpdatedAt[sf.ID] = sf.UpdatedAt.Time
+				e.surfaceSync.syncedIMUpdated[sf.ID] = sf.UpdatedAt.Time
 				continue
 			}
-			if last, ok := e.syncedIMSurfaceUpdatedAt[sf.ID]; ok && !sf.UpdatedAt.Time.After(last) {
+			if last, ok := e.surfaceSync.syncedIMUpdated[sf.ID]; ok && !sf.UpdatedAt.Time.After(last) {
 				continue
 			}
-			e.syncedIMSurfaceUpdatedAt[sf.ID] = sf.UpdatedAt.Time
+			e.surfaceSync.syncedIMUpdated[sf.ID] = sf.UpdatedAt.Time
 			e.patchSurfaceToIMAsync(sf, source, *sf.IMMessageID)
 			continue
 		}
 		if sf.Status == protocol.SurfaceStatusActive {
-			if _, sending := e.sendingIMSurfaceIDs[sf.ID]; sending {
+			if _, sending := e.surfaceSync.sendingIMIDs[sf.ID]; sending {
 				continue
 			}
-			e.sendingIMSurfaceIDs[sf.ID] = struct{}{}
+			e.surfaceSync.sendingIMIDs[sf.ID] = struct{}{}
 			e.sendNewSurfaceToIMAsync(sf, source)
 		}
 	}
@@ -44,14 +44,12 @@ func (e *Engine) syncSurfacesToIMLocked(currentSurfaces []protocol.BotSurface, i
 
 func (e *Engine) sendNewSurfaceToIMAsync(surface protocol.BotSurface, source protocol.IMMessageSource) {
 	snapshotUpdatedAt := surface.UpdatedAt.Time
-	e.bgWG.Add(1)
-	go func() {
-		defer e.bgWG.Done()
-		messageID, err := e.imManager.SendCard(e.ctx, surface.BotID, source, surface)
+	e.spawn(func(ctx context.Context) {
+		messageID, err := e.imManager.SendCard(ctx, surface.BotID, source, surface)
 		if err != nil {
 			name := imChannelDisplayName(source.ChannelKind)
 			e.doAsync(func() {
-				delete(e.sendingIMSurfaceIDs, surface.ID)
+				delete(e.surfaceSync.sendingIMIDs, surface.ID)
 				e.toastLocked(fmt.Sprintf("发送%s卡片失败：%v", name, err), "")
 			})
 			return
@@ -61,11 +59,11 @@ func (e *Engine) sendNewSurfaceToIMAsync(surface protocol.BotSurface, source pro
 			cur.IMMessageID = &mid
 		})
 		e.doAsync(func() {
-			delete(e.sendingIMSurfaceIDs, surface.ID)
+			delete(e.surfaceSync.sendingIMIDs, surface.ID)
 			if !ok {
 				return
 			}
-			e.syncedIMSurfaceUpdatedAt[updated.ID] = updated.UpdatedAt.Time
+			e.surfaceSync.syncedIMUpdated[updated.ID] = updated.UpdatedAt.Time
 			e.reloadSurfacesLocked(true)
 			needsPatch := (updated.UpdatedAt.Time.After(snapshotUpdatedAt) &&
 				(updated.Status != surface.Status ||
@@ -76,20 +74,18 @@ func (e *Engine) sendNewSurfaceToIMAsync(surface protocol.BotSurface, source pro
 				e.patchSurfaceToIMAsync(updated, source, messageID)
 			}
 		})
-	}()
+	})
 }
 
 func (e *Engine) patchSurfaceToIMAsync(surface protocol.BotSurface, source protocol.IMMessageSource, messageID string) {
-	e.bgWG.Add(1)
-	go func() {
-		defer e.bgWG.Done()
-		if err := e.imManager.UpdateCard(e.ctx, surface.BotID, source.ChannelID, messageID, surface); err != nil {
+	e.spawn(func(ctx context.Context) {
+		if err := e.imManager.UpdateCard(ctx, surface.BotID, source.ChannelID, messageID, surface); err != nil {
 			name := imChannelDisplayName(source.ChannelKind)
 			e.doAsync(func() {
 				e.toastLocked(fmt.Sprintf("更新%s卡片失败：%v", name, err), "")
 			})
 		}
-	}()
+	})
 }
 
 // handleIncomingIMCardAction 处理飞书等 IM 平台的交互卡片回调，在 ACK 预算内完成落盘与双端联动。
@@ -148,7 +144,7 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 
 	var callbackBot *protocol.Bot
 	e.doSync(func() {
-		e.syncedIMSurfaceUpdatedAt[updated.ID] = updated.UpdatedAt.Time
+		e.surfaceSync.syncedIMUpdated[updated.ID] = updated.UpdatedAt.Time
 		e.reloadSurfacesLocked(true)
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.BotID})
 		if updated.Mode != protocol.SurfaceModeBlocking {

@@ -137,7 +137,7 @@ func TestValidateSurface_ValidAndBasicComponents(t *testing.T) {
 		{"id": protocol.A2UIString("div"), "component": protocol.A2UIString(ComponentDivider), "axis": protocol.A2UIString("horizontal")},
 		{
 			"id":         protocol.A2UIString("table"),
-			"@catalogId": protocol.A2UIString(ExtensionCatalogID),
+			"@catalogId": protocol.A2UIString(extensionCatalogID),
 			"component":  protocol.A2UIString(ComponentTable),
 			"columns": protocol.A2UIArray(
 				protocol.A2UIObject(map[string]protocol.A2UIValue{"key": protocol.A2UIString("svc"), "label": protocol.A2UIString("服务")}),
@@ -147,7 +147,7 @@ func TestValidateSurface_ValidAndBasicComponents(t *testing.T) {
 		},
 		{
 			"id":         protocol.A2UIString("chart"),
-			"@catalogId": protocol.A2UIString(ExtensionCatalogID),
+			"@catalogId": protocol.A2UIString(extensionCatalogID),
 			"component":  protocol.A2UIString(ComponentChart),
 			"type":       protocol.A2UIString("bar"),
 			"title":      protocol.A2UIString("本周发布"),
@@ -238,7 +238,7 @@ func TestValidateSurface_Errors(t *testing.T) {
 			if err == nil {
 				t.Fatalf("用例 %q 预期校验失败，但返回 nil", tc.name)
 			}
-			var valErr *ValidationError
+			var valErr *validationError
 			if !errors.As(err, &valErr) {
 				t.Fatalf("预期返回 *ValidationError，实际类型 %T: %v", err, err)
 			}
@@ -299,7 +299,7 @@ func TestNormalizeBindings_AndPrepareComponents(t *testing.T) {
 	}
 
 	// 3. 扩展组件自动补上 @catalogId
-	if got := prepared[4]["@catalogId"].Str; got != ExtensionCatalogID {
+	if got := prepared[4]["@catalogId"].Str; got != extensionCatalogID {
 		t.Fatalf("Chart 应自动补全 @catalogId，实际 %q", got)
 	}
 
@@ -355,19 +355,19 @@ func TestSubmissionSummary(t *testing.T) {
 		Components: formComponents,
 	}
 
-	fields := SubmissionSummary(surface, "confirm", nil, map[string]protocol.A2UIValue{
+	fields := submissionSummary(surface, "confirm", nil, map[string]protocol.A2UIValue{
 		"version": protocol.A2UIArray(protocol.A2UIString("0.5.0"), protocol.A2UIString("0.4.9")),
 		"nested":  protocol.A2UIObject(map[string]protocol.A2UIValue{"pushMain": protocol.A2UIBool(true)}),
 		"note":    protocol.A2UIString("   "),
 	})
-	want := []SubmittedField{
+	want := []submittedFieldEntry{
 		{Label: "发布版本号", Value: "0.5.0（推荐）、0.4.9"},
 		{Label: "推送 main", Value: "是"},
 	}
 	if !reflect.DeepEqual(fields, want) {
 		t.Fatalf("表单摘要不匹配:\n got=%#v\nwant=%#v", fields, want)
 	}
-	if formatted := FormatSubmissionSummary(fields); formatted != "发布版本号：0.5.0（推荐）、0.4.9；推送 main：是" {
+	if formatted := formatSubmissionSummary(fields); formatted != "发布版本号：0.5.0（推荐）、0.4.9；推送 main：是" {
 		t.Fatalf("格式化摘要不匹配：%q", formatted)
 	}
 
@@ -382,8 +382,8 @@ func TestSubmissionSummary(t *testing.T) {
 			{"id": protocol.A2UIString("go_text"), "component": protocol.A2UIString(ComponentText), "text": protocol.A2UIString("开始截图")},
 		},
 	}
-	btnFields := SubmissionSummary(btnSurface, "go", nil, map[string]protocol.A2UIValue{})
-	wantBtn := []SubmittedField{{Value: "开始截图"}}
+	btnFields := submissionSummary(btnSurface, "go", nil, map[string]protocol.A2UIValue{})
+	wantBtn := []submittedFieldEntry{{Value: "开始截图"}}
 	if !reflect.DeepEqual(btnFields, wantBtn) {
 		t.Fatalf("纯按钮摘要不匹配:\n got=%#v\nwant=%#v", btnFields, wantBtn)
 	}
@@ -391,10 +391,10 @@ func TestSubmissionSummary(t *testing.T) {
 	// dismissed 或未提交返回空
 	dismissed := surface
 	dismissed.Status = protocol.SurfaceStatusDismissed
-	if got := SubmissionSummary(dismissed, "confirm", nil, nil); len(got) != 0 {
+	if got := submissionSummary(dismissed, "confirm", nil, nil); len(got) != 0 {
 		t.Fatalf("已取消卡片应返回空摘要，实际 %#v", got)
 	}
-	if got := SubmissionSummary(surface, "", nil, nil); len(got) != 0 {
+	if got := submissionSummary(surface, "", nil, nil); len(got) != 0 {
 		t.Fatalf("未提交卡片应返回空摘要，实际 %#v", got)
 	}
 }

@@ -186,25 +186,23 @@ func (e *Engine) forwardReplyToIMIfNeededLocked(task protocol.DispatchTask) {
 				e.patchSurfaceToIMAsync(merged, *merged.IMSource, *merged.IMMessageID)
 			}
 			e.reloadSurfacesLocked(true)
-			e.bgWG.Add(1)
-			go func(botID string, src protocol.IMMessageSource) {
-				defer e.bgWG.Done()
-				e.imManager.FinishReply(e.ctx, botID, src)
-			}(task.BotID, source)
+			botID, src := task.BotID, source
+			e.spawn(func(ctx context.Context) {
+				e.imManager.FinishReply(ctx, botID, src)
+			})
 			return
 		}
 	}
 
-	e.bgWG.Add(1)
-	go func(botID string, src protocol.IMMessageSource, md string) {
-		defer e.bgWG.Done()
-		if err := e.imManager.SendReply(e.ctx, botID, src, md); err != nil {
+	botID, src, md := task.BotID, source, replyText
+	e.spawn(func(ctx context.Context) {
+		if err := e.imManager.SendReply(ctx, botID, src, md); err != nil {
 			name := imChannelDisplayName(src.ChannelKind)
 			e.doAsync(func() {
 				e.toastLocked(fmt.Sprintf("回传%s回复失败：%v", name, err), "")
 			})
 		}
-	}(task.BotID, source, replyText)
+	})
 }
 
 // forwardFailureToIMIfNeededLocked 在任务失败时向原 IM 会话发送简短失败提示，避免对端无限等待。
@@ -212,13 +210,12 @@ func (e *Engine) forwardFailureToIMIfNeededLocked(task protocol.DispatchTask, re
 	if e.imManager == nil || task.IMSource == nil {
 		return
 	}
-	source := *task.IMSource
-	notice := "处理失败：" + reason
-	e.bgWG.Add(1)
-	go func(botID string, src protocol.IMMessageSource, msg string) {
-		defer e.bgWG.Done()
-		_ = e.imManager.SendReply(e.ctx, botID, src, msg)
-	}(task.BotID, source, notice)
+	botID := task.BotID
+	src := *task.IMSource
+	msg := "处理失败：" + reason
+	e.spawn(func(ctx context.Context) {
+		_ = e.imManager.SendReply(ctx, botID, src, msg)
+	})
 }
 
 func imChannelDisplayName(kind string) string {

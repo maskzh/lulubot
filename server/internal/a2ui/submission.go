@@ -7,21 +7,21 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// SubmittedField 卡片提交内容摘要中的单项（Label 为空表示纯动作按钮文案）。
-type SubmittedField struct {
+// submittedFieldEntry 卡片提交内容摘要中的单项（Label 为空表示纯动作按钮文案）。
+type submittedFieldEntry struct {
 	Label string `json:"label,omitempty"`
 	Value string `json:"value"`
 }
 
-// SubmissionSummary 根据卡片组件树与提交动作生成人类可读的提交摘要，语义与 Swift BotSurface+Submission 一致：
+// submissionSummary 根据卡片组件树与提交动作生成人类可读的提交摘要，语义与 Swift BotSurface+Submission 一致：
 // 输入控件按出现顺序列出「标题：值」（选择题映射为选项文案、勾选框显示是/否、空文本忽略）；
 // 没有输入控件时列出用户点击的按钮文字；已取消或未提交时返回空切片。
-func SubmissionSummary(
+func submissionSummary(
 	surface protocol.BotSurface,
 	actionName string,
 	context map[string]protocol.A2UIValue,
 	data map[string]protocol.A2UIValue,
-) []SubmittedField {
+) []submittedFieldEntry {
 	_ = context
 	if surface.Status == protocol.SurfaceStatusDismissed {
 		return nil
@@ -54,7 +54,7 @@ func SubmissionSummary(
 		}
 	}
 
-	fields := make([]SubmittedField, 0)
+	fields := make([]submittedFieldEntry, 0)
 	for _, comp := range surface.Components {
 		if field, ok := submittedField(comp, values); ok {
 			fields = append(fields, field)
@@ -70,7 +70,7 @@ func SubmissionSummary(
 		if kind != ComponentButton {
 			continue
 		}
-		if buttonEventName(comp) != resolvedAction {
+		if ActionName(comp) != resolvedAction {
 			continue
 		}
 		childID, ok := stringProp(comp, "child")
@@ -81,13 +81,13 @@ func SubmissionSummary(
 		if !ok || strings.TrimSpace(text) == "" {
 			return nil
 		}
-		return []SubmittedField{{Value: text}}
+		return []submittedFieldEntry{{Value: text}}
 	}
 	return nil
 }
 
-// FormatSubmissionSummary 将提交摘要字段列表拼成单行人类可读文本（项之间以全角分号分隔）。
-func FormatSubmissionSummary(fields []SubmittedField) string {
+// formatSubmissionSummary 将提交摘要字段列表拼成单行人类可读文本（项之间以全角分号分隔）。
+func formatSubmissionSummary(fields []submittedFieldEntry) string {
 	if len(fields) == 0 {
 		return ""
 	}
@@ -102,22 +102,22 @@ func FormatSubmissionSummary(fields []SubmittedField) string {
 	return strings.Join(parts, "；")
 }
 
-func submittedField(comp map[string]protocol.A2UIValue, values map[string]protocol.A2UIValue) (SubmittedField, bool) {
+func submittedField(comp map[string]protocol.A2UIValue, values map[string]protocol.A2UIValue) (submittedFieldEntry, bool) {
 	kind, ok := stringProp(comp, "component")
 	if !ok {
-		return SubmittedField{}, false
+		return submittedFieldEntry{}, false
 	}
 	bindingVal, ok := comp["value"]
-	if !ok || bindingVal.Kind != protocol.A2UIKindObject {
-		return SubmittedField{}, false
-	}
-	path, ok := bindingPath(bindingVal.Object)
 	if !ok {
-		return SubmittedField{}, false
+		return submittedFieldEntry{}, false
 	}
-	val, found := lookupPath(path, values)
+	path, ok := BindingPath(bindingVal)
+	if !ok || strings.Trim(path, "/") == "" {
+		return submittedFieldEntry{}, false
+	}
+	val, found := LookupPath(path, values)
 	if !found {
-		return SubmittedField{}, false
+		return submittedFieldEntry{}, false
 	}
 
 	var text string
@@ -137,24 +137,14 @@ func submittedField(comp map[string]protocol.A2UIValue, values map[string]protoc
 	case val.Kind == protocol.A2UIKindFloat:
 		text = strconv.FormatFloat(val.Float, 'f', -1, 64)
 	default:
-		return SubmittedField{}, false
+		return submittedFieldEntry{}, false
 	}
 
 	if strings.TrimSpace(text) == "" {
-		return SubmittedField{}, false
+		return submittedFieldEntry{}, false
 	}
 	label, _ := stringProp(comp, "label")
-	return SubmittedField{Label: label, Value: text}, true
-}
-
-func bindingPath(obj map[string]protocol.A2UIValue) (string, bool) {
-	if p, ok := stringProp(obj, "@path"); ok && p != "" {
-		return p, true
-	}
-	if p, ok := stringProp(obj, "path"); ok && p != "" {
-		return p, true
-	}
-	return "", false
+	return submittedFieldEntry{Label: label, Value: text}, true
 }
 
 // choiceText 将选择题值（单选字符串或多选数组）映射为选项 label，多选用顿号连接。
@@ -198,46 +188,4 @@ func choiceText(val protocol.A2UIValue, options protocol.A2UIValue) string {
 		}
 	}
 	return strings.Join(resolved, "、")
-}
-
-// lookupPath 按 "/a/b" 形式的数据路径在 dataModel 中逐层取值。
-func lookupPath(path string, values map[string]protocol.A2UIValue) (protocol.A2UIValue, bool) {
-	rawSegments := strings.Split(path, "/")
-	keys := make([]string, 0, len(rawSegments))
-	for _, seg := range rawSegments {
-		if seg != "" {
-			keys = append(keys, seg)
-		}
-	}
-	if len(keys) == 0 {
-		return protocol.A2UIValue{}, false
-	}
-	current, ok := values[keys[0]]
-	if !ok {
-		return protocol.A2UIValue{}, false
-	}
-	for _, key := range keys[1:] {
-		if current.Kind != protocol.A2UIKindObject {
-			return protocol.A2UIValue{}, false
-		}
-		next, exists := current.Object[key]
-		if !exists {
-			return protocol.A2UIValue{}, false
-		}
-		current = next
-	}
-	return current, true
-}
-
-func buttonEventName(button map[string]protocol.A2UIValue) string {
-	actionVal, ok := button["action"]
-	if !ok || actionVal.Kind != protocol.A2UIKindObject {
-		return ""
-	}
-	eventVal, ok := actionVal.Object["event"]
-	if !ok || eventVal.Kind != protocol.A2UIKindObject {
-		return ""
-	}
-	name, _ := stringProp(eventVal.Object, "name")
-	return name
 }

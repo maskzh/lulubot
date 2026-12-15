@@ -131,9 +131,8 @@ type Engine struct {
 	taskStoreMu    sync.Mutex
 	surfaceStoreMu sync.Mutex
 
-	// blocking 交互卡片的即时唤醒通道集合（surfaceID -> signal channel）
-	surfaceWaitMu          sync.Mutex
-	blockingSurfaceWaiters map[string]chan struct{}
+	// blocking 交互卡片的即时唤醒协调器（跨协程并发安全）
+	surfaceWaiters *blockingSurfaceWaiter
 
 	// 以下所有状态均仅由 runLoop 单一 goroutine 读写，无需额外互斥锁
 	bots                       []protocol.Bot
@@ -158,15 +157,10 @@ type Engine struct {
 	botUsages                  map[string]protocol.BotUsage
 	speechRecognitionAvailable bool
 
-	hasInitializedSurfaces        bool
-	knownBlockingSurfaceIDs       map[string]struct{}
-	syncedIMSurfaceUpdatedAt      map[string]time.Time
-	sendingIMSurfaceIDs           map[string]struct{}
+	surfaceSync                   *surfaceSyncState
+	turnState                     *turnLifecycleState
 	hasLoadedInitialRuntimeStates bool
 	hasLoadedInitialSubagents     bool
-	turnSettleChecks              map[string]*time.Timer
-	blockedRecheckTimers          map[string]*time.Timer
-	finishedTaskWorkingTurns      map[string]int
 	activeMainScheduleIDs         map[string]string
 	stoppingScheduleIDs           map[string]struct{}
 	reclaimingBotIDs              map[string]struct{}
@@ -334,7 +328,7 @@ func New(st store.Store, opts Options) *Engine {
 		macInvoker:                 opts.MacInvoker,
 		artifactBaseURL:            opts.ArtifactBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
-		blockingSurfaceWaiters:     make(map[string]chan struct{}),
+		surfaceWaiters:             newBlockingSurfaceWaiter(),
 		bots:                       []protocol.Bot{},
 		agents:                     []protocol.ExternalAgent{},
 		installedAgentIDs:          []string{},
@@ -355,12 +349,8 @@ func New(st store.Store, opts Options) *Engine {
 		botModels:                  map[string]string{},
 		botUsages:                  map[string]protocol.BotUsage{},
 		speechRecognitionAvailable: speechAvailable,
-		knownBlockingSurfaceIDs:    make(map[string]struct{}),
-		syncedIMSurfaceUpdatedAt:   make(map[string]time.Time),
-		sendingIMSurfaceIDs:        make(map[string]struct{}),
-		turnSettleChecks:           make(map[string]*time.Timer),
-		blockedRecheckTimers:       make(map[string]*time.Timer),
-		finishedTaskWorkingTurns:   make(map[string]int),
+		surfaceSync:                newSurfaceSyncState(),
+		turnState:                  newTurnLifecycleState(),
 		activeMainScheduleIDs:      make(map[string]string),
 		stoppingScheduleIDs:        make(map[string]struct{}),
 		reclaimingBotIDs:           make(map[string]struct{}),
@@ -377,11 +367,9 @@ func New(st store.Store, opts Options) *Engine {
 	e.scheduler = e.newScheduler()
 	if e.runtime != nil {
 		e.runtime.SetOnAutoConfirmEnded(func(terminalName string) {
-			e.bgWG.Add(1)
-			go func() {
-				defer e.bgWG.Done()
-				e.refreshBotStates(e.ctx, terminalName)
-			}()
+			e.spawn(func(ctx context.Context) {
+				e.refreshBotStates(ctx, terminalName)
+			})
 		})
 	}
 	return e
@@ -435,14 +423,7 @@ func (e *Engine) Stop() {
 		e.stopManagedMCPHTTP()
 		e.wakeAllBlockingSurfaceWaiters()
 		e.doSync(func() {
-			for id, timer := range e.turnSettleChecks {
-				timer.Stop()
-				delete(e.turnSettleChecks, id)
-			}
-			for term, timer := range e.blockedRecheckTimers {
-				timer.Stop()
-				delete(e.blockedRecheckTimers, term)
-			}
+			e.turnState.stopAllTimers()
 		})
 		close(e.stopCh)
 	})
@@ -606,6 +587,20 @@ func (e *Engine) doAsync(fn func()) bool {
 	}
 }
 
+// spawn 启动受引擎生命周期追踪的后台协程，统一登记 bgWG 并注入引擎根上下文；停机后自动忽略。
+func (e *Engine) spawn(fn func(ctx context.Context)) {
+	select {
+	case <-e.stopCh:
+		return
+	default:
+	}
+	e.bgWG.Add(1)
+	go func() {
+		defer e.bgWG.Done()
+		fn(e.ctx)
+	}()
+}
+
 func (e *Engine) bootstrapLocked() error {
 	if err := e.store.Bootstrap(); err != nil {
 		return err
@@ -620,10 +615,10 @@ func (e *Engine) bootstrapLocked() error {
 	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())
 	for _, sf := range e.surfaces {
 		if sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive {
-			e.knownBlockingSurfaceIDs[sf.ID] = struct{}{}
+			e.surfaceSync.knownBlockingIDs[sf.ID] = struct{}{}
 		}
 	}
-	e.hasInitializedSurfaces = true
+	e.surfaceSync.initialized = true
 	return nil
 }
 

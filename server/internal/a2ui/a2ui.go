@@ -9,12 +9,12 @@ import (
 
 // A2UI v1.0 协议与组件目录常量。
 const (
-	// ProtocolVersion A2UI 协议版本号（使用 v1.0 内联 components + dataModel 信封）。
-	ProtocolVersion = "1.0"
-	// BasicCatalogURI A2UI v1.0 基础组件目录标识（与官方 V10BasicCatalog.catalogURI 一致）。
-	BasicCatalogURI = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-	// ExtensionCatalogID Lulu Bot 扩展组件库标识（用于标注 Table 与 Chart 组件）。
-	ExtensionCatalogID = "https://lulubot.app/a2ui/catalogs/lulu/v1/catalog.json"
+	// protocolVersion A2UI 协议版本号（使用 v1.0 内联 components + dataModel 信封）。
+	protocolVersion = "1.0"
+	// basicCatalogURI A2UI v1.0 基础组件目录标识（与官方 V10BasicCatalog.catalogURI 一致）。
+	basicCatalogURI = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+	// extensionCatalogID Lulu Bot 扩展组件库标识（用于标注 Table 与 Chart 组件）。
+	extensionCatalogID = "https://lulubot.app/a2ui/catalogs/lulu/v1/catalog.json"
 	// RootComponentID A2UI 卡片组件树约定的根组件 ID。
 	RootComponentID = "root"
 )
@@ -67,23 +67,23 @@ const (
 	visitVisited uint8 = 2
 )
 
-// ValidationError A2UI 组件树校验失败时返回的结构化错误。
-type ValidationError struct {
+// validationError A2UI 组件树校验失败时返回的结构化错误。
+type validationError struct {
 	Message string
 }
 
 // Error 返回可读的中文校验错误信息。
-func (e *ValidationError) Error() string {
+func (e *validationError) Error() string {
 	return e.Message
 }
 
 func validationErr(format string, args ...any) error {
-	return &ValidationError{Message: fmt.Sprintf(format, args...)}
+	return &validationError{Message: fmt.Sprintf(format, args...)}
 }
 
-// NormalizeBindings 将组件树中 `{"path": "/x"}` 写法的数据绑定统一规范化为 `{"@path": "/x"}`，
+// normalizeBindings 将组件树中 `{"path": "/x"}` 写法的数据绑定统一规范化为 `{"@path": "/x"}`，
 // 并保持已有 `{"@path": "/x"}` 原样不变（深拷贝，不修改入参）。
-func NormalizeBindings(components []map[string]protocol.A2UIValue) []map[string]protocol.A2UIValue {
+func normalizeBindings(components []map[string]protocol.A2UIValue) []map[string]protocol.A2UIValue {
 	if components == nil {
 		return nil
 	}
@@ -128,9 +128,9 @@ func normalizeValue(v protocol.A2UIValue) protocol.A2UIValue {
 	}
 }
 
-// DropDuplicateChildren 去掉父容器 children 中对「已是某组件单个 child」的重复引用
+// dropDuplicateChildren 去掉父容器 children 中对「已是某组件单个 child」的重复引用
 // （例如 Button 的标签 Text 又被同时列进父 Column 的 children 时只保留在 Button 内）。
-func DropDuplicateChildren(components []map[string]protocol.A2UIValue) []map[string]protocol.A2UIValue {
+func dropDuplicateChildren(components []map[string]protocol.A2UIValue) []map[string]protocol.A2UIValue {
 	if components == nil {
 		return nil
 	}
@@ -181,8 +181,8 @@ func DropDuplicateChildren(components []map[string]protocol.A2UIValue) []map[str
 	return out
 }
 
-// TagExtensionComponents 给漏标 "@catalogId" 的扩展组件（Table / Chart）补上扩展组件库标识。
-func TagExtensionComponents(components []map[string]protocol.A2UIValue) []map[string]protocol.A2UIValue {
+// tagExtensionComponents 给漏标 "@catalogId" 的扩展组件（Table / Chart）补上扩展组件库标识。
+func tagExtensionComponents(components []map[string]protocol.A2UIValue) []map[string]protocol.A2UIValue {
 	if components == nil {
 		return nil
 	}
@@ -191,7 +191,7 @@ func TagExtensionComponents(components []map[string]protocol.A2UIValue) []map[st
 		cloned := cloneComponentMap(comp)
 		if _, hasCatalog := cloned["@catalogId"]; !hasCatalog {
 			if name, ok := stringProp(cloned, "component"); ok && (name == ComponentTable || name == ComponentChart) {
-				cloned["@catalogId"] = protocol.A2UIString(ExtensionCatalogID)
+				cloned["@catalogId"] = protocol.A2UIString(extensionCatalogID)
 			}
 		}
 		out[i] = cloned
@@ -201,7 +201,7 @@ func TagExtensionComponents(components []map[string]protocol.A2UIValue) []map[st
 
 // PrepareComponents 按 render 入口规范依次执行绑定规范化、扩展组件标注与重复子引用清理。
 func PrepareComponents(components []map[string]protocol.A2UIValue) []map[string]protocol.A2UIValue {
-	return DropDuplicateChildren(TagExtensionComponents(NormalizeBindings(components)))
+	return dropDuplicateChildren(tagExtensionComponents(normalizeBindings(components)))
 }
 
 // ValidateSurface 校验 A2UI v1.0 组件树与可选数据模型：
@@ -295,7 +295,7 @@ func validateComponent(id string, comp map[string]protocol.A2UIValue) ([]string,
 	kind, _ := stringProp(comp, "component")
 	if catalogVal, hasCatalog := comp["@catalogId"]; hasCatalog {
 		if catalogVal.Kind != protocol.A2UIKindString ||
-			(catalogVal.Str != BasicCatalogURI && catalogVal.Str != ExtensionCatalogID) {
+			(catalogVal.Str != basicCatalogURI && catalogVal.Str != extensionCatalogID) {
 			return nil, validationErr("组件 %q 的 @catalogId 不受支持。", id)
 		}
 	}

@@ -198,10 +198,11 @@ func (e *Engine) cancelTaskLocked(task protocol.DispatchTask) {
 	if bot, found := e.findBotLocked(task.BotID); found {
 		sess := e.sessionForTask(bot, task.GroupID)
 		if e.runtime != nil && e.runtime.IsAvailable() {
-			go func(termName string) {
-				_ = e.runtime.InterruptTerminal(e.ctx, termName, 3)
-				e.refreshBotStates(e.ctx, termName)
-			}(sess.HerdrSessionName)
+			termName := sess.HerdrSessionName
+			e.spawn(func(ctx context.Context) {
+				_ = e.runtime.InterruptTerminal(ctx, termName, 3)
+				e.refreshBotStates(ctx, termName)
+			})
 		}
 	}
 }
@@ -223,7 +224,7 @@ func (e *Engine) stopConversation(conversationID string) {
 func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot) {
 	if task.GroupID == nil {
 		delete(e.activeMainScheduleIDs, bot.ID)
-		delete(e.finishedTaskWorkingTurns, bot.ID)
+		delete(e.turnState.finishedWorkingTurns, bot.ID)
 	}
 	_, _ = e.mutateTask(task.ID, func(tk *protocol.DispatchTask) {
 		tk.Status = protocol.TaskStatusRunning
@@ -241,7 +242,7 @@ func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot)
 
 func (e *Engine) deliverFollowUpLocked(fu protocol.TaskFollowUp, task protocol.DispatchTask, bot protocol.Bot) {
 	if task.GroupID == nil {
-		delete(e.finishedTaskWorkingTurns, bot.ID)
+		delete(e.turnState.finishedWorkingTurns, bot.ID)
 	}
 	e.markWorkingLocked(bot)
 	sess := e.sessionForTask(bot, task.GroupID)
@@ -270,10 +271,8 @@ func (e *Engine) markWorkingLocked(bot protocol.Bot) {
 }
 
 func (e *Engine) sendInBackground(taskID, terminalName string, sendFn func(ctx context.Context) error) {
-	e.bgWG.Add(1)
-	go func() {
-		defer e.bgWG.Done()
-		if err := sendFn(e.ctx); err != nil {
+	e.spawn(func(ctx context.Context) {
+		if err := sendFn(ctx); err != nil {
 			e.doSync(func() {
 				e.failTaskLocked(taskID, err.Error())
 			})
@@ -282,8 +281,8 @@ func (e *Engine) sendInBackground(taskID, terminalName string, sendFn func(ctx c
 				e.reloadTasksLocked(true)
 			})
 		}
-		e.refreshBotStates(e.ctx, terminalName)
-	}()
+		e.refreshBotStates(ctx, terminalName)
+	})
 }
 
 // --- 底层运行时投递（无锁后台执行） ---

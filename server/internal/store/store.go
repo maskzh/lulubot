@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 存储目录布局与持久化上限常量。
@@ -245,48 +246,12 @@ func (s *FileStore) withLock(fn func() error) error {
 	return fn()
 }
 
-// writeFileAtomic 将字节原子写入目标文件（同目录临时文件 + rename）。
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, dirPerm); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
-}
-
 func writeJSONAtomic(path string, v any, compact bool) error {
 	data, err := protocol.MarshalDisk(v, !compact)
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, data, filePerm)
+	return util.WriteFileAtomic(path, data, filePerm)
 }
 
 func readJSON[T any](path string, fallback T) T {
@@ -719,7 +684,7 @@ func (s *FileStore) writeReadCursorsUnlocked(cursors map[string]time.Time) error
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.readCursorsFile, data, filePerm)
+	return util.WriteFileAtomic(s.readCursorsFile, data, filePerm)
 }
 
 // LoadFeatureSettings 读取 state/features.json，缺失文件或缺失字段回退默认值。
