@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
@@ -224,6 +225,7 @@ func TestFeishuAPIClient_MockHTTP(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal":
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			n := tokenCalls.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code":                0,
@@ -231,16 +233,19 @@ func TestFeishuAPIClient_MockHTTP(t *testing.T) {
 				"expire":              7200,
 			})
 		case r.URL.Path == "/open-apis/bot/v3/info":
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"bot":  map[string]any{"app_name": "鹿鹿测试", "open_id": "ou_test_bot"},
 			})
 		case r.URL.Path == "/open-apis/im/v1/images":
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"data": map[string]any{"image_key": "img_uploaded_key"},
 			})
 		case strings.HasSuffix(r.URL.Path, "/reply"):
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			var body map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			gotMu.Lock()
@@ -252,10 +257,13 @@ func TestFeishuAPIClient_MockHTTP(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"message_id": "om_reply_1"}})
 		case r.URL.Path == "/open-apis/im/v1/messages/om_card/reactions":
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"reaction_id": "rx_1"}})
 		case r.URL.Path == "/open-apis/im/v1/messages/om_card/reactions/rx_1":
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
 		case r.URL.Path == "/open-apis/im/v1/messages/om_card" && r.Method == http.MethodPatch:
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
 		case strings.Contains(r.URL.Path, "/resources/img_dl"):
 			w.Header().Set("Content-Type", "image/png")
@@ -268,36 +276,25 @@ func TestFeishuAPIClient_MockHTTP(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	tempDir := t.TempDir()
 	api := NewFeishuAPIClient(
 		protocol.FeishuChannelConfig{AppID: "cli_a", AppSecret: "sec_a", Domain: FeishuDomainChina},
 		WithFeishuBaseURL(srv.URL),
 		WithFeishuHTTPClient(srv.Client()),
 		WithFeishuTempDir(tempDir),
-		WithFeishuClock(func() time.Time { return now }),
 	)
 
 	ctx := context.Background()
-	// 1. Token 缓存与过期刷新。
-	t1, err := api.TenantAccessToken(ctx, false)
-	if err != nil || t1 != "tok-1" {
-		t.Fatalf("首次取 token 失败：(%q, %v)", t1, err)
-	}
-	t2, err := api.TenantAccessToken(ctx, false)
-	if err != nil || t2 != "tok-1" || tokenCalls.Load() != 1 {
-		t.Fatalf("有效期内应命中缓存：(%q, calls=%d)", t2, tokenCalls.Load())
-	}
-	now = now.Add(2 * time.Hour)
-	t3, err := api.TenantAccessToken(ctx, false)
-	if err != nil || t3 != "tok-2" || tokenCalls.Load() != 2 {
-		t.Fatalf("过期后应刷新 token：(%q, calls=%d)", t3, tokenCalls.Load())
-	}
-
-	// 2. BotInfo。
+	// 1. BotInfo（顺带验证官方 SDK 自动获取并缓存 tenant_access_token）。
 	info, err := api.FetchBotInfo(ctx)
 	if err != nil || info.AppName != "鹿鹿测试" || info.OpenID != "ou_test_bot" {
 		t.Fatalf("FetchBotInfo 异常：(%+v, %v)", info, err)
+	}
+	if _, err := api.FetchBotInfo(ctx); err != nil {
+		t.Fatalf("二次 FetchBotInfo 失败：%v", err)
+	}
+	if tokenCalls.Load() != 1 {
+		t.Fatalf("有效期内官方 SDK 应命中 Token 缓存，实际请求次数=%d", tokenCalls.Load())
 	}
 
 	// 3. 图片上传 + Markdown 卡片失败自动降级纯文本。
@@ -339,87 +336,21 @@ func TestFeishuAPIClient_MockHTTP(t *testing.T) {
 }
 
 func TestFeishuWebSocketClient_ProcessFramesAndLiveMockServer(t *testing.T) {
-	api := NewFeishuAPIClient(protocol.FeishuChannelConfig{AppID: "cli_ws", AppSecret: "sec_ws"})
-	ws := NewFeishuWebSocketClient(api)
-	ctx := context.Background()
-
-	// 1. 分片重组验证（2 片事件）。
-	part1 := FeishuFrame{
-		SeqID:  1,
-		Method: FeishuMethodData,
-		Headers: []FeishuFrameHeader{
-			{Key: FeishuHeaderType, Value: FeishuTypeEvent},
-			{Key: FeishuHeaderMessageID, Value: "chunk-1"},
-			{Key: FeishuHeaderSum, Value: "2"},
-			{Key: FeishuHeaderSeq, Value: "0"},
-		},
-		Payload: []byte(`{"header":{"event_type":"im.message.receive_v1"},`),
-	}
-	part2 := FeishuFrame{
-		SeqID:  2,
-		Method: FeishuMethodData,
-		Headers: []FeishuFrameHeader{
-			{Key: FeishuHeaderType, Value: FeishuTypeEvent},
-			{Key: FeishuHeaderMessageID, Value: "chunk-1"},
-			{Key: FeishuHeaderSum, Value: "2"},
-			{Key: FeishuHeaderSeq, Value: "1"},
-		},
-		Payload: []byte(`"event":{}}`),
-	}
-	if _, _, ok := ws.ProcessDataFrame(ctx, part1, nil, FeishuCardCallbackTimeout); ok {
-		t.Fatal("未收齐分片前不应返回 ACK 或事件")
-	}
-	ack, payload, ok := ws.ProcessDataFrame(ctx, part2, nil, FeishuCardCallbackTimeout)
-	if !ok {
-		t.Fatal("收齐分片后应返回 ACK 与完整载荷")
-	}
-	if string(payload) != `{"header":{"event_type":"im.message.receive_v1"},"event":{}}` {
-		t.Fatalf("重组载荷不符：%s", string(payload))
-	}
-	if string(ack.Payload) != `{"code":200}` {
-		t.Fatalf("普通事件 ACK 应为 {\"code\":200}，实际=%s", string(ack.Payload))
-	}
-	if _, hasRT := ack.HeaderValue(FeishuHeaderBizRT); !hasRT {
-		t.Fatal("ACK 帧应附带 biz_rt 帧头")
-	}
-
-	// 2. 卡片回调 ACK 含 base64 data。
-	cardFrame := FeishuFrame{
-		SeqID:  3,
-		Method: FeishuMethodData,
-		Headers: []FeishuFrameHeader{
-			{Key: FeishuHeaderType, Value: FeishuTypeEvent},
-		},
-		Payload: []byte(`{"header":{"event_type":"card.action.trigger"},"event":{}}`),
-	}
-	cardAck, cardEventPayload, ok := ws.ProcessDataFrame(ctx, cardFrame, func(_ context.Context, _ []byte) []byte {
-		return []byte(`{"toast":{"type":"info","content":"ok"}}`)
-	}, time.Second)
-	if !ok || cardEventPayload != nil {
-		t.Fatalf("卡片回调应走 cardAck 分支且不作为普通事件抛出：ok=%v payload=%v", ok, cardEventPayload)
-	}
-	var ackObj map[string]any
-	if err := json.Unmarshal(cardAck.Payload, &ackObj); err != nil {
-		t.Fatalf("卡片 ACK 非法 JSON：%v", err)
-	}
-	rawB64, _ := ackObj["data"].(string)
-	decodedResp, err := base64.StdEncoding.DecodeString(rawB64)
-	if err != nil || string(decodedResp) != `{"toast":{"type":"info","content":"ok"}}` {
-		t.Fatalf("卡片 ACK base64 data 不符：%q (err=%v)", string(decodedResp), err)
-	}
-
-	// 3. 本地 httptest WebSocket 端到端收帧与回 ACK。
-	ackReceived := make(chan FeishuFrame, 1)
+	// 通过本地 httptest WebSocket 验证官方 larkws.Client 端到端建连、事件推送、卡片回调与 Protobuf ACK。
+	ackReceived := make(chan larkws.Frame, 2)
 	var srvURL string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/open-apis/auth/v3/tenant_access_token/internal", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok-ws", "expire": 7200})
 	})
 	mux.HandleFunc("/open-apis/bot/v3/info", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "bot": map[string]any{"app_name": "WSBot", "open_id": "ou_ws"}})
 	})
 	mux.HandleFunc("/callback/ws/endpoint", func(w http.ResponseWriter, r *http.Request) {
-		wsURL := "ws" + strings.TrimPrefix(srvURL, "http") + "/ws?service_id=99"
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		wsURL := "ws" + strings.TrimPrefix(srvURL, "http") + "/ws?service_id=99&device_id=dev1"
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"code": 0,
 			"data": map[string]any{
@@ -435,22 +366,52 @@ func TestFeishuWebSocketClient_ProcessFramesAndLiveMockServer(t *testing.T) {
 		}
 		defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-		push := FeishuFrame{
+		// 1. 推送普通消息事件帧
+		msgPush := larkws.Frame{
 			SeqID:   10,
 			Service: 99,
-			Method:  FeishuMethodData,
-			Headers: []FeishuFrameHeader{{Key: FeishuHeaderType, Value: FeishuTypeEvent}},
-			Payload: []byte(`{"header":{"event_type":"im.message.receive_v1"},"event":{"ping":"ok"}}`),
+			Method:  int32(larkws.FrameTypeData),
+			Headers: []larkws.Header{
+				{Key: larkws.HeaderType, Value: string(larkws.MessageTypeEvent)},
+				{Key: larkws.HeaderMessageID, Value: "msg-frame-1"},
+				{Key: larkws.HeaderSum, Value: "1"},
+				{Key: larkws.HeaderSeq, Value: "0"},
+			},
+			Payload: []byte(`{"schema":"2.0","header":{"event_id":"ev_1","event_type":"im.message.receive_v1"},"event":{"message":{"message_id":"om_1","chat_id":"oc_1","chat_type":"p2p","message_type":"text","content":"{\"text\":\"ping-ok\"}"}}}`),
 		}
-		if err := conn.Write(r.Context(), websocket.MessageBinary, push.Encode()); err != nil {
+		msgBytes, _ := msgPush.Marshal()
+		if err := conn.Write(r.Context(), websocket.MessageBinary, msgBytes); err != nil {
 			return
 		}
-		_, data, err := conn.Read(r.Context())
-		if err != nil {
+
+		// 2. 推送卡片回调事件帧
+		cardPush := larkws.Frame{
+			SeqID:   11,
+			Service: 99,
+			Method:  int32(larkws.FrameTypeData),
+			Headers: []larkws.Header{
+				{Key: larkws.HeaderType, Value: string(larkws.MessageTypeEvent)},
+				{Key: larkws.HeaderMessageID, Value: "card-frame-1"},
+				{Key: larkws.HeaderSum, Value: "1"},
+				{Key: larkws.HeaderSeq, Value: "0"},
+			},
+			Payload: []byte(`{"schema":"2.0","header":{"event_id":"ev_card_1","event_type":"card.action.trigger"},"event":{"action":{"value":{"lulubot_surface_id":"s1","lulubot_action":"approve"}}}}`),
+		}
+		cardBytes, _ := cardPush.Marshal()
+		if err := conn.Write(r.Context(), websocket.MessageBinary, cardBytes); err != nil {
 			return
 		}
-		if frame, err := DecodeFeishuFrame(data); err == nil {
-			ackReceived <- frame
+
+		for received := 0; received < 2; {
+			_, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var frame larkws.Frame
+			if err := frame.Unmarshal(data); err == nil && frame.Method == int32(larkws.FrameTypeData) {
+				ackReceived <- frame
+				received++
+			}
 		}
 		<-r.Context().Done()
 	})
@@ -463,14 +424,14 @@ func TestFeishuWebSocketClient_ProcessFramesAndLiveMockServer(t *testing.T) {
 		WithFeishuBaseURL(srv.URL),
 		WithFeishuHTTPClient(srv.Client()),
 	)
-	liveWS := NewFeishuWebSocketClient(liveAPI, WithFeishuReconnectBackoff(20*time.Millisecond, 100*time.Millisecond))
+	liveWS := NewFeishuWebSocketClient(liveAPI)
 
 	connected := make(chan string, 1)
 	eventGot := make(chan []byte, 1)
 	liveWS.Start(
 		context.Background(),
 		func(st protocol.IMConnectionState) {
-			if st.State == protocol.IMStateConnected && st.BotDisplayName != nil {
+			if st.State == protocol.IMStateConnected && st.BotDisplayName != nil && *st.BotDisplayName != "" {
 				select {
 				case connected <- *st.BotDisplayName:
 				default:
@@ -483,7 +444,9 @@ func TestFeishuWebSocketClient_ProcessFramesAndLiveMockServer(t *testing.T) {
 			default:
 			}
 		},
-		nil,
+		func(_ context.Context, _ []byte) []byte {
+			return []byte(`{"toast":{"type":"info","content":"card-ack-ok"}}`)
+		},
 	)
 	defer liveWS.Stop()
 
@@ -492,25 +455,42 @@ func TestFeishuWebSocketClient_ProcessFramesAndLiveMockServer(t *testing.T) {
 		if name != "WSBot" {
 			t.Fatalf("期望连接态 botDisplayName=WSBot，实际=%q", name)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("等待 WebSocket 建连超时")
 	}
 
 	select {
 	case ev := <-eventGot:
-		if !strings.Contains(string(ev), `"ping":"ok"`) {
+		if !strings.Contains(string(ev), "ping-ok") {
 			t.Fatalf("收到事件载荷不符：%s", string(ev))
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("等待接收事件超时")
 	}
 
-	select {
-	case ackFrame := <-ackReceived:
-		if ackFrame.SeqID != 10 || string(ackFrame.Payload) != `{"code":200}` {
-			t.Fatalf("回传 ACK 帧不符：%+v", ackFrame)
+	acksBySeq := make(map[uint64]larkws.Frame)
+	for len(acksBySeq) < 2 {
+		select {
+		case f := <-ackReceived:
+			acksBySeq[f.SeqID] = f
+		case <-time.After(5 * time.Second):
+			t.Fatalf("等待客户端回传 2 条 ACK 超时，已收到 %d 条", len(acksBySeq))
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("等待客户端回传 ACK 超时")
+	}
+	if msgAck, ok := acksBySeq[10]; !ok || !strings.Contains(string(msgAck.Payload), `"code":200`) {
+		t.Fatalf("消息事件 ACK 帧不符：%+v", msgAck)
+	}
+	cardAck, ok := acksBySeq[11]
+	if !ok {
+		t.Fatal("缺少卡片回调 ACK 帧")
+	}
+	var ackObj map[string]any
+	if err := json.Unmarshal(cardAck.Payload, &ackObj); err != nil {
+		t.Fatalf("卡片 ACK 非法 JSON：%v (%s)", err, string(cardAck.Payload))
+	}
+	rawB64, _ := ackObj["data"].(string)
+	decodedResp, err := base64.StdEncoding.DecodeString(rawB64)
+	if err != nil || !strings.Contains(string(decodedResp), "card-ack-ok") {
+		t.Fatalf("卡片 ACK data 不符：%q (err=%v, raw=%s)", string(decodedResp), err, string(cardAck.Payload))
 	}
 }

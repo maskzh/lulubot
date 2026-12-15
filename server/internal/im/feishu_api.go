@@ -7,14 +7,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
+
+	lark "github.com/larksuite/oapi-sdk-go/v3"
+	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/util"
@@ -26,28 +28,22 @@ const (
 	FeishuMaxChunkCharacters = 8_000
 	// feishuCardImageScaleType 飞书 2.0 卡片图片缩放模式（水平铺满容器宽度）。
 	feishuCardImageScaleType = "fit_horizontal"
-	// feishuTokenRefreshLead Token 提前刷新窗口。
-	feishuTokenRefreshLead = 300 * time.Second
-	// feishuTokenMinTTL Token 缓存最小有效时间。
-	feishuTokenMinTTL = 60 * time.Second
-	// feishuDefaultTokenExpire 服务端未返回 expire 字段时的默认有效期（秒）。
-	feishuDefaultTokenExpire = 7200
-	// feishuDefaultPingInterval 服务端未下发心跳间隔时的兜底值。
-	feishuDefaultPingInterval = 120 * time.Second
-	// feishuMinPingInterval 心跳间隔下限。
-	feishuMinPingInterval = 15 * time.Second
 	// feishuRequestTimeout 普通 OpenAPI 请求默认超时时间。
 	feishuRequestTimeout = 30 * time.Second
 	// feishuUploadTimeout 图片上传请求超时时间。
 	feishuUploadTimeout = 60 * time.Second
 	// feishuUploadImageTypeMessage 飞书消息图片上传类型字段值。
 	feishuUploadImageTypeMessage = "message"
-	// feishuMaxAPIResponseBytes 普通 JSON 接口响应体读取保护上限（8 MiB）。
-	feishuMaxAPIResponseBytes = 8 << 20
 	// feishuMaxMediaDownloadBytes 媒体文件下载读取保护上限（64 MiB）。
 	feishuMaxMediaDownloadBytes = 64 << 20
 	// feishuTempSubdir 下载飞书附件使用的默认临时子目录名。
 	feishuTempSubdir = "lulubot-im-feishu"
+	// feishuReceiveIDTypeChatID 按会话 ID 发送消息的 receive_id_type 取值。
+	feishuReceiveIDTypeChatID = "chat_id"
+	// feishuResourceTypeImage 下载消息图片资源的 type 参数值。
+	feishuResourceTypeImage = "image"
+	// feishuResourceTypeFile 下载消息文件资源的 type 参数值。
+	feishuResourceTypeFile = "file"
 )
 
 // standaloneFeishuImageRegex 匹配独占一行的飞书图片 Markdown：![alt](img_xxx)。
@@ -57,12 +53,6 @@ var standaloneFeishuImageRegex = regexp.MustCompile(`^\s*!\[([^\]]*)\]\((img_[^\
 type FeishuBotInfo struct {
 	AppName string
 	OpenID  string
-}
-
-// FeishuWSEndpoint 飞书 WebSocket 长连接建连端点响应。
-type FeishuWSEndpoint struct {
-	URL          string
-	PingInterval time.Duration
 }
 
 // SplitMarkdownChunks 将长 Markdown 按段落边界安全分片（按 Unicode 字符数计，对齐 Swift String.count）。
@@ -234,14 +224,14 @@ func isClosingMarkdownFence(line string, fenceChar byte, minLen int) bool {
 	return true
 }
 
-// FeishuAPIOption 用于自定义 FeishuAPIClient 的 HTTP 客户端、基础地址、临时目录或时钟。
+// FeishuAPIOption 用于自定义 FeishuAPIClient 的 HTTP 客户端、基础地址或临时目录。
 type FeishuAPIOption func(*FeishuAPIClient)
 
 // WithFeishuHTTPClient 注入自定义 HTTP 客户端。
 func WithFeishuHTTPClient(client *http.Client) FeishuAPIOption {
 	return func(c *FeishuAPIClient) {
 		if client != nil {
-			c.client = client
+			c.httpClient = client
 		}
 	}
 }
@@ -264,26 +254,14 @@ func WithFeishuTempDir(dir string) FeishuAPIOption {
 	}
 }
 
-// WithFeishuClock 注入自定义时钟函数（供测试验证 Token 过期刷新）。
-func WithFeishuClock(now func() time.Time) FeishuAPIOption {
-	return func(c *FeishuAPIClient) {
-		if now != nil {
-			c.now = now
-		}
-	}
-}
-
-// FeishuAPIClient 飞书 OpenAPI 客户端：管理 tenant_access_token 缓存、机器人信息、WS 端点、收发回复、卡片、图片上传与媒体下载。
+// FeishuAPIClient 基于官方 larksuite/oapi-sdk-go/v3 的飞书 OpenAPI 客户端：
+// 自动管理 tenant_access_token 缓存与刷新，封装机器人信息、收发回复、卡片更新、图片上传、媒体下载与表情回复。
 type FeishuAPIClient struct {
-	config  protocol.FeishuChannelConfig
-	baseURL string
-	tempDir string
-	client  *http.Client
-	now     func() time.Time
-
-	tokenMu        sync.Mutex
-	cachedToken    string
-	tokenExpiresAt time.Time
+	config     protocol.FeishuChannelConfig
+	baseURL    string
+	tempDir    string
+	httpClient *http.Client
+	sdk        *lark.Client
 }
 
 // NewFeishuAPIClient 构造飞书 OpenAPI 客户端。
@@ -293,133 +271,61 @@ func NewFeishuAPIClient(cfg protocol.FeishuChannelConfig, opts ...FeishuAPIOptio
 		baseURL: FeishuBaseURL(cfg.Domain),
 		tempDir: filepath.Join(os.TempDir(), feishuTempSubdir),
 		// 不设置全局 Client.Timeout，由各请求按 context.WithTimeout 独立控制（如 UploadImage 60s 不被 30s 截断）。
-		client:  &http.Client{},
-		now:     time.Now,
+		httpClient: &http.Client{},
 	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(c)
 		}
 	}
+	c.sdk = lark.NewClient(
+		strings.TrimSpace(c.config.AppID),
+		strings.TrimSpace(c.config.AppSecret),
+		lark.WithOpenBaseUrl(c.baseURL),
+		lark.WithHttpClient(c.httpClient),
+		lark.WithEnableTokenCache(true),
+		lark.WithLogLevel(larkcore.LogLevelError),
+	)
 	return c
+}
+
+// BaseURL 返回当前客户端生效的飞书开放平台基础地址。
+func (c *FeishuAPIClient) BaseURL() string {
+	return c.baseURL
 }
 
 // HTTPClient 返回当前客户端使用的 *http.Client（供 WebSocket 客户端复用测试 Transport）。
 func (c *FeishuAPIClient) HTTPClient() *http.Client {
-	return c.client
+	return c.httpClient
 }
 
-// TenantAccessToken 获取或复用有效的 tenant_access_token。
-func (c *FeishuAPIClient) TenantAccessToken(ctx context.Context, forceRefresh bool) (string, error) {
-	c.tokenMu.Lock()
-	defer c.tokenMu.Unlock()
-
-	if !forceRefresh && c.cachedToken != "" && c.now().Before(c.tokenExpiresAt) {
-		return c.cachedToken, nil
-	}
-
-	reqBody, err := json.Marshal(map[string]string{
-		"app_id":     strings.TrimSpace(c.config.AppID),
-		"app_secret": strings.TrimSpace(c.config.AppSecret),
-	})
-	if err != nil {
-		return "", err
-	}
-
-	data, _, err := c.doRequest(ctx, http.MethodPost, "/open-apis/auth/v3/tenant_access_token/internal", reqBody, map[string]string{
-		"Content-Type": "application/json; charset=utf-8",
-	}, feishuRequestTimeout)
-	if err != nil {
-		return "", err
-	}
-
-	obj, err := parseFeishuJSON(data)
-	if err != nil {
-		return "", err
-	}
-	if err := ensureFeishuSuccess(obj); err != nil {
-		return "", err
-	}
-	token := stringAt(obj, "tenant_access_token")
-	if token == "" {
-		return "", &APIError{Code: -1, Message: "missing tenant_access_token"}
-	}
-	expireSec := intAt(obj, "expire", feishuDefaultTokenExpire)
-	ttl := time.Duration(expireSec)*time.Second - feishuTokenRefreshLead
-	if ttl < feishuTokenMinTTL {
-		ttl = feishuTokenMinTTL
-	}
-	c.cachedToken = token
-	c.tokenExpiresAt = c.now().Add(ttl)
-	return token, nil
-}
-
-// FetchBotInfo 查询当前机器人元信息（用于获取机器人 open_id 识别群聊 @ 与测试连接）。
+// FetchBotInfo 查询当前机器人元信息（GET /open-apis/bot/v3/info，用于获取机器人 open_id 与测试连接）。
 func (c *FeishuAPIClient) FetchBotInfo(ctx context.Context) (FeishuBotInfo, error) {
-	token, err := c.TenantAccessToken(ctx, false)
+	reqCtx, cancel := context.WithTimeout(ctx, feishuRequestTimeout)
+	defer cancel()
+
+	resp, err := c.sdk.Get(reqCtx, "/open-apis/bot/v3/info", nil, larkcore.AccessTokenTypeTenant)
 	if err != nil {
-		return FeishuBotInfo{}, err
+		return FeishuBotInfo{}, fmt.Errorf("%w：%v", ErrNetwork, err)
 	}
-	data, _, err := c.doRequest(ctx, http.MethodGet, "/open-apis/bot/v3/info", nil, map[string]string{
-		"Authorization": "Bearer " + token,
-	}, feishuRequestTimeout)
-	if err != nil {
-		return FeishuBotInfo{}, err
+	if resp == nil {
+		return FeishuBotInfo{}, fmt.Errorf("%w：empty response", ErrNetwork)
 	}
-	obj, err := parseFeishuJSON(data)
-	if err != nil {
-		return FeishuBotInfo{}, err
+	obj, ok := decodeJSONObject(resp.RawBody)
+	if !ok {
+		return FeishuBotInfo{}, fmt.Errorf("%w：invalid JSON response", ErrNetwork)
 	}
-	if err := ensureFeishuSuccess(obj); err != nil {
-		return FeishuBotInfo{}, err
+	if code := intFromAny(obj["code"]); code != 0 {
+		msg := stringAt(obj, "msg")
+		if msg == "" {
+			msg = "unknown error"
+		}
+		return FeishuBotInfo{}, &APIError{Code: code, Message: msg}
 	}
 	bot := mapAt(obj, "bot")
 	return FeishuBotInfo{
 		AppName: stringAt(bot, "app_name"),
 		OpenID:  stringAt(bot, "open_id"),
-	}, nil
-}
-
-// FetchWSEndpoint 获取飞书 WebSocket 长连接动态地址与心跳配置。
-func (c *FeishuAPIClient) FetchWSEndpoint(ctx context.Context) (FeishuWSEndpoint, error) {
-	reqBody, err := json.Marshal(map[string]string{
-		"AppID":     strings.TrimSpace(c.config.AppID),
-		"AppSecret": strings.TrimSpace(c.config.AppSecret),
-	})
-	if err != nil {
-		return FeishuWSEndpoint{}, err
-	}
-	data, _, err := c.doRequest(ctx, http.MethodPost, "/callback/ws/endpoint", reqBody, map[string]string{
-		"Content-Type": "application/json; charset=utf-8",
-		"locale":       "zh",
-	}, feishuRequestTimeout)
-	if err != nil {
-		return FeishuWSEndpoint{}, err
-	}
-	obj, err := parseFeishuJSON(data)
-	if err != nil {
-		return FeishuWSEndpoint{}, err
-	}
-	if err := ensureFeishuSuccess(obj); err != nil {
-		return FeishuWSEndpoint{}, err
-	}
-	payload := mapAt(obj, "data")
-	wsURL := stringAt(payload, "URL")
-	if wsURL == "" {
-		return FeishuWSEndpoint{}, &APIError{Code: -1, Message: "missing WebSocket URL"}
-	}
-	if _, err := url.Parse(wsURL); err != nil {
-		return FeishuWSEndpoint{}, &APIError{Code: -1, Message: "invalid WebSocket URL"}
-	}
-	clientCfg := mapAt(payload, "ClientConfig")
-	pingSec := intAt(clientCfg, "PingInterval", int(feishuDefaultPingInterval/time.Second))
-	pingInterval := time.Duration(pingSec) * time.Second
-	if pingInterval < feishuMinPingInterval {
-		pingInterval = feishuMinPingInterval
-	}
-	return FeishuWSEndpoint{
-		URL:          wsURL,
-		PingInterval: pingInterval,
 	}, nil
 }
 
@@ -487,38 +393,31 @@ func (c *FeishuAPIClient) SendInteractiveCard(ctx context.Context, cardJSON stri
 
 // UpdateInteractiveCard 原地更新已发送的交互卡片内容（PATCH /open-apis/im/v1/messages/:message_id）。
 func (c *FeishuAPIClient) UpdateInteractiveCard(ctx context.Context, messageID, cardJSON string) error {
-	token, err := c.TenantAccessToken(ctx, false)
+	reqCtx, cancel := context.WithTimeout(ctx, feishuRequestTimeout)
+	defer cancel()
+
+	req := larkim.NewPatchMessageReqBuilder().
+		MessageId(messageID).
+		Body(larkim.NewPatchMessageReqBodyBuilder().Content(cardJSON).Build()).
+		Build()
+	resp, err := c.sdk.Im.V1.Message.Patch(reqCtx, req)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w：%v", ErrNetwork, err)
 	}
-	reqBody, err := json.Marshal(map[string]string{"content": cardJSON})
-	if err != nil {
-		return err
+	if !resp.Success() {
+		return apiErrorFromSDK(resp.CodeError)
 	}
-	path := "/open-apis/im/v1/messages/" + url.PathEscape(messageID)
-	data, _, err := c.doRequest(ctx, http.MethodPatch, path, reqBody, map[string]string{
-		"Authorization": "Bearer " + token,
-		"Content-Type":  "application/json; charset=utf-8",
-	}, feishuRequestTimeout)
-	if err != nil {
-		return err
-	}
-	obj, err := parseFeishuJSON(data)
-	if err != nil {
-		return err
-	}
-	return ensureFeishuSuccess(obj)
+	return nil
 }
 
-// UploadImage 上传本地图片到飞书消息媒体库（POST /open-apis/im/v1/images），返回 image_key。
+// UploadImage 通过官方 SDK 上传本地图片到飞书消息媒体库（POST /open-apis/im/v1/images），返回 image_key。
 func (c *FeishuAPIClient) UploadImage(ctx context.Context, filePath string) (string, error) {
 	cleaned := filepath.Clean(filePath)
 	info, err := os.Stat(cleaned)
 	if err != nil || info.IsDir() {
 		return "", fmt.Errorf("%w：image file not found: %s", ErrInvalidConfiguration, cleaned)
 	}
-	mimeType, ok := FeishuImageMimeType(cleaned)
-	if !ok {
+	if _, ok := FeishuImageMimeType(cleaned); !ok {
 		return "", fmt.Errorf("%w：unsupported image format: %s", ErrInvalidConfiguration, filepath.Ext(cleaned))
 	}
 	fileData, err := os.ReadFile(cleaned)
@@ -532,52 +431,35 @@ func (c *FeishuAPIClient) UploadImage(ctx context.Context, filePath string) (str
 		return "", fmt.Errorf("%w：image exceeds 10MB limit: %d bytes", ErrInvalidConfiguration, len(fileData))
 	}
 
-	token, err := c.TenantAccessToken(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	boundary := "LuluBotBoundary-" + util.RandomHex(12)
-	safeName := sanitizedMultipartFileName(filepath.Base(cleaned))
-	body := buildImageUploadMultipartBody(boundary, feishuUploadImageTypeMessage, safeName, mimeType, fileData)
+	reqCtx, cancel := context.WithTimeout(ctx, feishuUploadTimeout)
+	defer cancel()
 
-	data, _, err := c.doRequest(ctx, http.MethodPost, "/open-apis/im/v1/images", body, map[string]string{
-		"Authorization": "Bearer " + token,
-		"Content-Type":  "multipart/form-data; boundary=" + boundary,
-	}, feishuUploadTimeout)
+	req := larkim.NewCreateImageReqBuilder().
+		Body(larkim.NewCreateImageReqBodyBuilder().
+			ImageType(feishuUploadImageTypeMessage).
+			Image(bytes.NewReader(fileData)).
+			Build()).
+		Build()
+	resp, err := c.sdk.Im.V1.Image.Create(reqCtx, req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w：%v", ErrNetwork, err)
 	}
-	obj, err := parseFeishuJSON(data)
-	if err != nil {
-		return "", err
+	if !resp.Success() {
+		return "", apiErrorFromSDK(resp.CodeError)
 	}
-	if err := ensureFeishuSuccess(obj); err != nil {
-		return "", err
-	}
-	payload := mapAt(obj, "data")
-	imageKey := stringAt(payload, "image_key")
-	if imageKey == "" {
+	if resp.Data == nil || resp.Data.ImageKey == nil || *resp.Data.ImageKey == "" {
 		return "", &APIError{Code: -1, Message: "missing image_key"}
 	}
-	return imageKey, nil
+	return *resp.Data.ImageKey, nil
 }
 
-// DownloadImage 下载消息中的图片资源到临时目录，返回本地文件路径。
+// DownloadImage 通过官方 SDK 下载消息中的图片资源到临时目录，返回本地文件路径。
 func (c *FeishuAPIClient) DownloadImage(ctx context.Context, messageID, imageKey string) (string, error) {
-	token, err := c.TenantAccessToken(ctx, false)
+	data, contentType, err := c.downloadResource(ctx, messageID, imageKey, feishuResourceTypeImage)
 	if err != nil {
 		return "", err
 	}
-	path := fmt.Sprintf("/open-apis/im/v1/messages/%s/resources/%s?type=image",
-		url.PathEscape(messageID), url.PathEscape(imageKey))
-	data, resp, err := c.doDownload(ctx, path, token)
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", &APIError{Code: resp.StatusCode, Message: "failed to download image"}
-	}
-	ext := detectImageExtension(resp.Header.Get("Content-Type"), data)
+	ext := detectImageExtension(contentType, data)
 	if err := os.MkdirAll(c.tempDir, 0o755); err != nil {
 		return "", err
 	}
@@ -588,20 +470,11 @@ func (c *FeishuAPIClient) DownloadImage(ctx context.Context, messageID, imageKey
 	return filePath, nil
 }
 
-// DownloadFile 下载消息中的文件资源到临时目录（保留原文件名并隔离于独立子目录，避免同名覆盖）。
+// DownloadFile 通过官方 SDK 下载消息中的文件资源到临时目录（保留原文件名并隔离于独立子目录，避免同名覆盖）。
 func (c *FeishuAPIClient) DownloadFile(ctx context.Context, messageID, fileKey, fileName string) (string, error) {
-	token, err := c.TenantAccessToken(ctx, false)
+	data, _, err := c.downloadResource(ctx, messageID, fileKey, feishuResourceTypeFile)
 	if err != nil {
 		return "", err
-	}
-	path := fmt.Sprintf("/open-apis/im/v1/messages/%s/resources/%s?type=file",
-		url.PathEscape(messageID), url.PathEscape(fileKey))
-	data, resp, err := c.doDownload(ctx, path, token)
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", &APIError{Code: resp.StatusCode, Message: "failed to download file"}
 	}
 	safeName := sanitizedFileName(fileName, fileKey)
 	dir := filepath.Join(c.tempDir, util.RandomHex(16))
@@ -615,201 +488,143 @@ func (c *FeishuAPIClient) DownloadFile(ctx context.Context, messageID, fileKey, 
 	return filePath, nil
 }
 
+func (c *FeishuAPIClient) downloadResource(ctx context.Context, messageID, fileKey, resourceType string) ([]byte, string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, feishuRequestTimeout)
+	defer cancel()
+
+	req := larkim.NewGetMessageResourceReqBuilder().
+		MessageId(messageID).
+		FileKey(fileKey).
+		Type(resourceType).
+		Build()
+	resp, err := c.sdk.Im.V1.MessageResource.Get(reqCtx, req)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w：%v", ErrNetwork, err)
+	}
+	if !resp.Success() {
+		return nil, "", apiErrorFromSDK(resp.CodeError)
+	}
+	if resp.ApiResp != nil && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		return nil, "", &APIError{Code: resp.StatusCode, Message: "failed to download resource"}
+	}
+	var data []byte
+	if resp.File != nil {
+		data, err = io.ReadAll(io.LimitReader(resp.File, feishuMaxMediaDownloadBytes))
+		if err != nil {
+			return nil, "", fmt.Errorf("%w：%v", ErrNetwork, err)
+		}
+	} else if resp.ApiResp != nil {
+		data = resp.RawBody
+	}
+	contentType := ""
+	if resp.ApiResp != nil {
+		contentType = resp.Header.Get("Content-Type")
+	}
+	return data, contentType, nil
+}
+
 // AddReaction 给指定消息添加表情回复，返回生成的 reaction_id。
 func (c *FeishuAPIClient) AddReaction(ctx context.Context, messageID, emojiType string) (string, error) {
-	token, err := c.TenantAccessToken(ctx, false)
+	reqCtx, cancel := context.WithTimeout(ctx, feishuRequestTimeout)
+	defer cancel()
+
+	req := larkim.NewCreateMessageReactionReqBuilder().
+		MessageId(messageID).
+		Body(larkim.NewCreateMessageReactionReqBodyBuilder().
+			ReactionType(larkim.NewEmojiBuilder().EmojiType(emojiType).Build()).
+			Build()).
+		Build()
+	resp, err := c.sdk.Im.V1.MessageReaction.Create(reqCtx, req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w：%v", ErrNetwork, err)
 	}
-	reqBody, err := json.Marshal(map[string]any{
-		"reaction_type": map[string]string{"emoji_type": emojiType},
-	})
-	if err != nil {
-		return "", err
+	if !resp.Success() {
+		return "", apiErrorFromSDK(resp.CodeError)
 	}
-	path := "/open-apis/im/v1/messages/" + url.PathEscape(messageID) + "/reactions"
-	data, _, err := c.doRequest(ctx, http.MethodPost, path, reqBody, map[string]string{
-		"Authorization": "Bearer " + token,
-		"Content-Type":  "application/json; charset=utf-8",
-	}, feishuRequestTimeout)
-	if err != nil {
-		return "", err
-	}
-	obj, err := parseFeishuJSON(data)
-	if err != nil {
-		return "", err
-	}
-	if err := ensureFeishuSuccess(obj); err != nil {
-		return "", err
-	}
-	payload := mapAt(obj, "data")
-	reactionID := stringAt(payload, "reaction_id")
-	if reactionID == "" {
+	if resp.Data == nil || resp.Data.ReactionId == nil || *resp.Data.ReactionId == "" {
 		return "", &APIError{Code: -1, Message: "missing reaction_id"}
 	}
-	return reactionID, nil
+	return *resp.Data.ReactionId, nil
 }
 
 // DeleteReaction 移除指定消息上的表情回复。
 func (c *FeishuAPIClient) DeleteReaction(ctx context.Context, messageID, reactionID string) error {
-	token, err := c.TenantAccessToken(ctx, false)
-	if err != nil {
-		return err
-	}
-	path := fmt.Sprintf("/open-apis/im/v1/messages/%s/reactions/%s",
-		url.PathEscape(messageID), url.PathEscape(reactionID))
-	data, _, err := c.doRequest(ctx, http.MethodDelete, path, nil, map[string]string{
-		"Authorization": "Bearer " + token,
-	}, feishuRequestTimeout)
-	if err != nil {
-		return err
-	}
-	obj, err := parseFeishuJSON(data)
-	if err != nil {
-		return err
-	}
-	return ensureFeishuSuccess(obj)
-}
-
-func (c *FeishuAPIClient) replyMessage(ctx context.Context, messageID, msgType, content string) (string, error) {
-	token, err := c.TenantAccessToken(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	reqBody, err := json.Marshal(map[string]string{
-		"msg_type": msgType,
-		"content":  content,
-	})
-	if err != nil {
-		return "", err
-	}
-	path := "/open-apis/im/v1/messages/" + url.PathEscape(messageID) + "/reply"
-	data, _, err := c.doRequest(ctx, http.MethodPost, path, reqBody, map[string]string{
-		"Authorization": "Bearer " + token,
-		"Content-Type":  "application/json; charset=utf-8",
-	}, feishuRequestTimeout)
-	if err != nil {
-		return "", err
-	}
-	obj, err := parseFeishuJSON(data)
-	if err != nil {
-		return "", err
-	}
-	if err := ensureFeishuSuccess(obj); err != nil {
-		return "", err
-	}
-	return stringAt(mapAt(obj, "data"), "message_id"), nil
-}
-
-func (c *FeishuAPIClient) sendMessage(ctx context.Context, chatID, msgType, content string) (string, error) {
-	token, err := c.TenantAccessToken(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	reqBody, err := json.Marshal(map[string]string{
-		"receive_id": chatID,
-		"msg_type":   msgType,
-		"content":    content,
-	})
-	if err != nil {
-		return "", err
-	}
-	data, _, err := c.doRequest(ctx, http.MethodPost, "/open-apis/im/v1/messages?receive_id_type=chat_id", reqBody, map[string]string{
-		"Authorization": "Bearer " + token,
-		"Content-Type":  "application/json; charset=utf-8",
-	}, feishuRequestTimeout)
-	if err != nil {
-		return "", err
-	}
-	obj, err := parseFeishuJSON(data)
-	if err != nil {
-		return "", err
-	}
-	if err := ensureFeishuSuccess(obj); err != nil {
-		return "", err
-	}
-	return stringAt(mapAt(obj, "data"), "message_id"), nil
-}
-
-func (c *FeishuAPIClient) doRequest(
-	ctx context.Context,
-	method, path string,
-	body []byte,
-	headers map[string]string,
-	timeout time.Duration,
-) ([]byte, *http.Response, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	var bodyReader io.Reader
-	if body != nil {
-		bodyReader = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(reqCtx, method, c.baseURL+path, bodyReader)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w：%v", ErrInvalidConfiguration, err)
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w：%v", ErrNetwork, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, feishuMaxAPIResponseBytes))
-	if err != nil {
-		return nil, resp, fmt.Errorf("%w：%v", ErrNetwork, err)
-	}
-	return data, resp, nil
-}
-
-func (c *FeishuAPIClient) doDownload(ctx context.Context, path, token string) ([]byte, *http.Response, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, feishuRequestTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, c.baseURL+path, nil)
+	req := larkim.NewDeleteMessageReactionReqBuilder().
+		MessageId(messageID).
+		ReactionId(reactionID).
+		Build()
+	resp, err := c.sdk.Im.V1.MessageReaction.Delete(reqCtx, req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w：%v", ErrInvalidConfiguration, err)
+		return fmt.Errorf("%w：%v", ErrNetwork, err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w：%v", ErrNetwork, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, feishuMaxMediaDownloadBytes))
-	if err != nil {
-		return nil, resp, fmt.Errorf("%w：%v", ErrNetwork, err)
-	}
-	return data, resp, nil
-}
-
-func parseFeishuJSON(data []byte) (map[string]any, error) {
-	obj, ok := decodeJSONObject(data)
-	if !ok {
-		return nil, fmt.Errorf("%w：invalid JSON response", ErrNetwork)
-	}
-	return obj, nil
-}
-
-func ensureFeishuSuccess(obj map[string]any) error {
-	code := intAt(obj, "code", 0)
-	if code != 0 {
-		msg := stringAt(obj, "msg")
-		if msg == "" {
-			msg = "unknown error"
-		}
-		return &APIError{Code: code, Message: msg}
+	if !resp.Success() {
+		return apiErrorFromSDK(resp.CodeError)
 	}
 	return nil
 }
 
-func intAt(m map[string]any, key string, fallback int) int {
-	if m == nil {
-		return fallback
+func (c *FeishuAPIClient) replyMessage(ctx context.Context, messageID, msgType, content string) (string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, feishuRequestTimeout)
+	defer cancel()
+
+	req := larkim.NewReplyMessageReqBuilder().
+		MessageId(messageID).
+		Body(larkim.NewReplyMessageReqBodyBuilder().
+			MsgType(msgType).
+			Content(content).
+			Build()).
+		Build()
+	resp, err := c.sdk.Im.V1.Message.Reply(reqCtx, req)
+	if err != nil {
+		return "", fmt.Errorf("%w：%v", ErrNetwork, err)
 	}
-	switch v := m[key].(type) {
+	if !resp.Success() {
+		return "", apiErrorFromSDK(resp.CodeError)
+	}
+	if resp.Data != nil && resp.Data.MessageId != nil {
+		return *resp.Data.MessageId, nil
+	}
+	return "", nil
+}
+
+func (c *FeishuAPIClient) sendMessage(ctx context.Context, chatID, msgType, content string) (string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, feishuRequestTimeout)
+	defer cancel()
+
+	req := larkim.NewCreateMessageReqBuilder().
+		ReceiveIdType(feishuReceiveIDTypeChatID).
+		Body(larkim.NewCreateMessageReqBodyBuilder().
+			ReceiveId(chatID).
+			MsgType(msgType).
+			Content(content).
+			Build()).
+		Build()
+	resp, err := c.sdk.Im.V1.Message.Create(reqCtx, req)
+	if err != nil {
+		return "", fmt.Errorf("%w：%v", ErrNetwork, err)
+	}
+	if !resp.Success() {
+		return "", apiErrorFromSDK(resp.CodeError)
+	}
+	if resp.Data != nil && resp.Data.MessageId != nil {
+		return *resp.Data.MessageId, nil
+	}
+	return "", nil
+}
+
+func apiErrorFromSDK(ce larkcore.CodeError) error {
+	msg := strings.TrimSpace(ce.Msg)
+	if msg == "" {
+		msg = "unknown error"
+	}
+	return &APIError{Code: ce.Code, Message: msg}
+}
+
+func intFromAny(raw any) int {
+	switch v := raw.(type) {
 	case json.Number:
 		if i, err := v.Int64(); err == nil {
 			return int(i)
@@ -824,7 +639,7 @@ func intAt(m map[string]any, key string, fallback int) int {
 	case int64:
 		return int(v)
 	}
-	return fallback
+	return 0
 }
 
 func detectImageExtension(contentType string, data []byte) string {
@@ -849,26 +664,6 @@ func detectImageExtension(contentType string, data []byte) string {
 		return "gif"
 	}
 	return "png"
-}
-
-func buildImageUploadMultipartBody(boundary, imageType, fileName, mimeType string, fileData []byte) []byte {
-	var buf bytes.Buffer
-	buf.Grow(len(fileData) + 256)
-	fmt.Fprintf(&buf, "--%s\r\n", boundary)
-	buf.WriteString("Content-Disposition: form-data; name=\"image_type\"\r\n\r\n")
-	fmt.Fprintf(&buf, "%s\r\n", imageType)
-	fmt.Fprintf(&buf, "--%s\r\n", boundary)
-	fmt.Fprintf(&buf, "Content-Disposition: form-data; name=\"image\"; filename=\"%s\"\r\n", fileName)
-	fmt.Fprintf(&buf, "Content-Type: %s\r\n\r\n", mimeType)
-	buf.Write(fileData)
-	fmt.Fprintf(&buf, "\r\n--%s--\r\n", boundary)
-	return buf.Bytes()
-}
-
-func sanitizedMultipartFileName(raw string) string {
-	base := sanitizedFileName(raw, "image.png")
-	replacer := strings.NewReplacer("\"", "_", "\r", "_", "\n", "_")
-	return replacer.Replace(base)
 }
 
 func sanitizedFileName(raw, fallback string) string {

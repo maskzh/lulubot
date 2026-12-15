@@ -3,7 +3,6 @@ package im
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,70 +11,6 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
-
-func TestFeishuProtobuf_RoundTripAndErrors(t *testing.T) {
-	orig := FeishuFrame{
-		SeqID:   42,
-		LogID:   10086,
-		Service: 335544,
-		Method:  FeishuMethodData,
-		Headers: []FeishuFrameHeader{
-			{Key: FeishuHeaderType, Value: FeishuTypeEvent},
-			{Key: FeishuHeaderMessageID, Value: "msg-1"},
-			{Key: FeishuHeaderSum, Value: "2"},
-			{Key: FeishuHeaderSeq, Value: "0"},
-		},
-		PayloadEncoding: "utf8",
-		PayloadType:     "json",
-		Payload:         []byte(`{"hello":"world"}`),
-		LogIDNew:        "log-new-999",
-	}
-
-	encoded := orig.Encode()
-	decoded, err := DecodeFeishuFrame(encoded)
-	if err != nil {
-		t.Fatalf("解码合法帧失败：%v", err)
-	}
-	if !reflect.DeepEqual(decoded, orig) {
-		t.Fatalf("编解码不一致：\ngot:  %+v\nwant: %+v", decoded, orig)
-	}
-	if v, ok := decoded.HeaderValue(FeishuHeaderType); !ok || v != FeishuTypeEvent {
-		t.Fatalf("HeaderValue 读取失败：(%q, %v)", v, ok)
-	}
-
-	// 验证未知字段（varint/fixed64/length-delimited/fixed32）可安全跳过。
-	withUnknown := append([]byte(nil), encoded...)
-	withUnknown = appendVarintField(withUnknown, 15, 7) // unknown varint
-	withUnknown = appendTag(withUnknown, 16, protoWireFixed64)
-	withUnknown = append(withUnknown, 1, 2, 3, 4, 5, 6, 7, 8)
-	withUnknown = appendBytesField(withUnknown, 17, []byte("skip-me"))
-	withUnknown = appendTag(withUnknown, 18, protoWireFixed32)
-	withUnknown = append(withUnknown, 1, 2, 3, 4)
-
-	decodedUnknown, err := DecodeFeishuFrame(withUnknown)
-	if err != nil {
-		t.Fatalf("包含未知字段时应可正常解码：%v", err)
-	}
-	if !reflect.DeepEqual(decodedUnknown, orig) {
-		t.Fatalf("跳过未知字段后结果不一致：\ngot:  %+v\nwant: %+v", decodedUnknown, orig)
-	}
-
-	// 截断数据 -> ErrProtoTruncated。
-	if _, err := DecodeFeishuFrame(encoded[:len(encoded)-3]); !errors.Is(err, ErrProtoTruncated) {
-		t.Fatalf("截断数据应返回 ErrProtoTruncated，实际=%v", err)
-	}
-
-	// 超长 Varint -> ErrProtoMalformedVarint。
-	badVarint := []byte{0x08, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01}
-	if _, err := DecodeFeishuFrame(badVarint); !errors.Is(err, ErrProtoMalformedVarint) {
-		t.Fatalf("非法 Varint 应返回 ErrProtoMalformedVarint，实际=%v", err)
-	}
-
-	// 不支持的 wire type (3) -> ErrProtoUnsupportedWireType。
-	if _, err := DecodeFeishuFrame([]byte{(10 << 3) | 3}); !errors.Is(err, ErrProtoUnsupportedWireType) {
-		t.Fatalf("非法 wire type 应返回 ErrProtoUnsupportedWireType，实际=%v", err)
-	}
-}
 
 func TestFeishuEventParser_MessagesAndPolicies(t *testing.T) {
 	policy := protocol.DefaultIMChannelPolicy()
