@@ -306,9 +306,14 @@ private struct BotListToolbarBridge: UIViewControllerRepresentable {
                 button.frame = CGRect(x: 0, y: 0, width: Self.connectingSpinnerSide, height: Self.connectingSpinnerSide)
                 let spinner = UIActivityIndicatorView(style: .medium)
                 spinner.isUserInteractionEnabled = false
-                spinner.center = CGPoint(x: Self.connectingSpinnerSide / 2, y: Self.connectingSpinnerSide / 2)
+                spinner.translatesAutoresizingMaskIntoConstraints = false
                 spinner.startAnimating()
                 button.addSubview(spinner)
+                // 系统导航栏会把 customView 拉伸到玻璃圆尺寸，用约束让转圈始终居中
+                NSLayoutConstraint.activate([
+                    spinner.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                    spinner.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                ])
                 button.addAction(UIAction { [weak self] _ in self?.onOpenSettings() }, for: .touchUpInside)
                 item = UIBarButtonItem(customView: button)
             case .connected:
