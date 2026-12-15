@@ -3,13 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/maskzh/lulubot/server/internal/engine"
 	"github.com/maskzh/lulubot/server/internal/mcp"
@@ -186,28 +188,37 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("statusline 未更新 botUsages: %+v", snap.BotUsages)
 	}
 
-	// 5. mcp serve stdio 桥接测试（initialize + tools/list + tools/call bot_list）
+	// 5. mcp serve stdio 桥接测试（使用官方 MCP Go SDK Client 验证 initialize + tools/list + tools/call bot_list）
 	t.Setenv(mcp.BotIDEnvName, "bot-1")
-	mcpInput := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_list","arguments":{}}}`,
-	}, "\n") + "\n"
-	out.Reset()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
 	errBuf.Reset()
-	if code := runWithIO([]string{"mcp", "serve", "--home", root}, strings.NewReader(mcpInput), &out, &errBuf); code != exitCodeOK {
-		t.Fatalf("mcp serve 失败 code=%d stderr=%s", code, errBuf.String())
+	codeCh := make(chan int, 1)
+	go func() {
+		code := runWithIO([]string{"mcp", "serve", "--home", root}, inR, outW, &errBuf)
+		_ = outW.Close()
+		codeCh <- code
+	}()
+	mcpCtx, mcpCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer mcpCancel()
+	mcpClient := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "cli-test", Version: "1.0.0"}, nil)
+	mcpSession, err := mcpClient.Connect(mcpCtx, &sdkmcp.IOTransport{Reader: outR, Writer: inW}, nil)
+	if err != nil {
+		t.Fatalf("mcp serve 握手失败: %v stderr=%s", err, errBuf.String())
 	}
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("mcp serve 应输出 3 行 JSON-RPC 应答, got %d: %s", len(lines), out.String())
+	if _, err := mcpSession.ListTools(mcpCtx, nil); err != nil {
+		t.Fatalf("mcp serve tools/list 失败: %v", err)
 	}
-	var callResp map[string]any
-	if err := json.Unmarshal([]byte(lines[2]), &callResp); err != nil {
-		t.Fatalf("解析 mcp tools/call 应答失败: %v", err)
+	callRes, err := mcpSession.CallTool(mcpCtx, &sdkmcp.CallToolParams{Name: "bot_list", Arguments: map[string]any{}})
+	if err != nil || callRes.IsError || len(callRes.Content) == 0 {
+		t.Fatalf("mcp serve tools/call 失败: res=%#v err=%v", callRes, err)
 	}
-	if !strings.Contains(lines[2], "Lulu") {
-		t.Fatalf("mcp bot_list 应包含 Lulu: %s", lines[2])
+	if txt, ok := callRes.Content[0].(*sdkmcp.TextContent); !ok || !strings.Contains(txt.Text, "Lulu") {
+		t.Fatalf("mcp bot_list 应包含 Lulu: %#v", callRes.Content)
+	}
+	_ = mcpSession.Close()
+	if code := <-codeCh; code != exitCodeOK {
+		t.Fatalf("mcp serve 退出码异常 code=%d stderr=%s", code, errBuf.String())
 	}
 
 	// 6. server 不可达时 hook 与 statusline 必须静默退出 0，绝不阻断 Agent

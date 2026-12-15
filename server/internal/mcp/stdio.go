@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
@@ -281,7 +283,13 @@ func (b *StdioBridge) Run(ctx context.Context) error {
 		}
 	}
 
-	var proto *Protocol
+	spec := ServerSpec{
+		Name:      ServerName,
+		ToolsJSON: "[]",
+		Call: func(_ context.Context, name, _ string) (string, error) {
+			return "", ToolError{Message: fmt.Sprintf("未知工具：%s", name)}
+		},
+	}
 	if b.cfg.Client != nil {
 		sessionCtx, cancel := context.WithTimeout(ctx, DefaultConnectTimeout)
 		session, err := b.cfg.Client.MCPSession(sessionCtx, botID, cwds, sessionKey)
@@ -291,45 +299,35 @@ func (b *StdioBridge) Run(ctx context.Context) error {
 		}
 		if session != nil {
 			callerID := session.Caller.ID
-			proto = NewProtocol(ServerName, session.Instructions, session.Tools, func(callCtx context.Context, name, argumentsJSON string) (string, error) {
-				return b.cfg.Client.MCPCall(callCtx, callerID, sessionKey, name, argumentsJSON)
-			})
+			spec = ServerSpec{
+				Name:         ServerName,
+				Instructions: session.Instructions,
+				ToolsJSON:    session.Tools,
+				Call: func(callCtx context.Context, name, argumentsJSON string) (string, error) {
+					return b.cfg.Client.MCPCall(callCtx, callerID, sessionKey, name, argumentsJSON)
+				},
+			}
 		}
-	}
-	if proto == nil {
-		// 连不上 server 或未能识别 Bot 时退回空工具集，保持 stdio 协议不崩溃。
-		proto = NewProtocol(ServerName, "", "[]", func(_ context.Context, name, _ string) (string, error) {
-			return "", ToolError{Message: fmt.Sprintf("未知工具：%s", name)}
-		})
 	}
 
-	reader := bufio.NewReaderSize(in, stdioReaderBufferSize)
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-		line, err := readLineUnbounded(reader)
-		if len(line) > 0 {
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) > 0 {
-				if resp := proto.Respond(ctx, trimmed); len(resp) > 0 {
-					resp = append(resp, '\n')
-					if _, writeErr := out.Write(resp); writeErr != nil {
-						return writeErr
-					}
-				}
-			}
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		}
+	srv := NewSDKServer(spec)
+	transport := &sdkmcp.IOTransport{
+		Reader:        io.NopCloser(in),
+		Writer:        nopWriteCloser{Writer: out},
+		MaxLineLength: -1,
 	}
+	err := srv.Run(ctx, transport)
+	if err != nil && (errors.Is(err, io.EOF) || errors.Is(err, sdkmcp.ErrConnectionClosed)) {
+		return nil
+	}
+	return err
 }
+
+type nopWriteCloser struct {
+	io.Writer
+}
+
+func (nopWriteCloser) Close() error { return nil }
 
 // readLineUnbounded 从 bufio.Reader 读取完整一行（不受 bufio.Scanner 64KB 单行上限限制）。
 func readLineUnbounded(r *bufio.Reader) ([]byte, error) {

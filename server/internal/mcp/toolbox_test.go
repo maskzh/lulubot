@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
 )
@@ -141,56 +143,61 @@ func sampleBot(isLead bool, disabled ...string) protocol.Bot {
 
 func TestProtocol_JSONRPCMethods(t *testing.T) {
 	ctx := context.Background()
-	proto := NewProtocol("lulubot", "请遵循规范", `[{"name":"echo","description":"回显","inputSchema":{"type":"object","properties":{},"required":[]}}]`,
-		func(_ context.Context, name, args string) (string, error) {
+	srv := NewSDKServer(ServerSpec{
+		Name:         "lulubot",
+		Instructions: "请遵循规范",
+		ToolsJSON: `[
+			{"name":"echo","description":"回显","inputSchema":{"type":"object","properties":{"x":{"type":"number"}}}},
+			{"name":"fail","description":"模拟失败","inputSchema":{"type":"object","properties":{}}}
+		]`,
+		Call: func(_ context.Context, name, args string) (string, error) {
 			if name == "fail" {
 				return "", ToolError{Message: "执行失败"}
 			}
 			return name + ":" + args, nil
-		})
+		},
+	})
 
-	// 1. initialize
-	initResp := proto.Respond(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`))
-	var initObj map[string]any
-	if err := json.Unmarshal(initResp, &initObj); err != nil {
-		t.Fatalf("解析 initialize 响应失败：%v", err)
+	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
+	srvSession, err := srv.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("启动内存 MCP 服务端失败：%v", err)
 	}
-	res := initObj["result"].(map[string]any)
-	if res["protocolVersion"] != "2025-06-18" || res["instructions"] != "请遵循规范" {
-		t.Fatalf("initialize 结果不符合预期：%#v", res)
-	}
+	defer srvSession.Close()
 
-	// 2. notifications/initialized 无 id 返回 nil
-	if got := proto.Respond(ctx, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); got != nil {
-		t.Fatalf("通知消息不应返回响应，实际：%s", string(got))
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("MCP initialize 握手失败：%v", err)
 	}
+	defer session.Close()
 
-	// 3. ping
-	pingResp := proto.Respond(ctx, []byte(`{"jsonrpc":"2.0","id":"p1","method":"ping"}`))
-	if !strings.Contains(string(pingResp), `"id":"p1"`) || !strings.Contains(string(pingResp), `"result":{}`) {
-		t.Fatalf("ping 响应不符合预期：%s", string(pingResp))
+	// 1. initialize instructions
+	if initRes := session.InitializeResult(); initRes == nil || initRes.Instructions != "请遵循规范" {
+		t.Fatalf("initialize 结果不符合预期：%#v", initRes)
 	}
 
-	// 4. tools/list
-	listResp := proto.Respond(ctx, []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
-	if !strings.Contains(string(listResp), `"name":"echo"`) {
-		t.Fatalf("tools/list 响应缺少工具：%s", string(listResp))
+	// 2. tools/list
+	listRes, err := session.ListTools(ctx, nil)
+	if err != nil || len(listRes.Tools) != 2 || listRes.Tools[0].Name != "echo" {
+		t.Fatalf("tools/list 响应不符合预期：res=%#v err=%v", listRes, err)
 	}
 
-	// 5. tools/call 成功与失败
-	okResp := proto.Respond(ctx, []byte(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"x":1}}}`))
-	if !strings.Contains(string(okResp), `"isError":false`) || !strings.Contains(string(okResp), `echo:{\"x\":1}`) {
-		t.Fatalf("tools/call 成功响应不符合预期：%s", string(okResp))
+	// 4. tools/call 成功与失败（工具业务错误返回 isError: true）
+	okRes, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "echo", Arguments: map[string]any{"x": 1}})
+	if err != nil || okRes.IsError || len(okRes.Content) == 0 {
+		t.Fatalf("tools/call 成功响应不符合预期：res=%#v err=%v", okRes, err)
 	}
-	errResp := proto.Respond(ctx, []byte(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fail","arguments":{}}}`))
-	if !strings.Contains(string(errResp), `"isError":true`) || !strings.Contains(string(errResp), "执行失败") {
-		t.Fatalf("tools/call 失败响应不符合预期：%s", string(errResp))
+	if txt, ok := okRes.Content[0].(*sdkmcp.TextContent); !ok || !strings.Contains(txt.Text, `echo:{"x":1}`) {
+		t.Fatalf("tools/call 返回文本不符合预期：%#v", okRes.Content)
 	}
 
-	// 6. 未知方法返回 -32601
-	unknownResp := proto.Respond(ctx, []byte(`{"jsonrpc":"2.0","id":5,"method":"resources/list"}`))
-	if !strings.Contains(string(unknownResp), `-32601`) {
-		t.Fatalf("未知方法应返回 -32601，实际：%s", string(unknownResp))
+	errRes, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "fail", Arguments: map[string]any{}})
+	if err != nil || !errRes.IsError || len(errRes.Content) == 0 {
+		t.Fatalf("tools/call 失败响应不符合预期：res=%#v err=%v", errRes, err)
+	}
+	if txt, ok := errRes.Content[0].(*sdkmcp.TextContent); !ok || !strings.Contains(txt.Text, "执行失败") {
+		t.Fatalf("tools/call 失败文本不符合预期：%#v", errRes.Content)
 	}
 }
 

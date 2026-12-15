@@ -15,17 +15,21 @@ const (
 	alreadyRepliedMessage = "这个任务已经回复过，用户已看到，不需要再次回复。"
 )
 
-// RespondMCPHTTP 供本机 Streamable HTTP MCP 处理器回调执行单条 JSON-RPC 请求。
-func (e *Engine) RespondMCPHTTP(ctx context.Context, botID, sessionKey string, body []byte) []byte {
+// ResolveMCPSession 供本机 Streamable HTTP MCP 处理器按 botID 与 sessionKey 动态解析 MCP 服务端规格。
+func (e *Engine) ResolveMCPSession(_ context.Context, botID, sessionKey string) *mcp.ServerSpec {
 	session := e.handleMCPSession(botID, nil, sessionKey)
 	if session == nil {
 		return nil
 	}
 	callerID := session.Caller.ID
-	proto := mcp.NewProtocol(mcp.ServerName, session.Instructions, session.Tools, func(callCtx context.Context, name, argumentsJSON string) (string, error) {
-		return e.handleMCPCall(callCtx, callerID, sessionKey, name, argumentsJSON)
-	})
-	return proto.Respond(ctx, body)
+	return &mcp.ServerSpec{
+		Name:         mcp.ServerName,
+		Instructions: session.Instructions,
+		ToolsJSON:    session.Tools,
+		Call: func(callCtx context.Context, name, argumentsJSON string) (string, error) {
+			return e.handleMCPCall(callCtx, callerID, sessionKey, name, argumentsJSON)
+		},
+	}
 }
 
 func (e *Engine) handleMCPSession(botID string, cwds []string, sessionKey string) *protocol.MCPSession {

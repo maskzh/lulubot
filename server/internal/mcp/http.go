@@ -5,10 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/maskzh/lulubot/server/internal/util"
 )
@@ -40,28 +39,24 @@ const (
 	MaxBodyBytes = 8 << 20
 	// DefaultKeepAliveInterval SSE 流式响应发送保活注释的默认时间间隔（15 秒）。
 	DefaultKeepAliveInterval = 15 * time.Second
-	// sseKeepAliveFrame SSE 保活注释帧文本。
-	sseKeepAliveFrame = ": keep-alive\n\n"
 	// httpReadHeaderTimeout HTTP 服务端读取请求头超时，防慢速请求攻击。
-	httpReadHeaderTimeout = 15 * time.Second
+	httpReadHeaderTimeout = 10 * time.Second
+	// defaultStreamableAccept 为省略 Accept 头的简易客户端补全标准 Streamable HTTP 协商头。
+	defaultStreamableAccept = "application/json, text/event-stream"
 )
 
-// HTTPRequestHandler 处理单条已通过鉴权的 MCP JSON-RPC 请求。
-// 返回 nil 或空字节表示目标 Bot 不存在（非 SSE 路径返回 404）。
-type HTTPRequestHandler func(ctx context.Context, botID, sessionKey string, body []byte) []byte
-
-// MCPHTTPAccess 描述本机共享 Streamable HTTP MCP 入口。
+// MCPHTTPAccess 描述本机托管的 Streamable HTTP MCP 监听地址与鉴权令牌，供 workspace 注入与引擎读写共用。
 type MCPHTTPAccess struct {
 	Port  int
 	Token string
 }
 
-// URL 返回指定 Bot 的本机 MCP HTTP 地址。
+// URL 返回指定 Bot 的本机 MCP HTTP 入口地址。
 func (a MCPHTTPAccess) URL(botID string) string {
 	return fmt.Sprintf("http://%s:%d%s%s", HTTPLoopbackHost, a.Port, HTTPPathPrefix, botID)
 }
 
-// Authorization 返回 HTTP Authorization 请求头值。
+// Authorization 返回 HTTP Authorization Bearer 请求头值。
 func (a MCPHTTPAccess) Authorization() string {
 	return "Bearer " + a.Token
 }
@@ -85,18 +80,22 @@ func LoadOrCreateToken(runDir string) (string, error) {
 	return token, nil
 }
 
+// resolvedServerCtxKey 在 HTTP 请求上下文中传递预解析的 *sdkmcp.Server，避免重复查询引擎状态。
+type resolvedServerCtxKey struct{}
+
 // HTTPHandler 实现 LuluBot 本机 Streamable HTTP MCP 入口（POST /mcp/<botId>）：
-// 严格拒绝带 Origin 的浏览器请求，校验 Bearer 令牌，支持 tools/call 的 SSE 流式响应与 15s 保活。
+// 严格拒绝带 Origin 的浏览器请求，校验 Bearer 令牌，底层由官方 modelcontextprotocol/go-sdk StreamableHTTPHandler 处理协议与 SSE 保活。
 type HTTPHandler struct {
 	token             string
-	handle            HTTPRequestHandler
+	resolve           SessionResolver
 	keepAliveInterval time.Duration
+	streamable        *sdkmcp.StreamableHTTPHandler
 }
 
-// HTTPHandlerOption 配置 HTTPHandler 的可选项。
+// HTTPHandlerOption 配置 HTTPHandler 的可选项（测试中可缩短保活间隔）。
 type HTTPHandlerOption func(*HTTPHandler)
 
-// WithKeepAliveInterval 自定义 SSE 保活注释发送间隔（主要用于单元测试加速验证）。
+// WithKeepAliveInterval 覆盖 SSE 保活注释发送间隔。
 func WithKeepAliveInterval(d time.Duration) HTTPHandlerOption {
 	return func(h *HTTPHandler) {
 		if d > 0 {
@@ -106,10 +105,10 @@ func WithKeepAliveInterval(d time.Duration) HTTPHandlerOption {
 }
 
 // NewHTTPHandler 构造本机 MCP Streamable HTTP 处理器。
-func NewHTTPHandler(token string, handle HTTPRequestHandler, opts ...HTTPHandlerOption) *HTTPHandler {
+func NewHTTPHandler(token string, resolve SessionResolver, opts ...HTTPHandlerOption) *HTTPHandler {
 	h := &HTTPHandler{
 		token:             token,
-		handle:            handle,
+		resolve:           resolve,
 		keepAliveInterval: DefaultKeepAliveInterval,
 	}
 	for _, opt := range opts {
@@ -117,10 +116,21 @@ func NewHTTPHandler(token string, handle HTTPRequestHandler, opts ...HTTPHandler
 			opt(h)
 		}
 	}
+	h.streamable = sdkmcp.NewStreamableHTTPHandler(
+		func(r *http.Request) *sdkmcp.Server {
+			srv, _ := r.Context().Value(resolvedServerCtxKey{}).(*sdkmcp.Server)
+			return srv
+		},
+		&sdkmcp.StreamableHTTPOptions{
+			Stateless:           true,
+			MaxRequestBodyBytes: MaxBodyBytes,
+			StreamKeepAlive:     h.keepAliveInterval,
+		},
+	)
 	return h
 }
 
-// ServeHTTP 处理单条 HTTP 请求。
+// ServeHTTP 执行路径/Origin/Bearer/POST 安全校验并动态解析目标 Bot 的 MCP Server，再委托官方 StreamableHTTPHandler 处理。
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	if !strings.HasPrefix(path, HTTPPathPrefix) {
@@ -154,101 +164,40 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBodyBytes+1))
-	if err != nil {
-		writeEmptyStatus(w, http.StatusBadRequest)
-		return
-	}
-	if len(body) > MaxBodyBytes {
-		writeEmptyStatus(w, http.StatusRequestEntityTooLarge)
-		return
-	}
-
-	var envelope struct {
-		ID     json.RawMessage `json:"id"`
-		Method any             `json:"method"`
-	}
-	if err := json.Unmarshal(body, &envelope); err != nil {
-		writeEmptyStatus(w, http.StatusAccepted)
-		return
-	}
-	method, hasMethod := envelope.Method.(string)
-	// 通知（无 id）或客户端响应只需返回 202 Accepted。
-	if !hasMethod || method == "" || isAbsentID(envelope.ID) {
-		writeEmptyStatus(w, http.StatusAccepted)
-		return
-	}
-
 	sessionKey := r.Header.Get(SessionHeaderName)
-	streams := method == MethodToolsCall && acceptsEventStream(r.Header.Values("Accept"))
-	if streams {
-		h.serveSSE(w, r, botID, sessionKey, body)
-		return
+	var spec *ServerSpec
+	if h.resolve != nil {
+		spec = h.resolve(r.Context(), botID, sessionKey)
 	}
-
-	var resp []byte
-	if h.handle != nil {
-		resp = h.handle(r.Context(), botID, sessionKey, body)
-	}
-	if len(resp) == 0 {
+	if spec == nil {
 		writeEmptyStatus(w, http.StatusNotFound)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(resp)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(resp)
-}
 
-func (h *HTTPHandler) serveSSE(w http.ResponseWriter, r *http.Request, botID, sessionKey string, body []byte) {
-	flusher, _ := w.(http.Flusher)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	if flusher != nil {
-		flusher.Flush()
+	req := r.Clone(context.WithValue(r.Context(), resolvedServerCtxKey{}, NewSDKServer(*spec)))
+	// 兼容未显式设置完整 Accept 头的本机轻量调用方（官方 SDK 按规范要求同时声明 json 与 event-stream）。
+	if !acceptsBothStreamableTypes(req.Header.Values("Accept")) {
+		req.Header.Set("Accept", defaultStreamableAccept)
+	}
+	if strings.TrimSpace(req.Header.Get("Content-Type")) == "" {
+		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resultCh := make(chan []byte, 1)
-	go func() {
-		var resp []byte
-		if h.handle != nil {
-			resp = h.handle(r.Context(), botID, sessionKey, body)
-		}
-		resultCh <- resp
-	}()
-
-	ticker := time.NewTicker(h.keepAliveInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case resp := <-resultCh:
-			if len(resp) > 0 {
-				_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", string(resp))
-				if flusher != nil {
-					flusher.Flush()
-				}
-			}
-			return
-		case <-ticker.C:
-			_, _ = io.WriteString(w, sseKeepAliveFrame)
-			if flusher != nil {
-				flusher.Flush()
-			}
-		case <-r.Context().Done():
-			return
-		}
-	}
+	h.streamable.ServeHTTP(w, req)
 }
 
-func acceptsEventStream(values []string) bool {
+func acceptsBothStreamableTypes(values []string) bool {
+	var hasJSON, hasSSE bool
 	for _, v := range values {
-		if strings.Contains(strings.ToLower(v), "text/event-stream") {
-			return true
+		lower := strings.ToLower(v)
+		if strings.Contains(lower, "application/json") {
+			hasJSON = true
+		}
+		if strings.Contains(lower, "text/event-stream") {
+			hasSSE = true
 		}
 	}
-	return false
+	return hasJSON && hasSSE
 }
 
 func writeEmptyStatus(w http.ResponseWriter, status int) {
@@ -265,55 +214,63 @@ type HTTPServer struct {
 }
 
 // StartHTTPServer 仅绑定 127.0.0.1:<port> 启动本机 MCP HTTP 服务（port=0 时由系统分配空闲端口）。
-func StartHTTPServer(port int, token string, handle HTTPRequestHandler, opts ...HTTPHandlerOption) (*HTTPServer, error) {
+func StartHTTPServer(port int, token string, resolve SessionResolver, opts ...HTTPHandlerOption) (*HTTPServer, error) {
+	if strings.TrimSpace(token) == "" {
+		return nil, fmt.Errorf("MCP HTTP 访问令牌不能为空")
+	}
 	addr := net.JoinHostPort(HTTPLoopbackHost, strconv.Itoa(port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("监听本机 MCP HTTP 端口 %s 失败：%w", addr, err)
+		return nil, fmt.Errorf("监听本机 MCP HTTP 地址 %s 失败：%w", addr, err)
 	}
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
 		_ = ln.Close()
-		return nil, errors.New("无法解析本机 MCP HTTP 监听端口")
+		return nil, fmt.Errorf("无法解析本机 MCP HTTP 监听端口")
 	}
-	handler := NewHTTPHandler(token, handle, opts...)
+	handler := NewHTTPHandler(token, resolve, opts...)
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 	}
-	hs := &HTTPServer{
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+	return &HTTPServer{
 		listener: ln,
 		server:   srv,
 		port:     tcpAddr.Port,
 		token:    token,
-	}
-	go func() {
-		_ = srv.Serve(ln)
-	}()
-	return hs, nil
+	}, nil
 }
 
-// Port 返回实际监听的本机端口号。
+// Port 返回实际绑定的监听端口。
 func (s *HTTPServer) Port() int {
 	return s.port
 }
 
-// Token 返回本服务校验使用的访问令牌。
+// Token 返回当前服务使用的 Bearer 令牌。
 func (s *HTTPServer) Token() string {
 	return s.token
 }
 
-// Authorization 返回客户端应携带的 Authorization 请求头值。
-func (s *HTTPServer) Authorization() string {
-	return "Bearer " + s.token
-}
-
-// URL 返回指定 Bot ID 对应的本机 MCP HTTP 端点地址。
+// URL 返回指定 Bot 的本机 MCP HTTP 入口地址。
 func (s *HTTPServer) URL(botID string) string {
 	return fmt.Sprintf("http://%s:%d%s%s", HTTPLoopbackHost, s.port, HTTPPathPrefix, botID)
 }
 
-// Close 优雅关闭本机 MCP HTTP 服务。
+// Authorization 返回 HTTP Authorization 头值。
+func (s *HTTPServer) Authorization() string {
+	return "Bearer " + s.token
+}
+
+// Close 优雅停止本机 MCP HTTP 服务。
 func (s *HTTPServer) Close(ctx context.Context) error {
+	if s == nil || s.server == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return s.server.Shutdown(ctx)
 }

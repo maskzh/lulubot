@@ -80,7 +80,7 @@ type ServerConfig struct {
 	OnStop            func(reason StopReason)
 	MCPPort           *int
 	MCPRunDir         string
-	MCPHandler        mcp.HTTPRequestHandler
+	MCPHandler        mcp.SessionResolver
 	MCPHandlerOptions []mcp.HTTPHandlerOption
 	MacInvokeTimeout  time.Duration
 }

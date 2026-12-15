@@ -199,7 +199,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if *mcpPort >= 0 {
-		if access, err := srv.StartMCPListener(*mcpPort, st.RunDir(), eng.RespondMCPHTTP); err == nil {
+		if access, err := srv.StartMCPListener(*mcpPort, st.RunDir(), eng.ResolveMCPSession); err == nil {
 			eng.SetMCPHTTPAccess(access)
 			logOut("本机 MCP HTTP：http://%s/mcp/<botId>", srv.MCPAddr())
 		} else {

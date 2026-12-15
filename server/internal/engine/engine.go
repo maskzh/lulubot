@@ -497,7 +497,7 @@ func (e *Engine) startManagedMCPHTTP(port int) error {
 	if err != nil {
 		return err
 	}
-	hs, err := mcp.StartHTTPServer(port, token, e.RespondMCPHTTP, e.mcpHandlerOpts...)
+	hs, err := mcp.StartHTTPServer(port, token, e.ResolveMCPSession, e.mcpHandlerOpts...)
 	if err != nil {
 		return err
 	}

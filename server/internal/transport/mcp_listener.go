@@ -21,8 +21,8 @@ const (
 
 // StartMCPListener 按指定端口和运行时目录挂载本机 Streamable HTTP MCP 监听（127.0.0.1:<port>）。
 // port 为 0 时由系统分配随机空闲端口；同时读取或生成 <runDir>/mcp-token。
-func (s *Server) StartMCPListener(port int, runDir string, handler mcp.HTTPRequestHandler, opts ...mcp.HTTPHandlerOption) (*mcp.MCPHTTPAccess, error) {
-	if handler == nil {
+func (s *Server) StartMCPListener(port int, runDir string, resolve mcp.SessionResolver, opts ...mcp.HTTPHandlerOption) (*mcp.MCPHTTPAccess, error) {
+	if resolve == nil {
 		return nil, fmt.Errorf("MCPHandler 不能为空")
 	}
 	if runDir == "" && s.cfg.SocketPath != "" {
@@ -32,7 +32,7 @@ func (s *Server) StartMCPListener(port int, runDir string, handler mcp.HTTPReque
 	if err != nil {
 		return nil, err
 	}
-	hs, err := mcp.StartHTTPServer(port, token, handler, opts...)
+	hs, err := mcp.StartHTTPServer(port, token, resolve, opts...)
 	if err != nil {
 		return nil, err
 	}

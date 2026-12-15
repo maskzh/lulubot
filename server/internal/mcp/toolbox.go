@@ -747,9 +747,14 @@ func (tb *Toolbox) Call(ctx context.Context, name, argumentsJSON string) (string
 	return tool.Handler(ctx, args)
 }
 
-// Protocol 构造绑定到当前 Toolbox 的 MCP JSON-RPC 2.0 协议处理器。
-func (tb *Toolbox) Protocol() *Protocol {
-	return NewProtocol(ServerName, tb.instructions, tb.ListingJSON(), tb.Call)
+// ServerSpec 返回绑定到当前 Toolbox 的 MCP 服务端规格（供官方 SDK 构造 Server 使用）。
+func (tb *Toolbox) ServerSpec() ServerSpec {
+	return ServerSpec{
+		Name:         ServerName,
+		Instructions: tb.instructions,
+		ToolsJSON:    tb.ListingJSON(),
+		Call:         tb.Call,
+	}
 }
 
 func parseArguments(argumentsJSON string) map[string]any {

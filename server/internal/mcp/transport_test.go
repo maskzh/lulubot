@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
@@ -54,7 +56,7 @@ func TestHTTPServer_Auth_Origin_Session_AndSSEKeepAlive(t *testing.T) {
 	var capturedSessionKey string
 	slowCallDelay := 65 * time.Millisecond
 
-	srv, err := StartHTTPServer(0, token, func(ctx context.Context, botID, sessionKey string, body []byte) []byte {
+	srv, err := StartHTTPServer(0, token, func(_ context.Context, botID, sessionKey string) *ServerSpec {
 		if botID != bot.ID {
 			return nil
 		}
@@ -64,17 +66,21 @@ func TestHTTPServer_Auth_Origin_Session_AndSSEKeepAlive(t *testing.T) {
 			SessionKey: sessionKey,
 			Backend:    backend,
 		})
-		proto := NewProtocol(ServerName, tb.Instructions(), tb.ListingJSON(), func(callCtx context.Context, name, args string) (string, error) {
-			if name == "bot_list" {
-				select {
-				case <-time.After(slowCallDelay):
-				case <-callCtx.Done():
-					return "", callCtx.Err()
+		return &ServerSpec{
+			Name:         ServerName,
+			Instructions: tb.Instructions(),
+			ToolsJSON:    tb.ListingJSON(),
+			Call: func(callCtx context.Context, name, args string) (string, error) {
+				if name == "bot_list" {
+					select {
+					case <-time.After(slowCallDelay):
+					case <-callCtx.Done():
+						return "", callCtx.Err()
+					}
 				}
-			}
-			return tb.Call(callCtx, name, args)
-		})
-		return proto.Respond(ctx, body)
+				return tb.Call(callCtx, name, args)
+			},
+		}
 	}, WithKeepAliveInterval(20*time.Millisecond))
 	if err != nil {
 		t.Fatalf("启动本机 MCP HTTP 服务失败：%v", err)
@@ -163,8 +169,8 @@ func TestHTTPServer_Auth_Origin_Session_AndSSEKeepAlive(t *testing.T) {
 	})
 	listBytes, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" {
-		t.Fatalf("tools/list 预期 200 application/json，实际 %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("tools/list 预期 200，实际 %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 	if capturedSessionKey != "bot-lulu-sched-deadbeef" {
 		t.Fatalf("未读取到 X-LuluBot-Session，实际 %q", capturedSessionKey)
@@ -173,18 +179,18 @@ func TestHTTPServer_Auth_Origin_Session_AndSSEKeepAlive(t *testing.T) {
 		t.Fatalf("定时任务会话头生效时 tools/list 不应包含 render")
 	}
 
-	// 7. tools/call 走 SSE 流式响应，包含 : keep-alive 注释与最终 event: message
+	// 7. tools/call 走 SSE 流式响应，包含保活注释（: ...）与最终 event: message
 	resp = doReq(http.MethodPost, srv.URL(bot.ID), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_list","arguments":{}}}`, true, nil)
 	sseBytes, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	sseText := string(sseBytes)
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("tools/call 预期 200 text/event-stream，实际 %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	if !strings.Contains(sseText, ": keep-alive\n\n") {
+	if !strings.Contains(sseText, "\n:") && !strings.HasPrefix(sseText, ":") {
 		t.Fatalf("慢速 tools/call SSE 流应包含保活注释，实际：\n%s", sseText)
 	}
-	if !strings.Contains(sseText, "event: message\ndata: ") || !strings.Contains(sseText, "Ops（codex · 空闲）") {
+	if !strings.Contains(sseText, "event: message\n") || !strings.Contains(sseText, "Ops（codex · 空闲）") {
 		t.Fatalf("SSE 流应包含最终工具执行结果，实际：\n%s", sseText)
 	}
 }
@@ -275,15 +281,9 @@ func TestStdioBridgeSocket(t *testing.T) {
 	}
 	defer sockClient.Close()
 
-	stdin := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_list","arguments":{}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"ping"}`,
-		"",
-	}, "\n")
-	var stdout, stderr bytes.Buffer
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	var stderr bytes.Buffer
 
 	bridge := NewStdioBridge(StdioBridgeConfig{
 		Client: sockClient,
@@ -298,12 +298,49 @@ func TestStdioBridgeSocket(t *testing.T) {
 			}
 		},
 		CWDResolver: func() []string { return []string{"/tmp/workspace/bot-1"} },
-		In:          strings.NewReader(stdin),
-		Out:         &stdout,
+		In:          inR,
+		Out:         outW,
 		Err:         &stderr,
 	})
 
-	if err := bridge.Run(ctx); err != nil {
+	bridgeDone := make(chan error, 1)
+	go func() {
+		err := bridge.Run(ctx)
+		_ = outW.Close()
+		bridgeDone <- err
+	}()
+
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-stdio", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, &sdkmcp.IOTransport{Reader: outR, Writer: inW}, nil)
+	if err != nil {
+		t.Fatalf("Stdio MCP 客户端握手失败：%v (stderr=%s)", err, stderr.String())
+	}
+
+	listRes, err := session.ListTools(ctx, nil)
+	if err != nil || len(listRes.Tools) == 0 {
+		t.Fatalf("Stdio tools/list 失败：res=%#v err=%v", listRes, err)
+	}
+	hasBotList := false
+	for _, tl := range listRes.Tools {
+		if tl.Name == "bot_list" {
+			hasBotList = true
+			break
+		}
+	}
+	if !hasBotList {
+		t.Fatalf("Stdio tools/list 缺少 bot_list：%#v", listRes.Tools)
+	}
+
+	callRes, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "bot_list", Arguments: map[string]any{}})
+	if err != nil || callRes.IsError || len(callRes.Content) == 0 {
+		t.Fatalf("Stdio tools/call 失败：res=%#v err=%v", callRes, err)
+	}
+	if txt, ok := callRes.Content[0].(*sdkmcp.TextContent); !ok || !strings.Contains(txt.Text, "Ops（codex · 空闲）") {
+		t.Fatalf("Stdio tools/call 返回内容不符：%#v", callRes.Content)
+	}
+
+	_ = session.Close()
+	if err := <-bridgeDone; err != nil {
 		t.Fatalf("StdioBridge.Run 失败：%v (stderr=%s)", err, stderr.String())
 	}
 	_ = sockClient.Close()
@@ -315,46 +352,43 @@ func TestStdioBridgeSocket(t *testing.T) {
 	if gotCallTool != "bot_list" || gotCallArgs != "{}" {
 		t.Fatalf("mcpCall 转发参数不匹配：tool=%q args=%q", gotCallTool, gotCallArgs)
 	}
-
-	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("预期输出 4 条 JSON-RPC 响应（通知不回），实际 %d 条：\n%s", len(lines), stdout.String())
-	}
-	if !strings.Contains(lines[0], `"protocolVersion":"2025-06-18"`) {
-		t.Fatalf("第 1 条应为 initialize 响应：%s", lines[0])
-	}
-	if !strings.Contains(lines[1], `"name":"bot_list"`) {
-		t.Fatalf("第 2 条应为 tools/list 响应：%s", lines[1])
-	}
-	if !strings.Contains(lines[2], "Ops（codex · 空闲）") || !strings.Contains(lines[2], `"isError":false`) {
-		t.Fatalf("第 3 条应为 tools/call 响应：%s", lines[2])
-	}
-	if !strings.Contains(lines[3], `"id":4`) {
-		t.Fatalf("第 4 条应为 ping 响应：%s", lines[3])
-	}
 }
 
 func TestStdioBridge_FallbackWhenNoSession(t *testing.T) {
-	var stdout bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
 	bridge := NewStdioBridge(StdioBridgeConfig{
 		Client: nil,
 		CWDs:   []string{},
-		In:     strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"reply\",\"arguments\":{}}}\n"),
-		Out:    &stdout,
+		In:     inR,
+		Out:    outW,
 		Err:    &bytes.Buffer{},
 	})
-	if err := bridge.Run(context.Background()); err != nil {
+	bridgeDone := make(chan error, 1)
+	go func() {
+		err := bridge.Run(ctx)
+		_ = outW.Close()
+		bridgeDone <- err
+	}()
+
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-fallback", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, &sdkmcp.IOTransport{Reader: outR, Writer: inW}, nil)
+	if err != nil {
+		t.Fatalf("空会话降级握手失败：%v", err)
+	}
+	listRes, err := session.ListTools(ctx, nil)
+	if err != nil || len(listRes.Tools) != 0 {
+		t.Fatalf("降级模式 tools/list 应返回空数组：res=%#v err=%v", listRes, err)
+	}
+	if callRes, callErr := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "reply", Arguments: map[string]any{}}); callErr == nil && (callRes == nil || !callRes.IsError) {
+		t.Fatalf("降级模式 tools/call 应返回错误：res=%#v err=%v", callRes, callErr)
+	}
+	_ = session.Close()
+	if err := <-bridgeDone; err != nil {
 		t.Fatalf("空会话降级运行失败：%v", err)
-	}
-	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("预期 2 行输出，实际 %d：\n%s", len(lines), stdout.String())
-	}
-	if !strings.Contains(lines[0], `"tools":[]`) {
-		t.Fatalf("降级模式 tools/list 应返回空数组：%s", lines[0])
-	}
-	if !strings.Contains(lines[1], `"isError":true`) || !strings.Contains(lines[1], "未知工具：reply") {
-		t.Fatalf("降级模式 tools/call 应返回未知工具错误：%s", lines[1])
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
 )
@@ -219,8 +220,12 @@ func TestMacInvokeAndMCP(t *testing.T) {
 		MCPPort:          &mcpPort,
 		MCPRunDir:        dir,
 		MacInvokeTimeout: 300 * time.Millisecond,
-		MCPHandler: func(_ context.Context, botID, _ string, _ []byte) []byte {
-			return []byte(`{"jsonrpc":"2.0","id":1,"result":{"botId":"` + botID + `"}}`)
+		MCPHandler: func(_ context.Context, botID, _ string) *mcp.ServerSpec {
+			return &mcp.ServerSpec{
+				Name:         mcp.ServerName,
+				Instructions: "bot:" + botID,
+				ToolsJSON:    "[]",
+			}
 		},
 	})
 	if err := srv.Start(); err != nil {
@@ -236,7 +241,7 @@ func TestMacInvokeAndMCP(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(tokBytes)) != srv.MCPToken() {
 		t.Fatalf("mcp-token 落盘不符: err=%v got=%q want=%q", err, string(tokBytes), srv.MCPToken())
 	}
-	httpReq, _ := http.NewRequest(http.MethodPost, "http://"+srv.MCPAddr()+"/mcp/bot-abc", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	httpReq, _ := http.NewRequest(http.MethodPost, "http://"+srv.MCPAddr()+"/mcp/bot-abc", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}`))
 	httpReq.Header.Set("Authorization", "Bearer "+srv.MCPToken())
 	httpResp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
@@ -244,7 +249,7 @@ func TestMacInvokeAndMCP(t *testing.T) {
 	}
 	body, _ := io.ReadAll(httpResp.Body)
 	_ = httpResp.Body.Close()
-	if httpResp.StatusCode != http.StatusOK || !strings.Contains(string(body), "bot-abc") {
+	if httpResp.StatusCode != http.StatusOK || !strings.Contains(string(body), "bot:bot-abc") {
 		t.Fatalf("MCP HTTP 应答不符: code=%d body=%s", httpResp.StatusCode, body)
 	}
 
