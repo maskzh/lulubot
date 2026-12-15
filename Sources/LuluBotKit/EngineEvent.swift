@@ -1,6 +1,5 @@
 import Foundation
 import LuluBotCore
-import LuluBotIM
 
 /// IM 渠道连接状态条目（Protocol v9 线格式数组元素，避免非字符串键字典编成键值交替数组）
 public struct IMChannelStatusEntry: Codable, Equatable, Sendable {

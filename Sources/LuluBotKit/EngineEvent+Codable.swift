@@ -1,6 +1,5 @@
 import Foundation
 import LuluBotCore
-import LuluBotIM
 
 // MARK: - IM 渠道状态数组转换
 

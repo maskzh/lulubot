@@ -107,8 +107,8 @@ struct MCPHTTPInjectionTests {
 
     @Test("server 没起本机入口时退回 stdio")
     func fallsBackToStdio() {
-        let stdio = LuluBotHelpers(mcpPath: "/opt/lulubot-mcp", memoryPath: nil)
-        #expect(stdio.mcpServers(botId: "b1")["lulubot"] == MCPServerSpec(command: "/opt/lulubot-mcp", args: ["serve"], env: ["LULUBOT_BOT_ID": "b1"]))
+        let stdio = LuluBotHelpers(mcpPath: "/opt/lulubot", memoryPath: nil)
+        #expect(stdio.mcpServers(botId: "b1")["lulubot"] == MCPServerSpec(command: "/opt/lulubot", args: ["mcp", "serve"], env: ["LULUBOT_BOT_ID": "b1"]))
     }
 
     @Test("访问令牌首次生成后持久保存（仅本人可读），重启后不变")

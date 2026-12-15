@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 import LuluBotCore
-import LuluBotIM
 @testable import LuluBotKit
 
 @Suite("Protocol v9 跨语言线协议黄金 JSON 校验")

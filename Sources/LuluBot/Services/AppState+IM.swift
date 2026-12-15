@@ -1,6 +1,5 @@
 import Foundation
 import LuluBotCore
-import LuluBotIM
 import LuluBotKit
 
 // MARK: - IM 渠道配置与连接状态

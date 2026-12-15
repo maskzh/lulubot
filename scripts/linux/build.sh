@@ -1,22 +1,32 @@
 #!/usr/bin/env bash
-# 用 Static Linux SDK 静态构建，输出到 dist/linux-<arch>/；需 swift.org 工具链与 SDK：
-#   swift sdk install https://download.swift.org/swift-6.4.2-release/static-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_static-linux-0.1.0.artifactbundle.tar.gz
+# 使用 Go 1.27 交叉编译完全静态的 Linux 单二进制 lulubot，输出到 dist/linux-<arch>/lulubot
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-# 目标架构：x86_64 或 aarch64
-ARCH="${1:-x86_64}"
-SDK="${ARCH}-swift-linux-musl"
-OUT_DIR="${ROOT_DIR}/dist/linux-${ARCH}"
+# 目标架构：amd64 或 arm64（兼容别名 x86_64 / aarch64）
+RAW_ARCH="${1:-amd64}"
+case "${RAW_ARCH}" in
+  amd64|x86_64) ARCH="amd64" ;;
+  arm64|aarch64) ARCH="arm64" ;;
+  *)
+    echo "不支持的 Linux 目标架构：${RAW_ARCH}（可选 amd64 / arm64）" >&2
+    exit 1
+    ;;
+esac
 
-cd "${ROOT_DIR}"
-for product in lulubot-server lulubot-mcp lulubot-cli; do
-  # 去掉符号表减小体积
-  swift build -c release --swift-sdk "${SDK}" --scratch-path .build-linux --product "${product}" -Xlinker -s
-done
-BIN_DIR="$(swift build -c release --swift-sdk "${SDK}" --scratch-path .build-linux --show-bin-path)"
+OUT_DIR="${ROOT_DIR}/dist/linux-${ARCH}"
 mkdir -p "${OUT_DIR}"
-cp "${BIN_DIR}/lulubot-server" "${BIN_DIR}/lulubot-mcp" "${OUT_DIR}/"
-# 与 App 包内一致
-cp "${BIN_DIR}/lulubot-cli" "${OUT_DIR}/lulubot"
-echo "${OUT_DIR}"
+
+if command -v mise >/dev/null 2>&1; then
+  GO_CMD=(mise exec -- go)
+else
+  GO_CMD=(go)
+fi
+
+(
+  cd "${ROOT_DIR}/server"
+  CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" "${GO_CMD[@]}" build \
+    -trimpath -ldflags "-s -w" \
+    -o "${OUT_DIR}/lulubot" ./cmd/lulubot
+)
+echo "${OUT_DIR}/lulubot"

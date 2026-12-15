@@ -137,7 +137,7 @@ struct AgentIntegrationTests {
         let config = try JSONSerialization.jsonObject(with: Data(contentsOf: mcpURL)) as? [String: Any]
         let servers = config?["mcpServers"] as? [String: [String: Any]]
         #expect(servers?["mine"]?["command"] as? String == "x")
-        #expect(servers?["lulubot"]?["args"] as? [String] == ["serve"])
+        #expect(servers?["lulubot"]?["args"] as? [String] == ["mcp", "serve"])
         #expect((servers?["lulubot"]?["env"] as? [String: String])?["LULUBOT_BOT_ID"] == bot.id)
         #expect(servers?["lulubot"]?["exposure"] as? String == "direct")
         #expect(servers?["lulubot"]?["timeout"] as? Int == 1800)
@@ -320,7 +320,7 @@ struct AgentIntegrationTests {
         #expect(FileManager.default.fileExists(atPath: plugin.appendingPathComponent("plugin.json").path))
         let config = try JSONSerialization.jsonObject(with: Data(contentsOf: plugin.appendingPathComponent("mcp_config.json"))) as? [String: Any]
         let servers = config?["mcpServers"] as? [String: [String: Any]]
-        #expect(servers?["lulubot"]?["args"] as? [String] == ["serve"])
+        #expect(servers?["lulubot"]?["args"] as? [String] == ["mcp", "serve"])
         #expect((servers?["lulubot"]?["env"] as? [String: String])?["LULUBOT_BOT_ID"] == bot.id)
 
         let hooks = try JSONSerialization.jsonObject(with: Data(contentsOf: plugin.appendingPathComponent("hooks.json"))) as? [String: Any]

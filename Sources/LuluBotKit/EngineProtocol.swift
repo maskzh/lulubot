@@ -1,8 +1,12 @@
 import Foundation
 import LuluBotCore
-import LuluBotIM
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
-/// 客户端类型：App 拉快照、收事件并提供 Mac 系统能力；移动端只拉快照、收事件；工具类（lulubot-mcp、钩子、lulubot CLI）只发请求
+/// 客户端类型：App 拉快照、收事件并提供 Mac 系统能力；移动端只拉快照、收事件；工具类（`lulubot mcp`、钩子、`lulubot` CLI）只发请求
 public enum ClientKind: String, Codable, Sendable {
     case app
     case mobile
@@ -267,16 +271,72 @@ public enum EngineProtocol {
         store.logsDirURL.appendingPathComponent("server.log")
     }
 
-    /// 可执行文件的构建标识（文件大小 + 修改时间）：升级后变化，客户端据此替换仍在运行的旧版本 server
+    /// 单 Go 二进制 `lulubot` 在 `.app` 包中的相对路径
+    public static let bundledBinaryRelativePath = "Contents/Helpers/lulubot"
+    /// 开发态指定 Go 服务端二进制路径的环境变量名
+    public static let serverBinaryEnvName = "LULUBOT_SERVER_BIN"
+    /// 单 Go 二进制文件名
+    public static let serverBinaryName = "lulubot"
+    /// 拉起后台服务时的子命令名
+    public static let serverSubcommand = "server"
+
+    /// 可执行文件的构建标识（文件大小 + 修改时间秒）：升级后变化，客户端据此替换仍在运行的旧版本 server
     public static func buildId(of url: URL) -> String {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+        let resolved = url.resolvingSymlinksInPath().path
+        var st = stat()
+        if stat(resolved, &st) == 0 {
+            #if canImport(Darwin)
+            return "\(st.st_size)-\(st.st_mtimespec.tv_sec)"
+            #else
+            return "\(st.st_size)-\(st.st_mtim.tv_sec)"
+            #endif
+        }
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: resolved),
               let size = attributes[.size] as? Int,
               let modified = attributes[.modificationDate] as? Date else { return "unknown" }
         return "\(size)-\(Int(modified.timeIntervalSince1970))"
     }
 
-    /// 与 App 同目录的 server 可执行文件（App 包内为 `Contents/MacOS/lulubot-server`，开发态为构建产物目录）
-    public static func bundledServerURL(executableURL: URL? = Bundle.main.executableURL) -> URL? {
-        executableURL?.deletingLastPathComponent().appendingPathComponent("lulubot-server")
+    /// 解析本机单二进制 `lulubot` 路径：
+    /// 优先 `.app` 内置 `Contents/Helpers/lulubot`；开发态若不存在，兼容查找环境变量 `LULUBOT_SERVER_BIN` 或同级构建目录里的 `lulubot`
+    public static func bundledServerURL(
+        bundleURL: URL = Bundle.main.bundleURL,
+        executableURL: URL? = Bundle.main.executableURL,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        if bundleURL.pathExtension == "app" {
+            let bundled = bundleURL.appendingPathComponent(bundledBinaryRelativePath)
+            if fileManager.isExecutableFile(atPath: bundled.path) {
+                return bundled
+            }
+        } else if let executableURL {
+            // 兼容非 Bundle.main 场景：从 Contents/MacOS/LuluBot 推导 Contents/Helpers/lulubot
+            let macOSDir = executableURL.deletingLastPathComponent()
+            if macOSDir.lastPathComponent == "MacOS" {
+                let helper = macOSDir
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("Helpers")
+                    .appendingPathComponent(serverBinaryName)
+                if fileManager.isExecutableFile(atPath: helper.path) {
+                    return helper
+                }
+            }
+        }
+        if let raw = environment[serverBinaryEnvName]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            let envURL = URL(fileURLWithPath: raw)
+            if fileManager.isExecutableFile(atPath: envURL.path) {
+                return envURL
+            }
+        }
+        if let sibling = executableURL?.deletingLastPathComponent().appendingPathComponent(serverBinaryName),
+           fileManager.isExecutableFile(atPath: sibling.path) {
+            return sibling
+        }
+        if bundleURL.pathExtension == "app" {
+            return bundleURL.appendingPathComponent(bundledBinaryRelativePath)
+        }
+        return executableURL?.deletingLastPathComponent().appendingPathComponent(serverBinaryName)
     }
 }

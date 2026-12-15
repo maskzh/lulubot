@@ -18,6 +18,7 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/engine"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/secrets"
 	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/tailnet"
 	"github.com/maskzh/lulubot/server/internal/transport"
@@ -39,6 +40,10 @@ const (
 	exitCodeOK = 0
 	// exitCodeErr 失败退出码。
 	exitCodeErr = 1
+	// secretsStoreModeMemory 内存隔离密钥存储模式（供测试与沙箱使用，不触碰系统钥匙串与磁盘）。
+	secretsStoreModeMemory = "memory"
+	// secretsStoreModeFile 本地文件密钥存储模式（写入 LULUBOT_HOME/secrets.json，权限 0600）。
+	secretsStoreModeFile = "file"
 )
 
 // cliUsage 命令行子命令帮助说明文本。
@@ -104,6 +109,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	mcpPort := fs.Int("mcp-port", transport.DefaultMCPPort, "本机 Streamable HTTP MCP 监听端口（0 取随机端口，负数禁用并退回 stdio）")
 	enableTailnet := fs.Bool("tailnet", false, "启用内嵌 Tailscale（tsnet）远程访问节点")
 	tailnetHostname := fs.String("tailnet-hostname", "", "内嵌 Tailscale 节点主机名（留空时按本机主机名自动生成）")
+	secretsStoreMode := fs.String("secrets-store", "", "密钥存储模式：留空用平台默认，memory 用纯内存隔离，file 用数据目录下文件")
 	if err := fs.Parse(args); err != nil {
 		return exitCodeErr
 	}
@@ -123,9 +129,22 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	}
 
 	st := store.NewFileStore("")
+	var secFacade *secrets.Secrets
+	switch strings.TrimSpace(*secretsStoreMode) {
+	case "":
+		// 使用平台默认存储（macOS 钥匙串 / 非 macOS 0600 文件）
+	case secretsStoreModeMemory:
+		secFacade = secrets.New(secrets.NewMemoryStore(nil), nil)
+	case secretsStoreModeFile:
+		secFacade = secrets.NewLive(secrets.NewFileSecretStore(filepath.Join(st.RootDir(), secrets.DefaultSecretsFileName)))
+	default:
+		_, _ = fmt.Fprintf(stderr, "不支持的 --secrets-store 模式：%s（可选 memory / file）\n", *secretsStoreMode)
+		return exitCodeErr
+	}
 	build := currentBuildID()
 	eng := engine.New(st, engine.Options{
 		Build:              build,
+		Secrets:            secFacade,
 		ForceEnableTailnet: *enableTailnet,
 		TailnetHostname:    strings.TrimSpace(*tailnetHostname),
 	})

@@ -1,6 +1,6 @@
 # LuluBot Server–Client 架构拆分设计
 
-> 状态：草案（2026-12-04）。确认后按「分阶段计划」逐步落地，每阶段独立验收、可发版。
+> 状态：已落地并完成 Go 单二进制重构（2026-12）。服务端、CLI、MCP stdio 兜底、钩子上报与内嵌 Tailscale 节点均统一收敛到 Go 单二进制 `lulubot`（`server/`）；Swift 侧仅保留客户端库与 Mac / iOS 原生应用。
 > 参照对象：`herdr-core` / `herdr`、`rex-server` / `rex`。
 
 ---
@@ -45,24 +45,23 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
                                                 herdr 会话内的 Agent
 ```
 
-### 2.1 Target 划分
+### 2.1 当前模块与产物划分（Go Server 落地后）
 
-| Target | 平台 | 职责 |
+| 模块 / 产物 | 语言与平台 | 职责 |
 | --- | --- | --- |
-| `LuluBotKit` | macOS / iOS / Linux | 共享模型（`Bot` / `DispatchTask` / `BotSurface` / `BotSchedule` / `BotGroup` / `FeatureSettings` …）、协议消息定义、客户端 SDK（连接、请求、事件订阅、断线重连） |
-| `LuluBotServer` | macOS / Linux | `BotEngine` 与全部编排逻辑、`BotStore`、`HerdrCoreRuntime`、`WorkspaceProvisioner`、IM（由 `LuluBotIM` 并入或作为其依赖）、传输层 |
-| `lulubot-server` | macOS / Linux | 可执行入口：参数解析、监听、信号处理 |
-| `lulubot` | macOS / Linux | CLI 客户端：`status`、`tasks`、`send`（SwiftPM 产物名 `lulubot-cli`，打包为 `Contents/Helpers/lulubot`，避开大小写不敏感文件系统上的 `LuluBot`） |
-| `lulubot-mcp` | macOS / Linux | 注入 Agent 的 MCP Server，改为 server 的客户端 |
-| `LuluBot`（App） | macOS | UI、草稿与上下文采集、快捷键、窗口、通知展示、Mac 能力提供者 |
-| `LuluBotMenuBar` | macOS | 菜单栏 Helper（不变，状态改从 App 获取） |
-
-现有 `LuluBotCore` 按「能否上 Linux」拆分：模型 → `LuluBotKit`；编排与运行时 → `LuluBotServer`；`CoreGraphics` / `ImageIO` 相关的界面辅助（`ImagePixelSize` / `TranscriptScrollEngine` / `ReplyScrollPolicy` / `FawnFacePainter` / `UserMessageCollapse`）→ 留在 Mac 侧（独立 target，供 App / MenuBar / 图标脚本共用）。
+| `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、Artifact HTTP 托管、DeepSeek 语音识别、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
+| `LuluBotCore` | Swift（macOS / iOS） | 客户端共享模型（含纯客户端 IM 模型 `IMChannelKey` / `IMConnectionState` / `IMTestResult` / `IMChannelConfig`）、只读 `BotStore`、音频 / 排版等纯逻辑 |
+| `LuluBotKit` | Swift（macOS / iOS） | 跨语言 Protocol v9 JSON-RPC 编解码、SwiftNIO 传输（Unix Socket NDJSON + WebSocket `/v1`）与 `EngineClient`（拉起 / 替换 `Contents/Helpers/lulubot server`、断线重连与游标补发） |
+| `LuluBotClient` | Swift（macOS / iOS） | 两端共用的状态镜像 `EngineMirror`、连接会话 `EngineSession`、草稿与远程文件缓存 |
+| `LuluBotDesign` | Swift（macOS / iOS） | 两端共用的 SwiftUI 设计系统、对话行模型与 A2UI 卡片渲染 |
+| `LuluBot`（App） | Swift（macOS） | 原生桌面 UI、草稿与上下文采集、快捷键、窗口、通知展示、Mac 系统能力提供者 |
+| `LuluBotMenuBar` | Swift（macOS） | 独立 `.accessory` 菜单栏 Helper（`Contents/Helpers/LuluBotMenuBar.app`） |
+| `LuluBotiOS` | Swift（iOS） | 原生 iOS 客户端（内置 `Tools/tailnet/mobile` 编译的 `LuluBotTailnet.xcframework`） |
 
 ### 2.2 打包
 
-- macOS：`lulubot-server` 与 `lulubot` 放进 App 包（`Contents/Helpers/`，与 `Herdr Core.app` 同级），用 `LuluBot Local Signing` 签名；App 负责拉起。
-- Linux：`swift build --swift-sdk <arch>-swift-linux-musl` 产出静态单文件，自行部署（systemd user service 示例放 `docs/`，第 4 阶段再写）。
+- macOS：`scripts/build-app.sh` 仅由 Swift 构建 `LuluBot` 与 `lulubot-menubar`，由 Go（`CGO_ENABLED=0`）构建单个 `Contents/Helpers/lulubot`；App 启动时自动拉起 `Contents/Helpers/lulubot server`，不再附带旧的 `lulubot-server` / `lulubot-mcp` / `lulubot-tailnet`。
+- Linux：`scripts/linux/build.sh <amd64|arm64>` 直接用 Go 交叉编译纯静态单二进制 `dist/linux-<arch>/lulubot`（摆脱 Swift Static Linux SDK），CI 见 `.github/workflows/linux.yml`，部署见 `docs/deploy-linux.md`。
 
 ---
 
@@ -219,8 +218,15 @@ JSON-RPC 2.0 风格：
 - **文件**：`readFile(path, offset, length)` 分块读 server 上的文件；`uploadFile` 分块上传到 `~/.lulubot/uploads/<id>/`（server 启动清空），附件标为临时文件，投递时由 `BotStore` 拷进 inbox 并按 `attachmentKey` 改写内联标签路径。
 - **鉴权**：第 4.6 节的配对 / 令牌方案暂不做，远程连接不鉴权，安全依赖只监听 Tailscale 等私网地址；以后需要时在 `hello` 上加凭据即可。
 - **Linux**：Core / IM / Kit / Server 去掉 CryptoKit（自带 MD5）、`OSAllocatedUnfairLock`、CoreGraphics / ImageIO、`proc_pidinfo`（改读 `/proc`）；A2UI 官方库依赖 Combine，只在 macOS 引入，Linux 上 `render` 只校验根组件；Markdown 富文本与链接识别仅供 App，Linux 上不编译。飞书长连接沿用 `URLSessionWebSocketTask`（FoundationNetworking），未换 NIO。
-- **构建**：Static Linux SDK 必须配 swift.org 官方工具链（Xcode 自带编译器不兼容），产物完全静态链接（去符号后约 66 MB）；`scripts/linux/build.sh`，CI 见 `.github/workflows/linux.yml`，部署见 `docs/deploy-linux.md`。
+- **构建**：早期阶段 3 使用 Swift Static Linux SDK；现已由阶段 4 的 Go 单二进制替代（见 8.3）。
 - **App 远程模式**：见 AGENTS.md 3.1；远程会话的终端 attach 需 ssh 到服务器执行 `hc attach`（第 9 节第 5 条的结论）。
+
+### 8.3 Go 单二进制服务端重构（Protocol v9，已完成）
+
+- **跨语言显式协议（Protocol v9）**：线协议升级为显式 JSON-RPC 风格（`{"id", "method", "params"}` / `{"id", "result" | "error"}` / `{"event", "seq", "data"}` / `{"invoke": ...}`，RFC3339 时间 + Base64 二进制），支持 55/55 RPC 方法与未知事件静默降级。
+- **单二进制 `lulubot`**：`server/`（Go 1.27）完整实现 `BotEngine`、Unix Socket / WebSocket / Artifact HTTP（严格 CSP 沙箱）、Streamable HTTP MCP 与 stdio 兜底、工作区注入（注入当前 `os.Executable()` 的 `mcp serve` / `hook` / `statusline`）、飞书长连接与卡片回调、DeepSeek 语音识别、macOS 钥匙串 / Linux `0600` 文件密钥存储与进程内直嵌 Tailscale `tsnet` 节点。
+- **Swift 侧瘦身**：移除 `LuluBotServer` / `LuluBotServerMain` / `LuluBotIM` / `LuluBotMCP` / `LuluBotCLI` 及其测试 target；纯客户端仍需的 `IMChannelKey` / `IMConnectionState` / `IMTestResult` 迁入 `LuluBotCore/Models/IMModels.swift`。
+- **App 升级替换**：`EngineProtocol.bundledServerURL` 优先定位 `Contents/Helpers/lulubot`（开发态兼容 `LULUBOT_SERVER_BIN` 与同级目录），`EngineClient` 以 `lulubot server` 拉起，并通过精确文件 `size-mtime` 的 `buildId` 与 Go 端 `currentBuildID()` 对齐升级替换。
 
 ---
 

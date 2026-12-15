@@ -168,7 +168,7 @@ func (h Helpers) StdioMCPServers(botID, homeDir string) map[string]MCPServerSpec
 	return map[string]MCPServerSpec{
 		ManagedMCPServerName: {
 			Command: h.LulubotPath,
-			Args:    []string{"mcp"},
+			Args:    []string{"mcp", "serve"},
 			Env:     env,
 		},
 	}

@@ -13,10 +13,6 @@ let package = Package(
             targets: ["LuluBotCore"]
         ),
         .library(
-            name: "LuluBotIM",
-            targets: ["LuluBotIM"]
-        ),
-        .library(
             name: "LuluBotKit",
             targets: ["LuluBotKit"]
         ),
@@ -30,26 +26,9 @@ let package = Package(
             name: "LuluBotDesign",
             targets: ["LuluBotDesign"]
         ),
-        .library(
-            name: "LuluBotServer",
-            targets: ["LuluBotServer"]
-        ),
-        .executable(
-            name: "lulubot-server",
-            targets: ["LuluBotServerMain"]
-        ),
         .executable(
             name: "LuluBot",
             targets: ["LuluBot"]
-        ),
-        .executable(
-            name: "lulubot-mcp",
-            targets: ["LuluBotMCP"]
-        ),
-        // 命令行客户端：macOS 文件系统不区分大小写，产物名避开 App 的 LuluBot，打包时改名为 Contents/Helpers/lulubot
-        .executable(
-            name: "lulubot-cli",
-            targets: ["LuluBotCLI"]
         ),
         .executable(
             name: "lulubot-menubar",
@@ -81,15 +60,9 @@ let package = Package(
             path: "Sources/LuluBotCore"
         ),
         .target(
-            name: "LuluBotIM",
-            dependencies: ["LuluBotCore"],
-            path: "Sources/LuluBotIM"
-        ),
-        .target(
             name: "LuluBotKit",
             dependencies: [
                 "LuluBotCore",
-                "LuluBotIM",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
@@ -102,7 +75,7 @@ let package = Package(
         ),
         .target(
             name: "LuluBotClient",
-            dependencies: ["LuluBotCore", "LuluBotIM", "LuluBotKit"],
+            dependencies: ["LuluBotCore", "LuluBotKit"],
             path: "Sources/LuluBotClient"
         ),
         .target(
@@ -122,24 +95,6 @@ let package = Package(
             path: "Sources/LuluBotDesign"
         ),
         .target(
-            name: "LuluBotServer",
-            dependencies: [
-                "LuluBotCore",
-                "LuluBotIM",
-                "LuluBotKit",
-                .product(name: "NIOCore", package: "swift-nio"),
-                .product(name: "NIOPosix", package: "swift-nio"),
-                .product(name: "NIOHTTP1", package: "swift-nio"),
-                .product(name: "NIOWebSocket", package: "swift-nio")
-            ],
-            path: "Sources/LuluBotServer"
-        ),
-        .executableTarget(
-            name: "LuluBotServerMain",
-            dependencies: ["LuluBotCore", "LuluBotKit", "LuluBotServer"],
-            path: "Sources/LuluBotServerMain"
-        ),
-        .target(
             name: "LuluBotMenuBarKit",
             dependencies: ["LuluBotCore"],
             path: "Sources/LuluBotMenuBarKit"
@@ -148,7 +103,6 @@ let package = Package(
             name: "LuluBot",
             dependencies: [
                 "LuluBotCore",
-                "LuluBotIM",
                 "LuluBotKit",
                 "LuluBotClient",
                 "LuluBotDesign",
@@ -159,16 +113,6 @@ let package = Package(
             path: "Sources/LuluBot"
         ),
         .executableTarget(
-            name: "LuluBotCLI",
-            dependencies: ["LuluBotCore", "LuluBotKit"],
-            path: "Sources/LuluBotCLI"
-        ),
-        .executableTarget(
-            name: "LuluBotMCP",
-            dependencies: ["LuluBotCore", "LuluBotKit"],
-            path: "Sources/LuluBotMCP"
-        ),
-        .executableTarget(
             name: "LuluBotMenuBar",
             dependencies: ["LuluBotCore", "LuluBotMenuBarKit"],
             path: "Sources/LuluBotMenuBar"
@@ -177,11 +121,6 @@ let package = Package(
             name: "LuluBotCoreTests",
             dependencies: ["LuluBotCore", .product(name: "BasicCatalog", package: "a2ui")],
             path: "Tests/LuluBotCoreTests"
-        ),
-        .testTarget(
-            name: "LuluBotIMTests",
-            dependencies: ["LuluBotIM", "LuluBotCore"],
-            path: "Tests/LuluBotIMTests"
         ),
         .testTarget(
             name: "LuluBotClientTests",
@@ -195,11 +134,6 @@ let package = Package(
                 .product(name: "Litext", package: "Litext")
             ],
             path: "Tests/LuluBotClientTests"
-        ),
-        .testTarget(
-            name: "LuluBotServerTests",
-            dependencies: ["LuluBotServer", "LuluBotKit", "LuluBotCore"],
-            path: "Tests/LuluBotServerTests"
         )
     ]
 )

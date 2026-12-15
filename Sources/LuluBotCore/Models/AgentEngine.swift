@@ -368,7 +368,7 @@ public struct LuluBotHelpers: Sendable, Equatable {
         self.mcpHTTP = mcpHTTP
     }
 
-    /// 当前 lulubot-mcp 的构建标识（文件大小 + 修改时间）：App 升级后变化，用于识别仍在跑旧版本的会话
+    /// 当前单二进制 `lulubot` 的构建标识（文件大小 + 修改时间）：App 升级后变化，用于识别仍在跑旧版本的会话
     public var buildId: String? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: mcpPath),
               let size = attributes[.size] as? Int,
@@ -376,8 +376,8 @@ public struct LuluBotHelpers: Sendable, Equatable {
         return "\(size)-\(Int(modified.timeIntervalSince1970))"
     }
 
-    /// lulubot-mcp 在 .app 中的相对位置
-    static let mcpRelativePath = "Contents/MacOS/lulubot-mcp"
+    /// 单二进制 `lulubot` 在 .app 中的相对位置
+    static let mcpRelativePath = "Contents/Helpers/lulubot"
     /// ai-memory 在 .app 中的相对位置
     static let memoryRelativePath = "Contents/Helpers/ai-memory"
 
@@ -392,7 +392,7 @@ public struct LuluBotHelpers: Sendable, Equatable {
         }
         let dir = Bundle.main.executableURL?.deletingLastPathComponent() ?? bundleURL
         return LuluBotHelpers(
-            mcpPath: dir.appendingPathComponent("lulubot-mcp").path,
+            mcpPath: dir.appendingPathComponent("lulubot").path,
             memoryPath: ProcessRunner.findExecutable("ai-memory")
         )
     }
@@ -433,7 +433,7 @@ public struct LuluBotHelpers: Sendable, Equatable {
         var env = botId.map { ["LULUBOT_BOT_ID": $0] } ?? [:]
         // 自定义数据目录时一并传给 MCP，否则它会去默认目录找 Bot
         if let home = environment[BotStore.homeEnvName], !home.isEmpty { env[BotStore.homeEnvName] = home }
-        return ["lulubot": MCPServerSpec(command: mcpPath, args: ["serve"], env: env)]
+        return ["lulubot": MCPServerSpec(command: mcpPath, args: ["mcp", "serve"], env: env)]
     }
 }
 

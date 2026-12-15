@@ -1,6 +1,5 @@
 import Foundation
 import LuluBotCore
-import LuluBotIM
 
 // MARK: - ClientFrame 编解码
 

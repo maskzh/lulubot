@@ -335,7 +335,7 @@ public final class EngineClient {
             Task { await self.finishHandshake(generation: current) }
         case .reply(0, .failure(let message)):
             awaitingHello = false
-            NSLog("lulubot-server 拒绝连接：%@", message)
+            NSLog("lulubot server 拒绝连接：%@", message)
             if serverURL == nil {
                 // 被拒即停止
                 isStopped = true
@@ -458,10 +458,10 @@ public final class EngineClient {
         }
     }
 
-    /// 以独立会话拉起 server（App 崩溃或被强杀时 server 不随之退出），输出写入 server.log
+    /// 以独立会话拉起 `lulubot server`（App 崩溃或被强杀时 server 不随之退出），输出写入 server.log
     private func launchServer() {
         guard let serverURL, FileManager.default.isExecutableFile(atPath: serverURL.path) else {
-            NSLog("找不到 lulubot-server：%@", serverURL?.path ?? "nil")
+            NSLog("找不到 lulubot：%@", serverURL?.path ?? "nil")
             return
         }
         let logURL = EngineProtocol.logURL()
@@ -487,14 +487,18 @@ public final class EngineClient {
         }
         var pid: pid_t = 0
         let path = serverURL.path
-        let argv: [UnsafeMutablePointer<CChar>?] = [strdup(path), nil]
+        let argv: [UnsafeMutablePointer<CChar>?] = [
+            strdup(path),
+            strdup(EngineProtocol.serverSubcommand),
+            nil
+        ]
         defer { argv.forEach { free($0) } }
         // 继承当前环境
         let envp: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { envp.forEach { free($0) } }
         let status = posix_spawn(&pid, path, &actions, &attributes, argv, envp)
         if status != 0 {
-            NSLog("拉起 lulubot-server 失败：%d", status)
+            NSLog("拉起 lulubot server 失败：%d", status)
         }
     }
 }

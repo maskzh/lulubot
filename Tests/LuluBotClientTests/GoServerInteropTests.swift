@@ -25,7 +25,7 @@ struct GoServerInteropTests {
     }
 
     /// 查找本机 `mise` 或 `go` 可执行文件（优先 `mise` 以锁定 `server/mise.toml` 的 Go 版本）
-    private static func locateGoBuildCommand() -> (executable: String, prefixArgs: [String])? {
+    private nonisolated static func locateGoBuildCommand() -> (executable: String, prefixArgs: [String])? {
         let fm = FileManager.default
         let miseCandidates = [
             "/opt/homebrew/bin/mise",
@@ -47,24 +47,26 @@ struct GoServerInteropTests {
         return nil
     }
 
-    /// 编译临时 Go `lulubot` 二进制文件
-    private static func buildGoBinary(outputURL: URL, serverDir: URL) throws -> Bool {
-        guard let tool = locateGoBuildCommand() else { return false }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool.executable)
-        process.arguments = tool.prefixArgs + ["build", "-o", outputURL.path, "./cmd/lulubot"]
-        process.currentDirectoryURL = serverDir
-        let stderrPipe = Pipe()
-        process.standardOutput = Pipe()
-        process.standardError = stderrPipe
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let errText = String(decoding: stderrPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            Issue.record("编译 Go lulubot server 失败（exit=\(process.terminationStatus)）：\(errText)")
-            return false
-        }
-        return true
+    /// 在后台线程编译临时 Go `lulubot` 二进制文件，避免阻塞 `@MainActor` 影响并行 UI/WebView 测试
+    private nonisolated static func buildGoBinary(outputURL: URL, serverDir: URL) async throws -> Bool {
+        try await Task.detached(priority: .userInitiated) {
+            guard let tool = locateGoBuildCommand() else { return false }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: tool.executable)
+            process.arguments = tool.prefixArgs + ["build", "-o", outputURL.path, "./cmd/lulubot"]
+            process.currentDirectoryURL = serverDir
+            let stderrPipe = Pipe()
+            process.standardOutput = Pipe()
+            process.standardError = stderrPipe
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let errText = String(decoding: stderrPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                Issue.record("编译 Go lulubot server 失败（exit=\(process.terminationStatus)）：\(errText)")
+                return false
+            }
+            return true
+        }.value
     }
 
     /// 轮询等待条件满足
@@ -120,7 +122,7 @@ struct GoServerInteropTests {
         defer { try? FileManager.default.removeItem(at: homeURL) }
 
         let binaryURL = homeURL.appendingPathComponent("lulubot")
-        guard try Self.buildGoBinary(outputURL: binaryURL, serverDir: serverDir) else {
+        guard try await Self.buildGoBinary(outputURL: binaryURL, serverDir: serverDir) else {
             return
         }
 
@@ -250,12 +252,13 @@ struct GoServerInteropTests {
         )
         #expect(publishedArtifact.id == "demo-page")
 
-        // 2. 启动真实 Go `lulubot server --listen 127.0.0.1:0`
+        // 2. 启动真实 Go `lulubot server --listen 127.0.0.1:0 --secrets-store memory`（内存密钥隔离，绝不触碰真实钥匙串）
         let serverProcess = Process()
         serverProcess.executableURL = binaryURL
-        serverProcess.arguments = ["server", "--listen", "127.0.0.1:0"]
+        serverProcess.arguments = ["server", "--listen", "127.0.0.1:0", "--secrets-store", "memory"]
         var env = ProcessInfo.processInfo.environment
         env["LULUBOT_HOME"] = homeURL.path
+        env.removeValue(forKey: SecretName.deepseekAPIKey)
         serverProcess.environment = env
 
         let stdoutPipe = Pipe()
@@ -433,16 +436,72 @@ struct GoServerInteropTests {
         let nonArtifactHTTP = try #require(nonArtifactResp as? HTTPURLResponse)
         #expect(nonArtifactHTTP.statusCode == 426)
 
-        // 10. M2 占位方法返回 not_implemented 错误
-        let dummyAgent = ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex, isBuiltin: true)
-        do {
-            _ = try await wsClient.request(.createBot(agent: dummyAgent))
-            Issue.record("M1 阶段 createBot 应返回 not_implemented 错误")
-        } catch EngineClient.ClientError.failure(let message) {
-            #expect(message.contains("not implemented") || message.contains("createBot"))
+        // 10. secretStatus / setSecret 全链路（内存隔离存储，不触碰真实钥匙串）
+        let initialSecretReply = try await wsClient.request(.secretStatus(name: SecretName.deepseekAPIKey))
+        guard case .secretStatus(let initialSecret) = initialSecretReply else {
+            Issue.record("secretStatus 应返回 .secretStatus")
+            return
         }
+        #expect(initialSecret.isConfigured == false)
+        #expect(initialSecret.source == nil)
 
-        // 11. stopServer 优雅退出 Go Server 进程
+        let savedSecretReply = try await wsClient.request(.setSecret(name: SecretName.deepseekAPIKey, value: "sk-interop-test-only"))
+        guard case .secretStatus(let savedSecret) = savedSecretReply else {
+            Issue.record("setSecret 应返回 .secretStatus")
+            return
+        }
+        #expect(savedSecret.isConfigured == true)
+        #expect(savedSecret.source == .keychain)
+
+        let queriedSecretReply = try await wsClient.request(.secretStatus(name: SecretName.deepseekAPIKey))
+        guard case .secretStatus(let queriedSecret) = queriedSecretReply else {
+            Issue.record("写入后 secretStatus 应返回 .secretStatus")
+            return
+        }
+        #expect(queriedSecret.isConfigured == true)
+        #expect(queriedSecret.source == .keychain)
+
+        let clearedSecretReply = try await wsClient.request(.setSecret(name: SecretName.deepseekAPIKey, value: nil))
+        guard case .secretStatus(let clearedSecret) = clearedSecretReply else {
+            Issue.record("清除密钥后 setSecret 应返回 .secretStatus")
+            return
+        }
+        #expect(clearedSecret.isConfigured == false)
+        #expect(clearedSecret.source == nil)
+
+        // 11. tailnetStatus 在未启用独立节点时返回 disabled
+        let tailnetReply = try await wsClient.request(.tailnetStatus)
+        guard case .tailnetStatus(let tailnetState) = tailnetReply else {
+            Issue.record("tailnetStatus 应返回 .tailnetStatus")
+            return
+        }
+        #expect(tailnetState == .disabled)
+
+        // 12. 原始帧校验：hello 返回的 build 与 Swift EngineProtocol.buildId 完全一致，且未知方法返回 unknown_method
+        let rawConn = try await FrameConnection.connect(to: wsEndpoint)
+        defer { rawConn.close() }
+        var rawFrames: [Data] = []
+        rawConn.start(
+            onFrame: { rawFrames.append($0) },
+            onClose: {}
+        )
+        let expectedBuildId = EngineProtocol.buildId(of: binaryURL)
+        rawConn.send(ClientFrame(id: 0, request: .hello(protocolVersion: EngineProtocol.version, build: expectedBuildId, client: .tool)))
+        #expect(try await waitUntil { rawFrames.count >= 1 })
+        let helloObj = try #require(try JSONSerialization.jsonObject(with: rawFrames[0]) as? [String: Any])
+        let helloResult = try #require(helloObj["result"] as? [String: Any])
+        #expect(helloResult["build"] as? String == expectedBuildId)
+
+        let unknownRequest = Data(#"{"id":99,"method":"nonexistent_method"}"#.utf8)
+        rawConn.send(encoded: unknownRequest)
+        #expect(try await waitUntil { rawFrames.count >= 2 })
+        let unknownObj = try #require(try JSONSerialization.jsonObject(with: rawFrames[1]) as? [String: Any])
+        #expect(unknownObj["id"] as? Int == 99)
+        let unknownErr = try #require(unknownObj["error"] as? [String: Any])
+        #expect(unknownErr["code"] as? String == RPCError.unknownMethodCode)
+        rawConn.close()
+
+        // 13. stopServer 优雅退出 Go Server 进程
         try await unixClient.request(.stopServer)
         unixClient.stop()
         wsClient.stop()
@@ -451,5 +510,57 @@ struct GoServerInteropTests {
         let exited = try await waitUntil(timeout: .seconds(5)) { !serverProcess.isRunning }
         #expect(exited, "stopServer 后 Go server 进程应优雅退出")
         #expect(serverProcess.terminationStatus == 0)
+    }
+
+    @Test("单二进制 lulubot 路径解析：优先 Contents/Helpers/lulubot，开发态兼容 LULUBOT_SERVER_BIN 与同级目录")
+    func bundledServerURLResolution() throws {
+        let root = URL(fileURLWithPath: "/tmp/lb-bin-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func makeExecutable(at url: URL) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "#!/bin/sh\nexit 0\n".write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+
+        // 1. 正式 .app 包内优先解析 Contents/Helpers/lulubot
+        let appURL = root.appendingPathComponent("LuluBot.app", isDirectory: true)
+        let appExe = appURL.appendingPathComponent("Contents/MacOS/LuluBot")
+        let bundledHelper = appURL.appendingPathComponent("Contents/Helpers/lulubot")
+        try makeExecutable(at: appExe)
+        try makeExecutable(at: bundledHelper)
+
+        let envOverride = root.appendingPathComponent("override/lulubot")
+        try makeExecutable(at: envOverride)
+
+        let fromApp = EngineProtocol.bundledServerURL(
+            bundleURL: appURL,
+            executableURL: appExe,
+            environment: [EngineProtocol.serverBinaryEnvName: envOverride.path]
+        )
+        #expect(fromApp?.standardizedFileURL == bundledHelper.standardizedFileURL)
+
+        // 2. 开发态（无 Contents/Helpers/lulubot）优先使用 LULUBOT_SERVER_BIN
+        let devDir = root.appendingPathComponent("dev-build", isDirectory: true)
+        let devAppExe = devDir.appendingPathComponent("LuluBot")
+        let devSibling = devDir.appendingPathComponent("lulubot")
+        try makeExecutable(at: devAppExe)
+        try makeExecutable(at: devSibling)
+
+        let fromEnv = EngineProtocol.bundledServerURL(
+            bundleURL: devDir,
+            executableURL: devAppExe,
+            environment: [EngineProtocol.serverBinaryEnvName: envOverride.path]
+        )
+        #expect(fromEnv?.standardizedFileURL == envOverride.standardizedFileURL)
+
+        // 3. 开发态未设环境变量时回退同级构建目录中的 lulubot
+        let fromSibling = EngineProtocol.bundledServerURL(
+            bundleURL: devDir,
+            executableURL: devAppExe,
+            environment: [:]
+        )
+        #expect(fromSibling?.standardizedFileURL == devSibling.standardizedFileURL)
     }
 }
