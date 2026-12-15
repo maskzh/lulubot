@@ -1,5 +1,35 @@
 import Foundation
 
+/// 子进程与运行时执行错误
+public enum RuntimeExecutionError: Error, LocalizedError {
+    case binaryNotFound(String)
+    case commandFailed(String, Int32, String)
+    case timedOut(String, TimeInterval)
+    case sessionBlocked(String)
+    case initialDeliveryUnconfirmed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .binaryNotFound(let name):
+            return L("未找到 `\(name)`，请安装或加入 PATH", "`\(name)` not found; install it or add to PATH")
+        case .commandFailed(let cmd, _, let stderr):
+            // 只给出子命令与 herdr 的可读信息，完整命令（含投递内容）不展示给用户
+            let error = (try? JSONSerialization.jsonObject(with: Data(stderr.utf8)) as? [String: Any])?["error"] as? [String: Any]
+            if error?["kind"] as? String == "finished" { return "Agent 已退出，请重试" }
+            // 可执行文件路径可能含空格（Herdr Core.app），按程序名定位子命令
+            let subcommand = cmd.range(of: "herdr-core ").flatMap { cmd[$0.upperBound...].split(separator: " ").first }.map { " \($0)" } ?? ""
+            let message = (error?["message"] as? String) ?? stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "herdr\(subcommand) 失败：\(message)"
+        case .timedOut(let cmd, let seconds):
+            return "命令 `\(cmd)` 超过 \(Int(seconds)) 秒未完成，已终止"
+        case .sessionBlocked(let botName):
+            return "Bot「\(botName)」正在等待你处理，请在对话中回应或打开终端"
+        case .initialDeliveryUnconfirmed(let name):
+            return "无法确认子代理「\(name)」已收到初始任务，请用 subagent_read 检查该终端"
+        }
+    }
+}
+
 /// 统一子进程执行与 CLI 可执行文件探测工具（消除各模块重复的 PATH 拼接与管道读取逻辑）
 public enum ProcessRunner {
     /// macOS GUI 应用默认 PATH 极短，统一补充常见开发者工具路径

@@ -27,81 +27,6 @@ struct LuluBotCoreTests {
         #expect(MarkdownDocument.plainPreview("  ") == "")
     }
 
-    @Test("数据目录分类：状态 JSON 进 state/，记忆进 memory/，socket/锁/令牌进 run/，日志进 logs/，根目录不散落文件")
-    func dataDirectoryLayout() throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let store = BotStore(rootURL: root)
-        try store.bootstrap()
-        try store.upsertBot(Bot(name: "Demo", agentId: "claude-code", workspacePath: root.appendingPathComponent("bots/demo").path))
-        _ = try MCPHTTPAccess.loadOrCreateToken(in: store.runDirURL)
-
-        #expect(store.botsFileURL.deletingLastPathComponent() == store.stateDirURL)
-        #expect(store.tasksFileURL.deletingLastPathComponent() == store.stateDirURL)
-        #expect(store.memoryDatabaseURL.path == root.appendingPathComponent("memory/memory.db").path)
-        #expect(store.memoryHomeURL.path == root.appendingPathComponent("memory/home").path)
-        let looseFiles = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])
-            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
-        #expect(looseFiles.isEmpty, "根目录不应有散落文件：\(looseFiles.map(\.lastPathComponent))")
-        #expect(FileManager.default.fileExists(atPath: store.runDirURL.appendingPathComponent("store.lock").path))
-        #expect(FileManager.default.fileExists(atPath: store.runDirURL.appendingPathComponent("mcp-token").path))
-    }
-
-    @Test("头像图片随 Bot 清理：换头像删掉旧图，删除 Bot 删掉它的头像，目录外的文件不动")
-    func avatarFilesCleanedUp() throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = BotStore(rootURL: root)
-        try FileManager.default.createDirectory(at: store.avatarsDirURL, withIntermediateDirectories: true)
-        let first = store.avatarsDirURL.appendingPathComponent("a-1.png")
-        let second = store.avatarsDirURL.appendingPathComponent("a-2.png")
-        let outside = root.appendingPathComponent("outside.png")
-        for url in [first, second, outside] { try Data([1]).write(to: url) }
-
-        var bot = Bot(name: "Demo", agentId: "claude-code", workspacePath: root.appendingPathComponent("bots/demo").path)
-        bot.avatar = first.path
-        try store.upsertBot(bot)
-        bot.avatar = second.path
-        try store.upsertBot(bot)
-        #expect(!FileManager.default.fileExists(atPath: first.path))
-
-        bot.avatar = outside.path
-        try store.upsertBot(bot)
-        #expect(!FileManager.default.fileExists(atPath: second.path))
-        try store.deleteBot(id: bot.id)
-        #expect(FileManager.default.fileExists(atPath: outside.path))
-
-        bot.avatar = first.path
-        try Data([1]).write(to: first)
-        try store.upsertBot(bot)
-        try store.deleteBot(id: bot.id)
-        #expect(!FileManager.default.fileExists(atPath: first.path))
-    }
-
-    @Test("BotStore 初始化不再生成内置收件箱技能")
-    func bootstrapAndSkillDiscovery() throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let store = BotStore(rootURL: root)
-        try store.bootstrap()
-
-        #expect(store.loadSharedMCPs().isEmpty)
-        #expect(!store.listSharedSkills().contains(BotStore.retiredInboxSkillName))
-
-        let bot = Bot(name: "Demo", agentId: ExternalAgent.agy.id, workspacePath: root.appendingPathComponent("bots/demo").path)
-        try WorkspaceProvisioner.prepareWorkspace(
-            for: bot,
-            agent: ExternalAgent(id: "plain", name: "Plain", command: ["true"], integration: .codex),
-            helpers: LuluBotHelpers(mcpPath: "/x/lulubot-mcp", memoryPath: nil),
-            sharedMCPs: store.loadSharedMCPs(),
-            sharedSkillsDir: store.sharedSkillsDirURL
-        )
-        let discovered = store.discoverAvailableSkills(for: bot)
-        #expect(!discovered.contains(BotStore.retiredInboxSkillName))
-    }
-
     @Test("@ 技能：Claude Code Bot 的用户技能取自 ~/.claude/skills，其余 Agent 取自 ~/.agents/skills")
     func userSkillsDirectories() {
         #expect(BotStore.userSkillsDir(for: .claudeCode).path.hasSuffix("/.claude/skills"))
@@ -143,57 +68,6 @@ struct LuluBotCoreTests {
         #expect(!env.isEmpty)
         env.clearScreenshot()
         #expect(env.isEmpty)
-    }
-
-    @Test("writeTask 拷贝截图与临时附件到 inbox，附件记在任务上，不写 context.json / prompt.md")
-    func attachmentsPersistence() throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let store = BotStore(rootURL: root)
-        try store.bootstrap()
-
-        let workspace = root.appendingPathComponent("bots/demo", isDirectory: true)
-        let bot = Bot(name: "Demo", agentId: ExternalAgent.agy.id, workspacePath: workspace.path)
-
-        let fakeShot = root.appendingPathComponent("temp-shot.png")
-        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: fakeShot)
-
-        let fakePasted = root.appendingPathComponent("pasted.png")
-        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: fakePasted)
-
-        let attachments = MessageAttachments(
-            appName: "Finder",
-            selectedText: "测试选中",
-            screenshotPath: fakeShot.path,
-            items: [
-                AttachmentItem(
-                    kind: .image,
-                    displayName: "剪贴板图片",
-                    pathOrURL: fakePasted.path,
-                    isTemporary: true
-                )
-            ]
-        )
-
-        let task = try store.writeTask(for: bot, prompt: "[使用技能 x] 帮我总结", displayPrompt: "帮我总结", attachments: attachments)
-        #expect(task.userFacingPrompt == "帮我总结")
-        // 附件随任务记录持久化，路径改为 inbox 下的副本
-        let reloaded = try #require(store.loadTasks().first { $0.id == task.id }?.attachments)
-        let inboxDir = workspace.appendingPathComponent("inbox/\(task.id)").path
-        #expect(reloaded.selectedText == "测试选中")
-        #expect(reloaded.screenshotPath == "\(inboxDir)/screenshot.png")
-        #expect(reloaded.items.map(\.pathOrURL) == ["\(inboxDir)/attachments/pasted.png"])
-        let fm = FileManager.default
-        #expect(fm.fileExists(atPath: "\(inboxDir)/screenshot.png"))
-        #expect(fm.fileExists(atPath: "\(inboxDir)/attachments/pasted.png"))
-        #expect(!fm.fileExists(atPath: "\(inboxDir)/context.json"))
-        #expect(!fm.fileExists(atPath: "\(inboxDir)/prompt.md"))
-
-        // 没有附件的消息不建 inbox 目录，任务上也不记附件
-        let plain = try store.writeTask(for: bot, prompt: "你好")
-        #expect(plain.attachments == nil)
-        #expect(!fm.fileExists(atPath: workspace.appendingPathComponent("inbox/\(plain.id)").path))
     }
 
     @Test("EffectiveFeatures 门控与缺失权限汇总（缺失字段取默认值）")
@@ -324,25 +198,13 @@ struct LuluBotCoreTests {
         #expect(disabledRefs.contains("memory"))
     }
 
-    @Test("MessageSegment 与 InlineToken 持久化并自动重映射临时附件路径")
-    func inlineTokenPersistenceAndPathRemapping() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lulubot-segments-test-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let store = BotStore(rootURL: dir)
-        try store.bootstrap()
-        let bot = Bot(name: "Tester", agentId: "claude-code", workspacePath: dir.appendingPathComponent("bot").path)
-        try store.upsertBot(bot)
-
-        let tempShot = dir.appendingPathComponent("temp-shot.png")
-        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: tempShot)
-
+    @Test("MessageSegment 与 InlineToken 纯文本拼接与编解码")
+    func inlineTokenPlainTextAndCodable() throws {
         let shotToken = InlineToken(
             kind: .screenshot,
             title: "框选截图",
             symbol: "crop",
-            openPathOrURL: tempShot.path,
+            openPathOrURL: "/tmp/shot.png",
             attachmentKey: "screenshot"
         )
         let toolToken = InlineToken(
@@ -359,22 +221,10 @@ struct LuluBotCoreTests {
             .text(" 记录")
         ]
         #expect(segments.plainText == "帮我看看 @框选截图 并用 @memory 记录")
-
-        let task = try store.writeTask(
-            for: bot,
-            prompt: "[使用工具 memory] \(segments.plainText)",
-            displayPrompt: segments.plainText,
-            segments: segments,
-            attachments: MessageAttachments(screenshotPath: tempShot.path)
-        )
-
-        let reloaded = store.loadTasks().first { $0.id == task.id }
-        let savedTokens = reloaded?.segments?.inlineTokens ?? []
-        #expect(savedTokens.count == 2)
-        // 临时截图路径应已重映射为 inbox 目录下的持久化文件
-        #expect(savedTokens.first?.openPathOrURL?.hasSuffix("/screenshot.png") == true)
-        #expect(savedTokens.first?.openPathOrURL != tempShot.path)
-        #expect(savedTokens.last?.referenceName == "memory")
+        let encoded = try JSONEncoder().encode(segments)
+        let decoded = try JSONDecoder().decode([MessageSegment].self, from: encoded)
+        #expect(decoded.inlineTokens.count == 2)
+        #expect(decoded.inlineTokens.last?.referenceName == "memory")
     }
 
     @Test("ProcessRunner 在大输出下不死锁且超时后自动终止")
@@ -677,30 +527,6 @@ struct LuluBotCoreTests {
         let legacyJSON = #"{"id":"tok-old","kind":"quote","title":"旧引用","symbol":"text.quote","attachmentKey":"quote-old"}"#.data(using: .utf8)!
         let legacyToken = try JSONDecoder().decode(InlineToken.self, from: legacyJSON)
         #expect(legacyToken.sourceTaskId == nil)
-    }
-
-    @Test("引用随任务记录持久化")
-    func quotedMessagesPersistOnTask() throws {
-        let q1 = QuotedMessage(id: "quote-a", taskId: "task-1", text: "第一条回复全文")
-        let q2 = QuotedMessage(id: "quote-b", taskId: "task-2", text: "第二条回复全文")
-        let env = MessageAttachments(quotedMessages: [q1, q2])
-        #expect(!env.isEmpty)
-
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = BotStore(rootURL: root)
-        try store.bootstrap()
-        let bot = Bot(name: "Demo", agentId: ExternalAgent.agy.id, workspacePath: root.appendingPathComponent("bots/demo").path)
-        let task = try store.writeTask(
-            for: bot,
-            prompt: "@第一条回复全文 展开讲讲",
-            displayPrompt: "@第一条回复全文 展开讲讲",
-            segments: [.token(InlineToken.fromQuote(q1)), .text(" 展开讲讲")],
-            attachments: env
-        )
-        #expect(store.loadTasks().first { $0.id == task.id }?.attachments?.quotedMessages == [q1, q2])
-        // 只有引用、没有文件时不建 inbox 目录
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("bots/demo/inbox/\(task.id)").path))
     }
 
     @Test("删除草稿中的引用胶囊时同步清理 MessageAttachments.quotedMessages")

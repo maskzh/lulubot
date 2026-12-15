@@ -50,6 +50,22 @@ const (
 // 返回 nil 或空字节表示目标 Bot 不存在（非 SSE 路径返回 404）。
 type HTTPRequestHandler func(ctx context.Context, botID, sessionKey string, body []byte) []byte
 
+// MCPHTTPAccess 描述本机共享 Streamable HTTP MCP 入口。
+type MCPHTTPAccess struct {
+	Port  int
+	Token string
+}
+
+// URL 返回指定 Bot 的本机 MCP HTTP 地址。
+func (a MCPHTTPAccess) URL(botID string) string {
+	return fmt.Sprintf("http://%s:%d%s%s", HTTPLoopbackHost, a.Port, HTTPPathPrefix, botID)
+}
+
+// Authorization 返回 HTTP Authorization 请求头值。
+func (a MCPHTTPAccess) Authorization() string {
+	return "Bearer " + a.Token
+}
+
 // LoadOrCreateToken 读取 runDir/mcp-token 中的访问令牌；不存在或为空时生成并按 0600 原子持久化。
 func LoadOrCreateToken(runDir string) (string, error) {
 	tokenPath := filepath.Join(runDir, TokenFileName)

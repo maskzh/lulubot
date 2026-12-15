@@ -32,16 +32,4 @@ struct IMReplyCardTests {
         #expect(BotSurface.imReplyCard(for: task(surfaceIds: ["d"]), in: surfaces) == nil)
         #expect(BotSurface.imReplyCard(for: task(surfaceIds: ["a"], chat: nil), in: surfaces) == nil)
     }
-
-    @Test("并入结论不刷新卡片更新时间，客户端不会误显示「已更新」")
-    func mergingReplyKeepsUpdatedAt() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("imreply-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = BotStore(rootURL: root)
-        let created = Date(timeIntervalSince1970: 1_000)
-        try store.upsertSurface(BotSurface(id: "a", botId: "b", components: [], createdAt: created, updatedAt: created))
-        let merged = try #require(try store.updateSurface(id: "a", touch: false) { $0.imReplyText = "结论" })
-        #expect(merged.imReplyText == "结论")
-        #expect(store.surface(id: "a")?.updatedAt == created)
-    }
 }

@@ -2,7 +2,6 @@ package adapter
 
 import (
 	"crypto/md5"
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -21,16 +21,6 @@ import (
 
 // 工作区准备与 Agent 接入常量。
 const (
-	// DefaultMCPHTTPPort 本机共享 Streamable HTTP MCP 服务的默认端口。
-	DefaultMCPHTTPPort = 7789
-	// MCPHTTPPathPrefix 本机 HTTP MCP 请求路径前缀（后接 Bot ID）。
-	MCPHTTPPathPrefix = "/mcp/"
-	// MCPSessionHeaderName HTTP MCP 请求头中携带会话终端名的字段名。
-	MCPSessionHeaderName = "X-LuluBot-Session"
-	// mcpTokenFileName 运行时目录下持久化本机 MCP 访问令牌的文件名。
-	mcpTokenFileName = "mcp-token"
-	// mcpTokenByteCount 本机 MCP 访问令牌随机字节数。
-	mcpTokenByteCount = 32
 	// RenderCardTimeoutSeconds blocking 交互卡片的 MCP 工具超时秒数（30 分钟）。
 	RenderCardTimeoutSeconds = 30 * 60
 	// claudeInstructionFilesMode Claude Code 无 CLAUDE.md 时自动加载 AGENTS.md 的配置值。
@@ -58,41 +48,6 @@ var (
 	claudeSharedDirectoryTools = []string{"Read", "Edit", "Write"}
 )
 
-// MCPHTTPAccess 描述本机共享 Streamable HTTP MCP 入口。
-type MCPHTTPAccess struct {
-	Port  int
-	Token string
-}
-
-// URL 返回指定 Bot 的本机 MCP HTTP 地址。
-func (a MCPHTTPAccess) URL(botID string) string {
-	return fmt.Sprintf("http://127.0.0.1:%d%s%s", a.Port, MCPHTTPPathPrefix, botID)
-}
-
-// Authorization 返回 HTTP Authorization 请求头值。
-func (a MCPHTTPAccess) Authorization() string {
-	return "Bearer " + a.Token
-}
-
-// LoadOrCreateMCPToken 读取或生成 run/mcp-token（跨重启保持不变，仅当前用户可读）。
-func LoadOrCreateMCPToken(runDir string) (string, error) {
-	tokenPath := filepath.Join(runDir, mcpTokenFileName)
-	if data, err := os.ReadFile(tokenPath); err == nil {
-		if existing := strings.TrimSpace(string(data)); existing != "" {
-			return existing, nil
-		}
-	}
-	buf := make([]byte, mcpTokenByteCount)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	token := hex.EncodeToString(buf)
-	if err := writeFileAtomic(tokenPath, []byte(token), 0o600); err != nil {
-		return "", err
-	}
-	return token, nil
-}
-
 // Helpers 描述服务端托管的辅助程序路径与本机 MCP 接入信息。
 type Helpers struct {
 	// LulubotPath 单二进制 lulubot 路径（提供 mcp / hook / statusline 子命令）。
@@ -100,7 +55,7 @@ type Helpers struct {
 	// MemoryPath 内置 ai-memory 路径（为空时跳过记忆召回钩子）。
 	MemoryPath string
 	// MCPHTTP 本机共享 HTTP MCP 入口（为空时退回 stdio 进程模式）。
-	MCPHTTP *MCPHTTPAccess
+	MCPHTTP *mcp.MCPHTTPAccess
 }
 
 // BuildID 返回当前 lulubot 可执行文件的构建标识（大小 + 修改时间戳）。
@@ -182,7 +137,7 @@ func (h Helpers) MCPServers(botID, sessionKey, homeDir string) map[string]MCPSer
 			"Authorization": h.MCPHTTP.Authorization(),
 		}
 		if sessionKey != "" {
-			headers[MCPSessionHeaderName] = sessionKey
+			headers[mcp.SessionHeaderName] = sessionKey
 		}
 		servers[ManagedMCPServerName] = MCPServerSpec{
 			URL:     h.MCPHTTP.URL(botID),

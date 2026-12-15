@@ -251,49 +251,4 @@ struct BotUsageTests {
         #expect(BotUsage.formatQuota(usedPercent: 50, resetsAt: now, now: now, isChinese: true) == "50%")
         #expect(BotUsage.formatQuota(usedPercent: 50, resetsAt: now.addingTimeInterval(-60), now: now, isChinese: false) == "50%")
     }
-
-    @Test("ProgressHookInstaller.mergeClaudeStatusLine：首次写入、更新托管路径、保留用户自定义")
-    func mergeClaudeStatusLineRules() throws {
-        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: workspace) }
-
-        let command = try ProgressHookInstaller.writeStatusLineScript(
-            in: workspace,
-            botId: "bot-1",
-            mcpBinary: "/opt/lulubot-mcp",
-            homePath: "/tmp/lulu-home"
-        )
-        let scriptURL = workspace.appendingPathComponent(ProgressHookInstaller.statusLineRelativePath)
-        let script = try String(contentsOf: scriptURL, encoding: .utf8)
-        #expect(script.contains("statusline --bot-id 'bot-1' --home '/tmp/lulu-home'"))
-
-        // 1. 首次写入
-        var fresh: [String: Any] = [:]
-        ProgressHookInstaller.mergeClaudeStatusLine(into: &fresh, command: command)
-        let first = try #require(fresh["statusLine"] as? [String: Any])
-        #expect(first["type"] as? String == "command")
-        #expect(first["command"] as? String == command)
-
-        // 2. 已有托管脚本时更新路径
-        var managed: [String: Any] = [
-            "statusLine": [
-                "type": "command",
-                "command": "'/old/path/.lulubot/statusline.sh'"
-            ]
-        ]
-        ProgressHookInstaller.mergeClaudeStatusLine(into: &managed, command: command)
-        let updated = try #require(managed["statusLine"] as? [String: Any])
-        #expect(updated["command"] as? String == command)
-
-        // 3. 用户已配置自定义 statusLine 时原样保留
-        var custom: [String: Any] = [
-            "statusLine": [
-                "type": "command",
-                "command": "/usr/local/bin/my-statusline"
-            ]
-        ]
-        ProgressHookInstaller.mergeClaudeStatusLine(into: &custom, command: command)
-        let preserved = try #require(custom["statusLine"] as? [String: Any])
-        #expect(preserved["command"] as? String == "/usr/local/bin/my-statusline")
-    }
 }

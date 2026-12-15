@@ -480,7 +480,7 @@ func (e *Engine) SetArtifactBaseURL(baseURL string) {
 }
 
 // SetMCPHTTPAccess 注入外部托管（如 transport.Server）的本机 HTTP MCP 接入信息。
-func (e *Engine) SetMCPHTTPAccess(access *adapter.MCPHTTPAccess) {
+func (e *Engine) SetMCPHTTPAccess(access *mcp.MCPHTTPAccess) {
 	e.metaMu.Lock()
 	if access != nil {
 		cp := *access
@@ -492,7 +492,7 @@ func (e *Engine) SetMCPHTTPAccess(access *adapter.MCPHTTPAccess) {
 }
 
 // MCPHTTPAccess 返回当前生效的本机 HTTP MCP 接入信息（未启用时为 nil）。
-func (e *Engine) MCPHTTPAccess() *adapter.MCPHTTPAccess {
+func (e *Engine) MCPHTTPAccess() *mcp.MCPHTTPAccess {
 	e.metaMu.RLock()
 	defer e.metaMu.RUnlock()
 	if e.helpers.MCPHTTP == nil {
@@ -522,7 +522,7 @@ func (e *Engine) startManagedMCPHTTP(port int) error {
 	}
 	e.metaMu.Lock()
 	e.mcpHTTPServer = hs
-	e.helpers.MCPHTTP = &adapter.MCPHTTPAccess{Port: hs.Port(), Token: hs.Token()}
+	e.helpers.MCPHTTP = &mcp.MCPHTTPAccess{Port: hs.Port(), Token: hs.Token()}
 	e.metaMu.Unlock()
 	return nil
 }

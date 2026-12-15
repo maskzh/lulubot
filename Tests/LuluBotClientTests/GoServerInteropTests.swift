@@ -126,14 +126,22 @@ struct GoServerInteropTests {
             return
         }
 
-        // 1. 使用 Swift BotStore + ArtifactStore 写入全套持久化状态
+        // 1. 直接写入全套 Go Server 兼容的持久化状态夹具（state/*.json + history.jsonl + artifacts/）
         let store = BotStore(rootURL: homeURL)
-        try store.bootstrap()
-
+        let stateDir = store.stateDirURL
+        let runDir = store.runDirURL
         let alphaWorkspace = homeURL.appendingPathComponent("bots/bot-alpha", isDirectory: true)
         let betaWorkspace = homeURL.appendingPathComponent("bots/bot-beta", isDirectory: true)
-        try FileManager.default.createDirectory(at: alphaWorkspace, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: betaWorkspace, withIntermediateDirectories: true)
+        for dir in [stateDir, runDir, store.logsDirURL, alphaWorkspace, betaWorkspace] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let fixtureEncoder = JSONEncoder()
+        fixtureEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        fixtureEncoder.dateEncodingStrategy = .iso8601
+        func writeFixture<T: Encodable>(_ value: T, to fileName: String) throws {
+            let data = try fixtureEncoder.encode(value)
+            try data.write(to: stateDir.appendingPathComponent(fileName), options: .atomic)
+        }
 
         let createdAt = Date(timeIntervalSince1970: 1_797_320_000)
         let botAlpha = Bot(
@@ -156,7 +164,8 @@ struct GoServerInteropTests {
             summary: "研发助手",
             isLead: false
         )
-        try store.saveBots([botAlpha, botBeta])
+        // 按预期侧栏顺序写入 bots.json（botBeta 在前、botAlpha 在后）与 rail-order.json
+        try writeFixture([botBeta, botAlpha], to: "bots.json")
 
         let group = BotGroup(
             id: "grp-1",
@@ -164,22 +173,24 @@ struct GoServerInteropTests {
             memberIds: [botAlpha.id, botBeta.id],
             createdAt: createdAt.addingTimeInterval(20)
         )
-        try store.upsertGroup(group)
-        try store.arrangeConversations(order: [botBeta.id, group.id, botAlpha.id])
+        try writeFixture([group], to: "groups.json")
+        try writeFixture([botBeta.id, group.id, botAlpha.id], to: "rail-order.json")
 
         // 写入 1 条当前任务（已回复完成，供 markUnread 回退游标验证）
-        let currentTask = try store.writeTask(
-            for: botAlpha,
-            prompt: "检查协议互通",
-            displayPrompt: "检查协议互通"
-        )
         let replyTime = Date(timeIntervalSince1970: 1_797_321_000)
-        _ = try store.setReply(toTask: currentTask.id, text: "Protocol v9 互通正常")
-        _ = try store.updateTask(id: currentTask.id) { task in
-            task.status = .completed
-            task.completedAt = replyTime
-            task.reply = TaskReply(text: "Protocol v9 互通正常", createdAt: replyTime)
-        }
+        let currentTask = DispatchTask(
+            id: "task-interop-01",
+            botId: botAlpha.id,
+            botName: botAlpha.name,
+            prompt: "检查协议互通",
+            displayPrompt: "检查协议互通",
+            groupId: nil,
+            createdAt: createdAt.addingTimeInterval(30),
+            completedAt: replyTime,
+            status: .completed,
+            reply: TaskReply(text: "Protocol v9 互通正常", createdAt: replyTime)
+        )
+        try writeFixture([currentTask], to: "tasks.json")
 
         // 在 Alpha 工作区写入 3 条历史归档任务（history.jsonl），验证 taskHistory 分页
         let historyEncoder = JSONEncoder()
@@ -216,7 +227,7 @@ struct GoServerInteropTests {
             createdAt: createdAt,
             updatedAt: createdAt
         )
-        try store.upsertSurface(surface)
+        try writeFixture([surface], to: "surfaces.json")
 
         // 写入 1 个定时任务
         let schedule = BotSchedule(
@@ -229,27 +240,37 @@ struct GoServerInteropTests {
             enabled: true,
             createdAt: createdAt
         )
-        try store.upsertSchedule(schedule)
+        try writeFixture([schedule], to: "schedules.json")
 
         // 写入特性设置与已读游标
         var settings = FeatureSettings()
         settings.language = .english
         settings.chatFontSize = .large
         settings.enableRemoteAccess = false
-        try store.saveFeatureSettings(settings)
+        try writeFixture(settings, to: "features.json")
 
         let initialCursorDate = replyTime.addingTimeInterval(5)
-        try store.saveReadCursors([botAlpha.id: initialCursorDate])
+        try writeFixture([botAlpha.id: initialCursorDate.timeIntervalSince1970], to: "read-cursors.json")
 
-        // 发布 1 个网页 Artifact
-        let artifactStore = ArtifactStore(rootURL: homeURL)
-        let publishedArtifact = try artifactStore.publish(
+        // 写入 1 个网页 Artifact（meta.json + v1/index.html）
+        let artifactDir = homeURL.appendingPathComponent("artifacts/demo-page", isDirectory: true)
+        let artifactV1Dir = artifactDir.appendingPathComponent("v1", isDirectory: true)
+        try FileManager.default.createDirectory(at: artifactV1Dir, withIntermediateDirectories: true)
+        let artifactHTML = "<!doctype html><html><body><h1>Hello Go Artifact</h1></body></html>"
+        try artifactHTML.write(to: artifactV1Dir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let publishedArtifact = ArtifactMeta(
             id: "demo-page",
             title: "Demo Artifact",
             botId: botAlpha.id,
             botName: botAlpha.name,
-            html: "<!doctype html><html><body><h1>Hello Go Artifact</h1></body></html>"
+            currentVersion: 1,
+            versions: [
+                ArtifactVersion(version: 1, createdAt: createdAt, fileCount: 1, totalBytes: artifactHTML.utf8.count)
+            ],
+            createdAt: createdAt,
+            updatedAt: createdAt
         )
+        try fixtureEncoder.encode(publishedArtifact).write(to: artifactDir.appendingPathComponent("meta.json"), options: .atomic)
         #expect(publishedArtifact.id == "demo-page")
 
         // 2. 启动真实 Go `lulubot server --listen 127.0.0.1:0 --secrets-store memory`（内存密钥隔离，绝不触碰真实钥匙串）

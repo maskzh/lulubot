@@ -113,7 +113,7 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
     public static func parse(_ url: URL) -> ArtifactReference? {
         let lowerScheme = url.scheme?.lowercased()
         if lowerScheme == Self.scheme {
-            guard let host = url.host, ArtifactStore.isValidId(host) else { return nil }
+            guard let host = url.host, Self.isValidId(host) else { return nil }
             let components = url.path
                 .split(separator: "/", omittingEmptySubsequences: true)
                 .map(String.init)
@@ -126,7 +126,7 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
             let components = rest
                 .split(separator: "/", omittingEmptySubsequences: true)
                 .map(String.init)
-            guard let id = components.first, ArtifactStore.isValidId(id) else { return nil }
+            guard let id = components.first, Self.isValidId(id) else { return nil }
             return parseTail(id: id, tail: Array(components.dropFirst()))
         }
         return nil
@@ -147,8 +147,34 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
             return ArtifactReference(id: id, version: version, assetPath: nil)
         }
         let asset = remaining.joined(separator: "/")
-        guard ArtifactStore.isSafeRelativePath(asset) else { return nil }
+        guard Self.isSafeRelativePath(asset) else { return nil }
         return ArtifactReference(id: id, version: version, assetPath: asset)
+    }
+
+    /// Artifact ID 最大长度
+    public static let maxIdLength = 64
+
+    /// 校验 Artifact ID：只允许小写字母、数字与连字符，必须以字母或数字开头
+    public static func isValidId(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= maxIdLength else { return false }
+        guard let first = id.first, first.isASCII, (first.isLetter && first.isLowercase) || first.isNumber else {
+            return false
+        }
+        return id.allSatisfy { ch in
+            ch.isASCII && ((ch.isLetter && ch.isLowercase) || ch.isNumber || ch == "-")
+        }
+    }
+
+    /// 校验相对资源路径：禁止绝对路径、空段、`.` / `..` 穿越与反斜杠
+    public static func isSafeRelativePath(_ path: String) -> Bool {
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0") else {
+            return false
+        }
+        let segments = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.isEmpty else { return false }
+        return segments.allSatisfy { segment in
+            !segment.isEmpty && segment != "." && segment != ".."
+        }
     }
 
     /// 从回复 Markdown 中提取所有 `artifact://` 链接（优先保留 `[标题](artifact://...)` 标题，去重保序）

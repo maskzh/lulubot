@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
@@ -132,7 +133,7 @@ func TestPrepareWorkspaceFourAgents(t *testing.T) {
 	helpers := Helpers{
 		LulubotPath: filepath.Join(tmp, "lulubot"),
 		MemoryPath:  filepath.Join(tmp, "ai-memory"),
-		MCPHTTP:     &MCPHTTPAccess{Port: DefaultMCPHTTPPort, Token: "tok-123"},
+		MCPHTTP:     &mcp.MCPHTTPAccess{Port: mcp.DefaultHTTPPort, Token: "tok-123"},
 	}
 	sharedMCPs := []protocol.SharedMCPServer{
 		{Name: "custom-mcp", Command: "/usr/bin/mcp", Args: []string{"--x"}, Env: map[string]string{"K": "V"}},
@@ -306,7 +307,7 @@ func TestLaunchAndSubagentCommands(t *testing.T) {
 	tmp := t.TempDir()
 	helpers := Helpers{
 		LulubotPath: "/usr/local/bin/lulubot",
-		MCPHTTP:     &MCPHTTPAccess{Port: 7789, Token: "secret"},
+		MCPHTTP:     &mcp.MCPHTTPAccess{Port: 7789, Token: "secret"},
 	}
 	builtins := protocol.BuiltinAgents()
 	claude := builtins[0]
