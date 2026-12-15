@@ -1,0 +1,261 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+// 回合结算定时常量。
+const (
+	// turnSettleTimerPadding 空闲确认复查定时器额外增加的微小裕量。
+	turnSettleTimerPadding = 100 * time.Millisecond
+)
+
+// --- 任务结束判定与回合结算 ---
+
+func canCompleteImmediatelyOnReply(task protocol.DispatchTask) bool {
+	return task.Reply != nil && (task.GroupID != nil || task.FromBotID != nil || len(task.FollowUps) == 0)
+}
+
+func (e *Engine) completeRepliedTasksLocked() {
+	var toComplete []protocol.DispatchTask
+	for _, tk := range e.tasks {
+		if tk.Status == protocol.TaskStatusRunning && canCompleteImmediatelyOnReply(tk) {
+			toComplete = append(toComplete, tk)
+		}
+	}
+	for _, tk := range toComplete {
+		e.completeTaskLocked(tk)
+	}
+}
+
+func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status protocol.BotRuntimeStatus) {
+	now := e.clock()
+	var running []protocol.DispatchTask
+	for _, tk := range e.tasks {
+		if tk.BotID == botID && equalStrPtr(tk.GroupID, groupID) && tk.Status == protocol.TaskStatusRunning {
+			running = append(running, tk)
+		}
+	}
+	for _, tk := range running {
+		if canCompleteImmediatelyOnReply(tk) {
+			e.completeTaskLocked(tk)
+			continue
+		}
+		progress := evaluateTurnProgress(tk, status, now, e.turnSettleDuration)
+		switch progress.Kind {
+		case turnProgressInProgress:
+			if timer, ok := e.turnSettleChecks[tk.ID]; ok {
+				timer.Stop()
+				delete(e.turnSettleChecks, tk.ID)
+			}
+		case turnProgressSettling:
+			if _, exists := e.turnSettleChecks[tk.ID]; exists {
+				continue
+			}
+			bot, ok := e.findBotLocked(botID)
+			if !ok {
+				continue
+			}
+			termName := e.sessionForTask(bot, groupID).HerdrSessionName
+			taskID := tk.ID
+			delay := progress.Remaining + turnSettleTimerPadding
+			e.turnSettleChecks[taskID] = time.AfterFunc(delay, func() {
+				e.doAsync(func() {
+					delete(e.turnSettleChecks, taskID)
+				})
+				e.refreshBotStates(e.ctx, termName)
+			})
+		case turnProgressEnded:
+			var latest *protocol.DispatchTask
+			for _, cur := range e.store.LoadTasks() {
+				if cur.ID == tk.ID {
+					cp := cur
+					latest = &cp
+					break
+				}
+			}
+			if latest == nil || latest.Status != protocol.TaskStatusRunning {
+				continue
+			}
+			if latest.Reply != nil {
+				e.completeTaskLocked(*latest)
+			} else if !latest.ReplyReminded {
+				if bot, ok := e.findBotLocked(botID); ok {
+					e.remindReplyLocked(*latest, bot)
+				}
+			} else {
+				e.failTaskLocked(tk.ID, "Agent 结束了工作，但没有回复（可打开终端查看会话）")
+			}
+		case turnProgressAgentExited:
+			e.failTaskLocked(tk.ID, "Agent 已退出，请重试")
+		case turnProgressFailed:
+			e.failTaskLocked(tk.ID, progress.Reason)
+		}
+	}
+}
+
+func (e *Engine) remindReplyLocked(task protocol.DispatchTask, bot protocol.Bot) {
+	if timer, ok := e.turnSettleChecks[task.ID]; ok {
+		timer.Stop()
+		delete(e.turnSettleChecks, task.ID)
+	}
+	_, _ = e.mutateTask(task.ID, func(tk *protocol.DispatchTask) {
+		tk.ReplyReminded = true
+		tk.AwaitTurnAfter = nil
+	})
+	e.reloadTasksLocked(true)
+	sess := e.sessionForTask(bot, task.GroupID)
+	e.sendInBackground(task.ID, sess.HerdrSessionName, func(ctx context.Context) error {
+		return e.deliverReplyReminderToRuntime(ctx, task, bot)
+	})
+}
+
+func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
+	now := protocol.NewTimestamp(e.clock().UTC())
+	updated, ok := e.finishTaskLocked(task.ID, func(tk *protocol.DispatchTask) {
+		tk.Status = protocol.TaskStatusCompleted
+		tk.CompletedAt = &now
+	})
+	if !ok {
+		return
+	}
+	e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
+	if updated.GroupID != nil && *updated.GroupID != "" {
+		e.finishGroupTaskLocked(updated)
+	} else {
+		e.forwardReplyIfNeededLocked(updated)
+	}
+	if updated.FromBotID == nil && updated.IMSource == nil && updated.Reply != nil {
+		if bot, found := e.findBotLocked(updated.BotID); found {
+			summary := updated.Reply.Text
+			e.notifyLocked(bot, protocol.BotNotificationKind{
+				Kind:    protocol.NotifyKindReply,
+				Summary: &summary,
+			}, updated.GroupID)
+		}
+	}
+}
+
+func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
+	if task.FromBotID == nil || *task.FromBotID == "" || task.Reply == nil {
+		return
+	}
+	requester, ok := e.findBotLocked(*task.FromBotID)
+	if !ok {
+		return
+	}
+	now := e.clock().UTC()
+	summary := task.Reply.Text
+	senderID := task.BotID
+	forwarded := protocol.DispatchTask{
+		ID:            makeTaskID(now),
+		BotID:         requester.ID,
+		BotName:       requester.Name,
+		Prompt:        summary,
+		DisplayPrompt: &summary,
+		SenderBotID:   &senderID,
+		CreatedAt:     protocol.NewTimestamp(now),
+		Status:        protocol.TaskStatusQueued,
+		FollowUps:     []protocol.TaskFollowUp{},
+		PostReplies:   []protocol.TaskReply{},
+		Steps:         []protocol.TaskStep{},
+	}
+	if err := e.store.UpsertTask(forwarded); err != nil {
+		e.toastLocked(fmt.Sprintf("转交「%s」的回复失败：%v", task.BotName, err), requester.ID)
+		return
+	}
+	e.deliverTaskLocked(forwarded, requester)
+}
+
+func (e *Engine) failTaskLocked(taskID, reason string) {
+	now := protocol.NewTimestamp(e.clock().UTC())
+	r := reason
+	updated, ok := e.finishTaskLocked(taskID, func(tk *protocol.DispatchTask) {
+		tk.Status = protocol.TaskStatusFailed
+		tk.CompletedAt = &now
+		tk.ErrorMessage = &r
+	})
+	if !ok {
+		return
+	}
+	e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
+	if updated.GroupID != nil && *updated.GroupID != "" {
+		e.finishGroupTaskLocked(updated)
+	}
+	if bot, found := e.findBotLocked(updated.BotID); found {
+		e.notifyLocked(bot, protocol.BotNotificationKind{
+			Kind:   protocol.NotifyKindTaskFailed,
+			Reason: &r,
+		}, updated.GroupID)
+	}
+}
+
+func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool) {
+	if timer, ok := e.turnSettleChecks[taskID]; ok {
+		timer.Stop()
+		delete(e.turnSettleChecks, taskID)
+	}
+	updated, ok := e.mutateTask(taskID, func(tk *protocol.DispatchTask) {
+		mutate(tk)
+		if bot, found := e.findBotLocked(tk.BotID); found {
+			e.captureTerminalAgentBindingLocked(tk, bot)
+		}
+	})
+	e.reloadTasksLocked(true)
+	if ok {
+		e.archiveTopicTaskLocked(updated)
+		e.clearWorkingBadgeIfIdleLocked(updated)
+	}
+	return updated, ok
+}
+
+func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
+	botID := task.BotID
+	hasPendingSingle := false
+	hasPendingAny := false
+	for _, tk := range e.tasks {
+		if tk.BotID == botID && protocol.IsPendingTaskStatus(tk.Status) {
+			hasPendingAny = true
+			if tk.GroupID == nil {
+				hasPendingSingle = true
+			}
+		}
+	}
+	if task.GroupID == nil && e.activeMainScheduleIDs[botID] == "" && !hasPendingSingle {
+		if st, ok := e.botStatuses[botID]; ok && st.Turn != nil {
+			e.finishedTaskWorkingTurns[botID] = *st.Turn
+		} else if task.AwaitTurnAfter != nil {
+			e.finishedTaskWorkingTurns[botID] = *task.AwaitTurnAfter
+		}
+	}
+	if hasPendingAny {
+		return
+	}
+	if _, ok := e.botActivities[botID]; ok {
+		delete(e.botActivities, botID)
+		e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
+	}
+	e.clearActivityFile(botID)
+	if st, ok := e.botStatuses[botID]; ok && st.State == protocol.BotStateWorking {
+		st.State = protocol.BotStateIdle
+		e.botStatuses[botID] = st
+		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+	}
+	if bot, ok := e.findBotLocked(botID); ok {
+		go e.refreshBotStates(e.ctx, bot.HerdrSessionName)
+	}
+}
+
+func equalStrPtr(a, b *string) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}

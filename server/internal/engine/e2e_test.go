@@ -173,6 +173,8 @@ func TestE2E(t *testing.T) {
 	eng := engine.New(st, engine.Options{
 		Build:                "e2e-build",
 		HomeDirectory:        root,
+		DisableEventFollower: true,
+		DisableScheduleLoop:  true,
 		RexInstalledDetector: func() bool { return true },
 		AgentInstalledLookup: func(exe string) bool { return exe == "codex" },
 	})
@@ -412,9 +414,9 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("readFile 拼接内容不符: %q total=%d", combined, chunk1.FileChunk.TotalSize)
 	}
 
-	// 7. M2/M3 写方法返回 not_implemented；未知方法返回 unknown_method
-	if r := unixCall(10, protocol.MethodCreateBot, nil); r.Error == nil || r.Error.Code != protocol.ErrCodeNotImplemented {
-		t.Fatalf("M2 方法应返回 not_implemented: %+v", r)
+	// 7. M3 留槽方法返回 not_implemented；未知方法返回 unknown_method
+	if r := unixCall(10, protocol.MethodTailnetStatus, nil); r.Error == nil || r.Error.Code != protocol.ErrCodeNotImplemented {
+		t.Fatalf("M3 留槽方法应返回 not_implemented: %+v", r)
 	}
 	if r := unixCall(11, "totallyUnknownMethod", nil); r.Error == nil || r.Error.Code != protocol.ErrCodeUnknownMethod {
 		t.Fatalf("未知方法应返回 unknown_method: %+v", r)

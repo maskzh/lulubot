@@ -1,0 +1,307 @@
+package engine
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/maskzh/lulubot/server/internal/adapter"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
+	wireCursors := make(map[string]protocol.Timestamp, len(e.readCursors))
+	for k, t := range e.readCursors {
+		wireCursors[k] = protocol.NewTimestamp(t)
+	}
+	return protocol.EngineSnapshot{
+		Bots:                       append([]protocol.Bot{}, e.bots...),
+		Agents:                     append([]protocol.ExternalAgent{}, e.agents...),
+		Groups:                     append([]protocol.BotGroup{}, e.groups...),
+		RailOrder:                  append([]string{}, e.railOrder...),
+		Tasks:                      protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation),
+		Surfaces:                   append([]protocol.BotSurface{}, e.surfaces...),
+		Schedules:                  append([]protocol.BotSchedule{}, e.schedules...),
+		BotStatuses:                copyMap(e.botStatuses),
+		SessionTitles:              copyMap(e.sessionTitles),
+		BotActivities:              copyMap(e.botActivities),
+		SubagentsByBot:             copySubagentsMap(e.subagentsByBot),
+		ScheduleSessionStatuses:    copyMap(e.scheduleSessionStatuses),
+		IMStatuses:                 append([]protocol.IMChannelStatusEntry{}, e.imStatuses...),
+		FeatureSettings:            e.featureSettings,
+		SharedSkills:               append([]string{}, e.sharedSkills...),
+		InstalledAgentIDs:          append([]string{}, e.installedAgentIDs...),
+		ReadCursors:                wireCursors,
+		IsRexInstalled:             e.isRexInstalled,
+		BotModels:                  copyMap(e.botModels),
+		BotUsages:                  copyMap(e.botUsages),
+		HomeDirectory:              e.homeDirectory,
+		SpeechRecognitionAvailable: e.speechRecognitionAvailable,
+	}
+}
+
+func (e *Engine) broadcastLocked(eventName string, data any) {
+	ev, err := protocol.NewEngineEvent(eventName, data)
+	if err != nil {
+		return
+	}
+	raw, _, err := e.eventLog.Append(ev)
+	if err != nil {
+		return
+	}
+	for _, conn := range e.subscribers {
+		conn.SendRaw(raw)
+	}
+}
+
+func (e *Engine) notifyLocked(bot protocol.Bot, kind protocol.BotNotificationKind, conversationID *string) {
+	e.broadcastLocked(protocol.EventNotify, protocol.NotifyEventData{
+		BotID:          bot.ID,
+		ConversationID: conversationID,
+		Notification:   kind,
+	})
+}
+
+func (e *Engine) toastLocked(message string, conversationID string) {
+	var cid *string
+	if conversationID != "" {
+		c := conversationID
+		cid = &c
+	}
+	e.broadcastLocked(protocol.EventToast, protocol.ToastEventData{
+		Message:        message,
+		ConversationID: cid,
+	})
+}
+
+func (e *Engine) broadcastReadCursorsLocked() {
+	wireCursors := make(map[string]protocol.Timestamp, len(e.readCursors))
+	for k, t := range e.readCursors {
+		wireCursors[k] = protocol.NewTimestamp(t)
+	}
+	e.broadcastLocked(protocol.EventReadCursors, protocol.ReadCursorsEventData{ReadCursors: wireCursors})
+}
+
+func (e *Engine) reloadLocked(broadcast bool) {
+	nextBots := e.store.LoadBots()
+	if !reflect.DeepEqual(e.bots, nextBots) {
+		e.bots = nextBots
+		active := make(map[string]struct{}, len(nextBots))
+		for _, b := range nextBots {
+			active[b.ID] = struct{}{}
+		}
+		modelsChanged := false
+		for k := range e.botModels {
+			if _, ok := active[k]; !ok {
+				delete(e.botModels, k)
+				modelsChanged = true
+			}
+		}
+		usagesChanged := false
+		for k := range e.botUsages {
+			if _, ok := active[k]; !ok {
+				delete(e.botUsages, k)
+				usagesChanged = true
+			}
+		}
+		if broadcast {
+			e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
+			if modelsChanged {
+				e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
+			}
+			if usagesChanged {
+				e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
+			}
+		}
+	}
+
+	nextAgents := e.store.LoadAgents()
+	if !reflect.DeepEqual(e.agents, nextAgents) {
+		e.agents = nextAgents
+		if broadcast {
+			e.broadcastLocked(protocol.EventAgents, protocol.AgentsEventData{Agents: e.agents})
+		}
+	}
+
+	nextInstalled := make([]string, 0, len(e.agents))
+	for _, agent := range e.agents {
+		if exe := agent.ExecutableName(); exe != "" && e.agentInstalledLookup(exe) {
+			nextInstalled = append(nextInstalled, agent.ID)
+		}
+	}
+	if !reflect.DeepEqual(e.installedAgentIDs, nextInstalled) {
+		e.installedAgentIDs = nextInstalled
+		if broadcast {
+			e.broadcastLocked(protocol.EventInstalledAgents, protocol.InstalledAgentsEventData{AgentIDs: e.installedAgentIDs})
+		}
+	}
+
+	e.reloadTasksLocked(broadcast)
+	e.reloadGroupsLocked(broadcast)
+	e.reloadSurfacesLocked(broadcast)
+	e.reloadSchedulesLocked(broadcast, true)
+
+	nextSkills := e.store.ListSharedSkills()
+	if !reflect.DeepEqual(e.sharedSkills, nextSkills) {
+		e.sharedSkills = nextSkills
+		if broadcast {
+			e.broadcastLocked(protocol.EventSharedSkills, protocol.SharedSkillsEventData{SharedSkills: e.sharedSkills})
+		}
+	}
+
+	nextSettings := e.store.LoadFeatureSettings()
+	if !reflect.DeepEqual(e.featureSettings, nextSettings) {
+		e.featureSettings = nextSettings
+		if broadcast {
+			e.broadcastLocked(protocol.EventFeatureSettings, protocol.FeatureSettingsEventData{FeatureSettings: e.featureSettings})
+		}
+	}
+
+	e.refreshRexInstalledLocked(broadcast)
+}
+
+func (e *Engine) reloadTasksLocked(broadcast bool) {
+	nextTasks := e.store.LoadTasks()
+	if reflect.DeepEqual(e.tasks, nextTasks) {
+		return
+	}
+	oldWindow := protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)
+	newWindow := protocol.RecentTasksPerConversation(nextTasks, protocol.HistoryLimitPerConversation)
+	e.tasks = nextTasks
+	if !broadcast {
+		return
+	}
+	if delta, ok := computeTaskDelta(oldWindow, newWindow); ok {
+		if len(delta.Upserted) > 0 || len(delta.RemovedIDs) > 0 {
+			e.broadcastLocked(protocol.EventTasksChanged, delta)
+		}
+		return
+	}
+	e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: newWindow})
+}
+
+func (e *Engine) reloadGroupsLocked(broadcast bool) {
+	nextOrder := e.store.LoadRailOrder()
+	if !reflect.DeepEqual(e.railOrder, nextOrder) {
+		e.railOrder = nextOrder
+		if broadcast {
+			e.broadcastLocked(protocol.EventRailOrder, protocol.RailOrderEventData{RailOrder: e.railOrder})
+		}
+	}
+	nextGroups := e.store.LoadGroups()
+	if !reflect.DeepEqual(e.groups, nextGroups) {
+		e.groups = nextGroups
+		if broadcast {
+			e.broadcastLocked(protocol.EventGroups, protocol.GroupsEventData{Groups: e.groups})
+		}
+	}
+}
+
+func (e *Engine) reloadSurfacesLocked(broadcast bool) {
+	nextSurfaces := e.store.LoadSurfaces()
+	if reflect.DeepEqual(e.surfaces, nextSurfaces) {
+		return
+	}
+	e.surfaces = nextSurfaces
+	if broadcast {
+		e.broadcastLocked(protocol.EventSurfaces, protocol.SurfacesEventData{Surfaces: e.surfaces})
+	}
+	nextKnown := make(map[string]struct{})
+	for _, sf := range nextSurfaces {
+		if sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive {
+			nextKnown[sf.ID] = struct{}{}
+			if e.hasInitializedSurfaces {
+				if _, seen := e.knownBlockingSurfaceIDs[sf.ID]; !seen {
+					if bot, ok := e.findBotLocked(sf.BotID); ok {
+						title := "交互卡片"
+						if sf.Title != nil && strings.TrimSpace(*sf.Title) != "" {
+							title = *sf.Title
+						}
+						e.notifyLocked(bot, protocol.BotNotificationKind{
+							Kind:  protocol.NotifyKindQuestion,
+							Title: &title,
+						}, nil)
+					}
+				}
+			}
+		}
+	}
+	e.knownBlockingSurfaceIDs = nextKnown
+}
+
+func (e *Engine) refreshRexInstalledLocked(broadcast bool) {
+	next := e.rexInstalledDetector()
+	if e.isRexInstalled != next {
+		e.isRexInstalled = next
+		if broadcast {
+			e.broadcastLocked(protocol.EventRexInstalled, protocol.RexInstalledEventData{IsRexInstalled: e.isRexInstalled})
+		}
+	}
+}
+
+func defaultRexInstalledDetector() bool {
+	if runtime.GOOS != darwinOSName {
+		return false
+	}
+	dirs := []string{"/Applications"}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, filepath.Join(home, "Applications"))
+	}
+	for _, dir := range dirs {
+		cli := filepath.Join(dir, rexAppBundleName, rexCLIRelativePath)
+		info, err := os.Stat(cli)
+		if err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func defaultAgentInstalledLookup(executable string) bool {
+	if executable == "" {
+		return false
+	}
+	if _, err := exec.LookPath(executable); err == nil {
+		return true
+	}
+	return adapter.FindExecutable(executable) != ""
+}
+
+func copyMap[K comparable, V any](src map[K]V) map[K]V {
+	out := make(map[K]V, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func copySubagentsMap(src map[string][]protocol.SubagentTerminalInfo) map[string][]protocol.SubagentTerminalInfo {
+	out := make(map[string][]protocol.SubagentTerminalInfo, len(src))
+	for k, v := range src {
+		out[k] = append([]protocol.SubagentTerminalInfo{}, v...)
+	}
+	return out
+}
+
+func equalTimeMaps(a, b map[string]time.Time) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !va.Equal(vb) {
+			return false
+		}
+	}
+	return true
+}
+
+// EncodeEventForTest 供测试将单个引擎事件编码为 JSON。
+func EncodeEventForTest(ev protocol.EngineEvent) ([]byte, error) {
+	return json.Marshal(protocol.NewEventFrame(ev, nil))
+}

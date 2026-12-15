@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/maskzh/lulubot/server/internal/artifact"
+	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
 )
@@ -70,15 +71,20 @@ type RequestHandler interface {
 
 // ServerConfig 启动传输层服务端所需参数。
 type ServerConfig struct {
-	SocketPath    string
-	ListenAddr    string
-	Token         string
-	Build         string
-	ArtifactStore *store.ArtifactStore
-	Handler       RequestHandler
+	SocketPath        string
+	ListenAddr        string
+	Token             string
+	Build             string
+	ArtifactStore     *store.ArtifactStore
+	Handler           RequestHandler
+	MCPPort           *int
+	MCPRunDir         string
+	MCPHandler        mcp.HTTPRequestHandler
+	MCPHandlerOptions []mcp.HTTPHandlerOption
+	MacInvokeTimeout  time.Duration
 }
 
-// Server 同时托管本机 Unix Domain Socket 与可选远程 WebSocket + Artifact HTTP 服务。
+// Server 同时托管本机 Unix Domain Socket、可选远程 WebSocket + Artifact HTTP 与本机 MCP HTTP 服务。
 type Server struct {
 	cfg        ServerConfig
 	lockFile   *os.File
@@ -87,21 +93,25 @@ type Server struct {
 	httpServer *http.Server
 	nextConnID atomic.Uint64
 
-	mu         sync.Mutex
-	conns      map[uint64]*Conn
-	handshaked map[uint64]protocol.ClientKind
-	stopOnce   sync.Once
-	doneCh     chan struct{}
-	stopReason StopReason
+	mu              sync.Mutex
+	conns           map[uint64]*Conn
+	handshaked      map[uint64]protocol.ClientKind
+	macProviders    []uint64
+	pendingMacCalls map[string]*pendingMacCall
+	mcpServer       *mcp.HTTPServer
+	stopOnce        sync.Once
+	doneCh          chan struct{}
+	stopReason      StopReason
 }
 
 // NewServer 创建传输层 Server。
 func NewServer(cfg ServerConfig) *Server {
 	return &Server{
-		cfg:        cfg,
-		conns:      make(map[uint64]*Conn),
-		handshaked: make(map[uint64]protocol.ClientKind),
-		doneCh:     make(chan struct{}),
+		cfg:             cfg,
+		conns:           make(map[uint64]*Conn),
+		handshaked:      make(map[uint64]protocol.ClientKind),
+		pendingMacCalls: make(map[string]*pendingMacCall),
+		doneCh:          make(chan struct{}),
 	}
 }
 
@@ -156,6 +166,20 @@ func (s *Server) Start() error {
 		}()
 	}
 
+	if s.cfg.MCPPort != nil && *s.cfg.MCPPort >= 0 && s.cfg.MCPHandler != nil {
+		if _, err := s.StartMCPListener(*s.cfg.MCPPort, s.cfg.MCPRunDir, s.cfg.MCPHandler, s.cfg.MCPHandlerOptions...); err != nil {
+			if s.httpServer != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
+				_ = s.httpServer.Shutdown(ctx)
+				cancel()
+			}
+			_ = unixLn.Close()
+			_ = os.Remove(s.cfg.SocketPath)
+			s.releaseLock()
+			return err
+		}
+	}
+
 	go s.acceptUnixLoop()
 	return nil
 }
@@ -193,7 +217,11 @@ func (s *Server) stopWithReason(reason StopReason) {
 		for _, c := range s.conns {
 			active = append(active, c)
 		}
+		failedCalls := s.failAllPendingMacCallsLocked()
 		s.mu.Unlock()
+
+		notifyMacCallsError(failedCalls, ErrMacProviderDisconnected)
+		s.closeMCPListener()
 
 		if s.unixLn != nil {
 			_ = s.unixLn.Close()
@@ -299,7 +327,11 @@ func (s *Server) unregisterConn(conn *Conn) {
 	s.mu.Lock()
 	delete(s.conns, conn.ID())
 	delete(s.handshaked, conn.ID())
+	s.removeMacProviderLocked(conn.ID())
+	failedCalls := s.failMacCallsForProviderLocked(conn.ID())
 	s.mu.Unlock()
+
+	notifyMacCallsError(failedCalls, ErrMacProviderDisconnected)
 	conn.Close()
 	if s.cfg.Handler != nil {
 		s.cfg.Handler.HandleDisconnect(conn.ID())
@@ -316,6 +348,9 @@ func (s *Server) isHandshaked(connID uint64) bool {
 func (s *Server) markHandshaked(connID uint64, kind protocol.ClientKind) {
 	s.mu.Lock()
 	s.handshaked[connID] = kind
+	if kind == protocol.ClientKindApp {
+		s.registerMacProviderLocked(connID)
+	}
 	s.mu.Unlock()
 }
 
@@ -337,23 +372,47 @@ func (s *Server) dispatchRawFrame(conn *Conn, raw []byte) bool {
 		return true
 	}
 
+	// macResult 同步唤醒等待中的反向 invoke 调用，避免阻塞在读循环外
+	if frame.Method == protocol.MethodMacResult {
+		var resp protocol.SystemActionResponse
+		if err := frame.DecodeParams(&resp); err != nil || resp.ID == "" {
+			reply := protocol.ErrorReply(protocol.ErrCodeInvalidParams, "macResult 参数不合法")
+			conn.SendFrame(protocol.NewReplyFrame(frame.ID, reply))
+			return false
+		}
+		s.CompleteMacCall(resp)
+		conn.SendFrame(protocol.NewReplyFrame(frame.ID, protocol.OKReply()))
+		return false
+	}
+
 	if s.cfg.Handler == nil {
 		conn.SendFrame(protocol.NewReplyFrame(frame.ID, protocol.OKReply()))
 		return false
 	}
 
+	// snapshot / resume 同步执行，保证事件订阅与首帧应答顺序不漏不乱
+	if frame.Method == protocol.MethodSnapshot || frame.Method == protocol.MethodResume {
+		s.runHandlerFrame(conn, frame)
+		return false
+	}
+
+	// 其余方法异步派发，避免长耗时或反向 invoke RPC 阻塞同一连接的读循环导致死锁
+	go s.runHandlerFrame(conn, frame)
+	return false
+}
+
+func (s *Server) runHandlerFrame(conn *Conn, frame protocol.ClientFrame) {
 	reply, stopReason := s.cfg.Handler.HandleRequest(conn, frame)
 	if reply != nil {
 		if stopReason != StopReasonNone {
 			_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, *reply))
 			go s.stopWithReason(stopReason)
-			return false
+			return
 		}
 		conn.SendFrame(protocol.NewReplyFrame(frame.ID, *reply))
 	} else if stopReason != StopReasonNone {
 		go s.stopWithReason(stopReason)
 	}
-	return false
 }
 
 func (s *Server) handleHelloFrame(conn *Conn, frame protocol.ClientFrame) bool {

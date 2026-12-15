@@ -41,18 +41,31 @@ const (
 
 // cliUsage 命令行子命令帮助说明文本。
 const cliUsage = `用法：
-  lulubot server [--listen host:port] [--token <token>]  启动后台服务
-  lulubot status                                         查看各 Bot 运行状态
-  lulubot tasks [Bot 名] [-n 条数]                        查看最近任务与回复
-  lulubot send <Bot 名> <消息>                            给 Bot 发消息（M2 启用）
-  lulubot mcp / hook / statusline                        Agent 集成入口（M2 启用）
+  lulubot server [--listen host:port] [--token <token>] [--mcp-port <port>]  启动后台服务
+  lulubot status                                                             查看各 Bot 运行状态
+  lulubot tasks [Bot 名] [-n 条数]                                            查看最近任务与回复
+  lulubot send <Bot 名> <消息>                                                给 Bot 发消息
+  lulubot mcp [serve] [--home <dir>]                                         stdio MCP 代理入口
+  lulubot hook [--bot-id <id>] [--home <dir>]                                Agent 生命周期钩子上报
+  lulubot statusline [--bot-id <id>] [--home <dir>]                          Claude Code 状态栏用量上报
 `
 
+type dispatchSendParams struct {
+	Bot           protocol.Bot                `json:"bot"`
+	Prompt        string                      `json:"prompt"`
+	DisplayPrompt string                      `json:"displayPrompt"`
+	Attachments   protocol.MessageAttachments `json:"attachments"`
+}
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWithIO(args, os.Stdin, stdout, stderr)
+}
+
+func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		_, _ = io.WriteString(stdout, cliUsage)
 		return exitCodeOK
@@ -67,9 +80,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runStatus(stdout, stderr)
 	case "tasks":
 		return runTasks(rest, stdout, stderr)
-	case "mcp", "hook", "statusline", "send":
-		_, _ = fmt.Fprintf(stderr, "子命令 %q 为 M1 占位入口，将在 M2 阶段启用。\n", cmd)
-		return exitCodeErr
+	case "send":
+		return runSend(rest, stdout, stderr)
+	case "mcp":
+		return runMCP(rest, stdin, stdout, stderr)
+	case "hook":
+		return runHook(rest, stdin)
+	case "statusline":
+		return runStatusLine(rest, stdin)
 	default:
 		_, _ = fmt.Fprintf(stderr, "未知子命令：%s\n%s", cmd, cliUsage)
 		return exitCodeErr
@@ -81,6 +99,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	listenRaw := fs.String("listen", "", "远程 WebSocket 与 Artifact HTTP 监听地址（如 127.0.0.1:7788）")
 	token := fs.String("token", "", "可选远程访问鉴权令牌")
+	mcpPort := fs.Int("mcp-port", transport.DefaultMCPPort, "本机 Streamable HTTP MCP 监听端口（0 取随机端口，负数禁用并退回 stdio）")
 	if err := fs.Parse(args); err != nil {
 		return exitCodeErr
 	}
@@ -106,7 +125,6 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "lulubot server 初始化失败：%v\n", err)
 		return exitCodeErr
 	}
-	defer eng.Stop()
 
 	socketPath := filepath.Join(st.RunDir(), socketFileName)
 	srv := transport.NewServer(transport.ServerConfig{
@@ -118,8 +136,22 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		Handler:       eng,
 	})
 	if err := srv.Start(); err != nil {
+		eng.Stop()
 		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
 		return exitCodeErr
+	}
+
+	eng.SetMacInvoker(srv.InvokeMac)
+	if wsAddr := srv.WebSocketAddr(); wsAddr != "" {
+		eng.SetArtifactBaseURL("http://" + wsAddr)
+	}
+	if *mcpPort >= 0 {
+		if access, err := srv.StartMCPListener(*mcpPort, st.RunDir(), eng.RespondMCPHTTP); err == nil {
+			eng.SetMCPHTTPAccess(access)
+			_, _ = fmt.Fprintf(stdout, "本机 MCP HTTP：http://%s/mcp/<botId>\n", srv.MCPAddr())
+		} else {
+			_, _ = fmt.Fprintf(stderr, "本机 MCP HTTP 启动失败，退回 stdio 模式：%v\n", err)
+		}
 	}
 
 	_, _ = fmt.Fprintf(stdout, "lulubot server 已启动（%s）\n", socketPath)
@@ -134,14 +166,20 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	case <-sigCtx.Done():
 		_, _ = fmt.Fprintln(stdout, "收到退出信号，正在停止 lulubot server…")
 		srv.Close()
+		eng.Stop()
 	case <-srv.Done():
+		if srv.StopReason() == transport.StopReasonShutdown {
+			eng.Shutdown()
+		} else {
+			eng.Stop()
+		}
 		_, _ = fmt.Fprintln(stdout, "lulubot server 已退出")
 	}
 	return exitCodeOK
 }
 
 func runStatus(stdout, stderr io.Writer) int {
-	snap, err := fetchSnapshot()
+	snap, err := fetchSnapshot("")
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "%v\n", err)
 		return exitCodeErr
@@ -205,7 +243,7 @@ func runTasks(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	snap, err := fetchSnapshot()
+	snap, err := fetchSnapshot("")
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "%v\n", err)
 		return exitCodeErr
@@ -213,19 +251,12 @@ func runTasks(args []string, stdout, stderr io.Writer) int {
 
 	var botID string
 	if botFilter != "" {
-		found := false
-		names := make([]string, 0, len(snap.Bots))
-		for _, b := range snap.Bots {
-			names = append(names, b.Name)
-			if strings.EqualFold(b.Name, botFilter) {
-				botID = b.ID
-				found = true
-			}
-		}
-		if !found {
-			_, _ = fmt.Fprintf(stderr, "找不到 Bot「%s」，可用：%s\n", botFilter, strings.Join(names, "、"))
+		bot, err := findBotByName(botFilter, snap.Bots)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "%v\n", err)
 			return exitCodeErr
 		}
+		botID = bot.ID
 	}
 
 	filtered := make([]protocol.DispatchTask, 0, len(snap.Tasks))
@@ -251,29 +282,87 @@ func runTasks(args []string, stdout, stderr io.Writer) int {
 	return exitCodeOK
 }
 
-func fetchSnapshot() (protocol.EngineSnapshot, error) {
-	st := store.NewFileStore("")
-	socketPath := filepath.Join(st.RunDir(), socketFileName)
+func runSend(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 2 {
+		_, _ = io.WriteString(stderr, cliUsage)
+		return exitCodeErr
+	}
+	botName := args[0]
+	message := strings.Join(args[1:], " ")
+
+	snap, err := fetchSnapshot("")
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%v\n", err)
+		return exitCodeErr
+	}
+	bot, err := findBotByName(botName, snap.Bots)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%v\n", err)
+		return exitCodeErr
+	}
+
+	reply, err := callUnixRPC("", cliConnectTimeout, protocol.MethodDispatchUserMessage, dispatchSendParams{
+		Bot:           bot,
+		Prompt:        message,
+		DisplayPrompt: message,
+	})
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "发送失败：%v\n", err)
+		return exitCodeErr
+	}
+	if reply.Error != nil {
+		_, _ = fmt.Fprintf(stderr, "发送失败：%s\n", reply.Error.Message)
+		return exitCodeErr
+	}
+	_, _ = fmt.Fprintf(stdout, "已发送给 %s\n", bot.Name)
+	return exitCodeOK
+}
+
+func findBotByName(name string, bots []protocol.Bot) (protocol.Bot, error) {
+	names := make([]string, 0, len(bots))
+	for _, b := range bots {
+		names = append(names, b.Name)
+		if strings.EqualFold(b.Name, name) {
+			return b, nil
+		}
+	}
+	return protocol.Bot{}, fmt.Errorf("找不到 Bot「%s」，可用：%s", name, strings.Join(names, "、"))
+}
+
+func socketPathForHome(homeDir string) string {
+	st := store.NewFileStore(homeDir)
+	return filepath.Join(st.RunDir(), socketFileName)
+}
+
+func callUnixRPC(homeDir string, timeout time.Duration, method string, params any) (protocol.EngineReply, error) {
+	socketPath := socketPathForHome(homeDir)
 	helloFrame, err := protocol.NewClientFrame(0, protocol.MethodHello, protocol.HelloParams{
 		ProtocolVersion: protocol.Version,
 		Build:           currentBuildID(),
 		Client:          protocol.ClientKindTool,
 	})
 	if err != nil {
-		return protocol.EngineSnapshot{}, err
+		return protocol.EngineReply{}, err
 	}
-	snapFrame, err := protocol.NewClientFrame(1, protocol.MethodSnapshot, nil)
+	reqFrame, err := protocol.NewClientFrame(1, method, params)
 	if err != nil {
-		return protocol.EngineSnapshot{}, err
+		return protocol.EngineReply{}, err
 	}
-	replies, err := transport.DialUnixFrame(socketPath, cliConnectTimeout, helloFrame, snapFrame)
+	replies, err := transport.DialUnixFrame(socketPath, timeout, helloFrame, reqFrame)
 	if err != nil {
-		return protocol.EngineSnapshot{}, fmt.Errorf("无法连接 lulubot server，请先启动服务：%w", err)
+		return protocol.EngineReply{}, fmt.Errorf("无法连接 lulubot server，请先启动服务：%w", err)
 	}
 	if len(replies) < 2 || replies[1].Frame == nil || replies[1].Frame.Reply == nil {
-		return protocol.EngineSnapshot{}, fmt.Errorf("lulubot server 没有返回状态")
+		return protocol.EngineReply{}, fmt.Errorf("lulubot server 没有返回应答")
 	}
-	reply := replies[1].Frame.Reply
+	return *replies[1].Frame.Reply, nil
+}
+
+func fetchSnapshot(homeDir string) (protocol.EngineSnapshot, error) {
+	reply, err := callUnixRPC(homeDir, cliConnectTimeout, protocol.MethodSnapshot, nil)
+	if err != nil {
+		return protocol.EngineSnapshot{}, err
+	}
 	if reply.Error != nil {
 		return protocol.EngineSnapshot{}, fmt.Errorf("lulubot server 返回错误：%s", reply.Error.Message)
 	}

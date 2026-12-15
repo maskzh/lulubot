@@ -2,20 +2,72 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/engine"
+	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
+type cliFakeRunner struct {
+	mu   sync.Mutex
+	sent []string
+}
+
+func (r *cliFakeRunner) Run(_ context.Context, spec rt.CommandSpec) (string, error) {
+	if len(spec.Args) == 0 {
+		return "", nil
+	}
+	switch spec.Args[0] {
+	case "get":
+		return `{"name":"` + spec.Args[1] + `","state":"live","status":{"state":"idle"},"turn":1}`, nil
+	case "send":
+		r.mu.Lock()
+		r.sent = append(r.sent, strings.Join(spec.Args, " "))
+		r.mu.Unlock()
+		return `{"turn":1,"status":"idle"}`, nil
+	case "ls":
+		return `{"terminals":[]}`, nil
+	default:
+		return "", nil
+	}
+}
+
+func (r *cliFakeRunner) StartStream(_ context.Context, _ rt.CommandSpec) (rt.StreamProcess, error) {
+	return nil, context.Canceled
+}
+
+func (r *cliFakeRunner) sentCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.sent)
+}
+
 func TestCLI(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv(store.HomeEnvName, root)
+
+	// 创建假的 hc 路径用于 mock runner
+	fakeHC := filepath.Join(root, "fake-hc")
+	if err := os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("写入 fake-hc 失败: %v", err)
+	}
+	runner := &cliFakeRunner{}
+	herdr := rt.NewHerdrRuntime(rt.HerdrOptions{
+		Runner:        runner,
+		BundledHCPath: fakeHC,
+		SessionName:   "cli-test-session",
+	})
 
 	st := store.NewFileStore(root)
 	if err := st.Bootstrap(); err != nil {
@@ -25,7 +77,7 @@ func TestCLI(t *testing.T) {
 	bot := protocol.Bot{
 		ID:               "bot-1",
 		Name:             "Lulu",
-		AgentID:          "codex",
+		AgentID:          "claude-code",
 		WorkspacePath:    filepath.Join(root, "bots", "lulu"),
 		HerdrSessionName: "bot-lulu",
 		MemoryNamespace:  "bot-lulu",
@@ -47,7 +99,14 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("UpsertTask 失败: %v", err)
 	}
 
-	eng := engine.New(st, engine.Options{Build: "cli-test"})
+	eng := engine.New(st, engine.Options{
+		Build:                "cli-test",
+		HomeDirectory:        root,
+		Runtime:              herdr,
+		DisableEventFollower: true,
+		DisableScheduleLoop:  true,
+		AgentInstalledLookup: func(string) bool { return true },
+	})
 	if err := eng.Start(); err != nil {
 		t.Fatalf("Engine Start 失败: %v", err)
 	}
@@ -63,16 +122,16 @@ func TestCLI(t *testing.T) {
 	}
 	defer srv.Close()
 
-	// status 子命令
+	// 1. status 子命令
 	var out, errBuf bytes.Buffer
 	if code := run([]string{"status"}, &out, &errBuf); code != exitCodeOK {
 		t.Fatalf("status 失败 code=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "★ Lulu  [codex]  offline") {
+	if !strings.Contains(out.String(), "★ Lulu  [claude-code]  offline") {
 		t.Fatalf("status 输出不符: %q", out.String())
 	}
 
-	// tasks 子命令
+	// 2. tasks 子命令
 	out.Reset()
 	errBuf.Reset()
 	if code := run([]string{"tasks", "Lulu", "-n", "1"}, &out, &errBuf); code != exitCodeOK {
@@ -82,12 +141,79 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("tasks 输出不符: %q", out.String())
 	}
 
-	// 占位子命令提示
-	for _, sub := range []string{"mcp", "hook", "statusline", "send"} {
-		out.Reset()
-		errBuf.Reset()
-		if code := run([]string{sub}, &out, &errBuf); code != exitCodeErr || !strings.Contains(errBuf.String(), "M2") {
-			t.Fatalf("占位子命令 %s 输出异常: code=%d stderr=%q", sub, code, errBuf.String())
-		}
+	// 3. send 子命令真实发送 dispatchUserMessage
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"send", "Lulu", "你好", "世界"}, &out, &errBuf); code != exitCodeOK {
+		t.Fatalf("send 失败 code=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "已发送给 Lulu") {
+		t.Fatalf("send 输出不符: %q", out.String())
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && runner.sentCount() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if runner.sentCount() == 0 {
+		t.Fatalf("send 未投递到 herdr runner")
+	}
+
+	// 4. hook 与 statusline 上报到本机 server（隔离宿主 Bot 终端环境变量）
+	t.Setenv(mcp.SessionKeyEnvName, "")
+	t.Setenv(mcp.BotIDEnvName, "")
+	hookPayload := `{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/demo.go"},"model":"claude-sonnet-4-6","session_id":"sess-abc"}`
+	if code := runWithIO([]string{"hook", "--bot-id", "bot-1", "--home", root}, strings.NewReader(hookPayload), &out, &errBuf); code != exitCodeOK {
+		t.Fatalf("hook 应返回 0, got %d", code)
+	}
+	statusPayload := `{"context_window":{"used_percentage":42.4},"rate_limits":{"five_hour":{"used_percentage":18.6}}}`
+	if code := runWithIO([]string{"statusline", "--bot-id", "bot-1", "--home", root}, strings.NewReader(statusPayload), &out, &errBuf); code != exitCodeOK {
+		t.Fatalf("statusline 应返回 0, got %d", code)
+	}
+
+	snap, err := fetchSnapshot(root)
+	if err != nil {
+		t.Fatalf("fetchSnapshot 失败: %v", err)
+	}
+	if snap.BotModels["bot-1"] != "claude-sonnet-4-6" {
+		t.Fatalf("hook 未更新 botModels: %+v", snap.BotModels)
+	}
+	if act, ok := snap.BotActivities["bot-1"]; !ok || act.Kind != "readingFile" {
+		t.Fatalf("hook 未更新 botActivities: %+v", snap.BotActivities)
+	}
+	if u, ok := snap.BotUsages["bot-1"]; !ok || u.ContextUsedPercent == nil || *u.ContextUsedPercent != 42 {
+		t.Fatalf("statusline 未更新 botUsages: %+v", snap.BotUsages)
+	}
+
+	// 5. mcp serve stdio 桥接测试（initialize + tools/list + tools/call bot_list）
+	t.Setenv(mcp.BotIDEnvName, "bot-1")
+	mcpInput := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_list","arguments":{}}}`,
+	}, "\n") + "\n"
+	out.Reset()
+	errBuf.Reset()
+	if code := runWithIO([]string{"mcp", "serve", "--home", root}, strings.NewReader(mcpInput), &out, &errBuf); code != exitCodeOK {
+		t.Fatalf("mcp serve 失败 code=%d stderr=%s", code, errBuf.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("mcp serve 应输出 3 行 JSON-RPC 应答, got %d: %s", len(lines), out.String())
+	}
+	var callResp map[string]any
+	if err := json.Unmarshal([]byte(lines[2]), &callResp); err != nil {
+		t.Fatalf("解析 mcp tools/call 应答失败: %v", err)
+	}
+	if !strings.Contains(lines[2], "Lulu") {
+		t.Fatalf("mcp bot_list 应包含 Lulu: %s", lines[2])
+	}
+
+	// 6. server 不可达时 hook 与 statusline 必须静默退出 0，绝不阻断 Agent
+	deadHome := t.TempDir()
+	if code := runWithIO([]string{"hook", "--bot-id", "bot-1", "--home", deadHome}, strings.NewReader(hookPayload), &out, &errBuf); code != exitCodeOK {
+		t.Fatalf("server 离线时 hook 必须静默退出 0, got %d", code)
+	}
+	if code := runWithIO([]string{"statusline", "--bot-id", "bot-1", "--home", deadHome}, strings.NewReader(statusPayload), &out, &errBuf); code != exitCodeOK {
+		t.Fatalf("server 离线时 statusline 必须静默退出 0, got %d", code)
 	}
 }

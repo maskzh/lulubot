@@ -1,0 +1,352 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/maskzh/lulubot/server/internal/adapter"
+	"github.com/maskzh/lulubot/server/internal/mcp"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+// MCP 头像相关常量。
+const (
+	// maxAvatarBytes Bot 自定义图片头像允许的最大字节数（2 MiB）。
+	maxAvatarBytes int64 = 2 * 1024 * 1024
+	// maxEmojiRunes Bot 单个 emoji 头像允许的最大码点数量上限（兼容组合 emoji）。
+	maxEmojiRunes = 8
+	// avatarDirPerm 创建头像目录使用的默认权限。
+	avatarDirPerm os.FileMode = 0o755
+	// avatarFilePerm 复制头像文件使用的默认权限。
+	avatarFilePerm os.FileMode = 0o644
+)
+
+var allowedAvatarExts = map[string]struct{}{
+	".png": {}, ".jpg": {}, ".jpeg": {}, ".heic": {}, ".webp": {}, ".gif": {},
+}
+
+// UpdateProfile 更新调用方 Bot 自身的名称、简介、头像或角色设定。
+func (b *engineMCPBackend) UpdateProfile(_ context.Context, caller protocol.Bot, params mcp.ProfileUpdateParams) (string, error) {
+	bots := b.eng.store.LoadBots()
+	var target protocol.Bot
+	found := false
+	for _, bot := range bots {
+		if bot.ID == caller.ID {
+			target = bot
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", mcp.ToolError{Message: fmt.Sprintf("没有名为「%s」的 Bot", caller.Name)}
+	}
+	if params.Name != nil {
+		trimmed := strings.TrimSpace(*params.Name)
+		if trimmed != "" {
+			for _, other := range bots {
+				if other.ID != target.ID && other.Name == trimmed {
+					return "", mcp.ToolError{Message: fmt.Sprintf("已有 Bot 叫「%s」", trimmed)}
+				}
+			}
+			target.Name = trimmed
+		}
+	}
+	if params.Summary != nil {
+		trimmed := strings.TrimSpace(*params.Summary)
+		if trimmed == "" {
+			target.Summary = nil
+		} else {
+			target.Summary = &trimmed
+		}
+	}
+	if params.Avatar != nil {
+		trimmed := strings.TrimSpace(*params.Avatar)
+		if trimmed != "" {
+			av, err := b.storeAvatar(trimmed, target)
+			if err != nil {
+				return "", err
+			}
+			target.Avatar = &av
+		}
+	}
+	if err := b.eng.store.UpsertBot(target); err != nil {
+		return "", err
+	}
+	if params.Instructions != nil {
+		if err := adapter.WriteCustomInstructions(*params.Instructions, target); err != nil {
+			return "", err
+		}
+	}
+	_ = b.eng.prepareWorkspace(target)
+	b.notifyStoreChanged()
+	if target.Summary != nil && *target.Summary != "" {
+		return fmt.Sprintf("已更新：%s — %s", target.Name, *target.Summary), nil
+	}
+	return fmt.Sprintf("已更新：%s", target.Name), nil
+}
+
+// ListBots 列出已开启协作能力的 Bot 列表。
+func (b *engineMCPBackend) ListBots(ctx context.Context, caller protocol.Bot) (string, error) {
+	bots := b.eng.store.LoadBots()
+	var lines []string
+	for _, bot := range bots {
+		if !mcp.IsToolGroupEnabled(bot, protocol.ToolGroupCollaboration) {
+			continue
+		}
+		agentName := bot.AgentID
+		if ag, ok := b.eng.findAgent(bot.AgentID); ok {
+			agentName = ag.Name
+		}
+		stateTitle := "未启动"
+		if b.eng.runtime != nil && b.eng.runtime.IsAvailable() {
+			stateTitle = botStateTitle(b.eng.runtime.QueryTerminalStatus(ctx, bot.HerdrSessionName).State)
+		}
+		tags := []string{agentName, stateTitle}
+		if bot.IsLead {
+			tags = append(tags, "lead")
+		}
+		if bot.ID == caller.ID {
+			tags = append(tags, "你自己")
+		}
+		summary := "暂无简介"
+		if bot.Summary != nil && strings.TrimSpace(*bot.Summary) != "" {
+			summary = *bot.Summary
+		}
+		lines = append(lines, fmt.Sprintf("- %s（%s）：%s", bot.Name, strings.Join(tags, " · "), summary))
+	}
+	if len(lines) == 0 {
+		return "还没有 Bot", nil
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// SendBotMessage 异步向另一个 Bot 派发协作任务。
+func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.Bot, targetBot, message string) (string, error) {
+	if !mcp.IsToolGroupEnabled(caller, protocol.ToolGroupCollaboration) {
+		return "", mcp.ToolError{Message: "当前 Bot 未开启协作能力"}
+	}
+	target, err := b.findBotByNameOrID(targetBot)
+	if err != nil {
+		return "", err
+	}
+	if target.ID == caller.ID {
+		return "", mcp.ToolError{Message: "不能给自己发消息"}
+	}
+	if !mcp.IsToolGroupEnabled(target, protocol.ToolGroupCollaboration) {
+		return "", mcp.ToolError{Message: fmt.Sprintf("Bot「%s」未开启协作能力", target.Name)}
+	}
+	body := strings.TrimSpace(message)
+	if body == "" {
+		return "", mcp.ToolError{Message: "消息不能为空"}
+	}
+
+	now := b.eng.clock().UTC()
+	fromID := caller.ID
+	senderID := caller.ID
+	dp := body
+	task := protocol.DispatchTask{
+		ID:            makeTaskID(now),
+		BotID:         target.ID,
+		BotName:       target.Name,
+		Prompt:        body,
+		DisplayPrompt: &dp,
+		FromBotID:     &fromID,
+		SenderBotID:   &senderID,
+		CreatedAt:     protocol.NewTimestamp(now),
+		Status:        protocol.TaskStatusRunning,
+		FollowUps:     []protocol.TaskFollowUp{},
+		PostReplies:   []protocol.TaskReply{},
+		Steps:         []protocol.TaskStep{},
+	}
+	if err := b.eng.store.UpsertTask(task); err != nil {
+		return "", err
+	}
+	b.notifyStoreChanged()
+
+	if err := b.eng.deliverTaskToRuntime(ctx, task, target); err != nil {
+		nowTS := protocol.NewTimestamp(b.eng.clock().UTC())
+		errMsg := err.Error()
+		b.eng.mutateTask(task.ID, func(tk *protocol.DispatchTask) {
+			tk.Status = protocol.TaskStatusFailed
+			tk.CompletedAt = &nowTS
+			tk.ErrorMessage = &errMsg
+		})
+		b.notifyStoreChanged()
+		return "", err
+	}
+	b.notifyStoreChanged()
+	return fmt.Sprintf("已发给「%s」。它完成后，结论会作为新消息转交给你。", target.Name), nil
+}
+
+// CreateBot Lead 专属创建新 Bot。
+func (b *engineMCPBackend) CreateBot(_ context.Context, caller protocol.Bot, params mcp.CreateBotParams) (string, error) {
+	if err := b.requireLead(caller); err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(params.Name)
+	if name == "" {
+		return "", mcp.ToolError{Message: "名字不能为空"}
+	}
+	for _, existing := range b.eng.store.LoadBots() {
+		if existing.Name == name {
+			return "", mcp.ToolError{Message: "已存在同名 Bot"}
+		}
+	}
+	bot, err := b.eng.createBotRecord(name, params.Summary, params.AgentID, params.Instructions, "")
+	if err != nil {
+		return "", err
+	}
+	b.eng.doSync(func() {
+		b.eng.reloadLocked(true)
+		b.eng.initializeReadCursorLocked(bot.ID, b.eng.clock().UTC())
+	})
+	return fmt.Sprintf("已创建「%s」，工作目录 %s", bot.Name, bot.WorkspacePath), nil
+}
+
+// UpdateBot Lead 专属更新指定 Bot。
+func (b *engineMCPBackend) UpdateBot(_ context.Context, caller protocol.Bot, params mcp.UpdateBotParams) (string, error) {
+	if err := b.requireLead(caller); err != nil {
+		return "", err
+	}
+	bot, err := b.findBotByNameOrID(params.BotName)
+	if err != nil {
+		return "", err
+	}
+	if params.NewName != nil && strings.TrimSpace(*params.NewName) != "" {
+		bot.Name = strings.TrimSpace(*params.NewName)
+	}
+	if params.Summary != nil {
+		trimmed := strings.TrimSpace(*params.Summary)
+		if trimmed == "" {
+			bot.Summary = nil
+		} else {
+			bot.Summary = &trimmed
+		}
+	}
+	if err := b.eng.store.UpsertBot(bot); err != nil {
+		return "", err
+	}
+	if params.Instructions != nil {
+		if err := adapter.WriteCustomInstructions(*params.Instructions, bot); err != nil {
+			return "", err
+		}
+	}
+	_ = b.eng.prepareWorkspace(bot)
+	b.notifyStoreChanged()
+	return fmt.Sprintf("已更新「%s」", bot.Name), nil
+}
+
+// DeleteBot Lead 专属删除指定 Bot（不可删除自己）。
+func (b *engineMCPBackend) DeleteBot(_ context.Context, caller protocol.Bot, botName string) (string, error) {
+	if err := b.requireLead(caller); err != nil {
+		return "", err
+	}
+	bot, err := b.findBotByNameOrID(botName)
+	if err != nil {
+		return "", err
+	}
+	if bot.ID == caller.ID {
+		return "", mcp.ToolError{Message: "lead 不能删除自己"}
+	}
+	b.eng.deleteBot(bot)
+	return fmt.Sprintf("已删除「%s」（工作目录保留在磁盘上）", bot.Name), nil
+}
+
+func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, body string) error {
+	now := b.eng.clock().UTC()
+	senderID := caller.ID
+	dp := body
+	task := protocol.DispatchTask{
+		ID:            makeTaskID(now),
+		BotID:         requester.ID,
+		BotName:       requester.Name,
+		Prompt:        body,
+		DisplayPrompt: &dp,
+		SenderBotID:   &senderID,
+		CreatedAt:     protocol.NewTimestamp(now),
+		Status:        protocol.TaskStatusRunning,
+		FollowUps:     []protocol.TaskFollowUp{},
+		PostReplies:   []protocol.TaskReply{},
+		Steps:         []protocol.TaskStep{},
+	}
+	if err := b.eng.store.UpsertTask(task); err != nil {
+		return err
+	}
+	b.notifyStoreChanged()
+	if err := b.eng.deliverTaskToRuntime(b.eng.ctx, task, requester); err != nil {
+		return err
+	}
+	b.notifyStoreChanged()
+	return nil
+}
+
+func (b *engineMCPBackend) storeAvatar(raw string, bot protocol.Bot) (string, error) {
+	expanded := expandHomePath(raw)
+	if !strings.HasPrefix(expanded, "/") {
+		if len([]rune(raw)) > maxEmojiRunes {
+			return "", mcp.ToolError{Message: "头像需要是一个 emoji，或图片文件的绝对路径"}
+		}
+		return raw, nil
+	}
+	ext := strings.ToLower(filepath.Ext(expanded))
+	if _, ok := allowedAvatarExts[ext]; !ok {
+		return "", mcp.ToolError{Message: "头像图片需要是 png / jpg / heic / webp / gif"}
+	}
+	info, err := os.Stat(expanded)
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxAvatarBytes {
+		return "", mcp.ToolError{Message: "头像图片不存在或超过 2 MB"}
+	}
+	if err := os.MkdirAll(b.eng.store.AvatarsDir(), avatarDirPerm); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(b.eng.store.AvatarsDir(), fmt.Sprintf("%s-%d%s", bot.ID, b.eng.clock().Unix(), ext))
+	srcFile, err := os.Open(expanded)
+	if err != nil {
+		return "", err
+	}
+	defer srcFile.Close()
+	dstFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, avatarFilePerm)
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		_ = dstFile.Close()
+		_ = os.Remove(dst)
+		return "", err
+	}
+	if err := dstFile.Close(); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+func botStateTitle(state string) string {
+	switch state {
+	case protocol.BotStateIdle:
+		return "空闲"
+	case protocol.BotStateWorking:
+		return "工作中"
+	case protocol.BotStateBlocked:
+		return "等待处理"
+	case protocol.BotStateRunning:
+		return "运行中"
+	default:
+		return "未启动"
+	}
+}
+
+func expandHomePath(raw string) string {
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if raw == "~" {
+				return home
+			}
+			return filepath.Join(home, raw[2:])
+		}
+	}
+	return raw
+}

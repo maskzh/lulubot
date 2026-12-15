@@ -1,0 +1,463 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"strings"
+
+	"github.com/maskzh/lulubot/server/internal/adapter"
+	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	rt "github.com/maskzh/lulubot/server/internal/runtime"
+	"github.com/maskzh/lulubot/server/internal/store"
+)
+
+// mutateTask 在任务写锁下原子读取、修改并保存指定任务，返回更新后的任务快照。
+func (e *Engine) mutateTask(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool) {
+	e.taskStoreMu.Lock()
+	defer e.taskStoreMu.Unlock()
+
+	tasks := e.store.LoadTasks()
+	for i := range tasks {
+		if tasks[i].ID != taskID {
+			continue
+		}
+		tk := tasks[i]
+		mutate(&tk)
+		if err := e.store.UpsertTask(tk); err != nil {
+			return protocol.DispatchTask{}, false
+		}
+		return tk, true
+	}
+	return protocol.DispatchTask{}, false
+}
+
+// --- 单聊任务投递 ---
+
+func (e *Engine) dispatchUserMessage(
+	bot protocol.Bot,
+	prompt string,
+	displayPrompt string,
+	segments []protocol.MessageSegment,
+	attachments *protocol.MessageAttachments,
+	sendNow bool,
+) error {
+	var targetBot protocol.Bot
+	var runningTask *protocol.DispatchTask
+	e.doSync(func() {
+		if latest, ok := e.findBotLocked(bot.ID); ok {
+			targetBot = latest
+		} else {
+			targetBot = bot
+		}
+		e.markConversationReadToLatestLocked(targetBot.ID)
+		e.reloadTasksLocked(true)
+		e.completeRepliedTasksLocked()
+		for i := range e.tasks {
+			tk := e.tasks[i]
+			if tk.BotID == targetBot.ID && tk.Status == protocol.TaskStatusRunning &&
+				tk.FromBotID == nil && tk.IMSource == nil && tk.GroupID == nil &&
+				(tk.Reply == nil || len(tk.FollowUps) > 0) {
+				cp := tk
+				runningTask = &cp
+				break
+			}
+		}
+	})
+
+	if displayPrompt == "" {
+		displayPrompt = prompt
+	}
+	now := e.clock().UTC()
+
+	if runningTask != nil {
+		fuID := makeTaskID(now)
+		archived, persistedSegs, err := group.ArchiveAttachments(attachments, fuID, targetBot.WorkspacePath, segments)
+		if err != nil {
+			return err
+		}
+		dp := displayPrompt
+		fu := protocol.TaskFollowUp{
+			ID:            fuID,
+			Prompt:        prompt,
+			DisplayPrompt: &dp,
+			Segments:      persistedSegs,
+			Attachments:   archived,
+			CreatedAt:     protocol.NewTimestamp(now),
+			SendNow:       sendNow,
+		}
+		updated, ok := e.mutateTask(runningTask.ID, func(tk *protocol.DispatchTask) {
+			tk.FollowUps = append(append([]protocol.TaskFollowUp(nil), tk.FollowUps...), fu)
+		})
+		if ok {
+			e.doSync(func() {
+				e.reloadTasksLocked(true)
+				e.deliverFollowUpLocked(fu, updated, targetBot)
+			})
+			return nil
+		}
+	}
+
+	taskID := makeTaskID(now)
+	archived, persistedSegs, err := group.ArchiveAttachments(attachments, taskID, targetBot.WorkspacePath, segments)
+	if err != nil {
+		return err
+	}
+	dp := displayPrompt
+	task := protocol.DispatchTask{
+		ID:            taskID,
+		BotID:         targetBot.ID,
+		BotName:       targetBot.Name,
+		Prompt:        prompt,
+		DisplayPrompt: &dp,
+		Segments:      persistedSegs,
+		Attachments:   archived,
+		CreatedAt:     protocol.NewTimestamp(now),
+		Status:        protocol.TaskStatusQueued,
+		FollowUps:     []protocol.TaskFollowUp{},
+		PostReplies:   []protocol.TaskReply{},
+		Steps:         []protocol.TaskStep{},
+	}
+	if err := e.store.UpsertTask(task); err != nil {
+		return err
+	}
+	e.doSync(func() {
+		e.deliverTaskLocked(task, targetBot)
+	})
+	return nil
+}
+
+func (e *Engine) retryTask(task protocol.DispatchTask) {
+	e.doSync(func() {
+		bot, ok := e.findBotLocked(task.BotID)
+		if !ok {
+			return
+		}
+		latest := task
+		for _, tk := range e.tasks {
+			if tk.ID == task.ID {
+				latest = tk
+				break
+			}
+		}
+		e.deliverTaskLocked(latest, bot)
+	})
+}
+
+func (e *Engine) cancelTask(task protocol.DispatchTask) {
+	e.doSync(func() {
+		e.cancelTaskLocked(task)
+	})
+}
+
+func (e *Engine) cancelTaskLocked(task protocol.DispatchTask) {
+	now := protocol.NewTimestamp(e.clock().UTC())
+	updated, ok := e.finishTaskLocked(task.ID, func(tk *protocol.DispatchTask) {
+		tk.Status = protocol.TaskStatusCancelled
+		tk.CompletedAt = &now
+	})
+	ended := task
+	if ok {
+		ended = updated
+	}
+	e.dismissActiveBlockingSurfacesForEndedTaskLocked(ended)
+
+	if bot, found := e.findBotLocked(task.BotID); found {
+		sess := e.sessionForTask(bot, task.GroupID)
+		if e.runtime != nil && e.runtime.IsAvailable() {
+			go func(termName string) {
+				_ = e.runtime.InterruptTerminal(e.ctx, termName, 3)
+				e.refreshBotStates(e.ctx, termName)
+			}(sess.HerdrSessionName)
+		}
+	}
+}
+
+func (e *Engine) stopConversation(conversationID string) {
+	e.doSync(func() {
+		var pending []protocol.DispatchTask
+		for _, tk := range e.tasks {
+			if tk.ConversationID() == conversationID && protocol.IsPendingTaskStatus(tk.Status) {
+				pending = append(pending, tk)
+			}
+		}
+		for _, tk := range pending {
+			e.cancelTaskLocked(tk)
+		}
+	})
+}
+
+func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot) {
+	if task.GroupID == nil {
+		delete(e.activeMainScheduleIDs, bot.ID)
+		delete(e.finishedTaskWorkingTurns, bot.ID)
+	}
+	_, _ = e.mutateTask(task.ID, func(tk *protocol.DispatchTask) {
+		tk.Status = protocol.TaskStatusRunning
+		tk.ErrorMessage = nil
+		tk.CompletedAt = nil
+		tk.AwaitTurnAfter = nil
+		tk.ReplyReminded = false
+	})
+	e.markWorkingLocked(bot)
+	sess := e.sessionForTask(bot, task.GroupID)
+	e.sendInBackground(task.ID, sess.HerdrSessionName, func(ctx context.Context) error {
+		return e.deliverTaskToRuntime(ctx, task, bot)
+	})
+}
+
+func (e *Engine) deliverFollowUpLocked(fu protocol.TaskFollowUp, task protocol.DispatchTask, bot protocol.Bot) {
+	if task.GroupID == nil {
+		delete(e.finishedTaskWorkingTurns, bot.ID)
+	}
+	e.markWorkingLocked(bot)
+	sess := e.sessionForTask(bot, task.GroupID)
+	e.sendInBackground(task.ID, sess.HerdrSessionName, func(ctx context.Context) error {
+		return e.deliverFollowUpToRuntime(ctx, fu, task, bot)
+	})
+}
+
+func (e *Engine) markWorkingLocked(bot protocol.Bot) {
+	e.reloadTasksLocked(true)
+	st, ok := e.botStatuses[bot.ID]
+	if !ok {
+		st = protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
+	}
+	st.State = protocol.BotStateWorking
+	if schedID, exists := e.activeMainScheduleIDs[bot.ID]; exists {
+		s := schedID
+		st.ActiveScheduleID = &s
+	} else {
+		st.ActiveScheduleID = nil
+	}
+	if prev, exists := e.botStatuses[bot.ID]; !exists || !reflect.DeepEqual(prev, st) {
+		e.botStatuses[bot.ID] = st
+		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+	}
+}
+
+func (e *Engine) sendInBackground(taskID, terminalName string, sendFn func(ctx context.Context) error) {
+	e.bgWG.Add(1)
+	go func() {
+		defer e.bgWG.Done()
+		if err := sendFn(e.ctx); err != nil {
+			e.doSync(func() {
+				e.failTaskLocked(taskID, err.Error())
+			})
+		} else {
+			e.doSync(func() {
+				e.reloadTasksLocked(true)
+			})
+		}
+		e.refreshBotStates(e.ctx, terminalName)
+	}()
+}
+
+// --- 底层运行时投递（无锁后台执行） ---
+
+func (e *Engine) sessionForTask(bot protocol.Bot, groupID *string) protocol.Bot {
+	if groupID == nil || *groupID == "" {
+		return bot
+	}
+	name := group.SessionName(bot.HerdrSessionName, *groupID)
+	_, hasConv := e.store.LoadAgentSessions()[name]
+	return group.GroupSession(bot, *groupID, hasConv)
+}
+
+func (e *Engine) originAttrsForTask(task protocol.DispatchTask) []group.Attr {
+	bots := e.store.LoadBots()
+	groups := e.store.LoadGroups()
+	return taskOriginAttrs(
+		task,
+		func(id string) string {
+			for _, b := range bots {
+				if b.ID == id {
+					return b.Name
+				}
+			}
+			return ""
+		},
+		func(id string) string {
+			for _, g := range groups {
+				if g.ID == id {
+					return g.Name
+				}
+			}
+			return ""
+		},
+	)
+}
+
+func (e *Engine) deliverTaskToRuntime(ctx context.Context, task protocol.DispatchTask, bot protocol.Bot) error {
+	msg := formatDispatchEnvelope(task, e.originAttrsForTask(task))
+	_, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID))
+	return err
+}
+
+func (e *Engine) deliverFollowUpToRuntime(ctx context.Context, fu protocol.TaskFollowUp, task protocol.DispatchTask, bot protocol.Bot) error {
+	wantsSendNow := fu.SendNow && (task.GroupID == nil || *task.GroupID == "")
+	var preSendState string
+	if wantsSendNow && e.runtime != nil {
+		preSendState = e.runtime.QueryTerminalStatus(ctx, bot.HerdrSessionName).State
+	}
+	msg := formatFollowUpEnvelope(fu, task, e.originAttrsForTask(task))
+	receipt, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID))
+	if err != nil {
+		return err
+	}
+	if !wantsSendNow || e.runtime == nil {
+		return nil
+	}
+	agent, ok := e.findAgent(bot.AgentID)
+	if !ok {
+		return nil
+	}
+	wasWorking := preSendState == protocol.BotStateWorking
+	if receipt.Status != "" {
+		wasWorking = receipt.Status == protocol.BotStateWorking
+	}
+	if wasWorking {
+		e.runtime.SendNow(ctx, bot, agent.Integration)
+	}
+	return nil
+}
+
+func (e *Engine) deliverReplyReminderToRuntime(ctx context.Context, task protocol.DispatchTask, bot protocol.Bot) error {
+	msg := formatReplyReminderEnvelope(task, e.originAttrsForTask(task))
+	_, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID))
+	return err
+}
+
+func (e *Engine) deliverDirectMessage(ctx context.Context, message string, target protocol.Bot) error {
+	if _, err := e.dispatchMessageToRuntime(ctx, message, target); err != nil {
+		return err
+	}
+	return e.markConversationStartedIfNeeded(target)
+}
+
+func (e *Engine) sendForTask(ctx context.Context, message, taskID string, target protocol.Bot) (rt.SendReceipt, error) {
+	receipt, err := e.dispatchMessageToRuntime(ctx, message, target)
+	if err != nil {
+		return rt.SendReceipt{}, err
+	}
+	baseline := 0
+	if receipt.Turn != nil {
+		baseline = *receipt.Turn
+	} else if e.runtime != nil {
+		if st := e.runtime.QueryTerminalStatus(ctx, target.HerdrSessionName); st.Turn != nil {
+			baseline = *st.Turn
+		}
+	}
+	e.mutateTask(taskID, func(tk *protocol.DispatchTask) {
+		if !protocol.IsPendingTaskStatus(tk.Status) {
+			return
+		}
+		b := baseline
+		tk.AwaitTurnAfter = &b
+	})
+	_ = e.markConversationStartedIfNeeded(target)
+	return receipt, nil
+}
+
+func (e *Engine) dispatchMessageToRuntime(ctx context.Context, message string, target protocol.Bot) (rt.SendReceipt, error) {
+	receipt, err := e.dispatchOnceToRuntime(ctx, message, target)
+	if err != nil && rt.IsFinishedError(err) {
+		return e.dispatchOnceToRuntime(ctx, message, target)
+	}
+	return receipt, err
+}
+
+func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message string, target protocol.Bot) (rt.SendReceipt, error) {
+	didStart, err := e.ensureAgentSession(ctx, target)
+	if err != nil {
+		return rt.SendReceipt{}, err
+	}
+	if didStart {
+		turn, err := e.runtime.DispatchInitialTask(ctx, target.HerdrSessionName, message, target.WorkspacePath, target.Name)
+		if err != nil {
+			return rt.SendReceipt{}, err
+		}
+		return rt.SendReceipt{Turn: turn}, nil
+	}
+	return e.runtime.Dispatch(ctx, target, message)
+}
+
+func (e *Engine) ensureAgentSession(ctx context.Context, bot protocol.Bot) (bool, error) {
+	if e.runtime == nil {
+		return false, fmt.Errorf("未配置 herdr 运行时")
+	}
+	agent, ok := e.findAgent(bot.AgentID)
+	if !ok {
+		return false, fmt.Errorf("未找到外部 Agent「%s」", bot.AgentID)
+	}
+	if exe := agent.ExecutableName(); exe != "" && !e.agentInstalledLookup(exe) {
+		return false, fmt.Errorf("本机未安装 %s", agent.Name)
+	}
+	if err := e.prepareWorkspace(bot); err != nil {
+		return false, err
+	}
+	sessions := e.store.LoadAgentSessions()
+	launchBot, convID := resolveSessionLaunch(bot, agent.Integration, sessions)
+	helpers := e.currentHelpers()
+	sharedWS := filepath.Join(e.store.RootDir(), "bots", store.BotsSharedDirName)
+
+	buildCmd := func(b protocol.Bot, cid string) []string {
+		raw := adapter.LaunchCommand(b, agent, helpers, adapter.LaunchOptions{
+			ConversationID:      cid,
+			SharedWorkspacePath: sharedWS,
+			HomeDir:             e.store.RootDir(),
+		})
+		return adapter.Wrap(raw, "")
+	}
+
+	trustPrompt := adapter.StartupTrustPromptFor(agent.Integration)
+	didStart, err := e.runtime.EnsureSession(ctx, bot, buildCmd(launchBot, convID), trustPrompt, helpers.BuildID())
+	if err != nil {
+		return false, err
+	}
+	if bot.HasConversation && e.runtime.QueryTerminalStatus(ctx, bot.HerdrSessionName).State == protocol.BotStateOffline {
+		fresh := bot
+		fresh.HasConversation = false
+		return e.runtime.EnsureSession(ctx, fresh, buildCmd(fresh, ""), trustPrompt, helpers.BuildID())
+	}
+	return didStart, nil
+}
+
+func resolveSessionLaunch(bot protocol.Bot, integration protocol.AgentIntegration, sessions map[string]string) (protocol.Bot, string) {
+	if cid, ok := sessions[bot.HerdrSessionName]; ok && cid != "" {
+		return bot, cid
+	}
+	if !bot.HasConversation || integration == protocol.IntegrationClaudeCode {
+		return bot, ""
+	}
+	groupPrefix := bot.HerdrSessionName + group.GroupSessionMarker
+	for k := range sessions {
+		if strings.HasPrefix(k, groupPrefix) || adapter.IsScheduleSessionName(k, bot.HerdrSessionName) {
+			fresh := bot
+			fresh.HasConversation = false
+			return fresh, ""
+		}
+	}
+	return bot, ""
+}
+
+func (e *Engine) markConversationStartedIfNeeded(bot protocol.Bot) error {
+	if bot.HasConversation {
+		return nil
+	}
+	for _, latest := range e.store.LoadBots() {
+		if latest.ID == bot.ID && latest.HerdrSessionName == bot.HerdrSessionName && !latest.HasConversation {
+			latest.HasConversation = true
+			if err := e.store.UpsertBot(latest); err != nil {
+				return err
+			}
+			e.doAsync(func() {
+				e.reloadLocked(true)
+			})
+			return nil
+		}
+	}
+	return nil
+}

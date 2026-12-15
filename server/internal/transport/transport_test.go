@@ -1,10 +1,15 @@
 package transport
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -197,5 +202,115 @@ func TestServerAuth(t *testing.T) {
 	inbound, _ = protocol.DecodeServerFrame(respBytes)
 	if inbound.Frame == nil || inbound.Frame.Reply.Kind != protocol.ReplyKindHello || inbound.Frame.Reply.Hello.ProtocolVersion != protocol.Version {
 		t.Fatalf("正确 token 应握手成功: %s", respBytes)
+	}
+}
+
+func TestMacInvokeAndMCP(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "s.sock")
+	mcpPort := 0
+
+	srv := NewServer(ServerConfig{
+		SocketPath:       sock,
+		Build:            "test-mac",
+		Handler:          &stubHandler{build: "test-mac"},
+		MCPPort:          &mcpPort,
+		MCPRunDir:        dir,
+		MacInvokeTimeout: 300 * time.Millisecond,
+		MCPHandler: func(_ context.Context, botID, _ string, _ []byte) []byte {
+			return []byte(`{"jsonrpc":"2.0","id":1,"result":{"botId":"` + botID + `"}}`)
+		},
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("启动 Server 失败: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. 验证 MCP HTTP 监听与 mcp-token 文件持久化
+	if srv.MCPPort() <= 0 || srv.MCPToken() == "" {
+		t.Fatalf("MCP HTTP 未正确启动: port=%d token=%q", srv.MCPPort(), srv.MCPToken())
+	}
+	tokBytes, err := os.ReadFile(filepath.Join(dir, "mcp-token"))
+	if err != nil || strings.TrimSpace(string(tokBytes)) != srv.MCPToken() {
+		t.Fatalf("mcp-token 落盘不符: err=%v got=%q want=%q", err, string(tokBytes), srv.MCPToken())
+	}
+	httpReq, _ := http.NewRequest(http.MethodPost, "http://"+srv.MCPAddr()+"/mcp/bot-abc", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	httpReq.Header.Set("Authorization", "Bearer "+srv.MCPToken())
+	httpResp, err := http.DefaultClient.Do(httpReq)
+	if err != nil {
+		t.Fatalf("MCP HTTP 请求失败: %v", err)
+	}
+	body, _ := io.ReadAll(httpResp.Body)
+	_ = httpResp.Body.Close()
+	if httpResp.StatusCode != http.StatusOK || !strings.Contains(string(body), "bot-abc") {
+		t.Fatalf("MCP HTTP 应答不符: code=%d body=%s", httpResp.StatusCode, body)
+	}
+
+	// 2. 无 App 在线时 InvokeMac 立即返回 ErrNoMacProvider
+	if _, err := srv.InvokeMac(context.Background(), protocol.SystemActionRequest{Action: "clipboard_read"}); !errors.Is(err, ErrNoMacProvider) {
+		t.Fatalf("无 App 在线应返回 ErrNoMacProvider, got %v", err)
+	}
+
+	// 3. 连接两个 App 客户端，验证最近连上者优先承接 invoke
+	dialApp := func() (net.Conn, *bufio.Reader) {
+		nc, err := net.DialTimeout("unix", sock, 2*time.Second)
+		if err != nil {
+			t.Fatalf("连接 Unix Socket 失败: %v", err)
+		}
+		rd := bufio.NewReader(nc)
+		hello, _ := protocol.NewClientFrame(0, protocol.MethodHello, protocol.HelloParams{
+			ProtocolVersion: protocol.Version, Build: "app-1", Client: protocol.ClientKindApp,
+		})
+		raw, _ := json.Marshal(hello)
+		_, _ = nc.Write(append(raw, '\n'))
+		if _, err := rd.ReadBytes('\n'); err != nil {
+			t.Fatalf("读取 hello 应答失败: %v", err)
+		}
+		return nc, rd
+	}
+
+	app1, _ := dialApp()
+	defer app1.Close()
+	app2, rd2 := dialApp()
+	defer app2.Close()
+
+	// 在后台响应 app2 收到的 invoke 帧
+	errCh := make(chan error, 1)
+	go func() {
+		line, err := rd2.ReadBytes('\n')
+		if err != nil {
+			errCh <- err
+			return
+		}
+		in, err := protocol.DecodeServerFrame(bytes.TrimSpace(line))
+		if err != nil || in.Frame == nil || in.Frame.Kind != protocol.ServerFrameInvoke {
+			errCh <- errors.New("未收到 invoke 帧")
+			return
+		}
+		resFrame, _ := protocol.NewClientFrame(1, protocol.MethodMacResult, protocol.SystemActionResponse{
+			ID:     in.Frame.Invoke.ID,
+			OK:     true,
+			Output: "copied-text",
+		})
+		raw, _ := json.Marshal(resFrame)
+		_, err = app2.Write(append(raw, '\n'))
+		errCh <- err
+	}()
+
+	resp, err := srv.InvokeMac(context.Background(), protocol.SystemActionRequest{Action: "clipboard_read"})
+	if err != nil {
+		t.Fatalf("InvokeMac 失败: %v", err)
+	}
+	if !resp.OK || resp.Output != "copied-text" {
+		t.Fatalf("InvokeMac 结果不符: %+v", resp)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("模拟 App 回传失败: %v", err)
+	}
+
+	// 4. App 不回传时按超时返回 ErrMacInvokeTimeout
+	_, err = srv.InvokeMac(context.Background(), protocol.SystemActionRequest{Action: "open_in_rex"})
+	if !errors.Is(err, ErrMacInvokeTimeout) {
+		t.Fatalf("未回传应超时返回 ErrMacInvokeTimeout, got %v", err)
 	}
 }
