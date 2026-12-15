@@ -11,8 +11,6 @@ import (
 
 // Rex 终端集成与系统动作常量。
 const (
-	// RexBundleIdentifier Rex macOS 应用的 Bundle ID。
-	RexBundleIdentifier = "com.superlogical.rex"
 	// RexAppBundleName Rex 在标准应用目录中的 .app 目录名。
 	RexAppBundleName = "Rex.app"
 	// RexCLIRelativePath Rex CLI 在 Rex.app 包内的相对路径。
@@ -21,8 +19,6 @@ const (
 	OpenInRexAction = "open_in_rex"
 	// OpenInRexSubagentArg open_in_rex 动作中指定子代理终端名的参数键名。
 	OpenInRexSubagentArg = "subagent"
-	// rexSessionLabelPrefix Rex session 名称前缀。
-	rexSessionLabelPrefix = "Lulu Bot · "
 	// darwinGOOS macOS 平台的 runtime.GOOS 值。
 	darwinGOOS = "darwin"
 )
@@ -92,11 +88,6 @@ func (r *RexLauncher) IsInstalledOnHost() bool {
 // IsRexInstalledOnHost 是默认宿主机 Rex 安装探测便捷入口。
 func IsRexInstalledOnHost() bool {
 	return NewRexLauncher().IsInstalledOnHost()
-}
-
-// RexSessionLabel 生成 Bot 对应的 Rex 会话展示标签。
-func RexSessionLabel(botName string) string {
-	return rexSessionLabelPrefix + botName
 }
 
 // BuildOpenInRexRequest 构造转发给在线 Mac App 的 open_in_rex 系统能力请求。

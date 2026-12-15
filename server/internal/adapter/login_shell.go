@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,14 +23,9 @@ const (
 	defaultShellFallback = "/bin/zsh"
 	// ProbeTimeout 探测命令时等待登录 shell 加载配置文件的默认超时时间。
 	ProbeTimeout = 10 * time.Second
-	// versionProbeTimeout 查询 Agent 版本号时的单次命令超时时间。
-	versionProbeTimeout = 5 * time.Second
 	// envBinaryPath env 命令绝对路径（用于识别并转换环境变量前缀）。
 	envBinaryPath = "/usr/bin/env"
 )
-
-// versionNumberPattern 匹配形如 2.1.332 / 0.172.0 的语义版本号。
-var versionNumberPattern = regexp.MustCompile(`\d+(?:\.\d+)+`)
 
 // LoginShell 封装用户登录 shell 的命令包装、PATH 搜索与命令可用性缓存。
 type LoginShell struct {
@@ -304,11 +298,6 @@ func (s *LoginShell) DetectInstalledAgents(ctx context.Context, agents []protoco
 func (s *LoginShell) Run(ctx context.Context, command []string, timeout time.Duration) (string, error) {
 	wrapped := Wrap(command, s.shellPath)
 	return s.runCommand(ctx, wrapped[0], ProbeArguments(wrapped[2]), timeout)
-}
-
-// VersionNumber 从 --version 输出中提取首个语义版本号（如 2.1.332）。
-func VersionNumber(output string) string {
-	return versionNumberPattern.FindString(output)
 }
 
 func (s *LoginShell) commandExists(ctx context.Context, name string) bool {

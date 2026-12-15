@@ -82,19 +82,6 @@ func (s *Server) MCPAddr() string {
 	return net.JoinHostPort(mcp.HTTPLoopbackHost, strconv.Itoa(port))
 }
 
-// MCPHTTPAccess 返回可用于注入 Bot 工作区的本机 HTTP MCP 接入信息，未挂载时返回 nil。
-func (s *Server) MCPHTTPAccess() *mcp.MCPHTTPAccess {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.mcpServer == nil {
-		return nil
-	}
-	return &mcp.MCPHTTPAccess{
-		Port:  s.mcpServer.Port(),
-		Token: s.mcpServer.Token(),
-	}
-}
-
 func (s *Server) closeMCPListener() {
 	s.mu.Lock()
 	hs := s.mcpServer

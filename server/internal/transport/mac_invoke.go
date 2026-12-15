@@ -34,13 +34,6 @@ type pendingMacCall struct {
 	ch         chan macCallOutcome
 }
 
-// HasMacProvider 返回当前是否存在至少一个在线的 Mac App（client == "app"）连接。
-func (s *Server) HasMacProvider() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.macProviders) > 0
-}
-
 // InvokeMac 向最近连上的在线 Mac App 连接发送反向 invoke 帧，并阻塞等待 macResult 回传或超时。
 func (s *Server) InvokeMac(ctx context.Context, req protocol.SystemActionRequest) (protocol.SystemActionResponse, error) {
 	if req.ID == "" {

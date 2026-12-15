@@ -2,12 +2,8 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"time"
 
@@ -248,24 +244,6 @@ func (e *Engine) refreshRexInstalledLocked(broadcast bool) {
 	}
 }
 
-func defaultRexInstalledDetector() bool {
-	if runtime.GOOS != darwinOSName {
-		return false
-	}
-	dirs := []string{"/Applications"}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		dirs = append(dirs, filepath.Join(home, "Applications"))
-	}
-	for _, dir := range dirs {
-		cli := filepath.Join(dir, rexAppBundleName, rexCLIRelativePath)
-		info, err := os.Stat(cli)
-		if err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-			return true
-		}
-	}
-	return false
-}
-
 func (e *Engine) recomputeInstalledAgentsLocked(broadcast bool) {
 	nextInstalled := make([]string, 0, len(e.agents))
 	for _, agent := range e.agents {
@@ -360,9 +338,4 @@ func equalTimeMaps(a, b map[string]time.Time) bool {
 		}
 	}
 	return true
-}
-
-// EncodeEventForTest 供测试将单个引擎事件编码为 JSON。
-func EncodeEventForTest(ev protocol.EngineEvent) ([]byte, error) {
-	return json.Marshal(protocol.NewEventFrame(ev, nil))
 }

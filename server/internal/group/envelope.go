@@ -141,50 +141,7 @@ func buildPrompt(
 	return strings.Join(lines, "\n")
 }
 
-// formatGroupTaskEnvelope 封包群成员新任务消息：<lulubot task="..." from="group" group="...">。
-func formatGroupTaskEnvelope(task protocol.DispatchTask, groupName string) string {
-	resolvedGroup := groupName
-	if resolvedGroup == "" && task.GroupID != nil {
-		resolvedGroup = *task.GroupID
-	}
-	attrs := []Attr{
-		AttrString("task", task.ID),
-		AttrString("from", "group"),
-		AttrString("group", resolvedGroup),
-	}
-	return WrapEnvelope(attrs, withAttachments(task.Prompt, task.Attachments))
-}
-
-// formatGroupFollowUpEnvelope 封包群成员进行中任务的补充消息：<lulubot task="..." from="group" group="..." kind="followup">。
-func formatGroupFollowUpEnvelope(followUp protocol.TaskFollowUp, task protocol.DispatchTask, groupName string) string {
-	resolvedGroup := groupName
-	if resolvedGroup == "" && task.GroupID != nil {
-		resolvedGroup = *task.GroupID
-	}
-	attrs := []Attr{
-		AttrString("task", task.ID),
-		AttrString("from", "group"),
-		AttrString("group", resolvedGroup),
-		AttrString("kind", KindFollowUp),
-	}
-	return WrapEnvelope(attrs, withAttachments(followUp.Prompt, followUp.Attachments))
-}
-
-// formatGroupReminderEnvelope 封包群成员未调用 reply 时的提醒消息：<lulubot task="..." from="group" group="..." kind="reminder">。
-func formatGroupReminderEnvelope(task protocol.DispatchTask, groupName string) string {
-	resolvedGroup := groupName
-	if resolvedGroup == "" && task.GroupID != nil {
-		resolvedGroup = *task.GroupID
-	}
-	attrs := []Attr{
-		AttrString("task", task.ID),
-		AttrString("from", "group"),
-		AttrString("group", resolvedGroup),
-		AttrString("kind", KindReminder),
-	}
-	return WrapEnvelope(attrs, reminderBody)
-}
-
+// formatGroupEnvelope 相关的通用附件格式化函数。
 // FormatAttachmentElements 将附件中的划词、截图、文件与引用格式化为内联给 Agent 的 XML 子标签。
 func FormatAttachmentElements(att *protocol.MessageAttachments) string {
 	if att == nil {
@@ -223,12 +180,4 @@ func FormatAttachmentElements(att *protocol.MessageAttachments) string {
 		}, escapeClosingTags(q.Text, "quote")))
 	}
 	return strings.Join(lines, "\n")
-}
-
-func withAttachments(prompt string, att *protocol.MessageAttachments) string {
-	elements := FormatAttachmentElements(att)
-	if elements == "" {
-		return prompt
-	}
-	return elements + "\n" + prompt
 }

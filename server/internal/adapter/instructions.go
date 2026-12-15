@@ -213,26 +213,6 @@ func UpsertInstructionsFile(filePath, body string) error {
 	return util.WriteFileAtomic(filePath, []byte(updated), 0o644)
 }
 
-// WithoutManagedBlock 去除托管块，仅保留用户或 lead 编写的角色设定。
-func WithoutManagedBlock(text string) string {
-	startIdx := strings.Index(text, ManagedBlockStart)
-	endIdx := strings.Index(text, ManagedBlockEnd)
-	if startIdx < 0 || endIdx < startIdx {
-		return strings.TrimSpace(text)
-	}
-	return strings.TrimSpace(text[:startIdx] + text[endIdx+len(ManagedBlockEnd):])
-}
-
-// CustomInstructions 读取 Bot 工作区指令文件中托管块以外的自定义角色设定。
-func CustomInstructions(bot protocol.Bot) string {
-	path := filepath.Join(bot.WorkspacePath, DefaultInstructionsFileName)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return WithoutManagedBlock(string(data))
-}
-
 // WriteCustomInstructions 覆盖角色设定并保留现有托管块（随后 PrepareWorkspace 会按模板刷新托管块）。
 func WriteCustomInstructions(text string, bot protocol.Bot) error {
 	path := filepath.Join(bot.WorkspacePath, DefaultInstructionsFileName)

@@ -747,16 +747,6 @@ func (tb *Toolbox) Call(ctx context.Context, name, argumentsJSON string) (string
 	return tool.Handler(ctx, args)
 }
 
-// ServerSpec 返回绑定到当前 Toolbox 的 MCP 服务端规格（供官方 SDK 构造 Server 使用）。
-func (tb *Toolbox) ServerSpec() ServerSpec {
-	return ServerSpec{
-		Name:         ServerName,
-		Instructions: tb.instructions,
-		ToolsJSON:    tb.ListingJSON(),
-		Call:         tb.Call,
-	}
-}
-
 func parseArguments(argumentsJSON string) map[string]any {
 	trimmed := strings.TrimSpace(argumentsJSON)
 	if trimmed == "" {

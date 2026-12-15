@@ -120,17 +120,6 @@ func (m *mockHerdrRunner) allMessages() []sentMessageRecord {
 	return append([]sentMessageRecord(nil), m.sentMessages...)
 }
 
-func (m *mockHerdrRunner) wasKilled(terminal string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, k := range m.killedTerms {
-		if k == terminal {
-			return true
-		}
-	}
-	return false
-}
-
 type testHarness struct {
 	t      *testing.T
 	root   string

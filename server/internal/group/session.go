@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
@@ -37,10 +36,6 @@ const (
 	KindReminder = "reminder"
 	// userSenderName 群消息中用户发言的默认显示名。
 	userSenderName = "用户"
-	// botTokenKind 内联 @ Bot 胶囊的类型标识。
-	botTokenKind = "bot"
-	// botTokenSymbol 内联 @ Bot 胶囊的默认图标标识。
-	botTokenSymbol = "person.crop.circle"
 	// maxArchiveBytes 非临时图片附件归档到 inbox 目录的最大字节数（50 MiB）。
 	maxArchiveBytes int64 = 50 * 1024 * 1024
 	// maxInlineSelectionLength 划词选区直接展开进正文的最大字符数（超出在 <selection> 附全文）。
@@ -63,8 +58,6 @@ const (
 	defaultDirPerm os.FileMode = 0o755
 	// defaultFilePerm 创建归档文件使用的默认权限。
 	defaultFilePerm os.FileMode = 0o644
-	// reminderBody 未调用 reply 时的提醒正文。
-	reminderBody = "你结束了本轮工作，但没有调用 reply，对方看不到你的任何回复。"
 )
 
 // 群聊领域错误。
@@ -114,11 +107,6 @@ func SessionName(baseSessionName, groupID string) string {
 		prefix = prefix[:groupSessionIDLength]
 	}
 	return baseSessionName + GroupSessionMarker + prefix
-}
-
-// isGroupSessionName 判断终端名是否属于指定 Bot 的群聊独立会话。
-func isGroupSessionName(name, baseSessionName string) bool {
-	return strings.HasPrefix(name, baseSessionName+GroupSessionMarker)
 }
 
 // derivedSessionID 基于 botId 与 scope 计算确定性的 RFC 4122 v3（MD5）小写 UUID。

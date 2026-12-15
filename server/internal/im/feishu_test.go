@@ -146,9 +146,6 @@ func TestFeishuEventParser_MessagesAndPolicies(t *testing.T) {
 			}
 		}
 	}`)
-	if !IsFeishuCardActionEvent(cardEvent) {
-		t.Fatal("应识别为卡片回调事件")
-	}
 	action, ok := ParseFeishuCardAction(cardEvent, "feishu")
 	if !ok {
 		t.Fatal("卡片回调应解析成功")

@@ -233,7 +233,7 @@ func TestClientPermissionBoundaries(t *testing.T) {
 	}
 }
 
-func TestIsValidIDAndFormat(t *testing.T) {
+func TestIsValidID(t *testing.T) {
 	if !IsValidID("abc-123-DEF") {
 		t.Error("合法 UUID/ID 应通过校验")
 	}
@@ -241,20 +241,6 @@ func TestIsValidIDAndFormat(t *testing.T) {
 		if IsValidID(bad) {
 			t.Errorf("非法 ID %q 不应通过校验", bad)
 		}
-	}
-	if got := Format(nil); got != "没有找到记忆" {
-		t.Errorf("空列表格式化不符: %q", got)
-	}
-	formatted := Format([]Record{{
-		ID:        "id-1",
-		Namespace: "bot-a",
-		Title:     "标题",
-		Content:   "正文",
-		Tags:      []string{"t1", "t2"},
-	}})
-	want := "- [id-1] 标题（bot-a，标签 t1、t2）\n  正文"
-	if formatted != want {
-		t.Errorf("Format 不符:\ngot:  %q\nwant: %q", formatted, want)
 	}
 }
 

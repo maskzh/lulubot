@@ -54,9 +54,6 @@ func TestLoginShellWrapAndDetect(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("期望仅探测 2 次（命中缓存），实际 %d 次", calls)
 	}
-	if v := VersionNumber("claude-code v2.1.332 (stable)"); v != "2.1.332" {
-		t.Fatalf("VersionNumber 提取异常: %q", v)
-	}
 }
 
 func TestInstructionsRenderAndIdempotentUpsert(t *testing.T) {
@@ -114,8 +111,8 @@ func TestInstructionsRenderAndIdempotentUpsert(t *testing.T) {
 	if strings.Count(text, ManagedBlockStart) != 1 || !strings.Contains(text, "v2 内容") || strings.Contains(text, "v1 内容") {
 		t.Fatalf("托管块更新未幂等替换:\n%s", text)
 	}
-	if gotCustom := WithoutManagedBlock(text); gotCustom != custom {
-		t.Fatalf("自定义设定未保留，got=%q want=%q", gotCustom, custom)
+	if !strings.HasPrefix(text, custom) {
+		t.Fatalf("自定义设定未保留:\n%s", text)
 	}
 }
 

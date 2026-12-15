@@ -41,11 +41,6 @@ type cronExpression struct {
 	spec     *cron.SpecSchedule
 }
 
-// String 返回规范化后的 5 段 Cron 表达式字符串。
-func (c *cronExpression) String() string {
-	return c.RawValue
-}
-
 // parseCron 解析标准 5 段 Cron 表达式（支持 *、范围 a-b、步进 */n 与 a-b/n、列表 a,b 及星期 0/7 兼容）。
 func parseCron(expression string) (*cronExpression, error) {
 	trimmed := strings.TrimSpace(expression)

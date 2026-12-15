@@ -339,8 +339,8 @@ func TestScheduleSessionNamingAndDerivation(t *testing.T) {
 		if len(name) > 32 || !pattern.MatchString(name) {
 			t.Fatalf("终端名不符合 herdr 规范: %q (len=%d)", name, len(name))
 		}
-		if !isScheduleSessionName(name, "bot-950c7b") {
-			t.Fatalf("IsScheduleSessionName 应返回 true: %q", name)
+		if !strings.HasPrefix(name, "bot-950c7b"+scheduleSessionMarker) {
+			t.Fatalf("定时任务终端名应带 sched 前缀: %q", name)
 		}
 		seen[name] = struct{}{}
 	}

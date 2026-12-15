@@ -185,58 +185,6 @@ const (
 	MethodSetSecret = "setSecret"
 )
 
-// IsPlannedUnimplementedMethod 判断方法名是否属于 M2/M3 已规划但 M1 未实现的方法。
-func IsPlannedUnimplementedMethod(method string) bool {
-	switch method {
-	case MethodRefreshBotStates,
-		MethodUpdateFeatureSettings,
-		MethodUpdateBot,
-		MethodDeleteBot,
-		MethodResetBotContext,
-		MethodSwitchBotAgent,
-		MethodCreateLead,
-		MethodMakeLead,
-		MethodCreateBot,
-		MethodUpdateAgent,
-		MethodRemoveAgent,
-		MethodStopSubagent,
-		MethodTailnetStatus,
-		MethodTailnetLogout,
-		MethodOpenInRex,
-		MethodAnswerBlocked,
-		MethodRespondToPermission,
-		MethodSubmitSurfaceAction,
-		MethodDismissSurface,
-		MethodDispatchUserMessage,
-		MethodRetryTask,
-		MethodCancelTask,
-		MethodStopConversation,
-		MethodCreateGroup,
-		MethodDeleteGroup,
-		MethodRenameGroup,
-		MethodRemoveMember,
-		MethodPostGroupMessage,
-		MethodRunScheduleNow,
-		MethodToggleScheduleEnabled,
-		MethodDeleteSchedule,
-		MethodUpdateIMChannel,
-		MethodRemoveIMChannel,
-		MethodTestIMConnection,
-		MethodMCPSession,
-		MethodMCPCall,
-		MethodHook,
-		MethodStatusLine,
-		MethodRefreshBotUsage,
-		MethodMacResult,
-		MethodTranscribeAudio,
-		MethodSecretStatus,
-		MethodSetSecret:
-		return true
-	default:
-		return false
-	}
-}
-
 // 服务端推送事件名常量。
 const (
 	// EventBots 全量 Bot 列表替换事件。

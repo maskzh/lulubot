@@ -252,11 +252,6 @@ func SessionName(baseSessionName, scheduleID string) string {
 	return fmt.Sprintf("%s%s%x", baseSessionName, scheduleSessionMarker, sum[:scheduleSessionHashBytes])
 }
 
-// isScheduleSessionName 判断终端名是否属于指定 Bot 的独立定时任务后台会话。
-func isScheduleSessionName(name, baseSessionName string) bool {
-	return strings.HasPrefix(name, baseSessionName+scheduleSessionMarker)
-}
-
 // derivedSessionID 基于 botID、scheduleID 与会话代数派生确定性 RFC 4122 v3（MD5）小写 UUID。
 func derivedSessionID(botID, scheduleID string, sessionEpoch int) string {
 	scope := fmt.Sprintf("%s/%s/%d", scheduleSessionScope, scheduleID, sessionEpoch)

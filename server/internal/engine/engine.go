@@ -29,16 +29,10 @@ import (
 const (
 	// commandQueueCapacity 单写者主状态循环的命令通道缓冲大小。
 	commandQueueCapacity = 256
-	// rexAppBundleName Rex 应用包目录名。
-	rexAppBundleName = "Rex.app"
-	// rexCLIRelativePath Rex CLI 在应用包内的相对路径。
-	rexCLIRelativePath = "Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 	// uploadFilePerm 上传文件创建的默认权限。
 	uploadFilePerm os.FileMode = 0o644
 	// uploadDirPerm 上传目录创建的默认权限。
 	uploadDirPerm os.FileMode = 0o755
-	// darwinOSName macOS 平台 GOOS 名称。
-	darwinOSName = "darwin"
 	// defaultTurnSettleDuration 回到空闲后确认本轮真正结束的默认等待时长。
 	defaultTurnSettleDuration = 2 * time.Second
 	// defaultRenderCardTimeout blocking 交互卡片等待用户作答的默认超时（30 分钟）。
@@ -195,7 +189,7 @@ func New(st store.Store, opts Options) *Engine {
 	}
 	rexDetector := opts.RexInstalledDetector
 	if rexDetector == nil {
-		rexDetector = defaultRexInstalledDetector
+		rexDetector = rt.IsRexInstalledOnHost
 	}
 	loginShell := opts.LoginShell
 	hasCustomLookup := opts.AgentInstalledLookup != nil

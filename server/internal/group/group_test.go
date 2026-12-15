@@ -520,81 +520,9 @@ func TestCollaborationDisabledBotIsIsolated(t *testing.T) {
 	if ds3, err := f.svc.PrepareDeliveries(grp.ID); err != nil || len(ds3) != 0 {
 		t.Fatalf("关闭协作的成员发言不应触发其他成员: %+v err=%v", ds3, err)
 	}
-
-	// 5. 手打 @ 转胶囊时跳过未开启协作的 Bot
-	txt := "@Alice 和 @Bob 看看"
-	tokenized := tokenizeMentions([]protocol.MessageSegment{{Type: protocol.SegmentTypeText, Text: &txt}}, []protocol.Bot{f.alice, bobDisabled})
-	var titles []string
-	for _, seg := range tokenized {
-		if seg.Type == protocol.SegmentTypeToken && seg.Token != nil {
-			titles = append(titles, seg.Token.Title)
-		}
-	}
-	if !slices.Equal(titles, []string{"Alice"}) {
-		t.Fatalf("手打 @ 转胶囊应跳过未开启协作的 Bob，实际: %v", titles)
-	}
 }
 
-func TestRouteMessageSelfFilterAndMemberCap(t *testing.T) {
-	bots := make([]protocol.Bot, 0, 8)
-	for i := 0; i < 8; i++ {
-		bots = append(bots, protocol.Bot{
-			ID:               fmt.Sprintf("b%d", i),
-			Name:             fmt.Sprintf("Bot%d", i),
-			HerdrSessionName: fmt.Sprintf("bot-%d", i),
-		})
-	}
-	grp := protocol.BotGroup{
-		ID:        "g1",
-		Name:      "大群",
-		MemberIDs: []string{"b0", "b1", "b2", "b3", "b4"},
-	}
-
-	// 自发消息 @ 自己不回环；同时 @ 两个群外 Bot 但群上限为 6，只拉入 1 个
-	senderID := "b0"
-	res := routeMessage(groupMessage{
-		ID:          "m1",
-		SenderBotID: &senderID,
-		Text:        "@Bot0 @Bot1 @Bot5 @Bot6 一起看",
-	}, grp, bots)
-
-	if !slices.Equal(res.InvitedBotIDs, []string{"b5"}) {
-		t.Fatalf("达到上限 6 时只应拉入 Bot5，实际: %v", res.InvitedBotIDs)
-	}
-	gotRecipientIDs := make([]string, 0, len(res.Recipients))
-	for _, r := range res.Recipients {
-		gotRecipientIDs = append(gotRecipientIDs, r.ID)
-	}
-	if !slices.Equal(gotRecipientIDs, []string{"b1", "b5"}) {
-		t.Fatalf("应过滤自发消息 Bot0 并投递 Bot1 与新拉入的 Bot5，实际: %v", gotRecipientIDs)
-	}
-}
-
-func TestTokenizeMentionsLongestFirstAndEmailBoundary(t *testing.T) {
-	bots := []protocol.Bot{
-		{ID: "1", Name: "Lulu"},
-		{ID: "2", Name: "Lulu Pro"},
-	}
-	ref := "Lulu"
-	existing := protocol.InlineToken{ID: "tok-existing", Kind: botTokenKind, Title: "Lulu", Symbol: botTokenSymbol, ReferenceName: &ref}
-	txt := "@Lulu Pro 和 @Lulu 看看，邮箱 a@Lulu"
-	segs := tokenizeMentions([]protocol.MessageSegment{
-		{Type: protocol.SegmentTypeText, Text: &txt},
-		{Type: protocol.SegmentTypeToken, Token: &existing},
-	}, bots)
-
-	var titles []string
-	for _, seg := range segs {
-		if seg.Type == protocol.SegmentTypeToken && seg.Token != nil {
-			titles = append(titles, seg.Token.Title)
-		}
-	}
-	if !slices.Equal(titles, []string{"Lulu Pro", "Lulu", "Lulu"}) {
-		t.Fatalf("最长名优先与邮箱边界处理异常，实际: %v", titles)
-	}
-}
-
-func TestBuildPromptOmittedAndEnvelopeEscaping(t *testing.T) {
+func TestBuildPromptOmittedAndEscaping(t *testing.T) {
 	alice := protocol.Bot{ID: "a", Name: "Alice"}
 	bob := protocol.Bot{ID: "b", Name: "Bob"}
 	grp := protocol.BotGroup{ID: "g1", Name: `A&B "群"`, MemberIDs: []string{"a", "b"}}
@@ -620,22 +548,13 @@ func TestBuildPromptOmittedAndEnvelopeEscaping(t *testing.T) {
 		t.Fatalf("正文内的结束标签应被转义: %s", prompt)
 	}
 
-	gid := grp.ID
-	task := protocol.DispatchTask{ID: "t-1", BotID: alice.ID, GroupID: &gid, Prompt: prompt}
-	env := formatGroupTaskEnvelope(task, grp.Name)
+	env := WrapEnvelope([]Attr{
+		AttrString("task", "t-1"),
+		AttrString("from", "group"),
+		AttrString("group", grp.Name),
+	}, prompt)
 	if !strings.HasPrefix(env, `<lulubot task="t-1" from="group" group="A&amp;B &quot;群&quot;">`) || !strings.HasSuffix(env, "\n</lulubot>") {
 		t.Fatalf("群任务封包格式异常: %s", env)
-	}
-
-	fu := protocol.TaskFollowUp{ID: "fu-1", Prompt: "补充内容"}
-	fuEnv := formatGroupFollowUpEnvelope(fu, task, grp.Name)
-	if !strings.Contains(fuEnv, `kind="followup"`) || !strings.Contains(fuEnv, "补充内容") {
-		t.Fatalf("群补充封包格式异常: %s", fuEnv)
-	}
-
-	remEnv := formatGroupReminderEnvelope(task, grp.Name)
-	if !strings.Contains(remEnv, `kind="reminder"`) || !strings.Contains(remEnv, "没有调用 reply") {
-		t.Fatalf("群未回复提醒封包格式异常: %s", remEnv)
 	}
 }
 
@@ -649,8 +568,8 @@ func TestGroupSessionDerivationAndMemberManagement(t *testing.T) {
 	if session.HerdrSessionName != f.alice.HerdrSessionName+"-gabcdef" {
 		t.Fatalf("群会话终端名不符: %s", session.HerdrSessionName)
 	}
-	if !isGroupSessionName(session.HerdrSessionName, f.alice.HerdrSessionName) {
-		t.Fatalf("IsGroupSessionName 应返回 true")
+	if !strings.HasPrefix(session.HerdrSessionName, f.alice.HerdrSessionName+GroupSessionMarker) {
+		t.Fatalf("群会话终端名应带群标记前缀: %s", session.HerdrSessionName)
 	}
 	if !session.HasConversation || session.SessionID == nil {
 		t.Fatalf("群会话状态不符: %+v", session)

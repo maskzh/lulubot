@@ -451,11 +451,6 @@ func NewClient(executable string, loc Location) *Client {
 	}
 }
 
-// NewClientWithBackend 使用自定义存储后端构造记忆客户端（便于单测）。
-func NewClientWithBackend(backend Backend) *Client {
-	return &Client{backend: backend}
-}
-
 // Available 返回当前是否具备可用的记忆后端（对 CLI 后端要求已定位到可执行文件）。
 func (c *Client) Available() bool {
 	if c == nil || c.backend == nil {
@@ -603,22 +598,6 @@ func (c *Client) requireExisting(ctx context.Context, id string) (*Record, error
 		return nil, &Error{Message: fmt.Sprintf("找不到记忆 %s", id)}
 	}
 	return rec, nil
-}
-
-// Format 将记忆列表格式化为面向 Agent 展示的文本。
-func Format(records []Record) string {
-	if len(records) == 0 {
-		return "没有找到记忆"
-	}
-	lines := make([]string, len(records))
-	for i, rec := range records {
-		tags := ""
-		if len(rec.Tags) > 0 {
-			tags = "，标签 " + strings.Join(rec.Tags, "、")
-		}
-		lines[i] = fmt.Sprintf("- [%s] %s（%s%s）\n  %s", rec.ID, rec.Title, rec.Namespace, tags, rec.Content)
-	}
-	return strings.Join(lines, "\n")
 }
 
 func splitTerms(query string) []string {

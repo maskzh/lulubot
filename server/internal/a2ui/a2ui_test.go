@@ -2,7 +2,6 @@ package a2ui
 
 import (
 	"errors"
-	"reflect"
 	"testing"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -306,95 +305,5 @@ func TestNormalizeBindings_AndPrepareComponents(t *testing.T) {
 	// 4. 处理后通过校验
 	if err := ValidateSurface(prepared, nil); err != nil {
 		t.Fatalf("PrepareComponents 后应通过校验：%v", err)
-	}
-}
-
-func TestSubmissionSummary(t *testing.T) {
-	formComponents := []map[string]protocol.A2UIValue{
-		{
-			"id":        protocol.A2UIString("root"),
-			"component": protocol.A2UIString(ComponentColumn),
-			"children":  protocol.A2UIArray(protocol.A2UIString("version"), protocol.A2UIString("push"), protocol.A2UIString("note"), protocol.A2UIString("go")),
-		},
-		{
-			"id":        protocol.A2UIString("version"),
-			"component": protocol.A2UIString(ComponentChoicePicker),
-			"label":     protocol.A2UIString("发布版本号"),
-			"options": protocol.A2UIArray(
-				protocol.A2UIObject(map[string]protocol.A2UIValue{"label": protocol.A2UIString("0.5.0（推荐）"), "value": protocol.A2UIString("0.5.0")}),
-				protocol.A2UIObject(map[string]protocol.A2UIValue{"label": protocol.A2UIString("0.4.9"), "value": protocol.A2UIString("0.4.9")}),
-			),
-			"value": protocol.A2UIObject(map[string]protocol.A2UIValue{"@path": protocol.A2UIString("/version")}),
-		},
-		{
-			"id":        protocol.A2UIString("push"),
-			"component": protocol.A2UIString(ComponentCheckBox),
-			"label":     protocol.A2UIString("推送 main"),
-			"value":     protocol.A2UIObject(map[string]protocol.A2UIValue{"@path": protocol.A2UIString("/nested/pushMain")}),
-		},
-		{
-			"id":        protocol.A2UIString("note"),
-			"component": protocol.A2UIString(ComponentTextField),
-			"label":     protocol.A2UIString("备注"),
-			"value":     protocol.A2UIObject(map[string]protocol.A2UIValue{"@path": protocol.A2UIString("/note")}),
-		},
-		{
-			"id":        protocol.A2UIString("go"),
-			"component": protocol.A2UIString(ComponentButton),
-			"child":     protocol.A2UIString("go_text"),
-			"action":    protocol.A2UIObject(map[string]protocol.A2UIValue{"event": protocol.A2UIObject(map[string]protocol.A2UIValue{"name": protocol.A2UIString("confirm")})}),
-		},
-		{"id": protocol.A2UIString("go_text"), "component": protocol.A2UIString(ComponentText), "text": protocol.A2UIString("确认发布")},
-	}
-
-	surface := protocol.BotSurface{
-		ID:         "s1",
-		BotID:      "b1",
-		Mode:       protocol.SurfaceModeBlocking,
-		Status:     protocol.SurfaceStatusResolved,
-		Components: formComponents,
-	}
-
-	fields := submissionSummary(surface, "confirm", nil, map[string]protocol.A2UIValue{
-		"version": protocol.A2UIArray(protocol.A2UIString("0.5.0"), protocol.A2UIString("0.4.9")),
-		"nested":  protocol.A2UIObject(map[string]protocol.A2UIValue{"pushMain": protocol.A2UIBool(true)}),
-		"note":    protocol.A2UIString("   "),
-	})
-	want := []submittedFieldEntry{
-		{Label: "发布版本号", Value: "0.5.0（推荐）、0.4.9"},
-		{Label: "推送 main", Value: "是"},
-	}
-	if !reflect.DeepEqual(fields, want) {
-		t.Fatalf("表单摘要不匹配:\n got=%#v\nwant=%#v", fields, want)
-	}
-	if formatted := formatSubmissionSummary(fields); formatted != "发布版本号：0.5.0（推荐）、0.4.9；推送 main：是" {
-		t.Fatalf("格式化摘要不匹配：%q", formatted)
-	}
-
-	// 纯按钮卡片回退到按钮文案
-	btnSurface := protocol.BotSurface{
-		ID:     "s2",
-		BotID:  "b1",
-		Status: protocol.SurfaceStatusResolved,
-		Components: []map[string]protocol.A2UIValue{
-			{"id": protocol.A2UIString("root"), "component": protocol.A2UIString(ComponentRow), "children": protocol.A2UIArray(protocol.A2UIString("go"))},
-			{"id": protocol.A2UIString("go"), "component": protocol.A2UIString(ComponentButton), "child": protocol.A2UIString("go_text"), "action": protocol.A2UIObject(map[string]protocol.A2UIValue{"event": protocol.A2UIObject(map[string]protocol.A2UIValue{"name": protocol.A2UIString("go")})})},
-			{"id": protocol.A2UIString("go_text"), "component": protocol.A2UIString(ComponentText), "text": protocol.A2UIString("开始截图")},
-		},
-	}
-	btnFields := submissionSummary(btnSurface, "go", nil, map[string]protocol.A2UIValue{})
-	wantBtn := []submittedFieldEntry{{Value: "开始截图"}}
-	if !reflect.DeepEqual(btnFields, wantBtn) {
-		t.Fatalf("纯按钮摘要不匹配:\n got=%#v\nwant=%#v", btnFields, wantBtn)
-	}
-
-	// dismissed 或未提交返回空
-	dismissed := surface
-	dismissed.Status = protocol.SurfaceStatusDismissed
-	if got := submissionSummary(dismissed, "confirm", nil, nil); len(got) != 0 {
-		t.Fatalf("已取消卡片应返回空摘要，实际 %#v", got)
-	}
-	if got := submissionSummary(surface, "", nil, nil); len(got) != 0 {
-		t.Fatalf("未提交卡片应返回空摘要，实际 %#v", got)
 	}
 }

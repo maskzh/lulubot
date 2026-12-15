@@ -113,16 +113,6 @@ func ParseFeishuMessageEvent(eventData []byte, botOpenID string, policy protocol
 	}, true
 }
 
-// IsFeishuCardActionEvent 判断事件载荷是否为飞书卡片交互回调（card.action.trigger）。
-func IsFeishuCardActionEvent(eventData []byte) bool {
-	root, ok := decodeJSONObject(eventData)
-	if !ok {
-		return false
-	}
-	header := mapAt(root, "header")
-	return stringAt(header, "event_type") == FeishuEventCardAction
-}
-
 // ParseFeishuCardAction 解析飞书长连接卡片回调（card.action.trigger），提取按钮载荷与表单值并还原为标准 A2UI 数据字典。
 func ParseFeishuCardAction(eventData []byte, channelID string) (*CardActionEvent, bool) {
 	root, ok := decodeJSONObject(eventData)

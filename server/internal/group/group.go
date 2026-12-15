@@ -8,8 +8,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -80,14 +78,6 @@ type Delivery struct {
 	GroupName string
 }
 
-// routeResult 单条群消息的纯路由计算结果。
-type routeResult struct {
-	// Recipients 应接收该消息的群成员列表（含新拉入群的 Bot，已过滤自发消息与未开启协作的 Bot）。
-	Recipients []protocol.Bot
-	// InvitedBotIDs 消息中 @ 到且满足协作条件与成员上限的群外 Bot ID 列表（按 bots 顺序）。
-	InvitedBotIDs []string
-}
-
 // mentionsBot 判断消息文本是否包含对指定 Bot 的 @ 提及。
 func mentionsBot(text string, bot protocol.Bot) bool {
 	return bot.Name != "" && strings.Contains(text, "@"+bot.Name)
@@ -153,44 +143,6 @@ func findMentionedOutsideBots(text string, group protocol.BotGroup, bots []proto
 	return invited
 }
 
-// routeMessage 计算单条群消息的路由目标及需要自动拉入群的群外 Bot 列表。
-func routeMessage(msg groupMessage, group protocol.BotGroup, bots []protocol.Bot) routeResult {
-	botByID := make(map[string]protocol.Bot, len(bots))
-	for _, b := range bots {
-		botByID[b.ID] = b
-	}
-
-	var invited []string
-	canInvite := true
-	if msg.SenderBotID != nil {
-		if sender, ok := botByID[*msg.SenderBotID]; ok && !isCollaborationEnabled(sender) {
-			canInvite = false
-		}
-	}
-	if canInvite {
-		invited = findMentionedOutsideBots(msg.Text, group, bots)
-	}
-
-	effectiveMembers := make([]string, 0, len(group.MemberIDs)+len(invited))
-	effectiveMembers = append(effectiveMembers, group.MemberIDs...)
-	effectiveMembers = append(effectiveMembers, invited...)
-
-	recipients := make([]protocol.Bot, 0, len(effectiveMembers))
-	for _, memberID := range effectiveMembers {
-		bot, ok := botByID[memberID]
-		if !ok {
-			continue
-		}
-		if triggers(msg, bot, bots) {
-			recipients = append(recipients, bot)
-		}
-	}
-	return routeResult{
-		Recipients:    recipients,
-		InvitedBotIDs: invited,
-	}
-}
-
 // defaultName 生成未命名群聊的默认名称（成员名用顿号拼接）。
 func defaultName(memberIDs []string, bots []protocol.Bot) string {
 	botByID := make(map[string]protocol.Bot, len(bots))
@@ -204,88 +156,6 @@ func defaultName(memberIDs []string, bots []protocol.Bot) string {
 		}
 	}
 	return strings.Join(names, "、")
-}
-
-// tokenizeMentions 将消息文本片段中手打的 @Bot名 转为与 @ 菜单一致的内联 Bot 胶囊：
-// 仅匹配已开启协作的 Bot，名字长的优先匹配，@ 前紧邻字母或数字（如邮箱）时不转换。
-func tokenizeMentions(segments []protocol.MessageSegment, bots []protocol.Bot) []protocol.MessageSegment {
-	eligible := make([]protocol.Bot, 0, len(bots))
-	for _, bot := range bots {
-		if isCollaborationEnabled(bot) && bot.Name != "" {
-			eligible = append(eligible, bot)
-		}
-	}
-	// 名字更长的 Bot 优先匹配，避免 @Lulu Pro 被截断为 @Lulu
-	slices.SortStableFunc(eligible, func(a, b protocol.Bot) int {
-		la := utf8.RuneCountInString(a.Name)
-		lb := utf8.RuneCountInString(b.Name)
-		if la != lb {
-			if la > lb {
-				return -1
-			}
-			return 1
-		}
-		return 0
-	})
-
-	result := make([]protocol.MessageSegment, 0, len(segments))
-	for _, seg := range segments {
-		if seg.Type != protocol.SegmentTypeText || seg.Text == nil {
-			result = append(result, seg)
-			continue
-		}
-		text := *seg.Text
-		var pending strings.Builder
-		var prevRune rune
-		hasPrev := false
-
-		for i := 0; i < len(text); {
-			r, size := utf8.DecodeRuneInString(text[i:])
-			isBoundary := !hasPrev || !(unicode.IsLetter(prevRune) || unicode.IsNumber(prevRune))
-			if r == '@' && isBoundary {
-				rest := text[i+size:]
-				matchedIdx := -1
-				for idx, bot := range eligible {
-					if strings.HasPrefix(rest, bot.Name) {
-						matchedIdx = idx
-						break
-					}
-				}
-				if matchedIdx >= 0 {
-					bot := eligible[matchedIdx]
-					if pending.Len() > 0 {
-						s := pending.String()
-						result = append(result, protocol.MessageSegment{Type: protocol.SegmentTypeText, Text: &s})
-						pending.Reset()
-					}
-					refName := bot.Name
-					tok := protocol.InlineToken{
-						ID:            util.NewUUID(),
-						Kind:          botTokenKind,
-						Title:         bot.Name,
-						Symbol:        botTokenSymbol,
-						Detail:        bot.Summary,
-						ReferenceName: &refName,
-					}
-					result = append(result, protocol.MessageSegment{Type: protocol.SegmentTypeToken, Token: &tok})
-					i += size + len(bot.Name)
-					lastRune, _ := utf8.DecodeLastRuneInString(bot.Name)
-					prevRune = lastRune
-					hasPrev = true
-					continue
-				}
-			}
-			pending.WriteRune(r)
-			prevRune = r
-			hasPrev = true
-			i += size
-		}
-		if pending.Len() > 0 {
-			s := pending.String()
-			result = append(result, protocol.MessageSegment{Type: protocol.SegmentTypeText, Text: &s})
-		}
-	}
-	return result
 }
 
 // Service 群聊编排服务：负责成员管理、发言落盘、自动拉群与上下文增量投递准备。
