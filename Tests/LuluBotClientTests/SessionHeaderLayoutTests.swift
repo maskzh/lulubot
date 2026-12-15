@@ -23,11 +23,22 @@ struct SessionHeaderLayoutTests {
         #expect(width <= DS.Control.sessionHeaderTitleMaxWidth + DS.Avatar.md + DS.Spacing.md * 2 + 40)
     }
 
-    @Test("顶栏 Bot 胶囊：超长名字截断")
+    @Test("顶栏 Bot 胶囊：超长名字截断（含 Agent 图标与定时任务标签）")
     func botHeaderTruncatesLongName() {
         let bot = Bot(id: "b", name: Self.longName, agentId: "codex", workspacePath: "/tmp/group-layout", avatar: "🐱")
-        let width = fittingWidth(BotSessionHeader(bot: bot, status: BotRuntimeStatus(state: .idle), agentName: nil))
-        #expect(width <= DS.Control.sessionHeaderTitleMaxWidth + DS.Avatar.md + DS.Spacing.md * 2 + 40)
+        let agent = ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)
+        let plainWidth = fittingWidth(BotSessionHeader(bot: bot, status: BotRuntimeStatus(state: .idle), agent: nil))
+        #expect(plainWidth <= DS.Control.sessionHeaderTitleMaxWidth + DS.Avatar.md + DS.Spacing.md * 2 + 40)
+
+        let fullWidth = fittingWidth(BotSessionHeader(
+            bot: bot,
+            status: BotRuntimeStatus(state: .idle),
+            agent: agent,
+            enabledScheduleCount: 2
+        ))
+        // 带品牌图标和定时任务标签时同样受控截断，且比无图标版本略宽
+        #expect(fullWidth > plainWidth)
+        #expect(fullWidth <= DS.Control.sessionHeaderTitleMaxWidth + DS.Avatar.md + DS.Spacing.md * 2 + 96)
     }
 }
 #endif

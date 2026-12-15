@@ -158,6 +158,7 @@ struct BotListView: View {
 
     private func row(_ bot: Bot) -> some View {
         let status = mirror.status(of: bot)
+        let agent = mirror.agent(for: bot)
         return ConversationRow(
             title: bot.name,
             subtitle: subtitle(for: bot, status: status),
@@ -165,6 +166,15 @@ struct BotListView: View {
             unreadCount: mirror.unreadCount(for: bot.id)
         ) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
+        } titleAccessory: {
+            if let agent {
+                AgentBrandIcon(agent: agent, size: BotListRowMetrics.agentIconSize)
+                    .accessibilityLabel(agent.name)
+            }
+            BotScheduleBadge(
+                enabledCount: mirror.enabledScheduleCount(for: bot),
+                alertLevel: mirror.scheduleAlertLevel(for: bot)
+            )
         }
     }
 
@@ -178,6 +188,8 @@ struct BotListView: View {
             unreadCount: mirror.unreadCount(for: group.id)
         ) {
             GroupAvatar(members: members, size: Self.avatarSize, isBusy: !busy.isEmpty)
+        } titleAccessory: {
+            EmptyView()
         }
     }
 
@@ -357,26 +369,34 @@ private enum BotListRowMetrics {
     static let subtitleLineSpacing: CGFloat = 2
     /// 左侧标题/摘要与右侧元信息之间的水平间距
     static let trailingMetaSpacing: CGFloat = 8
+    /// 标题名称与右侧附带图标/定时任务标签之间的水平间距
+    static let titleAccessorySpacing: CGFloat = DS.Spacing.sm
+    /// 标题右侧 Agent 品牌图标尺寸（对齐标题正文字号体量）
+    static let agentIconSize: CGFloat = DS.FontSize.lg
 }
 
-/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行右侧时间，下方固定两行摘要与右侧未读胶囊
-private struct ConversationRow<Avatar: View>: View {
+/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行（含名称、附带图标与右侧时间），下方固定两行摘要与右侧未读胶囊
+private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
     let title: String
     let subtitle: String
     let date: Date?
     let unreadCount: Int
     @ViewBuilder let avatar: Avatar
+    @ViewBuilder let titleAccessory: TitleAccessory
 
     var body: some View {
         HStack(alignment: .center, spacing: BotListRowMetrics.avatarTextSpacing) {
             avatar
             VStack(alignment: .leading, spacing: BotListRowMetrics.titleSubtitleSpacing) {
                 HStack(alignment: .center, spacing: BotListRowMetrics.trailingMetaSpacing) {
-                    Text(title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .center, spacing: BotListRowMetrics.titleAccessorySpacing) {
+                        Text(title)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        titleAccessory
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if let date {
                         Text(ChatTimeFormat.listStamp(date))
                             .font(.subheadline)
