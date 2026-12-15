@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/util"
 )
@@ -42,8 +42,6 @@ const (
 	dirPerm os.FileMode = 0o755
 	// filePerm 创建普通 JSON 文件使用的默认权限。
 	filePerm os.FileMode = 0o644
-	// lockFilePerm 创建文件锁使用的权限（仅当前用户可读写）。
-	lockFilePerm os.FileMode = 0o600
 )
 
 // Store 服务端状态持久化抽象接口。
@@ -235,13 +233,9 @@ func (s *FileStore) withLock(fn func() error) error {
 	if err := os.MkdirAll(s.runDir, dirPerm); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(s.lockFile, os.O_CREATE|os.O_RDWR, lockFilePerm)
-	if err != nil {
-		return fn()
-	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err == nil {
-		defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
+	fl := flock.New(s.lockFile)
+	if err := fl.Lock(); err == nil {
+		defer func() { _ = fl.Unlock() }()
 	}
 	return fn()
 }

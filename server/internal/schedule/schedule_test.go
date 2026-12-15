@@ -26,12 +26,13 @@ func loadLocation(t *testing.T, name string) *time.Location {
 	return loc
 }
 
-func mapKeysSorted(m map[int]struct{}) []int {
-	out := make([]int, 0, len(m))
-	for k := range m {
-		out = append(out, k)
+func bitmaskValues(mask uint64, minVal, maxVal int) []int {
+	var out []int
+	for v := minVal; v <= maxVal; v++ {
+		if mask&(uint64(1)<<uint(v)) != 0 {
+			out = append(out, v)
+		}
 	}
-	slices.Sort(out)
 	return out
 }
 
@@ -66,20 +67,20 @@ func TestCronParsingAndMatching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("解析合法 Cron 失败: %v", err)
 	}
-	if !slices.Equal(mapKeysSorted(expr.Minutes), []int{0, 15, 30, 45}) {
-		t.Fatalf("分钟集合不符: %v", mapKeysSorted(expr.Minutes))
+	if got := bitmaskValues(expr.spec.Minute, 0, 59); !slices.Equal(got, []int{0, 15, 30, 45}) {
+		t.Fatalf("分钟集合不符: %v", got)
 	}
-	if !slices.Equal(mapKeysSorted(expr.Hours), []int{9, 11, 13, 15, 17}) {
-		t.Fatalf("小时集合不符: %v", mapKeysSorted(expr.Hours))
+	if got := bitmaskValues(expr.spec.Hour, 0, 23); !slices.Equal(got, []int{9, 11, 13, 15, 17}) {
+		t.Fatalf("小时集合不符: %v", got)
 	}
-	if !slices.Equal(mapKeysSorted(expr.DaysOfMonth), []int{1, 15}) {
-		t.Fatalf("日期集合不符: %v", mapKeysSorted(expr.DaysOfMonth))
+	if got := bitmaskValues(expr.spec.Dom, 1, 31); !slices.Equal(got, []int{1, 15}) {
+		t.Fatalf("日期集合不符: %v", got)
 	}
-	if len(expr.Months) != 12 {
-		t.Fatalf("月份应为 1..12，实际: %v", mapKeysSorted(expr.Months))
+	if got := bitmaskValues(expr.spec.Month, 1, 12); len(got) != 12 {
+		t.Fatalf("月份应为 1..12，实际: %v", got)
 	}
-	if !slices.Equal(mapKeysSorted(expr.DaysOfWeek), []int{1, 2, 3, 4, 5}) {
-		t.Fatalf("星期集合不符: %v", mapKeysSorted(expr.DaysOfWeek))
+	if got := bitmaskValues(expr.spec.Dow, 0, 6); !slices.Equal(got, []int{1, 2, 3, 4, 5}) {
+		t.Fatalf("星期集合不符: %v", got)
 	}
 
 	// 单值带步长（如 10/20 -> 10, 30, 50）
@@ -87,8 +88,8 @@ func TestCronParsingAndMatching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("解析单值步长失败: %v", err)
 	}
-	if !slices.Equal(mapKeysSorted(singleStep.Minutes), []int{10, 30, 50}) {
-		t.Fatalf("单值步长分钟集合不符: %v", mapKeysSorted(singleStep.Minutes))
+	if got := bitmaskValues(singleStep.spec.Minute, 0, 59); !slices.Equal(got, []int{10, 30, 50}) {
+		t.Fatalf("单值步长分钟集合不符: %v", got)
 	}
 
 	// 周日 0 与 7 等价
@@ -100,8 +101,8 @@ func TestCronParsingAndMatching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("解析周日 7 失败: %v", err)
 	}
-	if !slices.Equal(mapKeysSorted(sun0.DaysOfWeek), []int{0}) || !slices.Equal(mapKeysSorted(sun7.DaysOfWeek), []int{0}) {
-		t.Fatalf("周日 0/7 归一化异常: %v / %v", sun0.DaysOfWeek, sun7.DaysOfWeek)
+	if !slices.Equal(bitmaskValues(sun0.spec.Dow, 0, 6), []int{0}) || !slices.Equal(bitmaskValues(sun7.spec.Dow, 0, 6), []int{0}) {
+		t.Fatalf("周日 0/7 归一化异常: %v / %v", bitmaskValues(sun0.spec.Dow, 0, 6), bitmaskValues(sun7.spec.Dow, 0, 6))
 	}
 
 	shanghai := loadLocation(t, "Asia/Shanghai")

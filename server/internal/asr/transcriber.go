@@ -3,13 +3,13 @@ package asr
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -148,9 +148,10 @@ func (t *Transcriber) Transcribe(ctx context.Context, wav []byte) (string, error
 		return "", ErrTooLong
 	}
 
-	boundary := randomBoundary()
-	body := buildMultipartBody(wav, boundary)
-	contentType := "multipart/form-data; boundary=" + boundary
+	body, contentType, err := buildMultipartBody(wav)
+	if err != nil {
+		return "", errors.New(redactSecret("构造语音识别请求失败："+err.Error(), apiKey))
+	}
 
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint, bytes.NewReader(body))
@@ -207,21 +208,24 @@ func defaultSleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func randomBoundary() string {
-	var buf [12]byte
-	_, _ = rand.Read(buf[:])
-	return "lulubot-" + hex.EncodeToString(buf[:])
-}
-
-func buildMultipartBody(wav []byte, boundary string) []byte {
+func buildMultipartBody(wav []byte) ([]byte, string, error) {
 	var buf bytes.Buffer
 	buf.Grow(len(wav) + 256)
-	fmt.Fprintf(&buf, "--%s\r\n", boundary)
-	fmt.Fprintf(&buf, "Content-Disposition: form-data; name=%q; filename=%q\r\n", UploadFieldName, UploadFileName)
-	buf.WriteString("Content-Type: audio/wav\r\n\r\n")
-	buf.Write(wav)
-	fmt.Fprintf(&buf, "\r\n--%s--\r\n", boundary)
-	return buf.Bytes()
+	writer := multipart.NewWriter(&buf)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", UploadFieldName, UploadFileName))
+	hdr.Set("Content-Type", "audio/wav")
+	part, err := writer.CreatePart(hdr)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := part.Write(wav); err != nil {
+		return nil, "", err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), writer.FormDataContentType(), nil
 }
 
 func parseASRText(body []byte) (string, bool) {

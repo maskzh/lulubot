@@ -5,62 +5,40 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/robfig/cron/v3"
 )
 
-// 标准 5 段 Cron 解析与搜索边界常量。
+// 标准 5 段 Cron 解析常量。
 const (
 	// cronExpectedFieldCount 标准 5 段 Cron 固定字段数（分 时 日 月 周）。
 	cronExpectedFieldCount = 5
-	// cronMaxSearchYears 向前搜索下次触发时间的最大年数（覆盖 2 月 29 日跨世纪闰年间隔）。
-	cronMaxSearchYears = 8
-	// cronSundayAliasValue 星期日允许写 7（自动归一化为 0）。
+	// cronSundayAliasValue 星期日兼容写法 7（在交给 robfig/cron 解析前归一化为 0）。
 	cronSundayAliasValue = 7
-	// cronMinMinute 分钟字段最小值。
-	cronMinMinute = 0
-	// cronMaxMinute 分钟字段最大值。
-	cronMaxMinute = 59
-	// cronMinHour 小时字段最小值。
-	cronMinHour = 0
-	// cronMaxHour 小时字段最大值。
-	cronMaxHour = 23
-	// cronMinDayOfMonth 日期字段最小值。
-	cronMinDayOfMonth = 1
-	// cronMaxDayOfMonth 日期字段最大值。
-	cronMaxDayOfMonth = 31
-	// cronMinMonth 月份字段最小值。
-	cronMinMonth = 1
-	// cronMaxMonth 月份字段最大值。
-	cronMaxMonth = 12
-	// cronMinDayOfWeek 星期字段最小值（0 = 周日）。
-	cronMinDayOfWeek = 0
 )
+
+// standardCronParser 严格标准 5 段 Cron 解析器（分 时 日 月 周，不启用 @descriptor）。
+var standardCronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
 // cronParseError 标准 5 段 Cron 表达式解析错误。
 type cronParseError struct {
-	Field       string
 	Raw         string
 	Reason      string
 	ActualCount int
 }
 
-// Error 返回与 Swift CronExpression.ParseError 对齐的中文错误信息。
+// Error 返回面向用户的中文 Cron 解析错误说明。
 func (e *cronParseError) Error() string {
-	if e.Field == "" {
+	if e.ActualCount != 0 || e.Reason == "" {
 		return fmt.Sprintf("Cron 表达式必须包含 %d 段（分 时 日 月 周），当前为 %d 段", cronExpectedFieldCount, e.ActualCount)
 	}
-	return fmt.Sprintf("Cron 字段「%s」无效（%s）：%s", e.Field, e.Raw, e.Reason)
+	return fmt.Sprintf("Cron 表达式无效（%s）：%s", e.Raw, e.Reason)
 }
 
-// cronExpression 已解析的标准 5 段 Cron 表达式（分 时 日 月 周）。
+// cronExpression 已解析的标准 5 段 Cron 表达式（底层委托 robfig/cron/v3 计算）。
 type cronExpression struct {
-	RawValue             string
-	Minutes              map[int]struct{}
-	Hours                map[int]struct{}
-	DaysOfMonth          map[int]struct{}
-	Months               map[int]struct{}
-	DaysOfWeek           map[int]struct{}
-	IsDayOfMonthWildcard bool
-	IsDayOfWeekWildcard  bool
+	RawValue string
+	spec     *cron.SpecSchedule
 }
 
 // String 返回规范化后的 5 段 Cron 表达式字符串。
@@ -70,49 +48,40 @@ func (c *cronExpression) String() string {
 
 // parseCron 解析标准 5 段 Cron 表达式（支持 *、范围 a-b、步进 */n 与 a-b/n、列表 a,b 及星期 0/7 兼容）。
 func parseCron(expression string) (*cronExpression, error) {
-	fields := strings.Fields(strings.TrimSpace(expression))
+	trimmed := strings.TrimSpace(expression)
+	if strings.HasPrefix(trimmed, "TZ=") || strings.HasPrefix(trimmed, "CRON_TZ=") || strings.HasPrefix(trimmed, "@") {
+		return nil, &cronParseError{Raw: trimmed, Reason: "仅支持标准 5 段数字 Cron 表达式"}
+	}
+	fields := strings.Fields(trimmed)
 	if len(fields) != cronExpectedFieldCount {
-		return nil, &cronParseError{ActualCount: len(fields)}
+		return nil, &cronParseError{Raw: trimmed, ActualCount: len(fields)}
 	}
-
-	minutes, err := parseCronField(fields[0], "分", cronMinMinute, cronMaxMinute)
+	// 严格校验各段不含英文缩写、问号等扩展语法（与既有规则对齐），并处理星期 7 -> 0 兼容。
+	normalizedFields := make([]string, cronExpectedFieldCount)
+	copy(normalizedFields, fields)
+	dowField, err := normalizeSundayAlias(fields[4])
 	if err != nil {
-		return nil, err
+		return nil, &cronParseError{Raw: trimmed, Reason: err.Error()}
 	}
-	hours, err := parseCronField(fields[1], "时", cronMinHour, cronMaxHour)
-	if err != nil {
-		return nil, err
-	}
-	dom, err := parseCronField(fields[2], "日", cronMinDayOfMonth, cronMaxDayOfMonth)
-	if err != nil {
-		return nil, err
-	}
-	months, err := parseCronField(fields[3], "月", cronMinMonth, cronMaxMonth)
-	if err != nil {
-		return nil, err
-	}
-	rawDOW, err := parseCronField(fields[4], "周", cronMinDayOfWeek, cronSundayAliasValue)
-	if err != nil {
-		return nil, err
-	}
-	dow := make(map[int]struct{}, len(rawDOW))
-	for v := range rawDOW {
-		if v == cronSundayAliasValue {
-			dow[0] = struct{}{}
-		} else {
-			dow[v] = struct{}{}
+	normalizedFields[4] = dowField
+	for _, f := range normalizedFields {
+		if strings.ContainsAny(f, "?#LW") || hasASCIIAlpha(f) ||
+			strings.Contains(f, ",,") || strings.HasPrefix(f, ",") || strings.HasSuffix(f, ",") {
+			return nil, &cronParseError{Raw: trimmed, Reason: fmt.Sprintf("包含不支持的字段语法 %q", f)}
 		}
 	}
 
+	parsed, err := standardCronParser.Parse(strings.Join(normalizedFields, " "))
+	if err != nil {
+		return nil, &cronParseError{Raw: trimmed, Reason: err.Error()}
+	}
+	spec, ok := parsed.(*cron.SpecSchedule)
+	if !ok {
+		return nil, &cronParseError{Raw: trimmed, Reason: "无法构造 Cron 调度表"}
+	}
 	return &cronExpression{
-		RawValue:             strings.Join(fields, " "),
-		Minutes:              minutes,
-		Hours:                hours,
-		DaysOfMonth:          dom,
-		Months:               months,
-		DaysOfWeek:           dow,
-		IsDayOfMonthWildcard: fields[2] == "*",
-		IsDayOfWeekWildcard:  fields[4] == "*",
+		RawValue: strings.Join(fields, " "),
+		spec:     spec,
 	}, nil
 }
 
@@ -121,134 +90,77 @@ func (c *cronExpression) NextFireTime(after time.Time, loc *time.Location) (time
 	if loc == nil {
 		loc = time.Local
 	}
-	base := after.In(loc)
-	// 从 after 的精确绝对时刻推进到下一整分钟（避免夏令时回拨重叠小时内 time.Date 倒退 1 小时）
-	candidate := base.Add(-time.Duration(base.Second())*time.Second - time.Duration(base.Nanosecond()) + time.Minute)
-	maxYear := candidate.Year() + cronMaxSearchYears
-
-	for {
-		year := candidate.Year()
-		if year > maxYear {
-			return time.Time{}, false
-		}
-		month := int(candidate.Month())
-		day := candidate.Day()
-		hour := candidate.Hour()
-		minute := candidate.Minute()
-
-		// 1. 匹配月份
-		if _, ok := c.Months[month]; !ok {
-			candidate = time.Date(year, time.Month(month+1), 1, 0, 0, 0, 0, loc)
-			continue
-		}
-
-		// 2. 匹配日期（Vixie Cron 语义：日与周均非通配时取并集，否则取交集）
-		if !c.matchesDay(day, int(candidate.Weekday())) {
-			candidate = time.Date(year, time.Month(month), day+1, 0, 0, 0, 0, loc)
-			continue
-		}
-
-		// 3. 匹配小时
-		if _, ok := c.Hours[hour]; !ok {
-			nextHour := candidate.Add(time.Hour)
-			aligned := time.Date(nextHour.Year(), nextHour.Month(), nextHour.Day(), nextHour.Hour(), 0, 0, 0, loc)
-			if aligned.After(candidate) {
-				candidate = aligned
-			} else {
-				candidate = nextHour
-			}
-			continue
-		}
-
-		// 4. 匹配分钟
-		if _, ok := c.Minutes[minute]; !ok {
-			candidate = candidate.Add(time.Minute)
-			continue
-		}
-
-		return candidate, true
+	// 构造一份绑定目标时区的副本供 robfig/cron 推进，避免并发修改共享 SpecSchedule。
+	s := *c.spec
+	s.Location = loc
+	next := s.Next(after.In(loc))
+	if next.IsZero() {
+		return time.Time{}, false
 	}
+	return next.In(loc), true
 }
 
-func (c *cronExpression) matchesDay(dayOfMonth, dayOfWeek int) bool {
-	_, domMatch := c.DaysOfMonth[dayOfMonth]
-	_, dowMatch := c.DaysOfWeek[dayOfWeek]
-	if !c.IsDayOfMonthWildcard && !c.IsDayOfWeekWildcard {
-		return domMatch || dowMatch
-	}
-	return domMatch && dowMatch
-}
-
-func parseCronField(raw, name string, minVal, maxVal int) (map[int]struct{}, error) {
-	if raw == "" {
-		return nil, &cronParseError{Field: name, Raw: raw, Reason: "字段不能为空"}
-	}
+// normalizeSundayAlias 将星期字段中的 7 归一化为 0（如 "7" -> "0"，"5-7" -> "5-6,0"，"1-7/2" 按步长展开）。
+func normalizeSundayAlias(raw string) (string, error) {
 	parts := strings.Split(raw, ",")
-	values := make(map[int]struct{})
-
+	out := make([]string, 0, len(parts))
 	for _, part := range parts {
 		if part == "" {
-			return nil, &cronParseError{Field: name, Raw: raw, Reason: "包含空列表项"}
+			return "", fmt.Errorf("星期字段包含空列表项")
+		}
+		if !strings.Contains(part, "7") {
+			out = append(out, part)
+			continue
 		}
 		stepParts := strings.Split(part, "/")
 		if len(stepParts) > 2 {
-			return nil, &cronParseError{Field: name, Raw: raw, Reason: "步长格式错误"}
+			return "", fmt.Errorf("星期字段步长格式错误")
 		}
-
-		base := stepParts[0]
 		step := 1
 		if len(stepParts) == 2 {
-			parsedStep, err := strconv.Atoi(stepParts[1])
-			if err != nil || parsedStep <= 0 {
-				return nil, &cronParseError{Field: name, Raw: raw, Reason: "步长必须是正整数"}
+			v, err := strconv.Atoi(stepParts[1])
+			if err != nil || v <= 0 {
+				return "", fmt.Errorf("星期字段步长必须为正整数")
 			}
-			step = parsedStep
+			step = v
 		}
-
-		var start, end int
+		base := stepParts[0]
 		switch {
-		case base == "*":
-			start, end = minVal, maxVal
+		case base == "7":
+			if len(stepParts) == 2 {
+				return "", fmt.Errorf("星期字段数值 7 不能作为步长起点")
+			}
+			out = append(out, "0")
 		case strings.Contains(base, "-"):
 			bounds := strings.Split(base, "-")
 			if len(bounds) != 2 {
-				return nil, &cronParseError{Field: name, Raw: raw, Reason: "范围格式错误"}
+				return "", fmt.Errorf("星期字段范围格式错误")
 			}
-			s, err1 := strconv.Atoi(bounds[0])
-			e, err2 := strconv.Atoi(bounds[1])
-			if err1 != nil || err2 != nil {
-				return nil, &cronParseError{Field: name, Raw: raw, Reason: "范围格式错误"}
+			start, err1 := strconv.Atoi(bounds[0])
+			end, err2 := strconv.Atoi(bounds[1])
+			if err1 != nil || err2 != nil || start < 0 || end > cronSundayAliasValue || start > end {
+				return "", fmt.Errorf("星期字段范围超出 0-7")
 			}
-			if s < minVal || s > maxVal || e < minVal || e > maxVal {
-				return nil, &cronParseError{Field: name, Raw: raw, Reason: fmt.Sprintf("数值超出允许范围 %d-%d", minVal, maxVal)}
+			for cur := start; cur <= end; cur += step {
+				if cur == cronSundayAliasValue {
+					out = append(out, "0")
+				} else {
+					out = append(out, strconv.Itoa(cur))
+				}
 			}
-			if s > e {
-				return nil, &cronParseError{Field: name, Raw: raw, Reason: "范围起点不能大于终点"}
-			}
-			start, end = s, e
 		default:
-			single, err := strconv.Atoi(base)
-			if err != nil {
-				return nil, &cronParseError{Field: name, Raw: raw, Reason: "不是有效整数"}
-			}
-			if single < minVal || single > maxVal {
-				return nil, &cronParseError{Field: name, Raw: raw, Reason: fmt.Sprintf("数值超出允许范围 %d-%d", minVal, maxVal)}
-			}
-			start = single
-			if len(stepParts) == 2 {
-				end = maxVal
-			} else {
-				end = single
-			}
-		}
-
-		for cur := start; cur <= end; cur += step {
-			values[cur] = struct{}{}
+			// 类似 "17" 或 "*/7"（step==7），原样交给 robfig/cron 校验（后者合法、前者报错）
+			out = append(out, part)
 		}
 	}
+	return strings.Join(out, ","), nil
+}
 
-	if len(values) == 0 {
-		return nil, &cronParseError{Field: name, Raw: raw, Reason: "未匹配任何有效值"}
+func hasASCIIAlpha(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if (s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') {
+			return true
+		}
 	}
-	return values, nil
+	return false
 }
