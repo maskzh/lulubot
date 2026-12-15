@@ -86,8 +86,8 @@ public struct BotSessionHeader: View {
     }
 
     private static let avatarSize: CGFloat = DS.Avatar.md
-    /// 名称右侧 Agent 品牌图标边长（与正文字号体量匹配，避免喧宾夺主）
-    private static let agentIconSize: CGFloat = DS.FontSize.lg
+    /// 名称右侧 Agent 品牌图标边长（略小于正文字高，视觉克制不抢名称焦点）
+    private static let agentIconSize: CGFloat = DS.FontSize.sm
 
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
