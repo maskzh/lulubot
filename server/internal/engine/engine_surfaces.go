@@ -203,6 +203,15 @@ func (e *Engine) dismissSurface(surface protocol.BotSurface) {
 }
 
 func (e *Engine) dispatchInteractiveSurfaceCallback(surface protocol.BotSurface, record protocol.SurfaceActionRecord, bot protocol.Bot) {
+	e.dispatchInteractiveSurfaceCallbackWithIMSource(surface, record, bot, surface.IMSource)
+}
+
+func (e *Engine) dispatchInteractiveSurfaceCallbackWithIMSource(
+	surface protocol.BotSurface,
+	record protocol.SurfaceActionRecord,
+	bot protocol.Bot,
+	imSource *protocol.IMMessageSource,
+) {
 	payload := map[string]protocol.A2UIValue{
 		"surface_id": {Kind: protocol.A2UIKindString, Str: surface.ID},
 		"action":     {Kind: protocol.A2UIKindString, Str: record.Name},
@@ -233,7 +242,7 @@ func (e *Engine) dispatchInteractiveSurfaceCallback(surface protocol.BotSurface,
 		BotName:       bot.Name,
 		Prompt:        prompt,
 		DisplayPrompt: &displayPrompt,
-		IMSource:      surface.IMSource,
+		IMSource:      imSource,
 		CreatedAt:     protocol.NewTimestamp(now),
 		Status:        protocol.TaskStatusQueued,
 		IsSystemEvent: true,

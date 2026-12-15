@@ -256,6 +256,7 @@ func (e *Engine) updateBot(bot protocol.Bot) {
 		}
 		e.reloadLocked(true)
 	})
+	e.syncCurrentIMChannels()
 }
 
 func effectiveScheduleAgentID(bot protocol.Bot) string {
@@ -331,8 +332,11 @@ func (e *Engine) deleteBot(bot protocol.Bot) {
 		_ = e.store.DeleteBot(target.ID)
 		e.reloadLocked(true)
 	})
-	if proceed && e.runtime != nil && e.runtime.IsAvailable() {
-		go e.runtime.StopTerminal(e.ctx, target.HerdrSessionName)
+	if proceed {
+		e.syncCurrentIMChannels()
+		if e.runtime != nil && e.runtime.IsAvailable() {
+			go e.runtime.StopTerminal(e.ctx, target.HerdrSessionName)
+		}
 	}
 }
 

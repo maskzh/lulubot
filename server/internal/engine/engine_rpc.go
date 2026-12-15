@@ -8,30 +8,13 @@ import (
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
-// isM3PlaceholderMethod 判断方法名是否属于 M3 阶段再接入的接口插槽。
-func isM3PlaceholderMethod(method string) bool {
-	switch method {
-	case protocol.MethodUpdateIMChannel,
-		protocol.MethodRemoveIMChannel,
-		protocol.MethodTestIMConnection,
-		protocol.MethodTailnetStatus,
-		protocol.MethodTailnetLogout,
-		protocol.MethodTranscribeAudio,
-		protocol.MethodSecretStatus,
-		protocol.MethodSetSecret:
-		return true
-	default:
-		return false
-	}
-}
-
 func replyPtr(r protocol.EngineReply) *protocol.EngineReply { return &r }
 
 func invalidParamsReply(method string, err error) *protocol.EngineReply {
 	return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, fmt.Sprintf("%s 参数不合法：%v", method, err)))
 }
 
-// HandleRequest 分发所有 M1/M2 RPC 方法、M3 预留插槽与未知方法。
+// HandleRequest 分发 Protocol v9 全部 RPC 方法与未知方法。
 func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame) (*protocol.EngineReply, transport.StopReason) {
 	switch frame.Method {
 	case protocol.MethodSnapshot:
@@ -113,6 +96,8 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 				e.broadcastReadCursorsLocked()
 			}
 		})
+		e.syncCurrentIMChannels()
+		e.applyTailnetSetting()
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodMarkRead:
@@ -161,6 +146,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		e.doSync(func() {
 			e.updateFeatureSettingsLocked(params.Settings)
 		})
+		e.applyTailnetSetting()
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodCreateLead:
@@ -481,10 +467,75 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		e.deleteSchedule(params.Schedule)
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
-	}
 
-	if isM3PlaceholderMethod(frame.Method) {
-		return replyPtr(protocol.ErrorReply(protocol.ErrCodeNotImplemented, fmt.Sprintf("method %s is reserved for M3", frame.Method))), transport.StopReasonNone
+	// --- M3：IM 渠道、语音识别、密钥管理与内嵌 Tailscale ---
+
+	case protocol.MethodUpdateIMChannel:
+		var params updateIMChannelParams
+		if err := frame.DecodeParams(&params); err != nil || params.Config.ID == "" || params.Bot.ID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "updateIMChannel 缺少有效 config 或 bot")), transport.StopReasonNone
+		}
+		e.updateIMChannel(params.Config, params.Bot)
+		return replyPtr(protocol.OKReply()), transport.StopReasonNone
+
+	case protocol.MethodRemoveIMChannel:
+		var params removeIMChannelParams
+		if err := frame.DecodeParams(&params); err != nil || params.ID == "" || params.Bot.ID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "removeIMChannel 缺少有效 id 或 bot")), transport.StopReasonNone
+		}
+		e.removeIMChannel(params.ID, params.Bot)
+		return replyPtr(protocol.OKReply()), transport.StopReasonNone
+
+	case protocol.MethodTestIMConnection:
+		var params testIMConnectionParams
+		if err := frame.DecodeParams(&params); err != nil || params.Config.Kind == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "testIMConnection 缺少有效 config")), transport.StopReasonNone
+		}
+		res, err := e.testIMConnection(e.ctx, params.Config)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindIMTest, IMTest: &res}), transport.StopReasonNone
+
+	case protocol.MethodTailnetStatus:
+		st := e.tailnetStatus()
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindTailnetStatus, TailnetStatus: &st}), transport.StopReasonNone
+
+	case protocol.MethodTailnetLogout:
+		if err := e.tailnetLogout(); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.OKReply()), transport.StopReasonNone
+
+	case protocol.MethodTranscribeAudio:
+		var params transcribeAudioParams
+		if err := frame.DecodeParams(&params); err != nil {
+			return invalidParamsReply(frame.Method, err), transport.StopReasonNone
+		}
+		text, err := e.transcribeAudio(e.ctx, params.Audio)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.TextReply(text)), transport.StopReasonNone
+
+	case protocol.MethodSecretStatus:
+		var params secretStatusParams
+		if err := frame.DecodeParams(&params); err != nil || params.Name == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "secretStatus 缺少有效 name")), transport.StopReasonNone
+		}
+		st := e.secretStatus(params.Name)
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindSecretStatus, SecretStatus: &st}), transport.StopReasonNone
+
+	case protocol.MethodSetSecret:
+		var params setSecretParams
+		if err := frame.DecodeParams(&params); err != nil || params.Name == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "setSecret 缺少有效 name")), transport.StopReasonNone
+		}
+		st, err := e.setSecret(params.Name, params.Value)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindSecretStatus, SecretStatus: &st}), transport.StopReasonNone
 	}
 
 	return replyPtr(protocol.ErrorReply(protocol.ErrCodeUnknownMethod, fmt.Sprintf("unknown method: %s", frame.Method))), transport.StopReasonNone

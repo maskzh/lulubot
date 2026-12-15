@@ -10,13 +10,17 @@ import (
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
+	"github.com/maskzh/lulubot/server/internal/asr"
 	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/im"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/schedule"
+	"github.com/maskzh/lulubot/server/internal/secrets"
 	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/tailnet"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
@@ -24,8 +28,6 @@ import (
 const (
 	// commandQueueCapacity 单写者主状态循环的命令通道缓冲大小。
 	commandQueueCapacity = 256
-	// deepseekAPIKeyEnvName DeepSeek 语音识别密钥的环境变量名。
-	deepseekAPIKeyEnvName = "DEEPSEEK_API_KEY"
 	// rexAppBundleName Rex 应用包目录名。
 	rexAppBundleName = "Rex.app"
 	// rexCLIRelativePath Rex CLI 在应用包内的相对路径。
@@ -73,6 +75,12 @@ type Options struct {
 	Clock                 func() time.Time
 	RexInstalledDetector  func() bool
 	AgentInstalledLookup  func(executable string) bool
+	IMManager             *im.Manager
+	Secrets               *secrets.Secrets
+	Transcriber           *asr.Transcriber
+	Tailnet               tailnet.Controller
+	ForceEnableTailnet    bool
+	TailnetHostname       string
 }
 
 // Engine 单 goroutine 主状态循环（单写者）实现的业务引擎。
@@ -96,6 +104,17 @@ type Engine struct {
 	agentInstalledLookup  func(executable string) bool
 	mcpPortOpt            *int
 	mcpHandlerOpts        []mcp.HTTPHandlerOption
+	imManager             *im.Manager
+	imSyncMu              sync.Mutex
+	secrets               *secrets.Secrets
+	transcriber           *asr.Transcriber
+	secretMu              sync.Mutex
+	secretStatuses        map[string]protocol.SecretStatus
+	refreshSecretsOnStart bool
+	tailnetMu             sync.Mutex
+	tailnetCtrl           tailnet.Controller
+	forceEnableTailnet    bool
+	tailnetHostname       string
 
 	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / ArtifactBaseURL / Helpers）
 	metaMu          sync.RWMutex
@@ -137,6 +156,8 @@ type Engine struct {
 
 	hasInitializedSurfaces        bool
 	knownBlockingSurfaceIDs       map[string]struct{}
+	syncedIMSurfaceUpdatedAt      map[string]time.Time
+	sendingIMSurfaceIDs           map[string]struct{}
 	hasLoadedInitialRuntimeStates bool
 	hasLoadedInitialSubagents     bool
 	turnSettleChecks              map[string]*time.Timer
@@ -230,6 +251,27 @@ func New(st store.Store, opts Options) *Engine {
 	if clockFn == nil {
 		clockFn = time.Now
 	}
+	imMgr := opts.IMManager
+	if imMgr == nil {
+		imMgr = im.NewManager(nil)
+	}
+	sec := opts.Secrets
+	secretStatuses := make(map[string]protocol.SecretStatus)
+	refreshSecretsOnStart := false
+	speechAvailable := false
+	if sec == nil {
+		sec = secrets.NewLive(secrets.DefaultStore(st.RootDir()))
+		speechAvailable = strings.TrimSpace(os.Getenv(secrets.DeepSeekAPIKey)) != ""
+		refreshSecretsOnStart = true
+	} else {
+		st0 := sec.Status(secrets.DeepSeekAPIKey)
+		secretStatuses[secrets.DeepSeekAPIKey] = st0
+		speechAvailable = st0.IsConfigured
+	}
+	transcriber := opts.Transcriber
+	if transcriber == nil {
+		transcriber = asr.NewTranscriber(sec)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
@@ -251,6 +293,14 @@ func New(st store.Store, opts Options) *Engine {
 		agentInstalledLookup:       agentLookup,
 		mcpPortOpt:                 opts.MCPPort,
 		mcpHandlerOpts:             opts.MCPHandlerOptions,
+		imManager:                  imMgr,
+		secrets:                    sec,
+		transcriber:                transcriber,
+		secretStatuses:             secretStatuses,
+		refreshSecretsOnStart:      refreshSecretsOnStart,
+		tailnetCtrl:                opts.Tailnet,
+		forceEnableTailnet:         opts.ForceEnableTailnet,
+		tailnetHostname:            strings.TrimSpace(opts.TailnetHostname),
 		macInvoker:                 opts.MacInvoker,
 		artifactBaseURL:            opts.ArtifactBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
@@ -274,8 +324,10 @@ func New(st store.Store, opts Options) *Engine {
 		readCursors:                map[string]time.Time{},
 		botModels:                  map[string]string{},
 		botUsages:                  map[string]protocol.BotUsage{},
-		speechRecognitionAvailable: strings.TrimSpace(os.Getenv(deepseekAPIKeyEnvName)) != "",
+		speechRecognitionAvailable: speechAvailable,
 		knownBlockingSurfaceIDs:    make(map[string]struct{}),
+		syncedIMSurfaceUpdatedAt:   make(map[string]time.Time),
+		sendingIMSurfaceIDs:        make(map[string]struct{}),
 		turnSettleChecks:           make(map[string]*time.Timer),
 		finishedTaskWorkingTurns:   make(map[string]int),
 		activeMainScheduleIDs:      make(map[string]string),
@@ -326,13 +378,20 @@ func (e *Engine) Start() error {
 	if !e.disableScheduleLoop {
 		e.startScheduleLoop()
 	}
+	e.startIMChannels(botsSnapshot)
+	e.applyTailnetSetting()
+	if e.refreshSecretsOnStart {
+		e.refreshInitialSecretStatus()
+	}
 	return nil
 }
 
-// Stop 优雅停止后台循环、引擎托管的 MCP HTTP 服务与单写者主循环（不停止外部 herdr-core 进程）。
+// Stop 优雅停止后台循环、IM 渠道、内嵌 Tailscale 节点、引擎托管的 MCP HTTP 服务与单写者主循环（不停止外部 herdr-core 进程）。
 func (e *Engine) Stop() {
 	e.stopOnce.Do(func() {
 		e.cancel()
+		e.stopTailnet()
+		e.stopIMChannels()
 		e.stopManagedMCPHTTP()
 		e.wakeAllBlockingSurfaceWaiters()
 		e.doSync(func() {

@@ -122,3 +122,32 @@ type hookPayloadParams struct {
 type refreshBotUsageParams struct {
 	BotID string `json:"botId"`
 }
+
+// M3 请求参数结构体定义（IM / ASR / Secrets，与 Swift EngineProtocol+Codable 一致）。
+
+type updateIMChannelParams struct {
+	Config protocol.IMChannelConfig `json:"config"`
+	Bot    protocol.Bot             `json:"bot"`
+}
+
+type removeIMChannelParams struct {
+	ID  string       `json:"id"`
+	Bot protocol.Bot `json:"bot"`
+}
+
+type testIMConnectionParams struct {
+	Config protocol.IMChannelConfig `json:"config"`
+}
+
+type transcribeAudioParams struct {
+	Audio []byte `json:"audio"`
+}
+
+type secretStatusParams struct {
+	Name string `json:"name"`
+}
+
+type setSecretParams struct {
+	Name  string  `json:"name"`
+	Value *string `json:"value,omitempty"`
+}

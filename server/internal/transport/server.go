@@ -88,10 +88,12 @@ type ServerConfig struct {
 type Server struct {
 	cfg        ServerConfig
 	lockFile   *os.File
-	unixLn     net.Listener
-	httpLn     net.Listener
-	httpServer *http.Server
-	nextConnID atomic.Uint64
+	unixLn          net.Listener
+	httpLn          net.Listener
+	httpServer      *http.Server
+	httpHandlerOnce sync.Once
+	httpHandler     http.Handler
+	nextConnID      atomic.Uint64
 
 	mu              sync.Mutex
 	conns           map[uint64]*Conn
@@ -160,7 +162,7 @@ func (s *Server) Start() error {
 			return err
 		}
 		s.httpLn = httpLn
-		s.httpServer = &http.Server{Handler: s.buildHTTPHandler()}
+		s.httpServer = &http.Server{Handler: s.HTTPHandler()}
 		go func() {
 			_ = s.httpServer.Serve(httpLn)
 		}()
@@ -276,6 +278,15 @@ func (s *Server) serveUnixConn(nc net.Conn) {
 			return
 		}
 	}
+}
+
+// HTTPHandler 返回复用的主 HTTP 处理器，同时支持 WebSocket /v1 升级与 Artifact /a/ 沙箱服务
+// （供 --listen TCP 监听与内嵌 tsnet :443 TLS 监听直接复用）。
+func (s *Server) HTTPHandler() http.Handler {
+	s.httpHandlerOnce.Do(func() {
+		s.httpHandler = s.buildHTTPHandler()
+	})
+	return s.httpHandler
 }
 
 func (s *Server) buildHTTPHandler() http.Handler {

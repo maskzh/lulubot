@@ -12,12 +12,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/engine"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/tailnet"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
@@ -41,13 +43,13 @@ const (
 
 // cliUsage 命令行子命令帮助说明文本。
 const cliUsage = `用法：
-  lulubot server [--listen host:port] [--token <token>] [--mcp-port <port>]  启动后台服务
-  lulubot status                                                             查看各 Bot 运行状态
-  lulubot tasks [Bot 名] [-n 条数]                                            查看最近任务与回复
-  lulubot send <Bot 名> <消息>                                                给 Bot 发消息
-  lulubot mcp [serve] [--home <dir>]                                         stdio MCP 代理入口
-  lulubot hook [--bot-id <id>] [--home <dir>]                                Agent 生命周期钩子上报
-  lulubot statusline [--bot-id <id>] [--home <dir>]                          Claude Code 状态栏用量上报
+  lulubot server [--listen host:port] [--token <token>] [--mcp-port <port>] [--tailnet] [--tailnet-hostname <name>]  启动后台服务
+  lulubot status                                                                                                       查看各 Bot 运行状态
+  lulubot tasks [Bot 名] [-n 条数]                                                                                      查看最近任务与回复
+  lulubot send <Bot 名> <消息>                                                                                          给 Bot 发消息
+  lulubot mcp [serve] [--home <dir>]                                                                                   stdio MCP 代理入口
+  lulubot hook [--bot-id <id>] [--home <dir>]                                                                          Agent 生命周期钩子上报
+  lulubot statusline [--bot-id <id>] [--home <dir>]                                                                    Claude Code 状态栏用量上报
 `
 
 type dispatchSendParams struct {
@@ -100,6 +102,8 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	listenRaw := fs.String("listen", "", "远程 WebSocket 与 Artifact HTTP 监听地址（如 127.0.0.1:7788）")
 	token := fs.String("token", "", "可选远程访问鉴权令牌")
 	mcpPort := fs.Int("mcp-port", transport.DefaultMCPPort, "本机 Streamable HTTP MCP 监听端口（0 取随机端口，负数禁用并退回 stdio）")
+	enableTailnet := fs.Bool("tailnet", false, "启用内嵌 Tailscale（tsnet）远程访问节点")
+	tailnetHostname := fs.String("tailnet-hostname", "", "内嵌 Tailscale 节点主机名（留空时按本机主机名自动生成）")
 	if err := fs.Parse(args); err != nil {
 		return exitCodeErr
 	}
@@ -120,11 +124,11 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	st := store.NewFileStore("")
 	build := currentBuildID()
-	eng := engine.New(st, engine.Options{Build: build})
-	if err := eng.Start(); err != nil {
-		_, _ = fmt.Fprintf(stderr, "lulubot server 初始化失败：%v\n", err)
-		return exitCodeErr
-	}
+	eng := engine.New(st, engine.Options{
+		Build:              build,
+		ForceEnableTailnet: *enableTailnet,
+		TailnetHostname:    strings.TrimSpace(*tailnetHostname),
+	})
 
 	socketPath := filepath.Join(st.RunDir(), socketFileName)
 	srv := transport.NewServer(transport.ServerConfig{
@@ -136,9 +140,20 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		Handler:       eng,
 	})
 	if err := srv.Start(); err != nil {
-		eng.Stop()
 		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
 		return exitCodeErr
+	}
+
+	var logMu sync.Mutex
+	logOut := func(format string, a ...any) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		_, _ = fmt.Fprintf(stdout, format+"\n", a...)
+	}
+	logErr := func(format string, a ...any) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		_, _ = fmt.Fprintf(stderr, format+"\n", a...)
 	}
 
 	eng.SetMacInvoker(srv.InvokeMac)
@@ -148,15 +163,33 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	if *mcpPort >= 0 {
 		if access, err := srv.StartMCPListener(*mcpPort, st.RunDir(), eng.RespondMCPHTTP); err == nil {
 			eng.SetMCPHTTPAccess(access)
-			_, _ = fmt.Fprintf(stdout, "本机 MCP HTTP：http://%s/mcp/<botId>\n", srv.MCPAddr())
+			logOut("本机 MCP HTTP：http://%s/mcp/<botId>", srv.MCPAddr())
 		} else {
-			_, _ = fmt.Fprintf(stderr, "本机 MCP HTTP 启动失败，退回 stdio 模式：%v\n", err)
+			logErr("本机 MCP HTTP 启动失败，退回 stdio 模式：%v", err)
 		}
 	}
 
-	_, _ = fmt.Fprintf(stdout, "lulubot server 已启动（%s）\n", socketPath)
+	tnCtrl := tailnet.NewTSNetController(tailnet.TSNetOptions{
+		StateDir: filepath.Join(st.RootDir(), tailnet.DefaultStateDirName),
+		Handler:  srv.HTTPHandler(),
+		Logf:     logOut,
+		OnStatusChange: func(st protocol.TailnetStatus) {
+			if st.State == protocol.TailnetStateFailed && st.Message != nil && *st.Message != "" {
+				logErr("Tailscale 节点错误：%s", *st.Message)
+			}
+		},
+	})
+	eng.SetTailnetController(tnCtrl)
+
+	if err := eng.Start(); err != nil {
+		srv.Close()
+		logErr("lulubot server 初始化失败：%v", err)
+		return exitCodeErr
+	}
+
+	logOut("lulubot server 已启动（%s）", socketPath)
 	if wsAddr := srv.WebSocketAddr(); wsAddr != "" {
-		_, _ = fmt.Fprintf(stdout, "远程连接：ws://%s%s\n", wsAddr, protocol.WebSocketPath)
+		logOut("远程连接：ws://%s%s", wsAddr, protocol.WebSocketPath)
 	}
 
 	sigCtx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -164,7 +197,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	select {
 	case <-sigCtx.Done():
-		_, _ = fmt.Fprintln(stdout, "收到退出信号，正在停止 lulubot server…")
+		logOut("收到退出信号，正在停止 lulubot server…")
 		srv.Close()
 		eng.Stop()
 	case <-srv.Done():
@@ -173,7 +206,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		} else {
 			eng.Stop()
 		}
-		_, _ = fmt.Fprintln(stdout, "lulubot server 已退出")
+		logOut("lulubot server 已退出")
 	}
 	return exitCodeOK
 }

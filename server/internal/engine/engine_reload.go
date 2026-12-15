@@ -232,6 +232,7 @@ func (e *Engine) reloadSurfacesLocked(broadcast bool) {
 		}
 	}
 	e.knownBlockingSurfaceIDs = nextKnown
+	e.syncSurfacesToIMLocked(nextSurfaces, !e.hasInitializedSurfaces)
 }
 
 func (e *Engine) refreshRexInstalledLocked(broadcast bool) {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/store"
 )
 
 func TestEventLogRingBufferAndResume(t *testing.T) {
@@ -312,5 +314,74 @@ func TestMacInvokeAndMCP(t *testing.T) {
 	_, err = srv.InvokeMac(context.Background(), protocol.SystemActionRequest{Action: "open_in_rex"})
 	if !errors.Is(err, ErrMacInvokeTimeout) {
 		t.Fatalf("未回传应超时返回 ErrMacInvokeTimeout, got %v", err)
+	}
+}
+
+func TestServerHTTPHandlerReuse(t *testing.T) {
+	root := t.TempDir()
+	st := store.NewFileStore(root)
+	if err := st.Bootstrap(); err != nil {
+		t.Fatalf("Bootstrap 失败: %v", err)
+	}
+	html := "<html><body>via-tsnet-handler</body></html>"
+	if _, err := st.ArtifactStore().Publish(store.PublishParams{
+		ID:    "card",
+		Title: "Card",
+		HTML:  &html,
+	}); err != nil {
+		t.Fatalf("发布 Artifact 失败: %v", err)
+	}
+
+	// 不配置 ListenAddr，仅将 HTTPHandler() 挂载到外部 HTTP 服务器（模拟内嵌 tsnet :443）
+	srv := NewServer(ServerConfig{
+		SocketPath:    filepath.Join(root, "s.sock"),
+		Build:         "reuse-test",
+		ArtifactStore: st.ArtifactStore(),
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Server Start 失败: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.HTTPHandler())
+	defer ts.Close()
+
+	// 1. Artifact /a/ 路由正常提供服务
+	resp, err := http.Get(ts.URL + "/a/card/")
+	if err != nil {
+		t.Fatalf("请求 Artifact 失败: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != html {
+		t.Fatalf("Artifact 响应异常: code=%d body=%q", resp.StatusCode, body)
+	}
+
+	// 2. WebSocket /v1 升级与 hello 握手正常
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + protocol.WebSocketPath
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("WS 建连失败: %v", err)
+	}
+	defer func() { _ = ws.Close(websocket.StatusNormalClosure, "") }()
+
+	helloFrame, _ := protocol.NewClientFrame(1, protocol.MethodHello, protocol.HelloParams{
+		ProtocolVersion: protocol.Version,
+		Build:           "ios-1",
+		Client:          protocol.ClientKindMobile,
+	})
+	raw, _ := json.Marshal(helloFrame)
+	if err := ws.Write(ctx, websocket.MessageText, raw); err != nil {
+		t.Fatalf("发送 hello 失败: %v", err)
+	}
+	_, replyRaw, err := ws.Read(ctx)
+	if err != nil {
+		t.Fatalf("读取 hello 应答失败: %v", err)
+	}
+	in, err := protocol.DecodeServerFrame(replyRaw)
+	if err != nil || in.Frame == nil || in.Frame.Reply == nil || in.Frame.Reply.Kind != protocol.ReplyKindHello {
+		t.Fatalf("hello 应答异常: err=%v frame=%+v", err, in.Frame)
 	}
 }

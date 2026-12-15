@@ -128,6 +128,7 @@ func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
 		e.finishGroupTaskLocked(updated)
 	} else {
 		e.forwardReplyIfNeededLocked(updated)
+		e.forwardReplyToIMIfNeededLocked(updated)
 	}
 	if updated.FromBotID == nil && updated.IMSource == nil && updated.Reply != nil {
 		if bot, found := e.findBotLocked(updated.BotID); found {
@@ -185,6 +186,8 @@ func (e *Engine) failTaskLocked(taskID, reason string) {
 	e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
 	if updated.GroupID != nil && *updated.GroupID != "" {
 		e.finishGroupTaskLocked(updated)
+	} else {
+		e.forwardFailureToIMIfNeededLocked(updated, reason)
 	}
 	if bot, found := e.findBotLocked(updated.BotID); found {
 		e.notifyLocked(bot, protocol.BotNotificationKind{

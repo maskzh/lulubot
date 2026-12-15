@@ -44,6 +44,18 @@ func (e *Engine) dispatchUserMessage(
 	attachments *protocol.MessageAttachments,
 	sendNow bool,
 ) error {
+	return e.dispatchUserMessageWithIMSource(bot, prompt, displayPrompt, segments, attachments, sendNow, nil)
+}
+
+func (e *Engine) dispatchUserMessageWithIMSource(
+	bot protocol.Bot,
+	prompt string,
+	displayPrompt string,
+	segments []protocol.MessageSegment,
+	attachments *protocol.MessageAttachments,
+	sendNow bool,
+	imSource *protocol.IMMessageSource,
+) error {
 	var targetBot protocol.Bot
 	var runningTask *protocol.DispatchTask
 	e.doSync(func() {
@@ -52,18 +64,30 @@ func (e *Engine) dispatchUserMessage(
 		} else {
 			targetBot = bot
 		}
-		e.markConversationReadToLatestLocked(targetBot.ID)
+		if imSource == nil {
+			e.markConversationReadToLatestLocked(targetBot.ID)
+		}
 		e.reloadTasksLocked(true)
 		e.completeRepliedTasksLocked()
 		for i := range e.tasks {
 			tk := e.tasks[i]
-			if tk.BotID == targetBot.ID && tk.Status == protocol.TaskStatusRunning &&
-				tk.FromBotID == nil && tk.IMSource == nil && tk.GroupID == nil &&
-				(tk.Reply == nil || len(tk.FollowUps) > 0) {
-				cp := tk
-				runningTask = &cp
-				break
+			if tk.BotID != targetBot.ID || tk.Status != protocol.TaskStatusRunning ||
+				tk.FromBotID != nil || tk.GroupID != nil ||
+				(tk.Reply != nil && len(tk.FollowUps) == 0) {
+				continue
 			}
+			if imSource == nil {
+				if tk.IMSource != nil {
+					continue
+				}
+			} else {
+				if tk.IMSource == nil || tk.IMSource.ChannelID != imSource.ChannelID || tk.IMSource.ChatID != imSource.ChatID {
+					continue
+				}
+			}
+			cp := tk
+			runningTask = &cp
+			break
 		}
 	})
 
@@ -113,6 +137,7 @@ func (e *Engine) dispatchUserMessage(
 		Prompt:        prompt,
 		DisplayPrompt: &dp,
 		Segments:      persistedSegs,
+		IMSource:      imSource,
 		Attachments:   archived,
 		CreatedAt:     protocol.NewTimestamp(now),
 		Status:        protocol.TaskStatusQueued,

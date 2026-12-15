@@ -19,6 +19,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/engine"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
+	"github.com/maskzh/lulubot/server/internal/secrets"
 	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
@@ -175,6 +176,7 @@ func newTestHarness(t *testing.T, withMCPHTTP bool) *testHarness {
 		DisableEventFollower:  true,
 		DisableScheduleLoop:   true,
 		MCPPort:               mcpPort,
+		Secrets:               secrets.New(secrets.NewMemoryStore(nil), nil),
 		RenderCardTimeout:     5 * time.Second,
 		TurnSettleDuration:    50 * time.Millisecond,
 		ScheduleCheckInterval: 50 * time.Millisecond,

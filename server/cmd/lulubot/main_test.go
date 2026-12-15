@@ -15,6 +15,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
+	"github.com/maskzh/lulubot/server/internal/secrets"
 	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
@@ -105,6 +106,7 @@ func TestCLI(t *testing.T) {
 		Runtime:              herdr,
 		DisableEventFollower: true,
 		DisableScheduleLoop:  true,
+		Secrets:              secrets.New(secrets.NewMemoryStore(nil), nil),
 		AgentInstalledLookup: func(string) bool { return true },
 	})
 	if err := eng.Start(); err != nil {
