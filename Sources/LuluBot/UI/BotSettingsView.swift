@@ -151,7 +151,9 @@ struct BotInfoPopover: View {
                 profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
                 agentSwitchRow(for: bot)
                 modelSwitchRow(for: bot)
-                thinkingSwitchRow(for: bot)
+                if (state.agent(for: bot)?.integration ?? .codex).supportsThinkingLevel {
+                    thinkingSwitchRow(for: bot)
+                }
                 if let usage = state.botUsages[bot.id] {
                     if let context = usage.contextUsedPercent {
                         usageRow(label: L("上下文", "Context"), value: "\(context)%")

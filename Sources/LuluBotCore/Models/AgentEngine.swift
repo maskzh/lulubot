@@ -47,7 +47,7 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
         }
     }
 
-    /// 该 Agent 支持的思考/推理等级列表（与各自 CLI 参数允许值严格对齐）
+    /// 该 Agent 支持的思考/推理等级列表（与各自 CLI 参数允许值严格对齐；AGY 模型 ID 已内置等级变体，不单独暴露）
     public var supportedThinkingLevels: [AgentThinkingLevel] {
         switch self {
         case .claudeCode:
@@ -55,10 +55,15 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
         case .codex:
             return [.none, .minimal, .low, .medium, .high, .xhigh, .max]
         case .agy:
-            return [.none, .low, .medium, .high, .xhigh, .max]
+            return []
         case .pi:
             return [.off, .minimal, .low, .medium, .high, .xhigh, .max]
         }
+    }
+
+    /// 是否在客户端展示独立的「思考等级」选择器
+    public var supportsThinkingLevel: Bool {
+        !supportedThinkingLevels.isEmpty
     }
 }
 

@@ -37,11 +37,11 @@ func TestModelAndThinkingArgumentsAllFourAgents(t *testing.T) {
 			want:        []string{"--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=xhigh"},
 		},
 		{
-			name:        "AGY 模型与思考等级",
+			name:        "AGY 仅传模型，忽略思考等级",
 			integration: protocol.IntegrationAgy,
 			model:       "gemini-4-neon-high",
 			thinking:    "medium",
-			want:        []string{"--model", "gemini-4-neon-high", "--effort", "medium"},
+			want:        []string{"--model", "gemini-4-neon-high"},
 		},
 		{
 			name:        "Pi 模型与思考等级",

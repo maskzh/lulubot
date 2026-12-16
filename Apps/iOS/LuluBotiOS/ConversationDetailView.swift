@@ -105,23 +105,25 @@ struct ConversationDetailView: View {
                             .onSubmit { saveModel(bot) }
                     }
                 }
-                LabeledContent(L("思考等级", "Thinking")) {
-                    let integration = mirror.agent(for: bot)?.integration ?? .codex
-                    let options = BotModelPickerOptions.thinkingOptions(
-                        integration: integration,
-                        selectedLevel: bot.thinkingLevel
-                    )
-                    let selected = bot.thinkingLevel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
-                    OptionPicker(
-                        options: options,
-                        selectedId: selected,
-                        fallbackTitle: selected
-                    ) { nextId in
-                        let normalized: String? = nextId.isEmpty ? nil : nextId
-                        guard normalized != bot.thinkingLevel else { return }
-                        var updated = bot
-                        updated.thinkingLevel = normalized
-                        session.perform(.updateBot(updated))
+                let thinkingIntegration = mirror.agent(for: bot)?.integration ?? .codex
+                if thinkingIntegration.supportsThinkingLevel {
+                    LabeledContent(L("思考等级", "Thinking")) {
+                        let options = BotModelPickerOptions.thinkingOptions(
+                            integration: thinkingIntegration,
+                            selectedLevel: bot.thinkingLevel
+                        )
+                        let selected = bot.thinkingLevel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+                        OptionPicker(
+                            options: options,
+                            selectedId: selected,
+                            fallbackTitle: selected
+                        ) { nextId in
+                            let normalized: String? = nextId.isEmpty ? nil : nextId
+                            guard normalized != bot.thinkingLevel else { return }
+                            var updated = bot
+                            updated.thinkingLevel = normalized
+                            session.perform(.updateBot(updated))
+                        }
                     }
                 }
                 if let usage = mirror.botUsages[bot.id] {
