@@ -101,6 +101,7 @@ type Engine struct {
 	hasCustomAgentLookup  bool
 	loginShell            *adapter.LoginShell
 	modelCommandRunner    adapter.ModelCommandRunner
+	modelStdioRunner      adapter.ModelStdioRunner
 	modelRetryDelay       time.Duration
 	mcpPortOpt            *int
 	mcpHandlerOpts        []mcp.HTTPHandlerOption

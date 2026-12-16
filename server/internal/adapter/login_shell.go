@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -303,6 +304,81 @@ func (s *LoginShell) Run(ctx context.Context, command []string, timeout time.Dur
 	return s.runCommand(ctx, wrapped[0], ProbeArguments(wrapped[2]), timeout)
 }
 
+// RunStdio 在登录 shell 中以流式 stdin/stdout 启动命令，交由回调完成握手交互后立即终止子进程组。
+func (s *LoginShell) RunStdio(
+	ctx context.Context,
+	command []string,
+	timeout time.Duration,
+	interact func(stdin io.Writer, stdout io.Reader) error,
+) error {
+	if interact == nil {
+		return nil
+	}
+	if timeout <= 0 {
+		timeout = ProbeTimeout
+	}
+	wrapped := Wrap(command, s.shellPath)
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, wrapped[0], ProbeArguments(wrapped[2])...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = loginShellCancelWaitDelay
+	cmd.Env = s.commandEnv()
+
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdinPipe.Close()
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	interactErr := interact(stdinPipe, stdoutPipe)
+	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
+	_ = stdinPipe.Close()
+	cancel()
+	waitErr := cmd.Wait()
+
+	if interactErr == nil {
+		return nil
+	}
+	if timedOut {
+		return fmt.Errorf("命令执行超时（%v）", timeout)
+	}
+	if detail := strings.TrimSpace(stderr.String()); detail != "" {
+		return fmt.Errorf("%w: %s", interactErr, detail)
+	}
+	if waitErr != nil && !errors.Is(interactErr, io.EOF) {
+		return interactErr
+	}
+	return interactErr
+}
+
+func (s *LoginShell) commandEnv() []string {
+	env := mergeEnv(os.Environ(), map[string]string{
+		"PATH": strings.Join(SearchPaths(), string(os.PathListSeparator)),
+	})
+	if len(s.extraEnv) > 0 {
+		env = mergeEnv(env, s.extraEnv)
+	}
+	return env
+}
+
 func (s *LoginShell) commandExists(ctx context.Context, name string) bool {
 	script := fmt.Sprintf("command -v %s >/dev/null 2>&1 && echo found", Quote(name, true))
 	out, err := s.runCommand(ctx, s.shellPath, ProbeArguments(script), ProbeTimeout)
@@ -334,13 +410,7 @@ func (s *LoginShell) runCommand(ctx context.Context, exe string, args []string, 
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	cmd.WaitDelay = loginShellCancelWaitDelay
-	env := mergeEnv(os.Environ(), map[string]string{
-		"PATH": strings.Join(SearchPaths(), string(os.PathListSeparator)),
-	})
-	if len(s.extraEnv) > 0 {
-		env = mergeEnv(env, s.extraEnv)
-	}
-	cmd.Env = env
+	cmd.Env = s.commandEnv()
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

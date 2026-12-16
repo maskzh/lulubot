@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"io"
 	"os/exec"
 	"reflect"
 	"strings"
@@ -129,12 +130,24 @@ func (e *Engine) reloadLocked(broadcast bool) {
 	nextAgents := e.store.LoadAgents()
 	agentsChanged := !reflect.DeepEqual(e.agents, nextAgents)
 	if agentsChanged {
+		prevAgents := make(map[string]protocol.ExternalAgent, len(e.agents))
+		for _, ag := range e.agents {
+			prevAgents[ag.ID] = ag
+		}
 		e.agents = nextAgents
 		activeAgents := make(map[string]struct{}, len(nextAgents))
+		modelsPruned := false
 		for _, ag := range nextAgents {
 			activeAgents[ag.ID] = struct{}{}
+			if prev, ok := prevAgents[ag.ID]; ok {
+				if prev.Integration != ag.Integration || strings.TrimSpace(prev.ExecutableName()) != strings.TrimSpace(ag.ExecutableName()) {
+					if _, exists := e.agentModels[ag.ID]; exists {
+						delete(e.agentModels, ag.ID)
+						modelsPruned = true
+					}
+				}
+			}
 		}
-		modelsPruned := false
 		for id := range e.agentModels {
 			if _, ok := activeAgents[id]; !ok {
 				delete(e.agentModels, id)
@@ -164,7 +177,7 @@ func (e *Engine) reloadLocked(broadcast bool) {
 			e.refreshShellAgentsAsync(missing)
 		}
 		if broadcast {
-			e.refreshAgentModelsForSnapshotAsync(append([]protocol.ExternalAgent(nil), e.agents...))
+			e.refreshAgentModelsForSnapshotAsync(append([]protocol.ExternalAgent(nil), e.agents...), copyAgentModelsMap(e.agentModels), false)
 		}
 	}
 
@@ -341,21 +354,64 @@ func defaultAgentInstalledLookup(executable string) bool {
 
 func (e *Engine) refreshAgentModelsAsync() {
 	var agentsSnapshot []protocol.ExternalAgent
+	var cachedModels map[string][]protocol.AgentModelOption
 	e.doSync(func() {
 		agentsSnapshot = append([]protocol.ExternalAgent(nil), e.agents...)
+		cachedModels = copyAgentModelsMap(e.agentModels)
 	})
-	e.refreshAgentModelsForSnapshotAsync(agentsSnapshot)
+	e.refreshAgentModelsForSnapshotAsync(agentsSnapshot, cachedModels, false)
 }
 
-func (e *Engine) refreshAgentModelsForSnapshotAsync(agentsSnapshot []protocol.ExternalAgent) {
+// refreshAgentModelsForAgentAsync 在开启新会话时后台刷新指定 Agent（及共享同一 CLI 的 Agent）的模型列表并更新缓存。
+func (e *Engine) refreshAgentModelsForAgentAsync(agentID string) {
+	if e.hasCustomAgentLookup && e.modelCommandRunner == nil && e.modelStdioRunner == nil {
+		return
+	}
+	var matched []protocol.ExternalAgent
+	e.doSync(func() {
+		var target *protocol.ExternalAgent
+		for i := range e.agents {
+			if e.agents[i].ID == agentID {
+				ag := e.agents[i]
+				target = &ag
+				break
+			}
+		}
+		if target == nil || !adapter.SupportsModelProbe(target.Integration) {
+			return
+		}
+		targetExe := strings.TrimSpace(target.ExecutableName())
+		for _, ag := range e.agents {
+			if ag.Integration == target.Integration && strings.TrimSpace(ag.ExecutableName()) == targetExe {
+				matched = append(matched, ag)
+			}
+		}
+	})
+	if len(matched) == 0 {
+		return
+	}
+	e.refreshAgentModelsForSnapshotAsync(matched, nil, true)
+}
+
+func (e *Engine) refreshAgentModelsForSnapshotAsync(
+	agentsSnapshot []protocol.ExternalAgent,
+	cachedModels map[string][]protocol.AgentModelOption,
+	forceRefresh bool,
+) {
 	if len(agentsSnapshot) == 0 {
 		return
 	}
-	runner := e.modelCommandRunner
-	if runner == nil && e.loginShell != nil {
+	runners := adapter.ModelProbeRunners{
+		Run:      e.modelCommandRunner,
+		RunStdio: e.modelStdioRunner,
+	}
+	if runners.Run == nil && runners.RunStdio == nil && e.loginShell != nil {
 		ls := e.loginShell
-		runner = func(ctx context.Context, argv []string, timeout time.Duration) (string, error) {
+		runners.Run = func(ctx context.Context, argv []string, timeout time.Duration) (string, error) {
 			return ls.Run(ctx, argv, timeout)
+		}
+		runners.RunStdio = func(ctx context.Context, argv []string, timeout time.Duration, interact func(stdin io.Writer, stdout io.Reader) error) error {
+			return ls.RunStdio(ctx, argv, timeout, interact)
 		}
 	}
 	retryBase := e.modelRetryDelay
@@ -376,6 +432,9 @@ func (e *Engine) refreshAgentModelsForSnapshotAsync(agentsSnapshot []protocol.Ex
 	groups := make(map[probeKey]*probeGroup, len(agentsSnapshot))
 	for _, ag := range agentsSnapshot {
 		if !adapter.SupportsModelProbe(ag.Integration) {
+			continue
+		}
+		if !forceRefresh && len(cachedModels[ag.ID]) > 0 {
 			continue
 		}
 		key := probeKey{
@@ -407,7 +466,7 @@ func (e *Engine) refreshAgentModelsForSnapshotAsync(agentsSnapshot []protocol.Ex
 					case <-timer.C:
 					}
 				}
-				opts := adapter.ProbeAgentModels(ctx, group.sample, runner)
+				opts := adapter.ProbeAgentModels(ctx, group.sample, runners)
 				if ctx.Err() != nil {
 					return
 				}
