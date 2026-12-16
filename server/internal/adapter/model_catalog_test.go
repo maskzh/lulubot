@@ -87,7 +87,7 @@ func TestLaunchCommandIncludesModelAndEffortOnFreshAndResume(t *testing.T) {
 			ID:            "codex",
 			Name:          "Codex",
 			Command:       []string{"codex", "--dangerously-bypass-hook-trust"},
-			ResumeCommand: []string{"codex", "resume", "--last", "--dangerously-bypass-hook-trust"},
+			ResumeCommand: []string{"codex", "resume", "{session_id}", "--dangerously-bypass-hook-trust"},
 			Integration:   protocol.IntegrationCodex,
 		}
 		cmd := LaunchCommand(bot, agent, Helpers{}, LaunchOptions{})

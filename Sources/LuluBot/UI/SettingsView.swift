@@ -513,17 +513,17 @@ private struct ExternalAgentSection: View {
     private var resumeNote: String {
         switch agent.integration {
         case .claudeCode:
-            return L("{bot_id} 会替换为会话 ID（单聊与各群聊各一个），启动与恢复都按它定位会话。",
-                     "{bot_id} is replaced with the session ID (one for the direct chat and one per group); launch and resume both use it. ")
+            return L("{session_id} 会替换为会话 ID（单聊与各群聊各一个）：有记录时用记下的 ID，没有时用该会话的初始 ID；启动与恢复都按它定位会话。",
+                     "{session_id} is replaced with the session ID (one for the direct chat and one per group): the recorded ID if known, otherwise the session's initial ID; launch and resume both use it. ")
         case .codex:
-            return L("恢复命令里的 --last 会换成该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时沿用 --last。",
-                     "--last in the resume command is replaced with the recorded session ID, so direct and group chats each resume their own; until one is recorded, --last is used. ")
+            return L("{session_id} 会替换为该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时替换为 --last。",
+                     "{session_id} is replaced with the recorded session ID, so direct and group chats each resume their own; until one is recorded, it becomes --last. ")
         case .pi:
-            return L("{bot_id} 会替换为会话 ID（单聊与各群聊各一个），--session-id 按它恢复，没有就新建，启动与恢复共用一条命令。",
-                     "{bot_id} is replaced with the session ID (one for the direct chat and one per group); --session-id resumes it or creates it, so launch and resume share one command. ")
+            return L("{session_id} 会替换为会话 ID（单聊与各群聊各一个），--session-id 按它恢复，没有就新建，启动与恢复共用一条命令。",
+                     "{session_id} is replaced with the session ID (one for the direct chat and one per group); --session-id resumes it or creates it, so launch and resume share one command. ")
         case .agy:
-            return L("恢复命令里的 --continue / -c 会换成 --conversation 加该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时沿用 --continue。",
-                     "--continue / -c in the resume command is replaced with --conversation and the recorded session ID, so direct and group chats each resume their own; until one is recorded, --continue is used. ")
+            return L("{session_id} 会替换为该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时把 --conversation {session_id} 换成 --continue。",
+                     "{session_id} is replaced with the recorded session ID, so direct and group chats each resume their own; until one is recorded, --conversation {session_id} becomes --continue. ")
         }
     }
 

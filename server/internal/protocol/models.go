@@ -223,14 +223,14 @@ func (a *ExternalAgent) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// BuiltinAgents 返回与 Swift ExternalAgent.builtins 完全一致的内置 Agent 列表副本。
+// BuiltinAgents 返回与 Swift ExternalAgent.builtins 完全一致的内置 Agent 列表副本；`{session_id}` 为会话 ID 占位符，Codex / AGY 无记录时回退最近会话参数。
 func BuiltinAgents() []ExternalAgent {
 	return []ExternalAgent{
 		{
 			ID:            "claude-code",
 			Name:          "Claude Code",
-			Command:       []string{"claude", "--permission-mode", "auto", "--session-id", "{bot_id}"},
-			ResumeCommand: []string{"claude", "--permission-mode", "auto", "--resume", "{bot_id}"},
+			Command:       []string{"claude", "--session-id", "{session_id}"},
+			ResumeCommand: []string{"claude", "--resume", "{session_id}"},
 			Integration:   IntegrationClaudeCode,
 			IsBuiltin:     true,
 		},
@@ -238,22 +238,22 @@ func BuiltinAgents() []ExternalAgent {
 			ID:            "codex",
 			Name:          "Codex",
 			Command:       []string{"codex", "--dangerously-bypass-hook-trust"},
-			ResumeCommand: []string{"codex", "resume", "--last", "--dangerously-bypass-hook-trust"},
+			ResumeCommand: []string{"codex", "resume", "{session_id}", "--dangerously-bypass-hook-trust"},
 			Integration:   IntegrationCodex,
 			IsBuiltin:     true,
 		},
 		{
 			ID:            "agy",
 			Name:          "Antigravity",
-			Command:       []string{"agy", "--mode", "auto"},
-			ResumeCommand: []string{"agy", "--mode", "auto", "--continue"},
+			Command:       []string{"agy"},
+			ResumeCommand: []string{"agy", "--conversation", "{session_id}"},
 			Integration:   IntegrationAgy,
 			IsBuiltin:     true,
 		},
 		{
 			ID:          "pi",
 			Name:        "Pi",
-			Command:     []string{"pi", "--session-id", "{bot_id}"},
+			Command:     []string{"pi", "--session-id", "{session_id}"},
 			Integration: IntegrationPi,
 			IsBuiltin:   true,
 		},

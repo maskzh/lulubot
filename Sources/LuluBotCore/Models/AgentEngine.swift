@@ -115,7 +115,7 @@ public enum AgentEffort: String, Codable, Equatable, Hashable, Sendable, CaseIte
 public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var name: String
-    /// 首次启动命令（首个元素为入口命令名或绝对路径）；`{bot_id}` 替换为 Bot id
+    /// 首次启动命令（首个元素为入口命令名或绝对路径）；`{session_id}` 在启动与恢复时替换为会话 ID
     public var command: [String]
     /// 已有对话时的恢复命令；为空时沿用启动命令
     public var resumeCommand: [String]?
@@ -168,14 +168,14 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         return Self.versionNumber(from: output) ?? firstLine
     }
 
-    // MARK: - 内置 Agent（auto 权限模式、默认信任；均可在设置中覆盖）
+    // MARK: - 内置 Agent（默认信任；均可在设置中覆盖）
 
     public static let claudeCode = ExternalAgent(
         id: "claude-code",
         name: "Claude Code",
-        // Bot id 本身是 UUID，直接作为会话 ID，恢复时无需额外记录
-        command: ["claude", "--permission-mode", "auto", "--session-id", "{bot_id}"],
-        resumeCommand: ["claude", "--permission-mode", "auto", "--resume", "{bot_id}"],
+        // `{session_id}` 替换为记录的外部会话 ID，无记录时用 Bot 的有效会话 UUID
+        command: ["claude", "--session-id", "{session_id}"],
+        resumeCommand: ["claude", "--resume", "{session_id}"],
         integration: .claudeCode,
         isBuiltin: true
     )
@@ -186,7 +186,8 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         // 信任用户已配置的钩子：Codex 不上报状态，钩子审查弹窗会让 Bot 卡住且无法感知。
         // 不加 --approve-for-me：用户 alias 常已带上，重复会让 codex 报错退出；自动批准交给用户自己的 codex 配置
         command: ["codex", "--dangerously-bypass-hook-trust"],
-        resumeCommand: ["codex", "resume", "--last", "--dangerously-bypass-hook-trust"],
+        // `{session_id}` 替换为记录的外部会话 ID，无记录时回退为 --last 恢复最近一次会话
+        resumeCommand: ["codex", "resume", "{session_id}", "--dangerously-bypass-hook-trust"],
         integration: .codex,
         isBuiltin: true
     )
@@ -194,8 +195,9 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
     public static let agy = ExternalAgent(
         id: "agy",
         name: "Antigravity",
-        command: ["agy", "--mode", "auto"],
-        resumeCommand: ["agy", "--mode", "auto", "--continue"],
+        command: ["agy"],
+        // `{session_id}` 替换为记录的外部会话 ID，无记录时 --conversation {session_id} 回退为 --continue
+        resumeCommand: ["agy", "--conversation", "{session_id}"],
         integration: .agy,
         isBuiltin: true
     )
@@ -204,7 +206,7 @@ public struct ExternalAgent: Codable, Equatable, Sendable, Identifiable {
         id: "pi",
         name: "Pi",
         // --session-id：该目录下有这个 ID 的会话就恢复，没有就新建，启动与恢复共用
-        command: ["pi", "--session-id", "{bot_id}"],
+        command: ["pi", "--session-id", "{session_id}"],
         integration: .pi,
         isBuiltin: true
     )

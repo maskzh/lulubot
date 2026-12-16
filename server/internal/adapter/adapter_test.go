@@ -337,9 +337,9 @@ func TestLaunchAndSubagentCommands(t *testing.T) {
 		t.Fatalf("Codex 恢复命令异常: %s", codexJoined)
 	}
 
-	// AGY 恢复将 --continue 替换为 --conversation
+	// AGY 恢复使用 --conversation 加记录的会话 ID
 	agyCmd := LaunchCommand(bot, agy, helpers, LaunchOptions{ConversationID: "agy-77"})
-	if !slices.Contains(agyCmd, "--conversation") || !slices.Contains(agyCmd, "agy-77") || slices.Contains(agyCmd, "--continue") {
+	if !containsPair(agyCmd, "--conversation", "agy-77") || slices.Contains(agyCmd, "--continue") {
 		t.Fatalf("AGY 恢复命令替换失败: %v", agyCmd)
 	}
 
@@ -349,9 +349,9 @@ func TestLaunchAndSubagentCommands(t *testing.T) {
 		t.Fatalf("Pi 启动命令异常: %v", piCmd)
 	}
 
-	// 子代理命令：去除 --session-id {bot_id} 且透传可选 --model
+	// 子代理命令：去除 --session-id {session_id} 且透传可选 --model
 	subCmd := SubagentLaunchCommand(claude, tmp, SubagentLaunchOptions{Model: "claude-opus-4-6"})
-	if slices.Contains(subCmd, "--session-id") || slices.Contains(subCmd, "{bot_id}") {
+	if slices.Contains(subCmd, "--session-id") || slices.Contains(subCmd, "{session_id}") {
 		t.Fatalf("子代理命令不应包含主会话绑定参数: %v", subCmd)
 	}
 	if !slices.Contains(subCmd, "--model") || !slices.Contains(subCmd, "claude-opus-4-6") {
@@ -380,5 +380,100 @@ func TestLaunchAndSubagentCommands(t *testing.T) {
 	}
 	if schedBot.SessionID == nil || len(*schedBot.SessionID) != 36 {
 		t.Fatalf("定时任务派生 UUID 异常: %v", schedBot.SessionID)
+	}
+}
+
+func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
+	builtins := protocol.BuiltinAgents()
+	claude, codex, agy, pi := builtins[0], builtins[1], builtins[2], builtins[3]
+	helpers := Helpers{LulubotPath: "/usr/local/bin/lulubot"}
+
+	effectiveID := "11111111-2222-3333-4444-555555555555"
+	fresh := protocol.Bot{ID: "bot-id", Name: "Alpha", WorkspacePath: t.TempDir(), HerdrSessionName: "bot-alpha", SessionID: &effectiveID}
+	withSession := fresh
+	withSession.HasConversation = true
+
+	noPlaceholder := func(name string, cmd []string) {
+		t.Helper()
+		for _, arg := range cmd {
+			if strings.Contains(arg, "{session_id}") {
+				t.Fatalf("%s 命令残留占位符: %v", name, cmd)
+			}
+		}
+	}
+
+	// Claude Code：首次启动用有效会话 ID；有记录用记录 ID；无记录回退有效会话 ID
+	claudeFresh := LaunchCommand(fresh, claude, helpers, LaunchOptions{})
+	noPlaceholder("Claude 首次启动", claudeFresh)
+	if !containsPair(claudeFresh, "--session-id", effectiveID) {
+		t.Fatalf("Claude 首次启动应使用有效会话 ID: %v", claudeFresh)
+	}
+	claudeResume := LaunchCommand(withSession, claude, helpers, LaunchOptions{ConversationID: "conv-99"})
+	noPlaceholder("Claude 恢复", claudeResume)
+	if !containsPair(claudeResume, "--resume", "conv-99") {
+		t.Fatalf("Claude 恢复应使用记录的会话 ID: %v", claudeResume)
+	}
+	claudeFallback := LaunchCommand(withSession, claude, helpers, LaunchOptions{})
+	noPlaceholder("Claude 无记录恢复", claudeFallback)
+	if !containsPair(claudeFallback, "--resume", effectiveID) {
+		t.Fatalf("Claude 无记录恢复应使用有效会话 ID: %v", claudeFallback)
+	}
+
+	// Codex：首次启动不带恢复参数；有记录恢复指定 ID；无记录回退 --last
+	codexFresh := LaunchCommand(fresh, codex, helpers, LaunchOptions{})
+	noPlaceholder("Codex 首次启动", codexFresh)
+	if slices.Contains(codexFresh, "resume") || slices.Contains(codexFresh, "--last") {
+		t.Fatalf("Codex 首次启动不应带恢复参数: %v", codexFresh)
+	}
+	codexResume := LaunchCommand(withSession, codex, helpers, LaunchOptions{ConversationID: "cx-42"})
+	noPlaceholder("Codex 恢复", codexResume)
+	if !containsPair(codexResume, "resume", "cx-42") || slices.Contains(codexResume, "--last") {
+		t.Fatalf("Codex 恢复应使用记录的会话 ID: %v", codexResume)
+	}
+	codexFallback := LaunchCommand(withSession, codex, helpers, LaunchOptions{})
+	noPlaceholder("Codex 无记录恢复", codexFallback)
+	if !containsPair(codexFallback, "resume", "--last") {
+		t.Fatalf("Codex 无记录恢复应回退 --last: %v", codexFallback)
+	}
+
+	// AGY：首次启动不带恢复参数；有记录用 --conversation；无记录回退 --continue
+	agyFresh := LaunchCommand(fresh, agy, helpers, LaunchOptions{})
+	noPlaceholder("AGY 首次启动", agyFresh)
+	if slices.Contains(agyFresh, "--conversation") || slices.Contains(agyFresh, "--continue") {
+		t.Fatalf("AGY 首次启动不应带恢复参数: %v", agyFresh)
+	}
+	agyResume := LaunchCommand(withSession, agy, helpers, LaunchOptions{ConversationID: "agy-77"})
+	noPlaceholder("AGY 恢复", agyResume)
+	if !containsPair(agyResume, "--conversation", "agy-77") || slices.Contains(agyResume, "--continue") {
+		t.Fatalf("AGY 恢复应使用记录的会话 ID: %v", agyResume)
+	}
+	agyFallback := LaunchCommand(withSession, agy, helpers, LaunchOptions{})
+	noPlaceholder("AGY 无记录恢复", agyFallback)
+	if !slices.Contains(agyFallback, "--continue") || slices.Contains(agyFallback, "--conversation") {
+		t.Fatalf("AGY 无记录恢复应回退 --continue: %v", agyFallback)
+	}
+
+	// Pi：启动与恢复都使用有效会话 ID
+	piFresh := LaunchCommand(fresh, pi, helpers, LaunchOptions{})
+	noPlaceholder("Pi 首次启动", piFresh)
+	if !containsPair(piFresh, "--session-id", effectiveID) {
+		t.Fatalf("Pi 启动应使用有效会话 ID: %v", piFresh)
+	}
+	piResume := LaunchCommand(withSession, pi, helpers, LaunchOptions{ConversationID: "pi-conv"})
+	noPlaceholder("Pi 恢复", piResume)
+	if !containsPair(piResume, "--session-id", effectiveID) || slices.Contains(piResume, "pi-conv") {
+		t.Fatalf("Pi 恢复应忽略钩子记录并沿用有效会话 ID: %v", piResume)
+	}
+
+	// 编码子代理：剥离所有会话绑定参数
+	stripped := StripSessionBindingArguments([]string{
+		"claude", "--permission-mode", "auto",
+		"--session-id", "{session_id}",
+		"--resume", "{session_id}",
+		"--conversation", "{session_id}",
+		"--extra", "x-{session_id}",
+	})
+	if want := []string{"claude", "--permission-mode", "auto", "--extra"}; !slices.Equal(stripped, want) {
+		t.Fatalf("StripSessionBindingArguments=%v want=%v", stripped, want)
 	}
 }

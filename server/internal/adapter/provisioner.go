@@ -175,15 +175,15 @@ func SkillsRelativePath(integration protocol.AgentIntegration) string {
 
 // PrepareOptions 准备工作区所需的上下文参数。
 type PrepareOptions struct {
-	Bot                   protocol.Bot
-	Agent                 protocol.ExternalAgent
-	Helpers               Helpers
-	SharedMCPs            []protocol.SharedMCPServer
-	SharedSkillsDir       string
-	MemoryLocation        *memory.Location
-	SharedWorkspacePath   string
-	HomeDir               string
-	InstructionsTemplate  string
+	Bot                  protocol.Bot
+	Agent                protocol.ExternalAgent
+	Helpers              Helpers
+	SharedMCPs           []protocol.SharedMCPServer
+	SharedSkillsDir      string
+	MemoryLocation       *memory.Location
+	SharedWorkspacePath  string
+	HomeDir              string
+	InstructionsTemplate string
 }
 
 // PrepareWorkspace 幂等准备 Bot 工作区：MCP 注入、过程与记忆钩子、共享 Skills 软链、指令托管块。
@@ -294,20 +294,44 @@ type LaunchOptions struct {
 	HomeDir             string
 }
 
-// LaunchCommand 为 Bot 生成等价 Swift ExternalAgent.launchCommand 的启动命令。
+// SessionIDPlaceholder 外部 Agent 启动 / 恢复命令模板中的会话 ID 占位符。
+const SessionIDPlaceholder = "{session_id}"
+
+// codexResumeLastFlag Codex 无钩子会话记录时恢复最近一次会话的参数。
+const codexResumeLastFlag = "--last"
+
+// agyResumeContinueFlag Antigravity 无钩子会话记录时恢复最近一次会话的参数。
+const agyResumeContinueFlag = "--continue"
+
+// LaunchCommand 为 Bot 生成启动命令。
 func LaunchCommand(bot protocol.Bot, agent protocol.ExternalAgent, helpers Helpers, opts LaunchOptions) []string {
 	template := agent.Command
 	if bot.HasConversation && len(agent.ResumeCommand) > 0 {
 		template = agent.ResumeCommand
 	}
-	if bot.HasConversation && opts.ConversationID != "" {
-		template = ResumingTemplate(template, opts.ConversationID, agent.Integration)
-	}
+	// 会话 ID 优先取钩子上报的记录；无记录时 Claude Code / Pi 用有效会话 ID，Codex / AGY 用各自 CLI 的最近会话参数
 	sessionID := EffectiveSessionID(bot)
-	argv := make([]string, len(template))
-	for i, tok := range template {
-		argv[i] = strings.ReplaceAll(tok, "{bot_id}", sessionID)
+	switch agent.Integration {
+	case protocol.IntegrationClaudeCode:
+		if bot.HasConversation && opts.ConversationID != "" {
+			sessionID = opts.ConversationID
+		}
+	case protocol.IntegrationCodex:
+		if opts.ConversationID != "" {
+			sessionID = opts.ConversationID
+		} else if bot.HasConversation {
+			sessionID = codexResumeLastFlag
+		}
+	case protocol.IntegrationAgy:
+		if opts.ConversationID != "" {
+			sessionID = opts.ConversationID
+		} else if bot.HasConversation {
+			sessionID = agyResumeContinueFlag
+		}
+	case protocol.IntegrationPi:
+		sessionID = EffectiveSessionID(bot)
 	}
+	argv := ResumingTemplate(template, sessionID, agent.Integration)
 	if len(argv) == 0 {
 		return nil
 	}
@@ -361,54 +385,41 @@ func SubagentLaunchCommand(agent protocol.ExternalAgent, cwd string, opts Subage
 	return argv
 }
 
-// ResumingTemplate 将「恢复最近一次」标志替换为恢复指定会话 ID（等价 Swift ExternalAgent.resuming）。
-func ResumingTemplate(template []string, conversationID string, integration protocol.AgentIntegration) []string {
-	switch integration {
-	case protocol.IntegrationClaudeCode:
-		out := make([]string, len(template))
-		for i, arg := range template {
-			if i > 0 && template[i-1] == "--resume" && strings.Contains(arg, "{bot_id}") {
-				out[i] = conversationID
-			} else {
-				out[i] = arg
-			}
-		}
-		return out
-	case protocol.IntegrationAgy:
-		out := make([]string, 0, len(template)+1)
-		for _, arg := range template {
-			if arg == "--continue" || arg == "-c" {
-				out = append(out, "--conversation", conversationID)
-			} else {
-				out = append(out, arg)
-			}
-		}
-		return out
-	case protocol.IntegrationCodex:
+// ResumingTemplate 将模板中的 {session_id} 替换为 sessionID；AGY 无记录时把 --conversation {session_id} 整体换成 --continue。
+func ResumingTemplate(template []string, sessionID string, integration protocol.AgentIntegration) []string {
+	if integration == protocol.IntegrationAgy {
 		out := make([]string, 0, len(template))
-		for _, arg := range template {
-			if arg == "--last" {
-				out = append(out, conversationID)
-			} else {
-				out = append(out, arg)
+		for i := 0; i < len(template); i++ {
+			if i+1 < len(template) && template[i] == "--conversation" && strings.Contains(template[i+1], SessionIDPlaceholder) {
+				if sessionID == agyResumeContinueFlag {
+					out = append(out, agyResumeContinueFlag)
+				} else {
+					out = append(out, "--conversation", strings.ReplaceAll(template[i+1], SessionIDPlaceholder, sessionID))
+				}
+				i++
+				continue
 			}
+			out = append(out, strings.ReplaceAll(template[i], SessionIDPlaceholder, sessionID))
 		}
 		return out
-	default:
-		return append([]string(nil), template...)
 	}
+	out := make([]string, len(template))
+	for i, arg := range template {
+		out[i] = strings.ReplaceAll(arg, SessionIDPlaceholder, sessionID)
+	}
+	return out
 }
 
-// StripSessionBindingArguments 去除主 Bot 会话绑定参数（--session-id {bot_id} / --resume {bot_id} 等）。
+// StripSessionBindingArguments 去除主 Bot 会话绑定参数（--session-id / --resume / --conversation {session_id} 等）。
 func StripSessionBindingArguments(command []string) []string {
 	out := make([]string, 0, len(command))
 	for i := 0; i < len(command); {
 		arg := command[i]
-		if (arg == "--session-id" || arg == "--resume") && i+1 < len(command) && strings.Contains(command[i+1], "{bot_id}") {
+		if (arg == "--session-id" || arg == "--resume" || arg == "--conversation") && i+1 < len(command) && strings.Contains(command[i+1], SessionIDPlaceholder) {
 			i += 2
 			continue
 		}
-		if strings.Contains(arg, "{bot_id}") {
+		if strings.Contains(arg, SessionIDPlaceholder) {
 			i++
 			continue
 		}
