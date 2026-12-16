@@ -314,13 +314,18 @@ func defaultAgentInstalledLookup(executable string) bool {
 
 func (e *Engine) refreshAgentModelsAsync() {
 	var agentsSnapshot []protocol.ExternalAgent
-	var homeDir string
 	e.doSync(func() {
 		agentsSnapshot = append([]protocol.ExternalAgent(nil), e.agents...)
-		homeDir = e.homeDirectory
 	})
 	if len(agentsSnapshot) == 0 {
 		return
+	}
+	var runner adapter.ModelCommandRunner
+	if e.loginShell != nil {
+		ls := e.loginShell
+		runner = func(ctx context.Context, argv []string, timeout time.Duration) (string, error) {
+			return ls.Run(ctx, argv, timeout)
+		}
 	}
 	e.spawn(func(ctx context.Context) {
 		result := make(map[string][]protocol.AgentModelOption, len(agentsSnapshot))
@@ -332,7 +337,7 @@ func (e *Engine) refreshAgentModelsAsync() {
 		for _, ag := range agentsSnapshot {
 			agent := ag
 			go func() {
-				ch <- probed{id: agent.ID, options: adapter.ProbeAgentModels(ctx, agent, homeDir)}
+				ch <- probed{id: agent.ID, options: adapter.ProbeAgentModels(ctx, agent, runner)}
 			}()
 		}
 		for range agentsSnapshot {

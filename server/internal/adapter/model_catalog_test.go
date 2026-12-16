@@ -1,8 +1,10 @@
 package adapter
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
@@ -93,44 +95,38 @@ func TestLaunchCommandIncludesModelAndThinkingOnFreshAndResume(t *testing.T) {
 	}
 }
 
-func TestModelCatalogParsers(t *testing.T) {
-	claudeJSON := []byte(`{
-		"model": "sonnet",
-		"modelPicker": {
-			"options": [
-				{"model": "auto/deepseek-flash[1m]", "label": "DeepSeek Flash"},
-				{"model": "auto/deepseek-flash[1m]", "label": "dup"},
-				{"model": "tw/codex/gpt-6.3-astra", "label": "GPT-6.3 Astra"}
-			]
+func TestProbeAgentModelsOnlyUsesOfficialCLIs(t *testing.T) {
+	called := 0
+	stub := func(_ context.Context, argv []string, _ time.Duration) (string, error) {
+		called++
+		if slices.Equal(argv, []string{"agy", "models"}) {
+			return "\r⠋ Fetching available models...\rgemini-4-neon-high   Gemini 4 Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n", nil
 		}
-	}`)
-	claude := ParseClaudeSettingsModels(claudeJSON)
-	if len(claude) != 2 || claude[0].ID != "auto/deepseek-flash[1m]" || claude[1].Label != "GPT-6.3 Astra" {
-		t.Fatalf("Claude 解析不符: %+v", claude)
+		if slices.Equal(argv, []string{"pi", "--list-models"}) {
+			return "provider  model  context  max-out  thinking  images\nmagpie    deepseek/deepseek-v4-pro  1M  393K  yes  yes\n", nil
+		}
+		return "", nil
 	}
 
-	codexJSON := []byte(`{
-		"models": [
-			{"slug": "gpt-6.3-astra", "display_name": "GPT-6.3 Astra"},
-			{"slug": "hidden-model", "display_name": "Hidden", "visibility": "hide"}
-		]
-	}`)
-	codex := ParseCodexCatalogModels(codexJSON)
-	if len(codex) != 1 || codex[0].ID != "gpt-6.3-astra" {
-		t.Fatalf("Codex 解析不符: %+v", codex)
+	// Claude Code 与 Codex 不读取本机私有配置，返回空（客户端走输入框）
+	if got := ProbeAgentModels(context.Background(), protocol.ExternalAgent{ID: "claude-code", Command: []string{"claude"}, Integration: protocol.IntegrationClaudeCode}, stub); got != nil {
+		t.Fatalf("Claude Code 不应探测本地配置，got=%+v", got)
+	}
+	if got := ProbeAgentModels(context.Background(), protocol.ExternalAgent{ID: "codex", Command: []string{"codex"}, Integration: protocol.IntegrationCodex}, stub); got != nil {
+		t.Fatalf("Codex 不应探测本地配置，got=%+v", got)
+	}
+	if called != 0 {
+		t.Fatalf("Claude/Codex 不应调用外部命令，called=%d", called)
 	}
 
-	agyOut := "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n"
-	agy := ParseAgyModelsOutput(agyOut)
-	if len(agy) != 2 || agy[0].ID != "gemini-4-neon-high" || agy[0].Label != "Gemini 4 Neon (High)" {
+	// AGY 与 Pi 经注入的 runner（loginShell）探测
+	agy := ProbeAgentModels(context.Background(), protocol.ExternalAgent{ID: "agy", Command: []string{"agy"}, Integration: protocol.IntegrationAgy}, stub)
+	if len(agy) != 2 || agy[0].ID != "gemini-4-neon-high" || agy[0].Label != "Gemini 4 Neon (High)" || agy[1].ID != "claude-opus-5-5-high" {
 		t.Fatalf("AGY 解析不符: %+v", agy)
 	}
 
-	piOut := "provider         model                    context  max-out  thinking  images\n" +
-		"google-ai-ultra  gemini-4-neon            1.0M     65.5K    yes       yes\n" +
-		"magpie           deepseek/deepseek-v4-pro 1M       393.2K   yes       yes\n"
-	pi := ParsePiListModelsOutput(piOut)
-	if len(pi) != 2 || pi[0].ID != "google-ai-ultra/gemini-4-neon" || pi[1].ID != "magpie/deepseek/deepseek-v4-pro" {
+	pi := ProbeAgentModels(context.Background(), protocol.ExternalAgent{ID: "pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}, stub)
+	if len(pi) != 1 || pi[0].ID != "magpie/deepseek/deepseek-v4-pro" {
 		t.Fatalf("Pi 解析不符: %+v", pi)
 	}
 }

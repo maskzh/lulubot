@@ -11,13 +11,14 @@ struct BotInfoPopover: View {
 
     @State private var nameInput = ""
     @State private var summaryInput = ""
+    @State private var modelInput = ""
     /// 待确认切换的目标 Agent（Bot 已有会话时弹出二次确认，防误触丢失当前会话）
     @State private var pendingSwitchAgent: ExternalAgent?
     /// 正在编辑的资料字段；默认只读，点编辑图标后才出现输入框
     @State private var editingField: ProfileField?
     @FocusState private var focusedField: ProfileField?
 
-    private enum ProfileField { case name, summary }
+    private enum ProfileField { case name, summary, model }
 
     private static let avatarSize: CGFloat = 46
 
@@ -45,7 +46,9 @@ struct BotInfoPopover: View {
                 await state.refreshBotUsage(botId: botId)
             }
         }
-        .onDisappear { saveProfile() }
+        .onChange(of: bot?.agentId) { _, _ in syncModelField() }
+        .onChange(of: bot?.model) { _, _ in syncModelField() }
+        .onDisappear { saveAllEditableFields() }
         .confirmationDialog(
             L("切换为 \(pendingSwitchAgent?.name ?? "")？", "Switch to \(pendingSwitchAgent?.name ?? "")?"),
             isPresented: Binding(
@@ -231,37 +234,47 @@ struct BotInfoPopover: View {
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }
 
-    /// 模型切换行：默认跟随 Agent 配置，可选服务端探测到的模型列表（切换后空闲时重连复用上下文）
+    /// 模型切换行：有服务端模型列表（AGY / Pi）时用下拉选择，无列表（Claude Code / Codex）时用输入框填写
+    @ViewBuilder
     private func modelSwitchRow(for bot: Bot) -> some View {
         let catalog = state.agentModels[bot.agentId] ?? []
         let reported = state.botModels[bot.id]
-        let options = BotModelPickerOptions.modelOptions(
-            selectedModel: bot.model,
-            catalog: catalog,
-            reportedModel: reported
-        )
-        let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
-        let isRemoteDisconnected = state.isRemote && state.remoteConnected != true
-        return HStack(spacing: DS.Spacing.md) {
-            Text(L("模型", "Model"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: DS.Spacing.xs)
-            OptionPicker(
-                options: options,
-                selectedId: selected,
-                fallbackTitle: selected,
-                isEnabled: options.count > 1 && !isRemoteDisconnected
-            ) { nextId in
-                if let editing = editingField { finishEditing(editing) }
-                let normalized: String? = nextId.isEmpty ? nil : nextId
-                guard normalized != bot.model else { return }
-                var updated = bot
-                updated.model = normalized
-                state.updateBot(updated)
+        if !catalog.isEmpty {
+            let options = BotModelPickerOptions.modelOptions(
+                selectedModel: bot.model,
+                catalog: catalog,
+                reportedModel: reported
+            )
+            let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+            let isRemoteDisconnected = state.isRemote && state.remoteConnected != true
+            HStack(spacing: DS.Spacing.md) {
+                Text(L("模型", "Model"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: DS.Spacing.xs)
+                OptionPicker(
+                    options: options,
+                    selectedId: selected,
+                    fallbackTitle: selected,
+                    isEnabled: !isRemoteDisconnected
+                ) { nextId in
+                    if let editing = editingField { finishEditing(editing) }
+                    let normalized: String? = nextId.isEmpty ? nil : nextId
+                    guard normalized != bot.model else { return }
+                    var updated = bot
+                    updated.model = normalized
+                    state.updateBot(updated)
+                }
             }
+            .frame(minHeight: DS.Control.editableRowMinHeight)
+        } else {
+            let placeholder: String = if let reported, !reported.isEmpty {
+                L("默认（\(reported)）", "Default (\(reported))")
+            } else {
+                L("默认（留空跟随 Agent 配置）", "Default (leave empty)")
+            }
+            profileRow(.model, label: L("模型", "Model"), placeholder: placeholder, text: $modelInput)
         }
-        .frame(minHeight: DS.Control.editableRowMinHeight)
     }
 
     /// 思考等级切换行：按当前 Agent CLI 支持的等级列出
@@ -404,7 +417,11 @@ struct BotInfoPopover: View {
 
     /// 结束某个字段的编辑：保存并回到只读（只收起自己，不影响刚切换过去的另一个字段）
     private func finishEditing(_ field: ProfileField) {
-        saveProfile()
+        if field == .model {
+            saveModelIfNeeded()
+        } else {
+            saveProfile()
+        }
         if editingField == field { editingField = nil }
     }
 
@@ -412,6 +429,34 @@ struct BotInfoPopover: View {
         guard let bot else { return }
         nameInput = bot.name
         summaryInput = bot.summary ?? ""
+        modelInput = bot.model ?? ""
+    }
+
+    private func syncModelField() {
+        guard let bot, editingField != .model else { return }
+        modelInput = bot.model ?? ""
+    }
+
+    private func saveAllEditableFields() {
+        guard let bot else { return }
+        var updated = bot
+        var changed = false
+        if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            nameInput = bot.name
+        } else if let profileUpdated = updated.updatingProfile(name: nameInput, summary: summaryInput) {
+            updated = profileUpdated
+            changed = true
+        }
+        let catalog = state.agentModels[bot.agentId] ?? []
+        if catalog.isEmpty {
+            let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized: String? = trimmed.isEmpty ? nil : trimmed
+            if normalized != updated.model {
+                updated.model = normalized
+                changed = true
+            }
+        }
+        if changed { state.updateBot(updated) }
     }
 
     private func saveProfile() {
@@ -421,6 +466,18 @@ struct BotInfoPopover: View {
             return
         }
         if let updated = bot.updatingProfile(name: nameInput, summary: summaryInput) { state.updateBot(updated) }
+    }
+
+    private func saveModelIfNeeded() {
+        guard let bot else { return }
+        let catalog = state.agentModels[bot.agentId] ?? []
+        guard catalog.isEmpty else { return }
+        let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized: String? = trimmed.isEmpty ? nil : trimmed
+        guard normalized != bot.model else { return }
+        var updated = bot
+        updated.model = normalized
+        state.updateBot(updated)
     }
 
     private func skillBinding(_ skill: String, for bot: Bot) -> Binding<Bool> {
