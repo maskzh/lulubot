@@ -59,12 +59,10 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 
 	agentIDs := make([]string, 0, len(cfg.Agents))
 	installedIDs := make([]string, 0, len(cfg.Agents))
-	installedLabels := make([]string, 0, len(cfg.Agents))
 	for _, ag := range cfg.Agents {
 		agentIDs = append(agentIDs, ag.ID)
 		if ag.IsInstalled {
 			installedIDs = append(installedIDs, ag.ID)
-			installedLabels = append(installedLabels, fmt.Sprintf("%s（%s）", ag.ID, ag.Name))
 		}
 	}
 
@@ -72,20 +70,25 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		"type":        "string",
 		"description": "可选，使用的外部 Agent；本机当前未检测到已安装的外部 Agent",
 	}
+	subagentRequiredAgentProp := map[string]any{
+		"type":        "string",
+		"description": "目标外部 Agent ID；本机当前未检测到已安装的外部 Agent",
+	}
 	if len(installedIDs) > 0 {
 		subagentAgentProp = map[string]any{
 			"type":        "string",
 			"enum":        installedIDs,
-			"description": fmt.Sprintf("可选，使用的外部 Agent（本机已安装：%s）；留空默认继承当前 Bot 的 Agent", strings.Join(installedLabels, "、")),
+			"description": "可选，使用的外部 Agent；留空默认继承当前 Bot 的 Agent",
+		}
+		subagentRequiredAgentProp = map[string]any{
+			"type":        "string",
+			"enum":        installedIDs,
+			"description": "要查询可用模型与 effort 档位的外部 Agent ID",
 		}
 	}
 
-	subagentModelDesc := "可选，指定子代理使用的模型 ID；未传且与当前 Bot 使用同一 Agent 时默认继承当前 Bot 的模型，否则使用目标 Agent 默认模型"
-	if summary := formatAvailableSubagentModels(cfg.Agents, cfg.AgentModels); summary != "" {
-		subagentModelDesc += "。当前可用模型：" + summary
-	}
-	subagentModelProp := strProp(subagentModelDesc)
-	subagentEffortProp := strProp("可选，指定子代理的思考等级（effort，如 low / medium / high / xhigh / max，不同 Agent 支持档位略有差异，AGY 模型已自带等级会忽略）；未传且与当前 Bot 使用同一 Agent 时默认继承当前 Bot 的 effort")
+	subagentModelProp := strProp("可选，指定子代理使用的模型 ID（需查看可用模型时先调用 subagent_models）；未传且与当前 Bot 使用同一 Agent 时默认继承当前 Bot 的模型")
+	subagentEffortProp := strProp("可选，指定子代理的思考等级（effort，如 low / medium / high / xhigh / max，AGY 模型已自带等级会忽略）；未传且与当前 Bot 使用同一 Agent 时默认继承当前 Bot 的 effort")
 
 	requireBackend := func() error {
 		if backend == nil {
@@ -431,6 +434,25 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					Model:   optionalTextArg(args, "model"),
 					Effort:  optionalTextArg(args, "effort"),
 				})
+			},
+		},
+		{
+			Name:        "subagent_models",
+			Group:       protocol.ToolGroupSubagents,
+			Description: "按需查询指定外部 Agent 当前可用的模型 ID、名称及支持的 effort 档位（在 subagent_start 需要显式指定非默认模型或 effort 前调用）。",
+			Properties: map[string]map[string]any{
+				"agent": subagentRequiredAgentProp,
+			},
+			Required: []string{"agent"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				agentID, err := requiredTextArg(args, "agent")
+				if err != nil {
+					return "", err
+				}
+				return backend.SubagentModels(ctx, caller, agentID)
 			},
 		},
 		{
@@ -906,41 +928,4 @@ func parseA2UIObject(raw any) (map[string]protocol.A2UIValue, error) {
 		return nil, err
 	}
 	return out, nil
-}
-
-// formatAvailableSubagentModels 按已安装 Agent 顺序汇总服务端探测到的可用模型 ID 列表（供 subagent_start schema 描述展示）。
-func formatAvailableSubagentModels(agents []AgentOption, catalog map[string][]protocol.AgentModelOption) string {
-	if len(catalog) == 0 {
-		return ""
-	}
-	var segments []string
-	for _, ag := range agents {
-		if !ag.IsInstalled {
-			continue
-		}
-		entries := catalog[ag.ID]
-		if len(entries) == 0 {
-			continue
-		}
-		items := make([]string, 0, len(entries))
-		for _, entry := range entries {
-			id := strings.TrimSpace(entry.ID)
-			if id == "" {
-				continue
-			}
-			label := strings.TrimSpace(entry.Label)
-			if label == "" || label == id {
-				items = append(items, id)
-			} else if strings.HasPrefix(label, id+" (") {
-				items = append(items, label)
-			} else {
-				items = append(items, fmt.Sprintf("%s (%s)", id, label))
-			}
-		}
-		if len(items) == 0 {
-			continue
-		}
-		segments = append(segments, fmt.Sprintf("%s: %s", ag.ID, strings.Join(items, ", ")))
-	}
-	return strings.Join(segments, "; ")
 }

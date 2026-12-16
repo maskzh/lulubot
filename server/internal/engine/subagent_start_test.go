@@ -67,4 +67,20 @@ func TestResolveSubagentModelAndEffortAndReply(t *testing.T) {
 	if !strings.Contains(reply, "- model: gemini-4-neon-high") || !strings.Contains(reply, "- effort: 无（由模型决定）") {
 		t.Fatalf("AGY 摘要应回显模型并标注 effort 由模型决定，实际：\n%s", reply)
 	}
+
+	// 5. subagent_models 格式化：Codex 展示 effort 档位与模型列表，AGY 标明模型自带等级
+	codexModelsText := formatSubagentModelsReply(codex, []protocol.AgentModelOption{
+		{ID: "gpt-6.3-astra", Label: "GPT-6.3 Astra"},
+	})
+	if !strings.Contains(codexModelsText, "支持 effort: none, minimal, low, medium, high, xhigh, max") ||
+		!strings.Contains(codexModelsText, "- gpt-6.3-astra (GPT-6.3 Astra)") {
+		t.Fatalf("Codex subagent_models 输出不符合预期：\n%s", codexModelsText)
+	}
+	agyModelsText := formatSubagentModelsReply(agy, []protocol.AgentModelOption{
+		{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)"},
+	})
+	if !strings.Contains(agyModelsText, "支持 effort: 无（模型 ID 已自带等级）") ||
+		!strings.Contains(agyModelsText, "- gemini-4-neon-high (Gemini 4 Neon (High))") {
+		t.Fatalf("AGY subagent_models 输出不符合预期：\n%s", agyModelsText)
+	}
 }

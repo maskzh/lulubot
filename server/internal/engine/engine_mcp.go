@@ -88,7 +88,6 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, sessionKey string) *mcp
 		Caller:          caller,
 		SessionKey:      sessionKey,
 		Agents:          agentOpts,
-		AgentModels:     copyAgentModelsMap(e.agentModels),
 		Backend:         &engineMCPBackend{eng: e},
 		Artifacts:       e.store.ArtifactStore(),
 		ArtifactBaseURL: e.currentArtifactBaseURL(),

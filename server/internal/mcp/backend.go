@@ -163,6 +163,7 @@ type Backend interface {
 	ScheduleDelete(ctx context.Context, caller protocol.Bot, id string) (string, error)
 
 	SubagentStart(ctx context.Context, caller protocol.Bot, params SubagentStartParams) (string, error)
+	SubagentModels(ctx context.Context, caller protocol.Bot, agentID string) (string, error)
 	SubagentList(ctx context.Context, caller protocol.Bot, includeFinished bool) (string, error)
 	SubagentWait(ctx context.Context, caller protocol.Bot, params SubagentWaitParams) (string, error)
 	SubagentRead(ctx context.Context, caller protocol.Bot, id string, lines int) (string, error)
@@ -187,7 +188,6 @@ type ToolboxConfig struct {
 	Caller          protocol.Bot
 	SessionKey      string
 	Agents          []AgentOption
-	AgentModels     map[string][]protocol.AgentModelOption
 	Backend         Backend
 	Artifacts       *store.ArtifactStore
 	ArtifactBaseURL string

@@ -107,6 +107,57 @@ func formatSubagentStartReply(termName string, agent protocol.ExternalAgent, mod
 	return fmt.Sprintf("已启动编码子代理：\n- id: %s\n- agent: %s (%s)\n- model: %s\n- effort: %s\n- cwd: %s\n- status: 运行中（已投递初始任务）\n\n接下来可用 `subagent_wait` 等待完成或阻塞并获取输出，`subagent_send` 追问或纠偏，完成后调用 `subagent_stop` 清理。", termName, agent.Name, agent.ID, modelDisplay, effortDisplay, resolvedCWD)
 }
 
+func (b *engineMCPBackend) SubagentModels(ctx context.Context, caller protocol.Bot, agentID string) (string, error) {
+	trimmed := strings.TrimSpace(agentID)
+	if trimmed == "" {
+		return "", mcp.ToolError{Message: "agent 不能为空"}
+	}
+	agent, err := b.resolveSubagentAgent(caller, &trimmed)
+	if err != nil {
+		return "", err
+	}
+	if exe := agent.ExecutableName(); exe != "" && !b.eng.isAgentInstalledRechecked(ctx, exe) {
+		return "", mcp.ToolError{Message: fmt.Sprintf("本机未安装 %s", agent.Name)}
+	}
+	var models []protocol.AgentModelOption
+	b.eng.doSync(func() {
+		models = append([]protocol.AgentModelOption(nil), b.eng.agentModels[agent.ID]...)
+	})
+	return formatSubagentModelsReply(agent, models), nil
+}
+
+// formatSubagentModelsReply 格式化单个外部 Agent 的可用模型与 effort 档位说明。
+func formatSubagentModelsReply(agent protocol.ExternalAgent, models []protocol.AgentModelOption) string {
+	var lines []string
+	lines = append(lines, fmt.Sprintf("Agent: %s (%s)", agent.Name, agent.ID))
+	efforts := adapter.SupportedEfforts(agent.Integration)
+	if len(efforts) > 0 {
+		lines = append(lines, fmt.Sprintf("支持 effort: %s", strings.Join(efforts, ", ")))
+	} else {
+		lines = append(lines, "支持 effort: 无（模型 ID 已自带等级）")
+	}
+	if len(models) == 0 {
+		lines = append(lines, "可用模型: 暂未探测到模型列表（可留空使用默认模型，或直接传 CLI 支持的模型 ID）")
+	} else {
+		lines = append(lines, "可用模型:")
+		for _, entry := range models {
+			id := strings.TrimSpace(entry.ID)
+			if id == "" {
+				continue
+			}
+			label := strings.TrimSpace(entry.Label)
+			if label == "" || label == id {
+				lines = append(lines, "- "+id)
+			} else if strings.HasPrefix(label, id+" (") {
+				lines = append(lines, "- "+label)
+			} else {
+				lines = append(lines, fmt.Sprintf("- %s (%s)", id, label))
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (b *engineMCPBackend) SubagentList(ctx context.Context, caller protocol.Bot, includeFinished bool) (string, error) {
 	if b.eng.runtime == nil {
 		return fmt.Sprintf("当前没有由「%s」启动的子代理。", caller.Name), nil

@@ -58,14 +58,23 @@ func derefTrimmed(s *string) string {
 	return strings.TrimSpace(*s)
 }
 
+// SupportedEfforts 返回该外部 Agent 支持的独立思考等级（effort）档位列表（与客户端保持一致；AGY 返回 nil）。
+func SupportedEfforts(integration protocol.AgentIntegration) []string {
+	switch integration {
+	case protocol.IntegrationClaudeCode:
+		return []string{"low", "medium", "high", "xhigh", "max"}
+	case protocol.IntegrationCodex:
+		return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+	case protocol.IntegrationPi:
+		return []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+	default:
+		return nil
+	}
+}
+
 // SupportsEffort 判断该外部 Agent 是否支持独立的思考/推理等级（effort）参数（AGY 模型 ID 已自带等级，不单独传参）。
 func SupportsEffort(integration protocol.AgentIntegration) bool {
-	switch integration {
-	case protocol.IntegrationClaudeCode, protocol.IntegrationCodex, protocol.IntegrationPi:
-		return true
-	default:
-		return false
-	}
+	return len(SupportedEfforts(integration)) > 0
 }
 
 // ModelAndEffortArguments 按各外部 Agent 的 CLI 规范拼接模型与思考等级（effort）参数（主会话与子代理共用）。
