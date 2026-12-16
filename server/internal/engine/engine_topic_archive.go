@@ -342,6 +342,7 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 		_ = e.prepareWorkspace(updated)
 	}
 	target := updated
+	e.refreshAgentModelsForAgentAsync(target.AgentID)
 	e.spawn(func(ctx context.Context) {
 		if e.runtime != nil && e.runtime.IsAvailable() {
 			e.runtime.StopTerminal(ctx, target.HerdrSessionName)

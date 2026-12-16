@@ -2,20 +2,50 @@ package adapter
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os/exec"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// probeModelsTimeout 单次外部 CLI 模型列表探测超时（AGY 冷启动并拉取云端列表常规耗时 5–16s，留足并发余量）。
-const probeModelsTimeout = 45 * time.Second
+// 外部 CLI 模型列表探测常量。
+const (
+	// probeModelsTimeout 单次外部 CLI 模型列表探测超时（AGY 冷启动并拉取云端列表常规耗时 5–16s，留足并发余量）。
+	probeModelsTimeout = 45 * time.Second
+	// codexProbeClientName Codex app-server 握手上报的客户端名称。
+	codexProbeClientName = "lulubot"
+	// codexProbeClientVersion Codex app-server 握手上报的客户端版本。
+	codexProbeClientVersion = "1.0.0"
+	// codexModelListMaxPages Codex model/list 分页拉取的最大页数上限（防止异常游标死循环）。
+	codexModelListMaxPages = 20
+	// claudeProbeInitRequestID Claude Code stream-json 初始化控制请求的标识。
+	claudeProbeInitRequestID = "lulubot-init"
+	// codexInitRequestID Codex app-server 初始化 JSON-RPC 请求标识。
+	codexInitRequestID = 1
+	// codexModelListFirstRequestID Codex app-server 首页 model/list 请求标识起点。
+	codexModelListFirstRequestID = 2
+)
 
-// ModelCommandRunner 执行外部 CLI 探测命令的函数签名（通常由 loginShell.Run 注入以继承用户 PATH 与代理环境）。
+// ModelCommandRunner 执行一次性外部 CLI 探测命令的函数签名（通常由 loginShell.Run 注入以继承用户 PATH 与代理环境）。
 type ModelCommandRunner func(ctx context.Context, argv []string, timeout time.Duration) (string, error)
+
+// ModelStdioRunner 以流式 stdin/stdout 启动外部 CLI 并由回调完成握手交互的函数签名（通常由 loginShell.RunStdio 注入）。
+type ModelStdioRunner func(ctx context.Context, argv []string, timeout time.Duration, interact func(stdin io.Writer, stdout io.Reader) error) error
+
+// ModelProbeRunners 外部 CLI 模型探测执行器集合（Run 用于一次性子命令，RunStdio 用于流式握手协议）。
+type ModelProbeRunners struct {
+	Run      ModelCommandRunner
+	RunStdio ModelStdioRunner
+}
 
 // agyMultiSpaceRe 匹配 TTY 对齐输出中两格及以上空白分隔符。
 var agyMultiSpaceRe = regexp.MustCompile(`\s{2,}`)
@@ -47,29 +77,38 @@ func ModelAndThinkingArguments(integration protocol.AgentIntegration, model stri
 	return args
 }
 
-// SupportsModelProbe 判断该接入类型是否支持通过官方 CLI 子命令探测模型列表。
+// SupportsModelProbe 判断该接入类型是否支持通过官方 CLI 命令或协议探测模型列表。
 func SupportsModelProbe(integration protocol.AgentIntegration) bool {
-	return integration == protocol.IntegrationAgy || integration == protocol.IntegrationPi
+	switch integration {
+	case protocol.IntegrationClaudeCode, protocol.IntegrationCodex, protocol.IntegrationAgy, protocol.IntegrationPi:
+		return true
+	default:
+		return false
+	}
 }
 
-// ProbeAgentModels 仅通过官方 CLI 子命令探测可选模型列表（AGY / Pi）；不读取 Claude / Codex 私有配置文件。
-func ProbeAgentModels(ctx context.Context, agent protocol.ExternalAgent, run ModelCommandRunner) []protocol.AgentModelOption {
+// ProbeAgentModels 通过各外部 Agent 的官方 CLI 子命令或流式握手协议探测可选模型列表（不直接读取私有配置文件）。
+func ProbeAgentModels(ctx context.Context, agent protocol.ExternalAgent, runners ModelProbeRunners) []protocol.AgentModelOption {
 	switch agent.Integration {
+	case protocol.IntegrationClaudeCode:
+		return probeClaudeModels(ctx, agent, runners)
+	case protocol.IntegrationCodex:
+		return probeCodexModels(ctx, agent, runners)
 	case protocol.IntegrationAgy:
-		return probeAgyModels(ctx, agent, run)
+		return probeAgyModels(ctx, agent, runners)
 	case protocol.IntegrationPi:
-		return probePiModels(ctx, agent, run)
+		return probePiModels(ctx, agent, runners)
 	default:
 		return nil
 	}
 }
 
-func probeAgyModels(ctx context.Context, agent protocol.ExternalAgent, run ModelCommandRunner) []protocol.AgentModelOption {
+func probeAgyModels(ctx context.Context, agent protocol.ExternalAgent, runners ModelProbeRunners) []protocol.AgentModelOption {
 	exe := agent.ExecutableName()
 	if exe == "" {
 		exe = "agy"
 	}
-	out, err := runModelProbeCommand(ctx, []string{exe, "models"}, run)
+	out, err := runModelProbeCommand(ctx, []string{exe, "models"}, runners)
 	if err != nil {
 		return nil
 	}
@@ -114,12 +153,12 @@ func ParseAgyModelsOutput(output string) []protocol.AgentModelOption {
 	return out
 }
 
-func probePiModels(ctx context.Context, agent protocol.ExternalAgent, run ModelCommandRunner) []protocol.AgentModelOption {
+func probePiModels(ctx context.Context, agent protocol.ExternalAgent, runners ModelProbeRunners) []protocol.AgentModelOption {
 	exe := agent.ExecutableName()
 	if exe == "" {
 		exe = "pi"
 	}
-	out, err := runModelProbeCommand(ctx, []string{exe, "--list-models"}, run)
+	out, err := runModelProbeCommand(ctx, []string{exe, "--list-models"}, runners)
 	if err != nil {
 		return nil
 	}
@@ -154,21 +193,327 @@ func ParsePiListModelsOutput(output string) []protocol.AgentModelOption {
 	return out
 }
 
-func runModelProbeCommand(ctx context.Context, argv []string, run ModelCommandRunner) (string, error) {
+type claudeModelEntry struct {
+	Value       string `json:"value"`
+	DisplayName string `json:"displayName"`
+}
+
+func probeClaudeModels(ctx context.Context, agent protocol.ExternalAgent, runners ModelProbeRunners) []protocol.AgentModelOption {
+	exe := agent.ExecutableName()
+	if exe == "" {
+		exe = "claude"
+	}
+	argv := []string{
+		exe,
+		"--print",
+		"--verbose",
+		"--no-session-persistence",
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+	}
+	var models []protocol.AgentModelOption
+	err := runModelProbeStdio(ctx, argv, runners, func(stdin io.Writer, stdout io.Reader) error {
+		initReq := map[string]any{
+			"type":       "control_request",
+			"request_id": claudeProbeInitRequestID,
+			"request": map[string]any{
+				"subtype": "initialize",
+			},
+		}
+		if err := writeJSONLine(stdin, initReq); err != nil {
+			return err
+		}
+		reader := bufio.NewReader(stdout)
+		for {
+			line, err := readTrimmedLine(reader)
+			if len(line) > 0 && line[0] == '{' {
+				var env struct {
+					Type     string          `json:"type"`
+					Response json.RawMessage `json:"response"`
+				}
+				if json.Unmarshal(line, &env) == nil && env.Type == "control_response" {
+					var resp struct {
+						Subtype   string `json:"subtype"`
+						RequestID string `json:"request_id"`
+						Error     string `json:"error"`
+						Response  struct {
+							Models []claudeModelEntry `json:"models"`
+						} `json:"response"`
+					}
+					if json.Unmarshal(env.Response, &resp) == nil {
+						if resp.RequestID == "" || resp.RequestID == claudeProbeInitRequestID {
+							if resp.Subtype != "success" {
+								return fmt.Errorf("claude initialize failed: %s", resp.Error)
+							}
+							models = parseClaudeModelEntries(resp.Response.Models)
+							return nil
+						}
+					}
+				}
+			}
+			if err != nil {
+				return err
+			}
+		}
+	})
+	if err != nil {
+		return nil
+	}
+	return models
+}
+
+func parseClaudeModelEntries(entries []claudeModelEntry) []protocol.AgentModelOption {
+	var out []protocol.AgentModelOption
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		id := strings.TrimSpace(entry.Value)
+		// 跳过 default：客户端选择器首项已内置「默认」选项（不传 --model）
+		if id == "" || strings.EqualFold(id, "default") {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		label := strings.TrimSpace(entry.DisplayName)
+		if label == "" {
+			label = id
+		}
+		out = append(out, protocol.AgentModelOption{ID: id, Label: label})
+	}
+	return disambiguateModelLabels(out)
+}
+
+type codexModelEntry struct {
+	ID          string `json:"id"`
+	Model       string `json:"model"`
+	DisplayName string `json:"displayName"`
+	Hidden      bool   `json:"hidden"`
+}
+
+func probeCodexModels(ctx context.Context, agent protocol.ExternalAgent, runners ModelProbeRunners) []protocol.AgentModelOption {
+	exe := agent.ExecutableName()
+	if exe == "" {
+		exe = "codex"
+	}
+	argv := []string{exe, "app-server"}
+	var out []protocol.AgentModelOption
+	seen := make(map[string]struct{})
+	err := runModelProbeStdio(ctx, argv, runners, func(stdin io.Writer, stdout io.Reader) error {
+		reader := bufio.NewReader(stdout)
+		initReq := map[string]any{
+			"jsonrpc": "2.0",
+			"id":      codexInitRequestID,
+			"method":  "initialize",
+			"params": map[string]any{
+				"clientInfo": map[string]any{
+					"name":    codexProbeClientName,
+					"version": codexProbeClientVersion,
+				},
+			},
+		}
+		if err := writeJSONLine(stdin, initReq); err != nil {
+			return err
+		}
+		if _, err := readJSONRPCResponse(reader, codexInitRequestID); err != nil {
+			return err
+		}
+		initializedNote := map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "initialized",
+			"params":  map[string]any{},
+		}
+		if err := writeJSONLine(stdin, initializedNote); err != nil {
+			return err
+		}
+
+		cursor := ""
+		for page := 0; page < codexModelListMaxPages; page++ {
+			reqID := codexModelListFirstRequestID + page
+			params := map[string]any{}
+			if cursor != "" {
+				params["cursor"] = cursor
+			}
+			listReq := map[string]any{
+				"jsonrpc": "2.0",
+				"id":      reqID,
+				"method":  "model/list",
+				"params":  params,
+			}
+			if err := writeJSONLine(stdin, listReq); err != nil {
+				return err
+			}
+			rawResult, err := readJSONRPCResponse(reader, reqID)
+			if err != nil {
+				return err
+			}
+			var pageResp struct {
+				Data       []codexModelEntry `json:"data"`
+				NextCursor string            `json:"nextCursor"`
+			}
+			if err := json.Unmarshal(rawResult, &pageResp); err != nil {
+				return err
+			}
+			for _, entry := range pageResp.Data {
+				if entry.Hidden {
+					continue
+				}
+				id := strings.TrimSpace(entry.Model)
+				if id == "" {
+					id = strings.TrimSpace(entry.ID)
+				}
+				if id == "" {
+					continue
+				}
+				if _, ok := seen[id]; ok {
+					continue
+				}
+				seen[id] = struct{}{}
+				label := strings.TrimSpace(entry.DisplayName)
+				if label == "" {
+					label = id
+				}
+				out = append(out, protocol.AgentModelOption{ID: id, Label: label})
+			}
+			nextCursor := strings.TrimSpace(pageResp.NextCursor)
+			if nextCursor == "" || nextCursor == cursor {
+				break
+			}
+			cursor = nextCursor
+		}
+		return nil
+	})
+	if err != nil {
+		return nil
+	}
+	return disambiguateModelLabels(out)
+}
+
+// disambiguateModelLabels 当多个模型展示名完全相同时（如多个别名映射到同一自定义模型），附带模型 ID 区分。
+func disambiguateModelLabels(options []protocol.AgentModelOption) []protocol.AgentModelOption {
+	if len(options) <= 1 {
+		return options
+	}
+	counts := make(map[string]int, len(options))
+	for _, opt := range options {
+		counts[opt.Label]++
+	}
+	for i := range options {
+		if counts[options[i].Label] > 1 && options[i].Label != options[i].ID {
+			options[i].Label = options[i].ID + " (" + options[i].Label + ")"
+		}
+	}
+	return options
+}
+
+func writeJSONLine(w io.Writer, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	_, err = w.Write(raw)
+	return err
+}
+
+// readTrimmedLine 使用 bufio.Reader 读取整行并去除首尾空白（不受 bufio.Scanner 64KB 令牌上限限制）。
+func readTrimmedLine(reader *bufio.Reader) ([]byte, error) {
+	line, err := reader.ReadBytes('\n')
+	return bytes.TrimSpace(line), err
+}
+
+func readJSONRPCResponse(reader *bufio.Reader, wantID int) (json.RawMessage, error) {
+	for {
+		line, err := readTrimmedLine(reader)
+		if len(line) > 0 && line[0] == '{' {
+			var env struct {
+				ID     *int            `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  json.RawMessage `json:"error"`
+			}
+			if json.Unmarshal(line, &env) == nil && env.ID != nil && *env.ID == wantID {
+				if len(env.Error) > 0 && string(bytes.TrimSpace(env.Error)) != "null" {
+					return nil, fmt.Errorf("json-rpc error: %s", string(env.Error))
+				}
+				return env.Result, nil
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func runModelProbeCommand(ctx context.Context, argv []string, runners ModelProbeRunners) (string, error) {
 	if len(argv) == 0 {
 		return "", nil
 	}
-	if run != nil {
-		return run(ctx, argv, probeModelsTimeout)
+	if runners.Run != nil {
+		return runners.Run(ctx, argv, probeModelsTimeout)
 	}
-	exe := argv[0]
-	if resolved, err := exec.LookPath(exe); err == nil {
-		exe = resolved
-	} else if found := FindExecutable(exe); found != "" {
-		exe = found
+	if runners.RunStdio != nil {
+		return "", errors.New("未注入一次性命令探测执行器")
 	}
+	exe := resolveProbeExecutable(argv[0])
 	tctx, cancel := context.WithTimeout(ctx, probeModelsTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(tctx, exe, argv[1:]...).Output()
 	return string(out), err
+}
+
+func runModelProbeStdio(
+	ctx context.Context,
+	argv []string,
+	runners ModelProbeRunners,
+	interact func(stdin io.Writer, stdout io.Reader) error,
+) error {
+	if len(argv) == 0 || interact == nil {
+		return nil
+	}
+	if runners.RunStdio != nil {
+		return runners.RunStdio(ctx, argv, probeModelsTimeout, interact)
+	}
+	if runners.Run != nil {
+		return errors.New("未注入流式探测执行器")
+	}
+	exe := resolveProbeExecutable(argv[0])
+	tctx, cancel := context.WithTimeout(ctx, probeModelsTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(tctx, exe, argv[1:]...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = loginShellCancelWaitDelay
+
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdinPipe.Close()
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	interactErr := interact(stdinPipe, stdoutPipe)
+	_ = stdinPipe.Close()
+	cancel()
+	_ = cmd.Wait()
+	return interactErr
+}
+
+func resolveProbeExecutable(name string) string {
+	if resolved, err := exec.LookPath(name); err == nil {
+		return resolved
+	}
+	if found := FindExecutable(name); found != "" {
+		return found
+	}
+	return name
 }

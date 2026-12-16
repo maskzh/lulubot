@@ -234,7 +234,7 @@ struct BotInfoPopover: View {
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }
 
-    /// 模型切换行：有服务端模型列表（AGY / Pi）时用下拉选择，无列表（Claude Code / Codex）时用输入框填写
+    /// 模型切换行：有服务端模型列表时用下拉选择，未就绪或探测失败时回退为输入框填写
     @ViewBuilder
     private func modelSwitchRow(for bot: Bot) -> some View {
         let catalog = state.agentModels[bot.agentId] ?? []
