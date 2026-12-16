@@ -54,7 +54,7 @@ func TestBusyBotBlocksResetTopicAndSwitchAgentWithToast(t *testing.T) {
 	if !ok || gotBot.SessionID == nil || *gotBot.SessionID != initialSID || !gotBot.HasConversation {
 		t.Fatalf("忙时开启新话题不应重置会话状态: %+v", gotBot)
 	}
-	assertToastEventSince(t, eng, beforeCursor, bot.ID, "开启新话题")
+	assertToastEventSince(t, eng, beforeCursor, bot.ID, "任务进行中，暂无法开启新话题")
 
 	// 2. 任务结束但运行态仍为 working 时切换 Agent：应拦截并发 toast，不切换 agentId
 	pendingTask.Status = protocol.TaskStatusCompleted
@@ -74,7 +74,7 @@ func TestBusyBotBlocksResetTopicAndSwitchAgentWithToast(t *testing.T) {
 	if !ok || gotBot.AgentID != "claude-code" || gotBot.SessionID == nil || *gotBot.SessionID != initialSID {
 		t.Fatalf("working 态切换 Agent 不应生效: %+v", gotBot)
 	}
-	assertToastEventSince(t, eng, beforeCursor, bot.ID, "切换 Agent")
+	assertToastEventSince(t, eng, beforeCursor, bot.ID, "任务进行中，暂无法切换 Agent")
 
 	// 3. 恢复空闲后切换 Agent：应正常生效并写入新话题分割线
 	eng.doSync(func() {

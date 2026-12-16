@@ -274,9 +274,9 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 		if e.isBotBusyLocked(existing.ID) {
 			blocked = true
 			if newAgent != nil {
-				e.toastLocked(fmt.Sprintf("「%s」正在处理任务，请先停止或等待完成后再切换 Agent", existing.Name), existing.ID)
+				e.toastLocked("任务进行中，暂无法切换 Agent", existing.ID)
 			} else {
-				e.toastLocked(fmt.Sprintf("「%s」正在处理任务，请先停止或等待完成后再开启新话题", existing.Name), existing.ID)
+				e.toastLocked("任务进行中，暂无法开启新话题", existing.ID)
 			}
 			return
 		}
