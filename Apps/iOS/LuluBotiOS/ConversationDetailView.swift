@@ -70,7 +70,12 @@ struct ConversationDetailView: View {
                         }
                     }
                 }
-                LabeledContent(L("模型", "Model")) {
+                // 用 HStack 而非 LabeledContent：避免超长模型名触发表单自动切换为上下两行布局
+                HStack(spacing: DS.Spacing.md) {
+                    Text(L("模型", "Model"))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: DS.Spacing.xs)
                     let catalog = mirror.agentModels[bot.agentId] ?? []
                     let reported = mirror.botModels[bot.id]
                     if !catalog.isEmpty {
