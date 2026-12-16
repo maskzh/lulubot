@@ -14,54 +14,54 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-func TestModelAndThinkingArgumentsAllFourAgents(t *testing.T) {
+func TestModelAndEffortArgumentsAllFourAgents(t *testing.T) {
 	cases := []struct {
 		name        string
 		integration protocol.AgentIntegration
 		model       string
-		thinking    string
+		effort      string
 		want        []string
 	}{
 		{
 			name:        "Claude Code 模型与思考等级",
 			integration: protocol.IntegrationClaudeCode,
 			model:       "opus",
-			thinking:    "high",
+			effort:      "high",
 			want:        []string{"--model", "opus", "--effort", "high"},
 		},
 		{
 			name:        "Codex 模型与思考等级",
 			integration: protocol.IntegrationCodex,
 			model:       "gpt-6.3-astra",
-			thinking:    "xhigh",
+			effort:      "xhigh",
 			want:        []string{"--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=xhigh"},
 		},
 		{
 			name:        "AGY 仅传模型，忽略思考等级",
 			integration: protocol.IntegrationAgy,
 			model:       "gemini-4-neon-high",
-			thinking:    "medium",
+			effort:      "medium",
 			want:        []string{"--model", "gemini-4-neon-high"},
 		},
 		{
 			name:        "Pi 模型与思考等级",
 			integration: protocol.IntegrationPi,
 			model:       "magpie/deepseek/deepseek-v4-pro",
-			thinking:    "off",
+			effort:      "off",
 			want:        []string{"--model", "magpie/deepseek/deepseek-v4-pro", "--thinking", "off"},
 		},
 		{
 			name:        "均为空时不追加参数",
 			integration: protocol.IntegrationCodex,
 			model:       "   ",
-			thinking:    "",
+			effort:      "",
 			want:        nil,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ModelAndThinkingArguments(tc.integration, tc.model, tc.thinking)
+			got := ModelAndEffortArguments(tc.integration, tc.model, tc.effort)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("got=%v want=%v", got, tc.want)
 			}
@@ -69,9 +69,9 @@ func TestModelAndThinkingArgumentsAllFourAgents(t *testing.T) {
 	}
 }
 
-func TestLaunchCommandIncludesModelAndThinkingOnFreshAndResume(t *testing.T) {
+func TestLaunchCommandIncludesModelAndEffortOnFreshAndResume(t *testing.T) {
 	model := "claude-opus-5-5"
-	thinking := "xhigh"
+	effort := "xhigh"
 	for _, hasConv := range []bool{false, true} {
 		bot := protocol.Bot{
 			ID:               "bot-1",
@@ -81,7 +81,7 @@ func TestLaunchCommandIncludesModelAndThinkingOnFreshAndResume(t *testing.T) {
 			HerdrSessionName: "bot-lumi",
 			HasConversation:  hasConv,
 			Model:            &model,
-			ThinkingLevel:    &thinking,
+			Effort:           &effort,
 		}
 		agent := protocol.ExternalAgent{
 			ID:            "codex",
@@ -94,9 +94,25 @@ func TestLaunchCommandIncludesModelAndThinkingOnFreshAndResume(t *testing.T) {
 		if !containsPair(cmd, "--model", model) {
 			t.Fatalf("hasConv=%v 缺少 --model: %v", hasConv, cmd)
 		}
-		if !containsPair(cmd, "-c", "model_reasoning_effort="+thinking) {
+		if !containsPair(cmd, "-c", "model_reasoning_effort="+effort) {
 			t.Fatalf("hasConv=%v 缺少 model_reasoning_effort: %v", hasConv, cmd)
 		}
+	}
+
+	// 子代理命令同样透传 model 与 effort（AGY 自动忽略 effort）
+	codexCmd := SubagentLaunchCommand(protocol.BuiltinAgents()[1], "/tmp/repo", SubagentLaunchOptions{
+		Model:  "gpt-6.3-astra",
+		Effort: "high",
+	})
+	if !containsPair(codexCmd, "--model", "gpt-6.3-astra") || !containsPair(codexCmd, "-c", "model_reasoning_effort=high") {
+		t.Fatalf("Codex 子代理命令缺少 model/effort: %v", codexCmd)
+	}
+	agyCmd := SubagentLaunchCommand(protocol.BuiltinAgents()[2], "/tmp/repo", SubagentLaunchOptions{
+		Model:  "gemini-4-neon-high",
+		Effort: "low",
+	})
+	if !containsPair(agyCmd, "--model", "gemini-4-neon-high") || slices.Contains(agyCmd, "--effort") {
+		t.Fatalf("AGY 子代理命令应只传 model 且忽略 effort: %v", agyCmd)
 	}
 }
 

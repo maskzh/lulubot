@@ -115,13 +115,14 @@ type ScheduleUpdateParams struct {
 	SessionRotateRuns *int
 }
 
-// SubagentStartParams subagent_start 工具参数（含可选 Model 字段）。
+// SubagentStartParams subagent_start 工具参数（含可选 Model 与 Effort 字段）。
 type SubagentStartParams struct {
 	CWD     string
 	Task    string
 	AgentID *string
 	Name    *string
 	Model   *string
+	Effort  *string
 }
 
 // SubagentWaitParams subagent_wait 工具参数。
@@ -186,6 +187,7 @@ type ToolboxConfig struct {
 	Caller          protocol.Bot
 	SessionKey      string
 	Agents          []AgentOption
+	AgentModels     map[string][]protocol.AgentModelOption
 	Backend         Backend
 	Artifacts       *store.ArtifactStore
 	ArtifactBaseURL string

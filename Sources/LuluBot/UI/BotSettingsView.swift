@@ -151,8 +151,8 @@ struct BotInfoPopover: View {
                 profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
                 agentSwitchRow(for: bot)
                 modelSwitchRow(for: bot)
-                if (state.agent(for: bot)?.integration ?? .codex).supportsThinkingLevel {
-                    thinkingSwitchRow(for: bot)
+                if (state.agent(for: bot)?.integration ?? .codex).supportsEffort {
+                    effortSwitchRow(for: bot)
                 }
                 if let usage = state.botUsages[bot.id] {
                     if let context = usage.contextUsedPercent {
@@ -281,17 +281,17 @@ struct BotInfoPopover: View {
         }
     }
 
-    /// 思考等级切换行：按当前 Agent CLI 支持的等级列出
-    private func thinkingSwitchRow(for bot: Bot) -> some View {
+    /// 思考等级（effort）切换行：按当前 Agent CLI 支持的等级列出
+    private func effortSwitchRow(for bot: Bot) -> some View {
         let integration = state.agent(for: bot)?.integration ?? .codex
-        let options = BotModelPickerOptions.thinkingOptions(
+        let options = BotModelPickerOptions.effortOptions(
             integration: integration,
-            selectedLevel: bot.thinkingLevel
+            selectedEffort: bot.effort
         )
-        let selected = bot.thinkingLevel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+        let selected = bot.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
         let isRemoteDisconnected = state.isRemote && state.remoteConnected != true
         return HStack(spacing: DS.Spacing.md) {
-            Text(L("思考等级", "Thinking"))
+            Text(L("思考等级", "Effort"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: DS.Spacing.xs)
@@ -303,9 +303,9 @@ struct BotInfoPopover: View {
             ) { nextId in
                 if let editing = editingField { finishEditing(editing) }
                 let normalized: String? = nextId.isEmpty ? nil : nextId
-                guard normalized != bot.thinkingLevel else { return }
+                guard normalized != bot.effort else { return }
                 var updated = bot
-                updated.thinkingLevel = normalized
+                updated.effort = normalized
                 state.updateBot(updated)
             }
         }

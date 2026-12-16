@@ -76,9 +76,16 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		subagentAgentProp = map[string]any{
 			"type":        "string",
 			"enum":        installedIDs,
-			"description": fmt.Sprintf("可选，使用的外部 Agent（本机已安装：%s）；留空默认使用当前 Bot 的 Agent", strings.Join(installedLabels, "、")),
+			"description": fmt.Sprintf("可选，使用的外部 Agent（本机已安装：%s）；留空默认继承当前 Bot 的 Agent", strings.Join(installedLabels, "、")),
 		}
 	}
+
+	subagentModelDesc := "可选，指定子代理使用的模型 ID；未传且与当前 Bot 使用同一 Agent 时默认继承当前 Bot 的模型，否则使用目标 Agent 默认模型"
+	if summary := formatAvailableSubagentModels(cfg.Agents, cfg.AgentModels); summary != "" {
+		subagentModelDesc += "。当前可用模型：" + summary
+	}
+	subagentModelProp := strProp(subagentModelDesc)
+	subagentEffortProp := strProp("可选，指定子代理的思考等级（effort，如 low / medium / high / xhigh / max，不同 Agent 支持档位略有差异，AGY 模型已自带等级会忽略）；未传且与当前 Bot 使用同一 Agent 时默认继承当前 Bot 的 effort")
 
 	requireBackend := func() error {
 		if backend == nil {
@@ -396,11 +403,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			Group:       protocol.ToolGroupSubagents,
 			Description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子代理（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。启动后用 subagent_wait 等待其完成。",
 			Properties: map[string]map[string]any{
-				"cwd":   strProp("目标代码仓库或工作目录路径（支持 ~）"),
-				"task":  strProp("派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"),
-				"agent": subagentAgentProp,
-				"name":  strProp("可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子代理 ID"),
-				"model": strProp("可选，指定子代理使用的模型名称；留空使用对应 Agent 的默认模型"),
+				"cwd":    strProp("目标代码仓库或工作目录路径（支持 ~）"),
+				"task":   strProp("派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"),
+				"agent":  subagentAgentProp,
+				"name":   strProp("可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子代理 ID"),
+				"model":  subagentModelProp,
+				"effort": subagentEffortProp,
 			},
 			Required: []string{"cwd", "task"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -421,6 +429,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					AgentID: optionalTextArg(args, "agent"),
 					Name:    optionalTextArg(args, "name"),
 					Model:   optionalTextArg(args, "model"),
+					Effort:  optionalTextArg(args, "effort"),
 				})
 			},
 		},
@@ -897,4 +906,41 @@ func parseA2UIObject(raw any) (map[string]protocol.A2UIValue, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// formatAvailableSubagentModels 按已安装 Agent 顺序汇总服务端探测到的可用模型 ID 列表（供 subagent_start schema 描述展示）。
+func formatAvailableSubagentModels(agents []AgentOption, catalog map[string][]protocol.AgentModelOption) string {
+	if len(catalog) == 0 {
+		return ""
+	}
+	var segments []string
+	for _, ag := range agents {
+		if !ag.IsInstalled {
+			continue
+		}
+		entries := catalog[ag.ID]
+		if len(entries) == 0 {
+			continue
+		}
+		items := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			id := strings.TrimSpace(entry.ID)
+			if id == "" {
+				continue
+			}
+			label := strings.TrimSpace(entry.Label)
+			if label == "" || label == id {
+				items = append(items, id)
+			} else if strings.HasPrefix(label, id+" (") {
+				items = append(items, label)
+			} else {
+				items = append(items, fmt.Sprintf("%s (%s)", id, label))
+			}
+		}
+		if len(items) == 0 {
+			continue
+		}
+		segments = append(segments, fmt.Sprintf("%s: %s", ag.ID, strings.Join(items, ", ")))
+	}
+	return strings.Join(segments, "; ")
 }

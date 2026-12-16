@@ -39,21 +39,21 @@ public enum BotModelPickerOptions {
         return items
     }
 
-    /// 构建思考等级下拉选项：首项为「默认」，其余按对应 Agent CLI 实际支持的等级列出
-    public static func thinkingOptions(
+    /// 构建思考等级（effort）下拉选项：首项为「默认」，其余按对应 Agent CLI 实际支持的等级列出
+    public static func effortOptions(
         integration: AgentIntegration,
-        selectedLevel: String?
+        selectedEffort: String?
     ) -> [OptionPickerItem] {
         var items: [OptionPickerItem] = [OptionPickerItem(id: defaultOptionId, title: L("默认", "Default"))]
         var seen: Set<String> = [defaultOptionId]
-        for level in integration.supportedThinkingLevels {
+        for level in integration.supportedEfforts {
             seen.insert(level.rawValue)
             items.append(OptionPickerItem(id: level.rawValue, title: level.displayTitle))
         }
-        if let current = selectedLevel?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let current = selectedEffort?.trimmingCharacters(in: .whitespacesAndNewlines),
            !current.isEmpty,
            seen.insert(current).inserted {
-            let label = AgentThinkingLevel(rawValue: current)?.displayTitle ?? current
+            let label = AgentEffort(rawValue: current)?.displayTitle ?? current
             items.append(OptionPickerItem(id: current, title: label))
         }
         return items

@@ -46,13 +46,13 @@ struct BotModelPickerTests {
         #expect(items.first?.title.contains("sonnet") == true)
         #expect(items.map(\.id) == ["", "opus", "sonnet", "custom-model"])
 
-        let thinking = BotModelPickerOptions.thinkingOptions(integration: .claudeCode, selectedLevel: nil)
-        #expect(thinking.map(\.id) == ["", "low", "medium", "high", "xhigh", "max"])
-        #expect(!AgentIntegration.agy.supportsThinkingLevel)
-        #expect(AgentIntegration.agy.supportedThinkingLevels.isEmpty)
-        #expect(AgentIntegration.claudeCode.supportsThinkingLevel)
-        #expect(AgentIntegration.codex.supportsThinkingLevel)
-        #expect(AgentIntegration.pi.supportsThinkingLevel)
+        let efforts = BotModelPickerOptions.effortOptions(integration: .claudeCode, selectedEffort: nil)
+        #expect(efforts.map(\.id) == ["", "low", "medium", "high", "xhigh", "max"])
+        #expect(!AgentIntegration.agy.supportsEffort)
+        #expect(AgentIntegration.agy.supportedEfforts.isEmpty)
+        #expect(AgentIntegration.claudeCode.supportsEffort)
+        #expect(AgentIntegration.codex.supportsEffort)
+        #expect(AgentIntegration.pi.supportsEffort)
     }
 
     @Test("EngineMirror.isBotBusy 按进行中主会话任务与运行态准确判定")

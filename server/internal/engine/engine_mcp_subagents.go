@@ -56,12 +56,9 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	if params.Name != nil {
 		label = *params.Name
 	}
-	model := ""
-	if params.Model != nil {
-		model = *params.Model
-	}
+	model, effort := resolveSubagentModelAndEffort(caller, agent, params)
 	termName := rt.MakeSubagentTerminalName(label, "")
-	launchCmd := adapter.Wrap(adapter.SubagentLaunchCommand(agent, resolvedCWD, adapter.SubagentLaunchOptions{Model: model}), "")
+	launchCmd := adapter.Wrap(adapter.SubagentLaunchCommand(agent, resolvedCWD, adapter.SubagentLaunchOptions{Model: model, Effort: effort}), "")
 	if err := b.eng.runtime.StartSubagent(ctx, termName, resolvedCWD, caller.HerdrSessionName, agent.ID, launchCmd, adapter.StartupTrustPromptFor(agent.Integration)); err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
 	}
@@ -71,7 +68,43 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	b.eng.spawn(func(ctx context.Context) {
 		b.eng.refreshSubagents(ctx)
 	})
-	return fmt.Sprintf("已启动编码子代理：\n- id: %s\n- agent: %s (%s)\n- cwd: %s\n- status: 运行中（已投递初始任务）\n\n接下来可用 `subagent_wait` 等待完成或阻塞并获取输出，`subagent_send` 追问或纠偏，完成后调用 `subagent_stop` 清理。", termName, agent.Name, agent.ID, resolvedCWD), nil
+	return formatSubagentStartReply(termName, agent, model, effort, resolvedCWD), nil
+}
+
+// resolveSubagentModelAndEffort 解析子代理最终使用的 model 与 effort：
+// 未显式指定且目标 Agent 与父 Bot 相同时默认继承父 Bot 配置；跨 Agent 不误继承；不支持 effort 的 Agent 自动忽略。
+func resolveSubagentModelAndEffort(caller protocol.Bot, target protocol.ExternalAgent, params mcp.SubagentStartParams) (string, string) {
+	sameAgent := target.ID == caller.AgentID
+	model := ""
+	if params.Model != nil && strings.TrimSpace(*params.Model) != "" {
+		model = strings.TrimSpace(*params.Model)
+	} else if sameAgent && caller.Model != nil {
+		model = strings.TrimSpace(*caller.Model)
+	}
+	effort := ""
+	if adapter.SupportsEffort(target.Integration) {
+		if params.Effort != nil && strings.TrimSpace(*params.Effort) != "" {
+			effort = strings.TrimSpace(*params.Effort)
+		} else if sameAgent && caller.Effort != nil {
+			effort = strings.TrimSpace(*caller.Effort)
+		}
+	}
+	return model, effort
+}
+
+// formatSubagentStartReply 生成 subagent_start 成功启动后的摘要文本（回显 model 与 effort）。
+func formatSubagentStartReply(termName string, agent protocol.ExternalAgent, model, effort, resolvedCWD string) string {
+	modelDisplay := model
+	if modelDisplay == "" {
+		modelDisplay = "默认"
+	}
+	effortDisplay := effort
+	if !adapter.SupportsEffort(agent.Integration) {
+		effortDisplay = "无（由模型决定）"
+	} else if effortDisplay == "" {
+		effortDisplay = "默认"
+	}
+	return fmt.Sprintf("已启动编码子代理：\n- id: %s\n- agent: %s (%s)\n- model: %s\n- effort: %s\n- cwd: %s\n- status: 运行中（已投递初始任务）\n\n接下来可用 `subagent_wait` 等待完成或阻塞并获取输出，`subagent_send` 追问或纠偏，完成后调用 `subagent_stop` 清理。", termName, agent.Name, agent.ID, modelDisplay, effortDisplay, resolvedCWD)
 }
 
 func (b *engineMCPBackend) SubagentList(ctx context.Context, caller protocol.Bot, includeFinished bool) (string, error) {
