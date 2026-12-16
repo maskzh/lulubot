@@ -83,6 +83,7 @@ type ServerConfig struct {
 	MCPHandler        mcp.SessionResolver
 	MCPHandlerOptions []mcp.HTTPHandlerOption
 	MacInvokeTimeout  time.Duration
+	Logf              func(format string, args ...any)
 }
 
 // Server 同时托管本机 Unix Domain Socket、可选远程 WebSocket + Artifact HTTP 与本机 MCP HTTP 服务。
@@ -396,16 +397,26 @@ func (s *Server) registerConn(conn *Conn) {
 
 func (s *Server) unregisterConn(conn *Conn) {
 	s.mu.Lock()
+	kind, wasHandshaked := s.handshaked[conn.ID()]
 	delete(s.conns, conn.ID())
 	delete(s.handshaked, conn.ID())
 	s.removeMacProviderLocked(conn.ID())
 	failedCalls := s.failMacCallsForProviderLocked(conn.ID())
 	s.mu.Unlock()
 
+	if conn.IsRemote() && wasHandshaked {
+		s.logf("远程客户端断开：%s，来自 %s", kind, conn.Peer())
+	}
 	notifyMacCallsError(failedCalls, ErrMacProviderDisconnected)
 	conn.Close()
 	if s.cfg.Handler != nil {
 		s.cfg.Handler.HandleDisconnect(conn.ID())
+	}
+}
+
+func (s *Server) logf(format string, args ...any) {
+	if s.cfg.Logf != nil {
+		s.cfg.Logf(format, args...)
 	}
 }
 
@@ -429,6 +440,9 @@ func (s *Server) markHandshaked(connID uint64, kind protocol.ClientKind) {
 func (s *Server) dispatchRawFrame(conn *Conn, raw []byte) bool {
 	var frame protocol.ClientFrame
 	if err := json.Unmarshal(raw, &frame); err != nil || frame.Method == "" {
+		if conn.IsRemote() {
+			s.logf("远程客户端帧无法识别（可能为旧版协议），已断开，来自 %s", conn.Peer())
+		}
 		return conn.IsRemote()
 	}
 
@@ -438,6 +452,7 @@ func (s *Server) dispatchRawFrame(conn *Conn, raw []byte) bool {
 
 	// 远程连接在完成 hello 握手前发送任何其它方法请求，立即返回 unauthenticated 并断开连接
 	if conn.IsRemote() && !s.isHandshaked(conn.ID()) {
+		s.logf("远程客户端未握手即发送 %s，已断开，来自 %s", frame.Method, conn.Peer())
 		reply := protocol.ErrorReply(protocol.ErrCodeUnauthenticated, errMsgNotHandshaked)
 		_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, reply))
 		return true
@@ -493,14 +508,25 @@ func (s *Server) runHandlerFrame(conn *Conn, frame protocol.ClientFrame) {
 func (s *Server) handleHelloFrame(conn *Conn, frame protocol.ClientFrame) bool {
 	var params protocol.HelloParams
 	if err := frame.DecodeParams(&params); err != nil {
+		if conn.IsRemote() {
+			s.logf("远程客户端握手被拒，来自 %s：hello 参数不合法：%v", conn.Peer(), err)
+		}
 		reply := protocol.ErrorReply(protocol.ErrCodeInvalidParams, fmt.Sprintf("hello 参数不合法：%v", err))
 		_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, reply))
 		return conn.IsRemote()
 	}
 
+	clientLabel := string(params.Client)
+	if clientLabel == "" {
+		clientLabel = "unknown"
+	}
+
 	// 1. 协议版本校验
 	if params.ProtocolVersion != protocol.Version {
 		msg := fmt.Sprintf("协议版本不一致：server %d，客户端 %d", protocol.Version, params.ProtocolVersion)
+		if conn.IsRemote() {
+			s.logf("远程客户端握手被拒：%s，构建 %s，来自 %s：%s", clientLabel, params.Build, conn.Peer(), msg)
+		}
 		reply := protocol.ErrorReply(protocol.ErrCodeProtocolMismatch, msg)
 		_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, reply))
 		return conn.IsRemote()
@@ -510,6 +536,7 @@ func (s *Server) handleHelloFrame(conn *Conn, frame protocol.ClientFrame) bool {
 	if s.cfg.Token != "" {
 		if conn.IsRemote() {
 			if params.Token == nil || subtle.ConstantTimeCompare([]byte(*params.Token), []byte(s.cfg.Token)) != 1 {
+				s.logf("远程客户端握手被拒：%s，构建 %s，来自 %s：%s", clientLabel, params.Build, conn.Peer(), errMsgInvalidToken)
 				reply := protocol.ErrorReply(protocol.ErrCodeUnauthorized, errMsgInvalidToken)
 				_ = conn.SendFrameSync(protocol.NewReplyFrame(frame.ID, reply))
 				return true
@@ -531,6 +558,13 @@ func (s *Server) handleHelloFrame(conn *Conn, frame protocol.ClientFrame) bool {
 		reply = s.cfg.Handler.HandleHello(conn, frame.ID, params)
 	} else {
 		reply = protocol.HelloReply(protocol.Version, s.cfg.Build)
+	}
+	if conn.IsRemote() {
+		if reply.Error != nil {
+			s.logf("远程客户端握手被拒：%s，构建 %s，来自 %s：%s", params.Client, params.Build, conn.Peer(), reply.Error.Message)
+		} else {
+			s.logf("远程客户端已连接：%s，构建 %s，来自 %s", params.Client, params.Build, conn.Peer())
+		}
 	}
 	conn.SendFrame(protocol.NewReplyFrame(frame.ID, reply))
 	return false

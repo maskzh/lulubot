@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -508,3 +510,111 @@ func (*stopTestHandler) HandleRequest(_ *Conn, frame protocol.ClientFrame) (*pro
 }
 
 func (*stopTestHandler) HandleDisconnect(uint64) {}
+
+func TestRemoteClientLifecycleLogs(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "lb-tr-*")
+	if err != nil {
+		t.Fatalf("创建临时目录失败: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
+
+	var (
+		mu   sync.Mutex
+		logs []string
+	)
+	logf := func(format string, args ...any) {
+		mu.Lock()
+		logs = append(logs, fmt.Sprintf(format, args...))
+		mu.Unlock()
+	}
+	hasLog := func(substr string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, line := range logs {
+			if strings.Contains(line, substr) {
+				return true
+			}
+		}
+		return false
+	}
+	waitLog := func(substr string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if hasLog(substr) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		t.Fatalf("超时未等到包含 %q 的日志，当前日志=%v", substr, logs)
+	}
+
+	srv := NewServer(ServerConfig{
+		SocketPath: sock,
+		ListenAddr: "127.0.0.1:0",
+		Token:      "sec-tok",
+		Build:      "test-build",
+		Handler:    &stubHandler{build: "test-build"},
+		Logf:       logf,
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("启动 Server 失败: %v", err)
+	}
+	defer srv.Close()
+
+	wsURL := "ws://" + srv.WebSocketAddr() + protocol.WebSocketPath
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. 旧版 Protocol v8 帧（无 method 字段）应记日志并断开
+	cLegacy, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("WS 建连失败: %v", err)
+	}
+	_ = cLegacy.Write(ctx, websocket.MessageText, []byte(`{"id":0,"request":{"hello":{"protocolVersion":8,"build":"unknown","client":"mobile"}}}`))
+	_, _, _ = cLegacy.Read(ctx)
+	_ = cLegacy.CloseNow()
+	waitLog("旧版协议")
+
+	// 2. 协议版本不一致应记握手被拒日志
+	cMismatch, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("WS 建连失败: %v", err)
+	}
+	badVer, _ := protocol.NewClientFrame(0, protocol.MethodHello, protocol.HelloParams{
+		ProtocolVersion: 8,
+		Build:           "old-ios",
+		Client:          protocol.ClientKindMobile,
+	})
+	rawBadVer, _ := json.Marshal(badVer)
+	_ = cMismatch.Write(ctx, websocket.MessageText, rawBadVer)
+	_, _, _ = cMismatch.Read(ctx)
+	_ = cMismatch.CloseNow()
+	waitLog("远程客户端握手被拒：mobile，构建 old-ios")
+
+	// 3. 握手成功后应记已连接，主动关闭后应记断开
+	cOK, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("WS 建连失败: %v", err)
+	}
+	goodTok := "sec-tok"
+	okHello, _ := protocol.NewClientFrame(0, protocol.MethodHello, protocol.HelloParams{
+		ProtocolVersion: protocol.Version,
+		Build:           "new-ios",
+		Client:          protocol.ClientKindMobile,
+		Token:           &goodTok,
+	})
+	rawOK, _ := json.Marshal(okHello)
+	_ = cOK.Write(ctx, websocket.MessageText, rawOK)
+	_, _, err = cOK.Read(ctx)
+	if err != nil {
+		t.Fatalf("读取握手成功应答失败: %v", err)
+	}
+	waitLog("远程客户端已连接：mobile，构建 new-ios")
+
+	_ = cOK.Close(websocket.StatusNormalClosure, "")
+	waitLog("远程客户端断开：mobile")
+}

@@ -149,6 +149,18 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		TailnetHostname:    strings.TrimSpace(*tailnetHostname),
 	})
 
+	var logMu sync.Mutex
+	logOut := func(format string, a ...any) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		_, _ = fmt.Fprintf(stdout, format+"\n", a...)
+	}
+	logErr := func(format string, a ...any) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		_, _ = fmt.Fprintf(stderr, format+"\n", a...)
+	}
+
 	socketPath := filepath.Join(st.RunDir(), socketFileName)
 	srv := transport.NewServer(transport.ServerConfig{
 		SocketPath:    socketPath,
@@ -157,6 +169,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		Build:         build,
 		ArtifactStore: st.ArtifactStore(),
 		Handler:       eng,
+		Logf:          logOut,
 		OnStop: func(reason transport.StopReason) {
 			if reason == transport.StopReasonShutdown {
 				eng.Shutdown()
@@ -168,18 +181,6 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	if err := srv.Start(); err != nil {
 		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
 		return exitCodeErr
-	}
-
-	var logMu sync.Mutex
-	logOut := func(format string, a ...any) {
-		logMu.Lock()
-		defer logMu.Unlock()
-		_, _ = fmt.Fprintf(stdout, format+"\n", a...)
-	}
-	logErr := func(format string, a ...any) {
-		logMu.Lock()
-		defer logMu.Unlock()
-		_, _ = fmt.Fprintf(stderr, format+"\n", a...)
 	}
 
 	eng.SetMacInvoker(srv.InvokeMac)
