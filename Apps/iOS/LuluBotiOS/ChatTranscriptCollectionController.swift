@@ -58,6 +58,10 @@ final class ChatTranscriptCollectionController: UIViewController {
     private let pullHintLabel = UILabel()
     /// 当前是否已拉过阈值（越过时震一下）
     private var isPullArmed = false
+    /// 本次上拉已触发并正在淡出提示（回弹帧不再覆盖其透明度）
+    private var isPullHintFadingOut = false
+    /// 上一次看到的最新新话题分割线行 ID（新增分割线时平滑跟底露出）
+    private var lastContextResetRowId: String?
     /// 触发后提示淡出的时长（秒）
     private static let pullHintFadeDuration: TimeInterval = 0.18
     /// 拉过阈值时提示弹一下的放大倍数
@@ -161,12 +165,28 @@ final class ChatTranscriptCollectionController: UIViewController {
         pullHintLabel.textAlignment = .center
         pullHintLabel.alpha = 0
         collectionView.addSubview(pullHintLabel)
-        scrollDriver.onBottomOverscroll = { [weak self] distance in self?.updatePullHint(distance) }
-        scrollDriver.onBottomOverscrollReleased = { [weak self] distance in self?.releasePull(distance) }
+        scrollDriver.onBottomOverscroll = { [weak self] distance, isDragging in
+            self?.updatePullHint(distance, isDragging: isDragging)
+        }
+        scrollDriver.onBottomOverscrollReleased = { [weak self] _, willTrigger in
+            self?.handlePullReleased(willTrigger: willTrigger)
+        }
+        scrollDriver.onPullToNewTopicTriggered = { [weak self] in
+            self?.onPullToNewTopic?()
+        }
     }
 
     /// 提示放在消息下方露出的空白里，随拉动距离渐显；拉过阈值时换文案并震一下
-    private func updatePullHint(_ distance: CGFloat) {
+    private func updatePullHint(_ distance: CGFloat, isDragging: Bool) {
+        if isDragging {
+            isPullHintFadingOut = false
+        }
+        if isPullHintFadingOut {
+            if distance <= 0 {
+                isPullHintFadingOut = false
+            }
+            return
+        }
         guard onPullToNewTopic != nil, distance > 0 else {
             pullHintLabel.alpha = 0
             if isPullArmed {
@@ -175,7 +195,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             }
             return
         }
-        let armed = PullToNewTopic.shouldTrigger(overscroll: Double(distance))
+        let armed = isDragging && PullToNewTopic.shouldTrigger(overscroll: Double(distance))
         if armed != isPullArmed {
             isPullArmed = armed
             pullHintLabel.attributedText = Self.pullHintText(armed: armed, font: pullHintLabel.font)
@@ -220,14 +240,19 @@ final class ChatTranscriptCollectionController: UIViewController {
         return text
     }
 
-    private func releasePull(_ distance: CGFloat) {
-        defer {
-            isPullArmed = false
+    private func handlePullReleased(willTrigger: Bool) {
+        isPullArmed = false
+        guard onPullToNewTopic != nil, willTrigger else {
             pullHintLabel.attributedText = Self.pullHintText(armed: false, font: pullHintLabel.font)
+            return
         }
-        guard let onPullToNewTopic, PullToNewTopic.shouldTrigger(overscroll: Double(distance)) else { return }
-        UIView.animate(withDuration: Self.pullHintFadeDuration) { self.pullHintLabel.alpha = 0 }
-        onPullToNewTopic()
+        isPullHintFadingOut = true
+        UIView.animate(withDuration: Self.pullHintFadeDuration) {
+            self.pullHintLabel.alpha = 0
+        } completion: { [weak self] _ in
+            guard let self, !self.isPullArmed else { return }
+            self.pullHintLabel.attributedText = Self.pullHintText(armed: false, font: self.pullHintLabel.font)
+        }
     }
 
     func markPrewarming(_ prewarming: Bool) {
@@ -819,10 +844,16 @@ final class ChatTranscriptCollectionController: UIViewController {
         if !validReconfigure.isEmpty { collectionView.collectionViewLayout.invalidateLayout() }
         if let anchor { restore(anchor) }
 
+        let newContextResetRowId = rows.last {
+            if case .reset = $0.kind { return true }
+            return false
+        }?.id
+
         if isInitialLoad {
             lastUserKey = model.latestUserKey
             lastPendingCount = model.pendingCount
             lastArrivedReplyId = model.arrivedReplyId
+            lastContextResetRowId = newContextResetRowId
             return
         }
 
@@ -833,10 +864,12 @@ final class ChatTranscriptCollectionController: UIViewController {
         let userMessageAdded = newUserKey != nil && newUserKey != lastUserKey
         let pendingIncreased = newPendingCount > lastPendingCount
         let replyArrived = newArrivedReplyId != nil && newArrivedReplyId != lastArrivedReplyId
+        let contextResetAdded = newContextResetRowId != nil && newContextResetRowId != lastContextResetRowId
 
         lastUserKey = newUserKey
         lastPendingCount = newPendingCount
         lastArrivedReplyId = newArrivedReplyId
+        lastContextResetRowId = newContextResetRowId
 
         guard scrollDriver.hasAppeared else { return }
 
@@ -845,7 +878,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         } else if replyArrived, let replyId = newArrivedReplyId {
             let replyRowIds = rows.filter { $0.scrollReplyId == replyId }.map(\.id)
             scrollDriver.handleArrivedReply(replyId, rowIds: replyRowIds)
-        } else if wasPinnedToBottom && (tailItemsChanged || forceReconfigureAll) {
+        } else if wasPinnedToBottom && (contextResetAdded || tailItemsChanged || forceReconfigureAll) {
             scrollDriver.followBottomAfterContentGrowth(animated: !forceReconfigureAll)
         }
     }

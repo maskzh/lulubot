@@ -22,10 +22,12 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
     var cellMenuPreview: ((UIContextMenuConfiguration) -> UITargetedPreview?)?
     /// 每行的精确尺寸（列表代理只有一个，由滚动控制器转交给列表控制器）
     var itemSize: (IndexPath) -> CGSize = { _ in .zero }
-    /// 越过底部继续上拉的距离（pt，拖动中实时上报，未越过或已松手为 0）
-    var onBottomOverscroll: ((CGFloat) -> Void)?
-    /// 松手时越过底部的距离（pt）
-    var onBottomOverscrollReleased: ((CGFloat) -> Void)?
+    /// 越过底部继续上拉的距离（pt，含拖动与回弹阶段实时上报）与当前是否在拖动
+    var onBottomOverscroll: ((_ distance: CGFloat, _ isDragging: Bool) -> Void)?
+    /// 松手瞬间的越界距离（pt）与本次松手是否已满足触发阈值（供提示平滑淡出）
+    var onBottomOverscrollReleased: ((_ distance: CGFloat, _ willTrigger: Bool) -> Void)?
+    /// 上拉开启新话题真正落地的时机（回弹减速结束后触发，避免与弹性回弹冲突）
+    var onPullToNewTopicTriggered: (() -> Void)?
 
     private weak var collectionView: UICollectionView?
     private let resolveIndexPath: (String) -> IndexPath?
@@ -37,6 +39,12 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
     private var isAdjustingBottomInset = false
     private var hasSettledInitialBottom = false
     private var lastTotalBottomInset: CGFloat = 0
+    /// 松手瞬间记录的底部越界距离，供 didEndDragging 结合 willDecelerate 决策
+    private var lastReleaseOverscroll: CGFloat = 0
+    /// 已达阈值、等待回弹减速完成后再执行的新话题触发标记
+    private var pendingPullToNewTopic = false
+    /// 回弹/减速期间暂缓的自动跟底请求（记录是否需要动画）
+    private var pendingFollowBottomAnimated: Bool?
 
     init(resolveIndexPath: @escaping (String) -> IndexPath?) {
         self.resolveIndexPath = resolveIndexPath
@@ -113,7 +121,22 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
 
     /// 尾部思考/子代理卡片新增或动态字号变化导致内容增高时，仅在原本贴底的前提下跟进到底部
     func followBottomAfterContentGrowth(animated: Bool) {
-        guard let collectionView, engine.hasAppeared, !collectionView.isTracking, !collectionView.isDragging else { return }
+        guard let collectionView, engine.hasAppeared else { return }
+        switch PullToNewTopic.followBottomDecision(
+            isTracking: collectionView.isTracking,
+            isDragging: collectionView.isDragging,
+            isDecelerating: collectionView.isDecelerating,
+            bottomOverscroll: Double(Self.bottomOverscroll(of: collectionView)),
+            hasPendingTrigger: pendingPullToNewTopic
+        ) {
+        case .skip:
+            return
+        case .deferUntilBounceEnds:
+            pendingFollowBottomAnimated = (pendingFollowBottomAnimated ?? false) || animated
+            return
+        case .performNow:
+            break
+        }
         collectionView.layoutIfNeeded()
         if animated {
             let action = engine.beginFollowingBottom()
@@ -167,13 +190,16 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         hasSettledInitialBottom = true
+        lastReleaseOverscroll = 0
+        pendingPullToNewTopic = false
+        pendingFollowBottomAnimated = nil
         stopActiveAnimation(preserveVisiblePosition: true)
         activeReplyRowIds = []
         engine.beginUserLiveScroll()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        onBottomOverscroll?(scrollView.isDragging ? Self.bottomOverscroll(of: scrollView) : 0)
+        onBottomOverscroll?(Self.bottomOverscroll(of: scrollView), scrollView.isDragging)
         guard !isAdjustingBottomInset else { return }
         syncScrollGeometryToEngine()
     }
@@ -183,7 +209,13 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
         withVelocity velocity: CGPoint,
         targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
-        onBottomOverscrollReleased?(Self.bottomOverscroll(of: scrollView))
+        let overscroll = Self.bottomOverscroll(of: scrollView)
+        lastReleaseOverscroll = overscroll
+        let willTrigger = PullToNewTopic.shouldTrigger(overscroll: Double(overscroll))
+        if willTrigger {
+            pendingPullToNewTopic = true
+        }
+        onBottomOverscrollReleased?(overscroll, willTrigger)
     }
 
     /// 越过底部继续上拉的距离
@@ -198,15 +230,46 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        let overscroll = lastReleaseOverscroll
+        lastReleaseOverscroll = 0
+        let outcome = PullToNewTopic.releaseOutcome(overscroll: Double(overscroll), willDecelerate: decelerate)
+        switch outcome {
+        case .cancelled:
+            pendingPullToNewTopic = false
+        case .deferUntilBounceEnds:
+            pendingPullToNewTopic = true
+        case .triggerNow:
+            pendingPullToNewTopic = false
+            pendingFollowBottomAnimated = nil
+            engine.endUserLiveScroll()
+            syncScrollGeometryToEngine()
+            onPullToNewTopicTriggered?()
+            return
+        }
         if !decelerate {
             engine.endUserLiveScroll()
             syncScrollGeometryToEngine()
+            flushPendingFollowBottomIfNeeded()
         }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         engine.endUserLiveScroll()
         syncScrollGeometryToEngine()
+        if pendingPullToNewTopic {
+            pendingPullToNewTopic = false
+            pendingFollowBottomAnimated = nil
+            onPullToNewTopicTriggered?()
+            return
+        }
+        flushPendingFollowBottomIfNeeded()
+    }
+
+    private func flushPendingFollowBottomIfNeeded() {
+        guard let animated = pendingFollowBottomAnimated else { return }
+        pendingFollowBottomAnimated = nil
+        guard isPinnedToBottom else { return }
+        followBottomAfterContentGrowth(animated: animated)
     }
 
     func collectionView(
