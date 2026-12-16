@@ -90,6 +90,18 @@ func (c *Conn) IsRemote() bool { return c.isRemote }
 // Peer 返回对端地址描述（用于日志）。
 func (c *Conn) Peer() string { return c.peer }
 
+// AvailableSendCapacity 返回出站发送队列当前剩余槽位数，供批量补发前判断是否应回退全量快照。
+func (c *Conn) AvailableSendCapacity() int {
+	if c == nil || c.sendCh == nil {
+		return 0
+	}
+	avail := cap(c.sendCh) - len(c.sendCh)
+	if avail < 0 {
+		return 0
+	}
+	return avail
+}
+
 // Context 返回随该连接生命周期取消的上下文（连接断开时取消，供长阻塞 RPC 感知断连）。
 func (c *Conn) Context() context.Context {
 	if c == nil || c.ctx == nil {

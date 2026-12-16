@@ -112,4 +112,30 @@ func TestReviewFixes(t *testing.T) {
 			t.Fatalf("已完成任务不应被 retryTask 重置为 %s", tk.Status)
 		}
 	}
+
+	// 4. P1-15：积压事件超过出站队列安全余量时，resume 应主动返回 cursorExpired 而非撑爆队列踢断连接
+	snapReply := cli.call(protocol.MethodSnapshot, nil)
+	if snapReply.Kind != protocol.ReplyKindSnapshot || snapReply.Snapshot == nil {
+		t.Fatalf("获取初始快照失败: %+v", snapReply)
+	}
+	oldCursor := snapReply.Snapshot.Cursor
+	// 产生 200 条小事件（远超 256/2=128，但仍在 4 MiB eventLog 字节预算内）
+	for i := 0; i < 200; i++ {
+		_ = cli.call(protocol.MethodUpdateFeatureSettings, map[string]any{
+			"settings": protocol.FeatureSettings{EnableSelectionCapture: i%2 == 0},
+		})
+	}
+	resumer := h.dialUnix(protocol.ClientKindMobile)
+	resReply := resumer.call(protocol.MethodResume, protocol.ResumeParams{
+		Epoch: oldCursor.Epoch,
+		Seq:   oldCursor.Seq,
+	})
+	if resReply.Error == nil || resReply.Error.Code != protocol.ErrCodeCursorExpired {
+		t.Fatalf("大批量 resume 应返回 cursorExpired 让客户端回退快照，实际: %+v", resReply)
+	}
+	// 同一连接不应被踢断，应可紧接着拉取 snapshot 恢复
+	fallbackSnap := resumer.call(protocol.MethodSnapshot, nil)
+	if fallbackSnap.Kind != protocol.ReplyKindSnapshot || fallbackSnap.Snapshot == nil {
+		t.Fatalf("cursorExpired 后同连接拉取 snapshot 失败: %+v", fallbackSnap)
+	}
 }

@@ -9,6 +9,14 @@ import (
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
+// 增量补发队列保护常量。
+const (
+	// resumeControlFrameCount 一次 resume 补发除事件本身外额外追加的控制帧数（rexInstalled 事件 + ok 应答）。
+	resumeControlFrameCount = 2
+	// resumeQueueSafetyDivisor 批量补发最多占用出站队列剩余容量的 1/N，避免撑爆 sendCh 触发慢客户端断连死循环。
+	resumeQueueSafetyDivisor = 2
+)
+
 func replyPtr(r protocol.EngineReply) *protocol.EngineReply { return &r }
 
 func invalidParamsReply(method string, err error) *protocol.EngineReply {
@@ -37,7 +45,8 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		e.doSync(func() {
 			e.refreshRexInstalledLocked(true)
 			missed, ok := e.eventLog.EventsAfter(protocol.EventCursor{Epoch: params.Epoch, Seq: params.Seq})
-			if !ok {
+			maxBatch := conn.AvailableSendCapacity() / resumeQueueSafetyDivisor
+			if !ok || len(missed)+resumeControlFrameCount > maxBatch {
 				conn.SendFrame(protocol.NewReplyFrame(frame.ID, protocol.ErrorReply(protocol.ErrCodeCursorExpired, "事件位置已过期")))
 				return
 			}
