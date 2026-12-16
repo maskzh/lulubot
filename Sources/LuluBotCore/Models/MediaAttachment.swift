@@ -67,6 +67,34 @@ public enum MediaReferenceExtractor {
     private static let markdownLinkPattern = #"(!?)\[([^\]]*)\]\(([^)\s]+)\)"#
     private static let inlineCodePathPattern = #"`((?:~|/)[^`\n]+)`"#
     private static let fileURLPattern = #"file://[^\s<>)"'`]+"#
+    /// 链接标题外层成对包裹符（反引号、中英文引号与 Markdown 强调符），按长到短匹配以便先剥 `**`/`__`
+    private static let titleWrapperPairs: [(String, String)] = [
+        ("**", "**"), ("__", "__"),
+        ("`", "`"), ("\"", "\""), ("'", "'"),
+        ("“", "”"), ("‘", "’"),
+        ("*", "*"), ("_", "_")
+    ]
+
+    /// 清理 Markdown 链接标题外层的反引号、引号与强调符，为空时返回 nil 以便回退到文件名
+    private static func cleanedTitle(_ raw: String?) -> String? {
+        guard var text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return nil
+        }
+        var changed = true
+        while changed {
+            changed = false
+            for (open, close) in titleWrapperPairs {
+                if text.count >= open.count + close.count,
+                   text.hasPrefix(open), text.hasSuffix(close) {
+                    text = String(text.dropFirst(open.count).dropLast(close.count))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    changed = true
+                    break
+                }
+            }
+        }
+        return text.isEmpty ? nil : text
+    }
 
     public static func extract(
         from markdown: String,
@@ -95,8 +123,7 @@ public enum MediaReferenceExtractor {
             let url = URL(fileURLWithPath: cleaned).standardizedFileURL
             let kind = MediaFileClassifier.kind(forPath: cleaned)
             guard seen.insert(url.absoluteString).inserted else { return }
-            let title = (preferredTitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-                ?? url.lastPathComponent
+            let title = cleanedTitle(preferredTitle) ?? url.lastPathComponent
             results.append(MediaReference(kind: kind, title: title, url: url))
         }
 

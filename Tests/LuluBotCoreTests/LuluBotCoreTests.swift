@@ -405,6 +405,18 @@ struct LuluBotCoreTests {
         #expect(extracted.last?.title == "report.pdf")
     }
 
+    @Test("MediaReferenceExtractor：剥离链接标题外层反引号、引号与 Markdown 强调符")
+    func mediaReferenceExtractorStripsTitleWrappers() {
+        let markdown = """
+        见 [`models.go`](file:///tmp/models.go#L1-L10)、[**`AgentEngine.swift`**](file:///tmp/AgentEngine.swift)、["report.pdf"](/tmp/report.pdf) 与 [“notes.md”](/tmp/notes.md)。
+        """
+        let extracted = MediaReferenceExtractor.extract(
+            from: markdown,
+            fileExists: { _ in true }
+        )
+        #expect(extracted.map(\.title) == ["models.go", "AgentEngine.swift", "report.pdf", "notes.md"])
+    }
+
     @Test("ProcessRunner：GCD 全局队列被占满时仍能读完输出并返回（不依赖全局队列调度读取）")
     func processRunnerSurvivesGlobalQueueStarvation() {
         // 用大量阻塞任务占满 GCD 全局并发队列的线程上限
