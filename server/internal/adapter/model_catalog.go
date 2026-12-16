@@ -66,7 +66,7 @@ func ModelAndThinkingArguments(integration protocol.AgentIntegration, model stri
 	}
 	if t := strings.TrimSpace(thinkingLevel); t != "" {
 		switch integration {
-		case protocol.IntegrationClaudeCode, protocol.IntegrationAgy:
+		case protocol.IntegrationClaudeCode:
 			args = append(args, "--effort", t)
 		case protocol.IntegrationCodex:
 			args = append(args, "-c", "model_reasoning_effort="+t)
