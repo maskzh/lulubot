@@ -59,12 +59,10 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 
 	agentIDs := make([]string, 0, len(cfg.Agents))
 	installedIDs := make([]string, 0, len(cfg.Agents))
-	installedLabels := make([]string, 0, len(cfg.Agents))
 	for _, ag := range cfg.Agents {
 		agentIDs = append(agentIDs, ag.ID)
 		if ag.IsInstalled {
 			installedIDs = append(installedIDs, ag.ID)
-			installedLabels = append(installedLabels, fmt.Sprintf("%s（%s）", ag.ID, ag.Name))
 		}
 	}
 
@@ -72,13 +70,25 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		"type":        "string",
 		"description": "可选，使用的外部 Agent；本机当前未检测到已安装的外部 Agent",
 	}
+	subagentRequiredAgentProp := map[string]any{
+		"type":        "string",
+		"description": "目标外部 Agent ID；本机当前未检测到已安装的外部 Agent",
+	}
 	if len(installedIDs) > 0 {
 		subagentAgentProp = map[string]any{
 			"type":        "string",
 			"enum":        installedIDs,
-			"description": fmt.Sprintf("可选，使用的外部 Agent（本机已安装：%s）；留空默认使用当前 Bot 的 Agent", strings.Join(installedLabels, "、")),
+			"description": "可选，使用的外部 Agent；留空默认继承当前 Bot 的 Agent",
+		}
+		subagentRequiredAgentProp = map[string]any{
+			"type":        "string",
+			"enum":        installedIDs,
+			"description": "要查询可用模型与 effort 档位的外部 Agent ID",
 		}
 	}
+
+	subagentModelProp := strProp("可选，指定子代理使用的模型 ID（需查看可用模型时先调用 subagent_models）；未传且与当前 Bot 使用同一 Agent 时默认继承当前 Bot 的模型")
+	subagentEffortProp := strProp("可选，指定子代理的思考等级（effort，如 low / medium / high / xhigh / max，AGY 模型已自带等级会忽略）；未传且与当前 Bot 使用同一 Agent 时默认继承当前 Bot 的 effort")
 
 	requireBackend := func() error {
 		if backend == nil {
@@ -396,11 +406,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			Group:       protocol.ToolGroupSubagents,
 			Description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子代理（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。启动后用 subagent_wait 等待其完成。",
 			Properties: map[string]map[string]any{
-				"cwd":   strProp("目标代码仓库或工作目录路径（支持 ~）"),
-				"task":  strProp("派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"),
-				"agent": subagentAgentProp,
-				"name":  strProp("可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子代理 ID"),
-				"model": strProp("可选，指定子代理使用的模型名称；留空使用对应 Agent 的默认模型"),
+				"cwd":    strProp("目标代码仓库或工作目录路径（支持 ~）"),
+				"task":   strProp("派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"),
+				"agent":  subagentAgentProp,
+				"name":   strProp("可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子代理 ID"),
+				"model":  subagentModelProp,
+				"effort": subagentEffortProp,
 			},
 			Required: []string{"cwd", "task"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -421,7 +432,27 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					AgentID: optionalTextArg(args, "agent"),
 					Name:    optionalTextArg(args, "name"),
 					Model:   optionalTextArg(args, "model"),
+					Effort:  optionalTextArg(args, "effort"),
 				})
+			},
+		},
+		{
+			Name:        "subagent_models",
+			Group:       protocol.ToolGroupSubagents,
+			Description: "按需查询指定外部 Agent 当前可用的模型 ID、名称及支持的 effort 档位（在 subagent_start 需要显式指定非默认模型或 effort 前调用）。",
+			Properties: map[string]map[string]any{
+				"agent": subagentRequiredAgentProp,
+			},
+			Required: []string{"agent"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				agentID, err := requiredTextArg(args, "agent")
+				if err != nil {
+					return "", err
+				}
+				return backend.SubagentModels(ctx, caller, agentID)
 			},
 		},
 		{

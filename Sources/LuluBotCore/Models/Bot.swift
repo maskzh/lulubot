@@ -285,8 +285,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var scheduleAgentId: String?
     /// 指定的模型 ID（nil 或空时跟随外部 Agent 默认模型）
     public var model: String?
-    /// 指定的思考/推理等级（nil 或空时跟随外部 Agent 默认等级）
-    public var thinkingLevel: String?
+    /// 指定的思考/推理等级（effort，nil 或空时跟随外部 Agent 默认等级）
+    public var effort: String?
 
     /// 传给外部 Agent 的有效会话 UUID（旧记录未设置时兼容沿用 Bot.id）
     public var effectiveSessionId: String {
@@ -313,7 +313,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         disabledToolGroups: Set<BotToolGroup> = [],
         scheduleAgentId: String? = nil,
         model: String? = nil,
-        thinkingLevel: String? = nil
+        effort: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -335,7 +335,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.disabledToolGroups = disabledToolGroups.filter { !$0.isRequired }
         self.scheduleAgentId = scheduleAgentId
         self.model = model
-        self.thinkingLevel = thinkingLevel
+        self.effort = effort
     }
 }
 
@@ -373,7 +373,15 @@ extension Bot {
         disabledToolGroups = Set(rawDisabled.compactMap(BotToolGroup.init(rawValue:)).filter { !$0.isRequired })
         scheduleAgentId = try c.decodeIfPresent(String.self, forKey: .scheduleAgentId)
         model = try c.decodeIfPresent(String.self, forKey: .model)
-        thinkingLevel = try c.decodeIfPresent(String.self, forKey: .thinkingLevel)
+        let decodedEffort = try c.decodeIfPresent(String.self, forKey: .effort)
+        if let decodedEffort, !decodedEffort.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            effort = decodedEffort
+        } else {
+            // 兼容旧版持久化数据里的 thinkingLevel 字段
+            enum LegacyEffortCodingKey: String, CodingKey { case thinkingLevel }
+            let legacy = try decoder.container(keyedBy: LegacyEffortCodingKey.self)
+            effort = try legacy.decodeIfPresent(String.self, forKey: .thinkingLevel)
+        }
     }
 
     /// 判断某个内置 MCP 工具组对当前 Bot 是否开启（核心组始终开启）

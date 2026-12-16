@@ -312,7 +312,7 @@ func LaunchCommand(bot protocol.Bot, agent protocol.ExternalAgent, helpers Helpe
 		return nil
 	}
 	argv = append(argv, trustArguments(agent.Integration, bot.WorkspacePath, opts.SharedWorkspacePath)...)
-	argv = append(argv, ModelAndThinkingArguments(agent.Integration, derefTrimmed(bot.Model), derefTrimmed(bot.ThinkingLevel))...)
+	argv = append(argv, ModelAndEffortArguments(agent.Integration, derefTrimmed(bot.Model), derefTrimmed(bot.Effort))...)
 	if agent.Integration == protocol.IntegrationCodex {
 		homeDir := opts.HomeDir
 		if homeDir == "" {
@@ -342,22 +342,22 @@ func LaunchCommand(bot protocol.Bot, agent protocol.ExternalAgent, helpers Helpe
 	return out
 }
 
-// SubagentLaunchOptions 编码子代理启动命令的可选参数（支持透传 model）。
+// SubagentLaunchOptions 编码子代理启动命令的可选参数（支持透传 model 与 effort）。
 type SubagentLaunchOptions struct {
-	// Model 可选模型名；非空时为对应 Agent 透传 --model 参数。
+	// Model 可选模型 ID；非空时为对应 Agent 透传 --model 参数。
 	Model string
+	// Effort 可选思考等级；非空且目标 Agent 支持时按其 CLI 规范透传。
+	Effort string
 }
 
-// SubagentLaunchCommand 为编码子代理生成启动命令：去掉主会话绑定参数、仅追加目录信任与可选模型参数。
+// SubagentLaunchCommand 为编码子代理生成启动命令：去掉主会话绑定参数、仅追加目录信任与可选模型/思考等级参数。
 func SubagentLaunchCommand(agent protocol.ExternalAgent, cwd string, opts SubagentLaunchOptions) []string {
 	argv := StripSessionBindingArguments(agent.Command)
 	if len(argv) == 0 {
 		return nil
 	}
 	argv = append(argv, subagentTrustArguments(agent.Integration, cwd)...)
-	if model := strings.TrimSpace(opts.Model); model != "" {
-		argv = append(argv, "--model", model)
-	}
+	argv = append(argv, ModelAndEffortArguments(agent.Integration, opts.Model, opts.Effort)...)
 	return argv
 }
 

@@ -115,13 +115,14 @@ type ScheduleUpdateParams struct {
 	SessionRotateRuns *int
 }
 
-// SubagentStartParams subagent_start 工具参数（含可选 Model 字段）。
+// SubagentStartParams subagent_start 工具参数（含可选 Model 与 Effort 字段）。
 type SubagentStartParams struct {
 	CWD     string
 	Task    string
 	AgentID *string
 	Name    *string
 	Model   *string
+	Effort  *string
 }
 
 // SubagentWaitParams subagent_wait 工具参数。
@@ -162,6 +163,7 @@ type Backend interface {
 	ScheduleDelete(ctx context.Context, caller protocol.Bot, id string) (string, error)
 
 	SubagentStart(ctx context.Context, caller protocol.Bot, params SubagentStartParams) (string, error)
+	SubagentModels(ctx context.Context, caller protocol.Bot, agentID string) (string, error)
 	SubagentList(ctx context.Context, caller protocol.Bot, includeFinished bool) (string, error)
 	SubagentWait(ctx context.Context, caller protocol.Bot, params SubagentWaitParams) (string, error)
 	SubagentRead(ctx context.Context, caller protocol.Bot, id string, lines int) (string, error)

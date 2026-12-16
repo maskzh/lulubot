@@ -242,9 +242,9 @@ func (e *Engine) updateBot(bot protocol.Bot) {
 		if prev != nil && effectiveScheduleAgentID(*prev) != effectiveScheduleAgentID(bot) {
 			e.stopScheduleSessionsLocked(bot)
 		}
-		modelOrThinkingChanged := prev != nil && (normalizedOptionalString(prev.Model) != normalizedOptionalString(bot.Model) ||
-			normalizedOptionalString(prev.ThinkingLevel) != normalizedOptionalString(bot.ThinkingLevel))
-		if modelOrThinkingChanged {
+		modelOrEffortChanged := prev != nil && (normalizedOptionalString(prev.Model) != normalizedOptionalString(bot.Model) ||
+			normalizedOptionalString(prev.Effort) != normalizedOptionalString(bot.Effort))
+		if modelOrEffortChanged {
 			if _, ok := e.botModels[bot.ID]; ok {
 				delete(e.botModels, bot.ID)
 				e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})

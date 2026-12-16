@@ -70,7 +70,12 @@ struct ConversationDetailView: View {
                         }
                     }
                 }
-                LabeledContent(L("模型", "Model")) {
+                // 用 HStack 而非 LabeledContent：避免超长模型名触发表单自动切换为上下两行布局
+                HStack(spacing: DS.Spacing.md) {
+                    Text(L("模型", "Model"))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: DS.Spacing.xs)
                     let catalog = mirror.agentModels[bot.agentId] ?? []
                     let reported = mirror.botModels[bot.id]
                     if !catalog.isEmpty {
@@ -105,23 +110,23 @@ struct ConversationDetailView: View {
                             .onSubmit { saveModel(bot) }
                     }
                 }
-                let thinkingIntegration = mirror.agent(for: bot)?.integration ?? .codex
-                if thinkingIntegration.supportsThinkingLevel {
-                    LabeledContent(L("思考等级", "Thinking")) {
-                        let options = BotModelPickerOptions.thinkingOptions(
-                            integration: thinkingIntegration,
-                            selectedLevel: bot.thinkingLevel
+                let effortIntegration = mirror.agent(for: bot)?.integration ?? .codex
+                if effortIntegration.supportsEffort {
+                    LabeledContent(L("思考等级", "Effort")) {
+                        let options = BotModelPickerOptions.effortOptions(
+                            integration: effortIntegration,
+                            selectedEffort: bot.effort
                         )
-                        let selected = bot.thinkingLevel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+                        let selected = bot.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
                         OptionPicker(
                             options: options,
                             selectedId: selected,
                             fallbackTitle: selected
                         ) { nextId in
                             let normalized: String? = nextId.isEmpty ? nil : nextId
-                            guard normalized != bot.thinkingLevel else { return }
+                            guard normalized != bot.effort else { return }
                             var updated = bot
-                            updated.thinkingLevel = normalized
+                            updated.effort = normalized
                             session.perform(.updateBot(updated))
                         }
                     }

@@ -114,8 +114,8 @@ type Bot struct {
 	ScheduleAgentID    *string           `json:"scheduleAgentId,omitempty"`
 	// Model 该 Bot 指定的模型 ID（nil 或空时跟随 Agent 默认模型）。
 	Model *string `json:"model,omitempty"`
-	// ThinkingLevel 该 Bot 指定的思考/推理等级（nil 或空时跟随 Agent 默认等级）。
-	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+	// Effort 该 Bot 指定的思考/推理等级（nil 或空时跟随 Agent 默认等级）。
+	Effort *string `json:"effort,omitempty"`
 }
 
 // AgentModelOption 外部 Agent 可选模型条目（供客户端详情页模型选择器展示）。
@@ -141,12 +141,20 @@ func (b Bot) MarshalJSON() ([]byte, error) {
 	return json.Marshal(a)
 }
 
-// UnmarshalJSON 容错解码 Bot：缺失集合补空，disabledToolGroups 过滤未知项与 core。
+// UnmarshalJSON 容错解码 Bot：缺失集合补空，disabledToolGroups 过滤未知项与 core，兼容旧版 thinkingLevel 字段。
 func (b *Bot) UnmarshalJSON(data []byte) error {
 	type alias Bot
-	var a alias
-	if err := json.Unmarshal(data, &a); err != nil {
+	var raw struct {
+		alias
+		LegacyThinkingLevel *string `json:"thinkingLevel,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
+	}
+	a := raw.alias
+	if (a.Effort == nil || strings.TrimSpace(*a.Effort) == "") && raw.LegacyThinkingLevel != nil && strings.TrimSpace(*raw.LegacyThinkingLevel) != "" {
+		legacy := strings.TrimSpace(*raw.LegacyThinkingLevel)
+		a.Effort = &legacy
 	}
 	if a.EnabledMCPs == nil {
 		a.EnabledMCPs = []string{}

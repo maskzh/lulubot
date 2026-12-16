@@ -303,7 +303,7 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 		if newAgent != nil {
 			updated.AgentID = newAgent.ID
 			updated.Model = nil
-			updated.ThinkingLevel = nil
+			updated.Effort = nil
 		}
 		newSID := util.NewUUID()
 		updated.SessionID = &newSID

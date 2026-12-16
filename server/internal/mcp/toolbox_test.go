@@ -21,8 +21,9 @@ type stubBackend struct {
 	lastPostTaskID    string
 	lastPostLabel     string
 	lastRender        RenderCardParams
-	lastSubagentStart SubagentStartParams
-	lastMacReq        protocol.SystemActionRequest
+	lastSubagentStart  SubagentStartParams
+	lastSubagentModels string
+	lastMacReq         protocol.SystemActionRequest
 	lastCreatedBot    CreateBotParams
 	lastSchedule      ScheduleCreateParams
 }
@@ -79,6 +80,10 @@ func (b *stubBackend) ScheduleDelete(_ context.Context, _ protocol.Bot, id strin
 func (b *stubBackend) SubagentStart(_ context.Context, _ protocol.Bot, p SubagentStartParams) (string, error) {
 	b.lastSubagentStart = p
 	return "sub-started", nil
+}
+func (b *stubBackend) SubagentModels(_ context.Context, _ protocol.Bot, agentID string) (string, error) {
+	b.lastSubagentModels = agentID
+	return "models-ok", nil
 }
 func (b *stubBackend) SubagentList(_ context.Context, _ protocol.Bot, _ bool) (string, error) {
 	return "sub-list", nil
@@ -212,7 +217,7 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 		{ID: "pi", Name: "Pi", IsInstalled: false},
 	}
 
-	// Lead 开启全量工具（含记忆与 3 个 Lead 专属 Bot 管理工具，共 41 个）
+	// Lead 开启全量工具（含记忆、subagent_models 与 3 个 Lead 专属 Bot 管理工具，共 42 个）
 	leadTB := NewToolbox(ToolboxConfig{
 		Caller:    sampleBot(true),
 		Agents:    agents,
@@ -220,16 +225,18 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 		Artifacts: artStore,
 		Memory:    mem,
 	})
-	if len(leadTB.Tools()) != 41 {
-		t.Fatalf("Lead 全量工具数量预期 41，实际 %d", len(leadTB.Tools()))
+	if len(leadTB.Tools()) != 42 {
+		t.Fatalf("Lead 全量工具数量预期 42，实际 %d", len(leadTB.Tools()))
 	}
 
-	// 检查 subagent_start 包含可选 model 参数
-	var subStart Tool
+	// 检查 subagent_start 包含可选 model 与 effort，且 subagent_models 必传 agent
+	var subStart, subModels Tool
 	for _, tool := range leadTB.Tools() {
-		if tool.Name == "subagent_start" {
+		switch tool.Name {
+		case "subagent_start":
 			subStart = tool
-			break
+		case "subagent_models":
+			subModels = tool
 		}
 	}
 	if _, hasModel := subStart.Properties["model"]; !hasModel {
@@ -237,6 +244,15 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 	}
 	if slices.Contains(subStart.Required, "model") {
 		t.Fatalf("subagent_start 的 model 参数应为可选")
+	}
+	if _, hasEffort := subStart.Properties["effort"]; !hasEffort {
+		t.Fatalf("subagent_start schema 应包含可选 effort 参数")
+	}
+	if slices.Contains(subStart.Required, "effort") {
+		t.Fatalf("subagent_start 的 effort 参数应为可选")
+	}
+	if !slices.Contains(subModels.Required, "agent") {
+		t.Fatalf("subagent_models 的 agent 参数应为必传：%v", subModels.Required)
 	}
 
 	// 普通 Bot 不包含 bot_create/update/delete，且 bot_memory_save 不包含 namespace 参数
@@ -300,12 +316,24 @@ func TestToolbox_Execution_SubagentModel_RenderValidation_Mac_Memory(t *testing.
 		Memory:  mem,
 	})
 
-	// 1. subagent_start 透传 model 参数
-	if _, err := tb.Call(ctx, "subagent_start", `{"cwd":"/tmp/repo","task":"修 bug","agent":"codex","name":"fix-1","model":"gpt-5.4"}`); err != nil {
+	// 1. subagent_start 透传 model 与 effort 参数
+	if _, err := tb.Call(ctx, "subagent_start", `{"cwd":"/tmp/repo","task":"修 bug","agent":"codex","name":"fix-1","model":"gpt-5.4","effort":"high"}`); err != nil {
 		t.Fatalf("subagent_start 执行失败：%v", err)
 	}
 	if backend.lastSubagentStart.Model == nil || *backend.lastSubagentStart.Model != "gpt-5.4" {
 		t.Fatalf("subagent_start 未透传 model 参数：%#v", backend.lastSubagentStart)
+	}
+	if backend.lastSubagentStart.Effort == nil || *backend.lastSubagentStart.Effort != "high" {
+		t.Fatalf("subagent_start 未透传 effort 参数：%#v", backend.lastSubagentStart)
+	}
+	if _, err := tb.Call(ctx, "subagent_models", `{}`); err == nil {
+		t.Fatalf("subagent_models 缺少必传 agent 应报错")
+	}
+	if _, err := tb.Call(ctx, "subagent_models", `{"agent":"codex"}`); err != nil {
+		t.Fatalf("subagent_models 执行失败：%v", err)
+	}
+	if backend.lastSubagentModels != "codex" {
+		t.Fatalf("subagent_models 未透传 agent 参数：%q", backend.lastSubagentModels)
 	}
 
 	// 2. render 在执行前自动规范化 path -> @path 并执行 A2UI 校验

@@ -47,8 +47,8 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
         }
     }
 
-    /// 该 Agent 支持的思考/推理等级列表（与各自 CLI 参数允许值严格对齐；AGY 模型 ID 已内置等级变体，不单独暴露）
-    public var supportedThinkingLevels: [AgentThinkingLevel] {
+    /// 该 Agent 支持的思考/推理等级（effort）列表（与各自 CLI 参数允许值严格对齐；AGY 模型 ID 已内置等级变体，不单独暴露）
+    public var supportedEfforts: [AgentEffort] {
         switch self {
         case .claudeCode:
             return [.low, .medium, .high, .xhigh, .max]
@@ -62,8 +62,8 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
     }
 
     /// 是否在客户端展示独立的「思考等级」选择器
-    public var supportsThinkingLevel: Bool {
-        !supportedThinkingLevels.isEmpty
+    public var supportsEffort: Bool {
+        !supportedEfforts.isEmpty
     }
 }
 
@@ -84,8 +84,8 @@ public struct AgentModelOption: Codable, Equatable, Hashable, Sendable, Identifi
     }
 }
 
-/// 外部 Agent 思考/推理等级枚举（值直接对应 CLI 参数）
-public enum AgentThinkingLevel: String, Codable, Equatable, Hashable, Sendable, CaseIterable, Identifiable {
+/// 外部 Agent 思考/推理等级（effort）枚举（值直接对应 CLI 参数）
+public enum AgentEffort: String, Codable, Equatable, Hashable, Sendable, CaseIterable, Identifiable {
     case off
     case none
     case minimal
