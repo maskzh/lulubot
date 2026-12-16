@@ -19,13 +19,52 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
         super.init()
     }
 
-    /// 本地文件（含图片）走系统 Quick Look，网页交由默认浏览器
+    /// 本地 Markdown 文件用原生 MarkdownView 预览，其余本地文件走系统 Quick Look，网页交由默认浏览器
     func preview(url: URL, isLocal: Bool = false, sourceScreenRect: CGRect? = nil, onMissing: (() -> Void)? = nil) {
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             NSWorkspace.shared.open(url)
+        case .markdownPreview:
+            previewMarkdownFile(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, onMissing: onMissing)
         case .systemQuickLook:
             previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, onMissing: onMissing)
+        }
+    }
+
+    private func previewMarkdownFile(url: URL, isLocal: Bool, sourceScreenRect: CGRect?, onMissing: (() -> Void)? = nil) {
+        if url.isFileURL, RemoteFiles.shared.isRemote, !isLocal {
+            Task { @MainActor [weak self] in
+                switch await RemoteFiles.shared.fetchForPresentation(url) {
+                case .ready(let local):
+                    self?.openLoadedMarkdown(localURL: local, originalURL: url, sourceScreenRect: sourceScreenRect)
+                case .cancelled:
+                    break
+                case .failed:
+                    onMissing?()
+                }
+            }
+            return
+        }
+        guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        openLoadedMarkdown(localURL: url, originalURL: url, sourceScreenRect: sourceScreenRect)
+    }
+
+    /// 后台读取 Markdown 正文并打开独立预览窗；超大或非 UTF-8 文件自动回退系统 Quick Look
+    private func openLoadedMarkdown(localURL: URL, originalURL: URL, sourceScreenRect: CGRect?) {
+        Task { @MainActor [weak self] in
+            let text = await Task.detached(priority: .userInitiated) {
+                MediaPreviewRouter.loadMarkdownPreviewText(at: localURL)
+            }.value
+            guard let self else { return }
+            guard let text else {
+                self.previewWithSystemQuickLook(url: localURL, isLocal: true, sourceScreenRect: sourceScreenRect)
+                return
+            }
+            let title = originalURL.lastPathComponent.isEmpty ? localURL.lastPathComponent : originalURL.lastPathComponent
+            MarkdownPreviewWindowController.shared.open(title: title, markdown: text, localURL: localURL, originalURL: originalURL)
         }
     }
 

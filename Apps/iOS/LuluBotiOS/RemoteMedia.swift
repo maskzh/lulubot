@@ -74,6 +74,12 @@ enum RemoteMedia {
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        case .markdownPreview:
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                onToast?(missingFileMessage(displayName: name, isRemote: false))
+                return
+            }
+            Task { await presentMarkdownOrFallback(localURL: url, title: name) }
         case .systemQuickLook:
             guard FileManager.default.fileExists(atPath: url.path) else {
                 onToast?(missingFileMessage(displayName: name, isRemote: false))
@@ -83,12 +89,21 @@ enum RemoteMedia {
         }
     }
 
-    /// 下载并预览 server 上的文件，下载后以无闪屏 sheet 弹出 QuickLook
+    /// 下载并预览 server 上的文件，Markdown 用原生 MarkdownView 渲染，其余文件走无闪屏 QuickLook
     static func previewRemote(_ url: URL, displayName: String? = nil) async {
         let name = displayName ?? (url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent)
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        case .markdownPreview:
+            switch await RemoteFiles.shared.fetchForPresentation(url, displayName: name) {
+            case .ready(let local):
+                await presentMarkdownOrFallback(localURL: local, title: name)
+            case .cancelled:
+                break
+            case .failed:
+                onToast?(missingFileMessage(displayName: name, isRemote: true))
+            }
         case .systemQuickLook:
             switch await RemoteFiles.shared.fetchForPresentation(url, displayName: name) {
             case .ready(let local):
@@ -135,6 +150,38 @@ enum RemoteMedia {
     }
 
     // MARK: - 预览控制器呈现（零卸载底层页面、零闪屏）
+
+    /// 后台读取 Markdown 正文并以 `.pageSheet` 弹出原生 MarkdownView 预览；超大或非 UTF-8 自动回退 QuickLook
+    private static func presentMarkdownOrFallback(localURL: URL, title: String) async {
+        let text = await Task.detached(priority: .userInitiated) {
+            MediaPreviewRouter.loadMarkdownPreviewText(at: localURL)
+        }.value
+        guard let text else {
+            presentQuickLook(localURL: localURL)
+            return
+        }
+        guard let presenter = topViewController() else { return }
+        dismissActiveKeyboard()
+        let sheet = MarkdownFilePreviewSheet(
+            title: title,
+            markdown: text,
+            fileURL: localURL,
+            onOpenURL: { targetURL in
+                if targetURL.isFileURL {
+                    Task { await previewRemote(targetURL) }
+                } else {
+                    UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
+                }
+            },
+            onClose: { [weak presenter] in
+                presenter?.dismiss(animated: true)
+            }
+        )
+        let host = UIHostingController(rootView: sheet)
+        host.modalPresentationStyle = .pageSheet
+        host.sheetPresentationController?.prefersGrabberVisible = true
+        presenter.present(host, animated: true)
+    }
 
     /// 以 `.pageSheet` 弹出原生 `QLPreviewController`，避免默认 `.fullScreen` 卸载底层聊天页引起关闭闪屏
     private static func presentQuickLook(localURL: URL) {

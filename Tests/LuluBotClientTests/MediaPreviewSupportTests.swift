@@ -38,12 +38,37 @@ struct MediaPreviewSupportTests {
         return url
     }
 
-    @Test("预览路由：本地文件（含图片）都走系统 QuickLook，网页链接交给系统打开")
+    @Test("预览路由：Markdown 本地文件走应用内渲染，其余本地文件走系统 QuickLook，网页链接交给系统打开")
     func previewRouteClassification() {
-        for ext in ["png", "jpg", "heic", "gif", "svg", "pdf", "mp4", "mp3", "md", "zip"] {
+        for ext in ["md", "MD", "markdown", "mdown", "mkd"] {
+            #expect(MediaPreviewRouter.route(for: URL(fileURLWithPath: "/tmp/sample.\(ext)")) == .markdownPreview)
+        }
+        for ext in ["png", "jpg", "heic", "gif", "svg", "pdf", "mp4", "mp3", "txt", "zip"] {
             #expect(MediaPreviewRouter.route(for: URL(fileURLWithPath: "/tmp/sample.\(ext)")) == .systemQuickLook)
         }
+        #expect(MediaPreviewRouter.route(for: URL(string: "https://example.com/readme.md")!) == .externalURL)
         #expect(MediaPreviewRouter.route(for: URL(string: "https://example.com/photo.png")!) == .externalURL)
+    }
+
+    @Test("Markdown 预览文本加载：正常 UTF-8 读取并剥离 BOM，超限或非 UTF-8 返回 nil 以便回退 QuickLook")
+    func markdownPreviewTextLoading() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LuluBotMarkdownPreviewTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let validURL = dir.appendingPathComponent("notes.md")
+        try "\u{FEFF}# 标题\n\n正文内容".write(to: validURL, atomically: true, encoding: .utf8)
+        #expect(MediaPreviewRouter.loadMarkdownPreviewText(at: validURL) == "# 标题\n\n正文内容")
+
+        let largeURL = dir.appendingPathComponent("large.md")
+        try String(repeating: "a", count: 256).write(to: largeURL, atomically: true, encoding: .utf8)
+        #expect(MediaPreviewRouter.loadMarkdownPreviewText(at: largeURL, maxBytes: 128) == nil)
+
+        let binaryURL = dir.appendingPathComponent("broken.md")
+        try Data([0xFF, 0xFE, 0x00, 0x80]).write(to: binaryURL)
+        #expect(MediaPreviewRouter.loadMarkdownPreviewText(at: binaryURL) == nil)
+
+        #expect(MediaPreviewRouter.loadMarkdownPreviewText(at: dir.appendingPathComponent("missing.md")) == nil)
     }
 
     @Test("ImageIO 解码大图按最大长边等比降采样且小图不放大")

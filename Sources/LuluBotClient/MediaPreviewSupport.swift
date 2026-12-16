@@ -6,7 +6,9 @@ import ImageIO
 
 /// 附件与内联标签的预览方式路由
 public enum MediaPreviewRoute: Equatable, Sendable {
-    /// 本地文件（含图片）：Mac 与 iOS 都走系统 Quick Look
+    /// Markdown 本地文件：应用内用原生 MarkdownView 渲染预览
+    case markdownPreview
+    /// 其余本地文件（含图片）：Mac 与 iOS 都走系统 Quick Look
     case systemQuickLook
     /// 非本地文件 URL（网页或外部链接）：交由系统默认方式打开
     case externalURL
@@ -14,9 +16,42 @@ public enum MediaPreviewRoute: Equatable, Sendable {
 
 /// 跨平台预览路由决策（Mac 与 iOS 共用，避免双端判断分叉）
 public enum MediaPreviewRouter {
+    /// 识别为 Markdown 文档的文件扩展名（全小写）
+    public static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
+    /// 应用内 Markdown 预览允许读取的最大字节数（1 MiB，超大文件回退系统 Quick Look 避免卡顿）
+    public static let maxMarkdownPreviewBytes = 1024 * 1024
+
     /// 按 URL 类型决定预览链路
     public static func route(for url: URL) -> MediaPreviewRoute {
-        url.isFileURL ? .systemQuickLook : .externalURL
+        guard url.isFileURL else { return .externalURL }
+        if markdownExtensions.contains(url.pathExtension.lowercased()) {
+            return .markdownPreview
+        }
+        return .systemQuickLook
+    }
+
+    /// 读取本地 Markdown 文件正文供应用内渲染；不存在、超限或非 UTF-8 时返回 nil 以便调用方回退 Quick Look
+    public nonisolated static func loadMarkdownPreviewText(
+        at url: URL,
+        maxBytes: Int = maxMarkdownPreviewBytes
+    ) -> String? {
+        guard url.isFileURL, maxBytes > 0 else { return nil }
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let fileSize = values.fileSize,
+              fileSize <= maxBytes else {
+            return nil
+        }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              data.count <= maxBytes,
+              var text = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        // 剥离 UTF-8 BOM，避免首行标题（# ）被 BOM 破坏无法按标题解析
+        if text.hasPrefix("\u{FEFF}") {
+            text.removeFirst()
+        }
+        return text
     }
 }
 

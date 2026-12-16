@@ -24,8 +24,47 @@ public enum PullToNewTopic {
         min(1, max(0, overscroll / threshold))
     }
 
+    /// 松手时的触发决策
+    public enum ReleaseOutcome: Equatable, Sendable {
+        /// 未达到触发阈值
+        case cancelled
+        /// 已达阈值且无回弹减速，可立即触发
+        case triggerNow
+        /// 已达阈值且列表正在回弹减速，延后至回弹结束后触发，避免回弹中途改内容高度引发抖动
+        case deferUntilBounceEnds
+    }
+
+    /// 内容增高后自动跟底的执行决策
+    public enum FollowBottomDecision: Equatable, Sendable {
+        /// 用户正在按住或拖动，跳过本次跟底
+        case skip
+        /// 列表正在回弹/越界或等待新话题触发，延后至回弹落定后再跟底，避免抢写 contentOffset
+        case deferUntilBounceEnds
+        /// 列表处于静止态，立即跟底
+        case performNow
+    }
+
     /// 松手时是否触发
     public static func shouldTrigger(overscroll: Double) -> Bool {
         overscroll >= threshold
+    }
+
+    /// 结合松手越界距离与是否进入减速回弹，决定立即触发或回弹结束后触发
+    public static func releaseOutcome(overscroll: Double, willDecelerate: Bool) -> ReleaseOutcome {
+        guard shouldTrigger(overscroll: overscroll) else { return .cancelled }
+        return willDecelerate ? .deferUntilBounceEnds : .triggerNow
+    }
+
+    /// 结合当前滚动与回弹状态，决定内容增高后的跟底时机
+    public static func followBottomDecision(
+        isTracking: Bool,
+        isDragging: Bool,
+        isDecelerating: Bool,
+        bottomOverscroll: Double,
+        hasPendingTrigger: Bool
+    ) -> FollowBottomDecision {
+        if isTracking || isDragging { return .skip }
+        if isDecelerating || bottomOverscroll > 0 || hasPendingTrigger { return .deferUntilBounceEnds }
+        return .performNow
     }
 }
