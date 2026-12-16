@@ -143,6 +143,7 @@ extension EngineSnapshot: Codable {
         case readCursors
         case isRexInstalled
         case botModels
+        case agentModels
         case botUsages
         case homeDirectory
         case speechRecognitionAvailable
@@ -171,6 +172,7 @@ extension EngineSnapshot: Codable {
             readCursors: try c.decodeIfPresent([String: Date].self, forKey: .readCursors),
             isRexInstalled: try c.decodeIfPresent(Bool.self, forKey: .isRexInstalled),
             botModels: try c.decodeIfPresent([String: String].self, forKey: .botModels),
+            agentModels: try c.decodeIfPresent([String: [AgentModelOption]].self, forKey: .agentModels),
             botUsages: try c.decodeIfPresent([String: BotUsage].self, forKey: .botUsages),
             homeDirectory: try c.decodeIfPresent(String.self, forKey: .homeDirectory),
             speechRecognitionAvailable: try c.decodeIfPresent(Bool.self, forKey: .speechRecognitionAvailable)
@@ -198,6 +200,7 @@ extension EngineSnapshot: Codable {
         try c.encodeIfPresent(readCursors, forKey: .readCursors)
         try c.encodeIfPresent(isRexInstalled, forKey: .isRexInstalled)
         try c.encodeIfPresent(botModels, forKey: .botModels)
+        try c.encodeIfPresent(agentModels, forKey: .agentModels)
         try c.encodeIfPresent(botUsages, forKey: .botUsages)
         try c.encodeIfPresent(homeDirectory, forKey: .homeDirectory)
         try c.encodeIfPresent(speechRecognitionAvailable, forKey: .speechRecognitionAvailable)
@@ -236,6 +239,7 @@ extension EngineEvent: Codable {
         case rexInstalled
         case speechRecognitionAvailable
         case botModels
+        case agentModels
         case botUsages
         case notify
         case clearNotifications
@@ -266,6 +270,7 @@ extension EngineEvent: Codable {
         case isRexInstalled
         case speechRecognitionAvailable
         case botModels
+        case agentModels
         case botUsages
         case botId
         case conversationId
@@ -383,6 +388,10 @@ extension EngineEvent: Codable {
             try container.encode(EventName.botModels.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(models, forKey: .botModels)
+        case .agentModels(let catalog):
+            try container.encode(EventName.agentModels.rawValue, forKey: eventKey)
+            var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
+            try d.encode(catalog, forKey: .agentModels)
         case .botUsages(let usages):
             try container.encode(EventName.botUsages.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -462,6 +471,8 @@ extension EngineEvent: Codable {
             return .speechRecognitionAvailable(try d.decode(Bool.self, forKey: .speechRecognitionAvailable))
         case .botModels:
             return .botModels(try d.decode([String: String].self, forKey: .botModels))
+        case .agentModels:
+            return .agentModels(try d.decode([String: [AgentModelOption]].self, forKey: .agentModels))
         case .botUsages:
             return .botUsages(try d.decode([String: BotUsage].self, forKey: .botUsages))
         case .notify:

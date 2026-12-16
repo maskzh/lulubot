@@ -231,6 +231,8 @@ const (
 	EventSpeechRecognitionAvailable = "speechRecognitionAvailable"
 	// EventBotModels 各 Bot 当前模型名替换事件。
 	EventBotModels = "botModels"
+	// EventAgentModels 各外部 Agent 可选模型目录替换事件。
+	EventAgentModels = "agentModels"
 	// EventBotUsages 各 Bot 配额用量替换事件。
 	EventBotUsages = "botUsages"
 	// EventNotify 客户端通知提醒事件。

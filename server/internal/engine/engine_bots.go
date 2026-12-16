@@ -237,13 +237,50 @@ func (e *Engine) updateBot(bot protocol.Bot) {
 	})
 	_ = e.store.UpsertBot(bot)
 	_ = e.prepareWorkspace(bot)
+	var needsRestartIdleTerminal bool
 	e.doSync(func() {
 		if prev != nil && effectiveScheduleAgentID(*prev) != effectiveScheduleAgentID(bot) {
 			e.stopScheduleSessionsLocked(bot)
 		}
+		modelOrThinkingChanged := prev != nil && (normalizedOptionalString(prev.Model) != normalizedOptionalString(bot.Model) ||
+			normalizedOptionalString(prev.ThinkingLevel) != normalizedOptionalString(bot.ThinkingLevel))
+		if modelOrThinkingChanged {
+			if _, ok := e.botModels[bot.ID]; ok {
+				delete(e.botModels, bot.ID)
+				e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
+			}
+			hasPending := false
+			for _, tk := range e.tasks {
+				if tk.BotID == bot.ID && protocol.IsPendingTaskStatus(tk.Status) {
+					hasPending = true
+					break
+				}
+			}
+			if hasPending {
+				e.toastLocked("已保存配置，当前任务结束后新会话生效", bot.ID)
+			} else {
+				needsRestartIdleTerminal = true
+			}
+		}
 		e.reloadLocked(true)
 	})
+	if needsRestartIdleTerminal {
+		target := bot
+		e.spawn(func(ctx context.Context) {
+			if e.runtime != nil && e.runtime.IsAvailable() {
+				e.runtime.StopTerminal(ctx, target.HerdrSessionName)
+			}
+			e.refreshBotStates(ctx, target.HerdrSessionName)
+		})
+	}
 	e.syncCurrentIMChannels()
+}
+
+func normalizedOptionalString(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return strings.TrimSpace(*v)
 }
 
 func effectiveScheduleAgentID(bot protocol.Bot) string {

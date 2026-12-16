@@ -711,6 +711,25 @@ func (d BotModelsEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
+// AgentModelsEventData agentModels 事件载荷。
+type AgentModelsEventData struct {
+	AgentModels map[string][]AgentModelOption `json:"agentModels"`
+}
+
+// MarshalJSON 保证 agentModels 编码为 {} 且各数组非 null。
+func (d AgentModelsEventData) MarshalJSON() ([]byte, error) {
+	clean := make(map[string][]AgentModelOption, len(d.AgentModels))
+	for k, v := range d.AgentModels {
+		if v == nil {
+			clean[k] = []AgentModelOption{}
+		} else {
+			clean[k] = v
+		}
+	}
+	type alias AgentModelsEventData
+	return json.Marshal(alias(AgentModelsEventData{AgentModels: clean}))
+}
+
 // BotUsagesEventData botUsages 事件载荷。
 type BotUsagesEventData struct {
 	BotUsages map[string]BotUsage `json:"botUsages"`
@@ -751,7 +770,7 @@ func IsKnownEventName(name string) bool {
 		EventBotStatuses, EventSessionTitles, EventBotActivities, EventSubagents,
 		EventScheduleSessionStatuses, EventIMStatuses, EventFeatureSettings, EventSharedSkills,
 		EventReadCursors, EventRexInstalled, EventSpeechRecognitionAvailable, EventBotModels,
-		EventBotUsages, EventNotify, EventClearNotifications, EventToast:
+		EventAgentModels, EventBotUsages, EventNotify, EventClearNotifications, EventToast:
 		return true
 	default:
 		return false

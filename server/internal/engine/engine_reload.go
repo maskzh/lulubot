@@ -36,6 +36,7 @@ func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 		ReadCursors:                wireCursors,
 		IsRexInstalled:             e.isRexInstalled,
 		BotModels:                  copyMap(e.botModels),
+		AgentModels:                copyAgentModelsMap(e.agentModels),
 		BotUsages:                  copyMap(e.botUsages),
 		HomeDirectory:              e.homeDirectory,
 		SpeechRecognitionAvailable: e.speechRecognitionAvailable,
@@ -309,6 +310,61 @@ func defaultAgentInstalledLookup(executable string) bool {
 		return true
 	}
 	return adapter.FindExecutable(executable) != ""
+}
+
+func (e *Engine) refreshAgentModelsAsync() {
+	var agentsSnapshot []protocol.ExternalAgent
+	var homeDir string
+	e.doSync(func() {
+		agentsSnapshot = append([]protocol.ExternalAgent(nil), e.agents...)
+		homeDir = e.homeDirectory
+	})
+	if len(agentsSnapshot) == 0 {
+		return
+	}
+	e.spawn(func(ctx context.Context) {
+		result := make(map[string][]protocol.AgentModelOption, len(agentsSnapshot))
+		type probed struct {
+			id      string
+			options []protocol.AgentModelOption
+		}
+		ch := make(chan probed, len(agentsSnapshot))
+		for _, ag := range agentsSnapshot {
+			agent := ag
+			go func() {
+				ch <- probed{id: agent.ID, options: adapter.ProbeAgentModels(ctx, agent, homeDir)}
+			}()
+		}
+		for range agentsSnapshot {
+			select {
+			case <-ctx.Done():
+				return
+			case item := <-ch:
+				if len(item.options) > 0 {
+					result[item.id] = item.options
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		e.doAsync(func() {
+			if !reflect.DeepEqual(e.agentModels, result) {
+				e.agentModels = result
+				e.broadcastLocked(protocol.EventAgentModels, protocol.AgentModelsEventData{
+					AgentModels: copyAgentModelsMap(e.agentModels),
+				})
+			}
+		})
+	})
+}
+
+func copyAgentModelsMap(src map[string][]protocol.AgentModelOption) map[string][]protocol.AgentModelOption {
+	out := make(map[string][]protocol.AgentModelOption, len(src))
+	for k, v := range src {
+		out[k] = append([]protocol.AgentModelOption(nil), v...)
+	}
+	return out
 }
 
 func copyMap[K comparable, V any](src map[K]V) map[K]V {

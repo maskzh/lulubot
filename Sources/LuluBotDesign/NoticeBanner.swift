@@ -8,6 +8,8 @@ public struct NoticeBanner<Leading: View>: View {
 
     /// 正文最多显示的行数，超出以省略号截断
     private static var messageLineLimit: Int { 2 }
+    /// 有标题时正文前景不透明度（高于系统 .secondary，确保在玻璃表面上清晰易读）
+    private static var subtitleOpacity: Double { 0.80 }
 
     public init(title: String? = nil, message: String, @ViewBuilder leading: () -> Leading) {
         self.title = title
@@ -22,11 +24,12 @@ public struct NoticeBanner<Leading: View>: View {
                 if let title, !title.isEmpty {
                     Text(title)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                 }
                 Text(message)
                     .font(.subheadline)
-                    .foregroundStyle(title == nil ? .primary : .secondary)
+                    .foregroundStyle(title == nil ? Color.primary : Color.primary.opacity(Self.subtitleOpacity))
                     .lineLimit(Self.messageLineLimit)
             }
             .multilineTextAlignment(.leading)
@@ -34,7 +37,7 @@ public struct NoticeBanner<Leading: View>: View {
         }
         .padding(.horizontal, DS.Spacing.xl)
         .padding(.vertical, DS.Spacing.lg)
-        .glassEffect(.regular, in: .rect(cornerRadius: DS.Radius.panel))
+        .floatingNoticeGlass(in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

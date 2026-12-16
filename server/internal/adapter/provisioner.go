@@ -312,6 +312,7 @@ func LaunchCommand(bot protocol.Bot, agent protocol.ExternalAgent, helpers Helpe
 		return nil
 	}
 	argv = append(argv, trustArguments(agent.Integration, bot.WorkspacePath, opts.SharedWorkspacePath)...)
+	argv = append(argv, ModelAndThinkingArguments(agent.Integration, derefTrimmed(bot.Model), derefTrimmed(bot.ThinkingLevel))...)
 	if agent.Integration == protocol.IntegrationCodex {
 		homeDir := opts.HomeDir
 		if homeDir == "" {

@@ -67,12 +67,44 @@ struct ConversationDetailView: View {
                         }
                     }
                 }
-                if let model = mirror.botModels[bot.id] {
-                    LabeledContent(L("模型", "Model")) {
-                        Text(model)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                LabeledContent(L("模型", "Model")) {
+                    let catalog = mirror.agentModels[bot.agentId] ?? []
+                    let options = BotModelPickerOptions.modelOptions(
+                        selectedModel: bot.model,
+                        catalog: catalog,
+                        reportedModel: mirror.botModels[bot.id]
+                    )
+                    let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+                    OptionPicker(
+                        options: options,
+                        selectedId: selected,
+                        fallbackTitle: selected,
+                        isEnabled: options.count > 1
+                    ) { nextId in
+                        let normalized: String? = nextId.isEmpty ? nil : nextId
+                        guard normalized != bot.model else { return }
+                        var updated = bot
+                        updated.model = normalized
+                        session.perform(.updateBot(updated))
+                    }
+                }
+                LabeledContent(L("思考等级", "Thinking")) {
+                    let integration = mirror.agent(for: bot)?.integration ?? .codex
+                    let options = BotModelPickerOptions.thinkingOptions(
+                        integration: integration,
+                        selectedLevel: bot.thinkingLevel
+                    )
+                    let selected = bot.thinkingLevel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+                    OptionPicker(
+                        options: options,
+                        selectedId: selected,
+                        fallbackTitle: selected
+                    ) { nextId in
+                        let normalized: String? = nextId.isEmpty ? nil : nextId
+                        guard normalized != bot.thinkingLevel else { return }
+                        var updated = bot
+                        updated.thinkingLevel = normalized
+                        session.perform(.updateBot(updated))
                     }
                 }
                 if let usage = mirror.botUsages[bot.id] {

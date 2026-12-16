@@ -300,6 +300,44 @@ public enum DS {
             Color(red: avatarNeutralLight.red, green: avatarNeutralLight.green, blue: avatarNeutralLight.blue, opacity: avatarNeutralLight.alpha)
             #endif
         }()
+        /// 漂浮轻提示与通知玻璃内衬雾化色（浅色模式）：压低下方滚动正文穿透，提升文字对比度
+        private static let floatingGlassScrimLight = InlineTokenRGBA(1, 1, 1, 0.58)
+        /// 漂浮轻提示与通知玻璃内衬雾化色（深色模式）：压低下方浅色正文穿透，保留玻璃通透感
+        private static let floatingGlassScrimDark = InlineTokenRGBA(0.10, 0.10, 0.12, 0.64)
+        /// 漂浮轻提示与通知的玻璃着色（浅色模式）
+        private static let floatingGlassTintLight = InlineTokenRGBA(1, 1, 1, 0.45)
+        /// 漂浮轻提示与通知的玻璃着色（深色模式）
+        private static let floatingGlassTintDark = InlineTokenRGBA(0.14, 0.14, 0.16, 0.52)
+        /// 漂浮轻提示与通知的玻璃描边（浅色模式）
+        private static let floatingGlassRimLight = InlineTokenRGBA(0, 0, 0, 0.08)
+        /// 漂浮轻提示与通知的玻璃描边（深色模式）
+        private static let floatingGlassRimDark = InlineTokenRGBA(1, 1, 1, 0.14)
+        /// 漂浮轻提示与通知的投影色（浅色模式）
+        private static let floatingGlassShadowLight = InlineTokenRGBA(0, 0, 0, 0.10)
+        /// 漂浮轻提示与通知的投影色（深色模式）
+        private static let floatingGlassShadowDark = InlineTokenRGBA(0, 0, 0, 0.36)
+        /// 漂浮轻提示与通知的投影模糊半径
+        public static let floatingGlassShadowRadius: CGFloat = pt(10)
+        /// 漂浮轻提示与通知的投影垂直偏移
+        public static let floatingGlassShadowY: CGFloat = pt(4)
+        /// 漂浮轻提示与通知玻璃内衬雾化色（自适应明暗外观）
+        public static let floatingGlassScrim: Color = dynamicColor(light: floatingGlassScrimLight, dark: floatingGlassScrimDark)
+        /// 漂浮轻提示与通知玻璃着色（自适应明暗外观）
+        public static let floatingGlassTint: Color = dynamicColor(light: floatingGlassTintLight, dark: floatingGlassTintDark)
+        /// 漂浮轻提示与通知玻璃描边色（自适应明暗外观）
+        public static let floatingGlassRim: Color = dynamicColor(light: floatingGlassRimLight, dark: floatingGlassRimDark)
+        /// 漂浮轻提示与通知玻璃投影色（自适应明暗外观）
+        public static let floatingGlassShadow: Color = dynamicColor(light: floatingGlassShadowLight, dark: floatingGlassShadowDark)
+
+        private static func dynamicColor(light: InlineTokenRGBA, dark: InlineTokenRGBA) -> Color {
+            #if canImport(UIKit)
+            Color(uiColor: SemanticColor.makeDynamicUIColor(light: light, dark: dark))
+            #elseif canImport(AppKit)
+            Color(nsColor: SemanticColor.makeDynamicNSColor(light: light, dark: dark))
+            #else
+            Color(red: light.red, green: light.green, blue: light.blue, opacity: light.alpha)
+            #endif
+        }
     }
 
     /// 标准动效曲线（搭配 `resolve(_:reduceMotion:)` 完整尊重系统「减弱动态效果」）

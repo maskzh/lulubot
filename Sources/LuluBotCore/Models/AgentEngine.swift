@@ -46,6 +46,64 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
             return L("中断当前步骤后发送", "Interrupt the current step, then send")
         }
     }
+
+    /// 该 Agent 支持的思考/推理等级列表（与各自 CLI 参数允许值严格对齐）
+    public var supportedThinkingLevels: [AgentThinkingLevel] {
+        switch self {
+        case .claudeCode:
+            return [.low, .medium, .high, .xhigh, .max]
+        case .codex:
+            return [.none, .minimal, .low, .medium, .high, .xhigh, .max]
+        case .agy:
+            return [.none, .low, .medium, .high, .xhigh, .max]
+        case .pi:
+            return [.off, .minimal, .low, .medium, .high, .xhigh, .max]
+        }
+    }
+}
+
+/// 外部 Agent 可选模型条目（由服务端动态探测并同步到 Mac / iOS 客户端）
+public struct AgentModelOption: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var label: String?
+
+    public init(id: String, label: String? = nil) {
+        self.id = id
+        self.label = label
+    }
+
+    /// 展示名：优先使用服务端解析出的可读名，缺省回退模型 ID
+    public var displayTitle: String {
+        let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? id : trimmed
+    }
+}
+
+/// 外部 Agent 思考/推理等级枚举（值直接对应 CLI 参数）
+public enum AgentThinkingLevel: String, Codable, Equatable, Hashable, Sendable, CaseIterable, Identifiable {
+    case off
+    case none
+    case minimal
+    case low
+    case medium
+    case high
+    case xhigh
+    case max
+
+    public var id: String { rawValue }
+
+    /// 本地化展示文案
+    public var displayTitle: String {
+        switch self {
+        case .off, .none: return L("关闭", "Off")
+        case .minimal: return L("极低", "Minimal")
+        case .low: return L("低", "Low")
+        case .medium: return L("中", "Medium")
+        case .high: return L("高", "High")
+        case .xhigh: return L("极高", "XHigh")
+        case .max: return L("最高", "Max")
+        }
+    }
 }
 
 /// 外部 Agent：在 herdr-core 终端里常驻的任意 CLI；状态完全来自 herdr（程序自身上报的 OSC 7501）

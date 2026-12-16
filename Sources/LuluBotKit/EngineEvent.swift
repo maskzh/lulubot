@@ -51,6 +51,8 @@ public struct EngineSnapshot: Sendable {
     public var isRexInstalled: Bool?
     /// 各 Bot 主会话最近一次通过 Hook 上报的模型名（旧版 server 没有）
     public var botModels: [String: String]?
+    /// 各外部 Agent 探测到的可选模型列表（旧版 server 没有）
+    public var agentModels: [String: [AgentModelOption]]?
     /// 各 Bot 当前上下文与配额用量（旧版 server 没有）
     public var botUsages: [String: BotUsage]?
     /// server 所在机器的主目录：远程客户端据此展开回复里 ~ 开头的路径（旧版 server 没有）
@@ -68,6 +70,7 @@ public struct EngineSnapshot: Sendable {
         readCursors: [String: Date]? = nil,
         isRexInstalled: Bool? = nil,
         botModels: [String: String]? = nil,
+        agentModels: [String: [AgentModelOption]]? = nil,
         botUsages: [String: BotUsage]? = nil,
         homeDirectory: String? = nil,
         speechRecognitionAvailable: Bool? = nil
@@ -91,6 +94,7 @@ public struct EngineSnapshot: Sendable {
         self.readCursors = readCursors
         self.isRexInstalled = isRexInstalled
         self.botModels = botModels
+        self.agentModels = agentModels
         self.homeDirectory = homeDirectory
         self.botUsages = botUsages
         self.speechRecognitionAvailable = speechRecognitionAvailable
@@ -133,6 +137,8 @@ public enum EngineEvent: Sendable {
     case speechRecognitionAvailable(Bool)
     /// 各 Bot 主会话最近一次通过 Hook 上报的模型名
     case botModels([String: String])
+    /// 各外部 Agent 可选模型目录（由服务端异步探测）
+    case agentModels([String: [AgentModelOption]])
     /// 各 Bot 当前上下文与配额用量
     case botUsages([String: BotUsage])
     case notify(BotNotificationKind, botId: String, conversationId: String?)

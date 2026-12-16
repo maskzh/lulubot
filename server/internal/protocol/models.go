@@ -112,6 +112,16 @@ type Bot struct {
 	IMChannels         []IMChannelConfig `json:"imChannels"`
 	DisabledToolGroups []string          `json:"disabledToolGroups"`
 	ScheduleAgentID    *string           `json:"scheduleAgentId,omitempty"`
+	// Model 该 Bot 指定的模型 ID（nil 或空时跟随 Agent 默认模型）。
+	Model *string `json:"model,omitempty"`
+	// ThinkingLevel 该 Bot 指定的思考/推理等级（nil 或空时跟随 Agent 默认等级）。
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+}
+
+// AgentModelOption 外部 Agent 可选模型条目（供客户端详情页模型选择器展示）。
+type AgentModelOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label,omitempty"`
 }
 
 // MarshalJSON 保证 Bot 的所有非可选数组编码为 [] 而非 null。

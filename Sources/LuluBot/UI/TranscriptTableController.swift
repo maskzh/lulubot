@@ -59,8 +59,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     private var heights: [ListItem: CGFloat] = [:]
     private var measuredWidth: CGFloat = 0
     private var expandedRowIds: Set<String> = []
-    /// 下一次刷新由用户展开 / 收起触发，行高变化带动画（流式增长等其他刷新不带）
-    private var animatesNextUpdate = false
+    /// 本次刷新由用户点击展开 / 收起触发的行 ID（保持该行顶部锚定在原地，禁用竞态动画）
+    private var pendingToggledRowId: String?
+    /// 最近一次用户切换展开/收起的行（防止后续微调上报把视口强拉回底部）
+    private var lastToggledItem: ListItem?
     private var tailSignature: [AnyHashable] = []
     private var lastUserKey: String?
     private var lastPendingCount: Int
@@ -288,18 +290,25 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         for item in changedItems { heights[item] = nil }
         snapshots = nextSnapshots
 
-        // 用户主动展开 / 收起：被点的行留在原地、内容向下展开，不因贴底而把它推出视口
-        let isUserToggle = animatesNextUpdate
-        let anchor = wasPinned && !isUserToggle ? nil : visibleAnchor()
+        // 用户主动展开 / 收起：锚定被点击行，内容向下展开/收起且同步重算行高，避免动画与锚点复位打架产生抖动
+        let toggledRowId = pendingToggledRowId
+        pendingToggledRowId = nil
+        let isUserToggle = toggledRowId != nil
+        let anchor: VisibleAnchor? = if let toggledRowId {
+            anchor(for: .row(toggledRowId)) ?? visibleAnchor()
+        } else if wasPinned {
+            nil
+        } else {
+            visibleAnchor()
+        }
         if nextItems == items {
             let indexes = IndexSet(items.indices.filter { changedItems.contains(items[$0]) })
-            if !indexes.isEmpty { reconfigure(indexes, animated: animatesNextUpdate) }
+            if !indexes.isEmpty { reconfigure(indexes, animated: false) }
         } else {
             items = nextItems
             tableView.reloadData()
         }
         if let anchor { restore(anchor) }
-        animatesNextUpdate = false
 
         if isInitialLoad {
             lastUserKey = model.latestUserKey
@@ -319,6 +328,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
 
         guard isActive, scrollDriver.hasAppeared else { return }
         if userMessageAdded || pendingIncreased {
+            lastToggledItem = nil
             scrollDriver.scrollToBottom()
         } else if replyArrived, let replyId = newArrivedReplyId {
             let rowIds = rows.filter { $0.scrollReplyId == replyId }.map(\.id)
@@ -347,10 +357,25 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         return VisibleAnchor(item: items[row], offsetFromRowTop: top - tableView.rect(ofRow: row).minY)
     }
 
+    private func anchor(for item: ListItem) -> VisibleAnchor? {
+        guard let scrollView, let row = items.firstIndex(of: item) else { return nil }
+        let clip = scrollView.contentView
+        let top = clip.bounds.origin.y + clip.contentInsets.top
+        return VisibleAnchor(item: item, offsetFromRowTop: top - tableView.rect(ofRow: row).minY)
+    }
+
     private func restore(_ anchor: VisibleAnchor) {
         guard let scrollView, let row = items.firstIndex(of: anchor.item) else { return }
         let clip = scrollView.contentView
-        let targetY = tableView.rect(ofRow: row).minY + anchor.offsetFromRowTop - clip.contentInsets.top
+        let rawY = tableView.rect(ofRow: row).minY + anchor.offsetFromRowTop - clip.contentInsets.top
+        let metrics = ScrollViewportMetrics(
+            documentHeight: tableView.bounds.height,
+            clipHeight: clip.bounds.height,
+            insetTop: clip.contentInsets.top,
+            insetBottom: clip.contentInsets.bottom,
+            isFlipped: clip.isFlipped
+        )
+        let targetY = TranscriptScrollGeometry.clampOriginY(rawY, for: metrics) ?? rawY
         guard abs(clip.bounds.origin.y - targetY) > 0.5 else { return }
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: targetY))
         scrollView.reflectScrolledClipView(clip)
@@ -459,13 +484,20 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let height = topPadding(for: item) + ceil(contentHeight)
         guard abs((heights[item] ?? 0) - height) > 0.5 else { return }
         let wasPinned = scrollDriver.isPinnedToBottom
-        // 翻看历史时保持视口内容不动（上方的行变高不能把正在看的内容顶走）
-        let anchor = wasPinned ? nil : visibleAnchor()
+        let isToggledRow = (lastToggledItem == item)
+        // 翻看历史或刚切换展开/收起时保持锚点不动，避免把正在阅读的内容顶走或强拉回底部
+        let anchor: VisibleAnchor? = if isToggledRow {
+            anchor(for: item) ?? visibleAnchor()
+        } else if wasPinned {
+            nil
+        } else {
+            visibleAnchor()
+        }
         heights[item] = height
         // 图片加载、流式增长等被动变化
         noteHeights(IndexSet(integer: index))
         if let anchor { restore(anchor) }
-        if wasPinned, isActive { scrollDriver.followBottomAfterContentGrowth(animated: false) }
+        if wasPinned, !isToggledRow, isActive { scrollDriver.followBottomAfterContentGrowth(animated: false) }
     }
 
     // MARK: - 行内容
@@ -530,6 +562,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             language: snap.language,
             chatFontSize: snap.chatFontSize,
             isRowExpanded: snap.isRowExpanded,
+            availableRowWidth: contentWidth > 0 ? contentWidth : nil,
             hoverTracker: hoverTracker,
             highlightTracker: highlightTracker,
             onToggleRowExpanded: { [weak self] in self?.toggleRowExpanded($0) },
@@ -551,7 +584,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
 
     private func toggleRowExpanded(_ rowId: String) {
         if expandedRowIds.remove(rowId) == nil { expandedRowIds.insert(rowId) }
-        animatesNextUpdate = true
+        pendingToggledRowId = rowId
+        lastToggledItem = .row(rowId)
         apply(isInitialLoad: false)
     }
 
