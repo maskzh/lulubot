@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -214,62 +215,70 @@ func TestStdioBridgeSocket(t *testing.T) {
 	serverDone := make(chan struct{})
 	go func() {
 		defer close(serverDone)
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		r := bufio.NewReader(conn)
+		var wg sync.WaitGroup
 		for {
-			line, err := readLineUnbounded(r)
+			conn, err := ln.Accept()
 			if err != nil {
-				return
+				break
 			}
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) == 0 {
-				continue
-			}
-			var cf protocol.ClientFrame
-			if err := json.Unmarshal(trimmed, &cf); err != nil {
-				return
-			}
-			var reply protocol.EngineReply
-			switch cf.Method {
-			case protocol.MethodHello:
-				reply = protocol.HelloReply(protocol.Version, "test-server")
-			case protocol.MethodMCPSession:
-				var p MCPSessionParams
-				_ = cf.DecodeParams(&p)
-				if p.BotID != nil {
-					gotBotID = *p.BotID
+			wg.Add(1)
+			go func(c net.Conn) {
+				defer wg.Done()
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := readLineUnbounded(r)
+					if err != nil {
+						return
+					}
+					trimmed := bytes.TrimSpace(line)
+					if len(trimmed) == 0 {
+						continue
+					}
+					var cf protocol.ClientFrame
+					if err := json.Unmarshal(trimmed, &cf); err != nil {
+						return
+					}
+					var reply protocol.EngineReply
+					switch cf.Method {
+					case protocol.MethodHello:
+						reply = protocol.HelloReply(protocol.Version, "test-server")
+					case protocol.MethodMCPSession:
+						var p MCPSessionParams
+						_ = cf.DecodeParams(&p)
+						if p.BotID != nil {
+							gotBotID = *p.BotID
+						}
+						if p.SessionKey != nil {
+							gotSessionKey = *p.SessionKey
+						}
+						gotCWDs = p.CWDs
+						reply = protocol.MCPSessionReply(&protocol.MCPSession{
+							Caller:       bot,
+							Instructions: tb.Instructions(),
+							Tools:        tb.ListingJSON(),
+						})
+					case protocol.MethodMCPCall:
+						var p MCPCallParams
+						_ = cf.DecodeParams(&p)
+						gotCallTool = p.Tool
+						gotCallArgs = p.Arguments
+						out, callErr := tb.Call(context.Background(), p.Tool, p.Arguments)
+						if callErr != nil {
+							reply = protocol.ErrorReply(protocol.ErrCodeFailed, callErr.Error())
+						} else {
+							reply = protocol.TextReply(out)
+						}
+					default:
+						reply = protocol.ErrorReply(protocol.ErrCodeUnknownMethod, "unknown")
+					}
+					sf := protocol.NewReplyFrame(cf.ID, reply)
+					data, _ := json.Marshal(sf)
+					_, _ = c.Write(append(data, '\n'))
 				}
-				if p.SessionKey != nil {
-					gotSessionKey = *p.SessionKey
-				}
-				gotCWDs = p.CWDs
-				reply = protocol.MCPSessionReply(&protocol.MCPSession{
-					Caller:       bot,
-					Instructions: tb.Instructions(),
-					Tools:        tb.ListingJSON(),
-				})
-			case protocol.MethodMCPCall:
-				var p MCPCallParams
-				_ = cf.DecodeParams(&p)
-				gotCallTool = p.Tool
-				gotCallArgs = p.Arguments
-				out, callErr := tb.Call(context.Background(), p.Tool, p.Arguments)
-				if callErr != nil {
-					reply = protocol.ErrorReply(protocol.ErrCodeFailed, callErr.Error())
-				} else {
-					reply = protocol.TextReply(out)
-				}
-			default:
-				reply = protocol.ErrorReply(protocol.ErrCodeUnknownMethod, "unknown")
-			}
-			sf := protocol.NewReplyFrame(cf.ID, reply)
-			data, _ := json.Marshal(sf)
-			_, _ = conn.Write(append(data, '\n'))
+			}(conn)
 		}
+		wg.Wait()
 	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -344,6 +353,7 @@ func TestStdioBridgeSocket(t *testing.T) {
 		t.Fatalf("StdioBridge.Run 失败：%v (stderr=%s)", err, stderr.String())
 	}
 	_ = sockClient.Close()
+	_ = ln.Close()
 	<-serverDone
 
 	if gotBotID != bot.ID || gotSessionKey != "bot-lulu" || len(gotCWDs) != 1 || gotCWDs[0] != "/tmp/workspace/bot-1" {
@@ -448,4 +458,108 @@ func (r *recordingServerClient) MCPSession(_ context.Context, botID string, cwds
 
 func (r *recordingServerClient) MCPCall(_ context.Context, _, _, _, _ string) (string, error) {
 	return "", nil
+}
+
+func TestSocketClientConcurrentCallAndCancel(t *testing.T) {
+	sockDir, err := os.MkdirTemp("/tmp", "lb-mcp-conc-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "server.sock")
+
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	blockStarted := make(chan struct{})
+	releaseBlock := make(chan struct{})
+	defer close(releaseBlock)
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := readLineUnbounded(r)
+					if err != nil {
+						return
+					}
+					trimmed := bytes.TrimSpace(line)
+					if len(trimmed) == 0 {
+						continue
+					}
+					var cf protocol.ClientFrame
+					if err := json.Unmarshal(trimmed, &cf); err != nil {
+						return
+					}
+					var reply protocol.EngineReply
+					switch cf.Method {
+					case protocol.MethodHello:
+						reply = protocol.HelloReply(protocol.Version, "test-server")
+					case protocol.MethodMCPCall:
+						var p MCPCallParams
+						_ = cf.DecodeParams(&p)
+						if p.Tool == "slow_wait" {
+							select {
+							case <-blockStarted:
+							default:
+								close(blockStarted)
+							}
+							<-releaseBlock
+							reply = protocol.TextReply("done-slow")
+						} else {
+							reply = protocol.TextReply("fast-ok")
+						}
+					default:
+						reply = protocol.ErrorReply(protocol.ErrCodeUnknownMethod, "unknown")
+					}
+					sf := protocol.NewReplyFrame(cf.ID, reply)
+					data, _ := json.Marshal(sf)
+					_, _ = c.Write(append(data, '\n'))
+				}
+			}(conn)
+		}
+	}()
+
+	sockClient, err := DialSocketClient(context.Background(), sockPath, 2*time.Second)
+	if err != nil {
+		t.Fatalf("连接失败: %v", err)
+	}
+	defer sockClient.Close()
+
+	// 1. 启动一个无 deadline 的长阻塞调用 slow_wait
+	slowCtx, slowCancel := context.WithCancel(context.Background())
+	slowErrCh := make(chan error, 1)
+	go func() {
+		_, err := sockClient.MCPCall(slowCtx, "b1", "", "slow_wait", "{}")
+		slowErrCh <- err
+	}()
+	<-blockStarted
+
+	// 2. 阻塞期间并发调用 fast_read 必须立刻返回，不得被 slow_wait 堵死
+	fastCtx, fastCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer fastCancel()
+	out, err := sockClient.MCPCall(fastCtx, "b1", "", "fast_read", "{}")
+	if err != nil || out != "fast-ok" {
+		t.Fatalf("并发 fast_read 不应被长阻塞调用堵死: out=%q err=%v", out, err)
+	}
+
+	// 3. 取消无 deadline 的 slowCtx 后，slow_wait 必须立即解除阻塞返回错误
+	slowCancel()
+	select {
+	case err := <-slowErrCh:
+		if err == nil {
+			t.Fatalf("取消后的 slow_wait 应返回错误")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("取消无 deadline 的 ctx 后 slow_wait 仍卡死未退出")
+	}
 }

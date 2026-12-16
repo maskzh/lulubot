@@ -95,7 +95,8 @@ func (c *cronExpression) NextFireTime(after time.Time, loc *time.Location) (time
 	return next.In(loc), true
 }
 
-// normalizeSundayAlias 将星期字段中的 7 归一化为 0（如 "7" -> "0"，"5-7" -> "5-6,0"，"1-7/2" 按步长展开）。
+// normalizeSundayAlias 将星期字段中的 7 及数字起点步长归一化为 robfig/cron 兼容形式：
+// "7" -> "0"，"5-7" -> "5-6,0"，"1/2" 按旧版规则展开 1..7 步进为 "1,3,5,0"，"7/1" -> "0"。
 func normalizeSundayAlias(raw string) (string, error) {
 	parts := strings.Split(raw, ",")
 	out := make([]string, 0, len(parts))
@@ -103,16 +104,13 @@ func normalizeSundayAlias(raw string) (string, error) {
 		if part == "" {
 			return "", fmt.Errorf("星期字段包含空列表项")
 		}
-		if !strings.Contains(part, "7") {
-			out = append(out, part)
-			continue
-		}
 		stepParts := strings.Split(part, "/")
 		if len(stepParts) > 2 {
 			return "", fmt.Errorf("星期字段步长格式错误")
 		}
+		hasStep := len(stepParts) == 2
 		step := 1
-		if len(stepParts) == 2 {
+		if hasStep {
 			v, err := strconv.Atoi(stepParts[1])
 			if err != nil || v <= 0 {
 				return "", fmt.Errorf("星期字段步长必须为正整数")
@@ -121,12 +119,13 @@ func normalizeSundayAlias(raw string) (string, error) {
 		}
 		base := stepParts[0]
 		switch {
-		case base == "7":
-			if len(stepParts) == 2 {
-				return "", fmt.Errorf("星期字段数值 7 不能作为步长起点")
-			}
-			out = append(out, "0")
+		case base == "*":
+			out = append(out, part)
 		case strings.Contains(base, "-"):
+			if !strings.Contains(base, "7") {
+				out = append(out, part)
+				continue
+			}
 			bounds := strings.Split(base, "-")
 			if len(bounds) != 2 {
 				return "", fmt.Errorf("星期字段范围格式错误")
@@ -136,19 +135,37 @@ func normalizeSundayAlias(raw string) (string, error) {
 			if err1 != nil || err2 != nil || start < 0 || end > cronSundayAliasValue || start > end {
 				return "", fmt.Errorf("星期字段范围超出 0-7")
 			}
-			for cur := start; cur <= end; cur += step {
-				if cur == cronSundayAliasValue {
-					out = append(out, "0")
-				} else {
-					out = append(out, strconv.Itoa(cur))
-				}
+			out = append(out, expandWeekdayStep(start, end, step)...)
+		case hasStep:
+			start, err := strconv.Atoi(base)
+			if err != nil || start < 0 || start > cronSundayAliasValue {
+				return "", fmt.Errorf("星期字段步长起点超出 0-7")
 			}
+			out = append(out, expandWeekdayStep(start, cronSundayAliasValue, step)...)
+		case base == "7":
+			out = append(out, "0")
 		default:
-			// 类似 "17" 或 "*/7"（step==7），原样交给 robfig/cron 校验（后者合法、前者报错）
 			out = append(out, part)
 		}
 	}
 	return strings.Join(out, ","), nil
+}
+
+func expandWeekdayStep(start, end, step int) []string {
+	seen := make(map[int]struct{})
+	values := make([]string, 0, (end-start)/step+1)
+	for cur := start; cur <= end; cur += step {
+		mapped := cur
+		if mapped == cronSundayAliasValue {
+			mapped = 0
+		}
+		if _, dup := seen[mapped]; dup {
+			continue
+		}
+		seen[mapped] = struct{}{}
+		values = append(values, strconv.Itoa(mapped))
+	}
+	return values
 }
 
 func hasASCIIAlpha(s string) bool {

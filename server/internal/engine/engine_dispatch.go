@@ -17,10 +17,7 @@ import (
 
 // mutateTask 在任务写锁与文件锁下原子读取、修改并保存指定任务，返回更新后的任务快照。
 func (e *Engine) mutateTask(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool) {
-	e.taskStoreMu.Lock()
-	defer e.taskStoreMu.Unlock()
-
-	updated, ok, err := e.store.UpdateTask(taskID, func(tk *protocol.DispatchTask) bool {
+	updated, ok, err := e.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
 		mutate(tk)
 		return true
 	})
@@ -28,6 +25,13 @@ func (e *Engine) mutateTask(taskID string, mutate func(tk *protocol.DispatchTask
 		return protocol.DispatchTask{}, false
 	}
 	return updated, true
+}
+
+// mutateTaskCond 在任务写锁与文件锁下条件修改并持久化任务；mutate 返回 false 时放弃写入，落盘失败显式返回错误。
+func (e *Engine) mutateTaskCond(taskID string, mutate func(tk *protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error) {
+	e.taskStoreMu.Lock()
+	defer e.taskStoreMu.Unlock()
+	return e.store.UpdateTask(taskID, mutate)
 }
 
 // --- 单聊任务投递 ---
@@ -109,18 +113,20 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			CreatedAt:     protocol.NewTimestamp(now),
 			SendNow:       sendNow,
 		}
-		merged := false
-		updated, ok := e.mutateTask(runningTask.ID, func(tk *protocol.DispatchTask) {
+		updated, merged, _ := e.mutateTaskCond(runningTask.ID, func(tk *protocol.DispatchTask) bool {
 			canMerge := tk.Status == protocol.TaskStatusRunning &&
 				(tk.Reply == nil || (tk.GroupID == nil && tk.FromBotID == nil && len(tk.FollowUps) > 0))
 			if !canMerge {
-				return
+				return false
 			}
 			tk.FollowUps = append(append([]protocol.TaskFollowUp(nil), tk.FollowUps...), fu)
-			merged = true
+			// 清除上一轮结算基线，防止旧空闲复查定时器在补充消息送达前误判结束
+			tk.AwaitTurnAfter = nil
+			return true
 		})
-		if ok && merged {
+		if merged {
 			e.doSync(func() {
+				e.turnState.cancelSettle(runningTask.ID)
 				e.reloadTasksLocked(true)
 				e.deliverFollowUpLocked(fu, updated, targetBot)
 			})
@@ -166,14 +172,19 @@ func (e *Engine) retryTask(task protocol.DispatchTask) {
 		if !ok {
 			return
 		}
-		latest := task
+		var latest *protocol.DispatchTask
 		for _, tk := range e.tasks {
 			if tk.ID == task.ID {
-				latest = tk
+				cp := tk
+				latest = &cp
 				break
 			}
 		}
-		e.deliverTaskLocked(latest, bot)
+		// 仅允许重试真实存在且已失败/已取消的任务，防止双击重试或误重跑已完成任务
+		if latest == nil || protocol.IsPendingTaskStatus(latest.Status) || latest.Status == protocol.TaskStatusCompleted {
+			return
+		}
+		e.deliverTaskLocked(*latest, bot)
 	})
 }
 
@@ -226,13 +237,21 @@ func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot)
 		delete(e.activeMainScheduleIDs, bot.ID)
 		delete(e.turnState.finishedWorkingTurns, bot.ID)
 	}
-	_, _ = e.mutateTask(task.ID, func(tk *protocol.DispatchTask) {
+	e.turnState.cancelSettle(task.ID)
+	_, updated, err := e.mutateTaskCond(task.ID, func(tk *protocol.DispatchTask) bool {
+		if tk.Status == protocol.TaskStatusRunning {
+			return false
+		}
 		tk.Status = protocol.TaskStatusRunning
 		tk.ErrorMessage = nil
 		tk.CompletedAt = nil
 		tk.AwaitTurnAfter = nil
 		tk.ReplyReminded = false
+		return true
 	})
+	if err != nil || !updated {
+		return
+	}
 	e.markWorkingLocked(bot)
 	sess := e.sessionForTask(bot, task.GroupID)
 	e.sendInBackground(task.ID, sess.HerdrSessionName, func(ctx context.Context) error {
@@ -241,6 +260,7 @@ func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot)
 }
 
 func (e *Engine) deliverFollowUpLocked(fu protocol.TaskFollowUp, task protocol.DispatchTask, bot protocol.Bot) {
+	e.turnState.cancelSettle(task.ID)
 	if task.GroupID == nil {
 		delete(e.turnState.finishedWorkingTurns, bot.ID)
 	}

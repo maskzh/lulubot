@@ -72,6 +72,12 @@ func (f *fakeTSNetNode) Up(ctx context.Context) error {
 }
 
 func (f *fakeTSNetNode) ListenTLS(_, _ string) (net.Listener, error) {
+	f.mu.Lock()
+	preset := f.ln
+	f.mu.Unlock()
+	if preset != nil {
+		return preset, nil
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -434,4 +440,61 @@ func waitCond(t *testing.T, timeout time.Duration, desc string, fn func() bool) 
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("等待超时：%s", desc)
+}
+
+type failingAcceptListener struct {
+	err error
+}
+
+func (l *failingAcceptListener) Accept() (net.Conn, error) { return nil, l.err }
+func (l *failingAcceptListener) Close() error              { return nil }
+func (l *failingAcceptListener) Addr() net.Addr            { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443} }
+
+func TestTSNetServeFailureReleasesAndAllowsRestart(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		calls int
+		nodes []*fakeTSNetNode
+	)
+	ctrl := NewTSNetController(TSNetOptions{
+		StateDir:       t.TempDir(),
+		StatusInterval: 20 * time.Millisecond,
+		NewNode: func(cfg NodeConfig) (Node, error) {
+			mu.Lock()
+			calls++
+			idx := calls
+			mu.Unlock()
+			n := newFakeTSNetNode(cfg, "", cfg.Hostname+".tailnet.ts.net", "peer-1")
+			if idx == 1 {
+				n.ln = &failingAcceptListener{err: errors.New("accept boom")}
+			}
+			close(n.upGate)
+			mu.Lock()
+			nodes = append(nodes, n)
+			mu.Unlock()
+			return n, nil
+		},
+	})
+	defer func() { _ = ctrl.Stop() }()
+
+	if err := ctrl.Start("serve-fail-lulubot"); err != nil {
+		t.Fatalf("首次 Start 失败: %v", err)
+	}
+	waitCond(t, 2*time.Second, "Serve 异常后应转 failed 并释放旧节点", func() bool {
+		mu.Lock()
+		n := nodes[0]
+		mu.Unlock()
+		n.mu.Lock()
+		closed := n.closed
+		n.mu.Unlock()
+		return ctrl.Status().State == protocol.TailnetStateFailed && closed
+	})
+
+	// 释放后应可按同名重新 Start 并进入 running
+	if err := ctrl.Start("serve-fail-lulubot"); err != nil {
+		t.Fatalf("失败后同名重连 Start 失败: %v", err)
+	}
+	waitCond(t, 2*time.Second, "同名重启后应恢复 running", func() bool {
+		return ctrl.Status().State == protocol.TailnetStateRunning
+	})
 }

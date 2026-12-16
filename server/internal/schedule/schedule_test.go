@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -921,6 +922,68 @@ func TestDeactivateClearsSessionStatusWhenBotMissingAndUpdateDeactivatesSync(t *
 	scheduler.deactivate(sched, true)
 	if clearedID != sched.ID {
 		t.Fatalf("Bot 已删除时 Deactivate 应回调 ClearSessionStatus，实际=%q", clearedID)
+	}
+}
+
+func TestCronNumericWeekdayStepAndConcurrentDelete(t *testing.T) {
+	// 1. 旧版数字起点星期步进 1/2 应包含周日（1,3,5,7 -> 1,3,5,0），7/1 应支持周日
+	expr, err := parseCron("0 9 * * 1/2")
+	if err != nil {
+		t.Fatalf("解析 1/2 失败: %v", err)
+	}
+	fri := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) // Friday
+	next, ok := expr.NextFireTime(fri, time.UTC)
+	if !ok || next.Weekday() != time.Sunday || next.Day() != 20 || next.Hour() != 9 {
+		t.Fatalf("周五 09:00 之后 1/2 下次触发应为周日 12-20 09:00，实际 ok=%v next=%v (%v)", ok, next, next.Weekday())
+	}
+	exprSun, err := parseCron("0 9 * * 7/1")
+	if err != nil {
+		t.Fatalf("解析 7/1 失败: %v", err)
+	}
+	nextSun, ok := exprSun.NextFireTime(fri, time.UTC)
+	if !ok || nextSun.Weekday() != time.Sunday {
+		t.Fatalf("7/1 下次触发应为周日，实际 ok=%v next=%v", ok, nextSun)
+	}
+
+	// 2. Delete 与 Update 并发执行时不得复活已删除的定时任务
+	st, bot := newScheduleFixture(t)
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	scheduler := NewScheduler(st, Hooks{}, WithClock(func() time.Time { return now }), withLocation(time.UTC))
+
+	for round := 0; round < 10; round++ {
+		exprStr := "*/5 * * * *"
+		sched := protocol.BotSchedule{
+			ID:        fmt.Sprintf("sched-race-%d", round),
+			BotID:     bot.ID,
+			Name:      "竞态测试",
+			Prompt:    "hi",
+			Kind:      protocol.ScheduleKind{Type: protocol.ScheduleKindCron, Expression: &exprStr},
+			Enabled:   true,
+			CreatedAt: protocol.NewTimestamp(now),
+		}
+		if err := st.UpsertSchedule(sched); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func(id string) {
+			defer wg.Done()
+			_, _ = scheduler.Update(id, func(cur protocol.BotSchedule) (protocol.BotSchedule, error) {
+				cur.Prompt = "updated"
+				return cur, nil
+			})
+		}(sched.ID)
+		go func(id string) {
+			defer wg.Done()
+			_, _ = scheduler.Delete(id)
+		}(sched.ID)
+		wg.Wait()
+
+		for _, remaining := range st.LoadSchedules() {
+			if remaining.ID == sched.ID {
+				t.Fatalf("第 %d 轮已删除的定时任务 %s 被并发 Update 复活", round, sched.ID)
+			}
+		}
 	}
 }
 

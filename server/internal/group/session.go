@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 群聊核心约束与会话常量。
@@ -189,20 +191,12 @@ func ArchiveAttachments(
 			if err := os.MkdirAll(attachmentsDir, defaultDirPerm); err != nil {
 				return nil, nil, err
 			}
-			preferredName := filepath.Base(item.PathOrURL)
-			if preferredName == "" || preferredName == "." || preferredName == string(filepath.Separator) {
-				ext := filepath.Ext(item.PathOrURL)
-				if ext == "" {
-					preferredName = item.ID
-				} else {
-					preferredName = item.ID + ext
-				}
-			}
+			preferredName := sanitizeArchiveFileName(filepath.Base(item.PathOrURL), filepath.Ext(item.PathOrURL))
 			dest := filepath.Join(attachmentsDir, preferredName)
 			if fileExists(dest) {
-				dest = filepath.Join(attachmentsDir, item.ID+"-"+preferredName)
+				dest = filepath.Join(attachmentsDir, util.NewUUID()+"-"+preferredName)
 			}
-			if err := copyFileReplace(item.PathOrURL, dest); err != nil {
+			if err := copyFileCreateExclusive(item.PathOrURL, dest); err != nil {
 				return nil, nil, err
 			}
 			persisted.Items[i].PathOrURL = dest
@@ -232,14 +226,32 @@ func shouldArchiveItem(item protocol.AttachmentItem) bool {
 	return info.Size() > 0 && info.Size() <= maxArchiveBytes
 }
 
+func sanitizeArchiveFileName(base, ext string) string {
+	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, `/\`+"\x00") {
+		if ext == "" || strings.ContainsAny(ext, `/\`+"\x00") {
+			return util.NewUUID()
+		}
+		return util.NewUUID() + ext
+	}
+	return base
+}
+
 func copyFileReplace(srcPath, dstPath string) error {
+	return copyFileWithFlags(srcPath, dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC)
+}
+
+func copyFileCreateExclusive(srcPath, dstPath string) error {
+	return copyFileWithFlags(srcPath, dstPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL)
+}
+
+func copyFileWithFlags(srcPath, dstPath string, flags int) error {
 	src, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
 
-	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, defaultFilePerm)
+	dst, err := os.OpenFile(dstPath, flags, defaultFilePerm)
 	if err != nil {
 		return err
 	}

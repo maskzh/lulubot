@@ -22,26 +22,32 @@ func (e *Engine) createGroup(name string, memberIDs []string) (protocol.BotGroup
 
 func (e *Engine) deleteGroup(grp protocol.BotGroup) {
 	e.doSync(func() {
-		memberIDs := grp.MemberIDs
+		var matched *protocol.BotGroup
 		for _, latest := range e.groups {
 			if latest.ID == grp.ID {
-				memberIDs = latest.MemberIDs
+				cp := latest
+				matched = &cp
 				break
 			}
 		}
+		if matched == nil {
+			return
+		}
 		for _, tk := range e.tasks {
-			if tk.GroupID != nil && *tk.GroupID == grp.ID && protocol.IsPendingTaskStatus(tk.Status) {
+			if tk.GroupID != nil && *tk.GroupID == matched.ID && protocol.IsPendingTaskStatus(tk.Status) {
 				e.cancelTaskLocked(tk)
 			}
 		}
-		for _, memberID := range memberIDs {
+		for _, memberID := range matched.MemberIDs {
 			if bot, ok := e.findBotLocked(memberID); ok {
-				e.stopGroupSessionsLocked(bot, func(gid string) bool { return gid == grp.ID })
+				e.stopGroupSessionsLocked(bot, func(gid string) bool { return gid == matched.ID })
 			}
 		}
-		_ = e.store.DeleteGroup(grp.ID)
-		if _, ok := e.readCursors[grp.ID]; ok {
-			delete(e.readCursors, grp.ID)
+		if err := e.store.DeleteGroup(matched.ID); err != nil {
+			return
+		}
+		if _, ok := e.readCursors[matched.ID]; ok {
+			delete(e.readCursors, matched.ID)
 			e.broadcastReadCursorsLocked()
 		}
 		e.reloadTasksLocked(true)

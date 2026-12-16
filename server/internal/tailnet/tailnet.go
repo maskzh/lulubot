@@ -311,7 +311,9 @@ func (c *TSNetController) runSession(ctx context.Context, gen uint64, node Node)
 	}()
 
 	var innerWG sync.WaitGroup
-	loginCtx, loginCancel := context.WithCancel(ctx)
+	sessionCtx, sessionCancel := context.WithCancel(ctx)
+	defer sessionCancel()
+	loginCtx, loginCancel := context.WithCancel(sessionCtx)
 	defer loginCancel()
 	innerWG.Add(1)
 	go func() {
@@ -370,7 +372,7 @@ func (c *TSNetController) runSession(ctx context.Context, gen uint64, node Node)
 	c.mu.Unlock()
 
 	// 上线后立即上报一次运行状态并定期刷新连接详情
-	c.refreshRunningStatus(ctx, gen, node, true)
+	c.refreshRunningStatus(sessionCtx, gen, node, true)
 	innerWG.Add(1)
 	go func() {
 		defer innerWG.Done()
@@ -378,17 +380,17 @@ func (c *TSNetController) runSession(ctx context.Context, gen uint64, node Node)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-sessionCtx.Done():
 				return
 			case <-ticker.C:
-				c.refreshRunningStatus(ctx, gen, node, false)
+				c.refreshRunningStatus(sessionCtx, gen, node, false)
 			}
 		}
 	}()
 
 	wrappedLn := &whoIsListener{
 		Listener: ln,
-		ctx:      ctx,
+		ctx:      sessionCtx,
 		node:     node,
 		logf:     c.logf,
 		wg:       &innerWG,
@@ -396,6 +398,8 @@ func (c *TSNetController) runSession(ctx context.Context, gen uint64, node Node)
 	if err := httpSrv.Serve(wrappedLn); err != nil && !errors.Is(err, http.ErrServerClosed) && ctx.Err() == nil {
 		c.setStatusForGen(gen, StatusFailed(err.Error()))
 	}
+	// Serve 退出后立即取消本会话上下文，确保状态轮询与 WhoIs 协程全部退出，避免 innerWG.Wait 永久阻塞。
+	sessionCancel()
 	innerWG.Wait()
 }
 

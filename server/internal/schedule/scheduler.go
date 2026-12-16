@@ -319,9 +319,19 @@ func (s *Scheduler) Update(scheduleID string, mutate func(protocol.BotSchedule) 
 
 // Delete 删除定时任务、清理告警去重状态并停掉对应会话（作废会话记录）。
 func (s *Scheduler) Delete(scheduleID string) (bool, error) {
-	current, existed := s.findSchedule(scheduleID)
+	s.storeMu.Lock()
+	var current protocol.BotSchedule
+	existed := false
+	for _, item := range s.store.LoadSchedules() {
+		if item.ID == scheduleID {
+			current = item
+			existed = true
+			break
+		}
+	}
 	s.alerts.Remove(scheduleID)
 	deleted, err := s.store.DeleteSchedule(scheduleID)
+	s.storeMu.Unlock()
 	if err != nil {
 		return false, err
 	}

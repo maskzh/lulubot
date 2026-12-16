@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -468,6 +469,69 @@ func TestEnsureSessionTrustConfirmAndSendNow(t *testing.T) {
 	// StartSubagent 父会话不存在时自动回退到 --no-parent
 	if err := rt.StartSubagent(context.Background(), "sub-fb-01", tmp, "bot-missing", "codex", []string{"codex"}, nil); err != nil {
 		t.Fatalf("StartSubagent 回退 --no-parent 失败: %v", err)
+	}
+}
+
+type oversizedStreamProcess struct {
+	stdout io.ReadCloser
+	killed chan struct{}
+	once   sync.Once
+}
+
+func (p *oversizedStreamProcess) Stdout() io.ReadCloser { return p.stdout }
+func (p *oversizedStreamProcess) Kill() error {
+	p.once.Do(func() { close(p.killed) })
+	return nil
+}
+func (p *oversizedStreamProcess) Wait() error {
+	<-p.killed
+	return nil
+}
+
+func TestSubscribeEventsKillsProcessOnOversizedLine(t *testing.T) {
+	pr, pw := io.Pipe()
+	proc := &oversizedStreamProcess{
+		stdout: pr,
+		killed: make(chan struct{}),
+	}
+	go func() {
+		// 写入超过 eventScannerMaxBytes（4 MiB）的单行且保持进程存活不关闭 stdout
+		chunk := bytes.Repeat([]byte("a"), 64*1024)
+		for i := 0; i < 70; i++ {
+			if _, err := pw.Write(chunk); err != nil {
+				return
+			}
+		}
+		_, _ = pw.Write([]byte("\n"))
+		<-proc.killed
+		_ = pw.Close()
+	}()
+
+	tmp := t.TempDir()
+	hc := filepath.Join(tmp, "hc")
+	_ = os.WriteFile(hc, []byte("#!/bin/sh\n"), 0o755)
+
+	rt := NewHerdrRuntime(HerdrOptions{
+		Runner: &fakeRunner{
+			stream: func(context.Context, CommandSpec) (StreamProcess, error) {
+				return proc, nil
+			},
+		},
+		BundledHCPath: hc,
+		SessionName:   DefaultCoreSessionName,
+	})
+	ch, err := rt.FollowEvents(context.Background())
+	if err != nil {
+		t.Fatalf("FollowEvents 失败: %v", err)
+	}
+	select {
+	case _, open := <-ch:
+		if open {
+			t.Fatalf("超长行后事件通道应关闭以触发重连")
+		}
+	case <-time.After(2 * time.Second):
+		_ = proc.Kill()
+		t.Fatalf("超长行触发扫描退出后事件通道卡住未关闭")
 	}
 }
 

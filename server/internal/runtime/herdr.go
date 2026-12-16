@@ -823,7 +823,11 @@ func (h *HerdrRuntime) FollowEvents(ctx context.Context) (<-chan HerdrEvent, err
 	ch := make(chan HerdrEvent, eventChannelBuffer)
 	go func() {
 		defer close(ch)
-		defer func() { _ = proc.Wait() }()
+		defer func() {
+			// 扫描因超长行或管道异常提前退出时主动终止子进程，防止 proc.Wait 永久阻塞重连循环。
+			_ = proc.Kill()
+			_ = proc.Wait()
+		}()
 
 		doneWatch := make(chan struct{})
 		go func() {

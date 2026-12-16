@@ -656,3 +656,39 @@ func TestRemoveBotFromAllGroupsClonesSeenIDsAndAtomicUpdateTask(t *testing.T) {
 		t.Fatalf("已有 Reply 的任务不应允许原子追加 followUp: updated=%v err=%v", updated, err)
 	}
 }
+
+func TestArchiveAttachmentsDuplicateCollisionPreventsTraversal(t *testing.T) {
+	base := t.TempDir()
+	srcDir1 := filepath.Join(base, "s1")
+	srcDir2 := filepath.Join(base, "s2")
+	_ = os.MkdirAll(srcDir1, 0o755)
+	_ = os.MkdirAll(srcDir2, 0o755)
+	f1 := filepath.Join(srcDir1, "photo.png")
+	f2 := filepath.Join(srcDir2, "photo.png")
+	_ = os.WriteFile(f1, []byte("first"), 0o644)
+	_ = os.WriteFile(f2, []byte("second"), 0o644)
+
+	outsideTarget := filepath.Join(base, "escaped-photo.png")
+	_ = os.WriteFile(outsideTarget, []byte("untouched"), 0o644)
+
+	att := &protocol.MessageAttachments{
+		Items: []protocol.AttachmentItem{
+			{ID: "id-1", Kind: "image", DisplayName: "photo.png", PathOrURL: f1, IsTemporary: true},
+			{ID: "../../../escaped", Kind: "image", DisplayName: "photo.png", PathOrURL: f2, IsTemporary: true},
+		},
+	}
+	archived, _, err := ArchiveAttachments(att, "task-1", base, nil)
+	if err != nil {
+		t.Fatalf("同名附件归档失败: %v", err)
+	}
+	attachmentsRoot := filepath.Join(base, "inbox", "task-1", "attachments")
+	for _, item := range archived.Items {
+		if !strings.HasPrefix(item.PathOrURL, attachmentsRoot+string(filepath.Separator)) {
+			t.Fatalf("归档路径越出 attachments 目录: %q", item.PathOrURL)
+		}
+	}
+	gotOutside, err := os.ReadFile(outsideTarget)
+	if err != nil || string(gotOutside) != "untouched" {
+		t.Fatalf("目录外已有文件被覆盖或修改: %q err=%v", string(gotOutside), err)
+	}
+}

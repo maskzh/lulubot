@@ -196,10 +196,9 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 					allInteractive = append(allInteractive, sf.ID)
 				}
 			}
-			replaced := false
-			b.eng.mutateTask(taskID, func(tk *protocol.DispatchTask) {
+			_, replaced, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
 				if tk.Reply == nil || tk.Status == protocol.TaskStatusCancelled || tk.Status == protocol.TaskStatusFailed {
-					return
+					return false
 				}
 				tk.PostReplies = append(tk.PostReplies, *tk.Reply)
 				sortTaskRepliesByTime(tk.PostReplies)
@@ -216,8 +215,11 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 					}
 				}
 				tk.Reply = &protocol.TaskReply{Text: body, CreatedAt: nowTS, SurfaceIDs: newSurfaces}
-				replaced = true
+				return true
 			})
+			if err != nil {
+				return "", err
+			}
 			if !replaced {
 				return alreadyRepliedMessage, nil
 			}
@@ -247,14 +249,24 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 			linkedSurfaces = append(linkedSurfaces, sf.ID)
 		}
 	}
-	setOK := false
-	b.eng.mutateTask(taskID, func(tk *protocol.DispatchTask) {
+	stopped := false
+	_, setOK, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
 		if tk.Reply != nil {
-			return
+			return false
+		}
+		if !protocol.IsPendingTaskStatus(tk.Status) {
+			stopped = true
+			return false
 		}
 		tk.Reply = &protocol.TaskReply{Text: body, CreatedAt: nowTS, SurfaceIDs: linkedSurfaces}
-		setOK = true
+		return true
 	})
+	if err != nil {
+		return "", err
+	}
+	if stopped {
+		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 已停止", taskID)}
+	}
 	if !setOK {
 		return alreadyRepliedMessage, nil
 	}
@@ -309,16 +321,18 @@ func (b *engineMCPBackend) Post(_ context.Context, caller protocol.Bot, taskID, 
 		return "其他 Bot 的请求不要调用 post，结论直接 reply。", nil
 	}
 
-	appended := false
 	nowTS := protocol.NewTimestamp(now)
-	b.eng.mutateTask(taskID, func(tk *protocol.DispatchTask) {
+	_, appended, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
 		canLateFollowUp := tk.GroupID == nil && tk.FromBotID == nil && tk.Reply != nil && len(tk.FollowUps) > 0
 		if !protocol.IsPendingTaskStatus(tk.Status) || (tk.Reply != nil && !canLateFollowUp) {
-			return
+			return false
 		}
 		tk.PostReplies = append(tk.PostReplies, protocol.TaskReply{Text: body, CreatedAt: nowTS})
-		appended = true
+		return true
 	})
+	if err != nil {
+		return "", err
+	}
 	if !appended {
 		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 已结束（已 reply 或已停止），post 不会再显示", taskID)}
 	}

@@ -101,6 +101,17 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 	if target == nil {
 		return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
 	}
+	if target.IMSource != nil {
+		if event.ChannelID != "" && target.IMSource.ChannelID != event.ChannelID {
+			return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片来源渠道不匹配"}
+		}
+		if event.ChatID != "" && target.IMSource.ChatID != event.ChatID {
+			return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片来源会话不匹配"}
+		}
+	}
+	if target.IMMessageID != nil && *target.IMMessageID != "" && event.MessageID != "" && *target.IMMessageID != event.MessageID {
+		return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片消息已过期"}
+	}
 	if target.Status != protocol.SurfaceStatusActive {
 		notice := "该卡片已取消"
 		if target.Status == protocol.SurfaceStatusResolved {
@@ -122,7 +133,14 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 		Timestamp: now,
 	}
 
+	applied := false
+	var alreadyResolved *protocol.BotSurface
 	updated, ok := e.mutateSurface(target.ID, func(cur *protocol.BotSurface) {
+		if cur.Status != protocol.SurfaceStatusActive {
+			cp := *cur
+			alreadyResolved = &cp
+			return
+		}
 		cur.LastAction = &record
 		if mergedData != nil {
 			cur.Data = mergedData
@@ -135,9 +153,17 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 			cur.Status = protocol.SurfaceStatusResolved
 		}
 		cur.UpdatedAt = now
+		applied = true
 	})
 	if !ok {
 		return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
+	}
+	if !applied {
+		notice := "该卡片已取消"
+		if alreadyResolved != nil && alreadyResolved.Status == protocol.SurfaceStatusResolved {
+			notice = "该卡片已提交"
+		}
+		return &im.CardActionResponse{ToastType: "info", ToastContent: notice, UpdatedSurface: alreadyResolved}
 	}
 
 	e.notifySurfaceWaiter(updated.ID)
