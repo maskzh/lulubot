@@ -11,8 +11,8 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// probeModelsTimeout 单次外部 CLI 模型列表探测超时（与 agy 用量查询一致，兼容代理冷连接）。
-const probeModelsTimeout = 20 * time.Second
+// probeModelsTimeout 单次外部 CLI 模型列表探测超时（AGY 冷启动并拉取云端列表常规耗时 5–16s，留足并发余量）。
+const probeModelsTimeout = 45 * time.Second
 
 // ModelCommandRunner 执行外部 CLI 探测命令的函数签名（通常由 loginShell.Run 注入以继承用户 PATH 与代理环境）。
 type ModelCommandRunner func(ctx context.Context, argv []string, timeout time.Duration) (string, error)
@@ -45,6 +45,11 @@ func ModelAndThinkingArguments(integration protocol.AgentIntegration, model stri
 		}
 	}
 	return args
+}
+
+// SupportsModelProbe 判断该接入类型是否支持通过官方 CLI 子命令探测模型列表。
+func SupportsModelProbe(integration protocol.AgentIntegration) bool {
+	return integration == protocol.IntegrationAgy || integration == protocol.IntegrationPi
 }
 
 // ProbeAgentModels 仅通过官方 CLI 子命令探测可选模型列表（AGY / Pi）；不读取 Claude / Codex 私有配置文件。

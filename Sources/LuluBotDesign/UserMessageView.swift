@@ -142,6 +142,7 @@ public struct UserMessageView: View, Equatable {
                         )
                         .frame(height: Self.collapseFadeHeight)
                         .allowsHitTesting(false)
+                        .transition(.identity)
                     }
                 }
 
@@ -213,27 +214,41 @@ private struct UserMessageCollapseToggleButton: View {
     @State private var isHovering = false
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            isHovering = false
+            action()
+        } label: {
             HStack(spacing: DS.Spacing.xs) {
                 Text(isExpanded ? L("收起", "Show less") : L("展开", "Show more"))
                     .font(.subheadline.weight(.medium))
+                    .contentTransition(.identity)
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                     .font(.caption2.weight(.semibold))
+                    .contentTransition(.identity)
             }
+            .fixedSize()
             .foregroundStyle(BrandTheme.onAccent.opacity(isHovering ? 1 : Self.restingForegroundOpacity))
+            // 禁止外层行高动画或悬停事务把「展开 / 收起」文字与箭头带入淡入淡出交叉过渡
+            .transaction { $0.animation = nil }
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.vertical, Self.verticalPadding)
-            .background(
-                BrandTheme.onAccent.opacity(isHovering ? Self.hoverBackgroundOpacity : 0),
-                in: Capsule()
-            )
+            .background {
+                Capsule()
+                    .fill(BrandTheme.onAccent.opacity(isHovering ? Self.hoverBackgroundOpacity : 0))
+                    .animation(DS.Motion.hover, value: isHovering)
+            }
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NoFadeToggleButtonStyle())
         .padding(.leading, -Self.horizontalPadding)
-        .onHover { hovering in
-            withAnimation(DS.Motion.hover) { isHovering = hovering }
-        }
+        .onHover { isHovering = $0 }
+    }
+}
+
+/// 展开 / 收起专用按钮样式：规避 `.plain` 按下变暗、松手淡入导致的文字闪烁
+private struct NoFadeToggleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
     }
 }
 

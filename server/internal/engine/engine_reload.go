@@ -11,6 +11,14 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
+// 外部 Agent 模型列表探测重试常量。
+const (
+	// agentModelProbeMaxRetries 单个可探测 Agent 首次失败后的最大重试次数（缓解启动并发或网络抖动导致的空列表）。
+	agentModelProbeMaxRetries = 2
+	// agentModelProbeRetryBaseDelay 首次重试退避基准时长（第 n 次重试等待 n 倍）。
+	agentModelProbeRetryBaseDelay = 15 * time.Second
+)
+
 func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 	wireCursors := make(map[string]protocol.Timestamp, len(e.readCursors))
 	for k, t := range e.readCursors {
@@ -122,8 +130,24 @@ func (e *Engine) reloadLocked(broadcast bool) {
 	agentsChanged := !reflect.DeepEqual(e.agents, nextAgents)
 	if agentsChanged {
 		e.agents = nextAgents
+		activeAgents := make(map[string]struct{}, len(nextAgents))
+		for _, ag := range nextAgents {
+			activeAgents[ag.ID] = struct{}{}
+		}
+		modelsPruned := false
+		for id := range e.agentModels {
+			if _, ok := activeAgents[id]; !ok {
+				delete(e.agentModels, id)
+				modelsPruned = true
+			}
+		}
 		if broadcast {
 			e.broadcastLocked(protocol.EventAgents, protocol.AgentsEventData{Agents: e.agents})
+			if modelsPruned {
+				e.broadcastLocked(protocol.EventAgentModels, protocol.AgentModelsEventData{
+					AgentModels: copyAgentModelsMap(e.agentModels),
+				})
+			}
 		}
 	}
 
@@ -138,6 +162,9 @@ func (e *Engine) reloadLocked(broadcast bool) {
 		}
 		if len(missing) > 0 {
 			e.refreshShellAgentsAsync(missing)
+		}
+		if broadcast {
+			e.refreshAgentModelsForSnapshotAsync(append([]protocol.ExternalAgent(nil), e.agents...))
 		}
 	}
 
@@ -317,51 +344,101 @@ func (e *Engine) refreshAgentModelsAsync() {
 	e.doSync(func() {
 		agentsSnapshot = append([]protocol.ExternalAgent(nil), e.agents...)
 	})
+	e.refreshAgentModelsForSnapshotAsync(agentsSnapshot)
+}
+
+func (e *Engine) refreshAgentModelsForSnapshotAsync(agentsSnapshot []protocol.ExternalAgent) {
 	if len(agentsSnapshot) == 0 {
 		return
 	}
-	var runner adapter.ModelCommandRunner
-	if e.loginShell != nil {
+	runner := e.modelCommandRunner
+	if runner == nil && e.loginShell != nil {
 		ls := e.loginShell
 		runner = func(ctx context.Context, argv []string, timeout time.Duration) (string, error) {
 			return ls.Run(ctx, argv, timeout)
 		}
 	}
-	e.spawn(func(ctx context.Context) {
-		result := make(map[string][]protocol.AgentModelOption, len(agentsSnapshot))
-		type probed struct {
-			id      string
-			options []protocol.AgentModelOption
+	retryBase := e.modelRetryDelay
+	if retryBase <= 0 {
+		retryBase = agentModelProbeRetryBaseDelay
+	}
+
+	// 按（接入类型、可执行文件名）去重，共享同一 CLI 的多个 Agent（如 pi / pi-lite）只启动一次探测
+	type probeKey struct {
+		integration protocol.AgentIntegration
+		executable  string
+	}
+	type probeGroup struct {
+		sample   protocol.ExternalAgent
+		agentIDs []string
+	}
+	order := make([]probeKey, 0, len(agentsSnapshot))
+	groups := make(map[probeKey]*probeGroup, len(agentsSnapshot))
+	for _, ag := range agentsSnapshot {
+		if !adapter.SupportsModelProbe(ag.Integration) {
+			continue
 		}
-		ch := make(chan probed, len(agentsSnapshot))
-		for _, ag := range agentsSnapshot {
-			agent := ag
-			go func() {
-				ch <- probed{id: agent.ID, options: adapter.ProbeAgentModels(ctx, agent, runner)}
-			}()
+		key := probeKey{
+			integration: ag.Integration,
+			executable:  strings.TrimSpace(ag.ExecutableName()),
 		}
-		for range agentsSnapshot {
-			select {
-			case <-ctx.Done():
-				return
-			case item := <-ch:
-				if len(item.options) > 0 {
-					result[item.id] = item.options
+		g, ok := groups[key]
+		if !ok {
+			g = &probeGroup{sample: ag}
+			groups[key] = g
+			order = append(order, key)
+		}
+		g.agentIDs = append(g.agentIDs, ag.ID)
+	}
+	if len(order) == 0 {
+		return
+	}
+
+	for _, key := range order {
+		group := groups[key]
+		e.spawn(func(ctx context.Context) {
+			for attempt := 0; attempt <= agentModelProbeMaxRetries; attempt++ {
+				if attempt > 0 {
+					timer := time.NewTimer(retryBase * time.Duration(attempt))
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return
+					case <-timer.C:
+					}
 				}
-			}
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		e.doAsync(func() {
-			if !reflect.DeepEqual(e.agentModels, result) {
-				e.agentModels = result
-				e.broadcastLocked(protocol.EventAgentModels, protocol.AgentModelsEventData{
-					AgentModels: copyAgentModelsMap(e.agentModels),
+				opts := adapter.ProbeAgentModels(ctx, group.sample, runner)
+				if ctx.Err() != nil {
+					return
+				}
+				if len(opts) == 0 {
+					continue
+				}
+				e.doAsync(func() {
+					active := make(map[string]struct{}, len(e.agents))
+					for _, ag := range e.agents {
+						active[ag.ID] = struct{}{}
+					}
+					changed := false
+					for _, id := range group.agentIDs {
+						if _, ok := active[id]; !ok {
+							continue
+						}
+						if !reflect.DeepEqual(e.agentModels[id], opts) {
+							e.agentModels[id] = append([]protocol.AgentModelOption(nil), opts...)
+							changed = true
+						}
+					}
+					if changed {
+						e.broadcastLocked(protocol.EventAgentModels, protocol.AgentModelsEventData{
+							AgentModels: copyAgentModelsMap(e.agentModels),
+						})
+					}
 				})
+				return
 			}
 		})
-	})
+	}
 }
 
 func copyAgentModelsMap(src map[string][]protocol.AgentModelOption) map[string][]protocol.AgentModelOption {

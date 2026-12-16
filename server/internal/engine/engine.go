@@ -100,6 +100,8 @@ type Engine struct {
 	agentInstalledLookup  func(executable string) bool
 	hasCustomAgentLookup  bool
 	loginShell            *adapter.LoginShell
+	modelCommandRunner    adapter.ModelCommandRunner
+	modelRetryDelay       time.Duration
 	mcpPortOpt            *int
 	mcpHandlerOpts        []mcp.HTTPHandlerOption
 	imManager             *im.Manager
