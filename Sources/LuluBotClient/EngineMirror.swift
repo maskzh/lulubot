@@ -672,6 +672,15 @@ extension EngineMirror {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// Bot 主会话当前是否处于忙态（存在未完成主会话任务，或运行态为工作中 / 待处理）
+    public func isBotBusy(_ bot: Bot) -> Bool {
+        if tasks.contains(where: { $0.botId == bot.id && $0.groupId == nil && $0.status.isPending }) {
+            return true
+        }
+        let state = status(of: bot).state
+        return state == .working || state == .blocked
+    }
+
     /// 切换 Agent 会结束现有会话（已有对话或会话在线），需先让用户确认
     public func switchingAgentEndsConversation(_ bot: Bot) -> Bool {
         bot.hasConversation || status(of: bot).state != .offline

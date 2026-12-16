@@ -61,7 +61,9 @@ struct ConversationDetailView: View {
                         fallbackName: bot.agentId
                     ) { agent in
                         guard agent.id != bot.agentId else { return }
-                        if mirror.switchingAgentEndsConversation(bot) {
+                        if mirror.isBotBusy(bot) {
+                            session.perform(.switchBotAgent(bot, agent: agent))
+                        } else if mirror.switchingAgentEndsConversation(bot) {
                             pendingAgent = agent
                         } else {
                             session.perform(.switchBotAgent(bot, agent: agent))
