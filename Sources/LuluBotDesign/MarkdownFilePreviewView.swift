@@ -52,17 +52,13 @@ public struct MarkdownFilePreviewContent: View {
 }
 
 #if os(iOS)
-/// iOS 端 Markdown 文件 `.pageSheet` 预览页（标题栏提供拷贝、系统分享与关闭）
+/// iOS 端 Markdown 文件 `.pageSheet` 预览页（标题栏左侧关闭、右侧系统分享）
 public struct MarkdownFilePreviewSheet: View {
     let title: String
     let markdown: String
     let fileURL: URL
     let onOpenURL: (URL) -> Void
     let onClose: () -> Void
-
-    @State private var copied = false
-    /// 「已拷贝」状态图标复位延迟（秒）
-    private static let copiedResetDelay: Duration = .seconds(1.5)
 
     public init(
         title: String,
@@ -89,28 +85,17 @@ public struct MarkdownFilePreviewSheet: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button {
-                            copyToPasteboard(markdown)
-                            copied = true
-                            Task {
-                                try? await Task.sleep(for: Self.copiedResetDelay)
-                                copied = false
-                            }
-                        } label: {
-                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        }
-                        .accessibilityLabel(L("拷贝原文", "Copy Markdown"))
-
-                        ShareLink(item: fileURL) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        .accessibilityLabel(L("分享", "Share"))
-
+                    ToolbarItem(placement: .topBarLeading) {
                         Button(action: onClose) {
                             Image(systemName: "xmark")
                         }
                         .accessibilityLabel(L("关闭", "Close"))
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ShareLink(item: fileURL) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel(L("分享", "Share"))
                     }
                 }
         }
