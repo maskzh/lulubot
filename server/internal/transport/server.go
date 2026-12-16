@@ -36,6 +36,8 @@ const (
 	probeDialTimeout = 300 * time.Millisecond
 	// httpShutdownTimeout HTTP/WebSocket 服务优雅停机等待上限。
 	httpShutdownTimeout = 2 * time.Second
+	// httpReadHeaderTimeout HTTP 服务端读取请求头的超时上限（防止慢连接占用连接槽）。
+	httpReadHeaderTimeout = 10 * time.Second
 	// headerUpgradeWebSocket WebSocket 协议升级头值。
 	headerUpgradeWebSocket = "websocket"
 	// errMsgNotHandshaked 远程客户端未先握手时的标准错误描述。
@@ -165,7 +167,10 @@ func (s *Server) Start() error {
 			return err
 		}
 		s.httpLn = httpLn
-		s.httpServer = &http.Server{Handler: s.HTTPHandler()}
+		s.httpServer = &http.Server{
+			Handler:           s.HTTPHandler(),
+			ReadHeaderTimeout: httpReadHeaderTimeout,
+		}
 		go func() {
 			_ = s.httpServer.Serve(httpLn)
 		}()
@@ -212,8 +217,17 @@ func (s *Server) WebSocketAddr() string {
 	return ln.Addr().String()
 }
 
-// StartHTTPListener 在尚未通过 --listen 绑定 HTTP 监听时，额外启动本机回环 HTTP/WebSocket 监听（用于本机 Artifact 预览）。
+// StartHTTPListener 在尚未通过 --listen 绑定 HTTP 监听时，额外启动 HTTP/WebSocket 监听。
 func (s *Server) StartHTTPListener(addr string) (string, error) {
+	return s.startTCPListener(addr, s.HTTPHandler())
+}
+
+// StartArtifactHTTPListener 启动仅挂载 Artifact /a/ 沙箱服务的本机回环 HTTP 监听（不暴露 /v1 WebSocket RPC）。
+func (s *Server) StartArtifactHTTPListener(addr string) (string, error) {
+	return s.startTCPListener(addr, artifact.NewHandler(s.cfg.ArtifactStore))
+}
+
+func (s *Server) startTCPListener(addr string, handler http.Handler) (string, error) {
 	if strings.TrimSpace(addr) == "" {
 		return "", fmt.Errorf("监听地址不能为空")
 	}
@@ -229,7 +243,10 @@ func (s *Server) StartHTTPListener(addr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	hs := &http.Server{Handler: s.HTTPHandler()}
+	hs := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+	}
 
 	s.mu.Lock()
 	if s.httpLn != nil {
@@ -355,6 +372,12 @@ func (s *Server) buildHTTPHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rawPath := r.URL.Path
 		if rawPath == protocol.WebSocketPath && strings.EqualFold(r.Header.Get("Upgrade"), headerUpgradeWebSocket) {
+			// 原生 Mac/iOS/CLI 客户端不发送浏览器 Origin；携带 Origin 一律视为跨站网页请求并拒绝。
+			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+				s.logf("远程 WebSocket 拒绝浏览器跨来源连接（Origin=%s），来自 %s", origin, r.RemoteAddr)
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
 			ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 				InsecureSkipVerify: true,
 			})

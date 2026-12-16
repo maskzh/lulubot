@@ -369,17 +369,17 @@ func New(st store.Store, opts Options) *Engine {
 	return e
 }
 
-// Start 启动单写者主循环，完成磁盘初始化、本机 MCP 监听（如配置）、工作区补齐、herdr 事件跟随与定时任务循环。
+// Start 启动单写者主循环，先完成磁盘初始化再开放主循环处理请求，随后启动本机 MCP、工作区补齐、herdr 事件跟随与定时任务循环。
 func (e *Engine) Start() error {
-	go e.runLoop()
-	var initErr error
-	e.doSync(func() {
-		initErr = e.bootstrapLocked()
-	})
-	if initErr != nil {
-		e.Stop()
+	if initErr := e.bootstrapLocked(); initErr != nil {
+		e.stopOnce.Do(func() {
+			e.cancel()
+			close(e.stopCh)
+			close(e.doneCh)
+		})
 		return initErr
 	}
+	go e.runLoop()
 	if e.mcpPortOpt != nil && *e.mcpPortOpt >= 0 {
 		if err := e.startManagedMCPHTTP(*e.mcpPortOpt); err != nil {
 			// MCP HTTP 启动失败时允许回退为 stdio 进程模式，不阻断引擎启动

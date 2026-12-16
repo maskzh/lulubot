@@ -618,3 +618,57 @@ func TestRemoteClientLifecycleLogs(t *testing.T) {
 	_ = cOK.Close(websocket.StatusNormalClosure, "")
 	waitLog("远程客户端断开：mobile")
 }
+
+func TestArtifactOnlyListenerRejectsWebSocketAndOriginCheck(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "lb-tr-sec-*")
+	if err != nil {
+		t.Fatalf("创建临时目录失败: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	// 1. 仅 Artifact 回环监听不得暴露 /v1 WebSocket RPC
+	artSrv := NewServer(ServerConfig{
+		SocketPath:    filepath.Join(dir, "art.sock"),
+		Build:         "test-build",
+		ArtifactStore: store.NewArtifactStore(filepath.Join(dir, "artifacts")),
+		Handler:       &stubHandler{build: "test-build"},
+	})
+	if err := artSrv.Start(); err != nil {
+		t.Fatalf("启动 Server 失败: %v", err)
+	}
+	defer artSrv.Close()
+
+	addr, err := artSrv.StartArtifactHTTPListener("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("启动 Artifact 回环监听失败: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, resp, err := websocket.Dial(ctx, "ws://"+addr+protocol.WebSocketPath, nil); err == nil {
+		t.Fatalf("仅 Artifact 监听不应接受 WebSocket /v1 升级")
+	} else if resp != nil && resp.StatusCode == http.StatusSwitchingProtocols {
+		t.Fatalf("仅 Artifact 监听不应返回 101")
+	}
+
+	// 2. 开启 --listen 时拒绝带浏览器 Origin 头的跨来源 WebSocket 连接
+	wsSrv := NewServer(ServerConfig{
+		SocketPath: filepath.Join(dir, "ws.sock"),
+		ListenAddr: "127.0.0.1:0",
+		Build:      "test-build",
+		Handler:    &stubHandler{build: "test-build"},
+	})
+	if err := wsSrv.Start(); err != nil {
+		t.Fatalf("启动 WS Server 失败: %v", err)
+	}
+	defer wsSrv.Close()
+
+	_, resp, err := websocket.Dial(ctx, "ws://"+wsSrv.WebSocketAddr()+protocol.WebSocketPath, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"https://evil.example.com"}},
+	})
+	if err == nil {
+		t.Fatalf("携带浏览器 Origin 的 WebSocket 连接应被拒绝")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("携带 Origin 应返回 403 Forbidden，实际 resp=%v err=%v", resp, err)
+	}
+}

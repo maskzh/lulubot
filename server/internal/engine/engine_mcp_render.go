@@ -159,6 +159,20 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller protocol.Bot, 
 			b.eng.surfaceStoreMu.Unlock()
 			return "", mcp.ToolError{Message: fmt.Sprintf("卡片 %s 不属于当前 Bot", surfaceID)}
 		}
+		var targetIMSource *protocol.IMMessageSource
+		if linkedTask != nil {
+			targetIMSource = linkedTask.IMSource
+		}
+		if existing.IMSource != nil || existing.IMMessageID != nil {
+			sameIM := existing.IMSource != nil && targetIMSource != nil &&
+				existing.IMSource.ChannelID == targetIMSource.ChannelID &&
+				existing.IMSource.ChatID == targetIMSource.ChatID
+			// 仅当调用方传入了明确的新 task_id 且目标会话与原 IM 会话不一致时拒绝跨会话复用
+			if (resolvedTaskID != nil && (existing.TaskID == nil || *existing.TaskID != *resolvedTaskID)) && !sameIM {
+				b.eng.surfaceStoreMu.Unlock()
+				return "", mcp.ToolError{Message: fmt.Sprintf("卡片 %s 已绑定到其他会话，不能跨会话复用，请省略 surface_id 创建新卡片", surfaceID)}
+			}
+		}
 		surface = *existing
 		surface.Components = params.Components
 		if params.Data != nil {
@@ -171,8 +185,8 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller protocol.Bot, 
 		if resolvedTaskID != nil {
 			surface.TaskID = resolvedTaskID
 		}
-		if linkedTask != nil && linkedTask.IMSource != nil {
-			surface.IMSource = linkedTask.IMSource
+		if targetIMSource != nil && existing.IMMessageID == nil {
+			surface.IMSource = targetIMSource
 		}
 		surface.Mode = mode
 		surface.Status = protocol.SurfaceStatusActive

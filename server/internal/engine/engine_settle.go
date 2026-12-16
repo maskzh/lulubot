@@ -204,18 +204,24 @@ func (e *Engine) failTaskLocked(taskID, reason string) {
 
 func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool) {
 	e.turnState.cancelSettle(taskID)
-	updated, ok := e.mutateTask(taskID, func(tk *protocol.DispatchTask) {
+	updated, ok, err := e.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
+		// 已进入终态（cancelled / completed / failed）的任务不再被旧异步回调覆盖
+		if !protocol.IsPendingTaskStatus(tk.Status) {
+			return false
+		}
 		mutate(tk)
 		if bot, found := e.findBotLocked(tk.BotID); found {
 			e.captureTerminalAgentBindingLocked(tk, bot)
 		}
+		return true
 	})
 	e.reloadTasksLocked(true)
-	if ok {
+	if err == nil && ok {
 		e.archiveTopicTaskLocked(updated)
 		e.clearWorkingBadgeIfIdleLocked(updated)
+		return updated, true
 	}
-	return updated, ok
+	return protocol.DispatchTask{}, false
 }
 
 func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {

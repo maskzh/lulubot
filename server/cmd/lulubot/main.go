@@ -189,9 +189,9 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 			eng.SetArtifactBaseURL(baseURL)
 		}
 	} else {
-		// 未指定 --listen 时默认在本机回环 127.0.0.1:7788 托管 Artifact 与本机 WebSocket（端口冲突时仅告警不阻塞启动）
+		// 未指定 --listen 时默认仅在本机回环 127.0.0.1:7788 托管 Artifact 预览（不开放 WebSocket RPC，端口冲突时仅告警）
 		loopbackAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(protocol.DefaultPort))
-		if boundAddr, err := srv.StartHTTPListener(loopbackAddr); err == nil {
+		if boundAddr, err := srv.StartArtifactHTTPListener(loopbackAddr); err == nil {
 			if baseURL := artifactBaseURLForListenAddr(boundAddr); baseURL != "" {
 				eng.SetArtifactBaseURL(baseURL)
 			}

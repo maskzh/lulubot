@@ -72,10 +72,12 @@ type MCPCallParams struct {
 
 // SocketClient 通过本机 Unix Socket 使用 Protocol v9 NDJSON 帧与 lulubot-server 通信。
 type SocketClient struct {
-	mu     sync.Mutex
-	conn   net.Conn
-	reader *bufio.Reader
-	nextID int
+	mu         sync.Mutex
+	conn       net.Conn
+	reader     *bufio.Reader
+	nextID     int
+	socketPath string
+	timeout    time.Duration
 }
 
 // DialSocketClient 连接本机 server.sock 并完成 Protocol v9 工具客户端（tool）握手。
@@ -89,9 +91,11 @@ func DialSocketClient(ctx context.Context, socketPath string, timeout time.Durat
 		return nil, fmt.Errorf("无法连接 lulubot-server：%w", err)
 	}
 	c := &SocketClient{
-		conn:   conn,
-		reader: bufio.NewReaderSize(conn, stdioReaderBufferSize),
-		nextID: 1,
+		conn:       conn,
+		reader:     bufio.NewReaderSize(conn, stdioReaderBufferSize),
+		nextID:     1,
+		socketPath: socketPath,
+		timeout:    timeout,
 	}
 	helloCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -147,7 +151,12 @@ func (c *SocketClient) MCPSession(ctx context.Context, botID string, cwds []stri
 }
 
 // MCPCall 向服务端转发一次 MCP 工具执行请求。
+// 每次调用优先使用独立短连接，避免 subagent_wait / blocking render 阻塞其他并发工具，
+// 且 ctx 取消时可立即关闭连接以通知服务端中止执行。
 func (c *SocketClient) MCPCall(ctx context.Context, botID, sessionKey, tool, arguments string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	params := MCPCallParams{
 		BotID:     botID,
 		Tool:      tool,
@@ -156,7 +165,20 @@ func (c *SocketClient) MCPCall(ctx context.Context, botID, sessionKey, tool, arg
 	if trimmed := strings.TrimSpace(sessionKey); trimmed != "" {
 		params.SessionKey = &trimmed
 	}
-	reply, err := c.request(ctx, protocol.MethodMCPCall, params)
+	var (
+		reply protocol.EngineReply
+		err   error
+	)
+	if c.socketPath != "" {
+		callClient, dialErr := DialSocketClient(ctx, c.socketPath, c.timeout)
+		if dialErr != nil {
+			return "", dialErr
+		}
+		defer callClient.Close()
+		reply, err = callClient.request(ctx, protocol.MethodMCPCall, params)
+	} else {
+		reply, err = c.request(ctx, protocol.MethodMCPCall, params)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -170,13 +192,28 @@ func (c *SocketClient) MCPCall(ctx context.Context, botID, sessionKey, tool, arg
 }
 
 func (c *SocketClient) request(ctx context.Context, method string, params any) (protocol.EngineReply, error) {
+	if err := ctx.Err(); err != nil {
+		return protocol.EngineReply{}, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return protocol.EngineReply{}, err
+	}
 
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = c.conn.SetDeadline(deadline)
 		defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
 	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = c.conn.SetDeadline(time.Now())
+		case <-done:
+		}
+	}()
 
 	reqID := c.nextID
 	c.nextID++

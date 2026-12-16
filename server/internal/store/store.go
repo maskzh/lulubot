@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -234,9 +235,10 @@ func (s *FileStore) withLock(fn func() error) error {
 		return err
 	}
 	fl := flock.New(s.lockFile)
-	if err := fl.Lock(); err == nil {
-		defer func() { _ = fl.Unlock() }()
+	if err := fl.Lock(); err != nil {
+		return fmt.Errorf("获取文件锁 %s 失败: %w", s.lockFile, err)
 	}
+	defer func() { _ = fl.Unlock() }()
 	return fn()
 }
 
@@ -249,15 +251,35 @@ func writeJSONAtomic(path string, v any, compact bool) error {
 }
 
 func readJSON[T any](path string, fallback T) T {
-	data, err := os.ReadFile(path)
+	out, err := readJSONStrict(path, fallback)
 	if err != nil {
 		return fallback
 	}
+	return out
+}
+
+// readJSONStrict 严格读取并解析 JSON 文件；仅当文件不存在时返回 fallback 且不报错，其余读取或解码错误原样返回。
+func readJSONStrict[T any](path string, fallback T) (T, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fallback, nil
+		}
+		return fallback, err
+	}
 	var out T
 	if err := json.Unmarshal(data, &out); err != nil {
-		return fallback
+		return fallback, fmt.Errorf("解析 %s 失败: %w", path, err)
 	}
-	return out
+	return out, nil
+}
+
+// isSafeSingleSegmentID 判断 ID 是否为合法的单段路径名（禁止空串、点目录、路径分隔符与空字符）。
+func isSafeSingleSegmentID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	return !strings.ContainsAny(id, `/\`+"\x00")
 }
 
 // readLossyArray 逐元素解码 JSON 数组，跳过损坏条目，避免单条坏记录清空整份历史。
@@ -581,15 +603,27 @@ func (s *FileStore) UpsertGroup(group protocol.BotGroup) error {
 	})
 }
 
-// DeleteGroup 删除群聊及其关联任务、已读游标与群目录。
+// DeleteGroup 删除群聊及其关联任务、已读游标与群目录（仅当目标群确实存在且 ID 合法时执行删除）。
 func (s *FileStore) DeleteGroup(id string) error {
+	if !isSafeSingleSegmentID(id) {
+		return nil
+	}
 	return s.withLock(func() error {
-		groups := s.LoadGroups()
+		groups, err := readJSONStrict[[]protocol.BotGroup](s.groupsFile, []protocol.BotGroup{})
+		if err != nil {
+			return err
+		}
 		keptGroups := make([]protocol.BotGroup, 0, len(groups))
+		matchedID := ""
 		for _, g := range groups {
-			if g.ID != id {
-				keptGroups = append(keptGroups, g)
+			if g.ID == id {
+				matchedID = g.ID
+				continue
 			}
+			keptGroups = append(keptGroups, g)
+		}
+		if matchedID == "" {
+			return nil
 		}
 		if err := writeJSONAtomic(s.groupsFile, keptGroups, false); err != nil {
 			return err
@@ -598,7 +632,7 @@ func (s *FileStore) DeleteGroup(id string) error {
 			tasks := s.LoadTasks()
 			keptTasks := make([]protocol.DispatchTask, 0, len(tasks))
 			for _, tk := range tasks {
-				if tk.GroupID == nil || *tk.GroupID != id {
+				if tk.GroupID == nil || *tk.GroupID != matchedID {
 					keptTasks = append(keptTasks, tk)
 				}
 			}
@@ -607,14 +641,16 @@ func (s *FileStore) DeleteGroup(id string) error {
 			}
 		}
 		if cursors, ok := s.readReadCursorsUnlocked(); ok {
-			if _, exists := cursors[id]; exists {
-				delete(cursors, id)
+			if _, exists := cursors[matchedID]; exists {
+				delete(cursors, matchedID)
 				if err := s.writeReadCursorsUnlocked(cursors); err != nil {
 					return err
 				}
 			}
 		}
-		_ = os.RemoveAll(filepath.Join(s.groupsDir, id))
+		if isSafeSingleSegmentID(matchedID) {
+			_ = os.RemoveAll(filepath.Join(s.groupsDir, matchedID))
+		}
 		return nil
 	})
 }
@@ -848,20 +884,32 @@ func (s *FileStore) LoadActivities() map[string]protocol.BotActivity {
 }
 
 // PruneOrphanedState 启动时清理对不上现有 Bot 或群聊的孤儿记录与孤儿 history.jsonl。
+// 若 bots.json 或 groups.json 读取/解码失败，立即中止清理以免误删有效任务与历史记录。
 func (s *FileStore) PruneOrphanedState() error {
-	bots := s.LoadBots()
-	groups := s.LoadGroups()
-	ids := make(map[string]struct{}, len(bots)+len(groups))
-	sessionNames := make(map[string]struct{}, len(bots))
-	for _, b := range bots {
-		ids[b.ID] = struct{}{}
-		sessionNames[b.HerdrSessionName] = struct{}{}
-	}
-	for _, g := range groups {
-		ids[g.ID] = struct{}{}
-	}
-
+	var (
+		bots   []protocol.Bot
+		groups []protocol.BotGroup
+	)
 	if err := s.withLock(func() error {
+		var err error
+		bots, err = readJSONStrict[[]protocol.Bot](s.botsFile, []protocol.Bot{})
+		if err != nil {
+			return err
+		}
+		groups, err = readJSONStrict[[]protocol.BotGroup](s.groupsFile, []protocol.BotGroup{})
+		if err != nil {
+			return err
+		}
+		ids := make(map[string]struct{}, len(bots)+len(groups))
+		sessionNames := make(map[string]struct{}, len(bots))
+		for _, b := range bots {
+			ids[b.ID] = struct{}{}
+			sessionNames[b.HerdrSessionName] = struct{}{}
+		}
+		for _, g := range groups {
+			ids[g.ID] = struct{}{}
+		}
+
 		tasks := s.LoadTasks()
 		keptTasks := make([]protocol.DispatchTask, 0, len(tasks))
 		for _, tk := range tasks {

@@ -320,3 +320,103 @@ func TestArtifactStorePublishResolveAndSecurity(t *testing.T) {
 		t.Fatalf("软链逃逸应返回 ErrInvalidArtifactPath, got: %v", err)
 	}
 }
+
+func TestDeleteGroupSafetyPruneStrictAndLockFailure(t *testing.T) {
+	root := t.TempDir()
+	st := NewFileStore(root)
+	if err := st.Bootstrap(); err != nil {
+		t.Fatalf("Bootstrap 失败: %v", err)
+	}
+
+	// 1. DeleteGroup 拒绝越界 ID 和不存在的群，不得误删群目录外的文件
+	victimDir := filepath.Join(root, "victim")
+	if err := os.MkdirAll(victimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	victimFile := filepath.Join(victimDir, "keep.txt")
+	if err := os.WriteFile(victimFile, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteGroup("../victim"); err != nil {
+		t.Fatalf("越界 ID DeleteGroup 不应报错: %v", err)
+	}
+	if _, err := os.Stat(victimFile); err != nil {
+		t.Fatalf("DeleteGroup 越界删除了外部目录: %v", err)
+	}
+	if err := st.DeleteGroup("non-existent-group"); err != nil {
+		t.Fatalf("删除不存在的群不应报错: %v", err)
+	}
+
+	// 2. bots.json 损坏时 PruneOrphanedState 必须中止，不得清空任务与 history.jsonl
+	bot := protocol.Bot{
+		ID:               "bot-1",
+		Name:             "Lulu",
+		AgentID:          "claude-code",
+		WorkspacePath:    filepath.Join(root, "bots", "bot-1"),
+		HerdrSessionName: "bot-1",
+		MemoryNamespace:  "bot-1",
+		IsLead:           true,
+	}
+	if err := st.SaveBots([]protocol.Bot{bot}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bot.WorkspacePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	histPath := filepath.Join(bot.WorkspacePath, HistoryFileName)
+	histRaw := []byte("{\"id\":\"h1\"}\n")
+	if err := os.WriteFile(histPath, histRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tk := protocol.DispatchTask{
+		ID:          "t-1",
+		BotID:       bot.ID,
+		BotName:     bot.Name,
+		Prompt:      "hi",
+		CreatedAt:   protocol.NowTimestamp(),
+		Status:      protocol.TaskStatusCompleted,
+		FollowUps:   []protocol.TaskFollowUp{},
+		PostReplies: []protocol.TaskReply{},
+		Steps:       []protocol.TaskStep{},
+	}
+	if err := st.UpsertTask(tk); err != nil {
+		t.Fatal(err)
+	}
+	tasksBefore, err := os.ReadFile(st.tasksFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.botsFile, []byte("{corrupt json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PruneOrphanedState(); err == nil {
+		t.Fatalf("bots.json 损坏时 PruneOrphanedState 必须返回错误")
+	}
+	tasksAfter, err := os.ReadFile(st.tasksFile)
+	if err != nil || string(tasksAfter) != string(tasksBefore) {
+		t.Fatalf("bots.json 损坏时 tasks.json 不应被修改")
+	}
+	histAfter, err := os.ReadFile(histPath)
+	if err != nil || string(histAfter) != string(histRaw) {
+		t.Fatalf("bots.json 损坏时 history.jsonl 不应被删除")
+	}
+
+	// 3. 文件锁路径不可用时 withLock 必须失败且不得执行写闭包
+	badLockRoot := t.TempDir()
+	badStore := NewFileStore(badLockRoot)
+	if err := os.MkdirAll(badStore.runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(badStore.runDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(badStore.runDir, 0o755) })
+	ran := false
+	err = badStore.withLock(func() error {
+		ran = true
+		return nil
+	})
+	if err == nil || ran {
+		t.Fatalf("文件锁不可用时 withLock 应报错且不执行写闭包：err=%v ran=%v", err, ran)
+	}
+}
