@@ -48,7 +48,7 @@ public final class RemoteFiles {
 
     typealias FileDataFetcher = @MainActor (_ path: String, _ onProgress: @escaping @MainActor (Double) -> Void) async -> Data?
 
-    public static let shared = RemoteFiles()
+    public static let shared = RemoteFiles(isSharedInstance: true)
 
     /// 下载用的客户端（本机为 nil）
     @ObservationIgnored public private(set) weak var client: EngineClient?
@@ -81,24 +81,54 @@ public final class RemoteFiles {
     @ObservationIgnored private let customFetcher: FileDataFetcher?
     @ObservationIgnored private let revealDelay: Duration
     @ObservationIgnored private let forceRemote: Bool
-    /// 是否远程模式
+    /// 是否远程模式（全局兼容桥接，供单服旧路径使用）
     private nonisolated static let remoteFlag = Mutex(false)
-    /// server 主目录（快照带来；本机模式与本机相同）
+    /// server 主目录（全局兼容桥接，供单服旧路径使用）
     private nonisolated static let serverHome = Mutex<String?>(nil)
+    /// 当前实例是否为全局兼容单例（仅全局单例写回旧静态桥接属性）
+    private nonisolated let isSharedInstance: Bool
+    /// 当前实例是否处于远程模式
+    private nonisolated let instanceRemoteFlag: Mutex<Bool>
+    /// 当前实例的 server 主目录（展开 ~ 路径与写缓存时使用，多服互不覆盖）
+    private nonisolated let homeDirectoryLock = Mutex<String?>(nil)
+
+    public convenience init() {
+        self.init(
+            cacheRootOverride: nil,
+            forceRemote: false,
+            revealDelay: RemoteFiles.defaultRevealDelay,
+            isSharedInstance: false,
+            fetcher: nil
+        )
+    }
 
     init(
         cacheRootOverride: URL? = nil,
         forceRemote: Bool = false,
         revealDelay: Duration = RemoteFiles.defaultRevealDelay,
+        isSharedInstance: Bool = false,
         fetcher: FileDataFetcher? = nil
     ) {
         self.cacheRootOverride = cacheRootOverride
         self.forceRemote = forceRemote
         self.revealDelay = revealDelay
+        self.isSharedInstance = isSharedInstance
         self.customFetcher = fetcher
+        self.instanceRemoteFlag = Mutex(forceRemote)
     }
 
-    /// 展开回复里 ~ 开头路径用的主目录（远程时是 server 的，旧版 server 为 nil）
+    /// 当前连接展开回复里 ~ 开头路径用的主目录（实例隔离，不跨服覆盖）
+    public nonisolated var homeDirectory: String? {
+        get { homeDirectoryLock.withLock { $0 } }
+        set {
+            homeDirectoryLock.withLock { $0 = newValue }
+            if isSharedInstance {
+                Self.serverHome.withLock { $0 = newValue }
+            }
+        }
+    }
+
+    /// 展开回复里 ~ 开头路径用的主目录（全局兼容属性，单服旧路径使用）
     public nonisolated static var serverHomeDirectory: String? {
         get { serverHome.withLock { $0 } }
         set { serverHome.withLock { $0 = newValue } }
@@ -382,7 +412,12 @@ public final class RemoteFiles {
         return FileManager.default.fileExists(atPath: local) ? local : nil
     }
 
-    /// 文件是否存在（远程视为存在）
+    /// 实例级文件存在性检查（远程连接视为存在，多服互不污染）
+    public nonisolated func fileExists(_ path: String) -> Bool {
+        instanceRemoteFlag.withLock { $0 } || FileManager.default.fileExists(atPath: path)
+    }
+
+    /// 文件是否存在（远程视为存在；全局兼容入口，单服旧路径使用）
     public nonisolated static func exists(_ path: String) -> Bool {
         remoteFlag.withLock { $0 } || FileManager.default.fileExists(atPath: path)
     }
@@ -394,7 +429,11 @@ public final class RemoteFiles {
         for item in pendingUploads { try? fm.removeItem(at: item.stagedURL) }
         pendingUploads.removeAll()
         self.client = client
-        Self.remoteFlag.withLock { $0 = client != nil }
+        let remote = forceRemote || client != nil
+        instanceRemoteFlag.withLock { $0 = remote }
+        if isSharedInstance {
+            Self.remoteFlag.withLock { $0 = remote }
+        }
         downloading.removeAll()
         missingPaths.removeAll()
         probedPaths.removeAll()

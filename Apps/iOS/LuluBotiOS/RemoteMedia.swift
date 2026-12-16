@@ -23,48 +23,60 @@ enum RemoteMedia {
     private static var loadingThumbnailPaths: Set<String> = []
     /// 当前系统 QuickLook 预览控制器代理（关闭回调自动清空）
     private static var activePreview: PreviewCoordinator?
-    /// 提示回调（文件不存在、已清理或连接断开时弹 toast）
-    static var onToast: ((String) -> Void)?
-    /// 当前是否处于已连接状态（用于区分「连接已断开」与「文件不存在或已清理」）
-    static var isConnected: () -> Bool = { true }
+    /// 提示回调（按 RemoteFiles 实例精确匹配所属连接）
+    static var onToast: ((RemoteFiles?, String) -> Void)?
+    /// 指定连接是否处于已连接状态（按 RemoteFiles 实例精确匹配）
+    static var isConnected: (RemoteFiles?) -> Bool = { _ in true }
 
-    /// 启动时注册到共享设计层
+    /// 启动时注册到共享设计层（全部优先走按连接隔离的 RemoteFiles 实例，绝不混用全局单例）
     static func register() {
-        // 读 revision：远程文件下载或后台解码完成后重新渲染
-        BotAvatarImages.load = { path in
-            _ = RemoteFiles.shared.revision
+        BotAvatarImages.loadForFiles = { path, remoteFiles in
+            _ = remoteFiles.revision
             _ = decodeSignal.revision
-            return cachedImage(at: path).map(Image.init(uiImage:))
+            return cachedImage(at: path, remoteFiles: remoteFiles).map(Image.init(uiImage:))
         }
-        AttachmentThumbnails.cached = { url in
-            guard let local = RemoteFiles.shared.cached(url.path) else { return nil }
+        BotAvatarImages.load = { path in
+            BotAvatarImages.loadForFiles?(path, .shared)
+        }
+        AttachmentThumbnails.cachedForFiles = { url, remoteFiles in
+            guard let local = remoteFiles.cached(url.path) else { return nil }
             return PreviewImageCache.shared.cachedImage(for: URL(fileURLWithPath: local), maxPixelSize: PreviewImageCache.defaultThumbnailMaxPixelSize).map(UIImage.init(cgImage:))
         }
-        AttachmentThumbnails.load = { url, maxPixelSize in
-            guard let local = await RemoteFiles.shared.fetch(url) else { return nil }
+        AttachmentThumbnails.cached = { url in
+            AttachmentThumbnails.cachedForFiles?(url, .shared)
+        }
+        AttachmentThumbnails.loadForFiles = { url, maxPixelSize, remoteFiles in
+            guard let local = await remoteFiles.fetch(url) else { return nil }
             return await PreviewImageCache.shared.loadImage(for: local, maxPixelSize: maxPixelSize, priority: .utility).map(UIImage.init(cgImage:))
+        }
+        AttachmentThumbnails.load = { url, maxPixelSize in
+            await AttachmentThumbnails.loadForFiles?(url, maxPixelSize, .shared)
         }
         MarkdownImageRendering.render = { alt, url, _ in
             AnyView(RemoteImageView(url: url, alt: alt))
         }
     }
 
-    /// 供视图读取的解码版本号（配合 `RemoteFiles.shared.revision` 驱动异步解码完成刷新）
+    /// 供视图读取的解码版本号（配合 `remoteFiles.revision` 驱动异步解码完成刷新）
     static var decodeRevision: UInt64 {
         decodeSignal.revision
     }
 
     /// 仅从内存缓存读取已解码图片；未命中时在后台异步下载并按缩略图规格降采样解码（主线程零磁盘 I/O）
-    static func cachedImage(at path: String, maxPixelSize: Int = PreviewImageCache.defaultThumbnailMaxPixelSize) -> UIImage? {
-        if let local = RemoteFiles.shared.cached(path) {
+    static func cachedImage(
+        at path: String,
+        remoteFiles: RemoteFiles = .shared,
+        maxPixelSize: Int = PreviewImageCache.defaultThumbnailMaxPixelSize
+    ) -> UIImage? {
+        if let local = remoteFiles.cached(path) {
             let localURL = URL(fileURLWithPath: local)
             if let hit = PreviewImageCache.shared.cachedImage(for: localURL, maxPixelSize: maxPixelSize) {
                 return UIImage(cgImage: hit)
             }
-            scheduleThumbnailDecode(remotePath: path, localURL: localURL, maxPixelSize: maxPixelSize)
+            scheduleThumbnailDecode(remotePath: path, localURL: localURL, remoteFiles: remoteFiles, maxPixelSize: maxPixelSize)
             return nil
         }
-        scheduleRemoteDownloadAndDecode(remotePath: path, maxPixelSize: maxPixelSize)
+        scheduleRemoteDownloadAndDecode(remotePath: path, remoteFiles: remoteFiles, maxPixelSize: maxPixelSize)
         return nil
     }
 
@@ -76,13 +88,13 @@ enum RemoteMedia {
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
         case .markdownPreview:
             guard FileManager.default.fileExists(atPath: url.path) else {
-                onToast?(missingFileMessage(displayName: name, isRemote: false))
+                onToast?(nil, missingFileMessage(displayName: name, isRemote: false))
                 return
             }
             Task { await presentMarkdownOrFallback(localURL: url, title: name) }
         case .systemQuickLook:
             guard FileManager.default.fileExists(atPath: url.path) else {
-                onToast?(missingFileMessage(displayName: name, isRemote: false))
+                onToast?(nil, missingFileMessage(displayName: name, isRemote: false))
                 return
             }
             presentQuickLook(localURL: url)
@@ -90,35 +102,35 @@ enum RemoteMedia {
     }
 
     /// 下载并预览 server 上的文件，Markdown 用原生 MarkdownView 渲染，其余文件走无闪屏 QuickLook
-    static func previewRemote(_ url: URL, displayName: String? = nil) async {
+    static func previewRemote(_ url: URL, displayName: String? = nil, remoteFiles: RemoteFiles = .shared) async {
         let name = displayName ?? (url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent)
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
         case .markdownPreview:
-            switch await RemoteFiles.shared.fetchForPresentation(url, displayName: name) {
+            switch await remoteFiles.fetchForPresentation(url, displayName: name) {
             case .ready(let local):
-                await presentMarkdownOrFallback(localURL: local, title: name)
+                await presentMarkdownOrFallback(localURL: local, title: name, remoteFiles: remoteFiles)
             case .cancelled:
                 break
             case .failed:
-                onToast?(missingFileMessage(displayName: name, isRemote: true))
+                onToast?(remoteFiles, missingFileMessage(displayName: name, isRemote: true, remoteFiles: remoteFiles))
             }
         case .systemQuickLook:
-            switch await RemoteFiles.shared.fetchForPresentation(url, displayName: name) {
+            switch await remoteFiles.fetchForPresentation(url, displayName: name) {
             case .ready(let local):
                 presentQuickLook(localURL: local)
             case .cancelled:
                 break
             case .failed:
-                onToast?(missingFileMessage(displayName: name, isRemote: true))
+                onToast?(remoteFiles, missingFileMessage(displayName: name, isRemote: true, remoteFiles: remoteFiles))
             }
         }
     }
 
     /// 缺失或断连时的统一提示文案
-    static func missingFileMessage(displayName: String, isRemote: Bool) -> String {
-        if isRemote && !isConnected() {
+    static func missingFileMessage(displayName: String, isRemote: Bool, remoteFiles: RemoteFiles? = nil) -> String {
+        if isRemote && !isConnected(remoteFiles) {
             return L("连接已断开，无法打开「\(displayName)」", "Disconnected, can't open \"\(displayName)\"")
         }
         return L("「\(displayName)」不存在或已清理", "\"\(displayName)\" no longer exists")
@@ -126,8 +138,8 @@ enum RemoteMedia {
 
     // MARK: - 后台缩略图解码
 
-    private static func scheduleThumbnailDecode(remotePath: String, localURL: URL, maxPixelSize: Int) {
-        let key = "\(remotePath)#\(maxPixelSize)"
+    private static func scheduleThumbnailDecode(remotePath: String, localURL: URL, remoteFiles: RemoteFiles, maxPixelSize: Int) {
+        let key = "\(ObjectIdentifier(remoteFiles))|\(remotePath)#\(maxPixelSize)"
         guard loadingThumbnailPaths.insert(key).inserted else { return }
         Task { @MainActor in
             defer { loadingThumbnailPaths.remove(key) }
@@ -137,12 +149,12 @@ enum RemoteMedia {
         }
     }
 
-    private static func scheduleRemoteDownloadAndDecode(remotePath: String, maxPixelSize: Int) {
-        let key = "\(remotePath)#\(maxPixelSize)"
+    private static func scheduleRemoteDownloadAndDecode(remotePath: String, remoteFiles: RemoteFiles, maxPixelSize: Int) {
+        let key = "\(ObjectIdentifier(remoteFiles))|\(remotePath)#\(maxPixelSize)"
         guard loadingThumbnailPaths.insert(key).inserted else { return }
         Task { @MainActor in
             defer { loadingThumbnailPaths.remove(key) }
-            guard let local = await RemoteFiles.shared.fetch(URL(fileURLWithPath: remotePath)) else { return }
+            guard let local = await remoteFiles.fetch(URL(fileURLWithPath: remotePath)) else { return }
             if await PreviewImageCache.shared.loadImage(for: local, maxPixelSize: maxPixelSize, priority: .utility) != nil {
                 decodeSignal.revision &+= 1
             }
@@ -152,7 +164,7 @@ enum RemoteMedia {
     // MARK: - 预览控制器呈现（零卸载底层页面、零闪屏）
 
     /// 后台读取 Markdown 正文并以 `.pageSheet` 弹出原生 MarkdownView 预览；超大或非 UTF-8 自动回退 QuickLook
-    private static func presentMarkdownOrFallback(localURL: URL, title: String) async {
+    private static func presentMarkdownOrFallback(localURL: URL, title: String, remoteFiles: RemoteFiles = .shared) async {
         let text = await Task.detached(priority: .userInitiated) {
             MediaPreviewRouter.loadMarkdownPreviewText(at: localURL)
         }.value
@@ -168,7 +180,7 @@ enum RemoteMedia {
             fileURL: localURL,
             onOpenURL: { targetURL in
                 if targetURL.isFileURL {
-                    Task { await previewRemote(targetURL) }
+                    Task { await previewRemote(targetURL, remoteFiles: remoteFiles) }
                 } else {
                     UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
                 }
@@ -177,6 +189,7 @@ enum RemoteMedia {
                 presenter?.dismiss(animated: true)
             }
         )
+        .environment(\.remoteFiles, remoteFiles)
         let host = UIHostingController(rootView: sheet)
         host.modalPresentationStyle = .pageSheet
         host.sheetPresentationController?.prefersGrabberVisible = true
@@ -241,12 +254,13 @@ enum RemoteMedia {
 struct RemoteImageView: View {
     let url: URL
     let alt: String
+    @Environment(\.remoteFiles) private var remoteFiles
 
     var body: some View {
         // 读 revision：远程下载或后台解码完成后刷新
-        let _ = RemoteFiles.shared.revision
+        let _ = remoteFiles.revision
         let _ = RemoteMedia.decodeRevision
-        let image = url.isFileURL ? RemoteMedia.cachedImage(at: url.path) : nil
+        let image = url.isFileURL ? RemoteMedia.cachedImage(at: url.path, remoteFiles: remoteFiles) : nil
         Group {
             if let image {
                 Image(uiImage: image)
@@ -267,7 +281,7 @@ struct RemoteImageView: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { Task { await RemoteMedia.previewRemote(url, displayName: alt.isEmpty ? nil : alt) } }
+        .onTapGesture { Task { await RemoteMedia.previewRemote(url, displayName: alt.isEmpty ? nil : alt, remoteFiles: remoteFiles) } }
     }
 
     private func displaySize(of image: UIImage) -> CGSize {
@@ -280,10 +294,11 @@ struct RemoteAttachmentList: View {
     let allItems: [MediaReference]
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.remoteFiles) private var remoteFiles
 
     /// 去掉 server 上已不存在的文件（与 Mac 过滤本机已删文件一致）
     private var items: [MediaReference] {
-        allItems.filter { !$0.url.isFileURL || !RemoteFiles.shared.missingPaths.contains($0.url.path) }
+        allItems.filter { !$0.url.isFileURL || !remoteFiles.missingPaths.contains($0.url.path) }
     }
 
     var body: some View {
@@ -315,12 +330,12 @@ struct RemoteAttachmentList: View {
         }
         .task(id: allItems.map(\.url)) {
             for item in allItems where item.url.isFileURL {
-                await RemoteFiles.shared.probe(item.url.path)
+                await remoteFiles.probe(item.url.path)
             }
         }
     }
 
     private func preview(_ item: MediaReference) {
-        Task { await RemoteMedia.previewRemote(item.url, displayName: item.title) }
+        Task { await RemoteMedia.previewRemote(item.url, displayName: item.title, remoteFiles: remoteFiles) }
     }
 }

@@ -129,6 +129,7 @@ private struct OptionPickerRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIButton {
         var config = UIButton.Configuration.plain()
+        config.contentInsets = .zero
         config.indicator = .popup
         config.baseForegroundColor = .secondaryLabel
         config.titleLineBreakMode = .byTruncatingMiddle

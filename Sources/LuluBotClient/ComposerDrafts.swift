@@ -413,12 +413,12 @@ extension EngineSession {
         let localEntries = isRemote ? Self.localUploadEntries(from: draftAttachments) : []
         let attachments = isRemote ? try await client.uploadingFiles(in: draftAttachments) : draftAttachments
         if isRemote, !localEntries.isEmpty {
-            RemoteFiles.shared.stagePendingUploads(localEntries, conversationId: id)
+            remoteFiles.stagePendingUploads(localEntries, conversationId: id)
         }
         do {
             try await request(ComposerDrafts.request(to: target, segments: trimmed, attachments: attachments, catalog: mentionCatalog, sendNow: sendNow))
         } catch {
-            if isRemote { RemoteFiles.shared.discardPendingUploads(for: id) }
+            if isRemote { remoteFiles.discardPendingUploads(for: id) }
             throw error
         }
         drafts.clear(for: id, revision: current.revision)

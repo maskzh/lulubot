@@ -7,6 +7,7 @@ import SwiftUI
 /// 群为名称、成员与删除。数据与判断全部来自共享的 `EngineMirror`，操作即 server 请求，与 Mac 一致
 struct ConversationDetailView: View {
     let session: EngineSession
+    let serverName: String
     let conversationId: String
 
     @Environment(\.dismiss) private var dismiss
@@ -54,6 +55,13 @@ struct ConversationDetailView: View {
                     .onSubmit { saveProfile(bot) }
             }
             Section {
+                if !serverName.isEmpty {
+                    LabeledContent(L("服务器", "Server")) {
+                        Text(serverName)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
                 LabeledContent("Agent") {
                     AgentPicker(
                         agents: mirror.agents,
@@ -380,6 +388,13 @@ struct ConversationDetailView: View {
             Section(L("名称", "Name")) {
                 TextField(L("群名称", "Group Name"), text: $nameInput)
                     .onSubmit { renameGroup(group) }
+                if !serverName.isEmpty {
+                    LabeledContent(L("服务器", "Server")) {
+                        Text(serverName)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
             }
             Section {
                 ForEach(members) { bot in

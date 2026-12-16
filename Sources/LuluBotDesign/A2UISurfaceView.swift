@@ -104,7 +104,8 @@ enum A2UISurfaceControllerCache {
     /// 最多缓存的卡片控制器数量（超出按 LRU 淘汰）
     private static let capacity = 64
     private static var storage = BoundedCache<String, A2UISurfaceController>(capacity: capacity)
-    private static var prewarmTask: Task<Void, Never>?
+    /// 按连接作用域隔离后台预热任务，避免多服同时到达快照时互相取消预热
+    private static var prewarmTasks: [String: Task<Void, Never>] = [:]
 
     /// 取得并同步卡片对应的控制器（命中且内容未变时直接复用，零开销）
     static func controller(for surface: BotSurface) -> A2UISurfaceController {
@@ -124,10 +125,10 @@ enum A2UISurfaceControllerCache {
     }
 
     /// 后台空闲时在主线程逐张预建卡片控制器，避免一次性阻塞首帧
-    static func prewarm(_ surfaces: [BotSurface]) {
+    static func prewarm(_ surfaces: [BotSurface], scope: String = "default") {
         guard !surfaces.isEmpty else { return }
-        prewarmTask?.cancel()
-        prewarmTask = Task(priority: .utility) { @MainActor in
+        prewarmTasks[scope]?.cancel()
+        prewarmTasks[scope] = Task(priority: .utility) { @MainActor in
             for surface in surfaces {
                 guard !Task.isCancelled else { return }
                 _ = controller(for: surface)

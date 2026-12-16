@@ -1,3 +1,4 @@
+import Foundation
 import LuluBotClient
 import LuluBotCore
 import LuluBotKit
@@ -7,6 +8,8 @@ import LuluBotKit
 @MainActor
 public final class ConversationModels {
     private let mirror: EngineMirror
+    private let remoteFiles: RemoteFiles
+    private let prewarmScope = UUID().uuidString
     private var models: [String: BotConversationModel] = [:]
     /// 当前排版字号（语言或字号变化时让预编译缓存失效）
     private var chatFontSize: ChatFontSize
@@ -19,8 +22,9 @@ public final class ConversationModels {
         }
     }
 
-    public init(mirror: EngineMirror, chatFontSize: ChatFontSize, showsReplyActions: Bool) {
+    public init(mirror: EngineMirror, remoteFiles: RemoteFiles = .shared, chatFontSize: ChatFontSize, showsReplyActions: Bool) {
         self.mirror = mirror
+        self.remoteFiles = remoteFiles
         self.chatFontSize = chatFontSize
         self.showsReplyActions = showsReplyActions
         prewarm(mirror.railIds)
@@ -28,8 +32,14 @@ public final class ConversationModels {
 
     public func model(for conversationId: String) -> BotConversationModel {
         if let existing = models[conversationId] { return existing }
-        // 远程时文件在 server 上，视为存在、用到时再下载
-        let model = BotConversationModel(botId: conversationId, fileExists: RemoteFiles.exists, showsReplyActions: showsReplyActions)
+        // 远程时文件在 server 上，视为存在、用到时再下载（按当前连接的 RemoteFiles 实例隔离）
+        let remoteFiles = self.remoteFiles
+        let model = BotConversationModel(
+            botId: conversationId,
+            fileExists: { remoteFiles.fileExists($0) },
+            homeDirectory: { remoteFiles.homeDirectory },
+            showsReplyActions: showsReplyActions
+        )
         model.invalidateLocalizedCache(chatFontSize: chatFontSize)
         model.update(tasks: mirror.tasks(for: conversationId))
         model.update(surfaces: mirror.surfaces(for: conversationId))
@@ -42,7 +52,7 @@ public final class ConversationModels {
     public func prewarm(_ conversationIds: [String]) {
         for id in conversationIds { _ = model(for: id) }
         let surfaces = conversationIds.flatMap { mirror.surfaces(for: $0) }
-        A2UISurfaceControllerCache.prewarm(surfaces)
+        A2UISurfaceControllerCache.prewarm(surfaces, scope: prewarmScope)
     }
 
     /// 镜像变化后同步到各会话（自动为新会话预编译，每个模型只在自己的数据变化时重算）
@@ -65,7 +75,7 @@ public final class ConversationModels {
             models[updated.conversationId]?.update(tasks: mirror.tasks(for: updated.conversationId))
         case .surfaces:
             for (id, model) in models { model.update(surfaces: mirror.surfaces(for: id)) }
-            A2UISurfaceControllerCache.prewarm(mirror.railIds.flatMap { mirror.surfaces(for: $0) })
+            A2UISurfaceControllerCache.prewarm(mirror.railIds.flatMap { mirror.surfaces(for: $0) }, scope: prewarmScope)
         default:
             break
         }
@@ -77,3 +87,6 @@ public final class ConversationModels {
         for model in models.values { model.invalidateLocalizedCache(chatFontSize: chatFontSize) }
     }
 }
+
+
+extension ConversationModels: ServerConversationModels {}

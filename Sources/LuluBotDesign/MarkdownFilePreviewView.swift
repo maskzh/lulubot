@@ -8,6 +8,7 @@ public struct MarkdownFilePreviewContent: View {
     let markdown: String
 
     @Environment(\.chatFontSize) private var chatFontSize
+    @Environment(\.remoteFiles) private var remoteFiles
 
     /// 宽屏阅读区最大行宽（避免 Mac 宽窗下单行过长影响阅读体验）
     private static let maxReadingWidth: CGFloat = 760
@@ -17,7 +18,7 @@ public struct MarkdownFilePreviewContent: View {
     }
 
     private var segments: [MarkdownSegment] {
-        MarkdownDocument.segments(markdown, homeDirectory: RemoteFiles.serverHomeDirectory)
+        MarkdownDocument.segments(markdown, homeDirectory: remoteFiles.homeDirectory)
     }
 
     public var body: some View {

@@ -131,9 +131,10 @@ type MarkUnreadParams struct {
 	ConversationID string `json:"conversationId"`
 }
 
-// ArrangeRailParams arrangeRail 重排侧栏顺序请求参数。
+// ArrangeRailParams arrangeRail 重排侧栏顺序与置顶状态请求参数。
 type ArrangeRailParams struct {
-	Order []string `json:"order"`
+	Order  []string `json:"order"`
+	Pinned []string `json:"pinned,omitempty"`
 }
 
 // MarshalJSON 保证 order 编码为 [] 而非 null。

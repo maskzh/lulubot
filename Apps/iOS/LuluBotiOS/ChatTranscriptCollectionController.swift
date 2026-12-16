@@ -49,6 +49,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     static let chatFontSize = ChatFontSize.mobile
 
     let session: EngineSession
+    let serverId: String
     let conversationId: String
     let model: BotConversationModel
     var onQuoteFocused: (() -> Void)?
@@ -123,11 +124,13 @@ final class ChatTranscriptCollectionController: UIViewController {
 
     init(
         session: EngineSession,
+        serverId: String,
         conversationId: String,
         model: BotConversationModel,
         dynamicTypeSize: DynamicTypeSize
     ) {
         self.session = session
+        self.serverId = serverId
         self.conversationId = conversationId
         self.model = model
         self.dynamicTypeSize = dynamicTypeSize
@@ -354,7 +357,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             return true
         }
         guard url.isFileURL else { return false }
-        Task { await RemoteMedia.previewRemote(url) }
+        Task { await RemoteMedia.previewRemote(url, remoteFiles: session.remoteFiles) }
         return true
     }
 
@@ -376,7 +379,9 @@ final class ChatTranscriptCollectionController: UIViewController {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
                     self?.reportRenderedHeight(height, for: item)
                 }
-            cell.contentConfiguration = UIHostingConfiguration { reported }
+            cell.contentConfiguration = UIHostingConfiguration {
+                reported.environment(\.remoteFiles, session.remoteFiles)
+            }
                 .margins(.top, topMargin(for: item))
                 .margins(.leading, DS.Spacing.xxl)
                 .margins(.trailing, DS.Spacing.xxl)

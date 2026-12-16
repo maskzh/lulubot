@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import LuluBotClient
 import LuluBotCore
 import SwiftUI
 import UIKit
@@ -7,6 +8,7 @@ import UIKit
 /// 直接挂载 `UIContextMenuInteraction`，由 UIKit 原生处理单卡抬起高亮、原位隐藏、同行其他卡片留存与收起动画。
 struct UIKitFileAttachmentListRepresentable: UIViewRepresentable {
     let entries: [FileAttachmentCardModel]
+    let remoteFiles: RemoteFiles
     let edgeBleed: CGFloat
     let onPreview: (MediaReference) -> Void
 
@@ -15,7 +17,7 @@ struct UIKitFileAttachmentListRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: FileAttachmentScrollView, context: Context) {
-        uiView.update(entries: entries, edgeBleed: edgeBleed, onPreview: onPreview)
+        uiView.update(entries: entries, remoteFiles: remoteFiles, edgeBleed: edgeBleed, onPreview: onPreview)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: FileAttachmentScrollView, context: Context) -> CGSize? {
@@ -71,7 +73,7 @@ final class FileAttachmentScrollView: UIScrollView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(entries: [FileAttachmentCardModel], edgeBleed: CGFloat, onPreview: @escaping (MediaReference) -> Void) {
+    func update(entries: [FileAttachmentCardModel], remoteFiles: RemoteFiles, edgeBleed: CGFloat, onPreview: @escaping (MediaReference) -> Void) {
         if currentEdgeBleed != edgeBleed {
             currentEdgeBleed = edgeBleed
             contentInset = UIEdgeInsets(top: 0, left: edgeBleed, bottom: 0, right: edgeBleed)
@@ -90,7 +92,7 @@ final class FileAttachmentScrollView: UIScrollView {
         }
 
         for (card, entry) in zip(cardViews, entries) {
-            card.configure(with: entry) {
+            card.configure(with: entry, remoteFiles: remoteFiles) {
                 onPreview(entry.item)
             }
         }
@@ -107,6 +109,7 @@ final class FileAttachmentCardUIView: UIView, UIContextMenuInteractionDelegate {
     private let downloadedIconView = UIImageView()
 
     private var currentEntry: FileAttachmentCardModel?
+    private var remoteFiles: RemoteFiles = .shared
     private var onPreview: (() -> Void)?
 
     /// 卡片细边框透明度（与 `DS.Stroke.subtleBorder` 一致）
@@ -261,7 +264,8 @@ final class FileAttachmentCardUIView: UIView, UIContextMenuInteractionDelegate {
         onPreview?()
     }
 
-    func configure(with entry: FileAttachmentCardModel, onPreview: @escaping () -> Void) {
+    func configure(with entry: FileAttachmentCardModel, remoteFiles: RemoteFiles, onPreview: @escaping () -> Void) {
+        self.remoteFiles = remoteFiles
         self.onPreview = onPreview
         guard currentEntry != entry else { return }
         currentEntry = entry
@@ -290,7 +294,7 @@ final class FileAttachmentCardUIView: UIView, UIContextMenuInteractionDelegate {
     ) -> UIContextMenuConfiguration? {
         guard let entry = currentEntry else { return nil }
         let previewAction = onPreview
-        let model = entry.menuModel {
+        let model = entry.menuModel(remoteFiles: remoteFiles) {
             previewAction?()
         }
         guard !model.isEmpty else { return nil }

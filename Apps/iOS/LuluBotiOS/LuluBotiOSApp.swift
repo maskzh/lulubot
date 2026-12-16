@@ -66,14 +66,12 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if let session = state.session, let models = state.conversationModels {
+            if !state.connections.isEmpty {
                 ConversationNavigationHost(
                     state: state,
-                    session: session,
-                    models: models,
-                    railIds: session.mirror.railIds,
-                    hasLoadedSnapshot: session.mirror.hasLoadedSnapshot,
-                    dynamicTypeSize: dynamicTypeSize
+                    railSignature: state.railSignature,
+                    dynamicTypeSize: dynamicTypeSize,
+                    onOpenSettings: { isShowingServer = true }
                 )
                 .ignoresSafeArea()
             } else {
@@ -95,18 +93,20 @@ struct RootView: View {
                         }
                     }
                 }
-                .sheet(isPresented: $isShowingServer) {
-                    NavigationStack { ServerSettingsView(state: state) }
-                }
                 .onAppear { isShowingServer = true }
             }
         }
+        // 设置弹框提升到 RootView 外层，0↔1 台服务器切换时不销毁或重弹 Sheet
+        .sheet(isPresented: $isShowingServer) {
+            NavigationStack { ServerSettingsView(state: state) }
+        }
         .overlay(alignment: .top) {
             VStack(spacing: DS.Spacing.md) {
-                if let notice = state.session?.notice(visibleIn: state.visibleConversationId) {
+                if let notice = state.visibleNotice {
                     NoticeBanner(title: notice.title, message: notice.message) {
-                        if let bot = notice.botId.flatMap({ id in state.mirror?.bots.first { $0.id == id } }) {
+                        if let bot = state.noticeBot(notice) {
                             BotAvatar(bot: bot, size: DS.Avatar.xl)
+                                .environment(\.remoteFiles, state.noticeRemoteFiles(notice))
                         }
                     }
                     .id(notice.id)
@@ -114,17 +114,17 @@ struct RootView: View {
                     .onTapGesture { state.openNoticeConversation() }
                     // 上滑收起
                     .gesture(DragGesture(minimumDistance: DS.Spacing.lg).onEnded { value in
-                        if value.translation.height < 0 { state.session?.dismissNotice() }
+                        if value.translation.height < 0 { state.dismissVisibleNotice() }
                     })
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                if let download = RemoteFiles.shared.activeDownload {
-                    RemoteDownloadToast(download) {
-                        RemoteFiles.shared.cancelActiveDownload()
+                if let active = state.pool.activeDownload {
+                    RemoteDownloadToast(active.download) {
+                        state.pool.cancelActiveDownload(serverId: active.serverId)
                     }
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                if let toast = state.session?.toast(visibleIn: state.visibleConversationId) {
+                if let toast = state.visibleToast {
                     ToastCapsule(toast)
                         .allowsHitTesting(false)
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -133,15 +133,12 @@ struct RootView: View {
             .padding(.horizontal, DS.Spacing.xxl)
             .padding(.top, DS.Layout.toastTopOffset)
         }
-        .animation(DS.Motion.standard, value: RemoteFiles.shared.activeDownload)
-        .animation(DS.Motion.standard, value: state.session?.toast(visibleIn: state.visibleConversationId))
-        .animation(DS.Motion.standard, value: state.session?.notice(visibleIn: state.visibleConversationId))
-        // 连上 server 且快照就绪后把分享扩展排队的内容放进草稿
-        .onChange(of: state.session?.remoteConnected, initial: true) { _, connected in
-            if connected == true { state.applyPendingShares() }
-        }
-        .onChange(of: state.mirror?.hasLoadedSnapshot, initial: true) { _, loaded in
-            if loaded == true { state.applyPendingShares() }
+        .animation(DS.Motion.standard, value: state.pool.activeDownload?.download)
+        .animation(DS.Motion.standard, value: state.visibleToast)
+        .animation(DS.Motion.standard, value: state.visibleNotice)
+        // 任一台 server 连接就绪且快照就绪后把分享扩展排队的内容放进草稿
+        .onChange(of: state.connectionReadinessSignature, initial: true) { _, _ in
+            state.applyPendingShares()
         }
     }
 }

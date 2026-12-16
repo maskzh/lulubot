@@ -27,9 +27,11 @@ enum ShareQueue {
                 break
             }
         }
+        let target = targetConversation(in: context)
         let pending = PendingShare(
             id: UUID().uuidString,
-            conversationId: targetConversationId(in: context),
+            conversationId: target?.conversationId,
+            serverId: target?.serverId,
             text: lines.joined(separator: "\n"),
             attachments: attachments
         )
@@ -39,13 +41,18 @@ enum ShareQueue {
         return nil
     }
 
-    /// 分享面板顶部点选具体 Bot 时系统带来目标会话，从普通入口分享没有
-    private static func targetConversationId(in context: NSExtensionContext?) -> String? {
+    /// 分享面板顶部点选具体 Bot 时系统带来目标会话，从普通入口分享没有；优先按复合键精确解析，旧数据回退按会话 ID 反查
+    private static func targetConversation(in context: NSExtensionContext?) -> (conversationId: String, serverId: String?)? {
         guard let intent = context?.intent as? INSendMessageIntent else { return nil }
-        return ShareIntentTarget.conversationId(
+        guard let rawId = ShareIntentTarget.conversationId(
             conversationIdentifier: intent.conversationIdentifier,
             recipientIdentifiers: (intent.recipients ?? []).compactMap { $0.personHandle?.value }
-        )
+        ) else { return nil }
+        if let ref = ConversationRef(rawValue: rawId) {
+            return (ref.conversationId, ref.serverId)
+        }
+        let serverId = SharedStore.conversations().first { $0.id == rawId }?.serverId
+        return (rawId, serverId)
     }
 
     /// 链接以共享附件的形式传递：data 里存网址字符串，主 App 组装成链接胶囊

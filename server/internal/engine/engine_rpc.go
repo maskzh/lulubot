@@ -139,7 +139,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 			return invalidParamsReply(frame.Method, err), transport.StopReasonNone
 		}
 		e.doSync(func() {
-			e.arrangeRailLocked(params.Order)
+			e.arrangeRailLocked(params.Order, params.Pinned)
 		})
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 

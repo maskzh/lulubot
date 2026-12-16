@@ -6,34 +6,26 @@ import SwiftUI
 import UIKit
 
 /// iOS 端原生导航容器：用 `UINavigationController` 承接原生推入动画与侧滑返回，
-/// 并复用与 Mac 同构的 `ConversationMountPool`（LRU 容量 6）在空闲时预挂载顶部会话的 `ChatViewController`，
-/// 点击列表行直接推入已排版就绪的控制器，做到首帧零阻塞跟手
+/// 并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`，
+/// 多服务器模式下以 `ConversationRef` 区分不同服务器上的会话，按 serverId 取对应连接的 session 与模型
 struct ConversationNavigationHost: UIViewControllerRepresentable {
     let state: MobileState
-    let session: EngineSession
-    let models: ConversationModels
-    let railIds: [String]
-    let hasLoadedSnapshot: Bool
+    /// 各连接会话列表与快照状态签名（驱动增删改排序会话时同步预热与缓存清理）
+    let railSignature: String
     let dynamicTypeSize: DynamicTypeSize
+    let onOpenSettings: () -> Void
 
     func makeUIViewController(context: Context) -> ConversationStackContainerController {
         ConversationStackContainerController(
             state: state,
-            session: session,
-            models: models,
-            dynamicTypeSize: dynamicTypeSize
+            dynamicTypeSize: dynamicTypeSize,
+            onOpenSettings: onOpenSettings
         )
     }
 
     func updateUIViewController(_ controller: ConversationStackContainerController, context: Context) {
-        controller.sync(
-            state: state,
-            session: session,
-            models: models,
-            railIds: railIds,
-            hasLoadedSnapshot: hasLoadedSnapshot,
-            dynamicTypeSize: dynamicTypeSize
-        )
+        _ = railSignature
+        controller.sync(state: state, dynamicTypeSize: dynamicTypeSize, onOpenSettings: onOpenSettings)
     }
 }
 
@@ -45,16 +37,13 @@ final class ConversationStackContainerController: UIViewController {
     private static let stagingAlpha: CGFloat = 0.001
 
     private var state: MobileState
-    private var session: EngineSession
-    private var models: ConversationModels
     private var dynamicTypeSize: DynamicTypeSize
-    private var railIds: [String] = []
-    private var hasLoadedSnapshot = false
+    private var onOpenSettings: () -> Void
 
-    /// 与 Mac 主窗口共用的 LRU 会话保活池
+    /// 与 Mac 主窗口共用的 LRU 会话保活池（键为 ConversationRef 复合 key）
     private var mountPool = ConversationMountPool()
-    /// 按会话 ID 缓存的已预热 `ChatViewController`
-    private var cachedControllers: [String: ChatViewController] = [:]
+    /// 按跨服会话引用缓存的已预热 `ChatViewController`
+    private var cachedControllers: [ConversationRef: ChatViewController] = [:]
     /// 空闲预挂载任务
     private var prewarmTask: Task<Void, Never>?
 
@@ -63,16 +52,10 @@ final class ConversationStackContainerController: UIViewController {
     private let navController = UINavigationController()
     private var rootHostingController: UIHostingController<AnyView>!
 
-    init(
-        state: MobileState,
-        session: EngineSession,
-        models: ConversationModels,
-        dynamicTypeSize: DynamicTypeSize
-    ) {
+    init(state: MobileState, dynamicTypeSize: DynamicTypeSize, onOpenSettings: @escaping () -> Void) {
         self.state = state
-        self.session = session
-        self.models = models
         self.dynamicTypeSize = dynamicTypeSize
+        self.onOpenSettings = onOpenSettings
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -109,28 +92,13 @@ final class ConversationStackContainerController: UIViewController {
         evictInactiveControllers()
     }
 
-    func sync(
-        state: MobileState,
-        session: EngineSession,
-        models: ConversationModels,
-        railIds: [String],
-        hasLoadedSnapshot: Bool,
-        dynamicTypeSize: DynamicTypeSize
-    ) {
-        let sessionChanged = self.session !== session || self.models !== models
+    func sync(state: MobileState, dynamicTypeSize: DynamicTypeSize, onOpenSettings: @escaping () -> Void) {
         let typeSizeChanged = self.dynamicTypeSize != dynamicTypeSize
         self.state = state
-        self.session = session
-        self.models = models
         self.dynamicTypeSize = dynamicTypeSize
-        self.railIds = railIds
-        self.hasLoadedSnapshot = hasLoadedSnapshot
+        self.onOpenSettings = onOpenSettings
 
-        if sessionChanged {
-            navController.popToRootViewController(animated: false)
-            clearAllCachedControllers()
-            rootHostingController?.rootView = makeRootView()
-        } else if typeSizeChanged {
+        if typeSizeChanged {
             rootHostingController?.rootView = makeRootView()
             for vc in cachedControllers.values where isInNavigationStack(vc) {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
@@ -138,34 +106,50 @@ final class ConversationStackContainerController: UIViewController {
             evictInactiveControllers()
         }
 
-        // 清理已删除会话的缓存控制器
-        let removed = mountPool.prune(keeping: Set(railIds))
-        for id in removed {
-            if let vc = cachedControllers[id], !isInNavigationStack(vc) {
-                detachFromStaging(vc)
-                cachedControllers.removeValue(forKey: id)
+        // 若当前聊天页所属服务器已移除，关闭其模态页并退回根列表
+        if let chat = navController.viewControllers.compactMap({ $0 as? ChatViewController }).last,
+           state.pool.connection(for: chat.serverId) == nil {
+            if navController.presentedViewController != nil {
+                navController.dismiss(animated: false)
             }
+            navController.popToRootViewController(animated: false)
         }
 
-        if hasLoadedSnapshot {
+        pruneStaleCachedControllers()
+
+        if state.connections.contains(where: { $0.session.mirror.hasLoadedSnapshot }) {
             scheduleIdlePrewarmIfNeeded()
         }
     }
 
-    /// 推入指定会话：命中预热池时直接复用已排版好的控制器，零重建开销
-    func pushConversation(_ id: String, resetToRoot: Bool = false, animated: Bool = true) {
-        let vc = controller(for: id)
+    /// 清理已删除会话或已移除服务器的栈外缓存控制器（sync 与返回列表时均调用，防止曾压栈的已删会话泄漏）
+    private func pruneStaleCachedControllers() {
+        let liveKeys = Set(allRailRefs().map(\.compositeKey))
+        _ = mountPool.prune(keeping: liveKeys)
+        for (ref, vc) in cachedControllers where !liveKeys.contains(ref.compositeKey) && !isInNavigationStack(vc) {
+            detachFromStaging(vc)
+            cachedControllers.removeValue(forKey: ref)
+        }
+    }
+
+    /// 推入指定跨服会话：命中预热池时直接复用已排版好的控制器，零重建开销
+    func pushConversation(_ ref: ConversationRef, resetToRoot: Bool = false, animated: Bool = true) {
+        guard let connection = state.pool.connection(for: ref) else { return }
+        let normalized = ConversationRef(serverId: connection.id, conversationId: ref.conversationId)
+        guard let vc = controller(for: normalized) else { return }
         detachFromStaging(vc)
         if stagingView.subviews.isEmpty {
             stagingView.isHidden = true
         }
         vc.setPrewarming(false)
 
-        let evicted = mountPool.touch(id)
-        for oldId in evicted where oldId != id {
-            if let oldVC = cachedControllers[oldId], !isInNavigationStack(oldVC) {
+        let key = normalized.compositeKey
+        let evicted = mountPool.touch(key)
+        for oldKey in evicted where oldKey != key {
+            if let oldRef = cachedControllers.keys.first(where: { $0.compositeKey == oldKey }),
+               let oldVC = cachedControllers[oldRef], !isInNavigationStack(oldVC) {
                 detachFromStaging(oldVC)
-                cachedControllers.removeValue(forKey: oldId)
+                cachedControllers.removeValue(forKey: oldRef)
             }
         }
 
@@ -193,22 +177,39 @@ final class ConversationStackContainerController: UIViewController {
 
     /// 监听分享与控制中心的深链跳转请求：由容器控制器常驻监听，避免栈底根视图离屏后暂停 `.onChange`
     private func startObservingNavigationRequest() {
-        let pendingId = withObservationTracking {
-            NavigationRequest.shared.conversationId
+        let pendingRef = withObservationTracking {
+            NavigationRequest.shared.conversationRef
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.startObservingNavigationRequest()
             }
         }
-        guard let id = pendingId else { return }
-        NavigationRequest.shared.conversationId = nil
-        pushConversation(id, resetToRoot: true, animated: view.window != nil)
+        guard let pendingRef else { return }
+        NavigationRequest.shared.conversationRef = nil
+        guard let resolved = resolveRef(pendingRef) else { return }
+        pushConversation(resolved, resetToRoot: true, animated: view.window != nil)
+    }
+
+    /// 解析系统入口传来的引用：旧单值缺省 serverId 时回退到首台连接
+    private func resolveRef(_ ref: ConversationRef) -> ConversationRef? {
+        if ref.serverId.isEmpty {
+            guard let first = state.connections.first else { return nil }
+            return ConversationRef(serverId: first.id, conversationId: ref.conversationId)
+        }
+        guard let connection = state.pool.connection(for: ref) else { return nil }
+        return ConversationRef(serverId: connection.id, conversationId: ref.conversationId)
     }
 
     /// 推入会话详情页（点击顶栏头像胶囊）
-    private func pushDetail(for conversationId: String) {
-        let detail = ConversationDetailView(session: session, conversationId: conversationId)
+    private func pushDetail(for ref: ConversationRef) {
+        guard let connection = state.pool.connection(for: ref) else { return }
+        let detail = ConversationDetailView(
+            session: connection.session,
+            serverName: connection.displayName,
+            conversationId: ref.conversationId
+        )
             .dynamicTypeSize(dynamicTypeSize)
+            .environment(\.remoteFiles, connection.session.remoteFiles)
         let vc = UIHostingController(rootView: AnyView(detail))
         vc.navigationItem.largeTitleDisplayMode = .never
         navController.pushViewController(vc, animated: true)
@@ -218,62 +219,83 @@ final class ConversationStackContainerController: UIViewController {
         AnyView(
             BotListView(
                 state: state,
-                session: session,
-                onSelectConversation: { [weak self] id in
-                    self?.pushConversation(id)
+                onSelectConversation: { [weak self] ref in
+                    self?.pushConversation(ref)
                 },
-                onOpenConversationFromRoot: { [weak self] id in
-                    self?.pushConversation(id, resetToRoot: true)
+                onOpenConversationFromRoot: { [weak self] ref in
+                    self?.pushConversation(ref, resetToRoot: true)
+                },
+                onOpenSettings: { [weak self] in
+                    self?.onOpenSettings()
                 }
             )
             .dynamicTypeSize(dynamicTypeSize)
         )
     }
 
-    private func controller(for id: String) -> ChatViewController {
-        if let existing = cachedControllers[id] {
+    /// 当前全部连接按顺序展开的会话引用（用于预挂载与缓存清理）
+    private func allRailRefs() -> [ConversationRef] {
+        state.connections.flatMap { connection in
+            connection.session.mirror.railIds.map {
+                ConversationRef(serverId: connection.id, conversationId: $0)
+            }
+        }
+    }
+
+    private func controller(for ref: ConversationRef) -> ChatViewController? {
+        guard let connection = state.pool.connection(for: ref) else { return nil }
+        if let existing = cachedControllers[ref], existing.session === connection.session {
             existing.updateDynamicTypeSize(dynamicTypeSize)
             return existing
         }
+        if let stale = cachedControllers.removeValue(forKey: ref) {
+            detachFromStaging(stale)
+        }
         let vc = ChatViewController(
-            session: session,
-            models: models,
-            conversationId: id,
+            session: connection.session,
+            models: connection.conversationModels,
+            serverId: connection.id,
+            conversationId: ref.conversationId,
             dynamicTypeSize: dynamicTypeSize,
-            onOpenDetail: { [weak self] in self?.pushDetail(for: id) }
+            onOpenDetail: { [weak self] in self?.pushDetail(for: ref) }
         )
-        cachedControllers[id] = vc
+        cachedControllers[ref] = vc
         return vc
     }
 
-    /// 快照就绪后按侧栏顺序空闲预挂载未挂载的顶部会话，与 Mac 端共用 `ConversationMountPool` 节拍
+    /// 快照就绪后按连接与侧栏顺序空闲预挂载未挂载的顶部会话，与 Mac 端共用 `ConversationMountPool` 节拍
     private func scheduleIdlePrewarmIfNeeded() {
+        let keys = allRailRefs().map(\.compositeKey)
         guard prewarmTask == nil,
-              mountPool.nextPrewarmCandidate(from: railIds) != nil else { return }
+              mountPool.nextPrewarmCandidate(from: keys) != nil else { return }
         prewarmTask = Task { @MainActor [weak self] in
             defer { self?.prewarmTask = nil }
             try? await Task.sleep(for: ConversationMountPool.prewarmInitialDelay)
             while !Task.isCancelled, let self {
-                guard self.hasLoadedSnapshot,
-                      let nextId = self.mountPool.nextPrewarmCandidate(from: self.railIds) else { break }
+                let refs = self.allRailRefs()
+                let keys = refs.map(\.compositeKey)
+                guard self.state.connections.contains(where: { $0.session.mirror.hasLoadedSnapshot }),
+                      let nextKey = self.mountPool.nextPrewarmCandidate(from: keys),
+                      let ref = refs.first(where: { $0.compositeKey == nextKey }) else { break }
                 // 用户正在浏览聊天页或宿主视图尚未完成初次布局时不抢主线程
                 if self.navController.viewControllers.count > 1 || self.stagingView.bounds.width <= 0 {
                     try? await Task.sleep(for: ConversationMountPool.prewarmStepInterval)
                     continue
                 }
-                await self.prewarmController(for: nextId)
+                await self.prewarmController(for: ref)
                 try? await Task.sleep(for: ConversationMountPool.prewarmStepInterval)
             }
         }
     }
 
-    private func prewarmController(for id: String) async {
-        guard cachedControllers[id] == nil else {
-            mountPool.recordPrewarmed(id)
+    private func prewarmController(for ref: ConversationRef) async {
+        let key = ref.compositeKey
+        guard cachedControllers[ref] == nil else {
+            mountPool.recordPrewarmed(key)
             return
         }
-        let vc = controller(for: id)
-        mountPool.recordPrewarmed(id)
+        guard let vc = controller(for: ref) else { return }
+        mountPool.recordPrewarmed(key)
         guard view.window != nil, !isInNavigationStack(vc) else { return }
 
         // 短暂挂到导航栏底层的不可见容器完成首轮 UICollectionView 与卡片排版，随后立即卸下避免后台玻璃合成开销
@@ -308,12 +330,13 @@ final class ConversationStackContainerController: UIViewController {
     }
 
     private func evictInactiveControllers() {
-        let activeIds = Set(cachedControllers.compactMap { id, vc in
-            isInNavigationStack(vc) ? id : nil
+        let activeKeys = Set(cachedControllers.compactMap { ref, vc in
+            isInNavigationStack(vc) ? ref.compositeKey : nil
         })
-        let evicted = mountPool.evictAll(except: activeIds)
-        for id in evicted {
-            if let vc = cachedControllers.removeValue(forKey: id) {
+        let evicted = mountPool.evictAll(except: activeKeys)
+        for key in evicted {
+            if let ref = cachedControllers.keys.first(where: { $0.compositeKey == key }),
+               let vc = cachedControllers.removeValue(forKey: ref) {
                 detachFromStaging(vc)
             }
         }
@@ -331,9 +354,10 @@ final class ConversationStackContainerController: UIViewController {
 }
 
 extension ConversationStackContainerController: UINavigationControllerDelegate {
-    /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话
+    /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话，并清理已退出导航栈的失效缓存控制器
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
-        let visible = navigationController.viewControllers.compactMap { $0 as? ChatViewController }.last?.conversationId
-        if state.visibleConversationId != visible { state.visibleConversationId = visible }
+        let visible = navigationController.viewControllers.compactMap { $0 as? ChatViewController }.last?.ref
+        if state.visibleConversation != visible { state.visibleConversation = visible }
+        pruneStaleCachedControllers()
     }
 }

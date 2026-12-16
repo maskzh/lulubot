@@ -271,6 +271,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var avatar: String?
     /// 是否为 lead：唯一拥有创建与管理其他 Bot 工具的 Bot
     public var isLead: Bool
+    /// 是否置顶：置顶会话排在会话列表最前
+    public var isPinned: Bool
     /// Agent 会话里是否已有对话（决定启动时是否恢复上次会话）
     public var hasConversation: Bool
     /// 当前外部 Agent 会话 ID（重置上下文后轮换为新 UUID，避免 Claude Code `--session-id` 复用旧上下文）
@@ -306,6 +308,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         summary: String? = nil,
         avatar: String? = nil,
         isLead: Bool = false,
+        isPinned: Bool = false,
         hasConversation: Bool = false,
         sessionId: String? = nil,
         hotKey: HotKeyCombo? = nil,
@@ -328,6 +331,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.summary = summary
         self.avatar = avatar
         self.isLead = isLead
+        self.isPinned = isPinned
         self.hasConversation = hasConversation
         self.sessionId = sessionId
         self.hotKey = hotKey
@@ -365,6 +369,7 @@ extension Bot {
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
         avatar = try c.decodeIfPresent(String.self, forKey: .avatar)
         isLead = try c.decode(Bool.self, forKey: .isLead)
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         hasConversation = try c.decode(Bool.self, forKey: .hasConversation)
         sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         hotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .hotKey)

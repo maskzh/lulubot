@@ -1,4 +1,5 @@
 import AppIntents
+import LuluBotClient
 import Observation
 
 /// 可在控制中心等系统入口里选择的会话（Bot 或群聊），列表取自共享存储
@@ -6,24 +7,43 @@ struct ConversationEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Bot"
     static let defaultQuery = ConversationQuery()
 
+    /// 跨服务器复合唯一标识（与 `ConversationShortcut.shortcutKey` 一致）
     let id: String
+    /// 所属服务器内的会话 ID
+    let conversationId: String
     let name: String
     let avatar: Data?
+    /// 所属服务器的规范化标识；旧版本分享入口为 nil
+    let serverId: String?
 
     init(_ shortcut: ConversationShortcut) {
-        id = shortcut.id
+        id = shortcut.shortcutKey
+        conversationId = shortcut.id
         name = shortcut.name
         avatar = shortcut.avatar
+        serverId = shortcut.serverId
     }
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(name)", image: avatar.map { DisplayRepresentation.Image(data: $0) })
+        let subtitle: LocalizedStringResource? = if SharedStore.serverAddresses.count > 1,
+            let serverId, !serverId.isEmpty {
+            "\(ServerIdentifier.displayName(for: serverId))"
+        } else {
+            nil
+        }
+        return DisplayRepresentation(
+            title: "\(name)",
+            subtitle: subtitle,
+            image: avatar.map { DisplayRepresentation.Image(data: $0) }
+        )
     }
 }
 
 struct ConversationQuery: EntityQuery {
     func entities(for identifiers: [String]) async throws -> [ConversationEntity] {
-        SharedStore.conversations().filter { identifiers.contains($0.id) }.map(ConversationEntity.init)
+        SharedStore.conversations()
+            .filter { identifiers.contains($0.shortcutKey) || identifiers.contains($0.id) }
+            .map(ConversationEntity.init)
     }
 
     func suggestedEntities() async throws -> [ConversationEntity] {
@@ -44,7 +64,12 @@ struct OpenConversationIntent: ControlConfigurationIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        if let conversation { NavigationRequest.shared.conversationId = conversation.id }
+        if let conversation {
+            NavigationRequest.shared.conversationRef = ConversationRef(
+                serverId: conversation.serverId ?? "",
+                conversationId: conversation.conversationId
+            )
+        }
         return .result()
     }
 }
@@ -54,5 +79,6 @@ struct OpenConversationIntent: ControlConfigurationIntent {
 @Observable
 final class NavigationRequest {
     static let shared = NavigationRequest()
-    var conversationId: String?
+    /// 系统入口（控制中心 / 通知）请求打开的跨服会话引用
+    var conversationRef: ConversationRef?
 }

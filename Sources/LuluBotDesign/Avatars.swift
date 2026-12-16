@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
@@ -110,7 +111,10 @@ public struct BotAvatarView: View {
 /// 自定义头像图片的加载入口：各端在启动时注册（Mac 读本机或远程缓存文件），未注册或加载不到时显示首字
 @MainActor
 public enum BotAvatarImages {
+    /// 单服兼容加载入口
     public static var load: ((String) -> Image?)?
+    /// 按连接隔离的加载入口（多服优先使用，接收当前视图环境中的 RemoteFiles）
+    public static var loadForFiles: ((String, RemoteFiles) -> Image?)?
 }
 
 /// Bot 头像（Mac 与 iOS 所有 Bot 头像都用它）：鹿鹿角色、图片、emoji，或品牌色底的首字；
@@ -120,6 +124,7 @@ public struct BotAvatar: View {
     var size: CGFloat = 28
     var status: BotRuntimeState?
     var unreadCount: Int = 0
+    @Environment(\.remoteFiles) private var remoteFiles
 
     public init(bot: Bot, size: CGFloat = 28, status: BotRuntimeState? = nil, unreadCount: Int = 0) {
         self.bot = bot
@@ -129,7 +134,10 @@ public struct BotAvatar: View {
     }
 
     public var body: some View {
-        let image = bot.avatar.flatMap { path in path.hasPrefix("/") ? BotAvatarImages.load?(path) : nil }
+        let image = bot.avatar.flatMap { path -> Image? in
+            guard path.hasPrefix("/") else { return nil }
+            return BotAvatarImages.loadForFiles?(path, remoteFiles) ?? BotAvatarImages.load?(path)
+        }
         if let status {
             BotAvatarView(bot: bot, size: size, image: image)
                 .botStatusBadge(state: status, avatarSize: size, isLead: bot.isLead, unreadCount: unreadCount)

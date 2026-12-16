@@ -6,15 +6,16 @@ enum MessageDonation {
     private static let serviceName = "Lulu Bot"
 
     private static func makeInteraction(for conversation: ConversationShortcut) -> INInteraction {
+        let key = conversation.shortcutKey
         let image = conversation.avatar.map { INImage(imageData: $0) }
         // 无论单聊还是群聊都必须提供非空 recipients；对非系统通讯录里的虚拟会话，同时设置 speakableGroupName、serviceName 与图片，分享建议行才能稳定识别
         let recipient = INPerson(
-            personHandle: INPersonHandle(value: conversation.id, type: .unknown),
+            personHandle: INPersonHandle(value: key, type: .unknown),
             nameComponents: nil,
             displayName: conversation.name,
             image: image,
             contactIdentifier: nil,
-            customIdentifier: conversation.id,
+            customIdentifier: key,
             isMe: false,
             suggestionType: .instantMessageAddress
         )
@@ -23,7 +24,7 @@ enum MessageDonation {
             outgoingMessageType: .outgoingMessageText,
             content: nil,
             speakableGroupName: INSpeakableString(spokenPhrase: conversation.name),
-            conversationIdentifier: conversation.id,
+            conversationIdentifier: key,
             serviceName: serviceName,
             sender: nil,
             attachments: nil
@@ -31,7 +32,7 @@ enum MessageDonation {
         if let image { intent.setImage(image, forParameterNamed: \.speakableGroupName) }
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .outgoing
-        interaction.groupIdentifier = conversation.id
+        interaction.groupIdentifier = key
         return interaction
     }
 

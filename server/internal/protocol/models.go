@@ -106,6 +106,7 @@ type Bot struct {
 	Summary            *string           `json:"summary,omitempty"`
 	Avatar             *string           `json:"avatar,omitempty"`
 	IsLead             bool              `json:"isLead"`
+	IsPinned           bool              `json:"isPinned,omitempty"`
 	HasConversation    bool              `json:"hasConversation"`
 	SessionID          *string           `json:"sessionId,omitempty"`
 	HotKey             *HotKeyCombo      `json:"hotKey,omitempty"`
@@ -267,6 +268,7 @@ type BotGroup struct {
 	MemberIDs []string            `json:"memberIds"`
 	CreatedAt Timestamp           `json:"createdAt"`
 	SeenIDs   map[string][]string `json:"seenIds"`
+	IsPinned  bool                `json:"isPinned,omitempty"`
 }
 
 // MarshalJSON 保证 memberIds 与 seenIds（及其内部数组）不输出 null。

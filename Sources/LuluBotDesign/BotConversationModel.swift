@@ -105,10 +105,18 @@ public final class BotConversationModel {
 
     /// 回复下方是否常驻操作栏行（见 `TranscriptRowBuilder.rows`）
     @ObservationIgnored private let showsReplyActions: Bool
+    /// 当前连接所属 server 主目录读取闭包（多服按连接实例隔离，不再读全局静态变量）
+    @ObservationIgnored private let homeDirectoryProvider: @Sendable () -> String?
 
-    public init(botId: String, fileExists: @escaping @Sendable (String) -> Bool, showsReplyActions: Bool = true) {
+    public init(
+        botId: String,
+        fileExists: @escaping @Sendable (String) -> Bool,
+        homeDirectory: @escaping @Sendable () -> String? = { RemoteFiles.serverHomeDirectory },
+        showsReplyActions: Bool = true
+    ) {
         self.botId = botId
         self.fileExists = fileExists
+        self.homeDirectoryProvider = homeDirectory
         self.showsReplyActions = showsReplyActions
     }
 
@@ -159,7 +167,8 @@ public final class BotConversationModel {
             preparedItems,
             surfaces: combinedSurfaces,
             hasHiddenHistory: hiddenCount > 0,
-            showsReplyActions: showsReplyActions
+            showsReplyActions: showsReplyActions,
+            homeDirectory: preparedHomeDirectory
         )
     }
 
@@ -262,7 +271,7 @@ public final class BotConversationModel {
         let timeline = TranscriptTimelineItem.build(for: displayed)
         let latestReplyId = timeline.last { $0.entry.isReply }?.id
         arrivalTracker.recordTimeline(latestReplyId: latestReplyId, detectsArrival: detectsArrival)
-        let homeDirectory = RemoteFiles.serverHomeDirectory
+        let homeDirectory = homeDirectoryProvider()
         let homeChanged = preparedHomeDirectory != homeDirectory
         preparedHomeDirectory = homeDirectory
         let existingById = homeChanged ? [:] : Dictionary(uniqueKeysWithValues: preparedItems.map { ($0.id, $0) })
@@ -393,7 +402,8 @@ public final class BotConversationModel {
                 immediateItems,
                 surfaces: combinedSurfaces,
                 hasHiddenHistory: hiddenCount > 0,
-                showsReplyActions: showsReplyActions
+                showsReplyActions: showsReplyActions,
+                homeDirectory: preparedHomeDirectory
             )
         }
 
@@ -525,7 +535,8 @@ public final class BotConversationModel {
                 updated,
                 surfaces: combinedSurfaces,
                 hasHiddenHistory: hiddenCount > 0,
-                showsReplyActions: showsReplyActions
+                showsReplyActions: showsReplyActions,
+                homeDirectory: preparedHomeDirectory
             )
         }
         publishArrivedReplyIfReady(pendingItemIds: [])

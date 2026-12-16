@@ -4,20 +4,52 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// 会话列表：Bot 与群聊按侧栏顺序混排，显示运行状态与最近一条回复
+/// 会话列表：Bot 与群聊跨服务器扁平混排，按最近更新时间倒序展示，显示运行状态与最近一条回复；
+/// 多台服务器时列表保持不分组，在右上角「+」创建菜单中按服务器分组
 struct BotListView: View {
     @Bindable var state: MobileState
-    let session: EngineSession
-    let onSelectConversation: (String) -> Void
-    let onOpenConversationFromRoot: (String) -> Void
-    @State private var isShowingSettings = false
-    @State private var isShowingNewGroup = false
+    let onSelectConversation: (ConversationRef) -> Void
+    let onOpenConversationFromRoot: (ConversationRef) -> Void
+    let onOpenSettings: () -> Void
+    @State private var newGroupRequest: NewGroupRequest?
     @State private var didOpenDebugInitialBot = false
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
 
-    private var mirror: EngineMirror { session.mirror }
+    private var connections: [ServerConnection<ConversationModels>] { state.connections }
+    private var isMultiServer: Bool { connections.count >= 2 }
+
+    /// 扁平会话行（绑定所属服务器连接与会话目标）
+    private struct ListEntry: Identifiable {
+        let id: String
+        let ref: ConversationRef
+        let connection: ServerConnection<ConversationModels>
+        let target: ChatTarget
+    }
+
+    private var entries: [ListEntry] {
+        let collected = connections.flatMap { connection in
+            let mirror = connection.session.mirror
+            return mirror.railIds.compactMap(mirror.target(for:)).map { target in
+                let ref = ConversationRef(serverId: connection.id, conversationId: target.id)
+                return ListEntry(id: ref.compositeKey, ref: ref, connection: connection, target: target)
+            }
+        }
+        // 置顶优先 + 按最近更新时间倒序跨服混排；无消息或时间相同时保持原顺序
+        return EngineMirror.sortConversations(
+            collected,
+            isPinned: { $0.connection.session.mirror.isPinned($0.target.id) },
+            lastActivity: { $0.connection.session.mirror.lastActivity(for: $0.target.id) }
+        )
+    }
+
+    /// 新建群聊请求（绑定到发起创建的服务器连接）
+    private struct NewGroupRequest: Identifiable {
+        let id: String
+        let session: EngineSession
+        let bots: [Bot]
+    }
 
     /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_BOT 指定启动后直接打开的 Bot（截图验收用）
     private static var debugInitialBotId: String? {
@@ -28,101 +60,159 @@ struct BotListView: View {
         #endif
     }
 
-    private var creatableAgents: [ExternalAgent] { mirror.creatableAgents }
-
-    private var targets: [ChatTarget] {
-        mirror.railIds.compactMap(mirror.target(for:))
-    }
-
     var body: some View {
+        let allEntries = entries
         List {
-            ForEach(targets) { target in
-                Button {
-                    onSelectConversation(target.id)
-                } label: {
-                    switch target {
-                    case .bot(let bot): row(bot)
-                    case .group(let group): row(group)
-                    }
-                }
-                .tint(.primary)
-                .listRowInsets(Self.rowInsets)
-                // 列表顶部不画分隔线
-                .listRowSeparator(.hidden, edges: target.id == targets.first?.id ? .top : [])
-            }
-            // 长按拖动排序（与 Mac 侧栏共用 `EngineMirror.moveRail`）
-            .onMove { source, destination in
-                if let request = mirror.moveRail(fromOffsets: source, toOffset: destination) { session.perform(request) }
+            ForEach(allEntries) { entry in
+                entryButton(entry, isFirst: entry.id == allEntries.first?.id)
             }
         }
         .listStyle(.plain)
         .overlay {
-            if !mirror.hasLoadedSnapshot, targets.isEmpty {
-                connectionPlaceholder
-            } else if mirror.hasLoadedSnapshot, targets.isEmpty {
-                ContentUnavailableView(
-                    L("还没有 Bot", "No Bots Yet"),
-                    systemImage: "person.crop.circle.badge.plus",
-                    description: Text(L("点右上角 + 新建一个 Bot", "Tap + to create a Bot"))
-                )
-            }
+            listOverlay(isEmpty: allEntries.isEmpty)
         }
         .navigationTitle(L10n.appName)
         .toolbarTitleDisplayMode(.inline)
         .background(
             BotListToolbarBridge(
-                status: ServerConnectionStatus(session: session),
-                canCreate: session.remoteConnected == true && !creatableAgents.isEmpty,
-                onOpenSettings: { isShowingSettings = true },
-                createMenu: createMenuModel
+                status: toolbarStatus,
+                showsCreate: true,
+                canCreate: canCreate,
+                onOpenSettings: onOpenSettings,
+                createMenu: toolbarCreateMenu
             )
             .allowsHitTesting(false)
         )
-        // 拿到快照（含冷启动本地缓存）后把会话交给分享与控制中心
-        .onChange(of: mirror.hasLoadedSnapshot, initial: true) { _, loaded in
-            if loaded {
-                ConversationShortcuts.save(mirror)
-                if !didOpenDebugInitialBot, let id = Self.debugInitialBotId {
-                    didOpenDebugInitialBot = true
-                    onOpenConversationFromRoot(id)
-                }
-            }
+        // 调试构建：拿到快照后直接打开指定 Bot
+        .onChange(of: state.snapshotLoadedServerIds, initial: true) { _, _ in
+            openDebugInitialBotIfNeeded()
         }
-        .sheet(isPresented: $isShowingSettings) {
+        .sheet(item: $newGroupRequest) { request in
             NavigationStack {
-                ServerSettingsView(state: state)
-            }
-        }
-        .sheet(isPresented: $isShowingNewGroup) {
-            NavigationStack {
-                NewGroupForm(bots: mirror.bots) { draft in
-                    isShowingNewGroup = false
+                NewGroupForm(bots: request.bots) { draft in
+                    newGroupRequest = nil
                     Task {
-                        if let group = await session.createGroup(draft) { onSelectConversation(group.id) }
+                        if let group = await request.session.createGroup(draft) {
+                            onSelectConversation(ConversationRef(serverId: request.id, conversationId: group.id))
+                        }
                     }
                 }
             }
         }
     }
 
-    private func create(agent: ExternalAgent) {
-        Task {
-            if let bot = await session.createBot(.createBot(agent: agent)) { onSelectConversation(bot.id) }
+    private func entryButton(_ entry: ListEntry, isFirst: Bool) -> some View {
+        let session = entry.connection.session
+        let mirror = session.mirror
+        return Button {
+            onSelectConversation(entry.ref)
+        } label: {
+            switch entry.target {
+            case .bot(let bot): row(bot, mirror: mirror)
+            case .group(let group): row(group, mirror: mirror)
+            }
+        }
+        .tint(.primary)
+        .environment(\.remoteFiles, session.remoteFiles)
+        .listRowInsets(Self.rowInsets)
+        // 列表顶部不画分隔线
+        .listRowSeparator(.hidden, edges: isFirst ? .top : [])
+        // 同「信息」App：右滑置顶（纯文字抽屉按钮，品牌焦糖色置顶、柔和中性灰取消置顶），长按菜单也能置顶与标已读/未读
+        .swipeActions(edge: .leading) {
+            pinButton(entry.target, session: session, showsIcon: false)
+                .tint(mirror.isPinned(entry.target.id) ? Color.secondary : BrandTheme.accent)
+        }
+        .contextMenu {
+            pinButton(entry.target, session: session)
+            if mirror.unreadCount(for: entry.target.id) > 0 {
+                Button(L("标为已读", "Mark as Read"), systemImage: "envelope.open") {
+                    session.markRead(conversationId: entry.target.id)
+                }
+            } else if !mirror.tasks(for: entry.target.id).isEmpty {
+                Button(L("标为未读", "Mark as Unread"), systemImage: "envelope.badge") {
+                    session.markUnread(conversationId: entry.target.id)
+                }
+            }
         }
     }
 
-    /// 新建菜单：各可用 Agent（品牌图标保留原色）；Bot 足够多时提供新建群聊
-    private func createMenuModel() -> MenuModel {
-        var elements: [MenuElement] = [
-            .group(title: L("新建 Bot", "New Bot"), creatableAgents.map { agent in
+    @ViewBuilder
+    private func pinButton(_ target: ChatTarget, session: EngineSession, showsIcon: Bool = true) -> some View {
+        let pinned = session.mirror.isPinned(target.id)
+        let title = pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")
+        if showsIcon {
+            Button(title, systemImage: pinned ? "pin.slash" : "pin") {
+                if let request = session.mirror.togglePin(target.id) { session.perform(request) }
+            }
+        } else {
+            Button(title) {
+                if let request = session.mirror.togglePin(target.id) { session.perform(request) }
+            }
+        }
+    }
+
+    /// 列表空状态占位
+    @ViewBuilder
+    private func listOverlay(isEmpty: Bool) -> some View {
+        if isEmpty {
+            let allLoaded = !connections.isEmpty && connections.allSatisfy { $0.session.mirror.hasLoadedSnapshot }
+            if allLoaded {
+                ContentUnavailableView(
+                    L("还没有 Bot", "No Bots Yet"),
+                    systemImage: "person.crop.circle.badge.plus",
+                    description: Text(L("点右上角 + 新建一个 Bot", "Tap + to create a Bot"))
+                )
+            } else if let connection = connections.first {
+                connectionPlaceholder(for: connection)
+            }
+        }
+    }
+
+    private func create(agent: ExternalAgent, connection: ServerConnection<ConversationModels>) {
+        Task {
+            if let bot = await connection.session.createBot(.createBot(agent: agent)) {
+                onSelectConversation(ConversationRef(serverId: connection.id, conversationId: bot.id))
+            }
+        }
+    }
+
+    /// 右上角「+」创建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示
+    private func toolbarCreateMenu() -> MenuModel {
+        if !isMultiServer, let connection = connections.first {
+            return createMenuModel(for: connection)
+        }
+        var groups: [MenuElement] = []
+        for connection in connections {
+            let mirror = connection.session.mirror
+            guard connection.session.remoteConnected == true, !mirror.creatableAgents.isEmpty else { continue }
+            var items: [MenuElement] = mirror.creatableAgents.map { agent in
                 .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
-                    create(agent: agent)
+                    create(agent: agent, connection: connection)
+                }
+            }
+            if mirror.bots.count >= BotGroup.minMembers {
+                items.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
+                    newGroupRequest = NewGroupRequest(id: connection.id, session: connection.session, bots: mirror.bots)
+                })
+            }
+            groups.append(.group(title: connection.displayName, items))
+        }
+        return MenuModel(elements: groups)
+    }
+
+    /// 新建菜单：各可用 Agent（品牌图标保留原色）；Bot 足够多时提供新建群聊
+    private func createMenuModel(for connection: ServerConnection<ConversationModels>) -> MenuModel {
+        let mirror = connection.session.mirror
+        var elements: [MenuElement] = [
+            .group(title: L("新建 Bot", "New Bot"), mirror.creatableAgents.map { agent in
+                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
+                    create(agent: agent, connection: connection)
                 }
             })
         ]
         if mirror.bots.count >= BotGroup.minMembers {
             elements.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
-                isShowingNewGroup = true
+                newGroupRequest = NewGroupRequest(id: connection.id, session: connection.session, bots: mirror.bots)
             })
         }
         return MenuModel(elements: elements)
@@ -130,39 +220,64 @@ struct BotListView: View {
 
     /// 还没拿到首份快照时的居中空状态：连接中、断开重连或被拒绝，异常时给出去服务器设置的入口
     @ViewBuilder
-    private var connectionPlaceholder: some View {
+    private func connectionPlaceholder(for connection: ServerConnection<ConversationModels>) -> some View {
+        let session = connection.session
         if let reason = session.remoteRejection {
             ContentUnavailableView {
                 Label(L("无法连接", "Can't Connect"), systemImage: ServerConnectionStatus.warningSymbol)
             } description: {
                 Text(reason)
             } actions: {
-                Button(L("设置", "Settings")) { isShowingSettings = true }
+                Button(L("设置", "Settings")) { onOpenSettings() }
             }
         } else if session.remoteConnected == false {
             ContentUnavailableView {
                 Label(L("连接已断开", "Disconnected"), systemImage: "wifi.exclamationmark")
             } description: {
-                Text(L("正在重新连接 \(state.address)", "Reconnecting to \(state.address)"))
+                Text(L("正在重新连接 \(connection.address)", "Reconnecting to \(connection.address)"))
             } actions: {
-                Button(L("设置", "Settings")) { isShowingSettings = true }
+                Button(L("设置", "Settings")) { onOpenSettings() }
             }
         } else {
             ContentUnavailableView {
                 Text(L("正在连接", "Connecting"))
             } description: {
-                Text(state.address)
+                Text(connection.address)
             }
         }
     }
 
-    private func row(_ bot: Bot) -> some View {
+    /// 顶部栏连接状态：单服沿用单连接状态，多服按汇总状态展示
+    private var toolbarStatus: ServerConnectionStatus {
+        if connections.count == 1, let connection = connections.first {
+            return ServerConnectionStatus(session: connection.session)
+        }
+        return ServerConnectionStatus(sessions: connections.map(\.session))
+    }
+
+    private var canCreate: Bool {
+        connections.contains { $0.session.remoteConnected == true && !$0.session.mirror.creatableAgents.isEmpty }
+    }
+
+    private func openDebugInitialBotIfNeeded() {
+        guard !didOpenDebugInitialBot, let id = Self.debugInitialBotId else { return }
+        for connection in connections {
+            let mirror = connection.session.mirror
+            guard mirror.hasLoadedSnapshot, mirror.target(for: id) != nil else { continue }
+            didOpenDebugInitialBot = true
+            onOpenConversationFromRoot(ConversationRef(serverId: connection.id, conversationId: id))
+            return
+        }
+    }
+
+    private func row(_ bot: Bot, mirror: EngineMirror) -> some View {
         let status = mirror.status(of: bot)
         let agent = mirror.agent(for: bot)
         return ConversationRow(
             title: bot.name,
-            subtitle: subtitle(for: bot, status: status),
-            date: lastActivity(of: bot.id),
+            subtitle: subtitle(for: bot, status: status, mirror: mirror),
+            date: mirror.lastActivity(for: bot.id),
+            isPinned: bot.isPinned,
             unreadCount: mirror.unreadCount(for: bot.id)
         ) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
@@ -178,13 +293,14 @@ struct BotListView: View {
         }
     }
 
-    private func row(_ group: BotGroup) -> some View {
+    private func row(_ group: BotGroup, mirror: EngineMirror) -> some View {
         let members = mirror.members(of: group)
         let busy = mirror.busyMembers(of: group)
         return ConversationRow(
             title: group.name,
-            subtitle: groupSubtitle(group, members: members, busy: busy.map(\.bot)),
-            date: lastActivity(of: group.id),
+            subtitle: groupSubtitle(group, members: members, busy: busy.map(\.bot), mirror: mirror),
+            date: mirror.lastActivity(for: group.id),
+            isPinned: group.isPinned,
             unreadCount: mirror.unreadCount(for: group.id)
         ) {
             GroupAvatar(members: members, size: Self.avatarSize, isBusy: !busy.isEmpty)
@@ -194,12 +310,12 @@ struct BotListView: View {
     }
 
     /// 会话最近一次动静：最后一条消息的回复时间，没有回复时取发出时间
-    private func lastActivity(of conversationId: String) -> Date? {
+    private func lastActivity(of conversationId: String, mirror: EngineMirror) -> Date? {
         mirror.tasks(for: conversationId).last.map { $0.reply?.createdAt ?? $0.createdAt }
     }
 
     /// 有成员在回应时显示谁在回应，否则显示最近一条发言（带发言人）
-    private func groupSubtitle(_ group: BotGroup, members: [Bot], busy: [Bot]) -> String {
+    private func groupSubtitle(_ group: BotGroup, members: [Bot], busy: [Bot], mirror: EngineMirror) -> String {
         if !busy.isEmpty {
             return L("\(busy.map(\.name).joined(separator: "、")) 正在回应", "\(busy.map(\.name).joined(separator: ", ")) responding")
         }
@@ -213,7 +329,7 @@ struct BotListView: View {
     }
 
     /// 工作中（仍有待回复任务）或等待处理时显示状态说明，否则显示最近一条回复
-    private func subtitle(for bot: Bot, status: BotRuntimeStatus) -> String {
+    private func subtitle(for bot: Bot, status: BotRuntimeStatus, mirror: EngineMirror) -> String {
         if status.state == .blocked || (status.state == .working && mirror.earliestPendingByBot[bot.id] != nil) {
             return status.message ?? status.state.title
         }
@@ -222,125 +338,6 @@ struct BotListView: View {
             return latest?.userFacingPrompt ?? bot.summary ?? ""
         }
         return MarkdownDocument.plainPreview(text)
-    }
-}
-
-/// iOS 首页导航栏原生按钮桥接：左右统一用系统原生 `UIBarButtonItem(image:)`，
-/// 确保左侧设置图标与右侧 `+` 在尺寸、字重、玻璃透亮度和正圆外形上完全一致；右侧菜单用 deferred 构建避免被 SwiftUI 刷新打断
-private struct BotListToolbarBridge: UIViewControllerRepresentable {
-    let status: ServerConnectionStatus
-    let canCreate: Bool
-    let onOpenSettings: () -> Void
-    let createMenu: @MainActor () -> MenuModel
-
-    func makeUIViewController(context: Context) -> Controller {
-        Controller()
-    }
-
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.sync(
-            status: status,
-            canCreate: canCreate,
-            onOpenSettings: onOpenSettings,
-            createMenu: createMenu
-        )
-    }
-
-    @MainActor
-    final class Controller: UIViewController {
-        /// 连接中转圈按钮的固定边长（与系统栏位图标同高，保持圆形玻璃）
-        private static let connectingSpinnerSide: CGFloat = 24
-
-        private var lastStatus: ServerConnectionStatus?
-        private var currentStatus: ServerConnectionStatus = .connecting
-        private var canCreate = false
-        private var onOpenSettings: () -> Void = {}
-        private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
-        private var rightItem: UIBarButtonItem?
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            applyIfAttached(forceLeft: true)
-        }
-
-        func sync(
-            status: ServerConnectionStatus,
-            canCreate: Bool,
-            onOpenSettings: @escaping () -> Void,
-            createMenu: @escaping @MainActor () -> MenuModel
-        ) {
-            self.currentStatus = status
-            self.canCreate = canCreate
-            self.onOpenSettings = onOpenSettings
-            self.createMenu = createMenu
-            applyIfAttached(forceLeft: false)
-        }
-
-        private func applyIfAttached(forceLeft: Bool) {
-            guard let navItem = parent?.navigationItem else { return }
-
-            if forceLeft || lastStatus != currentStatus || navItem.leftBarButtonItem == nil {
-                lastStatus = currentStatus
-                navItem.leftBarButtonItem = makeLeftItem(for: currentStatus)
-            }
-
-            if rightItem == nil {
-                let item = UIBarButtonItem(
-                    image: UIImage(systemName: "plus"),
-                    menu: UIMenu(children: [
-                        UIDeferredMenuElement.uncached { [weak self] completion in
-                            let build: @MainActor () -> [UIMenuElement] = {
-                                guard let self else { return [] }
-                                return NativeMenuBuilder.uiMenu(self.createMenu()).children
-                            }
-                            if Thread.isMainThread {
-                                MainActor.assumeIsolated { completion(build()) }
-                            } else {
-                                DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }
-                            }
-                        }
-                    ])
-                )
-                item.accessibilityLabel = L("新建 Bot", "New Bot")
-                rightItem = item
-            }
-            rightItem?.isEnabled = canCreate
-            if navItem.rightBarButtonItem !== rightItem {
-                navItem.rightBarButtonItem = rightItem
-            }
-        }
-
-        private func makeLeftItem(for status: ServerConnectionStatus) -> UIBarButtonItem {
-            let item: UIBarButtonItem
-            switch status {
-            case .connecting:
-                let button = UIButton(type: .system)
-                button.frame = CGRect(x: 0, y: 0, width: Self.connectingSpinnerSide, height: Self.connectingSpinnerSide)
-                let spinner = UIActivityIndicatorView(style: .medium)
-                spinner.isUserInteractionEnabled = false
-                spinner.translatesAutoresizingMaskIntoConstraints = false
-                spinner.startAnimating()
-                button.addSubview(spinner)
-                // 系统导航栏会把 customView 拉伸到玻璃圆尺寸，用约束让转圈始终居中
-                NSLayoutConstraint.activate([
-                    spinner.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-                    spinner.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-                ])
-                button.addAction(UIAction { [weak self] _ in self?.onOpenSettings() }, for: .touchUpInside)
-                item = UIBarButtonItem(customView: button)
-            case .connected:
-                let image = UIImage(
-                    systemName: ServerSettingsView.symbolName,
-                    withConfiguration: UIImage.SymbolConfiguration.preferringMonochrome()
-                )
-                item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() })
-            case .disconnected, .rejected:
-                let image = UIImage(systemName: ServerConnectionStatus.warningSymbol)
-                item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() })
-            }
-            item.accessibilityLabel = status == .connected ? L("设置", "Settings") : status.title
-            return item
-        }
     }
 }
 
@@ -371,15 +368,18 @@ private enum BotListRowMetrics {
     static let trailingMetaSpacing: CGFloat = 8
     /// 标题名称与右侧附带图标/定时任务标签之间的水平间距
     static let titleAccessorySpacing: CGFloat = DS.Spacing.sm
+    /// 标题行右侧元信息（置顶图钉、时间）之间的紧凑间距
+    static let headerMetaSpacing: CGFloat = 4
     /// 标题右侧 Agent 品牌图标尺寸（略小于标题字高，与定时任务胶囊协调）
     static let agentIconSize: CGFloat = DS.FontSize.sm
 }
 
-/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行（含名称、附带图标与右侧时间），下方固定两行摘要与右侧未读胶囊
+/// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行（含名称、附带图标与右侧置顶/时间），下方固定两行摘要与右侧未读胶囊
 private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
     let title: String
     let subtitle: String
     let date: Date?
+    let isPinned: Bool
     let unreadCount: Int
     @ViewBuilder let avatar: Avatar
     @ViewBuilder let titleAccessory: TitleAccessory
@@ -397,12 +397,22 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
                         titleAccessory
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if let date {
-                        Text(ChatTimeFormat.listStamp(date))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .fixedSize()
+                    if isPinned || date != nil {
+                        HStack(spacing: BotListRowMetrics.headerMetaSpacing) {
+                            if isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityLabel(L("已置顶", "Pinned"))
+                            }
+                            if let date {
+                                Text(ChatTimeFormat.listStamp(date))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .fixedSize()
                     }
                 }
                 HStack(alignment: .center, spacing: BotListRowMetrics.trailingMetaSpacing) {

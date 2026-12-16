@@ -25,8 +25,12 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     let session: EngineSession
     let models: ConversationModels
+    let serverId: String
     let conversationId: String
     private let onOpenDetail: () -> Void
+
+    /// 当前会话的跨服引用
+    var ref: ConversationRef { ConversationRef(serverId: serverId, conversationId: conversationId) }
 
     private var dynamicTypeSize: DynamicTypeSize
     private let focusBridge = ChatComposerFocusBridge()
@@ -61,17 +65,20 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     init(
         session: EngineSession,
         models: ConversationModels,
+        serverId: String,
         conversationId: String,
         dynamicTypeSize: DynamicTypeSize,
         onOpenDetail: @escaping () -> Void
     ) {
         self.session = session
         self.models = models
+        self.serverId = serverId
         self.conversationId = conversationId
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenDetail = onOpenDetail
         self.transcriptController = ChatTranscriptCollectionController(
             session: session,
+            serverId: serverId,
             conversationId: conversationId,
             model: models.model(for: conversationId),
             dynamicTypeSize: dynamicTypeSize
@@ -290,6 +297,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 onOpenDetail: onOpenDetail
             )
             .dynamicTypeSize(dynamicTypeSize)
+            .environment(\.remoteFiles, session.remoteFiles)
         )
     }
 
@@ -297,6 +305,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         AnyView(
             ChatBottomDock(
                 session: session,
+                serverId: serverId,
                 conversationId: conversationId,
                 focusBridge: focusBridge,
                 voice: voice,
@@ -305,6 +314,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 onHeightChange: { [weak self] height in self?.updateDockHeight(height) }
             )
             .dynamicTypeSize(dynamicTypeSize)
+            .environment(\.remoteFiles, session.remoteFiles)
         )
     }
 

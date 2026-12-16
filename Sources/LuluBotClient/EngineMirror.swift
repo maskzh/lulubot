@@ -72,6 +72,9 @@ public final class EngineMirror {
     /// 工具文案最短展示时长到期时递增，驱动思考态刷新回「思考中」
     public private(set) var activityDisplayTick = 0
 
+    /// 是否将该连接的语言设置同步到全局 L10n.preferredLanguage（多服时仅主连接开启，避免副服来回覆盖）
+    @ObservationIgnored public var syncsGlobalLanguage = true
+
     public init() {}
 
     /// 每个会话里用户最近发的一条消息 id（iOS 分享推荐据此向系统登记会话）
@@ -161,7 +164,9 @@ public final class EngineMirror {
             imStatuses = next
         case .featureSettings(let next):
             guard featureSettings != next else { return false }
-            L10n.preferredLanguage = next.language
+            if syncsGlobalLanguage {
+                L10n.preferredLanguage = next.language
+            }
             featureSettings = next
         case .sharedSkills(let next):
             guard sharedSkills != next else { return false }
@@ -707,6 +712,66 @@ extension Bot {
 }
 
 extension EngineMirror {
+    /// 会话是否已置顶
+    public func isPinned(_ conversationId: String) -> Bool {
+        if let bot = bots.first(where: { $0.id == conversationId }) { return bot.isPinned }
+        if let group = groups.first(where: { $0.id == conversationId }) { return group.isPinned }
+        return false
+    }
+
+    /// 会话最近一次动静时间（最后一条任务的回复时间，未回复时取发出时间）
+    public func lastActivity(for conversationId: String) -> Date? {
+        tasks(for: conversationId).last.map { $0.reply?.createdAt ?? $0.createdAt }
+    }
+
+    /// 跨端统一的会话排序规则（单服与多服混排共用）：置顶优先，组内按最近更新时间倒序，无消息或同时间保持原顺序
+    public static func sortConversations<Item>(
+        _ items: [Item],
+        isPinned: (Item) -> Bool,
+        lastActivity: (Item) -> Date?
+    ) -> [Item] {
+        items.enumerated().sorted { lhs, rhs in
+            let lPinned = isPinned(lhs.element)
+            let rPinned = isPinned(rhs.element)
+            if lPinned != rPinned { return lPinned }
+            switch (lastActivity(lhs.element), lastActivity(rhs.element)) {
+            case let (l?, r?) where l != r:
+                return l > r
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            default:
+                return lhs.offset < rhs.offset
+            }
+        }.map(\.element)
+    }
+
+    /// 按「置顶优先 + 最近更新时间倒序」排列的会话 id
+    public var sortedRailIds: [String] {
+        Self.sortConversations(railIds, isPinned: { isPinned($0) }, lastActivity: { lastActivity(for: $0) })
+    }
+
+    /// 切换指定会话的置顶状态：先乐观更新本地镜像，返回同步给 server 落盘的请求
+    public func togglePin(_ conversationId: String) -> EngineRequest? {
+        var found = false
+        var nextBots = bots
+        if let index = nextBots.firstIndex(where: { $0.id == conversationId }) {
+            nextBots[index].isPinned.toggle()
+            bots = nextBots
+            found = true
+        }
+        var nextGroups = groups
+        if let index = nextGroups.firstIndex(where: { $0.id == conversationId }) {
+            nextGroups[index].isPinned.toggle()
+            groups = nextGroups
+            found = true
+        }
+        guard found else { return nil }
+        let pinnedIds = railIds.filter { isPinned($0) }
+        return .arrangeRail(railIds, pinned: pinnedIds)
+    }
+
     /// 按给定顺序重排：先改本地镜像（拖动时实时生效），返回交给 server 落盘的请求；没有变化时返回 nil
     public func arrangeRail(_ ordered: [String]) -> EngineRequest? {
         guard ordered != railIds else { return nil }

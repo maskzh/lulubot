@@ -10,6 +10,8 @@ public final class EngineSession {
     public let mirror = EngineMirror()
     /// 各会话的输入草稿（换 server 时保留）
     public let drafts = ComposerDrafts()
+    /// 本连接专属的远程文件下载与缓存管理器（单服旧入口默认复用 RemoteFiles.shared，多服每连接独立隔离）
+    public let remoteFiles: RemoteFiles
     @ObservationIgnored public private(set) var client: EngineClient
     /// 是否连接远程 server
     public private(set) var isRemote = false
@@ -47,6 +49,8 @@ public final class EngineSession {
     @ObservationIgnored public var onEvent: ((EngineEvent, _ changed: Bool) -> Void)?
     /// 握手完成并进入可发请求状态时回调（即使 remoteConnected 在 pause 期间未切回 false 也会触发）
     @ObservationIgnored public var onConnected: (() -> Void)?
+    /// 首份快照（含本地缓存恢复）加载完成并标记已加载后回调
+    @ObservationIgnored public var onSnapshotLoaded: (() -> Void)?
     /// 执行 server 转来的 Mac 系统能力调用（仅 Mac App）
     @ObservationIgnored public var onInvoke: ((SystemActionRequest) async -> SystemActionResponse)?
 
@@ -55,9 +59,10 @@ public final class EngineSession {
         (!isRemote || remoteConnected == true) && client.isReady
     }
 
-    public init(client: EngineClient, cache: SnapshotCache? = nil) {
+    public init(client: EngineClient, cache: SnapshotCache? = nil, remoteFiles: RemoteFiles = .shared) {
         self.client = client
         self.cache = cache
+        self.remoteFiles = remoteFiles
         mentionCatalog = { [unowned mirror] in mirror.mentionCatalog(for: $0) }
     }
 
@@ -66,11 +71,12 @@ public final class EngineSession {
         attach(client)
     }
 
-    /// 主动重连并同步：远程连接先切为连接中（nil）以反馈状态检查，立即重连并按事件位置补发（补不上自动拉快照）
+    /// 主动重连并同步：远程连接先切为连接中（nil）以反馈状态检查，立即重连并按事件位置补发（补不上自动拉快照）；
+    /// 已被服务端拒绝的连接不再自动重连，避免抹掉拒绝原因并卡死在转圈态
     public func reconnect() {
+        guard remoteRejection == nil else { return }
         if isRemote {
             remoteConnected = nil
-            remoteRejection = nil
         }
         client.reconnect()
     }
@@ -206,7 +212,7 @@ public final class EngineSession {
         cacheSaveTask = nil
         guard let cache, mirror.hasLoadedSnapshot, let cursor = client.eventCursor else { return }
         var snapshot = mirror.snapshot()
-        snapshot.homeDirectory = RemoteFiles.serverHomeDirectory
+        snapshot.homeDirectory = remoteFiles.homeDirectory
         let entry = SnapshotCache.Entry(snapshot: snapshot, cursor: cursor)
         let endpoint = client.endpoint
         Task.detached(priority: .utility) { cache.save(entry, for: endpoint) }
@@ -227,9 +233,10 @@ public final class EngineSession {
     private func restoreCache(for client: EngineClient) {
         guard let entry = cache?.load(for: client.endpoint) else { return }
         // 先恢复主目录：补发不带快照，回复附件要按它展开 ~
-        RemoteFiles.serverHomeDirectory = entry.snapshot.homeDirectory
+        remoteFiles.homeDirectory = entry.snapshot.homeDirectory
         for event in entry.snapshot.events { handle(event) }
         mirror.hasLoadedSnapshot = true
+        onSnapshotLoaded?()
         if entry.snapshot.hasCompleteCapabilityFields {
             client.resume(from: entry.cursor)
         }
@@ -239,7 +246,7 @@ public final class EngineSession {
         restoreCache(for: client)
         isRemote = client.endpoint.isRemote
         // 远程时文件在 server 上，按需下载；本机直接读
-        RemoteFiles.shared.reset(client: isRemote ? client : nil)
+        remoteFiles.reset(client: isRemote ? client : nil)
         remoteConnected = nil
         remoteRejection = nil
         client.onRejected = { [weak self] reason in
@@ -253,9 +260,10 @@ public final class EngineSession {
         }
         client.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
-            RemoteFiles.serverHomeDirectory = snapshot.homeDirectory
+            self.remoteFiles.homeDirectory = snapshot.homeDirectory
             for event in snapshot.events { self.handle(event) }
             self.mirror.hasLoadedSnapshot = true
+            self.onSnapshotLoaded?()
         }
         client.onEvent = { [weak self] event in self?.handle(event) }
         client.onInvoke = { [weak self] request in
@@ -270,9 +278,9 @@ public final class EngineSession {
         case .toast(let message, let conversationId):
             showToast(message, conversationId: conversationId)
         case .tasks(let tasks):
-            RemoteFiles.shared.claimPendingUploads(in: tasks)
+            remoteFiles.claimPendingUploads(in: tasks)
         case .tasksChanged(let delta):
-            RemoteFiles.shared.claimPendingUploads(in: delta.upserted)
+            remoteFiles.claimPendingUploads(in: delta.upserted)
         default:
             break
         }

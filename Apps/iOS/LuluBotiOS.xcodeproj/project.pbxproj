@@ -18,6 +18,7 @@
 		1B0000000000000000000B12 /* LuluBotDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000C12 /* LuluBotDesign */; };
 		1B0000000000000000000B13 /* LuluBotKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000C13 /* LuluBotKit */; };
 		1B0000000000000000000B14 /* LuluBotCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000C14 /* LuluBotCore */; };
+		1B0000000000000000000C21 /* LuluBotClient in Frameworks */ = {isa = PBXBuildFile; productRef = 1B0000000000000000000C22 /* LuluBotClient */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -110,6 +111,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1B0000000000000000000C21 /* LuluBotClient in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -216,6 +218,7 @@
 			);
 			name = LuluBotWidgets;
 			packageProductDependencies = (
+				1B0000000000000000000C22 /* LuluBotClient */,
 			);
 			productName = LuluBotWidgets;
 			productReference = 1B0000000000000000000303 /* LuluBotWidgets.appex */;
@@ -604,6 +607,10 @@
 		1B0000000000000000000C14 /* LuluBotCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LuluBotCore;
+		};
+		1B0000000000000000000C22 /* LuluBotClient */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LuluBotClient;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

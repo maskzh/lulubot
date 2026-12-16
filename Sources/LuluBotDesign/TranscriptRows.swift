@@ -143,7 +143,8 @@ public enum TranscriptRowBuilder {
         _ items: [PreparedTranscriptItem],
         surfaces: [BotSurface],
         hasHiddenHistory: Bool = false,
-        showsReplyActions: Bool = true
+        showsReplyActions: Bool = true,
+        homeDirectory: String? = RemoteFiles.serverHomeDirectory
     ) -> [TranscriptDisplayRow] {
         var rows: [TranscriptDisplayRow] = []
         rows.reserveCapacity(items.count * 3)
@@ -278,7 +279,7 @@ public enum TranscriptRowBuilder {
                     }
 
                     // 正文按分段出行：首行 ID 固定为 -b0，预编译前的整段占位与回填后原地更新，不整批换行（换行会让钉底的滚动位置停在空白处）
-                    for (idx, segment) in replySegments(text: reply.text, blocks: item.markdownBlocks).enumerated() {
+                    for (idx, segment) in replySegments(text: reply.text, blocks: item.markdownBlocks, homeDirectory: homeDirectory).enumerated() {
                         let kind: TranscriptDisplayRow.Kind = switch segment {
                         case .markdown(let markdown): .replyMarkdown(replyId: item.id, markdown: markdown)
                         case .image(let alt, let url): .replyBlock(replyId: item.id, block: .image(alt: alt, url: url), imagePixelSizes: item.imagePixelSizes)
@@ -388,10 +389,10 @@ public enum TranscriptRowBuilder {
 
 extension TranscriptRowBuilder {
     /// 回复正文分段：顶层没有独占一段的图片时整段原文一行（不再解析）；有图片时按原文切开（少见，按需解析）
-    static func replySegments(text: String, blocks: [MarkdownBlock]) -> [MarkdownSegment] {
+    static func replySegments(text: String, blocks: [MarkdownBlock], homeDirectory: String? = RemoteFiles.serverHomeDirectory) -> [MarkdownSegment] {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let hasStandaloneImage = blocks.contains { if case .image = $0 { true } else { false } }
-        return hasStandaloneImage ? MarkdownDocument.segments(text, homeDirectory: RemoteFiles.serverHomeDirectory) : [.markdown(text)]
+        return hasStandaloneImage ? MarkdownDocument.segments(text, homeDirectory: homeDirectory) : [.markdown(text)]
     }
 }
 

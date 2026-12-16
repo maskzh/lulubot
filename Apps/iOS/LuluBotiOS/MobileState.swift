@@ -6,18 +6,22 @@ import LuluBotKit
 import Observation
 import UserNotifications
 
-/// iOS 端状态：远程 server 地址与一条连接会话；业务状态、操作、提示与草稿全部在共享的 `EngineSession`
+/// iOS 端状态：多台远程服务器地址与连接池；业务状态、操作、提示与草稿全部在共享的 `EngineSession`
 @MainActor
 @Observable
 final class MobileState {
-    private(set) var address: String
-    private(set) var session: EngineSession?
+    /// 已选定的服务器地址列表（与连接池顺序一致）
+    private(set) var addresses: [String]
+    /// 用户为各服务器选择的图标（规范化 serverId → ServerIcon）
+    private(set) var serverIcons: [String: ServerIcon]
+    /// 多服务器连接池（单台时等价于原先的单连接）
+    @ObservationIgnored let pool: ServerConnectionPool<ConversationModels>
     /// 内置 Tailscale（一直开启，连 tailnet 地址走 App 自带的节点）
     let tailnet = BuiltInTailnet()
-    /// 各会话的对话模型（与 Mac 共用，换 server 重连时保留）
-    @ObservationIgnored private(set) var conversationModels: ConversationModels?
-    /// 前后台重连决策状态机
-    @ObservationIgnored private var foregroundResume = ForegroundResumeCoordinator()
+    /// 按连接隔离的前后台重连决策状态机（避免一台离线副服拖累全部健康连接频繁重连）
+    @ObservationIgnored private var resumeCoordinators: [String: ForegroundResumeCoordinator] = [:]
+    /// 是否真正退到过后台（仅回前台首次恢复时重置 tailnet 转发口，避免下拉通知中心误伤健康连接）
+    @ObservationIgnored private var needsTailnetResume = false
     /// 场景是否处于前台活跃状态（仅前台活跃且授权通知时同步桌面角标）
     @ObservationIgnored private var isSceneActive = true
     /// 上一次已同步到系统的 App 图标角标数（避免重复写系统通知中心）
@@ -25,133 +29,230 @@ final class MobileState {
 
     /// 导航栈里最上层的聊天页所属会话（含其上推入的会话详情页），用于只显示该会话的提示；
     /// 同时记下最近打开的会话，分享内容优先落到这里
-    var visibleConversationId: String? {
+    var visibleConversation: ConversationRef? {
         didSet {
-            guard let visibleConversationId, visibleConversationId != oldValue else { return }
-            SharedStore.lastConversationId = visibleConversationId
+            guard let visibleConversation, visibleConversation != oldValue else { return }
+            SharedStore.lastConversationRef = visibleConversation
         }
     }
-    var mirror: EngineMirror? { session?.mirror }
 
-    /// 底层连接是否已健康就绪（同时满足 remoteConnected == true 且 client.isReady == true）
-    private var isConnectionHealthy: Bool {
-        session?.isConnectionReady == true
+    /// 当前全部服务器连接（按用户选择顺序）
+    var connections: [ServerConnection<ConversationModels>] { pool.connections }
+
+    /// 所有连接未读数之和
+    var totalUnreadCount: Int { pool.totalUnreadCount }
+
+    /// 连接就绪 / 快照加载状态签名（驱动分享队列与界面刷新观察）
+    var connectionReadinessSignature: String {
+        connections.map { connection in
+            let connected = String(describing: connection.session.remoteConnected)
+            return "\(connection.id)|\(connected)|\(connection.session.mirror.hasLoadedSnapshot)"
+        }.joined(separator: ",")
     }
 
-    /// 当前是否有在途上传/发送任务
-    private var hasInFlightSend: Bool {
-        !(session?.sendingConversationIds.isEmpty ?? true)
+    /// 已加载快照的服务器 id 列表（用于列表调试入口与快捷方式同步观察）
+    var snapshotLoadedServerIds: [String] {
+        connections.filter { $0.session.mirror.hasLoadedSnapshot }.map(\.id)
     }
 
-    init() {
-        address = SharedStore.serverAddress
-        // 节点刚上线时立即重连，不等重连退避；还没选过服务端时顺带查找一次（只找到一台就自动选上），其余时候由用户手动查找
-        tailnet.onRunning = { [weak self] in
-            guard let self else { return }
-            if !isConnectionHealthy && !hasInFlightSend { connect() }
-            if address.isEmpty { Task { await self.tailnet.discover() } }
-        }
-        tailnet.onDiscovered = { [weak self] servers in
-            guard let self, let server = TailnetPeer.autoSelected(from: servers, currentAddress: self.address) else { return }
-            self.updateAddress(server.dnsName)
-        }
-        connect()
+    /// 各连接会话列表与快照状态签名（驱动导航容器在增删改排序会话时同步预热与清理缓存）
+    var railSignature: String {
+        connections.map { connection in
+            let mirror = connection.session.mirror
+            return "\(connection.id):\(mirror.hasLoadedSnapshot):\(mirror.railIds.joined(separator: ","))"
+        }.joined(separator: ";")
     }
 
     /// 解析 `地址:端口`（端口可省略），无效时返回 nil
     static func endpoint(for address: String) -> EngineEndpoint? {
-        EngineEndpoint.webSocket(parsing: address.trimmingCharacters(in: .whitespacesAndNewlines), defaultPort: EngineProtocol.defaultPort)
+        ServerConnection<ConversationModels>.endpoint(for: address)
     }
 
-    /// 保存地址并重连；地址无效时返回 false
+    init() {
+        let stored = SharedStore.serverAddresses
+        let cleaned = Self.normalizedAddresses(stored)
+        addresses = cleaned
+        serverIcons = SharedStore.serverIcons.reduce(into: [:]) { result, entry in
+            let id = ServerIdentifier.normalize(entry.key)
+            if !id.isEmpty, let icon = ServerIcon(rawValue: entry.value) {
+                result[id] = icon
+            }
+        }
+        // 首次从旧单值地址升级时迁移落盘到新数组键，不覆写用户显式清空的空列表
+        if (!SharedStore.hasStoredServerAddresses && !cleaned.isEmpty) || (!cleaned.isEmpty && cleaned != stored) {
+            SharedStore.serverAddresses = cleaned
+        }
+        pool = ServerConnectionPool<ConversationModels>(
+            clientKind: .mobile,
+            cache: .standard,
+            chatFontSize: ChatFontSize.mobile,
+            showsReplyActions: false
+        )
+        bindRemoteMedia()
+        pool.onEvent = { [weak self] serverId, event, changed in
+            guard let self else { return }
+            if changed { self.syncAppBadgeIfAuthorized() }
+            self.handleReplyToast(serverId: serverId, event: event)
+        }
+        pool.onConnected = { [weak self] _ in
+            self?.applyPendingShares()
+        }
+        pool.onSnapshotLoaded = { [weak self] _ in
+            guard let self else { return }
+            ConversationShortcuts.save(connections: self.connections)
+            self.applyPendingShares()
+        }
+        // 节点刚上线时立即重连不健康的连接，不等重连退避；还没选过服务端时顺带查找一次（只找到一台就自动选上）
+        tailnet.onRunning = { [weak self] in
+            guard let self else { return }
+            self.pool.reconnectUnhealthy()
+            if self.addresses.isEmpty { Task { await self.tailnet.discover() } }
+        }
+        tailnet.onDiscovered = { [weak self] servers in
+            guard let self,
+                  self.addresses.isEmpty,
+                  let server = TailnetPeer.autoSelected(from: servers, currentAddress: "") else { return }
+            self.updateAddresses([server.dnsName])
+        }
+        pool.sync(addresses: addresses)
+    }
+
+    /// 规范化并去重地址列表：过滤空白、无效地址与重复项，保持输入顺序
+    private static func normalizedAddresses(_ raw: [String]) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        for item in raw {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, endpoint(for: trimmed) != nil else { continue }
+            let id = ServerIdentifier.normalize(trimmed)
+            guard seen.insert(id).inserted else { continue }
+            result.append(trimmed)
+        }
+        return result
+    }
+
+    /// 某地址是否已选中连接
+    func isSelected(_ address: String) -> Bool {
+        let id = ServerIdentifier.normalize(address)
+        return addresses.contains { ServerIdentifier.normalize($0) == id }
+    }
+
+    /// 按地址取对应连接（未选中或无效时返回 nil）
+    func connection(for address: String) -> ServerConnection<ConversationModels>? {
+        pool.connection(for: address)
+    }
+
+    /// 保存地址列表并增量同步连接；返回是否已更新
     @discardableResult
-    func updateAddress(_ next: String) -> Bool {
-        let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.endpoint(for: trimmed) != nil else { return false }
-        // 存进共享存储，分享扩展也用它连 server
-        SharedStore.serverAddress = trimmed
-        address = trimmed
-        connect()
+    func updateAddresses(_ next: [String]) -> Bool {
+        let cleaned = Self.normalizedAddresses(next)
+        SharedStore.serverAddresses = cleaned
+        addresses = cleaned
+        pool.sync(addresses: cleaned)
+        let activeIds = Set(connections.map(\.id))
+        resumeCoordinators = resumeCoordinators.filter { activeIds.contains($0.key) }
+        if let visible = visibleConversation, !activeIds.contains(visible.serverId) {
+            visibleConversation = nil
+        }
+        ConversationShortcuts.save(connections: connections)
         return true
     }
 
-    /// 重新连接：同一台 server 立即重连并补发事件；换了 server 才换新连接、重拉快照
-    func connect() {
-        guard let endpoint = Self.endpoint(for: address) else {
-            session?.client.stop()
-            session = nil
-            conversationModels = nil
-            return
+    /// 轻点服务器行切换勾选：未选中则加入连接，已选中则断开并移除
+    @discardableResult
+    func toggleAddress(_ address: String) -> Bool {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.endpoint(for: trimmed) != nil else { return false }
+        let id = ServerIdentifier.normalize(trimmed)
+        if isSelected(trimmed) {
+            return updateAddresses(addresses.filter { ServerIdentifier.normalize($0) != id })
         }
-        // 同一台 server 只重连：状态切为连接中并按事件位置补发，列表不清空、不闪加载
-        if let session, session.client.endpoint == endpoint {
-            session.reconnect()
-            return
-        }
-        let client = EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile)
-        if let session {
-            session.replaceClient(client)
-            bindRemoteMedia(to: session)
-            return
-        }
-        let session = EngineSession(client: client, cache: .standard)
-        let models = ConversationModels(mirror: session.mirror, chatFontSize: ChatFontSize.mobile, showsReplyActions: false)
-        models.earlierHistoryLoader = { [session] conversationId, beforeTaskId, limit in
-            guard case .taskHistory(let page) = try? await session.request(.taskHistory(
-                conversationId: conversationId, beforeTaskId: beforeTaskId, limit: limit
-            )) else { return nil }
-            return page
-        }
-        session.onEvent = { [weak self] event, changed in
-            if changed {
-                models.apply(event)
-                self?.syncAppBadgeIfAuthorized()
-            }
-            self?.handleReplyToast(event)
-        }
-        session.onConnected = { [weak self] in
-            self?.applyPendingShares()
-        }
-        session.start()
-        conversationModels = models
-        self.session = session
-        bindRemoteMedia(to: session)
+        return updateAddresses(addresses + [trimmed])
     }
 
-    /// 收到 `willEnterForegroundNotification`：按状态机决定是否重置转发口并重连
+    /// 读取某台服务器的展示图标（优先用户自定义，未设置时按系统与地址自动推断）
+    func icon(for address: String, os: String? = nil) -> ServerIcon {
+        let id = ServerIdentifier.normalize(address)
+        if let custom = serverIcons[id] { return custom }
+        let peerOS = os ?? tailnet.peers.first { ServerIdentifier.normalize($0.dnsName) == id }?.os
+        return ServerIcon.defaultIcon(for: peerOS, address: address)
+    }
+
+    /// 更新并持久化某台服务器的展示图标
+    func setIcon(_ icon: ServerIcon, for address: String) {
+        let id = ServerIdentifier.normalize(address)
+        guard !id.isEmpty else { return }
+        serverIcons[id] = icon
+        SharedStore.serverIcons = serverIcons.mapValues(\.rawValue)
+    }
+
+    /// 移除一台已保存服务器（离线服务器左滑删除）
+    func removeAddress(_ address: String) {
+        let id = ServerIdentifier.normalize(address)
+        updateAddresses(addresses.filter { ServerIdentifier.normalize($0) != id })
+    }
+
+    /// 收到 `willEnterForegroundNotification`：按各连接独立状态机决定重连，仅回前台时重置一次 tailnet 转发口
     func handleWillEnterForeground() {
-        guard foregroundResume.handleWillEnterForeground(
-            isConnectionHealthy: isConnectionHealthy,
-            hasInFlightSend: hasInFlightSend
-        ) else { return }
-        performForegroundResume()
+        var targets: [ServerConnection<ConversationModels>] = []
+        for connection in connections {
+            let shouldResume = resumeCoordinators[connection.id, default: ForegroundResumeCoordinator()]
+                .handleWillEnterForeground(
+                    isConnectionHealthy: connection.isConnectionReady,
+                    hasInFlightSend: connection.hasInFlightSend
+                )
+            if shouldResume && connection.session.remoteRejection == nil {
+                targets.append(connection)
+            }
+        }
+        guard !targets.isEmpty else { return }
+        if needsTailnetResume {
+            needsTailnetResume = false
+            tailnet.resume()
+        }
+        for connection in targets { connection.reconnect() }
     }
 
-    /// 退到后台：落盘缓存并安静挂起连接，更新分享推荐
+    /// 退到后台：落盘缓存并安静挂起全部连接，更新分享推荐
     func handleDidEnterBackground() {
         isSceneActive = false
-        foregroundResume.handleDidEnterBackground()
-        session?.saveCache()
-        session?.client.pause()
-        if let mirror, mirror.hasLoadedSnapshot { ConversationShortcuts.save(mirror) }
+        needsTailnetResume = true
+        for connection in connections {
+            resumeCoordinators[connection.id, default: ForegroundResumeCoordinator()].handleDidEnterBackground()
+        }
+        ConversationShortcuts.save(connections: connections)
+        pool.pauseAll()
     }
 
     /// 场景进入 `.inactive`
     func handleDidBecomeInactive() {
         isSceneActive = false
-        foregroundResume.handleDidBecomeInactive()
+        for connection in connections {
+            resumeCoordinators[connection.id, default: ForegroundResumeCoordinator()].handleDidBecomeInactive()
+        }
     }
 
-    /// 场景进入 `.active`：按状态机决定是否需要重连，不重复掐断在途握手或健康连接
+    /// 场景进入 `.active`：按各连接独立状态机决定重连，避免一台离线服拖累全局频繁重置转发口
     func handleDidBecomeActive() {
         isSceneActive = true
-        let shouldResume = foregroundResume.handleDidBecomeActive(
-            isConnectionHealthy: isConnectionHealthy,
-            isDisconnected: session?.remoteConnected == false,
-            hasInFlightSend: hasInFlightSend
-        )
-        if shouldResume {
-            performForegroundResume()
+        var targets: [ServerConnection<ConversationModels>] = []
+        for connection in connections {
+            let shouldResume = resumeCoordinators[connection.id, default: ForegroundResumeCoordinator()]
+                .handleDidBecomeActive(
+                    isConnectionHealthy: connection.isConnectionReady,
+                    isDisconnected: connection.session.remoteConnected == false && connection.session.remoteRejection == nil,
+                    hasInFlightSend: connection.hasInFlightSend
+                )
+            if shouldResume && connection.session.remoteRejection == nil {
+                targets.append(connection)
+            }
+        }
+        if !targets.isEmpty {
+            if needsTailnetResume {
+                needsTailnetResume = false
+                tailnet.resume()
+            }
+            for connection in targets { connection.reconnect() }
         } else {
             applyPendingShares()
         }
@@ -161,7 +262,7 @@ final class MobileState {
     /// 前台活跃且已获通知授权时，将总未读数同步到 iOS 桌面图标角标
     private func syncAppBadgeIfAuthorized() {
         guard isSceneActive else { return }
-        let count = mirror?.totalUnreadCount ?? 0
+        let count = totalUnreadCount
         guard lastSyncedBadgeCount != count else { return }
         lastSyncedBadgeCount = count
         Task {
@@ -176,87 +277,224 @@ final class MobileState {
         }
     }
 
-    /// 执行回前台重连：重置失效的 tailnet 转发口，重新校验连接并增量同步数据
+    /// 执行回前台重连：重置失效的 tailnet 转发口，遍历重连不健康的连接并增量同步数据
     private func performForegroundResume() {
         tailnet.resume()
-        connect()
+        pool.reconnectUnhealthy()
     }
 
     /// 收到 Bot 最终回复时，在没打开该会话且 App 在前台的情况下弹应用内通知（新回复替换旧通知）
-    private func handleReplyToast(_ event: EngineEvent) {
+    private func handleReplyToast(serverId: String, event: EngineEvent) {
         guard case .notify(.reply(let summary), let botId, let conversationId) = event else { return }
+        guard let connection = pool.connection(for: serverId) else { return }
         let targetId = conversationId ?? botId
+        let visibleId = visibleConversation?.serverId == serverId ? visibleConversation?.conversationId : nil
         guard ReplyToastPolicy.shouldPresent(
             conversationId: targetId,
-            visibleConversationId: visibleConversationId,
+            visibleConversationId: visibleId,
             isForeground: isSceneActive
-        ), let bot = mirror?.bots.first(where: { $0.id == botId }) else { return }
-        let groupName = targetId == botId ? nil : mirror?.groups.first(where: { $0.id == targetId })?.name
-        session?.showNotice(InAppNotice(
+        ), let bot = connection.session.mirror.bots.first(where: { $0.id == botId }) else { return }
+        let mirror = connection.session.mirror
+        let groupName = targetId == botId ? nil : mirror.groups.first(where: { $0.id == targetId })?.name
+        connection.session.showNotice(InAppNotice(
             title: ReplyToastPolicy.title(botName: bot.name, groupName: groupName),
             message: ReplyToastPolicy.summary(summary),
             botId: botId,
+            serverId: serverId,
             conversationId: targetId,
             duration: ReplyToastPolicy.duration
         ))
     }
 
-    /// 点击应用内通知：跳到所属会话并收起通知
-    func openNoticeConversation() {
-        guard let conversationId = session?.notice?.conversationId else { return }
-        session?.dismissNotice()
-        NavigationRequest.shared.conversationId = conversationId
+    /// 当前应显示的应用内通知（按 serverId 精确过滤正在查看的会话）
+    var visibleNotice: InAppNotice? {
+        for connection in connections {
+            if let notice = visibleNotice(for: connection) { return notice }
+        }
+        return nil
     }
 
-    private func bindRemoteMedia(to session: EngineSession) {
-        RemoteMedia.onToast = { [weak session] message in
-            session?.toast = message
+    private func visibleNotice(for connection: ServerConnection<ConversationModels>) -> InAppNotice? {
+        guard let notice = connection.session.notice else { return nil }
+        if let cid = notice.conversationId,
+           visibleConversation?.serverId == connection.id,
+           visibleConversation?.conversationId == cid { return nil }
+        return notice
+    }
+
+    /// 通知横幅左侧头像用的 Bot
+    func noticeBot(_ notice: InAppNotice) -> Bot? {
+        let connection = resolvedConnection(serverId: notice.serverId)
+        guard let botId = notice.botId else { return nil }
+        return connection?.session.mirror.bots.first { $0.id == botId }
+    }
+
+    /// 通知横幅所属连接的远程文件管理器（用于加载自定义头像）
+    func noticeRemoteFiles(_ notice: InAppNotice) -> RemoteFiles {
+        resolvedConnection(serverId: notice.serverId)?.session.remoteFiles ?? .shared
+    }
+
+    /// 点击应用内通知：跳到所属会话并收起通知（若所属服务器已移除则只收起不误跳）
+    func openNoticeConversation() {
+        guard let notice = visibleNotice, let conversationId = notice.conversationId else { return }
+        dismissNotice(notice)
+        guard let connection = resolvedConnection(serverId: notice.serverId) else { return }
+        NavigationRequest.shared.conversationRef = ConversationRef(serverId: connection.id, conversationId: conversationId)
+    }
+
+    /// 收起指定通知（按 serverId 精确路由）
+    func dismissNotice(_ notice: InAppNotice) {
+        resolvedConnection(serverId: notice.serverId)?.session.dismissNotice()
+    }
+
+    /// 收起当前可见通知
+    func dismissVisibleNotice() {
+        guard let notice = visibleNotice else { return }
+        dismissNotice(notice)
+    }
+
+    /// 当前应显示的轻提示（按 serverId / ConversationRef 精确过滤）
+    var visibleToast: String? {
+        for connection in connections {
+            if let toast = visibleToast(for: connection) { return toast }
         }
-        RemoteMedia.isConnected = { [weak session] in
-            session?.remoteConnected == true
+        return nil
+    }
+
+    private func visibleToast(for connection: ServerConnection<ConversationModels>) -> String? {
+        guard let toast = connection.session.toast else { return nil }
+        guard let conversationId = connection.session.toastConversationId else { return toast }
+        return visibleConversation?.serverId == connection.id && visibleConversation?.conversationId == conversationId
+            ? toast
+            : nil
+    }
+
+    /// 旧单值缺省时回退到首台连接；否则按 serverId 精确查找
+    private func resolvedConnection(serverId: String?) -> ServerConnection<ConversationModels>? {
+        guard let serverId, !serverId.isEmpty else { return connections.first }
+        return pool.connection(for: serverId)
+    }
+
+    /// 绑定远程媒体回调：按 RemoteFiles 实例身份精确路由到所属连接，零跨服猜测
+    private func bindRemoteMedia() {
+        RemoteMedia.onToast = { [weak self] files, message in
+            guard let self else { return }
+            let connection = files.flatMap { target in
+                self.connections.first { $0.session.remoteFiles === target }
+            } ?? self.connections.first
+            connection?.session.toast = message
         }
+        RemoteMedia.isConnected = { [weak self] files in
+            guard let self else { return false }
+            let connection = files.flatMap { target in
+                self.connections.first { $0.session.remoteFiles === target }
+            } ?? self.connections.first
+            return connection?.session.remoteConnected == true
+        }
+    }
+
+    /// 分享目标连接的判定结果
+    private enum ShareRouteDecision {
+        case ready(ServerConnection<ConversationModels>)
+        case wait
+        case drop
     }
 
     /// 消费分享扩展排队的内容：连接就绪且快照加载后，文字与链接、附件放进目标会话草稿并跳过去（不自动发送）
     func applyPendingShares() {
-        guard let session,
-              session.isConnectionReady,
-              session.mirror.hasLoadedSnapshot else { return }
+        let eligible = connections.filter { $0.isConnectionReady && $0.session.mirror.hasLoadedSnapshot }
+        guard !eligible.isEmpty else { return }
         let items = SharedStore.drainPendingShares()
         guard !items.isEmpty else { return }
-        var lastTarget: ChatTarget?
+        var lastTarget: ConversationRef?
         var unresolved: [PendingShare] = []
         for item in items {
-            guard let target = Self.shareTarget(preferredId: item.conversationId, in: session.mirror) else {
+            let connection: ServerConnection<ConversationModels>
+            switch shareConnection(for: item, eligible: eligible) {
+            case .ready(let matched):
+                connection = matched
+            case .wait:
+                unresolved.append(item)
+                continue
+            case .drop:
+                continue
+            }
+            let mirror = connection.session.mirror
+            guard let target = Self.shareTarget(
+                preferredId: item.conversationId,
+                mirror: mirror,
+                serverId: connection.id,
+                isFallbackConnection: connection.id == eligible.first?.id
+            ) else {
                 unresolved.append(item)
                 continue
             }
             if !item.text.isEmpty {
-                session.drafts.appendPlainText(item.text, for: target.id)
+                connection.session.drafts.appendPlainText(item.text, for: target.id)
             }
             for attachment in item.attachments {
                 if let content = Self.draftAttachment(for: attachment) {
-                    session.drafts.addAttachment(content, for: target.id)
+                    connection.session.drafts.addAttachment(content, for: target.id)
                 }
             }
-            lastTarget = target
+            lastTarget = ConversationRef(serverId: connection.id, conversationId: target.id)
         }
-        // 暂时没有可落到的会话（如刚清空 Bot）时留回队列，等有会话后再放
+        // 目标服务器仍在连接中或暂时没有会话时留回队列，等就绪后再放
         for item in unresolved {
             SharedStore.enqueuePendingShare(item)
         }
         if let lastTarget {
-            NavigationRequest.shared.conversationId = lastTarget.id
+            NavigationRequest.shared.conversationRef = lastTarget
         }
     }
 
+    /// 分享内容落到哪台连接：显式 serverId 精确匹配；旧数据缺省时优先等待最近会话所属活跃连接，避免多服竞速错投
+    private func shareConnection(
+        for item: PendingShare,
+        eligible: [ServerConnection<ConversationModels>]
+    ) -> ShareRouteDecision {
+        if let serverId = item.serverId, !serverId.isEmpty {
+            let id = ServerIdentifier.normalize(serverId)
+            if let ready = eligible.first(where: { $0.id == id }) {
+                return .ready(ready)
+            }
+            if let pending = connections.first(where: { $0.id == id }), pending.session.remoteRejection == nil {
+                return .wait
+            }
+            return .drop
+        }
+        if let last = SharedStore.lastConversationRef, !last.serverId.isEmpty {
+            if let ready = eligible.first(where: { $0.id == last.serverId }) {
+                return .ready(ready)
+            }
+            if let pending = connections.first(where: { $0.id == last.serverId }), pending.session.remoteRejection == nil {
+                return .wait
+            }
+        }
+        guard let fallback = eligible.first else { return .wait }
+        return .ready(fallback)
+    }
+
     /// 分享内容的目标会话：优先分享面板里点选的会话，其次最近打开的会话，最后第一个 Bot
-    private static func shareTarget(preferredId: String?, in mirror: EngineMirror) -> ChatTarget? {
+    private static func shareTarget(
+        preferredId: String?,
+        mirror: EngineMirror,
+        serverId: String,
+        isFallbackConnection: Bool
+    ) -> ChatTarget? {
         if let preferredId, let target = mirror.target(for: preferredId) { return target }
         let candidates = mirror.railIds.compactMap(mirror.target(for:)).map {
             ShareTargetCandidate(id: $0.id, isGroup: $0.group != nil)
         }
-        guard let id = ShareTargetResolver.resolve(lastOpenedId: SharedStore.lastConversationId, candidates: candidates) else {
+        var lastOpenedId: String?
+        if let ref = SharedStore.lastConversationRef {
+            if ref.serverId.isEmpty {
+                if isFallbackConnection { lastOpenedId = ref.conversationId }
+            } else if ref.serverId == serverId {
+                lastOpenedId = ref.conversationId
+            }
+        }
+        guard let id = ShareTargetResolver.resolve(lastOpenedId: lastOpenedId, candidates: candidates) else {
             return nil
         }
         return mirror.target(for: id)

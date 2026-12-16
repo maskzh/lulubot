@@ -70,6 +70,7 @@ private struct AgentPickerRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIButton {
         var config = UIButton.Configuration.plain()
+        config.contentInsets = .zero
         config.imagePadding = DS.Spacing.xs
         config.indicator = .popup
         config.baseForegroundColor = .secondaryLabel

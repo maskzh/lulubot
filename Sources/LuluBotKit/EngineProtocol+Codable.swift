@@ -117,6 +117,7 @@ extension EngineRequest: Codable {
         case task
         case conversationId
         case order
+        case pinned
         case at
         case memberIds
         case group
@@ -261,9 +262,10 @@ extension EngineRequest: Codable {
         case .stopConversation(let conversationId):
             var p = try begin(.stopConversation)
             try p.encode(conversationId, forKey: .conversationId)
-        case .arrangeRail(let order):
+        case .arrangeRail(let order, let pinned):
             var p = try begin(.arrangeRail)
             try p.encode(order, forKey: .order)
+            try p.encodeIfPresent(pinned, forKey: .pinned)
         case .markRead(let conversationId, let at):
             var p = try begin(.markRead)
             try p.encode(conversationId, forKey: .conversationId)
@@ -461,7 +463,10 @@ extension EngineRequest: Codable {
         case .stopConversation:
             return .stopConversation(try p.decode(String.self, forKey: .conversationId))
         case .arrangeRail:
-            return .arrangeRail(try p.decode([String].self, forKey: .order))
+            return .arrangeRail(
+                try p.decode([String].self, forKey: .order),
+                pinned: try p.decodeIfPresent([String].self, forKey: .pinned)
+            )
         case .markRead:
             return .markRead(
                 conversationId: try p.decode(String.self, forKey: .conversationId),

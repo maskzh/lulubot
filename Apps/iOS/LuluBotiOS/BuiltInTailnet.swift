@@ -15,6 +15,8 @@ final class BuiltInTailnet {
     /// tailnet 上探测到的可用后台服务
     private(set) var servers: [TailnetPeer] = []
     private(set) var isDiscovering = false
+    /// 是否已完成过至少一次主动探测（未探测前不把已保存的在线服务器误标为「本次未发现」）
+    private(set) var hasDiscovered = false
     /// tailnet 上全部设备的当前信息（系统、连接路径等），随状态轮询刷新，列表第二行用
     private(set) var peers: [TailnetPeer] = []
     /// 节点刚上线时回调（用于立即重连 server，不等退避）
@@ -59,6 +61,7 @@ final class BuiltInTailnet {
         let endpoints = peers.map { EngineEndpoint.secureWebSocket(host: $0.dnsName, port: EngineEndpoint.secureDefaultPort) }
         let reachable = await ServerProbe.reachable(endpoints, timeout: TailnetDefaults.probeTimeout)
         servers = peers.filter { peer in reachable.contains(.secureWebSocket(host: peer.dnsName, port: EngineEndpoint.secureDefaultPort)) }
+        hasDiscovered = true
         onDiscovered?(servers)
     }
 

@@ -140,7 +140,7 @@ func (e *Engine) markConversationReadToLatestLocked(conversationID string) {
 	}
 }
 
-func (e *Engine) arrangeRailLocked(order []string) {
+func (e *Engine) arrangeRailLocked(order []string, pinned []string) {
 	if order == nil {
 		order = []string{}
 	}
@@ -153,7 +153,20 @@ func (e *Engine) arrangeRailLocked(order []string) {
 	e.railOrder = append([]string{}, order...)
 	e.broadcastLocked(protocol.EventRailOrder, protocol.RailOrderEventData{RailOrder: e.railOrder})
 
+	var pinnedSet map[string]bool
+	if pinned != nil {
+		pinnedSet = make(map[string]bool, len(pinned))
+		for _, id := range pinned {
+			pinnedSet[id] = true
+		}
+	}
+
 	reordered := append([]protocol.Bot{}, e.bots...)
+	if pinnedSet != nil {
+		for i := range reordered {
+			reordered[i].IsPinned = pinnedSet[reordered[i].ID]
+		}
+	}
 	sort.SliceStable(reordered, func(i, j int) bool {
 		ri, okI := rank[reordered[i].ID]
 		if !okI {
@@ -167,7 +180,21 @@ func (e *Engine) arrangeRailLocked(order []string) {
 	})
 	if !reflect.DeepEqual(e.bots, reordered) {
 		e.bots = reordered
+		_ = e.store.SaveBots(e.bots)
 		e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
+	}
+	if pinnedSet != nil {
+		updatedGroups := append([]protocol.BotGroup{}, e.groups...)
+		for i := range updatedGroups {
+			updatedGroups[i].IsPinned = pinnedSet[updatedGroups[i].ID]
+		}
+		if !reflect.DeepEqual(e.groups, updatedGroups) {
+			e.groups = updatedGroups
+			for _, g := range e.groups {
+				_ = e.store.UpsertGroup(g)
+			}
+			e.broadcastLocked(protocol.EventGroups, protocol.GroupsEventData{Groups: e.groups})
+		}
 	}
 	_ = e.store.ArrangeConversations(order)
 }

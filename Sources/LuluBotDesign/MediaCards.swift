@@ -33,10 +33,14 @@ private extension Image {
 /// 附件图片缩略图的读取，由各端注入（Mac 读本机或远程缓存，iOS 下载后后台降采样）
 @MainActor
 public enum AttachmentThumbnails {
-    /// 同步读内存缓存（首帧直接出图，滚动复用不闪占位）
+    /// 同步读内存缓存（单服兼容入口）
     public static var cached: (URL) -> MediaPlatformImage? = { _ in nil }
-    /// 异步读取（远程时先下载），按最长边像素降采样
+    /// 异步读取（单服兼容入口），按最长边像素降采样
     public static var load: (URL, Int) async -> MediaPlatformImage? = { _, _ in nil }
+    /// 按连接隔离的同步缓存读取（多服优先使用）
+    public static var cachedForFiles: ((URL, RemoteFiles) -> MediaPlatformImage?)?
+    /// 按连接隔离的异步读取（多服优先使用）
+    public static var loadForFiles: ((URL, Int, RemoteFiles) async -> MediaPlatformImage?)?
 }
 
 public struct ImageAttachmentGrid: View {
@@ -74,6 +78,7 @@ private struct ImageThumbnailCard: View {
     @State private var image: MediaPlatformImage?
     @State private var isHovering = false
     @Environment(\.fileLocationActions) private var fileLocationActions
+    @Environment(\.remoteFiles) private var remoteFiles
 
     /// 多图缩略图解码的最长边像素
     private static let compactDecodePixels = 360
@@ -158,8 +163,12 @@ private struct ImageThumbnailCard: View {
             ])
         }
         .task(id: item.url) {
-            if let cached = AttachmentThumbnails.cached(item.url) {
-                image = cached
+            let cachedImage = AttachmentThumbnails.cachedForFiles?(item.url, remoteFiles)
+                ?? AttachmentThumbnails.cached(item.url)
+            if let cachedImage {
+                image = cachedImage
+            } else if let loader = AttachmentThumbnails.loadForFiles {
+                image = await loader(item.url, compact ? Self.compactDecodePixels : Self.singleDecodePixels, remoteFiles)
             } else {
                 image = await AttachmentThumbnails.load(item.url, compact ? Self.compactDecodePixels : Self.singleDecodePixels)
             }
@@ -222,10 +231,11 @@ struct FileAttachmentCardModel: Equatable {
     static func resolve(
         item: MediaReference,
         subtitle: String?,
-        hasFileLocationActions: Bool
+        hasFileLocationActions: Bool,
+        remoteFiles: RemoteFiles = .shared
     ) -> FileAttachmentCardModel {
         let path = item.url.path
-        let progress = RemoteFiles.shared.downloadProgress[path]
+        let progress = remoteFiles.downloadProgress[path]
         let ext = item.url.pathExtension.uppercased()
         let fallback = ext.isEmpty ? L("文件", "File") : ext
         let resolvedSubtitle = subtitle
@@ -234,7 +244,7 @@ struct FileAttachmentCardModel: Equatable {
         let showsDownloaded = !hasFileLocationActions
             && item.url.isFileURL
             && progress == nil
-            && RemoteFiles.shared.isDownloaded(path)
+            && remoteFiles.isDownloaded(path)
         return FileAttachmentCardModel(
             item: item,
             title: item.title,
@@ -248,6 +258,7 @@ struct FileAttachmentCardModel: Equatable {
     @MainActor
     func menuModel(
         fileLocationActions: FileLocationActions? = nil,
+        remoteFiles: RemoteFiles = .shared,
         onPreview: @escaping @MainActor () -> Void
     ) -> MenuModel {
         var elements: [MenuElement] = [
@@ -268,10 +279,10 @@ struct FileAttachmentCardModel: Equatable {
                 copyToPasteboard(item.url.path)
             })
         }
-        if item.url.isFileURL, RemoteFiles.shared.canRemoveDownload(item.url.path) {
+        if item.url.isFileURL, remoteFiles.canRemoveDownload(item.url.path) {
             elements.append(.separator)
             elements.append(.action(title: L("移除下载", "Remove Download"), icon: .systemImage("trash"), role: .destructive) {
-                RemoteFiles.shared.removeDownload(item.url.path)
+                remoteFiles.removeDownload(item.url.path)
             })
         }
         return MenuModel(elements: elements)
@@ -285,6 +296,7 @@ public struct FileAttachmentList: View {
     /// 左右延伸边距（iOS 传入对话流水平边距，使卡片滑出时贴屏幕边缘自然裁切）
     let edgeBleed: CGFloat
     let onPreview: (MediaReference) -> Void
+    @Environment(\.remoteFiles) private var remoteFiles
 
     public init(
         items: [MediaReference],
@@ -305,16 +317,18 @@ public struct FileAttachmentList: View {
                 FileAttachmentCardModel.resolve(
                     item: item,
                     subtitle: subtitles[item.url.path],
-                    hasFileLocationActions: false
+                    hasFileLocationActions: false,
+                    remoteFiles: remoteFiles
                 )
             },
+            remoteFiles: remoteFiles,
             edgeBleed: edgeBleed,
             onPreview: onPreview
         )
         .padding(.horizontal, -edgeBleed)
         .task(id: items.map(\.url)) {
             for item in items {
-                RemoteFiles.shared.checkDownloaded(item.url.path)
+                remoteFiles.checkDownloaded(item.url.path)
             }
         }
         #else
@@ -343,6 +357,7 @@ public struct FileAttachmentCard: View {
 
     @State private var isHovering = false
     @Environment(\.fileLocationActions) private var fileLocationActions
+    @Environment(\.remoteFiles) private var remoteFiles
 
     /// 「在访达中显示」按钮非悬停时的不透明度
     private static let revealIdleOpacity: Double = 0.45
@@ -357,7 +372,8 @@ public struct FileAttachmentCard: View {
         let model = FileAttachmentCardModel.resolve(
             item: item,
             subtitle: subtitle,
-            hasFileLocationActions: fileLocationActions != nil
+            hasFileLocationActions: fileLocationActions != nil,
+            remoteFiles: remoteFiles
         )
         HStack(spacing: DS.Spacing.xs) {
             Button(action: onPreview) {
@@ -421,10 +437,10 @@ public struct FileAttachmentCard: View {
         .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
         .hairlineBorder(cornerRadius: DS.Radius.lg, color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder)
         .onHover { isHovering = $0 }
-        .task(id: item.url) { RemoteFiles.shared.checkDownloaded(item.url.path) }
+        .task(id: item.url) { remoteFiles.checkDownloaded(item.url.path) }
         .help(item.url.path)
         .nativeContextActions {
-            model.menuModel(fileLocationActions: fileLocationActions) {
+            model.menuModel(fileLocationActions: fileLocationActions, remoteFiles: remoteFiles) {
                 onPreview()
             }
         }

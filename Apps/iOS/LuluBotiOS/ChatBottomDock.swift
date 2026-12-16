@@ -91,6 +91,7 @@ struct ChatJumpToBottomHostView: View {
 /// - 输入框本身零订阅 mirror.botActivities / botStatuses / tasks，思考态高频刷新不触碰文本框
 struct ChatBottomDock: View {
     let session: EngineSession
+    let serverId: String
     let conversationId: String
     let focusBridge: ChatComposerFocusBridge
     let voice: VoiceInputController
@@ -104,6 +105,7 @@ struct ChatBottomDock: View {
         if let target = mirror.target(for: conversationId) {
             ChatDockOverlayContainer(
                 session: session,
+                serverId: serverId,
                 target: target,
                 focusBridge: focusBridge,
                 voice: voice,
@@ -139,6 +141,7 @@ enum ChatDockBlockingState {
 /// 仅负责判断阻断面板是否盖住输入框（不直接持有 TextField 绑定）
 private struct ChatDockOverlayContainer: View {
     let session: EngineSession
+    let serverId: String
     let target: ChatTarget
     let focusBridge: ChatComposerFocusBridge
     let voice: VoiceInputController
@@ -155,6 +158,7 @@ private struct ChatDockOverlayContainer: View {
         ZStack(alignment: .bottom) {
             ChatComposerContainer(
                 session: session,
+                serverId: serverId,
                 target: target,
                 focusBridge: focusBridge,
                 voice: voice,
@@ -192,6 +196,7 @@ private struct ChatDockOverlayContainer: View {
 /// 底部输入主体：「+」按钮 + 内联富文本输入胶囊
 private struct ChatComposerContainer: View {
     let session: EngineSession
+    let serverId: String
     let target: ChatTarget
     let focusBridge: ChatComposerFocusBridge
     let voice: VoiceInputController
@@ -217,7 +222,7 @@ private struct ChatComposerContainer: View {
                             voice.handle(event, session: session, conversationId: conversationId)
                         }
                     )
-                    ChatComposerActionButton(session: session, target: target, voice: voice)
+                    ChatComposerActionButton(session: session, serverId: serverId, target: target, voice: voice)
                         .frame(height: DS.Control.capsuleHeight)
                         .padding(.trailing, DS.Control.composerButtonInset)
                 }
@@ -339,6 +344,7 @@ private struct ChatComposerInputHost: View {
 /// 独立发送 / 停止 / 语音按钮：隔离 pending 与 sending 状态订阅，切换时不触发同排 TextField 重建
 private struct ChatComposerActionButton: View {
     let session: EngineSession
+    let serverId: String
     let target: ChatTarget
     let voice: VoiceInputController
 
@@ -371,11 +377,11 @@ private struct ChatComposerActionButton: View {
                 isSending: isSending,
                 sendNowHint: sendNowHint,
                 onSubmit: {
-                    ConversationShortcuts.donate(target, mirror: mirror)
+                    ConversationShortcuts.donate(target, mirror: mirror, serverId: serverId)
                     Task { await session.submitDraft(to: target) }
                 },
                 onSubmitNow: {
-                    ConversationShortcuts.donate(target, mirror: mirror)
+                    ConversationShortcuts.donate(target, mirror: mirror, serverId: serverId)
                     Task { await session.submitDraft(to: target, sendNow: true) }
                 }
             ) {
