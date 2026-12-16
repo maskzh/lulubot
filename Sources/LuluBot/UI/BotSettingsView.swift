@@ -224,7 +224,9 @@ struct BotInfoPopover: View {
             ) { target in
                 if let editing = editingField { finishEditing(editing) }
                 guard target.id != bot.agentId else { return }
-                if state.mirror.switchingAgentEndsConversation(bot) {
+                if state.mirror.isBotBusy(bot) {
+                    state.switchBotAgent(bot, to: target)
+                } else if state.mirror.switchingAgentEndsConversation(bot) {
                     pendingSwitchAgent = target
                 } else {
                     state.switchBotAgent(bot, to: target)

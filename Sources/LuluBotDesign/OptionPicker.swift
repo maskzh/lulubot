@@ -103,11 +103,7 @@ public struct OptionPicker: View {
             isEnabled: isEnabled,
             onSelect: onSelect
         )
-        #if os(macOS)
         .fixedSize(horizontal: false, vertical: true)
-        #else
-        .fixedSize()
-        #endif
     }
 }
 
@@ -139,7 +135,9 @@ private struct OptionPickerRepresentable: UIViewRepresentable {
         let button = UIButton(configuration: config)
         button.showsMenuAsPrimaryAction = true
         button.changesSelectionAsPrimaryAction = true
+        button.titleLabel?.numberOfLines = 1
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .horizontal)
         updateUIView(button, context: context)
         return button
     }
@@ -167,6 +165,13 @@ private struct OptionPickerRepresentable: UIViewRepresentable {
             })
         }
         button.menu = UIMenu(children: actions)
+        button.invalidateIntrinsicContentSize()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context _: Context) -> CGSize? {
+        let intrinsic = uiView.intrinsicContentSize
+        guard let width = proposal.width else { return intrinsic }
+        return CGSize(width: min(intrinsic.width, width), height: intrinsic.height)
     }
 }
 #elseif canImport(AppKit)

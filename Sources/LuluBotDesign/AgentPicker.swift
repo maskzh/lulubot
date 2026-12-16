@@ -60,6 +60,9 @@ private struct AgentPickerRepresentable: UIViewRepresentable {
 
     final class Coordinator {
         var onSelect: (ExternalAgent) -> Void = { _ in }
+        var agents: [ExternalAgent] = []
+        var selectedId = ""
+        var fallbackName = ""
         var signature = ""
     }
 
@@ -80,10 +83,20 @@ private struct AgentPickerRepresentable: UIViewRepresentable {
     func updateUIView(_ button: UIButton, context: Context) {
         let coordinator = context.coordinator
         coordinator.onSelect = onSelect
+        coordinator.agents = agents
+        coordinator.selectedId = selectedId
+        coordinator.fallbackName = fallbackName
         button.isEnabled = isEnabled
         let signature = agentPickerSignature(agents, selectedId, fallbackName)
         guard signature != coordinator.signature else { return }
         coordinator.signature = signature
+        Self.applyMenu(to: button, coordinator: coordinator)
+    }
+
+    private static func applyMenu(to button: UIButton, coordinator: Coordinator) {
+        let agents = coordinator.agents
+        let selectedId = coordinator.selectedId
+        let fallbackName = coordinator.fallbackName
         var actions: [UIAction] = []
         if !agents.contains(where: { $0.id == selectedId }) {
             actions.append(UIAction(title: fallbackName, state: .on) { _ in })
@@ -93,8 +106,13 @@ private struct AgentPickerRepresentable: UIViewRepresentable {
                 title: agent.name,
                 image: Self.icon(for: agent),
                 state: agent.id == selectedId ? .on : .off
-            ) { [weak coordinator] _ in
-                coordinator?.onSelect(agent)
+            ) { [weak coordinator, weak button] _ in
+                guard let coordinator else { return }
+                // 先恢复到当前实际选中项，避免取消确认或忙态拒绝后按钮停留在目标 Agent
+                if let button, agent.id != coordinator.selectedId {
+                    Self.applyMenu(to: button, coordinator: coordinator)
+                }
+                coordinator.onSelect(agent)
             })
         }
         button.menu = UIMenu(children: actions)
@@ -123,11 +141,17 @@ private struct AgentPickerRepresentable: NSViewRepresentable {
     final class Coordinator: NSObject {
         var onSelect: (ExternalAgent) -> Void = { _ in }
         var agents: [ExternalAgent] = []
+        var selectedId = ""
         var signature = ""
 
         @objc func picked(_ sender: NSPopUpButton) {
             guard let id = sender.selectedItem?.representedObject as? String,
                   let agent = agents.first(where: { $0.id == id }) else { return }
+            // 先恢复到当前实际选中项，避免取消确认或忙态拒绝后按钮停留在目标 Agent
+            if id != selectedId,
+               let index = sender.itemArray.firstIndex(where: { ($0.representedObject as? String) == selectedId }) {
+                sender.selectItem(at: index)
+            }
             onSelect(agent)
         }
     }
@@ -148,6 +172,7 @@ private struct AgentPickerRepresentable: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.onSelect = onSelect
         coordinator.agents = agents
+        coordinator.selectedId = selectedId
         button.isEnabled = isEnabled
         let signature = agentPickerSignature(agents, selectedId, fallbackName)
         guard signature != coordinator.signature else { return }

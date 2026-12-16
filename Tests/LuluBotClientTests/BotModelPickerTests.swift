@@ -49,4 +49,44 @@ struct BotModelPickerTests {
         let thinking = BotModelPickerOptions.thinkingOptions(integration: .claudeCode, selectedLevel: nil)
         #expect(thinking.map(\.id) == ["", "low", "medium", "high", "xhigh", "max"])
     }
+
+    @Test("EngineMirror.isBotBusy 按进行中主会话任务与运行态准确判定")
+    @MainActor
+    func botBusyDetection() {
+        let bot = Bot(
+            id: "bot-busy",
+            name: "Lumi",
+            agentId: "claude-code",
+            workspacePath: "/tmp/lumi",
+            herdrSessionName: "bot-lumi"
+        )
+        let mirror = EngineMirror()
+        mirror.apply(.bots([bot]))
+        #expect(!mirror.isBotBusy(bot))
+
+        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .working)]))
+        #expect(mirror.isBotBusy(bot))
+
+        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .blocked)]))
+        #expect(mirror.isBotBusy(bot))
+
+        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .idle)]))
+        #expect(!mirror.isBotBusy(bot))
+
+        let runningTask = DispatchTask(
+            id: "task-1",
+            botId: bot.id,
+            botName: bot.name,
+            prompt: "hi",
+            displayPrompt: "hi",
+            status: .running
+        )
+        mirror.apply(.tasks([runningTask]))
+        #expect(mirror.isBotBusy(bot))
+
+        var doneTask = runningTask
+        doneTask.status = .completed
+        mirror.apply(.tasks([doneTask]))
+        #expect(!mirror.isBotBusy(bot))
+    }
 }

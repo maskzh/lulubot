@@ -248,12 +248,37 @@ func (e *Engine) switchBotAgent(bot protocol.Bot, agent protocol.ExternalAgent) 
 	e.resetSessionAndPrepare(bot, &agent)
 }
 
+func (e *Engine) isBotBusyLocked(botID string) bool {
+	if e.hasPendingMainTaskLocked(botID) {
+		return true
+	}
+	if e.activeMainScheduleIDs[botID] != "" {
+		return true
+	}
+	if st, ok := e.botStatuses[botID]; ok {
+		if st.State == protocol.BotStateWorking || st.State == protocol.BotStateBlocked {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.ExternalAgent) {
 	var updated protocol.Bot
+	var blocked bool
 	e.doSync(func() {
 		existing, ok := e.findBotLocked(bot.ID)
 		if !ok {
 			existing = bot
+		}
+		if e.isBotBusyLocked(existing.ID) {
+			blocked = true
+			if newAgent != nil {
+				e.toastLocked(fmt.Sprintf("「%s」正在处理任务，请先停止或等待完成后再切换 Agent", existing.Name), existing.ID)
+			} else {
+				e.toastLocked(fmt.Sprintf("「%s」正在处理任务，请先停止或等待完成后再开启新话题", existing.Name), existing.ID)
+			}
+			return
 		}
 		now := e.clock().UTC()
 		nowTS := protocol.NewTimestamp(now)
@@ -337,6 +362,9 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 			e.toastLocked(fmt.Sprintf("已为「%s」开启新话题", updated.Name), updated.ID)
 		}
 	})
+	if blocked {
+		return
+	}
 
 	if newAgent != nil {
 		_ = e.prepareWorkspace(updated)
