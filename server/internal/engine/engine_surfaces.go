@@ -1,0 +1,235 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+// mutateSurface 在卡片写锁下原子读取、修改并保存指定卡片。
+func (e *Engine) mutateSurface(surfaceID string, mutate func(sf *protocol.BotSurface)) (protocol.BotSurface, bool) {
+	e.surfaceStoreMu.Lock()
+	defer e.surfaceStoreMu.Unlock()
+
+	surfaces := e.store.LoadSurfaces()
+	for i := range surfaces {
+		if surfaces[i].ID != surfaceID {
+			continue
+		}
+		sf := surfaces[i]
+		mutate(&sf)
+		if err := e.store.UpsertSurface(sf); err != nil {
+			return protocol.BotSurface{}, false
+		}
+		return sf, true
+	}
+	return protocol.BotSurface{}, false
+}
+
+func (e *Engine) registerBlockingSurfaceWaiter(surfaceID string) chan struct{} {
+	return e.surfaceWaiters.register(surfaceID)
+}
+
+func (e *Engine) unregisterBlockingSurfaceWaiter(surfaceID string, ch chan struct{}) {
+	e.surfaceWaiters.unregister(surfaceID, ch)
+}
+
+func (e *Engine) notifySurfaceWaiter(surfaceID string) {
+	e.surfaceWaiters.wake(surfaceID)
+}
+
+func (e *Engine) wakeAllBlockingSurfaceWaiters() {
+	e.surfaceWaiters.wakeAll()
+}
+
+func (e *Engine) normalizeStaleBlockingSurfacesLocked() {
+	pendingTaskIDs := make(map[string]struct{})
+	pendingBotIDs := make(map[string]struct{})
+	knownTaskIDs := make(map[string]struct{}, len(e.tasks))
+	for _, tk := range e.tasks {
+		knownTaskIDs[tk.ID] = struct{}{}
+		if protocol.IsPendingTaskStatus(tk.Status) {
+			pendingTaskIDs[tk.ID] = struct{}{}
+			pendingBotIDs[tk.BotID] = struct{}{}
+		}
+	}
+	e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool {
+		if sf.TaskID != nil {
+			if _, known := knownTaskIDs[*sf.TaskID]; known {
+				_, pending := pendingTaskIDs[*sf.TaskID]
+				return !pending
+			}
+		}
+		_, botPending := pendingBotIDs[sf.BotID]
+		return !botPending
+	})
+}
+
+func (e *Engine) dismissActiveBlockingSurfacesLocked(predicate func(protocol.BotSurface) bool) {
+	e.surfaceStoreMu.Lock()
+	surfaces := e.store.LoadSurfaces()
+	var dismissedIDs []string
+	for _, sf := range surfaces {
+		if sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive && predicate(sf) {
+			dismissedIDs = append(dismissedIDs, sf.ID)
+		}
+	}
+	changed, _ := e.store.DismissActiveBlockingSurfaces(predicate)
+	e.surfaceStoreMu.Unlock()
+
+	if changed {
+		e.reloadSurfacesLocked(true)
+		for _, id := range dismissedIDs {
+			e.notifySurfaceWaiter(id)
+		}
+	}
+}
+
+func (e *Engine) dismissActiveBlockingSurfacesForEndedTaskLocked(task protocol.DispatchTask) {
+	hasOtherPending := false
+	for _, tk := range e.tasks {
+		if tk.BotID == task.BotID && protocol.IsPendingTaskStatus(tk.Status) {
+			hasOtherPending = true
+			break
+		}
+	}
+	e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool {
+		if sf.TaskID != nil && *sf.TaskID == task.ID {
+			return true
+		}
+		return !hasOtherPending && sf.TaskID == nil && sf.BotID == task.BotID
+	})
+}
+
+// --- 交互卡片提交与关闭 ---
+
+func (e *Engine) submitSurfaceAction(
+	surface protocol.BotSurface,
+	actionName string,
+	actionCtx map[string]protocol.A2UIValue,
+	data map[string]protocol.A2UIValue,
+) {
+	now := protocol.NewTimestamp(e.clock().UTC())
+	record := protocol.SurfaceActionRecord{
+		Name:      actionName,
+		Context:   actionCtx,
+		Data:      data,
+		Timestamp: now,
+	}
+
+	updated, ok := e.mutateSurface(surface.ID, func(cur *protocol.BotSurface) {
+		cur.LastAction = &record
+		if data != nil {
+			cur.Data = data
+		}
+		if cur.Mode == protocol.SurfaceModeBlocking {
+			cur.Status = protocol.SurfaceStatusResolved
+		}
+		cur.UpdatedAt = now
+	})
+	if !ok {
+		e.doSync(func() {
+			e.toastLocked("提交失败：未找到目标卡片", surface.BotID)
+		})
+		return
+	}
+
+	e.notifySurfaceWaiter(updated.ID)
+
+	var callbackBot *protocol.Bot
+	e.doSync(func() {
+		e.reloadSurfacesLocked(true)
+		e.markConversationReadToLatestLocked(updated.BotID)
+		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.BotID})
+		if updated.Mode == protocol.SurfaceModeInteractive {
+			if bot, found := e.findBotLocked(updated.BotID); found {
+				cp := bot
+				callbackBot = &cp
+			}
+		}
+	})
+
+	if callbackBot != nil {
+		e.dispatchInteractiveSurfaceCallback(updated, record, *callbackBot)
+	}
+}
+
+func (e *Engine) dismissSurface(surface protocol.BotSurface) {
+	now := protocol.NewTimestamp(e.clock().UTC())
+	updated, ok := e.mutateSurface(surface.ID, func(cur *protocol.BotSurface) {
+		cur.Status = protocol.SurfaceStatusDismissed
+		cur.UpdatedAt = now
+	})
+	if !ok {
+		return
+	}
+	e.notifySurfaceWaiter(updated.ID)
+	e.doSync(func() {
+		e.reloadSurfacesLocked(true)
+		e.markConversationReadToLatestLocked(updated.BotID)
+		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.BotID})
+	})
+}
+
+func (e *Engine) dispatchInteractiveSurfaceCallback(surface protocol.BotSurface, record protocol.SurfaceActionRecord, bot protocol.Bot) {
+	e.dispatchInteractiveSurfaceCallbackWithIMSource(surface, record, bot, surface.IMSource)
+}
+
+func (e *Engine) dispatchInteractiveSurfaceCallbackWithIMSource(
+	surface protocol.BotSurface,
+	record protocol.SurfaceActionRecord,
+	bot protocol.Bot,
+	imSource *protocol.IMMessageSource,
+) {
+	payload := map[string]protocol.A2UIValue{
+		"surface_id": {Kind: protocol.A2UIKindString, Str: surface.ID},
+		"action":     {Kind: protocol.A2UIKindString, Str: record.Name},
+	}
+	if record.Context != nil {
+		payload["context"] = protocol.A2UIValue{Kind: protocol.A2UIKindObject, Object: record.Context}
+	}
+	if record.Data != nil {
+		payload["data"] = protocol.A2UIValue{Kind: protocol.A2UIKindObject, Object: record.Data}
+	}
+	rawJSON, err := json.Marshal(payload)
+	if err != nil {
+		rawJSON = []byte("{}")
+	}
+	prompt := group.FormatElement("action", []group.Attr{
+		group.AttrString("surface_id", surface.ID),
+		group.AttrString("name", record.Name),
+	}, string(rawJSON))
+	cardTitle := surface.ID
+	if surface.Title != nil && strings.TrimSpace(*surface.Title) != "" {
+		cardTitle = *surface.Title
+	}
+	displayPrompt := fmt.Sprintf("卡片操作：%s · %s", cardTitle, record.Name)
+	now := e.clock().UTC()
+	task := protocol.DispatchTask{
+		ID:            makeTaskID(now),
+		BotID:         bot.ID,
+		BotName:       bot.Name,
+		Prompt:        prompt,
+		DisplayPrompt: &displayPrompt,
+		IMSource:      imSource,
+		CreatedAt:     protocol.NewTimestamp(now),
+		Status:        protocol.TaskStatusQueued,
+		IsSystemEvent: true,
+		FollowUps:     []protocol.TaskFollowUp{},
+		PostReplies:   []protocol.TaskReply{},
+		Steps:         []protocol.TaskStep{},
+	}
+	if err := e.store.UpsertTask(task); err != nil {
+		e.doSync(func() {
+			e.toastLocked(fmt.Sprintf("卡片回调投递失败：%v", err), bot.ID)
+		})
+		return
+	}
+	e.doSync(func() {
+		e.reloadTasksLocked(true)
+		e.deliverTaskLocked(task, bot)
+	})
+}

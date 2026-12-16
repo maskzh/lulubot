@@ -1,0 +1,900 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/maskzh/lulubot/server/internal/a2ui"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+// Tool 单个 MCP 工具的声明与执行函数。
+type Tool struct {
+	Name        string
+	Group       string
+	Description string
+	Properties  map[string]map[string]any
+	Required    []string
+	Handler     func(ctx context.Context, args map[string]any) (string, error)
+}
+
+// Listing 返回符合 MCP tools/list 规范的单个工具描述对象。
+func (t Tool) Listing() map[string]any {
+	props := t.Properties
+	if props == nil {
+		props = map[string]map[string]any{}
+	}
+	req := t.Required
+	if req == nil {
+		req = []string{}
+	}
+	return map[string]any{
+		"name":        t.Name,
+		"description": t.Description,
+		"inputSchema": map[string]any{
+			"type":       "object",
+			"properties": props,
+			"required":   req,
+		},
+	}
+}
+
+// Toolbox 以特定调用方 Bot 身份构建并执行 LuluBot 全部内置 MCP 工具。
+type Toolbox struct {
+	caller       protocol.Bot
+	instructions string
+	tools        []Tool
+	allTools     []Tool
+	byName       map[string]Tool
+}
+
+// NewToolbox 根据调用方 Bot、会话键与后端配置构造工具箱（自动应用工具组开关与定时会话白名单）。
+func NewToolbox(cfg ToolboxConfig) *Toolbox {
+	caller := EffectiveCaller(cfg.Caller, cfg.SessionKey)
+	backend := cfg.Backend
+
+	agentIDs := make([]string, 0, len(cfg.Agents))
+	installedIDs := make([]string, 0, len(cfg.Agents))
+	installedLabels := make([]string, 0, len(cfg.Agents))
+	for _, ag := range cfg.Agents {
+		agentIDs = append(agentIDs, ag.ID)
+		if ag.IsInstalled {
+			installedIDs = append(installedIDs, ag.ID)
+			installedLabels = append(installedLabels, fmt.Sprintf("%s（%s）", ag.ID, ag.Name))
+		}
+	}
+
+	subagentAgentProp := map[string]any{
+		"type":        "string",
+		"description": "可选，使用的外部 Agent；本机当前未检测到已安装的外部 Agent",
+	}
+	if len(installedIDs) > 0 {
+		subagentAgentProp = map[string]any{
+			"type":        "string",
+			"enum":        installedIDs,
+			"description": fmt.Sprintf("可选，使用的外部 Agent（本机已安装：%s）；留空默认使用当前 Bot 的 Agent", strings.Join(installedLabels, "、")),
+		}
+	}
+
+	requireBackend := func() error {
+		if backend == nil {
+			return ToolError{Message: "后端服务未就绪"}
+		}
+		return nil
+	}
+
+	allTools := []Tool{
+		{
+			Name:        "reply",
+			Group:       protocol.ToolGroupCore,
+			Description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。",
+			Properties: map[string]map[string]any{
+				"task_id": {"type": "string"},
+				"text":    {"type": "string"},
+			},
+			Required: []string{"task_id", "text"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				taskID, err := requiredTextArg(args, "task_id")
+				if err != nil {
+					return "", err
+				}
+				text, err := requiredTextArg(args, "text")
+				if err != nil {
+					return "", err
+				}
+				return backend.Reply(ctx, caller, taskID, text)
+			},
+		},
+		{
+			Name:        "post",
+			Group:       protocol.ToolGroupCore,
+			Description: "不结束任务的消息。带 task_id：用户单聊开工前先简短说明打算怎么做，有阶段进展或收到「补充」时同步（一两句话，不写结论）。不带 task_id：主动推送（如定时任务，可带 label）。交付结论用 reply；群聊和其他 Bot 请求不要调。",
+			Properties: map[string]map[string]any{
+				"task_id": {"type": "string"},
+				"text":    {"type": "string"},
+				"label":   strProp("可选，仅在不传 task_id 的主动推送时生效，用于标明来源或定时任务名称（如「定时任务」「飞书轮询」）"),
+			},
+			Required: []string{"text"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				text, err := requiredTextArg(args, "text")
+				if err != nil {
+					return "", err
+				}
+				taskID := ""
+				if p := optionalTextArg(args, "task_id"); p != nil {
+					taskID = *p
+				}
+				label := ""
+				if p := optionalTextArg(args, "label"); p != nil {
+					label = *p
+				}
+				return backend.Post(ctx, caller, taskID, text, label)
+			},
+		},
+		{
+			Name:        "bot_profile_update",
+			Group:       protocol.ToolGroupCore,
+			Description: "更新你自己的名字、一句话简介、头像或角色设定。头像可以是一个 emoji，也可以是图片文件的绝对路径（png/jpg，≤2 MB）；instructions 是你的长期角色设定，会整体替换原设定。只传需要修改的字段。",
+			Properties: map[string]map[string]any{
+				"name":         {"type": "string"},
+				"summary":      {"type": "string"},
+				"avatar":       {"type": "string"},
+				"instructions": {"type": "string"},
+			},
+			Required: []string{},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				return backend.UpdateProfile(ctx, caller, ProfileUpdateParams{
+					Name:         optionalTextArg(args, "name"),
+					Summary:      optionalRawTextArg(args, "summary"),
+					Avatar:       optionalTextArg(args, "avatar"),
+					Instructions: optionalRawTextArg(args, "instructions"),
+				})
+			},
+		},
+		{
+			Name:        "render",
+			Group:       protocol.ToolGroupCards,
+			Description: "在 Lulu Bot 中渲染或原地更新一张 A2UI v1.0 卡片：向用户提问、收集表单（替代提问工具），或展示图表（Chart）及包含交互按钮的富卡片。纯文字表格、多项对比或清单请直接用 reply 中的 Markdown 表格，不要单独用本工具渲染纯表格卡片（Table 仅在搭配图表、表单/按钮等富卡片内容时结合使用）。支持两种模式：blocking（默认非此项，需显式传入）会在底部浮出并阻塞等待用户点击操作后返回动作与表单数据；interactive（默认）立即返回 surface_id 并在消息流中持续可交互，用户点击按钮后会回调给你，可传同一 surface_id 原地更新卡片。",
+			Properties: map[string]map[string]any{
+				"surface_id": strProp("可选。传入已有 surface_id 时原地更新该卡片；不传则自动生成新 ID"),
+				"task_id":    strProp("可选。关联的任务 ID，卡片会随该任务展示在对话流中"),
+				"title":      strProp("可选。卡片标题，用于面板头部与系统通知"),
+				"mode": {
+					"type":        "string",
+					"enum":        []string{protocol.SurfaceModeBlocking, protocol.SurfaceModeInteractive},
+					"description": "交互模式：blocking 阻塞等待用户作答；interactive 立即返回并在消息流中展示（默认 interactive）",
+				},
+				"components": {
+					"type":        "array",
+					"description": "标准 A2UI v1.0 Basic Catalog 组件数组，必须包含 id=\"root\" 的根组件（支持 Column、Row、Card、Text、Button、ChoicePicker、TextField、CheckBox、Slider、DateTimeInput、Divider、Tabs、List、Icon、Image 等），另有 Lulu Bot 扩展的 Chart（type 为 bar / line / pie，chartData 为 {label, value, series?} 数组）与 Table（columns + rows；仅在搭配图表、交互表单/按钮等富卡片内容时使用，纯表格请直接用 Markdown）",
+					"items":       map[string]any{"type": "object"},
+				},
+				"data": {
+					"type":        "object",
+					"description": "可选。A2UI 初始数据模型（JSON 对象），供组件通过 {\"@path\": \"/key\"} 绑定读写",
+				},
+			},
+			Required: []string{"components"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				components, err := parseA2UIComponents(args["components"])
+				if err != nil {
+					return "", err
+				}
+				var data map[string]protocol.A2UIValue
+				if rawData, exists := args["data"]; exists && rawData != nil {
+					data, err = parseA2UIObject(rawData)
+					if err != nil {
+						return "", ToolError{Message: "data 必须为合法的 JSON 对象"}
+					}
+				}
+				mode := protocol.SurfaceModeInteractive
+				if m := optionalTextArg(args, "mode"); m != nil {
+					mode = *m
+				}
+				if mode != protocol.SurfaceModeBlocking && mode != protocol.SurfaceModeInteractive {
+					return "", ToolError{Message: fmt.Sprintf("不支持的 mode：%s，仅支持 blocking 或 interactive", mode)}
+				}
+
+				prepared := a2ui.PrepareComponents(components)
+				if err := a2ui.ValidateSurface(prepared, data); err != nil {
+					return "", ToolError{Message: err.Error()}
+				}
+
+				return backend.RenderCard(ctx, caller, RenderCardParams{
+					SurfaceID:  optionalTextArg(args, "surface_id"),
+					TaskID:     optionalTextArg(args, "task_id"),
+					Title:      optionalTextArg(args, "title"),
+					Mode:       mode,
+					Components: prepared,
+					Data:       data,
+				})
+			},
+		},
+		{
+			Name:        "bot_list",
+			Group:       protocol.ToolGroupCollaboration,
+			Description: "列出 Lulu Bot 中的所有 Bot：名字、使用的 Agent、当前状态与职责简介。",
+			Properties:  map[string]map[string]any{},
+			Required:    []string{},
+			Handler: func(ctx context.Context, _ map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				return backend.ListBots(ctx, caller)
+			},
+		},
+		{
+			Name:        "bot_message_send",
+			Group:       protocol.ToolGroupCollaboration,
+			Description: "请另一个 Bot 处理一件事（异步）。对方完成后，它的结论会作为新消息自动转交给你，无需等待或轮询。长内容写共享目录传路径。",
+			Properties: map[string]map[string]any{
+				"bot":     strProp("对方 Bot 的名字"),
+				"message": {"type": "string"},
+			},
+			Required: []string{"bot", "message"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				target, err := requiredTextArg(args, "bot")
+				if err != nil {
+					return "", err
+				}
+				msg, err := requiredTextArg(args, "message")
+				if err != nil {
+					return "", err
+				}
+				return backend.SendBotMessage(ctx, caller, target, msg)
+			},
+		},
+		// 原生托管定时任务
+		{
+			Name:        "schedule_create",
+			Group:       protocol.ToolGroupSchedules,
+			Description: "为当前 Bot 创建一条 Lulu Bot 原生托管定时任务（跨 Agent 通用、重启持久化并在界面可见）。cron、delay_seconds、fire_at 三选一；触发时会发送 <lulubot schedule=\"…\" name=\"…\"> 消息，无须 reply，需要汇报时调用不带 task_id 的 post 并传入 label。",
+			Properties: map[string]map[string]any{
+				"name":          strProp("任务名称（展示在界面和 post 的 label 中）"),
+				"prompt":        strProp("到期触发时发送给当前 Bot 的指令内容"),
+				"cron":          strProp("标准 5 段 Cron 表达式（分 时 日 月 周，按本机时区计算，如 \"0 9 * * 1-5\"）；与 delay_seconds / fire_at 三选一"),
+				"delay_seconds": intProp("相对当前时间的延迟秒数（一次性任务）；与 cron / fire_at 三选一"),
+				"fire_at":       strProp("一次性触发的绝对时间（ISO-8601，如 \"2026-12-05T09:00:00+08:00\"）；与 cron / delay_seconds 三选一"),
+				"session_mode": {
+					"type":        "string",
+					"enum":        []string{protocol.ScheduleSessionIsolated, protocol.ScheduleSessionMain},
+					"description": "可选，执行会话模式：isolated（独立后台会话，cron 默认，不干扰主会话）或 main（主会话，一次性任务默认，可感知当前对话上下文）",
+				},
+				"max_runs":            intProp("可选，最大触发次数，达到后自动暂停"),
+				"session_rotate_runs": intProp(fmt.Sprintf("可选，独立会话跑满多少轮后换新会话（默认 %d），控制上下文膨胀；跨轮需要保留的状态请写文件", DefaultScheduleRotateRuns)),
+			},
+			Required: []string{"name", "prompt"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				name, err := requiredTextArg(args, "name")
+				if err != nil {
+					return "", err
+				}
+				prompt, err := requiredTextArg(args, "prompt")
+				if err != nil {
+					return "", err
+				}
+				return backend.ScheduleCreate(ctx, caller, ScheduleCreateParams{
+					Name:              name,
+					Prompt:            prompt,
+					Cron:              optionalTextArg(args, "cron"),
+					DelaySeconds:      optionalIntArg(args, "delay_seconds"),
+					FireAt:            optionalTextArg(args, "fire_at"),
+					SessionMode:       optionalTextArg(args, "session_mode"),
+					MaxRuns:           optionalIntArg(args, "max_runs"),
+					SessionRotateRuns: optionalIntArg(args, "session_rotate_runs"),
+				})
+			},
+		},
+		{
+			Name:        "schedule_list",
+			Group:       protocol.ToolGroupSchedules,
+			Description: "列出当前 Bot 的全部 Lulu Bot 原生定时任务及其启用状态、触发规则、下次与上次执行时间；传入 id 可查看单个任务详情（含完整 prompt），或设 include_prompt=true 在列表中附带完整 prompt。",
+			Properties: map[string]map[string]any{
+				"id":               strProp("可选，指定定时任务 ID，返回该任务详情与完整 prompt"),
+				"include_disabled": boolProp("是否包含已暂停的定时任务，默认 true（指定 id 时忽略）"),
+				"include_prompt":   boolProp("是否在列表中附带每个任务的完整 prompt，默认 false（指定 id 时始终包含）"),
+			},
+			Required: []string{},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				includeDisabled := true
+				if b, ok := boolArg(args, "include_disabled"); ok {
+					includeDisabled = b
+				}
+				includePrompt := false
+				if b, ok := boolArg(args, "include_prompt"); ok {
+					includePrompt = b
+				}
+				return backend.ScheduleList(ctx, caller, ScheduleListParams{
+					ID:              optionalTextArg(args, "id"),
+					IncludeDisabled: includeDisabled,
+					IncludePrompt:   includePrompt,
+				})
+			},
+		},
+		{
+			Name:        "schedule_update",
+			Group:       protocol.ToolGroupSchedules,
+			Description: "修改当前 Bot 指定的原生定时任务（名称、指令、触发规则、启用/暂停状态或最大次数）；修改触发规则或重新启用时自动重算下次触发时间。",
+			Properties: map[string]map[string]any{
+				"id":                  strProp("定时任务 ID（如 sched-daily-a1b2）"),
+				"name":                strProp("可选，新的任务名称"),
+				"prompt":              strProp("可选，新的触发指令内容"),
+				"cron":                strProp("可选，新的 5 段 Cron 表达式（与 fire_at 互斥）"),
+				"fire_at":             strProp("可选，新的一次性触发时间 ISO-8601（与 cron 互斥）"),
+				"enabled":             boolProp("可选，启用（true）或暂停（false）"),
+				"max_runs":            intProp("可选，新的最大触发次数"),
+				"session_rotate_runs": intProp("可选，新的换会话轮数"),
+			},
+			Required: []string{"id"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				id, err := requiredTextArg(args, "id")
+				if err != nil {
+					return "", err
+				}
+				return backend.ScheduleUpdate(ctx, caller, ScheduleUpdateParams{
+					ID:                id,
+					Name:              optionalTextArg(args, "name"),
+					Prompt:            optionalTextArg(args, "prompt"),
+					Cron:              optionalTextArg(args, "cron"),
+					FireAt:            optionalTextArg(args, "fire_at"),
+					Enabled:           optionalBoolArg(args, "enabled"),
+					MaxRuns:           optionalIntArg(args, "max_runs"),
+					SessionRotateRuns: optionalIntArg(args, "session_rotate_runs"),
+				})
+			},
+		},
+		{
+			Name:        "schedule_delete",
+			Group:       protocol.ToolGroupSchedules,
+			Description: "删除当前 Bot 指定的原生定时任务。",
+			Properties: map[string]map[string]any{
+				"id": strProp("定时任务 ID"),
+			},
+			Required: []string{"id"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				id, err := requiredTextArg(args, "id")
+				if err != nil {
+					return "", err
+				}
+				return backend.ScheduleDelete(ctx, caller, id)
+			},
+		},
+		// 编码子代理编排（herdr-core）
+		{
+			Name:        "subagent_start",
+			Group:       protocol.ToolGroupSubagents,
+			Description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子代理（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。启动后用 subagent_wait 等待其完成。",
+			Properties: map[string]map[string]any{
+				"cwd":   strProp("目标代码仓库或工作目录路径（支持 ~）"),
+				"task":  strProp("派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"),
+				"agent": subagentAgentProp,
+				"name":  strProp("可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子代理 ID"),
+				"model": strProp("可选，指定子代理使用的模型名称；留空使用对应 Agent 的默认模型"),
+			},
+			Required: []string{"cwd", "task"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				cwd, err := requiredTextArg(args, "cwd")
+				if err != nil {
+					return "", err
+				}
+				task, err := requiredTextArg(args, "task")
+				if err != nil {
+					return "", err
+				}
+				return backend.SubagentStart(ctx, caller, SubagentStartParams{
+					CWD:     cwd,
+					Task:    task,
+					AgentID: optionalTextArg(args, "agent"),
+					Name:    optionalTextArg(args, "name"),
+					Model:   optionalTextArg(args, "model"),
+				})
+			},
+		},
+		{
+			Name:        "subagent_list",
+			Group:       protocol.ToolGroupSubagents,
+			Description: "列出当前 Bot 启动的所有编码子代理（ID、所用 Agent、工作目录与实时状态）。",
+			Properties: map[string]map[string]any{
+				"include_finished": boolProp("是否包含已结束的子代理，默认 true"),
+			},
+			Required: []string{},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				includeFinished := true
+				if b, ok := boolArg(args, "include_finished"); ok {
+					includeFinished = b
+				}
+				return backend.SubagentList(ctx, caller, includeFinished)
+			},
+		},
+		{
+			Name:        "subagent_wait",
+			Group:       protocol.ToolGroupSubagents,
+			Description: "阻塞等待指定子代理（或当前 Bot 下的任意/全部子代理）完成本轮、进入阻塞或退出，并自动返回最新状态与终端尾部输出。请勿使用 sleep 轮询。",
+			Properties: map[string]map[string]any{
+				"id": strProp("可选，子代理 ID（如 sub-fix-a1b2）；留空则等待当前 Bot 的子代理"),
+				"mode": {
+					"type":        "string",
+					"enum":        []string{"any", "all"},
+					"description": "未传 id 时的等待模式：any（任一子代理有进展即返回，默认）或 all（全部完成）",
+				},
+				"timeout_seconds": intProp("单次等待超时秒数（5–600，默认 180；超时不是失败，可继续等待）"),
+				"tail_lines":      intProp("返回附带的终端末尾行数（0–200，默认 60）"),
+			},
+			Required: []string{},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				mode := "any"
+				if m := optionalTextArg(args, "mode"); m != nil {
+					mode = *m
+				}
+				timeoutSec := DefaultSubagentWaitTimeoutSeconds
+				if v, ok := intArg(args, "timeout_seconds"); ok {
+					timeoutSec = v
+				}
+				tailLines := DefaultSubagentWaitTailLines
+				if v, ok := intArg(args, "tail_lines"); ok {
+					tailLines = v
+				}
+				return backend.SubagentWait(ctx, caller, SubagentWaitParams{
+					ID:             optionalTextArg(args, "id"),
+					Mode:           mode,
+					TimeoutSeconds: timeoutSec,
+					TailLines:      tailLines,
+				})
+			},
+		},
+		{
+			Name:        "subagent_read",
+			Group:       protocol.ToolGroupSubagents,
+			Description: "读取指定子代理终端屏幕与历史输出，用于检查日志、测试结果或排查阻塞原因。",
+			Properties: map[string]map[string]any{
+				"id":    strProp("子代理 ID"),
+				"lines": intProp("向上读取的历史行数（0–500，默认 120）"),
+			},
+			Required: []string{"id"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				id, err := requiredTextArg(args, "id")
+				if err != nil {
+					return "", err
+				}
+				lines := DefaultSubagentReadLines
+				if v, ok := intArg(args, "lines"); ok {
+					lines = v
+				}
+				return backend.SubagentRead(ctx, caller, id, lines)
+			},
+		},
+		{
+			Name:        "subagent_send",
+			Group:       protocol.ToolGroupSubagents,
+			Description: "向运行中的子代理发送追问、评审意见、纠偏指令或阻塞回答。",
+			Properties: map[string]map[string]any{
+				"id":      strProp("子代理 ID"),
+				"message": strProp("发送给子代理的文本内容"),
+				"force":   boolProp("子代理处于 blocked 提问/授权态时设为 true 强制送入回答，默认 false"),
+			},
+			Required: []string{"id", "message"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				id, err := requiredTextArg(args, "id")
+				if err != nil {
+					return "", err
+				}
+				msg, err := requiredTextArg(args, "message")
+				if err != nil {
+					return "", err
+				}
+				force := false
+				if b, ok := boolArg(args, "force"); ok {
+					force = b
+				}
+				return backend.SubagentSend(ctx, caller, id, msg, force)
+			},
+		},
+		{
+			Name:        "subagent_interrupt",
+			Group:       protocol.ToolGroupSubagents,
+			Description: "向运行中的子代理发送停止中断信号，终止其当前轮次但不退出进程，便于重定向任务。",
+			Properties: map[string]map[string]any{
+				"id": strProp("子代理 ID"),
+			},
+			Required: []string{"id"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				id, err := requiredTextArg(args, "id")
+				if err != nil {
+					return "", err
+				}
+				return backend.SubagentInterrupt(ctx, caller, id)
+			},
+		},
+		{
+			Name:        "subagent_stop",
+			Group:       protocol.ToolGroupSubagents,
+			Description: "结束并清理指定子代理的 herdr 终端（任务验收闭环后调用，避免遗留后台进程）。",
+			Properties: map[string]map[string]any{
+				"id": strProp("子代理 ID"),
+			},
+			Required: []string{"id"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				id, err := requiredTextArg(args, "id")
+				if err != nil {
+					return "", err
+				}
+				return backend.SubagentStop(ctx, caller, id)
+			},
+		},
+	}
+
+	// Apple / macOS 系统能力工具组
+	allTools = append(allTools, buildAppleServiceTools(caller, backend)...)
+
+	// Artifacts 沙箱网页作品工具组
+	allTools = append(allTools, buildArtifactTools(caller, cfg.Artifacts, cfg.ArtifactBaseURL)...)
+
+	// 长期记忆工具组（仅在提供 MemoryBackend 时暴露）
+	if cfg.Memory != nil {
+		allTools = append(allTools, buildMemoryTools(caller, cfg.Memory)...)
+	}
+
+	// Lead 专属 Bot 管理工具（归属 core 工具组）
+	if caller.IsLead {
+		agentProp := map[string]any{
+			"type":        "string",
+			"enum":        agentIDs,
+			"description": "使用的外部 Agent",
+		}
+		allTools = append(allTools,
+			Tool{
+				Name:        "bot_create",
+				Group:       protocol.ToolGroupCore,
+				Description: "创建一个新 Bot。instructions 是它的角色设定（会写入它工作目录的指令文件）。",
+				Properties: map[string]map[string]any{
+					"name":         {"type": "string"},
+					"summary":      strProp("一句话职责"),
+					"agent":        agentProp,
+					"instructions": {"type": "string"},
+				},
+				Required: []string{"name", "summary", "agent"},
+				Handler: func(ctx context.Context, args map[string]any) (string, error) {
+					if err := requireBackend(); err != nil {
+						return "", err
+					}
+					name, err := requiredTextArg(args, "name")
+					if err != nil {
+						return "", err
+					}
+					agentID, err := requiredTextArg(args, "agent")
+					if err != nil {
+						return "", err
+					}
+					return backend.CreateBot(ctx, caller, CreateBotParams{
+						Name:         name,
+						Summary:      optionalTextArg(args, "summary"),
+						AgentID:      agentID,
+						Instructions: optionalRawTextArg(args, "instructions"),
+					})
+				},
+			},
+			Tool{
+				Name:        "bot_update",
+				Group:       protocol.ToolGroupCore,
+				Description: "修改 Bot 的名字、简介或角色设定（instructions 会整体替换原设定）。",
+				Properties: map[string]map[string]any{
+					"bot":          {"type": "string"},
+					"new_name":     {"type": "string"},
+					"summary":      {"type": "string"},
+					"instructions": {"type": "string"},
+				},
+				Required: []string{"bot"},
+				Handler: func(ctx context.Context, args map[string]any) (string, error) {
+					if err := requireBackend(); err != nil {
+						return "", err
+					}
+					botName, err := requiredTextArg(args, "bot")
+					if err != nil {
+						return "", err
+					}
+					return backend.UpdateBot(ctx, caller, UpdateBotParams{
+						BotName:      botName,
+						NewName:      optionalTextArg(args, "new_name"),
+						Summary:      optionalRawTextArg(args, "summary"),
+						Instructions: optionalRawTextArg(args, "instructions"),
+					})
+				},
+			},
+			Tool{
+				Name:        "bot_delete",
+				Group:       protocol.ToolGroupCore,
+				Description: "删除一个 Bot 并结束它的会话（工作目录保留）。删除前先向用户确认。",
+				Properties: map[string]map[string]any{
+					"bot": {"type": "string"},
+				},
+				Required: []string{"bot"},
+				Handler: func(ctx context.Context, args map[string]any) (string, error) {
+					if err := requireBackend(); err != nil {
+						return "", err
+					}
+					botName, err := requiredTextArg(args, "bot")
+					if err != nil {
+						return "", err
+					}
+					return backend.DeleteBot(ctx, caller, botName)
+				},
+			},
+		)
+	}
+
+	enabled := make([]Tool, 0, len(allTools))
+	byName := make(map[string]Tool, len(allTools))
+	for _, t := range allTools {
+		byName[t.Name] = t
+		if IsToolGroupEnabled(caller, t.Group) {
+			enabled = append(enabled, t)
+		}
+	}
+
+	parts := []string{fmt.Sprintf("你是 Lulu Bot 中的 Bot「%s」。用户单聊开工前和阶段进展用 post 同步，最终结论用 reply 回传", caller.Name)}
+	if IsToolGroupEnabled(caller, protocol.ToolGroupCollaboration) {
+		parts = append(parts, "用 bot_list / bot_message_send 与其他 Bot 协作")
+	}
+	if IsToolGroupEnabled(caller, protocol.ToolGroupArtifacts) {
+		parts = append(parts, "用 artifact_publish / artifact_list / artifact_read / artifact_delete 发布与管理沙箱网页作品")
+	}
+	if IsToolGroupEnabled(caller, protocol.ToolGroupSchedules) {
+		parts = append(parts, "用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务")
+	}
+	if IsToolGroupEnabled(caller, protocol.ToolGroupSubagents) {
+		parts = append(parts, "需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子代理")
+	}
+
+	return &Toolbox{
+		caller:       caller,
+		instructions: strings.Join(parts, "；") + "。",
+		tools:        enabled,
+		allTools:     allTools,
+		byName:       byName,
+	}
+}
+
+// Caller 返回应用了会话裁剪规则后的调用方 Bot 快照。
+func (tb *Toolbox) Caller() protocol.Bot {
+	return tb.caller
+}
+
+// Instructions 返回 initialize 应答携带的 MCP instructions 提示文案。
+func (tb *Toolbox) Instructions() string {
+	return tb.instructions
+}
+
+// Tools 返回当前 Bot 已启用的工具切片副本。
+func (tb *Toolbox) Tools() []Tool {
+	return append([]Tool(nil), tb.tools...)
+}
+
+// ListingJSON 返回供 MCP tools/list 使用的 tools 数组 JSON 文本。
+func (tb *Toolbox) ListingJSON() string {
+	listings := make([]map[string]any, len(tb.tools))
+	for i, t := range tb.tools {
+		listings[i] = t.Listing()
+	}
+	data, err := marshalJSONNoEscape(listings)
+	if err != nil {
+		return "[]"
+	}
+	return string(data)
+}
+
+// Call 执行指定名称的 MCP 工具（argumentsJSON 为 JSON 对象文本）；未开启的可选工具组直接拦截。
+func (tb *Toolbox) Call(ctx context.Context, name, argumentsJSON string) (string, error) {
+	tool, ok := tb.byName[name]
+	if !ok {
+		return "", ToolError{Message: fmt.Sprintf("未知工具：%s", name)}
+	}
+	if !IsToolGroupEnabled(tb.caller, tool.Group) {
+		return "", ToolError{Message: fmt.Sprintf("能力「%s」未对当前 Bot 开启", ToolGroupTitle(tool.Group))}
+	}
+	args := parseArguments(argumentsJSON)
+	return tool.Handler(ctx, args)
+}
+
+func parseArguments(argumentsJSON string) map[string]any {
+	trimmed := strings.TrimSpace(argumentsJSON)
+	if trimmed == "" {
+		return map[string]any{}
+	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
+	var parsed map[string]any
+	if err := dec.Decode(&parsed); err != nil || parsed == nil {
+		return map[string]any{}
+	}
+	return parsed
+}
+
+func strProp(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+
+func boolProp(desc string) map[string]any {
+	return map[string]any{"type": "boolean", "description": desc}
+}
+
+func intProp(desc string) map[string]any {
+	return map[string]any{"type": "integer", "description": desc}
+}
+
+func optionalTextArg(args map[string]any, key string) *string {
+	raw, ok := args[key].(string)
+	if !ok {
+		return nil
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+// optionalRawTextArg 保留存在但可能为空字符串的字段（如显式清空 summary 或多行 instructions）。
+func optionalRawTextArg(args map[string]any, key string) *string {
+	raw, ok := args[key].(string)
+	if !ok {
+		return nil
+	}
+	trimmed := strings.TrimSpace(raw)
+	return &trimmed
+}
+
+func requiredTextArg(args map[string]any, key string) (string, error) {
+	v := optionalTextArg(args, key)
+	if v == nil {
+		return "", ToolError{Message: fmt.Sprintf("缺少参数 %s", key)}
+	}
+	return *v, nil
+}
+
+func intArg(args map[string]any, key string) (int, bool) {
+	val, exists := args[key]
+	if !exists || val == nil {
+		return 0, false
+	}
+	switch v := val.(type) {
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return int(i), true
+		}
+		if f, err := v.Float64(); err == nil {
+			return int(f), true
+		}
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		return int(v), true
+	case string:
+		if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func optionalIntArg(args map[string]any, key string) *int {
+	if v, ok := intArg(args, key); ok {
+		return &v
+	}
+	return nil
+}
+
+func boolArg(args map[string]any, key string) (bool, bool) {
+	val, exists := args[key]
+	if !exists || val == nil {
+		return false, false
+	}
+	switch v := val.(type) {
+	case bool:
+		return v, true
+	case string:
+		lower := strings.ToLower(strings.TrimSpace(v))
+		if lower == "true" {
+			return true, true
+		}
+		if lower == "false" {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func optionalBoolArg(args map[string]any, key string) *bool {
+	if v, ok := boolArg(args, key); ok {
+		return &v
+	}
+	return nil
+}
+
+func parseA2UIComponents(raw any) ([]map[string]protocol.A2UIValue, error) {
+	if raw == nil {
+		return nil, ToolError{Message: "缺少必填参数 components（须为 A2UI 组件对象数组）"}
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, ToolError{Message: "缺少必填参数 components（须为 A2UI 组件对象数组）"}
+	}
+	out := make([]map[string]protocol.A2UIValue, len(items))
+	for i, item := range items {
+		obj, err := parseA2UIObject(item)
+		if err != nil {
+			return nil, ToolError{Message: "components 中包含无法序列化的字段"}
+		}
+		out[i] = obj
+	}
+	return out, nil
+}
+
+func parseA2UIObject(raw any) (map[string]protocol.A2UIValue, error) {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, ToolError{Message: "必须为 JSON 对象"}
+	}
+	buf, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]protocol.A2UIValue
+	if err := json.Unmarshal(bytes.TrimSpace(buf), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

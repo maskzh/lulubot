@@ -154,26 +154,4 @@ public struct MessageAttachments: Codable, Equatable, Sendable {
 extension MessageAttachments {
     /// 划词选区直接展开进消息正文的最大字符数（超出截断，完整原文放进 `<selection>`）
     public static let maxInlineSelectionLength = 2000
-
-    /// 内联给 Agent 的子标签：划词来源、截图与附件（绝对路径）、引用原文；划词原文已展开在正文里，超长时才在这里附全文
-    var agentElements: String {
-        typealias E = BotMessageEnvelope
-        var lines: [String] = []
-        if let selectedText, !selectedText.isEmpty {
-            let fullText = selectedText.count > Self.maxInlineSelectionLength ? E.escapeClosingTags(selectedText, tags: ["selection"]) : ""
-            if appName != nil || windowTitle != nil || !fullText.isEmpty {
-                lines.append(E.element("selection", [("app", appName), ("window", windowTitle)], body: fullText))
-            }
-        }
-        if let screenshotPath {
-            lines.append(E.element("attachment", [("kind", "image"), ("name", "screenshot.png"), ("path", screenshotPath)], body: ""))
-        }
-        lines += items.map {
-            E.element("attachment", [("kind", $0.kind.rawValue), ("name", $0.displayName), ("path", $0.pathOrURL)], body: "")
-        }
-        lines += quotedMessages.map {
-            E.element("quote", [("from", $0.source.rawValue)], body: E.escapeClosingTags($0.text, tags: ["quote"]))
-        }
-        return lines.joined(separator: "\n")
-    }
 }

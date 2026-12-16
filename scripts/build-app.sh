@@ -8,9 +8,6 @@ CONFIG="${1:-release}"
 
 echo "Building ${APP_NAME} (${CONFIG})..."
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product LuluBot
-swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-mcp
-swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-server
-swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-cli
 swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --product lulubot-menubar
 
 BIN_DIR="$(swift build --package-path "${ROOT_DIR}" -c "${CONFIG}" --show-bin-path)"
@@ -20,10 +17,6 @@ rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/LuluBot"
-# 注入给各 Agent 的 LuluBot MCP（协作工具与 memory 包装）
-cp "${BIN_DIR}/lulubot-mcp" "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
-# 常驻后台的业务服务（由 App 拉起，App 退出后继续运行）
-cp "${BIN_DIR}/lulubot-server" "${APP_BUNDLE}/Contents/MacOS/lulubot-server"
 cp "${ROOT_DIR}/AppBundle/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 cp "${ROOT_DIR}/AppBundle/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
 # 本地化资源（Finder / Dock / Spotlight / 权限面板的显示名统一为「Lulu Bot」，权限说明按系统语言显示）
@@ -44,8 +37,6 @@ xcrun actool "${ROOT_DIR}/AppBundle/Assets.xcassets" "${ROOT_DIR}/AppBundle/AppI
 HC_DIR="$("${ROOT_DIR}/scripts/fetch-herdr-core.sh")"
 mkdir -p "${APP_BUNDLE}/Contents/Helpers" "${APP_BUNDLE}/Contents/Resources/herdr-core"
 cp -R "${HC_DIR}/Herdr Core.app" "${APP_BUNDLE}/Contents/Helpers/"
-# 命令行客户端（Contents/MacOS 里有 LuluBot，大小写不敏感的文件系统上不能再放 lulubot）
-cp "${BIN_DIR}/lulubot-cli" "${APP_BUNDLE}/Contents/Helpers/lulubot"
 cp "${HC_DIR}/LICENSE" "${HC_DIR}/THIRD-PARTY-NOTICES" "${APP_BUNDLE}/Contents/Resources/herdr-core/"
 
 # 内置独立菜单栏 Helper（纯 LSUIElement / .accessory，确保全屏 Space 下菜单栏 100% 稳定展开）
@@ -87,14 +78,12 @@ cp "${AM_DIR}/ai-memory" "${APP_BUNDLE}/Contents/Helpers/ai-memory"
 mkdir -p "${APP_BUNDLE}/Contents/Resources/ai-memory"
 printf '%s\n' "ai-memory 0.10.0 — Apache License 2.0" "https://github.com/alphaonedev/ai-memory-mcp" > "${APP_BUNDLE}/Contents/Resources/ai-memory/NOTICE"
 
-# 独立 Tailscale 节点的辅助进程（Go，见 docs/tailnet.md），-s -w 去掉符号与调试信息
-(cd "${ROOT_DIR}/Tools/tailnet" && mise exec -- go build -trimpath -ldflags "-s -w" -o "${APP_BUNDLE}/Contents/Helpers/lulubot-tailnet" .)
+# 单 Go 二进制 lulubot（集成 server / CLI / MCP / hook / statusline / 内嵌 Tailscale 节点）
+(cd "${ROOT_DIR}/server" && CGO_ENABLED=0 mise exec -- go build -trimpath -ldflags "-s -w" -o "${APP_BUNDLE}/Contents/Helpers/lulubot" ./cmd/lulubot)
 
-# release 包去掉本地符号表，体积约减半
+# release 包去掉 Swift 产物本地符号表，体积约减半（Go 二进制已通过 -s -w 去除调试符号，不做 strip）
 if [[ "${CONFIG}" == "release" ]]; then
-  strip -x "${APP_BUNDLE}/Contents/MacOS/LuluBot" "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp" \
-    "${APP_BUNDLE}/Contents/MacOS/lulubot-server" "${APP_BUNDLE}/Contents/Helpers/lulubot" \
-    "${MENUBAR_APP}/Contents/MacOS/lulubot-menubar"
+  strip -x "${APP_BUNDLE}/Contents/MacOS/LuluBot" "${MENUBAR_APP}/Contents/MacOS/lulubot-menubar"
 fi
 
 # 签名身份优先用带团队 ID 的 Apple Development 证书（登录钥匙串），找不到时回退专用钥匙串里的自签证书，
@@ -117,18 +106,16 @@ else
   # Apple Development 证书在登录钥匙串里，不传 --keychain
   SIGN=(codesign --force --sign "${SIGN_CODESIGN_IDENTITY}")
 fi
-# 附带的可执行文件需先单独签名，再签整个 App
-"${SIGN[@]}" --identifier com.maskzh.LuluBot.mcp "${APP_BUNDLE}/Contents/MacOS/lulubot-mcp"
-"${SIGN[@]}" --identifier com.maskzh.LuluBot.server "${APP_BUNDLE}/Contents/MacOS/lulubot-server"
+# 附带的可执行文件需先单独签名，再签整个 App（不加 --deep，保护 Herdr Core.app 官方签名）
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.cli "${APP_BUNDLE}/Contents/Helpers/lulubot"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.menubar "${MENUBAR_APP}"
-"${SIGN[@]}" --identifier com.maskzh.LuluBot.tailnet "${APP_BUNDLE}/Contents/Helpers/lulubot-tailnet"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot.memory "${APP_BUNDLE}/Contents/Helpers/ai-memory"
 "${SIGN[@]}" --identifier com.maskzh.LuluBot "${APP_BUNDLE}"
 
+codesign --verify --strict "${APP_BUNDLE}/Contents/Helpers/lulubot"
 codesign --verify --deep --strict "${APP_BUNDLE}"
 # 打印实际使用的身份，并核对 TeamIdentifier（Apple Development 必须带团队 ID）
-SIGN_INFO="$(codesign -dvv "${APP_BUNDLE}/Contents/MacOS/lulubot-server" 2>&1)"
+SIGN_INFO="$(codesign -dvv "${APP_BUNDLE}/Contents/Helpers/lulubot" 2>&1)"
 SIGN_AUTHORITY="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^Authority=//p' | head -1)"
 SIGN_TEAM="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^TeamIdentifier=//p' | head -1)"
 echo "签名身份：$(signing_identity_display_name)"

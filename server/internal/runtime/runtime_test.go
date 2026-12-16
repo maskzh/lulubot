@@ -1,0 +1,473 @@
+package runtime
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/maskzh/lulubot/server/internal/adapter"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+type fakeCall struct {
+	spec CommandSpec
+}
+
+type fakeRunner struct {
+	mu      sync.Mutex
+	calls   []fakeCall
+	handler func(ctx context.Context, spec CommandSpec) (string, error)
+	stream  func(ctx context.Context, spec CommandSpec) (StreamProcess, error)
+}
+
+func (f *fakeRunner) Run(ctx context.Context, spec CommandSpec) (string, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, fakeCall{spec: spec})
+	h := f.handler
+	f.mu.Unlock()
+	if h != nil {
+		return h(ctx, spec)
+	}
+	return "", nil
+}
+
+func (f *fakeRunner) StartStream(ctx context.Context, spec CommandSpec) (StreamProcess, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, fakeCall{spec: spec})
+	s := f.stream
+	f.mu.Unlock()
+	if s != nil {
+		return s(ctx, spec)
+	}
+	return nil, io.EOF
+}
+
+func (f *fakeRunner) recordedArgs() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([][]string, len(f.calls))
+	for i, c := range f.calls {
+		out[i] = append([]string(nil), c.spec.Args...)
+	}
+	return out
+}
+
+type fakeStreamProcess struct {
+	pr   *io.PipeReader
+	pw   *io.PipeWriter
+	done chan struct{}
+}
+
+func newFakeStreamProcess() *fakeStreamProcess {
+	pr, pw := io.Pipe()
+	return &fakeStreamProcess{pr: pr, pw: pw, done: make(chan struct{})}
+}
+
+func (p *fakeStreamProcess) Stdout() io.ReadCloser { return p.pr }
+func (p *fakeStreamProcess) Wait() error {
+	<-p.done
+	return nil
+}
+func (p *fakeStreamProcess) Kill() error {
+	_ = p.pw.Close()
+	_ = p.pr.Close()
+	select {
+	case <-p.done:
+	default:
+		close(p.done)
+	}
+	return nil
+}
+
+func makeFakeHC(t *testing.T, dir string) string {
+	t.Helper()
+	p := filepath.Join(dir, "hc")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func fastTimings() *Timings {
+	return &Timings{
+		SessionReadyWait:       200 * time.Millisecond,
+		SessionReadyPoll:       5 * time.Millisecond,
+		UnreportedStartupWait:  10 * time.Millisecond,
+		TrustPromptSettleDelay: 5 * time.Millisecond,
+		StartingRetryTimeout:   200 * time.Millisecond,
+		DeliverySampleInterval: 5 * time.Millisecond,
+		StableSamplesRequired:  2,
+		DeliverySamples:        5,
+		InitialDeliveryAttempt: 2,
+		SendNowQueueSettle:     5 * time.Millisecond,
+		SendNowIdlePoll:        5 * time.Millisecond,
+		SendNowIdleTimeout:     50 * time.Millisecond,
+	}
+}
+
+func TestSendNowPlans(t *testing.T) {
+	claude := PlanSendNow(protocol.IntegrationClaudeCode)
+	if len(claude.Steps) != 2 || claude.Steps[0].Kind != SendNowStepWaitForQueue || !slices.Equal(claude.Steps[1].Keys, []string{"ctrl+enter"}) {
+		t.Fatalf("Claude SendNowPlan 不符: %+v", claude)
+	}
+	codex := PlanSendNow(protocol.IntegrationCodex)
+	if len(codex.Steps) != 2 || !slices.Equal(codex.Steps[1].Keys, []string{"esc"}) {
+		t.Fatalf("Codex SendNowPlan 不符: %+v", codex)
+	}
+	pi := PlanSendNow(protocol.IntegrationPi)
+	if len(pi.Steps) != 4 || pi.Steps[2].Kind != SendNowStepWaitUntilIdle || !slices.Equal(pi.Steps[3].Keys, []string{"enter"}) {
+		t.Fatalf("Pi SendNowPlan 不符: %+v", pi)
+	}
+	agy := PlanSendNow(protocol.IntegrationAgy)
+	if len(agy.Steps) != 0 {
+		t.Fatalf("AGY SendNowPlan 应为空: %+v", agy)
+	}
+}
+
+func TestServerVersionComparisonAndRestart(t *testing.T) {
+	if got := ParseCLIVersion("hc v0.1.22 (darwin/arm64)"); got != "0.1.22" {
+		t.Fatalf("ParseCLIVersion 异常: %q", got)
+	}
+	if got := ParseServerStatusVersion([]byte(`{"version":"0.1.20"}`)); got != "0.1.20" {
+		t.Fatalf("ParseServerStatusVersion 异常: %q", got)
+	}
+	if act := DecideServerVersionAction("0.1.22", "0.1.22", nil); act != ServerActionNone {
+		t.Fatalf("版本一致不应重启: %s", act)
+	}
+	if act := DecideServerVersionAction("0.1.20", "0.1.22", nil); act != ServerActionRestart {
+		t.Fatalf("版本不一致应触发重启: %s", act)
+	}
+	mismatchErr := &ExecutionError{Kind: ErrKindCommandFailed, Detail: "socket is not current for core build"}
+	if act := DecideServerVersionAction("", "", mismatchErr); act != ServerActionRestart {
+		t.Fatalf("build mismatch 错误应触发重启: %s", act)
+	}
+
+	tmp := t.TempDir()
+	hc := makeFakeHC(t, tmp)
+	sockPath := filepath.Join(tmp, "lulubot.sock")
+	if err := os.WriteFile(sockPath, []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fr := &fakeRunner{
+		handler: func(_ context.Context, spec CommandSpec) (string, error) {
+			if slices.Equal(spec.Args, []string{"server", "status", "--json"}) {
+				return `{"version":"0.1.19"}`, nil
+			}
+			if slices.Equal(spec.Args, []string{"--version"}) {
+				return "hc 0.1.22\n", nil
+			}
+			return "", nil
+		},
+	}
+	rt := NewHerdrRuntime(HerdrOptions{Runner: fr, BundledHCPath: hc, SessionName: DefaultCoreSessionName})
+	if action := rt.EnsureServerCurrent(context.Background(), sockPath); action != ServerActionRestart {
+		t.Fatalf("期望执行重启，实际 %s", action)
+	}
+	args := fr.recordedArgs()
+	if len(args) != 3 || !slices.Equal(args[2], []string{"server", "restart"}) {
+		t.Fatalf("未调用 server restart: %v", args)
+	}
+}
+
+func TestParseTerminalAndSubagentJSON(t *testing.T) {
+	workingRaw := `{
+		"state": "live",
+		"address": "term-1",
+		"turn": 3,
+		"title": " 修复编译 ",
+		"status_ms": 1700000000000,
+		"created_ms": 1699999990000,
+		"labels": {"lulubot_build": "123-456"},
+		"status": {"state": "working", "msg": "跑单测", "progress": 60},
+		"foreground": {"cwd": "/repo", "argv": ["/usr/bin/go", "test", "/very/long/path/to/server/internal/runtime"]}
+	}`
+	st := ParseTerminalRecord([]byte(workingRaw))
+	if st.State != protocol.BotStateWorking || st.Turn == nil || *st.Turn != 3 || st.Progress == nil || *st.Progress != 60 {
+		t.Fatalf("working 状态解析不符: %+v", st)
+	}
+	if st.ForegroundCommand == nil || *st.ForegroundCommand != "go test runtime" {
+		t.Fatalf("foregroundCommand 摘要不符: %v", st.ForegroundCommand)
+	}
+	if st.BuildID == nil || *st.BuildID != "123-456" {
+		t.Fatalf("BuildID 解析不符: %v", st.BuildID)
+	}
+
+	// MCP 表单提示降级为 unknown
+	blockedRaw := `{"state":"live","status":{"state":"blocked","kind":"question","msg":"MCP input: elicit"}}`
+	bst := ParseTerminalRecord([]byte(blockedRaw))
+	if bst.State != protocol.BotStateBlocked || bst.Blocked == nil || bst.Blocked.Kind != "unknown" {
+		t.Fatalf("MCP 表单阻塞应降级为 unknown: %+v", bst)
+	}
+
+	// error 状态映射为 idle + ErrorMessage
+	errRaw := `{"state":"live","status":{"state":"error","msg":"quota exceeded"}}`
+	est := ParseTerminalRecord([]byte(errRaw))
+	if est.State != protocol.BotStateIdle || est.ErrorMessage == nil || *est.ErrorMessage != "quota exceeded" {
+		t.Fatalf("error 状态解析异常: %+v", est)
+	}
+
+	// 子代理列表解析
+	listRaw := `{"terminals":[{"name":"sub-fix-1a2b","state":"live","cwd":"/repo","turn":2,"labels":{"lulubot_agent":"claude-code","lulubot_parent":"bot-lulu"},"status":{"state":"idle"}}]}`
+	subs := ParseSubagentList([]byte(listRaw), "")
+	if len(subs) != 1 || subs[0].Name != "sub-fix-1a2b" || subs[0].AgentID != "claude-code" || !subs[0].IsLive {
+		t.Fatalf("ParseSubagentList 异常: %+v", subs)
+	}
+}
+
+func TestDispatchInitialTaskAndFollowEvents(t *testing.T) {
+	tmp := t.TempDir()
+	hc := makeFakeHC(t, tmp)
+	var mu sync.Mutex
+	sendCalls := 0
+	getCalls := 0
+
+	streamProc := newFakeStreamProcess()
+	fr := &fakeRunner{
+		handler: func(_ context.Context, spec CommandSpec) (string, error) {
+			if spec.ExtraEnv["HC_SESSION"] != "lulubot-test" {
+				t.Errorf("HC_SESSION 未透传: %+v", spec.ExtraEnv)
+			}
+			switch spec.Args[0] {
+			case "send":
+				mu.Lock()
+				sendCalls++
+				c := sendCalls
+				mu.Unlock()
+				if c == 1 {
+					return "", &ExecutionError{Kind: ErrKindCommandFailed, Detail: "terminal is still starting"}
+				}
+				return `{"turn":1,"status":"idle"}`, nil
+			case "get":
+				mu.Lock()
+				getCalls++
+				c := getCalls
+				mu.Unlock()
+				if c <= 1 {
+					return `{"state":"live","turn":1,"status":{"state":"idle"}}`, nil
+				}
+				return `{"state":"live","turn":1,"status":{"state":"working"}}`, nil
+			case "read":
+				return "ready>", nil
+			case "wait":
+				return `{"reason":"idle"}`, nil
+			default:
+				return "", nil
+			}
+		},
+		stream: func(_ context.Context, spec CommandSpec) (StreamProcess, error) {
+			if !slices.Equal(spec.Args, []string{"events", "--json", "--label", TerminalLabel}) {
+				t.Errorf("events 参数不符: %v", spec.Args)
+			}
+			go func() {
+				_, _ = io.WriteString(streamProc.pw, `{"params":{"type":"status","terminal":{"name":"bot-lulu"}}}`+"\n")
+				_, _ = io.WriteString(streamProc.pw, `{"type":"title","name":"bot-lulu","data":{"title":" 梳理架构 "}}`+"\n")
+				_ = streamProc.pw.Close()
+				close(streamProc.done)
+			}()
+			return streamProc, nil
+		},
+	}
+
+	rt := NewHerdrRuntime(HerdrOptions{
+		Runner:        fr,
+		BundledHCPath: hc,
+		SessionName:   "lulubot-test",
+		Timings:       fastTimings(),
+	})
+
+	// 投递初始任务：首次返回 is still starting 后自动重试，随后通过 working 状态确认接收
+	turn, err := rt.DispatchInitialTask(context.Background(), "sub-demo-01", "hello", tmp, "Demo")
+	if err != nil {
+		t.Fatalf("DispatchInitialTask 失败: %v", err)
+	}
+	if turn == nil || *turn != 1 {
+		t.Fatalf("期望返回 turn=1，实际 %v", turn)
+	}
+
+	// WaitTerminal / WaitChildren
+	waitOut, err := rt.WaitTerminal(context.Background(), "sub-demo-01", 10)
+	if err != nil || !strings.Contains(waitOut, `"idle"`) {
+		t.Fatalf("WaitTerminal 异常: out=%q err=%v", waitOut, err)
+	}
+
+	// FollowEvents 事件流解析
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	evCh, err := rt.FollowEvents(ctx)
+	if err != nil {
+		t.Fatalf("FollowEvents 启动失败: %v", err)
+	}
+	var events []HerdrEvent
+	for ev := range evCh {
+		events = append(events, ev)
+	}
+	if len(events) != 2 {
+		t.Fatalf("期望收到 2 条事件，实际 %d: %+v", len(events), events)
+	}
+	if events[0].Terminal != "bot-lulu" || events[1].Type != "title" || events[1].Title != "梳理架构" {
+		t.Fatalf("事件内容解析异常: %+v", events)
+	}
+}
+
+func TestListStatusesUsageAndRex(t *testing.T) {
+	tmp := t.TempDir()
+	hc := makeFakeHC(t, tmp)
+	fakeAgy := filepath.Join(tmp, "agy")
+	if err := os.WriteFile(fakeAgy, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	fr := &fakeRunner{
+		handler: func(_ context.Context, spec CommandSpec) (string, error) {
+			if spec.Executable == fakeAgy {
+				return `{"command":{"data":{"groups":[{"name":"Gemini","description":"Gemini 3 Pro","buckets":[{"window":"5h","remaining_fraction":0.25,"reset_time":"2026-12-16T00:00:00Z"},{"window":"weekly","remaining_fraction":0.6,"reset_time":"2026-12-20T00:00:00Z"}]}]}}}`, nil
+			}
+			if len(spec.Args) >= 2 && spec.Args[0] == "get" {
+				if spec.Args[1] == "bot-a" {
+					return `{"state":"live","status":{"state":"idle"}}`, nil
+				}
+				return `{"state":"live","status":{"state":"working"}}`, nil
+			}
+			return "", nil
+		},
+	}
+	rt := NewHerdrRuntime(HerdrOptions{Runner: fr, BundledHCPath: hc, SessionName: DefaultCoreSessionName, Timings: fastTimings()})
+
+	bots := []protocol.Bot{{ID: "b1", Name: "A", HerdrSessionName: "bot-a"}}
+	statuses := rt.ListBotStatuses(context.Background(), bots)
+	if statuses["b1"].State != protocol.BotStateIdle {
+		t.Fatalf("ListBotStatuses 异常: %+v", statuses)
+	}
+
+	scheds := []protocol.BotSchedule{
+		{ID: "s1", BotID: "b1", SessionMode: protocol.ScheduleSessionIsolated},
+		{ID: "s2", BotID: "b1", SessionMode: protocol.ScheduleSessionMain},
+	}
+	schedStatuses := rt.ListScheduleSessionStatuses(context.Background(), bots, scheds)
+	if len(schedStatuses) != 1 || schedStatuses["s1"].State != protocol.BotStateWorking {
+		t.Fatalf("ListScheduleSessionStatuses 异常: %+v", schedStatuses)
+	}
+
+	usage := rt.FetchAgyUsage(context.Background(), fakeAgy, "Gemini 3 Pro")
+	if usage == nil || usage.FiveHourUsedPercent == nil || *usage.FiveHourUsedPercent != 75 || usage.SevenDayUsedPercent == nil || *usage.SevenDayUsedPercent != 40 {
+		t.Fatalf("FetchAgyUsage 解析异常: %+v", usage)
+	}
+
+	// 验证 Rex 探测与 open_in_rex 请求构造
+	appsDir := filepath.Join(tmp, "Applications")
+	rexCLI := filepath.Join(appsDir, RexAppBundleName, RexCLIRelativePath)
+	if err := os.MkdirAll(filepath.Dir(rexCLI), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rexCLI, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rex := NewRexLauncher(appsDir)
+	rex.goos = darwinGOOS
+	if !rex.IsInstalledOnHost() {
+		t.Fatal("已安装 Rex.app 时 IsInstalledOnHost 应返回 true")
+	}
+	rex.goos = "linux"
+	if rex.IsInstalledOnHost() {
+		t.Fatal("非 macOS 平台 IsInstalledOnHost 应返回 false")
+	}
+	req := BuildOpenInRexRequest("req-1", bots[0], "sub-fix-01")
+	if req.Action != OpenInRexAction || req.Arguments[OpenInRexSubagentArg] != "sub-fix-01" || req.BotID == nil || *req.BotID != "b1" {
+		t.Fatalf("BuildOpenInRexRequest 结果异常: %+v", req)
+	}
+
+	// 验证子代理名称生成长度与字符合法性
+	subName := MakeSubagentTerminalName("My.Feature Branch / Very Long Task Name", "AB12")
+	if len(subName) > maxSubagentTerminalNameLen || !strings.HasPrefix(subName, "sub-") || !strings.HasSuffix(subName, "-ab12") {
+		t.Fatalf("MakeSubagentTerminalName 不合法: %q", subName)
+	}
+
+	// 验证 CoreSessionName 按 LULUBOT_HOME 隔离
+	if got := CoreSessionName(map[string]string{}); got != DefaultCoreSessionName {
+		t.Fatalf("默认 HC_SESSION 应为 %q，实际 %q", DefaultCoreSessionName, got)
+	}
+	if got := CoreSessionName(map[string]string{"LULUBOT_HOME": "/tmp/custom"}); !strings.HasPrefix(got, "lulubot-") || len(got) != len("lulubot-")+8 {
+		t.Fatalf("隔离 HC_SESSION 格式异常: %q", got)
+	}
+}
+
+func TestEnsureSessionTrustConfirmAndSendNow(t *testing.T) {
+	tmp := t.TempDir()
+	hc := makeFakeHC(t, tmp)
+	var mu sync.Mutex
+	getStep := 0
+	var keysSent [][]string
+
+	fr := &fakeRunner{
+		handler: func(_ context.Context, spec CommandSpec) (string, error) {
+			switch spec.Args[0] {
+			case "get":
+				mu.Lock()
+				getStep++
+				step := getStep
+				mu.Unlock()
+				switch step {
+				case 1:
+					return `{"state":"finished"}`, nil
+				case 2:
+					return `{"state":"live","status":{"state":"blocked","kind":"permission","msg":"Do you trust this folder?"}}`, nil
+				default:
+					return `{"state":"live","status":{"state":"idle"}}`, nil
+				}
+			case "keys":
+				mu.Lock()
+				keysSent = append(keysSent, append([]string(nil), spec.Args[2:]...))
+				mu.Unlock()
+				return "", nil
+			case "run":
+				if slices.Contains(spec.Args, "--parent") {
+					return "", &ExecutionError{Kind: ErrKindCommandFailed, Detail: "parent not found"}
+				}
+				return "", nil
+			default:
+				return "", nil
+			}
+		},
+	}
+
+	ended := ""
+	rt := NewHerdrRuntime(HerdrOptions{
+		Runner:        fr,
+		BundledHCPath: hc,
+		SessionName:   DefaultCoreSessionName,
+		Timings:       fastTimings(),
+		OnAutoConfirmEnded: func(name string) {
+			ended = name
+		},
+	})
+	bot := protocol.Bot{ID: "b1", Name: "Claude", WorkspacePath: tmp, HerdrSessionName: "bot-claude"}
+	started, err := rt.EnsureSession(context.Background(), bot, []string{"claude"}, adapter.StartupTrustPromptFor(protocol.IntegrationClaudeCode), "build-1")
+	if err != nil || !started {
+		t.Fatalf("EnsureSession 失败: started=%v err=%v", started, err)
+	}
+	if ended != "bot-claude" {
+		t.Fatalf("OnAutoConfirmEnded 未触发: %q", ended)
+	}
+	if len(keysSent) == 0 || !slices.Equal(keysSent[0], []string{"down", "enter"}) {
+		t.Fatalf("目录信任自动确认按键不符: %v", keysSent)
+	}
+
+	// SendNow（Pi 策略：esc -> waitUntilIdle -> enter）
+	keysSent = nil
+	rt.SendNow(context.Background(), bot, protocol.IntegrationPi)
+	if len(keysSent) != 2 || !slices.Equal(keysSent[0], []string{"esc"}) || !slices.Equal(keysSent[1], []string{"enter"}) {
+		t.Fatalf("Pi SendNow 补键序列不符: %v", keysSent)
+	}
+
+	// StartSubagent 父会话不存在时自动回退到 --no-parent
+	if err := rt.StartSubagent(context.Background(), "sub-fb-01", tmp, "bot-missing", "codex", []string{"codex"}, nil); err != nil {
+		t.Fatalf("StartSubagent 回退 --no-parent 失败: %v", err)
+	}
+}
+

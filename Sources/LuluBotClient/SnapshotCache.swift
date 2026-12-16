@@ -28,11 +28,11 @@ public struct SnapshotCache: Sendable {
 
     public func load(for endpoint: EngineEndpoint) -> Entry? {
         guard let data = try? Data(contentsOf: url(for: endpoint)) else { return nil }
-        return try? JSONDecoder().decode(Entry.self, from: data)
+        return try? EngineProtocol.decode(Entry.self, from: data)
     }
 
     public func save(_ entry: Entry, for endpoint: EngineEndpoint) {
-        guard let data = try? JSONEncoder().encode(entry) else { return }
+        guard let data = try? EngineProtocol.encode(entry) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: url(for: endpoint), options: .atomic)
     }

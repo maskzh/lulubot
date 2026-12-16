@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(A2UICore)
+import A2UICore
+#endif
 
 /// 通用可编解码的 A2UI JSON 值，用于在 BotSurface、MCP 参数与官方 A2UICore 之间无损传递载荷
 public enum A2UIValue: Codable, Equatable, Sendable {
@@ -311,3 +314,17 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
         try Self.makeCreateSurfaceEnvelopeData(surfaceId: id, components: components, data: data)
     }
 }
+
+#if canImport(A2UICore)
+extension RendererError {
+    /// 提取适合界面展示的可读错误信息
+    public var readableMessage: String {
+        switch self {
+        case .validationFailed(let detail):
+            return detail.path.isEmpty ? detail.message : "[\(detail.path)] \(detail.message)"
+        case .generic(let detail):
+            return detail.code.isEmpty ? detail.message : "[\(detail.code)] \(detail.message)"
+        }
+    }
+}
+#endif

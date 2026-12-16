@@ -1,6 +1,6 @@
 # Lulu Bot 自建 Tailscale 节点（设计）
 
-> 状态：第 1 期已实现（2026-12-06）：辅助进程、server 托管、Mac 设置界面、打包；Linux 待做。
+> 状态：已全平台落地（2026-12）：桌面与 Linux 服务端已直接内嵌 `tsnet` 进单二进制 `lulubot`（`server/internal/tailnet/`）；iOS 客户端内置 Tailscale 静态库由 `Tools/tailnet/` 构建。
 
 ## 1. 目标
 
@@ -27,34 +27,22 @@
 ## 3. 架构
 
 ```
-iPhone ──tailnet / wss──▶ lulubot-tailnet（tsnet 节点，:443 TLS）──TCP──▶ 127.0.0.1:7788（lulubot-server 回环监听）
+iPhone / Mac ──tailnet / wss──▶ lulubot server（进程内 tsnet 节点，:443 TLS）──▶ 同进程 HTTP / WebSocket Handler（/v1 与 /a/<id>/）
 ```
 
-- **`lulubot-tailnet`**：独立的 Go 辅助进程，源码在 `Tools/tailnet/`（独立 Go module，用 mise 管 Go 版本）。不把 Go 链进 Swift：
-  - App 打包与 herdr-core 相同，放 `Contents/Helpers/lulubot-tailnet`（`build-app.sh` 用 mise 的 Go 构建并单独签名）；
-  - Linux 用 `CGO_ENABLED=0` 交叉编译静态二进制，与 `scripts/linux/build.sh` 产物放在一起，不影响 Static Linux SDK。
-- **由 lulubot-server 拉起与托管**（App 退出、server 照常运行时节点不断）：开关打开即启动，关闭或 server 退出时结束；异常退出 5 秒后按当前配置重启（`TailnetNode`）。
-- **转发目标**：server 的回环 WebSocket 监听。打开节点时强制打开回环监听（不再额外占端口）。
-
-## 4. 辅助进程接口
-
-命令行：
-
-```
-lulubot-tailnet --state-dir ~/.lulubot/tailnet --hostname lulubot --target 127.0.0.1:7788
-```
-
-stdin 收到 `logout` 时退出登录（节点从 tailnet 移除）后退出，server 随即重新拉起等待登录；stdin 关闭即退出（server 退出时节点随之结束）。stdout 一行一个 JSON，server 记为当前状态，客户端按需查询（`EngineRequest.tailnetStatus`，不广播事件，避免旧客户端解码失败）：
+- **进程内直嵌 `tsnet`（macOS / Linux 共用）**：服务端迁至 Go 单二进制 `lulubot`（`server/internal/tailnet/`）后，不再拉起独立的 `lulubot-tailnet` 子进程或额外回环 TCP 转发：
+  - `TSNetController` 直接把 `tsnet.Server.ListenTLS("tcp", ":443")` 挂到同进程的 WebSocket & Artifact HTTP Handler 上，零额外进程开销；
+  - 开关打开（或 CLI 传入 `--tailnet`）即启动，关闭、退出登录或 server 退出时优雅停机；
+  - Linux 与 macOS 统一通过 Go `CGO_ENABLED=0` 构建进单个 `lulubot` 可执行文件。
+- **状态查询与退出登录**：客户端通过 Protocol v9 RPC（`tailnetStatus` / `tailnetLogout`）按需查询节点状态与退出登录，节点状态包含：
 
 | 状态 | 字段 | 含义 |
 | --- | --- | --- |
+| `disabled` | — | 未启用独立 Tailscale 节点 |
+| `starting` | — | 节点正在启动 |
 | `needsLogin` | `authURL` | 需要在浏览器里批准节点加入 tailnet |
-| `running` | `dnsName`、`address`、`keyExpiry`、`relay`、`peers` | 节点已上线，可连接；每 30 秒刷新连接详情 |
-| `error` | `message` | 出错 |
-
-另有连接报告 `{"event":"connection","node","address"}`：每条连入的连接经 WhoIs 识别来源设备，server 写入 server.log（经节点进来的连接在 server 看来都来自回环）。server 也会记录远程客户端的握手、被拒与断开。
-
-- 转发任一方向结束即关闭两端，避免 server 上留下幽灵客户端（`forward_test.go`）。
+| `running` | `dnsName`、`address`、`keyExpiry`、`relay`、`peers` | 节点已上线，可连接；定期刷新连接详情 |
+| `failed` | `message` | 出错 |
 
 - 节点状态（含登录凭据）存 `~/.lulubot/tailnet/`，批准一次后重启无需再登录；Linux 可用环境变量 `TS_AUTHKEY` 免交互加入。
 - 进程内设 `TS_NO_LOGS_NO_SUPPORT` 关闭日志上传。
@@ -82,7 +70,7 @@ stdin 收到 `logout` 时退出登录（节点从 tailnet 移除）后退出，s
   - 开启节点后：机器名、连接（地址、登录过期、中继、可见设备数）、「退出登录…」。
 
 - **iOS 服务器设置**：说明里提示填节点域名；下面是内置 Tailscale（见第 7 节）。
-- **Linux**（第 2 期）：`lulubot-server --tailnet [--tailnet-hostname …]`，登录链接打印到日志；`docs/deploy-linux.md` 补充。
+- **Linux**：`lulubot server --tailnet [--tailnet-hostname …]`，登录链接打印到日志；详见 `docs/deploy-linux.md`。
 
 ## 7. iOS 内置 Tailscale
 
@@ -100,16 +88,16 @@ LuluBotiOS ──明文──▶ 127.0.0.1:<转发口>（App 内 tsnet）──t
 
 ## 8. 分期
 
-1. 辅助进程正式化（关日志上传、状态查询、异常重启）+ server 托管 + Mac 设置界面 + 打包。（已完成）
-2. Linux 构建与部署文档。
-3. （可选）节点上提供网页安装 iOS 包。
-4. （可选）iOS App 内置 tailscale（libtailscale），手机不再需要任何 VPN。
+1. 独立 Tailscale 节点 + Mac 设置界面 + 打包。（已完成）
+2. 随 Go Server 重构直嵌进单二进制 `lulubot`（`server/internal/tailnet/`），同时落地 Linux `--tailnet` 构建与部署文档。（已完成）
+3. iOS App 内置 Tailscale 静态库（`Tools/tailnet/mobile` → `LuluBotTailnet.xcframework`），手机无需系统 VPN。（已完成）
 
 ## 9. 测试
 
-- server 侧（`TailnetNodeTests`）：用假辅助进程（输出固定 JSON 行的脚本）测启动参数、状态解析、状态查询、开关切换。
+- server 侧（`server/internal/tailnet/` 与 `server/internal/engine/`）：单测覆盖 `TailnetStatus` 编解码、开关切换、`tailnetStatus` / `tailnetLogout` RPC、回环转发与生命周期。
+- iOS 侧（`Tools/tailnet/`）：`go test ./...` 覆盖节点封装与转发。
 - 真机：Mac 与 iPhone 经 tailnet 连接、批准登录流程、App 退出后节点保持。
 
 ## 10. 待办
 
-- 手机经 sing-box 连节点走中继：在 cf-sub-store 的 SFM 模板加 `lulubot-tailnet` 直连规则。
+- 手机经 sing-box 连节点走中继：在 cf-sub-store 的 SFM 模板加 `lulubot` 直连规则。

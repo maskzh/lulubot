@@ -1,0 +1,371 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/maskzh/lulubot/server/internal/adapter"
+	"github.com/maskzh/lulubot/server/internal/mcp"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	rt "github.com/maskzh/lulubot/server/internal/runtime"
+)
+
+// MCP 编码子代理工具约束常量。
+const (
+	// minSubagentWaitSeconds subagent_wait 允许的最小超时秒数。
+	minSubagentWaitSeconds = 5
+	// maxSubagentWaitSeconds subagent_wait 允许的最大超时秒数。
+	maxSubagentWaitSeconds = 600
+	// maxSubagentWaitTailLines subagent_wait 允许的最大尾部行数。
+	maxSubagentWaitTailLines = 200
+	// maxSubagentReadLines subagent_read 允许的最大读取行数。
+	maxSubagentReadLines = 500
+	// maxMultiSubagentTailCount 未传 id 时最多附带尾部输出的子代理个数。
+	maxMultiSubagentTailCount = 3
+	// maxMultiSubagentTailLines 未传 id 时单个子代理最多附带的尾部行数。
+	maxMultiSubagentTailLines = 40
+)
+
+// --- 编码子代理 MCP 工具（subagent_*） ---
+
+func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bot, params mcp.SubagentStartParams) (string, error) {
+	if b.eng.runtime == nil {
+		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
+	}
+	trimmedTask := strings.TrimSpace(params.Task)
+	if trimmedTask == "" {
+		return "", mcp.ToolError{Message: "task 不能为空"}
+	}
+	resolvedCWD, err := resolveSubagentDir(params.CWD)
+	if err != nil {
+		return "", mcp.ToolError{Message: err.Error()}
+	}
+	agent, err := b.resolveSubagentAgent(caller, params.AgentID)
+	if err != nil {
+		return "", err
+	}
+	if exe := agent.ExecutableName(); exe != "" && !b.eng.isAgentInstalledRechecked(ctx, exe) {
+		return "", mcp.ToolError{Message: fmt.Sprintf("本机未安装 %s", agent.Name)}
+	}
+
+	label := ""
+	if params.Name != nil {
+		label = *params.Name
+	}
+	model := ""
+	if params.Model != nil {
+		model = *params.Model
+	}
+	termName := rt.MakeSubagentTerminalName(label, "")
+	launchCmd := adapter.Wrap(adapter.SubagentLaunchCommand(agent, resolvedCWD, adapter.SubagentLaunchOptions{Model: model}), "")
+	if err := b.eng.runtime.StartSubagent(ctx, termName, resolvedCWD, caller.HerdrSessionName, agent.ID, launchCmd, adapter.StartupTrustPromptFor(agent.Integration)); err != nil {
+		return "", mcp.ToolError{Message: err.Error()}
+	}
+	if _, err := b.eng.runtime.DispatchInitialTask(ctx, termName, trimmedTask, resolvedCWD, termName); err != nil {
+		return "", mcp.ToolError{Message: err.Error()}
+	}
+	b.eng.spawn(func(ctx context.Context) {
+		b.eng.refreshSubagents(ctx)
+	})
+	return fmt.Sprintf("已启动编码子代理：\n- id: %s\n- agent: %s (%s)\n- cwd: %s\n- status: 运行中（已投递初始任务）\n\n接下来可用 `subagent_wait` 等待完成或阻塞并获取输出，`subagent_send` 追问或纠偏，完成后调用 `subagent_stop` 清理。", termName, agent.Name, agent.ID, resolvedCWD), nil
+}
+
+func (b *engineMCPBackend) SubagentList(ctx context.Context, caller protocol.Bot, includeFinished bool) (string, error) {
+	if b.eng.runtime == nil {
+		return fmt.Sprintf("当前没有由「%s」启动的子代理。", caller.Name), nil
+	}
+	items := b.eng.runtime.ListSubagents(ctx, caller.HerdrSessionName, includeFinished)
+	if len(items) == 0 {
+		return fmt.Sprintf("当前没有由「%s」启动的子代理。", caller.Name), nil
+	}
+	lines := make([]string, len(items))
+	for i, item := range items {
+		lines[i] = formatSubagentSummaryLine(item)
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func (b *engineMCPBackend) SubagentWait(ctx context.Context, caller protocol.Bot, params mcp.SubagentWaitParams) (string, error) {
+	if b.eng.runtime == nil {
+		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
+	}
+	timeoutSec := clampRange(params.TimeoutSeconds, minSubagentWaitSeconds, maxSubagentWaitSeconds)
+	tailLines := clampRange(params.TailLines, 0, maxSubagentWaitTailLines)
+
+	if params.ID != nil && strings.TrimSpace(*params.ID) != "" {
+		id := strings.TrimSpace(*params.ID)
+		if _, err := b.verifySubagentOwnership(ctx, caller, id); err != nil {
+			return "", err
+		}
+		rawWait, err := b.eng.runtime.WaitTerminal(ctx, id, timeoutSec)
+		if err != nil {
+			return "", mcp.ToolError{Message: err.Error()}
+		}
+		reason := extractWaitReason(rawWait)
+		info := b.eng.runtime.GetSubagentInfo(ctx, id)
+		var parts []string
+		if info != nil {
+			parts = append(parts, formatSubagentSummaryLine(*info))
+		} else {
+			parts = append(parts, "- "+id)
+		}
+		if reason != "" {
+			parts = append(parts, "等待返回原因："+reason)
+		}
+		if info != nil && info.Status.Blocked != nil {
+			msg := "等待输入或授权"
+			if info.Status.Blocked.Message != nil && *info.Status.Blocked.Message != "" {
+				msg = *info.Status.Blocked.Message
+			}
+			parts = append(parts, fmt.Sprintf("阻塞提示（%s）：%s", info.Status.Blocked.Kind, msg))
+		}
+		if tailLines > 0 {
+			if out := strings.TrimSpace(b.eng.runtime.ReadTerminalOutput(ctx, id, tailLines)); out != "" {
+				parts = append(parts, fmt.Sprintf("最近输出（末尾 %d 行）：\n```\n%s\n```", tailLines, out))
+			}
+		}
+		return strings.Join(parts, "\n\n"), nil
+	}
+
+	owned := b.eng.runtime.ListSubagents(ctx, caller.HerdrSessionName, false)
+	if len(owned) == 0 {
+		return "当前没有运行中的子代理。", nil
+	}
+	mode := "any"
+	if params.Mode == "all" {
+		mode = "all"
+	}
+	rawWait, err := b.eng.runtime.WaitChildren(ctx, caller.HerdrSessionName, mode, timeoutSec)
+	if err != nil {
+		return "", mcp.ToolError{Message: err.Error()}
+	}
+	reason := extractWaitReason(rawWait)
+	updated := b.eng.runtime.ListSubagents(ctx, caller.HerdrSessionName, true)
+
+	var sections []string
+	if reason != "" {
+		sections = append(sections, fmt.Sprintf("等待模式：%s · 返回原因：%s", mode, reason))
+	}
+	lines := make([]string, len(updated))
+	for i, item := range updated {
+		lines[i] = formatSubagentSummaryLine(item)
+	}
+	sections = append(sections, strings.Join(lines, "\n"))
+
+	if tailLines > 0 {
+		count := 0
+		perLines := min(tailLines, maxMultiSubagentTailLines)
+		for _, item := range updated {
+			if count >= maxMultiSubagentTailCount {
+				break
+			}
+			if item.IsLive && item.Status.State == protocol.BotStateWorking {
+				continue
+			}
+			if out := strings.TrimSpace(b.eng.runtime.ReadTerminalOutput(ctx, item.Name, perLines)); out != "" {
+				sections = append(sections, fmt.Sprintf("[%s] 最近输出：\n```\n%s\n```", item.Name, out))
+				count++
+			}
+		}
+	}
+	return strings.Join(sections, "\n\n"), nil
+}
+
+func (b *engineMCPBackend) SubagentRead(ctx context.Context, caller protocol.Bot, id string, lines int) (string, error) {
+	if b.eng.runtime == nil {
+		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
+	}
+	trimmedID := strings.TrimSpace(id)
+	owned, err := b.verifySubagentOwnership(ctx, caller, trimmedID)
+	if err != nil {
+		return "", err
+	}
+	info := owned
+	if latest := b.eng.runtime.GetSubagentInfo(ctx, trimmedID); latest != nil {
+		info = *latest
+	}
+	clamped := clampRange(lines, 0, maxSubagentReadLines)
+	out := strings.TrimSpace(b.eng.runtime.ReadTerminalOutput(ctx, trimmedID, clamped))
+	if out == "" {
+		return formatSubagentSummaryLine(info) + "\n\n（暂无终端输出）", nil
+	}
+	return formatSubagentSummaryLine(info) + "\n\n```\n" + out + "\n```", nil
+}
+
+func (b *engineMCPBackend) SubagentSend(ctx context.Context, caller protocol.Bot, id, message string, force bool) (string, error) {
+	if b.eng.runtime == nil {
+		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
+	}
+	trimmedID := strings.TrimSpace(id)
+	trimmedMsg := strings.TrimSpace(message)
+	if trimmedMsg == "" {
+		return "", mcp.ToolError{Message: "message 不能为空"}
+	}
+	owned, err := b.verifySubagentOwnership(ctx, caller, trimmedID)
+	if err != nil {
+		return "", err
+	}
+	if !owned.IsLive {
+		return "", mcp.ToolError{Message: fmt.Sprintf("子代理「%s」已结束运行，无法继续发送消息", trimmedID)}
+	}
+	if err := b.eng.runtime.DispatchToTerminal(ctx, trimmedID, trimmedMsg, owned.CWD, force); err != nil {
+		return "", mcp.ToolError{Message: err.Error()}
+	}
+	return fmt.Sprintf("已发送给子代理「%s」。可用 `subagent_wait` 等待它完成本轮。", trimmedID), nil
+}
+
+func (b *engineMCPBackend) SubagentInterrupt(ctx context.Context, caller protocol.Bot, id string) (string, error) {
+	if b.eng.runtime == nil {
+		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
+	}
+	trimmedID := strings.TrimSpace(id)
+	owned, err := b.verifySubagentOwnership(ctx, caller, trimmedID)
+	if err != nil {
+		return "", err
+	}
+	if !owned.IsLive {
+		return "", mcp.ToolError{Message: fmt.Sprintf("子代理「%s」已结束运行，无法继续发送消息", trimmedID)}
+	}
+	if err := b.eng.runtime.InterruptTerminal(ctx, trimmedID, 3); err != nil {
+		return "", mcp.ToolError{Message: err.Error()}
+	}
+	return fmt.Sprintf("已向子代理「%s」发送停止中断信号（会话保留，可继续发送新指令或停止清理）。", trimmedID), nil
+}
+
+func (b *engineMCPBackend) SubagentStop(ctx context.Context, caller protocol.Bot, id string) (string, error) {
+	if b.eng.runtime == nil {
+		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
+	}
+	trimmedID := strings.TrimSpace(id)
+	if _, err := b.verifySubagentOwnership(ctx, caller, trimmedID); err != nil {
+		return "", err
+	}
+	b.eng.runtime.StopTerminal(ctx, trimmedID)
+	b.eng.spawn(func(ctx context.Context) {
+		b.eng.refreshSubagents(ctx)
+	})
+	return fmt.Sprintf("已停止并清理子代理「%s」。", trimmedID), nil
+}
+
+func (b *engineMCPBackend) verifySubagentOwnership(ctx context.Context, caller protocol.Bot, id string) (protocol.SubagentTerminalInfo, error) {
+	owned := b.eng.runtime.ListSubagents(ctx, caller.HerdrSessionName, true)
+	for _, item := range owned {
+		if item.Name == id {
+			return item, nil
+		}
+	}
+	return protocol.SubagentTerminalInfo{}, mcp.ToolError{Message: fmt.Sprintf("未找到由当前 Bot 启动的子代理「%s」，请先用 subagent_list 查看", id)}
+}
+
+func (b *engineMCPBackend) resolveSubagentAgent(caller protocol.Bot, requestedID *string) (protocol.ExternalAgent, error) {
+	agents := b.eng.store.LoadAgents()
+	targetID := caller.AgentID
+	if requestedID != nil && strings.TrimSpace(*requestedID) != "" {
+		targetID = strings.TrimSpace(*requestedID)
+	}
+	for _, ag := range agents {
+		if strings.EqualFold(ag.ID, targetID) || strings.EqualFold(ag.Name, targetID) {
+			return ag, nil
+		}
+	}
+	var installed []string
+	for _, ag := range agents {
+		if exe := ag.ExecutableName(); exe == "" || b.eng.agentInstalledLookup(exe) {
+			installed = append(installed, ag.ID)
+		}
+	}
+	if len(installed) > 0 {
+		return protocol.ExternalAgent{}, mcp.ToolError{Message: fmt.Sprintf("未找到外部 Agent「%s」；可选：%s", targetID, strings.Join(installed, "、"))}
+	}
+	return protocol.ExternalAgent{}, mcp.ToolError{Message: fmt.Sprintf("未找到外部 Agent「%s」", targetID)}
+}
+
+func resolveSubagentDir(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("工作目录不存在或不是文件夹：%s", raw)
+	}
+	norm := filepath.Clean(expandHomePath(trimmed))
+	info, err := os.Stat(norm)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("工作目录不存在或不是文件夹：%s", norm)
+	}
+	return norm, nil
+}
+
+func formatSubagentSummaryLine(info protocol.SubagentTerminalInfo) string {
+	var stateLabel string
+	if !info.IsLive {
+		var details []string
+		if info.Reason != nil && *info.Reason != "" {
+			details = append(details, *info.Reason)
+		} else if info.Status.ExitReason != nil && *info.Status.ExitReason != "" {
+			details = append(details, *info.Status.ExitReason)
+		}
+		if info.Status.ExitCode != nil {
+			details = append(details, fmt.Sprintf("code=%d", *info.Status.ExitCode))
+		}
+		if len(details) == 0 {
+			stateLabel = "已退出"
+		} else {
+			stateLabel = fmt.Sprintf("已退出(%s)", strings.Join(details, ", "))
+		}
+	} else {
+		switch info.Status.State {
+		case protocol.BotStateWorking:
+			if info.Status.Message != nil && *info.Status.Message != "" {
+				stateLabel = "处理中：" + *info.Status.Message
+			} else if info.Status.ForegroundCommand != nil && *info.Status.ForegroundCommand != "" {
+				stateLabel = "处理中：正在执行 " + *info.Status.ForegroundCommand
+			} else {
+				stateLabel = "处理中"
+			}
+		case protocol.BotStateBlocked:
+			if info.Status.Blocked != nil && info.Status.Blocked.Message != nil && *info.Status.Blocked.Message != "" {
+				stateLabel = "等待处理：" + *info.Status.Blocked.Message
+			} else {
+				stateLabel = "等待处理"
+			}
+		case protocol.BotStateIdle:
+			if info.Status.ErrorMessage != nil && *info.Status.ErrorMessage != "" {
+				stateLabel = "出错：" + *info.Status.ErrorMessage
+			} else if (info.Status.Turn != nil && *info.Status.Turn > 0) || (info.Turn != nil && *info.Turn > 0) || info.Elapsed != nil {
+				stateLabel = "空闲（已完成本轮）"
+			} else {
+				stateLabel = "启动中…"
+			}
+		case protocol.BotStateRunning:
+			if info.Status.ForegroundCommand != nil && *info.Status.ForegroundCommand != "" {
+				stateLabel = fmt.Sprintf("运行中（%s）", *info.Status.ForegroundCommand)
+			} else {
+				stateLabel = "运行中"
+			}
+		default:
+			stateLabel = "已退出"
+		}
+	}
+	return fmt.Sprintf("- %s（%s · %s）cwd: %s", info.Name, info.AgentID, stateLabel, info.CWD)
+}
+
+func extractWaitReason(raw string) string {
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return ""
+	}
+	r, _ := obj["reason"].(string)
+	return r
+}
+
+func clampRange(v, low, high int) int {
+	if v < low {
+		return low
+	}
+	if v > high {
+		return high
+	}
+	return v
+}

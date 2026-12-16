@@ -1,0 +1,322 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
+)
+
+func strPtr(s string) *string { return &s }
+
+func TestFileStoreDiskCompatibilityAndRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	st := NewFileStore(root)
+	if err := st.Bootstrap(); err != nil {
+		t.Fatalf("Bootstrap 失败: %v", err)
+	}
+
+	// 验证停用的内置技能目录会被 Bootstrap 清理
+	retiredDir := filepath.Join(root, "shared", "skills", RetiredInboxSkillName)
+	if err := os.MkdirAll(retiredDir, 0o755); err != nil {
+		t.Fatalf("创建旧技能目录失败: %v", err)
+	}
+	if err := st.Bootstrap(); err != nil {
+		t.Fatalf("二次 Bootstrap 失败: %v", err)
+	}
+	if fileExists(retiredDir) {
+		t.Fatalf("旧内置技能目录未被清理")
+	}
+
+	// 验证内置 Agents 合并与差异持久化规则
+	agents := st.LoadAgents()
+	if len(agents) != 4 || agents[0].ID != "claude-code" || agents[3].ID != "pi" {
+		t.Fatalf("内置 Agent 顺序或数量不符: %+v", agents)
+	}
+	agents[1].Name = "Codex Custom"
+	custom := protocol.ExternalAgent{
+		ID:          "my-agent",
+		Name:        "Alpha Agent",
+		Command:     []string{"my-cli"},
+		Integration: protocol.IntegrationCodex,
+		IsBuiltin:   false,
+	}
+	agents = append(agents, custom)
+	if err := st.SaveAgents(agents); err != nil {
+		t.Fatalf("SaveAgents 失败: %v", err)
+	}
+	// 磁盘上应只存修改过的内置项和自定义项（2 项）
+	rawAgents, err := os.ReadFile(filepath.Join(root, "state", "agents.json"))
+	if err != nil {
+		t.Fatalf("读取 agents.json 失败: %v", err)
+	}
+	var persistedAgents []protocol.ExternalAgent
+	if err := json.Unmarshal(rawAgents, &persistedAgents); err != nil || len(persistedAgents) != 2 {
+		t.Fatalf("agents.json 应只落盘 2 项差异配置: err=%v len=%d", err, len(persistedAgents))
+	}
+	reloadedAgents := st.LoadAgents()
+	if len(reloadedAgents) != 5 || reloadedAgents[1].Name != "Codex Custom" || reloadedAgents[4].ID != "my-agent" {
+		t.Fatalf("LoadAgents 合并结果不符: %+v", reloadedAgents)
+	}
+
+	// 验证 Bot 落盘整秒 UTC RFC3339 与 arrangeConversations
+	ws1 := filepath.Join(root, "bots", "lulu")
+	ws2 := filepath.Join(root, "bots", "coder")
+	t1 := protocol.NewTimestamp(time.Date(2026, 12, 15, 9, 40, 1, 500*1e6, time.UTC))
+	b1 := protocol.Bot{
+		ID:               "bot-1",
+		Name:             "Lulu",
+		AgentID:          "codex",
+		WorkspacePath:    ws1,
+		HerdrSessionName: "bot-lulu",
+		MemoryNamespace:  "bot-lulu",
+		CreatedAt:        t1,
+		IsLead:           true,
+	}
+	b2 := protocol.Bot{
+		ID:               "bot-2",
+		Name:             "Coder",
+		AgentID:          "claude-code",
+		WorkspacePath:    ws2,
+		HerdrSessionName: "bot-coder",
+		MemoryNamespace:  "bot-coder",
+		CreatedAt:        t1,
+	}
+	if err := st.UpsertBot(b1); err != nil {
+		t.Fatalf("UpsertBot b1 失败: %v", err)
+	}
+	if err := st.UpsertBot(b2); err != nil {
+		t.Fatalf("UpsertBot b2 失败: %v", err)
+	}
+	botsRaw, err := os.ReadFile(filepath.Join(root, "state", "bots.json"))
+	if err != nil {
+		t.Fatalf("读取 bots.json 失败: %v", err)
+	}
+	if !strings.Contains(string(botsRaw), `"2026-12-15T09:40:01Z"`) {
+		t.Fatalf("bots.json 落盘时间应为整秒 UTC: %s", botsRaw)
+	}
+	if err := st.ArrangeConversations([]string{"bot-2", "bot-1"}); err != nil {
+		t.Fatalf("ArrangeConversations 失败: %v", err)
+	}
+	reordered := st.LoadBots()
+	if len(reordered) != 2 || reordered[0].ID != "bot-2" {
+		t.Fatalf("ArrangeConversations 后 Bot 顺序不符: %+v", reordered)
+	}
+	if order := st.LoadRailOrder(); len(order) != 2 || order[0] != "bot-2" {
+		t.Fatalf("rail-order.json 不符: %+v", order)
+	}
+
+	// 验证 read-cursors.json 按 Unix 秒浮点数读写且保留 0.001s 回退精度
+	if _, exists := st.LoadReadCursors(); exists {
+		t.Fatalf("未写入前 LoadReadCursors 应返回 exists=false")
+	}
+	cursorTime := time.Date(2026, 12, 15, 9, 40, 0, 999*1e6, time.UTC)
+	if err := st.SaveReadCursors(map[string]time.Time{"bot-1": cursorTime}); err != nil {
+		t.Fatalf("SaveReadCursors 失败: %v", err)
+	}
+	rcRaw, err := os.ReadFile(filepath.Join(root, "state", "read-cursors.json"))
+	if err != nil {
+		t.Fatalf("读取 read-cursors.json 失败: %v", err)
+	}
+	var rcFloats map[string]float64
+	if err := json.Unmarshal(rcRaw, &rcFloats); err != nil || rcFloats["bot-1"] <= 0 {
+		t.Fatalf("read-cursors.json 磁盘格式必须为 [String: Double]: %s", rcRaw)
+	}
+	loadedCursors, exists := st.LoadReadCursors()
+	if !exists {
+		t.Fatalf("LoadReadCursors 应返回 exists=true")
+	}
+	wireCursor, _ := json.Marshal(protocol.NewTimestamp(loadedCursors["bot-1"]))
+	if string(wireCursor) != `"2026-12-15T09:40:00.999Z"` {
+		t.Fatalf("read-cursors 线协议毫秒精度丢失: got %s", wireCursor)
+	}
+
+	// 验证 features.json / agent-sessions.json / uploads 清空 / shared skills
+	settings := protocol.DefaultFeatureSettings()
+	settings.EnableRemoteAccess = true
+	if err := st.SaveFeatureSettings(settings); err != nil {
+		t.Fatalf("SaveFeatureSettings 失败: %v", err)
+	}
+	if !st.LoadFeatureSettings().EnableRemoteAccess {
+		t.Fatalf("FeatureSettings 往返失败")
+	}
+	if err := st.RecordAgentSession("bot-lulu", "sess-123"); err != nil {
+		t.Fatalf("RecordAgentSession 失败: %v", err)
+	}
+	if st.LoadAgentSessions()["bot-lulu"] != "sess-123" {
+		t.Fatalf("agent-sessions.json 往返失败")
+	}
+	uploadFile := filepath.Join(st.UploadsDir(), "u1", "a.txt")
+	if err := util.WriteFileAtomic(uploadFile, []byte("hi"), 0o644); err != nil {
+		t.Fatalf("写入上传测试文件失败: %v", err)
+	}
+	if err := st.ResetUploads(); err != nil {
+		t.Fatalf("ResetUploads 失败: %v", err)
+	}
+	if fileExists(st.UploadsDir()) {
+		t.Fatalf("ResetUploads 后 uploads 目录应被清空")
+	}
+	if err := os.MkdirAll(filepath.Join(root, "shared", "skills", "zeta"), 0o755); err != nil {
+		t.Fatalf("创建 skill 目录失败: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "shared", "skills", "alpha"), 0o755); err != nil {
+		t.Fatalf("创建 skill 目录失败: %v", err)
+	}
+	skills := st.ListSharedSkills()
+	if len(skills) != 2 || skills[0] != "alpha" || skills[1] != "zeta" {
+		t.Fatalf("ListSharedSkills 不符: %v", skills)
+	}
+}
+
+func TestHistoryPaginationAndLossyDecode(t *testing.T) {
+	root := t.TempDir()
+	st := NewFileStore(root)
+	if err := st.Bootstrap(); err != nil {
+		t.Fatalf("Bootstrap 失败: %v", err)
+	}
+	ws := filepath.Join(root, "bots", "lulu")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatalf("创建工作区失败: %v", err)
+	}
+	baseTime := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	bot := protocol.Bot{
+		ID:               "bot-1",
+		Name:             "Lulu",
+		AgentID:          "codex",
+		WorkspacePath:    ws,
+		HerdrSessionName: "bot-lulu",
+		MemoryNamespace:  "bot-lulu",
+		CreatedAt:        protocol.NewTimestamp(baseTime),
+		IsLead:           true,
+	}
+	if err := st.UpsertBot(bot); err != nil {
+		t.Fatalf("UpsertBot 失败: %v", err)
+	}
+
+	// 写入混合 3 种格式的 history.jsonl（带卡片包装行、裸 DispatchTask 行、损坏行）
+	sf := protocol.BotSurface{
+		ID:        "sf-1",
+		BotID:     "bot-1",
+		TaskID:    strPtr("t-1"),
+		Mode:      protocol.SurfaceModeInteractive,
+		Status:    protocol.SurfaceStatusResolved,
+		CreatedAt: protocol.NewTimestamp(baseTime),
+		UpdatedAt: protocol.NewTimestamp(baseTime),
+	}
+	rec1 := protocol.TaskHistoryRecord{
+		Task: protocol.DispatchTask{
+			ID:        "t-1",
+			BotID:     "bot-1",
+			BotName:   "Lulu",
+			Prompt:    "p1",
+			CreatedAt: protocol.NewTimestamp(baseTime),
+			Status:    protocol.TaskStatusCompleted,
+		},
+		Surfaces: []protocol.BotSurface{sf},
+	}
+	bare2 := protocol.DispatchTask{
+		ID:        "t-2",
+		BotID:     "bot-1",
+		BotName:   "Lulu",
+		Prompt:    "p2",
+		CreatedAt: protocol.NewTimestamp(baseTime.Add(time.Minute)),
+		Status:    protocol.TaskStatusCompleted,
+	}
+	line1, _ := protocol.MarshalDisk(rec1, false)
+	line2, _ := protocol.MarshalDisk(bare2, false)
+	histContent := string(line1) + "\n{broken json\n" + string(line2) + "\n"
+	if err := os.WriteFile(filepath.Join(ws, HistoryFileName), []byte(histContent), 0o644); err != nil {
+		t.Fatalf("写入 history.jsonl 失败: %v", err)
+	}
+
+	// tasks.json 中放入 t-3 以及一条坏记录，测试 lossy 解码与合并分页
+	t3 := protocol.DispatchTask{
+		ID:        "t-3",
+		BotID:     "bot-1",
+		BotName:   "Lulu",
+		Prompt:    "p3",
+		CreatedAt: protocol.NewTimestamp(baseTime.Add(2 * time.Minute)),
+		Status:    protocol.TaskStatusCompleted,
+	}
+	t3Raw, _ := protocol.MarshalDisk(t3, false)
+	lossyTasks := `[` + string(t3Raw) + `, {"id": 12345}]`
+	if err := os.WriteFile(filepath.Join(root, "state", "tasks.json"), []byte(lossyTasks), 0o644); err != nil {
+		t.Fatalf("写入 tasks.json 失败: %v", err)
+	}
+	if loaded := st.LoadTasks(); len(loaded) != 1 || loaded[0].ID != "t-3" {
+		t.Fatalf("lossy tasks 解码异常: %+v", loaded)
+	}
+
+	page1 := st.LoadTaskHistory("bot-1", nil, 2)
+	if len(page1.Tasks) != 2 || page1.Tasks[0].ID != "t-2" || page1.Tasks[1].ID != "t-3" || !page1.HasMore {
+		t.Fatalf("第一页分页不符: %+v", page1)
+	}
+	page2 := st.LoadTaskHistory("bot-1", strPtr("t-2"), 2)
+	if len(page2.Tasks) != 1 || page2.Tasks[0].ID != "t-1" || page2.HasMore || len(page2.Surfaces) != 1 || page2.Surfaces[0].ID != "sf-1" {
+		t.Fatalf("第二页分页及关联卡片不符: %+v", page2)
+	}
+}
+
+func TestArtifactStorePublishResolveAndSecurity(t *testing.T) {
+	root := t.TempDir()
+	as := NewArtifactStore(root)
+
+	htmlV1 := "<h1>v1</h1>"
+	meta1, err := as.Publish(PublishParams{
+		ID:    "demo-app",
+		Title: "Demo",
+		BotID: strPtr("bot-1"),
+		HTML:  &htmlV1,
+		Files: map[string][]byte{"assets/app.js": []byte("console.log(1)")},
+	})
+	if err != nil {
+		t.Fatalf("发布 v1 失败: %v", err)
+	}
+	if meta1.CurrentVersion != 1 || len(meta1.Versions) != 1 {
+		t.Fatalf("v1 元数据异常: %+v", meta1)
+	}
+
+	htmlV2 := "<h1>v2</h1>"
+	meta2, err := as.Publish(PublishParams{
+		ID:    "demo-app",
+		Title: "Demo v2",
+		HTML:  &htmlV2,
+	})
+	if err != nil || meta2.CurrentVersion != 2 || len(meta2.Versions) != 2 {
+		t.Fatalf("发布 v2 失败: err=%v meta=%+v", err, meta2)
+	}
+
+	// 解析默认最新版本的 index.html 与指定 v1 的 js
+	pathV2, mimeV2, err := as.ResolveFile("demo-app", nil, "")
+	if err != nil || mimeV2 != "text/html; charset=utf-8" {
+		t.Fatalf("解析 v2 index.html 失败: path=%s mime=%s err=%v", pathV2, mimeV2, err)
+	}
+	v1 := 1
+	_, mimeJS, err := as.ResolveFile("demo-app", &v1, "assets/app.js")
+	if err != nil || mimeJS != "application/javascript; charset=utf-8" {
+		t.Fatalf("解析 v1 js 失败: mime=%s err=%v", mimeJS, err)
+	}
+
+	// 安全校验：禁止非法 ID、路径穿越、软链逃逸
+	if IsValidArtifactID("../bad") || IsValidArtifactID("Upper") || IsValidArtifactID("-dash") {
+		t.Fatalf("非法 Artifact ID 应被拦截")
+	}
+	if IsSafeRelativePath("../etc/passwd") || IsSafeRelativePath("/abs") || IsSafeRelativePath("a\\b") || IsSafeRelativePath("a//b") {
+		t.Fatalf("非法相对路径应被拦截")
+	}
+	outside := filepath.Join(root, "secret.txt")
+	_ = os.WriteFile(outside, []byte("secret"), 0o600)
+	symlinkPath := filepath.Join(as.Dir(), "demo-app", "v2", "escape.txt")
+	if err := os.Symlink(outside, symlinkPath); err != nil {
+		t.Fatalf("创建逃逸软链失败: %v", err)
+	}
+	if _, _, err := as.ResolveFile("demo-app", nil, "escape.txt"); !errors.Is(err, ErrInvalidArtifactPath) {
+		t.Fatalf("软链逃逸应返回 ErrInvalidArtifactPath, got: %v", err)
+	}
+}

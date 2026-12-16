@@ -171,38 +171,6 @@ struct UnreadAndMenuBarTests {
         #expect(UnreadCalculator.unreadCount(for: groupId, tasks: [userPost, memberReply], surfaces: [], readCursor: baseDate) == 1)
     }
 
-    @Test("BotStore read-cursors：亚秒精度落盘、缺失返回 nil、删 Bot 与删群自动清理")
-    func storeReadCursorsLifecycle() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = BotStore(rootURL: root)
-        try store.bootstrap()
-
-        // 首次尚无文件时返回 nil（用于区分首次升级）
-        #expect(store.loadReadCursors() == nil)
-
-        let bot = makeBot(id: "bot-a")
-        let group = BotGroup(id: "grp-a", name: "测试群", memberIds: ["bot-a", "bot-b"])
-        try store.upsertBot(bot)
-        try store.upsertGroup(group)
-
-        let preciseDate = baseDate.addingTimeInterval(-0.001)
-        try store.saveReadCursors([bot.id: preciseDate, group.id: baseDate])
-
-        let loaded = store.loadReadCursors()
-        #expect(loaded != nil)
-        #expect(abs((loaded?[bot.id]?.timeIntervalSince1970 ?? 0) - preciseDate.timeIntervalSince1970) < 0.0001)
-        #expect(loaded?[group.id] == baseDate)
-
-        // 删除 Bot 与删除群时自动清理对应游标
-        try store.deleteBot(id: bot.id)
-        #expect(store.loadReadCursors()?[bot.id] == nil)
-        #expect(store.loadReadCursors()?[group.id] == baseDate)
-
-        try store.deleteGroup(id: group.id)
-        #expect(store.loadReadCursors()?[group.id] == nil)
-    }
-
     @Test("MenuBarIPC：结构化载荷编解码、图标模式、未读数字格式化与头像描述")
     func menuBarIPCPayloadAndAvatars() {
         #expect(MenuBarIPC.StatusIconMode.resolve(hasActiveTasks: true) == .working)

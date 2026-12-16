@@ -1,4 +1,4 @@
-# Linux 编译检查
+# Linux Go Server 测试、静态检查与双架构构建
 name: linux
 
 on:
@@ -8,17 +8,27 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: swift:6.4.2
     steps:
       - uses: actions/checkout@v4
-      - name: 安装 Static Linux SDK
-        run: >
-          swift sdk install
-          https://download.swift.org/swift-6.4.2-release/static-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_static-linux-0.1.0.artifactbundle.tar.gz
-          --checksum 3786b179936d9cc9e266dd506bd1654176358d7b25288e243359f4d17cc4dc5a
-      - name: 构建
-        run: scripts/linux/build.sh x86_64
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Go 单测与竞态检测
+        working-directory: server
+        run: go test -count=1 -race ./...
+      - name: Go 静态检查
+        working-directory: server
+        run: go vet ./...
+      - name: 构建 Linux amd64 / arm64 静态二进制
+        run: |
+          ./scripts/linux/build.sh amd64
+          ./scripts/linux/build.sh arm64
       - uses: actions/upload-artifact@v4
         with:
-          name: lulubot-linux-x86_64
-          path: dist/linux-x86_64/
+          name: lulubot-linux-amd64
+          path: dist/linux-amd64/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lulubot-linux-arm64
+          path: dist/linux-arm64/

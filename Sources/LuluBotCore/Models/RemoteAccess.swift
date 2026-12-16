@@ -28,6 +28,78 @@ public enum TailnetStatus: Codable, Equatable, Sendable {
     case running(TailnetNodeInfo)
     case failed(String)
 
+    private enum CodingKeys: String, CodingKey {
+        case state
+        case authURL
+        case dnsName
+        case address
+        case keyExpiry
+        case relay
+        case peerCount
+        case message
+    }
+
+    /// 节点状态标识：未启用
+    private static let disabledState = "disabled"
+    /// 节点状态标识：启动中
+    private static let startingState = "starting"
+    /// 节点状态标识：待登录
+    private static let needsLoginState = "needsLogin"
+    /// 节点状态标识：运行中
+    private static let runningState = "running"
+    /// 节点状态标识：失败
+    private static let failedState = "failed"
+    /// 兼容辅助进程输出的错误状态名
+    private static let errorState = "error"
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let state = try c.decode(String.self, forKey: .state)
+        switch state {
+        case Self.disabledState:
+            self = .disabled
+        case Self.startingState:
+            self = .starting
+        case Self.needsLoginState:
+            self = .needsLogin(authURL: try c.decode(String.self, forKey: .authURL))
+        case Self.runningState:
+            self = .running(TailnetNodeInfo(
+                dnsName: try c.decode(String.self, forKey: .dnsName),
+                address: try c.decodeIfPresent(String.self, forKey: .address),
+                keyExpiry: try c.decodeIfPresent(Date.self, forKey: .keyExpiry),
+                relay: try c.decodeIfPresent(String.self, forKey: .relay),
+                peerCount: try c.decodeIfPresent(Int.self, forKey: .peerCount)
+            ))
+        case Self.failedState, Self.errorState:
+            self = .failed(try c.decodeIfPresent(String.self, forKey: .message) ?? "")
+        default:
+            self = .disabled
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .disabled:
+            try c.encode(Self.disabledState, forKey: .state)
+        case .starting:
+            try c.encode(Self.startingState, forKey: .state)
+        case .needsLogin(let authURL):
+            try c.encode(Self.needsLoginState, forKey: .state)
+            try c.encode(authURL, forKey: .authURL)
+        case .running(let info):
+            try c.encode(Self.runningState, forKey: .state)
+            try c.encode(info.dnsName, forKey: .dnsName)
+            try c.encodeIfPresent(info.address, forKey: .address)
+            try c.encodeIfPresent(info.keyExpiry, forKey: .keyExpiry)
+            try c.encodeIfPresent(info.relay, forKey: .relay)
+            try c.encodeIfPresent(info.peerCount, forKey: .peerCount)
+        case .failed(let message):
+            try c.encode(Self.failedState, forKey: .state)
+            try c.encode(message, forKey: .message)
+        }
+    }
+
     /// 解析节点报告的一行状态 JSON（Mac 辅助进程的 stdout 与 iOS 静态库的状态查询同一格式），无法识别时返回 nil
     public init?(statusLine line: String) {
         guard let data = line.data(using: .utf8),

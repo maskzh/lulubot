@@ -54,25 +54,29 @@ struct ScopedToastTests {
         #expect(session.notice == nil)
     }
 
-    @Test("提示事件带所属会话可往返编码；旧格式缺少会话字段时视为全局提示，旧客户端也能读新格式")
+    @Test("提示事件带所属会话可往返编码；缺少会话字段时视为全局提示，且忽略额外字段")
     func toastEventCompatibility() throws {
-        let encoded = try JSONEncoder().encode(EngineEvent.toast("新话题", conversationId: "bot-a"))
-        guard case .toast(let message, let conversationId) = try JSONDecoder().decode(EngineEvent.self, from: encoded) else {
+        let encoded = try EngineProtocol.encode(EngineEvent.toast("新话题", conversationId: "bot-a"))
+        guard case .toast(let message, let conversationId) = try EngineProtocol.decode(EngineEvent.self, from: encoded) else {
             Issue.record("应解出 toast")
             return
         }
         #expect(message == "新话题" && conversationId == "bot-a")
 
-        let legacy = Data(#"{"toast":{"_0":"旧 server 的提示"}}"#.utf8)
-        guard case .toast(let legacyMessage, let legacyConversation) = try JSONDecoder().decode(EngineEvent.self, from: legacy) else {
+        let globalJSON = Data(#"{"event":"toast","data":{"message":"全局提示"}}"#.utf8)
+        guard case .toast(let globalMessage, let globalConversation) = try EngineProtocol.decode(EngineEvent.self, from: globalJSON) else {
             Issue.record("应解出 toast")
             return
         }
-        #expect(legacyMessage == "旧 server 的提示" && legacyConversation == nil)
+        #expect(globalMessage == "全局提示" && globalConversation == nil)
 
-        // 旧客户端的事件只有 toast(String)：忽略多出来的会话字段
-        enum LegacyEvent: Decodable { case toast(String) }
-        guard case .toast(let old) = try JSONDecoder().decode(LegacyEvent.self, from: encoded) else { return }
-        #expect(old == "新话题")
+        // 只读取 message 的旧模型应忽略多出来的 conversationId 字段
+        struct MinimalToastEvent: Decodable {
+            struct Payload: Decodable { let message: String }
+            let event: String
+            let data: Payload
+        }
+        let minimal = try EngineProtocol.decode(MinimalToastEvent.self, from: encoded)
+        #expect(minimal.event == "toast" && minimal.data.message == "新话题")
     }
 }

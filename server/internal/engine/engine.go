@@ -1,0 +1,629 @@
+package engine
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/maskzh/lulubot/server/internal/adapter"
+	"github.com/maskzh/lulubot/server/internal/asr"
+	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/im"
+	"github.com/maskzh/lulubot/server/internal/mcp"
+	"github.com/maskzh/lulubot/server/internal/memory"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	rt "github.com/maskzh/lulubot/server/internal/runtime"
+	"github.com/maskzh/lulubot/server/internal/schedule"
+	"github.com/maskzh/lulubot/server/internal/secrets"
+	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/tailnet"
+	"github.com/maskzh/lulubot/server/internal/transport"
+)
+
+// 引擎运行与环境探测常量。
+const (
+	// commandQueueCapacity 单写者主状态循环的命令通道缓冲大小。
+	commandQueueCapacity = 256
+	// uploadFilePerm 上传文件创建的默认权限。
+	uploadFilePerm os.FileMode = 0o644
+	// uploadDirPerm 上传目录创建的默认权限。
+	uploadDirPerm os.FileMode = 0o755
+	// defaultTurnSettleDuration 回到空闲后确认本轮真正结束的默认等待时长。
+	defaultTurnSettleDuration = 2 * time.Second
+	// defaultRenderCardTimeout blocking 交互卡片等待用户作答的默认超时（30 分钟）。
+	defaultRenderCardTimeout = 30 * time.Minute
+	// defaultIdleReclaimDuration 主会话与独立定时任务会话的默认空闲回收时限（1 小时）。
+	defaultIdleReclaimDuration = time.Hour
+	// defaultIdleReclaimCheckInterval 检查空闲会话回收的默认间隔（60 秒）。
+	defaultIdleReclaimCheckInterval = 60 * time.Second
+	// mcpHTTPShutdownTimeout 引擎托管的本机 MCP HTTP 服务停机超时上限。
+	mcpHTTPShutdownTimeout = 2 * time.Second
+)
+
+// MacInvoker 反向调用在线 Mac App 执行系统能力的函数签名。
+type MacInvoker func(ctx context.Context, req protocol.SystemActionRequest) (protocol.SystemActionResponse, error)
+
+// Options 创建 Engine 时的可选配置与测试注入项。
+type Options struct {
+	Build                 string
+	EventByteBudget       int
+	HomeDirectory         string
+	LulubotPath           string
+	Runtime               *rt.HerdrRuntime
+	DisableEventFollower  bool
+	DisableScheduleLoop   bool
+	Memory                *memory.Client
+	MacInvoker            MacInvoker
+	ArtifactBaseURL       string
+	MCPPort               *int
+	MCPHandlerOptions     []mcp.HTTPHandlerOption
+	RenderCardTimeout     time.Duration
+	TurnSettleDuration    time.Duration
+	ScheduleCheckInterval time.Duration
+	IdleReclaimDuration   time.Duration
+	IdleReclaimCheckEvery time.Duration
+	Clock                 func() time.Time
+	RexInstalledDetector  func() bool
+	AgentInstalledLookup  func(executable string) bool
+	LoginShell            *adapter.LoginShell
+	IMManager             *im.Manager
+	Secrets               *secrets.Secrets
+	Transcriber           *asr.Transcriber
+	Tailnet               tailnet.Controller
+	ForceEnableTailnet    bool
+	TailnetHostname       string
+}
+
+// Engine 单 goroutine 主状态循环（单写者）实现的业务引擎。
+type Engine struct {
+	store                 store.Store
+	build                 string
+	homeDirectory         string
+	runtime               *rt.HerdrRuntime
+	disableEventFollower  bool
+	disableScheduleLoop   bool
+	memoryClient          *memory.Client
+	groupSvc              *group.Service
+	scheduler             *schedule.Scheduler
+	renderCardTimeout     time.Duration
+	turnSettleDuration    time.Duration
+	scheduleCheckInterval time.Duration
+	idleReclaimDuration   time.Duration
+	idleReclaimCheckEvery time.Duration
+	clock                 func() time.Time
+	rexInstalledDetector  func() bool
+	agentInstalledLookup  func(executable string) bool
+	hasCustomAgentLookup  bool
+	loginShell            *adapter.LoginShell
+	mcpPortOpt            *int
+	mcpHandlerOpts        []mcp.HTTPHandlerOption
+	imManager             *im.Manager
+	imSyncMu              sync.Mutex
+	secrets               *secrets.Secrets
+	transcriber           *asr.Transcriber
+	secretMu              sync.Mutex
+	secretStatuses        map[string]protocol.SecretStatus
+	refreshSecretsOnStart bool
+	tailnetMu             sync.Mutex
+	tailnetCtrl           tailnet.Controller
+	forceEnableTailnet    bool
+	tailnetHostname       string
+
+	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / ArtifactBaseURL / Helpers）
+	metaMu          sync.RWMutex
+	macInvoker      MacInvoker
+	artifactBaseURL string
+	helpers         adapter.Helpers
+	mcpHTTPServer   *mcp.HTTPServer
+
+	// 串行化对 tasks.json 与 surfaces.json 的读改写，防止后台并发写入丢更新
+	taskStoreMu    sync.Mutex
+	surfaceStoreMu sync.Mutex
+
+	// blocking 交互卡片的即时唤醒协调器（跨协程并发安全）
+	surfaceWaiters *blockingSurfaceWaiter
+
+	// 以下所有状态均仅由 runLoop 单一 goroutine 读写，无需额外互斥锁
+	bots                       []protocol.Bot
+	agents                     []protocol.ExternalAgent
+	installedAgentIDs          []string
+	groups                     []protocol.BotGroup
+	railOrder                  []string
+	tasks                      []protocol.DispatchTask
+	surfaces                   []protocol.BotSurface
+	schedules                  []protocol.BotSchedule
+	botStatuses                map[string]protocol.BotRuntimeStatus
+	sessionTitles              map[string]string
+	botActivities              map[string]protocol.BotActivity
+	subagentsByBot             map[string][]protocol.SubagentTerminalInfo
+	scheduleSessionStatuses    map[string]protocol.BotRuntimeStatus
+	imStatuses                 []protocol.IMChannelStatusEntry
+	featureSettings            protocol.FeatureSettings
+	sharedSkills               []string
+	readCursors                map[string]time.Time
+	isRexInstalled             bool
+	botModels                  map[string]string
+	botUsages                  map[string]protocol.BotUsage
+	speechRecognitionAvailable bool
+
+	surfaceSync                   *surfaceSyncState
+	turnState                     *turnLifecycleState
+	hasLoadedInitialRuntimeStates bool
+	hasLoadedInitialSubagents     bool
+	activeMainScheduleIDs         map[string]string
+	stoppingScheduleIDs           map[string]struct{}
+	reclaimingBotIDs              map[string]struct{}
+	lastIdleReclaimCheckAt        time.Time
+	blockedAlerts                 *blockedAlertTracker
+	topicArchives                 map[string]*topicArchiveWriter
+	refreshingSubagents           bool
+	needsSubagentRefresh          bool
+
+	eventLog    *transport.EventLog
+	subscribers map[uint64]*transport.Conn
+
+	ctx          context.Context
+	cancel       context.CancelFunc
+	cmdCh        chan func()
+	stopOnce     sync.Once
+	shutdownOnce sync.Once
+	stopCh       chan struct{}
+	doneCh       chan struct{}
+	bgWG         sync.WaitGroup
+}
+
+// New 创建业务引擎实例（需调用 Start 后处理请求）。
+func New(st store.Store, opts Options) *Engine {
+	home := opts.HomeDirectory
+	if home == "" {
+		if h, err := os.UserHomeDir(); err == nil && h != "" {
+			home = h
+		} else {
+			home = os.Getenv("HOME")
+		}
+	}
+	rexDetector := opts.RexInstalledDetector
+	if rexDetector == nil {
+		rexDetector = rt.IsRexInstalledOnHost
+	}
+	loginShell := opts.LoginShell
+	hasCustomLookup := opts.AgentInstalledLookup != nil
+	agentLookup := opts.AgentInstalledLookup
+	if agentLookup == nil {
+		if loginShell == nil {
+			loginShell = adapter.NewLoginShell("", nil)
+		}
+		ls := loginShell
+		agentLookup = func(executable string) bool {
+			if defaultAgentInstalledLookup(executable) {
+				return true
+			}
+			avail, ok := ls.IsCachedAvailable(executable)
+			return ok && avail
+		}
+	}
+	build := opts.Build
+	if build == "" {
+		build = "dev"
+	}
+	lulubotBin := strings.TrimSpace(opts.LulubotPath)
+	if lulubotBin == "" {
+		if exe, err := os.Executable(); err == nil {
+			lulubotBin = exe
+		}
+	}
+	memClient := opts.Memory
+	memPath := ""
+	if memClient != nil {
+		memPath = memClient.BinaryPath()
+	} else {
+		if bin := memory.LocateBinary(lulubotBin); bin != "" {
+			memClient = memory.NewClient(bin, memory.DefaultLocation(st.RootDir()))
+			memPath = bin
+		}
+	}
+	herdr := opts.Runtime
+	if herdr == nil {
+		// 默认数据目录 ~/.lulubot 且未设置 LULUBOT_HOME 时必须沿用 "lulubot"，与 Mac App 端 HerdrCoreRuntime 一致；
+		// 仅在显式设置 LULUBOT_HOME 或使用非默认数据目录（如隔离测试目录）时派生 lulubot-<hash>。
+		sessionEnv := strings.TrimSpace(os.Getenv(store.HomeEnvName))
+		if sessionEnv == "" && st.RootDir() != "" {
+			defaultRoot := filepath.Clean(filepath.Join(home, store.DefaultRootFolderName))
+			if filepath.Clean(st.RootDir()) != defaultRoot {
+				sessionEnv = st.RootDir()
+			}
+		}
+		herdr = rt.NewHerdrRuntime(rt.HerdrOptions{
+			SessionName: rt.CoreSessionName(map[string]string{store.HomeEnvName: sessionEnv}),
+			LoginShell:  loginShell,
+		})
+	}
+	renderTimeout := opts.RenderCardTimeout
+	if renderTimeout <= 0 {
+		renderTimeout = defaultRenderCardTimeout
+	}
+	settleDur := opts.TurnSettleDuration
+	if settleDur <= 0 {
+		settleDur = defaultTurnSettleDuration
+	}
+	schedInterval := opts.ScheduleCheckInterval
+	if schedInterval <= 0 {
+		schedInterval = schedule.DefaultCheckInterval
+	}
+	idleDur := opts.IdleReclaimDuration
+	if idleDur <= 0 {
+		idleDur = defaultIdleReclaimDuration
+	}
+	idleCheckEvery := opts.IdleReclaimCheckEvery
+	if idleCheckEvery <= 0 {
+		idleCheckEvery = defaultIdleReclaimCheckInterval
+	}
+	clockFn := opts.Clock
+	if clockFn == nil {
+		clockFn = time.Now
+	}
+	imMgr := opts.IMManager
+	if imMgr == nil {
+		imMgr = im.NewManager(nil)
+	}
+	sec := opts.Secrets
+	secretStatuses := make(map[string]protocol.SecretStatus)
+	refreshSecretsOnStart := false
+	speechAvailable := false
+	if sec == nil {
+		sec = secrets.NewLive(secrets.DefaultStore(st.RootDir()))
+		speechAvailable = strings.TrimSpace(os.Getenv(secrets.DeepSeekAPIKey)) != ""
+		refreshSecretsOnStart = true
+	} else {
+		st0 := sec.Status(secrets.DeepSeekAPIKey)
+		secretStatuses[secrets.DeepSeekAPIKey] = st0
+		speechAvailable = st0.IsConfigured
+	}
+	transcriber := opts.Transcriber
+	if transcriber == nil {
+		transcriber = asr.NewTranscriber(sec)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &Engine{
+		store:                      st,
+		build:                      build,
+		homeDirectory:              home,
+		runtime:                    herdr,
+		disableEventFollower:       opts.DisableEventFollower,
+		disableScheduleLoop:        opts.DisableScheduleLoop,
+		memoryClient:               memClient,
+		groupSvc:                   group.NewService(st),
+		renderCardTimeout:          renderTimeout,
+		turnSettleDuration:         settleDur,
+		scheduleCheckInterval:      schedInterval,
+		idleReclaimDuration:        idleDur,
+		idleReclaimCheckEvery:      idleCheckEvery,
+		clock:                      clockFn,
+		rexInstalledDetector:       rexDetector,
+		agentInstalledLookup:       agentLookup,
+		hasCustomAgentLookup:       hasCustomLookup,
+		loginShell:                 loginShell,
+		mcpPortOpt:                 opts.MCPPort,
+		mcpHandlerOpts:             opts.MCPHandlerOptions,
+		imManager:                  imMgr,
+		secrets:                    sec,
+		transcriber:                transcriber,
+		secretStatuses:             secretStatuses,
+		refreshSecretsOnStart:      refreshSecretsOnStart,
+		tailnetCtrl:                opts.Tailnet,
+		forceEnableTailnet:         opts.ForceEnableTailnet,
+		tailnetHostname:            strings.TrimSpace(opts.TailnetHostname),
+		macInvoker:                 opts.MacInvoker,
+		artifactBaseURL:            opts.ArtifactBaseURL,
+		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
+		surfaceWaiters:             newBlockingSurfaceWaiter(),
+		bots:                       []protocol.Bot{},
+		agents:                     []protocol.ExternalAgent{},
+		installedAgentIDs:          []string{},
+		groups:                     []protocol.BotGroup{},
+		railOrder:                  []string{},
+		tasks:                      []protocol.DispatchTask{},
+		surfaces:                   []protocol.BotSurface{},
+		schedules:                  []protocol.BotSchedule{},
+		botStatuses:                map[string]protocol.BotRuntimeStatus{},
+		sessionTitles:              map[string]string{},
+		botActivities:              map[string]protocol.BotActivity{},
+		subagentsByBot:             map[string][]protocol.SubagentTerminalInfo{},
+		scheduleSessionStatuses:    map[string]protocol.BotRuntimeStatus{},
+		imStatuses:                 []protocol.IMChannelStatusEntry{},
+		featureSettings:            protocol.DefaultFeatureSettings(),
+		sharedSkills:               []string{},
+		readCursors:                map[string]time.Time{},
+		botModels:                  map[string]string{},
+		botUsages:                  map[string]protocol.BotUsage{},
+		speechRecognitionAvailable: speechAvailable,
+		surfaceSync:                newSurfaceSyncState(),
+		turnState:                  newTurnLifecycleState(),
+		activeMainScheduleIDs:      make(map[string]string),
+		stoppingScheduleIDs:        make(map[string]struct{}),
+		reclaimingBotIDs:           make(map[string]struct{}),
+		blockedAlerts:              newBlockedAlertTracker(),
+		topicArchives:              make(map[string]*topicArchiveWriter),
+		eventLog:                   transport.NewEventLog(opts.EventByteBudget),
+		subscribers:                make(map[uint64]*transport.Conn),
+		ctx:                        ctx,
+		cancel:                     cancel,
+		cmdCh:                      make(chan func(), commandQueueCapacity),
+		stopCh:                     make(chan struct{}),
+		doneCh:                     make(chan struct{}),
+	}
+	e.scheduler = e.newScheduler()
+	if e.runtime != nil {
+		e.runtime.SetOnAutoConfirmEnded(func(terminalName string) {
+			e.spawn(func(ctx context.Context) {
+				e.refreshBotStates(ctx, terminalName)
+			})
+		})
+	}
+	return e
+}
+
+// Start 启动单写者主循环，完成磁盘初始化、本机 MCP 监听（如配置）、工作区补齐、herdr 事件跟随与定时任务循环。
+func (e *Engine) Start() error {
+	go e.runLoop()
+	var initErr error
+	e.doSync(func() {
+		initErr = e.bootstrapLocked()
+	})
+	if initErr != nil {
+		e.Stop()
+		return initErr
+	}
+	if e.mcpPortOpt != nil && *e.mcpPortOpt >= 0 {
+		if err := e.startManagedMCPHTTP(*e.mcpPortOpt); err != nil {
+			// MCP HTTP 启动失败时允许回退为 stdio 进程模式，不阻断引擎启动
+			_ = err
+		}
+	}
+	// 幂等补齐所有已有 Bot 的工作区配置
+	var botsSnapshot []protocol.Bot
+	e.doSync(func() {
+		botsSnapshot = append([]protocol.Bot(nil), e.bots...)
+	})
+	for _, b := range botsSnapshot {
+		_ = e.prepareWorkspace(b)
+	}
+	if !e.disableEventFollower && e.runtime != nil && e.runtime.IsAvailable() {
+		e.startFollowingEvents()
+	}
+	if !e.disableScheduleLoop {
+		e.startScheduleLoop()
+	}
+	e.startIMChannels(botsSnapshot)
+	e.applyTailnetSetting()
+	if e.refreshSecretsOnStart {
+		e.refreshInitialSecretStatus()
+	}
+	return nil
+}
+
+// Stop 优雅停止后台循环、IM 渠道、内嵌 Tailscale 节点、引擎托管的 MCP HTTP 服务与单写者主循环（不停止外部 herdr-core 进程）。
+func (e *Engine) Stop() {
+	e.stopOnce.Do(func() {
+		e.cancel()
+		e.stopTailnet()
+		e.stopIMChannels()
+		e.stopManagedMCPHTTP()
+		e.wakeAllBlockingSurfaceWaiters()
+		e.doSync(func() {
+			e.turnState.stopAllTimers()
+		})
+		close(e.stopCh)
+	})
+	<-e.doneCh
+	e.bgWG.Wait()
+	if e.scheduler != nil {
+		e.scheduler.Wait()
+	}
+}
+
+// Shutdown 彻底停止引擎并关闭托管的 herdr-core 守护进程（幂等）。
+func (e *Engine) Shutdown() {
+	e.Stop()
+	e.shutdownOnce.Do(func() {
+		if e.runtime != nil && e.runtime.IsAvailable() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), rt.ControlCommandTimeout)
+			defer cancel()
+			e.runtime.StopServer(stopCtx)
+		}
+	})
+}
+
+// SetMacInvoker 注入反向 Mac 系统能力调用器（通常由 transport.Server.InvokeMac 提供）。
+func (e *Engine) SetMacInvoker(fn MacInvoker) {
+	e.metaMu.Lock()
+	e.macInvoker = fn
+	e.metaMu.Unlock()
+}
+
+// SetArtifactBaseURL 更新本机 Artifact HTTP 基址（用于 artifact_publish 返回链接）。
+func (e *Engine) SetArtifactBaseURL(baseURL string) {
+	e.metaMu.Lock()
+	e.artifactBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	e.metaMu.Unlock()
+}
+
+// SetMCPHTTPAccess 注入外部托管（如 transport.Server）的本机 HTTP MCP 接入信息。
+func (e *Engine) SetMCPHTTPAccess(access *mcp.MCPHTTPAccess) {
+	e.metaMu.Lock()
+	if access != nil {
+		cp := *access
+		e.helpers.MCPHTTP = &cp
+	} else {
+		e.helpers.MCPHTTP = nil
+	}
+	e.metaMu.Unlock()
+}
+
+// MCPHTTPAccess 返回当前生效的本机 HTTP MCP 接入信息（未启用时为 nil）。
+func (e *Engine) MCPHTTPAccess() *mcp.MCPHTTPAccess {
+	e.metaMu.RLock()
+	defer e.metaMu.RUnlock()
+	if e.helpers.MCPHTTP == nil {
+		return nil
+	}
+	cp := *e.helpers.MCPHTTP
+	return &cp
+}
+
+// MCPAddr 返回当前生效的本机 HTTP MCP 监听地址（127.0.0.1:<port>），未启用时为空。
+func (e *Engine) MCPAddr() string {
+	acc := e.MCPHTTPAccess()
+	if acc == nil || acc.Port <= 0 {
+		return ""
+	}
+	return net.JoinHostPort(mcp.HTTPLoopbackHost, strconv.Itoa(acc.Port))
+}
+
+func (e *Engine) startManagedMCPHTTP(port int) error {
+	token, err := mcp.LoadOrCreateToken(e.store.RunDir())
+	if err != nil {
+		return err
+	}
+	hs, err := mcp.StartHTTPServer(port, token, e.ResolveMCPSession, e.mcpHandlerOpts...)
+	if err != nil {
+		return err
+	}
+	e.metaMu.Lock()
+	e.mcpHTTPServer = hs
+	e.helpers.MCPHTTP = &mcp.MCPHTTPAccess{Port: hs.Port(), Token: hs.Token()}
+	e.metaMu.Unlock()
+	return nil
+}
+
+func (e *Engine) stopManagedMCPHTTP() {
+	e.metaMu.Lock()
+	hs := e.mcpHTTPServer
+	e.mcpHTTPServer = nil
+	e.metaMu.Unlock()
+	if hs != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), mcpHTTPShutdownTimeout)
+		_ = hs.Close(ctx)
+		cancel()
+	}
+}
+
+func (e *Engine) currentHelpers() adapter.Helpers {
+	e.metaMu.RLock()
+	defer e.metaMu.RUnlock()
+	h := e.helpers
+	if h.MCPHTTP != nil {
+		cp := *h.MCPHTTP
+		h.MCPHTTP = &cp
+	}
+	return h
+}
+
+func (e *Engine) currentArtifactBaseURL() string {
+	e.metaMu.RLock()
+	defer e.metaMu.RUnlock()
+	return e.artifactBaseURL
+}
+
+func (e *Engine) invokeMac(ctx context.Context, req protocol.SystemActionRequest) (protocol.SystemActionResponse, error) {
+	e.metaMu.RLock()
+	fn := e.macInvoker
+	e.metaMu.RUnlock()
+	if fn == nil {
+		return protocol.SystemActionResponse{}, transport.ErrNoMacProvider
+	}
+	return fn(ctx, req)
+}
+
+func (e *Engine) runLoop() {
+	defer close(e.doneCh)
+	for {
+		select {
+		case <-e.stopCh:
+			return
+		case fn := <-e.cmdCh:
+			fn()
+		}
+	}
+}
+
+func (e *Engine) doSync(fn func()) bool {
+	done := make(chan struct{})
+	wrapped := func() {
+		defer close(done)
+		fn()
+	}
+	select {
+	case <-e.stopCh:
+		return false
+	case e.cmdCh <- wrapped:
+	}
+	select {
+	case <-done:
+		return true
+	case <-e.stopCh:
+		return false
+	}
+}
+
+func (e *Engine) doAsync(fn func()) bool {
+	select {
+	case <-e.stopCh:
+		return false
+	case e.cmdCh <- fn:
+		return true
+	}
+}
+
+// spawn 启动受引擎生命周期追踪的后台协程，统一登记 bgWG 并注入引擎根上下文；停机后自动忽略。
+func (e *Engine) spawn(fn func(ctx context.Context)) {
+	select {
+	case <-e.stopCh:
+		return
+	default:
+	}
+	e.bgWG.Add(1)
+	go func() {
+		defer e.bgWG.Done()
+		fn(e.ctx)
+	}()
+}
+
+func (e *Engine) bootstrapLocked() error {
+	if err := e.store.Bootstrap(); err != nil {
+		return err
+	}
+	_ = e.store.ResetUploads()
+	_, _ = e.store.EnsureLead()
+	_ = e.store.PruneOrphanedState()
+
+	e.reloadLocked(false)
+	e.normalizeStaleBlockingSurfacesLocked()
+	e.botActivities = e.store.LoadActivities()
+	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())
+	for _, sf := range e.surfaces {
+		if sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive {
+			e.surfaceSync.knownBlockingIDs[sf.ID] = struct{}{}
+		}
+	}
+	e.surfaceSync.initialized = true
+	return nil
+}
+
+// HandleHello 处理握手成功后的应答生成。
+func (e *Engine) HandleHello(_ *transport.Conn, _ int, _ protocol.HelloParams) protocol.EngineReply {
+	return protocol.HelloReply(protocol.Version, e.build)
+}
+
+// HandleDisconnect 连接断开时将其从订阅者集合移除。
+func (e *Engine) HandleDisconnect(connID uint64) {
+	e.doSync(func() {
+		delete(e.subscribers, connID)
+	})
+}

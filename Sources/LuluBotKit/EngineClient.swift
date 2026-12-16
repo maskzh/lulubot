@@ -24,8 +24,16 @@ public final class EngineClient {
     private static let maxRetryDelay: Double = 2
     /// 远程 server 连续多少次在握手应答前断开，就判定它读不懂握手（版本过旧）而停止重连
     private static let maxHandshakeDrops = 3
+    /// 本机握手超时（用于探测旧 Protocol v8 Swift server 不回复也不关闭的情况）
+    private static let defaultLocalHandshakeTimeout: Duration = .seconds(2)
+    /// 旧版 server 收到兼容停机帧后的断开宽限时长
+    private static let legacyReplaceCloseGrace: Duration = .milliseconds(500)
+    /// 本机连不上多少次后重置 hasLaunchedServer，允许重新尝试拉起
+    private static let maxLocalLaunchRetryConnects = 4
     /// 远程读写文件的分块大小
     public static let fileChunkSize = 4 << 20
+    /// 兼容旧 Protocol v8 Swift server 的停机控制帧（用于 v8 → v9 平滑替换）
+    private static let legacyV8StopServerFrame = Data(#"{"id":0,"request":{"stopServer":{}}}"#.utf8)
 
     public let endpoint: EngineEndpoint
     private let serverURL: URL?
@@ -58,6 +66,10 @@ public final class EngineClient {
     private var hasLaunchedServer = false
     /// 本次运行已替换过旧版本 server（避免构建标识对不上时反复替换）
     private var hasReplacedServer = false
+    /// 本机拉起 server 后连续连接失败的次数（达到上限后重新允许拉起）
+    private var failedLocalConnects = 0
+    /// 本实例使用的本机握手超时（测试可缩短）
+    var localHandshakeTimeout: Duration = defaultLocalHandshakeTimeout
     private var isStopped = false
     /// 已发出握手、还没收到应答
     private var awaitingHello = false
@@ -203,12 +215,18 @@ public final class EngineClient {
         return reply
     }
 
-    /// 请 server 彻底退出（菜单栏「退出鹿鹿」）并等它应答，之后不再重连
+    /// 请 server 彻底退出（菜单栏「退出」）并等它应答，之后不再重连
     public func shutdownServer() async {
-        let connected = isReady
-        isStopped = true
-        guard connected else { return }
-        _ = try? await request(.shutdown)
+        let connected = isReady && !isStopped
+        if connected {
+            let watchdog = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                self?.stop()
+            }
+            _ = try? await request(.shutdown)
+            watchdog.cancel()
+        }
+        stop()
     }
 
     // MARK: - 远程文件
@@ -276,8 +294,8 @@ public final class EngineClient {
                 self.connection = connection
                 connection.start(
                     onFrame: { [weak self] data in
-                        guard let frame = try? JSONDecoder().decode(ServerFrame.self, from: data) else { return }
-                        self?.handle(frame)
+                        guard let inbound = try? EngineProtocol.decodeServerFrame(from: data) else { return }
+                        self?.handle(inbound)
                     },
                     onClose: { [weak self, weak connection] in
                         guard let self, let connection, self.connection === connection else { return }
@@ -295,10 +313,47 @@ public final class EngineClient {
     private func handshake() {
         awaitingHello = true
         connection?.send(ClientFrame(id: 0, request: .hello(protocolVersion: EngineProtocol.version, build: expectedBuild, client: kind)))
+        // 本机升级场景：若旧 Protocol v8 Swift server 仍在运行，它无法解码 v9 hello 且不会关闭本机 socket；
+        // 超时后补发 v8 停机帧并断开，触发拉起新版本 Go server。
+        if serverURL != nil, !hasReplacedServer {
+            let current = generation
+            let timeout = localHandshakeTimeout
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: timeout)
+                guard let self, self.generation == current, self.awaitingHello, !self.isStopped, !self.hasReplacedServer else { return }
+                self.replaceLegacyV8Server(generation: current)
+            }
+        }
+    }
+
+    /// 向无法解析 Protocol v9 的旧版 Swift server 发送 v8 停机帧并限时关闭连接
+    private func replaceLegacyV8Server(generation current: Int) {
+        awaitingHello = false
+        hasReplacedServer = true
+        hasLaunchedServer = false
+        failedLocalConnects = 0
+        connection?.send(encoded: Self.legacyV8StopServerFrame)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.legacyReplaceCloseGrace)
+            guard let self, self.generation == current, !self.isStopped else { return }
+            self.connection?.close()
+        }
     }
 
     private var expectedBuild: String {
         serverURL.map(EngineProtocol.buildId(of:)) ?? "unknown"
+    }
+
+    func handle(_ inbound: InboundServerFrame) {
+        switch inbound {
+        case .frame(let frame):
+            handle(frame)
+        case .unknownEvent(_, let seq):
+            // 未知事件静默忽略，但若携带有效 seq 仍推进游标
+            if let seq, let current = cursor {
+                cursor = EventCursor(epoch: current.epoch, seq: seq)
+            }
+        }
     }
 
     func handle(_ frame: ServerFrame) {
@@ -323,7 +378,7 @@ public final class EngineClient {
             Task { await self.finishHandshake(generation: current) }
         case .reply(0, .failure(let message)):
             awaitingHello = false
-            NSLog("lulubot-server 拒绝连接：%@", message)
+            NSLog("lulubot server 拒绝连接：%@", message)
             if serverURL == nil {
                 // 被拒即停止
                 isStopped = true
@@ -388,6 +443,7 @@ public final class EngineClient {
         readyWaiters.removeAll()
         for waiter in waiters { waiter.resume(returning: true) }
         hasLaunchedServer = false
+        failedLocalConnects = 0
         retryDelay = Self.initialRetryDelay
         let queued = outbox
         outbox.removeAll()
@@ -423,9 +479,18 @@ public final class EngineClient {
             for waiter in waiters { waiter.resume(returning: false) }
             return
         }
-        if !hasLaunchedServer, serverURL != nil {
-            hasLaunchedServer = true
-            launchServer()
+        if serverURL != nil {
+            if !hasLaunchedServer {
+                hasLaunchedServer = true
+                failedLocalConnects = 0
+                launchServer()
+            } else {
+                failedLocalConnects += 1
+                if failedLocalConnects >= Self.maxLocalLaunchRetryConnects {
+                    failedLocalConnects = 0
+                    launchServer()
+                }
+            }
         }
         let delay = retryDelay
         retryDelay = min(retryDelay * 2, Self.maxRetryDelay)
@@ -446,10 +511,10 @@ public final class EngineClient {
         }
     }
 
-    /// 以独立会话拉起 server（App 崩溃或被强杀时 server 不随之退出），输出写入 server.log
+    /// 以独立会话拉起 `lulubot server`（App 崩溃或被强杀时 server 不随之退出），输出写入 server.log
     private func launchServer() {
         guard let serverURL, FileManager.default.isExecutableFile(atPath: serverURL.path) else {
-            NSLog("找不到 lulubot-server：%@", serverURL?.path ?? "nil")
+            NSLog("找不到 lulubot：%@", serverURL?.path ?? "nil")
             return
         }
         let logURL = EngineProtocol.logURL()
@@ -475,14 +540,18 @@ public final class EngineClient {
         }
         var pid: pid_t = 0
         let path = serverURL.path
-        let argv: [UnsafeMutablePointer<CChar>?] = [strdup(path), nil]
+        let argv: [UnsafeMutablePointer<CChar>?] = [
+            strdup(path),
+            strdup(EngineProtocol.serverSubcommand),
+            nil
+        ]
         defer { argv.forEach { free($0) } }
         // 继承当前环境
         let envp: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { envp.forEach { free($0) } }
         let status = posix_spawn(&pid, path, &actions, &attributes, argv, envp)
         if status != 0 {
-            NSLog("拉起 lulubot-server 失败：%d", status)
+            NSLog("拉起 lulubot server 失败：%d", status)
         }
     }
 }

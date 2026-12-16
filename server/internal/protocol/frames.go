@@ -1,0 +1,916 @@
+package protocol
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
+
+// RPCError Protocol v9 标准错误对象。
+type RPCError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Error 实现 Go error 接口。
+func (e *RPCError) Error() string {
+	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+}
+
+// NewRPCError 构造标准 RPC 错误对象。
+func NewRPCError(code, message string) *RPCError {
+	return &RPCError{Code: code, Message: message}
+}
+
+// ClientFrame 客户端发往服务端的请求帧（{"id": ..., "method": "...", "params": {...}}）。
+type ClientFrame struct {
+	ID     int             `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+}
+
+// NewClientFrame 构造带扁平命名参数对象的请求帧（无参时 params 编码为 {}）。
+func NewClientFrame(id int, method string, params any) (ClientFrame, error) {
+	if params == nil {
+		return ClientFrame{ID: id, Method: method, Params: json.RawMessage("{}")}, nil
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return ClientFrame{}, err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		raw = json.RawMessage("{}")
+	}
+	return ClientFrame{ID: id, Method: method, Params: raw}, nil
+}
+
+// MarshalJSON 保证无参或空 params 编码为 {}。
+func (f ClientFrame) MarshalJSON() ([]byte, error) {
+	params := f.Params
+	trimmed := bytes.TrimSpace(params)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		params = json.RawMessage("{}")
+	}
+	return json.Marshal(struct {
+		ID     int             `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}{
+		ID:     f.ID,
+		Method: f.Method,
+		Params: params,
+	})
+}
+
+// DecodeParams 将请求帧的 params 解码到目标结构体（缺省或 null 等价于 {}）。
+func (f ClientFrame) DecodeParams(dst any) error {
+	trimmed := bytes.TrimSpace(f.Params)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte("{}")
+	}
+	return json.Unmarshal(trimmed, dst)
+}
+
+// M1 请求参数结构体定义。
+
+// HelloParams hello 握手请求参数。
+type HelloParams struct {
+	ProtocolVersion int        `json:"protocolVersion"`
+	Build           string     `json:"build"`
+	Client          ClientKind `json:"client"`
+	Token           *string    `json:"token,omitempty"`
+}
+
+// ResumeParams resume 事件补发请求参数。
+type ResumeParams struct {
+	Epoch string `json:"epoch"`
+	Seq   int    `json:"seq"`
+}
+
+// TaskHistoryParams taskHistory 分页查询请求参数。
+type TaskHistoryParams struct {
+	ConversationID string  `json:"conversationId"`
+	BeforeTaskID   *string `json:"beforeTaskId,omitempty"`
+	Limit          int     `json:"limit"`
+}
+
+// ReadFileParams readFile 分块读文件请求参数。
+type ReadFileParams struct {
+	Path   string `json:"path"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
+}
+
+// UploadFileParams uploadFile 分块上传文件请求参数。
+type UploadFileParams struct {
+	UploadID string `json:"uploadId"`
+	Name     string `json:"name"`
+	Offset   int    `json:"offset"`
+	Data     []byte `json:"data"`
+	IsLast   bool   `json:"isLast"`
+}
+
+// MarshalJSON 保证空字节切片编码为空 Base64 字符串 "" 而非 null。
+func (p UploadFileParams) MarshalJSON() ([]byte, error) {
+	type alias UploadFileParams
+	a := alias(p)
+	if a.Data == nil {
+		a.Data = []byte{}
+	}
+	return json.Marshal(a)
+}
+
+// MarkReadParams markRead 推进已读游标请求参数。
+type MarkReadParams struct {
+	ConversationID string    `json:"conversationId"`
+	At             Timestamp `json:"at"`
+}
+
+// MarkUnreadParams markUnread 标为未读请求参数。
+type MarkUnreadParams struct {
+	ConversationID string `json:"conversationId"`
+}
+
+// ArrangeRailParams arrangeRail 重排侧栏顺序请求参数。
+type ArrangeRailParams struct {
+	Order []string `json:"order"`
+}
+
+// MarshalJSON 保证 order 编码为 [] 而非 null。
+func (p ArrangeRailParams) MarshalJSON() ([]byte, error) {
+	type alias ArrangeRailParams
+	a := alias(p)
+	if a.Order == nil {
+		a.Order = []string{}
+	}
+	return json.Marshal(a)
+}
+
+// 应答结果载荷结构体定义（各分支特征键集合互不重叠）。
+
+// EmptyResult 空成功应答（{}）。
+type EmptyResult struct{}
+
+// HelloResult hello 握手成功应答。
+type HelloResult struct {
+	ProtocolVersion int    `json:"protocolVersion"`
+	Build           string `json:"build"`
+}
+
+// SnapshotResult snapshot 成功应答。
+type SnapshotResult struct {
+	Snapshot EngineSnapshot `json:"snapshot"`
+	Cursor   EventCursor    `json:"cursor"`
+}
+
+// FileChunkResult readFile 成功应答。
+type FileChunkResult struct {
+	Data      []byte `json:"data"`
+	TotalSize int    `json:"totalSize"`
+}
+
+// MarshalJSON 保证空文件块编码为 "" 而非 null。
+func (r FileChunkResult) MarshalJSON() ([]byte, error) {
+	type alias FileChunkResult
+	a := alias(r)
+	if a.Data == nil {
+		a.Data = []byte{}
+	}
+	return json.Marshal(a)
+}
+
+// BotResult 返回单个 Bot 的成功应答。
+type BotResult struct {
+	Bot Bot `json:"bot"`
+}
+
+// GroupResult 返回单个群聊的成功应答。
+type GroupResult struct {
+	Group BotGroup `json:"group"`
+}
+
+// IMTestReplyResult IM 连通性测试成功应答。
+type IMTestReplyResult struct {
+	IMTest IMTestResult `json:"imTest"`
+}
+
+// MCPSessionResult mcpSession 成功应答（即使为 nil 也必须保留 "mcpSession": null）。
+type MCPSessionResult struct {
+	MCPSession *MCPSession `json:"mcpSession"`
+}
+
+// TextResult 返回文本结果的成功应答（如 uploadFile 末块路径、mcpCall、transcribeAudio）。
+type TextResult struct {
+	Text string `json:"text"`
+}
+
+// TailnetStatusResult tailnetStatus 成功应答。
+type TailnetStatusResult struct {
+	TailnetStatus TailnetStatus `json:"tailnetStatus"`
+}
+
+// SecretStatusResult secretStatus / setSecret 成功应答。
+type SecretStatusResult struct {
+	SecretStatus SecretStatus `json:"secretStatus"`
+}
+
+// ReplyKind 标识无状态解码出的 EngineReply 分支类型。
+type ReplyKind string
+
+// EngineReply 分支种类常量。
+const (
+	// ReplyKindOK 空对象成功应答。
+	ReplyKindOK ReplyKind = "ok"
+	// ReplyKindHello 握手应答。
+	ReplyKindHello ReplyKind = "hello"
+	// ReplyKindSnapshot 全量快照应答。
+	ReplyKindSnapshot ReplyKind = "snapshot"
+	// ReplyKindFileChunk 文件分块应答。
+	ReplyKindFileChunk ReplyKind = "fileChunk"
+	// ReplyKindBot Bot 应答。
+	ReplyKindBot ReplyKind = "bot"
+	// ReplyKindGroup 群聊应答。
+	ReplyKindGroup ReplyKind = "group"
+	// ReplyKindIMTest IM 连通性测试应答。
+	ReplyKindIMTest ReplyKind = "imTest"
+	// ReplyKindMCPSession MCP 会话识别应答（可含显式 null）。
+	ReplyKindMCPSession ReplyKind = "mcpSession"
+	// ReplyKindText 文本结果应答。
+	ReplyKindText ReplyKind = "text"
+	// ReplyKindTailnetStatus Tailscale 节点状态应答。
+	ReplyKindTailnetStatus ReplyKind = "tailnetStatus"
+	// ReplyKindTaskHistory 历史任务分页应答。
+	ReplyKindTaskHistory ReplyKind = "taskHistory"
+	// ReplyKindSecretStatus 密钥状态应答。
+	ReplyKindSecretStatus ReplyKind = "secretStatus"
+	// ReplyKindFailure 失败错误应答。
+	ReplyKindFailure ReplyKind = "failure"
+)
+
+// EngineReply 服务端对单个请求的完整应答。
+type EngineReply struct {
+	Kind          ReplyKind
+	Hello         *HelloResult
+	Snapshot      *SnapshotResult
+	FileChunk     *FileChunkResult
+	Bot           *Bot
+	Group         *BotGroup
+	IMTest        *IMTestResult
+	MCPSession    *MCPSession
+	Text          *string
+	TailnetStatus *TailnetStatus
+	TaskHistory   *TaskHistoryPage
+	SecretStatus  *SecretStatus
+	Error         *RPCError
+}
+
+// OKReply 构造空成功应答。
+func OKReply() EngineReply { return EngineReply{Kind: ReplyKindOK} }
+
+// ErrorReply 构造带错误码和描述的失败应答。
+func ErrorReply(code, message string) EngineReply {
+	return EngineReply{Kind: ReplyKindFailure, Error: NewRPCError(code, message)}
+}
+
+// HelloReply 构造握手成功应答。
+func HelloReply(protocolVersion int, build string) EngineReply {
+	return EngineReply{Kind: ReplyKindHello, Hello: &HelloResult{ProtocolVersion: protocolVersion, Build: build}}
+}
+
+// SnapshotReply 构造快照成功应答。
+func SnapshotReply(snapshot EngineSnapshot, cursor EventCursor) EngineReply {
+	return EngineReply{Kind: ReplyKindSnapshot, Snapshot: &SnapshotResult{Snapshot: snapshot, Cursor: cursor}}
+}
+
+// FileChunkReply 构造文件分块成功应答。
+func FileChunkReply(data []byte, totalSize int) EngineReply {
+	if data == nil {
+		data = []byte{}
+	}
+	return EngineReply{Kind: ReplyKindFileChunk, FileChunk: &FileChunkResult{Data: data, TotalSize: totalSize}}
+}
+
+// TextReply 构造文本成功应答。
+func TextReply(text string) EngineReply {
+	return EngineReply{Kind: ReplyKindText, Text: &text}
+}
+
+// TaskHistoryReply 构造历史任务分页成功应答。
+func TaskHistoryReply(page TaskHistoryPage) EngineReply {
+	return EngineReply{Kind: ReplyKindTaskHistory, TaskHistory: &page}
+}
+
+// MCPSessionReply 构造 MCP 会话应答（session 为 nil 时显式输出 {"mcpSession": null}）。
+func MCPSessionReply(session *MCPSession) EngineReply {
+	return EngineReply{Kind: ReplyKindMCPSession, MCPSession: session}
+}
+
+// marshalResultPayload 将成功应答编码为 JSON result 字段载荷。
+func (r EngineReply) marshalResultPayload() (json.RawMessage, error) {
+	var payload any
+	switch r.Kind {
+	case ReplyKindOK, "":
+		payload = EmptyResult{}
+	case ReplyKindHello:
+		payload = r.Hello
+	case ReplyKindSnapshot:
+		payload = r.Snapshot
+	case ReplyKindFileChunk:
+		payload = r.FileChunk
+	case ReplyKindBot:
+		payload = BotResult{Bot: *r.Bot}
+	case ReplyKindGroup:
+		payload = GroupResult{Group: *r.Group}
+	case ReplyKindIMTest:
+		payload = IMTestReplyResult{IMTest: *r.IMTest}
+	case ReplyKindMCPSession:
+		payload = MCPSessionResult{MCPSession: r.MCPSession}
+	case ReplyKindText:
+		text := ""
+		if r.Text != nil {
+			text = *r.Text
+		}
+		payload = TextResult{Text: text}
+	case ReplyKindTailnetStatus:
+		payload = TailnetStatusResult{TailnetStatus: *r.TailnetStatus}
+	case ReplyKindTaskHistory:
+		payload = r.TaskHistory
+	case ReplyKindSecretStatus:
+		payload = SecretStatusResult{SecretStatus: *r.SecretStatus}
+	default:
+		return nil, fmt.Errorf("未知的 EngineReply 类型：%q", r.Kind)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// decodeReplyResult 根据互不重叠的特征键无状态反序列化 result JSON 对象。
+func decodeReplyResult(raw json.RawMessage) (EngineReply, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return EngineReply{}, err
+	}
+	switch {
+	case hasKey(fields, "protocolVersion"):
+		var v HelloResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindHello, Hello: &v}, nil
+	case hasKey(fields, "snapshot"):
+		var v SnapshotResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindSnapshot, Snapshot: &v}, nil
+	case hasKey(fields, "data") && hasKey(fields, "totalSize"):
+		var v FileChunkResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindFileChunk, FileChunk: &v}, nil
+	case hasKey(fields, "bot"):
+		var v BotResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindBot, Bot: &v.Bot}, nil
+	case hasKey(fields, "group"):
+		var v GroupResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindGroup, Group: &v.Group}, nil
+	case hasKey(fields, "imTest"):
+		var v IMTestReplyResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindIMTest, IMTest: &v.IMTest}, nil
+	case hasKey(fields, "mcpSession"):
+		var v MCPSessionResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindMCPSession, MCPSession: v.MCPSession}, nil
+	case hasKey(fields, "text"):
+		var v TextResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindText, Text: &v.Text}, nil
+	case hasKey(fields, "tailnetStatus"):
+		var v TailnetStatusResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindTailnetStatus, TailnetStatus: &v.TailnetStatus}, nil
+	case hasKey(fields, "tasks"):
+		var v TaskHistoryPage
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindTaskHistory, TaskHistory: &v}, nil
+	case hasKey(fields, "secretStatus"):
+		var v SecretStatusResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindSecretStatus, SecretStatus: &v.SecretStatus}, nil
+	default:
+		return OKReply(), nil
+	}
+}
+
+func hasKey(m map[string]json.RawMessage, k string) bool {
+	_, ok := m[k]
+	return ok
+}
+
+// EngineEvent 服务端广播给订阅客户端的增量事件。
+type EngineEvent struct {
+	Event string          `json:"event"`
+	Data  json.RawMessage `json:"data"`
+}
+
+// NewEngineEvent 构造指定事件名与扁平数据载荷的 EngineEvent。
+func NewEngineEvent(name string, data any) (EngineEvent, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return EngineEvent{}, err
+	}
+	return EngineEvent{Event: name, Data: raw}, nil
+}
+
+// 常用事件载荷结构体定义（保证所有非可选集合编码为 [] 或 {}）。
+
+// BotsEventData bots 事件载荷。
+type BotsEventData struct {
+	Bots []Bot `json:"bots"`
+}
+
+// MarshalJSON 保证 bots 编码为 []。
+func (d BotsEventData) MarshalJSON() ([]byte, error) {
+	if d.Bots == nil {
+		d.Bots = []Bot{}
+	}
+	type alias BotsEventData
+	return json.Marshal(alias(d))
+}
+
+// AgentsEventData agents 事件载荷。
+type AgentsEventData struct {
+	Agents []ExternalAgent `json:"agents"`
+}
+
+// MarshalJSON 保证 agents 编码为 []。
+func (d AgentsEventData) MarshalJSON() ([]byte, error) {
+	if d.Agents == nil {
+		d.Agents = []ExternalAgent{}
+	}
+	type alias AgentsEventData
+	return json.Marshal(alias(d))
+}
+
+// InstalledAgentsEventData installedAgents 事件载荷。
+type InstalledAgentsEventData struct {
+	AgentIDs []string `json:"agentIds"`
+}
+
+// MarshalJSON 保证 agentIds 编码为 []。
+func (d InstalledAgentsEventData) MarshalJSON() ([]byte, error) {
+	if d.AgentIDs == nil {
+		d.AgentIDs = []string{}
+	}
+	type alias InstalledAgentsEventData
+	return json.Marshal(alias(d))
+}
+
+// GroupsEventData groups 事件载荷。
+type GroupsEventData struct {
+	Groups []BotGroup `json:"groups"`
+}
+
+// MarshalJSON 保证 groups 编码为 []。
+func (d GroupsEventData) MarshalJSON() ([]byte, error) {
+	if d.Groups == nil {
+		d.Groups = []BotGroup{}
+	}
+	type alias GroupsEventData
+	return json.Marshal(alias(d))
+}
+
+// RailOrderEventData railOrder 事件载荷。
+type RailOrderEventData struct {
+	RailOrder []string `json:"railOrder"`
+}
+
+// MarshalJSON 保证 railOrder 编码为 []。
+func (d RailOrderEventData) MarshalJSON() ([]byte, error) {
+	if d.RailOrder == nil {
+		d.RailOrder = []string{}
+	}
+	type alias RailOrderEventData
+	return json.Marshal(alias(d))
+}
+
+// TasksEventData tasks 事件载荷。
+type TasksEventData struct {
+	Tasks []DispatchTask `json:"tasks"`
+}
+
+// MarshalJSON 保证 tasks 编码为 []。
+func (d TasksEventData) MarshalJSON() ([]byte, error) {
+	if d.Tasks == nil {
+		d.Tasks = []DispatchTask{}
+	}
+	type alias TasksEventData
+	return json.Marshal(alias(d))
+}
+
+// TaskStepsEventData taskSteps 事件载荷。
+type TaskStepsEventData struct {
+	Task DispatchTask `json:"task"`
+}
+
+// SurfacesEventData surfaces 事件载荷。
+type SurfacesEventData struct {
+	Surfaces []BotSurface `json:"surfaces"`
+}
+
+// MarshalJSON 保证 surfaces 编码为 []。
+func (d SurfacesEventData) MarshalJSON() ([]byte, error) {
+	if d.Surfaces == nil {
+		d.Surfaces = []BotSurface{}
+	}
+	type alias SurfacesEventData
+	return json.Marshal(alias(d))
+}
+
+// SchedulesEventData schedules 事件载荷。
+type SchedulesEventData struct {
+	Schedules []BotSchedule `json:"schedules"`
+}
+
+// MarshalJSON 保证 schedules 编码为 []。
+func (d SchedulesEventData) MarshalJSON() ([]byte, error) {
+	if d.Schedules == nil {
+		d.Schedules = []BotSchedule{}
+	}
+	type alias SchedulesEventData
+	return json.Marshal(alias(d))
+}
+
+// BotStatusesEventData botStatuses 事件载荷。
+type BotStatusesEventData struct {
+	BotStatuses map[string]BotRuntimeStatus `json:"botStatuses"`
+}
+
+// MarshalJSON 保证 botStatuses 编码为 {}。
+func (d BotStatusesEventData) MarshalJSON() ([]byte, error) {
+	if d.BotStatuses == nil {
+		d.BotStatuses = map[string]BotRuntimeStatus{}
+	}
+	type alias BotStatusesEventData
+	return json.Marshal(alias(d))
+}
+
+// SessionTitlesEventData sessionTitles 事件载荷。
+type SessionTitlesEventData struct {
+	SessionTitles map[string]string `json:"sessionTitles"`
+}
+
+// MarshalJSON 保证 sessionTitles 编码为 {}。
+func (d SessionTitlesEventData) MarshalJSON() ([]byte, error) {
+	if d.SessionTitles == nil {
+		d.SessionTitles = map[string]string{}
+	}
+	type alias SessionTitlesEventData
+	return json.Marshal(alias(d))
+}
+
+// BotActivitiesEventData botActivities 事件载荷。
+type BotActivitiesEventData struct {
+	BotActivities map[string]BotActivity `json:"botActivities"`
+}
+
+// MarshalJSON 保证 botActivities 编码为 {}。
+func (d BotActivitiesEventData) MarshalJSON() ([]byte, error) {
+	if d.BotActivities == nil {
+		d.BotActivities = map[string]BotActivity{}
+	}
+	type alias BotActivitiesEventData
+	return json.Marshal(alias(d))
+}
+
+// SubagentsEventData subagents 事件载荷。
+type SubagentsEventData struct {
+	SubagentsByBot map[string][]SubagentTerminalInfo `json:"subagentsByBot"`
+}
+
+// MarshalJSON 保证 subagentsByBot 编码为 {} 且内部切片为 []。
+func (d SubagentsEventData) MarshalJSON() ([]byte, error) {
+	sanitized := make(map[string][]SubagentTerminalInfo, len(d.SubagentsByBot))
+	for k, v := range d.SubagentsByBot {
+		if v == nil {
+			sanitized[k] = []SubagentTerminalInfo{}
+		} else {
+			sanitized[k] = v
+		}
+	}
+	d.SubagentsByBot = sanitized
+	type alias SubagentsEventData
+	return json.Marshal(alias(d))
+}
+
+// ScheduleSessionStatusesEventData scheduleSessionStatuses 事件载荷。
+type ScheduleSessionStatusesEventData struct {
+	ScheduleSessionStatuses map[string]BotRuntimeStatus `json:"scheduleSessionStatuses"`
+}
+
+// MarshalJSON 保证 scheduleSessionStatuses 编码为 {}。
+func (d ScheduleSessionStatusesEventData) MarshalJSON() ([]byte, error) {
+	if d.ScheduleSessionStatuses == nil {
+		d.ScheduleSessionStatuses = map[string]BotRuntimeStatus{}
+	}
+	type alias ScheduleSessionStatusesEventData
+	return json.Marshal(alias(d))
+}
+
+// IMStatusesEventData imStatuses 事件载荷。
+type IMStatusesEventData struct {
+	IMStatuses []IMChannelStatusEntry `json:"imStatuses"`
+}
+
+// MarshalJSON 保证 imStatuses 编码为 []。
+func (d IMStatusesEventData) MarshalJSON() ([]byte, error) {
+	if d.IMStatuses == nil {
+		d.IMStatuses = []IMChannelStatusEntry{}
+	}
+	type alias IMStatusesEventData
+	return json.Marshal(alias(d))
+}
+
+// FeatureSettingsEventData featureSettings 事件载荷。
+type FeatureSettingsEventData struct {
+	FeatureSettings FeatureSettings `json:"featureSettings"`
+}
+
+// SharedSkillsEventData sharedSkills 事件载荷。
+type SharedSkillsEventData struct {
+	SharedSkills []string `json:"sharedSkills"`
+}
+
+// MarshalJSON 保证 sharedSkills 编码为 []。
+func (d SharedSkillsEventData) MarshalJSON() ([]byte, error) {
+	if d.SharedSkills == nil {
+		d.SharedSkills = []string{}
+	}
+	type alias SharedSkillsEventData
+	return json.Marshal(alias(d))
+}
+
+// ReadCursorsEventData readCursors 事件载荷。
+type ReadCursorsEventData struct {
+	ReadCursors map[string]Timestamp `json:"readCursors"`
+}
+
+// MarshalJSON 保证 readCursors 编码为 {}。
+func (d ReadCursorsEventData) MarshalJSON() ([]byte, error) {
+	if d.ReadCursors == nil {
+		d.ReadCursors = map[string]Timestamp{}
+	}
+	type alias ReadCursorsEventData
+	return json.Marshal(alias(d))
+}
+
+// RexInstalledEventData rexInstalled 事件载荷。
+type RexInstalledEventData struct {
+	IsRexInstalled bool `json:"isRexInstalled"`
+}
+
+// SpeechRecognitionAvailableEventData speechRecognitionAvailable 事件载荷。
+type SpeechRecognitionAvailableEventData struct {
+	SpeechRecognitionAvailable bool `json:"speechRecognitionAvailable"`
+}
+
+// BotModelsEventData botModels 事件载荷。
+type BotModelsEventData struct {
+	BotModels map[string]string `json:"botModels"`
+}
+
+// MarshalJSON 保证 botModels 编码为 {}。
+func (d BotModelsEventData) MarshalJSON() ([]byte, error) {
+	if d.BotModels == nil {
+		d.BotModels = map[string]string{}
+	}
+	type alias BotModelsEventData
+	return json.Marshal(alias(d))
+}
+
+// BotUsagesEventData botUsages 事件载荷。
+type BotUsagesEventData struct {
+	BotUsages map[string]BotUsage `json:"botUsages"`
+}
+
+// MarshalJSON 保证 botUsages 编码为 {}。
+func (d BotUsagesEventData) MarshalJSON() ([]byte, error) {
+	if d.BotUsages == nil {
+		d.BotUsages = map[string]BotUsage{}
+	}
+	type alias BotUsagesEventData
+	return json.Marshal(alias(d))
+}
+
+// NotifyEventData notify 事件载荷。
+type NotifyEventData struct {
+	BotID          string              `json:"botId"`
+	ConversationID *string             `json:"conversationId,omitempty"`
+	Notification   BotNotificationKind `json:"notification"`
+}
+
+// ClearNotificationsEventData clearNotifications 事件载荷。
+type ClearNotificationsEventData struct {
+	BotID string `json:"botId"`
+}
+
+// ToastEventData toast 事件载荷。
+type ToastEventData struct {
+	Message        string  `json:"message"`
+	ConversationID *string `json:"conversationId,omitempty"`
+}
+
+// IsKnownEventName 判断事件名是否属于 Protocol v9 已知事件全集。
+func IsKnownEventName(name string) bool {
+	switch name {
+	case EventBots, EventAgents, EventInstalledAgents, EventGroups, EventRailOrder,
+		EventTasks, EventTasksChanged, EventTaskSteps, EventSurfaces, EventSchedules,
+		EventBotStatuses, EventSessionTitles, EventBotActivities, EventSubagents,
+		EventScheduleSessionStatuses, EventIMStatuses, EventFeatureSettings, EventSharedSkills,
+		EventReadCursors, EventRexInstalled, EventSpeechRecognitionAvailable, EventBotModels,
+		EventBotUsages, EventNotify, EventClearNotifications, EventToast:
+		return true
+	default:
+		return false
+	}
+}
+
+// ServerFrameKind 标识服务端发往客户端的顶层帧类型。
+type ServerFrameKind string
+
+// ServerFrame 顶层帧类型常量。
+const (
+	// ServerFrameReply 请求应答帧。
+	ServerFrameReply ServerFrameKind = "reply"
+	// ServerFrameEvent 广播事件帧。
+	ServerFrameEvent ServerFrameKind = "event"
+	// ServerFrameInvoke Mac 系统能力反向调用帧。
+	ServerFrameInvoke ServerFrameKind = "invoke"
+)
+
+// ServerFrame 服务端发往客户端的顶层帧。
+type ServerFrame struct {
+	Kind    ServerFrameKind
+	ReplyID int
+	Reply   *EngineReply
+	Event   *EngineEvent
+	Seq     *int
+	Invoke  *SystemActionRequest
+}
+
+// NewReplyFrame 构造应答顶层帧。
+func NewReplyFrame(id int, reply EngineReply) ServerFrame {
+	return ServerFrame{Kind: ServerFrameReply, ReplyID: id, Reply: &reply}
+}
+
+// NewEventFrame 构造带可选 seq 的事件顶层帧。
+func NewEventFrame(event EngineEvent, seq *int) ServerFrame {
+	return ServerFrame{Kind: ServerFrameEvent, Event: &event, Seq: seq}
+}
+
+// NewInvokeFrame 构造 Mac 反向调用顶层帧。
+func NewInvokeFrame(req SystemActionRequest) ServerFrame {
+	return ServerFrame{Kind: ServerFrameInvoke, Invoke: &req}
+}
+
+// MarshalJSON 将 ServerFrame 编码为 Protocol v9 顶层 JSON 帧。
+func (f ServerFrame) MarshalJSON() ([]byte, error) {
+	switch f.Kind {
+	case ServerFrameReply:
+		if f.Reply == nil {
+			return nil, fmt.Errorf("reply 帧缺少 Reply 载荷")
+		}
+		if f.Reply.Kind == ReplyKindFailure || f.Reply.Error != nil {
+			rpcErr := f.Reply.Error
+			if rpcErr == nil {
+				rpcErr = NewRPCError(ErrCodeFailed, "failed")
+			}
+			return json.Marshal(struct {
+				ID    int       `json:"id"`
+				Error *RPCError `json:"error"`
+			}{
+				ID:    f.ReplyID,
+				Error: rpcErr,
+			})
+		}
+		res, err := f.Reply.marshalResultPayload()
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(struct {
+			ID     int             `json:"id"`
+			Result json.RawMessage `json:"result"`
+		}{
+			ID:     f.ReplyID,
+			Result: res,
+		})
+	case ServerFrameEvent:
+		if f.Event == nil {
+			return nil, fmt.Errorf("event 帧缺少 Event 载荷")
+		}
+		data := f.Event.Data
+		if len(bytes.TrimSpace(data)) == 0 {
+			data = json.RawMessage("{}")
+		}
+		return json.Marshal(struct {
+			Event string          `json:"event"`
+			Seq   *int            `json:"seq,omitempty"`
+			Data  json.RawMessage `json:"data"`
+		}{
+			Event: f.Event.Event,
+			Seq:   f.Seq,
+			Data:  data,
+		})
+	case ServerFrameInvoke:
+		if f.Invoke == nil {
+			return nil, fmt.Errorf("invoke 帧缺少 Invoke 载荷")
+		}
+		return json.Marshal(struct {
+			Invoke *SystemActionRequest `json:"invoke"`
+		}{
+			Invoke: f.Invoke,
+		})
+	default:
+		return nil, fmt.Errorf("未知的 ServerFrame 类型：%q", f.Kind)
+	}
+}
+
+// InboundServerFrame 客户端解码服务端入站帧的结果（对未知事件静默降级并保留 seq）。
+type InboundServerFrame struct {
+	Frame            *ServerFrame
+	UnknownEventName string
+	UnknownEventSeq  *int
+}
+
+// DecodeServerFrame 解码服务端发来的 JSON 帧，遇到不认识的事件名时静默返回 UnknownEventName 与 seq。
+func DecodeServerFrame(data []byte) (InboundServerFrame, error) {
+	var envelope struct {
+		ID     *int                 `json:"id"`
+		Result json.RawMessage      `json:"result"`
+		Error  *RPCError            `json:"error"`
+		Event  *string              `json:"event"`
+		Seq    *int                 `json:"seq"`
+		Data   json.RawMessage      `json:"data"`
+		Invoke *SystemActionRequest `json:"invoke"`
+	}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return InboundServerFrame{}, err
+	}
+	if envelope.Invoke != nil {
+		f := NewInvokeFrame(*envelope.Invoke)
+		return InboundServerFrame{Frame: &f}, nil
+	}
+	if envelope.Event != nil {
+		name := *envelope.Event
+		if !IsKnownEventName(name) {
+			return InboundServerFrame{UnknownEventName: name, UnknownEventSeq: envelope.Seq}, nil
+		}
+		evData := envelope.Data
+		if len(bytes.TrimSpace(evData)) == 0 {
+			evData = json.RawMessage("{}")
+		}
+		f := NewEventFrame(EngineEvent{Event: name, Data: evData}, envelope.Seq)
+		return InboundServerFrame{Frame: &f}, nil
+	}
+	if envelope.ID != nil {
+		if envelope.Error != nil {
+			r := EngineReply{Kind: ReplyKindFailure, Error: envelope.Error}
+			f := NewReplyFrame(*envelope.ID, r)
+			return InboundServerFrame{Frame: &f}, nil
+		}
+		if len(bytes.TrimSpace(envelope.Result)) > 0 {
+			r, err := decodeReplyResult(envelope.Result)
+			if err != nil {
+				return InboundServerFrame{}, err
+			}
+			f := NewReplyFrame(*envelope.ID, r)
+			return InboundServerFrame{Frame: &f}, nil
+		}
+		f := NewReplyFrame(*envelope.ID, OKReply())
+		return InboundServerFrame{Frame: &f}, nil
+	}
+	return InboundServerFrame{}, fmt.Errorf("无法识别的 ServerFrame")
+}

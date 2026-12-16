@@ -1,5 +1,4 @@
 import LuluBotCore
-import LuluBotIM
 import LuluBotDesign
 import SwiftUI
 

@@ -270,12 +270,12 @@ struct ComposerDraftsTests {
         }
         #expect(plain == nil)
 
-        // 去掉 sendNow 模拟旧版客户端 JSON：解码为 nil，按普通发送处理
-        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
-        var payload = try #require(object["dispatchUserMessage"] as? [String: Any])
+        // 去掉 sendNow 模拟不带该可选字段的客户端 JSON：解码为 nil，按普通发送处理
+        var object = try #require(try JSONSerialization.jsonObject(with: EngineProtocol.encode(request)) as? [String: Any])
+        var payload = try #require(object["params"] as? [String: Any])
         payload.removeValue(forKey: "sendNow")
-        object["dispatchUserMessage"] = payload
-        let decoded = try JSONDecoder().decode(EngineRequest.self, from: JSONSerialization.data(withJSONObject: object))
+        object["params"] = payload
+        let decoded = try EngineProtocol.decode(EngineRequest.self, from: JSONSerialization.data(withJSONObject: object))
         guard case .dispatchUserMessage(_, _, _, _, _, let oldSendNow) = decoded else {
             Issue.record("解码后应是 dispatchUserMessage")
             return

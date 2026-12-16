@@ -1,4 +1,4 @@
-# lulubot-server 的 systemd 服务；--listen 不鉴权，只绑私网地址
+# lulubot server 的 systemd 服务；--listen 不鉴权，只绑私网地址
 [Unit]
 Description=LuluBot server
 After=network-online.target tailscaled.service
@@ -10,7 +10,9 @@ User=root
 WorkingDirectory=/root
 # 可执行文件目录
 Environment=PATH=/opt/lulubot/bin:/root/.local/bin:/root/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
-ExecStart=/opt/lulubot/bin/lulubot-server --listen 100.64.0.1:7788
+ExecStart=/opt/lulubot/bin/lulubot server --listen 100.64.0.1:7788
+# 如改用内置独立 Tailscale（tsnet）节点提供 HTTPS 远程访问，可将上面一行替换为：
+# ExecStart=/opt/lulubot/bin/lulubot server --tailnet --tailnet-hostname lulubot-linux
 Restart=on-failure
 RestartSec=3
 # 只停 server，herdr-core 继续运行

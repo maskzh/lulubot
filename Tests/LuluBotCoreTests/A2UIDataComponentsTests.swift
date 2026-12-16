@@ -34,31 +34,8 @@ struct A2UIDataComponentsTests {
         ]
     }
 
-    @Test("校验器接受用 @catalogId 标注的表格与图表")
-    func validatorAcceptsTableAndChart() async throws {
-        try await A2UISurfaceValidator.validate(
-            surfaceId: "data",
-            components: card([table, chart]),
-            data: ["rows": .array([.object(["name": .string("api"), "p99": .int(120)])])]
-        )
-    }
-
-    @Test("校验器按扩展组件的 schema 拒绝不支持的图表类型与缺列的表格")
-    func validatorRejectsInvalidData() async throws {
-        var badChart = chart
-        badChart["type"] = .string("radar")
-        var badTable = table
-        badTable["columns"] = nil
-        for (id, component) in [("bad-chart", badChart), ("bad-table", badTable)] {
-            let error = await #expect(throws: A2UISurfaceValidator.ValidationFailure.self) {
-                try await A2UISurfaceValidator.validate(surfaceId: id, components: card([component]), data: nil)
-            }
-            #expect(error?.message.contains("CATALOG_NOT_FOUND") == false)
-        }
-    }
-
     @Test("扩展组件漏标 @catalogId 时自动补上，已标注的与基础组件不动")
-    func tagsExtensionComponents() async throws {
+    func tagsExtensionComponents() {
         var untagged = chart
         untagged["@catalogId"] = nil
         let components = card([untagged, table])
@@ -66,7 +43,6 @@ struct A2UIDataComponentsTests {
         #expect(tagged[1]["@catalogId"] == tag)
         #expect(tagged[2] == table)
         #expect(tagged[0]["@catalogId"] == nil)
-        try await A2UISurfaceValidator.validate(surfaceId: "untagged", components: tagged, data: nil)
     }
 
     @Test("表格按列顺序取单元格文本，整数值的小数不带 .0，缺的单元格为空")
@@ -118,26 +94,5 @@ struct A2UIDataComponentsTests {
         #expect(A2UITable(node: tableNode)?.rows == [["api", "120"]])
         #expect(A2UIChart(node: chartNode)?.points.count == 2)
         #expect(A2UIChart(node: chartNode)?.title == "每日发布")
-    }
-
-    @Test("提示词里的表格 / 图表示例能通过 render 的补标注与校验")
-    func instructionExampleIsValid() async throws {
-        let template = BotInstructions.defaultTemplate
-        let section = try #require(template.range(of: "表格与图表（Lulu Bot 扩展组件"))
-        let start = try #require(template.range(of: "示例：`", range: section.upperBound..<template.endIndex))
-        let end = try #require(template.range(of: "`。", range: start.upperBound..<template.endIndex))
-        let example = try #require(
-            try JSONSerialization.jsonObject(with: Data(template[start.upperBound..<end.lowerBound].utf8)) as? [String: Any]
-        )
-        let rawComponents = try #require(example["components"] as? [[String: Any]])
-        let components: [[String: A2UIValue]] = rawComponents.compactMap {
-            guard case .object(let object)? = A2UIValue(foundationObject: $0) else { return nil }
-            return object
-        }
-        try await A2UISurfaceValidator.validate(
-            surfaceId: "example",
-            components: BotSurface.taggingExtensionComponents(BotSurface.normalizingBindings(components)),
-            data: nil
-        )
     }
 }

@@ -1,0 +1,649 @@
+import Foundation
+import Testing
+import LuluBotCore
+@testable import LuluBotKit
+
+@MainActor
+@Suite("Swift EngineClient ↔ Go lulubot server 跨语言端到端联调")
+struct GoServerInteropTests {
+    /// 构建 Go 服务端二进制的超时上限（秒）
+    private static let buildTimeoutSeconds: TimeInterval = 60
+    /// 等待 Go 服务端输出监听地址的超时上限
+    private static let serverStartupTimeout: Duration = .seconds(10)
+    /// 等待异步事件与进程退出的轮询间隔
+    private static let pollInterval: Duration = .milliseconds(25)
+    /// 跨语言时间比对允许的误差（整秒持久化字段容差）
+    private static let dateToleranceSeconds: TimeInterval = 0.01
+
+    /// 定位仓库根目录下的 `server/` 目录
+    private static func serverSourceDirectory() -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // LuluBotClientTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // repo root
+            .appendingPathComponent("server", isDirectory: true)
+    }
+
+    /// 查找本机 `mise` 或 `go` 可执行文件（优先 `mise` 以锁定 `server/mise.toml` 的 Go 版本）
+    private nonisolated static func locateGoBuildCommand() -> (executable: String, prefixArgs: [String])? {
+        let fm = FileManager.default
+        let miseCandidates = [
+            "/opt/homebrew/bin/mise",
+            "/usr/local/bin/mise",
+            NSHomeDirectory() + "/.local/bin/mise"
+        ]
+        for path in miseCandidates where fm.isExecutableFile(atPath: path) {
+            return (path, ["exec", "--", "go"])
+        }
+        let goCandidates = [
+            NSHomeDirectory() + "/.local/share/mise/shims/go",
+            "/opt/homebrew/bin/go",
+            "/usr/local/bin/go",
+            "/usr/bin/go"
+        ]
+        for path in goCandidates where fm.isExecutableFile(atPath: path) {
+            return (path, [])
+        }
+        return nil
+    }
+
+    /// 在后台线程编译临时 Go `lulubot` 二进制文件，避免阻塞 `@MainActor` 影响并行 UI/WebView 测试
+    private nonisolated static func buildGoBinary(outputURL: URL, serverDir: URL) async throws -> Bool {
+        try await Task.detached(priority: .userInitiated) {
+            guard let tool = locateGoBuildCommand() else { return false }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: tool.executable)
+            process.arguments = tool.prefixArgs + ["build", "-o", outputURL.path, "./cmd/lulubot"]
+            process.currentDirectoryURL = serverDir
+            let stderrPipe = Pipe()
+            process.standardOutput = Pipe()
+            process.standardError = stderrPipe
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let errText = String(decoding: stderrPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                Issue.record("编译 Go lulubot server 失败（exit=\(process.terminationStatus)）：\(errText)")
+                return false
+            }
+            return true
+        }.value
+    }
+
+    /// 轮询等待条件满足
+    private func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async throws -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: Self.pollInterval)
+        }
+        return condition()
+    }
+
+    /// 构造绕过本机 HTTP 代理的临时 URLSession（避免本机 Clash 代理拦截 127.0.0.1 请求）
+    private static func makeDirectHTTPSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        return URLSession(configuration: config)
+    }
+
+    /// 线程安全的输出收集器，用于实时解析 Go 服务端启动后的 WebSocket 端口
+    private final class OutputCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var text = ""
+
+        func append(_ data: Data) {
+            guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
+            lock.withLock { text.append(chunk) }
+        }
+
+        func snapshot() -> String {
+            lock.withLock { text }
+        }
+
+        /// 解析 stdout 中的 `ws://127.0.0.1:<port>/v1` 端口号
+        func parsedWebSocketPort() -> Int? {
+            let current = snapshot()
+            guard let range = current.range(of: "ws://127.0.0.1:") else { return nil }
+            let rest = current[range.upperBound...]
+            let digits = rest.prefix { $0.isNumber }
+            return Int(digits)
+        }
+    }
+
+    @Test("真实 Go lulubot server 与 Swift EngineClient 全链路互通（Unix Socket + WebSocket + Artifact HTTP）")
+    func endToEndSwiftClientWithGoServer() async throws {
+        let serverDir = Self.serverSourceDirectory()
+        guard FileManager.default.fileExists(atPath: serverDir.appendingPathComponent("go.mod").path) else {
+            return
+        }
+
+        // unix socket 路径受 sockaddr_un 104 字节上限约束，放在 /tmp 短路径下
+        let homeURL = URL(fileURLWithPath: "/tmp/lb-go-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: homeURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: homeURL) }
+
+        let binaryURL = homeURL.appendingPathComponent("lulubot")
+        guard try await Self.buildGoBinary(outputURL: binaryURL, serverDir: serverDir) else {
+            return
+        }
+
+        // 1. 直接写入全套 Go Server 兼容的持久化状态夹具（state/*.json + history.jsonl + artifacts/）
+        let store = BotStore(rootURL: homeURL)
+        let stateDir = store.stateDirURL
+        let runDir = store.runDirURL
+        let alphaWorkspace = homeURL.appendingPathComponent("bots/bot-alpha", isDirectory: true)
+        let betaWorkspace = homeURL.appendingPathComponent("bots/bot-beta", isDirectory: true)
+        for dir in [stateDir, runDir, store.logsDirURL, alphaWorkspace, betaWorkspace] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let fixtureEncoder = JSONEncoder()
+        fixtureEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        fixtureEncoder.dateEncodingStrategy = .iso8601
+        func writeFixture<T: Encodable>(_ value: T, to fileName: String) throws {
+            let data = try fixtureEncoder.encode(value)
+            try data.write(to: stateDir.appendingPathComponent(fileName), options: .atomic)
+        }
+
+        let createdAt = Date(timeIntervalSince1970: 1_797_320_000)
+        let botAlpha = Bot(
+            id: "bot-alpha",
+            name: "Alpha",
+            agentId: "codex",
+            workspacePath: alphaWorkspace.path,
+            createdAt: createdAt,
+            summary: "主助理",
+            avatar: "🦊",
+            isLead: true,
+            hasConversation: true
+        )
+        let botBeta = Bot(
+            id: "bot-beta",
+            name: "Beta",
+            agentId: "claude-code",
+            workspacePath: betaWorkspace.path,
+            createdAt: createdAt.addingTimeInterval(10),
+            summary: "研发助手",
+            isLead: false
+        )
+        // 按预期侧栏顺序写入 bots.json（botBeta 在前、botAlpha 在后）与 rail-order.json
+        try writeFixture([botBeta, botAlpha], to: "bots.json")
+
+        let group = BotGroup(
+            id: "grp-1",
+            name: "联调群",
+            memberIds: [botAlpha.id, botBeta.id],
+            createdAt: createdAt.addingTimeInterval(20)
+        )
+        try writeFixture([group], to: "groups.json")
+        try writeFixture([botBeta.id, group.id, botAlpha.id], to: "rail-order.json")
+
+        // 写入 1 条当前任务（已回复完成，供 markUnread 回退游标验证）
+        let replyTime = Date(timeIntervalSince1970: 1_797_321_000)
+        let currentTask = DispatchTask(
+            id: "task-interop-01",
+            botId: botAlpha.id,
+            botName: botAlpha.name,
+            prompt: "检查协议互通",
+            displayPrompt: "检查协议互通",
+            groupId: nil,
+            createdAt: createdAt.addingTimeInterval(30),
+            completedAt: replyTime,
+            status: .completed,
+            reply: TaskReply(text: "Protocol v9 互通正常", createdAt: replyTime)
+        )
+        try writeFixture([currentTask], to: "tasks.json")
+
+        // 在 Alpha 工作区写入 3 条历史归档任务（history.jsonl），验证 taskHistory 分页
+        let historyEncoder = JSONEncoder()
+        historyEncoder.dateEncodingStrategy = .iso8601
+        var historyLines = Data()
+        for idx in 1...3 {
+            let archivedTask = DispatchTask(
+                id: "hist-0\(idx)",
+                botId: botAlpha.id,
+                botName: botAlpha.name,
+                prompt: "历史问题 \(idx)",
+                displayPrompt: "历史问题 \(idx)",
+                groupId: nil,
+                createdAt: Date(timeIntervalSince1970: 1_797_310_000 + Double(idx * 60)),
+                completedAt: Date(timeIntervalSince1970: 1_797_310_010 + Double(idx * 60)),
+                status: .completed,
+                reply: TaskReply(text: "历史回复 \(idx)", createdAt: Date(timeIntervalSince1970: 1_797_310_010 + Double(idx * 60)))
+            )
+            historyLines.append(try historyEncoder.encode(archivedTask))
+            historyLines.append(0x0A)
+        }
+        try historyLines.write(to: alphaWorkspace.appendingPathComponent("history.jsonl"))
+
+        // 写入 1 张交互卡片
+        let surface = BotSurface(
+            id: "surf-1",
+            botId: botAlpha.id,
+            taskId: currentTask.id,
+            mode: .interactive,
+            status: .active,
+            title: "联调确认卡",
+            components: [["id": .string("root"), "component": .string("Text")]],
+            data: ["ok": .bool(true)],
+            createdAt: createdAt,
+            updatedAt: createdAt
+        )
+        try writeFixture([surface], to: "surfaces.json")
+
+        // 写入 1 个定时任务
+        let schedule = BotSchedule(
+            id: "sched-1",
+            botId: botAlpha.id,
+            name: "晨报",
+            kind: .cron(expression: "0 9 * * *"),
+            prompt: "汇总今日待办",
+            sessionMode: .isolated,
+            enabled: true,
+            createdAt: createdAt
+        )
+        try writeFixture([schedule], to: "schedules.json")
+
+        // 写入特性设置与已读游标
+        var settings = FeatureSettings()
+        settings.language = .english
+        settings.chatFontSize = .large
+        settings.enableRemoteAccess = false
+        try writeFixture(settings, to: "features.json")
+
+        let initialCursorDate = replyTime.addingTimeInterval(5)
+        try writeFixture([botAlpha.id: initialCursorDate.timeIntervalSince1970], to: "read-cursors.json")
+
+        // 写入 1 个网页 Artifact（meta.json + v1/index.html）
+        let artifactDir = homeURL.appendingPathComponent("artifacts/demo-page", isDirectory: true)
+        let artifactV1Dir = artifactDir.appendingPathComponent("v1", isDirectory: true)
+        try FileManager.default.createDirectory(at: artifactV1Dir, withIntermediateDirectories: true)
+        let artifactHTML = "<!doctype html><html><body><h1>Hello Go Artifact</h1></body></html>"
+        try artifactHTML.write(to: artifactV1Dir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let publishedArtifact = ArtifactMeta(
+            id: "demo-page",
+            title: "Demo Artifact",
+            botId: botAlpha.id,
+            botName: botAlpha.name,
+            currentVersion: 1,
+            versions: [
+                ArtifactVersion(version: 1, createdAt: createdAt, fileCount: 1, totalBytes: artifactHTML.utf8.count)
+            ],
+            createdAt: createdAt,
+            updatedAt: createdAt
+        )
+        try fixtureEncoder.encode(publishedArtifact).write(to: artifactDir.appendingPathComponent("meta.json"), options: .atomic)
+        #expect(publishedArtifact.id == "demo-page")
+
+        // 2. 启动真实 Go `lulubot server --listen 127.0.0.1:0 --secrets-store memory`（内存密钥隔离，绝不触碰真实钥匙串）
+        let serverProcess = Process()
+        serverProcess.executableURL = binaryURL
+        serverProcess.arguments = ["server", "--listen", "127.0.0.1:0", "--secrets-store", "memory"]
+        var env = ProcessInfo.processInfo.environment
+        env["LULUBOT_HOME"] = homeURL.path
+        env.removeValue(forKey: SecretName.deepseekAPIKey)
+        serverProcess.environment = env
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        let stdoutCollector = OutputCollector()
+        let stderrCollector = OutputCollector()
+        stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
+            stdoutCollector.append(handle.availableData)
+        }
+        stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+            stderrCollector.append(handle.availableData)
+        }
+        serverProcess.standardOutput = stdoutPipe
+        serverProcess.standardError = stderrPipe
+
+        try serverProcess.run()
+        defer {
+            stdoutPipe.fileHandleForReading.readabilityHandler = nil
+            stderrPipe.fileHandleForReading.readabilityHandler = nil
+            if serverProcess.isRunning {
+                serverProcess.terminate()
+                serverProcess.waitUntilExit()
+            }
+        }
+
+        let socketURL = EngineProtocol.socketURL(store: store)
+        let started = try await waitUntil(timeout: Self.serverStartupTimeout) {
+            stdoutCollector.parsedWebSocketPort() != nil && FileManager.default.fileExists(atPath: socketURL.path)
+        }
+        #expect(
+            started,
+            "Go server 启动超时，stdout=\(stdoutCollector.snapshot()) stderr=\(stderrCollector.snapshot())"
+        )
+        let wsPort = try #require(stdoutCollector.parsedWebSocketPort())
+
+        // 3. 通过 Unix Socket 连接并校验 snapshot 全字段
+        let unixClient = EngineClient(socketURL: socketURL, serverURL: nil, kind: .app)
+        defer { unixClient.stop() }
+
+        var unixSnapshot: EngineSnapshot?
+        var unixRailEvents: [[String]] = []
+        var unixCursorEvents: [[String: Date]] = []
+        unixClient.onSnapshot = { unixSnapshot = $0 }
+        unixClient.onEvent = { event in
+            switch event {
+            case .railOrder(let order): unixRailEvents.append(order)
+            case .readCursors(let cursors): unixCursorEvents.append(cursors)
+            default: break
+            }
+        }
+        unixClient.start()
+        #expect(await unixClient.waitUntilReady(timeout: .seconds(5)))
+
+        let snap = try #require(unixSnapshot)
+        // arrangeConversations 会同步按新顺序重排 bots.json，因此 botBeta 在前、botAlpha 在后
+        #expect(snap.bots.map(\.id) == [botBeta.id, botAlpha.id])
+        let alphaInSnap = try #require(snap.bots.first { $0.id == botAlpha.id })
+        #expect(alphaInSnap.isLead == true)
+        #expect(alphaInSnap.avatar == "🦊")
+        #expect(snap.groups.map(\.id) == [group.id])
+        #expect(snap.groups.first?.memberIds == [botAlpha.id, botBeta.id])
+        #expect(snap.railOrder == [botBeta.id, group.id, botAlpha.id])
+        #expect(snap.tasks.contains { $0.id == currentTask.id && $0.reply?.text == "Protocol v9 互通正常" })
+        #expect(snap.surfaces.map(\.id) == [surface.id])
+        #expect(snap.schedules.map(\.id) == [schedule.id])
+        #expect(snap.featureSettings.language == .english)
+        #expect(snap.featureSettings.chatFontSize == .large)
+        #expect(snap.homeDirectory?.isEmpty == false)
+        let snapReadCursor = try #require(snap.readCursors?[botAlpha.id])
+        #expect(abs(snapReadCursor.timeIntervalSince(initialCursorDate)) < Self.dateToleranceSeconds)
+
+        // 4. 通过 WebSocket `/v1` 连接并验证同样拿到完整快照与事件广播
+        let wsEndpoint = EngineEndpoint.webSocket(host: "127.0.0.1", port: wsPort)
+        let wsClient = EngineClient(endpoint: wsEndpoint, serverURL: nil, kind: .mobile)
+        defer { wsClient.stop() }
+
+        var wsSnapshot: EngineSnapshot?
+        var wsRailEvents: [[String]] = []
+        var wsCursorEvents: [[String: Date]] = []
+        wsClient.onSnapshot = { wsSnapshot = $0 }
+        wsClient.onEvent = { event in
+            switch event {
+            case .railOrder(let order): wsRailEvents.append(order)
+            case .readCursors(let cursors): wsCursorEvents.append(cursors)
+            default: break
+            }
+        }
+        wsClient.start()
+        #expect(await wsClient.waitUntilReady(timeout: .seconds(5)))
+        #expect(wsSnapshot?.bots.map(\.id) == [botBeta.id, botAlpha.id])
+        let cursorBeforeMutations = try #require(wsClient.eventCursor)
+
+        // 5. arrangeRail / markUnread / markRead 写回并实时广播到双端客户端
+        let reordered = [botAlpha.id, botBeta.id, group.id]
+        try await unixClient.request(.arrangeRail(reordered))
+        #expect(try await waitUntil { wsRailEvents.last == reordered && unixRailEvents.last == reordered })
+
+        try await unixClient.request(.markUnread(conversationId: botAlpha.id))
+        #expect(try await waitUntil {
+            guard let t = wsCursorEvents.last?[botAlpha.id] else { return false }
+            return t < replyTime
+        })
+        let unreadDate = try #require(wsCursorEvents.last?[botAlpha.id])
+        #expect(abs(replyTime.timeIntervalSince(unreadDate) - 0.001) < 0.005)
+
+        let markedReadAt = replyTime.addingTimeInterval(30.456)
+        try await unixClient.request(.markRead(conversationId: botAlpha.id, at: markedReadAt))
+        #expect(try await waitUntil {
+            guard let t = wsCursorEvents.last?[botAlpha.id] else { return false }
+            return abs(t.timeIntervalSince(markedReadAt)) < 0.005
+        })
+
+        // 6. resume(cursor) 断开重连按游标补发期间错过的事件（不重拉快照）
+        let resumedClient = EngineClient(endpoint: wsEndpoint, serverURL: nil, kind: .mobile)
+        defer { resumedClient.stop() }
+        var resumedSnapshotCount = 0
+        var resumedRailEvents: [[String]] = []
+        var resumedRexEvents: [Bool] = []
+        resumedClient.onSnapshot = { _ in resumedSnapshotCount += 1 }
+        resumedClient.onEvent = { event in
+            switch event {
+            case .railOrder(let order): resumedRailEvents.append(order)
+            case .rexInstalled(let installed): resumedRexEvents.append(installed)
+            default: break
+            }
+        }
+        resumedClient.resume(from: cursorBeforeMutations)
+        resumedClient.start()
+        #expect(await resumedClient.waitUntilReady(timeout: .seconds(5)))
+        #expect(resumedSnapshotCount == 0)
+        #expect(resumedRailEvents.last == reordered)
+        #expect(!resumedRexEvents.isEmpty)
+        #expect((resumedClient.eventCursor?.seq ?? 0) > cursorBeforeMutations.seq)
+
+        // 7. taskHistory 分页拉取 history.jsonl
+        let firstPageReply = try await wsClient.request(.taskHistory(conversationId: botAlpha.id, beforeTaskId: currentTask.id, limit: 2))
+        guard case .taskHistory(let firstPage) = firstPageReply else {
+            Issue.record("应返回 taskHistory 分页")
+            return
+        }
+        #expect(firstPage.tasks.map(\.id) == ["hist-02", "hist-03"])
+        #expect(firstPage.hasMore == true)
+
+        let secondPageReply = try await wsClient.request(.taskHistory(conversationId: botAlpha.id, beforeTaskId: "hist-02", limit: 2))
+        guard case .taskHistory(let secondPage) = secondPageReply else {
+            Issue.record("应返回 taskHistory 第二页")
+            return
+        }
+        #expect(secondPage.tasks.map(\.id) == ["hist-01"])
+        #expect(secondPage.hasMore == false)
+
+        // 8. uploadFile + readFile 二进制分块上传与读回 100% 字节一致
+        let uploadSource = homeURL.appendingPathComponent("payload.bin")
+        let binaryPayload = Data((0..<(EngineClient.fileChunkSize + 137)).map { UInt8(truncatingIfNeeded: ($0 * 31) ^ 0x5A) })
+        try binaryPayload.write(to: uploadSource)
+        let uploadedPath = try await wsClient.upload(fileURL: uploadSource)
+        #expect(uploadedPath.hasSuffix("payload.bin"))
+        let downloadedPayload = try await wsClient.readFile(path: uploadedPath, chunkSize: 1 << 20)
+        #expect(downloadedPayload == binaryPayload)
+
+        // 9. Artifact HTTP 沙箱托管校验：/a/<id>/ 返回 200 + 严格 CSP，非 /a/ 返回 426
+        let httpSession = Self.makeDirectHTTPSession()
+        let artifactURL = URL(string: "http://127.0.0.1:\(wsPort)/a/demo-page/")!
+        let (artifactBody, artifactResp) = try await httpSession.data(from: artifactURL)
+        let artifactHTTP = try #require(artifactResp as? HTTPURLResponse)
+        #expect(artifactHTTP.statusCode == 200)
+        let csp = artifactHTTP.value(forHTTPHeaderField: "Content-Security-Policy") ?? ""
+        #expect(csp.contains("sandbox"))
+        #expect(csp.contains("connect-src 'none'"))
+        #expect(artifactHTTP.value(forHTTPHeaderField: "X-Content-Type-Options") == "nosniff")
+        #expect(String(decoding: artifactBody, as: UTF8.self).contains("Hello Go Artifact"))
+
+        let nonArtifactURL = URL(string: "http://127.0.0.1:\(wsPort)/not-a-valid-http-route")!
+        let (_, nonArtifactResp) = try await httpSession.data(from: nonArtifactURL)
+        let nonArtifactHTTP = try #require(nonArtifactResp as? HTTPURLResponse)
+        #expect(nonArtifactHTTP.statusCode == 426)
+
+        // 10. secretStatus / setSecret 全链路（内存隔离存储，不触碰真实钥匙串）
+        let initialSecretReply = try await wsClient.request(.secretStatus(name: SecretName.deepseekAPIKey))
+        guard case .secretStatus(let initialSecret) = initialSecretReply else {
+            Issue.record("secretStatus 应返回 .secretStatus")
+            return
+        }
+        #expect(initialSecret.isConfigured == false)
+        #expect(initialSecret.source == nil)
+
+        let savedSecretReply = try await wsClient.request(.setSecret(name: SecretName.deepseekAPIKey, value: "sk-interop-test-only"))
+        guard case .secretStatus(let savedSecret) = savedSecretReply else {
+            Issue.record("setSecret 应返回 .secretStatus")
+            return
+        }
+        #expect(savedSecret.isConfigured == true)
+        #expect(savedSecret.source == .keychain)
+
+        let queriedSecretReply = try await wsClient.request(.secretStatus(name: SecretName.deepseekAPIKey))
+        guard case .secretStatus(let queriedSecret) = queriedSecretReply else {
+            Issue.record("写入后 secretStatus 应返回 .secretStatus")
+            return
+        }
+        #expect(queriedSecret.isConfigured == true)
+        #expect(queriedSecret.source == .keychain)
+
+        let clearedSecretReply = try await wsClient.request(.setSecret(name: SecretName.deepseekAPIKey, value: nil))
+        guard case .secretStatus(let clearedSecret) = clearedSecretReply else {
+            Issue.record("清除密钥后 setSecret 应返回 .secretStatus")
+            return
+        }
+        #expect(clearedSecret.isConfigured == false)
+        #expect(clearedSecret.source == nil)
+
+        // 11. tailnetStatus 在未启用独立节点时返回 disabled
+        let tailnetReply = try await wsClient.request(.tailnetStatus)
+        guard case .tailnetStatus(let tailnetState) = tailnetReply else {
+            Issue.record("tailnetStatus 应返回 .tailnetStatus")
+            return
+        }
+        #expect(tailnetState == .disabled)
+
+        // 12. 原始帧校验：hello 返回的 build 与 Swift EngineProtocol.buildId 完全一致，且未知方法返回 unknown_method
+        let rawConn = try await FrameConnection.connect(to: wsEndpoint)
+        defer { rawConn.close() }
+        var rawFrames: [Data] = []
+        rawConn.start(
+            onFrame: { rawFrames.append($0) },
+            onClose: {}
+        )
+        let expectedBuildId = EngineProtocol.buildId(of: binaryURL)
+        rawConn.send(ClientFrame(id: 0, request: .hello(protocolVersion: EngineProtocol.version, build: expectedBuildId, client: .tool)))
+        #expect(try await waitUntil { rawFrames.count >= 1 })
+        let helloObj = try #require(try JSONSerialization.jsonObject(with: rawFrames[0]) as? [String: Any])
+        let helloResult = try #require(helloObj["result"] as? [String: Any])
+        #expect(helloResult["build"] as? String == expectedBuildId)
+
+        let unknownRequest = Data(#"{"id":99,"method":"nonexistent_method"}"#.utf8)
+        rawConn.send(encoded: unknownRequest)
+        #expect(try await waitUntil { rawFrames.count >= 2 })
+        let unknownObj = try #require(try JSONSerialization.jsonObject(with: rawFrames[1]) as? [String: Any])
+        #expect(unknownObj["id"] as? Int == 99)
+        let unknownErr = try #require(unknownObj["error"] as? [String: Any])
+        #expect(unknownErr["code"] as? String == RPCError.unknownMethodCode)
+        rawConn.close()
+
+        // 13. shutdownServer 真正发出 .shutdown 并优雅退出 Go Server 进程（回归验证 isStopped 不再吞掉 .shutdown）
+        await unixClient.shutdownServer()
+        wsClient.stop()
+        resumedClient.stop()
+
+        let exited = try await waitUntil(timeout: .seconds(5)) { !serverProcess.isRunning }
+        #expect(exited, "shutdownServer 后 Go server 进程应优雅退出")
+        #expect(serverProcess.terminationStatus == 0)
+    }
+
+    @Test("升级兼容：旧 Protocol v8 server 忽略 v9 hello 时，超时补发 v8 stopServer 帧避免死锁")
+    func legacyV8HandshakeTimeoutSendsV8StopFrame() async throws {
+        let dir = URL(fileURLWithPath: "/tmp/lb-v8-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let socketPath = dir.appendingPathComponent("server.sock").path
+        let fakeBin = dir.appendingPathComponent("fake-lulubot")
+        try "#!/bin/sh\nexit 0\n".write(to: fakeBin, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin.path)
+
+        // 起一个最小 POSIX Unix Socket 监听，模拟旧 v8 server：吞掉 v9 hello 不回复，等待客户端发来 v8 stopServer
+        let listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(listenFD >= 0)
+        defer { close(listenFD) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            socketPath.utf8CString.withUnsafeBytes { src in
+                buf.copyMemory(from: UnsafeRawBufferPointer(start: src.baseAddress, count: min(buf.count, src.count)))
+            }
+        }
+        let bindOK = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                bind(listenFD, sa, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+            }
+        }
+        #expect(bindOK)
+        #expect(listen(listenFD, 4) == 0)
+
+        let received = OutputCollector()
+        let acceptTask = Task.detached {
+            let clientFD = accept(listenFD, nil, nil)
+            guard clientFD >= 0 else { return }
+            defer { close(clientFD) }
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = read(clientFD, &buf, buf.count)
+                if n <= 0 { break }
+                received.append(Data(buf[0..<n]))
+                if received.snapshot().contains(#""stopServer""#) {
+                    break
+                }
+            }
+        }
+
+        let client = EngineClient(
+            endpoint: .unix(path: socketPath),
+            serverURL: fakeBin,
+            kind: .app
+        )
+        client.localHandshakeTimeout = .milliseconds(150)
+        client.start()
+        defer { client.stop() }
+
+        let gotLegacyStop = try await waitUntil(timeout: .seconds(3)) {
+            received.snapshot().contains(#"{"id":0,"request":{"stopServer":{}}}"#)
+        }
+        acceptTask.cancel()
+        #expect(gotLegacyStop, "旧版 v8 server 不回复 v9 hello 时应超时补发 v8 stopServer 控制帧，实际收到：\(received.snapshot())")
+    }
+
+    @Test("单二进制 lulubot 路径解析：优先 Contents/Helpers/lulubot，开发态兼容 LULUBOT_SERVER_BIN 与同级目录")
+    func bundledServerURLResolution() throws {
+        let root = URL(fileURLWithPath: "/tmp/lb-bin-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func makeExecutable(at url: URL) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "#!/bin/sh\nexit 0\n".write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+
+        // 1. 正式 .app 包内优先解析 Contents/Helpers/lulubot
+        let appURL = root.appendingPathComponent("LuluBot.app", isDirectory: true)
+        let appExe = appURL.appendingPathComponent("Contents/MacOS/LuluBot")
+        let bundledHelper = appURL.appendingPathComponent("Contents/Helpers/lulubot")
+        try makeExecutable(at: appExe)
+        try makeExecutable(at: bundledHelper)
+
+        let envOverride = root.appendingPathComponent("override/lulubot")
+        try makeExecutable(at: envOverride)
+
+        let fromApp = EngineProtocol.bundledServerURL(
+            bundleURL: appURL,
+            executableURL: appExe,
+            environment: [EngineProtocol.serverBinaryEnvName: envOverride.path]
+        )
+        #expect(fromApp?.standardizedFileURL == bundledHelper.standardizedFileURL)
+
+        // 2. 开发态（无 Contents/Helpers/lulubot）优先使用 LULUBOT_SERVER_BIN
+        let devDir = root.appendingPathComponent("dev-build", isDirectory: true)
+        let devAppExe = devDir.appendingPathComponent("LuluBot")
+        let devSibling = devDir.appendingPathComponent("lulubot")
+        try makeExecutable(at: devAppExe)
+        try makeExecutable(at: devSibling)
+
+        let fromEnv = EngineProtocol.bundledServerURL(
+            bundleURL: devDir,
+            executableURL: devAppExe,
+            environment: [EngineProtocol.serverBinaryEnvName: envOverride.path]
+        )
+        #expect(fromEnv?.standardizedFileURL == envOverride.standardizedFileURL)
+
+        // 3. 开发态未设环境变量时回退同级构建目录中的 lulubot
+        let fromSibling = EngineProtocol.bundledServerURL(
+            bundleURL: devDir,
+            executableURL: devAppExe,
+            environment: [:]
+        )
+        #expect(fromSibling?.standardizedFileURL == devSibling.standardizedFileURL)
+    }
+}
