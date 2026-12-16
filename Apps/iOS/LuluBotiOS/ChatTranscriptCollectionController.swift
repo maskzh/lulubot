@@ -90,10 +90,6 @@ final class ChatTranscriptCollectionController: UIViewController {
 
     private var dynamicTypeSize: DynamicTypeSize
     private var expandedRowIds: Set<String> = []
-    /// 本次刷新由用户点击展开 / 收起触发的行 ID（保持该行锚定在原地，禁止自动滚底与隐式动画抖动）
-    private var pendingToggledRowId: String?
-    /// 最近一次用户切换展开/收起的行（防止紧随其后的渲染高度微调把视口强拉到底部）
-    private var lastToggledItem: ListItem?
     private var rowSnapshots: [String: RowSnapshot] = [:]
     /// 当前列表项顺序：尾行的顶部留白取决于上一项
     private var items: [ListItem] = []
@@ -466,7 +462,6 @@ final class ChatTranscriptCollectionController: UIViewController {
                     mentionNames: snap.mentionNames,
                     chatFontSize: Self.chatFontSize,
                     isRowExpanded: snap.isRowExpanded,
-                    availableRowWidth: max(1, collectionView.bounds.width - 2 * DS.Spacing.xxl),
                     onToggleRowExpanded: { [weak self] id in self?.toggleRowExpanded(id) },
                     onRetryTask: { [weak self] task in self?.session.perform(.retryTask(task)) },
                     onQuoteMessage: { [weak self] taskId, source, followUpId, text in
@@ -834,17 +829,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         rowSnapshots = nextSnapshots
         items = nextItems
         if forceReconfigureAll { rowHeights.invalidateAll() } else { rowHeights.invalidate(itemsToReconfigure) }
-        // 用户主动展开 / 收起：锚定被点击行并关闭隐式动画，避免贴底跟滚与重排产生抖动
-        let toggledRowId = pendingToggledRowId
-        pendingToggledRowId = nil
-        let isUserToggle = toggledRowId != nil
-        let anchor: VisibleAnchor? = if let toggledRowId {
-            anchor(for: .row(toggledRowId)) ?? visibleAnchor()
-        } else if wasPinnedToBottom || isInitialLoad {
-            nil
-        } else {
-            visibleAnchor()
-        }
+        // 翻看历史时内容变化（加载更早、上方的行变高）保持视口内容不动
+        let anchor = wasPinnedToBottom || isInitialLoad ? nil : visibleAnchor()
 
         var snapshot = NSDiffableDataSourceSnapshot<Section, ListItem>()
         snapshot.appendSections([.main])
@@ -853,17 +839,10 @@ final class ChatTranscriptCollectionController: UIViewController {
         if !validReconfigure.isEmpty {
             snapshot.reconfigureItems(validReconfigure)
         }
-        let applyUpdate = {
-            self.dataSource.apply(snapshot, animatingDifferences: false)
-            // 就地重配的行不会触发布局重算，行高要显式刷新
-            if !validReconfigure.isEmpty { self.collectionView.collectionViewLayout.invalidateLayout() }
-            if let anchor { self.restore(anchor) }
-        }
-        if isUserToggle {
-            UIView.performWithoutAnimation(applyUpdate)
-        } else {
-            applyUpdate()
-        }
+        dataSource.apply(snapshot, animatingDifferences: false)
+        // 就地重配的行不会触发布局重算，行高要显式刷新
+        if !validReconfigure.isEmpty { collectionView.collectionViewLayout.invalidateLayout() }
+        if let anchor { restore(anchor) }
 
         let newContextResetRowId = rows.last {
             if case .reset = $0.kind { return true }
@@ -895,12 +874,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         guard scrollDriver.hasAppeared else { return }
 
         if userMessageAdded || pendingIncreased {
-            lastToggledItem = nil
             scrollDriver.scrollToBottom(interruptMomentum: false)
         } else if replyArrived, let replyId = newArrivedReplyId {
             let replyRowIds = rows.filter { $0.scrollReplyId == replyId }.map(\.id)
             scrollDriver.handleArrivedReply(replyId, rowIds: replyRowIds)
-        } else if wasPinnedToBottom && !isUserToggle && (contextResetAdded || tailItemsChanged || forceReconfigureAll) {
+        } else if wasPinnedToBottom && (contextResetAdded || tailItemsChanged || forceReconfigureAll) {
             scrollDriver.followBottomAfterContentGrowth(animated: !forceReconfigureAll)
         }
     }
@@ -934,21 +912,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         let changed = reports.filter { rowHeights.update($0.key, height: $0.value) }
         guard !changed.isEmpty, isViewLoaded else { return }
         let wasPinned = scrollDriver.isPinnedToBottom
-        let toggledItem = lastToggledItem
-        let involvesToggledRow = toggledItem.map { changed.keys.contains($0) } ?? false
-        let anchor: VisibleAnchor? = if involvesToggledRow, let toggledItem {
-            anchor(for: toggledItem) ?? visibleAnchor()
-        } else if wasPinned {
-            nil
-        } else {
-            visibleAnchor()
-        }
-        UIView.performWithoutAnimation {
-            collectionView.collectionViewLayout.invalidateLayout()
-            collectionView.layoutIfNeeded()
-            if let anchor { restore(anchor) }
-        }
-        if wasPinned, !involvesToggledRow, scrollDriver.hasAppeared { scrollDriver.followBottomAfterContentGrowth(animated: false) }
+        let anchor = wasPinned ? nil : visibleAnchor()
+        collectionView.collectionViewLayout.invalidateLayout()
+        collectionView.layoutIfNeeded()
+        if let anchor { restore(anchor) }
+        if wasPinned, scrollDriver.hasAppeared { scrollDriver.followBottomAfterContentGrowth(animated: false) }
     }
 
     // MARK: - 翻看历史时内容变化不跳动
@@ -969,27 +937,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         return VisibleAnchor(item: first.0, offsetFromItemTop: top - first.1.minY)
     }
 
-    private func anchor(for item: ListItem) -> VisibleAnchor? {
-        guard let indexPath = dataSource.indexPath(for: item),
-              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
-        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
-        return VisibleAnchor(item: item, offsetFromItemTop: top - frame.minY)
-    }
-
     private func restore(_ anchor: VisibleAnchor) {
         collectionView.layoutIfNeeded()
         guard let indexPath = dataSource.indexPath(for: anchor.item),
               let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return }
-        let inset = collectionView.adjustedContentInset
-        let rawY = frame.minY + anchor.offsetFromItemTop - inset.top
-        let metrics = ScrollViewportMetrics(
-            documentHeight: collectionView.contentSize.height,
-            clipHeight: collectionView.bounds.height,
-            insetTop: inset.top,
-            insetBottom: inset.bottom,
-            isFlipped: true
-        )
-        let targetY = TranscriptScrollGeometry.clampOriginY(rawY, for: metrics) ?? rawY
+        let targetY = frame.minY + anchor.offsetFromItemTop - collectionView.adjustedContentInset.top
         guard abs(collectionView.contentOffset.y - targetY) > 0.5 else { return }
         collectionView.contentOffset.y = targetY
     }
@@ -1000,8 +952,6 @@ final class ChatTranscriptCollectionController: UIViewController {
         } else {
             expandedRowIds.insert(rowId)
         }
-        pendingToggledRowId = rowId
-        lastToggledItem = .row(rowId)
         applyDataAndScrollTriggers(isInitialLoad: false)
     }
 

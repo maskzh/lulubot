@@ -14,7 +14,6 @@ struct ChatRowCell: View {
     let mentionNames: [String]
     let chatFontSize: ChatFontSize
     let isRowExpanded: Bool
-    let availableRowWidth: CGFloat?
     let onToggleRowExpanded: (String) -> Void
     let onRetryTask: (DispatchTask) -> Void
     let onQuoteMessage: (String, QuotedMessage.Source, String?, String) -> Void
@@ -48,7 +47,6 @@ struct ChatRowCell: View {
                 reachableFilePaths: reachableFilePaths,
                 attributedTexts: attributedTexts,
                 isExpanded: isRowExpanded,
-                availableRowWidth: availableRowWidth,
                 onToggleExpanded: { onToggleRowExpanded(row.id) },
                 onJumpToQuote: onJumpToTarget,
                 onQuote: { text in
