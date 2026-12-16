@@ -209,6 +209,75 @@ struct DownloadProgressRing: View {
 
 // MARK: - 回复文件卡片单行横向列表（Mac 与 iOS 共用）
 
+/// 双端共享的文件卡片展示模型与右键/长按菜单构建（Mac SwiftUI 与 iOS UIKit 共用同一份逻辑）
+struct FileAttachmentCardModel: Equatable {
+    let item: MediaReference
+    let title: String
+    let subtitle: String
+    let symbolName: String
+    let downloadProgress: Double?
+    let showsDownloadedIcon: Bool
+
+    @MainActor
+    static func resolve(
+        item: MediaReference,
+        subtitle: String?,
+        hasFileLocationActions: Bool
+    ) -> FileAttachmentCardModel {
+        let path = item.url.path
+        let progress = RemoteFiles.shared.downloadProgress[path]
+        let ext = item.url.pathExtension.uppercased()
+        let fallback = ext.isEmpty ? L("文件", "File") : ext
+        let resolvedSubtitle = subtitle
+            ?? MediaMetadataCache.shared.cachedFileSubtitle(for: item.url)
+            ?? fallback
+        let showsDownloaded = !hasFileLocationActions
+            && item.url.isFileURL
+            && progress == nil
+            && RemoteFiles.shared.isDownloaded(path)
+        return FileAttachmentCardModel(
+            item: item,
+            title: item.title,
+            subtitle: resolvedSubtitle,
+            symbolName: FileTypeIcon.symbol(for: item.url),
+            downloadProgress: progress,
+            showsDownloadedIcon: showsDownloaded
+        )
+    }
+
+    @MainActor
+    func menuModel(
+        fileLocationActions: FileLocationActions? = nil,
+        onPreview: @escaping @MainActor () -> Void
+    ) -> MenuModel {
+        var elements: [MenuElement] = [
+            .action(title: L("预览", "Preview"), icon: .systemImage("eye")) {
+                onPreview()
+            }
+        ]
+        if let fileLocationActions, item.url.isFileURL {
+            elements.append(.action(title: L("在默认应用中打开", "Open in Default App"), icon: .systemImage("arrow.up.forward.square")) {
+                fileLocationActions.open(item.url)
+            })
+            elements.append(.action(title: L("在访达中显示", "Reveal in Finder"), icon: .systemImage("folder")) {
+                fileLocationActions.reveal(item.url)
+            })
+        }
+        if item.url.isFileURL {
+            elements.append(.action(title: L("拷贝路径", "Copy Path"), icon: .systemImage("doc.on.doc")) {
+                copyToPasteboard(item.url.path)
+            })
+        }
+        if item.url.isFileURL, RemoteFiles.shared.canRemoveDownload(item.url.path) {
+            elements.append(.separator)
+            elements.append(.action(title: L("移除下载", "Remove Download"), icon: .systemImage("trash"), role: .destructive) {
+                RemoteFiles.shared.removeDownload(item.url.path)
+            })
+        }
+        return MenuModel(elements: elements)
+    }
+}
+
 /// 回复下方的文件卡片列表：所有文件单行展示并支持横向滚动，不折叠
 public struct FileAttachmentList: View {
     let items: [MediaReference]
@@ -230,6 +299,25 @@ public struct FileAttachmentList: View {
     }
 
     public var body: some View {
+        #if canImport(UIKit)
+        UIKitFileAttachmentListRepresentable(
+            entries: items.map { item in
+                FileAttachmentCardModel.resolve(
+                    item: item,
+                    subtitle: subtitles[item.url.path],
+                    hasFileLocationActions: false
+                )
+            },
+            edgeBleed: edgeBleed,
+            onPreview: onPreview
+        )
+        .padding(.horizontal, -edgeBleed)
+        .task(id: items.map(\.url)) {
+            for item in items {
+                RemoteFiles.shared.checkDownloaded(item.url.path)
+            }
+        }
+        #else
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: DS.Spacing.md) {
                 ForEach(items) { item in
@@ -242,6 +330,7 @@ public struct FileAttachmentList: View {
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .contentMargins(.horizontal, edgeBleed, for: .scrollContent)
         .padding(.horizontal, -edgeBleed)
+        #endif
     }
 }
 
@@ -264,26 +353,18 @@ public struct FileAttachmentCard: View {
         self.onPreview = onPreview
     }
 
-    private var fallbackSubtitle: String {
-        let ext = item.url.pathExtension.uppercased()
-        return ext.isEmpty ? L("文件", "File") : ext
-    }
-
-    /// 非 Mac 端（无访达定位按钮）且文件已下载完毕时，在卡片右侧同位置展示已下载图标
-    private var showsTrailingDownloadedIcon: Bool {
-        fileLocationActions == nil
-            && item.url.isFileURL
-            && RemoteFiles.shared.downloadProgress[item.url.path] == nil
-            && RemoteFiles.shared.isDownloaded(item.url.path)
-    }
-
     public var body: some View {
+        let model = FileAttachmentCardModel.resolve(
+            item: item,
+            subtitle: subtitle,
+            hasFileLocationActions: fileLocationActions != nil
+        )
         HStack(spacing: DS.Spacing.xs) {
             Button(action: onPreview) {
                 HStack(spacing: DS.Spacing.xs) {
                     HStack(spacing: DS.Spacing.lg) {
                         Group {
-                            if let progress = RemoteFiles.shared.downloadProgress[item.url.path] {
+                            if let progress = model.downloadProgress {
                                 DownloadProgressRing(progress: progress)
                                     .foregroundStyle(Color.secondary)
                                     .frame(width: DS.Layout.fileDownloadRingSize, height: DS.Layout.fileDownloadRingSize)
@@ -293,12 +374,12 @@ public struct FileAttachmentCard: View {
                         }
                         .frame(width: DS.Layout.fileIconSize, height: DS.Layout.fileIconSize)
                         VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                            Text(item.title)
+                            Text(model.title)
                                 .font(.callout.weight(.medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                            Text(subtitle ?? MediaMetadataCache.shared.cachedFileSubtitle(for: item.url) ?? fallbackSubtitle)
+                            Text(model.subtitle)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -306,7 +387,7 @@ public struct FileAttachmentCard: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if showsTrailingDownloadedIcon {
+                    if model.showsDownloadedIcon {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.subheadline)
                             .symbolRenderingMode(.palette)
@@ -343,37 +424,15 @@ public struct FileAttachmentCard: View {
         .task(id: item.url) { RemoteFiles.shared.checkDownloaded(item.url.path) }
         .help(item.url.path)
         .nativeContextActions {
-            var elements: [MenuElement] = [
-                .action(title: L("预览", "Preview"), icon: .systemImage("eye")) {
-                    onPreview()
-                }
-            ]
-            if let fileLocationActions, item.url.isFileURL {
-                elements.append(.action(title: L("在默认应用中打开", "Open in Default App"), icon: .systemImage("arrow.up.forward.square")) {
-                    fileLocationActions.open(item.url)
-                })
-                elements.append(.action(title: L("在访达中显示", "Reveal in Finder"), icon: .systemImage("folder")) {
-                    fileLocationActions.reveal(item.url)
-                })
+            model.menuModel(fileLocationActions: fileLocationActions) {
+                onPreview()
             }
-            if item.url.isFileURL {
-                elements.append(.action(title: L("拷贝路径", "Copy Path"), icon: .systemImage("doc.on.doc")) {
-                    copyToPasteboard(item.url.path)
-                })
-            }
-            if item.url.isFileURL, RemoteFiles.shared.canRemoveDownload(item.url.path) {
-                elements.append(.separator)
-                elements.append(.action(title: L("移除下载", "Remove Download"), icon: .systemImage("trash"), role: .destructive) {
-                    RemoteFiles.shared.removeDownload(item.url.path)
-                })
-            }
-            return MenuModel(elements: elements)
         }
     }
 }
 
 /// 文件类型图标：Mac 用系统文件图标，iOS 按类型选 SF Symbol
-private struct FileTypeIcon: View {
+struct FileTypeIcon: View {
     let url: URL
 
     var body: some View {
