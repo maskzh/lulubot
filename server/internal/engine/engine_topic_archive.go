@@ -263,6 +263,16 @@ func (e *Engine) isBotBusyLocked(botID string) bool {
 	return false
 }
 
+func (e *Engine) hasActiveTopicLocked(bot protocol.Bot) bool {
+	if bot.HasConversation {
+		return true
+	}
+	if st, ok := e.botStatuses[bot.ID]; ok && st.State != protocol.BotStateOffline {
+		return true
+	}
+	return false
+}
+
 func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.ExternalAgent) {
 	var updated protocol.Bot
 	var blocked bool
@@ -278,6 +288,11 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 			} else {
 				e.toastLocked("任务进行中，暂无法开启新话题", existing.ID)
 			}
+			return
+		}
+		if newAgent == nil && !e.hasActiveTopicLocked(existing) {
+			blocked = true
+			e.toastLocked("当前已是新话题", existing.ID)
 			return
 		}
 		now := e.clock().UTC()

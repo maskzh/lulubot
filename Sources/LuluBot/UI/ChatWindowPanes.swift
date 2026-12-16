@@ -448,6 +448,7 @@ struct ChatTopBarPane: View {
             elements.append(.action(
                 title: L("开启新话题", "New Topic"),
                 icon: .systemImage("plus.bubble"),
+                isEnabled: state.mirror.canStartNewTopic(bot),
                 keyEquivalent: "n",
                 keyEquivalentModifiers: openModifiers
             ) {

@@ -194,6 +194,25 @@ struct EngineMirrorTests {
         let afterSettings = mirror.mentionCatalog(for: .bot(alice))
         #expect(!afterSettings.contains { $0.referenceName == "calendar" })
     }
+
+    @Test("空话题且离线时禁止开启新话题；有对话或会话在线时允许")
+    func canStartNewTopicTracksConversationAndStatus() {
+        let mirror = EngineMirror()
+        let fresh = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a", hasConversation: false)
+        mirror.apply(.bots([fresh]))
+        #expect(!mirror.canStartNewTopic(fresh))
+
+        // 会话在线时允许开启新话题
+        mirror.apply(.botStatuses(["a": BotRuntimeStatus(state: .idle)]))
+        #expect(mirror.canStartNewTopic(fresh))
+
+        // 回到离线但已有对话记录时仍允许开启新话题
+        mirror.apply(.botStatuses(["a": BotRuntimeStatus(state: .offline)]))
+        var talked = fresh
+        talked.hasConversation = true
+        mirror.apply(.bots([talked]))
+        #expect(mirror.canStartNewTopic(talked))
+    }
 }
 
 @MainActor

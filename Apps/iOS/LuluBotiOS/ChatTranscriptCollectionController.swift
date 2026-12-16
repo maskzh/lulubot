@@ -52,8 +52,16 @@ final class ChatTranscriptCollectionController: UIViewController {
     let conversationId: String
     let model: BotConversationModel
     var onQuoteFocused: (() -> Void)?
-    /// 在底部继续上拉过阈值后松手：开启新话题（nil 时不启用，如群聊）
-    var onPullToNewTopic: (() -> Void)?
+    /// 在底部继续上拉过阈值后松手：开启新话题（nil 时不启用，如群聊或当前已是新话题）
+    var onPullToNewTopic: (() -> Void)? {
+        didSet {
+            if onPullToNewTopic == nil, isViewLoaded {
+                isPullArmed = false
+                isPullHintFadingOut = false
+                pullHintLabel.alpha = 0
+            }
+        }
+    }
     /// 上拉时浮在消息下方的提示
     private let pullHintLabel = UILabel()
     /// 当前是否已拉过阈值（越过时震一下）

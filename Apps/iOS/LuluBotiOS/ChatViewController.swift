@@ -46,7 +46,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var hasTriggeredDebugDetail = false
     private var lastTargetExisted = true
     /// 上一次构建右上角菜单时的 Rex 入口显示状态与连接状态（避免重复重建，同时响应两者变化）
-    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus)?
+    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, canStartNewTopic: Bool)?
     /// 当前是否处于导航栈后台预挂载预热阶段（预热绝不可触发自动已读）
     private var isPrewarming = false
     /// 当前页面是否正处于屏幕可见状态（viewDidAppear 至 viewWillDisappear 之间）
@@ -185,13 +185,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func setupTranscript() {
-        // 单聊在底部继续上拉开启新话题（群聊没有新话题）
-        if mirror.target(for: conversationId)?.bot != nil {
-            transcriptController.onPullToNewTopic = { [weak self] in
-                guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
-                self.session.perform(.resetBotContext(current))
-            }
-        }
+        // 单聊仅在已有对话或会话在线时允许底部上拉开启新话题（群聊与空话题不启用）
+        refreshPullToNewTopic()
         transcriptController.onQuoteFocused = { [weak self] in
             self?.focusBridge.requestFocus()
         }
@@ -415,6 +410,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         guard isObservingTarget else { return }
         withObservationTracking {
             _ = mirror.bots
+            _ = mirror.botStatuses
+            _ = mirror.tasks(for: conversationId)
             _ = mirror.groups
             _ = mirror.isRexInstalled
             _ = session.remoteConnected
@@ -423,6 +420,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             Task { @MainActor [weak self] in
                 guard let self, self.isObservingTarget else { return }
                 self.syncTargetAvailability()
+                self.refreshPullToNewTopic()
                 self.refreshTrailingMenu()
                 self.observeTargetChange()
             }
@@ -447,16 +445,37 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         }
     }
 
+    private func refreshPullToNewTopic() {
+        guard let bot = mirror.target(for: conversationId)?.bot,
+              mirror.canStartNewTopic(bot),
+              !mirror.isBotBusy(bot) else {
+            transcriptController.onPullToNewTopic = nil
+            return
+        }
+        guard transcriptController.onPullToNewTopic == nil else { return }
+        transcriptController.onPullToNewTopic = { [weak self] in
+            guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
+            self.session.perform(.resetBotContext(current))
+        }
+    }
+
     private func refreshTrailingMenu() {
-        guard mirror.target(for: conversationId)?.bot != nil else {
+        guard let bot = mirror.target(for: conversationId)?.bot else {
             navigationItem.rightBarButtonItem = nil
             lastMenuState = nil
             return
         }
         let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
         let status = ServerConnectionStatus(session: session)
-        if navigationItem.rightBarButtonItem != nil, let last = lastMenuState, last.showsRex == showsRex, last.status == status { return }
-        lastMenuState = (showsRex, status)
+        let canStartNewTopic = mirror.canStartNewTopic(bot)
+        if navigationItem.rightBarButtonItem != nil,
+           let last = lastMenuState,
+           last.showsRex == showsRex,
+           last.status == status,
+           last.canStartNewTopic == canStartNewTopic {
+            return
+        }
+        lastMenuState = (showsRex, status, canStartNewTopic)
         var elements: [MenuElement] = []
         if showsRex {
             elements.append(.action(title: L("用 Rex 打开", "Open in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
@@ -464,7 +483,11 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 self.session.openInRex(current)
             })
         }
-        elements.append(.action(title: L("开启新话题", "New Topic"), icon: .systemImage("plus.bubble")) { [weak self] in
+        elements.append(.action(
+            title: L("开启新话题", "New Topic"),
+            icon: .systemImage("plus.bubble"),
+            isEnabled: canStartNewTopic
+        ) { [weak self] in
             guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
             self.session.perform(.resetBotContext(current))
         })

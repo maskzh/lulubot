@@ -91,6 +91,82 @@ func TestBusyBotBlocksResetTopicAndSwitchAgentWithToast(t *testing.T) {
 	}
 }
 
+func TestEmptyTopicBlocksRepeatedResetWithToast(t *testing.T) {
+	eng, st := newAuditEngine(t)
+
+	initialSID := "session-empty-init"
+	bot := protocol.Bot{
+		ID:               "bot-empty-topic",
+		Name:             "Lumi",
+		AgentID:          "claude-code",
+		WorkspacePath:    t.TempDir(),
+		HerdrSessionName: "bot-empty-topic",
+		SessionID:        &initialSID,
+		HasConversation:  false,
+	}
+	if err := st.UpsertBot(bot); err != nil {
+		t.Fatalf("UpsertBot 失败: %v", err)
+	}
+	eng.doSync(func() {
+		eng.reloadLocked(false)
+	})
+
+	// 1. 新建空话题直接开启新话题：应拦截并弹 toast，不轮换 sessionId，不写分割线
+	beforeCursor := eng.eventLog.Cursor()
+	eng.resetBotContext(bot)
+
+	if tasks := st.LoadTasks(); len(tasks) != 0 {
+		t.Fatalf("空话题开启新话题不应写入 contextReset 分割线: %+v", tasks)
+	}
+	gotBot, ok := findStoredBot(st.LoadBots(), bot.ID)
+	if !ok || gotBot.SessionID == nil || *gotBot.SessionID != initialSID {
+		t.Fatalf("空话题开启新话题不应轮换 sessionId: %+v", gotBot)
+	}
+	assertToastEventSince(t, eng, beforeCursor, bot.ID, "当前已是新话题")
+
+	// 2. 空话题下切换 Agent 仍应允许
+	codex := protocol.BuiltinAgents()[1]
+	eng.switchBotAgent(gotBot, codex)
+	gotBot, ok = findStoredBot(st.LoadBots(), bot.ID)
+	if !ok || gotBot.AgentID != codex.ID || gotBot.HasConversation {
+		t.Fatalf("空话题切换 Agent 应正常生效: %+v", gotBot)
+	}
+
+	// 3. 有对话后首次开启新话题应成功，紧接着第二次重复开启应被拦截
+	gotBot.HasConversation = true
+	if err := st.UpsertBot(gotBot); err != nil {
+		t.Fatalf("UpsertBot 失败: %v", err)
+	}
+	eng.doSync(func() {
+		eng.reloadLocked(false)
+	})
+
+	beforeResetCount := len(st.LoadTasks())
+	eng.resetBotContext(gotBot)
+
+	afterFirstBot, ok := findStoredBot(st.LoadBots(), bot.ID)
+	if !ok || afterFirstBot.HasConversation || afterFirstBot.SessionID == nil {
+		t.Fatalf("有对话后首次开启新话题应重置 HasConversation 并轮换 sessionId: %+v", afterFirstBot)
+	}
+	afterFirstCount := len(st.LoadTasks())
+	if afterFirstCount != beforeResetCount+1 {
+		t.Fatalf("首次开启新话题应新增 1 条分割线，before=%d after=%d", beforeResetCount, afterFirstCount)
+	}
+	firstResetSID := *afterFirstBot.SessionID
+
+	beforeCursor = eng.eventLog.Cursor()
+	eng.resetBotContext(afterFirstBot)
+
+	afterSecondBot, ok := findStoredBot(st.LoadBots(), bot.ID)
+	if !ok || afterSecondBot.SessionID == nil || *afterSecondBot.SessionID != firstResetSID {
+		t.Fatalf("连续第二次开启新话题不应再次轮换 sessionId: %+v", afterSecondBot)
+	}
+	if len(st.LoadTasks()) != afterFirstCount {
+		t.Fatalf("连续第二次开启新话题不应新增分割线，got=%d want=%d", len(st.LoadTasks()), afterFirstCount)
+	}
+	assertToastEventSince(t, eng, beforeCursor, bot.ID, "当前已是新话题")
+}
+
 func findStoredBot(bots []protocol.Bot, id string) (protocol.Bot, bool) {
 	for _, b := range bots {
 		if b.ID == id {

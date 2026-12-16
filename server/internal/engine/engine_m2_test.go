@@ -274,19 +274,12 @@ func TestM2SingleChat(t *testing.T) {
 	}
 	lead := *leadReply.Bot
 
-	// 验证 resetBotContext 生成 contextReset 分割线并轮换 sessionId
+	// 新建 Bot 尚未发过消息时，resetBotContext 应拦截并不写入分割线
 	if r := c.call(protocol.MethodResetBotContext, map[string]any{"bot": lead}); r.Kind != protocol.ReplyKindOK {
-		t.Fatalf("resetBotContext 失败: %+v", r)
+		t.Fatalf("resetBotContext 调用失败: %+v", r)
 	}
-	tasksAfterReset := h.store.LoadTasks()
-	if len(tasksAfterReset) == 0 || tasksAfterReset[0].Status != protocol.TaskStatusContextReset {
-		t.Fatalf("resetBotContext 应写入 contextReset 分割线: %+v", tasksAfterReset)
-	}
-	// 取最新 Bot 快照
-	for _, b := range h.store.LoadBots() {
-		if b.ID == lead.ID {
-			lead = b
-		}
+	if tasksAfterEmptyReset := h.store.LoadTasks(); len(tasksAfterEmptyReset) != 0 {
+		t.Fatalf("空话题 resetBotContext 不应写入 contextReset 分割线: %+v", tasksAfterEmptyReset)
 	}
 
 	// 2. 发送带临时图片附件的消息，验证附件拷贝到 inbox 并重映射胶囊路径
@@ -419,6 +412,38 @@ func TestM2SingleChat(t *testing.T) {
 	topicFiles, _ := os.ReadDir(filepath.Join(lead.WorkspacePath, "topics"))
 	if len(topicFiles) == 0 {
 		t.Fatalf("终态任务未写入 topics/*.jsonl 归档")
+	}
+
+	// 5.5 完成对话后，resetBotContext 应生成 contextReset 分割线并轮换 sessionId
+	for _, b := range h.store.LoadBots() {
+		if b.ID == lead.ID {
+			lead = b
+		}
+	}
+	prevSID := ""
+	if lead.SessionID != nil {
+		prevSID = *lead.SessionID
+	}
+	if r := c.call(protocol.MethodResetBotContext, map[string]any{"bot": lead}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("resetBotContext 失败: %+v", r)
+	}
+	hasResetMarker := false
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == lead.ID && tk.Status == protocol.TaskStatusContextReset {
+			hasResetMarker = true
+			break
+		}
+	}
+	if !hasResetMarker {
+		t.Fatalf("有对话后 resetBotContext 应写入 contextReset 分割线: %+v", h.store.LoadTasks())
+	}
+	for _, b := range h.store.LoadBots() {
+		if b.ID == lead.ID {
+			if b.SessionID == nil || *b.SessionID == prevSID || b.HasConversation {
+				t.Fatalf("resetBotContext 应轮换 sessionId 并清空 HasConversation: %+v (prevSID=%s)", b, prevSID)
+			}
+			lead = b
+		}
 	}
 
 	// 6. 验证 Engine 托管的本机 Streamable HTTP MCP 入口

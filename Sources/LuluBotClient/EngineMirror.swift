@@ -685,6 +685,11 @@ extension EngineMirror {
     public func switchingAgentEndsConversation(_ bot: Bot) -> Bool {
         bot.hasConversation || status(of: bot).state != .offline
     }
+
+    /// 当前话题已有对话或会话在线时才允许开启新话题，避免空话题重复重置
+    public func canStartNewTopic(_ bot: Bot) -> Bool {
+        bot.hasConversation || status(of: bot).state != .offline
+    }
 }
 
 extension Bot {
