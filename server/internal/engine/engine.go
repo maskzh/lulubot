@@ -148,6 +148,7 @@ type Engine struct {
 	readCursors                map[string]time.Time
 	isRexInstalled             bool
 	botModels                  map[string]string
+	agentModels                map[string][]protocol.AgentModelOption
 	botUsages                  map[string]protocol.BotUsage
 	speechRecognitionAvailable bool
 
@@ -341,6 +342,7 @@ func New(st store.Store, opts Options) *Engine {
 		sharedSkills:               []string{},
 		readCursors:                map[string]time.Time{},
 		botModels:                  map[string]string{},
+		agentModels:                map[string][]protocol.AgentModelOption{},
 		botUsages:                  map[string]protocol.BotUsage{},
 		speechRecognitionAvailable: speechAvailable,
 		surfaceSync:                newSurfaceSyncState(),
@@ -404,6 +406,9 @@ func (e *Engine) Start() error {
 	e.applyTailnetSetting()
 	if e.refreshSecretsOnStart {
 		e.refreshInitialSecretStatus()
+	}
+	if !e.hasCustomAgentLookup {
+		e.refreshAgentModelsAsync()
 	}
 	return nil
 }

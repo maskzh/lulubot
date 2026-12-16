@@ -372,6 +372,7 @@ type EngineSnapshot struct {
 	ReadCursors                map[string]Timestamp              `json:"readCursors"`
 	IsRexInstalled             bool                              `json:"isRexInstalled"`
 	BotModels                  map[string]string                 `json:"botModels"`
+	AgentModels                map[string][]AgentModelOption     `json:"agentModels,omitempty"`
 	BotUsages                  map[string]BotUsage               `json:"botUsages"`
 	HomeDirectory              string                            `json:"homeDirectory"`
 	SpeechRecognitionAvailable bool                              `json:"speechRecognitionAvailable"`

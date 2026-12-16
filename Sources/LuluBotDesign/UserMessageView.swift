@@ -16,6 +16,8 @@ public struct UserMessageView: View, Equatable {
     var attributedTexts: [String: AttributedString] = [:]
     /// 长消息是否处于展开态
     var isExpanded: Bool = false
+    /// 所在行可用总宽（传入时同步用 `TranscriptInlineTextView.size` 算折叠态，消除离屏测高与首帧渲染不一致引起的抖动）
+    var availableRowWidth: CGFloat? = nil
     var onToggleExpanded: () -> Void = {}
     var onJumpToQuote: (TranscriptJumpTarget) -> Void = { _ in }
     var onQuote: ((String) -> Void)? = nil
@@ -30,6 +32,7 @@ public struct UserMessageView: View, Equatable {
         reachableFilePaths: Set<String>? = nil,
         attributedTexts: [String: AttributedString] = [:],
         isExpanded: Bool = false,
+        availableRowWidth: CGFloat? = nil,
         onToggleExpanded: @escaping () -> Void = {},
         onJumpToQuote: @escaping (TranscriptJumpTarget) -> Void = { _ in },
         onQuote: ((String) -> Void)? = nil
@@ -43,6 +46,7 @@ public struct UserMessageView: View, Equatable {
         self.reachableFilePaths = reachableFilePaths
         self.attributedTexts = attributedTexts
         self.isExpanded = isExpanded
+        self.availableRowWidth = availableRowWidth
         self.onToggleExpanded = onToggleExpanded
         self.onJumpToQuote = onJumpToQuote
         self.onQuote = onQuote
@@ -78,6 +82,7 @@ public struct UserMessageView: View, Equatable {
     @State private var measuredContentHeight: CGFloat?
     /// 气泡菜单「选择文本」的请求序号（iOS 递增一次就全选一次正文）
     @State private var selectAllRevision = 0
+    @Environment(\.fileLocationActions) private var fileLocationActions
     #if os(macOS)
     @State private var isHoveringRow = false
     #endif
@@ -92,6 +97,7 @@ public struct UserMessageView: View, Equatable {
             && lhs.reachableFilePaths == rhs.reachableFilePaths
             && lhs.attributedTexts == rhs.attributedTexts
             && lhs.isExpanded == rhs.isExpanded
+            && lhs.availableRowWidth == rhs.availableRowWidth
     }
 
     private var effectiveSegments: [MessageSegment] {
@@ -99,12 +105,29 @@ public struct UserMessageView: View, Equatable {
         return prompt.isEmpty ? [] : [.text(prompt)]
     }
 
+    /// 按可用行宽同步计算正文自然高度（命中 `TranscriptInlineTextView` 尺寸缓存，零异步二次排版）
+    private func synchronousNaturalTextHeight(for resolved: [MessageSegment]) -> CGFloat? {
+        guard let availableRowWidth, availableRowWidth > 0 else { return nil }
+        let maxTextWidth = max(1, availableRowWidth - DS.Bubble.userLeadingInset - DS.Bubble.horizontalPadding * 2)
+        let config = TranscriptInlineTextView.Configuration(
+            segments: resolved,
+            chatFontSize: chatFontSize,
+            attributedTexts: attributedTexts,
+            reachableFilePaths: reachableFilePaths,
+            hasFileLocationActions: fileLocationActions != nil
+        )
+        return TranscriptInlineTextView.size(for: config, width: maxTextWidth).height
+    }
+
     public var body: some View {
         let resolved = effectiveSegments
         if resolved.hasContent {
             let collapsePlan = UserMessageCollapse.makePlan(for: resolved)
+            let knownNaturalHeight = collapsePlan.isTruncatedForPreview
+                ? nil
+                : (synchronousNaturalTextHeight(for: resolved) ?? measuredContentHeight)
             let isCollapsible = UserMessageCollapse.shouldCollapse(
-                measuredHeight: measuredContentHeight,
+                measuredHeight: knownNaturalHeight,
                 isTruncatedForPreview: collapsePlan.isTruncatedForPreview
             )
             let isCollapsed = isCollapsible && !isExpanded
@@ -121,7 +144,7 @@ public struct UserMessageView: View, Equatable {
                 )
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    guard !collapsePlan.isTruncatedForPreview else { return }
+                    guard availableRowWidth == nil, !collapsePlan.isTruncatedForPreview else { return }
                     if measuredContentHeight != height {
                         measuredContentHeight = height
                     }

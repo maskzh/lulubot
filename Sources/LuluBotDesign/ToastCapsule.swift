@@ -17,7 +17,21 @@ public struct ToastCapsule: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, DS.Spacing.xxl)
             .padding(.vertical, DS.Spacing.md)
-            .glassEffect(.regular, in: .capsule)
+            .floatingNoticeGlass(in: Capsule())
+    }
+}
+
+/// 漂浮轻提示与应用内通知统一的高可读玻璃表面（压低下方滚动正文穿透，保留 Liquid Glass 折射与边缘高光）
+extension View {
+    func floatingNoticeGlass<S: InsettableShape>(in shape: S) -> some View {
+        background(DS.Surface.floatingGlassScrim, in: shape)
+            .glassEffect(.regular.tint(DS.Surface.floatingGlassTint), in: shape)
+            .overlay(shape.strokeBorder(DS.Surface.floatingGlassRim, lineWidth: DS.Stroke.thin))
+            .shadow(
+                color: DS.Surface.floatingGlassShadow,
+                radius: DS.Surface.floatingGlassShadowRadius,
+                y: DS.Surface.floatingGlassShadowY
+            )
     }
 }
 
@@ -69,7 +83,7 @@ public struct RemoteDownloadToast: View {
         .frame(maxWidth: DS.Layout.capsuleMaxWidth)
         .padding(.horizontal, DS.Spacing.xl)
         .padding(.vertical, DS.Spacing.md)
-        .glassEffect(.regular, in: .capsule)
+        .floatingNoticeGlass(in: Capsule())
     }
 
     @ViewBuilder

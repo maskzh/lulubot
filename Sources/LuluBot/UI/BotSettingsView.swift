@@ -147,9 +147,8 @@ struct BotInfoPopover: View {
                 profileRow(.name, label: L("名称", "Name"), placeholder: L("Bot 名称", "Bot Name"), text: $nameInput)
                 profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
                 agentSwitchRow(for: bot)
-                if let model = state.botModels[bot.id] {
-                    modelRow(model)
-                }
+                modelSwitchRow(for: bot)
+                thinkingSwitchRow(for: bot)
                 if let usage = state.botUsages[bot.id] {
                     if let context = usage.contextUsedPercent {
                         usageRow(label: L("上下文", "Context"), value: "\(context)%")
@@ -232,20 +231,66 @@ struct BotInfoPopover: View {
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }
 
-    /// 当前模型只读行：仅展示 Hook 上报的模型名，过长时单行截断并悬停提示完整名称
-    private func modelRow(_ model: String) -> some View {
-        HStack(spacing: DS.Spacing.md) {
+    /// 模型切换行：默认跟随 Agent 配置，可选服务端探测到的模型列表（切换后空闲时重连复用上下文）
+    private func modelSwitchRow(for bot: Bot) -> some View {
+        let catalog = state.agentModels[bot.agentId] ?? []
+        let reported = state.botModels[bot.id]
+        let options = BotModelPickerOptions.modelOptions(
+            selectedModel: bot.model,
+            catalog: catalog,
+            reportedModel: reported
+        )
+        let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+        let isRemoteDisconnected = state.isRemote && state.remoteConnected != true
+        return HStack(spacing: DS.Spacing.md) {
             Text(L("模型", "Model"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: DS.Spacing.xs)
-            Text(model)
+            OptionPicker(
+                options: options,
+                selectedId: selected,
+                fallbackTitle: selected,
+                isEnabled: options.count > 1 && !isRemoteDisconnected
+            ) { nextId in
+                if let editing = editingField { finishEditing(editing) }
+                let normalized: String? = nextId.isEmpty ? nil : nextId
+                guard normalized != bot.model else { return }
+                var updated = bot
+                updated.model = normalized
+                state.updateBot(updated)
+            }
+        }
+        .frame(minHeight: DS.Control.editableRowMinHeight)
+    }
+
+    /// 思考等级切换行：按当前 Agent CLI 支持的等级列出
+    private func thinkingSwitchRow(for bot: Bot) -> some View {
+        let integration = state.agent(for: bot)?.integration ?? .codex
+        let options = BotModelPickerOptions.thinkingOptions(
+            integration: integration,
+            selectedLevel: bot.thinkingLevel
+        )
+        let selected = bot.thinkingLevel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+        let isRemoteDisconnected = state.isRemote && state.remoteConnected != true
+        return HStack(spacing: DS.Spacing.md) {
+            Text(L("思考等级", "Thinking"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-                .help(model)
+            Spacer(minLength: DS.Spacing.xs)
+            OptionPicker(
+                options: options,
+                selectedId: selected,
+                fallbackTitle: selected,
+                isEnabled: !isRemoteDisconnected
+            ) { nextId in
+                if let editing = editingField { finishEditing(editing) }
+                let normalized: String? = nextId.isEmpty ? nil : nextId
+                guard normalized != bot.thinkingLevel else { return }
+                var updated = bot
+                updated.thinkingLevel = normalized
+                state.updateBot(updated)
+            }
         }
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }

@@ -108,6 +108,7 @@ struct FlatTranscriptRowView: View, Equatable {
     let language: ResolvedLanguage
     let chatFontSize: ChatFontSize
     let isRowExpanded: Bool
+    var availableRowWidth: CGFloat? = nil
     let hoverTracker: ReplyHoverTracker
     let highlightTracker: JumpHighlightTracker
     let onToggleRowExpanded: (String) -> Void
@@ -126,6 +127,7 @@ struct FlatTranscriptRowView: View, Equatable {
             && lhs.language == rhs.language
             && lhs.chatFontSize == rhs.chatFontSize
             && lhs.isRowExpanded == rhs.isRowExpanded
+            && lhs.availableRowWidth == rhs.availableRowWidth
     }
 
     private var pulseStyle: TranscriptJumpPulseModifier.Style {
@@ -192,6 +194,7 @@ struct FlatTranscriptRowView: View, Equatable {
                 reachableFilePaths: reachableFilePaths,
                 attributedTexts: attributedTexts,
                 isExpanded: isRowExpanded,
+                availableRowWidth: availableRowWidth,
                 onToggleExpanded: { onToggleRowExpanded(row.id) },
                 onJumpToQuote: onJumpToTarget,
                 onQuote: { text in

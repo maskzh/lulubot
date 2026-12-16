@@ -1,0 +1,52 @@
+import Foundation
+import LuluBotClient
+import LuluBotCore
+import LuluBotDesign
+import LuluBotKit
+import Testing
+
+@Suite("模型目录事件与选择器选项")
+struct BotModelPickerTests {
+    @Test("EngineEvent.agentModels 编解码与 EngineMirror 同步")
+    @MainActor
+    func agentModelsEventAndMirror() throws {
+        let catalog: [String: [AgentModelOption]] = [
+            "agy": [
+                AgentModelOption(id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)"),
+                AgentModelOption(id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)")
+            ]
+        ]
+        let event = EngineEvent.agentModels(catalog)
+        let encoded = try EngineProtocol.encode(event)
+        let decoded = try EngineProtocol.decode(EngineEvent.self, from: encoded)
+        guard case .agentModels(let decodedCatalog) = decoded else {
+            Issue.record("解码结果不是 .agentModels")
+            return
+        }
+        #expect(decodedCatalog == catalog)
+
+        let mirror = EngineMirror()
+        #expect(mirror.apply(decoded))
+        #expect(mirror.agentModels == catalog)
+        #expect(!mirror.apply(decoded))
+    }
+
+    @Test("BotModelPickerOptions 默认项展示上报模型，自定义模型保留不丢失")
+    func pickerOptionsBuilding() {
+        let catalog = [
+            AgentModelOption(id: "opus", label: "Opus"),
+            AgentModelOption(id: "sonnet", label: "Sonnet")
+        ]
+        let items = BotModelPickerOptions.modelOptions(
+            selectedModel: "custom-model",
+            catalog: catalog,
+            reportedModel: "sonnet"
+        )
+        #expect(items.first?.id == BotModelPickerOptions.defaultOptionId)
+        #expect(items.first?.title.contains("sonnet") == true)
+        #expect(items.map(\.id) == ["", "opus", "sonnet", "custom-model"])
+
+        let thinking = BotModelPickerOptions.thinkingOptions(integration: .claudeCode, selectedLevel: nil)
+        #expect(thinking.map(\.id) == ["", "low", "medium", "high", "xhigh", "max"])
+    }
+}
