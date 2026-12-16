@@ -3,10 +3,7 @@ package adapter
 import (
 	"bufio"
 	"context"
-	"encoding/json"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -14,8 +11,14 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// probeModelsTimeout 单次外部 CLI 模型列表探测超时。
-const probeModelsTimeout = 8 * time.Second
+// probeModelsTimeout 单次外部 CLI 模型列表探测超时（与 agy 用量查询一致，兼容代理冷连接）。
+const probeModelsTimeout = 20 * time.Second
+
+// ModelCommandRunner 执行外部 CLI 探测命令的函数签名（通常由 loginShell.Run 注入以继承用户 PATH 与代理环境）。
+type ModelCommandRunner func(ctx context.Context, argv []string, timeout time.Duration) (string, error)
+
+// agyMultiSpaceRe 匹配 TTY 对齐输出中两格及以上空白分隔符。
+var agyMultiSpaceRe = regexp.MustCompile(`\s{2,}`)
 
 // derefTrimmed 读取可选字符串并去除首尾空白。
 func derefTrimmed(s *string) string {
@@ -44,187 +47,57 @@ func ModelAndThinkingArguments(integration protocol.AgentIntegration, model stri
 	return args
 }
 
-// ProbeAgentModels 探测单个外部 Agent 的可选模型列表（优先本地配置，其次轻量 CLI 查询）。
-func ProbeAgentModels(ctx context.Context, agent protocol.ExternalAgent, userHomeDir string) []protocol.AgentModelOption {
-	if userHomeDir == "" {
-		userHomeDir, _ = os.UserHomeDir()
-	}
+// ProbeAgentModels 仅通过官方 CLI 子命令探测可选模型列表（AGY / Pi）；不读取 Claude / Codex 私有配置文件。
+func ProbeAgentModels(ctx context.Context, agent protocol.ExternalAgent, run ModelCommandRunner) []protocol.AgentModelOption {
 	switch agent.Integration {
-	case protocol.IntegrationClaudeCode:
-		return probeClaudeModels(userHomeDir)
-	case protocol.IntegrationCodex:
-		return probeCodexModels(userHomeDir)
 	case protocol.IntegrationAgy:
-		return probeAgyModels(ctx, agent)
+		return probeAgyModels(ctx, agent, run)
 	case protocol.IntegrationPi:
-		return probePiModels(ctx, agent, userHomeDir)
+		return probePiModels(ctx, agent, run)
 	default:
 		return nil
 	}
 }
 
-func probeClaudeModels(userHomeDir string) []protocol.AgentModelOption {
-	if userHomeDir != "" {
-		if data, err := os.ReadFile(filepath.Join(userHomeDir, ".claude", "settings.json")); err == nil {
-			if models := ParseClaudeSettingsModels(data); len(models) > 0 {
-				return models
-			}
-		}
-	}
-	return []protocol.AgentModelOption{
-		{ID: "opus", Label: "Opus"},
-		{ID: "sonnet", Label: "Sonnet"},
-		{ID: "haiku", Label: "Haiku"},
-	}
-}
-
-// ParseClaudeSettingsModels 从 ~/.claude/settings.json 提取 modelPicker.options 与默认 model。
-func ParseClaudeSettingsModels(data []byte) []protocol.AgentModelOption {
-	var raw struct {
-		Model       string `json:"model"`
-		ModelPicker struct {
-			Options []struct {
-				Model string `json:"model"`
-				Label string `json:"label"`
-			} `json:"options"`
-		} `json:"modelPicker"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil
-	}
-	var out []protocol.AgentModelOption
-	seen := make(map[string]struct{})
-	add := func(id, label string) {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			return
-		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		out = append(out, protocol.AgentModelOption{ID: id, Label: strings.TrimSpace(label)})
-	}
-	for _, opt := range raw.ModelPicker.Options {
-		add(opt.Model, opt.Label)
-	}
-	if len(out) == 0 && strings.TrimSpace(raw.Model) != "" {
-		add(raw.Model, "")
-	}
-	return out
-}
-
-var (
-	// codexModelLineRe 匹配 config.toml 顶层 model = "..." 配置行。
-	codexModelLineRe = regexp.MustCompile(`(?m)^\s*model\s*=\s*"([^"]+)"`)
-	// codexCatalogLineRe 匹配 config.toml 顶层 model_catalog_json = "..." 配置行。
-	codexCatalogLineRe = regexp.MustCompile(`(?m)^\s*model_catalog_json\s*=\s*"([^"]+)"`)
-)
-
-func probeCodexModels(userHomeDir string) []protocol.AgentModelOption {
-	if userHomeDir == "" {
-		return nil
-	}
-	codexDir := filepath.Join(userHomeDir, ".codex")
-	var configuredModel, catalogPath string
-	if raw, err := os.ReadFile(filepath.Join(codexDir, "config.toml")); err == nil {
-		text := string(raw)
-		if m := codexModelLineRe.FindStringSubmatch(text); len(m) == 2 {
-			configuredModel = strings.TrimSpace(m[1])
-		}
-		if m := codexCatalogLineRe.FindStringSubmatch(text); len(m) == 2 {
-			catalogPath = strings.TrimSpace(m[1])
-		}
-	}
-	candidates := []string{}
-	if catalogPath != "" {
-		candidates = append(candidates, catalogPath)
-	}
-	candidates = append(candidates, filepath.Join(codexDir, "models_cache.json"))
-
-	var out []protocol.AgentModelOption
-	for _, path := range candidates {
-		if data, err := os.ReadFile(path); err == nil {
-			if parsed := ParseCodexCatalogModels(data); len(parsed) > 0 {
-				out = parsed
-				break
-			}
-		}
-	}
-	if configuredModel != "" {
-		found := false
-		for _, item := range out {
-			if item.ID == configuredModel {
-				found = true
-				break
-			}
-		}
-		if !found {
-			out = append([]protocol.AgentModelOption{{ID: configuredModel}}, out...)
-		}
-	}
-	return out
-}
-
-// ParseCodexCatalogModels 从 Codex model_catalog_json / models_cache.json 提取可用模型列表。
-func ParseCodexCatalogModels(data []byte) []protocol.AgentModelOption {
-	var raw struct {
-		Models []struct {
-			Slug        string `json:"slug"`
-			DisplayName string `json:"display_name"`
-			Visibility  string `json:"visibility"`
-		} `json:"models"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil
-	}
-	out := make([]protocol.AgentModelOption, 0, len(raw.Models))
-	seen := make(map[string]struct{}, len(raw.Models))
-	for _, m := range raw.Models {
-		if strings.EqualFold(strings.TrimSpace(m.Visibility), "hide") {
-			continue
-		}
-		id := strings.TrimSpace(m.Slug)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		out = append(out, protocol.AgentModelOption{ID: id, Label: strings.TrimSpace(m.DisplayName)})
-	}
-	return out
-}
-
-func probeAgyModels(ctx context.Context, agent protocol.ExternalAgent) []protocol.AgentModelOption {
-	exe := resolveAgentExecutable(agent, "agy")
+func probeAgyModels(ctx context.Context, agent protocol.ExternalAgent, run ModelCommandRunner) []protocol.AgentModelOption {
+	exe := agent.ExecutableName()
 	if exe == "" {
-		return nil
+		exe = "agy"
 	}
-	tctx, cancel := context.WithTimeout(ctx, probeModelsTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(tctx, exe, "models").Output()
+	out, err := runModelProbeCommand(ctx, []string{exe, "models"}, run)
 	if err != nil {
 		return nil
 	}
-	return ParseAgyModelsOutput(string(out))
+	return ParseAgyModelsOutput(out)
 }
 
-// ParseAgyModelsOutput 解析 `agy models` 输出（每行 `id\t显示名`）。
+// ParseAgyModelsOutput 解析 `agy models` 输出（兼容非 TTY 制表符与 TTY 多空格对齐两种格式）。
 func ParseAgyModelsOutput(output string) []protocol.AgentModelOption {
 	var out []protocol.AgentModelOption
 	seen := make(map[string]struct{})
 	scanner := bufio.NewScanner(strings.NewReader(output))
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || !strings.Contains(line, "\t") {
+		raw := scanner.Text()
+		// 清除可能的 spinner 覆盖前缀（\r）
+		if idx := strings.LastIndex(raw, "\r"); idx >= 0 {
+			raw = raw[idx+1:]
+		}
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "Error:") || strings.HasPrefix(line, "Fetching ") {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 2)
-		id := strings.TrimSpace(parts[0])
-		label := strings.TrimSpace(parts[1])
-		if id == "" {
+		var id, label string
+		if strings.Contains(line, "\t") {
+			parts := strings.SplitN(line, "\t", 2)
+			id = strings.TrimSpace(parts[0])
+			label = strings.TrimSpace(parts[1])
+		} else if loc := agyMultiSpaceRe.FindStringIndex(line); loc != nil {
+			id = strings.TrimSpace(line[:loc[0]])
+			label = strings.TrimSpace(line[loc[1]:])
+		} else {
+			continue
+		}
+		if id == "" || strings.ContainsAny(id, " \t") {
 			continue
 		}
 		if _, ok := seen[id]; ok {
@@ -236,32 +109,16 @@ func ParseAgyModelsOutput(output string) []protocol.AgentModelOption {
 	return out
 }
 
-func probePiModels(ctx context.Context, agent protocol.ExternalAgent, userHomeDir string) []protocol.AgentModelOption {
-	if exe := resolveAgentExecutable(agent, "pi"); exe != "" {
-		tctx, cancel := context.WithTimeout(ctx, probeModelsTimeout)
-		defer cancel()
-		if out, err := exec.CommandContext(tctx, exe, "--list-models").Output(); err == nil {
-			if parsed := ParsePiListModelsOutput(string(out)); len(parsed) > 0 {
-				return parsed
-			}
-		}
+func probePiModels(ctx context.Context, agent protocol.ExternalAgent, run ModelCommandRunner) []protocol.AgentModelOption {
+	exe := agent.ExecutableName()
+	if exe == "" {
+		exe = "pi"
 	}
-	if userHomeDir != "" {
-		if data, err := os.ReadFile(filepath.Join(userHomeDir, ".pi", "agent", "settings.json")); err == nil {
-			var raw struct {
-				DefaultProvider string `json:"defaultProvider"`
-				DefaultModel    string `json:"defaultModel"`
-			}
-			if json.Unmarshal(data, &raw) == nil && strings.TrimSpace(raw.DefaultModel) != "" {
-				id := strings.TrimSpace(raw.DefaultModel)
-				if p := strings.TrimSpace(raw.DefaultProvider); p != "" && !strings.HasPrefix(id, p+"/") {
-					id = p + "/" + id
-				}
-				return []protocol.AgentModelOption{{ID: id}}
-			}
-		}
+	out, err := runModelProbeCommand(ctx, []string{exe, "--list-models"}, run)
+	if err != nil {
+		return nil
 	}
-	return nil
+	return ParsePiListModelsOutput(out)
 }
 
 // ParsePiListModelsOutput 解析 `pi --list-models` 表格输出，组合为 `provider/model`。
@@ -292,13 +149,21 @@ func ParsePiListModelsOutput(output string) []protocol.AgentModelOption {
 	return out
 }
 
-func resolveAgentExecutable(agent protocol.ExternalAgent, fallback string) string {
-	name := agent.ExecutableName()
-	if name == "" {
-		name = fallback
+func runModelProbeCommand(ctx context.Context, argv []string, run ModelCommandRunner) (string, error) {
+	if len(argv) == 0 {
+		return "", nil
 	}
-	if path, err := exec.LookPath(name); err == nil {
-		return path
+	if run != nil {
+		return run(ctx, argv, probeModelsTimeout)
 	}
-	return FindExecutable(name)
+	exe := argv[0]
+	if resolved, err := exec.LookPath(exe); err == nil {
+		exe = resolved
+	} else if found := FindExecutable(exe); found != "" {
+		exe = found
+	}
+	tctx, cancel := context.WithTimeout(ctx, probeModelsTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(tctx, exe, argv[1:]...).Output()
+	return string(out), err
 }

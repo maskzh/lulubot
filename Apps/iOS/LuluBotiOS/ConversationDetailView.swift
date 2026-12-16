@@ -12,6 +12,7 @@ struct ConversationDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var nameInput = ""
     @State private var summaryInput = ""
+    @State private var modelInput = ""
     @State private var pendingAgent: ExternalAgent?
     @State private var isConfirmingMakeLead = false
     @State private var isConfirmingDelete = false
@@ -69,23 +70,37 @@ struct ConversationDetailView: View {
                 }
                 LabeledContent(L("模型", "Model")) {
                     let catalog = mirror.agentModels[bot.agentId] ?? []
-                    let options = BotModelPickerOptions.modelOptions(
-                        selectedModel: bot.model,
-                        catalog: catalog,
-                        reportedModel: mirror.botModels[bot.id]
-                    )
-                    let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
-                    OptionPicker(
-                        options: options,
-                        selectedId: selected,
-                        fallbackTitle: selected,
-                        isEnabled: options.count > 1
-                    ) { nextId in
-                        let normalized: String? = nextId.isEmpty ? nil : nextId
-                        guard normalized != bot.model else { return }
-                        var updated = bot
-                        updated.model = normalized
-                        session.perform(.updateBot(updated))
+                    let reported = mirror.botModels[bot.id]
+                    if !catalog.isEmpty {
+                        let options = BotModelPickerOptions.modelOptions(
+                            selectedModel: bot.model,
+                            catalog: catalog,
+                            reportedModel: reported
+                        )
+                        let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+                        OptionPicker(
+                            options: options,
+                            selectedId: selected,
+                            fallbackTitle: selected
+                        ) { nextId in
+                            let normalized: String? = nextId.isEmpty ? nil : nextId
+                            guard normalized != bot.model else { return }
+                            var updated = bot
+                            updated.model = normalized
+                            session.perform(.updateBot(updated))
+                        }
+                    } else {
+                        let placeholder: String = if let reported, !reported.isEmpty {
+                            L("默认（\(reported)）", "Default (\(reported))")
+                        } else {
+                            L("默认", "Default")
+                        }
+                        TextField(placeholder, text: $modelInput)
+                            .multilineTextAlignment(.trailing)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .submitLabel(.done)
+                            .onSubmit { saveModel(bot) }
                     }
                 }
                 LabeledContent(L("思考等级", "Thinking")) {
@@ -177,8 +192,13 @@ struct ConversationDetailView: View {
         .onAppear {
             nameInput = bot.name
             summaryInput = bot.summary ?? ""
+            modelInput = bot.model ?? ""
         }
-        .onDisappear { saveProfile(bot) }
+        .onChange(of: bot.agentId) { _, _ in modelInput = bot.model ?? "" }
+        .onChange(of: bot.model) { _, next in modelInput = next ?? "" }
+        .onDisappear {
+            saveAllEditableFields(bot)
+        }
         .alert(
             L("切换 Agent？", "Switch Agent?"),
             isPresented: Binding(get: { pendingAgent != nil }, set: { if !$0 { pendingAgent = nil } })
@@ -290,6 +310,28 @@ struct ConversationDetailView: View {
         }
     }
 
+    private func saveAllEditableFields(_ bot: Bot) {
+        guard let current = mirror.bots.first(where: { $0.id == bot.id }) else { return }
+        var updated = current
+        var changed = false
+        if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            nameInput = current.name
+        } else if let profileUpdated = updated.updatingProfile(name: nameInput, summary: summaryInput) {
+            updated = profileUpdated
+            changed = true
+        }
+        let catalog = mirror.agentModels[current.agentId] ?? []
+        if catalog.isEmpty {
+            let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized: String? = trimmed.isEmpty ? nil : trimmed
+            if normalized != updated.model {
+                updated.model = normalized
+                changed = true
+            }
+        }
+        if changed { session.perform(.updateBot(updated)) }
+    }
+
     private func saveProfile(_ bot: Bot) {
         guard let current = mirror.bots.first(where: { $0.id == bot.id }) else { return }
         if let updated = current.updatingProfile(name: nameInput, summary: summaryInput) {
@@ -297,6 +339,18 @@ struct ConversationDetailView: View {
         } else if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             nameInput = current.name
         }
+    }
+
+    private func saveModel(_ bot: Bot) {
+        guard let current = mirror.bots.first(where: { $0.id == bot.id }) else { return }
+        let catalog = mirror.agentModels[current.agentId] ?? []
+        guard catalog.isEmpty else { return }
+        let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized: String? = trimmed.isEmpty ? nil : trimmed
+        guard normalized != current.model else { return }
+        var updated = current
+        updated.model = normalized
+        session.perform(.updateBot(updated))
     }
 
     // MARK: - 群

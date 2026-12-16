@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -23,6 +24,8 @@ const (
 	defaultShellFallback = "/bin/zsh"
 	// ProbeTimeout 探测命令时等待登录 shell 加载配置文件的默认超时时间。
 	ProbeTimeout = 10 * time.Second
+	// loginShellCancelWaitDelay 取消登录 shell 子进程组后等待管道关闭的宽限时间。
+	loginShellCancelWaitDelay = 200 * time.Millisecond
 	// envBinaryPath env 命令绝对路径（用于识别并转换环境变量前缀）。
 	envBinaryPath = "/usr/bin/env"
 )
@@ -322,6 +325,15 @@ func (s *LoginShell) runCommand(ctx context.Context, exe string, args []string, 
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, exe, args...)
+	// 独立进程组 + 取消时终止整组，避免登录 shell 被取消后子进程（如 agy）继续占用管道阻塞停机
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = loginShellCancelWaitDelay
 	env := mergeEnv(os.Environ(), map[string]string{
 		"PATH": strings.Join(SearchPaths(), string(os.PathListSeparator)),
 	})
