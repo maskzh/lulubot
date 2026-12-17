@@ -10,7 +10,7 @@ public final class EngineSession {
     public let mirror = EngineMirror()
     /// 各会话的输入草稿（换 server 时保留）
     public let drafts = ComposerDrafts()
-    /// 本连接专属的远程文件下载与缓存管理器（单服旧入口默认复用 RemoteFiles.shared，多服每连接独立隔离）
+    /// 本连接专属的远程文件下载与缓存管理器（每连接独立隔离，不跨服共享）
     public let remoteFiles: RemoteFiles
     @ObservationIgnored public private(set) var client: EngineClient
     /// 是否连接远程 server
@@ -63,7 +63,7 @@ public final class EngineSession {
         (!isRemote || remoteConnected == true) && client.isReady
     }
 
-    public init(client: EngineClient, cache: SnapshotCache? = nil, remoteFiles: RemoteFiles = .shared) {
+    public init(client: EngineClient, cache: SnapshotCache? = nil, remoteFiles: RemoteFiles = RemoteFiles()) {
         self.client = client
         self.cache = cache
         self.remoteFiles = remoteFiles

@@ -213,14 +213,9 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		return ImportResult{}, err
 	}
 
-	// 12. 落盘 Bot 配置与侧栏排序
+	// 12. 落盘 Bot 配置
 	if err := deps.Store.UpsertBot(newBot); err != nil {
 		return ImportResult{}, fmt.Errorf("保存导入的 Bot 失败：%w", err)
-	}
-	railOrder := deps.Store.LoadRailOrder()
-	if !slices.Contains(railOrder, newBot.ID) {
-		railOrder = append(railOrder, newBot.ID)
-		_ = deps.Store.ArrangeConversations(railOrder)
 	}
 
 	return ImportResult{

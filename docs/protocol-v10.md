@@ -145,7 +145,7 @@
 | `reload` | `{}` | `{}` | **M1** |
 | `markRead` | `conversationId: string`, `at: "<RFC3339>"` | `{}` | **M1** |
 | `markUnread` | `conversationId: string` | `{}` | **M1** |
-| `arrangeRail` | `order: [string]` | `{}` | **M1** |
+| `setConversationPinned` | `conversationId: string`, `pinned: bool` | `{}` | **M1** |
 | `stopServer` | `{}` | `{}`（刷出应答后只退出 server 进程） | **M1** |
 | `shutdown` | `{}` | `{}`（刷出应答后彻底退出） | **M1** |
 | `refreshBotStates` | `{}` | `{}` | M2 |
@@ -226,7 +226,6 @@
 | `agents` | `agents: [ExternalAgent]` | 全量外部 Agent 列表替换 |
 | `installedAgents` | `agentIds: [string]` | 宿主机已安装的 Agent ID 列表 |
 | `groups` | `groups: [BotGroup]` | 全量群聊列表替换 |
-| `railOrder` | `railOrder: [string]` | 侧栏会话排序替换 |
 | `tasks` | `tasks: [DispatchTask]` | 最近任务窗口整份替换（仅无法用增量表达时使用） |
 | `tasksChanged` | `upserted: [DispatchTask]`, `removedIds: [string]` | 任务窗口增量变更（`TaskDelta`） |
 | `taskSteps` | `task: DispatchTask` | 单条任务仅 `steps` 过程步骤追加 |
@@ -259,7 +258,6 @@
   "bots": [],
   "agents": [],
   "groups": [],
-  "railOrder": [],
   "tasks": [],
   "surfaces": [],
   "schedules": [],

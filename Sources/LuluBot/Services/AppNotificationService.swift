@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import LuluBotKit
 import AppKit
@@ -12,10 +13,10 @@ import UserNotifications
 final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
     private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
 
-    /// 判断用户当前是否正在前台查看该 Bot 的对话窗口（为 true 时抑制横幅通知）
-    @ObservationIgnored var isBotConversationFocused: ((String) -> Bool)?
-    /// 点击系统通知时打开并聚焦对应 Bot
-    @ObservationIgnored var onOpenBotFromNotification: ((String) -> Void)?
+    /// 判断用户当前是否正在前台查看该会话窗口（为 true 时抑制横幅通知）
+    @ObservationIgnored var isBotConversationFocused: ((ConversationRef) -> Bool)?
+    /// 点击系统通知时打开并聚焦对应跨服会话
+    @ObservationIgnored var onOpenBotFromNotification: ((ConversationRef) -> Void)?
 
     private var isBundledApp: Bool {
         Bundle.main.bundleURL.pathExtension == "app"
@@ -64,10 +65,10 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// 清除指定 Bot 在通知中心已投递的通知（打开或切回该 Bot 对话时调用）
-    func clearNotifications(for botId: String) {
+    /// 清除指定跨服会话在通知中心已投递的通知（打开或切回该会话时调用）
+    func clearNotifications(for ref: ConversationRef) {
         guard isBundledApp else { return }
-        let prefix = "lulubot.\(botId)."
+        let prefix = "lulubot.\(ref.compositeKey)."
         Task {
             let center = UNUserNotificationCenter.current()
             let delivered = await center.deliveredNotifications()
@@ -82,12 +83,12 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
 
     /// 按当前窗口焦点决定是否发送系统通知（默认全部事件开启，仅前台聚焦对应对话时抑制）
     /// conversationId：消息所在会话（群聊为群 id），通知按会话归组、点开直达该会话；为空时即该 Bot 的单聊
-    func notify(_ kind: BotNotificationKind, bot: Bot, conversationId: String? = nil) {
+    func notify(_ kind: BotNotificationKind, bot: Bot, serverId: String, conversationId: String? = nil) {
         guard isBundledApp else { return }
-        let key = conversationId ?? bot.id
-        if isBotConversationFocused?(key) == true { return }
+        let ref = ConversationRef(serverId: serverId, conversationId: conversationId ?? bot.id)
+        if isBotConversationFocused?(ref) == true { return }
 
-        let payload = Self.buildPayload(kind: kind, bot: bot, key: key, playSound: true)
+        let payload = Self.buildPayload(kind: kind, bot: bot, key: ref.compositeKey, playSound: true, serverId: serverId)
         Task { [weak self] in
             await self?.deliver(payload)
         }
@@ -120,7 +121,7 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         if payload.playSound {
             content.sound = .default
         }
-        content.userInfo = ["botId": payload.botId]
+        content.userInfo = ["botId": payload.botId, "serverId": payload.serverId]
 
         let request = UNNotificationRequest(
             identifier: payload.identifier,
@@ -140,9 +141,16 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         let subtitle: String?
         let body: String
         let playSound: Bool
+        let serverId: String
     }
 
-    private static func buildPayload(kind: BotNotificationKind, bot: Bot, key: String, playSound: Bool) -> NotificationPayload {
+    private static func buildPayload(
+        kind: BotNotificationKind,
+        bot: Bot,
+        key: String,
+        playSound: Bool,
+        serverId: String
+    ) -> NotificationPayload {
         let thread = "bot-\(key)"
         switch kind {
         case .reply(let summary):
@@ -154,7 +162,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: nil,
                 body: preview.isEmpty ? L("已完成回复", "Reply completed") : preview,
-                playSound: playSound
+                playSound: playSound,
+                serverId: serverId
             )
 
         case .proactivePost(let label, let summary):
@@ -166,7 +175,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: DispatchTask.localizedProactiveLabel(label),
                 body: preview.isEmpty ? L("收到一条新消息", "New message") : preview,
-                playSound: playSound
+                playSound: playSound,
+                serverId: serverId
             )
 
         case .taskFailed(let reason):
@@ -178,7 +188,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: L("任务执行失败", "Task Failed"),
                 body: preview.isEmpty ? L("请打开对话查看详情并重试", "Open chat for details and retry") : preview,
-                playSound: playSound
+                playSound: playSound,
+                serverId: serverId
             )
 
         case .question(let title):
@@ -190,7 +201,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: L("需要你回答", "Needs Your Answer"),
                 body: preview.isEmpty ? L("有一个待作答的问题", "Waiting for your answer") : preview,
-                playSound: playSound
+                playSound: playSound,
+                serverId: serverId
             )
 
         case .blocked(let prompt):
@@ -209,7 +221,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: subtitle,
                 body: body.isEmpty ? L("请打开对话或终端确认后继续", "Open chat or Terminal to continue") : body,
-                playSound: playSound
+                playSound: playSound,
+                serverId: serverId
             )
 
         case .subagentBlocked(let subagentName, let message):
@@ -221,7 +234,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: L("子代理「\(subagentName)」等待处理", "Subagent \"\(subagentName)\" needs attention"),
                 body: body.isEmpty ? L("请打开对话或终端查看子代理状态", "Open chat or Terminal to inspect subagent") : body,
-                playSound: playSound
+                playSound: playSound,
+                serverId: serverId
             )
 
         case .scheduleFailed(let scheduleId, let scheduleName, let reason):
@@ -233,7 +247,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: L("定时任务「\(scheduleName)」触发失败", "Schedule \"\(scheduleName)\" Failed"),
                 body: body.isEmpty ? L("请打开详情查看定时任务状态", "Open details to inspect schedule status") : body,
-                playSound: playSound
+                playSound: playSound,
+                serverId: serverId
             )
 
         case .scheduleSessionBlocked(let prompt):
@@ -252,7 +267,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: subtitle,
                 body: body.isEmpty ? L("请打开后台定时会话终端确认后继续", "Open the schedule session terminal to continue") : body,
-                playSound: playSound
+                playSound: playSound,
+                serverId: serverId
             )
 
         case .scheduleSessionError(let message):
@@ -264,7 +280,8 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 title: bot.name,
                 subtitle: L("后台定时会话异常", "Schedule Session Error"),
                 body: body.isEmpty ? L("请打开后台定时会话终端排查原因", "Open the schedule session terminal to inspect") : body,
-                playSound: playSound
+                playSound: playSound,
+                serverId: serverId
             )
         }
     }
@@ -302,10 +319,12 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let botId = response.notification.request.content.userInfo["botId"] as? String
+        let userInfo = response.notification.request.content.userInfo
+        let botId = userInfo["botId"] as? String
+        let serverId = userInfo["serverId"] as? String ?? MenuBarIPC.localServerId
         await MainActor.run {
             if let botId {
-                self.onOpenBotFromNotification?(botId)
+                self.onOpenBotFromNotification?(ConversationRef(serverId: serverId, conversationId: botId))
             }
         }
     }

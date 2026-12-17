@@ -69,16 +69,12 @@ struct RemoteReplyAttachmentTests {
         #expect(attachments().first?.kind == .file)
     }
 
-    @Test("用户消息里的 ~ 路径按 server 主目录展开，且切换 server 主目录后不串缓存")
+    @Test("用户消息里的 ~ 路径按所属 server 主目录展开，且切换 server 主目录后不串缓存")
     func userMessageTildeExpandsWithServerHome() async throws {
-        let previousHome = RemoteFiles.serverHomeDirectory
-        defer { RemoteFiles.serverHomeDirectory = previousHome }
-
         let prompt = "看下 ~/notes/remote-\(UUID().uuidString).md"
 
-        RemoteFiles.serverHomeDirectory = "/Users/server-a"
         let taskA = DispatchTask(id: "u1", botId: "a", botName: "A", prompt: prompt, groupId: nil, createdAt: Date(timeIntervalSince1970: 1))
-        let modelA = BotConversationModel(botId: "a", fileExists: { _ in true })
+        let modelA = BotConversationModel(botId: "a", fileExists: { _ in true }, homeDirectory: { "/Users/server-a" })
         modelA.update(tasks: [taskA])
 
         let userLinkPath: (BotConversationModel) -> String? = { model in
@@ -98,9 +94,8 @@ struct RemoteReplyAttachmentTests {
         }
         #expect(userLinkPath(modelA)?.hasPrefix("/Users/server-a/notes/remote-") == true)
 
-        RemoteFiles.serverHomeDirectory = "/Users/server-b"
         let taskB = DispatchTask(id: "u2", botId: "b", botName: "B", prompt: prompt, groupId: nil, createdAt: Date(timeIntervalSince1970: 2))
-        let modelB = BotConversationModel(botId: "b", fileExists: { _ in true })
+        let modelB = BotConversationModel(botId: "b", fileExists: { _ in true }, homeDirectory: { "/Users/server-b" })
         modelB.update(tasks: [taskB])
 
         let deadlineB = ContinuousClock.now + Self.waitLimit
@@ -110,9 +105,8 @@ struct RemoteReplyAttachmentTests {
         #expect(userLinkPath(modelB)?.hasPrefix("/Users/server-b/notes/remote-") == true)
 
         // 切回 server-a 时应直接命中 server-a 的缓存（同步立即可得，不串到 server-b）
-        RemoteFiles.serverHomeDirectory = "/Users/server-a"
         let taskC = DispatchTask(id: "u3", botId: "c", botName: "C", prompt: prompt, groupId: nil, createdAt: Date(timeIntervalSince1970: 3))
-        let modelC = BotConversationModel(botId: "c", fileExists: { _ in true })
+        let modelC = BotConversationModel(botId: "c", fileExists: { _ in true }, homeDirectory: { "/Users/server-a" })
         modelC.update(tasks: [taskC])
         #expect(userLinkPath(modelC)?.hasPrefix("/Users/server-a/notes/remote-") == true)
     }

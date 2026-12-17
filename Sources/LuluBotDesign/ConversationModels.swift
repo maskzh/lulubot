@@ -22,7 +22,7 @@ public final class ConversationModels {
         }
     }
 
-    public init(mirror: EngineMirror, remoteFiles: RemoteFiles = .shared, chatFontSize: ChatFontSize, showsReplyActions: Bool) {
+    public init(mirror: EngineMirror, remoteFiles: RemoteFiles, chatFontSize: ChatFontSize, showsReplyActions: Bool) {
         self.mirror = mirror
         self.remoteFiles = remoteFiles
         self.chatFontSize = chatFontSize

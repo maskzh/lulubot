@@ -20,27 +20,31 @@ struct ChatComposerPane: View {
 
     var body: some View {
         let _ = state.clientPreferences.language
-        if let target = context.target {
-            let pendingBot = state.members(of: target).first { BotInteractionDock.isNeeded(state: state, bot: $0) }
-            let blockingSurfaces = state.members(of: target).flatMap(state.pendingBlockingSurfaces(for:))
+        if let target = context.target, let connection = context.connection {
+            let mirror = connection.session.mirror
+            let members = mirror.members(of: target)
+            let pendingBot = members.first { BotInteractionDock.isNeeded(connection: connection, bot: $0) }
+            let blockingSurfaces = members.flatMap { mirror.pendingBlockingSurfaces(for: $0) }
             Group {
                 if let pendingBot {
-                    BotInteractionDock(state: state, bot: pendingBot)
+                    BotInteractionDock(state: state, connection: connection, bot: pendingBot)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
                     // 输入框始终保留（草稿、焦点不受影响），被卡片盖住时不可点
                     ZStack(alignment: .bottom) {
                         ChatComposerView(
                             state: state,
-                            target: target,
+                            context: context,
                             addMenuToggleTrigger: context.addMenuToggle
                         )
                         .opacity(blockingSurfaces.isEmpty ? 1 : 0)
                         .allowsHitTesting(blockingSurfaces.isEmpty)
                         if !blockingSurfaces.isEmpty {
                             BotInteractionDock.frame(
-                                BlockingSurfaceDock(surfaces: blockingSurfaces) { state.dismissSurface($0) } onAction: { surface, name, context, data in
-                                    state.submitSurfaceAction(surface, actionName: name, context: context, data: data)
+                                BlockingSurfaceDock(surfaces: blockingSurfaces) {
+                                    state.dismissSurface($0, on: connection)
+                                } onAction: { surface, name, actionContext, data in
+                                    state.submitSurfaceAction(surface, actionName: name, context: actionContext, data: data, on: connection)
                                 }
                             )
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -51,6 +55,7 @@ struct ChatComposerPane: View {
             .animation(DS.Motion.standard, value: pendingBot?.id)
             .animation(DS.Motion.standard, value: blockingSurfaces.map(\.id))
             .environment(\.chatFontSize, state.clientPreferences.chatFontSize)
+            .environment(\.remoteFiles, connection.session.remoteFiles)
             // 按实际宽度定宽，intrinsic 高度才按真实换行计算
             .frame(width: width.value > 0 ? width.value : nil)
         }

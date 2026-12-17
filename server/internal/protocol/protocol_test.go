@@ -193,7 +193,7 @@ func TestNonNilCollectionsAndMCPSessionNull(t *testing.T) {
 	}
 	text := string(raw)
 	for _, field := range []string{
-		`"bots":[]`, `"agents":[]`, `"groups":[]`, `"railOrder":[]`,
+		`"bots":[]`, `"agents":[]`, `"groups":[]`,
 		`"tasks":[]`, `"surfaces":[]`, `"schedules":[]`, `"imStatuses":[]`,
 		`"sharedSkills":[]`, `"installedAgentIds":[]`,
 		`"botStatuses":{}`, `"sessionTitles":{}`, `"botActivities":{}`,

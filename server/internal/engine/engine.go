@@ -146,7 +146,6 @@ type Engine struct {
 	agents                     []protocol.ExternalAgent
 	installedAgentIDs          []string
 	groups                     []protocol.BotGroup
-	railOrder                  []string
 	tasks                      []protocol.DispatchTask
 	surfaces                   []protocol.BotSurface
 	schedules                  []protocol.BotSchedule
@@ -347,7 +346,6 @@ func New(st store.Store, opts Options) *Engine {
 		agents:                     []protocol.ExternalAgent{},
 		installedAgentIDs:          []string{},
 		groups:                     []protocol.BotGroup{},
-		railOrder:                  []string{},
 		tasks:                      []protocol.DispatchTask{},
 		surfaces:                   []protocol.BotSurface{},
 		schedules:                  []protocol.BotSchedule{},

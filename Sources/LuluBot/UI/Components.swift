@@ -9,11 +9,11 @@ import SwiftUI
 enum AvatarImageCache {
     private static var cache: [String: NSImage] = [:]
 
-    static func image(at path: String) -> NSImage? {
+    static func image(at path: String, remoteFiles: RemoteFiles) -> NSImage? {
         if let cached = cache[path] { return cached }
         // 远程时后台下载头像
-        guard let local = RemoteFiles.shared.cached(path) else {
-            Task { await RemoteFiles.shared.fetch(URL(fileURLWithPath: path)) }
+        guard let local = remoteFiles.cached(path) else {
+            Task { await remoteFiles.fetch(URL(fileURLWithPath: path)) }
             return nil
         }
         guard let loaded = NSImage(contentsOfFile: local) else { return nil }

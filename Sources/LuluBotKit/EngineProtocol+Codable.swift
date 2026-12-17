@@ -63,7 +63,7 @@ extension EngineRequest: Codable {
         case retryTask
         case cancelTask
         case stopConversation
-        case arrangeRail
+        case setConversationPinned
         case markRead
         case markUnread
         case createGroup
@@ -118,7 +118,6 @@ extension EngineRequest: Codable {
         case sendNow
         case task
         case conversationId
-        case order
         case pinned
         case at
         case memberIds
@@ -269,10 +268,10 @@ extension EngineRequest: Codable {
         case .stopConversation(let conversationId):
             var p = try begin(.stopConversation)
             try p.encode(conversationId, forKey: .conversationId)
-        case .arrangeRail(let order, let pinned):
-            var p = try begin(.arrangeRail)
-            try p.encode(order, forKey: .order)
-            try p.encodeIfPresent(pinned, forKey: .pinned)
+        case .setConversationPinned(let id, let pinned):
+            var p = try begin(.setConversationPinned)
+            try p.encode(id, forKey: .conversationId)
+            try p.encode(pinned, forKey: .pinned)
         case .markRead(let conversationId, let at):
             var p = try begin(.markRead)
             try p.encode(conversationId, forKey: .conversationId)
@@ -478,10 +477,10 @@ extension EngineRequest: Codable {
             return .cancelTask(try p.decode(DispatchTask.self, forKey: .task))
         case .stopConversation:
             return .stopConversation(try p.decode(String.self, forKey: .conversationId))
-        case .arrangeRail:
-            return .arrangeRail(
-                try p.decode([String].self, forKey: .order),
-                pinned: try p.decodeIfPresent([String].self, forKey: .pinned)
+        case .setConversationPinned:
+            return .setConversationPinned(
+                id: try p.decode(String.self, forKey: .conversationId),
+                pinned: try p.decode(Bool.self, forKey: .pinned)
             )
         case .markRead:
             return .markRead(

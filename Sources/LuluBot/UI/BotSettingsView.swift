@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
@@ -5,6 +6,7 @@ import SwiftUI
 /// 精简 Bot 信息向下弹出框：点击顶部当前 Bot 胶囊展开，编辑名称/简介、管理基础信息及 Lead/删除操作
 struct BotInfoPopover: View {
     let botId: String
+    let connection: MacConnection
     @Bindable var state: AppState
     let onRequestMakeLead: (Bot) -> Void
     let onRequestDelete: (Bot) -> Void
@@ -22,8 +24,10 @@ struct BotInfoPopover: View {
 
     private static let avatarSize: CGFloat = 46
 
+    private var mirror: EngineMirror { connection.session.mirror }
+
     private var bot: Bot? {
-        state.bots.first { $0.id == botId }
+        mirror.bots.first { $0.id == botId }
     }
 
     var body: some View {
@@ -41,9 +45,9 @@ struct BotInfoPopover: View {
         .frame(width: DS.Layout.botInfoPopoverWidth, alignment: .topLeading)
         .task(id: botId) {
             syncFields()
-            await state.refreshBotStates()
-            if let bot, state.agent(for: bot)?.integration == .agy {
-                await state.refreshBotUsage(botId: botId)
+            await state.refreshBotStates(on: connection)
+            if let bot, mirror.agent(for: bot)?.integration == .agy {
+                await state.refreshBotUsage(botId: botId, on: connection)
             }
         }
         .onChange(of: bot?.agentId) { _, _ in syncModelField() }
@@ -59,7 +63,7 @@ struct BotInfoPopover: View {
         ) { targetAgent in
             Button(L("切换并开启新话题", "Switch & Start New Topic")) {
                 if let bot {
-                    state.switchBotAgent(bot, to: targetAgent)
+                    state.switchBotAgent(bot, to: targetAgent, on: connection)
                 }
                 pendingSwitchAgent = nil
             }
@@ -69,9 +73,9 @@ struct BotInfoPopover: View {
     }
 
     private func content(for bot: Bot) -> some View {
-        let runtimeStatus = state.status(of: bot)
+        let runtimeStatus = mirror.status(of: bot)
         let runtime = runtimeStatus.state
-        let agentName = state.agent(for: bot)?.name ?? bot.agentId
+        let agentName = mirror.agent(for: bot)?.name ?? bot.agentId
         let turnCount = runtimeStatus.turn ?? 0
 
         return VStack(alignment: .leading, spacing: 14) {
@@ -102,11 +106,20 @@ struct BotInfoPopover: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        if let sessionTitle = state.sessionTitles[bot.id] {
+                        if let sessionTitle = mirror.sessionTitles[bot.id] {
                             Text(sessionTitle)
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1)
+                        }
+                        if state.isMultiServer {
+                            HStack(spacing: DS.Spacing.xs) {
+                                Image(systemName: state.serverIcon(for: connection.id).symbolName)
+                                Text(state.serverTitle(for: connection.id))
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
                         }
                     }
                 }
@@ -151,10 +164,10 @@ struct BotInfoPopover: View {
                 profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
                 agentSwitchRow(for: bot)
                 modelSwitchRow(for: bot)
-                if (state.agent(for: bot)?.integration ?? .codex).supportsEffort {
+                if (mirror.agent(for: bot)?.integration ?? .codex).supportsEffort {
                     effortSwitchRow(for: bot)
                 }
-                if let usage = state.botUsages[bot.id] {
+                if let usage = mirror.botUsages[bot.id] {
                     if let context = usage.contextUsedPercent {
                         usageRow(label: L("上下文", "Context"), value: "\(context)%")
                     }
@@ -177,16 +190,16 @@ struct BotInfoPopover: View {
             Divider()
 
             // IM 渠道（默认只读一行，按需展开配置）
-            BotIMSectionView(bot: bot, state: state)
+            BotIMSectionView(bot: bot, connection: connection, state: state)
 
             Divider()
 
             // Bot 级别可选内置 MCP 能力开关（默认折叠只占一行）
-            BotToolGroupsSectionView(bot: bot, state: state)
+            BotToolGroupsSectionView(bot: bot, connection: connection, state: state)
 
-            BotScheduleSectionView(bot: bot, state: state)
+            BotScheduleSectionView(bot: bot, connection: connection, state: state)
 
-            let visibleSharedSkills = state.sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) }
+            let visibleSharedSkills = mirror.sharedSkills.filter { !MentionParser.hiddenInternalSkills.contains($0) }
             if !visibleSharedSkills.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
@@ -211,8 +224,8 @@ struct BotInfoPopover: View {
 
     /// Agent 切换行：直接展示原生选择器，选中其他 Agent 时复用确认/切换流程
     private func agentSwitchRow(for bot: Bot) -> some View {
-        let choices = state.mirror.switchableAgents(for: bot)
-        let fallbackName = state.agent(for: bot)?.name ?? bot.agentId
+        let choices = mirror.switchableAgents(for: bot)
+        let fallbackName = mirror.agent(for: bot)?.name ?? bot.agentId
         return HStack(spacing: DS.Spacing.md) {
             Text("Agent")
                 .font(.subheadline)
@@ -222,16 +235,16 @@ struct BotInfoPopover: View {
                 agents: choices,
                 selectedId: bot.agentId,
                 fallbackName: fallbackName,
-                isEnabled: choices.count > 1 && !(state.isRemote && state.remoteConnected != true)
+                isEnabled: choices.count > 1 && !(connection.session.isRemote && connection.session.remoteConnected != true)
             ) { target in
                 if let editing = editingField { finishEditing(editing) }
                 guard target.id != bot.agentId else { return }
-                if state.mirror.isBotBusy(bot) {
-                    state.switchBotAgent(bot, to: target)
-                } else if state.mirror.switchingAgentEndsConversation(bot) {
+                if mirror.isBotBusy(bot) {
+                    state.switchBotAgent(bot, to: target, on: connection)
+                } else if mirror.switchingAgentEndsConversation(bot) {
                     pendingSwitchAgent = target
                 } else {
-                    state.switchBotAgent(bot, to: target)
+                    state.switchBotAgent(bot, to: target, on: connection)
                 }
             }
         }
@@ -241,8 +254,8 @@ struct BotInfoPopover: View {
     /// 模型切换行：有服务端模型列表时用下拉选择，未就绪或探测失败时回退为输入框填写
     @ViewBuilder
     private func modelSwitchRow(for bot: Bot) -> some View {
-        let catalog = state.agentModels[bot.agentId] ?? []
-        let reported = state.botModels[bot.id]
+        let catalog = mirror.agentModels[bot.agentId] ?? []
+        let reported = mirror.botModels[bot.id]
         if !catalog.isEmpty {
             let options = BotModelPickerOptions.modelOptions(
                 selectedModel: bot.model,
@@ -250,7 +263,7 @@ struct BotInfoPopover: View {
                 reportedModel: reported
             )
             let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
-            let isRemoteDisconnected = state.isRemote && state.remoteConnected != true
+            let isRemoteDisconnected = connection.session.isRemote && connection.session.remoteConnected != true
             HStack(spacing: DS.Spacing.md) {
                 Text(L("模型", "Model"))
                     .font(.subheadline)
@@ -267,7 +280,7 @@ struct BotInfoPopover: View {
                     guard normalized != bot.model else { return }
                     var updated = bot
                     updated.model = normalized
-                    state.updateBot(updated)
+                    state.updateBot(updated, on: connection)
                 }
             }
             .frame(minHeight: DS.Control.editableRowMinHeight)
@@ -283,13 +296,13 @@ struct BotInfoPopover: View {
 
     /// 思考等级（effort）切换行：按当前 Agent CLI 支持的等级列出
     private func effortSwitchRow(for bot: Bot) -> some View {
-        let integration = state.agent(for: bot)?.integration ?? .codex
+        let integration = mirror.agent(for: bot)?.integration ?? .codex
         let options = BotModelPickerOptions.effortOptions(
             integration: integration,
             selectedEffort: bot.effort
         )
         let selected = bot.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
-        let isRemoteDisconnected = state.isRemote && state.remoteConnected != true
+        let isRemoteDisconnected = connection.session.isRemote && connection.session.remoteConnected != true
         return HStack(spacing: DS.Spacing.md) {
             Text(L("思考等级", "Effort"))
                 .font(.subheadline)
@@ -306,7 +319,7 @@ struct BotInfoPopover: View {
                 guard normalized != bot.effort else { return }
                 var updated = bot
                 updated.effort = normalized
-                state.updateBot(updated)
+                state.updateBot(updated, on: connection)
             }
         }
         .frame(minHeight: DS.Control.editableRowMinHeight)
@@ -337,7 +350,7 @@ struct BotInfoPopover: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: DS.Spacing.xs)
-            BotHotKeyRecorder(state: state, bot: bot)
+            BotHotKeyRecorder(state: state, bot: bot, connection: connection)
                 .controlSize(.small)
         }
         .frame(minHeight: DS.Control.editableRowMinHeight)
@@ -451,7 +464,7 @@ struct BotInfoPopover: View {
             updated = profileUpdated
             changed = true
         }
-        let catalog = state.agentModels[bot.agentId] ?? []
+        let catalog = mirror.agentModels[bot.agentId] ?? []
         if catalog.isEmpty {
             let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalized: String? = trimmed.isEmpty ? nil : trimmed
@@ -460,7 +473,7 @@ struct BotInfoPopover: View {
                 changed = true
             }
         }
-        if changed { state.updateBot(updated) }
+        if changed { state.updateBot(updated, on: connection) }
     }
 
     private func saveProfile() {
@@ -469,19 +482,19 @@ struct BotInfoPopover: View {
             nameInput = bot.name
             return
         }
-        if let updated = bot.updatingProfile(name: nameInput, summary: summaryInput) { state.updateBot(updated) }
+        if let updated = bot.updatingProfile(name: nameInput, summary: summaryInput) { state.updateBot(updated, on: connection) }
     }
 
     private func saveModelIfNeeded() {
         guard let bot else { return }
-        let catalog = state.agentModels[bot.agentId] ?? []
+        let catalog = mirror.agentModels[bot.agentId] ?? []
         guard catalog.isEmpty else { return }
         let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalized: String? = trimmed.isEmpty ? nil : trimmed
         guard normalized != bot.model else { return }
         var updated = bot
         updated.model = normalized
-        state.updateBot(updated)
+        state.updateBot(updated, on: connection)
     }
 
     private func skillBinding(_ skill: String, for bot: Bot) -> Binding<Bool> {
@@ -494,7 +507,7 @@ struct BotInfoPopover: View {
                 } else if !enabled {
                     updated.enabledSkills.removeAll { $0 == skill }
                 }
-                state.updateBot(updated)
+                state.updateBot(updated, on: connection)
             }
         )
     }

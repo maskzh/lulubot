@@ -121,6 +121,11 @@ public final class ServerConnection<Models: ServerConversationModels> {
 
     public var isConnectionReady: Bool { session.isConnectionReady }
 
+    /// 当前连接是否已建立并可操作（远程需握手完成，本机需连接就绪）
+    public var isConnected: Bool {
+        session.isRemote ? session.remoteConnected == true : session.isConnectionReady
+    }
+
     /// 是否有在途发送或语音识别任务（期间避免重连打断）
     public var hasInFlightSend: Bool {
         !session.sendingConversationIds.isEmpty || !session.transcribingConversationIds.isEmpty

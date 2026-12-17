@@ -15,8 +15,6 @@ public final class EngineMirror {
     /// server 探测到已安装的 Agent id；旧版 server 不报时为 nil
     public private(set) var installedAgentIds: Set<String>?
     public private(set) var groups: [BotGroup] = []
-    /// 侧栏会话（Bot 与群聊混排）保存的顺序
-    public private(set) var railOrder: [String] = []
     /// 全部任务（新的在前）
     public private(set) var tasks: [DispatchTask] = []
     /// Bot 通过 render 创建的 A2UI 交互卡片
@@ -82,7 +80,7 @@ public final class EngineMirror {
     /// 当前数据导出为快照（存本地缓存用，载入时与 server 快照走同一路径）
     public func snapshot() -> EngineSnapshot {
         EngineSnapshot(
-            bots: bots, agents: agents, groups: groups, railOrder: railOrder, tasks: tasks,
+            bots: bots, agents: agents, groups: groups, tasks: tasks,
             surfaces: surfaces, schedules: schedules, botStatuses: botStatuses,
             sessionTitles: sessionTitles, botActivities: botActivities,
             subagentsByBot: subagentsByBot, scheduleSessionStatuses: scheduleSessionStatuses,
@@ -115,9 +113,6 @@ public final class EngineMirror {
             guard groups != next else { return false }
             groups = next
             recomputeUnreadCounts()
-        case .railOrder(let next):
-            guard railOrder != next else { return false }
-            railOrder = next
         case .tasks(let next):
             guard tasks != next else { return false }
             tasks = next
@@ -188,13 +183,6 @@ public final class EngineMirror {
             return false
         }
         return true
-    }
-
-    /// 侧栏拖拽时先改本地镜像（server 落盘后会推回同样的结果）
-    public func arrangeRailLocally(_ arranged: [String]) {
-        let rank = Dictionary(arranged.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        railOrder = arranged
-        bots = bots.sorted { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
     }
 
     // MARK: - 查询
@@ -274,9 +262,9 @@ public final class EngineMirror {
         tasks.filter { $0.status.isPending }.count
     }
 
-    /// 侧栏会话 id：Bot 与群聊混排（按保存的顺序）
+    /// 侧栏会话 id 的基础顺序：Bot 与群聊混排（展示排序见 `sortedRailIds`）
     public var railIds: [String] {
-        BotStore.railOrder(bots: bots, groups: groups, saved: railOrder)
+        bots.map(\.id) + groups.map(\.id)
     }
 
     /// Bot 的展示状态：有进行中任务时立即显示为工作中，并补上钩子上报的实时动作
@@ -443,7 +431,7 @@ extension EngineSnapshot {
     /// 按事件拆开，与增量事件走同一写入路径
     public var events: [EngineEvent] {
         [
-            .serverSettings(serverSettings), .agents(agents), .bots(bots), .groups(groups), .railOrder(railOrder),
+            .serverSettings(serverSettings), .agents(agents), .bots(bots), .groups(groups),
             .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .botStatuses(botStatuses),
             .sessionTitles(sessionTitles), .botActivities(botActivities), .subagents(subagentsByBot),
             .scheduleSessionStatuses(scheduleSessionStatuses), .imStatuses(imStatuses), .sharedSkills(sharedSkills)
@@ -749,49 +737,42 @@ extension EngineMirror {
     /// 切换指定会话的置顶状态：先乐观更新本地镜像，返回同步给 server 落盘的请求
     public func togglePin(_ conversationId: String) -> EngineRequest? {
         var found = false
+        var pinned = false
         var nextBots = bots
         if let index = nextBots.firstIndex(where: { $0.id == conversationId }) {
-            nextBots[index].isPinned.toggle()
+            pinned = !nextBots[index].isPinned
+            nextBots[index].isPinned = pinned
             bots = nextBots
             found = true
         }
         var nextGroups = groups
         if let index = nextGroups.firstIndex(where: { $0.id == conversationId }) {
-            nextGroups[index].isPinned.toggle()
+            pinned = !nextGroups[index].isPinned
+            nextGroups[index].isPinned = pinned
             groups = nextGroups
             found = true
         }
         guard found else { return nil }
-        let pinnedIds = railIds.filter { isPinned($0) }
-        return .arrangeRail(railIds, pinned: pinnedIds)
+        return .setConversationPinned(id: conversationId, pinned: pinned)
     }
 
-    /// 按给定顺序重排：先改本地镜像（拖动时实时生效），返回交给 server 落盘的请求；没有变化时返回 nil
-    public func arrangeRail(_ ordered: [String]) -> EngineRequest? {
-        guard ordered != railIds else { return nil }
-        arrangeRailLocally(ordered)
-        return .arrangeRail(ordered)
-    }
-
-    /// 拖动换位（Mac 侧栏）：把 id 挪到 targetId 的位置
-    public func moveRail(_ id: String, onto targetId: String) -> EngineRequest? {
-        var order = railIds
-        guard id != targetId, let from = order.firstIndex(of: id), let to = order.firstIndex(of: targetId) else { return nil }
-        order.insert(order.remove(at: from), at: to)
-        return arrangeRail(order)
-    }
-
-    /// 列表拖动排序（List.onMove 语义，iOS 用）
-    public func moveRail(fromOffsets source: IndexSet, toOffset destination: Int) -> EngineRequest? {
-        var order = railIds
-        let moved = source.filter(order.indices.contains).map { order[$0] }
-        guard !moved.isEmpty else { return nil }
-        let insertAt = destination - source.filter { $0 < destination }.count
-        order.removeAll(where: moved.contains)
-        order.insert(contentsOf: moved, at: min(insertAt, order.count))
-        // 原地放下（顺序没变）不算拖动
-        guard order != railIds else { return nil }
-        return arrangeRail(order)
+    /// 直接设置指定会话的置顶状态：先乐观更新本地镜像，返回同步给 server 落盘的请求
+    public func setPinned(_ conversationId: String, pinned: Bool) -> EngineRequest? {
+        if let index = bots.firstIndex(where: { $0.id == conversationId }) {
+            guard bots[index].isPinned != pinned else { return nil }
+            var nextBots = bots
+            nextBots[index].isPinned = pinned
+            bots = nextBots
+            return .setConversationPinned(id: conversationId, pinned: pinned)
+        }
+        if let index = groups.firstIndex(where: { $0.id == conversationId }) {
+            guard groups[index].isPinned != pinned else { return nil }
+            var nextGroups = groups
+            nextGroups[index].isPinned = pinned
+            groups = nextGroups
+            return .setConversationPinned(id: conversationId, pinned: pinned)
+        }
+        return nil
     }
 }
 

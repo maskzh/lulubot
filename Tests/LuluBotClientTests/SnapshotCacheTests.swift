@@ -17,7 +17,6 @@ struct SnapshotCacheTests {
         let mirror = EngineMirror()
         mirror.apply(.bots([Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")]))
         mirror.apply(.tasks([DispatchTask(id: "t1", botId: "a", botName: "A", prompt: "hi", groupId: nil, createdAt: Date(timeIntervalSince1970: 1))]))
-        mirror.apply(.railOrder(["a"]))
         mirror.apply(.installedAgents(["codex"]))
         mirror.apply(.readCursors([:]))
         mirror.apply(.rexInstalled(true))
@@ -32,7 +31,6 @@ struct SnapshotCacheTests {
         for event in sampleMirror().snapshot().events { restored.apply(event) }
         #expect(restored.bots.map(\.id) == ["a"])
         #expect(restored.tasks(for: "a").map(\.id) == ["t1"])
-        #expect(restored.railOrder == ["a"])
         #expect(restored.botModels["a"] == "gpt-5.4")
     }
 
@@ -69,11 +67,10 @@ struct SnapshotCacheTests {
         var snapshot = sampleMirror().snapshot()
         snapshot.homeDirectory = "/Users/server"
         cache.save(SnapshotCache.Entry(snapshot: snapshot, cursor: EventCursor(epoch: "e", seq: 7)), for: endpoint)
-        RemoteFiles.serverHomeDirectory = nil
         let session = EngineSession(client: EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile), cache: cache)
         session.start()
         defer { session.client.stop() }
-        #expect(RemoteFiles.serverHomeDirectory == "/Users/server")
+        #expect(session.remoteFiles.homeDirectory == "/Users/server")
 
         // 再存盘时主目录不能丢，否则下次冷启动又退回本机主目录
         session.saveCache()

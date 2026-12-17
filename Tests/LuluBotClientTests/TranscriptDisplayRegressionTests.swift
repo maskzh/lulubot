@@ -11,7 +11,7 @@ struct TranscriptDisplayRegressionTests {
     @Test("冷启动快照先发 .bots 后发 .tasks 时，不把历史最后一条回复误判为新到达回复")
     func coldSnapshotBotsBeforeTasksDoesNotTriggerArrival() async throws {
         let mirror = EngineMirror()
-        let models = ConversationModels(mirror: mirror, chatFontSize: .mobile, showsReplyActions: false)
+        let models = ConversationModels(mirror: mirror, remoteFiles: RemoteFiles(), chatFontSize: .mobile, showsReplyActions: false)
         let bot = Bot(id: "cold-snap-bot", name: "ColdBot", agentId: "codex", workspacePath: "/tmp/cold")
         let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
 

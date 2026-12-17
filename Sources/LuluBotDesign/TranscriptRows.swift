@@ -144,7 +144,7 @@ public enum TranscriptRowBuilder {
         surfaces: [BotSurface],
         hasHiddenHistory: Bool = false,
         showsReplyActions: Bool = true,
-        homeDirectory: String? = RemoteFiles.serverHomeDirectory
+        homeDirectory: String? = nil
     ) -> [TranscriptDisplayRow] {
         var rows: [TranscriptDisplayRow] = []
         rows.reserveCapacity(items.count * 3)
@@ -389,7 +389,7 @@ public enum TranscriptRowBuilder {
 
 extension TranscriptRowBuilder {
     /// 回复正文分段：顶层没有独占一段的图片时整段原文一行（不再解析）；有图片时按原文切开（少见，按需解析）
-    static func replySegments(text: String, blocks: [MarkdownBlock], homeDirectory: String? = RemoteFiles.serverHomeDirectory) -> [MarkdownSegment] {
+    static func replySegments(text: String, blocks: [MarkdownBlock], homeDirectory: String? = nil) -> [MarkdownSegment] {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let hasStandaloneImage = blocks.contains { if case .image = $0 { true } else { false } }
         return hasStandaloneImage ? MarkdownDocument.segments(text, homeDirectory: homeDirectory) : [.markdown(text)]

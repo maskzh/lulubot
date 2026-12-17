@@ -6,44 +6,49 @@ import Foundation
 // MARK: - 输入草稿、内联 `@` 胶囊与桌面上下文采集
 
 extension AppState {
-    /// 兼容主窗口/深链访问当前选中 Bot 的纯文本草稿
+    /// 取跨服引用对应的会话（未找到返回 nil）
+    func session(for ref: ConversationRef?) -> EngineSession? {
+        connection(for: ref)?.session
+    }
+
+    /// 兼容主窗口/深链访问当前选中会话的纯文本草稿
     var draftPrompt: String {
-        get { draft(for: selectedBot?.id).segments.plainText }
-        set { setDraftPlainText(newValue, for: selectedBot?.id) }
+        get { draft(for: selectedConversationRef).segments.plainText }
+        set { setDraftPlainText(newValue, for: selectedConversationRef) }
     }
 
-    func draft(for botId: String?) -> ComposerDraft {
-        guard let botId else { return ComposerDraft() }
-        return drafts.draft(for: botId)
+    func draft(for ref: ConversationRef?) -> ComposerDraft {
+        guard let ref, let session = session(for: ref) else { return ComposerDraft() }
+        return session.drafts.draft(for: ref.conversationId)
     }
 
-    func setDraftPlainText(_ text: String, for botId: String?) {
-        guard let id = botId ?? selectedBot?.id else { return }
-        drafts.setPlainText(text, for: id)
+    func setDraftPlainText(_ text: String, for ref: ConversationRef?) {
+        guard let ref, let session = session(for: ref) else { return }
+        session.drafts.setPlainText(text, for: ref.conversationId)
     }
 
     /// 编辑器打字或 Backspace 删除后回写片段
-    func syncDraftFromEditor(_ segments: [MessageSegment], for botId: String?) {
-        guard let id = botId ?? selectedBot?.id else { return }
-        drafts.syncFromEditor(segments, for: id)
+    func syncDraftFromEditor(_ segments: [MessageSegment], for ref: ConversationRef?) {
+        guard let ref, let session = session(for: ref) else { return }
+        session.drafts.syncFromEditor(segments, for: ref.conversationId)
     }
 
     /// 在末尾插入纯文本触发符
-    func appendTextTrigger(_ text: String, for botId: String?) {
-        guard let id = botId ?? selectedBot?.id else { return }
-        drafts.appendTextTrigger(text, for: id)
+    func appendTextTrigger(_ text: String, for ref: ConversationRef?) {
+        guard let ref, let session = session(for: ref) else { return }
+        session.drafts.appendTextTrigger(text, for: ref.conversationId)
     }
 
     /// 移除末尾正在输入的 `@query`（在执行框选截图/日程/提醒等上下文采集前调用）
-    func removeActiveMentionQuery(for botId: String?) {
-        guard let id = botId ?? selectedBot?.id else { return }
-        drafts.removeActiveMentionQuery(for: id)
+    func removeActiveMentionQuery(for ref: ConversationRef?) {
+        guard let ref, let session = session(for: ref) else { return }
+        session.drafts.removeActiveMentionQuery(for: ref.conversationId)
     }
 
     /// 插入原子化内联 `@` 胶囊（同 attachmentKey 已存在时原地替换，避免重复叠加）
-    func insertInlineToken(_ token: InlineToken, replacingActiveQuery: Bool = false, for botId: String?) {
-        guard let id = botId ?? selectedBot?.id else { return }
-        drafts.insertInlineToken(token, replacingActiveQuery: replacingActiveQuery, for: id)
+    func insertInlineToken(_ token: InlineToken, replacingActiveQuery: Bool = false, for ref: ConversationRef?) {
+        guard let ref, let session = session(for: ref) else { return }
+        session.drafts.insertInlineToken(token, replacingActiveQuery: replacingActiveQuery, for: ref.conversationId)
     }
 
     /// 将历史消息（Bot 回复或用户发言）作为引用胶囊插入当前会话草稿并聚焦输入框
@@ -52,51 +57,45 @@ extension AppState {
         source: QuotedMessage.Source = .reply,
         followUpId: String? = nil,
         text: String,
-        for botId: String? = nil
+        for ref: ConversationRef? = nil
     ) {
-        guard let id = botId ?? selectedBot?.id,
-              drafts.quoteMessage(taskId: taskId, source: source, followUpId: followUpId, text: text, for: id) else {
+        let targetRef = ref ?? selectedConversationRef
+        guard let targetRef, let session = session(for: targetRef),
+              session.drafts.quoteMessage(
+                  taskId: taskId, source: source, followUpId: followUpId, text: text, for: targetRef.conversationId
+              ) else {
             return
         }
-        bumpFocus(for: id)
+        bumpFocus(for: targetRef)
     }
 
-    func attachments(for botId: String?) -> MessageAttachments {
-        guard let botId else { return MessageAttachments() }
-        return drafts.attachments(for: botId)
+    func attachments(for ref: ConversationRef?) -> MessageAttachments {
+        guard let ref, let session = session(for: ref) else { return MessageAttachments() }
+        return session.drafts.attachments(for: ref.conversationId)
     }
 
-    func updateAttachments(for botId: String?, _ mutate: (inout MessageAttachments) -> Void) {
-        guard let id = botId ?? selectedBot?.id else { return }
-        drafts.updateAttachments(for: id, mutate)
+    func updateAttachments(for ref: ConversationRef?, _ mutate: (inout MessageAttachments) -> Void) {
+        guard let ref, let session = session(for: ref) else { return }
+        session.drafts.updateAttachments(for: ref.conversationId, mutate)
     }
 
-    func focusRevision(for botId: String?) -> Int {
-        panelFocusRevision + (botId.flatMap { focusRevisionsByBot[$0] } ?? 0)
+    func focusRevision(for ref: ConversationRef?) -> Int {
+        panelFocusRevision + (ref.flatMap { focusRevisionsByBot[$0.compositeKey] } ?? 0)
     }
 
-    func bumpFocus(for botId: String?) {
-        if let botId {
-            focusRevisionsByBot[botId, default: 0] += 1
+    func bumpFocus(for ref: ConversationRef?) {
+        if let ref {
+            focusRevisionsByBot[ref.compositeKey, default: 0] += 1
         } else {
             panelFocusRevision += 1
         }
     }
 
-    // MARK: - `@` 能力目录与桌面上下文采集
-
-    /// @ 菜单目录（与 iOS 共用 `EngineMirror.mentionCatalog`）；Mac 用本机扫描到的 Bot 专属技能
-    func buildMentionCatalog(for target: ChatTarget?) -> [MentionItem] {
-        mirror.mentionCatalog(for: target, botSkills: target?.bot.flatMap { cachedSkillsByBot[$0.id] }, preferences: clientPreferences)
-    }
-
-    func buildMentionCatalog(for targetBot: Bot? = nil) -> [MentionItem] {
-        buildMentionCatalog(for: (targetBot ?? selectedBot).map(ChatTarget.bot))
-    }
+    // MARK: - 桌面上下文采集
 
     /// 通过原生系统文件选择器添加文件、图片或目录到当前对话输入框
-    func chooseFilesToAttach(for botId: String? = nil) {
-        let resolvedBotId = botId ?? selectedBot?.id
+    func chooseFilesToAttach(for ref: ConversationRef? = nil) {
+        let resolvedRef = ref ?? selectedConversationRef
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -105,18 +104,18 @@ extension AppState {
         panel.begin { [weak self] response in
             guard response == .OK, !panel.urls.isEmpty else { return }
             Task { @MainActor [weak self] in
-                self?.addDroppedURLs(panel.urls, for: resolvedBotId)
-                self?.bumpFocus(for: resolvedBotId)
+                self?.addDroppedURLs(panel.urls, for: resolvedRef)
+                self?.bumpFocus(for: resolvedRef)
             }
         }
     }
 
     /// 通过系统照片选择器添加照片或视频到当前对话输入框
-    func choosePhotosToAttach(for botId: String? = nil) {
-        let resolvedBotId = botId ?? selectedBot?.id
+    func choosePhotosToAttach(for ref: ConversationRef? = nil) {
+        let resolvedRef = ref ?? selectedConversationRef
         PhotoAttachmentPicker.present(in: NSApp.keyWindow ?? NSApp.mainWindow) { [weak self] urls in
-            self?.addDroppedURLs(urls, for: resolvedBotId)
-            self?.bumpFocus(for: resolvedBotId)
+            self?.addDroppedURLs(urls, for: resolvedRef)
+            self?.bumpFocus(for: resolvedRef)
         }
     }
 
@@ -153,10 +152,10 @@ extension AppState {
     }
 
     /// 划词浮条选定目标：切到目标会话并把选区胶囊填入输入框，聚焦等待用户编辑发送
-    func prepareSelectionForCompose(_ captured: MessageAttachments, target: ChatTarget) {
-        focusConversation(for: target.id)
-        applyCapturedSelection(captured, for: target.id)
-        bumpFocus(for: target.id)
+    func prepareSelectionForCompose(_ captured: MessageAttachments, ref: ConversationRef) {
+        selectConversation(ref)
+        applyCapturedSelection(captured, for: ref)
+        bumpFocus(for: ref)
     }
 
     /// 划词胶囊：和引用胶囊一样直接显示选中的文字（单行截断），悬停与点开看完整原文
@@ -171,49 +170,51 @@ extension AppState {
     }
 
     @discardableResult
-    private func applyCapturedSelection(_ captured: MessageAttachments, for botId: String? = nil) -> Bool {
-        let resolvedBotId = botId ?? selectedBot?.id
+    private func applyCapturedSelection(_ captured: MessageAttachments, for ref: ConversationRef? = nil) -> Bool {
+        let resolvedRef = ref ?? selectedConversationRef
         if !captured.items.isEmpty {
-            updateAttachments(for: resolvedBotId) { env in
+            updateAttachments(for: resolvedRef) { env in
                 env.appName = captured.appName
                 env.bundleIdentifier = captured.bundleIdentifier
                 env.windowTitle = captured.windowTitle
                 env.items.append(contentsOf: captured.items)
             }
             for item in captured.items {
-                insertInlineToken(InlineToken.fromAttachment(item), for: resolvedBotId)
+                insertInlineToken(InlineToken.fromAttachment(item), for: resolvedRef)
             }
             return true
         }
         guard let text = captured.selectedText, !text.isEmpty else { return false }
-        updateAttachments(for: resolvedBotId) { env in
+        updateAttachments(for: resolvedRef) { env in
             env.appName = captured.appName
             env.bundleIdentifier = captured.bundleIdentifier
             env.windowTitle = captured.windowTitle
             env.selectedText = text
         }
-        insertInlineToken(makeSelectionToken(text: text), for: resolvedBotId)
+        insertInlineToken(makeSelectionToken(text: text), for: resolvedRef)
         return true
     }
 
     @discardableResult
-    func attachFromClipboard(for botId: String? = nil, includePlainText: Bool = true) -> Bool {
-        statusBanner = nil
+    func attachFromClipboard(for ref: ConversationRef? = nil, includePlainText: Bool = true) -> Bool {
+        let resolvedRef = ref ?? selectedConversationRef
+        let targetSession = session(for: resolvedRef) ?? selectedConnectionOrLocal.session
+        targetSession.toast = nil
         switch captureService.readClipboard(includePlainText: includePlainText) {
         case .items(let items):
-            appendAttachments(items, for: botId)
+            appendAttachments(items, for: resolvedRef)
             return true
         case .empty:
-            statusBanner = L("剪贴板为空", "Clipboard is empty")
+            targetSession.toast = L("剪贴板为空", "Clipboard is empty")
             return false
         case .failure(let message):
-            statusBanner = message
+            targetSession.toast = message
             return false
         }
     }
 
-    func addDroppedURLs(_ urls: [URL], for botId: String? = nil) {
-        appendAttachments(captureService.attachments(from: urls), for: botId)
+    func addDroppedURLs(_ urls: [URL], for ref: ConversationRef? = nil) {
+        appendAttachments(captureService.attachments(from: urls), for: ref)
     }
 
     private func appendAttachments(
@@ -221,11 +222,11 @@ extension AppState {
         kindOverride: InlineToken.Kind? = nil,
         symbolOverride: String? = nil,
         detailOverride: String? = nil,
-        for botId: String? = nil
+        for ref: ConversationRef? = nil
     ) {
-        let resolvedBotId = botId ?? selectedBot?.id
+        let resolvedRef = ref ?? selectedConversationRef
         var newlyAdded: [AttachmentItem] = []
-        updateAttachments(for: resolvedBotId) { env in
+        updateAttachments(for: resolvedRef) { env in
             for item in items where !env.items.contains(where: { $0.pathOrURL == item.pathOrURL }) {
                 env.items.append(item)
                 newlyAdded.append(item)
@@ -238,7 +239,7 @@ extension AppState {
                 symbolOverride: symbolOverride,
                 detailOverride: detailOverride
             )
-            insertInlineToken(token, for: resolvedBotId)
+            insertInlineToken(token, for: resolvedRef)
         }
     }
 

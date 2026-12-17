@@ -6,8 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -140,63 +138,37 @@ func (e *Engine) markConversationReadToLatestLocked(conversationID string) {
 	}
 }
 
-func (e *Engine) arrangeRailLocked(order []string, pinned []string) {
-	if order == nil {
-		order = []string{}
-	}
-	rank := make(map[string]int, len(order))
-	for i, id := range order {
-		if _, ok := rank[id]; !ok {
-			rank[id] = i
+// setConversationPinnedLocked 设置指定 Bot 或群聊的置顶状态并广播变更；找不到会话时返回 false。
+func (e *Engine) setConversationPinnedLocked(conversationID string, pinned bool) bool {
+	for i := range e.bots {
+		if e.bots[i].ID != conversationID {
+			continue
 		}
-	}
-	e.railOrder = append([]string{}, order...)
-	e.broadcastLocked(protocol.EventRailOrder, protocol.RailOrderEventData{RailOrder: e.railOrder})
-
-	var pinnedSet map[string]bool
-	if pinned != nil {
-		pinnedSet = make(map[string]bool, len(pinned))
-		for _, id := range pinned {
-			pinnedSet[id] = true
+		if e.bots[i].IsPinned == pinned {
+			return true
 		}
-	}
-
-	reordered := append([]protocol.Bot{}, e.bots...)
-	if pinnedSet != nil {
-		for i := range reordered {
-			reordered[i].IsPinned = pinnedSet[reordered[i].ID]
-		}
-	}
-	sort.SliceStable(reordered, func(i, j int) bool {
-		ri, okI := rank[reordered[i].ID]
-		if !okI {
-			ri = len(order) + i
-		}
-		rj, okJ := rank[reordered[j].ID]
-		if !okJ {
-			rj = len(order) + j
-		}
-		return ri < rj
-	})
-	if !reflect.DeepEqual(e.bots, reordered) {
-		e.bots = reordered
+		updated := append([]protocol.Bot{}, e.bots...)
+		updated[i].IsPinned = pinned
+		e.bots = updated
 		_ = e.store.SaveBots(e.bots)
 		e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
+		return true
 	}
-	if pinnedSet != nil {
-		updatedGroups := append([]protocol.BotGroup{}, e.groups...)
-		for i := range updatedGroups {
-			updatedGroups[i].IsPinned = pinnedSet[updatedGroups[i].ID]
+	for i := range e.groups {
+		if e.groups[i].ID != conversationID {
+			continue
 		}
-		if !reflect.DeepEqual(e.groups, updatedGroups) {
-			e.groups = updatedGroups
-			for _, g := range e.groups {
-				_ = e.store.UpsertGroup(g)
-			}
-			e.broadcastLocked(protocol.EventGroups, protocol.GroupsEventData{Groups: e.groups})
+		if e.groups[i].IsPinned == pinned {
+			return true
 		}
+		updated := append([]protocol.BotGroup{}, e.groups...)
+		updated[i].IsPinned = pinned
+		e.groups = updated
+		_ = e.store.UpsertGroup(updated[i])
+		e.broadcastLocked(protocol.EventGroups, protocol.GroupsEventData{Groups: e.groups})
+		return true
 	}
-	_ = e.store.ArrangeConversations(order)
+	return false
 }
 
 // --- 远程文件分块读写 ---

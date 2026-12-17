@@ -260,7 +260,7 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("snapshot 内容异常: bots=%d rex=%v installed=%v", len(snap.Bots), snap.IsRexInstalled, snap.InstalledAgentIDs)
 	}
 
-	// 3. 通过 Unix Socket 客户端发起 markRead / markUnread / arrangeRail，验证 WS 订阅者收到广播事件
+	// 3. 通过 Unix Socket 客户端发起 markRead / markUnread / setConversationPinned，验证 WS 订阅者收到广播事件
 	unixConn, err := net.DialTimeout("unix", sockPath, 3*time.Second)
 	if err != nil {
 		t.Fatalf("Unix Socket 建连失败: %v", err)
@@ -331,22 +331,32 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("markUnread 回退游标不符: got %v want %v", rcData.ReadCursors["bot-1"].Time, wantRollback)
 	}
 
-	// arrangeRail -> 广播 railOrder 与 bots
-	if r := unixCall(3, protocol.MethodArrangeRail, protocol.ArrangeRailParams{
-		Order: []string{"bot-2", "bot-1"},
+	// setConversationPinned -> 广播 bots（置顶状态更新）
+	if r := unixCall(3, protocol.MethodSetConversationPinned, protocol.SetConversationPinnedParams{
+		ConversationID: "bot-2",
+		Pinned:         true,
 	}); r.Kind != protocol.ReplyKindOK {
-		t.Fatalf("arrangeRail 失败: %+v", r)
+		t.Fatalf("setConversationPinned 失败: %+v", r)
 	}
 	ev4 := wsSub.read()
-	ev5 := wsSub.read()
-	if ev4.Frame == nil || ev4.Frame.Event.Event != protocol.EventRailOrder {
-		t.Fatalf("arrangeRail 应广播 railOrder: %+v", ev4)
+	if ev4.Frame == nil || ev4.Frame.Event.Event != protocol.EventBots {
+		t.Fatalf("setConversationPinned 应广播 bots: %+v", ev4)
 	}
-	if ev5.Frame == nil || ev5.Frame.Event.Event != protocol.EventBots {
-		t.Fatalf("arrangeRail 应广播 bots: %+v", ev5)
+	var botsData protocol.BotsEventData
+	if err := json.Unmarshal(ev4.Frame.Event.Data, &botsData); err != nil {
+		t.Fatalf("解码 bots 事件失败: %v", err)
+	}
+	pinnedFound := false
+	for _, b := range botsData.Bots {
+		if b.ID == "bot-2" && b.IsPinned {
+			pinnedFound = true
+		}
+	}
+	if !pinnedFound {
+		t.Fatalf("setConversationPinned 后 bot-2 应为置顶: %+v", botsData.Bots)
 	}
 
-	// 4. 新 WS 连接使用旧 cursor 执行 resume，验证补发 5 条缺失事件 + rexInstalled 事件 + ok 应答
+	// 4. 新 WS 连接使用旧 cursor 执行 resume，验证补发 4 条缺失事件 + rexInstalled 事件 + ok 应答
 	wsResumed := dialWS(t, wsURL)
 	defer wsResumed.close()
 	wsResumed.send(0, protocol.MethodHello, protocol.HelloParams{
@@ -362,8 +372,8 @@ func TestE2E(t *testing.T) {
 	if resumeReply.Kind != protocol.ReplyKindOK {
 		t.Fatalf("resume 应成功: %+v", resumeReply)
 	}
-	if len(replayed) != 6 || replayed[len(replayed)-1].Event.Event != protocol.EventRexInstalled {
-		t.Fatalf("resume 应补发 5 条变更事件 + 1 条 rexInstalled, got %d", len(replayed))
+	if len(replayed) != 5 || replayed[len(replayed)-1].Event.Event != protocol.EventRexInstalled {
+		t.Fatalf("resume 应补发 4 条变更事件 + 1 条 rexInstalled, got %d", len(replayed))
 	}
 
 	// 过期游标（错误 epoch）返回 cursor_expired

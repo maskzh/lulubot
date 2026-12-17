@@ -133,14 +133,18 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		})
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
-	case protocol.MethodArrangeRail:
-		var params protocol.ArrangeRailParams
-		if err := frame.DecodeParams(&params); err != nil {
-			return invalidParamsReply(frame.Method, err), transport.StopReasonNone
+	case protocol.MethodSetConversationPinned:
+		var params protocol.SetConversationPinnedParams
+		if err := frame.DecodeParams(&params); err != nil || params.ConversationID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "setConversationPinned 缺少有效 conversationId")), transport.StopReasonNone
 		}
+		found := false
 		e.doSync(func() {
-			e.arrangeRailLocked(params.Order, params.Pinned)
+			found = e.setConversationPinnedLocked(params.ConversationID, params.Pinned)
 		})
+		if !found {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeNotFound, "会话不存在")), transport.StopReasonNone
+		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodStopServer:

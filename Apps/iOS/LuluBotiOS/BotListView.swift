@@ -29,19 +29,10 @@ struct BotListView: View {
     }
 
     private var entries: [ListEntry] {
-        let collected = connections.flatMap { connection in
-            let mirror = connection.session.mirror
-            return mirror.railIds.compactMap(mirror.target(for:)).map { target in
-                let ref = ConversationRef(serverId: connection.id, conversationId: target.id)
-                return ListEntry(id: ref.compositeKey, ref: ref, connection: connection, target: target)
-            }
+        // 置顶优先 + 按最近更新时间倒序跨服混排（与 Mac 共用连接池内的统一排序实现）
+        state.pool.sortedConversations().map { item in
+            ListEntry(id: item.ref.compositeKey, ref: item.ref, connection: item.connection, target: item.target)
         }
-        // 置顶优先 + 按最近更新时间倒序跨服混排；无消息或时间相同时保持原顺序
-        return EngineMirror.sortConversations(
-            collected,
-            isPinned: { $0.connection.session.mirror.isPinned($0.target.id) },
-            lastActivity: { $0.connection.session.mirror.lastActivity(for: $0.target.id) }
-        )
     }
 
     /// 新建群聊请求（绑定到发起创建的服务器连接）

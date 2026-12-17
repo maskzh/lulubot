@@ -10,24 +10,26 @@ import SwiftUI
 /// - 等待作答的 blocking A2UI 卡片用共享的 BlockingSurfaceDock，外框与本面板一致（见 `frame(_:)`）
 struct BotInteractionDock: View {
     @Bindable var state: AppState
+    let connection: MacConnection
     let bot: Bot
 
     /// 是否需要用浮动面板覆盖输入框
-    static func isNeeded(state: AppState, bot: Bot) -> Bool {
-        state.status(of: bot).state == .blocked
+    static func isNeeded(connection: MacConnection, bot: Bot) -> Bool {
+        connection.session.mirror.status(of: bot).state == .blocked
     }
 
     var body: some View {
+        let mirror = connection.session.mirror
         Self.frame(BlockedPromptDock(BlockedPromptCard(
             bot: bot,
-            prompt: state.status(of: bot).blocked,
-            agentName: state.agent(for: bot)?.name,
-            onRespond: { state.respondToPermission(bot, allow: $0) },
-            onAnswer: { state.answerBlocked(bot, text: $0) },
+            prompt: mirror.status(of: bot).blocked,
+            agentName: mirror.agent(for: bot)?.name,
+            onRespond: { state.respondToPermission(bot, allow: $0, on: connection) },
+            onAnswer: { state.answerBlocked(bot, text: $0, on: connection) },
             loadTerminalTail: { [runtime = state.runtime, bot] in
                 await runtime.readTailOutput(for: bot, lines: Self.terminalTailLines) ?? ""
             },
-            terminalAction: state.sessionTerminalAction(for: bot)
+            terminalAction: state.sessionTerminalAction(for: bot, connection: connection)
         )))
     }
 

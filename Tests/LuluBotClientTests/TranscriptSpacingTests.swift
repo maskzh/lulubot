@@ -190,7 +190,7 @@ struct ConversationPrewarmTests {
         // 每次用不同正文，避开全局 Markdown 缓存
         task.reply = TaskReply(text: "预热测试 \(UUID().uuidString)\n\n第二段", createdAt: Date(timeIntervalSince1970: 2))
         mirror.apply(.tasks([task]))
-        let models = ConversationModels(mirror: mirror, chatFontSize: .medium, showsReplyActions: false)
+        let models = ConversationModels(mirror: mirror, remoteFiles: RemoteFiles(), chatFontSize: .medium, showsReplyActions: false)
         models.prewarm(["a"])
         try await waitUntil {
             models.model(for: "a").displayRows.contains { if case .replyMarkdown = $0.kind { true } else { false } }
@@ -204,7 +204,7 @@ struct ConversationPrewarmTests {
     @Test("收到会话或任务事件后自动预热（Mac 与 iOS 共用，无需各端单独触发）")
     func applyEventAutoPrewarmsConversations() async throws {
         let mirror = EngineMirror()
-        let models = ConversationModels(mirror: mirror, chatFontSize: .medium, showsReplyActions: true)
+        let models = ConversationModels(mirror: mirror, remoteFiles: RemoteFiles(), chatFontSize: .medium, showsReplyActions: true)
         let bots = [Bot(id: "b", name: "B", agentId: "codex", workspacePath: "/tmp/b")]
         mirror.apply(.bots(bots))
         models.apply(.bots(bots))

@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Helper 进程冷启动后补发首份状态的延迟时长（确保 Helper 已注册分布式通知监听）
     private static let menuBarInitialSyncDelay: Duration = .milliseconds(400)
     private var chatPanel: FloatingPanel?
-    /// 各 Bot 的独立聊天窗口（双击主窗口头像或从菜单栏点击 Bot 时打开，按 botId 复用）
+    /// 各会话的独立聊天窗口（键为 `ConversationRef.compositeKey`，按跨服会话复用）
     private var botPanels: [String: FloatingPanel] = [:]
     private let settingsNav = SettingsNavigationState()
     /// 协调系统通知点击与 `applicationShouldHandleReopen` 竞态，防止跳转独立窗口时误弹主窗口
@@ -38,9 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private static let mainPanelAutosaveName = "LuluBotMainPanelFrame"
     private static let settingsWindowAutosaveName = "LuluBotSettingsWindowFrame"
-    private static func standaloneAutosaveName(for botId: String) -> String {
-        let ref = ConversationRef(serverId: ServerIdentifier.local, conversationId: botId)
-        return "LuluBotStandaloneFrame-\(ref.compositeKey)"
+    private static func standaloneAutosaveName(for ref: ConversationRef) -> String {
+        "LuluBotStandaloneFrame-\(ref.compositeKey)"
     }
 
     private let settingsWindow = ManagedWindow<SettingsView>(
@@ -56,14 +55,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var allowTermination = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        AttachmentThumbnails.cached = { MediaAssetCache.shared.cachedImage(for: $0) }
-        AttachmentThumbnails.load = { await MediaAssetCache.shared.loadImage(for: $0, maxPixelSize: CGFloat($1)) }
+        AttachmentThumbnails.cachedForFiles = { url, remoteFiles in
+            MediaAssetCache.shared.cachedImage(for: url, remoteFiles: remoteFiles)
+        }
+        AttachmentThumbnails.loadForFiles = { url, maxPixelSize, remoteFiles in
+            await MediaAssetCache.shared.loadImage(for: url, maxPixelSize: CGFloat(maxPixelSize), remoteFiles: remoteFiles)
+        }
+        AttachmentThumbnails.cached = { url in
+            MediaAssetCache.shared.cachedImage(for: url, remoteFiles: self.appState.localConnection.session.remoteFiles)
+        }
+        AttachmentThumbnails.load = { url, maxPixelSize in
+            await MediaAssetCache.shared.loadImage(
+                for: url, maxPixelSize: CGFloat(maxPixelSize), remoteFiles: self.appState.localConnection.session.remoteFiles
+            )
+        }
         MarkdownImageRendering.render = { alt, url, pixelSize in
             AnyView(InlineMarkdownImageView(alt: alt, url: url, pixelSize: pixelSize))
         }
-        // 读 RemoteFiles.revision：远程头像下载完成后重新渲染
-        BotAvatarImages.load = { path in
-            RemoteFiles.shared.revision >= 0 ? AvatarImageCache.image(at: path).map(Image.init(nsImage:)) : nil
+        // 按视图环境中的连接隔离读取头像：读到 RemoteFiles.revision 让远程头像下载完成后重新渲染
+        BotAvatarImages.loadForFiles = { [weak self] path, remoteFiles in
+            guard let self else { return nil }
+            _ = remoteFiles.revision
+            return AvatarImageCache.image(at: path, remoteFiles: remoteFiles).map(Image.init(nsImage:))
+        }
+        BotAvatarImages.load = { [weak self] path in
+            guard let self else { return nil }
+            let remoteFiles = self.appState.localConnection.session.remoteFiles
+            return AvatarImageCache.image(at: path, remoteFiles: remoteFiles).map(Image.init(nsImage:))
         }
         NSApp.setActivationPolicy(.accessory)
         setupMenuBar()
@@ -76,20 +94,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
 
-        // 焦点感知：用户正在前台查看该 Bot 窗口时抑制重复横幅通知
-        appState.notifications.isBotConversationFocused = { [weak self] botId in
-            self?.currentFocusedConversationId() == botId
+        // 焦点感知：用户正在前台查看该会话窗口时抑制重复横幅通知
+        appState.notifications.isBotConversationFocused = { [weak self] ref in
+            self?.currentFocusedConversation() == ref
         }
         setupFocusTracking()
         observeDockBadge()
         observeSelectedTargetForFocus()
         // 点击系统通知：按设置打开独立窗口；设为主窗口时，该对话的独立窗口已打开则聚焦它，否则在主窗口直达该对话
-        appState.notifications.onOpenBotFromNotification = { [weak self] botId in
+        appState.notifications.onOpenBotFromNotification = { [weak self] ref in
             guard let self else { return }
-            self.appState.notifications.clearNotifications(for: botId)
+            self.appState.notifications.clearNotifications(for: ref)
             let prefersStandalone = self.appState.clientPreferences.notificationOpensIn == .standaloneWindow
-            let opensStandalone = self.appState.target(for: botId) != nil
-                && (prefersStandalone || self.botPanels[botId]?.isVisible == true)
+            let opensStandalone = self.appState.target(for: ref) != nil
+                && (prefersStandalone || self.botPanels[ref.compositeKey]?.isVisible == true)
             let effect = self.reopenCoordinator.handleNotificationClick(
                 opensStandaloneWindow: opensStandalone,
                 now: Date()
@@ -102,9 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.chatPanel?.orderOut(nil)
             }
             if opensStandalone {
-                self.openWindow(for: botId)
+                self.openWindow(for: ref)
             } else {
-                self.appState.focusConversation(for: botId)
+                self.appState.focusConversation(for: ref)
                 self.presentChatPanel(captureContext: false, activateKeyboard: true)
             }
         }
@@ -153,20 +171,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         self.appState.shortcutsToggleRevision += 1
                     case "demo-pills":
                         self.toggleQuickEntry(forceShow: true)
-                        self.appState.setDraftPlainText("帮我看下", for: self.appState.selectedBot?.id)
-                        self.appState.insertInlineToken(InlineToken(kind: .screenshot, title: "框选截图", symbol: "crop", detail: "示例截图"), for: self.appState.selectedBot?.id)
-                        self.appState.insertInlineToken(InlineToken(kind: .calendar, title: "日历", symbol: "calendar", detail: "查询、创建或修改日历日程", referenceName: "日历"), for: self.appState.selectedBot?.id)
-                        self.appState.insertInlineToken(InlineToken(kind: .memory, title: "记忆", symbol: "brain", detail: "检索或写入 Bot 长期记忆", referenceName: "记忆"), for: self.appState.selectedBot?.id)
-                        self.appState.appendTextTrigger("里的重点", for: self.appState.selectedBot?.id)
+                        let ref = self.appState.selectedConversationRef
+                        self.appState.setDraftPlainText("帮我看下", for: ref)
+                        self.appState.insertInlineToken(InlineToken(kind: .screenshot, title: "框选截图", symbol: "crop", detail: "示例截图"), for: ref)
+                        self.appState.insertInlineToken(InlineToken(kind: .calendar, title: "日历", symbol: "calendar", detail: "查询、创建或修改日历日程", referenceName: "日历"), for: ref)
+                        self.appState.insertInlineToken(InlineToken(kind: .memory, title: "记忆", symbol: "brain", detail: "检索或写入 Bot 长期记忆", referenceName: "记忆"), for: ref)
+                        self.appState.appendTextTrigger("里的重点", for: ref)
                     case "bot":
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.botInfoToggleRevision += 1
                     case "settings-general": self.showSettings(section: .general)
+                    case "settings-servers": self.showSettings(section: .servers)
                     case "settings-capabilities": self.showSettings(section: .capabilities)
                     case "settings-agents": self.showSettings(section: .agents)
                     case "settings-server": self.showSettings(section: .server)
                     case let r where r.hasPrefix("select-"):
-                        self.appState.selectedBotId = self.appState.bots.first { $0.name == r.dropFirst(7) }?.id
+                        if let item = self.appState.sortedConversationItems.first(where: { $0.target.name == r.dropFirst(7) }) {
+                            self.appState.selectConversation(item.ref)
+                        }
                     case let r where r.hasPrefix("draft-"):
                         self.appState.draftPrompt = String(r.dropFirst(6))
                     case "send": self.appState.dispatchDraft()
@@ -185,8 +207,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                     case let r where r.hasPrefix("standalone-"):
                         let name = String(r.dropFirst(11))
-                        if let bot = self.appState.bots.first(where: { $0.name == name }) ?? self.appState.selectedBot {
-                            self.openBotWindow(bot)
+                        if let item = self.appState.sortedConversationItems.first(where: { $0.target.name == name }) {
+                            self.openWindow(for: item.ref)
+                        } else if let ref = self.appState.selectedConversationRef {
+                            self.openWindow(for: ref)
                         }
                     // 验收键盘导航：向当前 key 窗口投递 Tab / Shift-Tab（无需辅助功能权限）
                     case "tab", "backtab":
@@ -242,13 +266,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func quitCompletely() {
         guard !allowTermination else { return }
         allowTermination = true
-        // 等 server 停止后再退出；远程时只断开
+        // 等本机 server 停止并断开全部远程连接后再退出
         Task { @MainActor in
-            if appState.isRemote {
-                appState.client.stop()
-            } else {
-                await appState.client.shutdownServer()
-            }
+            await appState.shutdownForQuit()
             NSApp.terminate(nil)
         }
     }
@@ -297,9 +317,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusBarController = StatusBarController(
                 state: appState,
                 onOpenChat: { [weak self] in self?.toggleQuickEntry(forceShow: true) },
-                onOpenConversation: { [weak self] id in
-                    guard let self, self.appState.target(for: id) != nil else { return }
-                    self.openWindow(for: id)
+                onOpenConversation: { [weak self] ref in
+                    guard let self, self.appState.target(for: ref) != nil else { return }
+                    self.openWindow(for: ref)
                 },
                 onOpenSettings: { [weak self] in self?.showSettings() },
                 onQuit: { [weak self] in self?.quitCompletely() }
@@ -318,9 +338,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch action {
                 case .openChat:
                     self.toggleQuickEntry(forceShow: true)
-                case .openBot(let id):
-                    if self.appState.target(for: id) != nil {
-                        self.openWindow(for: id)
+                case .openConversation(let serverId, let id):
+                    let ref = ConversationRef(serverId: serverId, conversationId: id)
+                    if self.appState.target(for: ref) != nil {
+                        self.openWindow(for: ref)
                     }
                 case .openSettings:
                     self.showSettings()
@@ -367,8 +388,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    /// 计算当前真正位于前台聚焦窗口中的会话 ID（主窗口选中会话或独立 Bot/群聊窗口；临时浮层与系统 QuickLook 面板不打断宿主会话焦点）
-    private func currentFocusedConversationId() -> String? {
+    /// 计算当前真正位于前台聚焦窗口中的会话引用（主窗口选中会话或独立会话窗口；临时浮层与系统 QuickLook 面板不打断宿主会话焦点）
+    private func currentFocusedConversation() -> ConversationRef? {
         guard NSApp.isActive, let keyWindow = NSApp.keyWindow else { return nil }
         let resolvedWindow: NSWindow? = {
             if let parent = keyWindow.parent {
@@ -380,18 +401,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return keyWindow
         }()
         guard let window = resolvedWindow else { return nil }
-        if let standaloneId = botPanels.first(where: { $0.value === window })?.key {
-            return standaloneId
+        if let standaloneKey = botPanels.first(where: { $0.value === window })?.key {
+            return ConversationRef(rawValue: standaloneKey)
         }
         if window === chatPanel {
-            return appState.selectedTarget?.id
+            return appState.selectedConversationRef
         }
         return nil
     }
 
     private func syncFocusedConversation() {
-        let next = currentFocusedConversationId()
-        appState.updatePresence(isActive: NSApp.isActive, focusedConversationId: next)
+        let next = currentFocusedConversation()
+        appState.updatePresence(isActive: NSApp.isActive, focusedConversation: next)
     }
 
     private func setupFocusTracking() {
@@ -413,7 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func observeSelectedTargetForFocus() {
         withObservationTracking {
-            _ = appState.selectedTarget?.id
+            _ = appState.selectedConversationRef
             syncFocusedConversation()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeSelectedTargetForFocus() }
@@ -487,11 +508,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 集中处理应用内所有窗口级快捷键（由 `KeyboardShortcutMatcher` 统一解析）
     private func handleAppShortcut(_ event: NSEvent) -> Bool {
         let window = event.window ?? NSApp.keyWindow
-        let standaloneBotId = botPanels.first(where: { $0.value === window })?.key
+        let standaloneKey = botPanels.first(where: { $0.value === window })?.key
+        let standaloneRef = standaloneKey.flatMap { ConversationRef(rawValue: $0) }
         let scope: AppShortcutScope
         if window === chatPanel {
             scope = .mainChat
-        } else if standaloneBotId != nil {
+        } else if standaloneKey != nil {
             scope = .standaloneBot
         } else if window === settingsWindow.window {
             scope = .settings
@@ -512,8 +534,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 chatPanel?.orderOut(nil)
                 return true
             }
-            if let standaloneBotId {
-                botPanels[standaloneBotId]?.orderOut(nil)
+            if let standaloneKey {
+                botPanels[standaloneKey]?.orderOut(nil)
                 return true
             }
             if window === settingsWindow.window {
@@ -530,8 +552,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 appState.moreMenuToggleRevision += 1
                 return true
             }
-            if let standaloneBotId {
-                appState.moreMenuToggleByBot[standaloneBotId, default: 0] += 1
+            if let standaloneKey {
+                appState.moreMenuToggleByBot[standaloneKey, default: 0] += 1
                 return true
             }
             return false
@@ -540,8 +562,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 appState.addMenuToggleRevision += 1
                 return true
             }
-            if let standaloneBotId {
-                appState.addMenuToggleByBot[standaloneBotId, default: 0] += 1
+            if let standaloneKey {
+                appState.addMenuToggleByBot[standaloneKey, default: 0] += 1
                 return true
             }
             return false
@@ -550,47 +572,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 appState.shortcutsToggleRevision += 1
                 return true
             }
-            if let standaloneBotId {
-                appState.shortcutsToggleByBot[standaloneBotId, default: 0] += 1
+            if let standaloneKey {
+                appState.shortcutsToggleByBot[standaloneKey, default: 0] += 1
                 return true
             }
             return false
         case .togglePopoutWindow:
-            guard let targetId = standaloneBotId ?? appState.selectedTarget?.id else { return false }
+            guard let targetRef = standaloneRef ?? appState.selectedConversationRef else { return false }
             if scope == .standaloneBot {
-                appState.focusConversation(for: targetId)
+                appState.focusConversation(for: targetRef)
                 presentChatPanel(captureContext: false, activateKeyboard: true)
             } else {
-                openWindow(for: targetId)
+                openWindow(for: targetRef)
             }
             return true
         case .openSessionTerminal:
-            guard let targetBot = activeBot(for: standaloneBotId) else { return false }
-            appState.sessionTerminalAction(for: targetBot).action()
+            guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
+                  let targetBot = appState.bot(for: targetRef) else { return false }
+            appState.sessionTerminalAction(for: targetBot, connection: appState.connection(for: targetRef)).action()
             return true
         case .newTopic:
-            guard let targetBot = activeBot(for: standaloneBotId) else { return false }
-            appState.resetBotContext(targetBot)
+            guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
+                  let targetBot = appState.bot(for: targetRef) else { return false }
+            appState.resetBotContext(targetBot, on: appState.connection(for: targetRef))
             return true
         case .toggleWindowPin:
-            guard let standaloneBotId else { return false }
-            toggleStandalonePin(for: standaloneBotId)
+            guard let standaloneRef else { return false }
+            toggleStandalonePin(for: standaloneRef)
             return true
         case .focusComposer:
-            let targetBotId = standaloneBotId ?? appState.selectedTarget?.id
-            appState.bumpFocus(for: targetBotId)
+            let targetRef = standaloneRef ?? appState.selectedConversationRef
+            appState.bumpFocus(for: targetRef)
             return true
         case .stopRunningTask:
-            guard let targetBotId = standaloneBotId ?? appState.selectedTarget?.id,
-                  let pending = appState.tasks(for: targetBotId).last(where: { $0.status.isPending }) else {
+            guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
+                  let mirror = appState.connection(for: targetRef)?.session.mirror,
+                  let pending = mirror.tasks(for: targetRef.conversationId).last(where: { $0.status.isPending }) else {
                 return false
             }
-            if pending.groupId != nil { appState.stopConversation(targetBotId) } else { appState.cancelTask(pending) }
+            if pending.groupId != nil {
+                appState.stopConversation(targetRef.conversationId, on: appState.connection(for: targetRef))
+            } else {
+                appState.cancelTask(pending, on: appState.connection(for: targetRef))
+            }
             return true
         case .selectBotIndex(let index):
-            let targets = appState.railTargets
-            guard targets.indices.contains(index) else { return false }
-            appState.focusConversation(for: targets[index].id)
+            let items = appState.sortedConversationItems
+            guard items.indices.contains(index) else { return false }
+            appState.focusConversation(for: items[index].ref)
             return true
         case .selectPreviousBot:
             return cycleSelectedBot(delta: -1)
@@ -613,20 +642,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 终端、Rex、新话题等只对 Bot 有效：独立窗口取窗口的 Bot，主窗口取当前选中的 Bot（打开群聊时为空）
-    private func activeBot(for standaloneBotId: String?) -> Bot? {
-        if let standaloneBotId {
-            return appState.bots.first { $0.id == standaloneBotId }
-        }
-        return appState.selectedTarget?.bot
-    }
-
     private func cycleSelectedBot(delta: Int) -> Bool {
-        let targets = appState.railTargets
-        guard targets.count > 1 else { return false }
-        let currentIndex = targets.firstIndex(where: { $0.id == appState.selectedTarget?.id }) ?? 0
-        let nextIndex = (currentIndex + delta + targets.count) % targets.count
-        appState.focusConversation(for: targets[nextIndex].id)
+        let items = appState.sortedConversationItems
+        guard items.count > 1 else { return false }
+        let currentIndex = items.firstIndex(where: { $0.ref == appState.selectedConversationRef }) ?? 0
+        let nextIndex = (currentIndex + delta + items.count) % items.count
+        appState.focusConversation(for: items[nextIndex].ref)
         return true
     }
 
@@ -650,21 +671,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "agents": .agents
             case "capabilities": .capabilities
             case "server": .server
+            case "servers": .servers
             case "general": .general
             default: nil
             }
             showSettings(section: section)
         case "chat", "open", "":
             if let botName = query["bot"],
-               let target = appState.bots.first(where: { $0.name.localizedCaseInsensitiveCompare(botName) == .orderedSame || $0.id == botName }) {
-                appState.focusConversation(for: target.id)
+               let item = appState.sortedConversationItems.first(where: {
+                   $0.target.name.localizedCaseInsensitiveCompare(botName) == .orderedSame || $0.target.id == botName
+               }) {
+                appState.focusConversation(for: item.ref)
             }
             if let prompt = query["prompt"], !prompt.isEmpty {
                 appState.draftPrompt = prompt
             }
             presentChatPanel(captureContext: false, activateKeyboard: true)
             if query["send"] == "1" || query["send"]?.lowercased() == "true" {
-                appState.dispatchDraft()
+                let item = appState.selectedConversationItem
+                appState.dispatchDraft(for: item?.target.bot, connection: item?.connection)
             }
         default:
             presentChatPanel(captureContext: false, activateKeyboard: true)
@@ -685,18 +710,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSRunningApplication.current.activate(options: [.activateAllWindows])
     }
 
-    private func closeStandalonePanel(for botId: String) {
-        appState.setBotPinned(false, for: botId)
-        NSWindow.removeFrame(usingName: Self.standaloneAutosaveName(for: botId))
-        if let panel = botPanels.removeValue(forKey: botId) {
+    private func closeStandalonePanel(for ref: ConversationRef) {
+        let key = ref.compositeKey
+        appState.setConversationWindowPinned(false, for: ref)
+        NSWindow.removeFrame(usingName: Self.standaloneAutosaveName(for: ref))
+        if let panel = botPanels.removeValue(forKey: key) {
             panel.orderOut(nil)
         }
     }
 
-    private func toggleStandalonePin(for botId: String) {
-        let shouldPin = !appState.pinnedBotIds.contains(botId)
-        appState.setBotPinned(shouldPin, for: botId)
-        botPanels[botId]?.isPinned = shouldPin
+    private func toggleStandalonePin(for ref: ConversationRef) {
+        let key = ref.compositeKey
+        let shouldPin = !appState.pinnedConversationKeys.contains(key)
+        appState.setConversationWindowPinned(shouldPin, for: ref)
+        botPanels[key]?.isPinned = shouldPin
     }
 
     func toggleQuickEntry(forceShow: Bool) {
@@ -711,7 +738,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 全局快捷键
 
     private struct RegisteredHotKeyEntry: Equatable {
-        let targetId: String
+        /// nil 表示主窗口唤起快捷键，否则为 `ConversationRef.compositeKey`
+        let targetKey: String?
         let combo: HotKeyCombo
     }
 
@@ -730,10 +758,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupSelectionPopup() {
         selectionPopupController = SelectionPopupController(
             state: appState,
-            onSelectTarget: { [weak self] envelope, target in
+            onSelectTarget: { [weak self] envelope, ref in
                 guard let self else { return }
-                self.appState.prepareSelectionForCompose(envelope, target: target)
-                self.openWindow(for: target.id)
+                self.appState.prepareSelectionForCompose(envelope, ref: ref)
+                self.openWindow(for: ref)
             }
         )
         observeSelectionPopup()
@@ -756,11 +784,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             var entries: [RegisteredHotKeyEntry] = []
             if let mainCombo = appState.quickEntryHotKey {
-                entries.append(RegisteredHotKeyEntry(targetId: "__main__", combo: mainCombo))
+                entries.append(RegisteredHotKeyEntry(targetKey: nil, combo: mainCombo))
             }
-            for bot in appState.bots {
-                if let combo = bot.hotKey {
-                    entries.append(RegisteredHotKeyEntry(targetId: bot.id, combo: combo))
+            for item in appState.sortedConversationItems {
+                if let bot = item.target.bot, let combo = bot.hotKey {
+                    entries.append(RegisteredHotKeyEntry(targetKey: item.ref.compositeKey, combo: combo))
                 }
             }
             wanted = entries
@@ -770,11 +798,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registeredHotKeys = wanted
 
         let bindings: [(combo: HotKeyCombo, action: @MainActor () -> Void)] = wanted.map { entry in
-            if entry.targetId == "__main__" {
+            guard let key = entry.targetKey, let ref = ConversationRef(rawValue: key) else {
                 return (entry.combo, { [weak self] in self?.toggleQuickEntry(forceShow: false) })
             }
-            let botId = entry.targetId
-            return (entry.combo, { [weak self] in self?.toggleStandaloneBotWindow(for: botId) })
+            return (entry.combo, { [weak self] in self?.toggleStandaloneBotWindow(for: ref) })
         }
 
         let failed = hotKeyManager.replaceAll(bindings)
@@ -784,32 +811,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 按下单个 Bot 专属全局快捷键时：已聚焦则隐藏，否则打开/前置该 Bot 独立窗口
-    func toggleStandaloneBotWindow(for botId: String) {
-        if let panel = botPanels[botId], panel.isVisible, panel.isKeyWindow {
+    func toggleStandaloneBotWindow(for ref: ConversationRef) {
+        let key = ref.compositeKey
+        if let panel = botPanels[key], panel.isVisible, panel.isKeyWindow {
             panel.orderOut(nil)
             return
         }
-        guard let bot = appState.bots.first(where: { $0.id == botId }) else { return }
-        openBotWindow(bot)
+        guard appState.bot(for: ref) != nil else { return }
+        openWindow(for: ref)
     }
 
     /// 菜单栏点击某个 Bot 时直接打开其独立窗口
-    func openBotConversation(_ bot: Bot) {
-        openBotWindow(bot)
-    }
-
-    func openBotWindow(_ bot: Bot) {
-        openWindow(for: bot.id)
+    func openBotConversation(_ bot: Bot, serverId: String = ServerIdentifier.local) {
+        openWindow(for: ConversationRef(serverId: serverId, conversationId: bot.id))
     }
 
     /// 打开或聚焦指定会话（Bot 或群聊）的独立聊天窗口（无左侧栏，独立草稿与上下文）
-    func openWindow(for botId: String) {
+    func openWindow(for ref: ConversationRef) {
+        let key = ref.compositeKey
         let panel: FloatingPanel
-        if let existing = botPanels[botId] {
+        if let existing = botPanels[key] {
             panel = existing
         } else {
-            let created = makeStandaloneBotPanel(for: botId)
-            botPanels[botId] = created
+            let created = makeStandaloneBotPanel(for: ref)
+            botPanels[key] = created
             panel = created
         }
 
@@ -819,32 +844,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             panel.orderFrontRegardless()
         }
-        appState.notifications.clearNotifications(for: botId)
-        appState.bumpFocus(for: botId)
+        appState.notifications.clearNotifications(for: ref)
+        appState.bumpFocus(for: ref)
         NSApp.activate()
         panel.makeKey()
     }
 
-    private func makeStandaloneBotPanel(for botId: String) -> FloatingPanel {
+    private func makeStandaloneBotPanel(for ref: ConversationRef) -> FloatingPanel {
+        let key = ref.compositeKey
         let actions = ChatWindowActions(
-            onDismiss: { [weak self] in self?.botPanels[botId]?.orderOut(nil) },
+            onDismiss: { [weak self] in self?.botPanels[key]?.orderOut(nil) },
             onFocusInMainWindow: { [weak self] target in
-                self?.appState.focusConversation(for: target.id)
+                self?.appState.focusConversation(for: target)
                 self?.presentChatPanel(captureContext: false, activateKeyboard: true)
             },
-            onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
+            onBotDeleted: { [weak self] deleted in self?.closeStandalonePanel(for: deleted) },
             onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
-            onTogglePin: { [weak self] in self?.toggleStandalonePin(for: botId) }
+            onTogglePin: { [weak self] in self?.toggleStandalonePin(for: ref) }
         )
         let panel = FloatingPanel(
-            contentViewController: ChatShell.standaloneController(state: appState, conversationId: botId, actions: actions),
-            toolbarIdentifier: "LuluBotStandalone-\(botId)",
-            frameAutosaveName: Self.standaloneAutosaveName(for: botId),
+            contentViewController: ChatShell.standaloneController(state: appState, conversationRef: ref, actions: actions),
+            toolbarIdentifier: "LuluBotStandalone-\(key)",
+            frameAutosaveName: Self.standaloneAutosaveName(for: ref),
             initialSize: FloatingPanel.standaloneDefaultSize,
             minSize: FloatingPanel.standaloneMinSize,
             allowsFullScreenSpace: true
         )
-        panel.isPinned = appState.pinnedBotIds.contains(botId)
+        panel.isPinned = appState.pinnedConversationKeys.contains(key)
         panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
         return panel
     }
@@ -862,8 +888,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.makeKeyAndOrderFront(nil)
         }
         NSRunningApplication.current.activate(options: [.activateAllWindows])
-        if let activeBotId = appState.selectedTarget?.id {
-            appState.notifications.clearNotifications(for: activeBotId)
+        if let activeRef = appState.selectedConversationRef {
+            appState.notifications.clearNotifications(for: activeRef)
         }
 
         if captureContext {
@@ -887,8 +913,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeChatPanel() -> FloatingPanel {
         let actions = ChatWindowActions(
             onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
-            onOpenWindow: { [weak self] target in self?.openWindow(for: target.id) },
-            onBotDeleted: { [weak self] deletedId in self?.closeStandalonePanel(for: deletedId) },
+            onOpenWindow: { [weak self] ref in self?.openWindow(for: ref) },
+            onBotDeleted: { [weak self] deleted in self?.closeStandalonePanel(for: deleted) },
             onOpenSettings: { [weak self] in self?.showSettings() },
             onShowPermissions: { [weak self] in self?.showSettings(section: .general) }
         )

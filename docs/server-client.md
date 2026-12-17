@@ -123,7 +123,7 @@ JSON-RPC 2.0 风格：
 
 1. 客户端连上后先发 `hello`：`{protocol: 1, build, client: "mac" | "cli" | "mcp" | "ios", capabilities: ["mac.system"], token?}`。
 2. server 回复 `{protocol, build, serverId}`；协议主版本不一致直接拒绝并给出原因。
-3. 客户端 `state.snapshot` 拿全量（bots / agents / groups / railOrder / tasks 最近 N 条 / surfaces / schedules / statuses / activities / subagents / imStatuses / serverSettings），快照附带当前 `seq`。
+3. 客户端 `state.snapshot` 拿全量（bots / agents / groups / tasks 最近 N 条 / surfaces / schedules / statuses / activities / subagents / imStatuses / serverSettings），快照附带当前 `seq`。
 4. `events.subscribe {since: seq}` 之后接收增量；server 保留最近一段事件环形缓冲，断线重连时 `since` 落在缓冲内则补发，否则返回 `resync_required`，客户端重新拉快照。
 
 ### 4.4 方法（首批，按领域分组）
@@ -134,7 +134,7 @@ JSON-RPC 2.0 风格：
 | Bot / Agent | `bots.create` / `update` / `delete` / `resetContext` / `switchAgent` / `makeLead`，`agents.update` / `remove`，`skills.list` |
 | 任务 | `tasks.dispatch`、`tasks.followUp`、`tasks.cancel`、`tasks.retry`、`tasks.history {botId, before, limit}` |
 | 交互 | `bots.answerBlocked`、`bots.respondPermission`、`surfaces.submit`、`surfaces.dismiss` |
-| 群聊 | `groups.create` / `rename` / `delete` / `removeMember`、`groups.dispatch`、`rail.arrange` |
+| 群聊 | `groups.create` / `rename` / `delete` / `removeMember`、`groups.dispatch`、`setConversationPinned` |
 | 定时任务 | `schedules.list` / `create` / `update` / `delete` / `runNow` / `toggle` |
 | IM | `im.update` / `remove` / `test` |
 | 子 Agent | `subagents.list` / `stop`、`sessions.attachInfo` |
@@ -230,11 +230,12 @@ JSON-RPC 2.0 风格：
 
 ### 8.4 配置与状态分层及 Protocol v10（已完成）
 
-- **目录分层**：`~/.lulubot/config/` 放低频配置（`server.json`、`agents.json`、`mcps.json`，非 macOS 或 `--secrets-store=file` 时还有权限 `0600` 的 `secrets.json`）；`state/` 只保留业务实体与持久状态（`bots.json`、`groups.json`、`schedules.json`、`tasks.json`、`surfaces.json`、`rail-order.json`、`read-cursors.json`、`agent-sessions.json`）；`run/` 放 socket、进程锁、MCP 令牌与瞬态活动 `run/activity/<botId>.json`（`DeleteBot` 与 `PruneOrphanedState` 会清理孤儿活动文件）；`shared/` 只保留 `shared/skills/`。`state/features.json` 已彻底移除。
+- **目录分层**：`~/.lulubot/config/` 放低频配置（`server.json`、`agents.json`、`mcps.json`，非 macOS 或 `--secrets-store=file` 时还有权限 `0600` 的 `secrets.json`）；`state/` 只保留业务实体与持久状态（`bots.json`、`groups.json`、`schedules.json`、`tasks.json`、`surfaces.json`、`read-cursors.json`、`agent-sessions.json`）；`run/` 放 socket、进程锁、MCP 令牌与瞬态活动 `run/activity/<botId>.json`（`DeleteBot` 与 `PruneOrphanedState` 会清理孤儿活动文件）；`shared/` 只保留 `shared/skills/`。`state/features.json` 已彻底移除。
 - **Protocol v10**：服务端线协议中的 `FeatureSettings` 精简为 `ServerSettings`（仅 `enableRemoteAccess`、`barkPushEnabled`），RPC 方法 `updateServerSettings`、事件 `serverSettings`、快照字段 `serverSettings`；不向后兼容 v9。
 - **客户端本地偏好**：语言、字号、主窗口快捷键、通知跳转目标、划词/截图/附件开关与 Mac 能力提供者开关迁入 `ClientPreferences`，由 `ClientPreferencesStore` 以单 key JSON 写入各端 `UserDefaults`（key `LuluBotClientPreferences`），经 `mentionCatalog(preferences:)` 参与 @ 能力目录；界面语言在客户端本地生效，不再从 server 同步。`BarkPushSettingsSection` 的开关走 `ServerSettings`，推送地址与加密密钥走 `secretStatus` / `setSecret` 且不回显明文。
 - **密钥收口**：白名单新增 `BARK_PUSH_URL`、`BARK_ENCRYPTION_KEY`，与 `DEEPSEEK_API_KEY` 一致采用环境变量优先、其次钥匙串 / `0600` 文件存储；Bark 推送与 `testBarkPush` 未传 override 时从已保存密钥回退。
-- **多服状态对齐**：`ServerIdentifier.local` 作为本机默认标识；Mac 的选中会话、置顶会话与独立窗口 frame 键改为 `ConversationRef.compositeKey`；新增 `ServerProfile` 下沉到 `LuluBotClient`，iOS 共享存储改存 `[ServerProfile]`；移除菜单栏 Helper 磁盘直读（语言与快捷键随 `MenuBarIPC.StatePayload` 同步）；`SnapshotCache.remove(for:)` 与 `RemoteFiles.clearCache(for:)` 在 iOS 移除服务器时级联清理缓存。
+- **多服状态对齐**：`ServerIdentifier.local` 作为本机默认标识；Mac 的选中会话、置顶会话与独立窗口 frame 键改为 `ConversationRef.compositeKey`；新增 `ServerProfile` 与 `ServerProfileStore` 下沉到 `LuluBotClient`，Mac 远程服务器配置持久化在 `UserDefaults` 的 `LuluBotServerProfiles`，iOS 共享存储改存 `[ServerProfile]`；移除菜单栏 Helper 磁盘直读（语言与快捷键随 `MenuBarIPC.StatePayload` 同步）；`SnapshotCache.remove(for:)` 与 `RemoteFiles.clearCache(for:)` 在移除服务器时级联清理缓存。
+- **彻底废弃 `rail-order` 与多服连接池**：服务端删除 `state/rail-order.json` 读写与 `arrangeRail`，Protocol v10 改为 `setConversationPinned { conversationId, pinned }`（仅更新对应 Bot / Group 的 `isPinned` 并广播 `bots` / `groups`），快照与事件移除 `railOrder`；Mac `AppState` 底层改用 `ServerConnectionPool<ConversationModels>` 连接本机与全部远程服务器，会话列表排序统一走共享的「置顶优先 + 最近更新时间倒序」，Mac 侧栏与 iOS 列表共用 `ServerConnectionPool.sortedConversations()`；`RemoteFiles` 去除全局单例，按连接经环境注入。
 
 ---
 

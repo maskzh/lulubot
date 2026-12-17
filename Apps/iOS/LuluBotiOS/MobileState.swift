@@ -423,7 +423,7 @@ final class MobileState {
 
     /// 通知横幅所属连接的远程文件管理器（用于加载自定义头像）
     func noticeRemoteFiles(_ notice: InAppNotice) -> RemoteFiles {
-        resolvedConnection(serverId: notice.serverId)?.session.remoteFiles ?? .shared
+        resolvedConnection(serverId: notice.serverId)?.session.remoteFiles ?? RemoteMedia.fallbackRemoteFiles
     }
 
     /// 点击应用内通知：跳到所属会话并收起通知（若所属服务器已移除则只收起不误跳）

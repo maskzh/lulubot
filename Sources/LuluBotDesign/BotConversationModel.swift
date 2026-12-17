@@ -111,7 +111,7 @@ public final class BotConversationModel {
     public init(
         botId: String,
         fileExists: @escaping @Sendable (String) -> Bool,
-        homeDirectory: @escaping @Sendable () -> String? = { RemoteFiles.serverHomeDirectory },
+        homeDirectory: @escaping @Sendable () -> String? = { nil },
         showsReplyActions: Bool = true
     ) {
         self.botId = botId

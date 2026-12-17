@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import AppKit
 import Carbon
@@ -24,6 +25,7 @@ struct HotKeyRecorder: View {
 struct BotHotKeyRecorder: View {
     @Bindable var state: AppState
     let bot: Bot
+    let connection: MacConnection
 
     private var isUnavailable: Bool {
         guard let combo = bot.hotKey else { return false }
@@ -35,9 +37,14 @@ struct BotHotKeyRecorder: View {
             state: state,
             currentCombo: bot.hotKey,
             isUnavailable: isUnavailable,
-            conflictCheck: { combo in state.hotKeyConflictName(for: combo, excludingBotId: bot.id) },
-            onUpdate: { state.updateBotHotKey($0, for: bot) },
-            onClear: { state.updateBotHotKey(nil, for: bot) }
+            conflictCheck: { combo in
+                state.hotKeyConflictName(
+                    for: combo,
+                    excludingRef: ConversationRef(serverId: connection.id, conversationId: bot.id)
+                )
+            },
+            onUpdate: { state.updateBotHotKey($0, for: bot, on: connection) },
+            onClear: { state.updateBotHotKey(nil, for: bot, on: connection) }
         )
     }
 }

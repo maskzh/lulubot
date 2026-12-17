@@ -40,6 +40,13 @@ final class MarkdownPreviewWindowController: NSObject, NSToolbarDelegate {
         var markdown = ""
         var localURL: URL?
         var originalURL: URL?
+        /// 所属连接的远程文件管理器（打开 / 访达定位都走它）
+        var remoteFiles: RemoteFiles
+
+        @MainActor
+        init(remoteFiles: RemoteFiles = RemoteFiles()) {
+            self.remoteFiles = remoteFiles
+        }
     }
 
     private let viewerState = ViewerState()
@@ -49,11 +56,12 @@ final class MarkdownPreviewWindowController: NSObject, NSToolbarDelegate {
         super.init()
     }
 
-    func open(title: String, markdown: String, localURL: URL, originalURL: URL) {
+    func open(title: String, markdown: String, localURL: URL, originalURL: URL, remoteFiles: RemoteFiles) {
         viewerState.title = title
         viewerState.markdown = markdown
         viewerState.localURL = localURL
         viewerState.originalURL = originalURL
+        viewerState.remoteFiles = remoteFiles
 
         let targetWindow = ensureWindow()
         targetWindow.title = title
@@ -96,12 +104,12 @@ final class MarkdownPreviewWindowController: NSObject, NSToolbarDelegate {
 
     @objc private func handleOpenExternal() {
         guard let url = viewerState.originalURL ?? viewerState.localURL else { return }
-        RemoteFiles.shared.open(url)
+        viewerState.remoteFiles.open(url)
     }
 
     @objc private func handleReveal() {
         guard let url = viewerState.originalURL ?? viewerState.localURL else { return }
-        RemoteFiles.shared.reveal(url)
+        viewerState.remoteFiles.reveal(url)
     }
 
     // MARK: - NSToolbarDelegate
@@ -151,8 +159,9 @@ private struct MarkdownPreviewWindowHostView: View {
 
     var body: some View {
         MarkdownFilePreviewContent(markdown: viewerState.markdown)
+            .environment(\.remoteFiles, viewerState.remoteFiles)
             .environment(\.openURL, OpenURLAction { url in
-                QuickLookPresenter.shared.preview(url: url)
+                QuickLookPresenter.shared.preview(url: url, remoteFiles: viewerState.remoteFiles)
                 return .handled
             })
             .background(Color(nsColor: .textBackgroundColor))

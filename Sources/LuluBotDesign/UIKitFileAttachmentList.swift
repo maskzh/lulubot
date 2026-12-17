@@ -109,7 +109,7 @@ final class FileAttachmentCardUIView: UIView, UIContextMenuInteractionDelegate {
     private let downloadedIconView = UIImageView()
 
     private var currentEntry: FileAttachmentCardModel?
-    private var remoteFiles: RemoteFiles = .shared
+    private var remoteFiles = RemoteFiles()
     private var onPreview: (() -> Void)?
 
     /// 卡片细边框透明度（与 `DS.Stroke.subtleBorder` 一致）

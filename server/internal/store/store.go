@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -64,7 +63,6 @@ type Store interface {
 	SaveBots(bots []protocol.Bot) error
 	UpsertBot(bot protocol.Bot) error
 	DeleteBot(id string) error
-	ArrangeBots(order []string) error
 	EnsureLead() (bool, error)
 	SetLead(botID string) error
 
@@ -89,9 +87,6 @@ type Store interface {
 	LoadGroups() []protocol.BotGroup
 	UpsertGroup(group protocol.BotGroup) error
 	DeleteGroup(id string) error
-
-	LoadRailOrder() []string
-	ArrangeConversations(order []string) error
 
 	LoadReadCursors() (map[string]time.Time, bool)
 	SaveReadCursors(cursors map[string]time.Time) error
@@ -138,7 +133,6 @@ type FileStore struct {
 	surfacesFile       string
 	schedulesFile      string
 	groupsFile         string
-	railOrderFile      string
 	readCursorsFile    string
 	serverSettingsFile string
 	agentSessionsFile  string
@@ -192,7 +186,6 @@ func NewFileStore(rootDir string) *FileStore {
 		surfacesFile:       filepath.Join(stateDir, "surfaces.json"),
 		schedulesFile:      filepath.Join(stateDir, "schedules.json"),
 		groupsFile:         filepath.Join(stateDir, "groups.json"),
-		railOrderFile:      filepath.Join(stateDir, "rail-order.json"),
 		readCursorsFile:    filepath.Join(stateDir, "read-cursors.json"),
 		serverSettingsFile: filepath.Join(configDir, "server.json"),
 		agentSessionsFile:  filepath.Join(stateDir, "agent-sessions.json"),
@@ -415,18 +408,6 @@ func (s *FileStore) DeleteBot(id string) error {
 				}
 			}
 		}
-		order := s.LoadRailOrder()
-		if slices.Contains(order, id) {
-			kept := make([]string, 0, len(order))
-			for _, item := range order {
-				if item != id {
-					kept = append(kept, item)
-				}
-			}
-			if err := writeJSONAtomic(s.railOrderFile, kept, false); err != nil {
-				return err
-			}
-		}
 		_ = os.Remove(filepath.Join(s.activityDir, sanitizeActivityName(id)+".json"))
 		if target != nil {
 			sessions := s.LoadAgentSessions()
@@ -457,43 +438,6 @@ func (s *FileStore) removeAvatarFile(avatar *string) {
 		return
 	}
 	_ = os.Remove(cleanAvatar)
-}
-
-// ArrangeBots 按给定顺序重排 Bot 列表，未列出的 Bot 按原顺序留在末尾。
-func (s *FileStore) ArrangeBots(order []string) error {
-	return s.withLock(func() error {
-		bots := s.LoadBots()
-		rank := make(map[string]int, len(order))
-		for i, id := range order {
-			if _, ok := rank[id]; !ok {
-				rank[id] = i
-			}
-		}
-		type indexed struct {
-			idx int
-			bot protocol.Bot
-		}
-		items := make([]indexed, len(bots))
-		for i, b := range bots {
-			items[i] = indexed{idx: i, bot: b}
-		}
-		sort.SliceStable(items, func(i, j int) bool {
-			ri, okI := rank[items[i].bot.ID]
-			if !okI {
-				ri = len(order) + items[i].idx
-			}
-			rj, okJ := rank[items[j].bot.ID]
-			if !okJ {
-				rj = len(order) + items[j].idx
-			}
-			return ri < rj
-		})
-		arranged := make([]protocol.Bot, len(items))
-		for i, item := range items {
-			arranged[i] = item.bot
-		}
-		return writeJSONAtomic(s.botsFile, arranged, false)
-	})
 }
 
 // SetLead 将指定 Bot 设为唯一 Lead。
@@ -660,28 +604,6 @@ func (s *FileStore) DeleteGroup(id string) error {
 			_ = os.RemoveAll(filepath.Join(s.groupsDir, matchedID))
 		}
 		return nil
-	})
-}
-
-// LoadRailOrder 读取 state/rail-order.json。
-func (s *FileStore) LoadRailOrder() []string {
-	order := readJSON[[]string](s.railOrderFile, []string{})
-	if order == nil {
-		return []string{}
-	}
-	return order
-}
-
-// ArrangeConversations 按给定顺序同步重排 Bot 列表并写入 state/rail-order.json。
-func (s *FileStore) ArrangeConversations(order []string) error {
-	if order == nil {
-		order = []string{}
-	}
-	if err := s.ArrangeBots(order); err != nil {
-		return err
-	}
-	return s.withLock(func() error {
-		return writeJSONAtomic(s.railOrderFile, order, false)
 	})
 }
 
@@ -955,19 +877,6 @@ func (s *FileStore) PruneOrphanedState() error {
 				if err := s.writeReadCursorsUnlocked(keptCursors); err != nil {
 					return err
 				}
-			}
-		}
-
-		order := s.LoadRailOrder()
-		keptOrder := make([]string, 0, len(order))
-		for _, id := range order {
-			if _, ok := ids[id]; ok {
-				keptOrder = append(keptOrder, id)
-			}
-		}
-		if len(keptOrder) != len(order) {
-			if err := writeJSONAtomic(s.railOrderFile, keptOrder, false); err != nil {
-				return err
 			}
 		}
 

@@ -5,38 +5,39 @@ import LuluBotCore
 // MARK: - 原生托管定时任务调度与管理
 
 extension AppState {
-    /// 查询指定 Bot 的全部定时任务
-    func schedules(for bot: Bot) -> [BotSchedule] {
-        session.mirror.schedules(for: bot)
+    /// 查询指定连接上 Bot 的全部定时任务
+    func schedules(for bot: Bot, on connection: MacConnection? = nil) -> [BotSchedule] {
+        (connection ?? localConnection).session.mirror.schedules(for: bot)
     }
 
     /// 指定 Bot 当前已启用的定时任务数（驱动顶栏角标，逻辑与 iOS 共用）
-    func enabledScheduleCount(for bot: Bot) -> Int {
-        session.mirror.enabledScheduleCount(for: bot)
+    func enabledScheduleCount(for bot: Bot, on connection: MacConnection? = nil) -> Int {
+        (connection ?? localConnection).session.mirror.enabledScheduleCount(for: bot)
     }
 
     /// 独立定时任务后台会话在线时的运行态
-    func onlineScheduleSessionStatus(for schedule: BotSchedule) -> BotRuntimeStatus? {
-        session.mirror.onlineScheduleSessionStatus(for: schedule)
+    func onlineScheduleSessionStatus(for schedule: BotSchedule, on connection: MacConnection? = nil) -> BotRuntimeStatus? {
+        (connection ?? localConnection).session.mirror.onlineScheduleSessionStatus(for: schedule)
     }
 
     /// 解析指定定时任务当前应展示在行尾的运行态（Mac 与 iOS 共用）
-    func activeScheduleStatus(for schedule: BotSchedule, of bot: Bot) -> BotRuntimeStatus? {
-        session.mirror.activeRuntimeStatus(for: schedule, of: bot)
+    func activeScheduleStatus(for schedule: BotSchedule, of bot: Bot, on connection: MacConnection? = nil) -> BotRuntimeStatus? {
+        (connection ?? localConnection).session.mirror.activeRuntimeStatus(for: schedule, of: bot)
     }
 
     /// 聚合判断该 Bot 的定时任务或 `-sched` 会话是否存在需要感知的异常（逻辑与 iOS 共用）
-    func scheduleAlertLevel(for bot: Bot) -> ScheduleAlertLevel? {
-        session.mirror.scheduleAlertLevel(for: bot)
+    func scheduleAlertLevel(for bot: Bot, on connection: MacConnection? = nil) -> ScheduleAlertLevel? {
+        (connection ?? localConnection).session.mirror.scheduleAlertLevel(for: bot)
     }
 
     /// 顶栏胶囊 Tooltip 中展示的定时任务异常补充提示（逻辑与 iOS 共用）
-    func scheduleAlertSummary(for bot: Bot) -> String? {
-        session.mirror.scheduleAlertSummary(for: bot)
+    func scheduleAlertSummary(for bot: Bot, on connection: MacConnection? = nil) -> String? {
+        (connection ?? localConnection).session.mirror.scheduleAlertSummary(for: bot)
     }
 
     /// 在系统终端中 attach 到该定时任务的后台会话（用于排查 blocked / error）
-    func openScheduleSessionInTerminal(for schedule: BotSchedule, of bot: Bot) {
+    func openScheduleSessionInTerminal(for schedule: BotSchedule, of bot: Bot, connection: MacConnection? = nil) {
+        guard ensureLocalSession(for: connection) else { return }
         let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id)
         let title = L(
             "\(L10n.appName) · \(bot.name) · \(schedule.name)（关闭窗口不中断后台）",
@@ -45,7 +46,15 @@ extension AppState {
         captureService.openTerminal(running: runtime.attachShellCommand(forTerminal: sessionName), title: title)
     }
 
-    func runScheduleNow(_ schedule: BotSchedule) { send(.runScheduleNow(schedule)) }
-    func toggleScheduleEnabled(_ schedule: BotSchedule) { send(.toggleScheduleEnabled(schedule)) }
-    func deleteSchedule(_ schedule: BotSchedule) { send(.deleteSchedule(schedule)) }
+    func runScheduleNow(_ schedule: BotSchedule, on connection: MacConnection? = nil) {
+        send(.runScheduleNow(schedule), on: connection)
+    }
+
+    func toggleScheduleEnabled(_ schedule: BotSchedule, on connection: MacConnection? = nil) {
+        send(.toggleScheduleEnabled(schedule), on: connection)
+    }
+
+    func deleteSchedule(_ schedule: BotSchedule, on connection: MacConnection? = nil) {
+        send(.deleteSchedule(schedule), on: connection)
+    }
 }

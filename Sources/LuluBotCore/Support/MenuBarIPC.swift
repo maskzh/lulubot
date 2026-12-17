@@ -21,6 +21,8 @@ public enum MenuBarIPC {
 
     /// 菜单栏未读数字展示上限（超过显示 99+）
     public static let maxDisplayedUnreadCount = 99
+    /// 本机服务器保留标识（与客户端 `ServerIdentifier.local` 同值）
+    public static let localServerId = "local"
 
     /// 顶部菜单栏小鹿是否展示工作点：有进行中任务，或下拉列表里有会话处于工作中 / 待处理
     public static func hasActiveWork(activeTaskCount: Int, conversations: [ConversationItem]) -> Bool {
@@ -55,6 +57,8 @@ public enum MenuBarIPC {
         public static let maxGroupAvatarMembers = BotGroup.maxMembers
 
         public let id: String
+        /// 所属服务器的规范化标识（旧数据缺省时按本机处理）
+        public let serverId: String?
         public let name: String
         public let isGroup: Bool
         /// 单聊 Bot 的头像标识（内置鹿鹿标识、本地图片路径或 emoji；为空时渲染首字）
@@ -68,6 +72,7 @@ public enum MenuBarIPC {
 
         public init(
             id: String,
+            serverId: String? = nil,
             name: String,
             isGroup: Bool,
             avatar: String? = nil,
@@ -77,6 +82,7 @@ public enum MenuBarIPC {
             activity: String? = nil
         ) {
             self.id = id
+            self.serverId = serverId
             self.name = name
             self.isGroup = isGroup
             self.avatar = avatar
@@ -129,20 +135,23 @@ public enum MenuBarIPC {
     /// 动作指令负载
     public enum Action: Equatable, Sendable {
         case openChat
-        /// 打开指定会话（单聊 Bot id 或群聊 id）的独立窗口
-        case openBot(id: String)
+        /// 打开指定服务器的会话（单聊 Bot id 或群聊 id）独立窗口
+        case openConversation(serverId: String, id: String)
         case openSettings
         case quitCompletely
 
         private static let openChatRaw = "open-chat"
         private static let openSettingsRaw = "open-settings"
         private static let quitCompletelyRaw = "quit-completely"
-        private static let openBotPrefix = "open-bot:"
+        private static let openConversationPrefix = "open-conversation:"
+        /// 服务器标识与会话 id 的分隔符
+        private static let payloadSeparator: Character = "|"
 
         public var rawPayload: String {
             switch self {
             case .openChat: return Self.openChatRaw
-            case .openBot(let id): return "\(Self.openBotPrefix)\(id)"
+            case .openConversation(let serverId, let id):
+                return "\(Self.openConversationPrefix)\(serverId)\(Self.payloadSeparator)\(id)"
             case .openSettings: return Self.openSettingsRaw
             case .quitCompletely: return Self.quitCompletelyRaw
             }
@@ -155,10 +164,13 @@ public enum MenuBarIPC {
                 self = .openSettings
             } else if rawPayload == Self.quitCompletelyRaw {
                 self = .quitCompletely
-            } else if rawPayload.hasPrefix(Self.openBotPrefix) {
-                let id = String(rawPayload.dropFirst(Self.openBotPrefix.count))
-                guard !id.isEmpty else { return nil }
-                self = .openBot(id: id)
+            } else if rawPayload.hasPrefix(Self.openConversationPrefix) {
+                let rest = rawPayload.dropFirst(Self.openConversationPrefix.count)
+                guard let separator = rest.firstIndex(of: Self.payloadSeparator) else { return nil }
+                let serverId = String(rest[..<separator])
+                let id = String(rest[rest.index(after: separator)...])
+                guard !serverId.isEmpty, !id.isEmpty else { return nil }
+                self = .openConversation(serverId: serverId, id: id)
             } else {
                 return nil
             }

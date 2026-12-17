@@ -131,20 +131,10 @@ type MarkUnreadParams struct {
 	ConversationID string `json:"conversationId"`
 }
 
-// ArrangeRailParams arrangeRail 重排侧栏顺序与置顶状态请求参数。
-type ArrangeRailParams struct {
-	Order  []string `json:"order"`
-	Pinned []string `json:"pinned,omitempty"`
-}
-
-// MarshalJSON 保证 order 编码为 [] 而非 null。
-func (p ArrangeRailParams) MarshalJSON() ([]byte, error) {
-	type alias ArrangeRailParams
-	a := alias(p)
-	if a.Order == nil {
-		a.Order = []string{}
-	}
-	return json.Marshal(a)
+// SetConversationPinnedParams setConversationPinned 设置会话置顶状态请求参数。
+type SetConversationPinnedParams struct {
+	ConversationID string `json:"conversationId"`
+	Pinned         bool   `json:"pinned"`
 }
 
 // 应答结果载荷结构体定义（各分支特征键集合互不重叠）。
@@ -504,20 +494,6 @@ func (d GroupsEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
-// RailOrderEventData railOrder 事件载荷。
-type RailOrderEventData struct {
-	RailOrder []string `json:"railOrder"`
-}
-
-// MarshalJSON 保证 railOrder 编码为 []。
-func (d RailOrderEventData) MarshalJSON() ([]byte, error) {
-	if d.RailOrder == nil {
-		d.RailOrder = []string{}
-	}
-	type alias RailOrderEventData
-	return json.Marshal(alias(d))
-}
-
 // TasksEventData tasks 事件载荷。
 type TasksEventData struct {
 	Tasks []DispatchTask `json:"tasks"`
@@ -766,7 +742,7 @@ type ToastEventData struct {
 // IsKnownEventName 判断事件名是否属于 Protocol v10 已知事件全集。
 func IsKnownEventName(name string) bool {
 	switch name {
-	case EventBots, EventAgents, EventInstalledAgents, EventGroups, EventRailOrder,
+	case EventBots, EventAgents, EventInstalledAgents, EventGroups,
 		EventTasks, EventTasksChanged, EventTaskSteps, EventSurfaces, EventSchedules,
 		EventBotStatuses, EventSessionTitles, EventBotActivities, EventSubagents,
 		EventScheduleSessionStatuses, EventIMStatuses, EventServerSettings, EventSharedSkills,

@@ -1,4 +1,5 @@
 import AppKit
+import LuluBotClient
 import LuluBotCore
 import LuluBotMenuBarKit
 import Observation
@@ -8,7 +9,7 @@ import Observation
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let state: AppState
     private let onOpenChat: () -> Void
-    private let onOpenConversation: (String) -> Void
+    private let onOpenConversation: (ConversationRef) -> Void
     private let onOpenSettings: () -> Void
     /// 彻底退出（连同 herdr-core 中的 Bot）
     private let onQuit: () -> Void
@@ -20,7 +21,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     init(
         state: AppState,
         onOpenChat: @escaping () -> Void,
-        onOpenConversation: @escaping (String) -> Void,
+        onOpenConversation: @escaping (ConversationRef) -> Void,
         onOpenSettings: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
@@ -83,7 +84,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func handleOpenConversation(_ sender: NSMenuItem) {
         guard menuConversations.indices.contains(sender.tag) else { return }
-        onOpenConversation(menuConversations[sender.tag].id)
+        let item = menuConversations[sender.tag]
+        onOpenConversation(ConversationRef(serverId: item.serverId ?? MenuBarIPC.localServerId, conversationId: item.id))
     }
 
     @objc private func handleOpenSettings() {

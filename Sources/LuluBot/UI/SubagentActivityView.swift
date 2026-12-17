@@ -10,13 +10,15 @@ import SwiftUI
 /// - 子 Agent 面板由对话尾部的独立 `.tailSubagents` 行承载，这里不再内嵌，否则会重复渲染两份
 struct AssistantThinkingView: View {
     @Bindable var state: AppState
+    let connection: MacConnection
     let bot: Bot
     let startedAt: Date
 
     var body: some View {
-        let status = state.status(of: bot)
-        let isWaitingForUser = state.mirror.isWaitingForUser(bot)
-        let label = status.thinkingLabel(agentName: state.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
+        let mirror = connection.session.mirror
+        let status = mirror.status(of: bot)
+        let isWaitingForUser = mirror.isWaitingForUser(bot)
+        let label = status.thinkingLabel(agentName: mirror.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
         ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(bot.name) \(label)")
@@ -27,22 +29,24 @@ struct AssistantThinkingView: View {
 /// Mac 的子 Agent 面板：共用面板 + 在终端 / Rex 中接管
 struct SubagentPanel: View {
     @Bindable var state: AppState
+    let connection: MacConnection
     let bot: Bot
 
     var body: some View {
+        let mirror = connection.session.mirror
         SubagentActivityPanel(
-            subagents: state.subagents(for: bot),
-            agent: { state.agent(for: $0) },
-            onStop: { state.stopSubagent($0) }
+            subagents: mirror.subagents(for: bot),
+            agent: { mirror.agent(for: $0) },
+            onStop: { state.stopSubagent($0, on: connection) }
         ) { subagent in
-            switch state.sessionTerminalEntry {
+            switch state.sessionTerminalEntry(for: connection) {
             case .rex:
                 SubagentPanelActionButton(
                     systemName: SessionTerminalEntry.symbolName,
                     accessibilityLabel: L("在 Rex 中查看", "View in Rex"),
                     help: L("在 Rex 中接管/查看", "Inspect / Take Over in Rex")
                 ) {
-                    state.openSubagentInRex(subagent)
+                    state.openSubagentInRex(subagent, connection: connection)
                 }
             case .terminal:
                 SubagentPanelActionButton(
@@ -50,7 +54,7 @@ struct SubagentPanel: View {
                     accessibilityLabel: L("在终端中查看", "View in Terminal"),
                     help: L("在终端中接管/查看", "Inspect / Take Over in Terminal")
                 ) {
-                    state.openSubagentInTerminal(subagent)
+                    state.openSubagentInTerminal(subagent, connection: connection)
                 }
             }
         }

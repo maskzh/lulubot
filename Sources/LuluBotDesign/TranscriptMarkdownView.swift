@@ -244,7 +244,7 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
     /// 规范化正文字符串链接目标：支持 file://、~/...（按远程 server 主目录展开）、/绝对路径、中文路径及行号后缀
     nonisolated static func resolvedLinkURL(
         for destination: String,
-        homeDirectory: String? = RemoteFiles.serverHomeDirectory
+        homeDirectory: String? = nil
     ) -> URL? {
         TextEntityDetector.normalizeLinkDestination(destination, homeDirectory: homeDirectory)
     }
@@ -252,7 +252,7 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
     /// 规范化正文 URL 链接目标：file:// 剥离行号后缀与冗余路径，其余原样返回
     nonisolated static func resolvedLinkURL(
         for url: URL,
-        homeDirectory: String? = RemoteFiles.serverHomeDirectory
+        homeDirectory: String? = nil
     ) -> URL {
         guard url.isFileURL else { return url }
         return TextEntityDetector.normalizeLinkDestination(url.absoluteString, homeDirectory: homeDirectory) ?? url

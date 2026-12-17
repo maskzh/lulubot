@@ -19,6 +19,8 @@ private final class RemoteMediaDecodeSignal {
 @MainActor
 enum RemoteMedia {
     private static let decodeSignal = RemoteMediaDecodeSignal()
+    /// 未注入连接环境时的本机模式兜底实例
+    static let fallbackRemoteFiles = RemoteFiles()
     /// 正在下载并解码的内联图片路径集合（避免同一路径并发重复启动任务）
     private static var loadingThumbnailPaths: Set<String> = []
     /// 当前系统 QuickLook 预览控制器代理（关闭回调自动清空）
@@ -36,21 +38,21 @@ enum RemoteMedia {
             return cachedImage(at: path, remoteFiles: remoteFiles).map(Image.init(uiImage:))
         }
         BotAvatarImages.load = { path in
-            BotAvatarImages.loadForFiles?(path, .shared)
+            BotAvatarImages.loadForFiles?(path, fallbackRemoteFiles)
         }
         AttachmentThumbnails.cachedForFiles = { url, remoteFiles in
             guard let local = remoteFiles.cached(url.path) else { return nil }
             return PreviewImageCache.shared.cachedImage(for: URL(fileURLWithPath: local), maxPixelSize: PreviewImageCache.defaultThumbnailMaxPixelSize).map(UIImage.init(cgImage:))
         }
         AttachmentThumbnails.cached = { url in
-            AttachmentThumbnails.cachedForFiles?(url, .shared)
+            AttachmentThumbnails.cachedForFiles?(url, fallbackRemoteFiles)
         }
         AttachmentThumbnails.loadForFiles = { url, maxPixelSize, remoteFiles in
             guard let local = await remoteFiles.fetch(url) else { return nil }
             return await PreviewImageCache.shared.loadImage(for: local, maxPixelSize: maxPixelSize, priority: .utility).map(UIImage.init(cgImage:))
         }
         AttachmentThumbnails.load = { url, maxPixelSize in
-            await AttachmentThumbnails.loadForFiles?(url, maxPixelSize, .shared)
+            await AttachmentThumbnails.loadForFiles?(url, maxPixelSize, fallbackRemoteFiles)
         }
         MarkdownImageRendering.render = { alt, url, _ in
             AnyView(RemoteImageView(url: url, alt: alt))
@@ -65,7 +67,7 @@ enum RemoteMedia {
     /// 仅从内存缓存读取已解码图片；未命中时在后台异步下载并按缩略图规格降采样解码（主线程零磁盘 I/O）
     static func cachedImage(
         at path: String,
-        remoteFiles: RemoteFiles = .shared,
+        remoteFiles: RemoteFiles = fallbackRemoteFiles,
         maxPixelSize: Int = PreviewImageCache.defaultThumbnailMaxPixelSize
     ) -> UIImage? {
         if let local = remoteFiles.cached(path) {
@@ -102,7 +104,7 @@ enum RemoteMedia {
     }
 
     /// 下载并预览 server 上的文件，Markdown 用原生 MarkdownView 渲染，其余文件走无闪屏 QuickLook
-    static func previewRemote(_ url: URL, displayName: String? = nil, remoteFiles: RemoteFiles = .shared) async {
+    static func previewRemote(_ url: URL, displayName: String? = nil, remoteFiles: RemoteFiles = fallbackRemoteFiles) async {
         let name = displayName ?? (url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent)
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
@@ -164,7 +166,7 @@ enum RemoteMedia {
     // MARK: - 预览控制器呈现（零卸载底层页面、零闪屏）
 
     /// 后台读取 Markdown 正文并以 `.pageSheet` 弹出原生 MarkdownView 预览；超大或非 UTF-8 自动回退 QuickLook
-    private static func presentMarkdownOrFallback(localURL: URL, title: String, remoteFiles: RemoteFiles = .shared) async {
+    private static func presentMarkdownOrFallback(localURL: URL, title: String, remoteFiles: RemoteFiles = fallbackRemoteFiles) async {
         let text = await Task.detached(priority: .userInitiated) {
             MediaPreviewRouter.loadMarkdownPreviewText(at: localURL)
         }.value

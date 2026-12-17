@@ -75,7 +75,7 @@ struct EngineSessionTests {
 
         // 1. 旧缓存缺少 isRexInstalled：应先恢复 Bot 列表供秒开，但 client.eventCursor 保持 nil（避免 delta resume 永远漏同步）
         let legacySnapshot = EngineSnapshot(
-            bots: [bot], agents: [], groups: [], railOrder: [], tasks: [],
+            bots: [bot], agents: [], groups: [], tasks: [],
             surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
             botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
             imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
@@ -93,7 +93,7 @@ struct EngineSessionTests {
 
         // 2. 完整缓存包含全部能力字段：正常设置 resume 游标走增量补发
         let completeSnapshot = EngineSnapshot(
-            bots: [bot], agents: [], groups: [], railOrder: [], tasks: [],
+            bots: [bot], agents: [], groups: [], tasks: [],
             surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
             botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
             imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
@@ -197,7 +197,7 @@ struct EngineSessionVoiceTests {
 
         // 模拟同一批 socket 读入：先收到 speechRecognitionAvailable=false 的快照应答，紧接着同轮收到 seq+1 的 true 事件
         let staleSnapshot = EngineSnapshot(
-            bots: [], agents: [], groups: [], railOrder: [], tasks: [],
+            bots: [], agents: [], groups: [], tasks: [],
             surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
             botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
             imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],

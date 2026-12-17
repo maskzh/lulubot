@@ -169,7 +169,7 @@ struct GoServerInteropTests {
             summary: "研发助手",
             isLead: false
         )
-        // 按预期侧栏顺序写入 bots.json（botBeta 在前、botAlpha 在后）与 rail-order.json
+        // 按预期顺序写入 bots.json（botBeta 在前、botAlpha 在后）
         try writeFixture([botBeta, botAlpha], to: "bots.json")
 
         let group = BotGroup(
@@ -179,7 +179,6 @@ struct GoServerInteropTests {
             createdAt: createdAt.addingTimeInterval(20)
         )
         try writeFixture([group], to: "groups.json")
-        try writeFixture([botBeta.id, group.id, botAlpha.id], to: "rail-order.json")
 
         // 写入 1 条当前任务（已回复完成，供 markUnread 回退游标验证）
         let replyTime = Date(timeIntervalSince1970: 1_797_321_000)
@@ -324,12 +323,12 @@ struct GoServerInteropTests {
         defer { unixClient.stop() }
 
         var unixSnapshot: EngineSnapshot?
-        var unixRailEvents: [[String]] = []
+        var unixBotEvents: [[Bot]] = []
         var unixCursorEvents: [[String: Date]] = []
         unixClient.onSnapshot = { unixSnapshot = $0 }
         unixClient.onEvent = { event in
             switch event {
-            case .railOrder(let order): unixRailEvents.append(order)
+            case .bots(let bots): unixBotEvents.append(bots)
             case .readCursors(let cursors): unixCursorEvents.append(cursors)
             default: break
             }
@@ -338,14 +337,13 @@ struct GoServerInteropTests {
         #expect(await unixClient.waitUntilReady(timeout: .seconds(5)))
 
         let snap = try #require(unixSnapshot)
-        // arrangeConversations 会同步按新顺序重排 bots.json，因此 botBeta 在前、botAlpha 在后
+        // 服务端按 bots.json 持久化顺序返回，botBeta 在前、botAlpha 在后
         #expect(snap.bots.map(\.id) == [botBeta.id, botAlpha.id])
         let alphaInSnap = try #require(snap.bots.first { $0.id == botAlpha.id })
         #expect(alphaInSnap.isLead == true)
         #expect(alphaInSnap.avatar == "🦊")
         #expect(snap.groups.map(\.id) == [group.id])
         #expect(snap.groups.first?.memberIds == [botAlpha.id, botBeta.id])
-        #expect(snap.railOrder == [botBeta.id, group.id, botAlpha.id])
         #expect(snap.tasks.contains { $0.id == currentTask.id && $0.reply?.text == "Protocol v9 互通正常" })
         #expect(snap.surfaces.map(\.id) == [surface.id])
         #expect(snap.schedules.map(\.id) == [schedule.id])
@@ -361,12 +359,12 @@ struct GoServerInteropTests {
         defer { wsClient.stop() }
 
         var wsSnapshot: EngineSnapshot?
-        var wsRailEvents: [[String]] = []
+        var wsBotEvents: [[Bot]] = []
         var wsCursorEvents: [[String: Date]] = []
         wsClient.onSnapshot = { wsSnapshot = $0 }
         wsClient.onEvent = { event in
             switch event {
-            case .railOrder(let order): wsRailEvents.append(order)
+            case .bots(let bots): wsBotEvents.append(bots)
             case .readCursors(let cursors): wsCursorEvents.append(cursors)
             default: break
             }
@@ -376,10 +374,13 @@ struct GoServerInteropTests {
         #expect(wsSnapshot?.bots.map(\.id) == [botBeta.id, botAlpha.id])
         let cursorBeforeMutations = try #require(wsClient.eventCursor)
 
-        // 5. arrangeRail / markUnread / markRead 写回并实时广播到双端客户端
-        let reordered = [botAlpha.id, botBeta.id, group.id]
-        try await unixClient.request(.arrangeRail(reordered))
-        #expect(try await waitUntil { wsRailEvents.last == reordered && unixRailEvents.last == reordered })
+        // 5. setConversationPinned / markUnread / markRead 写回并实时广播到双端客户端
+        try await unixClient.request(.setConversationPinned(id: botBeta.id, pinned: true))
+        #expect(try await waitUntil {
+            let pinnedOnWS = wsBotEvents.last?.first { $0.id == botBeta.id }?.isPinned == true
+            let pinnedOnUnix = unixBotEvents.last?.first { $0.id == botBeta.id }?.isPinned == true
+            return pinnedOnWS && pinnedOnUnix
+        })
 
         try await unixClient.request(.markUnread(conversationId: botAlpha.id))
         #expect(try await waitUntil {
@@ -400,12 +401,12 @@ struct GoServerInteropTests {
         let resumedClient = EngineClient(endpoint: wsEndpoint, serverURL: nil, kind: .mobile)
         defer { resumedClient.stop() }
         var resumedSnapshotCount = 0
-        var resumedRailEvents: [[String]] = []
+        var resumedBotEvents: [[Bot]] = []
         var resumedRexEvents: [Bool] = []
         resumedClient.onSnapshot = { _ in resumedSnapshotCount += 1 }
         resumedClient.onEvent = { event in
             switch event {
-            case .railOrder(let order): resumedRailEvents.append(order)
+            case .bots(let bots): resumedBotEvents.append(bots)
             case .rexInstalled(let installed): resumedRexEvents.append(installed)
             default: break
             }
@@ -414,7 +415,7 @@ struct GoServerInteropTests {
         resumedClient.start()
         #expect(await resumedClient.waitUntilReady(timeout: .seconds(5)))
         #expect(resumedSnapshotCount == 0)
-        #expect(resumedRailEvents.last == reordered)
+        #expect(resumedBotEvents.last?.first { $0.id == botBeta.id }?.isPinned == true)
         #expect(!resumedRexEvents.isEmpty)
         #expect((resumedClient.eventCursor?.seq ?? 0) > cursorBeforeMutations.seq)
 

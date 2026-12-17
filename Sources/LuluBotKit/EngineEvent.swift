@@ -32,7 +32,6 @@ public struct EngineSnapshot: Sendable {
     public var bots: [Bot]
     public var agents: [ExternalAgent]
     public var groups: [BotGroup]
-    public var railOrder: [String]
     public var tasks: [DispatchTask]
     public var surfaces: [BotSurface]
     public var schedules: [BotSchedule]
@@ -62,7 +61,7 @@ public struct EngineSnapshot: Sendable {
     public var speechRecognitionAvailable: Bool?
 
     public init(
-        bots: [Bot], agents: [ExternalAgent], groups: [BotGroup], railOrder: [String], tasks: [DispatchTask],
+        bots: [Bot], agents: [ExternalAgent], groups: [BotGroup], tasks: [DispatchTask],
         surfaces: [BotSurface], schedules: [BotSchedule], botStatuses: [String: BotRuntimeStatus],
         sessionTitles: [String: String], botActivities: [String: BotActivity],
         subagentsByBot: [String: [SubagentTerminalInfo]], scheduleSessionStatuses: [String: BotRuntimeStatus],
@@ -79,7 +78,6 @@ public struct EngineSnapshot: Sendable {
         self.bots = bots
         self.agents = agents
         self.groups = groups
-        self.railOrder = railOrder
         self.tasks = tasks
         self.surfaces = surfaces
         self.schedules = schedules
@@ -114,7 +112,6 @@ public enum EngineEvent: Sendable {
     /// server 所在机器上已安装的 Agent id（手机无法自己探测）
     case installedAgents([String])
     case groups([BotGroup])
-    case railOrder([String])
     case tasks([DispatchTask])
     /// 只带变化的任务（免整表推送，表达不了时 server 退回 `.tasks`）
     case tasksChanged(TaskDelta)

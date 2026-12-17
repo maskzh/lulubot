@@ -26,7 +26,7 @@ final class SelectionPopupController {
     private static let logger = Logger(subsystem: "com.maskzh.LuluBot", category: "SelectionPopup")
 
     private let state: AppState
-    private let onSelectTarget: (MessageAttachments, ChatTarget) -> Void
+    private let onSelectTarget: (MessageAttachments, ConversationRef) -> Void
 
     private var isEnabled = false
     private var triggerEvaluator = SelectionTriggerEvaluator()
@@ -47,7 +47,7 @@ final class SelectionPopupController {
 
     init(
         state: AppState,
-        onSelectTarget: @escaping (MessageAttachments, ChatTarget) -> Void
+        onSelectTarget: @escaping (MessageAttachments, ConversationRef) -> Void
     ) {
         self.state = state
         self.onSelectTarget = onSelectTarget
@@ -221,7 +221,7 @@ final class SelectionPopupController {
         guard let frontApp = NSWorkspace.shared.frontmostApplication,
               frontApp.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               !SelectionCapturePolicy.shouldIgnoreBundle(frontApp.bundleIdentifier),
-              !state.railTargets.isEmpty else {
+              !state.sortedConversationItems.isEmpty else {
             return
         }
         let targetPID = frontApp.processIdentifier
@@ -247,7 +247,7 @@ final class SelectionPopupController {
     }
 
     private func present(envelope: MessageAttachments, anchor: CGPoint) {
-        let targets = Array(state.railTargets.prefix(Self.maxVisibleTargets))
+        let targets = Array(state.sortedConversationItems.prefix(Self.maxVisibleTargets))
         guard !targets.isEmpty else { return }
 
         panelState.envelope = envelope
@@ -277,11 +277,11 @@ final class SelectionPopupController {
             state: state,
             popupState: panelState,
             maxVisibleTargets: Self.maxVisibleTargets,
-            onTapTarget: { [weak self] target in
-                self?.handleTargetTap(target)
+            onTapTarget: { [weak self] ref in
+                self?.handleTargetTap(ref)
             },
-            onHoverTarget: { [weak self] target, index, hovering in
-                self?.handleHover(id: target.id, title: target.name, index: index, hovering: hovering)
+            onHoverTarget: { [weak self] ref, title, index, hovering in
+                self?.handleHover(id: ref.compositeKey, title: title, index: index, hovering: hovering)
             },
             onTapMore: { [weak self] in
                 self?.handleMoreTap()
@@ -295,13 +295,13 @@ final class SelectionPopupController {
         return created
     }
 
-    private func handleTargetTap(_ target: ChatTarget) {
+    private func handleTargetTap(_ ref: ConversationRef) {
         guard let envelope = panelState.envelope else {
             dismiss()
             return
         }
         dismiss()
-        onSelectTarget(envelope, target)
+        onSelectTarget(envelope, ref)
     }
 
     /// 「更多」：浮条原地展开显示全部会话，左边缘不动

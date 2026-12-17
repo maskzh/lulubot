@@ -19,7 +19,7 @@ struct ConversationMountPoolTests {
     }
 
     @Test("预挂载按侧栏顺序选取未挂载项，且记入最旧端不挤占活跃会话")
-    func prewarmFollowsRailOrderWithoutDisplacingActive() {
+    func prewarmFollowsConversationOrderWithoutDisplacingActive() {
         var pool = ConversationMountPool(capacity: 3)
         let rail = ["lulu", "codex", "pi", "extra"]
         pool.touch("lulu")

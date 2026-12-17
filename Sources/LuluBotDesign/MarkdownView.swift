@@ -51,11 +51,11 @@ public enum MarkdownCache {
     private static let capacity = 512
     private static var storage = BoundedCache<CacheKey, [MarkdownBlock]>(capacity: capacity)
 
-    public static func cachedBlocks(for markdown: String, homeDirectory: String? = RemoteFiles.serverHomeDirectory) -> [MarkdownBlock]? {
+    public static func cachedBlocks(for markdown: String, homeDirectory: String? = nil) -> [MarkdownBlock]? {
         storage[CacheKey(markdown: markdown, homeDirectory: homeDirectory)]
     }
 
-    public static func store(_ blocks: [MarkdownBlock], for markdown: String, homeDirectory: String? = RemoteFiles.serverHomeDirectory) {
+    public static func store(_ blocks: [MarkdownBlock], for markdown: String, homeDirectory: String? = nil) {
         storage[CacheKey(markdown: markdown, homeDirectory: homeDirectory)] = blocks
     }
 
@@ -66,7 +66,7 @@ public enum MarkdownCache {
     public static func blocks(
         for markdown: String,
         codePointSize: CGFloat = ChatFontSize.medium.codePointSize,
-        homeDirectory: String? = RemoteFiles.serverHomeDirectory
+        homeDirectory: String? = nil
     ) -> [MarkdownBlock] {
         let key = CacheKey(markdown: markdown, homeDirectory: homeDirectory)
         if let cached = storage[key] { return cached }

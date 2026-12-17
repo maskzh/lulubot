@@ -12,14 +12,14 @@ final class SelectionPopupState {
     var isExpanded = false
 }
 
-/// 划词浮条内容：Liquid Glass 紧凑胶囊，横向排列 Bot / 群聊头像（悬停显示名称，点击默认进入编辑）；
+/// 划词浮条内容：Liquid Glass 紧凑胶囊，横向排列跨服务器 Bot / 群聊头像（悬停显示名称，点击默认进入编辑）；
 /// 会话超出直接展示数量时末尾显示「更多」按钮，点击后原地展开显示全部会话头像
 struct SelectionPopupView: View {
     @Bindable var state: AppState
     let popupState: SelectionPopupState
     let maxVisibleTargets: Int
-    let onTapTarget: (ChatTarget) -> Void
-    let onHoverTarget: (ChatTarget, Int, Bool) -> Void
+    let onTapTarget: (ConversationRef) -> Void
+    let onHoverTarget: (ConversationRef, String, Int, Bool) -> Void
     let onTapMore: () -> Void
     let onHoverMore: (Int, Bool) -> Void
 
@@ -34,21 +34,23 @@ struct SelectionPopupView: View {
     /// 紧凑胶囊高度（头像按钮直径 + 上下内边距）
     private static let capsuleHeight: CGFloat = avatarButtonSize + capsulePadding * 2
 
-    private var visibleTargets: [ChatTarget] {
-        popupState.isExpanded ? state.railTargets : Array(state.railTargets.prefix(maxVisibleTargets))
+    private var visibleItems: [ServerConversationItem<ConversationModels>] {
+        let items = state.sortedConversationItems
+        return popupState.isExpanded ? items : Array(items.prefix(maxVisibleTargets))
     }
 
     private var hasMore: Bool {
-        !popupState.isExpanded && state.railTargets.count > maxVisibleTargets
+        !popupState.isExpanded && state.sortedConversationItems.count > maxVisibleTargets
     }
 
     var body: some View {
+        let items = visibleItems
         HStack(spacing: DS.Spacing.xxs) {
-            ForEach(Array(visibleTargets.enumerated()), id: \.element.id) { index, target in
-                targetButton(target, index: index)
+            ForEach(Array(items.enumerated()), id: \.element.ref) { index, item in
+                targetButton(item, index: index)
             }
             if hasMore {
-                moreButton(index: visibleTargets.count)
+                moreButton(index: items.count)
             }
         }
         .padding(.horizontal, Self.capsulePadding)
@@ -58,19 +60,21 @@ struct SelectionPopupView: View {
         .padding(Self.outerPadding)
     }
 
-    private func targetButton(_ target: ChatTarget, index: Int) -> some View {
-        Button {
-            onTapTarget(target)
+    private func targetButton(_ item: ServerConversationItem<ConversationModels>, index: Int) -> some View {
+        let mirror = item.connection.session.mirror
+        let target = item.target
+        return Button {
+            onTapTarget(item.ref)
         } label: {
             Group {
                 switch target {
                 case .bot(let bot):
-                    BotAvatar(bot: bot, size: Self.avatarSize, status: state.status(of: bot).state)
+                    BotAvatar(bot: bot, size: Self.avatarSize, status: mirror.status(of: bot).state)
                 case .group(let group):
                     GroupAvatar(
-                        members: state.members(of: target),
+                        members: mirror.members(of: group),
                         size: Self.avatarSize,
-                        isBusy: !state.busyMembers(of: group).isEmpty
+                        isBusy: !mirror.busyMembers(of: group).isEmpty
                     )
                 }
             }
@@ -79,8 +83,9 @@ struct SelectionPopupView: View {
         }
         .buttonStyle(.plain)
         .hoverRow(in: Circle())
+        .environment(\.remoteFiles, item.connection.session.remoteFiles)
         .onHover { hovering in
-            onHoverTarget(target, index, hovering)
+            onHoverTarget(item.ref, target.name, index, hovering)
         }
         .accessibilityLabel(L("发送到 \(target.name)", "Compose for \(target.name)"))
     }

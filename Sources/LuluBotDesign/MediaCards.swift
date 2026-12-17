@@ -232,7 +232,7 @@ struct FileAttachmentCardModel: Equatable {
         item: MediaReference,
         subtitle: String?,
         hasFileLocationActions: Bool,
-        remoteFiles: RemoteFiles = .shared
+        remoteFiles: RemoteFiles
     ) -> FileAttachmentCardModel {
         let path = item.url.path
         let progress = remoteFiles.downloadProgress[path]
@@ -258,7 +258,7 @@ struct FileAttachmentCardModel: Equatable {
     @MainActor
     func menuModel(
         fileLocationActions: FileLocationActions? = nil,
-        remoteFiles: RemoteFiles = .shared,
+        remoteFiles: RemoteFiles,
         onPreview: @escaping @MainActor () -> Void
     ) -> MenuModel {
         var elements: [MenuElement] = [

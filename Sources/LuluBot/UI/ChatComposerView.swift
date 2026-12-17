@@ -7,8 +7,8 @@ import SwiftUI
 /// 底部输入区：全部 `@` 上下文、附件、工具、技能与 Bot 均以原子化微胶囊直接内联在输入框中，零割裂
 struct ChatComposerView: View {
     @Bindable var state: AppState
-    /// 对话对象（单聊 Bot 或群聊），草稿、上下文与焦点都按它的会话 id 存
-    let target: ChatTarget?
+    /// 窗口上下文：提供当前跨服会话引用、所属连接、对话对象与草稿上下文
+    let context: ChatWindowContext
     let addMenuToggleTrigger: Int
 
     /// 宽屏下的输入框最大宽度（取统一内容宽度）
@@ -41,10 +41,20 @@ struct ChatComposerView: View {
     /// 所在窗口是否为当前活跃窗口：同一 Bot 的草稿在主窗口与独立窗口间共享，@ 菜单只在活跃窗口弹出
     @Environment(\.controlActiveState) private var controlActiveState
 
+    private var target: ChatTarget? { context.target }
+    private var ref: ConversationRef? { context.ref }
+    private var connection: MacConnection? { context.connection }
+    private var session: EngineSession? { connection?.session }
+    private var mirror: EngineMirror? { connection?.session.mirror }
     private var bot: Bot? { target?.bot }
 
     private var currentDraft: ComposerDraft {
-        state.draft(for: target?.id)
+        state.draft(for: ref)
+    }
+
+    private var mentionCatalog: [MentionItem] {
+        guard let connection else { return [] }
+        return state.buildMentionCatalog(for: target, connection: connection)
     }
 
     private var draftPlainKey: String {
@@ -58,23 +68,23 @@ struct ChatComposerView: View {
 
     private var filteredMentions: [MentionItem] {
         guard let match = activeMentionMatch else { return [] }
-        return MentionParser.filter(state.buildMentionCatalog(for: target), query: match.query)
+        return MentionParser.filter(mentionCatalog, query: match.query)
     }
 
     private var pendingTask: DispatchTask? {
         guard let target else { return nil }
-        return state.tasks(for: target.id).last(where: { $0.status.isPending })
+        return mirror?.tasks(for: target.id).last(where: { $0.status.isPending })
     }
 
     /// 立即发送菜单副标题：仅单聊且 Agent 有进行中任务时提供（群聊第一版不支持）
     private var sendNowHint: String? {
-        guard pendingTask != nil, let bot, let agent = state.agent(for: bot) else { return nil }
+        guard pendingTask != nil, let bot, let agent = mirror?.agent(for: bot) else { return nil }
         return agent.integration.sendNowHint
     }
 
     private var canSubmit: Bool {
-        guard let target, !state.session.sendingConversationIds.contains(target.id) else { return false }
-        return state.drafts.hasContent(for: target.id)
+        guard let target, let session, !session.sendingConversationIds.contains(target.id) else { return false }
+        return session.drafts.hasContent(for: target.id)
     }
 
     var body: some View {
@@ -108,10 +118,10 @@ struct ChatComposerView: View {
                 castsMenuShadow: true
             ) {
                 if let match = activeMentionMatch {
-                    let mentionItems = MentionParser.filter(state.buildMentionCatalog(for: target), query: match.query)
+                    let mentionItems = MentionParser.filter(mentionCatalog, query: match.query)
                     MentionMenuView(
                         items: mentionItems,
-                        bots: state.bots,
+                        bots: mirror?.bots ?? [],
                         selectedIndex: selectedMentionIndex(in: mentionItems),
                         scrollRevision: mentionKeyboardRevision,
                         onHover: { next in
@@ -135,7 +145,7 @@ struct ChatComposerView: View {
             mentionSelectedIndex = 0
         }
         .onChange(of: activeMentionMatch != nil) { _, isOpen in
-            if isOpen, let bot { state.refreshSkills(for: bot) }
+            if isOpen, let bot, let connection { state.refreshSkills(for: bot, serverId: connection.id) }
         }
         .onChange(of: addMenuToggleTrigger) { _, _ in
             presentAddMenu()
@@ -189,9 +199,9 @@ struct ChatComposerView: View {
     private func performAddMenuItem(_ item: AddMenuItem) {
         switch item {
         case .chooseFiles:
-            state.chooseFilesToAttach(for: target?.id)
+            state.chooseFilesToAttach(for: ref)
         case .photos:
-            state.choosePhotosToAttach(for: target?.id)
+            state.choosePhotosToAttach(for: ref)
         }
     }
 
@@ -204,10 +214,10 @@ struct ChatComposerView: View {
                 draft: currentDraft,
                 measuredHeight: $textHeight,
                 placeholder: target.map { L("发消息给 \($0.name)", "Message \($0.name)") } ?? L("请先新建 Bot", "Create a Bot first"),
-                focusRevision: state.focusRevision(for: target?.id),
+                focusRevision: state.focusRevision(for: ref),
                 isMentionMenuOpen: activeMentionMatch != nil,
                 onSegmentsChanged: { segments in
-                    state.syncDraftFromEditor(segments, for: target?.id)
+                    state.syncDraftFromEditor(segments, for: ref)
                 },
                 onSubmit: { submit() },
                 onSendNow: { submit(sendNow: true) },
@@ -218,10 +228,10 @@ struct ChatComposerView: View {
                     if let index = selectedMentionIndex(in: items) { applyMention(items[index]) }
                 },
                 onMentionDismiss: { suppressedMentionKey = draftPlainKey },
-                onPasteMediaFromClipboard: { state.attachFromClipboard(for: target?.id, includePlainText: false) },
+                onPasteMediaFromClipboard: { state.attachFromClipboard(for: ref, includePlainText: false) },
                 onDropFileURLs: { urls in
-                    state.addDroppedURLs(urls, for: target?.id)
-                    state.bumpFocus(for: target?.id)
+                    state.addDroppedURLs(urls, for: ref)
+                    state.bumpFocus(for: ref)
                 },
                 onFocusChanged: { isTextFocused = $0 }
             )
@@ -244,19 +254,19 @@ struct ChatComposerView: View {
         let conversationId = target?.id
         // 识别中与发送中一样显示转圈
         let isSending = conversationId.map {
-            state.session.sendingConversationIds.contains($0) || state.session.transcribingConversationIds.contains($0)
+            session?.sendingConversationIds.contains($0) == true || session?.transcribingConversationIds.contains($0) == true
         } ?? false
         let isRecording = conversationId.map(state.voiceInput.isRecording) ?? false
         let kind = ComposerActionResolver.kind(
             canSubmit: canSubmit,
             canStop: pendingTask != nil,
             isSending: isSending,
-            canTranscribeVoice: state.session.canTranscribeVoice
+            canTranscribeVoice: session?.canTranscribeVoice ?? false
         )
-        if let conversationId, isRecording || kind == .voice {
+        if let conversationId, let session, isRecording || kind == .voice {
             // 空草稿且语音可用：发送箭头换成语音按钮（录音中保持红色，直到再点一下结束）
             VoiceToggleButton(size: DS.Control.composerButtonSize, isRecording: isRecording) {
-                state.voiceInput.toggle(session: state.session, conversationId: conversationId)
+                state.voiceInput.toggle(session: session, conversationId: conversationId)
             }
         } else {
             ComposerSendButton(
@@ -268,7 +278,11 @@ struct ChatComposerView: View {
                 onSubmitNow: { submit(sendNow: true) }
             ) {
                 guard let pendingTask else { return }
-                if let group = target?.group { state.stopConversation(group.id) } else { state.cancelTask(pendingTask) }
+                if let group = target?.group {
+                    state.stopConversation(group.id, on: connection)
+                } else {
+                    state.cancelTask(pendingTask, on: connection)
+                }
             }
         }
     }
@@ -292,15 +306,16 @@ struct ChatComposerView: View {
     private func applyMention(_ item: MentionItem) {
         guard !item.isDisabled else { return }
         mentionSelectedIndex = 0
-        state.insertInlineToken(InlineToken.fromMention(item), replacingActiveQuery: true, for: target?.id)
-        state.bumpFocus(for: target?.id)
+        state.insertInlineToken(InlineToken.fromMention(item), replacingActiveQuery: true, for: ref)
+        state.bumpFocus(for: ref)
     }
 
     private func submit(sendNow: Bool = false) {
         guard canSubmit else { return }
+        guard let connection else { return }
         switch target {
-        case .group(let group): state.dispatchGroupDraft(group)
-        case .bot(let bot): state.dispatchDraft(for: bot, sendNow: sendNow)
+        case .group(let group): state.dispatchGroupDraft(group, on: connection)
+        case .bot(let bot): state.dispatchDraft(for: bot, connection: connection, sendNow: sendNow)
         case nil: break
         }
     }

@@ -9,7 +9,7 @@ struct RemoteFilesCacheTests {
     @Test("重新连接同一台 server 后，已下载的文件仍可直接读到；换一台 server 读不到")
     func cacheSurvivesReconnectToSameServer() throws {
         let endpoint = EngineEndpoint.webSocket(host: "cache-test-\(UUID().uuidString.prefix(8))", port: 7788)
-        let files = RemoteFiles.shared
+        let files = RemoteFiles()
         // RemoteFiles 只弱引用客户端，测试里自己持有
         let first = EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile)
         files.reset(client: first)
@@ -32,7 +32,7 @@ struct RemoteFilesCacheTests {
 
     @Test("已下载角标：远程且已缓存才算已下载；本机模式与未下载都不显示，换连接后重新判定")
     func downloadedBadgeState() throws {
-        let files = RemoteFiles.shared
+        let files = RemoteFiles()
         let path = "/attachments/song-\(UUID().uuidString.prefix(8)).m4a"
         files.reset(client: nil)
         files.checkDownloaded(path)
@@ -56,7 +56,7 @@ struct RemoteFilesCacheTests {
     }
     @Test("移除下载：只删客户端缓存，移除后不再算已下载；本机模式不提供这一项")
     func removeDownloadDeletesCacheOnly() throws {
-        let files = RemoteFiles.shared
+        let files = RemoteFiles()
         let path = "/attachments/doc-\(UUID().uuidString.prefix(8)).pdf"
         files.reset(client: nil)
         #expect(!files.canRemoveDownload(path))

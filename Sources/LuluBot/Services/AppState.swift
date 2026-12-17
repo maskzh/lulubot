@@ -6,37 +6,41 @@ import LuluBotKit
 import Foundation
 import Observation
 
-/// 界面状态层：镜像 `BotEngine` 推来的业务状态，持有草稿、上下文采集、窗口与通知等纯客户端状态，并把用户操作转给引擎
-/// - 草稿与上下文采集见 `AppState+DraftAndContext.swift`
+/// Mac 端单台服务器连接的类型别名
+typealias MacConnection = ServerConnection<ConversationModels>
+
+/// 界面状态层：管理本机 + 多台远程服务器连接池，持有草稿、上下文采集、窗口与通知等纯客户端状态，并把用户操作路由到对应服务器连接
+/// - 草稿与上下文采集见 `AppState+DraftAndAttachments.swift`
 /// - 投递与交互响应见 `AppState+Dispatch.swift`
+/// - 多服务器注册表与连接池见 `AppState+Servers.swift`
 @MainActor
 @Observable
 final class AppState {
     /// 上次选中的会话复合键（崩溃/重启后回到原对话）
-    private static let selectedBotIdDefaultsKey = "LuluBotSelectedBotId"
-    /// 已置顶的独立窗口集合（仅作用于独立窗口，通过 UserDefaults 跨重启持久化复合键）
-    private static let pinnedBotIdsDefaultsKey = "LuluBotPinnedBotIds"
+    private static let selectedConversationDefaultsKey = "LuluBotSelectedBotId"
+    /// 已置顶的独立窗口集合（保存 `ConversationRef.compositeKey`，跨重启持久化）
+    private static let pinnedConversationsDefaultsKey = "LuluBotPinnedBotIds"
 
-    /// 本机默认 serverId 下的会话复合键（统一用于持久化）
-    private static func localCompositeKey(_ conversationId: String) -> String {
-        ConversationRef(serverId: ServerIdentifier.local, conversationId: conversationId).compositeKey
-    }
+    /// 多服务器连接池（本机 + 全部远程服务器）
+    @ObservationIgnored let pool: ServerConnectionPool<ConversationModels>
+    /// 本机服务器连接（始终存在，负责拉起本机 server 与提供 Mac 系统能力）
+    @ObservationIgnored let localConnection: MacConnection
+    /// 本机服务器配置存储
+    @ObservationIgnored let profileStore: ServerProfileStore
+    /// 已保存的远程服务器配置（本机服务器固定存在，不在列表中）
+    var remoteProfiles: [ServerProfile] = []
 
-    /// 从本机复合键解析会话 ID，非本机或格式不合法时返回 nil
-    private static func localConversationId(from key: String) -> String? {
-        guard let ref = ConversationRef(rawValue: key), ref.serverId == ServerIdentifier.local else { return nil }
-        return ref.conversationId
-    }
+    /// 到本机 server 的连接会话（设置页 / 引导页等服务器级配置入口使用）
+    var session: EngineSession { localConnection.session }
+    /// 本机 server 的引擎状态镜像（服务器级配置入口使用）
+    var mirror: EngineMirror { localConnection.session.mirror }
+    var client: EngineClient { localConnection.session.client }
+    var isRemote: Bool { localConnection.session.isRemote }
+    var remoteConnected: Bool? { localConnection.session.remoteConnected }
+    var remoteRejection: String? { localConnection.session.remoteRejection }
 
-    /// 到 lulubot-server 的连接与引擎状态镜像（与 iOS 共用）
-    let session: EngineSession
     /// 输入框语音按钮（点一下开始、再点一下结束录音，与 iOS 共用）
     let voiceInput = VoiceInputController(levelCount: DS.Layout.voiceWaveBarCount)
-    var client: EngineClient { session.client }
-    var isRemote: Bool { session.isRemote }
-    var remoteConnected: Bool? { session.remoteConnected }
-    var remoteRejection: String? { session.remoteRejection }
-    var mirror: EngineMirror { session.mirror }
     /// 只读访问本机数据（发现技能等）；写入一律经 server
     let store = BotStore()
     /// 只用于生成 attach 命令（在终端 / Rex 中打开会话）
@@ -45,16 +49,16 @@ final class AppState {
     let permissions = PermissionCenter()
     let systemService = MacSystemService()
     let notifications = AppNotificationService()
+    /// 无连接上下文时的本机模式兜底远程文件管理器
+    let fallbackRemoteFiles = RemoteFiles()
 
-    // MARK: 引擎状态镜像（只读转发，写入见 `EngineMirror`）
+    // MARK: 本机引擎状态镜像（只读转发，写入见 `EngineMirror`）
 
     var bots: [Bot] { mirror.bots }
     var agents: [ExternalAgent] { mirror.agents }
     /// 已安装的 Agent id：后台探测后写入，界面只读这个集合（判断 alias / 函数要启动登录 shell，不能在主线程做）
     private(set) var installedAgentIds: Set<String> = []
-    /// 群聊列表（见 `AppState+Group.swift`）
     var groups: [BotGroup] { mirror.groups }
-    var railOrder: [String] { mirror.railOrder }
     var tasks: [DispatchTask] { mirror.tasks }
     var surfaces: [BotSurface] { mirror.surfaces }
     var schedules: [BotSchedule] { mirror.schedules }
@@ -72,42 +76,37 @@ final class AppState {
 
     // MARK: 客户端状态
 
-    /// 已拿到 server 的首份快照（之前不判断是否需要引导，避免启动时闪过引导页）
+    /// 本机服务器已拿到首份快照（之前不判断是否需要引导，避免启动时闪过引导页）
     var hasLoadedSnapshot: Bool { mirror.hasLoadedSnapshot }
-    var selectedBotId: String?
-    /// 主窗口当前打开的群聊（为空时显示选中的 Bot）
-    var selectedGroupId: String?
-    /// 当前位于前台聚焦窗口的会话 ID（由 AppDelegate 随窗口/应用激活实时同步，用于自动标已读与 Bark 抑制）
-    var focusedConversationId: String?
+    /// 当前选中的会话（跨服务器引用）
+    var selectedConversation: ConversationRef?
+    /// 当前位于前台聚焦窗口的会话（由 AppDelegate 随窗口/应用激活实时同步，用于自动标已读与 Bark 抑制）
+    var focusedConversation: ConversationRef?
     /// 当前 macOS 应用是否处于前台活跃状态（用于 Bark 智能抑制）
     var isAppActive: Bool = false
     /// 正在录制快捷键（期间暂停全局快捷键）
     var isRecordingHotKey = false
     /// 注册失败的全局快捷键集合（被系统或其他 App 占用）
     var unavailableHotKeys: Set<HotKeyCombo> = []
-    /// 各会话的对话模型（与 iOS 共用 `ConversationModels`）
-    @ObservationIgnored let conversationModels: ConversationModels
     /// 客户端本地偏好（存本机 UserDefaults，不走服务端协议）
     var clientPreferences: ClientPreferences
     /// 客户端本地偏好存取
     @ObservationIgnored let preferencesStore: ClientPreferencesStore
     /// 渲染缓存对应的偏好（语言、字号变化时让缓存失效）
     @ObservationIgnored private var renderedPreferences: ClientPreferences
-    /// 缓存各 Bot 的可用技能列表（Bot 或共享技能变化与打开 @ 菜单时后台刷新，主线程零磁盘 I/O）
+    /// 缓存各 Bot 的可用技能列表（键为 `ConversationRef.compositeKey`，仅本机服务器可扫描）
     var cachedSkillsByBot: [String: [String]] = [:]
     /// 全量技能扫描任务（新事件到来时取消旧扫描，避免并发覆盖）
     @ObservationIgnored private var skillRebuildTask: Task<Void, Never>?
-    /// 单 Bot 技能刷新任务（按 Bot ID 隔离）
+    /// 单 Bot 技能刷新任务（按复合键隔离）
     @ObservationIgnored private var skillRefreshTasksByBot: [String: Task<Void, Never>] = [:]
 
-    /// 各会话的输入草稿与待发送上下文（与 iOS 共用）
-    var drafts: ComposerDrafts { session.drafts }
     var isCapturingContext: Bool = false
 
-    /// 轻量瞬态提示（与 iOS 共用 `EngineSession.toast`，赋值后自动消失）
+    /// 轻量瞬态提示（落到当前选中连接，赋值后自动消失）
     var statusBanner: String? {
-        get { session.toast }
-        set { session.toast = newValue }
+        get { selectedConnectionOrLocal.session.toast }
+        set { selectedConnectionOrLocal.session.toast = newValue }
     }
 
     /// 已安装的 Rex（含可用 CLI）的 App 路径，启动时探测一次；为 nil 时不显示「在 Rex 中打开」
@@ -118,6 +117,7 @@ final class AppState {
     /// Rex 打开请求的串行化与 session id 记录
     @ObservationIgnored let rexTabOpener = RexTabOpener()
     var panelFocusRevision: Int = 0
+    /// 各独立会话输入框聚焦计数（键为 `ConversationRef.compositeKey`）
     var focusRevisionsByBot: [String: Int] = [:]
     var moreMenuToggleRevision: Int = 0
     var moreMenuToggleByBot: [String: Int] = [:]
@@ -126,8 +126,9 @@ final class AppState {
     var addMenuToggleByBot: [String: Int] = [:]
     var shortcutsToggleRevision: Int = 0
     var shortcutsToggleByBot: [String: Int] = [:]
-    var pinnedBotIds: Set<String> = Set(
-        (UserDefaults.standard.stringArray(forKey: "LuluBotPinnedBotIds") ?? []).compactMap { AppState.localConversationId(from: $0) }
+    /// 已置顶的独立窗口集合（保存 `ConversationRef.compositeKey`）
+    var pinnedConversationKeys: Set<String> = Set(
+        (UserDefaults.standard.stringArray(forKey: "LuluBotPinnedBotIds") ?? []).filter { ConversationRef(rawValue: $0) != nil }
     )
 
     // MARK: - 快捷键与窗口状态
@@ -154,32 +155,38 @@ final class AppState {
         updateClientPreferences(updated)
     }
 
-    func updateBotHotKey(_ combo: HotKeyCombo?, for bot: Bot) {
+    func updateBotHotKey(_ combo: HotKeyCombo?, for bot: Bot, on connection: MacConnection? = nil) {
         var updated = bot
         updated.hotKey = combo
-        updateBot(updated)
+        updateBot(updated, on: connection)
     }
 
     /// 检查即将录制的全局快捷键是否与主窗口或其他 Bot 冲突，返回冲突项名称
-    func hotKeyConflictName(for combo: HotKeyCombo, excludingMain: Bool = false, excludingBotId: String? = nil) -> String? {
+    func hotKeyConflictName(for combo: HotKeyCombo, excludingMain: Bool = false, excludingRef: ConversationRef? = nil) -> String? {
         if !excludingMain, let main = quickEntryHotKey, main.conflicts(with: combo) {
             return L("打开主窗口", "Open Main Window")
         }
-        for bot in bots where bot.id != excludingBotId {
-            if let existing = bot.hotKey, existing.conflicts(with: combo) {
-                return bot.name
+        for connection in sortedConnections {
+            let mirror = connection.session.mirror
+            for bot in mirror.bots {
+                let ref = ConversationRef(serverId: connection.id, conversationId: bot.id)
+                if ref == excludingRef { continue }
+                if let existing = bot.hotKey, existing.conflicts(with: combo) {
+                    return bot.name
+                }
             }
         }
         return nil
     }
 
-    func setBotPinned(_ pinned: Bool, for botId: String) {
+    func setConversationWindowPinned(_ pinned: Bool, for ref: ConversationRef) {
+        let key = ref.compositeKey
         if pinned {
-            pinnedBotIds.insert(botId)
+            pinnedConversationKeys.insert(key)
         } else {
-            pinnedBotIds.remove(botId)
+            pinnedConversationKeys.remove(key)
         }
-        UserDefaults.standard.set(pinnedBotIds.sorted().map { Self.localCompositeKey($0) }, forKey: Self.pinnedBotIdsDefaultsKey)
+        UserDefaults.standard.set(pinnedConversationKeys.sorted(), forKey: Self.pinnedConversationsDefaultsKey)
     }
 
     // MARK: - 派生状态查询
@@ -206,57 +213,52 @@ final class AppState {
         effectiveFeatures.missingPermissions
     }
 
+    /// 本机服务器当前选中的 Bot（单服/设置与引导用）
     var selectedBot: Bot? {
-        bots.first { $0.id == selectedBotId } ?? bots.first
-    }
-
-    /// 指定会话的最近对话记录（O(1) 预索引读取，供主窗口与独立 Bot 窗口各自独立渲染）
-    func tasks(for botId: String) -> [DispatchTask] { mirror.tasks(for: botId) }
-
-    /// 获取指定 Bot 独立的对话模型（主窗口与 Bot 独立窗口共享同一份后台预编译数据）
-    func conversationModel(for botId: String) -> BotConversationModel {
-        conversationModels.model(for: botId)
+        if let selected = selectedConversation, selected.serverId == ServerIdentifier.local {
+            return bots.first { $0.id == selected.conversationId } ?? bots.first
+        }
+        return bots.first
     }
 
     func agent(for bot: Bot) -> ExternalAgent? { mirror.agent(for: bot) }
     func agent(for id: String) -> ExternalAgent? { mirror.agent(for: id) }
-    var activeTaskCount: Int { mirror.activeTaskCount }
-    var totalUnreadCount: Int { mirror.totalUnreadCount }
-
-    func unreadCount(for conversationId: String) -> Int {
-        mirror.unreadCount(for: conversationId)
+    var activeTaskCount: Int {
+        pool.connections.reduce(0) { $0 + $1.session.mirror.activeTaskCount }
     }
+    var totalUnreadCount: Int { pool.totalUnreadCount }
 
-    func markRead(conversationId: String, at date: Date? = nil) {
-        session.markRead(conversationId: conversationId, at: date)
-    }
-
-    /// 构造菜单栏（Helper 与开发态共用）的完整状态载荷：包含活跃任务、总未读与全部单聊/群聊头像及未读数
+    /// 构造菜单栏（Helper 与开发态共用）的完整状态载荷：多服务器合并排序后的全部会话
     func menuBarStatePayload() -> MenuBarIPC.StatePayload {
-        // 读取 RemoteFiles.revision：远程自定义头像落盘后及时刷新菜单栏同步载荷
-        _ = RemoteFiles.shared.revision
-        let items: [MenuBarIPC.ConversationItem] = railTargets.map { target in
-            switch target {
+        let items: [MenuBarIPC.ConversationItem] = pool.sortedConversations().map { item in
+            let connection = item.connection
+            let mirror = connection.session.mirror
+            let remoteFiles = connection.session.remoteFiles
+            // 读取 RemoteFiles.revision：远程自定义头像落盘后及时刷新菜单栏同步载荷
+            _ = remoteFiles.revision
+            switch item.target {
             case .bot(let bot):
                 return MenuBarIPC.ConversationItem(
                     id: bot.id,
+                    serverId: connection.id,
                     name: bot.name,
                     isGroup: false,
-                    avatar: resolvedMenuBarAvatar(bot.avatar),
-                    unreadCount: unreadCount(for: bot.id),
+                    avatar: resolvedMenuBarAvatar(bot.avatar, remoteFiles: remoteFiles),
+                    unreadCount: mirror.unreadCount(for: bot.id),
                     hotKey: bot.hotKey,
-                    activity: MenuBarIPC.ConversationItem.activityText(for: status(of: bot))
+                    activity: MenuBarIPC.ConversationItem.activityText(for: mirror.status(of: bot))
                 )
             case .group(let group):
-                let memberAvatars = members(of: target)
+                let memberAvatars = mirror.members(of: group)
                     .prefix(MenuBarIPC.ConversationItem.maxGroupAvatarMembers)
-                    .map { MenuBarIPC.AvatarDescriptor(name: $0.name, avatar: resolvedMenuBarAvatar($0.avatar)) }
+                    .map { MenuBarIPC.AvatarDescriptor(name: $0.name, avatar: resolvedMenuBarAvatar($0.avatar, remoteFiles: remoteFiles)) }
                 return MenuBarIPC.ConversationItem(
                     id: group.id,
+                    serverId: connection.id,
                     name: group.name,
                     isGroup: true,
                     memberAvatars: Array(memberAvatars),
-                    unreadCount: unreadCount(for: group.id),
+                    unreadCount: mirror.unreadCount(for: group.id),
                     hotKey: nil
                 )
             }
@@ -270,134 +272,178 @@ final class AppState {
         )
     }
 
-    /// 解析菜单栏头像字段：自定义图片路径优先取本地/远程已缓存文件路径，未缓存时触发后台下载
-    private func resolvedMenuBarAvatar(_ avatar: String?) -> String? {
+    /// 解析菜单栏头像字段：自定义图片路径优先取该连接本地/远程已缓存文件路径，未缓存时触发后台下载
+    private func resolvedMenuBarAvatar(_ avatar: String?, remoteFiles: RemoteFiles) -> String? {
         guard let avatar, avatar.hasPrefix("/") else { return avatar }
-        if let local = RemoteFiles.shared.cached(avatar) {
+        if let local = remoteFiles.cached(avatar) {
             return local
         }
-        Task { await RemoteFiles.shared.fetch(URL(fileURLWithPath: avatar)) }
+        Task { await remoteFiles.fetch(URL(fileURLWithPath: avatar)) }
         return avatar
     }
 
-
     // MARK: - 初始化与引擎事件镜像
 
-    init(
-        client: EngineClient? = nil,
-        captureService: ContextCaptureService = ContextCaptureService()
-    ) {
+    init(captureService: ContextCaptureService = ContextCaptureService()) {
         let prefsStore = ClientPreferencesStore()
         let prefs = prefsStore.load()
         preferencesStore = prefsStore
         clientPreferences = prefs
         renderedPreferences = prefs
         L10n.preferredLanguage = prefs.language
-        // 只有正式连接本机 server 时用本地缓存（注入客户端的场景不读写缓存）
-        session = EngineSession(client: client ?? Self.makeClient(), cache: client == nil ? .standard : nil)
-        conversationModels = ConversationModels(mirror: session.mirror, chatFontSize: prefs.chatFontSize, showsReplyActions: true)
-        conversationModels.earlierHistoryLoader = { [session] conversationId, beforeTaskId, limit in
-            guard case .taskHistory(let page) = try? await session.request(.taskHistory(
-                conversationId: conversationId, beforeTaskId: beforeTaskId, limit: limit
-            )) else { return nil }
-            return page
-        }
         self.captureService = captureService
-        if let raw = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey) {
-            selectedBotId = Self.localConversationId(from: raw)
+
+        let store = ServerProfileStore()
+        profileStore = store
+        let loadedProfiles = Self.normalizedProfiles(store.load())
+        remoteProfiles = loadedProfiles
+
+        let createdPool = ServerConnectionPool<ConversationModels>(
+            clientKind: .app,
+            cache: .standard,
+            chatFontSize: prefs.chatFontSize,
+            showsReplyActions: true,
+            serverURL: EngineProtocol.bundledServerURL()
+        )
+        createdPool.sync(addresses: [ServerIdentifier.local] + loadedProfiles.map(\.address))
+        guard let local = createdPool.connection(for: ServerIdentifier.local) else {
+            fatalError("本机服务器连接初始化失败")
         }
-        session.onEvent = { [weak self] event, changed in self?.handle(event, changed: changed) }
-        // Mac 的 @ 目录带本机扫描到的 Bot 专属技能
-        session.mentionCatalog = { [weak self] in self?.buildMentionCatalog(for: $0) ?? [] }
-        // Bot 经 server 调用 Mac 系统能力（日历 / 提醒事项 / 备忘录 / 快捷指令 / 剪贴板 / 打开应用）
-        session.onInvoke = { [weak self] request in
+        pool = createdPool
+        localConnection = local
+
+        if let raw = UserDefaults.standard.string(forKey: Self.selectedConversationDefaultsKey),
+           let ref = ConversationRef(rawValue: raw) {
+            selectedConversation = ref
+        }
+
+        pool.onEvent = { [weak self] serverId, event, changed in
+            self?.handle(serverId: serverId, event: event, changed: changed)
+        }
+        pool.onConnected = { [weak self] serverId in
+            guard let self, let connection = self.pool.connection(for: serverId) else { return }
+            self.syncPresence(for: connection)
+            if serverId == ServerIdentifier.local {
+                self.refreshInstalledAgents()
+            }
+        }
+        // Bot 经 server 调用 Mac 系统能力（仅本机服务器提供）
+        pool.onInvoke = { [weak self] serverId, request in
             guard let self else { return SystemActionResponse(id: request.id, ok: false, output: "Lulu Bot 正在退出") }
-            // 手机端请求在本机用 Rex 打开会话
-            if request.action == SystemActionRequest.openInRexAction {
-                guard let bot = self.bots.first(where: { $0.id == request.botId }) else {
-                    return SystemActionResponse(id: request.id, ok: false, output: L("找不到这个 Bot", "Bot not found"))
-                }
-                guard let name = request.arguments[SystemActionRequest.subagentArgument] else {
-                    self.openInRex(for: bot)
-                    return SystemActionResponse(id: request.id, ok: true, output: "")
-                }
-                guard let subagent = self.session.mirror.subagents(for: bot).first(where: { $0.name == name }) else {
-                    return SystemActionResponse(id: request.id, ok: false, output: L("子代理已结束", "Subagent has ended"))
-                }
-                self.openSubagentInRex(subagent)
+            return await self.handleSystemInvoke(serverId: serverId, request: request)
+        }
+        for connection in pool.connections {
+            configureConnection(connection)
+        }
+        // 监听本机 server 快照与事件用于安装状态刷新
+        syncPresenceForAll()
+    }
+
+    /// 配置单台连接的客户端回调（@ 菜单目录等）
+    func configureConnection(_ connection: MacConnection) {
+        connection.session.mentionCatalog = { [weak self, weak connection] target in
+            guard let self, let connection else { return [] }
+            return self.buildMentionCatalog(for: target, connection: connection)
+        }
+    }
+
+    /// 处理 server 转来的 Mac 系统能力调用
+    private func handleSystemInvoke(serverId: String, request: SystemActionRequest) async -> SystemActionResponse {
+        guard serverId == ServerIdentifier.local else {
+            return SystemActionResponse(id: request.id, ok: false, output: L("仅本机服务器提供 Mac 系统能力", "Only the local server provides Mac capabilities"))
+        }
+        // 手机端请求在本机用 Rex 打开会话
+        if request.action == SystemActionRequest.openInRexAction {
+            guard let bot = localConnection.session.mirror.bots.first(where: { $0.id == request.botId }) else {
+                return SystemActionResponse(id: request.id, ok: false, output: L("找不到这个 Bot", "Bot not found"))
+            }
+            guard let name = request.arguments[SystemActionRequest.subagentArgument] else {
+                openInRex(for: bot, connection: localConnection)
                 return SystemActionResponse(id: request.id, ok: true, output: "")
             }
-            let response = await self.systemService.execute(request: request, preferences: self.clientPreferences)
-            self.permissions.refresh()
-            return response
+            guard let subagent = localConnection.session.mirror.subagents(for: bot).first(where: { $0.name == name }) else {
+                return SystemActionResponse(id: request.id, ok: false, output: L("子代理已结束", "Subagent has ended"))
+            }
+            openSubagentInRex(subagent, connection: localConnection)
+            return SystemActionResponse(id: request.id, ok: true, output: "")
         }
-        session.start()
+        let response = await systemService.execute(request: request, preferences: clientPreferences)
+        permissions.refresh()
+        return response
     }
 
-    /// 连本机 server（连接远程 server 暂不开放）
-    private static func makeClient() -> EngineClient {
-        EngineClient()
+    /// 发出不需要结果的操作，失败时在对应连接上提示（与 iOS 共用 `EngineSession.perform`）
+    func send(_ request: EngineRequest, on connection: MacConnection? = nil) {
+        (connection ?? localConnection).session.perform(request)
     }
 
-    /// 发出不需要结果的操作，失败时提示（与 iOS 共用 `EngineSession.perform`）
-    func send(_ request: EngineRequest) { session.perform(request) }
-
-    /// 同步 macOS 前后台活跃与聚焦会话状态给 server（由 `EngineSession` 自动去重与重连补报）
-    func updatePresence(isActive: Bool, focusedConversationId: String?) {
+    /// 同步 macOS 前后台活跃与聚焦会话状态给所有连接（按连接精确上报存在感）
+    func updatePresence(isActive: Bool, focusedConversation: ConversationRef?) {
         self.isAppActive = isActive
-        if self.focusedConversationId != focusedConversationId {
-            self.focusedConversationId = focusedConversationId
+        if self.focusedConversation != focusedConversation {
+            self.focusedConversation = focusedConversation
         }
-        session.updatePresence(ClientPresencePayload(
-            platform: ClientPresencePayload.macOSPlatform,
-            isActive: isActive,
-            focusedConversationId: focusedConversationId
-        ))
+        for connection in pool.connections {
+            let focusedId = focusedConversation?.serverId == connection.id ? focusedConversation?.conversationId : nil
+            connection.session.updatePresence(ClientPresencePayload(
+                platform: ClientPresencePayload.macOSPlatform,
+                isActive: isActive,
+                focusedConversationId: focusedId
+            ))
+        }
     }
 
     /// 引擎事件写入镜像之后：Mac 端的派生缓存、选中项修正、通知与提示
-    private func handle(_ event: EngineEvent, changed: Bool) {
+    private func handle(serverId: String, event: EngineEvent, changed: Bool) {
+        guard let connection = pool.connection(for: serverId) else { return }
         switch event {
         case .notify(let kind, let botId, let conversationId):
-            guard let bot = bots.first(where: { $0.id == botId }) else { return }
-            notifications.notify(kind, bot: bot, conversationId: conversationId)
+            guard let bot = connection.session.mirror.bots.first(where: { $0.id == botId }) else { return }
+            notifications.notify(kind, bot: bot, serverId: serverId, conversationId: conversationId)
             return
         case .clearNotifications(let botId):
-            notifications.clearNotifications(for: botId)
+            notifications.clearNotifications(for: ConversationRef(serverId: serverId, conversationId: botId))
             return
         case .toast:
             return
-        case .serverSettings(let next) where !isRemote && !next.enableRemoteAccess:
+        case .serverSettings(let next) where serverId == ServerIdentifier.local && !next.enableRemoteAccess:
             // 本机 server 的独立 Tailscale 节点一律开启（设置里不开放开关），只要登录就能被手机连
             var enabled = next
             enabled.enableRemoteAccess = true
-            updateServerSettings(enabled)
+            updateServerSettings(enabled, on: connection)
             return
         default:
             break
         }
         guard changed else { return }
-        conversationModels.apply(event)
         switch event {
-        case .bots(let next):
-            if selectedBotId == nil || !next.contains(where: { $0.id == selectedBotId }) {
-                selectedBotId = next.first?.id
+        case .bots, .groups:
+            ensureValidSelection()
+            if serverId == ServerIdentifier.local {
+                rebuildSkillCache()
             }
-            rebuildSkillCache()
         case .agents:
-            refreshInstalledAgents()
-        case .groups(let next):
-            if let selectedGroupId, !next.contains(where: { $0.id == selectedGroupId }) {
-                self.selectedGroupId = nil
+            if serverId == ServerIdentifier.local {
+                refreshInstalledAgents()
             }
         case .sharedSkills:
-            rebuildSkillCache()
+            if serverId == ServerIdentifier.local {
+                rebuildSkillCache()
+            }
         default:
             break
         }
     }
 
-    /// 语言或字号变化时切换全局语言并让渲染缓存失效
+    /// 当前选中的服务器连接（视图未明确指定连接时使用）
+    var selectedConnectionOrLocal: MacConnection {
+        if let ref = selectedConversationRef, let connection = pool.connection(for: ref) {
+            return connection
+        }
+        return localConnection
+    }
+
+    /// 语言或字号变化时切换全局语言并让所有连接渲染缓存失效
     private func applyRenderSettings(_ next: ClientPreferences) {
         let languageChanged = renderedPreferences.language != next.language
         let fontSizeChanged = renderedPreferences.chatFontSize != next.chatFontSize
@@ -409,22 +455,26 @@ final class AppState {
             MarkdownCache.invalidateAll()
         }
         if languageChanged || fontSizeChanged {
-            conversationModels.invalidateRendering(chatFontSize: next.chatFontSize)
+            for connection in pool.connections {
+                connection.conversationModels.invalidateRendering(chatFontSize: next.chatFontSize)
+            }
         }
     }
 
-    /// 打开 @ 菜单时在后台重新扫描该 Bot 的技能目录（新加的技能无需重启即可 @ 到）；无变化时不触发重绘
-    func refreshSkills(for bot: Bot) {
+    /// 打开 @ 菜单时在后台重新扫描该 Bot 的技能目录（仅本机服务器可扫描；无变化时不触发重绘）
+    func refreshSkills(for bot: Bot, serverId: String) {
+        guard serverId == ServerIdentifier.local else { return }
         let store = store
         let agent = agent(for: bot)
-        skillRefreshTasksByBot[bot.id]?.cancel()
-        skillRefreshTasksByBot[bot.id] = Task { [weak self] in
+        let key = ConversationRef(serverId: serverId, conversationId: bot.id).compositeKey
+        skillRefreshTasksByBot[key]?.cancel()
+        skillRefreshTasksByBot[key] = Task { [weak self] in
             let skills = await Task.detached(priority: .utility) {
                 store.discoverAvailableSkills(for: bot, agent: agent).filter { !MentionParser.hiddenInternalSkills.contains($0) }
             }.value
             guard !Task.isCancelled, let self else { return }
-            if self.cachedSkillsByBot[bot.id] != skills {
-                self.cachedSkillsByBot[bot.id] = skills
+            if self.cachedSkillsByBot[key] != skills {
+                self.cachedSkillsByBot[key] = skills
             }
         }
     }
@@ -433,6 +483,7 @@ final class AppState {
         let store = store
         let snapshotBots = bots
         let snapshotAgents = agents
+        let serverId = ServerIdentifier.local
         skillRebuildTask?.cancel()
         skillRebuildTask = Task { [weak self] in
             let skillMap = await Task.detached(priority: .utility) {
@@ -440,7 +491,8 @@ final class AppState {
                 for bot in snapshotBots {
                     if Task.isCancelled { return result }
                     let agent = snapshotAgents.first { $0.id == bot.agentId }
-                    result[bot.id] = store.discoverAvailableSkills(for: bot, agent: agent)
+                    let key = ConversationRef(serverId: serverId, conversationId: bot.id).compositeKey
+                    result[key] = store.discoverAvailableSkills(for: bot, agent: agent)
                         .filter { !MentionParser.hiddenInternalSkills.contains($0) }
                 }
                 return result
@@ -452,8 +504,7 @@ final class AppState {
         }
     }
 
-
-    /// 调整对话正文字号（主窗口与 Bot 独立窗口实时联动并持久化）
+    /// 调整对话正文字号（所有窗口与连接实时联动并持久化）
     func setChatFontSize(_ nextSize: ChatFontSize) {
         guard clientPreferences.chatFontSize != nextSize else { return }
         var updated = clientPreferences
@@ -469,98 +520,84 @@ final class AppState {
         applyRenderSettings(next)
     }
 
-    /// 更新服务端设置：先改本地镜像，设置界面立即生效
-    func updateServerSettings(_ settings: ServerSettings) {
-        _ = mirror.apply(.serverSettings(settings))
-        send(.updateServerSettings(settings))
+    /// 更新服务端设置：先改对应连接的本地镜像，设置界面立即生效
+    func updateServerSettings(_ settings: ServerSettings, on connection: MacConnection? = nil) {
+        let target = connection ?? localConnection
+        _ = target.session.mirror.apply(.serverSettings(settings))
+        send(.updateServerSettings(settings), on: target)
     }
 
-    // MARK: - Bot 与外部 Agent 生命周期
+    // MARK: - Bot 与外部 Agent 生命周期（默认本机服务器）
 
-    func updateBot(_ bot: Bot) { send(.updateBot(bot)) }
-    func deleteBot(_ bot: Bot) { send(.deleteBot(bot)) }
-    func resetBotContext(_ bot: Bot) { send(.resetBotContext(bot)) }
-    func switchBotAgent(_ bot: Bot, to agent: ExternalAgent) { send(.switchBotAgent(bot, agent: agent)) }
-    func makeLead(_ bot: Bot) { send(.makeLead(bot)) }
+    func updateBot(_ bot: Bot, on connection: MacConnection? = nil) { send(.updateBot(bot), on: connection) }
+    func deleteBot(_ bot: Bot, on connection: MacConnection? = nil) { send(.deleteBot(bot), on: connection) }
+    func resetBotContext(_ bot: Bot, on connection: MacConnection? = nil) { send(.resetBotContext(bot), on: connection) }
+    func switchBotAgent(_ bot: Bot, to agent: ExternalAgent, on connection: MacConnection? = nil) {
+        send(.switchBotAgent(bot, agent: agent), on: connection)
+    }
+    func makeLead(_ bot: Bot, on connection: MacConnection? = nil) { send(.makeLead(bot), on: connection) }
     func updateAgent(_ agent: ExternalAgent) { send(.updateAgent(agent)) }
     func removeAgent(_ agent: ExternalAgent) { send(.removeAgent(agent)) }
 
-    /// 首次启动：拿到快照后仍没有任何 Bot 时显示引导页
+    /// 首次启动：本机拿到快照后仍没有任何 Bot 时显示引导页
     var needsOnboarding: Bool { hasLoadedSnapshot && bots.isEmpty }
 
     /// 首次启动引导：用选中的 Agent 创建 Lead「鹿鹿 / Lulu」并进入对话
     func createLead(agent: ExternalAgent) {
-        createAndSelect(.createLead(agent: agent))
+        createAndSelect(.createLead(agent: agent), connection: localConnection)
     }
 
-    /// 用选中的 Agent 直接创建 Bot 并切换过去
-    func createBot(agent: ExternalAgent) {
-        createAndSelect(.createBot(agent: agent))
+    /// 用选中的 Agent 在指定服务器直接创建 Bot 并切换过去（默认本机服务器）
+    func createBot(agent: ExternalAgent, on connection: MacConnection? = nil) {
+        createAndSelect(.createBot(agent: agent), connection: connection ?? localConnection)
     }
 
-    private func createAndSelect(_ request: EngineRequest) {
+    private func createAndSelect(_ request: EngineRequest, connection: MacConnection) {
         Task { @MainActor in
-            if let bot = await session.createBot(request) { selectBot(bot) }
+            if let bot = await connection.session.createBot(request) {
+                selectConversation(ConversationRef(serverId: connection.id, conversationId: bot.id))
+            }
         }
     }
 
-    func selectBot(_ bot: Bot) {
-        guard bot.id != selectedBotId || selectedGroupId != nil else { return }
-        if selectedGroupId != nil { selectedGroupId = nil }
-        if selectedBotId != bot.id { selectedBotId = bot.id }
-        UserDefaults.standard.set(Self.localCompositeKey(bot.id), forKey: Self.selectedBotIdDefaultsKey)
-        notifications.clearNotifications(for: bot.id)
-        if statusBanner != nil { statusBanner = nil }
+    func selectBot(_ bot: Bot, serverId: String = ServerIdentifier.local) {
+        selectConversation(ConversationRef(serverId: serverId, conversationId: bot.id))
+    }
+
+    /// 主窗口切到指定伺服器会话
+    func selectConversation(_ ref: ConversationRef) {
+        guard selectedConversation != ref else { return }
+        selectedConversation = ref
+        UserDefaults.standard.set(ref.compositeKey, forKey: Self.selectedConversationDefaultsKey)
+        notifications.clearNotifications(for: ref)
+        pool.connection(for: ref)?.session.toast = nil
         panelFocusRevision += 1
     }
 
-    /// 主窗口切到指定会话（Bot id 或群 id）
-    func focusConversation(for botId: String) {
-        if groups.contains(where: { $0.id == botId }) {
-            if selectedGroupId != botId { selectedGroupId = botId }
-            notifications.clearNotifications(for: botId)
-            if statusBanner != nil { statusBanner = nil }
-            return
-        }
-        if selectedGroupId != nil { selectedGroupId = nil }
-        if selectedBotId != botId { selectedBotId = botId }
-        UserDefaults.standard.set(Self.localCompositeKey(botId), forKey: Self.selectedBotIdDefaultsKey)
-        notifications.clearNotifications(for: botId)
-        if statusBanner != nil { statusBanner = nil }
+    /// 主窗口切到指定会话（`ConversationRef`）
+    func focusConversation(for ref: ConversationRef) {
+        selectConversation(ref)
+    }
+
+    /// 从主窗口选中项 / 独立窗口中寻找当前 Bot（终端、Rex、新话题等只对 Bot 有效）
+    func bot(for ref: ConversationRef?) -> Bot? {
+        guard let ref, let connection = pool.connection(for: ref) else { return nil }
+        return connection.session.mirror.bots.first { $0.id == ref.conversationId }
     }
 
     // MARK: - 编码子代理与终端
 
-    func openSubagentInTerminal(_ subagent: SubagentTerminalInfo) {
-        guard ensureLocalSession() else { return }
-        let title = L(
-            "\(L10n.appName) · \(subagent.name)（关闭窗口不中断后台）",
-            "\(L10n.appName) · \(subagent.name) (Closing keeps background running)"
-        )
-        captureService.openTerminal(running: runtime.attachShellCommand(forTerminal: subagent.name), title: title)
-    }
-
-    /// 立即向 herdr 拉一次全量状态（打开面板时刷新）
-    func refreshBotStates() async {
-        _ = try? await client.request(.refreshBotStates)
+    func refreshBotStates(on connection: MacConnection? = nil) async {
+        _ = try? await (connection ?? localConnection).session.request(.refreshBotStates)
     }
 
     /// 主动刷新指定 Bot 的用量（仅 agy 会触发外部查询）
-    func refreshBotUsage(botId: String) async {
-        _ = try? await client.request(.refreshBotUsage(botId: botId))
+    func refreshBotUsage(botId: String, on connection: MacConnection? = nil) async {
+        _ = try? await (connection ?? localConnection).session.request(.refreshBotUsage(botId: botId))
     }
 
-    func stopSubagent(_ subagent: SubagentTerminalInfo) {
-        send(.stopSubagent(name: subagent.name))
-    }
-
-    func openAttachInTerminal(for bot: Bot) {
-        guard ensureLocalSession() else { return }
-        let title = L(
-            "\(L10n.appName) · \(bot.name)（关闭窗口不中断后台）",
-            "\(L10n.appName) · \(bot.name) (Closing keeps background running)"
-        )
-        captureService.openTerminal(running: runtime.attachShellCommand(for: bot), title: title)
+    func stopSubagent(_ subagent: SubagentTerminalInfo, on connection: MacConnection? = nil) {
+        send(.stopSubagent(name: subagent.name), on: connection)
     }
 }
 
@@ -571,7 +608,7 @@ extension AppState {
         installedAgentIds.contains(agent.id)
     }
 
-    /// 刷新已安装 Agent：PATH 里能找到的立即算已安装（只查文件），其余在后台用登录 shell 探测；
+    /// 刷新本机已安装 Agent：PATH 里能找到的立即算已安装（只查文件），其余在后台用登录 shell 探测；
     /// recheck 绕过探测缓存（引导页「重新检测」）
     func refreshInstalledAgents(recheck: Bool = false) {
         let snapshot = agents

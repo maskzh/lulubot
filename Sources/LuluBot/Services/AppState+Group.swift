@@ -6,58 +6,52 @@ import LuluBotKit
 // MARK: - 群聊：创建、发言、投递与收尾
 
 extension AppState {
-    var selectedGroup: BotGroup? {
-        groups.first { $0.id == selectedGroupId }
+    /// 按会话 id 与所属连接找对话对象（Bot 或群）
+    func target(for id: String, on connection: MacConnection) -> ChatTarget? {
+        connection.session.mirror.target(for: id)
     }
 
-    /// 主窗口当前的对话对象（打开群聊时为群，否则为选中的 Bot）
-    var selectedTarget: ChatTarget? {
-        selectedGroup.map(ChatTarget.group) ?? selectedBot.map(ChatTarget.bot)
-    }
-
-    /// 按会话 id 找对话对象（Bot 或群）
-    func target(for id: String) -> ChatTarget? {
-        session.mirror.target(for: id)
+    /// 按跨服引用找对话对象
+    func target(for ref: ConversationRef) -> ChatTarget? {
+        connection(for: ref)?.session.mirror.target(for: ref.conversationId)
     }
 
     /// 对话里的 Bot：单聊是它自己，群聊是群成员（已删除的 Bot 跳过）
-    func members(of target: ChatTarget) -> [Bot] { session.mirror.members(of: target) }
+    func members(of target: ChatTarget, on connection: MacConnection) -> [Bot] {
+        connection.session.mirror.members(of: target)
+    }
 
     /// 群里正在处理的成员及其最早的进行中任务开始时间（按开始先后）
-    func busyMembers(of group: BotGroup) -> [(bot: Bot, startedAt: Date)] {
-        session.mirror.busyMembers(of: group)
+    func busyMembers(of group: BotGroup, on connection: MacConnection) -> [(bot: Bot, startedAt: Date)] {
+        connection.session.mirror.busyMembers(of: group)
     }
 
-    /// 侧栏会话：Bot 与群聊混排（按拖拽保存的顺序）
-    var railTargets: [ChatTarget] {
-        BotStore.railOrder(bots: bots, groups: groups, saved: railOrder).compactMap(target(for:))
+    func selectGroup(_ group: BotGroup, serverId: String = ServerIdentifier.local) {
+        selectConversation(ConversationRef(serverId: serverId, conversationId: group.id))
     }
 
-    /// 拖动换位：拖过其他会话时实时换位
-    func moveRail(_ id: String, onto target: ChatTarget) {
-        if let request = session.mirror.moveRail(id, onto: target.id) { send(request) }
-    }
-
-    func selectGroup(_ group: BotGroup) {
-        guard selectedGroupId != group.id else { return }
-        selectedGroupId = group.id
-        notifications.clearNotifications(for: group.id)
-        if statusBanner != nil { statusBanner = nil }
-        panelFocusRevision += 1
-    }
-
-    func createGroup(_ draft: GroupDraft) {
+    func createGroup(_ draft: GroupDraft, on connection: MacConnection) {
         Task { @MainActor in
-            if let group = await session.createGroup(draft) { selectGroup(group) }
+            if let group = await connection.session.createGroup(draft) {
+                selectConversation(ConversationRef(serverId: connection.id, conversationId: group.id))
+            }
         }
     }
 
-    func deleteGroup(_ group: BotGroup) { send(.deleteGroup(group)) }
-    func renameGroup(_ group: BotGroup, to name: String) { send(.renameGroup(group, name: name)) }
-    func removeMember(_ bot: Bot, from group: BotGroup) { send(.removeMember(bot, group: group)) }
+    func deleteGroup(_ group: BotGroup, on connection: MacConnection) {
+        send(.deleteGroup(group), on: connection)
+    }
+
+    func renameGroup(_ group: BotGroup, to name: String, on connection: MacConnection) {
+        send(.renameGroup(group, name: name), on: connection)
+    }
+
+    func removeMember(_ bot: Bot, from group: BotGroup, on connection: MacConnection) {
+        send(.removeMember(bot, group: group), on: connection)
+    }
 
     /// 发送群输入框里的草稿（与 iOS 共用 `EngineSession.submitDraft`）
-    func dispatchGroupDraft(_ group: BotGroup) {
-        Task { await session.submitDraft(to: .group(group)) }
+    func dispatchGroupDraft(_ group: BotGroup, on connection: MacConnection) {
+        Task { await connection.session.submitDraft(to: .group(group)) }
     }
 }

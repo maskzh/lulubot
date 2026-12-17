@@ -101,16 +101,6 @@ func TestFileStoreDiskCompatibilityAndRoundTrip(t *testing.T) {
 	if !strings.Contains(string(botsRaw), `"2026-12-15T09:40:01Z"`) {
 		t.Fatalf("bots.json 落盘时间应为整秒 UTC: %s", botsRaw)
 	}
-	if err := st.ArrangeConversations([]string{"bot-2", "bot-1"}); err != nil {
-		t.Fatalf("ArrangeConversations 失败: %v", err)
-	}
-	reordered := st.LoadBots()
-	if len(reordered) != 2 || reordered[0].ID != "bot-2" {
-		t.Fatalf("ArrangeConversations 后 Bot 顺序不符: %+v", reordered)
-	}
-	if order := st.LoadRailOrder(); len(order) != 2 || order[0] != "bot-2" {
-		t.Fatalf("rail-order.json 不符: %+v", order)
-	}
 
 	// 验证 read-cursors.json 按 Unix 秒浮点数读写且保留 0.001s 回退精度
 	if _, exists := st.LoadReadCursors(); exists {

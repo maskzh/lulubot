@@ -87,8 +87,8 @@ const (
 	MethodMarkRead = "markRead"
 	// MethodMarkUnread 将会话手动标为未读方法。
 	MethodMarkUnread = "markUnread"
-	// MethodArrangeRail 重排侧栏会话顺序方法。
-	MethodArrangeRail = "arrangeRail"
+	// MethodSetConversationPinned 设置会话置顶状态方法。
+	MethodSetConversationPinned = "setConversationPinned"
 	// MethodStopServer 仅退出当前服务端进程方法。
 	MethodStopServer = "stopServer"
 	// MethodShutdown 彻底关闭服务端及托管运行时方法。
@@ -207,8 +207,6 @@ const (
 	EventInstalledAgents = "installedAgents"
 	// EventGroups 全量群聊列表替换事件。
 	EventGroups = "groups"
-	// EventRailOrder 侧栏排序替换事件。
-	EventRailOrder = "railOrder"
 	// EventTasks 最近任务窗口整份替换事件。
 	EventTasks = "tasks"
 	// EventTasksChanged 任务窗口增量变更事件。

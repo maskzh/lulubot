@@ -35,16 +35,6 @@ public final class BotStore: @unchecked Sendable {
             .appendingPathComponent("skills", isDirectory: true)
     }
 
-    /// 侧栏会话的显示顺序：按保存的顺序；没保存过的 Bot 按 Bot 列表顺序、群按创建顺序排在末尾
-    public static func railOrder(bots: [Bot], groups: [BotGroup], saved: [String]) -> [String] {
-        let rank = Dictionary(saved.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        let ids = bots.map(\.id) + groups.map(\.id)
-        return ids.enumerated()
-            .map { index, id in (rank[id] ?? saved.count + index, id) }
-            .sorted { $0.0 < $1.0 }
-            .map(\.1)
-    }
-
     // MARK: - 本地技能发现
 
     /// 列出共享技能目录下的所有技能

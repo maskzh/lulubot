@@ -217,9 +217,9 @@ struct ServerConnectionPoolTests {
         let first = try #require(pool.connection(for: "localhost:1"))
         let second = try #require(pool.connection(for: "localhost:2"))
 
-        // 每条连接拥有独立 RemoteFiles 实例且不等于全局单例
+        // 每条连接拥有独立 RemoteFiles 实例，不共用全局单例
         #expect(first.session.remoteFiles !== second.session.remoteFiles)
-        #expect(first.session.remoteFiles !== RemoteFiles.shared)
+        #expect(first.session.remoteFiles !== RemoteFiles())
         #expect(first.conversationModels.remoteFiles === first.session.remoteFiles)
         #expect(second.conversationModels.remoteFiles === second.session.remoteFiles)
 
@@ -241,7 +241,7 @@ struct ServerConnectionPoolTests {
         #expect(third.session.mirror.serverSettings == ServerSettings())
     }
 
-    @Test("跨服会话排序：置顶优先，组内按最近更新时间倒序，togglePin 返回带 pinned 的 arrangeRail")
+    @Test("跨服会话排序：置顶优先，组内按最近更新时间倒序，togglePin 返回 setConversationPinned")
     func crossServerSortAndTogglePin() throws {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         struct Stub {
@@ -266,11 +266,64 @@ struct ServerConnectionPoolTests {
         let req = try #require(mirror.togglePin("bot-b"))
         #expect(mirror.isPinned("bot-b") == true)
         #expect(mirror.isPinned("bot-a") == false)
-        if case .arrangeRail(let order, let pinned) = req {
-            #expect(order == ["bot-a", "bot-b"])
-            #expect(pinned == ["bot-b"])
+        if case .setConversationPinned(let id, let pinned) = req {
+            #expect(id == "bot-b")
+            #expect(pinned == true)
         } else {
-            Issue.record("预期返回 arrangeRail 请求")
+            Issue.record("预期返回 setConversationPinned 请求")
         }
+        #expect(mirror.setPinned("bot-b", pinned: true) == nil)
+    }
+
+    @Test("跨服会话列表：本机与远程服务器混排，置顶优先，同组内按最近更新时间倒序")
+    func poolSortedConversationsAcrossServers() throws {
+        let pool = makePool()
+        defer { pool.stopAll() }
+        pool.sync(addresses: [ServerIdentifier.local, "localhost:2"])
+        let local = try #require(pool.connection(for: ServerIdentifier.local))
+        let remote = try #require(pool.connection(for: "localhost:2"))
+        #expect(local.endpoint == .unix(path: EngineProtocol.socketURL().path))
+        #expect(remote.endpoint == .webSocket(host: "localhost", port: 2))
+
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let localNew = Bot(id: "local-new", name: "Local New", agentId: "codex", workspacePath: "/tmp/ln")
+        let localPinned = Bot(id: "local-pin", name: "Local Pin", agentId: "codex", workspacePath: "/tmp/lp", isPinned: true)
+        let remoteNew = Bot(id: "remote-new", name: "Remote New", agentId: "codex", workspacePath: "/tmp/rn")
+        let remoteOld = Bot(id: "remote-old", name: "Remote Old", agentId: "codex", workspacePath: "/tmp/ro")
+        local.session.mirror.apply(.bots([localNew, localPinned]))
+        remote.session.mirror.apply(.bots([remoteNew, remoteOld]))
+        local.session.mirror.apply(.tasks([
+            DispatchTask(id: "ln", botId: localNew.id, botName: localNew.name, prompt: "q", createdAt: base, completedAt: base, status: .completed, reply: TaskReply(text: "a", createdAt: base.addingTimeInterval(20)))
+        ]))
+        remote.session.mirror.apply(.tasks([
+            DispatchTask(id: "rn", botId: remoteNew.id, botName: remoteNew.name, prompt: "q", createdAt: base, completedAt: base, status: .completed, reply: TaskReply(text: "a", createdAt: base.addingTimeInterval(40))),
+            DispatchTask(id: "ro", botId: remoteOld.id, botName: remoteOld.name, prompt: "q", createdAt: base, completedAt: base, status: .completed, reply: TaskReply(text: "a", createdAt: base.addingTimeInterval(10)))
+        ]))
+
+        let sorted = pool.sortedConversations()
+        #expect(sorted.map(\.ref) == [
+            ConversationRef(serverId: ServerIdentifier.local, conversationId: localPinned.id),
+            ConversationRef(serverId: "localhost:2", conversationId: remoteNew.id),
+            ConversationRef(serverId: ServerIdentifier.local, conversationId: localNew.id),
+            ConversationRef(serverId: "localhost:2", conversationId: remoteOld.id)
+        ])
+    }
+
+    @Test("服务器配置持久化在 LuluBotServerProfiles 并可往返读取")
+    func serverProfileStoreRoundTrip() throws {
+        let suite = "lulubot-profile-store-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let store = ServerProfileStore(suiteName: suite)
+        #expect(store.load().isEmpty)
+
+        let profiles = [
+            ServerProfile(id: "mac-mini.tail.ts.net:7788", address: "mac-mini.tail.ts.net:7788", icon: .macMini, displayName: "书房 Mac mini"),
+            ServerProfile(id: "vps.example.com:7788", address: "vps.example.com:7788", icon: .server)
+        ]
+        store.save(profiles)
+        #expect(defaults.data(forKey: ServerProfileStore.defaultsKey) != nil)
+        #expect(store.load() == profiles)
+        defaults.removePersistentDomain(forName: suite)
     }
 }

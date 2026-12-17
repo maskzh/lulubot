@@ -11,6 +11,8 @@ struct SidebarGroupItem: View {
     let isBusy: Bool
     let unreadCount: Int
     let isSelected: Bool
+    var serverIcon: ServerIcon? = nil
+    var serverTitle: String? = nil
 
     private var size: CGFloat { BotRail.avatarSize }
 
@@ -29,6 +31,11 @@ struct SidebarGroupItem: View {
                 unreadCount: unreadCount,
                 inset: SidebarBotItem.ringInset
             )
+            .overlay(alignment: .bottomLeading) {
+                if let serverIcon {
+                    ServerCornerBadge(icon: serverIcon, title: serverTitle, inset: SidebarBotItem.ringInset)
+                }
+            }
             .contentShape(Circle())
             .hoverRow(in: Circle(), isSelected: isSelected)
     }
@@ -39,6 +46,7 @@ struct SidebarGroupItem: View {
 /// 群信息向下弹出框：点击顶部群胶囊展开，改群名、查看成员状态、移出成员
 struct GroupInfoPopover: View {
     let groupId: String
+    let connection: MacConnection
     @Bindable var state: AppState
 
     @State private var nameInput = ""
@@ -47,8 +55,10 @@ struct GroupInfoPopover: View {
     private static let avatarSize: CGFloat = 46
     private static let memberAvatarSize: CGFloat = 28
 
+    private var mirror: EngineMirror { connection.session.mirror }
+
     private var group: BotGroup? {
-        state.groups.first { $0.id == groupId }
+        mirror.groups.first { $0.id == groupId }
     }
 
     var body: some View {
@@ -68,8 +78,8 @@ struct GroupInfoPopover: View {
     }
 
     private func content(for group: BotGroup) -> some View {
-        let members = state.members(of: .group(group))
-        let busy = Set(state.busyMembers(of: group).map(\.bot.id))
+        let members = mirror.members(of: group)
+        let busy = Set(mirror.busyMembers(of: group).map(\.bot.id))
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: DS.Spacing.xl) {
                 GroupAvatar(members: members, size: Self.avatarSize)
@@ -90,12 +100,12 @@ struct GroupInfoPopover: View {
             VStack(spacing: DS.Spacing.xxs) {
                 ForEach(members) { bot in
                     HStack(spacing: DS.Spacing.md) {
-                        BotAvatar(bot: bot, size: Self.memberAvatarSize, status: state.status(of: bot).state)
+                        BotAvatar(bot: bot, size: Self.memberAvatarSize, status: mirror.status(of: bot).state)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(bot.name)
                                 .font(.callout)
                                 .lineLimit(1)
-                            Text(busy.contains(bot.id) ? L("正在回应", "Responding") : (bot.summary ?? state.agent(for: bot)?.name ?? ""))
+                            Text(busy.contains(bot.id) ? L("正在回应", "Responding") : (bot.summary ?? mirror.agent(for: bot)?.name ?? ""))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -103,7 +113,7 @@ struct GroupInfoPopover: View {
                         Spacer(minLength: DS.Spacing.md)
                         if group.memberIds.count > BotGroup.minMembers {
                             Button {
-                                state.removeMember(bot, from: group)
+                                state.removeMember(bot, from: group, on: connection)
                             } label: {
                                 Image(systemName: "minus.circle")
                                     .foregroundStyle(.secondary)
@@ -129,7 +139,7 @@ struct GroupInfoPopover: View {
         guard let group else { return }
         let trimmed = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != group.name else { return }
-        state.renameGroup(group, to: trimmed)
+        state.renameGroup(group, to: trimmed, on: connection)
     }
 }
 

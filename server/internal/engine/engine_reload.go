@@ -32,7 +32,6 @@ func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 		Bots:                       append([]protocol.Bot{}, e.bots...),
 		Agents:                     append([]protocol.ExternalAgent{}, e.agents...),
 		Groups:                     append([]protocol.BotGroup{}, e.groups...),
-		RailOrder:                  append([]string{}, e.railOrder...),
 		Tasks:                      protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation),
 		Surfaces:                   append([]protocol.BotSurface{}, e.surfaces...),
 		Schedules:                  append([]protocol.BotSchedule{}, e.schedules...),
@@ -306,13 +305,6 @@ func (e *Engine) reloadTasksLocked(broadcast bool) {
 }
 
 func (e *Engine) reloadGroupsLocked(broadcast bool) {
-	nextOrder := e.store.LoadRailOrder()
-	if !reflect.DeepEqual(e.railOrder, nextOrder) {
-		e.railOrder = nextOrder
-		if broadcast {
-			e.broadcastLocked(protocol.EventRailOrder, protocol.RailOrderEventData{RailOrder: e.railOrder})
-		}
-	}
 	nextGroups := e.store.LoadGroups()
 	if !reflect.DeepEqual(e.groups, nextGroups) {
 		e.groups = nextGroups

@@ -258,7 +258,7 @@ struct A2UISurfaceSizingTests {
             title: "预热卡片",
             components: surface.components
         )
-        let models = ConversationModels(mirror: mirror, chatFontSize: .medium, showsReplyActions: false)
+        let models = ConversationModels(mirror: mirror, remoteFiles: RemoteFiles(), chatFontSize: .medium, showsReplyActions: false)
         mirror.apply(.surfaces([prewarmSurface]))
         models.apply(.surfaces([prewarmSurface]))
         try await Task.sleep(for: .milliseconds(150))

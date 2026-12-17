@@ -111,7 +111,8 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         let items = activeConversations
         guard items.indices.contains(sender.tag) else { return }
         // Bot / 群聊独立窗口允许直接在当前全屏 Space 上方打开，不切走全屏 Space
-        postAction(.openBot(id: items[sender.tag].id))
+        let item = items[sender.tag]
+        postAction(.openConversation(serverId: item.serverId ?? MenuBarIPC.localServerId, id: item.id))
     }
 
     @objc private func handleOpenSettings() {

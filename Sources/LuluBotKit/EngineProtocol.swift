@@ -116,7 +116,8 @@ public enum EngineRequest: Sendable {
     case cancelTask(DispatchTask)
     case stopConversation(String)
 
-    case arrangeRail([String], pinned: [String]? = nil)
+    /// 设置会话（Bot 或群聊）的置顶状态
+    case setConversationPinned(id: String, pinned: Bool)
     /// 将指定会话的已读游标单调推进到 `at`（并清理对应系统通知）
     case markRead(conversationId: String, at: Date)
     /// 将指定会话手动标为未读（回退游标到最新一条可计未读事件之前）

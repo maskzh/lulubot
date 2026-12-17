@@ -14,13 +14,13 @@ enum ChatShell {
     /// 主窗口：侧栏 + 当前选中的会话
     @MainActor
     static func mainController(state: AppState, actions: ChatWindowActions) -> NSViewController {
-        ChatShellController(state: state, context: ChatWindowContext(state: state, standaloneId: nil), actions: actions)
+        ChatShellController(state: state, context: ChatWindowContext(state: state, standaloneRef: nil), actions: actions)
     }
 
-    /// 独立窗口：固定一个会话，无侧栏
+    /// 独立窗口：固定一个跨服会话，无侧栏
     @MainActor
-    static func standaloneController(state: AppState, conversationId: String, actions: ChatWindowActions) -> NSViewController {
-        ChatShellController(state: state, context: ChatWindowContext(state: state, standaloneId: conversationId), actions: actions)
+    static func standaloneController(state: AppState, conversationRef: ConversationRef, actions: ChatWindowActions) -> NSViewController {
+        ChatShellController(state: state, context: ChatWindowContext(state: state, standaloneRef: conversationRef), actions: actions)
     }
 }
 
@@ -61,8 +61,11 @@ private final class ChatShellController: NSSplitViewController {
         self.composerWidth = composerWidth
         composer = NSHostingView(rootView: ChatComposerPane(state: state, context: context, actions: actions, width: composerWidth))
         toastHost = PassthroughHostingView(rootView: ChatToastPane(state: state, context: context))
-        toastHost.allowsHitTesting = { RemoteFiles.shared.activeDownload != nil }
         super.init(nibName: nil, bundle: nil)
+        toastHost.allowsHitTesting = { [weak self] in
+            guard let self else { return false }
+            return self.context.remoteFiles.activeDownload != nil
+        }
         toastHost.sizingOptions = []
         toastHost.safeAreaRegions = []
         topBar.sizingOptions = []
@@ -272,7 +275,8 @@ private final class TranscriptDeckController: NSViewController {
     private let context: ChatWindowContext
     private var pool = ConversationMountPool()
     private var controllers: [String: TranscriptTableController] = [:]
-    private var activeId: String?
+    private var activeKey: String?
+    private var activeRef: ConversationRef?
     /// 当前会话切换时通知窗口外壳（更新回到底部按钮）
     var onActiveControllerChange: (TranscriptTableController?) -> Void = { _ in }
     /// 没有会话时的空状态（侧栏空 / 独立窗口的会话已删除）
@@ -306,7 +310,7 @@ private final class TranscriptDeckController: NSViewController {
         scrollView.onDropTargetChange = { [weak self] in self?.onDropTargetChange($0) }
         scrollView.onDrop = { [weak self] urls in
             guard let self else { return }
-            self.state.addDroppedURLs(urls, for: self.activeId)
+            self.state.addDroppedURLs(urls, for: self.activeRef)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(frameDidChange), name: NSView.frameDidChangeNotification, object: scrollView)
         view = scrollView
@@ -338,45 +342,57 @@ private final class TranscriptDeckController: NSViewController {
     }
 
     private var activeController: TranscriptTableController? {
-        activeId.flatMap { controllers[$0] }
+        activeKey.flatMap { controllers[$0] }
     }
 
     private func observeActiveConversation() {
-        let id = withObservationTracking {
-            context.target?.id
+        let ref = withObservationTracking {
+            _ = context.target?.id
+            return context.ref
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeActiveConversation() }
         }
-        activate(id)
+        activate(ref)
     }
 
     /// 会话被删除时释放对应表格
     private func observeLiveConversations() {
-        let liveIds = withObservationTracking {
-            Set(state.bots.map(\.id) + state.groups.map(\.id))
+        let liveKeys = withObservationTracking {
+            Set(state.sortedConnections.flatMap { connection -> [String] in
+                let mirror = connection.session.mirror
+                return (mirror.bots.map(\.id) + mirror.groups.map(\.id)).map {
+                    ConversationRef(serverId: connection.id, conversationId: $0).compositeKey
+                }
+            })
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeLiveConversations() }
         }
-        for id in pool.prune(keeping: liveIds) {
-            controllers.removeValue(forKey: id)
+        for key in pool.prune(keeping: liveKeys) {
+            controllers.removeValue(forKey: key)
         }
     }
 
-    private func activate(_ id: String?) {
-        guard id != activeId || scrollView.documentView == nil else { return }
-        activeController?.detach()
-        activeId = id
-        guard let id else {
+    private func activate(_ ref: ConversationRef?) {
+        guard let ref, let connection = state.connection(for: ref), connection.session.mirror.target(for: ref.conversationId) != nil else {
+            guard activeKey != nil || scrollView.documentView == nil else { return }
+            activeController?.detach()
+            activeKey = nil
+            activeRef = nil
             onActiveControllerChange(nil)
             scrollView.documentView = placeholder
             layoutOverlays()
             return
         }
-        for evicted in pool.touch(id) {
+        let key = ref.compositeKey
+        guard key != activeKey || scrollView.documentView == nil else { return }
+        activeController?.detach()
+        activeKey = key
+        activeRef = ref
+        for evicted in pool.touch(key) {
             controllers.removeValue(forKey: evicted)
         }
-        let controller = controllers[id] ?? TranscriptTableController(state: state, conversationId: id)
-        controllers[id] = controller
+        let controller = controllers[key] ?? TranscriptTableController(state: state, ref: ref, connection: connection)
+        controllers[key] = controller
         controller.attach(to: scrollView)
         onActiveControllerChange(controller)
         layoutOverlays()
@@ -407,12 +423,13 @@ struct ChatToastPane: View {
     let context: ChatWindowContext
 
     var body: some View {
-        let download = RemoteFiles.shared.activeDownload
-        let toast = state.session.toast(visibleIn: context.target?.id)
+        let remoteFiles = context.remoteFiles
+        let download = remoteFiles.activeDownload
+        let toast = context.connection?.session.toast(visibleIn: context.target?.id)
         VStack(spacing: DS.Spacing.md) {
             if let download {
                 RemoteDownloadToast(download) {
-                    RemoteFiles.shared.cancelActiveDownload()
+                    remoteFiles.cancelActiveDownload()
                 }
                 .padding(.horizontal, DS.Spacing.xxl)
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -446,7 +463,7 @@ private struct JumpToBottomButtonHost: View {
         let scrollAway = controller.scrollDriver.scrollAwayState
         TranscriptJumpToBottomButton(
             isVisible: scrollAway.isAway,
-            unreadCount: scrollAway.isAway ? state.unreadCount(for: controller.conversationId) : 0
+            unreadCount: scrollAway.isAway ? state.unreadCount(for: controller.ref) : 0
         ) {
             controller.scrollToBottomFromUserButton()
         }

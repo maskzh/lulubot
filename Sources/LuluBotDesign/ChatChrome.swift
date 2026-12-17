@@ -68,6 +68,9 @@ public struct BotSessionHeader: View {
     var enabledScheduleCount: Int = 0
     var scheduleAlertLevel: ScheduleAlertLevel? = nil
     var scheduleAlertSummary: String? = nil
+    /// 多服务器时标识所属服务器（名称与图标），单服传 nil
+    var serverTitle: String? = nil
+    var serverIcon: ServerIcon? = nil
 
     public init(
         bot: Bot,
@@ -75,7 +78,9 @@ public struct BotSessionHeader: View {
         agent: ExternalAgent? = nil,
         enabledScheduleCount: Int = 0,
         scheduleAlertLevel: ScheduleAlertLevel? = nil,
-        scheduleAlertSummary: String? = nil
+        scheduleAlertSummary: String? = nil,
+        serverTitle: String? = nil,
+        serverIcon: ServerIcon? = nil
     ) {
         self.bot = bot
         self.status = status
@@ -83,6 +88,8 @@ public struct BotSessionHeader: View {
         self.enabledScheduleCount = enabledScheduleCount
         self.scheduleAlertLevel = scheduleAlertLevel
         self.scheduleAlertSummary = scheduleAlertSummary
+        self.serverTitle = serverTitle
+        self.serverIcon = serverIcon
     }
 
     private static let avatarSize: CGFloat = DS.Avatar.md
@@ -103,6 +110,12 @@ public struct BotSessionHeader: View {
                     AgentBrandIcon(agent: agent, size: Self.agentIconSize)
                         .accessibilityLabel(agent.name)
                 }
+                if let serverIcon {
+                    Image(systemName: serverIcon.symbolName)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel(serverTitle ?? "")
+                }
                 BotScheduleBadge(
                     enabledCount: enabledScheduleCount,
                     alertLevel: scheduleAlertLevel
@@ -114,7 +127,7 @@ public struct BotSessionHeader: View {
     }
 
     private var helpText: String {
-        var parts = [agent?.name, statusText].compactMap { $0 }
+        var parts = [serverTitle, agent?.name, statusText].compactMap { $0 }
         if enabledScheduleCount > 0 {
             parts.append(L("\(enabledScheduleCount) 个定时任务已启用", "\(enabledScheduleCount) scheduled tasks enabled"))
         }

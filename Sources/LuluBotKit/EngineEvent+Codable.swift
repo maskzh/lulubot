@@ -139,7 +139,6 @@ extension EngineSnapshot: Codable {
         case bots
         case agents
         case groups
-        case railOrder
         case tasks
         case surfaces
         case schedules
@@ -168,7 +167,6 @@ extension EngineSnapshot: Codable {
             bots: try c.decodeIfPresent([Bot].self, forKey: .bots) ?? [],
             agents: try c.decodeIfPresent([ExternalAgent].self, forKey: .agents) ?? [],
             groups: try c.decodeIfPresent([BotGroup].self, forKey: .groups) ?? [],
-            railOrder: try c.decodeIfPresent([String].self, forKey: .railOrder) ?? [],
             tasks: try c.decodeIfPresent([DispatchTask].self, forKey: .tasks) ?? [],
             surfaces: try c.decodeIfPresent([BotSurface].self, forKey: .surfaces) ?? [],
             schedules: try c.decodeIfPresent([BotSchedule].self, forKey: .schedules) ?? [],
@@ -196,7 +194,6 @@ extension EngineSnapshot: Codable {
         try c.encode(bots, forKey: .bots)
         try c.encode(agents, forKey: .agents)
         try c.encode(groups, forKey: .groups)
-        try c.encode(railOrder, forKey: .railOrder)
         try c.encode(tasks, forKey: .tasks)
         try c.encode(surfaces, forKey: .surfaces)
         try c.encode(schedules, forKey: .schedules)
@@ -233,7 +230,6 @@ extension EngineEvent: Codable {
         case agents
         case installedAgents
         case groups
-        case railOrder
         case tasks
         case tasksChanged
         case taskSteps
@@ -263,7 +259,6 @@ extension EngineEvent: Codable {
         case agents
         case agentIds
         case groups
-        case railOrder
         case tasks
         case upserted
         case removedIds
@@ -327,10 +322,6 @@ extension EngineEvent: Codable {
             try container.encode(EventName.groups.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(groups, forKey: .groups)
-        case .railOrder(let railOrder):
-            try container.encode(EventName.railOrder.rawValue, forKey: eventKey)
-            var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(railOrder, forKey: .railOrder)
         case .tasks(let tasks):
             try container.encode(EventName.tasks.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -443,8 +434,6 @@ extension EngineEvent: Codable {
             return .installedAgents(try d.decode([String].self, forKey: .agentIds))
         case .groups:
             return .groups(try d.decode([BotGroup].self, forKey: .groups))
-        case .railOrder:
-            return .railOrder(try d.decode([String].self, forKey: .railOrder))
         case .tasks:
             return .tasks(try d.decode([DispatchTask].self, forKey: .tasks))
         case .tasksChanged:

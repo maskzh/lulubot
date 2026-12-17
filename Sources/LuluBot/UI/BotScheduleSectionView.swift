@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
@@ -5,13 +6,16 @@ import SwiftUI
 /// Bot 详情弹框中的原生定时任务区块
 struct BotScheduleSectionView: View {
     let bot: Bot
+    let connection: MacConnection
     @Bindable var state: AppState
+
+    private var mirror: EngineMirror { connection.session.mirror }
 
     /// 状态圆点直径
     private static let statusDotSize: CGFloat = DS.Bubble.typingDotSize
 
     var body: some View {
-        let items = state.schedules(for: bot)
+        let items = state.schedules(for: bot, on: connection)
         if !items.isEmpty {
             Divider()
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
@@ -23,12 +27,12 @@ struct BotScheduleSectionView: View {
                     Spacer(minLength: DS.Spacing.xs)
 
                     if items.contains(where: { $0.sessionMode == .isolated }) {
-                        ScheduleAgentMenu(bot: bot, agents: state.mirror.switchableAgents(for: bot)) { next in
+                        ScheduleAgentMenu(bot: bot, agents: mirror.switchableAgents(for: bot)) { next in
                             var updated = bot
                             updated.scheduleAgentId = next
-                            state.updateBot(updated)
+                            state.updateBot(updated, on: connection)
                         }
-                        .disabled(state.isRemote && state.remoteConnected != true)
+                        .disabled(connection.session.isRemote && connection.session.remoteConnected != true)
                     }
                 }
 
@@ -41,7 +45,7 @@ struct BotScheduleSectionView: View {
 
     private func scheduleSessionTerminalButton(for schedule: BotSchedule, status: BotRuntimeStatus) -> some View {
         let badge = ScheduleSessionBadge.make(from: status)
-        let entry = state.sessionTerminalEntry
+        let entry = state.sessionTerminalEntry(for: connection)
         let buttonHelp: String
         let accessibilityLabel: String
         switch entry {
@@ -62,8 +66,8 @@ struct BotScheduleSectionView: View {
             help: buttonHelp
         ) {
             switch entry {
-            case .rex: state.openScheduleSessionInRex(for: schedule, of: bot)
-            case .terminal: state.openScheduleSessionInTerminal(for: schedule, of: bot)
+            case .rex: state.openScheduleSessionInRex(for: schedule, of: bot, connection: connection)
+            case .terminal: state.openScheduleSessionInTerminal(for: schedule, of: bot, connection: connection)
             }
         }
     }
@@ -81,7 +85,7 @@ struct BotScheduleSectionView: View {
 
     private func scheduleRow(_ schedule: BotSchedule) -> some View {
         let failed = schedule.isFailed
-        let activeStatus = state.activeScheduleStatus(for: schedule, of: bot)
+        let activeStatus = state.activeScheduleStatus(for: schedule, of: bot, on: connection)
         let activeBadge = activeStatus.flatMap(ScheduleSessionBadge.make(from:))
         return HStack(spacing: DS.Spacing.md) {
             Circle()
@@ -110,7 +114,7 @@ struct BotScheduleSectionView: View {
             }
 
             HStack(spacing: BotPopoverRowActionButton.spacing) {
-                if let onlineStatus = state.onlineScheduleSessionStatus(for: schedule) {
+                if let onlineStatus = state.onlineScheduleSessionStatus(for: schedule, on: connection) {
                     scheduleSessionTerminalButton(for: schedule, status: onlineStatus)
                 }
 
@@ -119,7 +123,7 @@ struct BotScheduleSectionView: View {
                     accessibilityLabel: schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"),
                     help: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")
                 ) {
-                    state.toggleScheduleEnabled(schedule)
+                    state.toggleScheduleEnabled(schedule, on: connection)
                 }
 
                 BotPopoverRowActionButton(
@@ -127,7 +131,7 @@ struct BotScheduleSectionView: View {
                     accessibilityLabel: L("立即执行", "Run Now"),
                     help: L("立即执行", "Run Now")
                 ) {
-                    state.runScheduleNow(schedule)
+                    state.runScheduleNow(schedule, on: connection)
                 }
 
                 BotPopoverRowActionButton(
@@ -135,7 +139,7 @@ struct BotScheduleSectionView: View {
                     accessibilityLabel: L("删除定时任务", "Delete Schedule"),
                     help: L("删除", "Delete")
                 ) {
-                    state.deleteSchedule(schedule)
+                    state.deleteSchedule(schedule, on: connection)
                 }
             }
             .fixedSize()

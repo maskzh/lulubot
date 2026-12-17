@@ -8,25 +8,29 @@ import SwiftUI
 /// 对话流的共享渲染件：链接打开、文件操作环境、单行视图与跳转脉冲（列表本体见 `TranscriptTableController`）
 enum ChatTranscriptView {
 
-    /// 全局复用的 Mac 文件操作环境实例（Equatable 稳定身份，避免每次重绘击穿子视图隔离）
-    static let fileLocationActions = FileLocationActions(
-        open: { RemoteFiles.shared.open($0) },
-        reveal: { RemoteFiles.shared.reveal($0) }
-    )
-
-    /// 构造与 AppState 绑定的稳定 OpenURLAction（外层容器按生命周期只创建一次并注入 Environment）
+    /// 按连接生成的 Mac 文件操作环境（打开 / 在访达中显示都走该连接的远程文件管理器）
     @MainActor
-    static func makeOpenURLAction(state: AppState) -> OpenURLAction {
+    static func fileLocationActions(remoteFiles: RemoteFiles) -> FileLocationActions {
+        FileLocationActions(
+            open: { remoteFiles.open($0) },
+            reveal: { remoteFiles.reveal($0) }
+        )
+    }
+
+    /// 构造与 AppState 和所属连接绑定的稳定 OpenURLAction（外层容器按生命周期只创建一次并注入 Environment）
+    @MainActor
+    static func makeOpenURLAction(state: AppState, connection: MacConnection) -> OpenURLAction {
         OpenURLAction { url in
-            handleOpenURL(url, state: state)
+            handleOpenURL(url, state: state, connection: connection)
         }
     }
 
     /// 统一处理对话流中的链接点击：artifact:// 或 /a/... 走内置沙箱预览窗口，file:// 走 Quick Look / Finder，其余交系统默认打开
     @MainActor
-    private static func handleOpenURL(_ url: URL, state: AppState) -> OpenURLAction.Result {
+    private static func handleOpenURL(_ url: URL, state: AppState, connection: MacConnection) -> OpenURLAction.Result {
+        let remoteFiles = connection.session.remoteFiles
         if let artifact = ArtifactReference.parse(url),
-           let httpURL = state.session.resolveArtifactHTTPURL(for: artifact) {
+           let httpURL = connection.session.resolveArtifactHTTPURL(for: artifact) {
             ArtifactWindowController.shared.open(reference: artifact, url: httpURL)
             return .handled
         }
@@ -35,23 +39,23 @@ enum ChatTranscriptView {
             NSWorkspace.shared.open(url)
             return .handled
         }
-        if RemoteFiles.shared.isRemote {
+        if remoteFiles.isRemote {
             let name = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
-            QuickLookPresenter.shared.preview(url: url) {
-                state.statusBanner = L("「\(name)」不存在或已清理", "\"\(name)\" no longer exists")
+            QuickLookPresenter.shared.preview(url: url, remoteFiles: remoteFiles) {
+                connection.session.toast = L("「\(name)」不存在或已清理", "\"\(name)\" no longer exists")
             }
             return .handled
         }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             let name = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
-            state.statusBanner = L("「\(name)」不存在或已移动", "\"\(name)\" does not exist or was moved")
+            connection.session.toast = L("「\(name)」不存在或已移动", "\"\(name)\" does not exist or was moved")
             return .handled
         }
         if isDirectory.boolValue {
             NSWorkspace.shared.open(url)
         } else {
-            QuickLookPresenter.shared.preview(url: url)
+            QuickLookPresenter.shared.preview(url: url, remoteFiles: remoteFiles)
         }
         return .handled
     }
@@ -60,6 +64,7 @@ enum ChatTranscriptView {
 /// 空对话页：头像、名字与开场提示
 struct TranscriptEmptyState: View {
     let state: AppState
+    let connection: MacConnection
     let target: ChatTarget
 
     /// 空对话页头像直径
@@ -73,7 +78,7 @@ struct TranscriptEmptyState: View {
                 Group {
                     switch target {
                     case .bot(let bot): BotAvatar(bot: bot, size: Self.avatarSize)
-                    case .group: GroupAvatar(members: state.members(of: target), size: Self.avatarSize)
+                    case .group: GroupAvatar(members: connection.session.mirror.members(of: target), size: Self.avatarSize)
                     }
                 }
                 .background { FawnSpots().frame(width: Self.avatarSize * Self.spotsScale, height: Self.avatarSize * Self.spotsScale) }

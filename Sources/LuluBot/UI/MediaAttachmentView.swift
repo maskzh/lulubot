@@ -20,23 +20,35 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
     }
 
     /// 本地 Markdown 文件用原生 MarkdownView 预览，其余本地文件走系统 Quick Look，网页交由默认浏览器
-    func preview(url: URL, isLocal: Bool = false, sourceScreenRect: CGRect? = nil, onMissing: (() -> Void)? = nil) {
+    func preview(
+        url: URL,
+        isLocal: Bool = false,
+        sourceScreenRect: CGRect? = nil,
+        remoteFiles: RemoteFiles = RemoteFiles(),
+        onMissing: (() -> Void)? = nil
+    ) {
         switch MediaPreviewRouter.route(for: url) {
         case .externalURL:
             NSWorkspace.shared.open(url)
         case .markdownPreview:
-            previewMarkdownFile(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, onMissing: onMissing)
+            previewMarkdownFile(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles, onMissing: onMissing)
         case .systemQuickLook:
-            previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, onMissing: onMissing)
+            previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles, onMissing: onMissing)
         }
     }
 
-    private func previewMarkdownFile(url: URL, isLocal: Bool, sourceScreenRect: CGRect?, onMissing: (() -> Void)? = nil) {
-        if url.isFileURL, RemoteFiles.shared.isRemote, !isLocal {
+    private func previewMarkdownFile(
+        url: URL,
+        isLocal: Bool,
+        sourceScreenRect: CGRect?,
+        remoteFiles: RemoteFiles,
+        onMissing: (() -> Void)? = nil
+    ) {
+        if url.isFileURL, remoteFiles.isRemote, !isLocal {
             Task { @MainActor [weak self] in
-                switch await RemoteFiles.shared.fetchForPresentation(url) {
+                switch await remoteFiles.fetchForPresentation(url) {
                 case .ready(let local):
-                    self?.openLoadedMarkdown(localURL: local, originalURL: url, sourceScreenRect: sourceScreenRect)
+                    self?.openLoadedMarkdown(localURL: local, originalURL: url, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles)
                 case .cancelled:
                     break
                 case .failed:
@@ -49,32 +61,40 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
             NSWorkspace.shared.open(url)
             return
         }
-        openLoadedMarkdown(localURL: url, originalURL: url, sourceScreenRect: sourceScreenRect)
+        openLoadedMarkdown(localURL: url, originalURL: url, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles)
     }
 
     /// 后台读取 Markdown 正文并打开独立预览窗；超大或非 UTF-8 文件自动回退系统 Quick Look
-    private func openLoadedMarkdown(localURL: URL, originalURL: URL, sourceScreenRect: CGRect?) {
+    private func openLoadedMarkdown(localURL: URL, originalURL: URL, sourceScreenRect: CGRect?, remoteFiles: RemoteFiles) {
         Task { @MainActor [weak self] in
             let text = await Task.detached(priority: .userInitiated) {
                 MediaPreviewRouter.loadMarkdownPreviewText(at: localURL)
             }.value
             guard let self else { return }
             guard let text else {
-                self.previewWithSystemQuickLook(url: localURL, isLocal: true, sourceScreenRect: sourceScreenRect)
+                self.previewWithSystemQuickLook(url: localURL, isLocal: true, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles)
                 return
             }
             let title = originalURL.lastPathComponent.isEmpty ? localURL.lastPathComponent : originalURL.lastPathComponent
-            MarkdownPreviewWindowController.shared.open(title: title, markdown: text, localURL: localURL, originalURL: originalURL)
+            MarkdownPreviewWindowController.shared.open(
+                title: title, markdown: text, localURL: localURL, originalURL: originalURL, remoteFiles: remoteFiles
+            )
         }
     }
 
-    private func previewWithSystemQuickLook(url: URL, isLocal: Bool, sourceScreenRect: CGRect?, onMissing: (() -> Void)? = nil) {
+    private func previewWithSystemQuickLook(
+        url: URL,
+        isLocal: Bool,
+        sourceScreenRect: CGRect?,
+        remoteFiles: RemoteFiles,
+        onMissing: (() -> Void)? = nil
+    ) {
         // 远程时先下载到本机（统一由 RemoteFiles 管理取消与顶部加载交互）
-        if url.isFileURL, RemoteFiles.shared.isRemote, !isLocal {
+        if url.isFileURL, remoteFiles.isRemote, !isLocal {
             Task { @MainActor [weak self] in
-                switch await RemoteFiles.shared.fetchForPresentation(url) {
+                switch await remoteFiles.fetchForPresentation(url) {
                 case .ready(let local):
-                    self?.previewWithSystemQuickLook(url: local, isLocal: true, sourceScreenRect: sourceScreenRect)
+                    self?.previewWithSystemQuickLook(url: local, isLocal: true, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles)
                 case .cancelled:
                     break
                 case .failed:
@@ -149,15 +169,22 @@ final class MediaAssetCache {
         imageCache.totalCostLimit = Self.imageCacheByteLimit
     }
 
-    func cachedImage(for url: URL) -> NSImage? {
-        imageCache.object(forKey: url.path as NSString)
+    /// 按本机路径查内存缓存（远程文件已下载到本机缓存时按本地路径命中，跨服务器互不串图）
+    func cachedLocalImage(at path: String) -> NSImage? {
+        imageCache.object(forKey: path as NSString)
     }
 
-    func loadImage(for url: URL, maxPixelSize: CGFloat = 640) async -> NSImage? {
+    func cachedImage(for url: URL, remoteFiles: RemoteFiles) -> NSImage? {
+        guard url.isFileURL, let local = remoteFiles.cached(url.path) else { return nil }
+        return imageCache.object(forKey: local as NSString)
+    }
+
+    func loadImage(for url: URL, maxPixelSize: CGFloat = 640, remoteFiles: RemoteFiles = RemoteFiles()) async -> NSImage? {
         guard url.isFileURL else { return nil }
-        let key = url.path as NSString
+        if let hit = cachedImage(for: url, remoteFiles: remoteFiles) { return hit }
+        guard let path = await remoteFiles.fetch(url)?.path else { return nil }
+        let key = path as NSString
         if let hit = imageCache.object(forKey: key) { return hit }
-        guard let path = await RemoteFiles.shared.fetch(url)?.path else { return nil }
         let loaded: NSImage? = await Task.detached(priority: .utility) {
             guard FileManager.default.fileExists(atPath: path),
                   let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else {
@@ -200,6 +227,8 @@ struct MediaAttachmentGallery: View, Equatable {
             && lhs.fileSubtitles == rhs.fileSubtitles
     }
 
+    @Environment(\.remoteFiles) private var remoteFiles
+
     private var imageItems: [MediaReference] { items.filter { $0.kind == .image } }
     /// 图片以外的本地文件（视频、音频、文档等）都用文件卡片
     private var fileItems: [MediaReference] { items.filter { $0.kind != .image && $0.kind != .url } }
@@ -211,7 +240,7 @@ struct MediaAttachmentGallery: View, Equatable {
             }
             if !fileItems.isEmpty {
                 FileAttachmentList(items: fileItems, subtitles: fileSubtitles) { item in
-                    QuickLookPresenter.shared.preview(url: item.url)
+                    QuickLookPresenter.shared.preview(url: item.url, remoteFiles: remoteFiles)
                 }
             }
         }
@@ -219,7 +248,7 @@ struct MediaAttachmentGallery: View, Equatable {
 
     private var imageGrid: some View {
         ImageAttachmentGrid(items: imageItems, alignment: alignment, pixelSizes: imagePixelSizes) { item in
-            QuickLookPresenter.shared.preview(url: item.url)
+            QuickLookPresenter.shared.preview(url: item.url, remoteFiles: remoteFiles)
         }
     }
 }
@@ -232,6 +261,7 @@ struct InlineMarkdownImageView: View {
 
     @State private var localImage: NSImage?
     @State private var isHovering = false
+    @Environment(\.remoteFiles) private var remoteFiles
 
     /// 图片最大显示宽度
     private static let maxWidth: CGFloat = 360
@@ -243,7 +273,7 @@ struct InlineMarkdownImageView: View {
         self.url = url
         self.pixelSize = pixelSize
         // 首帧就用内存缓存，已加载过的图片不再先闪一帧占位
-        _localImage = State(initialValue: url.isFileURL ? MediaAssetCache.shared.cachedImage(for: url) : nil)
+        _localImage = State(initialValue: url.isFileURL ? MediaAssetCache.shared.cachedLocalImage(at: url.path) : nil)
     }
 
     private var resolvedDisplaySize: CGSize? {
@@ -255,7 +285,7 @@ struct InlineMarkdownImageView: View {
     var body: some View {
         let displaySize = resolvedDisplaySize
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-            Button { QuickLookPresenter.shared.preview(url: url) } label: {
+            Button { QuickLookPresenter.shared.preview(url: url, remoteFiles: remoteFiles) } label: {
                 Group {
                     if url.isFileURL {
                         // 已知尺寸时图片与占位共用完全相同的精确点尺寸，加载前后行高严格不变
@@ -305,12 +335,12 @@ struct InlineMarkdownImageView: View {
             .nativeContextActions {
                 var elements: [MenuElement] = [
                     .action(title: L("打开", "Open"), icon: .systemImage("arrow.up.forward.square")) {
-                        RemoteFiles.shared.open(url)
+                        remoteFiles.open(url)
                     }
                 ]
                 if url.isFileURL {
                     elements.append(.action(title: L("在访达中显示", "Reveal in Finder"), icon: .systemImage("folder")) {
-                        RemoteFiles.shared.reveal(url)
+                        remoteFiles.reveal(url)
                     })
                 }
                 return MenuModel(elements: elements)
@@ -325,10 +355,10 @@ struct InlineMarkdownImageView: View {
         }
         .task(id: url) {
             guard url.isFileURL else { return }
-            if let cached = MediaAssetCache.shared.cachedImage(for: url) {
+            if let cached = MediaAssetCache.shared.cachedImage(for: url, remoteFiles: remoteFiles) {
                 localImage = cached
             } else {
-                localImage = await MediaAssetCache.shared.loadImage(for: url, maxPixelSize: 760)
+                localImage = await MediaAssetCache.shared.loadImage(for: url, maxPixelSize: 760, remoteFiles: remoteFiles)
             }
         }
     }

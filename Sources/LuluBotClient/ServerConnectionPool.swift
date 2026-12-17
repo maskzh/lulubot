@@ -3,6 +3,20 @@ import LuluBotCore
 import LuluBotKit
 import Observation
 
+/// 跨服会话条目：所属服务器连接、对话目标与跨服引用（统一列表排序用）
+@MainActor
+public struct ServerConversationItem<Models: ServerConversationModels> {
+    public let ref: ConversationRef
+    public let connection: ServerConnection<Models>
+    public let target: ChatTarget
+
+    public init(ref: ConversationRef, connection: ServerConnection<Models>, target: ChatTarget) {
+        self.ref = ref
+        self.connection = connection
+        self.target = target
+    }
+}
+
 /// 有序的多服务器连接池（Mac 与 iOS 共用）：增量同步地址列表，未变动的连接保持不断开
 @MainActor
 @Observable
@@ -140,6 +154,25 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
     /// 进入后台：全部连接落盘缓存并挂起
     public func pauseAll() {
         for connection in connections { connection.pause() }
+    }
+
+    /// 跨服会话列表（Mac 与 iOS 共用）：置顶优先，组内按最近更新时间倒序，无消息或同时间保持原顺序
+    public func sortedConversations() -> [ServerConversationItem<Models>] {
+        let items = connections.flatMap { connection -> [ServerConversationItem<Models>] in
+            let mirror = connection.session.mirror
+            return mirror.railIds.compactMap(mirror.target(for:)).map { target in
+                ServerConversationItem(
+                    ref: ConversationRef(serverId: connection.id, conversationId: target.id),
+                    connection: connection,
+                    target: target
+                )
+            }
+        }
+        return EngineMirror.sortConversations(
+            items,
+            isPinned: { $0.connection.session.mirror.isPinned($0.target.id) },
+            lastActivity: { $0.connection.session.mirror.lastActivity(for: $0.target.id) }
+        )
     }
 
     /// 停掉并清空全部连接

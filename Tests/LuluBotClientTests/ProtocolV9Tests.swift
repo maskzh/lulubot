@@ -269,7 +269,6 @@ struct ProtocolV9Tests {
             bots: [],
             agents: [],
             groups: [],
-            railOrder: ["bot-1"],
             tasks: [],
             surfaces: [],
             schedules: [],

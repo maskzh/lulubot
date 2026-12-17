@@ -93,20 +93,29 @@ struct EngineMirrorTests {
         #expect(mirror.members(of: ChatTarget.group(BotGroup(id: "g", name: "群", memberIds: ["b", "a"]))).map(\.id) == ["b", "a"])
     }
 
-    @Test("拖动排序：列表 onMove 与 Mac 侧栏换位都只调整顺序，原地放下不发请求")
-    func moveRailRearranges() {
+    @Test("置顶切换：先乐观更新本地镜像，返回 setConversationPinned；状态未变不发请求")
+    func togglePinUpdatesMirrorAndReturnsRequest() throws {
         let mirror = EngineMirror()
-        mirror.apply(.bots(["a", "b", "c", "d"].map { Bot(id: $0, name: $0, agentId: "codex", workspacePath: "/tmp/\($0)") }))
-        #expect(mirror.railIds == ["a", "b", "c", "d"])
-        // List.onMove：把最后一个拖到最前面
-        #expect(mirror.moveRail(fromOffsets: [3], toOffset: 0) != nil)
-        #expect(mirror.railIds == ["d", "a", "b", "c"])
-        // Mac 侧栏拖到某个会话上换位
-        #expect(mirror.moveRail("c", onto: "d") != nil)
-        #expect(mirror.railIds == ["c", "d", "a", "b"])
-        // 原地放下（顺序没变）不发请求
-        #expect(mirror.moveRail(fromOffsets: [1], toOffset: 1) == nil)
-        #expect(mirror.moveRail("a", onto: "a") == nil)
+        mirror.apply(.bots(["a", "b"].map { Bot(id: $0, name: $0, agentId: "codex", workspacePath: "/tmp/\($0)") }))
+        #expect(mirror.railIds == ["a", "b"])
+        let request = try #require(mirror.togglePin("b"))
+        #expect(mirror.isPinned("b"))
+        guard case .setConversationPinned(let id, let pinned) = request else {
+            Issue.record("预期返回 setConversationPinned 请求")
+            return
+        }
+        #expect(id == "b")
+        #expect(pinned == true)
+        #expect(mirror.setPinned("b", pinned: true) == nil)
+        let unpin = try #require(mirror.setPinned("b", pinned: false))
+        guard case .setConversationPinned(let id2, let pinned2) = unpin else {
+            Issue.record("预期返回 setConversationPinned 请求")
+            return
+        }
+        #expect(id2 == "b")
+        #expect(pinned2 == false)
+        #expect(!mirror.isPinned("b"))
+        #expect(mirror.togglePin("missing") == nil)
     }
 
     @Test("有进行中任务时 Bot 立即显示为工作中")

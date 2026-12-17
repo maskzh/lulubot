@@ -593,7 +593,7 @@ func TestM3All55Methods(t *testing.T) {
 		protocol.MethodReload,
 		protocol.MethodMarkRead,
 		protocol.MethodMarkUnread,
-		protocol.MethodArrangeRail,
+		protocol.MethodSetConversationPinned,
 		protocol.MethodStopServer,
 		protocol.MethodShutdown,
 		protocol.MethodRefreshBotStates,

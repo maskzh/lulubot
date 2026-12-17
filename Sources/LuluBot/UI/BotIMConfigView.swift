@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
@@ -5,6 +6,7 @@ import SwiftUI
 /// Bot 详情弹框中的 IM 渠道行：默认轻量只读态，点击编辑图标后就地展开配置态
 struct BotIMSectionView: View {
     let bot: Bot
+    let connection: MacConnection
     @Bindable var state: AppState
 
     @State private var isEditing = false
@@ -27,7 +29,7 @@ struct BotIMSectionView: View {
 
     private var connectionState: IMConnectionState {
         guard let channel = savedChannel else { return .disconnected }
-        return state.imConnectionState(for: bot.id, channelId: channel.id)
+        return state.imConnectionState(for: bot.id, channelId: channel.id, on: connection)
     }
 
     var body: some View {
@@ -192,7 +194,7 @@ struct BotIMSectionView: View {
 
                 if savedChannel != nil {
                     Button(L("移除", "Remove"), role: .destructive) {
-                        state.removeIMChannel(id: IMChannelKind.feishu.rawValue, for: bot)
+                        state.removeIMChannel(id: IMChannelKind.feishu.rawValue, for: bot, on: connection)
                         testFeedback = nil
                         isEditing = false
                     }
@@ -259,7 +261,7 @@ struct BotIMSectionView: View {
         testFeedback = nil
         Task {
             do {
-                let result = try await state.testIMConnection(config)
+                let result = try await state.testIMConnection(config, on: connection)
                 testFeedback = TestFeedback(isSuccess: true, message: result.detail)
             } catch {
                 testFeedback = TestFeedback(isSuccess: false, message: error.localizedDescription)
@@ -269,7 +271,7 @@ struct BotIMSectionView: View {
     }
 
     private func saveConfig() {
-        state.updateIMChannel(draftChannelConfig, for: bot)
+        state.updateIMChannel(draftChannelConfig, for: bot, on: connection)
         testFeedback = nil
         isEditing = false
     }
