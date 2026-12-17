@@ -230,7 +230,7 @@ JSON-RPC 2.0 风格：
 
 ### 8.4 配置与状态分层及 Protocol v10（已完成）
 
-- **目录分层**：`~/.lulubot/config/` 放低频配置（`server.json`、`agents.json`、`mcps.json`，非 macOS 或 `--secrets-store=file` 时还有权限 `0600` 的 `secrets.json`）；`state/` 只保留业务实体与持久状态（`bots.json`、`groups.json`、`schedules.json`、`tasks.json`、`surfaces.json`、`read-cursors.json`、`agent-sessions.json`）；`run/` 放 socket、进程锁、MCP 令牌与瞬态活动 `run/activity/<botId>.json`（`DeleteBot` 与 `PruneOrphanedState` 会清理孤儿活动文件）；`shared/` 只保留 `shared/skills/`。`state/features.json` 已彻底移除。
+- **目录分层**：`~/.lulubot/config/` 放低频配置（`server.json`、`agents.json`、`mcps.json`，非 macOS 或 `--secrets-store=file` 时还有权限 `0600` 的 `secrets.json`）；`state/` 只保留业务实体与持久状态（`bots.json`、`groups.json`、`schedules.json`、`tasks.json`、`surfaces.json`、`read-cursors.json`、`agent-sessions.json`）；`run/` 仅放 socket、进程锁与 MCP 令牌（Bot 实时活动仅存引擎内存，不再建 `activity/` 目录也不落盘）；`shared/` 只保留 `shared/skills/`。`state/features.json` 已彻底移除。
 - **Protocol v10**：服务端线协议中的 `FeatureSettings` 精简为 `ServerSettings`（仅 `enableRemoteAccess`、`barkPushEnabled`），RPC 方法 `updateServerSettings`、事件 `serverSettings`、快照字段 `serverSettings`；不向后兼容 v9。
 - **客户端本地偏好**：语言、字号、主窗口快捷键、通知跳转目标、划词/截图/附件开关与 Mac 能力提供者开关迁入 `ClientPreferences`，由 `ClientPreferencesStore` 以单 key JSON 写入各端 `UserDefaults`（key `LuluBotClientPreferences`），经 `mentionCatalog(preferences:)` 参与 @ 能力目录；界面语言在客户端本地生效，不再从 server 同步。`BarkPushSettingsSection` 的开关走 `ServerSettings`，推送地址与加密密钥走 `secretStatus` / `setSecret` 且不回显明文。
 - **密钥收口**：白名单新增 `BARK_PUSH_URL`、`BARK_ENCRYPTION_KEY`，与 `DEEPSEEK_API_KEY` 一致采用环境变量优先、其次钥匙串 / `0600` 文件存储；Bark 推送与 `testBarkPush` 未传 override 时从已保存密钥回退。

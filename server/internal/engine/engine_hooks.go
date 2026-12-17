@@ -2,26 +2,20 @@ package engine
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
-	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 钩子活动与过程步骤常量。
 const (
-	// activityDirName run/ 下存放 Bot 实时过程活动文件的子目录名。
-	activityDirName = "activity"
 	// activityStaleThreshold 超过此时长未更新的活动不再累计步数（视为新回合）。
 	activityStaleThreshold = 300 * time.Second
 	// activityDetailMaxRunes 活动细节文本的最大字符数上限。
 	activityDetailMaxRunes = 500
-	// activityFilePerm 活动 JSON 文件默认写入权限。
-	activityFilePerm os.FileMode = 0o644
 )
 
 // handleHook 解析 Agent 生命周期钩子载荷，记录会话 ID、更新模型名、推进活动并追加任务过程步骤。
@@ -69,7 +63,6 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 		}
 		nextAct, shouldClear := processHookActivity(raw, botID, prev, now)
 		if shouldClear {
-			e.clearActivityFile(botID)
 			if _, ok := e.botActivities[botID]; ok {
 				delete(e.botActivities, botID)
 				e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
@@ -77,7 +70,6 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 			return
 		}
 		if nextAct != nil {
-			e.writeActivityFile(*nextAct)
 			if existing, ok := e.botActivities[botID]; !ok || !reflect.DeepEqual(existing, *nextAct) {
 				e.botActivities[botID] = *nextAct
 				e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
@@ -151,35 +143,6 @@ func (e *Engine) recordProcessStepLocked(botID string) {
 			break
 		}
 	}
-}
-
-// --- 活动文件读写 ---
-
-func (e *Engine) activityFilePath(botID string) string {
-	var b strings.Builder
-	for _, r := range botID {
-		if r < 128 && ((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
-			b.WriteRune(r)
-		}
-	}
-	name := b.String()
-	if name == "" {
-		name = "unknown"
-	}
-	return filepath.Join(e.store.RunDir(), activityDirName, name+".json")
-}
-
-func (e *Engine) writeActivityFile(act protocol.BotActivity) {
-	path := e.activityFilePath(act.BotID)
-	data, err := protocol.MarshalDisk(act, false)
-	if err != nil {
-		return
-	}
-	_ = util.WriteFileAtomic(path, data, activityFilePerm)
-}
-
-func (e *Engine) clearActivityFile(botID string) {
-	_ = os.Remove(e.activityFilePath(botID))
 }
 
 // --- 钩子载荷解析 ---

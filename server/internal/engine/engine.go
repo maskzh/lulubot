@@ -628,7 +628,7 @@ func (e *Engine) bootstrapLocked() error {
 
 	e.reloadLocked(false)
 	e.normalizeStaleBlockingSurfacesLocked()
-	e.botActivities = e.store.LoadActivities()
+	e.botActivities = make(map[string]protocol.BotActivity)
 	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())
 	for _, sf := range e.surfaces {
 		if sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive {

@@ -54,7 +54,7 @@ type BotRuntimeStatus struct {
 	ActiveScheduleID  *string           `json:"activeScheduleId,omitempty"`
 }
 
-// BotActivity Bot 实时过程活动快照（run/activity/<botId>.json）。
+// BotActivity Bot 实时过程活动快照（仅存于引擎内存，不落盘）。
 type BotActivity struct {
 	BotID          string    `json:"botId"`
 	Kind           string    `json:"kind"`

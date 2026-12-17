@@ -421,10 +421,13 @@ func TestFileStoreDirectoryLayeringAndActivityCleanup(t *testing.T) {
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
-	for _, dir := range []string{"config", "state", filepath.Join("run", ActivityDirName)} {
+	for _, dir := range []string{"config", "state", "run"} {
 		if !fileExists(filepath.Join(root, dir)) {
 			t.Fatalf("Bootstrap 应创建目录 %s", dir)
 		}
+	}
+	if fileExists(filepath.Join(root, "activity")) || fileExists(filepath.Join(root, "run", "activity")) {
+		t.Fatalf("不应创建 activity 目录，实时活动仅存内存")
 	}
 
 	// 配置文件与密钥文件均落在 config/ 下
@@ -439,60 +442,5 @@ func TestFileStoreDirectoryLayeringAndActivityCleanup(t *testing.T) {
 	}
 	if !fileExists(filepath.Join(root, "config", "mcps.json")) {
 		t.Fatalf("mcps.json 应位于 config/")
-	}
-
-	bot := protocol.Bot{
-		ID:               "bot-active",
-		Name:             "Active",
-		AgentID:          "codex",
-		WorkspacePath:    filepath.Join(root, "bots", "bot-active"),
-		HerdrSessionName: "bot-active",
-		MemoryNamespace:  "bot-active",
-		CreatedAt:        protocol.NowTimestamp(),
-		IsLead:           true,
-	}
-	if err := st.UpsertBot(bot); err != nil {
-		t.Fatalf("UpsertBot 失败: %v", err)
-	}
-	writeAct := func(botID string) string {
-		path := filepath.Join(root, "run", ActivityDirName, sanitizeActivityName(botID)+".json")
-		data, err := json.Marshal(protocol.BotActivity{BotID: botID, Kind: "thinking", UpdatedAt: protocol.NowTimestamp()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	activePath := writeAct(bot.ID)
-	orphanPath := writeAct("bot-deleted")
-	if acts := st.LoadActivities(); len(acts) != 2 {
-		t.Fatalf("LoadActivities 应读取 run/activity 下两个文件，实际 %+v", acts)
-	}
-	// 删除 Bot 时应清理其活动文件
-	writeAct("bot-remove-me")
-	if err := st.UpsertBot(protocol.Bot{
-		ID: "bot-remove-me", Name: "Remove", AgentID: "codex",
-		WorkspacePath:    filepath.Join(root, "bots", "bot-remove-me"),
-		HerdrSessionName: "bot-remove-me", MemoryNamespace: "bot-remove-me", CreatedAt: protocol.NowTimestamp(),
-	}); err != nil {
-		t.Fatalf("UpsertBot 失败: %v", err)
-	}
-	if err := st.DeleteBot("bot-remove-me"); err != nil {
-		t.Fatalf("DeleteBot 失败: %v", err)
-	}
-	if fileExists(filepath.Join(root, "run", ActivityDirName, "bot-remove-me.json")) {
-		t.Fatalf("DeleteBot 应删除对应活动文件")
-	}
-
-	if err := st.PruneOrphanedState(); err != nil {
-		t.Fatalf("PruneOrphanedState 失败: %v", err)
-	}
-	if !fileExists(activePath) {
-		t.Fatalf("现存 Bot 的活动文件不应被清理")
-	}
-	if fileExists(orphanPath) {
-		t.Fatalf("孤儿活动文件应被清理")
 	}
 }

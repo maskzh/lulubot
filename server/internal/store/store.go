@@ -28,8 +28,6 @@ const (
 	BotsSharedDirName = "shared"
 	// ConfigDirName 低频配置子目录名（server.json / agents.json / mcps.json / secrets.json）。
 	ConfigDirName = "config"
-	// ActivityDirName 瞬态 Bot 实时过程活动子目录名（位于 run/ 下）。
-	ActivityDirName = "activity"
 	// MaxPersistedTasksPerConversation 每个会话在 tasks.json 中保留的最近终态任务条数上限。
 	MaxPersistedTasksPerConversation = 200
 	// MaxPersistedSurfaces surfaces.json 保留的已结束卡片上限（活跃卡片始终保留）。
@@ -101,7 +99,6 @@ type Store interface {
 	RecordAgentSession(terminal, conversationID string) error
 	RemoveAgentSessions(shouldRemove func(string) bool) error
 
-	LoadActivities() map[string]protocol.BotActivity
 	ArtifactStore() *ArtifactStore
 }
 
@@ -125,7 +122,6 @@ type FileStore struct {
 	botsSharedDir      string
 	groupsDir          string
 	avatarsDir         string
-	activityDir        string
 	lockFile           string
 	botsFile           string
 	agentsFile         string
@@ -178,7 +174,6 @@ func NewFileStore(rootDir string) *FileStore {
 		botsSharedDir:      filepath.Join(botsDir, BotsSharedDirName),
 		groupsDir:          filepath.Join(rootDir, "groups"),
 		avatarsDir:         filepath.Join(rootDir, "avatars"),
-		activityDir:        filepath.Join(runDir, ActivityDirName),
 		lockFile:           filepath.Join(runDir, "store.lock"),
 		botsFile:           filepath.Join(stateDir, "bots.json"),
 		agentsFile:         filepath.Join(configDir, "agents.json"),
@@ -208,7 +203,7 @@ func (s *FileStore) ArtifactStore() *ArtifactStore {
 // Bootstrap 初始化基础目录结构并清理已停用的旧内置技能目录。
 func (s *FileStore) Bootstrap() error {
 	dirs := []string{
-		s.rootDir, s.configDir, s.stateDir, s.runDir, s.activityDir, s.logsDir,
+		s.rootDir, s.configDir, s.stateDir, s.runDir, s.logsDir,
 		s.sharedDir, s.sharedSkillsDir, s.botsDir, s.botsSharedDir,
 		s.groupsDir, s.avatarsDir,
 	}
@@ -408,7 +403,6 @@ func (s *FileStore) DeleteBot(id string) error {
 				}
 			}
 		}
-		_ = os.Remove(filepath.Join(s.activityDir, sanitizeActivityName(id)+".json"))
 		if target != nil {
 			sessions := s.LoadAgentSessions()
 			kept := make(map[string]string, len(sessions))
@@ -790,29 +784,6 @@ func (s *FileStore) DeleteSchedule(id string) (bool, error) {
 	return deleted, err
 }
 
-// LoadActivities 读取 run/activity/*.json 中的 Bot 实时过程活动。
-func (s *FileStore) LoadActivities() map[string]protocol.BotActivity {
-	entries, err := os.ReadDir(s.activityDir)
-	if err != nil {
-		return map[string]protocol.BotActivity{}
-	}
-	out := make(map[string]protocol.BotActivity)
-	for _, entry := range entries {
-		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(s.activityDir, entry.Name()))
-		if err != nil {
-			continue
-		}
-		var act protocol.BotActivity
-		if err := json.Unmarshal(data, &act); err == nil && act.BotID != "" {
-			out[act.BotID] = act
-		}
-	}
-	return out
-}
-
 // PruneOrphanedState 启动时清理对不上现有 Bot 或群聊的孤儿记录与孤儿 history.jsonl。
 // 若 bots.json 或 groups.json 读取/解码失败，立即中止清理以免误删有效任务与历史记录。
 func (s *FileStore) PruneOrphanedState() error {
@@ -876,28 +847,6 @@ func (s *FileStore) PruneOrphanedState() error {
 			if len(keptCursors) != len(cursors) {
 				if err := s.writeReadCursorsUnlocked(keptCursors); err != nil {
 					return err
-				}
-			}
-		}
-
-		if entries, err := os.ReadDir(s.activityDir); err == nil {
-			botIDs := make(map[string]struct{}, len(bots))
-			for _, b := range bots {
-				botIDs[b.ID] = struct{}{}
-			}
-			for _, entry := range entries {
-				if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || filepath.Ext(entry.Name()) != ".json" {
-					continue
-				}
-				path := filepath.Join(s.activityDir, entry.Name())
-				data, readErr := os.ReadFile(path)
-				var act protocol.BotActivity
-				if readErr != nil || json.Unmarshal(data, &act) != nil {
-					_ = os.Remove(path)
-					continue
-				}
-				if _, ok := botIDs[act.BotID]; !ok {
-					_ = os.Remove(path)
 				}
 			}
 		}
@@ -972,20 +921,6 @@ func (s *FileStore) pruneOrphanedHistoryFiles(bots []protocol.Bot, groups []prot
 			}
 		}
 	}
-}
-
-// sanitizeActivityName 生成与引擎活动文件写法一致的安全文件名（仅保留字母、数字、连字符与下划线）。
-func sanitizeActivityName(botID string) string {
-	var b strings.Builder
-	for _, r := range botID {
-		if r < 128 && ((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
-			b.WriteRune(r)
-		}
-	}
-	if b.Len() == 0 {
-		return "unknown"
-	}
-	return b.String()
 }
 
 func fileExists(path string) bool {

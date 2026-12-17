@@ -250,7 +250,6 @@ func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
 		delete(e.botActivities, botID)
 		e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
 	}
-	e.clearActivityFile(botID)
 	if st, ok := e.botStatuses[botID]; ok && st.State == protocol.BotStateWorking {
 		st.State = protocol.BotStateIdle
 		e.botStatuses[botID] = st

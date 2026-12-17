@@ -329,7 +329,6 @@ func (e *Engine) deleteBot(bot protocol.Bot) {
 			delete(e.botActivities, target.ID)
 			e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
 		}
-		e.clearActivityFile(target.ID)
 		if _, ok := e.subagentsByBot[target.ID]; ok {
 			delete(e.subagentsByBot, target.ID)
 			e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByBot: copySubagentsMap(e.subagentsByBot)})

@@ -363,7 +363,6 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 			delete(e.botActivities, existing.ID)
 			e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
 		}
-		e.clearActivityFile(existing.ID)
 		if _, ok := e.subagentsByBot[existing.ID]; ok {
 			delete(e.subagentsByBot, existing.ID)
 			e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByBot: copySubagentsMap(e.subagentsByBot)})

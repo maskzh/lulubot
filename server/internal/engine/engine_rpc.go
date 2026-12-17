@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"reflect"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/transport"
@@ -96,10 +95,19 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		e.doSync(func() {
 			e.reloadLocked(true)
 			e.completeRepliedTasksLocked()
-			nextActivities := e.store.LoadActivities()
-			if !reflect.DeepEqual(e.botActivities, nextActivities) {
-				e.botActivities = nextActivities
-				e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: e.botActivities})
+			liveBots := make(map[string]struct{}, len(e.bots))
+			for _, b := range e.bots {
+				liveBots[b.ID] = struct{}{}
+			}
+			pruned := false
+			for botID := range e.botActivities {
+				if _, ok := liveBots[botID]; !ok {
+					delete(e.botActivities, botID)
+					pruned = true
+				}
+			}
+			if pruned {
+				e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
 			}
 			if storedCursors, exists := e.store.LoadReadCursors(); exists && !equalTimeMaps(e.readCursors, storedCursors) {
 				e.readCursors = storedCursors
