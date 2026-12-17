@@ -187,12 +187,18 @@ struct EngineMirrorTests {
         let customSkills = mirror.mentionCatalog(for: .bot(alice), botSkills: ["custom-1"])
         #expect(customSkills.filter { $0.category == .skill }.map(\.referenceName) == ["custom-1"])
 
-        // 功能开关变更后缓存失效
-        var settings = FeatureSettings()
-        settings.enableCalendar = false
-        mirror.apply(.featureSettings(settings))
-        let afterSettings = mirror.mentionCatalog(for: .bot(alice))
-        #expect(!afterSettings.contains { $0.referenceName == "calendar" })
+        // 本地偏好变更后缓存失效
+        var preferences = ClientPreferences()
+        preferences.enableCalendar = false
+        let afterPreferences = mirror.mentionCatalog(for: .bot(alice), preferences: preferences)
+        #expect(!afterPreferences.contains { $0.referenceName == "calendar" })
+
+        // 服务端设置替换事件更新镜像
+        var serverSettings = ServerSettings()
+        serverSettings.enableRemoteAccess = true
+        #expect(mirror.apply(.serverSettings(serverSettings)))
+        #expect(mirror.serverSettings == serverSettings)
+        #expect(!mirror.apply(.serverSettings(serverSettings)))
     }
 
     @Test("空话题且离线时禁止开启新话题；有对话或会话在线时允许")

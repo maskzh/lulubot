@@ -54,7 +54,7 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let _ = state.featureSettings.language
+        let _ = state.clientPreferences.language
         Group {
             switch navState.selection {
             case .general:
@@ -131,11 +131,11 @@ struct SettingsView: View {
         Form {
             Section(L("通用", "General")) {
                 Picker(L("语言", "Language"), selection: Binding(
-                    get: { state.featureSettings.language },
+                    get: { state.clientPreferences.language },
                     set: { nextLang in
-                        var updated = state.featureSettings
+                        var updated = state.clientPreferences
                         updated.language = nextLang
-                        state.updateFeatureSettings(updated)
+                        state.updateClientPreferences(updated)
                     }
                 )) {
                     ForEach(AppLanguage.allCases) { lang in
@@ -143,7 +143,7 @@ struct SettingsView: View {
                     }
                 }
                 Picker(L("对话字号", "Chat Font Size"), selection: Binding(
-                    get: { state.featureSettings.chatFontSize },
+                    get: { state.clientPreferences.chatFontSize },
                     set: { nextSize in
                         state.setChatFontSize(nextSize)
                     }
@@ -153,11 +153,11 @@ struct SettingsView: View {
                     }
                 }
                 Picker(L("通知跳转到", "Open Notifications In"), selection: Binding(
-                    get: { state.featureSettings.notificationOpensIn },
+                    get: { state.clientPreferences.notificationOpensIn },
                     set: { target in
-                        var updated = state.featureSettings
+                        var updated = state.clientPreferences
                         updated.notificationOpensIn = target
-                        state.updateFeatureSettings(updated)
+                        state.updateClientPreferences(updated)
                     }
                 )) {
                     ForEach(NotificationOpenTarget.allCases) { Text($0.displayName).tag($0) }
@@ -237,14 +237,14 @@ struct SettingsView: View {
     private func onDemandCapabilityToggle(
         _ title: String,
         subtitle: String,
-        keyPath: WritableKeyPath<FeatureSettings, Bool>
+        keyPath: WritableKeyPath<ClientPreferences, Bool>
     ) -> some View {
         Toggle(isOn: Binding(
-            get: { state.featureSettings[keyPath: keyPath] },
+            get: { state.clientPreferences[keyPath: keyPath] },
             set: { newValue in
-                var updated = state.featureSettings
+                var updated = state.clientPreferences
                 updated[keyPath: keyPath] = newValue
-                state.updateFeatureSettings(updated)
+                state.updateClientPreferences(updated)
             }
         )) {
             Text(title)
@@ -255,15 +255,15 @@ struct SettingsView: View {
     private func featureToggle(
         _ title: String,
         _ subtitle: String,
-        _ keyPath: WritableKeyPath<FeatureSettings, Bool>,
+        _ keyPath: WritableKeyPath<ClientPreferences, Bool>,
         _ status: FeatureStatus
     ) -> some View {
         Toggle(isOn: Binding(
-            get: { status.isAvailable && state.featureSettings[keyPath: keyPath] },
+            get: { status.isAvailable && state.clientPreferences[keyPath: keyPath] },
             set: { newValue in
-                var updated = state.featureSettings
+                var updated = state.clientPreferences
                 updated[keyPath: keyPath] = newValue
-                state.updateFeatureSettings(updated)
+                state.updateClientPreferences(updated)
             }
         )) {
             Text(title)

@@ -176,8 +176,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             _ = state.mirror.groups
             _ = state.mirror.surfaces
             _ = state.mirror.subagentsByBot
-            _ = state.featureSettings.chatFontSize
-            _ = state.featureSettings.language
+            _ = state.clientPreferences.chatFontSize
+            _ = state.clientPreferences.language
             _ = state.focusedConversationId
             _ = state.unreadCount(for: conversationId)
             _ = scrollDriver.scrollAwayState.isAway
@@ -220,7 +220,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let hiddenCount = model.hiddenCount
         let mentionNames = state.bots.map(\.name)
         let language = L10n.resolved
-        let chatFontSize = state.featureSettings.chatFontSize
+        let chatFontSize = state.clientPreferences.chatFontSize
 
         var nextItems: [ListItem] = []
         nextItems.reserveCapacity(rows.count + 3)
@@ -513,7 +513,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             .padding(.bottom, bottomInset(for: item))
             .environment(\.openURL, openURLAction)
             .environment(\.fileLocationActions, ChatTranscriptView.fileLocationActions)
-            .environment(\.chatFontSize, state.featureSettings.chatFontSize)
+            .environment(\.chatFontSize, state.clientPreferences.chatFontSize)
         guard reportsHeight else { return AnyView(environment) }
         return AnyView(environment.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
             self?.reportRenderedHeight(height, for: item)

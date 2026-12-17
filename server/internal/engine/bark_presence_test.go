@@ -11,6 +11,7 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/notify"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/secrets"
 	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
@@ -35,6 +36,7 @@ func TestBarkPresenceSuppressionAndDisconnect(t *testing.T) {
 		DisableEventFollower: true,
 		DisableScheduleLoop:  true,
 		BarkSender:           notify.NewBarkSender(srv.Client()),
+		Secrets:              secrets.New(secrets.NewMemoryStore(map[string]string{secrets.BarkPushURL: srv.URL + "/devKey123"}), nil),
 	})
 	if err := eng.Start(); err != nil {
 		t.Fatalf("启动引擎失败: %v", err)
@@ -42,11 +44,10 @@ func TestBarkPresenceSuppressionAndDisconnect(t *testing.T) {
 	defer eng.Stop()
 
 	// 开启 Bark 推送
-	settings := protocol.DefaultFeatureSettings()
+	settings := protocol.DefaultServerSettings()
 	settings.BarkPushEnabled = true
-	settings.BarkPushURL = srv.URL + "/devKey123"
 	eng.doSync(func() {
-		eng.updateFeatureSettingsLocked(settings)
+		eng.updateServerSettingsLocked(settings)
 	})
 
 	bot, err := eng.createLead(protocol.BuiltinAgents()[0])
@@ -150,17 +151,17 @@ func TestProactivePostNotifiesOnceAndTestBarkPushRPC(t *testing.T) {
 		DisableEventFollower: true,
 		DisableScheduleLoop:  true,
 		BarkSender:           notify.NewBarkSender(srv.Client()),
+		Secrets:              secrets.New(secrets.NewMemoryStore(map[string]string{secrets.BarkPushURL: srv.URL + "/savedKey"}), nil),
 	})
 	if err := eng.Start(); err != nil {
 		t.Fatalf("启动引擎失败: %v", err)
 	}
 	defer eng.Stop()
 
-	settings := protocol.DefaultFeatureSettings()
+	settings := protocol.DefaultServerSettings()
 	settings.BarkPushEnabled = true
-	settings.BarkPushURL = srv.URL + "/savedKey"
 	eng.doSync(func() {
-		eng.updateFeatureSettingsLocked(settings)
+		eng.updateServerSettingsLocked(settings)
 	})
 
 	bot, err := eng.createLead(protocol.BuiltinAgents()[0])

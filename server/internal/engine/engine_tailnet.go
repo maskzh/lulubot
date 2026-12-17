@@ -27,7 +27,7 @@ func (e *Engine) effectiveTailnetHostname() string {
 func (e *Engine) applyTailnetSetting() {
 	var enableRemote bool
 	if !e.doSync(func() {
-		enableRemote = e.featureSettings.EnableRemoteAccess
+		enableRemote = e.serverSettings.EnableRemoteAccess
 	}) {
 		return
 	}

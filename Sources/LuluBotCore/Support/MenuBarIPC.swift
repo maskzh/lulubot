@@ -106,11 +106,23 @@ public enum MenuBarIPC {
         public let hasActiveTasks: Bool
         public let totalUnread: Int
         public let conversations: [ConversationItem]
+        /// 界面语言（Helper 据此本地化菜单文案）
+        public let language: AppLanguage
+        /// 主窗口全局快捷键（Helper 菜单显示用，含默认快捷键）
+        public let quickEntryHotKey: HotKeyCombo?
 
-        public init(hasActiveTasks: Bool, totalUnread: Int, conversations: [ConversationItem]) {
+        public init(
+            hasActiveTasks: Bool,
+            totalUnread: Int,
+            conversations: [ConversationItem],
+            language: AppLanguage,
+            quickEntryHotKey: HotKeyCombo?
+        ) {
             self.hasActiveTasks = hasActiveTasks
             self.totalUnread = totalUnread
             self.conversations = conversations
+            self.language = language
+            self.quickEntryHotKey = quickEntryHotKey
         }
     }
 

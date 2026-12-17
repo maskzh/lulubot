@@ -213,13 +213,13 @@ public enum MentionParser {
 
     /// 构造 `@` 候选：能力（Apple 工具 + 记忆 + 扩展 MCP）→ 技能（自动过滤内部协议技能）→ Bot
     public static func buildCatalog(
-        settings: FeatureSettings = FeatureSettings(),
+        preferences: ClientPreferences = ClientPreferences(),
         skills: [String],
         extraTools: [String] = [],
         bots: [(name: String, summary: String?)] = []
     ) -> [MentionItem] {
         buildCatalog(
-            settings: settings,
+            preferences: preferences,
             skills: skills,
             extraTools: extraTools,
             botCandidates: bots.map { BotCandidate(name: $0.name, summary: $0.summary) }
@@ -230,7 +230,7 @@ public enum MentionParser {
     /// 能力项用不了就不列：设置里关掉，或当前 Bot 关了对应工具组（Apple 服务、记忆）
     /// - Parameter disabledToolGroups: 当前 Bot 关掉的工具组（群聊传空）
     public static func buildCatalog(
-        settings: FeatureSettings = FeatureSettings(),
+        preferences: ClientPreferences = ClientPreferences(),
         skills: [String],
         extraTools: [String] = [],
         botCandidates: [BotCandidate],
@@ -255,7 +255,7 @@ public enum MentionParser {
             )
         }
 
-        if appleEnabled, settings.enableReminders {
+        if appleEnabled, preferences.enableReminders {
             items.append(
                 MentionItem(
                     id: "cap-reminders",
@@ -269,7 +269,7 @@ public enum MentionParser {
                 )
             )
         }
-        if appleEnabled, settings.enableCalendar {
+        if appleEnabled, preferences.enableCalendar {
             items.append(
                 MentionItem(
                     id: "cap-calendar",
@@ -283,7 +283,7 @@ public enum MentionParser {
                 )
             )
         }
-        if appleEnabled, settings.enableNotes {
+        if appleEnabled, preferences.enableNotes {
             items.append(
                 MentionItem(
                     id: "cap-notes",
@@ -297,7 +297,7 @@ public enum MentionParser {
                 )
             )
         }
-        if appleEnabled, settings.enableShortcuts {
+        if appleEnabled, preferences.enableShortcuts {
             items.append(
                 MentionItem(
                     id: "cap-shortcuts",

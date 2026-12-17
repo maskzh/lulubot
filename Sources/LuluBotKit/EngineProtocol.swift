@@ -41,7 +41,7 @@ public struct MCPSession: Codable, Sendable {
     }
 }
 
-/// Protocol v9 标准错误对象（线格式 `{"code": "...", "message": "..."}`）
+/// Protocol v10 标准错误对象（线格式 `{"code": "...", "message": "..."}`）
 public struct RPCError: Codable, Equatable, Sendable {
     /// 默认通用失败错误码
     public static let failedCode = "failed"
@@ -87,7 +87,7 @@ public enum EngineRequest: Sendable {
     /// 彻底退出：停掉 IM、定时任务与 herdr-core 后退出
     case shutdown
 
-    case updateFeatureSettings(FeatureSettings)
+    case updateServerSettings(ServerSettings)
     case updateBot(Bot)
     case deleteBot(Bot)
     case resetBotContext(Bot)
@@ -186,7 +186,7 @@ public enum EngineReply: Sendable {
     case failure(String)
 }
 
-/// 客户端 → server 的一帧（Protocol v9：`{"id": ..., "method": "...", "params": {...}}`）
+/// 客户端 → server 的一帧（Protocol v10：`{"id": ..., "method": "...", "params": {...}}`）
 public struct ClientFrame: Sendable {
     public let id: Int
     public let request: EngineRequest
@@ -211,8 +211,8 @@ public enum InboundServerFrame: Sendable {
 }
 
 public enum EngineProtocol {
-    /// 协议版本：Protocol v9 为跨语言显式 JSON-RPC 风格线协议
-    public static let version = 9
+    /// 协议版本：Protocol v10 为跨语言显式 JSON-RPC 风格线协议
+    public static let version = 10
 
     /// 每个会话推给客户端的最近消息条数（更早的客户端从不显示，不推）
     public static let historyLimitPerConversation = 50
@@ -223,7 +223,7 @@ public enum EngineProtocol {
     /// 远程 WebSocket 的默认端口
     public static let defaultPort = 7788
 
-    /// 构造遵循 Protocol v9 规范（RFC3339 时间 + Base64 二进制 + 键名排序）的 JSON 编码器
+    /// 构造遵循 Protocol v10 规范（RFC3339 时间 + Base64 二进制 + 键名排序）的 JSON 编码器
     public static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -235,7 +235,7 @@ public enum EngineProtocol {
         return encoder
     }
 
-    /// 构造遵循 Protocol v9 规范（兼容有无亚秒的 RFC3339 时间 + Base64 二进制）的 JSON 解码器
+    /// 构造遵循 Protocol v10 规范（兼容有无亚秒的 RFC3339 时间 + Base64 二进制）的 JSON 解码器
     public static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
@@ -250,12 +250,12 @@ public enum EngineProtocol {
         return decoder
     }
 
-    /// 按 Protocol v9 编码任意消息
+    /// 按 Protocol v10 编码任意消息
     public static func encode<T: Encodable>(_ value: T) throws -> Data {
         try makeEncoder().encode(value)
     }
 
-    /// 按 Protocol v9 解码任意消息
+    /// 按 Protocol v10 解码任意消息
     public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         try makeDecoder().decode(type, from: data)
     }

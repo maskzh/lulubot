@@ -127,7 +127,7 @@ func (n *realTSNetNode) Close() error {
 	return n.srv.Close()
 }
 
-// StatusFromIPNStatus 将 Tailscale ipnstate.Status 转换为 Protocol v9 TailnetStatus。
+// StatusFromIPNStatus 将 Tailscale ipnstate.Status 转换为 Protocol v10 TailnetStatus。
 func StatusFromIPNStatus(status *ipnstate.Status) (protocol.TailnetStatus, bool) {
 	if status == nil || status.Self == nil || strings.TrimSpace(status.Self.DNSName) == "" {
 		return protocol.TailnetStatus{}, false

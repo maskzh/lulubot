@@ -54,7 +54,7 @@ type BotRuntimeStatus struct {
 	ActiveScheduleID  *string           `json:"activeScheduleId,omitempty"`
 }
 
-// BotActivity Bot 实时过程活动快照（activity/<botId>.json）。
+// BotActivity Bot 实时过程活动快照（run/activity/<botId>.json）。
 type BotActivity struct {
 	BotID          string    `json:"botId"`
 	Kind           string    `json:"kind"`
@@ -378,7 +378,7 @@ type EngineSnapshot struct {
 	SubagentsByBot             map[string][]SubagentTerminalInfo `json:"subagentsByBot"`
 	ScheduleSessionStatuses    map[string]BotRuntimeStatus       `json:"scheduleSessionStatuses"`
 	IMStatuses                 []IMChannelStatusEntry            `json:"imStatuses"`
-	FeatureSettings            FeatureSettings                   `json:"featureSettings"`
+	ServerSettings             ServerSettings                    `json:"serverSettings"`
 	SharedSkills               []string                          `json:"sharedSkills"`
 	InstalledAgentIDs          []string                          `json:"installedAgentIds"`
 	ReadCursors                map[string]Timestamp              `json:"readCursors"`
@@ -464,7 +464,7 @@ func (s EngineSnapshot) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON 解码 EngineSnapshot 并补全空集合。
 func (s *EngineSnapshot) UnmarshalJSON(data []byte) error {
 	type alias EngineSnapshot
-	a := alias{FeatureSettings: DefaultFeatureSettings()}
+	a := alias{ServerSettings: DefaultServerSettings()}
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}

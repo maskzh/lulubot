@@ -78,7 +78,7 @@ struct EngineSessionTests {
             bots: [bot], agents: [], groups: [], railOrder: [], tasks: [],
             surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
             botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
-            imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
+            imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
             installedAgentIds: [], readCursors: [:], isRexInstalled: nil
         )
         cache.save(.init(snapshot: legacySnapshot, cursor: cursor), for: endpoint)
@@ -96,7 +96,7 @@ struct EngineSessionTests {
             bots: [bot], agents: [], groups: [], railOrder: [], tasks: [],
             surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
             botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
-            imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
+            imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
             installedAgentIds: ["codex"], readCursors: [:], isRexInstalled: true, botModels: [bot.id: "gpt-5.4"],
             botUsages: [bot.id: BotUsage(contextUsedPercent: 32, fiveHourUsedPercent: 18)],
             homeDirectory: "/Users/server",
@@ -200,7 +200,7 @@ struct EngineSessionVoiceTests {
             bots: [], agents: [], groups: [], railOrder: [], tasks: [],
             surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
             botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
-            imStatuses: [:], featureSettings: FeatureSettings(), sharedSkills: [],
+            imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
             installedAgentIds: [], readCursors: [:], isRexInstalled: true,
             botModels: [:], botUsages: [:], homeDirectory: "/Users/test",
             speechRecognitionAvailable: false

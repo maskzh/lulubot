@@ -136,12 +136,22 @@ public final class RemoteFiles {
 
     public var isRemote: Bool { forceRemote || client != nil }
 
+    /// 远程文件缓存的公共根目录（各服务器地址再分子目录）
+    private static var cacheBaseDirectory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("LuluBot/remote", isDirectory: true)
+    }
+
+    /// 按服务器端点清理对应的远程文件缓存目录（移除服务器时调用）
+    public static func clearCache(for endpoint: EngineEndpoint) {
+        let dir = cacheBaseDirectory.appendingPathComponent(endpoint.cacheKey, isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+    }
+
     /// 缓存目录：按 server 地址分开，目录内镜像 server 路径（头像、附件文件名都带时间或任务 id，同路径不会换内容）
     var cacheRoot: URL {
         if let cacheRootOverride { return cacheRootOverride }
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("LuluBot/remote", isDirectory: true)
-        return client.map { base.appendingPathComponent($0.endpoint.cacheKey, isDirectory: true) } ?? base
+        return client.map { Self.cacheBaseDirectory.appendingPathComponent($0.endpoint.cacheKey, isDirectory: true) } ?? Self.cacheBaseDirectory
     }
 
     private var pendingUploadsRoot: URL {

@@ -149,7 +149,7 @@ extension EngineSnapshot: Codable {
         case subagentsByBot
         case scheduleSessionStatuses
         case imStatuses
-        case featureSettings
+        case serverSettings
         case sharedSkills
         case installedAgentIds
         case readCursors
@@ -178,7 +178,7 @@ extension EngineSnapshot: Codable {
             subagentsByBot: try c.decodeIfPresent([String: [SubagentTerminalInfo]].self, forKey: .subagentsByBot) ?? [:],
             scheduleSessionStatuses: try c.decodeIfPresent([String: BotRuntimeStatus].self, forKey: .scheduleSessionStatuses) ?? [:],
             imStatuses: IMChannelStatusEntry.dictionary(from: imEntries),
-            featureSettings: try c.decode(FeatureSettings.self, forKey: .featureSettings),
+            serverSettings: try c.decodeIfPresent(ServerSettings.self, forKey: .serverSettings) ?? ServerSettings(),
             sharedSkills: try c.decodeIfPresent([String].self, forKey: .sharedSkills) ?? [],
             installedAgentIds: try c.decodeIfPresent([String].self, forKey: .installedAgentIds),
             readCursors: try c.decodeIfPresent([String: Date].self, forKey: .readCursors),
@@ -206,7 +206,7 @@ extension EngineSnapshot: Codable {
         try c.encode(subagentsByBot, forKey: .subagentsByBot)
         try c.encode(scheduleSessionStatuses, forKey: .scheduleSessionStatuses)
         try c.encode(IMChannelStatusEntry.entries(from: imStatuses), forKey: .imStatuses)
-        try c.encode(featureSettings, forKey: .featureSettings)
+        try c.encode(serverSettings, forKey: .serverSettings)
         try c.encode(sharedSkills, forKey: .sharedSkills)
         try c.encodeIfPresent(installedAgentIds, forKey: .installedAgentIds)
         try c.encodeIfPresent(readCursors, forKey: .readCursors)
@@ -227,7 +227,7 @@ extension EngineEvent: Codable {
         case data
     }
 
-    /// 全部已知事件名（与 docs/protocol-v9.md 第 6 节一一对应）
+    /// 全部已知事件名（与 Protocol v10 规范一一对应）
     enum EventName: String {
         case bots
         case agents
@@ -245,7 +245,7 @@ extension EngineEvent: Codable {
         case subagents
         case scheduleSessionStatuses
         case imStatuses
-        case featureSettings
+        case serverSettings
         case sharedSkills
         case readCursors
         case rexInstalled
@@ -276,7 +276,7 @@ extension EngineEvent: Codable {
         case subagentsByBot
         case scheduleSessionStatuses
         case imStatuses
-        case featureSettings
+        case serverSettings
         case sharedSkills
         case readCursors
         case isRexInstalled
@@ -376,10 +376,10 @@ extension EngineEvent: Codable {
             try container.encode(EventName.imStatuses.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(IMChannelStatusEntry.entries(from: statuses), forKey: .imStatuses)
-        case .featureSettings(let settings):
-            try container.encode(EventName.featureSettings.rawValue, forKey: eventKey)
+        case .serverSettings(let settings):
+            try container.encode(EventName.serverSettings.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(settings, forKey: .featureSettings)
+            try d.encode(settings, forKey: .serverSettings)
         case .sharedSkills(let skills):
             try container.encode(EventName.sharedSkills.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -471,8 +471,8 @@ extension EngineEvent: Codable {
         case .imStatuses:
             let entries = try d.decode([IMChannelStatusEntry].self, forKey: .imStatuses)
             return .imStatuses(IMChannelStatusEntry.dictionary(from: entries))
-        case .featureSettings:
-            return .featureSettings(try d.decode(FeatureSettings.self, forKey: .featureSettings))
+        case .serverSettings:
+            return .serverSettings(try d.decode(ServerSettings.self, forKey: .serverSettings))
         case .sharedSkills:
             return .sharedSkills(try d.decode([String].self, forKey: .sharedSkills))
         case .readCursors:

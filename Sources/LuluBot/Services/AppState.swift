@@ -12,10 +12,21 @@ import Observation
 @MainActor
 @Observable
 final class AppState {
-    /// 上次选中的 Bot ID（崩溃/重启后回到原对话）
+    /// 上次选中的会话复合键（崩溃/重启后回到原对话）
     private static let selectedBotIdDefaultsKey = "LuluBotSelectedBotId"
-    /// 已置顶的独立 Bot 窗口集合（仅作用于独立窗口，通过 UserDefaults 跨重启持久化）
+    /// 已置顶的独立窗口集合（仅作用于独立窗口，通过 UserDefaults 跨重启持久化复合键）
     private static let pinnedBotIdsDefaultsKey = "LuluBotPinnedBotIds"
+
+    /// 本机默认 serverId 下的会话复合键（统一用于持久化）
+    private static func localCompositeKey(_ conversationId: String) -> String {
+        ConversationRef(serverId: ServerIdentifier.local, conversationId: conversationId).compositeKey
+    }
+
+    /// 从本机复合键解析会话 ID，非本机或格式不合法时返回 nil
+    private static func localConversationId(from key: String) -> String? {
+        guard let ref = ConversationRef(rawValue: key), ref.serverId == ServerIdentifier.local else { return nil }
+        return ref.conversationId
+    }
 
     /// 到 lulubot-server 的连接与引擎状态镜像（与 iOS 共用）
     let session: EngineSession
@@ -56,7 +67,7 @@ final class AppState {
     var subagentsByBot: [String: [SubagentTerminalInfo]] { mirror.subagentsByBot }
     var scheduleSessionStatuses: [String: BotRuntimeStatus] { mirror.scheduleSessionStatuses }
     var imStatuses: [IMChannelKey: IMConnectionState] { mirror.imStatuses }
-    var featureSettings: FeatureSettings { mirror.featureSettings }
+    var serverSettings: ServerSettings { mirror.serverSettings }
     var sharedSkills: [String] { mirror.sharedSkills }
 
     // MARK: 客户端状态
@@ -76,8 +87,12 @@ final class AppState {
     var unavailableHotKeys: Set<HotKeyCombo> = []
     /// 各会话的对话模型（与 iOS 共用 `ConversationModels`）
     @ObservationIgnored let conversationModels: ConversationModels
-    /// 渲染缓存对应的设置（语言、字号变化时让缓存失效）
-    @ObservationIgnored private var renderedSettings = FeatureSettings()
+    /// 客户端本地偏好（存本机 UserDefaults，不走服务端协议）
+    var clientPreferences: ClientPreferences
+    /// 客户端本地偏好存取
+    @ObservationIgnored let preferencesStore: ClientPreferencesStore
+    /// 渲染缓存对应的偏好（语言、字号变化时让缓存失效）
+    @ObservationIgnored private var renderedPreferences: ClientPreferences
     /// 缓存各 Bot 的可用技能列表（Bot 或共享技能变化与打开 @ 菜单时后台刷新，主线程零磁盘 I/O）
     var cachedSkillsByBot: [String: [String]] = [:]
     /// 全量技能扫描任务（新事件到来时取消旧扫描，避免并发覆盖）
@@ -111,7 +126,9 @@ final class AppState {
     var addMenuToggleByBot: [String: Int] = [:]
     var shortcutsToggleRevision: Int = 0
     var shortcutsToggleByBot: [String: Int] = [:]
-    var pinnedBotIds: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "LuluBotPinnedBotIds") ?? [])
+    var pinnedBotIds: Set<String> = Set(
+        (UserDefaults.standard.stringArray(forKey: "LuluBotPinnedBotIds") ?? []).compactMap { AppState.localConversationId(from: $0) }
+    )
 
     // MARK: - 快捷键与窗口状态
 
@@ -121,12 +138,12 @@ final class AppState {
     }
 
     var quickEntryHotKey: HotKeyCombo? {
-        if featureSettings.disableQuickEntryHotKey { return nil }
-        return featureSettings.quickEntryHotKey ?? HotKeyManager.quickEntry
+        if clientPreferences.disableQuickEntryHotKey { return nil }
+        return clientPreferences.quickEntryHotKey ?? HotKeyManager.quickEntry
     }
 
     func updateQuickEntryHotKey(_ combo: HotKeyCombo?) {
-        var updated = featureSettings
+        var updated = clientPreferences
         if let combo {
             updated.quickEntryHotKey = combo
             updated.disableQuickEntryHotKey = false
@@ -134,7 +151,7 @@ final class AppState {
             updated.quickEntryHotKey = nil
             updated.disableQuickEntryHotKey = true
         }
-        updateFeatureSettings(updated)
+        updateClientPreferences(updated)
     }
 
     func updateBotHotKey(_ combo: HotKeyCombo?, for bot: Bot) {
@@ -162,7 +179,7 @@ final class AppState {
         } else {
             pinnedBotIds.remove(botId)
         }
-        UserDefaults.standard.set(Array(pinnedBotIds).sorted(), forKey: Self.pinnedBotIdsDefaultsKey)
+        UserDefaults.standard.set(pinnedBotIds.sorted().map { Self.localCompositeKey($0) }, forKey: Self.pinnedBotIdsDefaultsKey)
     }
 
     // MARK: - 派生状态查询
@@ -175,7 +192,7 @@ final class AppState {
 
     var effectiveFeatures: EffectiveFeatures {
         EffectiveFeatures.evaluate(
-            settings: featureSettings,
+            preferences: clientPreferences,
             prerequisites: FeaturePrerequisites(
                 hasAccessibilityPermission: permissions.isGranted(.accessibility),
                 hasScreenRecordingPermission: permissions.isGranted(.screenRecording),
@@ -247,7 +264,9 @@ final class AppState {
         return MenuBarIPC.StatePayload(
             hasActiveTasks: MenuBarIPC.hasActiveWork(activeTaskCount: activeTaskCount, conversations: items),
             totalUnread: totalUnreadCount,
-            conversations: items
+            conversations: items,
+            language: clientPreferences.language,
+            quickEntryHotKey: quickEntryHotKey
         )
     }
 
@@ -268,9 +287,15 @@ final class AppState {
         client: EngineClient? = nil,
         captureService: ContextCaptureService = ContextCaptureService()
     ) {
+        let prefsStore = ClientPreferencesStore()
+        let prefs = prefsStore.load()
+        preferencesStore = prefsStore
+        clientPreferences = prefs
+        renderedPreferences = prefs
+        L10n.preferredLanguage = prefs.language
         // 只有正式连接本机 server 时用本地缓存（注入客户端的场景不读写缓存）
         session = EngineSession(client: client ?? Self.makeClient(), cache: client == nil ? .standard : nil)
-        conversationModels = ConversationModels(mirror: session.mirror, chatFontSize: session.mirror.featureSettings.chatFontSize, showsReplyActions: true)
+        conversationModels = ConversationModels(mirror: session.mirror, chatFontSize: prefs.chatFontSize, showsReplyActions: true)
         conversationModels.earlierHistoryLoader = { [session] conversationId, beforeTaskId, limit in
             guard case .taskHistory(let page) = try? await session.request(.taskHistory(
                 conversationId: conversationId, beforeTaskId: beforeTaskId, limit: limit
@@ -278,7 +303,9 @@ final class AppState {
             return page
         }
         self.captureService = captureService
-        selectedBotId = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey)
+        if let raw = UserDefaults.standard.string(forKey: Self.selectedBotIdDefaultsKey) {
+            selectedBotId = Self.localConversationId(from: raw)
+        }
         session.onEvent = { [weak self] event, changed in self?.handle(event, changed: changed) }
         // Mac 的 @ 目录带本机扫描到的 Bot 专属技能
         session.mentionCatalog = { [weak self] in self?.buildMentionCatalog(for: $0) ?? [] }
@@ -300,7 +327,7 @@ final class AppState {
                 self.openSubagentInRex(subagent)
                 return SystemActionResponse(id: request.id, ok: true, output: "")
             }
-            let response = await self.systemService.execute(request: request, settings: self.featureSettings)
+            let response = await self.systemService.execute(request: request, preferences: self.clientPreferences)
             self.permissions.refresh()
             return response
         }
@@ -340,11 +367,11 @@ final class AppState {
             return
         case .toast:
             return
-        case .featureSettings(let next) where !isRemote && !next.enableRemoteAccess:
+        case .serverSettings(let next) where !isRemote && !next.enableRemoteAccess:
             // 本机 server 的独立 Tailscale 节点一律开启（设置里不开放开关），只要登录就能被手机连
             var enabled = next
             enabled.enableRemoteAccess = true
-            updateFeatureSettings(enabled)
+            updateServerSettings(enabled)
             return
         default:
             break
@@ -363,8 +390,6 @@ final class AppState {
             if let selectedGroupId, !next.contains(where: { $0.id == selectedGroupId }) {
                 self.selectedGroupId = nil
             }
-        case .featureSettings(let next):
-            applyRenderSettings(next)
         case .sharedSkills:
             rebuildSkillCache()
         default:
@@ -372,11 +397,14 @@ final class AppState {
         }
     }
 
-    /// 语言或字号变化时让渲染缓存失效
-    private func applyRenderSettings(_ next: FeatureSettings) {
-        let languageChanged = renderedSettings.language != next.language
-        let fontSizeChanged = renderedSettings.chatFontSize != next.chatFontSize
-        renderedSettings = next
+    /// 语言或字号变化时切换全局语言并让渲染缓存失效
+    private func applyRenderSettings(_ next: ClientPreferences) {
+        let languageChanged = renderedPreferences.language != next.language
+        let fontSizeChanged = renderedPreferences.chatFontSize != next.chatFontSize
+        renderedPreferences = next
+        if languageChanged {
+            L10n.preferredLanguage = next.language
+        }
         if fontSizeChanged {
             MarkdownCache.invalidateAll()
         }
@@ -388,10 +416,11 @@ final class AppState {
     /// 打开 @ 菜单时在后台重新扫描该 Bot 的技能目录（新加的技能无需重启即可 @ 到）；无变化时不触发重绘
     func refreshSkills(for bot: Bot) {
         let store = store
+        let agent = agent(for: bot)
         skillRefreshTasksByBot[bot.id]?.cancel()
         skillRefreshTasksByBot[bot.id] = Task { [weak self] in
             let skills = await Task.detached(priority: .utility) {
-                store.discoverAvailableSkills(for: bot).filter { !MentionParser.hiddenInternalSkills.contains($0) }
+                store.discoverAvailableSkills(for: bot, agent: agent).filter { !MentionParser.hiddenInternalSkills.contains($0) }
             }.value
             guard !Task.isCancelled, let self else { return }
             if self.cachedSkillsByBot[bot.id] != skills {
@@ -403,13 +432,15 @@ final class AppState {
     private func rebuildSkillCache() {
         let store = store
         let snapshotBots = bots
+        let snapshotAgents = agents
         skillRebuildTask?.cancel()
         skillRebuildTask = Task { [weak self] in
             let skillMap = await Task.detached(priority: .utility) {
                 var result: [String: [String]] = [:]
                 for bot in snapshotBots {
                     if Task.isCancelled { return result }
-                    result[bot.id] = store.discoverAvailableSkills(for: bot)
+                    let agent = snapshotAgents.first { $0.id == bot.agentId }
+                    result[bot.id] = store.discoverAvailableSkills(for: bot, agent: agent)
                         .filter { !MentionParser.hiddenInternalSkills.contains($0) }
                 }
                 return result
@@ -424,17 +455,24 @@ final class AppState {
 
     /// 调整对话正文字号（主窗口与 Bot 独立窗口实时联动并持久化）
     func setChatFontSize(_ nextSize: ChatFontSize) {
-        guard featureSettings.chatFontSize != nextSize else { return }
-        var updated = featureSettings
+        guard clientPreferences.chatFontSize != nextSize else { return }
+        var updated = clientPreferences
         updated.chatFontSize = nextSize
-        updateFeatureSettings(updated)
+        updateClientPreferences(updated)
     }
 
+    /// 更新本地偏好：立即生效并写入本机 UserDefaults
+    func updateClientPreferences(_ next: ClientPreferences) {
+        guard next != clientPreferences else { return }
+        clientPreferences = next
+        preferencesStore.save(next)
+        applyRenderSettings(next)
+    }
 
-    func updateFeatureSettings(_ settings: FeatureSettings) {
-        // 先改本地镜像，设置界面立即生效
-        handle(.featureSettings(settings), changed: mirror.apply(.featureSettings(settings)))
-        send(.updateFeatureSettings(settings))
+    /// 更新服务端设置：先改本地镜像，设置界面立即生效
+    func updateServerSettings(_ settings: ServerSettings) {
+        _ = mirror.apply(.serverSettings(settings))
+        send(.updateServerSettings(settings))
     }
 
     // MARK: - Bot 与外部 Agent 生命周期
@@ -470,7 +508,7 @@ final class AppState {
         guard bot.id != selectedBotId || selectedGroupId != nil else { return }
         if selectedGroupId != nil { selectedGroupId = nil }
         if selectedBotId != bot.id { selectedBotId = bot.id }
-        UserDefaults.standard.set(bot.id, forKey: Self.selectedBotIdDefaultsKey)
+        UserDefaults.standard.set(Self.localCompositeKey(bot.id), forKey: Self.selectedBotIdDefaultsKey)
         notifications.clearNotifications(for: bot.id)
         if statusBanner != nil { statusBanner = nil }
         panelFocusRevision += 1
@@ -486,7 +524,7 @@ final class AppState {
         }
         if selectedGroupId != nil { selectedGroupId = nil }
         if selectedBotId != botId { selectedBotId = botId }
-        UserDefaults.standard.set(botId, forKey: Self.selectedBotIdDefaultsKey)
+        UserDefaults.standard.set(Self.localCompositeKey(botId), forKey: Self.selectedBotIdDefaultsKey)
         notifications.clearNotifications(for: botId)
         if statusBanner != nil { statusBanner = nil }
     }

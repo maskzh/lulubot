@@ -27,6 +27,10 @@ const (
 	RetiredInboxSkillName = "lulubot-inbox"
 	// BotsSharedDirName Bot 间共享协作子目录名。
 	BotsSharedDirName = "shared"
+	// ConfigDirName 低频配置子目录名（server.json / agents.json / mcps.json / secrets.json）。
+	ConfigDirName = "config"
+	// ActivityDirName 瞬态 Bot 实时过程活动子目录名（位于 run/ 下）。
+	ActivityDirName = "activity"
 	// MaxPersistedTasksPerConversation 每个会话在 tasks.json 中保留的最近终态任务条数上限。
 	MaxPersistedTasksPerConversation = 200
 	// MaxPersistedSurfaces surfaces.json 保留的已结束卡片上限（活跃卡片始终保留）。
@@ -92,8 +96,8 @@ type Store interface {
 	LoadReadCursors() (map[string]time.Time, bool)
 	SaveReadCursors(cursors map[string]time.Time) error
 
-	LoadFeatureSettings() protocol.FeatureSettings
-	SaveFeatureSettings(settings protocol.FeatureSettings) error
+	LoadServerSettings() protocol.ServerSettings
+	SaveServerSettings(settings protocol.ServerSettings) error
 	LoadSharedMCPs() []protocol.SharedMCPServer
 	SaveSharedMCPs(servers []protocol.SharedMCPServer) error
 	ListSharedSkills() []string
@@ -114,30 +118,31 @@ type historyCacheEntry struct {
 
 // FileStore 100% 兼容 ~/.lulubot 磁盘格式的本地文件存储实现。
 type FileStore struct {
-	rootDir          string
-	stateDir         string
-	runDir           string
-	logsDir          string
-	uploadsDir       string
-	sharedDir        string
-	sharedSkillsDir  string
-	botsDir          string
-	botsSharedDir    string
-	groupsDir        string
-	avatarsDir       string
-	activityDir      string
-	lockFile         string
-	botsFile         string
-	agentsFile       string
-	tasksFile        string
-	surfacesFile     string
-	schedulesFile    string
-	groupsFile       string
-	railOrderFile    string
-	readCursorsFile  string
-	featuresFile     string
-	agentSessionsFile string
-	sharedMCPsFile   string
+	rootDir            string
+	configDir          string
+	stateDir           string
+	runDir             string
+	logsDir            string
+	uploadsDir         string
+	sharedDir          string
+	sharedSkillsDir    string
+	botsDir            string
+	botsSharedDir      string
+	groupsDir          string
+	avatarsDir         string
+	activityDir        string
+	lockFile           string
+	botsFile           string
+	agentsFile         string
+	tasksFile          string
+	surfacesFile       string
+	schedulesFile      string
+	groupsFile         string
+	railOrderFile      string
+	readCursorsFile    string
+	serverSettingsFile string
+	agentSessionsFile  string
+	sharedMCPsFile     string
 
 	mu           sync.Mutex
 	historyMu    sync.Mutex
@@ -161,36 +166,38 @@ func NewFileStore(rootDir string) *FileStore {
 	if strings.TrimSpace(rootDir) == "" {
 		rootDir = ResolveHomeDir()
 	}
+	configDir := filepath.Join(rootDir, ConfigDirName)
 	stateDir := filepath.Join(rootDir, "state")
 	runDir := filepath.Join(rootDir, "run")
 	sharedDir := filepath.Join(rootDir, "shared")
 	botsDir := filepath.Join(rootDir, "bots")
 	return &FileStore{
-		rootDir:           rootDir,
-		stateDir:          stateDir,
-		runDir:            runDir,
-		logsDir:           filepath.Join(rootDir, "logs"),
-		uploadsDir:        filepath.Join(rootDir, "uploads"),
-		sharedDir:         sharedDir,
-		sharedSkillsDir:   filepath.Join(sharedDir, "skills"),
-		botsDir:           botsDir,
-		botsSharedDir:     filepath.Join(botsDir, BotsSharedDirName),
-		groupsDir:         filepath.Join(rootDir, "groups"),
-		avatarsDir:        filepath.Join(rootDir, "avatars"),
-		activityDir:       filepath.Join(rootDir, "activity"),
-		lockFile:          filepath.Join(runDir, "store.lock"),
-		botsFile:          filepath.Join(stateDir, "bots.json"),
-		agentsFile:        filepath.Join(stateDir, "agents.json"),
-		tasksFile:         filepath.Join(stateDir, "tasks.json"),
-		surfacesFile:      filepath.Join(stateDir, "surfaces.json"),
-		schedulesFile:     filepath.Join(stateDir, "schedules.json"),
-		groupsFile:        filepath.Join(stateDir, "groups.json"),
-		railOrderFile:     filepath.Join(stateDir, "rail-order.json"),
-		readCursorsFile:   filepath.Join(stateDir, "read-cursors.json"),
-		featuresFile:      filepath.Join(stateDir, "features.json"),
-		agentSessionsFile: filepath.Join(stateDir, "agent-sessions.json"),
-		sharedMCPsFile:    filepath.Join(sharedDir, "mcps.json"),
-		historyCache:      make(map[string]historyCacheEntry),
+		rootDir:            rootDir,
+		configDir:          configDir,
+		stateDir:           stateDir,
+		runDir:             runDir,
+		logsDir:            filepath.Join(rootDir, "logs"),
+		uploadsDir:         filepath.Join(rootDir, "uploads"),
+		sharedDir:          sharedDir,
+		sharedSkillsDir:    filepath.Join(sharedDir, "skills"),
+		botsDir:            botsDir,
+		botsSharedDir:      filepath.Join(botsDir, BotsSharedDirName),
+		groupsDir:          filepath.Join(rootDir, "groups"),
+		avatarsDir:         filepath.Join(rootDir, "avatars"),
+		activityDir:        filepath.Join(runDir, ActivityDirName),
+		lockFile:           filepath.Join(runDir, "store.lock"),
+		botsFile:           filepath.Join(stateDir, "bots.json"),
+		agentsFile:         filepath.Join(configDir, "agents.json"),
+		tasksFile:          filepath.Join(stateDir, "tasks.json"),
+		surfacesFile:       filepath.Join(stateDir, "surfaces.json"),
+		schedulesFile:      filepath.Join(stateDir, "schedules.json"),
+		groupsFile:         filepath.Join(stateDir, "groups.json"),
+		railOrderFile:      filepath.Join(stateDir, "rail-order.json"),
+		readCursorsFile:    filepath.Join(stateDir, "read-cursors.json"),
+		serverSettingsFile: filepath.Join(configDir, "server.json"),
+		agentSessionsFile:  filepath.Join(stateDir, "agent-sessions.json"),
+		sharedMCPsFile:     filepath.Join(configDir, "mcps.json"),
+		historyCache:       make(map[string]historyCacheEntry),
 	}
 }
 
@@ -208,7 +215,7 @@ func (s *FileStore) ArtifactStore() *ArtifactStore {
 // Bootstrap 初始化基础目录结构并清理已停用的旧内置技能目录。
 func (s *FileStore) Bootstrap() error {
 	dirs := []string{
-		s.rootDir, s.stateDir, s.runDir, s.logsDir,
+		s.rootDir, s.configDir, s.stateDir, s.runDir, s.activityDir, s.logsDir,
 		s.sharedDir, s.sharedSkillsDir, s.botsDir, s.botsSharedDir,
 		s.groupsDir, s.avatarsDir,
 	}
@@ -420,6 +427,7 @@ func (s *FileStore) DeleteBot(id string) error {
 				return err
 			}
 		}
+		_ = os.Remove(filepath.Join(s.activityDir, sanitizeActivityName(id)+".json"))
 		if target != nil {
 			sessions := s.LoadAgentSessions()
 			kept := make(map[string]string, len(sessions))
@@ -520,7 +528,7 @@ func (s *FileStore) EnsureLead() (bool, error) {
 	return true, nil
 }
 
-// LoadAgents 读取 state/agents.json 并按与 Swift BotStore 完全一致的规则与内置列表合并。
+// LoadAgents 读取 config/agents.json 并与内置列表合并。
 func (s *FileStore) LoadAgents() []protocol.ExternalAgent {
 	custom := readJSON[[]protocol.ExternalAgent](s.agentsFile, []protocol.ExternalAgent{})
 	builtins := protocol.BuiltinAgents()
@@ -717,19 +725,19 @@ func (s *FileStore) writeReadCursorsUnlocked(cursors map[string]time.Time) error
 	return util.WriteFileAtomic(s.readCursorsFile, data, filePerm)
 }
 
-// LoadFeatureSettings 读取 state/features.json，缺失文件或缺失字段回退默认值。
-func (s *FileStore) LoadFeatureSettings() protocol.FeatureSettings {
-	return readJSON[protocol.FeatureSettings](s.featuresFile, protocol.DefaultFeatureSettings())
+// LoadServerSettings 读取 config/server.json，缺失文件或缺失字段回退默认值。
+func (s *FileStore) LoadServerSettings() protocol.ServerSettings {
+	return readJSON[protocol.ServerSettings](s.serverSettingsFile, protocol.DefaultServerSettings())
 }
 
-// SaveFeatureSettings 原子保存功能开关配置。
-func (s *FileStore) SaveFeatureSettings(settings protocol.FeatureSettings) error {
+// SaveServerSettings 原子保存服务端设置。
+func (s *FileStore) SaveServerSettings(settings protocol.ServerSettings) error {
 	return s.withLock(func() error {
-		return writeJSONAtomic(s.featuresFile, settings, false)
+		return writeJSONAtomic(s.serverSettingsFile, settings, false)
 	})
 }
 
-// LoadSharedMCPs 读取 shared/mcps.json。
+// LoadSharedMCPs 读取 config/mcps.json。
 func (s *FileStore) LoadSharedMCPs() []protocol.SharedMCPServer {
 	servers := readJSON[[]protocol.SharedMCPServer](s.sharedMCPsFile, []protocol.SharedMCPServer{})
 	if servers == nil {
@@ -860,7 +868,7 @@ func (s *FileStore) DeleteSchedule(id string) (bool, error) {
 	return deleted, err
 }
 
-// LoadActivities 读取 activity/*.json 中的 Bot 实时过程活动。
+// LoadActivities 读取 run/activity/*.json 中的 Bot 实时过程活动。
 func (s *FileStore) LoadActivities() map[string]protocol.BotActivity {
 	entries, err := os.ReadDir(s.activityDir)
 	if err != nil {
@@ -963,6 +971,28 @@ func (s *FileStore) PruneOrphanedState() error {
 			}
 		}
 
+		if entries, err := os.ReadDir(s.activityDir); err == nil {
+			botIDs := make(map[string]struct{}, len(bots))
+			for _, b := range bots {
+				botIDs[b.ID] = struct{}{}
+			}
+			for _, entry := range entries {
+				if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || filepath.Ext(entry.Name()) != ".json" {
+					continue
+				}
+				path := filepath.Join(s.activityDir, entry.Name())
+				data, readErr := os.ReadFile(path)
+				var act protocol.BotActivity
+				if readErr != nil || json.Unmarshal(data, &act) != nil {
+					_ = os.Remove(path)
+					continue
+				}
+				if _, ok := botIDs[act.BotID]; !ok {
+					_ = os.Remove(path)
+				}
+			}
+		}
+
 		sessions := s.LoadAgentSessions()
 		keptSessions := make(map[string]string, len(sessions))
 		for k, v := range sessions {
@@ -1033,6 +1063,20 @@ func (s *FileStore) pruneOrphanedHistoryFiles(bots []protocol.Bot, groups []prot
 			}
 		}
 	}
+}
+
+// sanitizeActivityName 生成与引擎活动文件写法一致的安全文件名（仅保留字母、数字、连字符与下划线）。
+func sanitizeActivityName(botID string) string {
+	var b strings.Builder
+	for _, r := range botID {
+		if r < 128 && ((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "unknown"
+	}
+	return b.String()
 }
 
 func fileExists(path string) bool {

@@ -23,7 +23,7 @@ func invalidParamsReply(method string, err error) *protocol.EngineReply {
 	return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, fmt.Sprintf("%s 参数不合法：%v", method, err)))
 }
 
-// HandleRequest 分发 Protocol v9 全部 RPC 方法与未知方法。
+// HandleRequest 分发 Protocol v10 全部 RPC 方法与未知方法。
 func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame) (*protocol.EngineReply, transport.StopReason) {
 	switch frame.Method {
 	case protocol.MethodSnapshot:
@@ -151,13 +151,13 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 
 	// --- M2：Bot / Agent / Settings 管理 ---
 
-	case protocol.MethodUpdateFeatureSettings:
-		var params updateFeatureSettingsParams
+	case protocol.MethodUpdateServerSettings:
+		var params updateServerSettingsParams
 		if err := frame.DecodeParams(&params); err != nil {
 			return invalidParamsReply(frame.Method, err), transport.StopReasonNone
 		}
 		e.doSync(func() {
-			e.updateFeatureSettingsLocked(params.Settings)
+			e.updateServerSettingsLocked(params.Settings)
 		})
 		e.applyTailnetSetting()
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone

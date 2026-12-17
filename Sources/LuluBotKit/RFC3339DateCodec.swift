@@ -1,6 +1,6 @@
 import Foundation
 
-/// Protocol v9 时间戳编解码器：编码输出带毫秒精度的 UTC RFC3339 字符串，解码兼容有无小数秒及各时区偏移
+/// Protocol v10 时间戳编解码器：编码输出带毫秒精度的 UTC RFC3339 字符串，解码兼容有无小数秒及各时区偏移
 public enum RFC3339DateCodec {
     /// 保护 Foundation 格式化器并发访问的互斥锁
     private static let lock = NSLock()

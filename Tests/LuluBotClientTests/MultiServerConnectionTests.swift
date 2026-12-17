@@ -209,7 +209,7 @@ struct ServerConnectionPoolTests {
         #expect(pool.totalUnreadCount == 3)
     }
 
-    @Test("多连接 RemoteFiles、主目录与全局语言同步完全隔离，互不覆盖")
+    @Test("多连接 RemoteFiles 与主目录完全隔离，互不覆盖")
     func multiConnectionsIsolateRemoteFilesHomeAndLanguage() throws {
         let pool = makePool()
         defer { pool.stopAll() }
@@ -234,11 +234,11 @@ struct ServerConnectionPoolTests {
         #expect(first.session.remoteFiles.isRemote == true)
         #expect(first.session.remoteFiles.fileExists("/remote/only/file.png") == true)
 
-        // 只有主连接（首台）同步全局界面语言
+        // 同步新增连接时已有连接继续复用，界面语言由本地偏好决定而非服务端
         pool.sync(addresses: ["localhost:1", "localhost:3"])
         let third = try #require(pool.connection(for: "localhost:3"))
-        #expect(first.session.mirror.syncsGlobalLanguage == true)
-        #expect(third.session.mirror.syncsGlobalLanguage == false)
+        #expect(pool.connection(for: "localhost:1") === first)
+        #expect(third.session.mirror.serverSettings == ServerSettings())
     }
 
     @Test("跨服会话排序：置顶优先，组内按最近更新时间倒序，togglePin 返回带 pinned 的 arrangeRail")

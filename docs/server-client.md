@@ -51,7 +51,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 | --- | --- | --- |
 | `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、Artifact HTTP 托管、DeepSeek 语音识别、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
 | `LuluBotCore` | Swift（macOS / iOS） | 客户端共享模型（含纯客户端 IM 模型 `IMChannelKey` / `IMConnectionState` / `IMTestResult` / `IMChannelConfig`）、只读 `BotStore`、音频 / 排版等纯逻辑 |
-| `LuluBotKit` | Swift（macOS / iOS） | 跨语言 Protocol v9 JSON-RPC 编解码、SwiftNIO 传输（Unix Socket NDJSON + WebSocket `/v1`）与 `EngineClient`（拉起 / 替换 `Contents/Helpers/lulubot server`、断线重连与游标补发） |
+| `LuluBotKit` | Swift（macOS / iOS） | 跨语言 Protocol v10 JSON-RPC 编解码、SwiftNIO 传输（Unix Socket NDJSON + WebSocket `/v1`）与 `EngineClient`（拉起 / 替换 `Contents/Helpers/lulubot server`、断线重连与游标补发） |
 | `LuluBotClient` | Swift（macOS / iOS） | 两端共用的状态镜像 `EngineMirror`、连接会话 `EngineSession`、草稿与远程文件缓存 |
 | `LuluBotDesign` | Swift（macOS / iOS） | 两端共用的 SwiftUI 设计系统、对话行模型与 A2UI 卡片渲染 |
 | `LuluBot`（App） | Swift（macOS） | 原生桌面 UI、草稿与上下文采集、快捷键、窗口、通知展示、Mac 系统能力提供者 |
@@ -79,7 +79,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 | `AppState+Group` | 群聊增删改、群消息投递、群会话停止 | server；侧栏顺序也归 server（跨端一致） |
 | `AppState+Schedule` | 定时循环、到点触发、提醒去重、独立后台会话状态 | server |
 | `AppState+IM` | 飞书渠道启停、收消息、回传回复 / 失败、卡片同步与回调 | server |
-| `AppState` Bot / Agent / 设置的增删改 | `createBot` / `deleteBot` / `resetBotContext` / `switchBotAgent` / `updateFeatureSettings` … | server 提供方法 |
+| `AppState` Bot / Agent / 设置的增删改 | `createBot` / `deleteBot` / `resetBotContext` / `switchBotAgent` / `updateServerSettings` … | server 提供方法 |
 | `AppState+DraftAndContext` | 草稿、内联标签、上下文采集、截图、剪贴板 | 客户端（Mac） |
 | `AppState+Rex`、打开终端 | 在 Rex / 终端中 attach 会话 | 客户端（仅当 server 在本机时可用，server 返回 attach 所需的会话名与 hc 路径） |
 | 快捷键、窗口材质、置顶、选中 Bot、字号 | UI 偏好 | 客户端（UserDefaults） |
@@ -123,7 +123,7 @@ JSON-RPC 2.0 风格：
 
 1. 客户端连上后先发 `hello`：`{protocol: 1, build, client: "mac" | "cli" | "mcp" | "ios", capabilities: ["mac.system"], token?}`。
 2. server 回复 `{protocol, build, serverId}`；协议主版本不一致直接拒绝并给出原因。
-3. 客户端 `state.snapshot` 拿全量（bots / agents / groups / railOrder / tasks 最近 N 条 / surfaces / schedules / statuses / activities / subagents / imStatuses / featureSettings），快照附带当前 `seq`。
+3. 客户端 `state.snapshot` 拿全量（bots / agents / groups / railOrder / tasks 最近 N 条 / surfaces / schedules / statuses / activities / subagents / imStatuses / serverSettings），快照附带当前 `seq`。
 4. `events.subscribe {since: seq}` 之后接收增量；server 保留最近一段事件环形缓冲，断线重连时 `since` 落在缓冲内则补发，否则返回 `resync_required`，客户端重新拉快照。
 
 ### 4.4 方法（首批，按领域分组）
@@ -227,6 +227,14 @@ JSON-RPC 2.0 风格：
 - **单二进制 `lulubot`**：`server/`（Go 1.27）完整实现 `BotEngine`、Unix Socket / WebSocket / Artifact HTTP（严格 CSP 沙箱）、Streamable HTTP MCP 与 stdio 兜底、工作区注入（注入当前 `os.Executable()` 的 `mcp serve` / `hook` / `statusline`）、飞书长连接与卡片回调、DeepSeek 语音识别、macOS 钥匙串 / Linux `0600` 文件密钥存储与进程内直嵌 Tailscale `tsnet` 节点。
 - **Swift 侧瘦身**：移除 `LuluBotServer` / `LuluBotServerMain` / `LuluBotIM` / `LuluBotMCP` / `LuluBotCLI` 及其测试 target；纯客户端仍需的 `IMChannelKey` / `IMConnectionState` / `IMTestResult` 迁入 `LuluBotCore/Models/IMModels.swift`。
 - **App 升级替换**：`EngineProtocol.bundledServerURL` 优先定位 `Contents/Helpers/lulubot`（开发态兼容 `LULUBOT_SERVER_BIN` 与同级目录），`EngineClient` 以 `lulubot server` 拉起，并通过精确文件 `size-mtime` 的 `buildId` 与 Go 端 `currentBuildID()` 对齐升级替换。
+
+### 8.4 配置与状态分层及 Protocol v10（已完成）
+
+- **目录分层**：`~/.lulubot/config/` 放低频配置（`server.json`、`agents.json`、`mcps.json`，非 macOS 或 `--secrets-store=file` 时还有权限 `0600` 的 `secrets.json`）；`state/` 只保留业务实体与持久状态（`bots.json`、`groups.json`、`schedules.json`、`tasks.json`、`surfaces.json`、`rail-order.json`、`read-cursors.json`、`agent-sessions.json`）；`run/` 放 socket、进程锁、MCP 令牌与瞬态活动 `run/activity/<botId>.json`（`DeleteBot` 与 `PruneOrphanedState` 会清理孤儿活动文件）；`shared/` 只保留 `shared/skills/`。`state/features.json` 已彻底移除。
+- **Protocol v10**：服务端线协议中的 `FeatureSettings` 精简为 `ServerSettings`（仅 `enableRemoteAccess`、`barkPushEnabled`），RPC 方法 `updateServerSettings`、事件 `serverSettings`、快照字段 `serverSettings`；不向后兼容 v9。
+- **客户端本地偏好**：语言、字号、主窗口快捷键、通知跳转目标、划词/截图/附件开关与 Mac 能力提供者开关迁入 `ClientPreferences`，由 `ClientPreferencesStore` 以单 key JSON 写入各端 `UserDefaults`（key `LuluBotClientPreferences`），经 `mentionCatalog(preferences:)` 参与 @ 能力目录；界面语言在客户端本地生效，不再从 server 同步。`BarkPushSettingsSection` 的开关走 `ServerSettings`，推送地址与加密密钥走 `secretStatus` / `setSecret` 且不回显明文。
+- **密钥收口**：白名单新增 `BARK_PUSH_URL`、`BARK_ENCRYPTION_KEY`，与 `DEEPSEEK_API_KEY` 一致采用环境变量优先、其次钥匙串 / `0600` 文件存储；Bark 推送与 `testBarkPush` 未传 override 时从已保存密钥回退。
+- **多服状态对齐**：`ServerIdentifier.local` 作为本机默认标识；Mac 的选中会话、置顶会话与独立窗口 frame 键改为 `ConversationRef.compositeKey`；新增 `ServerProfile` 下沉到 `LuluBotClient`，iOS 共享存储改存 `[ServerProfile]`；移除菜单栏 Helper 磁盘直读（语言与快捷键随 `MenuBarIPC.StatePayload` 同步）；`SnapshotCache.remove(for:)` 与 `RemoteFiles.clearCache(for:)` 在 iOS 移除服务器时级联清理缓存。
 
 ---
 

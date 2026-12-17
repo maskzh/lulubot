@@ -106,8 +106,8 @@ public enum NotificationOpenTarget: String, Codable, CaseIterable, Identifiable,
     }
 }
 
-/// 用户功能开关与唤起快捷键（features.json；缺失的字段取默认值）
-public struct FeatureSettings: Codable, Equatable, Sendable {
+/// 客户端本地偏好（仅存本机 UserDefaults，不走服务端协议；缺失的字段取默认值）
+public struct ClientPreferences: Codable, Equatable, Sendable {
     public var enableSelectionCapture: Bool
     /// 划选文字后在鼠标旁浮现 Bot 快捷发送浮条（Mac 专属，依赖辅助功能权限）
     public var enableSelectionPopup: Bool
@@ -134,14 +134,6 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var chatFontSize: ChatFontSize
     /// 点开应用通知时打开的窗口
     public var notificationOpensIn: NotificationOpenTarget
-    /// 远程访问：打开后 server 托管独立 Tailscale 节点，手机经 tailnet 连接（访问控制交给 tailnet ACL）
-    public var enableRemoteAccess: Bool
-    /// Bark iOS 推送开关（默认关闭）
-    public var barkPushEnabled: Bool
-    /// Bark 推送地址（如 https://bark-worker.maskzh.workers.dev/<key>）
-    public var barkPushURL: String
-    /// Bark AES-CBC 加密密钥（留空表示明文发送，非空须为 16 / 24 / 32 字节）
-    public var barkPushEncryptionKey: String
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -158,11 +150,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         disableQuickEntryHotKey: Bool = false,
         language: AppLanguage = .system,
         chatFontSize: ChatFontSize = .medium,
-        notificationOpensIn: NotificationOpenTarget = .mainWindow,
-        enableRemoteAccess: Bool = false,
-        barkPushEnabled: Bool = false,
-        barkPushURL: String = "",
-        barkPushEncryptionKey: String = ""
+        notificationOpensIn: NotificationOpenTarget = .mainWindow
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableSelectionPopup = enableSelectionPopup
@@ -179,10 +167,6 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.language = language
         self.chatFontSize = chatFontSize
         self.notificationOpensIn = notificationOpensIn
-        self.enableRemoteAccess = enableRemoteAccess
-        self.barkPushEnabled = barkPushEnabled
-        self.barkPushURL = barkPushURL
-        self.barkPushEncryptionKey = barkPushEncryptionKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -202,10 +186,6 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         chatFontSize = try c.decodeIfPresent(ChatFontSize.self, forKey: .chatFontSize) ?? .medium
         notificationOpensIn = try c.decodeIfPresent(NotificationOpenTarget.self, forKey: .notificationOpensIn) ?? .mainWindow
-        enableRemoteAccess = try c.decodeIfPresent(Bool.self, forKey: .enableRemoteAccess) ?? false
-        barkPushEnabled = try c.decodeIfPresent(Bool.self, forKey: .barkPushEnabled) ?? false
-        barkPushURL = try c.decodeIfPresent(String.self, forKey: .barkPushURL) ?? ""
-        barkPushEncryptionKey = try c.decodeIfPresent(String.self, forKey: .barkPushEncryptionKey) ?? ""
     }
 }
 
@@ -318,7 +298,7 @@ public struct EffectiveFeatures: Equatable, Sendable {
     public let systemControl: FeatureStatus
 
     public static func evaluate(
-        settings: FeatureSettings,
+        preferences: ClientPreferences,
         prerequisites: FeaturePrerequisites
     ) -> EffectiveFeatures {
         func gate(_ toggle: Bool, ready: Bool, reason: String, permission: SystemPermission? = nil) -> FeatureStatus {
@@ -339,16 +319,16 @@ public struct EffectiveFeatures: Equatable, Sendable {
         let calendarReason = L("未授予「日历」权限（首次使用时可按需授权）", "Calendar permission not granted (requested on first use)")
 
         return EffectiveFeatures(
-            selectionCapture: gate(settings.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
-            selectionPopup: gate(settings.enableSelectionPopup, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
-            clipboardFallback: gate(settings.enableSelectionCapture && settings.enableClipboardFallback, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
-            screenshot: gate(settings.enableScreenshot, ready: prerequisites.hasScreenRecordingPermission, reason: screenReason, permission: .screenRecording),
-            attachments: FeatureStatus(isAvailable: true, isActive: settings.enableAttachments),
-            reminders: gate(settings.enableReminders, ready: prerequisites.hasRemindersPermission, reason: remindersReason, permission: .reminders),
-            calendar: gate(settings.enableCalendar, ready: prerequisites.hasCalendarsPermission, reason: calendarReason, permission: .calendars),
-            notes: FeatureStatus(isAvailable: true, isActive: settings.enableNotes),
-            shortcuts: FeatureStatus(isAvailable: true, isActive: settings.enableShortcuts),
-            systemControl: FeatureStatus(isAvailable: true, isActive: settings.enableSystemControl)
+            selectionCapture: gate(preferences.enableSelectionCapture, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
+            selectionPopup: gate(preferences.enableSelectionPopup, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
+            clipboardFallback: gate(preferences.enableSelectionCapture && preferences.enableClipboardFallback, ready: prerequisites.hasAccessibilityPermission, reason: axReason, permission: .accessibility),
+            screenshot: gate(preferences.enableScreenshot, ready: prerequisites.hasScreenRecordingPermission, reason: screenReason, permission: .screenRecording),
+            attachments: FeatureStatus(isAvailable: true, isActive: preferences.enableAttachments),
+            reminders: gate(preferences.enableReminders, ready: prerequisites.hasRemindersPermission, reason: remindersReason, permission: .reminders),
+            calendar: gate(preferences.enableCalendar, ready: prerequisites.hasCalendarsPermission, reason: calendarReason, permission: .calendars),
+            notes: FeatureStatus(isAvailable: true, isActive: preferences.enableNotes),
+            shortcuts: FeatureStatus(isAvailable: true, isActive: preferences.enableShortcuts),
+            systemControl: FeatureStatus(isAvailable: true, isActive: preferences.enableSystemControl)
         )
     }
 

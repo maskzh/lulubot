@@ -14,7 +14,7 @@ import (
 
 // 钩子活动与过程步骤常量。
 const (
-	// activityDirName 数据目录下存放 Bot 实时过程活动文件的子目录名。
+	// activityDirName run/ 下存放 Bot 实时过程活动文件的子目录名。
 	activityDirName = "activity"
 	// activityStaleThreshold 超过此时长未更新的活动不再累计步数（视为新回合）。
 	activityStaleThreshold = 300 * time.Second
@@ -166,7 +166,7 @@ func (e *Engine) activityFilePath(botID string) string {
 	if name == "" {
 		name = "unknown"
 	}
-	return filepath.Join(e.store.RootDir(), activityDirName, name+".json")
+	return filepath.Join(e.store.RunDir(), activityDirName, name+".json")
 }
 
 func (e *Engine) writeActivityFile(act protocol.BotActivity) {

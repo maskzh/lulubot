@@ -37,6 +37,11 @@ public struct SnapshotCache: Sendable {
         try? data.write(to: url(for: endpoint), options: .atomic)
     }
 
+    /// 删除指定服务器地址对应的本地缓存（移除服务器时调用）
+    public func remove(for endpoint: EngineEndpoint) {
+        try? FileManager.default.removeItem(at: url(for: endpoint))
+    }
+
     /// 每个 server 地址一个文件
     private func url(for endpoint: EngineEndpoint) -> URL {
         directory.appendingPathComponent(endpoint.cacheKey + ".json")

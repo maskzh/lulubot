@@ -70,6 +70,17 @@ func TestSecrets_WhitelistAndSetTrim(t *testing.T) {
 		t.Fatalf("未知密钥名状态应为未配置，实际=%+v", st)
 	}
 
+	// Bark 推送地址与加密密钥同样在白名单内。
+	for _, name := range []string{BarkPushURL, BarkEncryptionKey} {
+		v := "  " + name + "-value  "
+		if err := s.Set(name, &v); err != nil {
+			t.Fatalf("写入 %s 失败：%v", name, err)
+		}
+		if got, ok := s.Value(name); !ok || got != name+"-value" {
+			t.Fatalf("%s 读回不符，实际=(%q, %v)", name, got, ok)
+		}
+	}
+
 	// 写入时自动去除首尾空白。
 	padded := "  sk-test-123  \n"
 	if err := s.Set(DeepSeekAPIKey, &padded); err != nil {

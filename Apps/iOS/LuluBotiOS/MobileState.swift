@@ -10,10 +10,12 @@ import UserNotifications
 @MainActor
 @Observable
 final class MobileState {
-    /// 已选定的服务器地址列表（与连接池顺序一致）
-    private(set) var addresses: [String]
-    /// 用户为各服务器选择的图标（规范化 serverId → ServerIcon）
-    private(set) var serverIcons: [String: ServerIcon]
+    /// 已保存的服务器配置列表（与连接池顺序一致）
+    private(set) var profiles: [ServerProfile]
+    /// 客户端本地偏好（存本机 UserDefaults）
+    private(set) var clientPreferences: ClientPreferences
+    /// 客户端本地偏好存取
+    @ObservationIgnored let preferencesStore: ClientPreferencesStore
     /// 多服务器连接池（单台时等价于原先的单连接）
     @ObservationIgnored let pool: ServerConnectionPool<ConversationModels>
     /// 内置 Tailscale（一直开启，连 tailnet 地址走 App 自带的节点）
@@ -40,6 +42,9 @@ final class MobileState {
             syncPresenceForAll()
         }
     }
+
+    /// 已选定的服务器地址列表（与连接池顺序一致）
+    var addresses: [String] { profiles.map(\.address) }
 
     /// 当前全部服务器连接（按用户选择顺序）
     var connections: [ServerConnection<ConversationModels>] { pool.connections }
@@ -74,19 +79,17 @@ final class MobileState {
     }
 
     init() {
-        let stored = SharedStore.serverAddresses
-        let cleaned = Self.normalizedAddresses(stored)
-        addresses = cleaned
-        serverIcons = SharedStore.serverIcons.reduce(into: [:]) { result, entry in
-            let id = ServerIdentifier.normalize(entry.key)
-            if !id.isEmpty, let icon = ServerIcon(rawValue: entry.value) {
-                result[id] = icon
-            }
+        let stored = SharedStore.serverProfiles
+        let cleaned = Self.normalizedProfiles(stored)
+        profiles = cleaned
+        if cleaned != stored {
+            SharedStore.serverProfiles = cleaned
         }
-        // 首次从旧单值地址升级时迁移落盘到新数组键，不覆写用户显式清空的空列表
-        if (!SharedStore.hasStoredServerAddresses && !cleaned.isEmpty) || (!cleaned.isEmpty && cleaned != stored) {
-            SharedStore.serverAddresses = cleaned
-        }
+        let store = ClientPreferencesStore()
+        preferencesStore = store
+        let prefs = store.load()
+        clientPreferences = prefs
+        L10n.preferredLanguage = prefs.language
         pool = ServerConnectionPool<ConversationModels>(
             clientKind: .mobile,
             cache: .standard,
@@ -127,6 +130,23 @@ final class MobileState {
         syncPresenceForAll()
     }
 
+    /// 规范化并去重服务器配置列表：过滤空白、无效地址与重复项，保持输入顺序
+    private static func normalizedProfiles(_ raw: [ServerProfile]) -> [ServerProfile] {
+        var result: [ServerProfile] = []
+        var seen: Set<String> = []
+        for item in raw {
+            let trimmed = item.address.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, endpoint(for: trimmed) != nil else { continue }
+            let id = ServerIdentifier.normalize(trimmed)
+            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+            var profile = item
+            profile.id = id
+            profile.address = trimmed
+            result.append(profile)
+        }
+        return result
+    }
+
     /// 规范化并去重地址列表：过滤空白、无效地址与重复项，保持输入顺序
     private static func normalizedAddresses(_ raw: [String]) -> [String] {
         var result: [String] = []
@@ -156,9 +176,24 @@ final class MobileState {
     @discardableResult
     func updateAddresses(_ next: [String]) -> Bool {
         let cleaned = Self.normalizedAddresses(next)
-        SharedStore.serverAddresses = cleaned
-        addresses = cleaned
-        pool.sync(addresses: cleaned)
+        let existingById = Dictionary(profiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let nextProfiles = cleaned.map { address -> ServerProfile in
+            let id = ServerIdentifier.normalize(address)
+            if var existing = existingById[id] {
+                existing.address = address
+                return existing
+            }
+            return ServerProfile(id: id, address: address, icon: ServerIcon.defaultIcon(for: nil, address: address))
+        }
+        let nextIds = Set(nextProfiles.map(\.id))
+        let removedConnections = pool.connections.filter { !nextIds.contains($0.id) }
+        SharedStore.serverProfiles = nextProfiles
+        profiles = nextProfiles
+        pool.sync(addresses: nextProfiles.map(\.address))
+        for connection in removedConnections {
+            SnapshotCache.standard.remove(for: connection.endpoint)
+            RemoteFiles.clearCache(for: connection.endpoint)
+        }
         let activeIds = Set(connections.map(\.id))
         resumeCoordinators = resumeCoordinators.filter { activeIds.contains($0.key) }
         if let visible = visibleConversation, !activeIds.contains(visible.serverId) {
@@ -181,10 +216,10 @@ final class MobileState {
         return updateAddresses(addresses + [trimmed])
     }
 
-    /// 读取某台服务器的展示图标（优先用户自定义，未设置时按系统与地址自动推断）
+    /// 读取某台服务器的展示图标（已保存的取配置图标，未保存时按系统与地址自动推断）
     func icon(for address: String, os: String? = nil) -> ServerIcon {
         let id = ServerIdentifier.normalize(address)
-        if let custom = serverIcons[id] { return custom }
+        if let profile = profiles.first(where: { $0.id == id }) { return profile.icon }
         let peerOS = os ?? tailnet.peers.first { ServerIdentifier.normalize($0.dnsName) == id }?.os
         return ServerIcon.defaultIcon(for: peerOS, address: address)
     }
@@ -192,9 +227,9 @@ final class MobileState {
     /// 更新并持久化某台服务器的展示图标
     func setIcon(_ icon: ServerIcon, for address: String) {
         let id = ServerIdentifier.normalize(address)
-        guard !id.isEmpty else { return }
-        serverIcons[id] = icon
-        SharedStore.serverIcons = serverIcons.mapValues(\.rawValue)
+        guard !id.isEmpty, let index = profiles.firstIndex(where: { $0.id == id }) else { return }
+        profiles[index].icon = icon
+        SharedStore.serverProfiles = profiles
     }
 
     /// 移除一台已保存服务器（离线服务器左滑删除）

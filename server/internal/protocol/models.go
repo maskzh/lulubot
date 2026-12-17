@@ -171,7 +171,7 @@ func (b *Bot) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ExternalAgent 外部 Agent 配置（state/agents.json 仅保存与内置列表有差异的项）。
+// ExternalAgent 外部 Agent 配置（config/agents.json 仅保存与内置列表有差异的项）。
 type ExternalAgent struct {
 	ID            string           `json:"id"`
 	Name          string           `json:"name"`
@@ -706,86 +706,17 @@ func (s *BotSchedule) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// FeatureSettings 默认值常量。
-const (
-	// LanguageSystem 跟随系统语言。
-	LanguageSystem = "system"
-	// LanguageZhHans 简体中文界面。
-	LanguageZhHans = "zh-Hans"
-	// LanguageEnglish 英文界面。
-	LanguageEnglish = "en"
-	// ChatFontSizeMedium 默认标准字号档位。
-	ChatFontSizeMedium = "medium"
-	// NotificationTargetMainWindow 点击通知默认打开主窗口。
-	NotificationTargetMainWindow = "mainWindow"
-)
-
-// FeatureSettings 用户功能开关与偏好（state/features.json）。
-type FeatureSettings struct {
-	EnableSelectionCapture  bool         `json:"enableSelectionCapture"`
-	EnableSelectionPopup    bool         `json:"enableSelectionPopup"`
-	EnableClipboardFallback bool         `json:"enableClipboardFallback"`
-	EnableScreenshot        bool         `json:"enableScreenshot"`
-	EnableAttachments       bool         `json:"enableAttachments"`
-	EnableReminders         bool         `json:"enableReminders"`
-	EnableCalendar          bool         `json:"enableCalendar"`
-	EnableNotes             bool         `json:"enableNotes"`
-	EnableShortcuts         bool         `json:"enableShortcuts"`
-	EnableSystemControl     bool         `json:"enableSystemControl"`
-	QuickEntryHotKey        *HotKeyCombo `json:"quickEntryHotKey,omitempty"`
-	DisableQuickEntryHotKey bool         `json:"disableQuickEntryHotKey"`
-	Language                string       `json:"language"`
-	ChatFontSize            string       `json:"chatFontSize"`
-	NotificationOpensIn     string       `json:"notificationOpensIn"`
-	EnableRemoteAccess      bool         `json:"enableRemoteAccess"`
-	BarkPushEnabled         bool         `json:"barkPushEnabled"`
-	BarkPushURL             string       `json:"barkPushURL"`
-	BarkPushEncryptionKey   string       `json:"barkPushEncryptionKey,omitempty"`
+// ServerSettings 服务端持久化的非敏感配置（config/server.json）。
+type ServerSettings struct {
+	// EnableRemoteAccess 是否启用远程访问（内嵌 Tailscale 节点）。
+	EnableRemoteAccess bool `json:"enableRemoteAccess"`
+	// BarkPushEnabled 是否启用 Bark iOS 推送。
+	BarkPushEnabled bool `json:"barkPushEnabled"`
 }
 
-// DefaultFeatureSettings 返回与 Swift FeatureSettings 默认构造一致的设置。
-func DefaultFeatureSettings() FeatureSettings {
-	return FeatureSettings{
-		EnableSelectionCapture:  true,
-		EnableSelectionPopup:    true,
-		EnableClipboardFallback: true,
-		EnableScreenshot:        true,
-		EnableAttachments:       true,
-		EnableReminders:         true,
-		EnableCalendar:          true,
-		EnableNotes:             true,
-		EnableShortcuts:         true,
-		EnableSystemControl:     true,
-		DisableQuickEntryHotKey: false,
-		Language:                LanguageSystem,
-		ChatFontSize:            ChatFontSizeMedium,
-		NotificationOpensIn:     NotificationTargetMainWindow,
-		EnableRemoteAccess:      false,
-		BarkPushEnabled:         false,
-		BarkPushURL:             "",
-		BarkPushEncryptionKey:   "",
-	}
-}
-
-// UnmarshalJSON 容错解码 FeatureSettings，缺失字段填充默认值。
-func (f *FeatureSettings) UnmarshalJSON(data []byte) error {
-	defaults := DefaultFeatureSettings()
-	type alias FeatureSettings
-	a := alias(defaults)
-	if err := json.Unmarshal(data, &a); err != nil {
-		return err
-	}
-	if a.Language == "" {
-		a.Language = LanguageSystem
-	}
-	if a.ChatFontSize == "" {
-		a.ChatFontSize = ChatFontSizeMedium
-	}
-	if a.NotificationOpensIn == "" {
-		a.NotificationOpensIn = NotificationTargetMainWindow
-	}
-	*f = FeatureSettings(a)
-	return nil
+// DefaultServerSettings 返回默认的服务端配置（全部关闭）。
+func DefaultServerSettings() ServerSettings {
+	return ServerSettings{}
 }
 
 // ArtifactVersion 单个版本快照的元信息。
@@ -834,7 +765,7 @@ func (m *ArtifactMeta) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// SharedMCPServer 共享 MCP 服务配置项（shared/mcps.json）。
+// SharedMCPServer 共享 MCP 服务配置项（config/mcps.json）。
 type SharedMCPServer struct {
 	Name             string            `json:"name"`
 	Command          string            `json:"command"`

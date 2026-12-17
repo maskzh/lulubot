@@ -42,7 +42,7 @@ const (
 	exitCodeErr = 1
 	// secretsStoreModeMemory 内存隔离密钥存储模式（供测试与沙箱使用，不触碰系统钥匙串与磁盘）。
 	secretsStoreModeMemory = "memory"
-	// secretsStoreModeFile 本地文件密钥存储模式（写入 LULUBOT_HOME/secrets.json，权限 0600）。
+	// secretsStoreModeFile 本地文件密钥存储模式（写入 LULUBOT_HOME/config/secrets.json，权限 0600）。
 	secretsStoreModeFile = "file"
 )
 
@@ -139,7 +139,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	case secretsStoreModeMemory:
 		secFacade = secrets.New(secrets.NewMemoryStore(nil), nil)
 	case secretsStoreModeFile:
-		secFacade = secrets.NewLive(secrets.NewFileSecretStore(filepath.Join(st.RootDir(), secrets.DefaultSecretsFileName)))
+		secFacade = secrets.NewLive(secrets.NewFileSecretStore(filepath.Join(st.RootDir(), store.ConfigDirName, secrets.DefaultSecretsFileName)))
 	default:
 		_, _ = fmt.Fprintf(stderr, "不支持的 --secrets-store 模式：%s（可选 memory / file）\n", *secretsStoreMode)
 		return exitCodeErr
@@ -166,14 +166,14 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	socketPath := filepath.Join(st.RunDir(), socketFileName)
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:    socketPath,
-		ListenAddr:    listenAddr,
-		Token:         *token,
-		Build:         build,
+		SocketPath:     socketPath,
+		ListenAddr:     listenAddr,
+		Token:          *token,
+		Build:          build,
 		ArtifactStore:  st.ArtifactStore(),
 		ArchiveHandler: eng,
 		Handler:        eng,
-		Logf:          logOut,
+		Logf:           logOut,
 		OnStop: func(reason transport.StopReason) {
 			if reason == transport.StopReasonShutdown {
 				eng.Shutdown()

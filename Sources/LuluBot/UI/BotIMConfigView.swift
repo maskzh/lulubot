@@ -31,7 +31,7 @@ struct BotIMSectionView: View {
     }
 
     var body: some View {
-        let _ = state.featureSettings.language
+        let _ = state.clientPreferences.language
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             if isEditing {
                 editorContent

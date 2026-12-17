@@ -31,20 +31,20 @@ final class MacSystemService: NSObject {
 
     // MARK: - 桥接分发入口（供 lulubot-mcp 调用）
 
-    func execute(request: SystemActionRequest, settings: FeatureSettings) async -> SystemActionResponse {
+    func execute(request: SystemActionRequest, preferences: ClientPreferences) async -> SystemActionResponse {
         do {
-            let output = try await dispatch(request: request, settings: settings)
+            let output = try await dispatch(request: request, preferences: preferences)
             return SystemActionResponse(id: request.id, ok: true, output: output)
         } catch {
             return SystemActionResponse(id: request.id, ok: false, output: error.localizedDescription)
         }
     }
 
-    private func dispatch(request: SystemActionRequest, settings: FeatureSettings) async throws -> String {
+    private func dispatch(request: SystemActionRequest, preferences: ClientPreferences) async throws -> String {
         let args = request.arguments
         switch request.action {
         case "reminders_list":
-            guard settings.enableReminders else { throw ServiceError.disabled("提醒事项") }
+            guard preferences.enableReminders else { throw ServiceError.disabled("提醒事项") }
             return try await listReminders(
                 listName: nonEmpty(args["list"]),
                 includeCompleted: parseBool(args["include_completed"]),
@@ -52,7 +52,7 @@ final class MacSystemService: NSObject {
             )
 
         case "reminders_create":
-            guard settings.enableReminders else { throw ServiceError.disabled("提醒事项") }
+            guard preferences.enableReminders else { throw ServiceError.disabled("提醒事项") }
             return try await createReminder(
                 title: try require(args, "title"),
                 dueDateString: nonEmpty(args["due_date"]),
@@ -62,14 +62,14 @@ final class MacSystemService: NSObject {
             )
 
         case "reminders_complete":
-            guard settings.enableReminders else { throw ServiceError.disabled("提醒事项") }
+            guard preferences.enableReminders else { throw ServiceError.disabled("提醒事项") }
             return try await completeReminder(
                 id: nonEmpty(args["id"]),
                 title: nonEmpty(args["title"])
             )
 
         case "calendar_events_list":
-            guard settings.enableCalendar else { throw ServiceError.disabled("日历") }
+            guard preferences.enableCalendar else { throw ServiceError.disabled("日历") }
             return try await listCalendarEvents(
                 startDateString: nonEmpty(args["start_date"]),
                 endDateString: nonEmpty(args["end_date"]),
@@ -77,7 +77,7 @@ final class MacSystemService: NSObject {
             )
 
         case "calendar_events_create":
-            guard settings.enableCalendar else { throw ServiceError.disabled("日历") }
+            guard preferences.enableCalendar else { throw ServiceError.disabled("日历") }
             return try await createCalendarEvent(
                 title: try require(args, "title"),
                 startDateString: try require(args, "start_date"),
@@ -89,7 +89,7 @@ final class MacSystemService: NSObject {
             )
 
         case "notes_search":
-            guard settings.enableNotes else { throw ServiceError.disabled("备忘录") }
+            guard preferences.enableNotes else { throw ServiceError.disabled("备忘录") }
             return try await searchNotes(
                 query: nonEmpty(args["query"]),
                 folder: nonEmpty(args["folder"]),
@@ -97,7 +97,7 @@ final class MacSystemService: NSObject {
             )
 
         case "notes_create":
-            guard settings.enableNotes else { throw ServiceError.disabled("备忘录") }
+            guard preferences.enableNotes else { throw ServiceError.disabled("备忘录") }
             return try await createNote(
                 title: try require(args, "title"),
                 body: args["body"] ?? "",
@@ -105,23 +105,23 @@ final class MacSystemService: NSObject {
             )
 
         case "shortcuts_list":
-            guard settings.enableShortcuts else { throw ServiceError.disabled("快捷指令") }
+            guard preferences.enableShortcuts else { throw ServiceError.disabled("快捷指令") }
             return try await listShortcuts()
 
         case "shortcuts_run":
-            guard settings.enableShortcuts else { throw ServiceError.disabled("快捷指令") }
+            guard preferences.enableShortcuts else { throw ServiceError.disabled("快捷指令") }
             return try await runShortcut(
                 name: try require(args, "name"),
                 input: nonEmpty(args["input"])
             )
 
         case "clipboard_read":
-            guard settings.enableSystemControl else { throw ServiceError.disabled("系统控制") }
+            guard preferences.enableSystemControl else { throw ServiceError.disabled("系统控制") }
             let text = NSPasteboard.general.string(forType: .string) ?? ""
             return text.isEmpty ? "（当前剪贴板无纯文本内容）" : text
 
         case "clipboard_write":
-            guard settings.enableSystemControl else { throw ServiceError.disabled("系统控制") }
+            guard preferences.enableSystemControl else { throw ServiceError.disabled("系统控制") }
             let text = try require(args, "text")
             let pb = NSPasteboard.general
             pb.clearContents()
@@ -129,7 +129,7 @@ final class MacSystemService: NSObject {
             return "已写入剪贴板（\(text.count) 字）"
 
         case "system_open":
-            guard settings.enableSystemControl else { throw ServiceError.disabled("系统控制") }
+            guard preferences.enableSystemControl else { throw ServiceError.disabled("系统控制") }
             return try openTarget(try require(args, "target"))
 
         default:

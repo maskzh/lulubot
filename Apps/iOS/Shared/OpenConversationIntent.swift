@@ -25,7 +25,7 @@ struct ConversationEntity: AppEntity {
     }
 
     var displayRepresentation: DisplayRepresentation {
-        let subtitle: LocalizedStringResource? = if SharedStore.serverAddresses.count > 1,
+        let subtitle: LocalizedStringResource? = if SharedStore.serverProfiles.count > 1,
             let serverId, !serverId.isEmpty {
             "\(ServerIdentifier.displayName(for: serverId))"
         } else {

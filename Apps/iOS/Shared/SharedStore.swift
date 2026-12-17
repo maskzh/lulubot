@@ -89,68 +89,27 @@ struct ConversationShortcut: Codable, Identifiable, Equatable, Sendable {
 enum SharedStore {
     /// 钥匙串条目的服务名
     private static let service = "com.maskzh.LuluBot.shared"
-    /// 服务器地址的条目名（旧版本存在 App 自己的 UserDefaults 同名键里，读不到时回落）
-    private static let addressAccount = "serverAddress"
-    /// 多服务器地址列表的条目名（JSON 编码的字符串数组）
-    private static let addressesAccount = "serverAddresses"
+    /// 多服务器配置列表的条目名（JSON 编码的 [ServerProfile]）
+    private static let profilesAccount = "serverProfiles"
     /// 会话列表的条目名
     private static let conversationsAccount = "conversations"
     /// 分享扩展待发送队列的条目名
     private static let pendingSharesAccount = "pendingShares"
-    /// 最近打开的会话的条目名（分享内容默认落到这里）
-    private static let lastConversationAccount = "lastConversationId"
     /// 最近打开会话的跨服引用的条目名
     private static let lastConversationRefAccount = "lastConversationRef"
-    /// 服务器自定义图标映射的条目名（JSON 字典：规范化 serverId → ServerIcon.rawValue）
-    private static let serverIconsAccount = "serverIcons"
 
-    static var serverAddress: String {
+    /// 已保存的服务器配置列表（包含地址与图标）
+    static var serverProfiles: [ServerProfile] {
         get {
-            read(addressAccount).flatMap { String(data: $0, encoding: .utf8) }
-                ?? UserDefaults.standard.string(forKey: addressAccount) ?? ""
-        }
-        set { write(Data(newValue.utf8), to: addressAccount) }
-    }
-
-    /// 钥匙串中是否已写入过新版多服务器地址列表（用于区分「显式清空为 []」与「尚未迁移」）
-    static var hasStoredServerAddresses: Bool {
-        read(addressesAccount) != nil
-    }
-
-    /// 已选定的多服务器地址列表：钥匙串已存在新键时原样返回（含显式清空的 []）；仅在新键不存在时回退 UserDefaults 与旧单值 `serverAddress`
-    static var serverAddresses: [String] {
-        get {
-            if let data = read(addressesAccount),
-               let decoded = try? JSONDecoder().decode([String].self, from: data) {
-                return decoded
-            }
-            if let defaultsList = UserDefaults.standard.stringArray(forKey: addressesAccount),
-               !defaultsList.isEmpty {
-                return defaultsList
-            }
-            let legacy = serverAddress
-            return legacy.isEmpty ? [] : [legacy]
-        }
-        set {
-            guard let data = try? JSONEncoder().encode(newValue) else { return }
-            write(data, to: addressesAccount)
-            // 同步写入旧单值键，保持旧版本读取兼容
-            serverAddress = newValue.first ?? ""
-        }
-    }
-
-    /// 服务器自定义图标映射（serverId → ServerIcon.rawValue）
-    static var serverIcons: [String: String] {
-        get {
-            guard let data = read(serverIconsAccount),
-                  let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
-                return [:]
+            guard let data = read(profilesAccount),
+                  let decoded = try? JSONDecoder().decode([ServerProfile].self, from: data) else {
+                return []
             }
             return decoded
         }
         set {
             guard let data = try? JSONEncoder().encode(newValue) else { return }
-            write(data, to: serverIconsAccount)
+            write(data, to: profilesAccount)
         }
     }
 
@@ -165,37 +124,21 @@ enum SharedStore {
         write(data, to: conversationsAccount)
     }
 
-    /// 最近打开的会话 ID：主 App 进入聊天页时写入，分享内容优先落到这个会话
-    static var lastConversationId: String? {
-        get {
-            if let legacy = rawLastConversationId { return legacy }
-            return lastConversationRef?.conversationId
-        }
-        set {
-            writeLastConversationId(newValue)
-            // 旧接口写入后清掉跨服引用，避免读到过期的 serverId
-            SecItemDelete(query(lastConversationRefAccount) as CFDictionary)
-        }
-    }
-
-    /// 最近打开的会话跨服引用；旧版本只存了会话 ID 时回退到旧的单服务器地址
+    /// 最近打开的跨服会话引用：主 App 进入聊天页时写入，分享内容优先落到这里
     static var lastConversationRef: ConversationRef? {
         get {
-            if let data = read(lastConversationRefAccount),
-               let ref = try? JSONDecoder().decode(ConversationRef.self, from: data) {
-                return ref
+            guard let data = read(lastConversationRefAccount),
+                  let ref = try? JSONDecoder().decode(ConversationRef.self, from: data) else {
+                return nil
             }
-            guard let legacy = rawLastConversationId, !legacy.isEmpty else { return nil }
-            return ConversationRef(serverId: serverAddress, conversationId: legacy)
+            return ref
         }
         set {
             if let newValue {
                 guard let data = try? JSONEncoder().encode(newValue) else { return }
                 write(data, to: lastConversationRefAccount)
-                writeLastConversationId(newValue.conversationId)
             } else {
                 SecItemDelete(query(lastConversationRefAccount) as CFDictionary)
-                writeLastConversationId(nil)
             }
         }
     }
@@ -221,21 +164,6 @@ enum SharedStore {
     static func pendingShares() -> [PendingShare] {
         guard let data = read(pendingSharesAccount) else { return [] }
         return (try? JSONDecoder().decode([PendingShare].self, from: data)) ?? []
-    }
-
-    /// 旧单值键里的最近会话 ID（无回退，避免与 lastConversationRef 递归）
-    private static var rawLastConversationId: String? {
-        guard let data = read(lastConversationAccount) else { return nil }
-        let value = String(data: data, encoding: .utf8)
-        return value?.isEmpty == false ? value : nil
-    }
-
-    private static func writeLastConversationId(_ value: String?) {
-        guard let value, !value.isEmpty else {
-            SecItemDelete(query(lastConversationAccount) as CFDictionary)
-            return
-        }
-        write(Data(value.utf8), to: lastConversationAccount)
     }
 
     private static func query(_ account: String) -> [String: Any] {

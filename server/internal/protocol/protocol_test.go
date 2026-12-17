@@ -186,7 +186,7 @@ func TestTaggedUnionsGoldenJSON(t *testing.T) {
 
 func TestNonNilCollectionsAndMCPSessionNull(t *testing.T) {
 	// 零值 EngineSnapshot 编码不得包含任何 null 集合
-	snap := EngineSnapshot{FeatureSettings: DefaultFeatureSettings()}
+	snap := EngineSnapshot{ServerSettings: DefaultServerSettings()}
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		t.Fatalf("EngineSnapshot 编码失败: %v", err)
@@ -289,9 +289,9 @@ func TestFramesAndForwardCompatibility(t *testing.T) {
 
 	// A2UIValue 往返保留 int / float / bool / null / array / object
 	surface := BotSurface{
-		ID:    "s1",
-		BotID: "b1",
-		Mode:  SurfaceModeBlocking,
+		ID:     "s1",
+		BotID:  "b1",
+		Mode:   SurfaceModeBlocking,
 		Status: SurfaceStatusActive,
 		Components: []map[string]A2UIValue{
 			{

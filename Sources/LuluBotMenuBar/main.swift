@@ -8,22 +8,19 @@ import LuluBotMenuBarKit
 /// 绑定主进程 PID，主进程退出或崩溃时自动退出。
 @MainActor
 final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private let store = BotStore()
     private let menu = NSMenu()
     private var statusItem: NSStatusItem?
     private var quickEntryHotKey: HotKeyCombo?
     private var statePayload: MenuBarIPC.StatePayload?
-    private var fallbackConversations: [MenuBarIPC.ConversationItem] = []
     private var parentMonitor: DispatchSourceProcess?
 
     private var activeConversations: [MenuBarIPC.ConversationItem] {
-        statePayload?.conversations ?? fallbackConversations
+        statePayload?.conversations ?? []
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         attachParentExitMonitor()
-        reloadStoreFallback()
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         menu.delegate = self
@@ -42,9 +39,9 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
                 guard let self else { return }
                 if let decoded = MenuBarIPC.decodeState(from: payloadText) {
                     self.statePayload = decoded
+                    self.applySettings(from: decoded)
                     self.updateStatusButton()
                 }
-                self.reloadStoreSettings()
             }
         }
     }
@@ -67,47 +64,10 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         parentMonitor = source
     }
 
-    private func reloadStoreSettings() {
-        let settings = store.loadFeatureSettings()
-        L10n.preferredLanguage = settings.language
-        quickEntryHotKey = settings.quickEntryHotKey
-    }
-
-    /// 尚未收到主应用首次 IPC 推送前的本地磁盘兜底（含单聊 Bot 与群聊，按侧栏顺序）
-    private func reloadStoreFallback() {
-        reloadStoreSettings()
-        let bots = store.loadBots()
-        let groups = store.loadGroups()
-        let orderedIds = BotStore.railOrder(bots: bots, groups: groups, saved: store.loadRailOrder())
-        let botById = Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0) })
-        let groupById = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
-        fallbackConversations = orderedIds.compactMap { id in
-            if let bot = botById[id] {
-                return MenuBarIPC.ConversationItem(
-                    id: bot.id,
-                    name: bot.name,
-                    isGroup: false,
-                    avatar: bot.avatar,
-                    unreadCount: 0,
-                    hotKey: bot.hotKey
-                )
-            }
-            if let group = groupById[id] {
-                let memberAvatars = group.memberIds
-                    .compactMap { botById[$0] }
-                    .prefix(MenuBarIPC.ConversationItem.maxGroupAvatarMembers)
-                    .map { MenuBarIPC.AvatarDescriptor(name: $0.name, avatar: $0.avatar) }
-                return MenuBarIPC.ConversationItem(
-                    id: group.id,
-                    name: group.name,
-                    isGroup: true,
-                    memberAvatars: Array(memberAvatars),
-                    unreadCount: 0,
-                    hotKey: nil
-                )
-            }
-            return nil
-        }
+    /// 应用主应用同步来的语言与快捷键设置
+    private func applySettings(from payload: MenuBarIPC.StatePayload) {
+        L10n.preferredLanguage = payload.language
+        quickEntryHotKey = payload.quickEntryHotKey
     }
 
     private func updateStatusButton() {
@@ -122,11 +82,6 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     // MARK: - NSMenuDelegate
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        if statePayload == nil {
-            reloadStoreFallback()
-        } else {
-            reloadStoreSettings()
-        }
         MenuBarMenuBuilder.populate(
             menu: menu,
             conversations: activeConversations,

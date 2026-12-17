@@ -91,23 +91,19 @@ struct ReplyToastPolicyTests {
         #expect(ConversationDeepLink.parseConversationId(from: wrongScheme) == nil)
     }
 
-    @Test("FeatureSettings 兼容旧 JSON 缺省解码与 Bark 字段往返")
-    func featureSettingsBarkCompatibility() throws {
-        let legacy = Data("{}".utf8)
-        let decoded = try EngineProtocol.decode(FeatureSettings.self, from: legacy)
+    @Test("ServerSettings 兼容缺省解码且仅含远程访问与 Bark 开关字段")
+    func serverSettingsCompatibility() throws {
+        let decoded = try EngineProtocol.decode(ServerSettings.self, from: Data("{}".utf8))
+        #expect(decoded.enableRemoteAccess == false)
         #expect(decoded.barkPushEnabled == false)
-        #expect(decoded.barkPushURL == "")
-        #expect(decoded.barkPushEncryptionKey == "")
 
-        var updated = FeatureSettings()
+        var updated = ServerSettings()
+        updated.enableRemoteAccess = true
         updated.barkPushEnabled = true
-        updated.barkPushURL = "https://bark-worker.maskzh.workers.dev/testKey"
-        updated.barkPushEncryptionKey = "1234567890abcdef"
-        let encoded = try EngineProtocol.encode(updated)
-        let roundTripped = try EngineProtocol.decode(FeatureSettings.self, from: encoded)
-        #expect(roundTripped.barkPushEnabled == true)
-        #expect(roundTripped.barkPushURL == "https://bark-worker.maskzh.workers.dev/testKey")
-        #expect(roundTripped.barkPushEncryptionKey == "1234567890abcdef")
+        let roundTripped = try EngineProtocol.decode(ServerSettings.self, from: try EngineProtocol.encode(updated))
+        #expect(roundTripped == updated)
+        let object = try #require(try JSONSerialization.jsonObject(with: EngineProtocol.encode(updated)) as? [String: Any])
+        #expect(Set(object.keys) == ["enableRemoteAccess", "barkPushEnabled"])
     }
 
     @Test("BotNotificationKind.proactivePost 与新 RPC 帧往返编解码")

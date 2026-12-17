@@ -27,7 +27,7 @@ struct BotInfoPopover: View {
     }
 
     var body: some View {
-        let _ = state.featureSettings.language
+        let _ = state.clientPreferences.language
         return Group {
             if let bot {
                 content(for: bot)

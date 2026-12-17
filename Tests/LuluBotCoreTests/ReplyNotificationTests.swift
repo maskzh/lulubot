@@ -18,8 +18,8 @@ struct ReplyNotificationTests {
 
     @Test("通知点开的窗口默认主窗口，旧设置文件缺字段时也取默认")
     func notificationOpenTargetDefaults() throws {
-        #expect(FeatureSettings().notificationOpensIn == .mainWindow)
-        let decoded = try JSONDecoder().decode(FeatureSettings.self, from: Data("{}".utf8))
+        #expect(ClientPreferences().notificationOpensIn == .mainWindow)
+        let decoded = try JSONDecoder().decode(ClientPreferences.self, from: Data("{}".utf8))
         #expect(decoded.notificationOpensIn == .mainWindow)
     }
 }

@@ -11,24 +11,14 @@ public final class BotStore: @unchecked Sendable {
 
     /// 数据根目录（默认 `~/.lulubot`，可由 `LULUBOT_HOME` 覆盖）
     public let rootURL: URL
-    /// 运行状态 JSON（Bot、群聊、设置等）所在目录
-    public let stateDirURL: URL
-    /// 运行时文件（socket、进程锁、MCP 令牌）所在目录
+    /// 运行时文件（socket、进程锁、MCP 令牌、活动文件）所在目录
     public let runDirURL: URL
     /// 日志目录
     public let logsDirURL: URL
-    public let botsFileURL: URL
-    public let agentsFileURL: URL
-    public let featureSettingsFileURL: URL
-    public let sharedDirURL: URL
+    /// 跨 Bot 共享技能目录（`shared/skills`）
     public let sharedSkillsDirURL: URL
-    /// 群聊列表文件
-    public let groupsFileURL: URL
-    /// 侧栏会话（Bot 与群聊混排）显示顺序文件
-    public let railOrderFileURL: URL
 
     private let fileManager: FileManager
-    private let decoder: JSONDecoder
 
     public init(rootURL: URL? = nil, fileManager: FileManager = .default) {
         self.fileManager = fileManager
@@ -38,58 +28,11 @@ public final class BotStore: @unchecked Sendable {
             ?? envRoot
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent(Self.defaultRootFolderName, isDirectory: true)
         self.rootURL = resolvedRoot
-        let stateDir = resolvedRoot.appendingPathComponent("state", isDirectory: true)
-        self.stateDirURL = stateDir
         self.runDirURL = resolvedRoot.appendingPathComponent("run", isDirectory: true)
         self.logsDirURL = resolvedRoot.appendingPathComponent("logs", isDirectory: true)
-        self.botsFileURL = stateDir.appendingPathComponent("bots.json")
-        self.agentsFileURL = stateDir.appendingPathComponent("agents.json")
-        self.featureSettingsFileURL = stateDir.appendingPathComponent("features.json")
-        self.sharedDirURL = resolvedRoot.appendingPathComponent("shared", isDirectory: true)
-        self.sharedSkillsDirURL = sharedDirURL.appendingPathComponent("skills", isDirectory: true)
-        self.groupsFileURL = stateDir.appendingPathComponent("groups.json")
-        self.railOrderFileURL = stateDir.appendingPathComponent("rail-order.json")
-
-        self.decoder = JSONDecoder()
-        self.decoder.dateDecodingStrategy = .iso8601
-    }
-
-    // MARK: - 只读 JSON 与侧栏排序
-
-    private func readJSON<T: Decodable>(_ type: T.Type, from url: URL, default defaultValue: T) -> T {
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? decoder.decode(T.self, from: data) else {
-            return defaultValue
-        }
-        return decoded
-    }
-
-    public func loadBots() -> [Bot] {
-        readJSON([Bot].self, from: botsFileURL, default: [])
-    }
-
-    public func loadGroups() -> [BotGroup] {
-        readJSON([BotGroup].self, from: groupsFileURL, default: [])
-    }
-
-    public func loadRailOrder() -> [String] {
-        readJSON([String].self, from: railOrderFileURL, default: [])
-    }
-
-    public func loadFeatureSettings() -> FeatureSettings {
-        readJSON(FeatureSettings.self, from: featureSettingsFileURL, default: FeatureSettings())
-    }
-
-    /// 外部 Agent 列表：内置 + 用户添加；同 id 时用户配置覆盖内置
-    public func loadAgents() -> [ExternalAgent] {
-        let custom = readJSON([ExternalAgent].self, from: agentsFileURL, default: [])
-        let builtinIds = Set(ExternalAgent.builtins.map(\.id))
-        return ExternalAgent.builtins.map { builtin in custom.first { $0.id == builtin.id } ?? builtin }
-            + custom.filter { !builtinIds.contains($0.id) }.sorted { $0.name < $1.name }
-    }
-
-    public func agent(for bot: Bot) -> ExternalAgent? {
-        loadAgents().first { $0.id == bot.agentId }
+        self.sharedSkillsDirURL = resolvedRoot
+            .appendingPathComponent("shared", isDirectory: true)
+            .appendingPathComponent("skills", isDirectory: true)
     }
 
     /// 侧栏会话的显示顺序：按保存的顺序；没保存过的 Bot 按 Bot 列表顺序、群按创建顺序排在末尾
@@ -117,8 +60,7 @@ public final class BotStore: @unchecked Sendable {
     }
 
     /// 聚合用户级、LuluBot 共享与当前 Bot 工作区下的可用 Skills（只列出该 Bot 的 Agent 实际能加载的目录）
-    public func discoverAvailableSkills(for bot: Bot?) -> [String] {
-        let agent = bot.flatMap(agent(for:))
+    public func discoverAvailableSkills(for bot: Bot?, agent: ExternalAgent?) -> [String] {
         var dirs: [URL] = [Self.userSkillsDir(for: agent), sharedSkillsDirURL]
         if let bot, let agent {
             dirs.append(

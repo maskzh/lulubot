@@ -353,12 +353,12 @@ func (e *Engine) deleteBot(bot protocol.Bot) {
 	}
 }
 
-func (e *Engine) updateFeatureSettingsLocked(settings protocol.FeatureSettings) {
-	if !reflect.DeepEqual(e.featureSettings, settings) {
-		e.featureSettings = settings
-		e.broadcastLocked(protocol.EventFeatureSettings, protocol.FeatureSettingsEventData{FeatureSettings: e.featureSettings})
+func (e *Engine) updateServerSettingsLocked(settings protocol.ServerSettings) {
+	if !reflect.DeepEqual(e.serverSettings, settings) {
+		e.serverSettings = settings
+		e.broadcastLocked(protocol.EventServerSettings, protocol.ServerSettingsEventData{ServerSettings: e.serverSettings})
 	}
-	_ = e.store.SaveFeatureSettings(settings)
+	_ = e.store.SaveServerSettings(settings)
 }
 
 func (e *Engine) updateAgentLocked(agent protocol.ExternalAgent) {

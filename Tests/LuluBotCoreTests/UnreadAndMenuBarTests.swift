@@ -211,7 +211,9 @@ struct UnreadAndMenuBarTests {
                     hotKey: nil
                 ),
                 groupItem
-            ]
+            ],
+            language: .english,
+            quickEntryHotKey: HotKeyCombo(keyCode: 49, modifiers: 1 << 19, display: "⌥Space")
         )
 
         let encoded = MenuBarIPC.encodeState(payload)

@@ -14,6 +14,10 @@ import (
 const (
 	// DeepSeekAPIKey 语音识别（DeepSeek）API Key 的密钥名与环境变量名。
 	DeepSeekAPIKey = "DEEPSEEK_API_KEY"
+	// BarkPushURL Bark 推送地址的密钥名与环境变量名。
+	BarkPushURL = "BARK_PUSH_URL"
+	// BarkEncryptionKey Bark AES-CBC 加密密钥的密钥名与环境变量名。
+	BarkEncryptionKey = "BARK_ENCRYPTION_KEY"
 	// SourceEnv 密钥来源：环境变量。
 	SourceEnv = "env"
 	// SourceKeychain 密钥来源：持久化密钥存储（macOS 钥匙串或非 macOS 密钥文件）。
@@ -22,6 +26,8 @@ const (
 	KeychainService = "com.maskzh.LuluBot.secrets"
 	// DefaultSecretsFileName 非 macOS 平台落盘保存密钥的默认文件名。
 	DefaultSecretsFileName = "secrets.json"
+	// DefaultSecretsDirName 密钥文件所在的低频配置子目录名（config/secrets.json）。
+	DefaultSecretsDirName = "config"
 )
 
 // 密钥操作哨兵错误（均不包含任何密钥明文）。
@@ -49,7 +55,7 @@ func (e *UnsupportedNameError) Unwrap() error {
 
 // IsAllowed 判断密钥名是否位于允许读写的白名单内。
 func IsAllowed(name string) bool {
-	return name == DeepSeekAPIKey
+	return name == DeepSeekAPIKey || name == BarkPushURL || name == BarkEncryptionKey
 }
 
 // Store 按名称存取敏感值的持久化存储接口（环境变量覆盖由 Secrets 统一处理）。

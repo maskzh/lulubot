@@ -79,3 +79,24 @@ struct RemoteFilesCacheTests {
         files.reset(client: nil)
     }
 }
+
+@MainActor
+@Suite("远程文件缓存清理")
+struct RemoteFilesCacheClearTests {
+    @Test("clearCache(for:) 删除指定服务器的远程文件缓存目录")
+    func clearCacheRemovesEndpointDirectory() throws {
+        let endpoint = EngineEndpoint.webSocket(host: "clear-\(UUID().uuidString.prefix(8))", port: 7788)
+        let client = EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile)
+        let files = RemoteFiles()
+        files.reset(client: client)
+        let root = files.cacheRoot
+        let local = root.appendingPathComponent("/avatars/a.png")
+        try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: local)
+        #expect(FileManager.default.fileExists(atPath: root.path))
+
+        RemoteFiles.clearCache(for: endpoint)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+        files.reset(client: nil)
+    }
+}

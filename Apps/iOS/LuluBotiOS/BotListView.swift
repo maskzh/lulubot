@@ -122,17 +122,27 @@ struct BotListView: View {
             pinButton(entry.target, session: session, showsIcon: false)
                 .tint(mirror.isPinned(entry.target.id) ? Color.secondary : BrandTheme.accent)
         }
-        .contextMenu {
-            pinButton(entry.target, session: session)
-            if mirror.unreadCount(for: entry.target.id) > 0 {
-                Button(L("标为已读", "Mark as Read"), systemImage: "envelope.open") {
-                    session.markRead(conversationId: entry.target.id)
+        .nativeContextActions {
+            let target = entry.target
+            let pinned = mirror.isPinned(target.id)
+            var elements: [MenuElement] = [
+                .action(
+                    title: pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"),
+                    icon: .systemImage(pinned ? "pin.slash" : "pin")
+                ) {
+                    if let request = mirror.togglePin(target.id) { session.perform(request) }
                 }
-            } else if !mirror.tasks(for: entry.target.id).isEmpty {
-                Button(L("标为未读", "Mark as Unread"), systemImage: "envelope.badge") {
-                    session.markUnread(conversationId: entry.target.id)
-                }
+            ]
+            if mirror.unreadCount(for: target.id) > 0 {
+                elements.append(.action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
+                    session.markRead(conversationId: target.id)
+                })
+            } else if !mirror.tasks(for: target.id).isEmpty {
+                elements.append(.action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
+                    session.markUnread(conversationId: target.id)
+                })
             }
+            return MenuModel(elements: elements)
         }
     }
 

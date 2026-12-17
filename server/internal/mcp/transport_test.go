@@ -197,7 +197,7 @@ func TestHTTPServer_Auth_Origin_Session_AndSSEKeepAlive(t *testing.T) {
 }
 
 func TestStdioBridgeSocket(t *testing.T) {
-	// 启动一个模拟 Protocol v9 的 Unix Socket server，验证 SocketClient + StdioBridge 全链路。
+	// 启动一个模拟 Protocol v10 的 Unix Socket server，验证 SocketClient + StdioBridge 全链路。
 	sockPath := filepath.Join(t.TempDir(), "s.sock")
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {

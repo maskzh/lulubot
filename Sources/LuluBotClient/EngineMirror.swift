@@ -38,7 +38,7 @@ public final class EngineMirror {
     /// 各 Bot 定时任务独立后台会话的运行态
     public private(set) var scheduleSessionStatuses: [String: BotRuntimeStatus] = [:]
     public private(set) var imStatuses: [IMChannelKey: IMConnectionState] = [:]
-    public private(set) var featureSettings = FeatureSettings()
+    public private(set) var serverSettings = ServerSettings()
     public private(set) var sharedSkills: [String] = []
     /// 各会话已读游标（旧版 server 未上报时为 nil）
     public private(set) var readCursors: [String: Date]?
@@ -61,7 +61,7 @@ public final class EngineMirror {
     private struct MentionCatalogCacheKey: Equatable {
         let targetId: String?
         let isGroup: Bool
-        let featureSettings: FeatureSettings
+        let preferences: ClientPreferences
         let skills: [String]
         let extraTools: [String]
         let bots: [Bot]
@@ -71,9 +71,6 @@ public final class EngineMirror {
 
     /// 工具文案最短展示时长到期时递增，驱动思考态刷新回「思考中」
     public private(set) var activityDisplayTick = 0
-
-    /// 是否将该连接的语言设置同步到全局 L10n.preferredLanguage（多服时仅主连接开启，避免副服来回覆盖）
-    @ObservationIgnored public var syncsGlobalLanguage = true
 
     public init() {}
 
@@ -89,7 +86,7 @@ public final class EngineMirror {
             surfaces: surfaces, schedules: schedules, botStatuses: botStatuses,
             sessionTitles: sessionTitles, botActivities: botActivities,
             subagentsByBot: subagentsByBot, scheduleSessionStatuses: scheduleSessionStatuses,
-            imStatuses: imStatuses, featureSettings: featureSettings, sharedSkills: sharedSkills,
+            imStatuses: imStatuses, serverSettings: serverSettings, sharedSkills: sharedSkills,
             installedAgentIds: installedAgentIds.map { $0.sorted() },
             readCursors: readCursors,
             isRexInstalled: isRexInstalled,
@@ -162,12 +159,9 @@ public final class EngineMirror {
         case .imStatuses(let next):
             guard imStatuses != next else { return false }
             imStatuses = next
-        case .featureSettings(let next):
-            guard featureSettings != next else { return false }
-            if syncsGlobalLanguage {
-                L10n.preferredLanguage = next.language
-            }
-            featureSettings = next
+        case .serverSettings(let next):
+            guard serverSettings != next else { return false }
+            serverSettings = next
         case .sharedSkills(let next):
             guard sharedSkills != next else { return false }
             sharedSkills = next
@@ -449,7 +443,7 @@ extension EngineSnapshot {
     /// 按事件拆开，与增量事件走同一写入路径
     public var events: [EngineEvent] {
         [
-            .featureSettings(featureSettings), .agents(agents), .bots(bots), .groups(groups), .railOrder(railOrder),
+            .serverSettings(serverSettings), .agents(agents), .bots(bots), .groups(groups), .railOrder(railOrder),
             .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .botStatuses(botStatuses),
             .sessionTitles(sessionTitles), .botActivities(botActivities), .subagents(subagentsByBot),
             .scheduleSessionStatuses(scheduleSessionStatuses), .imStatuses(imStatuses), .sharedSkills(sharedSkills)
@@ -521,7 +515,7 @@ extension EngineMirror {
     /// - 单聊：列其他全部 Bot、能力与技能；当前 Bot 未开启协作时其余 Bot 均标记为禁用态，否则未开启协作的目标 Bot 标记为禁用态；
     ///   能力项在设置里关掉或当前 Bot 关了对应工具组（Apple 服务、记忆）时不列出
     /// - Parameter botSkills: 该 Bot 专属技能（Mac 本机扫描），缺省用共享技能
-    public func mentionCatalog(for target: ChatTarget?, botSkills: [String]? = nil) -> [MentionItem] {
+    public func mentionCatalog(for target: ChatTarget?, botSkills: [String]? = nil, preferences: ClientPreferences = ClientPreferences()) -> [MentionItem] {
         let isGroup: Bool
         if case .group = target { isGroup = true } else { isGroup = false }
         let resolvedSkills = isGroup ? [] : (botSkills ?? sharedSkills)
@@ -529,7 +523,7 @@ extension EngineMirror {
         let cacheKey = MentionCatalogCacheKey(
             targetId: target?.id,
             isGroup: isGroup,
-            featureSettings: featureSettings,
+            preferences: preferences,
             skills: resolvedSkills,
             extraTools: extraTools,
             bots: bots
@@ -548,7 +542,7 @@ extension EngineMirror {
                     disabledReason: bot.isToolGroupEnabled(.collaboration) ? nil : targetDisabledReason
                 )
             }
-            built = MentionParser.buildCatalog(settings: featureSettings, skills: [], extraTools: [], botCandidates: candidates)
+            built = MentionParser.buildCatalog(preferences: preferences, skills: [], extraTools: [], botCandidates: candidates)
         } else {
             let bot = target?.bot
             let currentBotDisabled = bot.map { !$0.isToolGroupEnabled(.collaboration) } ?? false
@@ -571,7 +565,7 @@ extension EngineMirror {
                     )
                 }
             built = MentionParser.buildCatalog(
-                settings: featureSettings,
+                preferences: preferences,
                 skills: resolvedSkills,
                 extraTools: extraTools,
                 botCandidates: otherBots,

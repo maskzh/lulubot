@@ -156,7 +156,7 @@ type Engine struct {
 	subagentsByBot             map[string][]protocol.SubagentTerminalInfo
 	scheduleSessionStatuses    map[string]protocol.BotRuntimeStatus
 	imStatuses                 []protocol.IMChannelStatusEntry
-	featureSettings            protocol.FeatureSettings
+	serverSettings             protocol.ServerSettings
 	sharedSkills               []string
 	readCursors                map[string]time.Time
 	isRexInstalled             bool
@@ -357,7 +357,7 @@ func New(st store.Store, opts Options) *Engine {
 		subagentsByBot:             map[string][]protocol.SubagentTerminalInfo{},
 		scheduleSessionStatuses:    map[string]protocol.BotRuntimeStatus{},
 		imStatuses:                 []protocol.IMChannelStatusEntry{},
-		featureSettings:            protocol.DefaultFeatureSettings(),
+		serverSettings:             protocol.DefaultServerSettings(),
 		sharedSkills:               []string{},
 		readCursors:                map[string]time.Time{},
 		botModels:                  map[string]string{},

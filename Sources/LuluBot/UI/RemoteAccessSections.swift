@@ -10,7 +10,7 @@ struct RemoteAccessSections: View {
     @State private var status: TailnetStatus = .starting
     @State private var confirmsLogout = false
 
-    private var settings: FeatureSettings { state.featureSettings }
+    private var settings: ServerSettings { state.serverSettings }
     private var usesNode: Bool { settings.enableRemoteAccess }
 
     var body: some View {

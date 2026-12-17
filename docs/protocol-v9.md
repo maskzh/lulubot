@@ -1,15 +1,15 @@
-# Lulu Bot Protocol v9 规范（语言中立线协议）
+# Lulu Bot Protocol v10 规范（语言中立线协议）
 
-本文档定义 Lulu Bot 客户端（macOS App、iOS App、CLI、MCP/Hook 工具）与服务端（`lulubot server`）之间的 **Protocol v9** 线协议规范。Protocol v9 彻底移除 Swift `Codable` 默认枚举合成格式与 Apple 2001 参考时间浮点数，采用显式 JSON-RPC 2.0 风格帧结构，确保 Swift 与 Go 跨语言 100% 互通。
+本文档定义 Lulu Bot 客户端（macOS App、iOS App、CLI、MCP/Hook 工具）与服务端（`lulubot server`）之间的 **Protocol v10** 线协议规范。Protocol v10 彻底移除 Swift `Codable` 默认枚举合成格式与 Apple 2001 参考时间浮点数，采用显式 JSON-RPC 2.0 风格帧结构，确保 Swift 与 Go 跨语言 100% 互通。
 
 ---
 
 ## 1. 传输层与帧边界
 
 ### 1.1 协议版本
-- 当前协议版本号：`9`（`EngineProtocol.version = 9`）。
+- 当前协议版本号：`10`（`EngineProtocol.version = 10`）。
 - 客户端建连后发送的首帧（远程连接强制首帧）应为 `id = 0` 的 `hello` 请求。
-- 服务端校验 `params.protocolVersion == 9`；若版本不一致，返回 `error`（`code = "protocol_mismatch"`），远程连接随即由服务端主动关闭。
+- 服务端校验 `params.protocolVersion == 10`；若版本不一致，返回 `error`（`code = "protocol_mismatch"`），远程连接随即由服务端主动关闭。
 
 ### 1.2 本机传输（Unix Domain Socket）
 - 默认路径：`$LULUBOT_HOME/run/server.sock`（未设置 `LULUBOT_HOME` 时为 `~/.lulubot/run/server.sock`），文件权限 `0600`。
@@ -149,7 +149,7 @@
 | `stopServer` | `{}` | `{}`（刷出应答后只退出 server 进程） | **M1** |
 | `shutdown` | `{}` | `{}`（刷出应答后彻底退出） | **M1** |
 | `refreshBotStates` | `{}` | `{}` | M2 |
-| `updateFeatureSettings` | `settings: FeatureSettings` | `{}` | M2 |
+| `updateServerSettings` | `settings: ServerSettings` | `{}` | M2 |
 | `updateBot` | `bot: Bot` | `{}` | M2 |
 | `deleteBot` | `bot: Bot` | `{}` | M2 |
 | `resetBotContext` | `bot: Bot` | `{}` | M2 |
@@ -201,7 +201,7 @@
 | `EngineReply` 分支 | `result` / `error` JSON 结构 |
 | --- | --- |
 | `.ok` | `"result": {}` |
-| `.hello(protocolVersion, build)` | `"result": {"protocolVersion": 9, "build": "1234-1700000000"}` |
+| `.hello(protocolVersion, build)` | `"result": {"protocolVersion": 10, "build": "1234-1700000000"}` |
 | `.snapshot(snapshot, cursor)` | `"result": {"snapshot": { ... }, "cursor": {"epoch": "...", "seq": 0}}` |
 | `.fileChunk(data, totalSize)` | `"result": {"data": "<base64>", "totalSize": 1024}` |
 | `.bot(bot)` | `"result": {"bot": { ... }}` |
@@ -238,7 +238,7 @@
 | `subagents` | `subagentsByBot: {string: [SubagentTerminalInfo]}` | 各 Bot 子代理终端列表替换 |
 | `scheduleSessionStatuses` | `scheduleSessionStatuses: {string: BotRuntimeStatus}` | 各独立定时会话运行态替换 |
 | `imStatuses` | `imStatuses: [IMChannelStatusEntry]` | 各 Bot IM 渠道连接状态列表替换 |
-| `featureSettings` | `featureSettings: FeatureSettings` | 功能开关与偏好替换 |
+| `serverSettings` | `serverSettings: ServerSettings` | 服务端设置替换（仅远程访问与 Bark 开关） |
 | `sharedSkills` | `sharedSkills: [string]` | 共享技能目录名列表替换 |
 | `readCursors` | `readCursors: {string: "<RFC3339>"}` | 各会话已读游标替换 |
 | `rexInstalled` | `isRexInstalled: bool` | 宿主机 Rex 可用性变化 |
@@ -269,7 +269,7 @@
   "subagentsByBot": {},
   "scheduleSessionStatuses": {},
   "imStatuses": [],
-  "featureSettings": { ... },
+  "serverSettings": { ... },
   "sharedSkills": [],
   "installedAgentIds": ["claude-code", "codex"],
   "readCursors": {"bot-1": "2026-12-15T09:40:01.000Z"},
@@ -322,10 +322,10 @@
 ### 7.3 持久化结构体字段清单（与 `~/.lulubot` 磁盘 100% 同构）
 
 - **`Bot`**（`state/bots.json`）：`id`, `name`, `agentId`, `workspacePath`, `herdrSessionName`, `memoryNamespace`, `enabledMCPs: [string]`, `enabledSkills: [string]`, `createdAt: RFC3339`, `summary?`, `avatar?`, `isLead: bool`, `hasConversation: bool`, `sessionId?`, `hotKey?: {keyCode: uint32, modifiers: uint32, display: string}`, `imChannels: [IMChannelConfig]`, `disabledToolGroups: [string]`, `scheduleAgentId?`。
-- **`ExternalAgent`**（`state/agents.json` 仅存与内置不同的项）：`id`, `name`, `command: [string]`, `resumeCommand?: [string]`, `integration: "claudeCode"|"codex"|"agy"|"pi"`, `isBuiltin: bool`。
+- **`ExternalAgent`**（`config/agents.json` 仅存与内置不同的项）：`id`, `name`, `command: [string]`, `resumeCommand?: [string]`, `integration: "claudeCode"|"codex"|"agy"|"pi"`, `isBuiltin: bool`。
 - **`BotGroup`**（`state/groups.json`）：`id`, `name`, `memberIds: [string]`, `createdAt: RFC3339`, `seenIds: {string: [string]}`。
 - **`DispatchTask`**（`state/tasks.json` 及 `history.jsonl`）：`id`, `botId`, `botName`, `prompt`, `displayPrompt?`, `segments?: [MessageSegment]`, `fromBotId?`, `senderBotId?`, `imSource?: IMMessageSource`, `groupId?`, `attachments?: MessageAttachments`, `createdAt: RFC3339`, `completedAt?: RFC3339`, `status: "queued"|"running"|"completed"|"failed"|"cancelled"|"contextReset"`, `followUps: [TaskFollowUp]`, `reply?: TaskReply`, `postReplies: [TaskReply]`, `label?`, `isSystemEvent: bool`, `steps: [TaskStep]`, `awaitTurnAfter?: int`, `replyReminded: bool`, `errorMessage?`, `agentId?`, `agentName?`, `integration?`, `agentSessionId?`, `cwd?`。
 - **`BotSurface`**（`state/surfaces.json`）：`id`, `botId`, `taskId?`, `imSource?`, `imMessageId?`, `mode: "blocking"|"interactive"`, `status: "active"|"resolved"|"dismissed"`, `title?`, `components: [{string: A2UIValue}]`, `data?: {string: A2UIValue}`, `lastAction?: {name, context?, data?, timestamp: RFC3339}`, `imReplyText?`, `createdAt: RFC3339`, `updatedAt: RFC3339`。
 - **`BotSchedule`**（`state/schedules.json`）：`id`, `botId`, `name`, `kind: ScheduleKind`, `prompt`, `sessionMode: "isolated"|"main"`, `enabled: bool`, `createdAt: RFC3339`, `lastFiredAt?: RFC3339`, `nextFireAt?: RFC3339`, `lastStatus?: ScheduleRunStatus`, `fireCount: int`, `maxRuns?: int`, `sessionRotateRuns?: int`, `sessionEpoch: int`, `sessionRuns: int`。
-- **`FeatureSettings`**（`state/features.json`）：`enableSelectionCapture`, `enableSelectionPopup`, `enableClipboardFallback`, `enableScreenshot`, `enableAttachments`, `enableReminders`, `enableCalendar`, `enableNotes`, `enableShortcuts`, `enableSystemControl`, `quickEntryHotKey?`, `disableQuickEntryHotKey`, `language: "system"|"zh-Hans"|"en"`, `chatFontSize: "small"|"medium"|"large"|"extraLarge"`, `notificationOpensIn: "mainWindow"|"standaloneWindow"`, `enableRemoteAccess`。
+- **`ServerSettings`**（`config/server.json`）：`enableRemoteAccess: bool`, `barkPushEnabled: bool`。语言、字号、快捷键与能力开关等属于客户端本地偏好（各端 `UserDefaults` 的 `LuluBotClientPreferences`），不在协议内传输；Bark 推送地址与加密密钥经 `secretStatus` / `setSecret` 按密钥名 `BARK_PUSH_URL` / `BARK_ENCRYPTION_KEY` 管理，永不回传明文。
 - **`ArtifactMeta`**（`artifacts/<id>/meta.json`）：`id`, `title`, `description?`, `botId?`, `botName?`, `currentVersion: int`, `versions: [{version: int, createdAt: RFC3339, entryFile: string, fileCount: int, totalBytes: int}]`, `createdAt: RFC3339`, `updatedAt: RFC3339`。

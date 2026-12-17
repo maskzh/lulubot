@@ -70,7 +70,7 @@ struct ChatRailPane: View {
     private var canCreateGroup: Bool { state.bots.count >= BotGroup.minMembers }
 
     var body: some View {
-        let _ = state.featureSettings.language
+        let _ = state.clientPreferences.language
         BotRail(
             state: state,
             isNewBotMenuPresented: isNewBotMenuPresented,
@@ -183,7 +183,7 @@ struct ChatTopBarPane: View {
     static var height: CGFloat { WindowLayout.edgeVerticalInset + WindowLayout.controlHeight }
 
     var body: some View {
-        let _ = state.featureSettings.language
+        let _ = state.clientPreferences.language
         let target = context.target
         bar(target: target)
             .padding(.top, WindowLayout.edgeVerticalInset)

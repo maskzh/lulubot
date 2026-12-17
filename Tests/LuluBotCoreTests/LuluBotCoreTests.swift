@@ -73,7 +73,7 @@ struct LuluBotCoreTests {
     @Test("EffectiveFeatures 门控与缺失权限汇总（缺失字段取默认值）")
     func featureGatingAndLegacyDecoding() throws {
         let legacyJSON = Data(#"{"enableSelectionCapture":true,"enableScreenshot":false,"enableVoiceInput":true}"#.utf8)
-        let decoded = try JSONDecoder().decode(FeatureSettings.self, from: legacyJSON)
+        let decoded = try JSONDecoder().decode(ClientPreferences.self, from: legacyJSON)
         #expect(decoded.enableSelectionCapture == true)
         #expect(decoded.enableSelectionPopup == true)
         #expect(decoded.enableScreenshot == false)
@@ -84,14 +84,14 @@ struct LuluBotCoreTests {
         #expect(decoded.enableSystemControl == true)
         #expect(decoded.quickEntryHotKey == nil)
 
-        var settings = FeatureSettings()
+        var settings = ClientPreferences()
         let missingAll = FeaturePrerequisites(
             hasAccessibilityPermission: false,
             hasScreenRecordingPermission: false,
             hasRemindersPermission: false,
             hasCalendarsPermission: false
         )
-        let gatedOff = EffectiveFeatures.evaluate(settings: settings, prerequisites: missingAll)
+        let gatedOff = EffectiveFeatures.evaluate(preferences: settings, prerequisites: missingAll)
         #expect(!gatedOff.selectionCapture.isActive)
         #expect(!gatedOff.selectionPopup.isAvailable && !gatedOff.selectionPopup.isActive)
         #expect(gatedOff.selectionPopup.blockingPermission == .accessibility)
@@ -103,7 +103,7 @@ struct LuluBotCoreTests {
         #expect(gatedOff.missingPermissions == [.accessibility, .screenRecording])
 
         settings.enableScreenshot = false
-        let partial = EffectiveFeatures.evaluate(settings: settings, prerequisites: missingAll)
+        let partial = EffectiveFeatures.evaluate(preferences: settings, prerequisites: missingAll)
         #expect(partial.missingPermissions == [.accessibility])
 
         let readyAll = FeaturePrerequisites(
@@ -112,7 +112,7 @@ struct LuluBotCoreTests {
             hasRemindersPermission: true,
             hasCalendarsPermission: true
         )
-        let gatedReady = EffectiveFeatures.evaluate(settings: settings, prerequisites: readyAll)
+        let gatedReady = EffectiveFeatures.evaluate(preferences: settings, prerequisites: readyAll)
         #expect(gatedReady.selectionCapture.isActive)
         #expect(gatedReady.selectionPopup.isAvailable && gatedReady.selectionPopup.isActive)
         #expect(gatedReady.screenshot.isAvailable && !gatedReady.screenshot.isActive)
@@ -126,9 +126,9 @@ struct LuluBotCoreTests {
         settings.enableReminders = false
         settings.enableNotes = false
         settings.enableSystemControl = false
-        let persistedPopupOff = try JSONDecoder().decode(FeatureSettings.self, from: JSONEncoder().encode(settings))
+        let persistedPopupOff = try JSONDecoder().decode(ClientPreferences.self, from: JSONEncoder().encode(settings))
         #expect(persistedPopupOff.enableSelectionPopup == false)
-        let splitOff = EffectiveFeatures.evaluate(settings: persistedPopupOff, prerequisites: readyAll)
+        let splitOff = EffectiveFeatures.evaluate(preferences: persistedPopupOff, prerequisites: readyAll)
         #expect(splitOff.selectionPopup.isAvailable && !splitOff.selectionPopup.isActive)
         #expect(splitOff.reminders.isAvailable && !splitOff.reminders.isActive)
         #expect(splitOff.calendar.isAvailable && splitOff.calendar.isActive)
@@ -140,7 +140,7 @@ struct LuluBotCoreTests {
     @Test("@ 菜单能力项：当前 Bot 关了 Apple 服务或记忆时不列出对应能力")
     func mentionCatalogHidesToolsOfDisabledGroups() {
         func refs(_ groups: Set<BotToolGroup>) -> Set<String> {
-            Set(MentionParser.buildCatalog(settings: FeatureSettings(), skills: [], botCandidates: [], disabledToolGroups: groups).map(\.referenceName))
+            Set(MentionParser.buildCatalog(preferences: ClientPreferences(), skills: [], botCandidates: [], disabledToolGroups: groups).map(\.referenceName))
         }
         #expect(refs([]) == ["reminders", "calendar", "notes", "shortcuts", "memory"])
         #expect(refs([.appleServices]) == ["memory"])
@@ -155,7 +155,7 @@ struct LuluBotCoreTests {
         #expect(MentionParser.activeQuery(in: "@")?.query == "")
 
         let catalog = MentionParser.buildCatalog(
-            settings: FeatureSettings(),
+            preferences: ClientPreferences(),
             skills: ["lulubot-inbox", "rex"],
             extraTools: ["linear"],
             bots: [("Writer", "润色稿件")]
@@ -181,11 +181,11 @@ struct LuluBotCoreTests {
         #expect(extracted.map(\.referenceName) == ["memory", "calendar", "Writer"])
 
         // 单独关闭部分 Apple 能力开关后，仅隐藏对应项，其余能力与记忆保留
-        var partialDisabled = FeatureSettings()
+        var partialDisabled = ClientPreferences()
         partialDisabled.enableReminders = false
         partialDisabled.enableNotes = false
         let disabledCatalog = MentionParser.buildCatalog(
-            settings: partialDisabled,
+            preferences: partialDisabled,
             skills: ["lulubot-inbox", "rex"],
             extraTools: ["linear"],
             bots: [("Writer", "润色稿件")]
@@ -507,13 +507,13 @@ struct LuluBotCoreTests {
 
         // 旧版 features.json 未含 language 字段时应兼容默认 .system
         let legacyJSON = Data("{\"contextCapture\":true}".utf8)
-        let decoded = try JSONDecoder().decode(FeatureSettings.self, from: legacyJSON)
+        let decoded = try JSONDecoder().decode(ClientPreferences.self, from: legacyJSON)
         #expect(decoded.language == .system)
 
-        var custom = FeatureSettings()
+        var custom = ClientPreferences()
         custom.language = .english
         let encoded = try JSONEncoder().encode(custom)
-        let roundtrip = try JSONDecoder().decode(FeatureSettings.self, from: encoded)
+        let roundtrip = try JSONDecoder().decode(ClientPreferences.self, from: encoded)
         #expect(roundtrip.language == .english)
     }
 

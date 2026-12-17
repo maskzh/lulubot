@@ -86,10 +86,6 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
             }
         }
         connections = next
-        // 多服时仅主连接（首台）同步全局界面语言，避免副服静默来回覆写 L10n.preferredLanguage
-        for (index, connection) in connections.enumerated() {
-            connection.session.mirror.syncsGlobalLanguage = (index == 0)
-        }
         for connection in toStart { connection.start() }
         return next
     }
@@ -103,7 +99,6 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
         if let existing = connection(for: id) { return existing }
         guard let created = makeConnection(address: trimmed) else { return nil }
         connections.append(created)
-        created.session.mirror.syncsGlobalLanguage = (connections.count == 1)
         created.start()
         return created
     }
@@ -115,9 +110,6 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
         guard let index = connections.firstIndex(where: { $0.id == id }) else { return nil }
         let removed = connections.remove(at: index)
         removed.stop()
-        for (idx, connection) in connections.enumerated() {
-            connection.session.mirror.syncsGlobalLanguage = (idx == 0)
-        }
         return removed
     }
 

@@ -52,7 +52,7 @@ func TestFileStoreDiskCompatibilityAndRoundTrip(t *testing.T) {
 		t.Fatalf("SaveAgents 失败: %v", err)
 	}
 	// 磁盘上应只存修改过的内置项和自定义项（2 项）
-	rawAgents, err := os.ReadFile(filepath.Join(root, "state", "agents.json"))
+	rawAgents, err := os.ReadFile(filepath.Join(root, "config", "agents.json"))
 	if err != nil {
 		t.Fatalf("读取 agents.json 失败: %v", err)
 	}
@@ -137,14 +137,18 @@ func TestFileStoreDiskCompatibilityAndRoundTrip(t *testing.T) {
 		t.Fatalf("read-cursors 线协议毫秒精度丢失: got %s", wireCursor)
 	}
 
-	// 验证 features.json / agent-sessions.json / uploads 清空 / shared skills
-	settings := protocol.DefaultFeatureSettings()
+	// 验证 config/server.json / agent-sessions.json / uploads 清空 / shared skills
+	settings := protocol.DefaultServerSettings()
 	settings.EnableRemoteAccess = true
-	if err := st.SaveFeatureSettings(settings); err != nil {
-		t.Fatalf("SaveFeatureSettings 失败: %v", err)
+	settings.BarkPushEnabled = true
+	if err := st.SaveServerSettings(settings); err != nil {
+		t.Fatalf("SaveServerSettings 失败: %v", err)
 	}
-	if !st.LoadFeatureSettings().EnableRemoteAccess {
-		t.Fatalf("FeatureSettings 往返失败")
+	if !st.LoadServerSettings().EnableRemoteAccess || !st.LoadServerSettings().BarkPushEnabled {
+		t.Fatalf("ServerSettings 往返失败")
+	}
+	if fileExists(filepath.Join(root, "state", "features.json")) {
+		t.Fatalf("不应再写入 state/features.json")
 	}
 	if err := st.RecordAgentSession("bot-lulu", "sess-123"); err != nil {
 		t.Fatalf("RecordAgentSession 失败: %v", err)
@@ -418,5 +422,87 @@ func TestDeleteGroupSafetyPruneStrictAndLockFailure(t *testing.T) {
 	})
 	if err == nil || ran {
 		t.Fatalf("文件锁不可用时 withLock 应报错且不执行写闭包：err=%v ran=%v", err, ran)
+	}
+}
+
+func TestFileStoreDirectoryLayeringAndActivityCleanup(t *testing.T) {
+	root := t.TempDir()
+	st := NewFileStore(root)
+	if err := st.Bootstrap(); err != nil {
+		t.Fatalf("Bootstrap 失败: %v", err)
+	}
+	for _, dir := range []string{"config", "state", filepath.Join("run", ActivityDirName)} {
+		if !fileExists(filepath.Join(root, dir)) {
+			t.Fatalf("Bootstrap 应创建目录 %s", dir)
+		}
+	}
+
+	// 配置文件与密钥文件均落在 config/ 下
+	if err := st.SaveServerSettings(protocol.ServerSettings{BarkPushEnabled: true}); err != nil {
+		t.Fatalf("SaveServerSettings 失败: %v", err)
+	}
+	if !fileExists(filepath.Join(root, "config", "server.json")) {
+		t.Fatalf("server.json 应位于 config/")
+	}
+	if err := st.SaveSharedMCPs(nil); err != nil {
+		t.Fatalf("SaveSharedMCPs 失败: %v", err)
+	}
+	if !fileExists(filepath.Join(root, "config", "mcps.json")) {
+		t.Fatalf("mcps.json 应位于 config/")
+	}
+
+	bot := protocol.Bot{
+		ID:               "bot-active",
+		Name:             "Active",
+		AgentID:          "codex",
+		WorkspacePath:    filepath.Join(root, "bots", "bot-active"),
+		HerdrSessionName: "bot-active",
+		MemoryNamespace:  "bot-active",
+		CreatedAt:        protocol.NowTimestamp(),
+		IsLead:           true,
+	}
+	if err := st.UpsertBot(bot); err != nil {
+		t.Fatalf("UpsertBot 失败: %v", err)
+	}
+	writeAct := func(botID string) string {
+		path := filepath.Join(root, "run", ActivityDirName, sanitizeActivityName(botID)+".json")
+		data, err := json.Marshal(protocol.BotActivity{BotID: botID, Kind: "thinking", UpdatedAt: protocol.NowTimestamp()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	activePath := writeAct(bot.ID)
+	orphanPath := writeAct("bot-deleted")
+	if acts := st.LoadActivities(); len(acts) != 2 {
+		t.Fatalf("LoadActivities 应读取 run/activity 下两个文件，实际 %+v", acts)
+	}
+	// 删除 Bot 时应清理其活动文件
+	writeAct("bot-remove-me")
+	if err := st.UpsertBot(protocol.Bot{
+		ID: "bot-remove-me", Name: "Remove", AgentID: "codex",
+		WorkspacePath:    filepath.Join(root, "bots", "bot-remove-me"),
+		HerdrSessionName: "bot-remove-me", MemoryNamespace: "bot-remove-me", CreatedAt: protocol.NowTimestamp(),
+	}); err != nil {
+		t.Fatalf("UpsertBot 失败: %v", err)
+	}
+	if err := st.DeleteBot("bot-remove-me"); err != nil {
+		t.Fatalf("DeleteBot 失败: %v", err)
+	}
+	if fileExists(filepath.Join(root, "run", ActivityDirName, "bot-remove-me.json")) {
+		t.Fatalf("DeleteBot 应删除对应活动文件")
+	}
+
+	if err := st.PruneOrphanedState(); err != nil {
+		t.Fatalf("PruneOrphanedState 失败: %v", err)
+	}
+	if !fileExists(activePath) {
+		t.Fatalf("现存 Bot 的活动文件不应被清理")
+	}
+	if fileExists(orphanPath) {
+		t.Fatalf("孤儿活动文件应被清理")
 	}
 }

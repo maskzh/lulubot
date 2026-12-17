@@ -6,8 +6,8 @@ import (
 
 // M2 请求参数结构体定义（字段名与 Swift EngineProtocol+Codable 100% 一致）。
 
-type updateFeatureSettingsParams struct {
-	Settings protocol.FeatureSettings `json:"settings"`
+type updateServerSettingsParams struct {
+	Settings protocol.ServerSettings `json:"settings"`
 }
 
 type botOnlyParams struct {

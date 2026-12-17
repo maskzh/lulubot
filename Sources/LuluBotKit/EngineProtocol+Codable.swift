@@ -32,7 +32,7 @@ extension EngineRequest: Codable {
         case params
     }
 
-    /// 全部请求方法名（与 docs/protocol-v9.md 第 4 节一一对应）
+    /// 全部请求方法名（与 Protocol v10 规范一一对应）
     private enum MethodName: String {
         case hello
         case snapshot
@@ -41,7 +41,7 @@ extension EngineRequest: Codable {
         case reload
         case stopServer
         case shutdown
-        case updateFeatureSettings
+        case updateServerSettings
         case updateBot
         case deleteBot
         case resetBotContext
@@ -193,8 +193,8 @@ extension EngineRequest: Codable {
             _ = try begin(.stopServer)
         case .shutdown:
             _ = try begin(.shutdown)
-        case .updateFeatureSettings(let settings):
-            var p = try begin(.updateFeatureSettings)
+        case .updateServerSettings(let settings):
+            var p = try begin(.updateServerSettings)
             try p.encode(settings, forKey: .settings)
         case .updateBot(let bot):
             var p = try begin(.updateBot)
@@ -426,8 +426,8 @@ extension EngineRequest: Codable {
                 epoch: try p.decode(String.self, forKey: .epoch),
                 seq: try p.decode(Int.self, forKey: .seq)
             ))
-        case .updateFeatureSettings:
-            return .updateFeatureSettings(try p.decode(FeatureSettings.self, forKey: .settings))
+        case .updateServerSettings:
+            return .updateServerSettings(try p.decode(ServerSettings.self, forKey: .settings))
         case .updateBot:
             return .updateBot(try p.decode(Bot.self, forKey: .bot))
         case .deleteBot:

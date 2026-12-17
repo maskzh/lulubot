@@ -128,11 +128,12 @@ struct GoServerInteropTests {
 
         // 1. 直接写入全套 Go Server 兼容的持久化状态夹具（state/*.json + history.jsonl + artifacts/）
         let store = BotStore(rootURL: homeURL)
-        let stateDir = store.stateDirURL
+        let configDir = homeURL.appendingPathComponent("config", isDirectory: true)
+        let stateDir = homeURL.appendingPathComponent("state", isDirectory: true)
         let runDir = store.runDirURL
         let alphaWorkspace = homeURL.appendingPathComponent("bots/bot-alpha", isDirectory: true)
         let betaWorkspace = homeURL.appendingPathComponent("bots/bot-beta", isDirectory: true)
-        for dir in [stateDir, runDir, store.logsDirURL, alphaWorkspace, betaWorkspace] {
+        for dir in [configDir, stateDir, runDir, store.logsDirURL, alphaWorkspace, betaWorkspace] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         let fixtureEncoder = JSONEncoder()
@@ -141,6 +142,10 @@ struct GoServerInteropTests {
         func writeFixture<T: Encodable>(_ value: T, to fileName: String) throws {
             let data = try fixtureEncoder.encode(value)
             try data.write(to: stateDir.appendingPathComponent(fileName), options: .atomic)
+        }
+        func writeConfigFixture<T: Encodable>(_ value: T, to fileName: String) throws {
+            let data = try fixtureEncoder.encode(value)
+            try data.write(to: configDir.appendingPathComponent(fileName), options: .atomic)
         }
 
         let createdAt = Date(timeIntervalSince1970: 1_797_320_000)
@@ -242,12 +247,11 @@ struct GoServerInteropTests {
         )
         try writeFixture([schedule], to: "schedules.json")
 
-        // 写入特性设置与已读游标
-        var settings = FeatureSettings()
-        settings.language = .english
-        settings.chatFontSize = .large
+        // 写入服务端设置（config/server.json）与已读游标
+        var settings = ServerSettings()
+        settings.barkPushEnabled = true
         settings.enableRemoteAccess = false
-        try writeFixture(settings, to: "features.json")
+        try writeConfigFixture(settings, to: "server.json")
 
         let initialCursorDate = replyTime.addingTimeInterval(5)
         try writeFixture([botAlpha.id: initialCursorDate.timeIntervalSince1970], to: "read-cursors.json")
@@ -345,8 +349,8 @@ struct GoServerInteropTests {
         #expect(snap.tasks.contains { $0.id == currentTask.id && $0.reply?.text == "Protocol v9 互通正常" })
         #expect(snap.surfaces.map(\.id) == [surface.id])
         #expect(snap.schedules.map(\.id) == [schedule.id])
-        #expect(snap.featureSettings.language == .english)
-        #expect(snap.featureSettings.chatFontSize == .large)
+        #expect(snap.serverSettings.barkPushEnabled == true)
+        #expect(snap.serverSettings.enableRemoteAccess == false)
         #expect(snap.homeDirectory?.isEmpty == false)
         let snapReadCursor = try #require(snap.readCursors?[botAlpha.id])
         #expect(abs(snapReadCursor.timeIntervalSince(initialCursorDate)) < Self.dateToleranceSeconds)

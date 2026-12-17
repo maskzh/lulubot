@@ -55,14 +55,14 @@ type ServerClient interface {
 	MCPCall(ctx context.Context, botID, sessionKey, tool, arguments string) (string, error)
 }
 
-// MCPSessionParams Protocol v9 mcpSession 请求参数（与 Swift EngineProtocol+Codable 一致）。
+// MCPSessionParams Protocol v10 mcpSession 请求参数（与 Swift EngineProtocol+Codable 一致）。
 type MCPSessionParams struct {
 	BotID      *string  `json:"botId,omitempty"`
 	CWDs       []string `json:"cwds"`
 	SessionKey *string  `json:"sessionKey,omitempty"`
 }
 
-// MCPCallParams Protocol v9 mcpCall 请求参数（与 Swift EngineProtocol+Codable 一致）。
+// MCPCallParams Protocol v10 mcpCall 请求参数（与 Swift EngineProtocol+Codable 一致）。
 type MCPCallParams struct {
 	BotID      string  `json:"botId"`
 	SessionKey *string `json:"sessionKey,omitempty"`
@@ -70,7 +70,7 @@ type MCPCallParams struct {
 	Arguments  string  `json:"arguments"`
 }
 
-// SocketClient 通过本机 Unix Socket 使用 Protocol v9 NDJSON 帧与 lulubot-server 通信。
+// SocketClient 通过本机 Unix Socket 使用 Protocol v10 NDJSON 帧与 lulubot-server 通信。
 type SocketClient struct {
 	mu         sync.Mutex
 	conn       net.Conn
@@ -80,7 +80,7 @@ type SocketClient struct {
 	timeout    time.Duration
 }
 
-// DialSocketClient 连接本机 server.sock 并完成 Protocol v9 工具客户端（tool）握手。
+// DialSocketClient 连接本机 server.sock 并完成 Protocol v10 工具客户端（tool）握手。
 func DialSocketClient(ctx context.Context, socketPath string, timeout time.Duration) (*SocketClient, error) {
 	if timeout <= 0 {
 		timeout = DefaultConnectTimeout

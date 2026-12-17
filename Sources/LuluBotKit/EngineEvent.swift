@@ -1,7 +1,7 @@
 import Foundation
 import LuluBotCore
 
-/// IM 渠道连接状态条目（Protocol v9 线格式数组元素，避免非字符串键字典编成键值交替数组）
+/// IM 渠道连接状态条目（Protocol v10 线格式数组元素，避免非字符串键字典编成键值交替数组）
 public struct IMChannelStatusEntry: Codable, Equatable, Sendable {
     public var botId: String
     public var channelId: String
@@ -42,7 +42,7 @@ public struct EngineSnapshot: Sendable {
     public var subagentsByBot: [String: [SubagentTerminalInfo]]
     public var scheduleSessionStatuses: [String: BotRuntimeStatus]
     public var imStatuses: [IMChannelKey: IMConnectionState]
-    public var featureSettings: FeatureSettings
+    public var serverSettings: ServerSettings
     public var sharedSkills: [String]
     /// server 所在机器上已安装的 Agent id（旧版 server 没有）
     public var installedAgentIds: [String]?
@@ -66,7 +66,7 @@ public struct EngineSnapshot: Sendable {
         surfaces: [BotSurface], schedules: [BotSchedule], botStatuses: [String: BotRuntimeStatus],
         sessionTitles: [String: String], botActivities: [String: BotActivity],
         subagentsByBot: [String: [SubagentTerminalInfo]], scheduleSessionStatuses: [String: BotRuntimeStatus],
-        imStatuses: [IMChannelKey: IMConnectionState], featureSettings: FeatureSettings, sharedSkills: [String],
+        imStatuses: [IMChannelKey: IMConnectionState], serverSettings: ServerSettings, sharedSkills: [String],
         installedAgentIds: [String]? = nil,
         readCursors: [String: Date]? = nil,
         isRexInstalled: Bool? = nil,
@@ -89,7 +89,7 @@ public struct EngineSnapshot: Sendable {
         self.subagentsByBot = subagentsByBot
         self.scheduleSessionStatuses = scheduleSessionStatuses
         self.imStatuses = imStatuses
-        self.featureSettings = featureSettings
+        self.serverSettings = serverSettings
         self.sharedSkills = sharedSkills
         self.installedAgentIds = installedAgentIds
         self.readCursors = readCursors
@@ -128,7 +128,7 @@ public enum EngineEvent: Sendable {
     case subagents([String: [SubagentTerminalInfo]])
     case scheduleSessionStatuses([String: BotRuntimeStatus])
     case imStatuses([IMChannelKey: IMConnectionState])
-    case featureSettings(FeatureSettings)
+    case serverSettings(ServerSettings)
     case sharedSkills([String])
     /// 各会话已读游标全量同步
     case readCursors([String: Date])

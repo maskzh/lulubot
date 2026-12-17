@@ -19,7 +19,7 @@ struct ChatComposerPane: View {
     let width: ComposerWidth
 
     var body: some View {
-        let _ = state.featureSettings.language
+        let _ = state.clientPreferences.language
         if let target = context.target {
             let pendingBot = state.members(of: target).first { BotInteractionDock.isNeeded(state: state, bot: $0) }
             let blockingSurfaces = state.members(of: target).flatMap(state.pendingBlockingSurfaces(for:))
@@ -50,7 +50,7 @@ struct ChatComposerPane: View {
             }
             .animation(DS.Motion.standard, value: pendingBot?.id)
             .animation(DS.Motion.standard, value: blockingSurfaces.map(\.id))
-            .environment(\.chatFontSize, state.featureSettings.chatFontSize)
+            .environment(\.chatFontSize, state.clientPreferences.chatFontSize)
             // 按实际宽度定宽，intrinsic 高度才按真实换行计算
             .frame(width: width.value > 0 ? width.value : nil)
         }

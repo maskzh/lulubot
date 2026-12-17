@@ -192,7 +192,7 @@ struct TranscriptTimelineTests {
     @Test("ChatFontSize 默认标准 14pt、步进边界与旧配置兼容解码，以及 ⌘+ / ⌘- / ⌘0 快捷键")
     func chatFontSizeAndShortcuts() throws {
         // 缺省字段的旧版 JSON 默认解码为标准 14pt
-        let decoded = try JSONDecoder().decode(FeatureSettings.self, from: Data("{}".utf8))
+        let decoded = try JSONDecoder().decode(ClientPreferences.self, from: Data("{}".utf8))
         #expect(decoded.chatFontSize == .medium)
         #expect(decoded.chatFontSize.bodyPointSize == 14)
         #expect(decoded.chatFontSize.codePointSize == 13)

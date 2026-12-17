@@ -12,6 +12,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/notify"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/secrets"
 )
 
 // 外部 Agent 模型列表探测重试常量。
@@ -41,7 +42,7 @@ func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 		SubagentsByBot:             copySubagentsMap(e.subagentsByBot),
 		ScheduleSessionStatuses:    copyMap(e.scheduleSessionStatuses),
 		IMStatuses:                 append([]protocol.IMChannelStatusEntry{}, e.imStatuses...),
-		FeatureSettings:            e.featureSettings,
+		ServerSettings:             e.serverSettings,
 		SharedSkills:               append([]string{}, e.sharedSkills...),
 		InstalledAgentIDs:          append([]string{}, e.installedAgentIDs...),
 		ReadCursors:                wireCursors,
@@ -95,14 +96,17 @@ func (e *Engine) shouldSuppressBarkLocked(targetConversationID string) bool {
 
 // dispatchBarkNotificationLocked 在开启 Bark 且未被在线客户端抑制时，异步发送 Bark 推送（不阻塞主循环）。
 func (e *Engine) dispatchBarkNotificationLocked(bot protocol.Bot, kind protocol.BotNotificationKind, conversationID *string) {
-	if e.barkSender == nil || !e.featureSettings.BarkPushEnabled {
+	if e.barkSender == nil || !e.serverSettings.BarkPushEnabled {
 		return
 	}
-	rawURL := strings.TrimSpace(e.featureSettings.BarkPushURL)
-	if rawURL == "" {
+	rawURL, ok := e.secrets.Value(secrets.BarkPushURL)
+	if !ok {
 		return
 	}
-	encryptionKey := strings.TrimSpace(e.featureSettings.BarkPushEncryptionKey)
+	encryptionKey := ""
+	if key, ok := e.secrets.Value(secrets.BarkEncryptionKey); ok {
+		encryptionKey = key
+	}
 	targetKey := bot.ID
 	groupName := ""
 	if conversationID != nil && strings.TrimSpace(*conversationID) != "" {
@@ -130,23 +134,17 @@ func (e *Engine) dispatchBarkNotificationLocked(bot protocol.Bot, kind protocol.
 	})
 }
 
-// testBarkPush 同步发送一条 Bark 测试推送；未传入参数时分别回退当前已保存的 barkPushURL 与 barkPushEncryptionKey。
+// testBarkPush 同步发送一条 Bark 测试推送；未传入参数时分别回退密钥存储中已保存的 BARK_PUSH_URL 与 BARK_ENCRYPTION_KEY。
 func (e *Engine) testBarkPush(ctx context.Context, overrideURL string, overrideKey *string) error {
 	targetURL := strings.TrimSpace(overrideURL)
-	targetKey := ""
-	useSavedKey := overrideKey == nil
-	if !useSavedKey {
-		targetKey = strings.TrimSpace(*overrideKey)
+	if targetURL == "" {
+		targetURL, _ = e.secrets.Value(secrets.BarkPushURL)
 	}
-	if targetURL == "" || useSavedKey {
-		e.doSync(func() {
-			if targetURL == "" {
-				targetURL = strings.TrimSpace(e.featureSettings.BarkPushURL)
-			}
-			if useSavedKey {
-				targetKey = strings.TrimSpace(e.featureSettings.BarkPushEncryptionKey)
-			}
-		})
+	targetKey := ""
+	if overrideKey != nil {
+		targetKey = strings.TrimSpace(*overrideKey)
+	} else if savedKey, ok := e.secrets.Value(secrets.BarkEncryptionKey); ok {
+		targetKey = savedKey
 	}
 	if e.barkSender == nil {
 		return notify.NewBarkSender(nil).SendTestWithKey(ctx, targetURL, targetKey)
@@ -276,11 +274,11 @@ func (e *Engine) reloadLocked(broadcast bool) {
 		}
 	}
 
-	nextSettings := e.store.LoadFeatureSettings()
-	if !reflect.DeepEqual(e.featureSettings, nextSettings) {
-		e.featureSettings = nextSettings
+	nextSettings := e.store.LoadServerSettings()
+	if !reflect.DeepEqual(e.serverSettings, nextSettings) {
+		e.serverSettings = nextSettings
 		if broadcast {
-			e.broadcastLocked(protocol.EventFeatureSettings, protocol.FeatureSettingsEventData{FeatureSettings: e.featureSettings})
+			e.broadcastLocked(protocol.EventServerSettings, protocol.ServerSettingsEventData{ServerSettings: e.serverSettings})
 		}
 	}
 

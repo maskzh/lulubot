@@ -121,8 +121,8 @@ func TestReviewFixes(t *testing.T) {
 	oldCursor := snapReply.Snapshot.Cursor
 	// 产生 200 条小事件（远超 256/2=128，但仍在 4 MiB eventLog 字节预算内）
 	for i := 0; i < 200; i++ {
-		_ = cli.call(protocol.MethodUpdateFeatureSettings, map[string]any{
-			"settings": protocol.FeatureSettings{EnableSelectionCapture: i%2 == 0},
+		_ = cli.call(protocol.MethodUpdateServerSettings, map[string]any{
+			"settings": protocol.ServerSettings{BarkPushEnabled: i%2 == 0},
 		})
 	}
 	resumer := h.dialUnix(protocol.ClientKindMobile)

@@ -39,7 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let mainPanelAutosaveName = "LuluBotMainPanelFrame"
     private static let settingsWindowAutosaveName = "LuluBotSettingsWindowFrame"
     private static func standaloneAutosaveName(for botId: String) -> String {
-        "LuluBotStandaloneFrame-\(botId)"
+        let ref = ConversationRef(serverId: ServerIdentifier.local, conversationId: botId)
+        return "LuluBotStandaloneFrame-\(ref.compositeKey)"
     }
 
     private let settingsWindow = ManagedWindow<SettingsView>(
@@ -86,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState.notifications.onOpenBotFromNotification = { [weak self] botId in
             guard let self else { return }
             self.appState.notifications.clearNotifications(for: botId)
-            let prefersStandalone = self.appState.featureSettings.notificationOpensIn == .standaloneWindow
+            let prefersStandalone = self.appState.clientPreferences.notificationOpensIn == .standaloneWindow
             let opensStandalone = self.appState.target(for: botId) != nil
                 && (prefersStandalone || self.botPanels[botId]?.isVisible == true)
             let effect = self.reopenCoordinator.handleNotificationClick(
@@ -345,7 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func observeMenuBarHelperState() {
         withObservationTracking {
             let payload = appState.menuBarStatePayload()
-            let _ = appState.featureSettings.language
+            let _ = appState.clientPreferences.language
             let _ = appState.quickEntryHotKey
             if lastReportedMenuBarPayload != payload {
                 lastReportedMenuBarPayload = payload
@@ -601,10 +602,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsNav.selection = sections[index]
             return true
         case .increaseFontSize:
-            appState.setChatFontSize(appState.featureSettings.chatFontSize.increased)
+            appState.setChatFontSize(appState.clientPreferences.chatFontSize.increased)
             return true
         case .decreaseFontSize:
-            appState.setChatFontSize(appState.featureSettings.chatFontSize.decreased)
+            appState.setChatFontSize(appState.clientPreferences.chatFontSize.decreased)
             return true
         case .resetFontSize:
             appState.setChatFontSize(.medium)

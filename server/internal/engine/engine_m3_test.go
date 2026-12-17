@@ -142,11 +142,11 @@ func (f *mockIMFactory) get(botID, channelID string) *mockIMDriver {
 
 // mockTailnetController 模拟内嵌 Tailscale 节点控制器。
 type mockTailnetController struct {
-	mu           sync.Mutex
-	status       protocol.TailnetStatus
-	startCalls   []string
-	stopCalls    int
-	logoutCalls  int
+	mu          sync.Mutex
+	status      protocol.TailnetStatus
+	startCalls  []string
+	stopCalls   int
+	logoutCalls int
 }
 
 func newMockTailnetController() *mockTailnetController {
@@ -546,10 +546,10 @@ func TestM3TailnetToggleAndLogout(t *testing.T) {
 	}
 
 	// 打开远程访问开关 -> 自动启动 tailnet 节点
-	settings := protocol.DefaultFeatureSettings()
+	settings := protocol.DefaultServerSettings()
 	settings.EnableRemoteAccess = true
-	if r := c.call(protocol.MethodUpdateFeatureSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
-		t.Fatalf("updateFeatureSettings 失败: %+v", r)
+	if r := c.call(protocol.MethodUpdateServerSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("updateServerSettings 失败: %+v", r)
 	}
 	st1 := c.call(protocol.MethodTailnetStatus, nil)
 	if st1.Kind != protocol.ReplyKindTailnetStatus || st1.TailnetStatus == nil ||
@@ -569,7 +569,7 @@ func TestM3TailnetToggleAndLogout(t *testing.T) {
 
 	// 关闭远程访问开关 -> 自动停止节点回到 disabled
 	settings.EnableRemoteAccess = false
-	if r := c.call(protocol.MethodUpdateFeatureSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
+	if r := c.call(protocol.MethodUpdateServerSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("关闭远程访问失败: %+v", r)
 	}
 	st3 := c.call(protocol.MethodTailnetStatus, nil)
@@ -582,7 +582,7 @@ func TestM3All55Methods(t *testing.T) {
 	h := newM3Harness(t, true, "audit-lulubot")
 	c := h.dialUnix(protocol.ClientKindTool)
 
-	// Protocol v9 全部 55 个 RPC 方法清单（不含 stopServer / shutdown 在循环内触发退出，单独校验）
+	// Protocol v10 全部 55 个 RPC 方法清单（不含 stopServer / shutdown 在循环内触发退出，单独校验）
 	all55 := []string{
 		protocol.MethodHello,
 		protocol.MethodSnapshot,
@@ -597,7 +597,7 @@ func TestM3All55Methods(t *testing.T) {
 		protocol.MethodStopServer,
 		protocol.MethodShutdown,
 		protocol.MethodRefreshBotStates,
-		protocol.MethodUpdateFeatureSettings,
+		protocol.MethodUpdateServerSettings,
 		protocol.MethodUpdateBot,
 		protocol.MethodDeleteBot,
 		protocol.MethodResetBotContext,
@@ -641,7 +641,7 @@ func TestM3All55Methods(t *testing.T) {
 		protocol.MethodSetSecret,
 	}
 	if len(all55) != 55 {
-		t.Fatalf("Protocol v9 应精确包含 55 个方法, got %d", len(all55))
+		t.Fatalf("Protocol v10 应精确包含 55 个方法, got %d", len(all55))
 	}
 
 	for _, method := range all55 {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-// RPCError Protocol v9 标准错误对象。
+// RPCError Protocol v10 标准错误对象。
 type RPCError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -655,9 +655,9 @@ func (d IMStatusesEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
-// FeatureSettingsEventData featureSettings 事件载荷。
-type FeatureSettingsEventData struct {
-	FeatureSettings FeatureSettings `json:"featureSettings"`
+// ServerSettingsEventData serverSettings 事件载荷。
+type ServerSettingsEventData struct {
+	ServerSettings ServerSettings `json:"serverSettings"`
 }
 
 // SharedSkillsEventData sharedSkills 事件载荷。
@@ -763,13 +763,13 @@ type ToastEventData struct {
 	ConversationID *string `json:"conversationId,omitempty"`
 }
 
-// IsKnownEventName 判断事件名是否属于 Protocol v9 已知事件全集。
+// IsKnownEventName 判断事件名是否属于 Protocol v10 已知事件全集。
 func IsKnownEventName(name string) bool {
 	switch name {
 	case EventBots, EventAgents, EventInstalledAgents, EventGroups, EventRailOrder,
 		EventTasks, EventTasksChanged, EventTaskSteps, EventSurfaces, EventSchedules,
 		EventBotStatuses, EventSessionTitles, EventBotActivities, EventSubagents,
-		EventScheduleSessionStatuses, EventIMStatuses, EventFeatureSettings, EventSharedSkills,
+		EventScheduleSessionStatuses, EventIMStatuses, EventServerSettings, EventSharedSkills,
 		EventReadCursors, EventRexInstalled, EventSpeechRecognitionAvailable, EventBotModels,
 		EventAgentModels, EventBotUsages, EventNotify, EventClearNotifications, EventToast:
 		return true
@@ -816,7 +816,7 @@ func NewInvokeFrame(req SystemActionRequest) ServerFrame {
 	return ServerFrame{Kind: ServerFrameInvoke, Invoke: &req}
 }
 
-// MarshalJSON 将 ServerFrame 编码为 Protocol v9 顶层 JSON 帧。
+// MarshalJSON 将 ServerFrame 编码为 Protocol v10 顶层 JSON 帧。
 func (f ServerFrame) MarshalJSON() ([]byte, error) {
 	switch f.Kind {
 	case ServerFrameReply:

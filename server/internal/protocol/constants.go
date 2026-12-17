@@ -2,8 +2,8 @@ package protocol
 
 // 线协议核心参数常量。
 const (
-	// Version 当前线协议版本号（Protocol v9）。
-	Version = 9
+	// Version 当前线协议版本号（Protocol v10）。
+	Version = 10
 	// DefaultPort 远程 WebSocket 与同端口 HTTP 服务的默认监听端口。
 	DefaultPort = 7788
 	// HistoryLimitPerConversation 单会话推给客户端的最近任务窗口条数上限。
@@ -99,8 +99,8 @@ const (
 const (
 	// MethodRefreshBotStates 刷新所有 Bot 运行态方法。
 	MethodRefreshBotStates = "refreshBotStates"
-	// MethodUpdateFeatureSettings 更新功能开关设置方法。
-	MethodUpdateFeatureSettings = "updateFeatureSettings"
+	// MethodUpdateServerSettings 更新服务端设置方法。
+	MethodUpdateServerSettings = "updateServerSettings"
 	// MethodUpdateBot 更新 Bot 配置方法。
 	MethodUpdateBot = "updateBot"
 	// MethodDeleteBot 删除 Bot 方法。
@@ -231,8 +231,8 @@ const (
 	EventScheduleSessionStatuses = "scheduleSessionStatuses"
 	// EventIMStatuses 各 Bot IM 渠道连接状态列表替换事件。
 	EventIMStatuses = "imStatuses"
-	// EventFeatureSettings 功能开关设置替换事件。
-	EventFeatureSettings = "featureSettings"
+	// EventServerSettings 服务端设置替换事件。
+	EventServerSettings = "serverSettings"
 	// EventSharedSkills 共享技能名称列表替换事件。
 	EventSharedSkills = "sharedSkills"
 	// EventReadCursors 各会话已读游标替换事件。
