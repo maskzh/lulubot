@@ -135,7 +135,7 @@ func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
 		e.forwardReplyIfNeededLocked(updated)
 		e.forwardReplyToIMIfNeededLocked(updated)
 	}
-	if updated.FromBotID == nil && updated.IMSource == nil && updated.Reply != nil {
+	if updated.FromBotID == nil && updated.IMSource == nil && updated.Reply != nil && updated.Label == nil {
 		if bot, found := e.findBotLocked(updated.BotID); found {
 			summary := updated.Reply.Text
 			e.notifyLocked(bot, protocol.BotNotificationKind{

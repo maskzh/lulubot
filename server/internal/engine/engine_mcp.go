@@ -296,7 +296,20 @@ func (b *engineMCPBackend) Post(_ context.Context, caller protocol.Bot, taskID, 
 		if err := b.eng.store.UpsertTask(proactive); err != nil {
 			return "", err
 		}
-		b.notifyStoreChanged()
+		b.eng.doSync(func() {
+			b.eng.reloadLocked(true)
+			b.eng.completeRepliedTasksLocked()
+			var labelPtr *string
+			if trimmed := strings.TrimSpace(label); trimmed != "" {
+				labelPtr = &trimmed
+			}
+			summary := body
+			b.eng.notifyLocked(caller, protocol.BotNotificationKind{
+				Kind:    protocol.NotifyKindProactivePost,
+				Label:   labelPtr,
+				Summary: &summary,
+			}, nil)
+		})
 		return "已发给用户。", nil
 	}
 

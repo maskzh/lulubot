@@ -738,6 +738,8 @@ type FeatureSettings struct {
 	ChatFontSize            string       `json:"chatFontSize"`
 	NotificationOpensIn     string       `json:"notificationOpensIn"`
 	EnableRemoteAccess      bool         `json:"enableRemoteAccess"`
+	BarkPushEnabled         bool         `json:"barkPushEnabled"`
+	BarkPushURL             string       `json:"barkPushURL"`
 }
 
 // DefaultFeatureSettings 返回与 Swift FeatureSettings 默认构造一致的设置。
@@ -758,6 +760,8 @@ func DefaultFeatureSettings() FeatureSettings {
 		ChatFontSize:            ChatFontSizeMedium,
 		NotificationOpensIn:     NotificationTargetMainWindow,
 		EnableRemoteAccess:      false,
+		BarkPushEnabled:         false,
+		BarkPushURL:             "",
 	}
 }
 

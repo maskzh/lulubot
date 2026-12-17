@@ -183,6 +183,18 @@ const (
 	MethodSecretStatus = "secretStatus"
 	// MethodSetSecret 写入或清除密钥方法。
 	MethodSetSecret = "setSecret"
+	// MethodUpdateClientPresence 上报客户端前后台活跃与聚焦会话状态方法。
+	MethodUpdateClientPresence = "updateClientPresence"
+	// MethodTestBarkPush 发送 Bark 测试推送方法。
+	MethodTestBarkPush = "testBarkPush"
+)
+
+// 客户端平台标识常量（用于 updateClientPresence 上报与 Bark 智能抑制）。
+const (
+	// ClientPlatformMacOS macOS 桌面端平台标识。
+	ClientPlatformMacOS = "macos"
+	// ClientPlatformIOS iOS 移动端平台标识。
+	ClientPlatformIOS = "ios"
 )
 
 // 服务端推送事件名常量。

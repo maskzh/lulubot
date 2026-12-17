@@ -16,6 +16,18 @@ const (
 	BotStateOffline = "offline"
 )
 
+// Bot 阻塞提示种类常量（与 Swift BotBlockedPrompt.Kind 一致）。
+const (
+	// BlockedKindPermission 等待用户批准权限操作。
+	BlockedKindPermission = "permission"
+	// BlockedKindAuth 需要用户登录或授权。
+	BlockedKindAuth = "auth"
+	// BlockedKindQuestion 等待用户回答提问。
+	BlockedKindQuestion = "question"
+	// BlockedKindUnknown 其他未知阻塞状态。
+	BlockedKindUnknown = "unknown"
+)
+
 // BotBlockedPrompt Bot 阻塞时需要用户处理的事项。
 type BotBlockedPrompt struct {
 	Kind    string  `json:"kind"`

@@ -556,6 +556,46 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
 		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindSecretStatus, SecretStatus: &st}), transport.StopReasonNone
+
+	case protocol.MethodUpdateClientPresence:
+		var params updateClientPresenceParams
+		if err := frame.DecodeParams(&params); err != nil {
+			return invalidParamsReply(frame.Method, err), transport.StopReasonNone
+		}
+		if params.Platform != protocol.ClientPlatformMacOS && params.Platform != protocol.ClientPlatformIOS {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "updateClientPresence platform 必须为 macos 或 ios")), transport.StopReasonNone
+		}
+		focused := ""
+		if params.FocusedConversationID != nil {
+			focused = *params.FocusedConversationID
+		}
+		if conn != nil {
+			connID := conn.ID()
+			e.doSync(func() {
+				e.clientPresences[connID] = clientPresence{
+					Platform:              params.Platform,
+					IsActive:              params.IsActive,
+					FocusedConversationID: focused,
+				}
+			})
+		}
+		return replyPtr(protocol.OKReply()), transport.StopReasonNone
+
+	case protocol.MethodTestBarkPush:
+		var params testBarkPushParams
+		if len(frame.Params) > 0 {
+			if err := frame.DecodeParams(&params); err != nil {
+				return invalidParamsReply(frame.Method, err), transport.StopReasonNone
+			}
+		}
+		targetURL := ""
+		if params.URL != nil {
+			targetURL = *params.URL
+		}
+		if err := e.testBarkPush(e.ctx, targetURL); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 	}
 
 	return replyPtr(protocol.ErrorReply(protocol.ErrCodeUnknownMethod, fmt.Sprintf("unknown method: %s", frame.Method))), transport.StopReasonNone

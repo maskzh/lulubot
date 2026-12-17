@@ -27,6 +27,7 @@ extension IMChannelStatusEntry {
 extension BotNotificationKind: Codable {
     private enum CodingKeys: String, CodingKey {
         case kind
+        case label
         case summary
         case reason
         case title
@@ -39,6 +40,8 @@ extension BotNotificationKind: Codable {
 
     /// 通知类型标签：回复完成
     private static let replyKind = "reply"
+    /// 通知类型标签：主动推送消息
+    private static let proactivePostKind = "proactivePost"
     /// 通知类型标签：任务失败
     private static let taskFailedKind = "taskFailed"
     /// 通知类型标签：需要回答问题
@@ -60,6 +63,11 @@ extension BotNotificationKind: Codable {
         switch kind {
         case Self.replyKind:
             self = .reply(summary: try c.decode(String.self, forKey: .summary))
+        case Self.proactivePostKind:
+            self = .proactivePost(
+                label: try c.decodeIfPresent(String.self, forKey: .label),
+                summary: try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+            )
         case Self.taskFailedKind:
             self = .taskFailed(reason: try c.decode(String.self, forKey: .reason))
         case Self.questionKind:
@@ -91,6 +99,10 @@ extension BotNotificationKind: Codable {
         switch self {
         case .reply(let summary):
             try c.encode(Self.replyKind, forKey: .kind)
+            try c.encode(summary, forKey: .summary)
+        case .proactivePost(let label, let summary):
+            try c.encode(Self.proactivePostKind, forKey: .kind)
+            try c.encodeIfPresent(label, forKey: .label)
             try c.encode(summary, forKey: .summary)
         case .taskFailed(let reason):
             try c.encode(Self.taskFailedKind, forKey: .kind)

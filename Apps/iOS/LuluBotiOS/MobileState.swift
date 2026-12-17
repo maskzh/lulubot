@@ -26,13 +26,18 @@ final class MobileState {
     @ObservationIgnored private var isSceneActive = true
     /// 上一次已同步到系统的 App 图标角标数（避免重复写系统通知中心）
     @ObservationIgnored private var lastSyncedBadgeCount: Int?
+    /// 连接或快照尚未就绪时暂存的 `lulubot://open?conversation=<id>` 深链目标，就绪后自动跳转
+    @ObservationIgnored private var pendingDeepLinkConversationId: String?
 
     /// 导航栈里最上层的聊天页所属会话（含其上推入的会话详情页），用于只显示该会话的提示；
     /// 同时记下最近打开的会话，分享内容优先落到这里
     var visibleConversation: ConversationRef? {
         didSet {
-            guard let visibleConversation, visibleConversation != oldValue else { return }
-            SharedStore.lastConversationRef = visibleConversation
+            guard visibleConversation != oldValue else { return }
+            if let visibleConversation {
+                SharedStore.lastConversationRef = visibleConversation
+            }
+            syncPresenceForAll()
         }
     }
 
@@ -92,15 +97,19 @@ final class MobileState {
         pool.onEvent = { [weak self] serverId, event, changed in
             guard let self else { return }
             if changed { self.syncAppBadgeIfAuthorized() }
-            self.handleReplyToast(serverId: serverId, event: event)
+            self.handleNotification(serverId: serverId, event: event)
         }
-        pool.onConnected = { [weak self] _ in
-            self?.applyPendingShares()
+        pool.onConnected = { [weak self] serverId in
+            guard let self else { return }
+            self.syncPresence(for: serverId)
+            self.applyPendingShares()
+            self.applyPendingDeepLink()
         }
         pool.onSnapshotLoaded = { [weak self] _ in
             guard let self else { return }
             ConversationShortcuts.save(connections: self.connections)
             self.applyPendingShares()
+            self.applyPendingDeepLink()
         }
         // 节点刚上线时立即重连不健康的连接，不等重连退避；还没选过服务端时顺带查找一次（只找到一台就自动选上）
         tailnet.onRunning = { [weak self] in
@@ -115,6 +124,7 @@ final class MobileState {
             self.updateAddresses([server.dnsName])
         }
         pool.sync(addresses: addresses)
+        syncPresenceForAll()
     }
 
     /// 规范化并去重地址列表：过滤空白、无效地址与重复项，保持输入顺序
@@ -155,6 +165,7 @@ final class MobileState {
             visibleConversation = nil
         }
         ConversationShortcuts.save(connections: connections)
+        syncPresenceForAll()
         return true
     }
 
@@ -216,6 +227,7 @@ final class MobileState {
     /// 退到后台：落盘缓存并安静挂起全部连接，更新分享推荐
     func handleDidEnterBackground() {
         isSceneActive = false
+        syncPresenceForAll()
         needsTailnetResume = true
         for connection in connections {
             resumeCoordinators[connection.id, default: ForegroundResumeCoordinator()].handleDidEnterBackground()
@@ -227,6 +239,7 @@ final class MobileState {
     /// 场景进入 `.inactive`
     func handleDidBecomeInactive() {
         isSceneActive = false
+        syncPresenceForAll()
         for connection in connections {
             resumeCoordinators[connection.id, default: ForegroundResumeCoordinator()].handleDidBecomeInactive()
         }
@@ -235,6 +248,7 @@ final class MobileState {
     /// 场景进入 `.active`：按各连接独立状态机决定重连，避免一台离线服拖累全局频繁重置转发口
     func handleDidBecomeActive() {
         isSceneActive = true
+        syncPresenceForAll()
         var targets: [ServerConnection<ConversationModels>] = []
         for connection in connections {
             let shouldResume = resumeCoordinators[connection.id, default: ForegroundResumeCoordinator()]
@@ -283,9 +297,31 @@ final class MobileState {
         pool.reconnectUnhealthy()
     }
 
-    /// 收到 Bot 最终回复时，在没打开该会话且 App 在前台的情况下弹应用内通知（新回复替换旧通知）
-    private func handleReplyToast(serverId: String, event: EngineEvent) {
-        guard case .notify(.reply(let summary), let botId, let conversationId) = event else { return }
+    /// 同步全部已连接服务器的客户端存在感状态（自动去重）
+    private func syncPresenceForAll() {
+        for connection in connections {
+            syncPresence(for: connection)
+        }
+    }
+
+    /// 同步单台服务器的客户端存在感状态
+    private func syncPresence(for serverId: String) {
+        guard let connection = pool.connection(for: serverId) else { return }
+        syncPresence(for: connection)
+    }
+
+    private func syncPresence(for connection: ServerConnection<ConversationModels>) {
+        let focused = visibleConversation?.serverId == connection.id ? visibleConversation?.conversationId : nil
+        connection.session.updatePresence(ClientPresencePayload(
+            platform: ClientPresencePayload.iOSPlatform,
+            isActive: isSceneActive,
+            focusedConversationId: isSceneActive ? focused : nil
+        ))
+    }
+
+    /// 收到任意通知事件时，在没打开该会话且 App 在前台的情况下弹应用内通知（新通知替换旧通知）
+    private func handleNotification(serverId: String, event: EngineEvent) {
+        guard case .notify(let kind, let botId, let conversationId) = event else { return }
         guard let connection = pool.connection(for: serverId) else { return }
         let targetId = conversationId ?? botId
         let visibleId = visibleConversation?.serverId == serverId ? visibleConversation?.conversationId : nil
@@ -296,14 +332,35 @@ final class MobileState {
         ), let bot = connection.session.mirror.bots.first(where: { $0.id == botId }) else { return }
         let mirror = connection.session.mirror
         let groupName = targetId == botId ? nil : mirror.groups.first(where: { $0.id == targetId })?.name
-        connection.session.showNotice(InAppNotice(
-            title: ReplyToastPolicy.title(botName: bot.name, groupName: groupName),
-            message: ReplyToastPolicy.summary(summary),
+        connection.session.showNotice(ReplyToastPolicy.buildNotice(
+            kind: kind,
             botId: botId,
+            botName: bot.name,
+            groupName: groupName,
             serverId: serverId,
-            conversationId: targetId,
-            duration: ReplyToastPolicy.duration
+            conversationId: targetId
         ))
+    }
+
+    /// 处理 `lulubot://open?conversation=<id>` 深链：若已找到对应会话则立即跳转，否则暂存待连接与快照就绪后自动跳转
+    func openDeepLinkConversation(_ conversationId: String) {
+        pendingDeepLinkConversationId = conversationId
+        applyPendingDeepLink()
+    }
+
+    /// 尝试消费暂存的深链目标：在已加载快照的连接中精确匹配会话并跳转
+    func applyPendingDeepLink() {
+        guard let targetId = pendingDeepLinkConversationId else { return }
+        for connection in connections where connection.session.mirror.hasLoadedSnapshot {
+            let mirror = connection.session.mirror
+            let matched = mirror.bots.contains(where: { $0.id == targetId })
+                || mirror.groups.contains(where: { $0.id == targetId })
+            if matched {
+                pendingDeepLinkConversationId = nil
+                NavigationRequest.shared.conversationRef = ConversationRef(serverId: connection.id, conversationId: targetId)
+                return
+            }
+        }
     }
 
     /// 当前应显示的应用内通知（按 serverId 精确过滤正在查看的会话）

@@ -20,6 +20,8 @@ struct LuluBotiOSApp: App {
                 .onOpenURL { url in
                     if PendingShareConfig.isShare(url) {
                         state.applyPendingShares()
+                    } else if let conversationId = ConversationDeepLink.parseConversationId(from: url) {
+                        state.openDeepLinkConversation(conversationId)
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
@@ -136,9 +138,10 @@ struct RootView: View {
         .animation(DS.Motion.standard, value: state.pool.activeDownload?.download)
         .animation(DS.Motion.standard, value: state.visibleToast)
         .animation(DS.Motion.standard, value: state.visibleNotice)
-        // 任一台 server 连接就绪且快照就绪后把分享扩展排队的内容放进草稿
+        // 任一台 server 连接就绪且快照就绪后把分享扩展排队的内容放进草稿，并消费暂存深链
         .onChange(of: state.connectionReadinessSignature, initial: true) { _, _ in
             state.applyPendingShares()
+            state.applyPendingDeepLink()
         }
     }
 }

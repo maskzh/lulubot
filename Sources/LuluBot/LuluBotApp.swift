@@ -390,9 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func syncFocusedConversation() {
         let next = currentFocusedConversationId()
-        if appState.focusedConversationId != next {
-            appState.focusedConversationId = next
-        }
+        appState.updatePresence(isActive: NSApp.isActive, focusedConversationId: next)
     }
 
     private func setupFocusTracking() {

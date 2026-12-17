@@ -29,6 +29,12 @@ struct ServerSettingsView: View {
         Form {
             BuiltInTailnetSection(tailnet: tailnet)
             servers
+            if let primary = state.connections.first {
+                BarkPushServerSection(
+                    connection: primary,
+                    showsServerName: state.connections.count > 1
+                )
+            }
         }
         .navigationTitle(L("设置", "Settings"))
         .navigationBarTitleDisplayMode(.inline)
@@ -284,6 +290,136 @@ private struct ServerIconPickerSheet: View {
                     Button(role: .close) { dismiss() }
                 }
             }
+        }
+    }
+}
+
+/// 主连接服务器的 Bark 推送设置区块（可读写开关、URL 并发送测试推送）
+private struct BarkPushServerSection: View {
+    /// 推送地址占位示例
+    private static let urlPlaceholder = "https://api.day.app/<key>"
+
+    let connection: ServerConnection<ConversationModels>
+    let showsServerName: Bool
+
+    @State private var urlText = ""
+    @State private var isTesting = false
+    @State private var testFeedback: TestFeedback?
+    @FocusState private var isURLFocused: Bool
+
+    private enum TestFeedback: Equatable {
+        case success(String)
+        case failure(String)
+    }
+
+    private var session: EngineSession { connection.session }
+    private var settings: FeatureSettings { session.mirror.featureSettings }
+    private var trimmedURL: String { urlText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        Section {
+            Toggle(L("Bark 推送", "Bark Push"), isOn: Binding(
+                get: { settings.barkPushEnabled },
+                set: { enabled in
+                    var updated = settings
+                    updated.barkPushEnabled = enabled
+                    updated.barkPushURL = trimmedURL
+                    applySettings(updated)
+                }
+            ))
+            .disabled(!connection.isConnectionReady)
+
+            TextField(Self.urlPlaceholder, text: $urlText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+                .focused($isURLFocused)
+                .onSubmit(commitURL)
+                .disabled(!connection.isConnectionReady)
+
+            Button {
+                commitURL()
+                Task { await sendTestPush() }
+            } label: {
+                HStack(spacing: DS.Spacing.sm) {
+                    Text(L("发送测试推送", "Send Test Push"))
+                    if isTesting {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .disabled(!connection.isConnectionReady || isTesting || trimmedURL.isEmpty)
+
+            if let testFeedback {
+                switch testFeedback {
+                case .success(let message):
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                case .failure(let message):
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                }
+            }
+        } header: {
+            if showsServerName {
+                Text(L("Bark 推送 · \(connection.displayName)", "Bark Push · \(connection.displayName)"))
+            } else {
+                Text(L("Bark 推送", "Bark Push"))
+            }
+        } footer: {
+            Text(L(
+                "未在电脑前查看该会话且手机不在前台时，通过 Bark 推送到 iPhone。",
+                "Pushes to your iPhone via Bark when you are not viewing the chat on Mac and iOS is not in the foreground."
+            ))
+        }
+        .onAppear {
+            urlText = settings.barkPushURL
+        }
+        .onChange(of: connection.id) { _, _ in
+            urlText = settings.barkPushURL
+            testFeedback = nil
+        }
+        .onChange(of: settings.barkPushURL) { _, next in
+            if !isURLFocused, urlText != next {
+                urlText = next
+            }
+        }
+        .onChange(of: isURLFocused) { _, focused in
+            if !focused { commitURL() }
+        }
+        .onDisappear(perform: commitURL)
+    }
+
+    private func commitURL() {
+        let cleaned = trimmedURL
+        if urlText != cleaned {
+            urlText = cleaned
+        }
+        guard cleaned != settings.barkPushURL else { return }
+        var updated = settings
+        updated.barkPushURL = cleaned
+        applySettings(updated)
+    }
+
+    private func applySettings(_ updated: FeatureSettings) {
+        _ = session.mirror.apply(.featureSettings(updated))
+        session.perform(.updateFeatureSettings(updated))
+    }
+
+    private func sendTestPush() async {
+        guard !isTesting else { return }
+        isTesting = true
+        testFeedback = nil
+        defer { isTesting = false }
+        do {
+            _ = try await session.request(.testBarkPush(url: trimmedURL))
+            testFeedback = .success(L("测试推送已发送", "Test push sent"))
+        } catch {
+            testFeedback = .failure(error.localizedDescription)
         }
     }
 }

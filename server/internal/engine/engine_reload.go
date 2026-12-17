@@ -3,12 +3,14 @@ package engine
 import (
 	"context"
 	"io"
+	"log"
 	"os/exec"
 	"reflect"
 	"strings"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
+	"github.com/maskzh/lulubot/server/internal/notify"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
@@ -72,6 +74,75 @@ func (e *Engine) notifyLocked(bot protocol.Bot, kind protocol.BotNotificationKin
 		ConversationID: conversationID,
 		Notification:   kind,
 	})
+	e.dispatchBarkNotificationLocked(bot, kind, conversationID)
+}
+
+// shouldSuppressBarkLocked 根据当前所有在线客户端的活跃状态与焦点会话，判定是否抑制 Bark 推送。
+func (e *Engine) shouldSuppressBarkLocked(targetConversationID string) bool {
+	for _, p := range e.clientPresences {
+		if !p.IsActive {
+			continue
+		}
+		if p.Platform == protocol.ClientPlatformIOS {
+			return true
+		}
+		if p.Platform == protocol.ClientPlatformMacOS && p.FocusedConversationID == targetConversationID {
+			return true
+		}
+	}
+	return false
+}
+
+// dispatchBarkNotificationLocked 在开启 Bark 且未被在线客户端抑制时，异步发送 Bark 推送（不阻塞主循环）。
+func (e *Engine) dispatchBarkNotificationLocked(bot protocol.Bot, kind protocol.BotNotificationKind, conversationID *string) {
+	if e.barkSender == nil || !e.featureSettings.BarkPushEnabled {
+		return
+	}
+	rawURL := strings.TrimSpace(e.featureSettings.BarkPushURL)
+	if rawURL == "" {
+		return
+	}
+	targetKey := bot.ID
+	groupName := ""
+	if conversationID != nil && strings.TrimSpace(*conversationID) != "" {
+		targetKey = strings.TrimSpace(*conversationID)
+		if targetKey != bot.ID {
+			for _, g := range e.groups {
+				if g.ID == targetKey {
+					groupName = g.Name
+					break
+				}
+			}
+		}
+	}
+	if e.shouldSuppressBarkLocked(targetKey) {
+		return
+	}
+	payload := notify.BuildBarkPayload(bot.Name, groupName, targetKey, kind)
+	sender := e.barkSender
+	e.spawn(func(ctx context.Context) {
+		sendCtx, cancel := context.WithTimeout(ctx, notify.DefaultBarkTimeout)
+		defer cancel()
+		if err := sender.Send(sendCtx, rawURL, payload); err != nil {
+			log.Printf("[bark] 推送失败（target=%s url=%s）：%v", targetKey, notify.MaskBarkURL(rawURL), err)
+		}
+	})
+}
+
+// testBarkPush 同步发送一条 Bark 测试推送；overrideURL 为空时回退当前已保存的 barkPushURL。
+func (e *Engine) testBarkPush(ctx context.Context, overrideURL string) error {
+	targetURL := strings.TrimSpace(overrideURL)
+	if targetURL == "" {
+		e.doSync(func() {
+			targetURL = strings.TrimSpace(e.featureSettings.BarkPushURL)
+		})
+	}
+	if e.barkSender == nil {
+		return notify.NewBarkSender(nil).SendTest(ctx, targetURL)
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, notify.DefaultBarkTimeout)
+	defer cancel()
+	return e.barkSender.SendTest(sendCtx, targetURL)
 }
 
 func (e *Engine) toastLocked(message string, conversationID string) {

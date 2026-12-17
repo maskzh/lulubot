@@ -268,6 +268,8 @@ func (e *SubagentElapsed) UnmarshalJSON(data []byte) error {
 const (
 	// NotifyKindReply Bot 正式回复通知。
 	NotifyKindReply = "reply"
+	// NotifyKindProactivePost Bot 主动推送消息通知（不带 task_id 的 post，如定时任务播报）。
+	NotifyKindProactivePost = "proactivePost"
 	// NotifyKindTaskFailed 任务失败通知。
 	NotifyKindTaskFailed = "taskFailed"
 	// NotifyKindQuestion Bot 发起阻塞提问卡片通知。
@@ -287,6 +289,7 @@ const (
 // BotNotificationKind 客户端通知类型带标签联合体。
 type BotNotificationKind struct {
 	Kind         string            `json:"kind"`
+	Label        *string           `json:"label,omitempty"`
 	Summary      *string           `json:"summary,omitempty"`
 	Reason       *string           `json:"reason,omitempty"`
 	Title        *string           `json:"title,omitempty"`
@@ -301,6 +304,7 @@ type BotNotificationKind struct {
 func (n BotNotificationKind) MarshalJSON() ([]byte, error) {
 	type wire struct {
 		Kind         string            `json:"kind"`
+		Label        *string           `json:"label,omitempty"`
 		Summary      *string           `json:"summary,omitempty"`
 		Reason       *string           `json:"reason,omitempty"`
 		Title        *string           `json:"title,omitempty"`
@@ -320,6 +324,8 @@ func (n BotNotificationKind) MarshalJSON() ([]byte, error) {
 	switch n.Kind {
 	case NotifyKindReply:
 		return json.Marshal(wire{Kind: NotifyKindReply, Summary: strOrEmpty(n.Summary)})
+	case NotifyKindProactivePost:
+		return json.Marshal(wire{Kind: NotifyKindProactivePost, Label: n.Label, Summary: strOrEmpty(n.Summary)})
 	case NotifyKindTaskFailed:
 		return json.Marshal(wire{Kind: NotifyKindTaskFailed, Reason: strOrEmpty(n.Reason)})
 	case NotifyKindQuestion:
@@ -348,6 +354,7 @@ func (n BotNotificationKind) MarshalJSON() ([]byte, error) {
 func (n *BotNotificationKind) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Kind         string            `json:"kind"`
+		Label        *string           `json:"label"`
 		Summary      *string           `json:"summary"`
 		Reason       *string           `json:"reason"`
 		Title        *string           `json:"title"`
@@ -363,6 +370,8 @@ func (n *BotNotificationKind) UnmarshalJSON(data []byte) error {
 	switch raw.Kind {
 	case NotifyKindReply:
 		*n = BotNotificationKind{Kind: NotifyKindReply, Summary: raw.Summary}
+	case NotifyKindProactivePost:
+		*n = BotNotificationKind{Kind: NotifyKindProactivePost, Label: raw.Label, Summary: raw.Summary}
 	case NotifyKindTaskFailed:
 		*n = BotNotificationKind{Kind: NotifyKindTaskFailed, Reason: raw.Reason}
 	case NotifyKindQuestion:

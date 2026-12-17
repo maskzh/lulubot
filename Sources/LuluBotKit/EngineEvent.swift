@@ -17,6 +17,7 @@ public struct IMChannelStatusEntry: Codable, Equatable, Sendable {
 /// 需要提醒用户的事件种类（由客户端决定是否、如何展示）
 public enum BotNotificationKind: Equatable, Sendable {
     case reply(summary: String)
+    case proactivePost(label: String?, summary: String)
     case taskFailed(reason: String)
     case question(title: String)
     case blocked(prompt: BotBlockedPrompt?)

@@ -89,6 +89,8 @@ extension EngineRequest: Codable {
         case transcribeAudio
         case secretStatus
         case setSecret
+        case updateClientPresence
+        case testBarkPush
     }
 
     private enum ParamKey: String, CodingKey {
@@ -142,6 +144,10 @@ extension EngineRequest: Codable {
         case limit
         case audio
         case value
+        case platform
+        case isActive
+        case focusedConversationId
+        case url
     }
 
     public init(from decoder: Decoder) throws {
@@ -370,6 +376,14 @@ extension EngineRequest: Codable {
             var p = try begin(.setSecret)
             try p.encode(name, forKey: .name)
             try p.encodeIfPresent(value, forKey: .value)
+        case .updateClientPresence(let platform, let isActive, let focusedConversationId):
+            var p = try begin(.updateClientPresence)
+            try p.encode(platform, forKey: .platform)
+            try p.encode(isActive, forKey: .isActive)
+            try p.encodeIfPresent(focusedConversationId, forKey: .focusedConversationId)
+        case .testBarkPush(let url):
+            var p = try begin(.testBarkPush)
+            try p.encodeIfPresent(url, forKey: .url)
         }
     }
 
@@ -566,6 +580,14 @@ extension EngineRequest: Codable {
                 name: try p.decode(String.self, forKey: .name),
                 value: try p.decodeIfPresent(String.self, forKey: .value)
             )
+        case .updateClientPresence:
+            return .updateClientPresence(
+                platform: try p.decode(String.self, forKey: .platform),
+                isActive: try p.decode(Bool.self, forKey: .isActive),
+                focusedConversationId: try p.decodeIfPresent(String.self, forKey: .focusedConversationId)
+            )
+        case .testBarkPush:
+            return .testBarkPush(url: try p.decodeIfPresent(String.self, forKey: .url))
         case .snapshot, .refreshBotStates, .reload, .stopServer, .shutdown, .tailnetStatus, .tailnetLogout:
             fatalError("无参方法已在上方返回")
         }

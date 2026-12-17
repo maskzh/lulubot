@@ -44,6 +44,10 @@ public final class EngineSession {
     /// 本地缓存（nil 为不缓存，如分享扩展）
     @ObservationIgnored private let cache: SnapshotCache?
     @ObservationIgnored private var cacheSaveTask: Task<Void, Never>?
+    /// 客户端最新期望上报的存在感状态（重连后自动补报）
+    @ObservationIgnored private var desiredPresence: ClientPresencePayload?
+    /// 当前连接已成功/已发出的存在感状态（用于去重，断连时清空）
+    @ObservationIgnored private var lastReportedPresence: ClientPresencePayload?
 
     /// 事件写入镜像后回调（changed：镜像是否变化；通知、提示类事件恒为 false）；快照按事件拆开逐个回调
     @ObservationIgnored public var onEvent: ((EngineEvent, _ changed: Bool) -> Void)?
@@ -102,6 +106,26 @@ public final class EngineSession {
             } catch {
                 self?.toast = error.localizedDescription
             }
+        }
+    }
+
+    /// 静默上报客户端前后台活跃与聚焦会话状态（自动去重；连接未就绪或断线重连后自动补发，失败不弹 toast）
+    public func updatePresence(_ presence: ClientPresencePayload) {
+        desiredPresence = presence
+        sendPresenceIfNeeded(force: false)
+    }
+
+    private func sendPresenceIfNeeded(force: Bool) {
+        guard let presence = desiredPresence else { return }
+        guard client.isReady else { return }
+        guard force || lastReportedPresence != presence else { return }
+        lastReportedPresence = presence
+        Task { [weak self] in
+            _ = try? await self?.request(.updateClientPresence(
+                platform: presence.platform,
+                isActive: presence.isActive,
+                focusedConversationId: presence.focusedConversationId
+            ))
         }
     }
 
@@ -256,7 +280,12 @@ public final class EngineSession {
         client.onConnectionChange = { [weak self] connected in
             guard let self else { return }
             if self.isRemote { self.remoteConnected = connected }
-            if connected { self.onConnected?() }
+            if connected {
+                self.sendPresenceIfNeeded(force: true)
+                self.onConnected?()
+            } else {
+                self.lastReportedPresence = nil
+            }
         }
         client.onSnapshot = { [weak self] snapshot in
             guard let self else { return }

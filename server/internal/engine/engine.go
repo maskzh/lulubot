@@ -16,6 +16,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/im"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/memory"
+	"github.com/maskzh/lulubot/server/internal/notify"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/schedule"
@@ -77,6 +78,14 @@ type Options struct {
 	Tailnet               tailnet.Controller
 	ForceEnableTailnet    bool
 	TailnetHostname       string
+	BarkSender            *notify.BarkSender
+}
+
+// clientPresence 单个在线客户端上报的前后台活跃状态与当前聚焦会话（由 runLoop 单协程独占访问）。
+type clientPresence struct {
+	Platform              string
+	IsActive              bool
+	FocusedConversationID string
 }
 
 // Engine 单 goroutine 主状态循环（单写者）实现的业务引擎。
@@ -116,6 +125,7 @@ type Engine struct {
 	tailnetCtrl           tailnet.Controller
 	forceEnableTailnet    bool
 	tailnetHostname       string
+	barkSender            *notify.BarkSender
 
 	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / ArtifactBaseURL / Helpers）
 	metaMu          sync.RWMutex
@@ -168,8 +178,9 @@ type Engine struct {
 	refreshingSubagents           bool
 	needsSubagentRefresh          bool
 
-	eventLog    *transport.EventLog
-	subscribers map[uint64]*transport.Conn
+	eventLog        *transport.EventLog
+	subscribers     map[uint64]*transport.Conn
+	clientPresences map[uint64]clientPresence
 
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -292,6 +303,10 @@ func New(st store.Store, opts Options) *Engine {
 	if transcriber == nil {
 		transcriber = asr.NewTranscriber(sec)
 	}
+	barkSender := opts.BarkSender
+	if barkSender == nil {
+		barkSender = notify.NewBarkSender(nil)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
@@ -323,6 +338,7 @@ func New(st store.Store, opts Options) *Engine {
 		tailnetCtrl:                opts.Tailnet,
 		forceEnableTailnet:         opts.ForceEnableTailnet,
 		tailnetHostname:            strings.TrimSpace(opts.TailnetHostname),
+		barkSender:                 barkSender,
 		macInvoker:                 opts.MacInvoker,
 		artifactBaseURL:            opts.ArtifactBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
@@ -357,6 +373,7 @@ func New(st store.Store, opts Options) *Engine {
 		topicArchives:              make(map[string]*topicArchiveWriter),
 		eventLog:                   transport.NewEventLog(opts.EventByteBudget),
 		subscribers:                make(map[uint64]*transport.Conn),
+		clientPresences:            make(map[uint64]clientPresence),
 		ctx:                        ctx,
 		cancel:                     cancel,
 		cmdCh:                      make(chan func(), commandQueueCapacity),
@@ -629,9 +646,10 @@ func (e *Engine) HandleHello(_ *transport.Conn, _ int, _ protocol.HelloParams) p
 	return protocol.HelloReply(protocol.Version, e.build)
 }
 
-// HandleDisconnect 连接断开时将其从订阅者集合移除。
+// HandleDisconnect 连接断开时将其从订阅者集合与在线存在感表移除。
 func (e *Engine) HandleDisconnect(connID uint64) {
 	e.doSync(func() {
 		delete(e.subscribers, connID)
+		delete(e.clientPresences, connID)
 	})
 }

@@ -136,6 +136,10 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var notificationOpensIn: NotificationOpenTarget
     /// 远程访问：打开后 server 托管独立 Tailscale 节点，手机经 tailnet 连接（访问控制交给 tailnet ACL）
     public var enableRemoteAccess: Bool
+    /// Bark iOS 推送开关（默认关闭）
+    public var barkPushEnabled: Bool
+    /// Bark 推送地址（如 https://bark-worker.maskzh.workers.dev/<key>）
+    public var barkPushURL: String
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -153,7 +157,9 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         language: AppLanguage = .system,
         chatFontSize: ChatFontSize = .medium,
         notificationOpensIn: NotificationOpenTarget = .mainWindow,
-        enableRemoteAccess: Bool = false
+        enableRemoteAccess: Bool = false,
+        barkPushEnabled: Bool = false,
+        barkPushURL: String = ""
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableSelectionPopup = enableSelectionPopup
@@ -171,6 +177,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.chatFontSize = chatFontSize
         self.notificationOpensIn = notificationOpensIn
         self.enableRemoteAccess = enableRemoteAccess
+        self.barkPushEnabled = barkPushEnabled
+        self.barkPushURL = barkPushURL
     }
 
     public init(from decoder: Decoder) throws {
@@ -191,6 +199,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         chatFontSize = try c.decodeIfPresent(ChatFontSize.self, forKey: .chatFontSize) ?? .medium
         notificationOpensIn = try c.decodeIfPresent(NotificationOpenTarget.self, forKey: .notificationOpensIn) ?? .mainWindow
         enableRemoteAccess = try c.decodeIfPresent(Bool.self, forKey: .enableRemoteAccess) ?? false
+        barkPushEnabled = try c.decodeIfPresent(Bool.self, forKey: .barkPushEnabled) ?? false
+        barkPushURL = try c.decodeIfPresent(String.self, forKey: .barkPushURL) ?? ""
     }
 }
 

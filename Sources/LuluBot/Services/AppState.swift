@@ -66,8 +66,10 @@ final class AppState {
     var selectedBotId: String?
     /// 主窗口当前打开的群聊（为空时显示选中的 Bot）
     var selectedGroupId: String?
-    /// 当前位于前台聚焦窗口的会话 ID（由 AppDelegate 随窗口/应用激活实时同步，用于自动标已读）
+    /// 当前位于前台聚焦窗口的会话 ID（由 AppDelegate 随窗口/应用激活实时同步，用于自动标已读与 Bark 抑制）
     var focusedConversationId: String?
+    /// 当前 macOS 应用是否处于前台活跃状态（用于 Bark 智能抑制）
+    var isAppActive: Bool = false
     /// 正在录制快捷键（期间暂停全局快捷键）
     var isRecordingHotKey = false
     /// 注册失败的全局快捷键集合（被系统或其他 App 占用）
@@ -312,6 +314,19 @@ final class AppState {
 
     /// 发出不需要结果的操作，失败时提示（与 iOS 共用 `EngineSession.perform`）
     func send(_ request: EngineRequest) { session.perform(request) }
+
+    /// 同步 macOS 前后台活跃与聚焦会话状态给 server（由 `EngineSession` 自动去重与重连补报）
+    func updatePresence(isActive: Bool, focusedConversationId: String?) {
+        self.isAppActive = isActive
+        if self.focusedConversationId != focusedConversationId {
+            self.focusedConversationId = focusedConversationId
+        }
+        session.updatePresence(ClientPresencePayload(
+            platform: ClientPresencePayload.macOSPlatform,
+            isActive: isActive,
+            focusedConversationId: focusedConversationId
+        ))
+    }
 
     /// 引擎事件写入镜像之后：Mac 端的派生缓存、选中项修正、通知与提示
     private func handle(_ event: EngineEvent, changed: Bool) {

@@ -151,3 +151,13 @@ type setSecretParams struct {
 	Name  string  `json:"name"`
 	Value *string `json:"value,omitempty"`
 }
+
+type updateClientPresenceParams struct {
+	Platform              string  `json:"platform"`
+	IsActive              bool    `json:"isActive"`
+	FocusedConversationID *string `json:"focusedConversationId,omitempty"`
+}
+
+type testBarkPushParams struct {
+	URL *string `json:"url,omitempty"`
+}

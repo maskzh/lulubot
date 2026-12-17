@@ -157,6 +157,18 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
                 playSound: playSound
             )
 
+        case .proactivePost(let label, let summary):
+            let preview = plainPreview(from: summary, limit: 140)
+            return NotificationPayload(
+                identifier: "lulubot.\(key).reply",
+                threadIdentifier: thread,
+                botId: key,
+                title: bot.name,
+                subtitle: DispatchTask.localizedProactiveLabel(label),
+                body: preview.isEmpty ? L("收到一条新消息", "New message") : preview,
+                playSound: playSound
+            )
+
         case .taskFailed(let reason):
             let preview = plainPreview(from: reason, limit: 140)
             return NotificationPayload(

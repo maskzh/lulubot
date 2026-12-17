@@ -166,6 +166,8 @@ struct SettingsView: View {
                 }
             }
 
+            BarkPushSettingsSection(state: state)
+
             Section {
                 ForEach(SystemPermission.allCases) { permission in
                     PermissionRow(permission: permission, permissions: state.permissions)
