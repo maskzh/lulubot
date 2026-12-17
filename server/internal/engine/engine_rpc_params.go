@@ -159,5 +159,6 @@ type updateClientPresenceParams struct {
 }
 
 type testBarkPushParams struct {
-	URL *string `json:"url,omitempty"`
+	URL           *string `json:"url,omitempty"`
+	EncryptionKey *string `json:"encryptionKey,omitempty"`
 }

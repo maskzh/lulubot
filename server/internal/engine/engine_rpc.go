@@ -592,7 +592,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if params.URL != nil {
 			targetURL = *params.URL
 		}
-		if err := e.testBarkPush(e.ctx, targetURL); err != nil {
+		if err := e.testBarkPush(e.ctx, targetURL, params.EncryptionKey); err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone

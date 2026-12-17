@@ -102,6 +102,7 @@ func (e *Engine) dispatchBarkNotificationLocked(bot protocol.Bot, kind protocol.
 	if rawURL == "" {
 		return
 	}
+	encryptionKey := strings.TrimSpace(e.featureSettings.BarkPushEncryptionKey)
 	targetKey := bot.ID
 	groupName := ""
 	if conversationID != nil && strings.TrimSpace(*conversationID) != "" {
@@ -123,26 +124,36 @@ func (e *Engine) dispatchBarkNotificationLocked(bot protocol.Bot, kind protocol.
 	e.spawn(func(ctx context.Context) {
 		sendCtx, cancel := context.WithTimeout(ctx, notify.DefaultBarkTimeout)
 		defer cancel()
-		if err := sender.Send(sendCtx, rawURL, payload); err != nil {
+		if err := sender.SendWithKey(sendCtx, rawURL, payload, encryptionKey); err != nil {
 			log.Printf("[bark] 推送失败（target=%s url=%s）：%v", targetKey, notify.MaskBarkURL(rawURL), err)
 		}
 	})
 }
 
-// testBarkPush 同步发送一条 Bark 测试推送；overrideURL 为空时回退当前已保存的 barkPushURL。
-func (e *Engine) testBarkPush(ctx context.Context, overrideURL string) error {
+// testBarkPush 同步发送一条 Bark 测试推送；未传入参数时分别回退当前已保存的 barkPushURL 与 barkPushEncryptionKey。
+func (e *Engine) testBarkPush(ctx context.Context, overrideURL string, overrideKey *string) error {
 	targetURL := strings.TrimSpace(overrideURL)
-	if targetURL == "" {
+	targetKey := ""
+	useSavedKey := overrideKey == nil
+	if !useSavedKey {
+		targetKey = strings.TrimSpace(*overrideKey)
+	}
+	if targetURL == "" || useSavedKey {
 		e.doSync(func() {
-			targetURL = strings.TrimSpace(e.featureSettings.BarkPushURL)
+			if targetURL == "" {
+				targetURL = strings.TrimSpace(e.featureSettings.BarkPushURL)
+			}
+			if useSavedKey {
+				targetKey = strings.TrimSpace(e.featureSettings.BarkPushEncryptionKey)
+			}
 		})
 	}
 	if e.barkSender == nil {
-		return notify.NewBarkSender(nil).SendTest(ctx, targetURL)
+		return notify.NewBarkSender(nil).SendTestWithKey(ctx, targetURL, targetKey)
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, notify.DefaultBarkTimeout)
 	defer cancel()
-	return e.barkSender.SendTest(sendCtx, targetURL)
+	return e.barkSender.SendTestWithKey(sendCtx, targetURL, targetKey)
 }
 
 func (e *Engine) toastLocked(message string, conversationID string) {

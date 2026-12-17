@@ -740,6 +740,7 @@ type FeatureSettings struct {
 	EnableRemoteAccess      bool         `json:"enableRemoteAccess"`
 	BarkPushEnabled         bool         `json:"barkPushEnabled"`
 	BarkPushURL             string       `json:"barkPushURL"`
+	BarkPushEncryptionKey   string       `json:"barkPushEncryptionKey,omitempty"`
 }
 
 // DefaultFeatureSettings 返回与 Swift FeatureSettings 默认构造一致的设置。
@@ -762,6 +763,7 @@ func DefaultFeatureSettings() FeatureSettings {
 		EnableRemoteAccess:      false,
 		BarkPushEnabled:         false,
 		BarkPushURL:             "",
+		BarkPushEncryptionKey:   "",
 	}
 }
 

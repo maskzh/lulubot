@@ -97,14 +97,17 @@ struct ReplyToastPolicyTests {
         let decoded = try EngineProtocol.decode(FeatureSettings.self, from: legacy)
         #expect(decoded.barkPushEnabled == false)
         #expect(decoded.barkPushURL == "")
+        #expect(decoded.barkPushEncryptionKey == "")
 
         var updated = FeatureSettings()
         updated.barkPushEnabled = true
         updated.barkPushURL = "https://bark-worker.maskzh.workers.dev/testKey"
+        updated.barkPushEncryptionKey = "1234567890abcdef"
         let encoded = try EngineProtocol.encode(updated)
         let roundTripped = try EngineProtocol.decode(FeatureSettings.self, from: encoded)
         #expect(roundTripped.barkPushEnabled == true)
         #expect(roundTripped.barkPushURL == "https://bark-worker.maskzh.workers.dev/testKey")
+        #expect(roundTripped.barkPushEncryptionKey == "1234567890abcdef")
     }
 
     @Test("BotNotificationKind.proactivePost 与新 RPC 帧往返编解码")
@@ -133,11 +136,12 @@ struct ReplyToastPolicyTests {
             Issue.record("updateClientPresence 解码失败")
         }
 
-        let testPushReq = EngineRequest.testBarkPush(url: "https://api.day.app/demo")
+        let testPushReq = EngineRequest.testBarkPush(url: "https://api.day.app/demo", encryptionKey: "1234567890abcdef")
         let testPushData = try EngineProtocol.encode(ClientFrame(id: 8, request: testPushReq))
         let testPushFrame = try EngineProtocol.decode(ClientFrame.self, from: testPushData)
-        if case .testBarkPush(let url) = testPushFrame.request {
+        if case .testBarkPush(let url, let encryptionKey) = testPushFrame.request {
             #expect(url == "https://api.day.app/demo")
+            #expect(encryptionKey == "1234567890abcdef")
         } else {
             Issue.record("testBarkPush 解码失败")
         }

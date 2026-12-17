@@ -3,6 +3,11 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +43,14 @@ const (
 	barkTestSubtitle = "测试推送"
 	// barkTestBody 测试推送的正文。
 	barkTestBody = "Bark 推送配置正常，未在电脑或手机前台查看会话时将通过此通道提醒你。"
+	// barkEncryptionIVRawBytes 随机 IV 的原始随机字节数（hex 编码后为 16 字节 ASCII，匹配 AES 块大小）。
+	barkEncryptionIVRawBytes = 8
+	// barkAES128KeyLen AES-128-CBC 密钥字节长度。
+	barkAES128KeyLen = 16
+	// barkAES192KeyLen AES-192-CBC 密钥字节长度。
+	barkAES192KeyLen = 24
+	// barkAES256KeyLen AES-256-CBC 密钥字节长度。
+	barkAES256KeyLen = 32
 )
 
 var (
@@ -288,17 +301,100 @@ func derefString(p *string) string {
 	return *p
 }
 
-// Send 向规范化后的 Bark 地址 POST JSON 推送。错误消息仅含脱敏后的 URL。
+// barkEncryptedRequest 发送给 Bark 加密推送接口的请求体。
+type barkEncryptedRequest struct {
+	Ciphertext string `json:"ciphertext"`
+	IV         string `json:"iv"`
+}
+
+// ValidateBarkEncryptionKey 校验 Bark AES-CBC 加密密钥长度（空串视为不加密，非空须为 16/24/32 字节）。
+func ValidateBarkEncryptionKey(key string) error {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return nil
+	}
+	switch len(trimmed) {
+	case barkAES128KeyLen, barkAES192KeyLen, barkAES256KeyLen:
+		return nil
+	default:
+		return errors.New("Bark 加密密钥长度必须为 16、24 或 32 字节（对应 AES-128/192/256）")
+	}
+}
+
+// EncryptBarkPayload 按 Bark 官方 AES-CBC + PKCS7 规范加密 JSON 明文并返回 Base64 密文。
+func EncryptBarkPayload(plaintext []byte, key, iv string) (string, error) {
+	if err := ValidateBarkEncryptionKey(key); err != nil {
+		return "", err
+	}
+	if len(iv) != aes.BlockSize {
+		return "", fmt.Errorf("Bark 加密 IV 长度必须为 %d 字节", aes.BlockSize)
+	}
+	block, err := aes.NewCipher([]byte(key))
+	if err != nil {
+		return "", fmt.Errorf("初始化 Bark AES 加密器失败：%w", err)
+	}
+	padded := pkcs7Pad(plaintext, aes.BlockSize)
+	ciphertext := make([]byte, len(padded))
+	cipher.NewCBCEncrypter(block, []byte(iv)).CryptBlocks(ciphertext, padded)
+	return base64.StdEncoding.EncodeToString(ciphertext), nil
+}
+
+func pkcs7Pad(data []byte, blockSize int) []byte {
+	padLen := blockSize - (len(data) % blockSize)
+	out := make([]byte, len(data)+padLen)
+	copy(out, data)
+	for i := len(data); i < len(out); i++ {
+		out[i] = byte(padLen)
+	}
+	return out
+}
+
+func generateBarkIV() (string, error) {
+	raw := make([]byte, barkEncryptionIVRawBytes)
+	if _, err := io.ReadFull(rand.Reader, raw); err != nil {
+		return "", fmt.Errorf("生成 Bark 加密 IV 失败：%w", err)
+	}
+	return hex.EncodeToString(raw), nil
+}
+
+// Send 向规范化后的 Bark 地址 POST JSON 推送（明文）。错误消息仅含脱敏后的 URL。
 func (s *BarkSender) Send(ctx context.Context, rawURL string, payload BarkPayload) error {
+	return s.SendWithKey(ctx, rawURL, payload, "")
+}
+
+// SendWithKey 向规范化后的 Bark 地址 POST JSON 推送；encryptionKey 非空时使用 AES-CBC 加密发送。
+func (s *BarkSender) SendWithKey(ctx context.Context, rawURL string, payload BarkPayload, encryptionKey string) error {
 	endpoint, err := NormalizeBarkURL(rawURL)
 	if err != nil {
 		return err
 	}
 	masked := MaskBarkURL(endpoint)
 
+	key := strings.TrimSpace(encryptionKey)
+	if err := ValidateBarkEncryptionKey(key); err != nil {
+		return err
+	}
+
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("编码 Bark 推送载荷失败：%w", err)
+	}
+	if key != "" {
+		iv, err := generateBarkIV()
+		if err != nil {
+			return err
+		}
+		ciphertext, err := EncryptBarkPayload(bodyBytes, key, iv)
+		if err != nil {
+			return err
+		}
+		bodyBytes, err = json.Marshal(barkEncryptedRequest{
+			Ciphertext: ciphertext,
+			IV:         iv,
+		})
+		if err != nil {
+			return fmt.Errorf("编码 Bark 加密请求体失败：%w", err)
+		}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
@@ -324,15 +420,20 @@ func (s *BarkSender) Send(ctx context.Context, rawURL string, payload BarkPayloa
 	return nil
 }
 
-// SendTest 发送一条用于设置页校验连通性的测试推送。
+// SendTest 发送一条用于设置页校验连通性的明文测试推送。
 func (s *BarkSender) SendTest(ctx context.Context, rawURL string) error {
-	return s.Send(ctx, rawURL, BarkPayload{
+	return s.SendTestWithKey(ctx, rawURL, "")
+}
+
+// SendTestWithKey 发送一条用于设置页校验连通性与加密配置的测试推送。
+func (s *BarkSender) SendTestWithKey(ctx context.Context, rawURL, encryptionKey string) error {
+	return s.SendWithKey(ctx, rawURL, BarkPayload{
 		Title:    barkTestTitle,
 		Subtitle: barkTestSubtitle,
 		Body:     barkTestBody,
 		Group:    "lulubot-test",
 		Level:    barkLevelActive,
-	})
+	}, encryptionKey)
 }
 
 // sanitizeHTTPError 防止 net/http 错误字符串带出原始 Bark URL（含 device key）。

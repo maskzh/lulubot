@@ -162,8 +162,8 @@ public enum EngineRequest: Sendable {
     case setSecret(name: String, value: String?)
     /// 上报客户端前后台活跃状态与当前聚焦会话 ID（用于 Bark 智能抑制）
     case updateClientPresence(platform: String, isActive: Bool, focusedConversationId: String?)
-    /// 发送一条 Bark 测试推送（url 为 nil 或空串时回退已保存的 barkPushURL）
-    case testBarkPush(url: String? = nil)
+    /// 发送一条 Bark 测试推送（url / encryptionKey 为 nil 时分别回退已保存配置）
+    case testBarkPush(url: String? = nil, encryptionKey: String? = nil)
 }
 
 /// lulubot-server 对请求的应答

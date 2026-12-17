@@ -140,6 +140,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
     public var barkPushEnabled: Bool
     /// Bark 推送地址（如 https://bark-worker.maskzh.workers.dev/<key>）
     public var barkPushURL: String
+    /// Bark AES-CBC 加密密钥（留空表示明文发送，非空须为 16 / 24 / 32 字节）
+    public var barkPushEncryptionKey: String
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -159,7 +161,8 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         notificationOpensIn: NotificationOpenTarget = .mainWindow,
         enableRemoteAccess: Bool = false,
         barkPushEnabled: Bool = false,
-        barkPushURL: String = ""
+        barkPushURL: String = "",
+        barkPushEncryptionKey: String = ""
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableSelectionPopup = enableSelectionPopup
@@ -179,6 +182,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         self.enableRemoteAccess = enableRemoteAccess
         self.barkPushEnabled = barkPushEnabled
         self.barkPushURL = barkPushURL
+        self.barkPushEncryptionKey = barkPushEncryptionKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -201,6 +205,7 @@ public struct FeatureSettings: Codable, Equatable, Sendable {
         enableRemoteAccess = try c.decodeIfPresent(Bool.self, forKey: .enableRemoteAccess) ?? false
         barkPushEnabled = try c.decodeIfPresent(Bool.self, forKey: .barkPushEnabled) ?? false
         barkPushURL = try c.decodeIfPresent(String.self, forKey: .barkPushURL) ?? ""
+        barkPushEncryptionKey = try c.decodeIfPresent(String.self, forKey: .barkPushEncryptionKey) ?? ""
     }
 }
 

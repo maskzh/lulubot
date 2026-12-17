@@ -2,6 +2,9 @@ package notify
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -184,5 +187,93 @@ func TestBarkSenderMockHTTP(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "failKey") {
 		t.Fatalf("错误消息泄露了原始 key: %q", err.Error())
+	}
+}
+
+func TestBarkEncryptionOfficialVectorAndRoundTrip(t *testing.T) {
+	// 对齐 Bark 官方文档 AES-128-CBC 示例向量
+	const (
+		officialJSON       = `{"body": "test", "sound": "birdsong"}`
+		officialKey        = "re4I8sCm50W95RBo"
+		officialIV         = "0e201d7dba3272b9"
+		officialCiphertext = "BN7PDMlYJWyVQzZAnUl8ihP/zgHC2eOkU83u8sGSDrquTGM2F6mKLx556RgQVLK0"
+	)
+	got, err := EncryptBarkPayload([]byte(officialJSON), officialKey, officialIV)
+	if err != nil {
+		t.Fatalf("官方向量加密失败: %v", err)
+	}
+	if got != officialCiphertext {
+		t.Fatalf("官方向量密文不匹配:\n got=%q\nwant=%q", got, officialCiphertext)
+	}
+
+	if err := ValidateBarkEncryptionKey("short-key"); err == nil {
+		t.Fatalf("非法长度密钥应校验失败")
+	}
+
+	// 验证 AES-128 / 192 / 256 经 HTTP 发送后均不含明文且可正常解密还原
+	keys := []string{
+		"1234567890abcdef",
+		"1234567890abcdef12345678",
+		"1234567890abcdef1234567890abcdef",
+	}
+	for _, key := range keys {
+		var rawBody string
+		var encReq barkEncryptedRequest
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var buf strings.Builder
+			b := make([]byte, 4096)
+			n, _ := r.Body.Read(b)
+			buf.Write(b[:n])
+			rawBody = buf.String()
+			if err := json.Unmarshal([]byte(rawBody), &encReq); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"code":200,"message":"success"}`))
+		}))
+
+		sender := NewBarkSender(srv.Client())
+		want := BarkPayload{
+			Title:    "Lumi",
+			Subtitle: "加密测试",
+			Body:     "这是一条敏感通知正文",
+			Group:    "bot-1",
+			Level:    barkLevelActive,
+			URL:      "lulubot://open?conversation=bot-1",
+		}
+		err := sender.SendWithKey(context.Background(), srv.URL+"/devKey", want, key)
+		srv.Close()
+		if err != nil {
+			t.Fatalf("key(%d) 加密推送失败: %v", len(key), err)
+		}
+		if strings.Contains(rawBody, "敏感通知正文") || strings.Contains(rawBody, "Lumi") {
+			t.Fatalf("key(%d) 请求体泄露明文: %s", len(key), rawBody)
+		}
+		if len(encReq.IV) != aes.BlockSize || encReq.Ciphertext == "" {
+			t.Fatalf("key(%d) 加密请求体字段不完整: %+v", len(key), encReq)
+		}
+
+		// 用同一把 key + iv 解密还原并比对
+		cipherBytes, err := base64.StdEncoding.DecodeString(encReq.Ciphertext)
+		if err != nil {
+			t.Fatalf("Base64 解码失败: %v", err)
+		}
+		block, err := aes.NewCipher([]byte(key))
+		if err != nil {
+			t.Fatalf("创建 AES 解密器失败: %v", err)
+		}
+		plain := make([]byte, len(cipherBytes))
+		cipher.NewCBCDecrypter(block, []byte(encReq.IV)).CryptBlocks(plain, cipherBytes)
+		padLen := int(plain[len(plain)-1])
+		plain = plain[:len(plain)-padLen]
+
+		var decoded BarkPayload
+		if err := json.Unmarshal(plain, &decoded); err != nil {
+			t.Fatalf("解密后 JSON 解析失败: %v", err)
+		}
+		if decoded != want {
+			t.Fatalf("key(%d) 解密结果不符:\n got=%+v\nwant=%+v", len(key), decoded, want)
+		}
 	}
 }
