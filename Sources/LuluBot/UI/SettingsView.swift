@@ -166,8 +166,6 @@ struct SettingsView: View {
                 }
             }
 
-            BarkPushSettingsSection(state: state)
-
             Section {
                 ForEach(SystemPermission.allCases) { permission in
                     PermissionRow(permission: permission, permissions: state.permissions)
@@ -178,6 +176,8 @@ struct SettingsView: View {
             } footer: {
                 Text(L("若系统设置中已开启仍显示未授权，点按「重置」后重新开启。", "If already enabled in System Settings but still shown as ungranted, click Reset and re-enable."))
             }
+
+            BarkPushSettingsSection(state: state)
         }
         .formStyle(.grouped)
     }
