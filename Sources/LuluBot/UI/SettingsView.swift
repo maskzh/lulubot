@@ -7,7 +7,6 @@ import UserNotifications
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case general
-    case servers
     case agents
     case capabilities
     case server
@@ -17,7 +16,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .general: return L("通用", "General")
-        case .servers: return L("服务器", "Servers")
         case .agents: return L("Agent", "Agent")
         case .capabilities: return L("能力", "Capabilities")
         case .server: return L("集成", "Integrations")
@@ -27,7 +25,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var symbol: String {
         switch self {
         case .general: return "gearshape"
-        case .servers: return "server.rack"
         case .agents: return "terminal"
         case .capabilities: return "at"
         case .server: return "puzzlepiece.extension"
@@ -37,7 +34,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var selectedSymbol: String {
         switch self {
         case .general: return "gearshape.fill"
-        case .servers: return "server.rack"
         case .agents: return "terminal.fill"
         case .capabilities: return "at"
         case .server: return "puzzlepiece.extension.fill"
@@ -64,23 +60,14 @@ struct SettingsView: View {
             switch navState.selection {
             case .general:
                 generalForm
-            case .servers:
-                ServerManagementSection(state: state)
             case .agents:
                 ExternalAgentsForm(state: state)
             case .capabilities:
                 capabilitiesForm
             case .server:
                 Form {
-                    Section {
-                        Text(L(
-                            "以下设置作用于本机服务器（\(state.serverTitle(for: ServerIdentifier.local))）。",
-                            "These settings apply to the local server (\(state.serverTitle(for: ServerIdentifier.local)))."
-                        ))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    }
                     RemoteAccessSections(state: state)
+                    ServerManagementSection(state: state)
                     BarkPushSettingsSection(state: state)
                     DeepSeekAPIKeySection(state: state)
                 }

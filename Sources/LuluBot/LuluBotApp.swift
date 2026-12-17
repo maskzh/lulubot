@@ -181,10 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.botInfoToggleRevision += 1
                     case "settings-general": self.showSettings(section: .general)
-                    case "settings-servers": self.showSettings(section: .servers)
                     case "settings-capabilities": self.showSettings(section: .capabilities)
                     case "settings-agents": self.showSettings(section: .agents)
-                    case "settings-server": self.showSettings(section: .server)
+                    case "settings-server", "settings-servers": self.showSettings(section: .server)
                     case let r where r.hasPrefix("select-"):
                         if let item = self.appState.sortedConversationItems.first(where: { $0.target.name == r.dropFirst(7) }) {
                             self.appState.selectConversation(item.ref)
@@ -670,8 +669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let section: SettingsSection? = switch query["section"]?.lowercased() {
             case "agents": .agents
             case "capabilities": .capabilities
-            case "server": .server
-            case "servers": .servers
+            case "server", "servers": .server
             case "general": .general
             default: nil
             }

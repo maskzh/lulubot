@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 设置 › 服务器：管理本机服务器与远程服务器连接状态、图标与名称
+/// 集成页的服务器分组（紧跟在 Tailscale 下方，与 iOS 一致）：展示本机与远程服务器连接状态，并支持增删远程服务器
 struct ServerManagementSection: View {
     @Bindable var state: AppState
 
@@ -14,58 +14,35 @@ struct ServerManagementSection: View {
     private static let iconBoxSize: CGFloat = DS.Avatar.lg
 
     var body: some View {
-        Form {
-            Section {
-                localRow
-            } header: {
-                Text(L("本机服务器", "Local Server"))
-            } footer: {
-                Text(L(
-                    "始终连接本机，负责拉起本机后台服务并提供 Mac 系统能力。",
-                    "Always connected on this Mac; launches the local server and provides Mac system capabilities."
-                ))
+        Section {
+            localRow
+            ForEach(state.remoteProfiles) { profile in
+                remoteRow(profile)
             }
-
-            Section {
-                if state.remoteProfiles.isEmpty {
-                    Text(L("还没有远程服务器", "No remote servers yet"))
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(state.remoteProfiles) { profile in
-                        remoteRow(profile)
-                    }
-                }
-            } header: {
-                Text(L("远程服务器", "Remote Servers"))
-            } footer: {
-                Text(L(
-                    "移除服务器会断开连接并清理该服务器的本地缓存与已下载文件，不会影响对方服务端数据。",
-                    "Removing a server disconnects it and clears its local cache and downloaded files without touching the server."
-                ))
+            addServerRow
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
-
-            Section {
-                TextField(L("服务器地址", "Server Address"), text: $newAddress, prompt: Text("mac-mini.tail.ts.net:7788"))
-                    .onSubmit(addServer)
-                HStack(spacing: DS.Spacing.sm) {
-                    Button(L("添加", "Add"), action: addServer)
-                        .disabled(newAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(.orange)
-                    }
-                }
-            } header: {
-                Text(L("添加服务器", "Add Server"))
-            } footer: {
-                Text(L(
-                    "填写远程 Lulu Bot 的地址（主机:端口 或 ws(s)://地址），添加后立即连接。",
-                    "Enter the remote Lulu Bot address (host:port or ws(s)://address); it connects right after adding."
-                ))
-            }
+        } header: {
+            Text(L("服务器", "Servers"))
+        } footer: {
+            Text(L(
+                "本机服务器始终连接；填写远程地址（主机:端口 或 ws(s)://地址）即可同时连接多台服务器。",
+                "The local server is always connected; enter a remote address (host:port or ws(s)://address) to connect multiple servers."
+            ))
         }
-        .formStyle(.grouped)
+    }
+
+    private var addServerRow: some View {
+        HStack(spacing: DS.Spacing.sm) {
+            TextField(L("添加远程服务器", "Add Remote Server"), text: $newAddress, prompt: Text("mac-mini.tail.ts.net:7788"))
+                .labelsHidden()
+                .onSubmit(addServer)
+            Button(L("添加", "Add"), action: addServer)
+                .disabled(newAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
     }
 
     private var localRow: some View {
