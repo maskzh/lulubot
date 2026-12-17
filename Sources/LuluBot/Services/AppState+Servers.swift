@@ -52,7 +52,7 @@ extension AppState {
         if let selected = selectedConversation, isConversationAvailable(selected) { return }
         guard let first = sortedConversationItems.first else { return }
         selectedConversation = first.ref
-        UserDefaults.standard.set(first.ref.compositeKey, forKey: "LuluBotSelectedBotId")
+        UserDefaults.standard.set(first.ref.compositeKey, forKey: AppState.selectedConversationDefaultsKey)
     }
 
     /// @ 菜单目录（与 iOS 共用 `EngineMirror.mentionCatalog`）；仅本机服务器附带本机扫描到的 Bot 专属技能
@@ -132,8 +132,7 @@ extension AppState {
         guard let index = remoteProfiles.firstIndex(where: { $0.id == profile.id }) else { return }
         var normalized = profile
         normalized.id = ServerIdentifier.normalize(profile.id)
-        let name = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        normalized.displayName = (name?.isEmpty ?? true) ? nil : name
+        normalized.displayName = (profile.displayName?.isEmpty ?? true) ? nil : profile.displayName
         let addressChanged = remoteProfiles[index].address != normalized.address
         var next = remoteProfiles
         next[index] = normalized

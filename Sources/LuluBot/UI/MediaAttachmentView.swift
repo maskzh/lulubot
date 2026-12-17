@@ -169,11 +169,7 @@ final class MediaAssetCache {
         imageCache.totalCostLimit = Self.imageCacheByteLimit
     }
 
-    /// 按本机路径查内存缓存（远程文件已下载到本机缓存时按本地路径命中，跨服务器互不串图）
-    func cachedLocalImage(at path: String) -> NSImage? {
-        imageCache.object(forKey: path as NSString)
-    }
-
+    /// 按所属连接解析本地路径后查内存缓存（远程文件按连接分目录，跨服务器互不串图）
     func cachedImage(for url: URL, remoteFiles: RemoteFiles) -> NSImage? {
         guard url.isFileURL, let local = remoteFiles.cached(url.path) else { return nil }
         return imageCache.object(forKey: local as NSString)
@@ -272,8 +268,7 @@ struct InlineMarkdownImageView: View {
         self.alt = alt
         self.url = url
         self.pixelSize = pixelSize
-        // 首帧就用内存缓存，已加载过的图片不再先闪一帧占位
-        _localImage = State(initialValue: url.isFileURL ? MediaAssetCache.shared.cachedLocalImage(at: url.path) : nil)
+        _localImage = State(initialValue: nil)
     }
 
     private var resolvedDisplaySize: CGSize? {
@@ -284,19 +279,20 @@ struct InlineMarkdownImageView: View {
 
     var body: some View {
         let displaySize = resolvedDisplaySize
+        let displayedImage = localImage ?? (url.isFileURL ? MediaAssetCache.shared.cachedImage(for: url, remoteFiles: remoteFiles) : nil)
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             Button { QuickLookPresenter.shared.preview(url: url, remoteFiles: remoteFiles) } label: {
                 Group {
                     if url.isFileURL {
                         // 已知尺寸时图片与占位共用完全相同的精确点尺寸，加载前后行高严格不变
-                        if let localImage {
+                        if let displayedImage {
                             if let displaySize {
-                                Image(nsImage: localImage)
+                                Image(nsImage: displayedImage)
                                     .resizable()
                                     .scaledToFit()
                                     .frame(width: displaySize.width, height: displaySize.height)
                             } else {
-                                Image(nsImage: localImage)
+                                Image(nsImage: displayedImage)
                                     .resizable()
                                     .scaledToFit()
                                     .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)

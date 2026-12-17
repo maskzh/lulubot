@@ -5,17 +5,32 @@ import SwiftUI
 /// 尺寸按建议宽度直接算出，短文本按实际宽度收缩（群聊气泡贴合内容）；含代码块、表格时撑满可用宽度。
 /// 只渲染文字；独占一段的图片由调用方按 `MarkdownDocument.segments` 切出后用图片视图显示。
 public struct NativeMarkdownText: View {
-    let configuration: TranscriptMarkdownView.Configuration
+    let markdown: String
+    let chatFontSize: ChatFontSize
+    let mentionNames: [String]
     let fillsWidth: Bool
     @Environment(\.openURL) private var openURL
+    @Environment(\.remoteFiles) private var remoteFiles
 
     /// - Parameter fillsWidth: 撑满可用宽度（代码块、表格等块级内容不随文字收缩）
     public init(_ markdown: String, chatFontSize: ChatFontSize, mentionNames: [String] = [], fillsWidth: Bool = false) {
-        configuration = .init(markdown: markdown, chatFontSize: chatFontSize, mentionNames: mentionNames)
+        self.markdown = markdown
+        self.chatFontSize = chatFontSize
+        self.mentionNames = mentionNames
         self.fillsWidth = fillsWidth
     }
 
+    private var configuration: TranscriptMarkdownView.Configuration {
+        .init(
+            markdown: markdown,
+            chatFontSize: chatFontSize,
+            mentionNames: mentionNames,
+            homeDirectory: remoteFiles.homeDirectory
+        )
+    }
+
     public var body: some View {
+        let configuration = configuration
         NativeTranscriptTextRepresentable<TranscriptMarkdownView>(configuration: configuration, fillsWidth: fillsWidth) { view in
             view.configure(configuration)
             view.onOpenURL = { openURL($0) }

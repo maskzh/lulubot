@@ -94,17 +94,10 @@ func (e *Engine) shouldSuppressBarkLocked(targetConversationID string) bool {
 }
 
 // dispatchBarkNotificationLocked 在开启 Bark 且未被在线客户端抑制时，异步发送 Bark 推送（不阻塞主循环）。
+// 密钥读取（macOS 钥匙串会执行外部命令）放到后台协程，避免在引擎锁内阻塞。
 func (e *Engine) dispatchBarkNotificationLocked(bot protocol.Bot, kind protocol.BotNotificationKind, conversationID *string) {
 	if e.barkSender == nil || !e.serverSettings.BarkPushEnabled {
 		return
-	}
-	rawURL, ok := e.secrets.Value(secrets.BarkPushURL)
-	if !ok {
-		return
-	}
-	encryptionKey := ""
-	if key, ok := e.secrets.Value(secrets.BarkEncryptionKey); ok {
-		encryptionKey = key
 	}
 	targetKey := bot.ID
 	groupName := ""
@@ -124,7 +117,16 @@ func (e *Engine) dispatchBarkNotificationLocked(bot protocol.Bot, kind protocol.
 	}
 	payload := notify.BuildBarkPayload(bot.Name, groupName, targetKey, kind)
 	sender := e.barkSender
+	sec := e.secrets
 	e.spawn(func(ctx context.Context) {
+		rawURL, ok := sec.Value(secrets.BarkPushURL)
+		if !ok {
+			return
+		}
+		encryptionKey := ""
+		if key, ok := sec.Value(secrets.BarkEncryptionKey); ok {
+			encryptionKey = key
+		}
 		sendCtx, cancel := context.WithTimeout(ctx, notify.DefaultBarkTimeout)
 		defer cancel()
 		if err := sender.SendWithKey(sendCtx, rawURL, payload, encryptionKey); err != nil {

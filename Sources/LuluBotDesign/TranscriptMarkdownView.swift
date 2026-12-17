@@ -83,19 +83,23 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         public let bottomPadding: CGFloat
         /// 要高亮的「@成员名」（群聊发言）
         public let mentionNames: [String]
+        /// 所属 server 的主目录（展开正文里的 `~/` 链接，按连接隔离）
+        public let homeDirectory: String?
 
         public init(
             markdown: String,
             chatFontSize: ChatFontSize,
             proactiveBar: TranscriptDisplayRow.ProactiveBarPosition? = nil,
             bottomPadding: CGFloat = 0,
-            mentionNames: [String] = []
+            mentionNames: [String] = [],
+            homeDirectory: String? = nil
         ) {
             self.markdown = markdown
             self.fonts = FontMetrics(chatFontSize)
             self.proactiveBar = proactiveBar
             self.bottomPadding = bottomPadding
             self.mentionNames = mentionNames
+            self.homeDirectory = homeDirectory
         }
 
         /// 正文相对左缘的缩进（主动推送让出竖条）
@@ -125,9 +129,10 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         textView.defersLayoutDuringContentUpdate = true
         textView.throttleInterval = nil
         textView.linkHandler = { [weak self] payload, _, _ in
+            let homeDirectory = self?.configuration?.homeDirectory
             let resolved: URL? = switch payload {
-            case .url(let url): Self.resolvedLinkURL(for: url)
-            case .string(let string): Self.resolvedLinkURL(for: string)
+            case .url(let url): Self.resolvedLinkURL(for: url, homeDirectory: homeDirectory)
+            case .string(let string): Self.resolvedLinkURL(for: string, configuration: self?.configuration)
             }
             if let resolved { self?.onOpenURL(resolved) }
         }
@@ -247,6 +252,14 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         homeDirectory: String? = nil
     ) -> URL? {
         TextEntityDetector.normalizeLinkDestination(destination, homeDirectory: homeDirectory)
+    }
+
+    /// 按当前视图配置（含所属 server 的主目录）规范化正文链接目标
+    nonisolated static func resolvedLinkURL(
+        for destination: String,
+        configuration: Configuration?
+    ) -> URL? {
+        resolvedLinkURL(for: destination, homeDirectory: configuration?.homeDirectory)
     }
 
     /// 规范化正文 URL 链接目标：file:// 剥离行号后缀与冗余路径，其余原样返回

@@ -96,7 +96,16 @@ private struct ImageThumbnailCard: View {
         self.compact = compact
         self.pixelSize = pixelSize
         self.onTap = onTap
-        _image = State(initialValue: item.url.isFileURL ? AttachmentThumbnails.cached(item.url) : nil)
+        _image = State(initialValue: nil)
+    }
+
+    /// 首帧直接读所属连接的缓存（不再走全局兼容入口，避免不同服务器同路径图片串图）
+    private var cachedThumbnail: MediaPlatformImage? {
+        guard item.url.isFileURL else { return nil }
+        if let cachedForFiles = AttachmentThumbnails.cachedForFiles {
+            return cachedForFiles(item.url, remoteFiles)
+        }
+        return AttachmentThumbnails.cached(item.url)
     }
 
     private var singleSize: CGSize? {
@@ -108,18 +117,19 @@ private struct ImageThumbnailCard: View {
     var body: some View {
         let singleSize = singleSize
         let thumb = DS.Layout.attachmentThumbSize
+        let displayedImage = image ?? cachedThumbnail
         Button(action: onTap) {
             Group {
-                if let image {
+                if let displayedImage {
                     if compact {
-                        Image(mediaImage: image).resizable().scaledToFill()
+                        Image(mediaImage: displayedImage).resizable().scaledToFill()
                             .frame(width: thumb, height: thumb)
                             .clipped()
                     } else if let singleSize {
-                        Image(mediaImage: image).resizable().scaledToFit()
+                        Image(mediaImage: displayedImage).resizable().scaledToFit()
                             .frame(width: singleSize.width, height: singleSize.height)
                     } else {
-                        Image(mediaImage: image).resizable().scaledToFit()
+                        Image(mediaImage: displayedImage).resizable().scaledToFit()
                             .frame(maxWidth: DS.Layout.attachmentImageMaxWidth, maxHeight: DS.Layout.attachmentImageMaxHeight)
                     }
                 } else {
@@ -163,8 +173,7 @@ private struct ImageThumbnailCard: View {
             ])
         }
         .task(id: item.url) {
-            let cachedImage = AttachmentThumbnails.cachedForFiles?(item.url, remoteFiles)
-                ?? AttachmentThumbnails.cached(item.url)
+            let cachedImage = cachedThumbnail
             if let cachedImage {
                 image = cachedImage
             } else if let loader = AttachmentThumbnails.loadForFiles {

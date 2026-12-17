@@ -219,3 +219,112 @@ func TestProactivePostNotifiesOnceAndTestBarkPushRPC(t *testing.T) {
 		t.Fatalf("非法 url 应返回错误")
 	}
 }
+
+// blockingBarkSecretStore 对指定密钥名的读取阻塞到 release 关闭，用于验证密钥读取不占用引擎主循环。
+type blockingBarkSecretStore struct {
+	mu        sync.Mutex
+	values    map[string]string
+	blockName string
+	block     <-chan struct{}
+}
+
+func (s *blockingBarkSecretStore) StoredValue(name string) (string, bool, error) {
+	if name == s.blockName {
+		<-s.block
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.values[name]
+	return v, ok, nil
+}
+
+func (s *blockingBarkSecretStore) StoreValue(name string, value *string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if value == nil {
+		delete(s.values, name)
+	} else {
+		s.values[name] = *value
+	}
+	return nil
+}
+
+// TestBarkDispatchReadsSecretsOffEngineLoop 验证 Bark 推送读取密钥（钥匙串可能阻塞）不在引擎锁内执行。
+func TestBarkDispatchReadsSecretsOffEngineLoop(t *testing.T) {
+	var mu sync.Mutex
+	received := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p notify.BarkPayload
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		mu.Lock()
+		received++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseNow()
+
+	st := store.NewFileStore(t.TempDir())
+	eng := New(st, Options{
+		Build:                "bark-secret-lock-test",
+		DisableEventFollower: true,
+		DisableScheduleLoop:  true,
+		BarkSender:           notify.NewBarkSender(srv.Client()),
+		Secrets: secrets.New(&blockingBarkSecretStore{
+			values:    map[string]string{secrets.BarkPushURL: srv.URL + "/devKey123"},
+			blockName: secrets.BarkPushURL,
+			block:     release,
+		}, nil),
+	})
+	if err := eng.Start(); err != nil {
+		t.Fatalf("启动引擎失败: %v", err)
+	}
+	defer eng.Stop()
+
+	settings := protocol.DefaultServerSettings()
+	settings.BarkPushEnabled = true
+	eng.doSync(func() {
+		eng.updateServerSettingsLocked(settings)
+	})
+	bot, err := eng.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatalf("创建测试 Bot 失败: %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		eng.doSync(func() {
+			s := "密钥读取不应阻塞"
+			eng.notifyLocked(bot, protocol.BotNotificationKind{
+				Kind:    protocol.NotifyKindReply,
+				Summary: &s,
+			}, nil)
+		})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(600 * time.Millisecond):
+		releaseNow()
+		t.Fatal("notifyLocked 在引擎锁内等待密钥存储读取")
+	}
+
+	releaseNow()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := received
+		mu.Unlock()
+		if n == 1 {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Fatalf("释放密钥读取后应收到 1 条 Bark 推送，实际 %d", received)
+}

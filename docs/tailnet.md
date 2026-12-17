@@ -63,7 +63,7 @@ iPhone / Mac ──tailnet / wss──▶ lulubot server（进程内 tsnet 节�
 ## 6. 配置与界面
 
 - 远程访问只有一种方式：独立 Tailscale 节点。打开「远程访问」即 server 在回环监听并托管辅助进程，由它在 tailnet 上提供 443（不再在网卡的 100.x 地址上监听）。
-- `FeatureSettings` 增加：`tailnetHostname`（留空为「设备名-lulubot」，`TailnetHostname.make`，Mac 与 iOS 同一规则）。
+- 主机名固定为「设备名-lulubot」（`TailnetHostname.make`，Mac 与 iOS 同一规则），远程访问开关保存在 `config/server.json` 的 `ServerSettings.enableRemoteAccess`。
 - **Mac 设置 → 服务**（信息结构参照 Rex 的 Tailscale 设置）：
   - 运行时：herdr-core、后台服务地址。
   - Tailscale：节点卡片（状态标题 + 域名，需要登录时有「登录」按钮，运行中可拷贝域名）与「使用独立 Tailscale 节点」开关。

@@ -10,14 +10,14 @@ enum AvatarImageCache {
     private static var cache: [String: NSImage] = [:]
 
     static func image(at path: String, remoteFiles: RemoteFiles) -> NSImage? {
-        if let cached = cache[path] { return cached }
-        // 远程时后台下载头像
+        // 远程时后台下载头像；缓存按所属连接解析出的本机路径作键，避免不同服务器同路径头像串图
         guard let local = remoteFiles.cached(path) else {
             Task { await remoteFiles.fetch(URL(fileURLWithPath: path)) }
             return nil
         }
+        if let cached = cache[local] { return cached }
         guard let loaded = NSImage(contentsOfFile: local) else { return nil }
-        cache[path] = loaded
+        cache[local] = loaded
         return loaded
     }
 }

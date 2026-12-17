@@ -440,7 +440,8 @@ final class ChatTranscriptCollectionController: UIViewController {
             chatFontSize: Self.chatFontSize,
             proactiveBar: snap.row.proactiveBar,
             bottomPadding: snap.row.bottomPadding + bottomInset(for: item),
-            mentionNames: snap.mentionNames
+            mentionNames: snap.mentionNames,
+            homeDirectory: session.remoteFiles.homeDirectory
         )
     }
 

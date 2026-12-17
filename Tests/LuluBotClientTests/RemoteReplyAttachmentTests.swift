@@ -138,5 +138,17 @@ struct RemoteReplyAttachmentTests {
             TranscriptMarkdownView.resolvedLinkURL(for: "artifact://demo/v2", homeDirectory: remoteHome)
                 == URL(string: "artifact://demo/v2")
         )
+
+        // 视图配置携带所属连接的主目录，链接点击按该主目录展开 ~/
+        let configuration = TranscriptMarkdownView.Configuration(
+            markdown: "说明",
+            chatFontSize: .medium,
+            homeDirectory: remoteHome
+        )
+        #expect(
+            TranscriptMarkdownView.resolvedLinkURL(for: "~/notes/a.md#L5", configuration: configuration)
+                == URL(fileURLWithPath: "/Users/server-user/notes/a.md").standardizedFileURL
+        )
+        #expect(configuration.homeDirectory == remoteHome)
     }
 }

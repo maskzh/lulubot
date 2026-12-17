@@ -482,7 +482,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             chatFontSize: snap.chatFontSize,
             proactiveBar: snap.row.proactiveBar,
             bottomPadding: snap.row.bottomPadding + bottomInset(for: .row(rowId)),
-            mentionNames: snap.mentionNames
+            mentionNames: snap.mentionNames,
+            homeDirectory: connection.session.remoteFiles.homeDirectory
         )
     }
 

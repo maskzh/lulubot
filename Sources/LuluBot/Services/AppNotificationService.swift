@@ -68,7 +68,7 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
     /// 清除指定跨服会话在通知中心已投递的通知（打开或切回该会话时调用）
     func clearNotifications(for ref: ConversationRef) {
         guard isBundledApp else { return }
-        let prefix = "lulubot.\(ref.compositeKey)."
+        let prefix = SystemNotificationRoute(ref: ref).identifierPrefix
         Task {
             let center = UNUserNotificationCenter.current()
             let delivered = await center.deliveredNotifications()
@@ -88,7 +88,12 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         let ref = ConversationRef(serverId: serverId, conversationId: conversationId ?? bot.id)
         if isBotConversationFocused?(ref) == true { return }
 
-        let payload = Self.buildPayload(kind: kind, bot: bot, key: ref.compositeKey, playSound: true, serverId: serverId)
+        let payload = Self.buildPayload(
+            kind: kind,
+            bot: bot,
+            route: SystemNotificationRoute(ref: ref),
+            playSound: true
+        )
         Task { [weak self] in
             await self?.deliver(payload)
         }
@@ -121,7 +126,7 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         if payload.playSound {
             content.sound = .default
         }
-        content.userInfo = ["botId": payload.botId, "serverId": payload.serverId]
+        content.userInfo = payload.userInfo
 
         let request = UNNotificationRequest(
             identifier: payload.identifier,
@@ -136,73 +141,68 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
     private struct NotificationPayload: Sendable {
         let identifier: String
         let threadIdentifier: String
-        let botId: String
+        let userInfo: [String: String]
         let title: String
         let subtitle: String?
         let body: String
         let playSound: Bool
-        let serverId: String
     }
 
     private static func buildPayload(
         kind: BotNotificationKind,
         bot: Bot,
-        key: String,
-        playSound: Bool,
-        serverId: String
+        route: SystemNotificationRoute,
+        playSound: Bool
     ) -> NotificationPayload {
-        let thread = "bot-\(key)"
+        let thread = route.threadIdentifier
+        let userInfo = route.userInfo
         switch kind {
         case .reply(let summary):
             let preview = plainPreview(from: summary, limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(key).reply",
+                identifier: route.identifier("reply"),
                 threadIdentifier: thread,
-                botId: key,
+                userInfo: userInfo,
                 title: bot.name,
                 subtitle: nil,
                 body: preview.isEmpty ? L("已完成回复", "Reply completed") : preview,
-                playSound: playSound,
-                serverId: serverId
+                playSound: playSound
             )
 
         case .proactivePost(let label, let summary):
             let preview = plainPreview(from: summary, limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(key).reply",
+                identifier: route.identifier("reply"),
                 threadIdentifier: thread,
-                botId: key,
+                userInfo: userInfo,
                 title: bot.name,
                 subtitle: DispatchTask.localizedProactiveLabel(label),
                 body: preview.isEmpty ? L("收到一条新消息", "New message") : preview,
-                playSound: playSound,
-                serverId: serverId
+                playSound: playSound
             )
 
         case .taskFailed(let reason):
             let preview = plainPreview(from: reason, limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(key).reply",
+                identifier: route.identifier("reply"),
                 threadIdentifier: thread,
-                botId: key,
+                userInfo: userInfo,
                 title: bot.name,
                 subtitle: L("任务执行失败", "Task Failed"),
                 body: preview.isEmpty ? L("请打开对话查看详情并重试", "Open chat for details and retry") : preview,
-                playSound: playSound,
-                serverId: serverId
+                playSound: playSound
             )
 
         case .question(let title):
             let preview = plainPreview(from: title, limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(key).interaction",
+                identifier: route.identifier("interaction"),
                 threadIdentifier: thread,
-                botId: key,
+                userInfo: userInfo,
                 title: bot.name,
                 subtitle: L("需要你回答", "Needs Your Answer"),
                 body: preview.isEmpty ? L("有一个待作答的问题", "Waiting for your answer") : preview,
-                playSound: playSound,
-                serverId: serverId
+                playSound: playSound
             )
 
         case .blocked(let prompt):
@@ -215,40 +215,37 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
             }
             let body = plainPreview(from: prompt?.message ?? "", limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(key).interaction",
+                identifier: route.identifier("interaction"),
                 threadIdentifier: thread,
-                botId: key,
+                userInfo: userInfo,
                 title: bot.name,
                 subtitle: subtitle,
                 body: body.isEmpty ? L("请打开对话或终端确认后继续", "Open chat or Terminal to continue") : body,
-                playSound: playSound,
-                serverId: serverId
+                playSound: playSound
             )
 
         case .subagentBlocked(let subagentName, let message):
             let body = plainPreview(from: message ?? "", limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(key).subagent.\(subagentName)",
+                identifier: route.identifier("subagent.\(subagentName)"),
                 threadIdentifier: thread,
-                botId: key,
+                userInfo: userInfo,
                 title: bot.name,
                 subtitle: L("子代理「\(subagentName)」等待处理", "Subagent \"\(subagentName)\" needs attention"),
                 body: body.isEmpty ? L("请打开对话或终端查看子代理状态", "Open chat or Terminal to inspect subagent") : body,
-                playSound: playSound,
-                serverId: serverId
+                playSound: playSound
             )
 
         case .scheduleFailed(let scheduleId, let scheduleName, let reason):
             let body = plainPreview(from: reason, limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(key).schedule.\(scheduleId)",
+                identifier: route.identifier("schedule.\(scheduleId)"),
                 threadIdentifier: thread,
-                botId: key,
+                userInfo: userInfo,
                 title: bot.name,
                 subtitle: L("定时任务「\(scheduleName)」触发失败", "Schedule \"\(scheduleName)\" Failed"),
                 body: body.isEmpty ? L("请打开详情查看定时任务状态", "Open details to inspect schedule status") : body,
-                playSound: playSound,
-                serverId: serverId
+                playSound: playSound
             )
 
         case .scheduleSessionBlocked(let prompt):
@@ -261,27 +258,25 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
             }
             let body = plainPreview(from: prompt?.message ?? "", limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(key).schedule.session",
+                identifier: route.identifier("schedule.session"),
                 threadIdentifier: thread,
-                botId: key,
+                userInfo: userInfo,
                 title: bot.name,
                 subtitle: subtitle,
                 body: body.isEmpty ? L("请打开后台定时会话终端确认后继续", "Open the schedule session terminal to continue") : body,
-                playSound: playSound,
-                serverId: serverId
+                playSound: playSound
             )
 
         case .scheduleSessionError(let message):
             let body = plainPreview(from: message, limit: 140)
             return NotificationPayload(
-                identifier: "lulubot.\(key).schedule.session",
+                identifier: route.identifier("schedule.session"),
                 threadIdentifier: thread,
-                botId: key,
+                userInfo: userInfo,
                 title: bot.name,
                 subtitle: L("后台定时会话异常", "Schedule Session Error"),
                 body: body.isEmpty ? L("请打开后台定时会话终端排查原因", "Open the schedule session terminal to inspect") : body,
-                playSound: playSound,
-                serverId: serverId
+                playSound: playSound
             )
         }
     }
@@ -320,12 +315,9 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse
     ) async {
         let userInfo = response.notification.request.content.userInfo
-        let botId = userInfo["botId"] as? String
-        let serverId = userInfo["serverId"] as? String ?? MenuBarIPC.localServerId
+        guard let target = SystemNotificationRoute.target(fromUserInfo: userInfo) else { return }
         await MainActor.run {
-            if let botId {
-                self.onOpenBotFromNotification?(ConversationRef(serverId: serverId, conversationId: botId))
-            }
+            self.onOpenBotFromNotification?(target)
         }
     }
 }

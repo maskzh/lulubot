@@ -17,7 +17,7 @@ typealias MacConnection = ServerConnection<ConversationModels>
 @Observable
 final class AppState {
     /// 上次选中的会话复合键（崩溃/重启后回到原对话）
-    private static let selectedConversationDefaultsKey = "LuluBotSelectedBotId"
+    static let selectedConversationDefaultsKey = "LuluBotSelectedConversationRef"
     /// 已置顶的独立窗口集合（保存 `ConversationRef.compositeKey`，跨重启持久化）
     private static let pinnedConversationsDefaultsKey = "LuluBotPinnedBotIds"
 

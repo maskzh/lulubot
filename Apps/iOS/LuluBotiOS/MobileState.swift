@@ -12,6 +12,8 @@ import UserNotifications
 final class MobileState {
     /// 已保存的服务器配置列表（与连接池顺序一致）
     private(set) var profiles: [ServerProfile]
+    /// 尚未加入连接列表的已发现服务器的自定义图标（加入连接时写入对应 profile）
+    private var pendingServerIcons: [String: ServerIcon] = [:]
     /// 客户端本地偏好（存本机 UserDefaults）
     private(set) var clientPreferences: ClientPreferences
     /// 客户端本地偏好存取
@@ -183,9 +185,14 @@ final class MobileState {
                 existing.address = address
                 return existing
             }
-            return ServerProfile(id: id, address: address, icon: ServerIcon.defaultIcon(for: nil, address: address))
+            return ServerProfile(
+                id: id,
+                address: address,
+                icon: pendingServerIcons[id] ?? ServerIcon.defaultIcon(for: nil, address: address)
+            )
         }
         let nextIds = Set(nextProfiles.map(\.id))
+        pendingServerIcons = pendingServerIcons.filter { !nextIds.contains($0.key) }
         let removedConnections = pool.connections.filter { !nextIds.contains($0.id) }
         SharedStore.serverProfiles = nextProfiles
         profiles = nextProfiles
@@ -220,6 +227,7 @@ final class MobileState {
     func icon(for address: String, os: String? = nil) -> ServerIcon {
         let id = ServerIdentifier.normalize(address)
         if let profile = profiles.first(where: { $0.id == id }) { return profile.icon }
+        if let pending = pendingServerIcons[id] { return pending }
         let peerOS = os ?? tailnet.peers.first { ServerIdentifier.normalize($0.dnsName) == id }?.os
         return ServerIcon.defaultIcon(for: peerOS, address: address)
     }
@@ -227,9 +235,13 @@ final class MobileState {
     /// 更新并持久化某台服务器的展示图标
     func setIcon(_ icon: ServerIcon, for address: String) {
         let id = ServerIdentifier.normalize(address)
-        guard !id.isEmpty, let index = profiles.firstIndex(where: { $0.id == id }) else { return }
-        profiles[index].icon = icon
-        SharedStore.serverProfiles = profiles
+        guard !id.isEmpty else { return }
+        if let index = profiles.firstIndex(where: { $0.id == id }) {
+            profiles[index].icon = icon
+            SharedStore.serverProfiles = profiles
+        } else {
+            pendingServerIcons[id] = icon
+        }
     }
 
     /// 移除一台已保存服务器（离线服务器左滑删除）

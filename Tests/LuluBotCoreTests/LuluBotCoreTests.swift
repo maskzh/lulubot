@@ -505,7 +505,7 @@ struct LuluBotCoreTests {
         #expect(chineseSavedReset.userFacingPrompt == "New topic")
         #expect(KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first?.title == "Window & Global")
 
-        // 旧版 features.json 未含 language 字段时应兼容默认 .system
+        // 旧版客户端偏好 JSON 未含 language 字段时应兼容默认 .system
         let legacyJSON = Data("{\"contextCapture\":true}".utf8)
         let decoded = try JSONDecoder().decode(ClientPreferences.self, from: legacyJSON)
         #expect(decoded.language == .system)
