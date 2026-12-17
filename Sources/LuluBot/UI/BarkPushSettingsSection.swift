@@ -3,7 +3,7 @@ import LuluBotDesign
 import LuluBotKit
 import SwiftUI
 
-/// 通用设置里的 Bark 推送配置区块：开关、推送地址、可选加密密钥与测试推送按钮
+/// 服务设置里的 Bark 推送配置区块：开关、推送地址、可选加密密钥与测试推送按钮
 struct BarkPushSettingsSection: View {
     /// 推送地址占位示例
     private static let urlPlaceholder = "https://api.day.app/<key>"
@@ -54,13 +54,27 @@ struct BarkPushSettingsSection: View {
             .focused($focusedField, equals: .url)
             .onSubmit(commitSettings)
 
-            SecureField(
-                L("加密密钥", "Encryption Key"),
-                text: $encryptionKeyText,
-                prompt: Text(L("留空不加密（16 / 24 / 32 位）", "Optional (16 / 24 / 32 chars)"))
-            )
-            .focused($focusedField, equals: .encryptionKey)
-            .onSubmit(commitSettings)
+            LabeledContent(L("加密密钥", "Encryption Key")) {
+                HStack(spacing: DS.Spacing.sm) {
+                    SecureField(
+                        L("加密密钥", "Encryption Key"),
+                        text: $encryptionKeyText,
+                        prompt: Text(L("留空不加密（16 / 24 / 32 位）", "Optional (16 / 24 / 32 chars)"))
+                    )
+                    .labelsHidden()
+                    .focused($focusedField, equals: .encryptionKey)
+                    .onSubmit(commitSettings)
+
+                    if !trimmedEncryptionKey.isEmpty {
+                        Button(action: clearEncryptionKey) {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L("清除加密密钥", "Clear encryption key"))
+                    }
+                }
+            }
 
             HStack(spacing: DS.Spacing.sm) {
                 Button(L("测试推送", "Send Test")) {
@@ -111,6 +125,12 @@ struct BarkPushSettingsSection: View {
             if focused == nil { commitSettings() }
         }
         .onDisappear(perform: commitSettings)
+    }
+
+    private func clearEncryptionKey() {
+        encryptionKeyText = ""
+        testFeedback = nil
+        commitSettings()
     }
 
     private func commitSettings() {

@@ -15,9 +15,9 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .general: return L("通用", "General")
-        case .agents: return L("外部 Agent", "Agents")
+        case .agents: return L("Agent", "Agent")
         case .capabilities: return L("能力", "Capabilities")
-        case .server: return L("服务", "Server")
+        case .server: return L("集成", "Integrations")
         }
     }
 
@@ -26,7 +26,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "gearshape"
         case .agents: return "terminal"
         case .capabilities: return "at"
-        case .server: return "network"
+        case .server: return "puzzlepiece.extension"
         }
     }
 
@@ -35,7 +35,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "gearshape.fill"
         case .agents: return "terminal.fill"
         case .capabilities: return "at"
-        case .server: return "network"
+        case .server: return "puzzlepiece.extension.fill"
         }
     }
 }
@@ -64,8 +64,12 @@ struct SettingsView: View {
             case .capabilities:
                 capabilitiesForm
             case .server:
-                Form { RemoteAccessSections(state: state) }
-                    .formStyle(.grouped)
+                Form {
+                    RemoteAccessSections(state: state)
+                    BarkPushSettingsSection(state: state)
+                    DeepSeekAPIKeySection(state: state)
+                }
+                .formStyle(.grouped)
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
@@ -176,8 +180,6 @@ struct SettingsView: View {
             } footer: {
                 Text(L("若系统设置中已开启仍显示未授权，点按「重置」后重新开启。", "If already enabled in System Settings but still shown as ungranted, click Reset and re-enable."))
             }
-
-            BarkPushSettingsSection(state: state)
         }
         .formStyle(.grouped)
     }
@@ -228,8 +230,6 @@ struct SettingsView: View {
             } footer: {
                 Text(L("在对话中输入 @ 可直接提及以上能力，也支持通过 lulu:// 或 lulubot:// 链接唤起。", "Type @ in chat to invoke these tools, or launch via lulu:// / lulubot:// URLs."))
             }
-
-            DeepSeekAPIKeySection(state: state)
         }
         .formStyle(.grouped)
     }

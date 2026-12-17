@@ -1,14 +1,21 @@
 import LuluBotCore
+import LuluBotDesign
 import LuluBotKit
 import SwiftUI
 
-/// 设置里的 DeepSeek API Key：密钥由 server 写入钥匙串，界面只显示状态，永不回传明文
+/// 服务设置里的 DeepSeek API Key：密钥由 server 写入钥匙串，界面只显示状态，永不回传明文
 struct DeepSeekAPIKeySection: View {
     @Bindable var state: AppState
     @State private var key = ""
     @State private var status: SecretStatus?
-    @State private var errorMessage: String?
+    @State private var feedback: SaveFeedback?
     @State private var isSaving = false
+    @FocusState private var isKeyFocused: Bool
+
+    private enum SaveFeedback: Equatable {
+        case success(String)
+        case failure(String)
+    }
 
     private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -19,40 +26,57 @@ struct DeepSeekAPIKeySection: View {
         guard let status else { return L("读取中…", "Loading…") }
         if usesEnvironment { return L("使用环境变量 DEEPSEEK_API_KEY", "Using DEEPSEEK_API_KEY environment variable") }
         return status.isConfigured
-            ? L("已保存 · 输入新值按回车覆盖", "Saved · type a new key and press Return")
-            : L("未配置 · 输入后按回车保存", "Not set · type a key and press Return")
+            ? L("已保存 · 输入新值覆盖", "Saved · type a new key to replace")
+            : L("未配置 · 输入 API Key", "Not set · enter API Key")
     }
 
     var body: some View {
         Section {
-            HStack(spacing: 6) {
-                SecureField("API Key", text: $key, prompt: Text(prompt))
-                    .labelsHidden()
-                    .onSubmit(save)
-                    .disabled(usesEnvironment || isSaving)
-                if isSaving {
-                    ProgressView()
-                        .controlSize(.small)
-                } else if status?.source == .keychain, key.isEmpty {
-                    Button(action: clear) {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+            LabeledContent("API Key") {
+                HStack(spacing: DS.Spacing.sm) {
+                    SecureField("API Key", text: $key, prompt: Text(prompt))
+                        .labelsHidden()
+                        .focused($isKeyFocused)
+                        .onSubmit(save)
+                        .disabled(usesEnvironment || isSaving)
+
+                    if isSaving {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else if status?.source == .keychain, key.isEmpty {
+                        Button(action: clear) {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L("清除已保存的密钥", "Remove the saved key"))
                     }
-                    .buttonStyle(.borderless)
-                    .help(L("清除已保存的密钥", "Remove the saved key"))
                 }
             }
-            if let errorMessage {
-                Text(errorMessage)
-                    .foregroundStyle(.orange)
+
+            if let feedback {
+                switch feedback {
+                case .success(let message):
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                case .failure(let message):
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                }
             }
         } header: {
-            Text("DeepSeek API Key")
+            Text("DeepSeek")
         } footer: {
             Text(L("用于语音识别等功能。密钥保存在 server 上，不会回传到客户端。",
                    "Used for speech recognition and more. The key stays on the server and is never sent back to clients."))
         }
         .task { await refresh() }
+        .onChange(of: isKeyFocused) { _, focused in
+            if !focused { save() }
+        }
+        .onDisappear(perform: save)
     }
 
     private func refresh() async {
@@ -62,7 +86,7 @@ struct DeepSeekAPIKeySection: View {
     }
 
     private func save() {
-        guard !trimmedKey.isEmpty else { return }
+        guard !trimmedKey.isEmpty, !usesEnvironment else { return }
         Task { await update(trimmedKey) }
     }
 
@@ -73,17 +97,18 @@ struct DeepSeekAPIKeySection: View {
     private func update(_ value: String?) async {
         guard !isSaving else { return }
         isSaving = true
+        feedback = nil
         defer { isSaving = false }
         do {
             guard case .secretStatus(let latest) = try await state.session.request(.setSecret(name: SecretName.deepseekAPIKey, value: value)) else {
-                errorMessage = L("server 应答格式不对", "Unexpected server reply")
+                feedback = .failure(L("server 应答格式不对", "Unexpected server reply"))
                 return
             }
             status = latest
             key = ""
-            errorMessage = nil
+            feedback = .success(value == nil ? L("已清除密钥", "Key removed") : L("已保存", "Saved"))
         } catch {
-            errorMessage = error.localizedDescription
+            feedback = .failure(error.localizedDescription)
         }
     }
 }
