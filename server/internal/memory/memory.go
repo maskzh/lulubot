@@ -472,6 +472,14 @@ func (c *Client) BinaryPath() string {
 	return c.binary
 }
 
+// Backend 返回底层可用的记忆存储后端；不可用时返回 nil。
+func (c *Client) Backend() Backend {
+	if !c.Available() {
+		return nil
+	}
+	return c.backend
+}
+
 // Search 按关键词搜索记忆：普通 Bot 查自己的与共享的；Lead 可指定任意 namespace 或 "all"。
 func (c *Client) Search(ctx context.Context, caller protocol.Bot, query, namespace string, limit int) ([]Record, error) {
 	terms := splitTerms(query)

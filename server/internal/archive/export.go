@@ -1,0 +1,464 @@
+package archive
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/maskzh/lulubot/server/internal/memory"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/store"
+)
+
+// Dependencies 归档导出与导入共同依赖的持久化组件。
+type Dependencies struct {
+	Store         store.Store
+	ArtifactStore *store.ArtifactStore
+	Memory        memory.Backend
+}
+
+type workspaceFileEntry struct {
+	absPath string
+	relPath string
+	info    os.FileInfo
+}
+
+// Export 将指定 Bot 的元信息、工作区、记忆、单聊任务/卡片/定时任务与可选网页作品打包为 tar.gz 流。
+func Export(ctx context.Context, deps Dependencies, botID string, w io.Writer, opts ExportOptions) (Manifest, error) {
+	if deps.Store == nil {
+		return Manifest{}, fmt.Errorf("store 不能为空")
+	}
+	bot, ok := findBotByID(deps.Store.LoadBots(), botID)
+	if !ok {
+		return Manifest{}, fmt.Errorf("%w：%s", ErrBotNotFound, botID)
+	}
+
+	now := time.Now().UTC()
+	if opts.Now != nil {
+		now = opts.Now().UTC()
+	}
+
+	// 1. 收集并清洗 Bot 元信息与头像
+	exportBot := sanitizeBotForExport(bot, opts.IncludeSecrets)
+	var avatarName string
+	var avatarBytes []byte
+	if bot.Avatar != nil && *bot.Avatar != "" {
+		cleanAvatar := filepath.Clean(*bot.Avatar)
+		cleanDir := filepath.Clean(deps.Store.AvatarsDir())
+		if filepath.Dir(cleanAvatar) == cleanDir {
+			if data, err := os.ReadFile(cleanAvatar); err == nil {
+				avatarName = filepath.Base(cleanAvatar)
+				avatarBytes = data
+				placeholder := avatarPlaceholderPrefix + avatarName
+				exportBot.Avatar = &placeholder
+			}
+		}
+	}
+
+	// 2. 导出长期记忆（按 memoryNamespace）
+	var memories []memory.Record
+	if deps.Memory != nil && strings.TrimSpace(bot.MemoryNamespace) != "" {
+		list, err := deps.Memory.List(ctx, bot.MemoryNamespace, maxExportMemories)
+		if err != nil {
+			return Manifest{}, fmt.Errorf("导出 Bot 记忆失败：%w", err)
+		}
+		memories = list
+	}
+	if memories == nil {
+		memories = []memory.Record{}
+	}
+
+	// 3. 过滤该 Bot 关联的单聊任务、卡片与定时任务
+	tasks := filterBotSingleChatTasks(deps.Store.LoadTasks(), bot.ID)
+	surfaces := filterBotSurfaces(deps.Store.LoadSurfaces(), bot.ID)
+	schedules := filterBotSchedules(deps.Store.LoadSchedules(), bot.ID)
+
+	// 4. 扫描工作区文件（排除运行期托管目录与符号链接）
+	wsFiles, err := collectWorkspaceFiles(bot.WorkspacePath)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("扫描工作区失败：%w", err)
+	}
+
+	// 5. 收集网页作品列表
+	var artifacts []protocol.ArtifactMeta
+	if opts.IncludeArtifacts && deps.ArtifactStore != nil {
+		artifacts = deps.ArtifactStore.List(bot.ID)
+	}
+
+	host, _ := os.Hostname()
+	manifest := Manifest{
+		FormatVersion:    FormatVersion,
+		ExportedAt:       now.Format(rfc3339UTCFormat),
+		SourceHost:       host,
+		SourceOS:         runtime.GOOS,
+		BotID:            bot.ID,
+		BotName:          bot.Name,
+		IncludeArtifacts: opts.IncludeArtifacts,
+		IncludeSecrets:   opts.IncludeSecrets,
+		Counts: ManifestCounts{
+			Memories:       len(memories),
+			Tasks:          len(tasks),
+			Surfaces:       len(surfaces),
+			Schedules:      len(schedules),
+			Artifacts:      len(artifacts),
+			WorkspaceFiles: len(wsFiles),
+		},
+	}
+
+	// 6. 流式写入 tar.gz
+	gzw := gzip.NewWriter(w)
+	tw := tar.NewWriter(gzw)
+
+	writeJSON := func(name string, v any, rewriteWorkspace bool) error {
+		data, marshalErr := json.MarshalIndent(v, "", "  ")
+		if marshalErr != nil {
+			return fmt.Errorf("序列化 %s 失败：%w", name, marshalErr)
+		}
+		data = append(data, '\n')
+		if rewriteWorkspace && bot.WorkspacePath != "" {
+			data = replaceWorkspacePathBytes(data, bot.WorkspacePath, WorkspacePathPlaceholder)
+		}
+		return writeTarBytes(tw, name, data, now)
+	}
+
+	if err := writeJSON(manifestEntryName, manifest, false); err != nil {
+		_ = tw.Close()
+		_ = gzw.Close()
+		return Manifest{}, err
+	}
+	if err := writeJSON(botEntryName, exportBot, false); err != nil {
+		_ = tw.Close()
+		_ = gzw.Close()
+		return Manifest{}, err
+	}
+	if err := writeJSON(memoriesEntryName, memories, false); err != nil {
+		_ = tw.Close()
+		_ = gzw.Close()
+		return Manifest{}, err
+	}
+	if err := writeJSON(tasksEntryName, tasks, true); err != nil {
+		_ = tw.Close()
+		_ = gzw.Close()
+		return Manifest{}, err
+	}
+	if err := writeJSON(surfacesEntryName, surfaces, true); err != nil {
+		_ = tw.Close()
+		_ = gzw.Close()
+		return Manifest{}, err
+	}
+	if err := writeJSON(schedulesEntryName, schedules, false); err != nil {
+		_ = tw.Close()
+		_ = gzw.Close()
+		return Manifest{}, err
+	}
+
+	if avatarName != "" && len(avatarBytes) > 0 {
+		if err := writeTarBytes(tw, avatarDirPrefix+avatarName, avatarBytes, now); err != nil {
+			_ = tw.Close()
+			_ = gzw.Close()
+			return Manifest{}, err
+		}
+	}
+
+	for _, wf := range wsFiles {
+		if err := ctx.Err(); err != nil {
+			_ = tw.Close()
+			_ = gzw.Close()
+			return Manifest{}, err
+		}
+		tarName := workspaceDirPrefix + filepath.ToSlash(wf.relPath)
+		if shouldRewriteWorkspaceText(wf.relPath, wf.info.Size()) && bot.WorkspacePath != "" {
+			raw, readErr := os.ReadFile(wf.absPath)
+			if readErr != nil {
+				_ = tw.Close()
+				_ = gzw.Close()
+				return Manifest{}, fmt.Errorf("读取工作区文件 %s 失败：%w", wf.relPath, readErr)
+			}
+			rewritten := replaceWorkspacePathBytes(raw, bot.WorkspacePath, WorkspacePathPlaceholder)
+			if err := writeTarBytesWithMode(tw, tarName, rewritten, wf.info.Mode().Perm(), wf.info.ModTime()); err != nil {
+				_ = tw.Close()
+				_ = gzw.Close()
+				return Manifest{}, err
+			}
+			continue
+		}
+		if err := writeTarFile(tw, tarName, wf.absPath, wf.info); err != nil {
+			_ = tw.Close()
+			_ = gzw.Close()
+			return Manifest{}, err
+		}
+	}
+
+	if opts.IncludeArtifacts && deps.ArtifactStore != nil {
+		for _, meta := range artifacts {
+			if err := ctx.Err(); err != nil {
+				_ = tw.Close()
+				_ = gzw.Close()
+				return Manifest{}, err
+			}
+			artDir := filepath.Join(deps.ArtifactStore.Dir(), meta.ID)
+			if err := writeDirectoryToTar(tw, artDir, artifactsDirPrefix+meta.ID+"/"); err != nil {
+				_ = tw.Close()
+				_ = gzw.Close()
+				return Manifest{}, fmt.Errorf("打包网页作品 %s 失败：%w", meta.ID, err)
+			}
+		}
+	}
+
+	if err := tw.Close(); err != nil {
+		_ = gzw.Close()
+		return Manifest{}, fmt.Errorf("完成归档 tar 失败：%w", err)
+	}
+	if err := gzw.Close(); err != nil {
+		return Manifest{}, fmt.Errorf("完成归档 gzip 失败：%w", err)
+	}
+	return manifest, nil
+}
+
+func findBotByID(bots []protocol.Bot, botID string) (protocol.Bot, bool) {
+	for _, b := range bots {
+		if b.ID == botID {
+			return b, true
+		}
+	}
+	return protocol.Bot{}, false
+}
+
+func sanitizeBotForExport(bot protocol.Bot, includeSecrets bool) protocol.Bot {
+	out := bot
+	out.WorkspacePath = WorkspacePathPlaceholder
+	out.SessionID = nil
+	if len(bot.IMChannels) > 0 {
+		channels := make([]protocol.IMChannelConfig, len(bot.IMChannels))
+		for i, ch := range bot.IMChannels {
+			copied := ch
+			if ch.Feishu != nil {
+				fc := *ch.Feishu
+				if !includeSecrets {
+					fc.AppSecret = ""
+				}
+				copied.Feishu = &fc
+			}
+			if !includeSecrets {
+				copied.Enabled = false
+			}
+			channels[i] = copied
+		}
+		out.IMChannels = channels
+	}
+	return out
+}
+
+func filterBotSingleChatTasks(tasks []protocol.DispatchTask, botID string) []protocol.DispatchTask {
+	out := make([]protocol.DispatchTask, 0)
+	for _, tk := range tasks {
+		if tk.BotID == botID && tk.GroupID == nil {
+			out = append(out, tk)
+		}
+	}
+	return out
+}
+
+func filterBotSurfaces(surfaces []protocol.BotSurface, botID string) []protocol.BotSurface {
+	out := make([]protocol.BotSurface, 0)
+	for _, sf := range surfaces {
+		if sf.BotID == botID {
+			out = append(out, sf)
+		}
+	}
+	return out
+}
+
+func filterBotSchedules(schedules []protocol.BotSchedule, botID string) []protocol.BotSchedule {
+	out := make([]protocol.BotSchedule, 0)
+	for _, sc := range schedules {
+		if sc.BotID == botID {
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
+func collectWorkspaceFiles(workspacePath string) ([]workspaceFileEntry, error) {
+	if strings.TrimSpace(workspacePath) == "" {
+		return nil, nil
+	}
+	info, err := os.Stat(workspacePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, nil
+	}
+
+	var result []workspaceFileEntry
+	err = filepath.WalkDir(workspacePath, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == workspacePath {
+			return nil
+		}
+		rel, relErr := filepath.Rel(workspacePath, p)
+		if relErr != nil {
+			return relErr
+		}
+		slashRel := filepath.ToSlash(rel)
+		top := strings.SplitN(slashRel, "/", 2)[0]
+		if _, skip := excludedWorkspaceTopEntries[top]; skip {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		fi, statErr := d.Info()
+		if statErr != nil {
+			return statErr
+		}
+		if !fi.Mode().IsRegular() {
+			return nil
+		}
+		result = append(result, workspaceFileEntry{
+			absPath: p,
+			relPath: rel,
+			info:    fi,
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].relPath < result[j].relPath
+	})
+	return result, nil
+}
+
+func shouldRewriteWorkspaceText(relPath string, size int64) bool {
+	if size <= 0 || size > maxTextRewriteBytes {
+		return false
+	}
+	slash := filepath.ToSlash(relPath)
+	if slash == store.HistoryFileName {
+		return true
+	}
+	return strings.HasPrefix(slash, "topics/") && strings.HasSuffix(slash, ".jsonl")
+}
+
+func replaceWorkspacePathBytes(data []byte, fromPath, toPath string) []byte {
+	if fromPath == "" || fromPath == toPath {
+		return data
+	}
+	cleanFrom := filepath.Clean(fromPath)
+	out := bytes.ReplaceAll(data, []byte(cleanFrom), []byte(toPath))
+	// 同时兼容 JSON 字符串内可能被转义的路径写法
+	escapedFrom := jsonEscapedInner(cleanFrom)
+	escapedTo := jsonEscapedInner(toPath)
+	if escapedFrom != cleanFrom {
+		out = bytes.ReplaceAll(out, []byte(escapedFrom), []byte(escapedTo))
+	}
+	return out
+}
+
+func jsonEscapedInner(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil || len(b) < 2 {
+		return s
+	}
+	return string(b[1 : len(b)-1])
+}
+
+func writeTarBytes(tw *tar.Writer, name string, data []byte, modTime time.Time) error {
+	return writeTarBytesWithMode(tw, name, data, filePerm, modTime)
+}
+
+func writeTarBytesWithMode(tw *tar.Writer, name string, data []byte, perm os.FileMode, modTime time.Time) error {
+	hdr := &tar.Header{
+		Name:    name,
+		Mode:    int64(perm),
+		Size:    int64(len(data)),
+		ModTime: modTime,
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	_, err := tw.Write(data)
+	return err
+}
+
+func writeTarFile(tw *tar.Writer, tarName, absPath string, info os.FileInfo) error {
+	f, err := os.Open(absPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	hdr := &tar.Header{
+		Name:    tarName,
+		Mode:    int64(info.Mode().Perm()),
+		Size:    info.Size(),
+		ModTime: info.ModTime(),
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	_, err = io.Copy(tw, io.LimitReader(f, info.Size()))
+	return err
+}
+
+func writeDirectoryToTar(tw *tar.Writer, rootDir, tarPrefix string) error {
+	var files []workspaceFileEntry
+	err := filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == rootDir || d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		rel, relErr := filepath.Rel(rootDir, p)
+		if relErr != nil {
+			return relErr
+		}
+		fi, statErr := d.Info()
+		if statErr != nil {
+			return statErr
+		}
+		if !fi.Mode().IsRegular() {
+			return nil
+		}
+		files = append(files, workspaceFileEntry{absPath: p, relPath: rel, info: fi})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].relPath < files[j].relPath
+	})
+	for _, f := range files {
+		if err := writeTarFile(tw, tarPrefix+filepath.ToSlash(f.relPath), f.absPath, f.info); err != nil {
+			return err
+		}
+	}
+	return nil
+}

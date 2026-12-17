@@ -52,6 +52,7 @@ const cliUsage = `用法：
   lulubot status                                                                                                       查看各 Bot 运行状态
   lulubot tasks [Bot 名] [-n 条数]                                                                                      查看最近任务与回复
   lulubot send <Bot 名> <消息>                                                                                          给 Bot 发消息
+  lulubot bot export|import ...                                                                                        归档导出或恢复/迁移 Bot
   lulubot mcp [serve] [--home <dir>]                                                                                   stdio MCP 代理入口
   lulubot hook [--bot-id <id>] [--home <dir>]                                                                          Agent 生命周期钩子上报
   lulubot statusline [--bot-id <id>] [--home <dir>]                                                                    Claude Code 状态栏用量上报
@@ -89,6 +90,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runTasks(rest, stdout, stderr)
 	case "send":
 		return runSend(rest, stdout, stderr)
+	case "bot":
+		return runBot(rest, stdout, stderr)
 	case "mcp":
 		return runMCP(rest, stdin, stdout, stderr)
 	case "hook":
@@ -167,8 +170,9 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		ListenAddr:    listenAddr,
 		Token:         *token,
 		Build:         build,
-		ArtifactStore: st.ArtifactStore(),
-		Handler:       eng,
+		ArtifactStore:  st.ArtifactStore(),
+		ArchiveHandler: eng,
+		Handler:        eng,
 		Logf:          logOut,
 		OnStop: func(reason transport.StopReason) {
 			if reason == transport.StopReasonShutdown {

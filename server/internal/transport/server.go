@@ -78,6 +78,7 @@ type ServerConfig struct {
 	Token             string
 	Build             string
 	ArtifactStore     *store.ArtifactStore
+	ArchiveHandler    ArchiveHandler
 	Handler           RequestHandler
 	OnStop            func(reason StopReason)
 	MCPPort           *int
@@ -386,6 +387,10 @@ func (s *Server) buildHTTPHandler() http.Handler {
 			}
 			ws.SetReadLimit(protocol.MaxFrameSize)
 			s.serveWebSocketConn(r.Context(), ws, r.RemoteAddr)
+			return
+		}
+		if strings.HasPrefix(rawPath, ArchiveBotsAPIPrefix) {
+			s.serveArchiveHTTP(w, r)
 			return
 		}
 		artifactHandler.ServeHTTP(w, r)
