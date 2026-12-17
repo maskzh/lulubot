@@ -330,8 +330,11 @@ struct BotListView: View {
 
     /// 工作中（仍有待回复任务）或等待处理时显示状态说明，否则显示最近一条回复
     private func subtitle(for bot: Bot, status: BotRuntimeStatus, mirror: EngineMirror) -> String {
-        if status.state == .blocked || (status.state == .working && mirror.earliestPendingByBot[bot.id] != nil) {
+        if status.state == .blocked {
             return status.message ?? status.state.title
+        }
+        if status.state == .working && mirror.earliestPendingByBot[bot.id] != nil {
+            return status.thinkingLabel(agentName: mirror.agent(for: bot)?.name)
         }
         let latest = mirror.tasks(for: bot.id).last
         guard let text = latest?.reply?.text ?? latest?.postReplies.last?.text else {

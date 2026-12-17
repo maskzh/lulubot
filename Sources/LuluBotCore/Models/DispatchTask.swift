@@ -251,9 +251,12 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         senderBotId == nil && fromBotId == nil && imSource == nil && !isProactive && !isGroupMemberTask
     }
 
-    /// 聊天气泡中展示的用户消息
+    /// 聊天气泡与列表预览中展示的用户消息（新话题分割线按当前语言实时本地化）
     public var userFacingPrompt: String {
-        displayPrompt ?? prompt
+        if status == .contextReset {
+            return L("已开启新话题", "New topic")
+        }
+        return displayPrompt ?? prompt
     }
 
     /// 是否应在对话流中渲染为系统消息（兼容历史未写入 isSystemEvent 的 A2UI 卡片回调记录）

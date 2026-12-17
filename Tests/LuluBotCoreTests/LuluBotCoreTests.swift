@@ -475,6 +475,15 @@ struct LuluBotCoreTests {
         #expect(BotRuntimeState.working.title == "工作中")
         #expect(DispatchTask.localizedProactiveLabel("定时任务 · 早报") == "定时任务 · 早报")
         #expect(DispatchTask.localizedProactiveLabel("Scheduled Task · Daily") == "定时任务 · Daily")
+        let englishSavedReset = DispatchTask(
+            id: "reset-en",
+            botId: "b1",
+            botName: "Bot",
+            prompt: "New topic",
+            displayPrompt: "New topic",
+            status: .contextReset
+        )
+        #expect(englishSavedReset.userFacingPrompt == "已开启新话题")
 
         L10n.preferredLanguage = .english
         #expect(L10n.appName == "Lulu Bot")
@@ -485,6 +494,15 @@ struct LuluBotCoreTests {
         #expect(BotRuntimeState.working.title == "Working")
         #expect(DispatchTask.localizedProactiveLabel("定时任务 · 早报") == "Scheduled Task · 早报")
         #expect(DispatchTask.localizedProactiveLabel("Scheduled Task · Daily") == "Scheduled Task · Daily")
+        let chineseSavedReset = DispatchTask(
+            id: "reset-zh",
+            botId: "b1",
+            botName: "Bot",
+            prompt: "已开启新话题",
+            displayPrompt: "已开启新话题",
+            status: .contextReset
+        )
+        #expect(chineseSavedReset.userFacingPrompt == "New topic")
         #expect(KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first?.title == "Window & Global")
 
         // 旧版 features.json 未含 language 字段时应兼容默认 .system
