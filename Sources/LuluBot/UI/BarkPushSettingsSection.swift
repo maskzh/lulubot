@@ -132,7 +132,7 @@ struct BarkPushSettingsSection: View {
                 }
             }
         } header: {
-            Text(L("iOS 推送（Bark）", "iOS Push (Bark)"))
+            Text("Bark")
         } footer: {
             Text(L(
                 "未在电脑前查看该会话且手机不在前台时，通过 Bark 推送到 iPhone；推送地址与 16 / 24 / 32 位 AES-CBC 加密密钥保存在 server 上，不会回传到客户端。",

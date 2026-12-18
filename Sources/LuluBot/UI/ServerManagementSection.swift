@@ -148,7 +148,7 @@ struct ServerManagementSection: View {
                 Button {
                     state.removeRemoteServer(serverId: profile.id)
                 } label: {
-                    Image(systemName: "xmark.circle")
+                    Image(systemName: "bolt.slash")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

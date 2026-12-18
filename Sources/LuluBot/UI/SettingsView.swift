@@ -68,8 +68,8 @@ struct SettingsView: View {
                 Form {
                     RemoteAccessSections(state: state)
                     ServerManagementSection(state: state)
-                    BarkPushSettingsSection(state: state)
                     DeepSeekAPIKeySection(state: state)
+                    BarkPushSettingsSection(state: state)
                 }
                 .formStyle(.grouped)
             }
