@@ -76,8 +76,6 @@ struct ChatVoiceHoldOverlayView: View {
     private static let actionActiveScale: CGFloat = 1.18
     /// 左右圆形滑选按钮水平内边距
     private static let actionHorizontalInset: CGFloat = 42
-    /// 左右圆形滑选按钮未选中时的微倾角度（顺应拇指上滑弧线）
-    private static let actionTiltDegrees: Double = 8
     /// 底部弧形底座高度（含底部安全区）
     private static let bottomArcHeight: CGFloat = 136
     /// 底部弧形顶部凸起高度
@@ -122,13 +120,14 @@ struct ChatVoiceHoldOverlayView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.78), value: zone)
     }
 
-    /// 全屏柔暗渐变遮罩：上方轻、底部深，把注意力聚焦在录音交互上
+    /// 从底边向上的深色阴影渐变：上半屏保持清晰能看清聊天内容，下半屏加重压暗突出操作区
     private var backdrop: some View {
         LinearGradient(
             stops: [
-                .init(color: Color.black.opacity(0.22), location: 0.0),
-                .init(color: Color.black.opacity(0.58), location: 0.45),
-                .init(color: Color.black.opacity(0.86), location: 1.0),
+                .init(color: Color.black.opacity(0.0), location: 0.0),
+                .init(color: Color.black.opacity(0.18), location: 0.35),
+                .init(color: Color.black.opacity(0.62), location: 0.68),
+                .init(color: Color.black.opacity(0.88), location: 1.0),
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -179,12 +178,9 @@ struct ChatVoiceHoldOverlayView: View {
         HStack(alignment: .bottom) {
             HoldActionCircle(
                 isActive: zone == .cancel,
-                activeFill: Color(red: 0.92, green: 0.27, blue: 0.24),
-                activeForeground: .white,
-                activeShadow: Color.red.opacity(0.42),
+                activeTint: Color(red: 0.92, green: 0.27, blue: 0.24),
                 size: Self.actionButtonSize,
                 activeScale: Self.actionActiveScale,
-                tiltDegrees: zone == .cancel ? 0 : -Self.actionTiltDegrees,
                 hint: zone == .cancel ? L("松手取消", "Release to Cancel") : L("取消", "Cancel")
             ) {
                 Image(systemName: "xmark")
@@ -195,12 +191,9 @@ struct ChatVoiceHoldOverlayView: View {
 
             HoldActionCircle(
                 isActive: zone == .transcribe,
-                activeFill: .white,
-                activeForeground: .black,
-                activeShadow: Color.white.opacity(0.28),
+                activeTint: BrandTheme.accent,
                 size: Self.actionButtonSize,
                 activeScale: Self.actionActiveScale,
-                tiltDegrees: zone == .transcribe ? 0 : Self.actionTiltDegrees,
                 hint: zone == .transcribe ? L("松手转文字", "Release for Text") : L("转文字", "Text")
             ) {
                 Text(L("文", "Aa"))
@@ -273,15 +266,12 @@ private struct HoldVoiceWaveView: View {
     }
 }
 
-/// 微信式滑选大圆钮（带上方提示文字、选中放大与柔和阴影）
+/// 微信式滑选大圆钮（标准 Liquid Glass 圆形玻璃按钮，选中态带色彩 tint 与放大）
 private struct HoldActionCircle<Content: View>: View {
     let isActive: Bool
-    let activeFill: Color
-    let activeForeground: Color
-    let activeShadow: Color
+    let activeTint: Color
     let size: CGFloat
     let activeScale: CGFloat
-    let tiltDegrees: Double
     let hint: String
     @ViewBuilder let content: () -> Content
 
@@ -289,25 +279,15 @@ private struct HoldActionCircle<Content: View>: View {
         VStack(spacing: DS.Spacing.md) {
             Text(hint)
                 .font(.footnote.weight(isActive ? .semibold : .regular))
-                .foregroundStyle(Color.white.opacity(isActive ? 0.96 : 0.65))
+                .foregroundStyle(Color.white.opacity(isActive ? 0.96 : 0.72))
                 .lineLimit(1)
                 .fixedSize()
 
-            ZStack {
-                Circle()
-                    .fill(isActive ? activeFill : Color(white: 0.24))
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white.opacity(isActive ? 0 : 0.16), lineWidth: 0.75)
-                    )
-                    .shadow(color: isActive ? activeShadow : Color.black.opacity(0.35), radius: isActive ? 16 : 10, y: 4)
-
-                content()
-                    .foregroundStyle(isActive ? activeForeground : Color.white.opacity(0.92))
-            }
-            .frame(width: size, height: size)
-            .rotationEffect(.degrees(tiltDegrees))
-            .scaleEffect(isActive ? activeScale : 1)
+            content()
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .glassEffect(isActive ? .regular.tint(activeTint) : .regular, in: .circle)
+                .scaleEffect(isActive ? activeScale : 1)
         }
     }
 }
