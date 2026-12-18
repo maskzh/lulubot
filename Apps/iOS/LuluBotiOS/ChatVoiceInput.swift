@@ -78,10 +78,10 @@ struct ChatVoiceHoldOverlayView: View {
     private static let bottomArcHeight: CGFloat = 136
     /// 底部弧形顶部凸起高度
     private static let bottomArcCurveRise: CGFloat = 34
-    /// 气泡与下方圆钮区之间的间距
-    private static let bubbleToActionsSpacing: CGFloat = 56
+    /// 气泡状态区与下方圆钮区之间的间距
+    private static let bubbleToActionsSpacing: CGFloat = 44
     /// 圆钮区与底部弧形底座之间的间距
-    private static let actionsToArcSpacing: CGFloat = 20
+    private static let actionsToArcSpacing: CGFloat = 28
 
     let voice: VoiceInputController
     @Environment(\.colorScheme) private var colorScheme
@@ -137,33 +137,45 @@ struct ChatVoiceHoldOverlayView: View {
         .ignoresSafeArea()
     }
 
-    /// 居中大号语音气泡：全程保持品牌色，专注呈现录音波形与倒计时；动作意图由下方按钮与文案表达
+    /// 居中大号语音气泡与下方统一状态文案：气泡全程保持品牌色，状态文字随手势区域切换
     private func voiceBubble(hold: VoiceHold) -> some View {
         let bubbleFill = BrandTheme.accent
         let shadowColor = bubbleFill.opacity(isDark ? 0.28 : 0.24)
+        let statusText: String = switch zone {
+        case .send: L("松开发送", "Release to Send")
+        case .cancel: L("松手取消", "Release to Cancel")
+        case .transcribe: L("松手转文字", "Release for Text")
+        }
+        let statusColor: Color = zone == .cancel ? Color(uiColor: .systemRed) : .primary
 
-        return VStack(spacing: 0) {
-            VStack(spacing: DS.Spacing.sm) {
-                HoldVoiceWaveView(
-                    levels: voice.levels,
-                    barColor: .white,
-                    barWidth: Self.waveBarWidth,
-                    minHeight: Self.waveMinHeight,
-                    maxHeight: Self.waveMaxHeight,
-                    dimmed: false
-                )
-                Text(timerInterval: hold.startedAt...hold.deadline, countsDown: true)
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(Color.white.opacity(0.78))
+        return VStack(spacing: DS.Spacing.lg) {
+            VStack(spacing: 0) {
+                VStack(spacing: DS.Spacing.sm) {
+                    HoldVoiceWaveView(
+                        levels: voice.levels,
+                        barColor: .white,
+                        barWidth: Self.waveBarWidth,
+                        minHeight: Self.waveMinHeight,
+                        maxHeight: Self.waveMaxHeight,
+                        dimmed: false
+                    )
+                    Text(timerInterval: hold.startedAt...hold.deadline, countsDown: true)
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(Color.white.opacity(0.78))
+                }
+                .frame(width: Self.bubbleWidth, height: Self.bubbleHeight)
+                .background(bubbleFill, in: RoundedRectangle(cornerRadius: Self.bubbleCornerRadius, style: .continuous))
+                .shadow(color: shadowColor, radius: 18, y: 6)
+
+                VoiceBubbleTail()
+                    .fill(bubbleFill)
+                    .frame(width: Self.bubbleTailWidth, height: Self.bubbleTailHeight)
+                    .offset(y: -1)
             }
-            .frame(width: Self.bubbleWidth, height: Self.bubbleHeight)
-            .background(bubbleFill, in: RoundedRectangle(cornerRadius: Self.bubbleCornerRadius, style: .continuous))
-            .shadow(color: shadowColor, radius: 18, y: 6)
 
-            VoiceBubbleTail()
-                .fill(bubbleFill)
-                .frame(width: Self.bubbleTailWidth, height: Self.bubbleTailHeight)
-                .offset(y: -1)
+            Text(statusText)
+                .font(.headline)
+                .foregroundStyle(statusColor)
         }
     }
 
@@ -174,8 +186,7 @@ struct ChatVoiceHoldOverlayView: View {
                 isActive: zone == .cancel,
                 activeTint: Color(uiColor: .systemRed),
                 size: Self.actionButtonSize,
-                activeScale: Self.actionActiveScale,
-                hint: zone == .cancel ? L("松手取消", "Release to Cancel") : L("取消", "Cancel")
+                activeScale: Self.actionActiveScale
             ) {
                 Image(systemName: "xmark")
                     .font(.title2.weight(.semibold))
@@ -185,10 +196,9 @@ struct ChatVoiceHoldOverlayView: View {
 
             HoldActionCircle(
                 isActive: zone == .transcribe,
-                activeTint: Color(uiColor: .systemBlue),
+                activeTint: BrandTheme.accent,
                 size: Self.actionButtonSize,
-                activeScale: Self.actionActiveScale,
-                hint: zone == .transcribe ? L("松手转文字", "Release for Text") : L("转文字", "Text")
+                activeScale: Self.actionActiveScale
             ) {
                 Text(L("文", "Aa"))
                     .font(.title2.weight(.bold))
@@ -208,24 +218,18 @@ struct ChatVoiceHoldOverlayView: View {
         } else {
             isDark ? Color.white.opacity(0.4) : Color.black.opacity(0.32)
         }
-        return VStack(spacing: DS.Spacing.md) {
-            Text(L("松开发送", "Release to Send"))
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color.primary.opacity(isSend ? 0.9 : 0))
+        return ZStack(alignment: .top) {
+            VoiceHoldBottomArc(curveRise: Self.bottomArcCurveRise)
+                .fill(isSend ? AnyShapeStyle(activeGradient) : AnyShapeStyle(inactiveFill))
+                .shadow(color: Color.black.opacity(isSend ? (isDark ? 0.25 : 0.12) : 0.08), radius: 16, y: -4)
 
-            ZStack(alignment: .top) {
-                VoiceHoldBottomArc(curveRise: Self.bottomArcCurveRise)
-                    .fill(isSend ? AnyShapeStyle(activeGradient) : AnyShapeStyle(inactiveFill))
-                    .shadow(color: Color.black.opacity(isSend ? (isDark ? 0.25 : 0.12) : 0.08), radius: 16, y: -4)
-
-                Image(systemName: "waveform")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(iconColor)
-                    .padding(.top, Self.bottomArcCurveRise + 18)
-            }
-            .frame(height: Self.bottomArcHeight)
-            .offset(y: isSend ? 0 : 12)
+            Image(systemName: "waveform")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(iconColor)
+                .padding(.top, Self.bottomArcCurveRise + 18)
         }
+        .frame(height: Self.bottomArcHeight)
+        .offset(y: isSend ? 0 : 12)
     }
 }
 
@@ -263,23 +267,14 @@ private struct HoldActionCircle<Content: View>: View {
     let activeTint: Color
     let size: CGFloat
     let activeScale: CGFloat
-    let hint: String
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(spacing: DS.Spacing.md) {
-            Text(hint)
-                .font(.footnote.weight(isActive ? .semibold : .regular))
-                .foregroundStyle(Color.primary.opacity(isActive ? 0.95 : 0.65))
-                .lineLimit(1)
-                .fixedSize()
-
-            content()
-                .foregroundStyle(isActive ? .white : .primary)
-                .frame(width: size, height: size)
-                .glassEffect(isActive ? .regular.tint(activeTint) : .regular, in: .circle)
-                .scaleEffect(isActive ? activeScale : 1)
-        }
+        content()
+            .foregroundStyle(isActive ? .white : .primary)
+            .frame(width: size, height: size)
+            .glassEffect(isActive ? .regular.tint(activeTint) : .regular, in: .circle)
+            .scaleEffect(isActive ? activeScale : 1)
     }
 }
 
