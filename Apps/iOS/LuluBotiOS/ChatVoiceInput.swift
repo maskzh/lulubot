@@ -82,42 +82,51 @@ struct ChatVoiceHoldOverlayView: View {
     private static let bubbleToActionsSpacing: CGFloat = 44
     /// 圆钮区与底部弧形底座之间的间距
     private static let actionsToArcSpacing: CGFloat = 28
+    /// 浮层渐显与松手渐隐动画时长（秒）
+    private static let fadeDuration: Double = 0.22
 
     let voice: VoiceInputController
+    /// 松手渐隐期间保留最后一帧录音状态，避免 `voice.hold` 置空时界面瞬间卸载闪退
+    @State private var lastHold: VoiceHold?
     @Environment(\.colorScheme) private var colorScheme
 
     private var isActive: Bool { voice.isRecording && !voice.isTapRecording }
-    private var zone: VoiceHold.Zone { voice.hold?.zone ?? .send }
+    private var displayedHold: VoiceHold? { isActive ? voice.hold : lastHold }
+    private var zone: VoiceHold.Zone { displayedHold?.zone ?? .send }
     private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
         ZStack {
-            if isActive, let hold = voice.hold {
-                backdrop
-                    .transition(.opacity)
+            if let hold = displayedHold {
+                ZStack {
+                    backdrop
 
-                VStack(spacing: 0) {
-                    Spacer()
+                    VStack(spacing: 0) {
+                        Spacer()
 
-                    voiceBubble(hold: hold)
-                        .padding(.bottom, Self.bubbleToActionsSpacing)
-                        .transition(.scale(scale: 0.88).combined(with: .opacity))
+                        voiceBubble(hold: hold)
+                            .padding(.bottom, Self.bubbleToActionsSpacing)
 
-                    actionTargetsRow
-                        .padding(.horizontal, Self.actionHorizontalInset)
-                        .padding(.bottom, Self.actionsToArcSpacing)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        actionTargetsRow
+                            .padding(.horizontal, Self.actionHorizontalInset)
+                            .padding(.bottom, Self.actionsToArcSpacing)
 
-                    bottomSendArc
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        bottomSendArc
+                    }
+                    .ignoresSafeArea(edges: .bottom)
                 }
-                .ignoresSafeArea(edges: .bottom)
+                .opacity(isActive ? 1 : 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
-        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isActive)
+        .animation(.easeOut(duration: Self.fadeDuration), value: isActive)
         .animation(.spring(response: 0.24, dampingFraction: 0.78), value: zone)
+        .onChange(of: voice.hold) { _, next in
+            if isActive, let next {
+                lastHold = next
+            }
+        }
     }
 
     /// 从底边向上的大面积主题自适应阴影渐变：暗色用深黑、亮色用系统浅底，顶部保留透视、中下半屏压实突出操作区
