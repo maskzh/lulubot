@@ -57,11 +57,21 @@ public struct VoiceRecordingHUD: View {
 
     public var body: some View {
         if let hold {
-            let isCancelling = !hold.isInside
+            let isCancelling = hold.zone == .cancel
+            let iconName: String = switch hold.zone {
+            case .cancel: "xmark.circle.fill"
+            case .transcribe where onCancel == nil: "text.bubble.fill"
+            case .send, .transcribe: "mic.fill"
+            }
+            let statusText: String = switch hold.zone {
+            case .cancel: L("松手取消", "Release to Cancel")
+            case .send: L("松开发送", "Release to Send")
+            case .transcribe: onCancel == nil ? L("松手转文字", "Release to Transcribe") : L("正在听…", "Listening…")
+            }
             HStack(spacing: DS.Spacing.lg) {
-                Image(systemName: isCancelling ? "xmark.circle.fill" : "mic.fill")
+                Image(systemName: iconName)
                     .foregroundStyle(isCancelling ? Color.red : BrandTheme.accent)
-                Text(isCancelling ? L("松手取消", "Release to Cancel") : L("正在听…", "Listening…"))
+                Text(statusText)
                     .foregroundStyle(isCancelling ? Color.red : Color.primary)
                 VoiceLevelWave(levels: levels)
                     .opacity(isCancelling ? 0.3 : 1)

@@ -282,7 +282,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         NSLayoutConstraint.activate([
             voiceHUDHost.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             voiceHUDHost.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            voiceHUDHost.view.heightAnchor.constraint(equalToConstant: DS.Control.capsuleHeight + DS.Spacing.md),
+            voiceHUDHost.view.heightAnchor.constraint(equalToConstant: ChatVoiceHUDHostView.hostHeight),
             voiceHUDHost.view.bottomAnchor.constraint(equalTo: dockHost.view.topAnchor),
         ])
         voiceHUDHost.didMove(toParent: self)

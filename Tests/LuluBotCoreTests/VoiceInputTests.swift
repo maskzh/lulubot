@@ -32,35 +32,54 @@ struct VoiceInputTests {
         #expect(WAVAudio.info(of: Data("OggS".utf8) + Data(count: 60)) == nil)
     }
 
-    @Test("按住时长：短于 0.5 秒是误触，否则识别；移出输入框后松手为取消")
+    @Test("按住时长与三态滑选：短于 0.5 秒是误触；默认区发送，左滑取消，右滑转文字")
     func holdOutcome() {
         let start = Date(timeIntervalSince1970: 0)
-        var short = VoiceHold(startedAt: start)
+        var short = VoiceHold(startedAt: start, initialZone: .send)
         #expect(short.finish(at: start.addingTimeInterval(0.49)) == .tooShort)
 
-        var normal = VoiceHold(startedAt: start)
-        #expect(normal.finish(at: start.addingTimeInterval(0.5)) == .transcribe)
+        var directSend = VoiceHold(startedAt: start, initialZone: .send)
+        #expect(directSend.finish(at: start.addingTimeInterval(0.5)) == .send)
 
-        var cancelled = VoiceHold(startedAt: start)
-        cancelled.move(isInside: false)
-        #expect(cancelled.finish(at: start.addingTimeInterval(5)) == .cancelled)
+        var transcribe = VoiceHold(startedAt: start, initialZone: .send)
+        transcribe.move(to: .transcribe)
+        #expect(transcribe.finish(at: start.addingTimeInterval(1)) == .transcribe)
 
-        // 移出后又移回来，仍然识别
-        var back = VoiceHold(startedAt: start)
-        back.move(isInside: false)
-        back.move(isInside: true)
-        #expect(back.finish(at: start.addingTimeInterval(5)) == .transcribe)
+        var cancelled = VoiceHold(startedAt: start, initialZone: .send)
+        cancelled.move(to: .cancel)
+        #expect(cancelled.finish(at: start.addingTimeInterval(0.2)) == .cancelled)
+
+        // 移出后再滑回发送区，仍然直接发送
+        var back = VoiceHold(startedAt: start, initialZone: .send)
+        back.move(to: .cancel)
+        back.move(to: .transcribe)
+        back.move(to: .send)
+        #expect(back.finish(at: start.addingTimeInterval(5)) == .send)
+
+        // 点按话筒默认 initialZone 为 .transcribe
+        var tap = VoiceHold(startedAt: start)
+        #expect(tap.finish(at: start.addingTimeInterval(1)) == .transcribe)
     }
 
-    @Test("60 秒到时自动结束；之后的松手不再处理")
+    @Test("微信三态滑选几何判定：未上滑超阈值保持发送，上滑后按屏幕左右半区区分取消与转文字")
+    func holdZoneGeometry() {
+        let width = 390.0
+        #expect(VoiceHold.zone(yFromInputTop: 18, xInScreen: 80, screenWidth: width) == .send)
+        #expect(VoiceHold.zone(yFromInputTop: -VoiceHold.slideUpThreshold, xInScreen: 80, screenWidth: width) == .send)
+        #expect(VoiceHold.zone(yFromInputTop: -(VoiceHold.slideUpThreshold + 1), xInScreen: 100, screenWidth: width) == .cancel)
+        #expect(VoiceHold.zone(yFromInputTop: -(VoiceHold.slideUpThreshold + 1), xInScreen: 195, screenWidth: width) == .transcribe)
+        #expect(VoiceHold.zone(yFromInputTop: -(VoiceHold.slideUpThreshold + 1), xInScreen: 300, screenWidth: width) == .transcribe)
+    }
+
+    @Test("60 秒到时自动结束；之后的松手与移动不再处理")
     func holdDeadlineFinishesOnce() {
         let start = Date(timeIntervalSince1970: 0)
-        var hold = VoiceHold(startedAt: start)
+        var hold = VoiceHold(startedAt: start, initialZone: .send)
         #expect(hold.deadline == start.addingTimeInterval(60))
-        #expect(hold.finish(at: hold.deadline) == .transcribe)
+        #expect(hold.finish(at: hold.deadline) == .send)
         #expect(hold.finish(at: hold.deadline.addingTimeInterval(1)) == nil)
-        hold.move(isInside: false)
-        #expect(hold.isInside)
+        hold.move(to: .cancel)
+        #expect(hold.zone == .send)
     }
 
     @Test("草稿分隔：空草稿或末尾空白不加；英文单词之间加空格；中文直接相连")

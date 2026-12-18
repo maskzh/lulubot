@@ -24,7 +24,7 @@ public final class VoiceInputController {
     @ObservationIgnored public var onFeedback: ((Feedback) -> Void)?
     @ObservationIgnored private var recorder: VoiceRecorder?
     @ObservationIgnored private var deadlineTask: Task<Void, Never>?
-    @ObservationIgnored private var target: (session: EngineSession, conversationId: String)?
+    @ObservationIgnored private var target: (session: EngineSession, conversationId: String, onSend: (@MainActor () async -> Void)?)?
     /// 音量条数量
     @ObservationIgnored private let levelCount: Int
 
@@ -47,7 +47,7 @@ public final class VoiceInputController {
             return
         }
         if isRecording { cancel() }
-        begin(session: session, conversationId: conversationId)
+        begin(session: session, conversationId: conversationId, initialZone: .transcribe, onSend: nil)
         isTapRecording = isRecording
     }
 
@@ -62,21 +62,31 @@ public final class VoiceInputController {
         isTapRecording = false
     }
 
-    public func handle(_ event: VoiceHoldEvent, session: EngineSession, conversationId: String) {
+    public func handle(
+        _ event: VoiceHoldEvent,
+        session: EngineSession,
+        conversationId: String,
+        onSend: (@MainActor () async -> Void)? = nil
+    ) {
         switch event {
         case .began:
-            begin(session: session, conversationId: conversationId)
+            begin(session: session, conversationId: conversationId, initialZone: onSend != nil ? .send : .transcribe, onSend: onSend)
             isTapRecording = false
-        case .moved(let isInside):
-            guard var current = hold, current.isInside != isInside else { return }
-            current.move(isInside: isInside)
+        case .moved(let zone):
+            guard var current = hold, current.zone != zone else { return }
+            current.move(to: zone)
             hold = current
             onFeedback?(.movedAcrossEdge)
         case .ended: finish(at: .now)
         }
     }
 
-    private func begin(session: EngineSession, conversationId: String) {
+    private func begin(
+        session: EngineSession,
+        conversationId: String,
+        initialZone: VoiceHold.Zone,
+        onSend: (@MainActor () async -> Void)?
+    ) {
         guard hold == nil else { return }
         // 未配置密钥时不启动录音、不请求麦克风权限，只提示去 Mac 设置
         guard session.canTranscribeVoice else {
@@ -104,9 +114,9 @@ public final class VoiceInputController {
             return
         }
         self.recorder = recorder
-        target = (session, conversationId)
+        target = (session, conversationId, onSend)
         levels = Array(repeating: 0, count: levelCount)
-        let started = VoiceHold(startedAt: .now)
+        let started = VoiceHold(startedAt: .now, initialZone: initialZone)
         hold = started
         onFeedback?(.began)
         deadlineTask = Task { [weak self] in
@@ -126,12 +136,18 @@ public final class VoiceInputController {
         self.recorder = nil
         guard let target else { return }
         self.target = nil
-        guard outcome == .transcribe, let wav = recorder?.stop() else {
+        guard outcome == .transcribe || outcome == .send, let wav = recorder?.stop() else {
             recorder?.cancel()
             return
         }
         onFeedback?(.willTranscribe)
-        Task { await target.session.transcribeVoice(wav, into: target.conversationId) }
+        let shouldSend = outcome == .send
+        Task {
+            let ok = await target.session.transcribeVoice(wav, into: target.conversationId)
+            if ok, shouldSend {
+                await target.onSend?()
+            }
+        }
     }
 
     private func append(level: Float) {

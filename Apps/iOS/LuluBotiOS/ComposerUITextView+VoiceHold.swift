@@ -18,7 +18,15 @@ extension ComposerUITextView {
         case .began:
             onVoiceHold(.began)
         case .changed:
-            onVoiceHold(.moved(isInside: bounds.contains(recognizer.location(in: self))))
+            let localPoint = recognizer.location(in: self)
+            let referenceView = window ?? superview ?? self
+            let screenPoint = recognizer.location(in: referenceView)
+            let zone = VoiceHold.zone(
+                yFromInputTop: Double(localPoint.y),
+                xInScreen: Double(screenPoint.x),
+                screenWidth: Double(referenceView.bounds.width)
+            )
+            onVoiceHold(.moved(zone))
         case .ended, .cancelled, .failed:
             onVoiceHold(.ended)
         default:

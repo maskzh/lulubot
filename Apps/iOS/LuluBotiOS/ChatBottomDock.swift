@@ -218,8 +218,11 @@ private struct ChatComposerContainer: View {
                         placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
                         focusBridge: focusBridge,
                         isTranscribing: session.transcribingConversationIds.contains(target.id),
-                        onVoiceHold: { [session, voice, conversationId = target.id] event in
-                            voice.handle(event, session: session, conversationId: conversationId)
+                        onVoiceHold: { [session, serverId, voice, target] event in
+                            voice.handle(event, session: session, conversationId: target.id) {
+                                ConversationShortcuts.donate(target, mirror: session.mirror, serverId: serverId)
+                                await session.submitDraft(to: target)
+                            }
                         }
                     )
                     ChatComposerActionButton(session: session, serverId: serverId, target: target, voice: voice)
