@@ -60,16 +60,16 @@ private struct OneStepSmallerType: ViewModifier {
     }
 }
 
-/// 底部标准三标签导航：Bots / Artifacts / 设置
+/// 底部双标签导航：Bots / Artifacts；设置保留在左上角弹窗
 struct RootView: View {
     private enum AppTab: Hashable {
         case bots
         case artifacts
-        case settings
     }
 
     @Bindable var state: MobileState
     @State private var selectedTab: AppTab = .bots
+    @State private var isShowingServer = false
     /// 聊天页压栈时隐藏底部 TabBar，退回列表时恢复
     @State private var isShowingTabBar = true
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -84,26 +84,24 @@ struct RootView: View {
             Tab(L("Artifacts", "Artifacts"), systemImage: "square.grid.2x2", value: AppTab.artifacts) {
                 NavigationStack {
                     ArtifactsListView(state: state) {
-                        selectedTab = .settings
+                        isShowingServer = true
                     }
-                }
-            }
-
-            Tab(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName, value: AppTab.settings) {
-                NavigationStack {
-                    ServerSettingsView(state: state, showsCloseButton: false)
                 }
             }
         }
         .onAppear {
             if state.connections.isEmpty {
-                selectedTab = .settings
+                isShowingServer = true
             }
         }
         .onChange(of: NavigationRequest.shared.conversationRef) { _, ref in
             if ref != nil {
                 selectedTab = .bots
             }
+        }
+        // 设置弹框提升到 RootView 外层，0↔1 台服务器切换时不销毁或重弹 Sheet
+        .sheet(isPresented: $isShowingServer) {
+            NavigationStack { ServerSettingsView(state: state) }
         }
         .overlay(alignment: .top) {
             VStack(spacing: DS.Spacing.md) {
@@ -158,7 +156,7 @@ struct RootView: View {
                 state: state,
                 railSignature: state.railSignature,
                 dynamicTypeSize: dynamicTypeSize,
-                onOpenSettings: { selectedTab = .settings },
+                onOpenSettings: { isShowingServer = true },
                 onTabBarVisibilityChanged: { visible in
                     if isShowingTabBar != visible {
                         isShowingTabBar = visible
@@ -169,18 +167,22 @@ struct RootView: View {
             .toolbar(isShowingTabBar ? .visible : .hidden, for: .tabBar)
         } else {
             NavigationStack {
-                ContentUnavailableView {
-                    Label(L("未连接服务器", "Not Connected"), systemImage: ServerSettingsView.symbolName)
-                } description: {
-                    Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
-                } actions: {
-                    Button(L("去设置", "Open Settings")) {
-                        selectedTab = .settings
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
+                ContentUnavailableView(
+                    L("未连接服务器", "Not Connected"),
+                    systemImage: ServerSettingsView.symbolName,
+                    description: Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
+                )
                 .navigationTitle(L("Bots", "Bots"))
                 .toolbarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { isShowingServer = true } label: {
+                            Label(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName)
+                                .symbolRenderingMode(.monochrome)
+                        }
+                        .tint(.primary)
+                    }
+                }
             }
         }
     }

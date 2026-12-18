@@ -80,6 +80,15 @@ struct ArtifactsListView: View {
         }
         .navigationTitle(L("Artifacts", "Artifacts"))
         .toolbarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: onOpenSettings) {
+                    Label(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName)
+                        .symbolRenderingMode(.monochrome)
+                }
+                .tint(.primary)
+            }
+        }
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .automatic),

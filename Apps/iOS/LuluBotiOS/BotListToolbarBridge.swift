@@ -62,7 +62,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private func applyIfAttached(forceLeft: Bool) {
             guard let navItem = parent?.navigationItem else { return }
 
-            if forceLeft || lastStatus != currentStatus {
+            if forceLeft || lastStatus != currentStatus || navItem.leftBarButtonItem == nil {
                 lastStatus = currentStatus
                 navItem.leftBarButtonItem = makeLeftItem(for: currentStatus)
             }
@@ -101,7 +101,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             }
         }
 
-        private func makeLeftItem(for status: ServerConnectionStatus) -> UIBarButtonItem? {
+        private func makeLeftItem(for status: ServerConnectionStatus) -> UIBarButtonItem {
             let item: UIBarButtonItem
             switch status {
             case .connecting:
@@ -120,13 +120,16 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
                 button.addAction(UIAction { [weak self] _ in self?.onOpenSettings() }, for: .touchUpInside)
                 item = UIBarButtonItem(customView: button)
             case .connected:
-                // 设置已迁至底部独立 Tab，正常连接时左上角保持留白更清爽
-                return nil
+                let image = UIImage(
+                    systemName: ServerSettingsView.symbolName,
+                    withConfiguration: UIImage.SymbolConfiguration.preferringMonochrome()
+                )
+                item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() })
             case .disconnected, .rejected:
                 let image = UIImage(systemName: ServerConnectionStatus.warningSymbol)
                 item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() })
             }
-            item.accessibilityLabel = status.title
+            item.accessibilityLabel = status == .connected ? L("设置", "Settings") : status.title
             return item
         }
     }

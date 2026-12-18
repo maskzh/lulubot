@@ -10,8 +10,6 @@ struct ServerSettingsView: View {
     static let symbolName = "gearshape"
 
     @Bindable var state: MobileState
-    /// 作为独立 Tab 展示时隐藏右上角关闭按钮，仅弹框模式显示
-    var showsCloseButton: Bool = true
     @Environment(\.dismiss) private var dismiss
     /// 正在更换图标的服务器地址（弹出图标选择半屏面板）
     @State private var editingIconAddress: String?
@@ -35,11 +33,9 @@ struct ServerSettingsView: View {
         .navigationTitle(L("设置", "Settings"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if showsCloseButton {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .close) {
-                        dismiss()
-                    }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .close) {
+                    dismiss()
                 }
             }
         }
