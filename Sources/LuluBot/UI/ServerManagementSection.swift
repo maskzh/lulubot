@@ -82,18 +82,18 @@ struct ServerManagementSection: View {
 
     private var localRow: some View {
         let connection = state.localConnection
-        return HStack(spacing: DS.Spacing.md) {
+        return HStack(alignment: .center, spacing: DS.Spacing.md) {
             serverIconBox(state.serverIcon(for: ServerIdentifier.local))
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                HStack(spacing: DS.Spacing.sm) {
-                    Text(state.serverTitle(for: ServerIdentifier.local))
-                    Spacer(minLength: DS.Spacing.xs)
-                    statusLabel(connection)
-                }
+                Text(state.serverTitle(for: ServerIdentifier.local))
+                    .lineLimit(1)
                 Text(ServerIdentifier.local)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
+            Spacer(minLength: DS.Spacing.xs)
+            statusLabel(connection)
         }
     }
 
@@ -120,44 +120,43 @@ struct ServerManagementSection: View {
             }
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                HStack(spacing: DS.Spacing.sm) {
-                    TextField("", text: Binding(
-                        get: { currentProfile(profile.id)?.displayName ?? state.serverTitle(for: profile.id) },
-                        set: { name in
-                            guard var updated = currentProfile(profile.id) else { return }
-                            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let fallback = ServerIdentifier.displayName(for: updated.address)
-                            updated.displayName = (trimmed.isEmpty || trimmed == fallback) ? nil : trimmed
-                            state.updateRemoteServer(updated)
-                        }
-                    ), prompt: Text(ServerIdentifier.displayName(for: profile.address)))
-                    .labelsHidden()
-                    .textFieldStyle(.plain)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .accessibilityLabel(L("名称", "Name"))
-                    Spacer(minLength: DS.Spacing.xs)
-                    if let connection {
-                        statusLabel(connection)
+                TextField("", text: Binding(
+                    get: { currentProfile(profile.id)?.displayName ?? state.serverTitle(for: profile.id) },
+                    set: { name in
+                        guard var updated = currentProfile(profile.id) else { return }
+                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let fallback = ServerIdentifier.displayName(for: updated.address)
+                        updated.displayName = (trimmed.isEmpty || trimmed == fallback) ? nil : trimmed
+                        state.updateRemoteServer(updated)
                     }
-                }
-                HStack(spacing: DS.Spacing.sm) {
-                    Text(peer?.detail ?? profile.address)
+                ), prompt: Text(ServerIdentifier.displayName(for: profile.address)))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .accessibilityLabel(L("名称", "Name"))
+                Text(peer?.detail ?? profile.address)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: DS.Spacing.xs)
+
+            HStack(spacing: DS.Spacing.sm) {
+                Button {
+                    state.removeRemoteServer(serverId: profile.id)
+                } label: {
+                    Image(systemName: "xmark.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: DS.Spacing.xs)
-                    Button {
-                        state.removeRemoteServer(serverId: profile.id)
-                    } label: {
-                        Image(systemName: "xmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(L("断开", "Disconnect"))
-                    .accessibilityLabel(L("断开", "Disconnect"))
+                }
+                .buttonStyle(.borderless)
+                .help(L("断开", "Disconnect"))
+                .accessibilityLabel(L("断开", "Disconnect"))
+                if let connection {
+                    statusLabel(connection)
                 }
             }
         }
