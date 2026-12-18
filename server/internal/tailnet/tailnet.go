@@ -53,6 +53,8 @@ type Controller interface {
 	Stop() error
 	// Status 返回节点当前状态快照。
 	Status() protocol.TailnetStatus
+	// Peers 返回 tailnet 上其他设备列表（未运行时为空切片）。
+	Peers(ctx context.Context) []protocol.TailnetPeer
 	// Logout 注销当前节点登录态并自动重新拉起等待重新登录。
 	Logout() error
 }
@@ -72,6 +74,7 @@ type Node interface {
 	ListenTLS(network, addr string) (net.Listener, error)
 	WatchLogin(ctx context.Context, onAuthURL func(string))
 	RunningStatus(ctx context.Context) (protocol.TailnetStatus, bool)
+	Peers(ctx context.Context) []protocol.TailnetPeer
 	WhoIs(ctx context.Context, remoteAddr string) (string, bool)
 	Logout(ctx context.Context) error
 	Close() error
@@ -257,6 +260,21 @@ func (c *TSNetController) Status() protocol.TailnetStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.status
+}
+
+// Peers 返回 tailnet 上其他设备列表，节点未运行时返回空切片。
+func (c *TSNetController) Peers(ctx context.Context) []protocol.TailnetPeer {
+	c.mu.Lock()
+	if !c.running || c.node == nil {
+		c.mu.Unlock()
+		return []protocol.TailnetPeer{}
+	}
+	node := c.node
+	c.mu.Unlock()
+	if peers := node.Peers(ctx); peers != nil {
+		return peers
+	}
+	return []protocol.TailnetPeer{}
 }
 
 // Logout 注销当前节点的 tailnet 登录态，并自动重新拉起等待重新登录。

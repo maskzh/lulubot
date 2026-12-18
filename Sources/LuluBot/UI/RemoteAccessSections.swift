@@ -7,8 +7,9 @@ import SwiftUI
 /// 服务页的远程访问：独立 Tailscale 节点（状态、连接详情、退出登录，同在一个分组），信息结构参照 Rex；机器名固定为「电脑名-lulubot」，tag 等由用户在 Tailscale 后台调整
 struct RemoteAccessSections: View {
     @Bindable var state: AppState
-    @State private var status: TailnetStatus = .starting
     @State private var confirmsLogout = false
+
+    private var status: TailnetStatus { state.tailnetStatus }
 
     private var settings: ServerSettings { state.serverSettings }
     private var usesNode: Bool { settings.enableRemoteAccess }
@@ -18,7 +19,7 @@ struct RemoteAccessSections: View {
             nodeCard
                 .confirmationDialog(L("退出 Tailscale 登录？", "Sign out of Tailscale?"), isPresented: $confirmsLogout) {
                     Button(L("退出登录", "Sign Out"), role: .destructive) {
-                        status = .starting
+                        state.tailnetStatus = .starting
                         Task { _ = try? await state.session.request(.tailnetLogout) }
                     }
                 } message: {
@@ -34,9 +35,14 @@ struct RemoteAccessSections: View {
                    "Your phone connects to this Mac over Tailscale. Access is set by your tailnet ACL."))
         }
         .task(id: usesNode) {
-            guard usesNode else { return }
+            guard usesNode else {
+                state.tailnetStatus = .disabled
+                return
+            }
             while !Task.isCancelled {
-                if case .tailnetStatus(let latest)? = try? await state.session.request(.tailnetStatus) { status = latest }
+                if case .tailnetStatus(let latest)? = try? await state.session.request(.tailnetStatus) {
+                    state.tailnetStatus = latest
+                }
                 try? await Task.sleep(for: TailnetDefaults.statusPollInterval)
             }
         }

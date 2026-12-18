@@ -205,6 +205,20 @@ type SecretStatusResult struct {
 	SecretStatus SecretStatus `json:"secretStatus"`
 }
 
+// TailnetPeersResult tailnetPeers 成功应答。
+type TailnetPeersResult struct {
+	Peers []TailnetPeer `json:"peers"`
+}
+
+// MarshalJSON 保证 peers 编码为 [] 而非 null。
+func (r TailnetPeersResult) MarshalJSON() ([]byte, error) {
+	if r.Peers == nil {
+		r.Peers = []TailnetPeer{}
+	}
+	type alias TailnetPeersResult
+	return json.Marshal(alias(r))
+}
+
 // ReplyKind 标识无状态解码出的 EngineReply 分支类型。
 type ReplyKind string
 
@@ -230,6 +244,8 @@ const (
 	ReplyKindText ReplyKind = "text"
 	// ReplyKindTailnetStatus Tailscale 节点状态应答。
 	ReplyKindTailnetStatus ReplyKind = "tailnetStatus"
+	// ReplyKindTailnetPeers tailnet 其他设备列表应答。
+	ReplyKindTailnetPeers ReplyKind = "tailnetPeers"
 	// ReplyKindTaskHistory 历史任务分页应答。
 	ReplyKindTaskHistory ReplyKind = "taskHistory"
 	// ReplyKindSecretStatus 密钥状态应答。
@@ -250,6 +266,7 @@ type EngineReply struct {
 	MCPSession    *MCPSession
 	Text          *string
 	TailnetStatus *TailnetStatus
+	TailnetPeers  *TailnetPeersResult
 	TaskHistory   *TaskHistoryPage
 	SecretStatus  *SecretStatus
 	Error         *RPCError
@@ -291,6 +308,14 @@ func TaskHistoryReply(page TaskHistoryPage) EngineReply {
 	return EngineReply{Kind: ReplyKindTaskHistory, TaskHistory: &page}
 }
 
+// TailnetPeersReply 构造 tailnet 设备列表成功应答（nil 编码为 []）。
+func TailnetPeersReply(peers []TailnetPeer) EngineReply {
+	if peers == nil {
+		peers = []TailnetPeer{}
+	}
+	return EngineReply{Kind: ReplyKindTailnetPeers, TailnetPeers: &TailnetPeersResult{Peers: peers}}
+}
+
 // MCPSessionReply 构造 MCP 会话应答（session 为 nil 时显式输出 {"mcpSession": null}）。
 func MCPSessionReply(session *MCPSession) EngineReply {
 	return EngineReply{Kind: ReplyKindMCPSession, MCPSession: session}
@@ -324,6 +349,12 @@ func (r EngineReply) marshalResultPayload() (json.RawMessage, error) {
 		payload = TextResult{Text: text}
 	case ReplyKindTailnetStatus:
 		payload = TailnetStatusResult{TailnetStatus: *r.TailnetStatus}
+	case ReplyKindTailnetPeers:
+		if r.TailnetPeers != nil {
+			payload = *r.TailnetPeers
+		} else {
+			payload = TailnetPeersResult{Peers: []TailnetPeer{}}
+		}
 	case ReplyKindTaskHistory:
 		payload = r.TaskHistory
 	case ReplyKindSecretStatus:
@@ -399,6 +430,12 @@ func decodeReplyResult(raw json.RawMessage) (EngineReply, error) {
 			return EngineReply{}, err
 		}
 		return EngineReply{Kind: ReplyKindTailnetStatus, TailnetStatus: &v.TailnetStatus}, nil
+	case hasKey(fields, "peers"):
+		var v TailnetPeersResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindTailnetPeers, TailnetPeers: &v}, nil
 	case hasKey(fields, "tasks"):
 		var v TaskHistoryPage
 		if err := json.Unmarshal(raw, &v); err != nil {

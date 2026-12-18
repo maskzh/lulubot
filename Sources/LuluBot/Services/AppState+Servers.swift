@@ -92,6 +92,30 @@ extension AppState {
 
     // MARK: 远程服务器管理
 
+    /// 探测 tailnet 上在线且后台服务可达的其他设备（与 iOS 内置节点探测逻辑一致）
+    func discoverTailnetServers() async {
+        guard case .running(let info) = tailnetStatus, !isDiscoveringTailnetServers else { return }
+        isDiscoveringTailnetServers = true
+        defer { isDiscoveringTailnetServers = false }
+        if case .tailnetPeers(let latest)? = try? await localConnection.session.request(.tailnetPeers) {
+            tailnetPeers = latest
+        } else {
+            tailnetPeers = []
+        }
+        let ownDNSName = ServerIdentifier.normalize(info.dnsName)
+        let candidates = tailnetPeers.filter {
+            $0.online && ServerIdentifier.normalize($0.dnsName) != ownDNSName
+        }
+        let endpoints = candidates.map {
+            EngineEndpoint.secureWebSocket(host: $0.dnsName, port: EngineEndpoint.secureDefaultPort)
+        }
+        let reachable = await ServerProbe.reachable(endpoints, timeout: TailnetDefaults.probeTimeout)
+        discoveredTailnetServers = candidates.filter { peer in
+            reachable.contains(.secureWebSocket(host: peer.dnsName, port: EngineEndpoint.secureDefaultPort))
+        }
+        hasDiscoveredTailnetServers = true
+    }
+
     /// 校验待添加的远程服务器地址，返回错误提示（合法时为 nil）
     func validationError(forNewServer address: String) -> String? {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)

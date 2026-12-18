@@ -3,6 +3,7 @@ package tailnet
 import (
 	"context"
 	"net"
+	"sort"
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -92,6 +93,18 @@ func (n *realTSNetNode) RunningStatus(ctx context.Context) (protocol.TailnetStat
 	return StatusFromIPNStatus(st)
 }
 
+// Peers 读取当前节点看到的其他 tailnet 设备列表。
+func (n *realTSNetNode) Peers(ctx context.Context) []protocol.TailnetPeer {
+	if n.lc == nil {
+		return []protocol.TailnetPeer{}
+	}
+	st, err := n.lc.Status(ctx)
+	if err != nil {
+		return []protocol.TailnetPeer{}
+	}
+	return PeersFromIPNStatus(st)
+}
+
 // WhoIs 解析 tailnet 连入连接的来源设备名。
 func (n *realTSNetNode) WhoIs(ctx context.Context, remoteAddr string) (string, bool) {
 	if n.lc == nil || strings.TrimSpace(remoteAddr) == "" {
@@ -154,4 +167,46 @@ func StatusFromIPNStatus(status *ipnstate.Status) (protocol.TailnetStatus, bool)
 		out.KeyExpiry = &ts
 	}
 	return out, true
+}
+
+// PeersFromIPNStatus 将 Tailscale ipnstate.Status 中的其他设备转换为 TailnetPeer 列表（按 dnsName 稳定排序）。
+func PeersFromIPNStatus(status *ipnstate.Status) []protocol.TailnetPeer {
+	if status == nil {
+		return []protocol.TailnetPeer{}
+	}
+	peers := make([]protocol.TailnetPeer, 0, len(status.Peer))
+	for _, peer := range status.Peer {
+		if peer == nil {
+			continue
+		}
+		dnsName := strings.TrimSuffix(strings.TrimSpace(peer.DNSName), ".")
+		if dnsName == "" {
+			continue
+		}
+		item := protocol.TailnetPeer{
+			Name:    peer.HostName,
+			DNSName: dnsName,
+			Online:  peer.Online,
+		}
+		for _, ip := range peer.TailscaleIPs {
+			if ip.Is4() {
+				addr := ip.String()
+				item.Address = &addr
+				break
+			}
+		}
+		if osName := strings.TrimSpace(peer.OS); osName != "" {
+			item.OS = &osName
+		}
+		direct := peer.CurAddr != ""
+		item.Direct = &direct
+		if relay := strings.TrimSpace(peer.Relay); relay != "" {
+			item.Relay = &relay
+		}
+		peers = append(peers, item)
+	}
+	sort.SliceStable(peers, func(i, j int) bool {
+		return peers[i].DNSName < peers[j].DNSName
+	})
+	return peers
 }

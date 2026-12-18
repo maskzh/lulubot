@@ -322,3 +322,48 @@ func TestFramesAndForwardCompatibility(t *testing.T) {
 		t.Fatalf("A2UIValue 浮点类型未保留: %+v", surfaceBack.Components[0]["ratio"])
 	}
 }
+
+func TestTailnetPeersReplyJSONRoundTrip(t *testing.T) {
+	addr := "100.88.1.3"
+	osName := "macOS"
+	direct := false
+	relay := "hkg"
+	peers := []TailnetPeer{{
+		Name:    "mac-mini",
+		DNSName: "mac-mini.tail1234.ts.net",
+		Address: &addr,
+		Online:  true,
+		OS:      &osName,
+		Direct:  &direct,
+		Relay:   &relay,
+	}}
+	raw, err := json.Marshal(NewReplyFrame(7, TailnetPeersReply(peers)))
+	if err != nil {
+		t.Fatalf("编码 TailnetPeersReply 失败: %v", err)
+	}
+	want := `{"id":7,"result":{"peers":[{"name":"mac-mini","dnsName":"mac-mini.tail1234.ts.net","address":"100.88.1.3","online":true,"os":"macOS","direct":false,"relay":"hkg"}]}}`
+	if string(raw) != want {
+		t.Fatalf("TailnetPeersReply 编码不符: got %s want %s", raw, want)
+	}
+	inbound, err := DecodeServerFrame(raw)
+	if err != nil || inbound.Frame == nil || inbound.Frame.Reply == nil {
+		t.Fatalf("解码 TailnetPeersReply 失败: %v %+v", err, inbound)
+	}
+	reply := inbound.Frame.Reply
+	if reply.Kind != ReplyKindTailnetPeers || reply.TailnetPeers == nil || len(reply.TailnetPeers.Peers) != 1 {
+		t.Fatalf("解码结果不符: %+v", reply)
+	}
+	got := reply.TailnetPeers.Peers[0]
+	if got.Name != "mac-mini" || got.DNSName != "mac-mini.tail1234.ts.net" || got.Address == nil || *got.Address != addr ||
+		!got.Online || got.OS == nil || *got.OS != osName || got.Direct == nil || *got.Direct != direct || got.Relay == nil || *got.Relay != relay {
+		t.Fatalf("往返字段不一致: %+v", got)
+	}
+
+	emptyRaw, err := json.Marshal(NewReplyFrame(8, TailnetPeersReply(nil)))
+	if err != nil {
+		t.Fatalf("编码空 TailnetPeersReply 失败: %v", err)
+	}
+	if string(emptyRaw) != `{"id":8,"result":{"peers":[]}}` {
+		t.Fatalf("空列表应编码为 []: got %s", emptyRaw)
+	}
+}

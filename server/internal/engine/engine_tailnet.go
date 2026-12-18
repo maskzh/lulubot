@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -70,6 +71,20 @@ func (e *Engine) tailnetStatus() protocol.TailnetStatus {
 		return tailnet.StatusDisabled()
 	}
 	return ctrl.Status()
+}
+
+// tailnetPeers 查询内嵌 Tailscale 节点看到的其他 tailnet 设备。
+func (e *Engine) tailnetPeers(ctx context.Context) []protocol.TailnetPeer {
+	e.tailnetMu.Lock()
+	ctrl := e.tailnetCtrl
+	e.tailnetMu.Unlock()
+	if ctrl == nil {
+		return []protocol.TailnetPeer{}
+	}
+	if peers := ctrl.Peers(ctx); peers != nil {
+		return peers
+	}
+	return []protocol.TailnetPeer{}
 }
 
 // tailnetLogout 注销当前 Tailscale 节点登录态并自动重新拉起等待登录。

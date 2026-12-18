@@ -88,6 +88,16 @@ final class AppState {
     var isRecordingHotKey = false
     /// 注册失败的全局快捷键集合（被系统或其他 App 占用）
     var unavailableHotKeys: Set<HotKeyCombo> = []
+    /// 本机内嵌 Tailscale 节点状态（由服务器设置页轮询刷新）
+    var tailnetStatus: TailnetStatus = .disabled
+    /// 本次探测可达的 tailnet 后台服务
+    var discoveredTailnetServers: [TailnetPeer] = []
+    /// tailnet 上全部设备的当前信息（系统、连接路径等）
+    var tailnetPeers: [TailnetPeer] = []
+    /// 是否正在探测 tailnet 上的后台服务
+    var isDiscoveringTailnetServers = false
+    /// 是否已完成过至少一次 tailnet 后台服务探测
+    var hasDiscoveredTailnetServers = false
     /// 客户端本地偏好（存本机 UserDefaults，不走服务端协议）
     var clientPreferences: ClientPreferences
     /// 客户端本地偏好存取

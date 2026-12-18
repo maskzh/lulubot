@@ -100,6 +100,8 @@ public enum EngineRequest: Sendable {
     case stopSubagent(name: String)
     /// 查询独立 Tailscale 节点的状态
     case tailnetStatus
+    /// 查询 tailnet 上的其他设备
+    case tailnetPeers
     /// 独立 Tailscale 节点退出登录
     case tailnetLogout
     /// 在 Mac 上用 Rex 打开 Bot 或它的子 Agent 的会话（server 转给在线的 App 执行）
@@ -180,6 +182,8 @@ public enum EngineReply: Sendable {
     case mcpSession(MCPSession?)
     case text(String)
     case tailnetStatus(TailnetStatus)
+    /// tailnet 上的其他设备列表
+    case tailnetPeers([TailnetPeer])
     /// 更早的历史任务分页（含随任务归档的卡片）
     case taskHistory(TaskHistoryPage)
     /// 密钥状态（按名字，不含明文）

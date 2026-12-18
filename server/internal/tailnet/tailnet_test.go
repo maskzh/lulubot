@@ -30,6 +30,7 @@ type fakeTSNetNode struct {
 	upErr         error
 	runningStatus protocol.TailnetStatus
 	peerName      string
+	peers         []protocol.TailnetPeer
 	ln            net.Listener
 	addrCh        chan string
 }
@@ -106,6 +107,15 @@ func (f *fakeTSNetNode) RunningStatus(_ context.Context) (protocol.TailnetStatus
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.runningStatus, true
+}
+
+func (f *fakeTSNetNode) Peers(_ context.Context) []protocol.TailnetPeer {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.peers == nil {
+		return []protocol.TailnetPeer{}
+	}
+	return append([]protocol.TailnetPeer(nil), f.peers...)
 }
 
 func (f *fakeTSNetNode) WhoIs(_ context.Context, _ string) (string, bool) {
@@ -448,7 +458,9 @@ type failingAcceptListener struct {
 
 func (l *failingAcceptListener) Accept() (net.Conn, error) { return nil, l.err }
 func (l *failingAcceptListener) Close() error              { return nil }
-func (l *failingAcceptListener) Addr() net.Addr            { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443} }
+func (l *failingAcceptListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443}
+}
 
 func TestTSNetServeFailureReleasesAndAllowsRestart(t *testing.T) {
 	var (
@@ -497,4 +509,83 @@ func TestTSNetServeFailureReleasesAndAllowsRestart(t *testing.T) {
 	waitCond(t, 2*time.Second, "同名重启后应恢复 running", func() bool {
 		return ctrl.Status().State == protocol.TailnetStateRunning
 	})
+}
+
+func TestPeersFromIPNStatus(t *testing.T) {
+	if got := PeersFromIPNStatus(nil); got == nil || len(got) != 0 {
+		t.Fatalf("nil 状态应返回空切片: %#v", got)
+	}
+	st := &ipnstate.Status{
+		Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+			key.NewNode().Public(): {
+				HostName:     "mac-mini",
+				DNSName:      "mac-mini.tail1234.ts.net.",
+				Online:       true,
+				OS:           "macOS",
+				Relay:        "hkg",
+				CurAddr:      "",
+				TailscaleIPs: []netip.Addr{netip.MustParseAddr("fd7a::2"), netip.MustParseAddr("100.88.1.3")},
+			},
+			key.NewNode().Public(): {
+				HostName: "macbook",
+				DNSName:  "macbook.tail1234.ts.net.",
+				Online:   false,
+				OS:       "macOS",
+				CurAddr:  "1.2.3.4:41641",
+				Relay:    "sin",
+			},
+			key.NewNode().Public(): {
+				HostName: "ignored",
+				DNSName:  "  .",
+			},
+		},
+	}
+	got := PeersFromIPNStatus(st)
+	if len(got) != 2 {
+		t.Fatalf("应跳过空 DNSName，got %d: %+v", len(got), got)
+	}
+	if got[0].DNSName != "mac-mini.tail1234.ts.net" || got[1].DNSName != "macbook.tail1234.ts.net" {
+		t.Fatalf("应按 dnsName 升序排序: %+v", got)
+	}
+	first := got[0]
+	if first.Name != "mac-mini" || !first.Online || first.Address == nil || *first.Address != "100.88.1.3" {
+		t.Fatalf("首条设备字段不符: %+v", first)
+	}
+	if first.OS == nil || *first.OS != "macOS" || first.Direct == nil || *first.Direct || first.Relay == nil || *first.Relay != "hkg" {
+		t.Fatalf("首条设备连接信息不符: %+v", first)
+	}
+	second := got[1]
+	if second.Online || second.Address != nil || second.Direct == nil || !*second.Direct {
+		t.Fatalf("次条设备字段不符: %+v", second)
+	}
+	if second.Relay == nil || *second.Relay != "sin" {
+		t.Fatalf("次条设备中继不符: %+v", second)
+	}
+}
+
+func TestTSNetControllerPeers(t *testing.T) {
+	ctrl := NewTSNetController(TSNetOptions{StateDir: t.TempDir()})
+	if got := ctrl.Peers(context.Background()); got == nil || len(got) != 0 {
+		t.Fatalf("未运行时 Peers 应返回空切片: %#v", got)
+	}
+
+	peer := protocol.TailnetPeer{Name: "mac-mini", DNSName: "mac-mini.ts.net", Online: true}
+	var node *fakeTSNetNode
+	ctrl.opts.NewNode = func(cfg NodeConfig) (Node, error) {
+		node = newFakeTSNetNode(cfg, "", cfg.Hostname+".tailnet.ts.net", "")
+		node.peers = []protocol.TailnetPeer{peer}
+		close(node.upGate)
+		return node, nil
+	}
+	if err := ctrl.Start("peers-lulubot"); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer func() { _ = ctrl.Stop() }()
+	waitCond(t, 2*time.Second, "running", func() bool {
+		return ctrl.Status().State == protocol.TailnetStateRunning
+	})
+	got := ctrl.Peers(context.Background())
+	if len(got) != 1 || got[0] != peer {
+		t.Fatalf("运行中 Peers 应返回节点 peer 列表: %+v", got)
+	}
 }

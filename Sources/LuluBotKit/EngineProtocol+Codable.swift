@@ -53,6 +53,7 @@ extension EngineRequest: Codable {
         case removeAgent
         case stopSubagent
         case tailnetStatus
+        case tailnetPeers
         case tailnetLogout
         case openInRex
         case answerBlocked
@@ -228,6 +229,8 @@ extension EngineRequest: Codable {
             try p.encode(name, forKey: .name)
         case .tailnetStatus:
             _ = try begin(.tailnetStatus)
+        case .tailnetPeers:
+            _ = try begin(.tailnetPeers)
         case .tailnetLogout:
             _ = try begin(.tailnetLogout)
         case .openInRex(let bot, let subagentName):
@@ -407,6 +410,7 @@ extension EngineRequest: Codable {
         case .stopServer: return .stopServer
         case .shutdown: return .shutdown
         case .tailnetStatus: return .tailnetStatus
+        case .tailnetPeers: return .tailnetPeers
         case .tailnetLogout: return .tailnetLogout
         default: break
         }
@@ -592,7 +596,7 @@ extension EngineRequest: Codable {
                 url: try p.decodeIfPresent(String.self, forKey: .url),
                 encryptionKey: try p.decodeIfPresent(String.self, forKey: .encryptionKey)
             )
-        case .snapshot, .refreshBotStates, .reload, .stopServer, .shutdown, .tailnetStatus, .tailnetLogout:
+        case .snapshot, .refreshBotStates, .reload, .stopServer, .shutdown, .tailnetStatus, .tailnetPeers, .tailnetLogout:
             fatalError("无参方法已在上方返回")
         }
     }
@@ -619,6 +623,7 @@ extension EngineReply: Codable {
         case mcpSession
         case text
         case tailnetStatus
+        case peers
         case tasks
         case surfaces
         case hasMore
@@ -675,6 +680,8 @@ extension EngineReply: Codable {
             try r.encode(value, forKey: .text)
         case .tailnetStatus(let status):
             try r.encode(status, forKey: .tailnetStatus)
+        case .tailnetPeers(let peers):
+            try r.encode(peers, forKey: .peers)
         case .taskHistory(let page):
             try r.encode(page.tasks, forKey: .tasks)
             try r.encode(page.surfaces, forKey: .surfaces)
@@ -735,6 +742,9 @@ extension EngineReply: Codable {
         }
         if r.contains(.tailnetStatus) {
             return .tailnetStatus(try r.decode(TailnetStatus.self, forKey: .tailnetStatus))
+        }
+        if r.contains(.peers) {
+            return .tailnetPeers(try r.decode([TailnetPeer].self, forKey: .peers))
         }
         if r.contains(.tasks) || r.contains(.hasMore) {
             return .taskHistory(TaskHistoryPage(

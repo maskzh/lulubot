@@ -144,6 +144,7 @@ func (f *mockIMFactory) get(botID, channelID string) *mockIMDriver {
 type mockTailnetController struct {
 	mu          sync.Mutex
 	status      protocol.TailnetStatus
+	peers       []protocol.TailnetPeer
 	startCalls  []string
 	stopCalls   int
 	logoutCalls int
@@ -179,6 +180,15 @@ func (m *mockTailnetController) Status() protocol.TailnetStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.status
+}
+
+func (m *mockTailnetController) Peers(_ context.Context) []protocol.TailnetPeer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.peers == nil {
+		return []protocol.TailnetPeer{}
+	}
+	return append([]protocol.TailnetPeer(nil), m.peers...)
 }
 
 func (m *mockTailnetController) Logout() error {
@@ -582,8 +592,8 @@ func TestM3All55Methods(t *testing.T) {
 	h := newM3Harness(t, true, "audit-lulubot")
 	c := h.dialUnix(protocol.ClientKindTool)
 
-	// Protocol v10 全部 55 个 RPC 方法清单（不含 stopServer / shutdown 在循环内触发退出，单独校验）
-	all55 := []string{
+	// Protocol v10 全部 56 个 RPC 方法清单（不含 stopServer / shutdown 在循环内触发退出，单独校验）
+	all56 := []string{
 		protocol.MethodHello,
 		protocol.MethodSnapshot,
 		protocol.MethodResume,
@@ -610,6 +620,7 @@ func TestM3All55Methods(t *testing.T) {
 		protocol.MethodStopSubagent,
 		protocol.MethodTailnetStatus,
 		protocol.MethodTailnetLogout,
+		protocol.MethodTailnetPeers,
 		protocol.MethodOpenInRex,
 		protocol.MethodAnswerBlocked,
 		protocol.MethodRespondToPermission,
@@ -640,11 +651,11 @@ func TestM3All55Methods(t *testing.T) {
 		protocol.MethodSecretStatus,
 		protocol.MethodSetSecret,
 	}
-	if len(all55) != 55 {
-		t.Fatalf("Protocol v10 应精确包含 55 个方法, got %d", len(all55))
+	if len(all56) != 56 {
+		t.Fatalf("Protocol v10 应精确包含 56 个方法, got %d", len(all56))
 	}
 
-	for _, method := range all55 {
+	for _, method := range all56 {
 		if method == protocol.MethodStopServer || method == protocol.MethodShutdown {
 			continue
 		}

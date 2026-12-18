@@ -171,7 +171,7 @@ public enum TailnetHostname {
 }
 
 /// tailnet 里的其他设备（iOS 内置节点据此探测可用的后台服务）
-public struct TailnetPeer: Decodable, Equatable, Sendable, Identifiable {
+public struct TailnetPeer: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     public var dnsName: String
     public var address: String?

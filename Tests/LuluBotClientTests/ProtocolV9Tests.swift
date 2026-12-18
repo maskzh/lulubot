@@ -125,6 +125,51 @@ struct ProtocolV9Tests {
         )
     }
 
+    @Test("tailnetPeers：无参请求编码与设备列表往返")
+    func tailnetPeersFrames() throws {
+        let request = ClientFrame(id: 7, request: .tailnetPeers)
+        #expect(try jsonString(request) == #"{"id":7,"method":"tailnetPeers","params":{}}"#)
+        for variant in [
+            #"{"id":7,"method":"tailnetPeers"}"#,
+            #"{"id":7,"method":"tailnetPeers","params":null}"#,
+            #"{"id":7,"method":"tailnetPeers","params":{}}"#
+        ] {
+            let decoded = try EngineProtocol.decode(ClientFrame.self, from: Data(variant.utf8))
+            guard case .tailnetPeers = decoded.request else {
+                Issue.record("应解码为 tailnetPeers：\(variant)")
+                return
+            }
+        }
+
+        let peer = TailnetPeer(
+            name: "mac-mini",
+            dnsName: "mac-mini.tail.ts.net",
+            address: "100.88.1.3",
+            online: true,
+            os: "macOS",
+            direct: false,
+            relay: "hkg"
+        )
+        let replyFrame = ServerFrame.reply(id: 7, .tailnetPeers([peer]))
+        #expect(
+            try jsonString(replyFrame)
+                == #"{"id":7,"result":{"peers":[{"address":"100.88.1.3","direct":false,"dnsName":"mac-mini.tail.ts.net","name":"mac-mini","online":true,"os":"macOS","relay":"hkg"}]}}"#
+        )
+        guard case .reply(7, .tailnetPeers(let peers)) = try EngineProtocol.decode(ServerFrame.self, from: EngineProtocol.encode(replyFrame)) else {
+            Issue.record("应解码为 tailnetPeers")
+            return
+        }
+        #expect(peers == [peer])
+
+        let emptyFrame = ServerFrame.reply(id: 8, .tailnetPeers([]))
+        #expect(try jsonString(emptyFrame) == #"{"id":8,"result":{"peers":[]}}"#)
+        guard case .reply(8, .tailnetPeers(let emptyPeers)) = try EngineProtocol.decode(ServerFrame.self, from: EngineProtocol.encode(emptyFrame)) else {
+            Issue.record("应解码为空 tailnetPeers")
+            return
+        }
+        #expect(emptyPeers.isEmpty)
+    }
+
     @Test("应答帧：ok、hello、mcpSession(nil) 显式 null、fileChunk、taskHistory、secretStatus 与 error")
     func replyFramesGoldenJSON() throws {
         // 1. ok

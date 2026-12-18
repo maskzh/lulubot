@@ -533,6 +533,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		st := e.tailnetStatus()
 		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindTailnetStatus, TailnetStatus: &st}), transport.StopReasonNone
 
+	case protocol.MethodTailnetPeers:
+		return replyPtr(protocol.TailnetPeersReply(e.tailnetPeers(e.ctx))), transport.StopReasonNone
+
 	case protocol.MethodTailnetLogout:
 		if err := e.tailnetLogout(); err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone

@@ -19,6 +19,9 @@ struct ServerManagementSection: View {
             ForEach(state.remoteProfiles) { profile in
                 remoteRow(profile)
             }
+            ForEach(unaddedDiscoveredServers) { peer in
+                discoveredRow(peer)
+            }
             addServerRow
             if let errorMessage {
                 Text(errorMessage)
@@ -26,12 +29,38 @@ struct ServerManagementSection: View {
                     .foregroundStyle(.orange)
             }
         } header: {
-            Text(L("服务器", "Servers"))
+            HStack {
+                Text(L("服务器", "Servers"))
+                Spacer()
+                if state.isDiscoveringTailnetServers {
+                    ProgressView().controlSize(.mini)
+                } else if case .running = state.tailnetStatus {
+                    Button {
+                        Task { await state.discoverTailnetServers() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(L("查找服务器", "Find Servers"))
+                }
+            }
         } footer: {
             Text(L(
                 "本机服务器始终连接；填写远程地址（主机:端口 或 ws(s)://地址）即可同时连接多台服务器。",
                 "The local server is always connected; enter a remote address (host:port or ws(s)://address) to connect multiple servers."
             ))
+        }
+        .task(id: state.tailnetStatus) {
+            guard case .running = state.tailnetStatus, !state.hasDiscoveredTailnetServers else { return }
+            await state.discoverTailnetServers()
+        }
+    }
+
+    /// 本次探测到但尚未添加为远程服务器的 tailnet 设备
+    private var unaddedDiscoveredServers: [TailnetPeer] {
+        let added = Set(state.remoteProfiles.map { ServerIdentifier.normalize($0.address) })
+        return state.discoveredTailnetServers.filter {
+            !added.contains(ServerIdentifier.normalize($0.dnsName))
         }
     }
 
@@ -64,6 +93,9 @@ struct ServerManagementSection: View {
 
     private func remoteRow(_ profile: ServerProfile) -> some View {
         let connection = state.pool.connection(for: profile.id)
+        let peer = state.tailnetPeers.first {
+            ServerIdentifier.normalize($0.dnsName) == ServerIdentifier.normalize(profile.address)
+        }
         return HStack(alignment: .center, spacing: DS.Spacing.md) {
             Picker(L("图标", "Icon"), selection: Binding(
                 get: { currentProfile(profile.id)?.icon ?? profile.icon },
@@ -100,7 +132,7 @@ struct ServerManagementSection: View {
                     }
                 }
                 HStack(spacing: DS.Spacing.sm) {
-                    Text(profile.address)
+                    Text(peer?.detail ?? profile.address)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -111,6 +143,32 @@ struct ServerManagementSection: View {
                     }
                     .buttonStyle(.borderless)
                     .font(.caption)
+                }
+            }
+        }
+    }
+
+    private func discoveredRow(_ peer: TailnetPeer) -> some View {
+        let icon = ServerIcon.defaultIcon(for: peer.os, address: peer.dnsName)
+        return HStack(alignment: .center, spacing: DS.Spacing.md) {
+            serverIconBox(icon)
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                Text(peer.dnsName)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let detail = peer.detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: DS.Spacing.xs)
+            Button(L("连接", "Connect")) {
+                if state.addRemoteServer(address: peer.dnsName, icon: icon) {
+                    errorMessage = nil
+                } else {
+                    errorMessage = state.validationError(forNewServer: peer.dnsName)
                 }
             }
         }

@@ -198,6 +198,17 @@ func (s *TailnetStatus) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// TailnetPeer tailnet 里的其他设备信息（与客户端 TailnetPeer 字段对齐）。
+type TailnetPeer struct {
+	Name    string  `json:"name"`
+	DNSName string  `json:"dnsName"`
+	Address *string `json:"address,omitempty"`
+	Online  bool    `json:"online"`
+	OS      *string `json:"os,omitempty"`
+	Direct  *bool   `json:"direct,omitempty"`
+	Relay   *string `json:"relay,omitempty"`
+}
+
 // 子代理计时态类型常量。
 const (
 	// SubagentElapsedWorking 子代理正在工作中（从 since 开始计时）。

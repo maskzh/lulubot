@@ -125,6 +125,8 @@ const (
 	MethodTailnetStatus = "tailnetStatus"
 	// MethodTailnetLogout 退出内置 Tailscale 节点登录方法。
 	MethodTailnetLogout = "tailnetLogout"
+	// MethodTailnetPeers 查询 tailnet 其他设备列表方法。
+	MethodTailnetPeers = "tailnetPeers"
 	// MethodOpenInRex 在 Mac Rex 中打开会话终端方法。
 	MethodOpenInRex = "openInRex"
 	// MethodAnswerBlocked 回复阻塞提问方法。
