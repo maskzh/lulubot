@@ -9,9 +9,15 @@ struct ServerManagementSection: View {
 
     @State private var newAddress = ""
     @State private var errorMessage: String?
+    /// 正在更换图标的远程服务器 ID（以 popover 展示图标选择）
+    @State private var editingIconServerId: String?
 
     /// 服务器图标底块边长
     private static let iconBoxSize: CGFloat = DS.Avatar.lg
+    /// 图标选择 popover 内单格尺寸
+    private static let iconOptionCellSize: CGFloat = 36
+    /// 图标选择 popover 每行列数
+    private static let iconPickerColumns = 4
 
     var body: some View {
         Section {
@@ -96,27 +102,26 @@ struct ServerManagementSection: View {
         let peer = state.tailnetPeers.first {
             ServerIdentifier.normalize($0.dnsName) == ServerIdentifier.normalize(profile.address)
         }
+        let selectedIcon = currentProfile(profile.id)?.icon ?? profile.icon
         return HStack(alignment: .center, spacing: DS.Spacing.md) {
-            Picker(L("图标", "Icon"), selection: Binding(
-                get: { currentProfile(profile.id)?.icon ?? profile.icon },
-                set: { icon in
-                    guard var updated = currentProfile(profile.id) else { return }
-                    updated.icon = icon
-                    state.updateRemoteServer(updated)
-                }
-            )) {
-                ForEach(ServerIcon.allCases) { icon in
-                    Label(icon.label, systemImage: icon.symbolName).tag(icon)
-                }
+            Button {
+                editingIconServerId = profile.id
+            } label: {
+                serverIconBox(selectedIcon)
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
-            .frame(width: Self.iconBoxSize, alignment: .center)
+            .buttonStyle(.plain)
+            .help(L("更换服务器图标", "Change Server Icon"))
+            .accessibilityLabel(L("更换服务器图标", "Change Server Icon"))
+            .popover(isPresented: Binding(
+                get: { editingIconServerId == profile.id },
+                set: { if !$0 && editingIconServerId == profile.id { editingIconServerId = nil } }
+            ), arrowEdge: .bottom) {
+                iconPickerPopover(for: profile.id, selected: selectedIcon)
+            }
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(spacing: DS.Spacing.sm) {
-                    TextField(L("名称", "Name"), text: Binding(
+                    TextField("", text: Binding(
                         get: { currentProfile(profile.id)?.displayName ?? "" },
                         set: { name in
                             guard var updated = currentProfile(profile.id) else { return }
@@ -124,8 +129,10 @@ struct ServerManagementSection: View {
                             state.updateRemoteServer(updated)
                         }
                     ), prompt: Text(state.serverTitle(for: profile.id)))
+                    .labelsHidden()
                     .textFieldStyle(.plain)
                     .lineLimit(1)
+                    .accessibilityLabel(L("名称", "Name"))
                     Spacer(minLength: DS.Spacing.xs)
                     if let connection {
                         statusLabel(connection)
@@ -146,6 +153,35 @@ struct ServerManagementSection: View {
                 }
             }
         }
+    }
+
+    private func iconPickerPopover(for serverId: String, selected: ServerIcon) -> some View {
+        let columns = Array(repeating: GridItem(.fixed(Self.iconOptionCellSize), spacing: DS.Spacing.xs), count: Self.iconPickerColumns)
+        return LazyVGrid(columns: columns, spacing: DS.Spacing.xs) {
+            ForEach(ServerIcon.allCases) { icon in
+                let isSelected = icon == selected
+                Button {
+                    if var updated = currentProfile(serverId) {
+                        updated.icon = icon
+                        state.updateRemoteServer(updated)
+                    }
+                    editingIconServerId = nil
+                } label: {
+                    Image(systemName: icon.symbolName)
+                        .font(.system(size: DS.FontSize.base, weight: .medium))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                        .frame(width: Self.iconOptionCellSize, height: Self.iconOptionCellSize)
+                        .background(
+                            RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                                .fill(isSelected ? Color.accentColor.opacity(0.16) : DS.Surface.avatarNeutralFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(icon.label)
+                .accessibilityLabel(icon.label)
+            }
+        }
+        .padding(DS.Spacing.sm)
     }
 
     private func discoveredRow(_ peer: TailnetPeer) -> some View {
