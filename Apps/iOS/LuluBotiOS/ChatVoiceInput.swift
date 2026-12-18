@@ -53,10 +53,8 @@ struct ChatVoiceHUDHostView: View {
 
 /// 长按说话全屏沉浸式浮层（微信风格）：渐变暗色遮罩 + 居中大号波形气泡 + 左右大圆滑选钮（取消 / 转文字）+ 底部弧形发送底座
 struct ChatVoiceHoldOverlayView: View {
-    /// 语音气泡宽度（发送/转文字态）
+    /// 语音气泡固定宽度
     private static let bubbleWidth: CGFloat = 204
-    /// 语音气泡宽度（取消态略微收紧，强化警告聚焦）
-    private static let bubbleCancelWidth: CGFloat = 168
     /// 语音气泡高度
     private static let bubbleHeight: CGFloat = 96
     /// 语音气泡圆角
@@ -143,7 +141,6 @@ struct ChatVoiceHoldOverlayView: View {
     private func voiceBubble(hold: VoiceHold) -> some View {
         let isCancel = zone == .cancel
         let isTranscribe = zone == .transcribe
-        let width = isCancel ? Self.bubbleCancelWidth : Self.bubbleWidth
         let bubbleFill: Color = switch zone {
         case .send: BrandTheme.accent
         case .cancel: Color(uiColor: .systemRed)
@@ -179,7 +176,7 @@ struct ChatVoiceHoldOverlayView: View {
                     .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(timerColor)
             }
-            .frame(width: width, height: Self.bubbleHeight)
+            .frame(width: Self.bubbleWidth, height: Self.bubbleHeight)
             .background(bubbleFill, in: RoundedRectangle(cornerRadius: Self.bubbleCornerRadius, style: .continuous))
             .shadow(color: shadowColor, radius: 18, y: 6)
 
