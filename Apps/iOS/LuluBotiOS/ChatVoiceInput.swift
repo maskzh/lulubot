@@ -137,36 +137,21 @@ struct ChatVoiceHoldOverlayView: View {
         .ignoresSafeArea()
     }
 
-    /// 居中大号语音气泡：随滑选区域与明暗主题切换柔和协调的背景色、宽度与波形颜色
+    /// 居中大号语音气泡：随滑选区域切换语义色（品牌色发送 / 系统红取消 / 系统蓝转文字），明暗主题下均高对比
     private func voiceBubble(hold: VoiceHold) -> some View {
         let isCancel = zone == .cancel
-        let isTranscribe = zone == .transcribe
         let bubbleFill: Color = switch zone {
         case .send: BrandTheme.accent
         case .cancel: Color(uiColor: .systemRed)
-        case .transcribe: isDark ? Color(white: 0.22) : Color(white: 0.92)
+        case .transcribe: Color(uiColor: .systemBlue)
         }
-        let barColor: Color = if isTranscribe {
-            isDark ? Color.white.opacity(0.92) : BrandTheme.accent
-        } else {
-            .white
-        }
-        let timerColor: Color = if isTranscribe {
-            isDark ? Color.white.opacity(0.65) : Color.secondary
-        } else {
-            Color.white.opacity(0.78)
-        }
-        let shadowColor: Color = if isTranscribe {
-            Color.black.opacity(isDark ? 0.35 : 0.12)
-        } else {
-            bubbleFill.opacity(isDark ? 0.28 : 0.22)
-        }
+        let shadowColor = bubbleFill.opacity(isDark ? 0.28 : 0.24)
 
         return VStack(spacing: 0) {
             VStack(spacing: DS.Spacing.sm) {
                 HoldVoiceWaveView(
                     levels: voice.levels,
-                    barColor: barColor,
+                    barColor: .white,
                     barWidth: Self.waveBarWidth,
                     minHeight: Self.waveMinHeight,
                     maxHeight: Self.waveMaxHeight,
@@ -174,7 +159,7 @@ struct ChatVoiceHoldOverlayView: View {
                 )
                 Text(timerInterval: hold.startedAt...hold.deadline, countsDown: true)
                     .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(timerColor)
+                    .foregroundStyle(Color.white.opacity(0.78))
             }
             .frame(width: Self.bubbleWidth, height: Self.bubbleHeight)
             .background(bubbleFill, in: RoundedRectangle(cornerRadius: Self.bubbleCornerRadius, style: .continuous))
@@ -205,7 +190,7 @@ struct ChatVoiceHoldOverlayView: View {
 
             HoldActionCircle(
                 isActive: zone == .transcribe,
-                activeTint: BrandTheme.accent,
+                activeTint: Color(uiColor: .systemBlue),
                 size: Self.actionButtonSize,
                 activeScale: Self.actionActiveScale,
                 hint: zone == .transcribe ? L("松手转文字", "Release for Text") : L("转文字", "Text")
