@@ -106,12 +106,6 @@ struct BotInfoPopover: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        if let sessionTitle = mirror.sessionTitles[bot.id] {
-                            Text(sessionTitle)
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                        }
                         if state.isMultiServer {
                             HStack(spacing: DS.Spacing.xs) {
                                 Image(systemName: state.serverIcon(for: connection.id).symbolName)
