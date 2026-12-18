@@ -120,14 +120,15 @@ struct ChatVoiceHoldOverlayView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.78), value: zone)
     }
 
-    /// 从底边向上的深色阴影渐变：上半屏保持清晰能看清聊天内容，下半屏加重压暗突出操作区
+    /// 从底边向上的大面积深色阴影渐变：顶部保留少量透视，中下半屏压深以突出语音气泡与玻璃按钮
     private var backdrop: some View {
         LinearGradient(
             stops: [
-                .init(color: Color.black.opacity(0.0), location: 0.0),
-                .init(color: Color.black.opacity(0.18), location: 0.35),
-                .init(color: Color.black.opacity(0.62), location: 0.68),
-                .init(color: Color.black.opacity(0.88), location: 1.0),
+                .init(color: Color.black.opacity(0.08), location: 0.0),
+                .init(color: Color.black.opacity(0.42), location: 0.28),
+                .init(color: Color.black.opacity(0.82), location: 0.56),
+                .init(color: Color.black.opacity(0.96), location: 0.82),
+                .init(color: Color.black.opacity(0.98), location: 1.0),
             ],
             startPoint: .top,
             endPoint: .bottom
