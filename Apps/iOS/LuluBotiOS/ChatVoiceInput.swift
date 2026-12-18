@@ -86,9 +86,11 @@ struct ChatVoiceHoldOverlayView: View {
     private static let actionsToArcSpacing: CGFloat = 20
 
     let voice: VoiceInputController
+    @Environment(\.colorScheme) private var colorScheme
 
     private var isActive: Bool { voice.isRecording && !voice.isTapRecording }
     private var zone: VoiceHold.Zone { voice.hold?.zone ?? .send }
+    private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
         ZStack {
@@ -120,15 +122,16 @@ struct ChatVoiceHoldOverlayView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.78), value: zone)
     }
 
-    /// 从底边向上的大面积深色阴影渐变：顶部保留少量透视，中下半屏压深以突出语音气泡与玻璃按钮
+    /// 从底边向上的大面积主题自适应阴影渐变：暗色用深黑、亮色用系统浅底，顶部保留透视、中下半屏压实突出操作区
     private var backdrop: some View {
-        LinearGradient(
+        let base = isDark ? Color.black : Color(uiColor: .systemBackground)
+        return LinearGradient(
             stops: [
-                .init(color: Color.black.opacity(0.08), location: 0.0),
-                .init(color: Color.black.opacity(0.42), location: 0.28),
-                .init(color: Color.black.opacity(0.82), location: 0.56),
-                .init(color: Color.black.opacity(0.96), location: 0.82),
-                .init(color: Color.black.opacity(0.98), location: 1.0),
+                .init(color: base.opacity(0.08), location: 0.0),
+                .init(color: base.opacity(0.42), location: 0.28),
+                .init(color: base.opacity(0.82), location: 0.56),
+                .init(color: base.opacity(0.96), location: 0.82),
+                .init(color: base.opacity(0.98), location: 1.0),
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -144,10 +147,10 @@ struct ChatVoiceHoldOverlayView: View {
         let bubbleFill: Color = switch zone {
         case .send: BrandTheme.accent
         case .cancel: Color(red: 0.92, green: 0.27, blue: 0.24)
-        case .transcribe: Color.white.opacity(0.95)
+        case .transcribe: isDark ? Color.white.opacity(0.95) : Color(uiColor: .secondarySystemGroupedBackground)
         }
         let barColor: Color = isTranscribe ? BrandTheme.accent : .white
-        let timerColor: Color = isTranscribe ? Color.black.opacity(0.5) : Color.white.opacity(0.75)
+        let timerColor: Color = isTranscribe ? Color.secondary : Color.white.opacity(0.75)
 
         return VStack(spacing: 0) {
             VStack(spacing: DS.Spacing.sm) {
@@ -206,27 +209,28 @@ struct ChatVoiceHoldOverlayView: View {
     /// 底部大弧形「按住说话 / 松开发送」底座：在发送区时亮起高光，滑出后暗下退居次要
     private var bottomSendArc: some View {
         let isSend = zone == .send
+        let activeGradient = isDark
+            ? LinearGradient(colors: [Color(white: 0.94), Color(white: 0.86)], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color(white: 0.90), Color(white: 0.84)], startPoint: .top, endPoint: .bottom)
+        let inactiveFill = isDark ? Color(white: 0.20).opacity(0.92) : Color(white: 0.94).opacity(0.94)
+        let iconColor: Color = if isSend {
+            Color.black.opacity(0.75)
+        } else {
+            isDark ? Color.white.opacity(0.4) : Color.black.opacity(0.32)
+        }
         return VStack(spacing: DS.Spacing.md) {
             Text(L("松开发送", "Release to Send"))
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color.white.opacity(isSend ? 0.92 : 0))
+                .foregroundStyle(Color.primary.opacity(isSend ? 0.9 : 0))
 
             ZStack(alignment: .top) {
                 VoiceHoldBottomArc(curveRise: Self.bottomArcCurveRise)
-                    .fill(
-                        isSend
-                            ? AnyShapeStyle(LinearGradient(
-                                colors: [Color(white: 0.94), Color(white: 0.86)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ))
-                            : AnyShapeStyle(Color(white: 0.20).opacity(0.92))
-                    )
-                    .shadow(color: Color.black.opacity(isSend ? 0.25 : 0.18), radius: 16, y: -4)
+                    .fill(isSend ? AnyShapeStyle(activeGradient) : AnyShapeStyle(inactiveFill))
+                    .shadow(color: Color.black.opacity(isSend ? (isDark ? 0.25 : 0.12) : 0.08), radius: 16, y: -4)
 
                 Image(systemName: "waveform")
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(isSend ? Color.black.opacity(0.75) : Color.white.opacity(0.4))
+                    .foregroundStyle(iconColor)
                     .padding(.top, Self.bottomArcCurveRise + 18)
             }
             .frame(height: Self.bottomArcHeight)
@@ -276,12 +280,12 @@ private struct HoldActionCircle<Content: View>: View {
         VStack(spacing: DS.Spacing.md) {
             Text(hint)
                 .font(.footnote.weight(isActive ? .semibold : .regular))
-                .foregroundStyle(Color.white.opacity(isActive ? 0.96 : 0.72))
+                .foregroundStyle(Color.primary.opacity(isActive ? 0.95 : 0.65))
                 .lineLimit(1)
                 .fixedSize()
 
             content()
-                .foregroundStyle(.white)
+                .foregroundStyle(isActive ? .white : .primary)
                 .frame(width: size, height: size)
                 .glassEffect(isActive ? .regular.tint(activeTint) : .regular, in: .circle)
                 .scaleEffect(isActive ? activeScale : 1)
