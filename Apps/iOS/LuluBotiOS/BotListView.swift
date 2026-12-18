@@ -99,8 +99,8 @@ struct BotListView: View {
             onSelectConversation(entry.ref)
         } label: {
             switch entry.target {
-            case .bot(let bot): row(bot, mirror: mirror)
-            case .group(let group): row(group, mirror: mirror)
+            case .bot(let bot): row(bot, connection: entry.connection, mirror: mirror)
+            case .group(let group): row(group, connection: entry.connection, mirror: mirror)
             }
         }
         .tint(.primary)
@@ -271,7 +271,11 @@ struct BotListView: View {
         }
     }
 
-    private func row(_ bot: Bot, mirror: EngineMirror) -> some View {
+    private func row(
+        _ bot: Bot,
+        connection: ServerConnection<ConversationModels>,
+        mirror: EngineMirror
+    ) -> some View {
         let status = mirror.status(of: bot)
         let agent = mirror.agent(for: bot)
         return ConversationRow(
@@ -284,8 +288,16 @@ struct BotListView: View {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
         } titleAccessory: {
             if let agent {
-                AgentBrandIcon(agent: agent, size: BotListRowMetrics.agentIconSize)
+                AgentBrandIcon(agent: agent, size: BotListRowMetrics.accessoryIconSize)
                     .accessibilityLabel(agent.name)
+            }
+            if isMultiServer {
+                ServerBadge(
+                    icon: state.icon(for: connection.address),
+                    serverId: connection.id,
+                    title: connection.displayName,
+                    size: BotListRowMetrics.accessoryIconSize
+                )
             }
             BotScheduleBadge(
                 enabledCount: mirror.enabledScheduleCount(for: bot),
@@ -294,7 +306,11 @@ struct BotListView: View {
         }
     }
 
-    private func row(_ group: BotGroup, mirror: EngineMirror) -> some View {
+    private func row(
+        _ group: BotGroup,
+        connection: ServerConnection<ConversationModels>,
+        mirror: EngineMirror
+    ) -> some View {
         let members = mirror.members(of: group)
         let busy = mirror.busyMembers(of: group)
         return ConversationRow(
@@ -306,7 +322,14 @@ struct BotListView: View {
         ) {
             GroupAvatar(members: members, size: Self.avatarSize, isBusy: !busy.isEmpty)
         } titleAccessory: {
-            EmptyView()
+            if isMultiServer {
+                ServerBadge(
+                    icon: state.icon(for: connection.address),
+                    serverId: connection.id,
+                    title: connection.displayName,
+                    size: BotListRowMetrics.accessoryIconSize
+                )
+            }
         }
     }
 
@@ -374,8 +397,8 @@ private enum BotListRowMetrics {
     static let titleAccessorySpacing: CGFloat = DS.Spacing.sm
     /// 标题行右侧元信息（置顶图钉、时间）之间的紧凑间距
     static let headerMetaSpacing: CGFloat = 4
-    /// 标题右侧 Agent 品牌图标尺寸（略小于标题字高，与定时任务胶囊协调）
-    static let agentIconSize: CGFloat = DS.FontSize.sm
+    /// 标题右侧 Agent 与服务器图标统一尺寸（略小于标题字高，与定时任务胶囊协调）
+    static let accessoryIconSize: CGFloat = DS.FontSize.sm
 }
 
 /// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行（含名称、附带图标与右侧置顶/时间），下方固定两行摘要与右侧未读胶囊

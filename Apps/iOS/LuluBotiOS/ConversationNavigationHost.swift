@@ -252,6 +252,7 @@ final class ConversationStackContainerController: UIViewController {
             detachFromStaging(stale)
         }
         let vc = ChatViewController(
+            state: state,
             session: connection.session,
             models: connection.conversationModels,
             serverId: connection.id,

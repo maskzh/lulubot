@@ -23,6 +23,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         #endif
     }
 
+    let state: MobileState
     let session: EngineSession
     let models: ConversationModels
     let serverId: String
@@ -63,6 +64,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var drafts: ComposerDrafts { session.drafts }
 
     init(
+        state: MobileState,
         session: EngineSession,
         models: ConversationModels,
         serverId: String,
@@ -70,6 +72,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         dynamicTypeSize: DynamicTypeSize,
         onOpenDetail: @escaping () -> Void
     ) {
+        self.state = state
         self.session = session
         self.models = models
         self.serverId = serverId
@@ -292,7 +295,9 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func makeTitleRootView() -> AnyView {
         AnyView(
             ChatHeaderCapsuleView(
+                state: state,
                 mirror: mirror,
+                serverId: serverId,
                 conversationId: conversationId,
                 onOpenDetail: onOpenDetail
             )
