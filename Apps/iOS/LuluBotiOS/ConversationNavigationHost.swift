@@ -5,23 +5,23 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// iOS 端原生导航容器：用 `UINavigationController` 承接原生推入动画与侧滑返回，
-/// 并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`，
-/// 多服务器模式下以 `ConversationRef` 区分不同服务器上的会话，按 serverId 取对应连接的 session 与模型
+/// iOS 端原生标签与导航容器：用原生 `UITabBarController` 承载「Bots / Artifacts」双标签，
+/// Bots 标签直接挂载 `UINavigationController` 承接原生推入、侧滑返回、`hidesBottomBarWhenPushed` 与 `keyboardLayoutGuide` 联动，
+/// 并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
 struct ConversationNavigationHost: UIViewControllerRepresentable {
     let state: MobileState
     /// 各连接会话列表与快照状态签名（驱动增删改排序会话时同步预热与缓存清理）
     let railSignature: String
+    /// 所有连接未读总数（驱动 Bots Tab 角标同步）
+    let totalUnreadCount: Int
     let dynamicTypeSize: DynamicTypeSize
     let onOpenSettings: () -> Void
-    let onTabBarVisibilityChanged: (Bool) -> Void
 
     func makeUIViewController(context: Context) -> ConversationStackContainerController {
         ConversationStackContainerController(
             state: state,
             dynamicTypeSize: dynamicTypeSize,
-            onOpenSettings: onOpenSettings,
-            onTabBarVisibilityChanged: onTabBarVisibilityChanged
+            onOpenSettings: onOpenSettings
         )
     }
 
@@ -29,15 +29,15 @@ struct ConversationNavigationHost: UIViewControllerRepresentable {
         _ = railSignature
         controller.sync(
             state: state,
+            totalUnreadCount: totalUnreadCount,
             dynamicTypeSize: dynamicTypeSize,
-            onOpenSettings: onOpenSettings,
-            onTabBarVisibilityChanged: onTabBarVisibilityChanged
+            onOpenSettings: onOpenSettings
         )
     }
 }
 
 @MainActor
-final class ConversationStackContainerController: UIViewController {
+final class ConversationStackContainerController: UITabBarController {
     /// 后台预挂载时等待 SwiftUI List / 图表完成首轮排版的停留时长
     private static let stagingLayoutSettleDelay: Duration = .milliseconds(60)
     /// 预挂载阶段临时占位容器的微弱不透明度（避免被 UIKit 当作完全隐藏而跳过布局）
@@ -46,7 +46,6 @@ final class ConversationStackContainerController: UIViewController {
     private var state: MobileState
     private var dynamicTypeSize: DynamicTypeSize
     private var onOpenSettings: () -> Void
-    private var onTabBarVisibilityChanged: (Bool) -> Void
 
     /// 与 Mac 主窗口共用的 LRU 会话保活池（键为 ConversationRef 复合 key）
     private var mountPool = ConversationMountPool()
@@ -55,21 +54,22 @@ final class ConversationStackContainerController: UIViewController {
     /// 空闲预挂载任务
     private var prewarmTask: Task<Void, Never>?
 
-    /// 隐藏在导航控制器底层的预挂载容器（仅在单次预热排版期间短暂挂载，完成后即隐藏避免 Liquid Glass 后台合成开销）
-    private let stagingView = UIView()
+    /// 隐藏在底层的预挂载宿主（独立于 UINavigationController，避免后台预热干扰导航栈与键盘布局）
+    private let stagingHost = UIViewController()
+    private var stagingView: UIView { stagingHost.view }
     private let navController = UINavigationController()
+    private let artifactsNavController = UINavigationController()
     private var rootHostingController: UIHostingController<AnyView>!
+    private var artifactsHostingController: UIHostingController<AnyView>!
 
     init(
         state: MobileState,
         dynamicTypeSize: DynamicTypeSize,
-        onOpenSettings: @escaping () -> Void,
-        onTabBarVisibilityChanged: @escaping (Bool) -> Void
+        onOpenSettings: @escaping () -> Void
     ) {
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
-        self.onTabBarVisibilityChanged = onTabBarVisibilityChanged
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -79,12 +79,14 @@ final class ConversationStackContainerController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        stagingView.frame = view.bounds
-        stagingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        stagingView.isUserInteractionEnabled = false
-        stagingView.alpha = Self.stagingAlpha
-        stagingView.isHidden = true
-        view.addSubview(stagingView)
+        stagingHost.view.frame = view.bounds
+        stagingHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        stagingHost.view.isUserInteractionEnabled = false
+        stagingHost.view.alpha = Self.stagingAlpha
+        stagingHost.view.isHidden = true
+        addChild(stagingHost)
+        view.insertSubview(stagingHost.view, at: 0)
+        stagingHost.didMove(toParent: self)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
         rootHostingController.title = L("Bots", "Bots")
@@ -94,11 +96,27 @@ final class ConversationStackContainerController: UIViewController {
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
-        addChild(navController)
-        navController.view.frame = view.bounds
-        navController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(navController.view)
-        navController.didMove(toParent: self)
+        navController.tabBarItem = UITabBarItem(
+            title: L("Bots", "Bots"),
+            image: UIImage(systemName: "bubble.left.and.bubble.right"),
+            tag: 0
+        )
+
+        artifactsHostingController = UIHostingController(rootView: makeArtifactsRootView())
+        artifactsHostingController.title = L("Artifacts", "Artifacts")
+        artifactsHostingController.navigationItem.largeTitleDisplayMode = .never
+        artifactsNavController.view.backgroundColor = .systemBackground
+        artifactsNavController.navigationBar.prefersLargeTitles = false
+        artifactsNavController.navigationBar.tintColor = .label
+        artifactsNavController.viewControllers = [artifactsHostingController]
+        artifactsNavController.tabBarItem = UITabBarItem(
+            title: L("Artifacts", "Artifacts"),
+            image: UIImage(systemName: "square.grid.2x2"),
+            tag: 1
+        )
+
+        viewControllers = [navController, artifactsNavController]
+        updateUnreadBadge(state.totalUnreadCount)
         startObservingNavigationRequest()
     }
 
@@ -109,18 +127,19 @@ final class ConversationStackContainerController: UIViewController {
 
     func sync(
         state: MobileState,
+        totalUnreadCount: Int,
         dynamicTypeSize: DynamicTypeSize,
-        onOpenSettings: @escaping () -> Void,
-        onTabBarVisibilityChanged: @escaping (Bool) -> Void
+        onOpenSettings: @escaping () -> Void
     ) {
         let typeSizeChanged = self.dynamicTypeSize != dynamicTypeSize
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
-        self.onTabBarVisibilityChanged = onTabBarVisibilityChanged
+        updateUnreadBadge(totalUnreadCount)
 
         if typeSizeChanged {
             rootHostingController?.rootView = makeRootView()
+            artifactsHostingController?.rootView = makeArtifactsRootView()
             for vc in cachedControllers.values where isInNavigationStack(vc) {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
             }
@@ -141,6 +160,10 @@ final class ConversationStackContainerController: UIViewController {
         if state.connections.contains(where: { $0.session.mirror.hasLoadedSnapshot }) {
             scheduleIdlePrewarmIfNeeded()
         }
+    }
+
+    private func updateUnreadBadge(_ count: Int) {
+        navController.tabBarItem.badgeValue = count > 0 ? "\(count)" : nil
     }
 
     /// 清理已删除会话或已移除服务器的栈外缓存控制器（sync 与返回列表时均调用，防止曾压栈的已删会话泄漏）
@@ -174,6 +197,9 @@ final class ConversationStackContainerController: UIViewController {
             }
         }
 
+        if selectedIndex != 0 {
+            selectedIndex = 0
+        }
         if resetToRoot {
             if navController.presentedViewController != nil {
                 navController.dismiss(animated: false)
@@ -232,6 +258,7 @@ final class ConversationStackContainerController: UIViewController {
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, connection.session.remoteFiles)
         let vc = UIHostingController(rootView: AnyView(detail))
+        vc.hidesBottomBarWhenPushed = true
         vc.navigationItem.largeTitleDisplayMode = .never
         navController.pushViewController(vc, animated: true)
     }
@@ -246,6 +273,18 @@ final class ConversationStackContainerController: UIViewController {
                 onOpenConversationFromRoot: { [weak self] ref in
                     self?.pushConversation(ref, resetToRoot: true)
                 },
+                onOpenSettings: { [weak self] in
+                    self?.onOpenSettings()
+                }
+            )
+            .dynamicTypeSize(dynamicTypeSize)
+        )
+    }
+
+    private func makeArtifactsRootView() -> AnyView {
+        AnyView(
+            ArtifactsListView(
+                state: state,
                 onOpenSettings: { [weak self] in
                     self?.onOpenSettings()
                 }
@@ -320,14 +359,14 @@ final class ConversationStackContainerController: UIViewController {
         mountPool.recordPrewarmed(key)
         guard view.window != nil, !isInNavigationStack(vc) else { return }
 
-        // 短暂挂到导航栏底层的不可见容器完成首轮 UICollectionView 与卡片排版，随后立即卸下避免后台玻璃合成开销
+        // 短暂挂到隐藏的 stagingHost 完成首轮 UICollectionView 与卡片排版，随后立即卸下避免后台玻璃合成开销
         stagingView.isHidden = false
         vc.setPrewarming(true)
-        addChild(vc)
+        stagingHost.addChild(vc)
         vc.view.frame = stagingView.bounds
         vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         stagingView.addSubview(vc.view)
-        vc.didMove(toParent: self)
+        vc.didMove(toParent: stagingHost)
         vc.view.setNeedsLayout()
         vc.view.layoutIfNeeded()
 
@@ -341,7 +380,7 @@ final class ConversationStackContainerController: UIViewController {
     }
 
     private func detachFromStaging(_ vc: UIViewController) {
-        guard vc.parent === self else { return }
+        guard vc.parent === stagingHost else { return }
         vc.willMove(toParent: nil)
         vc.view.removeFromSuperview()
         vc.removeFromParent()
@@ -376,14 +415,8 @@ final class ConversationStackContainerController: UIViewController {
 }
 
 extension ConversationStackContainerController: UINavigationControllerDelegate {
-    /// 进入聊天页时立即隐藏底部 TabBar，退回根列表时恢复
-    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
-        onTabBarVisibilityChanged(viewController === rootHostingController)
-    }
-
     /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话，并清理已退出导航栈的失效缓存控制器
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
-        onTabBarVisibilityChanged(viewController === rootHostingController)
         let visible = navigationController.viewControllers.compactMap { $0 as? ChatViewController }.last?.ref
         if state.visibleConversation != visible { state.visibleConversation = visible }
         pruneStaleCachedControllers()
