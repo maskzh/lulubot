@@ -67,6 +67,8 @@ public struct ServerBadge: View {
     var title: String? = nil
     var size: CGFloat = DS.FontSize.sm
 
+    /// SF Symbol 光学缩放比例（抵消方正系统图标与带留白品牌 Logo 之间的视觉面积差）
+    private static let opticalScale: CGFloat = 0.75
     /// FNV-1a 64 位初始偏移基数（保证跨重启同服务器配色稳定）
     private static let fnvOffsetBasis: UInt64 = 14_695_981_039_346_656_037
     /// FNV-1a 64 位质数乘子
@@ -83,11 +85,9 @@ public struct ServerBadge: View {
 
     public var body: some View {
         Image(systemName: icon.symbolName)
-            .resizable()
-            .scaledToFit()
-            .fontWeight(.medium)
-            .frame(width: size, height: size)
+            .font(.system(size: size * Self.opticalScale, weight: .medium))
             .foregroundStyle(Self.tintColor(for: serverId))
+            .fixedSize()
             .accessibilityLabel(title ?? icon.label)
     }
 
