@@ -126,9 +126,9 @@ struct ChatVoiceHoldOverlayView: View {
     private var backdrop: some View {
         LinearGradient(
             stops: [
-                .init(color: Color.black.opacity(0.14), location: 0.0),
-                .init(color: Color.black.opacity(0.46), location: 0.45),
-                .init(color: Color.black.opacity(0.76), location: 1.0),
+                .init(color: Color.black.opacity(0.22), location: 0.0),
+                .init(color: Color.black.opacity(0.58), location: 0.45),
+                .init(color: Color.black.opacity(0.86), location: 1.0),
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -222,15 +222,15 @@ struct ChatVoiceHoldOverlayView: View {
                     .fill(
                         isSend
                             ? AnyShapeStyle(LinearGradient(
-                                colors: [Color.white.opacity(0.94), Color.white.opacity(0.84)],
+                                colors: [Color(white: 0.94), Color(white: 0.86)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ))
-                            : AnyShapeStyle(Color(white: 0.18).opacity(0.78))
+                            : AnyShapeStyle(Color(white: 0.20).opacity(0.92))
                     )
                     .overlay(
                         VoiceHoldBottomArcTopEdge(curveRise: Self.bottomArcCurveRise)
-                            .stroke(Color.white.opacity(isSend ? 0.8 : 0.22), lineWidth: 1)
+                            .stroke(Color.white.opacity(isSend ? 0.85 : 0.22), lineWidth: 1)
                     )
                     .shadow(color: Color.black.opacity(isSend ? 0.25 : 0.18), radius: 16, y: -4)
 
@@ -294,20 +294,13 @@ private struct HoldActionCircle<Content: View>: View {
                 .fixedSize()
 
             ZStack {
-                if isActive {
-                    Circle()
-                        .fill(activeFill)
-                        .shadow(color: activeShadow, radius: 16, y: 4)
-                } else {
-                    Circle()
-                        .fill(Color(white: 0.18).opacity(0.82))
-                        .glassEffect(.regular.tint(Color(white: 0.2).opacity(0.65)), in: .circle)
-                        .overlay(
-                            Circle()
-                                .stroke(Color.white.opacity(0.24), lineWidth: 0.75)
-                        )
-                        .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
-                }
+                Circle()
+                    .fill(isActive ? activeFill : Color(white: 0.24))
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white.opacity(isActive ? 0 : 0.16), lineWidth: 0.75)
+                    )
+                    .shadow(color: isActive ? activeShadow : Color.black.opacity(0.35), radius: isActive ? 16 : 10, y: 4)
 
                 content()
                     .foregroundStyle(isActive ? activeForeground : Color.white.opacity(0.92))
