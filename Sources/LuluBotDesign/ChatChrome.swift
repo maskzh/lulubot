@@ -60,49 +60,7 @@ public struct BotScheduleBadge: View {
     }
 }
 
-/// 多服务器场景下的服务器标识图标（无背景底色，按服务器稳定分色，与 AgentBrandIcon 同尺寸对齐）
-public struct ServerBadge: View {
-    let icon: ServerIcon
-    let serverId: String
-    var title: String? = nil
-    var size: CGFloat = DS.FontSize.sm
-
-    /// SF Symbol 光学缩放比例（抵消方正系统图标与带留白品牌 Logo 之间的视觉面积差）
-    private static let opticalScale: CGFloat = 0.75
-    /// FNV-1a 64 位初始偏移基数（保证跨重启同服务器配色稳定）
-    private static let fnvOffsetBasis: UInt64 = 14_695_981_039_346_656_037
-    /// FNV-1a 64 位质数乘子
-    private static let fnvPrime: UInt64 = 1_099_511_628_211
-    /// 服务器分色色板（避开告警红/橙与品牌焦糖色，避免与定时任务状态混淆）
-    private static let palette: [Color] = [.blue, .teal, .indigo, .purple, .green, .cyan]
-
-    public init(icon: ServerIcon, serverId: String, title: String? = nil, size: CGFloat = DS.FontSize.sm) {
-        self.icon = icon
-        self.serverId = serverId
-        self.title = title
-        self.size = size
-    }
-
-    public var body: some View {
-        Image(systemName: icon.symbolName)
-            .font(.system(size: size * Self.opticalScale, weight: .medium))
-            .foregroundStyle(Self.tintColor(for: serverId))
-            .fixedSize()
-            .accessibilityLabel(title ?? icon.label)
-    }
-
-    /// 按 serverId 稳定映射到色板颜色
-    private static func tintColor(for serverId: String) -> Color {
-        var hash = fnvOffsetBasis
-        for byte in serverId.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= fnvPrime
-        }
-        return palette[Int(hash % UInt64(palette.count))]
-    }
-}
-
-/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + Agent 品牌图标 + 可选服务器图标 + 已启用定时任务计数
+/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + Agent 品牌图标 + 已启用定时任务计数
 public struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
@@ -110,10 +68,6 @@ public struct BotSessionHeader: View {
     var enabledScheduleCount: Int = 0
     var scheduleAlertLevel: ScheduleAlertLevel? = nil
     var scheduleAlertSummary: String? = nil
-    /// 多服务器时标识所属服务器（ID、名称与图标），单服传 nil
-    var serverId: String? = nil
-    var serverTitle: String? = nil
-    var serverIcon: ServerIcon? = nil
 
     public init(
         bot: Bot,
@@ -121,10 +75,7 @@ public struct BotSessionHeader: View {
         agent: ExternalAgent? = nil,
         enabledScheduleCount: Int = 0,
         scheduleAlertLevel: ScheduleAlertLevel? = nil,
-        scheduleAlertSummary: String? = nil,
-        serverId: String? = nil,
-        serverTitle: String? = nil,
-        serverIcon: ServerIcon? = nil
+        scheduleAlertSummary: String? = nil
     ) {
         self.bot = bot
         self.status = status
@@ -132,14 +83,11 @@ public struct BotSessionHeader: View {
         self.enabledScheduleCount = enabledScheduleCount
         self.scheduleAlertLevel = scheduleAlertLevel
         self.scheduleAlertSummary = scheduleAlertSummary
-        self.serverId = serverId
-        self.serverTitle = serverTitle
-        self.serverIcon = serverIcon
     }
 
     private static let avatarSize: CGFloat = DS.Avatar.md
-    /// 名称右侧 Agent 与服务器图标统一边长（略小于正文字高，视觉克制不抢名称焦点）
-    private static let accessoryIconSize: CGFloat = DS.FontSize.sm
+    /// 名称右侧 Agent 品牌图标边长（略小于正文字高，视觉克制不抢名称焦点）
+    private static let agentIconSize: CGFloat = DS.FontSize.sm
 
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
@@ -152,16 +100,8 @@ public struct BotSessionHeader: View {
                     .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth)
                     .fixedSize()
                 if let agent {
-                    AgentBrandIcon(agent: agent, size: Self.accessoryIconSize)
+                    AgentBrandIcon(agent: agent, size: Self.agentIconSize)
                         .accessibilityLabel(agent.name)
-                }
-                if let serverIcon {
-                    ServerBadge(
-                        icon: serverIcon,
-                        serverId: serverId ?? serverTitle ?? "",
-                        title: serverTitle,
-                        size: Self.accessoryIconSize
-                    )
                 }
                 BotScheduleBadge(
                     enabledCount: enabledScheduleCount,
@@ -174,7 +114,7 @@ public struct BotSessionHeader: View {
     }
 
     private var helpText: String {
-        var parts = [serverTitle, agent?.name, statusText].compactMap { $0 }
+        var parts = [agent?.name, statusText].compactMap { $0 }
         if enabledScheduleCount > 0 {
             parts.append(L("\(enabledScheduleCount) 个定时任务已启用", "\(enabledScheduleCount) scheduled tasks enabled"))
         }

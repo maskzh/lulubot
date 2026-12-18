@@ -26,18 +26,9 @@ final class ChatComposerFocusBridge {
 
 /// 顶栏 Bot / 群聊胶囊按钮（独立子视图，只订阅顶栏所需的状态）
 struct ChatHeaderCapsuleView: View {
-    let state: MobileState
     let mirror: EngineMirror
-    let serverId: String
     let conversationId: String
     let onOpenDetail: () -> Void
-
-    private var serverMeta: (icon: ServerIcon, title: String)? {
-        guard state.connections.count >= 2,
-              let connection = state.pool.connection(for: serverId)
-        else { return nil }
-        return (state.icon(for: connection.address), connection.displayName)
-    }
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
@@ -56,17 +47,13 @@ struct ChatHeaderCapsuleView: View {
     private func content(for target: ChatTarget) -> some View {
         switch target {
         case .bot(let bot):
-            let meta = serverMeta
             BotSessionHeader(
                 bot: bot,
                 status: mirror.status(of: bot),
                 agent: mirror.agent(for: bot),
                 enabledScheduleCount: mirror.enabledScheduleCount(for: bot),
                 scheduleAlertLevel: mirror.scheduleAlertLevel(for: bot),
-                scheduleAlertSummary: mirror.scheduleAlertSummary(for: bot),
-                serverId: meta != nil ? serverId : nil,
-                serverTitle: meta?.title,
-                serverIcon: meta?.icon
+                scheduleAlertSummary: mirror.scheduleAlertSummary(for: bot)
             )
         case .group(let group):
             GroupSessionHeader(
