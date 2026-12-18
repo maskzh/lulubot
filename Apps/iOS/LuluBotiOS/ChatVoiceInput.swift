@@ -137,14 +137,9 @@ struct ChatVoiceHoldOverlayView: View {
         .ignoresSafeArea()
     }
 
-    /// 居中大号语音气泡：随滑选区域切换语义色（品牌色发送 / 系统红取消 / 系统蓝转文字），明暗主题下均高对比
+    /// 居中大号语音气泡：全程保持品牌色，专注呈现录音波形与倒计时；动作意图由下方按钮与文案表达
     private func voiceBubble(hold: VoiceHold) -> some View {
-        let isCancel = zone == .cancel
-        let bubbleFill: Color = switch zone {
-        case .send: BrandTheme.accent
-        case .cancel: Color(uiColor: .systemRed)
-        case .transcribe: Color(uiColor: .systemBlue)
-        }
+        let bubbleFill = BrandTheme.accent
         let shadowColor = bubbleFill.opacity(isDark ? 0.28 : 0.24)
 
         return VStack(spacing: 0) {
@@ -155,7 +150,7 @@ struct ChatVoiceHoldOverlayView: View {
                     barWidth: Self.waveBarWidth,
                     minHeight: Self.waveMinHeight,
                     maxHeight: Self.waveMaxHeight,
-                    dimmed: isCancel
+                    dimmed: false
                 )
                 Text(timerInterval: hold.startedAt...hold.deadline, countsDown: true)
                     .font(.caption.monospacedDigit().weight(.medium))
