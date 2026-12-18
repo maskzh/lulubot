@@ -65,8 +65,8 @@ public struct VoiceRecordingHUD: View {
             }
             let statusText: String = switch hold.zone {
             case .cancel: L("松手取消", "Release to Cancel")
-            case .send: L("松开发送", "Release to Send")
-            case .transcribe: onCancel == nil ? L("松手转文字", "Release to Transcribe") : L("正在听…", "Listening…")
+            case .send: L("松手发送", "Release to Send")
+            case .transcribe: onCancel == nil ? L("松手编辑", "Release to Edit") : L("正在听…", "Listening…")
             }
             HStack(spacing: DS.Spacing.lg) {
                 Image(systemName: iconName)

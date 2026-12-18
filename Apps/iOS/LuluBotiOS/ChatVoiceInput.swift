@@ -142,11 +142,10 @@ struct ChatVoiceHoldOverlayView: View {
         let bubbleFill = BrandTheme.accent
         let shadowColor = bubbleFill.opacity(isDark ? 0.28 : 0.24)
         let statusText: String = switch zone {
-        case .send: L("松开发送", "Release to Send")
+        case .send: L("松手发送", "Release to Send")
         case .cancel: L("松手取消", "Release to Cancel")
-        case .transcribe: L("松手转文字", "Release for Text")
+        case .transcribe: L("松手编辑", "Release to Edit")
         }
-        let statusColor: Color = zone == .cancel ? Color(uiColor: .systemRed) : .primary
 
         return VStack(spacing: DS.Spacing.lg) {
             VStack(spacing: 0) {
@@ -175,7 +174,7 @@ struct ChatVoiceHoldOverlayView: View {
 
             Text(statusText)
                 .font(.headline)
-                .foregroundStyle(statusColor)
+                .foregroundStyle(.primary)
         }
     }
 
