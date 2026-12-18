@@ -14,18 +14,25 @@ struct ConversationNavigationHost: UIViewControllerRepresentable {
     let railSignature: String
     let dynamicTypeSize: DynamicTypeSize
     let onOpenSettings: () -> Void
+    let onTabBarVisibilityChanged: (Bool) -> Void
 
     func makeUIViewController(context: Context) -> ConversationStackContainerController {
         ConversationStackContainerController(
             state: state,
             dynamicTypeSize: dynamicTypeSize,
-            onOpenSettings: onOpenSettings
+            onOpenSettings: onOpenSettings,
+            onTabBarVisibilityChanged: onTabBarVisibilityChanged
         )
     }
 
     func updateUIViewController(_ controller: ConversationStackContainerController, context: Context) {
         _ = railSignature
-        controller.sync(state: state, dynamicTypeSize: dynamicTypeSize, onOpenSettings: onOpenSettings)
+        controller.sync(
+            state: state,
+            dynamicTypeSize: dynamicTypeSize,
+            onOpenSettings: onOpenSettings,
+            onTabBarVisibilityChanged: onTabBarVisibilityChanged
+        )
     }
 }
 
@@ -39,6 +46,7 @@ final class ConversationStackContainerController: UIViewController {
     private var state: MobileState
     private var dynamicTypeSize: DynamicTypeSize
     private var onOpenSettings: () -> Void
+    private var onTabBarVisibilityChanged: (Bool) -> Void
 
     /// 与 Mac 主窗口共用的 LRU 会话保活池（键为 ConversationRef 复合 key）
     private var mountPool = ConversationMountPool()
@@ -52,10 +60,16 @@ final class ConversationStackContainerController: UIViewController {
     private let navController = UINavigationController()
     private var rootHostingController: UIHostingController<AnyView>!
 
-    init(state: MobileState, dynamicTypeSize: DynamicTypeSize, onOpenSettings: @escaping () -> Void) {
+    init(
+        state: MobileState,
+        dynamicTypeSize: DynamicTypeSize,
+        onOpenSettings: @escaping () -> Void,
+        onTabBarVisibilityChanged: @escaping (Bool) -> Void
+    ) {
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
+        self.onTabBarVisibilityChanged = onTabBarVisibilityChanged
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -92,11 +106,17 @@ final class ConversationStackContainerController: UIViewController {
         evictInactiveControllers()
     }
 
-    func sync(state: MobileState, dynamicTypeSize: DynamicTypeSize, onOpenSettings: @escaping () -> Void) {
+    func sync(
+        state: MobileState,
+        dynamicTypeSize: DynamicTypeSize,
+        onOpenSettings: @escaping () -> Void,
+        onTabBarVisibilityChanged: @escaping (Bool) -> Void
+    ) {
         let typeSizeChanged = self.dynamicTypeSize != dynamicTypeSize
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
+        self.onTabBarVisibilityChanged = onTabBarVisibilityChanged
 
         if typeSizeChanged {
             rootHostingController?.rootView = makeRootView()
@@ -259,6 +279,7 @@ final class ConversationStackContainerController: UIViewController {
             dynamicTypeSize: dynamicTypeSize,
             onOpenDetail: { [weak self] in self?.pushDetail(for: ref) }
         )
+        vc.hidesBottomBarWhenPushed = true
         cachedControllers[ref] = vc
         return vc
     }
@@ -354,8 +375,14 @@ final class ConversationStackContainerController: UIViewController {
 }
 
 extension ConversationStackContainerController: UINavigationControllerDelegate {
+    /// 进入聊天页时立即隐藏底部 TabBar，退回根列表时恢复
+    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+        onTabBarVisibilityChanged(viewController === rootHostingController)
+    }
+
     /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话，并清理已退出导航栈的失效缓存控制器
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        onTabBarVisibilityChanged(viewController === rootHostingController)
         let visible = navigationController.viewControllers.compactMap { $0 as? ChatViewController }.last?.ref
         if state.visibleConversation != visible { state.visibleConversation = visible }
         pruneStaleCachedControllers()

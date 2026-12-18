@@ -189,6 +189,8 @@ const (
 	MethodUpdateClientPresence = "updateClientPresence"
 	// MethodTestBarkPush 发送 Bark 测试推送方法。
 	MethodTestBarkPush = "testBarkPush"
+	// MethodDeleteArtifact 删除指定网页作品方法。
+	MethodDeleteArtifact = "deleteArtifact"
 )
 
 // 客户端平台标识常量（用于 updateClientPresence 上报与 Bark 智能抑制）。
@@ -253,4 +255,6 @@ const (
 	EventClearNotifications = "clearNotifications"
 	// EventToast 轻量提示事件。
 	EventToast = "toast"
+	// EventArtifacts 全量网页作品列表替换事件。
+	EventArtifacts = "artifacts"
 )

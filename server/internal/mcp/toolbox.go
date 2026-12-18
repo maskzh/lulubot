@@ -610,7 +610,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	allTools = append(allTools, buildAppleServiceTools(caller, backend)...)
 
 	// Artifacts 沙箱网页作品工具组
-	allTools = append(allTools, buildArtifactTools(caller, cfg.Artifacts, cfg.ArtifactBaseURL)...)
+	allTools = append(allTools, buildArtifactTools(caller, cfg.Artifacts, cfg.ArtifactBaseURL, cfg.OnArtifactsChanged)...)
 
 	// 长期记忆工具组（仅在提供 MemoryBackend 时暴露）
 	if cfg.Memory != nil {

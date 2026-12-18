@@ -60,47 +60,50 @@ private struct OneStepSmallerType: ViewModifier {
     }
 }
 
-/// Bot 列表；未配置服务器时停在空列表并弹出「服务器」设置（与列表右上角的入口是同一个弹框）
+/// 底部标准三标签导航：Bots / Artifacts / 设置
 struct RootView: View {
+    private enum AppTab: Hashable {
+        case bots
+        case artifacts
+        case settings
+    }
+
     @Bindable var state: MobileState
-    @State private var isShowingServer = false
+    @State private var selectedTab: AppTab = .bots
+    /// 聊天页压栈时隐藏底部 TabBar，退回列表时恢复
+    @State private var isShowingTabBar = true
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        Group {
-            if !state.connections.isEmpty {
-                ConversationNavigationHost(
-                    state: state,
-                    railSignature: state.railSignature,
-                    dynamicTypeSize: dynamicTypeSize,
-                    onOpenSettings: { isShowingServer = true }
-                )
-                .ignoresSafeArea()
-            } else {
+        TabView(selection: $selectedTab) {
+            Tab(L("Bots", "Bots"), systemImage: "bubble.left.and.bubble.right", value: AppTab.bots) {
+                botsTabContent
+            }
+            .badge(state.totalUnreadCount)
+
+            Tab(L("Artifacts", "Artifacts"), systemImage: "square.grid.2x2", value: AppTab.artifacts) {
                 NavigationStack {
-                    ContentUnavailableView(
-                        L("未连接服务器", "Not Connected"),
-                        systemImage: ServerSettingsView.symbolName,
-                        description: Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
-                    )
-                    .navigationTitle(L10n.appName)
-                    .toolbarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button { isShowingServer = true } label: {
-                                Label(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName)
-                                    .symbolRenderingMode(.monochrome)
-                            }
-                            .tint(.primary)
-                        }
+                    ArtifactsListView(state: state) {
+                        selectedTab = .settings
                     }
                 }
-                .onAppear { isShowingServer = true }
+            }
+
+            Tab(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName, value: AppTab.settings) {
+                NavigationStack {
+                    ServerSettingsView(state: state, showsCloseButton: false)
+                }
             }
         }
-        // 设置弹框提升到 RootView 外层，0↔1 台服务器切换时不销毁或重弹 Sheet
-        .sheet(isPresented: $isShowingServer) {
-            NavigationStack { ServerSettingsView(state: state) }
+        .onAppear {
+            if state.connections.isEmpty {
+                selectedTab = .settings
+            }
+        }
+        .onChange(of: NavigationRequest.shared.conversationRef) { _, ref in
+            if ref != nil {
+                selectedTab = .bots
+            }
         }
         .overlay(alignment: .top) {
             VStack(spacing: DS.Spacing.md) {
@@ -113,7 +116,10 @@ struct RootView: View {
                     }
                     .id(notice.id)
                     .contentShape(.rect)
-                    .onTapGesture { state.openNoticeConversation() }
+                    .onTapGesture {
+                        selectedTab = .bots
+                        state.openNoticeConversation()
+                    }
                     // 上滑收起
                     .gesture(DragGesture(minimumDistance: DS.Spacing.lg).onEnded { value in
                         if value.translation.height < 0 { state.dismissVisibleNotice() }
@@ -142,6 +148,40 @@ struct RootView: View {
         .onChange(of: state.connectionReadinessSignature, initial: true) { _, _ in
             state.applyPendingShares()
             state.applyPendingDeepLink()
+        }
+    }
+
+    @ViewBuilder
+    private var botsTabContent: some View {
+        if !state.connections.isEmpty {
+            ConversationNavigationHost(
+                state: state,
+                railSignature: state.railSignature,
+                dynamicTypeSize: dynamicTypeSize,
+                onOpenSettings: { selectedTab = .settings },
+                onTabBarVisibilityChanged: { visible in
+                    if isShowingTabBar != visible {
+                        isShowingTabBar = visible
+                    }
+                }
+            )
+            .ignoresSafeArea()
+            .toolbar(isShowingTabBar ? .visible : .hidden, for: .tabBar)
+        } else {
+            NavigationStack {
+                ContentUnavailableView {
+                    Label(L("未连接服务器", "Not Connected"), systemImage: ServerSettingsView.symbolName)
+                } description: {
+                    Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
+                } actions: {
+                    Button(L("去设置", "Open Settings")) {
+                        selectedTab = .settings
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .navigationTitle(L("Bots", "Bots"))
+                .toolbarTitleDisplayMode(.inline)
+            }
         }
     }
 }

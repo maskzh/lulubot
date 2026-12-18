@@ -158,6 +158,7 @@ extension EngineSnapshot: Codable {
         case botUsages
         case homeDirectory
         case speechRecognitionAvailable
+        case artifacts
     }
 
     public init(from decoder: Decoder) throws {
@@ -185,7 +186,8 @@ extension EngineSnapshot: Codable {
             agentModels: try c.decodeIfPresent([String: [AgentModelOption]].self, forKey: .agentModels),
             botUsages: try c.decodeIfPresent([String: BotUsage].self, forKey: .botUsages),
             homeDirectory: try c.decodeIfPresent(String.self, forKey: .homeDirectory),
-            speechRecognitionAvailable: try c.decodeIfPresent(Bool.self, forKey: .speechRecognitionAvailable)
+            speechRecognitionAvailable: try c.decodeIfPresent(Bool.self, forKey: .speechRecognitionAvailable),
+            artifacts: try c.decodeIfPresent([ArtifactMeta].self, forKey: .artifacts)
         )
     }
 
@@ -213,6 +215,7 @@ extension EngineSnapshot: Codable {
         try c.encodeIfPresent(botUsages, forKey: .botUsages)
         try c.encodeIfPresent(homeDirectory, forKey: .homeDirectory)
         try c.encodeIfPresent(speechRecognitionAvailable, forKey: .speechRecognitionAvailable)
+        try c.encodeIfPresent(artifacts, forKey: .artifacts)
     }
 }
 
@@ -246,6 +249,7 @@ extension EngineEvent: Codable {
         case readCursors
         case rexInstalled
         case speechRecognitionAvailable
+        case artifacts
         case botModels
         case agentModels
         case botUsages
@@ -276,6 +280,7 @@ extension EngineEvent: Codable {
         case readCursors
         case isRexInstalled
         case speechRecognitionAvailable
+        case artifacts
         case botModels
         case agentModels
         case botUsages
@@ -387,6 +392,10 @@ extension EngineEvent: Codable {
             try container.encode(EventName.speechRecognitionAvailable.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(available, forKey: .speechRecognitionAvailable)
+        case .artifacts(let list):
+            try container.encode(EventName.artifacts.rawValue, forKey: eventKey)
+            var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
+            try d.encode(list, forKey: .artifacts)
         case .botModels(let models):
             try container.encode(EventName.botModels.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -470,6 +479,8 @@ extension EngineEvent: Codable {
             return .rexInstalled(try d.decode(Bool.self, forKey: .isRexInstalled))
         case .speechRecognitionAvailable:
             return .speechRecognitionAvailable(try d.decode(Bool.self, forKey: .speechRecognitionAvailable))
+        case .artifacts:
+            return .artifacts(try d.decode([ArtifactMeta].self, forKey: .artifacts))
         case .botModels:
             return .botModels(try d.decode([String: String].self, forKey: .botModels))
         case .agentModels:

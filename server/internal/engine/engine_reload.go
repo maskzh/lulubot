@@ -51,7 +51,29 @@ func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 		BotUsages:                  copyMap(e.botUsages),
 		HomeDirectory:              e.homeDirectory,
 		SpeechRecognitionAvailable: e.speechRecognitionAvailable,
+		Artifacts:                  e.listArtifactsSnapshot(),
 	}
+}
+
+// listArtifactsSnapshot 读取磁盘上全部 Artifact 元数据列表（永不返回 nil）。
+func (e *Engine) listArtifactsSnapshot() []protocol.ArtifactMeta {
+	if e.store == nil || e.store.ArtifactStore() == nil {
+		return []protocol.ArtifactMeta{}
+	}
+	list := e.store.ArtifactStore().List("")
+	if list == nil {
+		return []protocol.ArtifactMeta{}
+	}
+	return list
+}
+
+// broadcastArtifacts 异步向全部订阅端广播最新的全量 Artifact 列表。
+func (e *Engine) broadcastArtifacts() {
+	e.doSync(func() {
+		e.broadcastLocked(protocol.EventArtifacts, protocol.ArtifactsEventData{
+			Artifacts: e.listArtifactsSnapshot(),
+		})
+	})
 }
 
 func (e *Engine) broadcastLocked(eventName string, data any) {

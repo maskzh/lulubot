@@ -387,6 +387,7 @@ type EngineSnapshot struct {
 	BotUsages                  map[string]BotUsage               `json:"botUsages"`
 	HomeDirectory              string                            `json:"homeDirectory"`
 	SpeechRecognitionAvailable bool                              `json:"speechRecognitionAvailable"`
+	Artifacts                  []ArtifactMeta                    `json:"artifacts"`
 }
 
 // MarshalJSON 保证快照中所有非可选集合编码为 [] 或 {}，永不输出 null。
@@ -454,6 +455,9 @@ func (s EngineSnapshot) MarshalJSON() ([]byte, error) {
 	if a.BotUsages == nil {
 		a.BotUsages = map[string]BotUsage{}
 	}
+	if a.Artifacts == nil {
+		a.Artifacts = []ArtifactMeta{}
+	}
 	return json.Marshal(a)
 }
 
@@ -514,6 +518,9 @@ func (s *EngineSnapshot) UnmarshalJSON(data []byte) error {
 	}
 	if a.BotUsages == nil {
 		a.BotUsages = map[string]BotUsage{}
+	}
+	if a.Artifacts == nil {
+		a.Artifacts = []ArtifactMeta{}
 	}
 	*s = EngineSnapshot(a)
 	return nil

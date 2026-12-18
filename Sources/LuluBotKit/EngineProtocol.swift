@@ -167,6 +167,8 @@ public enum EngineRequest: Sendable {
     case updateClientPresence(platform: String, isActive: Bool, focusedConversationId: String?)
     /// 发送一条 Bark 测试推送（url / encryptionKey 为 nil 时分别回退已保存配置）
     case testBarkPush(url: String? = nil, encryptionKey: String? = nil)
+    /// 删除指定网页作品（Artifact）
+    case deleteArtifact(id: String)
 }
 
 /// lulubot-server 对请求的应答

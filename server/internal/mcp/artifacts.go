@@ -20,7 +20,7 @@ const (
 	ArtifactURLScheme = "artifact"
 )
 
-func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, baseURL string) []Tool {
+func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, baseURL string, onChanged func()) []Tool {
 	formatURLs := func(id string, version *int) (canonical string, httpURL string) {
 		canonical = ArtifactURLScheme + "://" + id
 		httpPath := protocol.ArtifactHTTPPrefix + id + "/"
@@ -115,6 +115,9 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 				})
 				if err != nil {
 					return "", err
+				}
+				if onChanged != nil {
+					onChanged()
 				}
 
 				canonical, httpURL := formatURLs(meta.ID, nil)
@@ -255,6 +258,9 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 				}
 				if err := artStore.Delete(id); err != nil {
 					return "", err
+				}
+				if onChanged != nil {
+					onChanged()
 				}
 				return fmt.Sprintf("已删除 Artifact：%s", id), nil
 			},

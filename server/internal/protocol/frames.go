@@ -711,6 +711,20 @@ type SpeechRecognitionAvailableEventData struct {
 	SpeechRecognitionAvailable bool `json:"speechRecognitionAvailable"`
 }
 
+// ArtifactsEventData artifacts 事件载荷。
+type ArtifactsEventData struct {
+	Artifacts []ArtifactMeta `json:"artifacts"`
+}
+
+// MarshalJSON 保证 artifacts 编码为 []。
+func (d ArtifactsEventData) MarshalJSON() ([]byte, error) {
+	if d.Artifacts == nil {
+		d.Artifacts = []ArtifactMeta{}
+	}
+	type alias ArtifactsEventData
+	return json.Marshal(alias(d))
+}
+
 // BotModelsEventData botModels 事件载荷。
 type BotModelsEventData struct {
 	BotModels map[string]string `json:"botModels"`
@@ -784,7 +798,8 @@ func IsKnownEventName(name string) bool {
 		EventBotStatuses, EventSessionTitles, EventBotActivities, EventSubagents,
 		EventScheduleSessionStatuses, EventIMStatuses, EventServerSettings, EventSharedSkills,
 		EventReadCursors, EventRexInstalled, EventSpeechRecognitionAvailable, EventBotModels,
-		EventAgentModels, EventBotUsages, EventNotify, EventClearNotifications, EventToast:
+		EventAgentModels, EventBotUsages, EventNotify, EventClearNotifications, EventToast,
+		EventArtifacts:
 		return true
 	default:
 		return false

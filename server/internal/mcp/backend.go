@@ -189,9 +189,10 @@ type ToolboxConfig struct {
 	SessionKey      string
 	Agents          []AgentOption
 	Backend         Backend
-	Artifacts       *store.ArtifactStore
-	ArtifactBaseURL string
-	Memory          MemoryBackend
+	Artifacts          *store.ArtifactStore
+	ArtifactBaseURL    string
+	OnArtifactsChanged func()
+	Memory             MemoryBackend
 }
 
 // AllOptionalToolGroups 返回全部允许在 Bot 级别开关的可选工具组（按展示顺序）。

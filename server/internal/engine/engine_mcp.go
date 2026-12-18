@@ -89,9 +89,10 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, sessionKey string) *mcp
 		SessionKey:      sessionKey,
 		Agents:          agentOpts,
 		Backend:         &engineMCPBackend{eng: e},
-		Artifacts:       e.store.ArtifactStore(),
-		ArtifactBaseURL: e.currentArtifactBaseURL(),
-		Memory:          memBackend,
+		Artifacts:          e.store.ArtifactStore(),
+		ArtifactBaseURL:    e.currentArtifactBaseURL(),
+		OnArtifactsChanged: func() { e.broadcastArtifacts() },
+		Memory:             memBackend,
 	})
 }
 
