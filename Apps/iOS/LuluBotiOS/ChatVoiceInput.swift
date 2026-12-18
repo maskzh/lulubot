@@ -221,10 +221,6 @@ struct ChatVoiceHoldOverlayView: View {
                             ))
                             : AnyShapeStyle(Color(white: 0.20).opacity(0.92))
                     )
-                    .overlay(
-                        VoiceHoldBottomArcTopEdge(curveRise: Self.bottomArcCurveRise)
-                            .stroke(Color.white.opacity(isSend ? 0.85 : 0.22), lineWidth: 1)
-                    )
                     .shadow(color: Color.black.opacity(isSend ? 0.25 : 0.18), radius: 16, y: -4)
 
                 Image(systemName: "waveform")
@@ -322,17 +318,3 @@ private struct VoiceHoldBottomArc: Shape {
     }
 }
 
-/// 底部大弧形顶边高光线
-private struct VoiceHoldBottomArcTopEdge: Shape {
-    let curveRise: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: curveRise))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: curveRise),
-            control: CGPoint(x: rect.midX, y: -curveRise)
-        )
-        return path
-    }
-}
