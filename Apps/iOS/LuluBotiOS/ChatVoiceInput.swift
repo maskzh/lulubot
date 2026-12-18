@@ -222,17 +222,17 @@ struct ChatVoiceHoldOverlayView: View {
                     .fill(
                         isSend
                             ? AnyShapeStyle(LinearGradient(
-                                colors: [Color.white.opacity(0.92), Color.white.opacity(0.80)],
+                                colors: [Color.white.opacity(0.94), Color.white.opacity(0.84)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ))
-                            : AnyShapeStyle(Color.white.opacity(0.14))
+                            : AnyShapeStyle(Color(white: 0.18).opacity(0.78))
                     )
                     .overlay(
                         VoiceHoldBottomArcTopEdge(curveRise: Self.bottomArcCurveRise)
-                            .stroke(Color.white.opacity(isSend ? 0.75 : 0.16), lineWidth: 1)
+                            .stroke(Color.white.opacity(isSend ? 0.8 : 0.22), lineWidth: 1)
                     )
-                    .shadow(color: Color.black.opacity(isSend ? 0.25 : 0.1), radius: 16, y: -4)
+                    .shadow(color: Color.black.opacity(isSend ? 0.25 : 0.18), radius: 16, y: -4)
 
                 Image(systemName: "waveform")
                     .font(.title2.weight(.semibold))
@@ -294,16 +294,23 @@ private struct HoldActionCircle<Content: View>: View {
                 .fixedSize()
 
             ZStack {
-                Circle()
-                    .fill(isActive ? activeFill : Color.white.opacity(0.16))
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white.opacity(isActive ? 0 : 0.18), lineWidth: 0.75)
-                    )
-                    .shadow(color: isActive ? activeShadow : .clear, radius: 16, y: 4)
+                if isActive {
+                    Circle()
+                        .fill(activeFill)
+                        .shadow(color: activeShadow, radius: 16, y: 4)
+                } else {
+                    Circle()
+                        .fill(Color(white: 0.18).opacity(0.82))
+                        .glassEffect(.regular.tint(Color(white: 0.2).opacity(0.65)), in: .circle)
+                        .overlay(
+                            Circle()
+                                .stroke(Color.white.opacity(0.24), lineWidth: 0.75)
+                        )
+                        .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
+                }
 
                 content()
-                    .foregroundStyle(isActive ? activeForeground : Color.white.opacity(0.85))
+                    .foregroundStyle(isActive ? activeForeground : Color.white.opacity(0.92))
             }
             .frame(width: size, height: size)
             .rotationEffect(.degrees(tiltDegrees))
