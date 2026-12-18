@@ -122,15 +122,18 @@ struct ServerManagementSection: View {
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(spacing: DS.Spacing.sm) {
                     TextField("", text: Binding(
-                        get: { currentProfile(profile.id)?.displayName ?? "" },
+                        get: { currentProfile(profile.id)?.displayName ?? state.serverTitle(for: profile.id) },
                         set: { name in
                             guard var updated = currentProfile(profile.id) else { return }
-                            updated.displayName = name
+                            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let fallback = ServerIdentifier.displayName(for: updated.address)
+                            updated.displayName = (trimmed.isEmpty || trimmed == fallback) ? nil : trimmed
                             state.updateRemoteServer(updated)
                         }
-                    ), prompt: Text(state.serverTitle(for: profile.id)))
+                    ), prompt: Text(ServerIdentifier.displayName(for: profile.address)))
                     .labelsHidden()
                     .textFieldStyle(.plain)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .accessibilityLabel(L("名称", "Name"))
                     Spacer(minLength: DS.Spacing.xs)
@@ -145,11 +148,16 @@ struct ServerManagementSection: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: DS.Spacing.xs)
-                    Button(L("移除", "Remove"), role: .destructive) {
+                    Button {
                         state.removeRemoteServer(serverId: profile.id)
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .font(.caption)
+                    .help(L("断开", "Disconnect"))
+                    .accessibilityLabel(L("断开", "Disconnect"))
                 }
             }
         }
