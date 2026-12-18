@@ -311,7 +311,7 @@ struct ChatTopBarPane: View {
                 switch target {
                 case .bot(let bot):
                     if let connection, let mirror {
-                        let showServer = state.isMultiServer
+                        let showServer = state.isMultiServer && connection.id != ServerIdentifier.local
                         BotSessionHeader(
                             bot: bot,
                             status: mirror.status(of: bot),
