@@ -35,6 +35,7 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
 
     @ObservationIgnored private let clientKind: ClientKind
     @ObservationIgnored private let cache: SnapshotCache?
+    @ObservationIgnored private let draftStore: DraftStore?
     @ObservationIgnored private let chatFontSize: ChatFontSize
     @ObservationIgnored private let showsReplyActions: Bool
     @ObservationIgnored private let serverURL: URL?
@@ -42,12 +43,14 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
     public init(
         clientKind: ClientKind = .app,
         cache: SnapshotCache? = nil,
+        draftStore: DraftStore? = nil,
         chatFontSize: ChatFontSize = .medium,
         showsReplyActions: Bool = true,
         serverURL: URL? = nil
     ) {
         self.clientKind = clientKind
         self.cache = cache
+        self.draftStore = draftStore
         self.chatFontSize = chatFontSize
         self.showsReplyActions = showsReplyActions
         self.serverURL = serverURL
@@ -194,6 +197,7 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
             endpoint: endpoint,
             clientKind: clientKind,
             cache: cache,
+            draftStore: draftStore,
             chatFontSize: chatFontSize,
             showsReplyActions: showsReplyActions,
             serverURL: serverURL,

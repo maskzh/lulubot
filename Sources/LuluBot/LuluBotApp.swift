@@ -302,6 +302,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        for connection in appState.pool.connections {
+            connection.session.drafts.flushPersistence()
+        }
         hotKeyManager.unregister()
         menuBarHelperProcess?.terminate()
         menuBarHelperProcess = nil

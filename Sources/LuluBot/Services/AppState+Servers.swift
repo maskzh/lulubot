@@ -205,6 +205,7 @@ extension AppState {
         let activeIds = Set(pool.connections.map(\.id))
         for removed in previousConnections where !activeIds.contains(removed.id) {
             SnapshotCache.standard.remove(for: removed.endpoint)
+            DraftStore.standard.remove(for: removed.endpoint)
             RemoteFiles.clearCache(for: removed.endpoint)
         }
         for connection in pool.connections {

@@ -53,6 +53,7 @@ public final class ServerConnection<Models: ServerConversationModels> {
         endpoint: EngineEndpoint,
         clientKind: ClientKind = .app,
         cache: SnapshotCache? = nil,
+        draftStore: DraftStore? = nil,
         chatFontSize: ChatFontSize = .medium,
         showsReplyActions: Bool = true,
         serverURL: URL? = nil,
@@ -73,7 +74,7 @@ public final class ServerConnection<Models: ServerConversationModels> {
 
         let client = EngineClient(endpoint: endpoint, serverURL: serverURL, kind: clientKind)
         let remoteFiles = RemoteFiles()
-        let session = EngineSession(client: client, cache: cache, remoteFiles: remoteFiles)
+        let session = EngineSession(client: client, cache: cache, draftStore: draftStore, remoteFiles: remoteFiles)
         let models = Models(mirror: session.mirror, remoteFiles: remoteFiles, chatFontSize: chatFontSize, showsReplyActions: showsReplyActions)
         self.session = session
         self.conversationModels = models

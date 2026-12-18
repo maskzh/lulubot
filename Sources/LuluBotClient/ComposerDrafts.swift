@@ -28,7 +28,17 @@ public struct ComposerDraft: Equatable, Sendable {
 public final class ComposerDrafts {
     public private(set) var drafts: [String: ComposerDraft] = [:]
     public private(set) var attachmentsByID: [String: MessageAttachments] = [:]
-    public init() {}
+    /// 打字期间草稿防抖落盘的延迟时间，避免逐键写盘同时保证极短时间内落盘
+    private static let saveDebounceInterval: Duration = .milliseconds(300)
+    @ObservationIgnored private let store: DraftStore?
+    @ObservationIgnored private let endpoint: EngineEndpoint?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+
+    public init(store: DraftStore? = nil, endpoint: EngineEndpoint? = nil) {
+        self.store = store
+        self.endpoint = endpoint
+        restorePersistedDrafts()
+    }
 
     public func draft(for id: String) -> ComposerDraft {
         drafts[id] ?? ComposerDraft(botKey: id)
@@ -49,12 +59,14 @@ public final class ComposerDrafts {
         change(&current)
         if bumpRevision { current.revision += 1 }
         drafts[id] = current
+        schedulePersistence()
     }
 
     public func updateAttachments(for id: String, _ change: (inout MessageAttachments) -> Void) {
         var env = attachments(for: id)
         change(&env)
         attachmentsByID[id] = env
+        schedulePersistence()
     }
 
     public func setPlainText(_ text: String, for id: String) {
@@ -179,17 +191,88 @@ public final class ComposerDrafts {
     public func clear(for id: String, revision: Int) {
         drafts[id] = ComposerDraft(botKey: id, segments: [], revision: revision + 1)
         attachmentsByID[id] = MessageAttachments()
+        flushPersistence()
     }
 
     /// 恢复发送失败前的草稿与上下文
     public func restore(_ draft: ComposerDraft, attachments: MessageAttachments, for id: String) {
         mutate(id) { $0.segments = draft.segments }
         attachmentsByID[id] = attachments
+        schedulePersistence()
     }
 
     private func pruneUnusedAttachments(keeping activeKeys: Set<String>, for id: String) {
         guard var env = attachmentsByID[id], !env.isEmpty, env.prune(keeping: activeKeys) else { return }
         attachmentsByID[id] = env
+        schedulePersistence()
+    }
+
+    /// 立即将所有非空草稿同步落盘（发送清空、App 切后台或退出前调用）
+    public func flushPersistence() {
+        saveTask?.cancel()
+        saveTask = nil
+        guard let store, let endpoint else { return }
+        let ids = Set(drafts.keys).union(attachmentsByID.keys)
+        var entries: [String: DraftStore.Entry] = [:]
+        for id in ids {
+            let entry = DraftStore.Entry(
+                segments: drafts[id]?.segments ?? [],
+                attachments: attachmentsByID[id] ?? MessageAttachments()
+            )
+            if !entry.isEmpty {
+                entries[id] = entry
+            }
+        }
+        store.save(entries, for: endpoint)
+    }
+
+    private func schedulePersistence() {
+        guard store != nil, endpoint != nil else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.saveDebounceInterval)
+            guard !Task.isCancelled else { return }
+            self?.flushPersistence()
+        }
+    }
+
+    private func restorePersistedDrafts() {
+        guard let store, let endpoint else { return }
+        let loaded = store.load(for: endpoint)
+        guard !loaded.isEmpty else { return }
+        var needsResave = false
+        for (id, entry) in loaded {
+            let sanitized = Self.sanitizeRestoredEntry(entry)
+            if sanitized != entry { needsResave = true }
+            guard !sanitized.isEmpty else { continue }
+            drafts[id] = ComposerDraft(botKey: id, segments: sanitized.segments, revision: 1)
+            if !sanitized.attachments.isEmpty {
+                attachmentsByID[id] = sanitized.attachments
+            }
+        }
+        if needsResave { flushPersistence() }
+    }
+
+    /// 重启或覆盖重装后清理本地临时文件已失效的附件及其胶囊，保留文本、引用与有效标签
+    private static func sanitizeRestoredEntry(_ entry: DraftStore.Entry) -> DraftStore.Entry {
+        var attachments = entry.attachments
+        if let path = attachments.screenshotPath, !FileManager.default.fileExists(atPath: path) {
+            attachments.clearScreenshot()
+        }
+        attachments.items.removeAll { item in
+            item.kind != .url && !FileManager.default.fileExists(atPath: item.pathOrURL)
+        }
+        var validKeys: Set<String> = []
+        if let selected = attachments.selectedText, !selected.isEmpty { validKeys.insert("selection") }
+        if attachments.screenshotPath != nil { validKeys.insert("screenshot") }
+        for item in attachments.items { validKeys.insert(item.id) }
+        for quote in attachments.quotedMessages { validKeys.insert(quote.id) }
+
+        let segments = coalesced(entry.segments.filter { segment in
+            guard case .token(let token) = segment, let key = token.attachmentKey else { return true }
+            return validKeys.contains(key)
+        })
+        return DraftStore.Entry(segments: segments, attachments: attachments)
     }
 
     /// 汇总内联能力/技能/Bot 标签（以及手打的纯文本 @ 引用），在给 Agent 的提示前加结构化能力前缀

@@ -305,3 +305,60 @@ struct DictationDraftTests {
         #expect(drafts.draft(for: "b").segments == [.text("deploy now")])
     }
 }
+
+@MainActor
+@Suite("输入框草稿本地持久化")
+struct DraftPersistenceTests {
+    private func makeTempStore() -> (DraftStore, URL) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lulubot-draft-tests-\(UUID().uuidString)", isDirectory: true)
+        return (DraftStore(directory: dir), dir)
+    }
+
+    @Test("每个 Bot 草稿独立保存，重启后恢复，发送清空后从磁盘移除")
+    func persistPerBotAndClear() {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let endpoint = EngineEndpoint.unix(path: "/tmp/lulubot-test.sock")
+
+        let first = ComposerDrafts(store: store, endpoint: endpoint)
+        first.setPlainText("帮我查一下今天的日程", for: "bot-a")
+        first.setPlainText("周报草稿", for: "bot-b")
+        first.quoteMessage(taskId: "t1", text: "上一条回复", for: "bot-b")
+        first.flushPersistence()
+
+        // 模拟 App 重启或覆盖重装后的新实例
+        let restarted = ComposerDrafts(store: store, endpoint: endpoint)
+        #expect(restarted.draft(for: "bot-a").segments == [.text("帮我查一下今天的日程")])
+        #expect(restarted.draft(for: "bot-a").revision == 1)
+        #expect(restarted.draft(for: "bot-b").segments.plainText.contains("周报草稿"))
+        #expect(restarted.attachments(for: "bot-b").quotedMessages.count == 1)
+        #expect(restarted.draft(for: "bot-c").segments.isEmpty)
+
+        // 清空 bot-a 应立即同步到磁盘，重启后不再出现
+        restarted.clear(for: "bot-a", revision: restarted.draft(for: "bot-a").revision)
+        let afterClear = ComposerDrafts(store: store, endpoint: endpoint)
+        #expect(afterClear.draft(for: "bot-a").segments.isEmpty)
+        #expect(afterClear.draft(for: "bot-b").segments.plainText.contains("周报草稿"))
+    }
+
+    @Test("恢复时自动剔除已失效的本地文件附件及其胶囊，保留文本与链接附件")
+    func sanitizeMissingLocalAttachmentsOnRestore() {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let endpoint = EngineEndpoint.unix(path: "/tmp/lulubot-test-sanitize.sock")
+
+        let first = ComposerDrafts(store: store, endpoint: endpoint)
+        first.setPlainText("看下这个", for: "bot-a")
+        first.addAttachment(AttachmentItem(kind: .file, displayName: "gone.txt", pathOrURL: "/tmp/definitely-missing-\(UUID().uuidString).txt"), for: "bot-a")
+        first.addAttachment(AttachmentItem(kind: .url, displayName: "官网", pathOrURL: "https://example.com"), for: "bot-a")
+        first.flushPersistence()
+
+        let restarted = ComposerDrafts(store: store, endpoint: endpoint)
+        #expect(restarted.attachments(for: "bot-a").items.count == 1)
+        #expect(restarted.attachments(for: "bot-a").items.first?.kind == .url)
+        #expect(restarted.draft(for: "bot-a").segments.inlineTokens.count == 1)
+        #expect(restarted.draft(for: "bot-a").segments.inlineTokens.first?.kind == .url)
+        #expect(restarted.draft(for: "bot-a").segments.plainText.contains("看下这个"))
+    }
+}

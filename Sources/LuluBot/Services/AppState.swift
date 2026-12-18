@@ -311,6 +311,7 @@ final class AppState {
         let createdPool = ServerConnectionPool<ConversationModels>(
             clientKind: .app,
             cache: .standard,
+            draftStore: .standard,
             chatFontSize: prefs.chatFontSize,
             showsReplyActions: true,
             serverURL: EngineProtocol.bundledServerURL()

@@ -95,6 +95,7 @@ final class MobileState {
         pool = ServerConnectionPool<ConversationModels>(
             clientKind: .mobile,
             cache: .standard,
+            draftStore: .standard,
             chatFontSize: ChatFontSize.mobile,
             showsReplyActions: false
         )
@@ -199,6 +200,7 @@ final class MobileState {
         pool.sync(addresses: nextProfiles.map(\.address))
         for connection in removedConnections {
             SnapshotCache.standard.remove(for: connection.endpoint)
+            DraftStore.standard.remove(for: connection.endpoint)
             RemoteFiles.clearCache(for: connection.endpoint)
         }
         let activeIds = Set(connections.map(\.id))

@@ -9,7 +9,7 @@ import Observation
 public final class EngineSession {
     public let mirror = EngineMirror()
     /// 各会话的输入草稿（换 server 时保留）
-    public let drafts = ComposerDrafts()
+    public let drafts: ComposerDrafts
     /// 本连接专属的远程文件下载与缓存管理器（每连接独立隔离，不跨服共享）
     public let remoteFiles: RemoteFiles
     @ObservationIgnored public private(set) var client: EngineClient
@@ -63,10 +63,16 @@ public final class EngineSession {
         (!isRemote || remoteConnected == true) && client.isReady
     }
 
-    public init(client: EngineClient, cache: SnapshotCache? = nil, remoteFiles: RemoteFiles = RemoteFiles()) {
+    public init(
+        client: EngineClient,
+        cache: SnapshotCache? = nil,
+        draftStore: DraftStore? = nil,
+        remoteFiles: RemoteFiles = RemoteFiles()
+    ) {
         self.client = client
         self.cache = cache
         self.remoteFiles = remoteFiles
+        self.drafts = ComposerDrafts(store: draftStore, endpoint: client.endpoint)
         mentionCatalog = { [unowned mirror] in mirror.mentionCatalog(for: $0) }
     }
 
@@ -232,6 +238,7 @@ public final class EngineSession {
 
     /// 立即写本地缓存（App 进入后台时调用）
     public func saveCache() {
+        drafts.flushPersistence()
         cacheSaveTask?.cancel()
         cacheSaveTask = nil
         guard let cache, mirror.hasLoadedSnapshot, let cursor = client.eventCursor else { return }
