@@ -87,6 +87,7 @@ final class ConversationStackContainerController: UIViewController {
         view.addSubview(stagingView)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
+        rootHostingController.title = L("Bots", "Bots")
         rootHostingController.navigationItem.largeTitleDisplayMode = .never
         navController.view.backgroundColor = .systemBackground
         navController.navigationBar.prefersLargeTitles = false
