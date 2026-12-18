@@ -567,12 +567,13 @@ final class ChatTranscriptCollectionController: UIViewController {
     private func cellMenuConfiguration(
         in _: UICollectionView,
         indexPaths: [IndexPath],
-        point _: CGPoint
+        point: CGPoint
     ) -> UIContextMenuConfiguration? {
         guard let indexPath = indexPaths.first,
               let source = replyMenuSource(at: indexPath) else { return nil }
+        let tappedItem = dataSource.itemIdentifier(for: indexPath)
         return UIContextMenuConfiguration(identifier: source.replyId as NSString, previewProvider: nil) { [weak self] _ in
-            self?.replyMenu(for: source)
+            self?.replyMenu(for: source, preferredItem: tappedItem, locationInCollectionView: point)
         }
     }
 
@@ -584,7 +585,11 @@ final class ChatTranscriptCollectionController: UIViewController {
     }
 
     /// 菜单项顺序固定：拷贝 / 引用 / 选择文本 / 查看过程（无过程或无引用时不显示对应项）
-    private func replyMenu(for source: ReplyMenuSource) -> UIMenu {
+    private func replyMenu(
+        for source: ReplyMenuSource,
+        preferredItem: ListItem?,
+        locationInCollectionView: CGPoint
+    ) -> UIMenu {
         var elements: [MenuElement] = []
         if source.showsCopy {
             elements.append(.action(title: L("拷贝", "Copy"), icon: .systemImage("doc.on.doc")) {
@@ -598,7 +603,13 @@ final class ChatTranscriptCollectionController: UIViewController {
         }
         if source.showsSelectText {
             elements.append(.action(title: L("选择文本", "Select Text"), icon: .systemImage("text.cursor")) { [weak self] in
-                Task { @MainActor [weak self] in self?.beginTextSelection(replyId: source.replyId) }
+                Task { @MainActor [weak self] in
+                    self?.beginTextSelection(
+                        replyId: source.replyId,
+                        preferredItem: preferredItem,
+                        locationInCollectionView: locationInCollectionView
+                    )
+                }
             })
         }
         if let process = source.process {
@@ -636,11 +647,22 @@ final class ChatTranscriptCollectionController: UIViewController {
         return UITargetedPreview(view: container, parameters: parameters, target: target)
     }
 
-    /// 菜单「选择文本」：定位到该回复的正文行，程序化全选并让系统选择菜单接管
-    private func beginTextSelection(replyId: String) {
-        guard let row = model.displayRows.first(where: { row in
+    /// 菜单「选择文本」：优先定位到长按所在正文行，仅选中手指附近的单个词并交由系统拖动手柄接管（不自动全选）
+    private func beginTextSelection(
+        replyId: String,
+        preferredItem: ListItem?,
+        locationInCollectionView: CGPoint
+    ) {
+        let tappedMarkdownRow: TranscriptDisplayRow? = {
+            guard case .row(let rowId) = preferredItem else { return nil }
+            return model.displayRows.first {
+                $0.id == rowId && $0.kind.replyId == replyId && isReplyMarkdown($0.kind)
+            }
+        }()
+        guard let row = tappedMarkdownRow ?? model.displayRows.first(where: { row in
             row.kind.replyId == replyId && isReplyMarkdown(row.kind)
         }) else { return }
+        let matchedTappedRow = tappedMarkdownRow != nil
         let item = ListItem.row(row.id)
         // 等上下文菜单收起后再进入划词，避免两套系统菜单互相打断
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
@@ -651,7 +673,10 @@ final class ChatTranscriptCollectionController: UIViewController {
             }
             guard let cell = self.collectionView.cellForItem(at: indexPath),
                   let markdownView = Self.firstTranscriptMarkdownView(in: cell) else { return }
-            markdownView.beginTextSelection()
+            let pointInMarkdown = matchedTappedRow
+                ? self.collectionView.convert(locationInCollectionView, to: markdownView)
+                : nil
+            markdownView.beginTextSelection(at: pointInMarkdown)
         }
     }
 

@@ -51,9 +51,63 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         }
     }
 
-    /// 从菜单进入正文划词：全选正文并显示系统选择菜单（长按手势已关闭，不会与上下文菜单冲突）
-    public func beginTextSelection() {
-        textView.textLabelView.selectAll()
+    /// 长按点落在标点或空白处时，向两侧就近寻找可选词的最大字符偏移
+    private static let nearbyWordSearchRadius = 64
+
+    /// 从菜单进入正文划词：只选中长按位置附近的单个词（不自动全选），由用户拖动手柄调整范围
+    public func beginTextSelection(at pointInView: CGPoint? = nil) {
+        let targetLabel = pointInView.flatMap { selectableLabel(at: $0, in: self) } ?? textView.textLabelView
+        guard targetLabel.isSelectable else { return }
+        let length = targetLabel.attributedText.length
+        guard length > 0 else { return }
+
+        let anchorIndex: Int
+        if let pointInView {
+            let localPoint = convert(pointInView, to: targetLabel)
+            anchorIndex = min(max(targetLabel.characterIndex(at: localPoint) ?? 0, 0), length - 1)
+        } else {
+            anchorIndex = 0
+        }
+
+        targetLabel.clearSelection()
+        if trySelectWord(near: anchorIndex, in: targetLabel, length: length) {
+            return
+        }
+        // 整段无常规词（如纯符号/Emoji）时仅选锚点单字符，绝不全选
+        let nsText = targetLabel.attributedText.string as NSString
+        targetLabel.selectionRange = nsText.rangeOfComposedCharacterSequence(at: anchorIndex)
+    }
+
+    /// 查找命中点下最深层的可选文本视图（支持代码块、表格内嵌文本）
+    private func selectableLabel(at pointInSelf: CGPoint, in view: UIView) -> TextLabelView? {
+        for subview in view.subviews.reversed() where !subview.isHidden && subview.alpha > 0 {
+            let localPoint = convert(pointInSelf, to: subview)
+            guard subview.bounds.contains(localPoint) else { continue }
+            if let found = selectableLabel(at: pointInSelf, in: subview) {
+                return found
+            }
+            if let label = subview as? TextLabelView, label.isSelectable, label.attributedText.length > 0 {
+                return label
+            }
+        }
+        return nil
+    }
+
+    /// 优先选中锚点处词语；若落在空白/标点上，则向两侧就近扩散寻找可分词位置
+    private func trySelectWord(near anchor: Int, in label: TextLabelView, length: Int) -> Bool {
+        func tryIndex(_ index: Int) -> Bool {
+            label.selectWord(at: index)
+            return (label.selectionRange?.length ?? 0) > 0
+        }
+        if tryIndex(anchor) { return true }
+        for offset in 1...Self.nearbyWordSearchRadius {
+            let left = anchor - offset
+            let right = anchor + offset
+            if left >= 0, tryIndex(left) { return true }
+            if right < length, tryIndex(right) { return true }
+            if left < 0 && right >= length { break }
+        }
+        return false
     }
 
     /// 正文与代码块 / 表格等内嵌文本视图都关掉长按划词，避免抢走列表的上下文菜单手势
