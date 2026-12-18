@@ -99,7 +99,7 @@ final class ConversationStackContainerController: UITabBarController {
         navController.tabBarItem = UITabBarItem(
             title: L("Bots", "Bots"),
             image: UIImage(systemName: "bubble.left.and.bubble.right"),
-            tag: 0
+            selectedImage: UIImage(systemName: "bubble.left.and.bubble.right.fill")
         )
 
         artifactsHostingController = UIHostingController(rootView: makeArtifactsRootView())
@@ -112,7 +112,7 @@ final class ConversationStackContainerController: UITabBarController {
         artifactsNavController.tabBarItem = UITabBarItem(
             title: L("Artifacts", "Artifacts"),
             image: UIImage(systemName: "square.grid.2x2"),
-            tag: 1
+            selectedImage: UIImage(systemName: "square.grid.2x2.fill")
         )
 
         viewControllers = [navController, artifactsNavController]
