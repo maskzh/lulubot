@@ -10,6 +10,8 @@ struct ArtifactsListView: View {
     private static let iconBadgeSize: CGFloat = 40
     /// 图标徽章圆角
     private static let iconBadgeRadius: CGFloat = 10
+    /// 列表行内边距（与首页列表对齐）
+    private static let rowInsets = EdgeInsets(top: DS.Spacing.lg, leading: DS.Spacing.xxl, bottom: DS.Spacing.lg, trailing: DS.Spacing.xxl)
 
     @Bindable var state: MobileState
     let onOpenSettings: () -> Void
@@ -71,7 +73,7 @@ struct ArtifactsListView: View {
         let entries = filteredEntries
         List {
             ForEach(entries) { entry in
-                rowButton(entry)
+                rowButton(entry, isFirst: entry.id == entries.first?.id)
             }
         }
         .listStyle(.plain)
@@ -80,15 +82,6 @@ struct ArtifactsListView: View {
         }
         .navigationTitle(L("Artifacts", "Artifacts"))
         .toolbarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(action: onOpenSettings) {
-                    Label(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName)
-                        .symbolRenderingMode(.monochrome)
-                }
-                .tint(.primary)
-            }
-        }
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .automatic),
@@ -123,12 +116,16 @@ struct ArtifactsListView: View {
         }
     }
 
-    private func rowButton(_ entry: ArtifactEntry) -> some View {
+    private func rowButton(_ entry: ArtifactEntry, isFirst: Bool) -> some View {
         let meta = entry.meta
+        let subtitleParts: [String] = [
+            meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines),
+            isMultiServer ? entry.serverName : nil,
+        ].compactMap { $0 }.filter { !$0.isEmpty }
         return Button {
             openPreview(entry, version: nil)
         } label: {
-            HStack(alignment: .top, spacing: DS.Spacing.lg) {
+            HStack(alignment: .center, spacing: DS.Spacing.lg) {
                 RoundedRectangle(cornerRadius: Self.iconBadgeRadius, style: .continuous)
                     .fill(BrandTheme.accent.opacity(0.14))
                     .frame(width: Self.iconBadgeSize, height: Self.iconBadgeSize)
@@ -166,24 +163,18 @@ struct ArtifactsListView: View {
                             .lineLimit(2)
                     }
 
-                    HStack(spacing: DS.Spacing.sm) {
-                        if let botName = meta.botName, !botName.isEmpty {
-                            Label(botName, systemImage: "bubble.left")
-                                .lineLimit(1)
-                        }
-                        if isMultiServer {
-                            Text("·")
-                            Text(entry.serverName)
-                                .lineLimit(1)
-                        }
+                    if !subtitleParts.isEmpty {
+                        Text(subtitleParts.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
             }
-            .padding(.vertical, DS.Spacing.xs)
         }
         .tint(.primary)
+        .listRowInsets(Self.rowInsets)
+        .listRowSeparator(.hidden, edges: isFirst ? .top : [])
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
                 pendingDelete = entry
