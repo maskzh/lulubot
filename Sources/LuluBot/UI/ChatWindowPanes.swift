@@ -306,9 +306,6 @@ struct ChatTopBarPane: View {
     private func sessionCapsule(_ target: ChatTarget) -> some View {
         let connection = context.connection
         let mirror = connection?.session.mirror
-        let showServer = state.isMultiServer && connection?.id != ServerIdentifier.local && connection != nil
-        let serverTitle: String? = showServer && connection != nil ? state.serverTitle(for: connection!.id) : nil
-        let serverIcon: ServerIcon? = showServer && connection != nil ? state.serverIcon(for: connection!.id) : nil
         return Button { isBotInfoPresented.toggle() } label: {
             Group {
                 switch target {
@@ -320,9 +317,7 @@ struct ChatTopBarPane: View {
                             agent: mirror.agent(for: bot),
                             enabledScheduleCount: state.enabledScheduleCount(for: bot, on: connection),
                             scheduleAlertLevel: state.scheduleAlertLevel(for: bot, on: connection),
-                            scheduleAlertSummary: state.scheduleAlertSummary(for: bot, on: connection),
-                            serverTitle: serverTitle,
-                            serverIcon: serverIcon
+                            scheduleAlertSummary: state.scheduleAlertSummary(for: bot, on: connection)
                         )
                     }
                 case .group(let group):

@@ -83,7 +83,6 @@ struct BotRail: View {
         let connection = item.connection
         let mirror = connection.session.mirror
         let isSelected = item.ref == state.selectedConversationRef
-        let showServerBadge = state.isMultiServer && connection.id != ServerIdentifier.local
         return Button {
             if NSApp.currentEvent?.clickCount == 2 {
                 onOpenWindow(item.ref)
@@ -97,18 +96,14 @@ struct BotRail: View {
                     bot: bot,
                     state: mirror.status(of: bot).state,
                     unreadCount: mirror.unreadCount(for: bot.id),
-                    isSelected: isSelected,
-                    serverIcon: showServerBadge ? state.serverIcon(for: connection.id) : nil,
-                    serverTitle: showServerBadge ? state.serverTitle(for: connection.id) : nil
+                    isSelected: isSelected
                 )
             case .group(let group):
                 SidebarGroupItem(
                     members: mirror.members(of: group),
                     isBusy: !mirror.busyMembers(of: group).isEmpty,
                     unreadCount: mirror.unreadCount(for: group.id),
-                    isSelected: isSelected,
-                    serverIcon: showServerBadge ? state.serverIcon(for: connection.id) : nil,
-                    serverTitle: showServerBadge ? state.serverTitle(for: connection.id) : nil
+                    isSelected: isSelected
                 )
             }
         }
@@ -181,14 +176,12 @@ private struct RailUtilityButton: View {
     }
 }
 
-/// 头像栏中的一项：头像 + 状态圆点/未读数字（层级高于选中描边），选中时外圈强调色描边，多服时左下角标所属服务器图标
+/// 头像栏中的一项：头像 + 状态圆点/未读数字（层级高于选中描边），选中时外圈强调色描边
 struct SidebarBotItem: View {
     let bot: Bot
     let state: BotRuntimeState
     let unreadCount: Int
     let isSelected: Bool
-    var serverIcon: ServerIcon? = nil
-    var serverTitle: String? = nil
 
     private static let ringWidth: CGFloat = DS.Stroke.selectionRing
     private static let ringGap: CGFloat = DS.Spacing.xxs
@@ -212,34 +205,8 @@ struct SidebarBotItem: View {
                 unreadCount: unreadCount,
                 inset: Self.ringInset
             )
-            .overlay(alignment: .bottomLeading) {
-                if let serverIcon {
-                    ServerCornerBadge(icon: serverIcon, title: serverTitle, inset: Self.ringInset)
-                }
-            }
             .contentShape(Circle())
             // 悬停时选中圈位置露出一圈浅底
             .hoverRow(in: Circle(), isSelected: isSelected)
-    }
-}
-
-/// 多服务器时会话头像左下角的服务器图标角标（克制中性底色，不抢状态与未读徽标）
-struct ServerCornerBadge: View {
-    let icon: ServerIcon
-    let title: String?
-    let inset: CGFloat
-
-    var body: some View {
-        Image(systemName: icon.symbolName)
-            .font(.system(size: DS.FontSize.xs, weight: .medium))
-            .foregroundStyle(.secondary)
-            .frame(width: DS.Avatar.xs, height: DS.Avatar.xs)
-            .background(DS.Surface.avatarNeutralFill, in: Circle())
-            .overlay {
-                Circle().strokeBorder(DS.Stroke.subtleBorder, lineWidth: DS.Stroke.hairline)
-            }
-            .padding(inset)
-            .accessibilityLabel(title ?? "")
-            .help(title ?? "")
     }
 }

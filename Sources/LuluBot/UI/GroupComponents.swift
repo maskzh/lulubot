@@ -11,8 +11,6 @@ struct SidebarGroupItem: View {
     let isBusy: Bool
     let unreadCount: Int
     let isSelected: Bool
-    var serverIcon: ServerIcon? = nil
-    var serverTitle: String? = nil
 
     private var size: CGFloat { BotRail.avatarSize }
 
@@ -31,11 +29,6 @@ struct SidebarGroupItem: View {
                 unreadCount: unreadCount,
                 inset: SidebarBotItem.ringInset
             )
-            .overlay(alignment: .bottomLeading) {
-                if let serverIcon {
-                    ServerCornerBadge(icon: serverIcon, title: serverTitle, inset: SidebarBotItem.ringInset)
-                }
-            }
             .contentShape(Circle())
             .hoverRow(in: Circle(), isSelected: isSelected)
     }
