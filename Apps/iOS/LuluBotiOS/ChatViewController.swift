@@ -41,7 +41,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var titleHost: UIHostingController<AnyView>!
     private var jumpButtonHost: UIHostingController<AnyView>!
     /// 录音浮层：独立浮在输入栏上方，不占输入栏布局（避免出现时输入框跳动）
+    /// 录音浮层宿主（点按录音时显示在输入栏上方，带 ✕ 取消按钮）
     private var voiceHUDHost: UIHostingController<AnyView>!
+    /// 长按说话全屏沉浸式浮层宿主（微信风格，永远不拦截触摸，保证长按手势不断）
+    private var voiceHoldOverlayHost: UIHostingController<AnyView>!
     /// 语音输入（话筒按钮点按录音、输入框按住说话共用）
     private let voice = VoiceInputController.makeForIOS()
 
@@ -282,10 +285,28 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         NSLayoutConstraint.activate([
             voiceHUDHost.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             voiceHUDHost.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            voiceHUDHost.view.heightAnchor.constraint(equalToConstant: ChatVoiceHUDHostView.hostHeight),
+            voiceHUDHost.view.heightAnchor.constraint(equalToConstant: DS.Control.capsuleHeight + DS.Spacing.md),
             voiceHUDHost.view.bottomAnchor.constraint(equalTo: dockHost.view.topAnchor),
         ])
         voiceHUDHost.didMove(toParent: self)
+
+        voiceHoldOverlayHost = UIHostingController(rootView: AnyView(
+            ChatVoiceHoldOverlayView(voice: voice).dynamicTypeSize(dynamicTypeSize)
+        ))
+        voiceHoldOverlayHost.sizingOptions = []
+        voiceHoldOverlayHost.safeAreaRegions = []
+        voiceHoldOverlayHost.view.backgroundColor = .clear
+        voiceHoldOverlayHost.view.isUserInteractionEnabled = false
+        voiceHoldOverlayHost.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(voiceHoldOverlayHost)
+        view.addSubview(voiceHoldOverlayHost.view)
+        NSLayoutConstraint.activate([
+            voiceHoldOverlayHost.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            voiceHoldOverlayHost.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            voiceHoldOverlayHost.view.topAnchor.constraint(equalTo: view.topAnchor),
+            voiceHoldOverlayHost.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        voiceHoldOverlayHost.didMove(toParent: self)
         observeVoiceRecording()
     }
 
@@ -366,10 +387,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         appLifecycleObservers = [activeObserver, resignObserver]
     }
 
-    /// 整行浮层只在录音时接收触摸，平时不挡住下面的列表
+    /// 点按录音浮层只在点按录音时接收触摸（✕ 取消），平时与长按录音时不挡住下层交互
     private func observeVoiceRecording() {
         withObservationTracking {
-            voiceHUDHost.view.isUserInteractionEnabled = voice.isRecording
+            voiceHUDHost.view.isUserInteractionEnabled = voice.isRecording && voice.isTapRecording
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeVoiceRecording() }
         }
