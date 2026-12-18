@@ -139,18 +139,31 @@ struct ChatVoiceHoldOverlayView: View {
         .ignoresSafeArea()
     }
 
-    /// 居中大号语音气泡：随滑选区域切换背景色、宽度与波形颜色
+    /// 居中大号语音气泡：随滑选区域与明暗主题切换柔和协调的背景色、宽度与波形颜色
     private func voiceBubble(hold: VoiceHold) -> some View {
         let isCancel = zone == .cancel
         let isTranscribe = zone == .transcribe
         let width = isCancel ? Self.bubbleCancelWidth : Self.bubbleWidth
         let bubbleFill: Color = switch zone {
         case .send: BrandTheme.accent
-        case .cancel: Color(red: 0.92, green: 0.27, blue: 0.24)
-        case .transcribe: isDark ? Color.white.opacity(0.95) : Color(uiColor: .secondarySystemGroupedBackground)
+        case .cancel: Color(uiColor: .systemRed)
+        case .transcribe: isDark ? Color(white: 0.22) : Color(white: 0.92)
         }
-        let barColor: Color = isTranscribe ? BrandTheme.accent : .white
-        let timerColor: Color = isTranscribe ? Color.secondary : Color.white.opacity(0.75)
+        let barColor: Color = if isTranscribe {
+            isDark ? Color.white.opacity(0.92) : BrandTheme.accent
+        } else {
+            .white
+        }
+        let timerColor: Color = if isTranscribe {
+            isDark ? Color.white.opacity(0.65) : Color.secondary
+        } else {
+            Color.white.opacity(0.78)
+        }
+        let shadowColor: Color = if isTranscribe {
+            Color.black.opacity(isDark ? 0.35 : 0.12)
+        } else {
+            bubbleFill.opacity(isDark ? 0.28 : 0.22)
+        }
 
         return VStack(spacing: 0) {
             VStack(spacing: DS.Spacing.sm) {
@@ -168,7 +181,7 @@ struct ChatVoiceHoldOverlayView: View {
             }
             .frame(width: width, height: Self.bubbleHeight)
             .background(bubbleFill, in: RoundedRectangle(cornerRadius: Self.bubbleCornerRadius, style: .continuous))
-            .shadow(color: bubbleFill.opacity(0.32), radius: 20, y: 8)
+            .shadow(color: shadowColor, radius: 18, y: 6)
 
             VoiceBubbleTail()
                 .fill(bubbleFill)
@@ -182,7 +195,7 @@ struct ChatVoiceHoldOverlayView: View {
         HStack(alignment: .bottom) {
             HoldActionCircle(
                 isActive: zone == .cancel,
-                activeTint: Color(red: 0.92, green: 0.27, blue: 0.24),
+                activeTint: Color(uiColor: .systemRed),
                 size: Self.actionButtonSize,
                 activeScale: Self.actionActiveScale,
                 hint: zone == .cancel ? L("松手取消", "Release to Cancel") : L("取消", "Cancel")
