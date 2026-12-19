@@ -39,6 +39,8 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
     private var isAdjustingBottomInset = false
     private var hasSettledInitialBottom = false
     private var lastTotalBottomInset: CGFloat = 0
+    /// 最近一次收到的底部遮挡总高度（含底部安全区），安全区异步变化时据此重算 contentInset.bottom
+    private var lastBottomOverlayHeight: CGFloat?
     /// 松手瞬间记录的底部越界距离，供 didEndDragging 结合 willDecelerate 决策
     private var lastReleaseOverscroll: CGFloat = 0
     /// 已达阈值、等待回弹减速完成后再执行的新话题触发标记
@@ -55,15 +57,15 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
         collectionView.delegate = self
     }
 
-    var isPrewarming = false
     var hasAppeared: Bool { engine.hasAppeared }
     /// 当前是否处于底部阅读态（未翻看历史且未远离底部）
     var isPinnedToBottom: Bool { shouldFollowOnViewportShrink() }
 
     func handleDidAppear() {
-        guard collectionView != nil, !isPrewarming else { return }
+        guard let collectionView else { return }
         if !engine.hasAppeared {
-            handleLayoutSubviews()
+            collectionView.layoutIfNeeded()
+            scrollToBottomImmediate()
             engine.markAppeared()
         }
         syncScrollGeometryToEngine()
@@ -71,34 +73,34 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
 
     func handleLayoutSubviews() {
         guard let collectionView else { return }
+        if let lastBottomOverlayHeight {
+            updateBottomOverlayHeight(lastBottomOverlayHeight)
+        }
         engine.updateContainerHeight(collectionView.bounds.height)
         if !hasSettledInitialBottom, !collectionView.isTracking, !collectionView.isDragging, collectionView.bounds.height > 0 {
             // 列表自身的布局在外层之后才跑，首次进入时内容高度还是 0：先排好再贴底，保证第一帧就在底部
-            performLayout {
-                collectionView.layoutIfNeeded()
-                self.scrollToBottomImmediate()
-            }
+            collectionView.layoutIfNeeded()
+            scrollToBottomImmediate()
         }
     }
 
-    /// 首次贴底和底栏修正不能继承导航转场动画。正式显示后保留键盘等布局动画。
-    private func performLayout(_ changes: () -> Void) {
-        if engine.hasAppeared {
-            changes()
-        } else {
-            UIView.performWithoutAnimation(changes)
-        }
+    /// 列表安全区异步变化时（如预热视图首次推入导航栈、横竖屏切换），重新扣减 safeAreaInsets.bottom，
+    /// 避免 contentInset.bottom 与新安全区叠加出多余的底部留白
+    func handleSafeAreaInsetsDidChange() {
+        guard let lastBottomOverlayHeight else { return }
+        updateBottomOverlayHeight(lastBottomOverlayHeight)
+    }
+
+    func handlePrewarmFinished() {
+        guard let collectionView, !hasSettledInitialBottom else { return }
+        collectionView.layoutIfNeeded()
+        scrollToBottomImmediate()
     }
 
     /// 底部停靠栏（含键盘）占据高度变化时，在当前 UIKit 动画/布局事务内单一路径同步 `contentInset.bottom` 与贴底偏移
     func updateBottomOverlayHeight(_ overlayHeightFromBottom: CGFloat) {
+        lastBottomOverlayHeight = overlayHeightFromBottom
         guard let collectionView else { return }
-        performLayout {
-            self.applyBottomOverlayHeight(overlayHeightFromBottom, to: collectionView)
-        }
-    }
-
-    private func applyBottomOverlayHeight(_ overlayHeightFromBottom: CGFloat, to collectionView: UICollectionView) {
         let safeBottom = collectionView.safeAreaInsets.bottom
         let desiredContentInsetBottom = max(0, overlayHeightFromBottom - safeBottom)
         let newTotalBottomInset = safeBottom + desiredContentInsetBottom

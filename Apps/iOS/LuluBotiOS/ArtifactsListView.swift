@@ -80,7 +80,7 @@ struct ArtifactsListView: View {
         .overlay {
             emptyOverlay(isEmpty: entries.isEmpty)
         }
-        .navigationTitle(L("Artifacts", "Artifacts"))
+        .navigationTitle(L("应用", "Artifacts"))
         .toolbarTitleDisplayMode(.inline)
         .searchable(
             text: $searchText,

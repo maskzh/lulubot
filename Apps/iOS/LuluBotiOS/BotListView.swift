@@ -11,6 +11,7 @@ struct BotListView: View {
     let onSelectConversation: (ConversationRef) -> Void
     let onOpenConversationFromRoot: (ConversationRef) -> Void
     let onOpenSettings: () -> Void
+    @State private var newGroupRequest: NewGroupRequest?
     @State private var didOpenDebugInitialBot = false
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
@@ -34,6 +35,13 @@ struct BotListView: View {
         }
     }
 
+    /// 新建群聊请求（绑定到发起创建的服务器连接）
+    private struct NewGroupRequest: Identifiable {
+        let id: String
+        let session: EngineSession
+        let bots: [Bot]
+    }
+
     /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_BOT 指定启动后直接打开的 Bot（截图验收用）
     private static var debugInitialBotId: String? {
         #if DEBUG
@@ -54,45 +62,32 @@ struct BotListView: View {
         .overlay {
             listOverlay(isEmpty: allEntries.isEmpty)
         }
-        .navigationTitle(L("Bots", "Bots"))
+        .navigationTitle(L("对话", "Bots"))
         .toolbarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                titleStatusView
-            }
-        }
+        .background(
+            BotListToolbarBridge(
+                status: toolbarStatus,
+                showsCreate: true,
+                canCreate: canCreate,
+                onOpenSettings: onOpenSettings,
+                createMenu: toolbarCreateMenu
+            )
+            .allowsHitTesting(false)
+        )
         // 调试构建：拿到快照后直接打开指定 Bot
         .onChange(of: state.snapshotLoadedServerIds, initial: true) { _, _ in
             openDebugInitialBotIfNeeded()
         }
-    }
-
-    /// 居中标题与文字形态连接状态：已连接仅显示标题，连接中显示灰字 loading，异常显示警示文字并可点去设置
-    private var titleStatusView: some View {
-        HStack(spacing: DS.Spacing.sm) {
-            Text(L("Bots", "Bots"))
-                .font(.headline)
-            switch toolbarStatus {
-            case .connected:
-                EmptyView()
-            case .connecting:
-                Text(L("连接中…", "Connecting…"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            case .disconnected:
-                Button(action: onOpenSettings) {
-                    Text(L("已断开", "Disconnected"))
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.orange)
+        .sheet(item: $newGroupRequest) { request in
+            NavigationStack {
+                NewGroupForm(bots: request.bots) { draft in
+                    newGroupRequest = nil
+                    Task {
+                        if let group = await request.session.createGroup(draft) {
+                            onSelectConversation(ConversationRef(serverId: request.id, conversationId: group.id))
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
-            case .rejected:
-                Button(action: onOpenSettings) {
-                    Text(L("连接失败", "Failed"))
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.red)
-                }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -162,24 +157,66 @@ struct BotListView: View {
     private func listOverlay(isEmpty: Bool) -> some View {
         if isEmpty {
             let allLoaded = !connections.isEmpty && connections.allSatisfy { $0.session.mirror.hasLoadedSnapshot }
-            if connections.isEmpty {
-                ContentUnavailableView {
-                    Label(L("未连接服务器", "Not Connected"), systemImage: ServerSettingsView.symbolName)
-                } description: {
-                    Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
-                } actions: {
-                    Button(L("去设置", "Open Settings"), action: onOpenSettings)
-                }
-            } else if allLoaded {
+            if allLoaded {
                 ContentUnavailableView(
                     L("还没有 Bot", "No Bots Yet"),
                     systemImage: "person.crop.circle.badge.plus",
-                    description: Text(L("点左下角 + 新建一个 Bot", "Tap + at the bottom left to create a Bot"))
+                    description: Text(L("点右上角 + 新建一个 Bot", "Tap + to create a Bot"))
                 )
             } else if let connection = connections.first {
                 connectionPlaceholder(for: connection)
             }
         }
+    }
+
+    private func create(agent: ExternalAgent, connection: ServerConnection<ConversationModels>) {
+        Task {
+            if let bot = await connection.session.createBot(.createBot(agent: agent)) {
+                onSelectConversation(ConversationRef(serverId: connection.id, conversationId: bot.id))
+            }
+        }
+    }
+
+    /// 右上角「+」创建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示
+    private func toolbarCreateMenu() -> MenuModel {
+        if !isMultiServer, let connection = connections.first {
+            return createMenuModel(for: connection)
+        }
+        var groups: [MenuElement] = []
+        for connection in connections {
+            let mirror = connection.session.mirror
+            guard connection.session.remoteConnected == true, !mirror.creatableAgents.isEmpty else { continue }
+            var items: [MenuElement] = mirror.creatableAgents.map { agent in
+                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
+                    create(agent: agent, connection: connection)
+                }
+            }
+            if mirror.bots.count >= BotGroup.minMembers {
+                items.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
+                    newGroupRequest = NewGroupRequest(id: connection.id, session: connection.session, bots: mirror.bots)
+                })
+            }
+            groups.append(.group(title: connection.displayName, items))
+        }
+        return MenuModel(elements: groups)
+    }
+
+    /// 新建菜单：各可用 Agent（品牌图标保留原色）；Bot 足够多时提供新建群聊
+    private func createMenuModel(for connection: ServerConnection<ConversationModels>) -> MenuModel {
+        let mirror = connection.session.mirror
+        var elements: [MenuElement] = [
+            .group(title: L("新建 Bot", "New Bot"), mirror.creatableAgents.map { agent in
+                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
+                    create(agent: agent, connection: connection)
+                }
+            })
+        ]
+        if mirror.bots.count >= BotGroup.minMembers {
+            elements.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
+                newGroupRequest = NewGroupRequest(id: connection.id, session: connection.session, bots: mirror.bots)
+            })
+        }
+        return MenuModel(elements: elements)
     }
 
     /// 还没拿到首份快照时的居中空状态：连接中、断开重连或被拒绝，异常时给出去服务器设置的入口
@@ -213,13 +250,14 @@ struct BotListView: View {
 
     /// 顶部栏连接状态：单服沿用单连接状态，多服按汇总状态展示
     private var toolbarStatus: ServerConnectionStatus {
-        if connections.isEmpty {
-            return .disconnected
-        }
         if connections.count == 1, let connection = connections.first {
             return ServerConnectionStatus(session: connection.session)
         }
         return ServerConnectionStatus(sessions: connections.map(\.session))
+    }
+
+    private var canCreate: Bool {
+        connections.contains { $0.session.remoteConnected == true && !$0.session.mirror.creatableAgents.isEmpty }
     }
 
     private func openDebugInitialBotIfNeeded() {
@@ -402,7 +440,7 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
 }
 
 /// 新建群聊（同「信息」App 新建群组的选人表单）：群名与成员勾选，状态与 Mac 共用 `GroupDraft`
-struct NewGroupForm: View {
+private struct NewGroupForm: View {
     let bots: [Bot]
     let onCreate: (GroupDraft) -> Void
 

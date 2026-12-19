@@ -167,6 +167,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         scrollDriver.handleLayoutSubviews()
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        scrollDriver.handleSafeAreaInsetsDidChange()
+    }
+
     // MARK: - 上拉开启新话题
 
     private func setupPullHint() {
@@ -267,7 +272,9 @@ final class ChatTranscriptCollectionController: UIViewController {
     }
 
     func markPrewarming(_ prewarming: Bool) {
-        scrollDriver.isPrewarming = prewarming
+        if !prewarming, isViewLoaded {
+            scrollDriver.handlePrewarmFinished()
+        }
     }
 
     func updateDynamicTypeSize(_ next: DynamicTypeSize) {

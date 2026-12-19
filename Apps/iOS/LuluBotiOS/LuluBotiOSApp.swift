@@ -60,20 +60,49 @@ private struct OneStepSmallerType: ViewModifier {
     }
 }
 
-/// 底部原生三标签导航（Bots / Artifacts / Settings）；未配置服务器时默认切到设置标签
+/// 底部原生双标签导航（Bots / Artifacts）；未配置服务器时停在空列表并弹出「服务器」设置
 struct RootView: View {
     @Bindable var state: MobileState
+    @State private var isShowingServer = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        ConversationNavigationHost(
-            state: state,
-            railSignature: state.railSignature,
-            connectionReadinessSignature: state.connectionReadinessSignature,
-            totalUnreadCount: state.totalUnreadCount,
-            dynamicTypeSize: dynamicTypeSize
-        )
-        .ignoresSafeArea()
+        Group {
+            if !state.connections.isEmpty {
+                ConversationNavigationHost(
+                    state: state,
+                    railSignature: state.railSignature,
+                    totalUnreadCount: state.totalUnreadCount,
+                    dynamicTypeSize: dynamicTypeSize,
+                    onOpenSettings: { isShowingServer = true }
+                )
+                .ignoresSafeArea()
+            } else {
+                NavigationStack {
+                    ContentUnavailableView(
+                        L("未连接服务器", "Not Connected"),
+                        systemImage: ServerSettingsView.symbolName,
+                        description: Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
+                    )
+                    .navigationTitle(L("对话", "Bots"))
+                    .toolbarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { isShowingServer = true } label: {
+                                Label(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName)
+                                    .symbolRenderingMode(.monochrome)
+                            }
+                            .tint(.primary)
+                        }
+                    }
+                }
+                .onAppear { isShowingServer = true }
+            }
+        }
+        // 设置弹框提升到 RootView 外层，0↔1 台服务器切换时不销毁或重弹 Sheet
+        .sheet(isPresented: $isShowingServer) {
+            NavigationStack { ServerSettingsView(state: state) }
+        }
         .overlay(alignment: .top) {
             VStack(spacing: DS.Spacing.md) {
                 if let notice = state.visibleNotice {
