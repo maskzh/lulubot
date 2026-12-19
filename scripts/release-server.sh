@@ -34,7 +34,10 @@ fi
 
 rm -rf "${OUT_DIR}"
 mkdir -p "${OUT_DIR}"
-declare -A SHA256S
+# 各平台归档的 sha256（macOS 自带 bash 3.2 不支持关联数组，按平台变量保存）
+SHA_DARWIN_ARM64=""
+SHA_LINUX_AMD64=""
+SHA_LINUX_ARM64=""
 for platform in "${PLATFORMS[@]}"; do
   goos="${platform%/*}"
   goarch="${platform#*/}"
@@ -48,7 +51,12 @@ for platform in "${PLATFORMS[@]}"; do
   )
   archive="${BIN_NAME}-${VERSION}-${goos}-${goarch}.tar.gz"
   tar -czf "${OUT_DIR}/${archive}" -C "${work}" "${BIN_NAME}"
-  SHA256S["${goos}/${goarch}"]="$(shasum -a 256 "${OUT_DIR}/${archive}" | cut -d' ' -f1)"
+  sha="$(shasum -a 256 "${OUT_DIR}/${archive}" | cut -d' ' -f1)"
+  case "${platform}" in
+    darwin/arm64) SHA_DARWIN_ARM64="${sha}" ;;
+    linux/amd64) SHA_LINUX_AMD64="${sha}" ;;
+    linux/arm64) SHA_LINUX_ARM64="${sha}" ;;
+  esac
 done
 (cd "${OUT_DIR}" && shasum -a 256 ./*.tar.gz > checksums.txt)
 
@@ -70,18 +78,18 @@ class Lulubotserver < Formula
   on_macos do
     on_arm do
       url "https://github.com/${TAP_REPO}/releases/download/${TAG}/lulubot-#{version}-darwin-arm64.tar.gz"
-      sha256 "${SHA256S["darwin/arm64"]}"
+      sha256 "${SHA_DARWIN_ARM64}"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/${TAP_REPO}/releases/download/${TAG}/lulubot-#{version}-linux-amd64.tar.gz"
-      sha256 "${SHA256S["linux/amd64"]}"
+      sha256 "${SHA_LINUX_AMD64}"
     end
     on_arm do
       url "https://github.com/${TAP_REPO}/releases/download/${TAG}/lulubot-#{version}-linux-arm64.tar.gz"
-      sha256 "${SHA256S["linux/arm64"]}"
+      sha256 "${SHA_LINUX_ARM64}"
     end
   end
 
