@@ -69,7 +69,7 @@ trap 'rm -rf "${WORK_DIR}"' EXIT
 gh repo clone "${TAP_REPO}" "${WORK_DIR}/tap" -- --quiet --depth 1
 mkdir -p "${WORK_DIR}/tap/Formula"
 cat > "${WORK_DIR}/tap/Formula/${FORMULA_TOKEN}.rb" <<FORMULA
-class Lulubotserver < Formula
+class LulubotServer < Formula
   desc "Headless backend, CLI and MCP for Lulu Bot"
   homepage "https://github.com/${TAP_REPO}"
   version "${VERSION}"
