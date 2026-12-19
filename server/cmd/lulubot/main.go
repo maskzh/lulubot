@@ -46,8 +46,12 @@ const (
 	secretsStoreModeFile = "file"
 )
 
+// version 命令行版本号，发布构建通过 -ldflags "-X main.version=<版本>" 注入。
+var version = "dev"
+
 // cliUsage 命令行子命令帮助说明文本。
 const cliUsage = `用法：
+  lulubot --version                                                                                                    查看版本号
   lulubot server [--listen host:port] [--token <token>] [--mcp-port <port>] [--tailnet] [--tailnet-hostname <name>]  启动后台服务
   lulubot status                                                                                                       查看各 Bot 运行状态
   lulubot tasks [Bot 名] [-n 条数]                                                                                      查看最近任务与回复
@@ -76,6 +80,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		_, _ = io.WriteString(stdout, cliUsage)
+		return exitCodeOK
+	}
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-version" || args[0] == "version") {
+		_, _ = fmt.Fprintf(stdout, "lulubot %s\n", version)
 		return exitCodeOK
 	}
 

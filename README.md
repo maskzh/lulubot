@@ -82,6 +82,22 @@ go build -o lulubot ./cmd/lulubot
 
 Linux 部署与交叉编译见 [docs/deploy-linux.md](docs/deploy-linux.md)。
 
+也可直接安装预编译二进制（macOS arm64、Linux amd64 / arm64）：
+
+```bash
+# Homebrew
+brew install maskzh/tap/lulubot-server
+```
+
+```toml
+# ~/.config/mise/config.toml（mise 的 github 后端）
+[tools."github:maskzh/homebrew-tap"]
+version = "latest"
+version_prefix = "lulubot-server-v"
+version_regex = "^lulubot-server-v[0-9]+\\.[0-9]+\\.[0-9]+$"
+asset_pattern = 'lulubot-{{ version }}-{{ os(macos="darwin") }}-{{ arch(x64="amd64") }}.tar.gz'
+```
+
 ### 5. 数据与配置
 
 - 运行时数据目录默认 `~/.lulubot`（配置、会话、Artifacts、记忆、日志等），可通过 `LULUBOT_HOME` 覆盖。
