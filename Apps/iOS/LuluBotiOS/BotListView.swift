@@ -63,9 +63,10 @@ struct BotListView: View {
             listOverlay(isEmpty: allEntries.isEmpty)
         }
         .navigationTitle(L10n.appName)
-        .toolbarTitleDisplayMode(.large)
+        .toolbarTitleDisplayMode(.inline)
         .background(
             BotListToolbarBridge(
+                serverIcon: homeServerIcon,
                 status: toolbarStatus,
                 showsCreate: true,
                 canCreate: canCreate,
@@ -246,6 +247,14 @@ struct BotListView: View {
                 Text(connection.address)
             }
         }
+    }
+
+    /// 首页连接状态按钮展示的服务器图标：单服沿用该服务器图标，多服使用通用服务器图标
+    private var homeServerIcon: ServerIcon {
+        if connections.count == 1, let connection = connections.first {
+            return state.icon(for: connection.address)
+        }
+        return .server
     }
 
     /// 顶部栏连接状态：单服沿用单连接状态，多服按汇总状态展示

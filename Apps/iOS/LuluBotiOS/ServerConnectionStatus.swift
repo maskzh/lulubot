@@ -52,6 +52,16 @@ enum ServerConnectionStatus: Equatable {
         }
     }
 
+    /// 服务器图标角标圆点颜色
+    var badgeColor: Color {
+        switch self {
+        case .connected: .green
+        case .connecting: .secondary
+        case .disconnected: .orange
+        case .rejected: .red
+        }
+    }
+
     /// 状态说明（读屏与菜单里的状态行）
     var title: String {
         switch self {
@@ -101,6 +111,39 @@ struct ServerConnectionStatusBadge: View {
             }
         }
         .fixedSize()
+    }
+}
+
+/// 首页导航栏服务器图标 + 连接状态角标按钮：点击进入设置页
+struct ServerIconStatusButton: View {
+    let icon: ServerIcon
+    let status: ServerConnectionStatus
+    let onOpenSettings: () -> Void
+
+    /// 服务器图标字号
+    private static let iconPointSize: CGFloat = 18
+    /// 角标圆点外描边宽度（与背景同色，形成挖空感）
+    private static let dotRingWidth: CGFloat = 1.5
+
+    var body: some View {
+        Button(action: onOpenSettings) {
+            Image(systemName: icon.symbolName)
+                .font(.system(size: Self.iconPointSize, weight: .medium))
+                .foregroundStyle(.primary)
+                .overlay(alignment: .bottomTrailing) {
+                    Circle()
+                        .fill(status.badgeColor)
+                        .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                        .overlay(Circle().stroke(Color(.systemBackground), lineWidth: Self.dotRingWidth))
+                        .offset(x: 4, y: 3)
+                }
+                .padding(.horizontal, DS.Spacing.sm)
+                .padding(.vertical, DS.Spacing.xs)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(icon.label)，\(status.title)")
+        .accessibilityHint(L("打开设置", "Open Settings"))
     }
 }
 

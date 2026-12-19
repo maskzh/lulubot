@@ -84,11 +84,15 @@ final class ConversationStackContainerController: UIViewController {
 
         rootHostingController = UIHostingController(rootView: makeRootView())
         rootHostingController.navigationItem.title = L10n.appName
-        rootHostingController.navigationItem.largeTitleDisplayMode = .always
+        rootHostingController.navigationItem.largeTitleDisplayMode = .never
         // 聊天页返回按钮只显示图标，不带文字
         rootHostingController.navigationItem.backButtonDisplayMode = .minimal
+        if #available(iOS 27.2, *) {
+            // iOS 27.2+ 标准 API：紧凑导航栏标题靠左，与右侧按钮同一行
+            rootHostingController.navigationItem.titleAlignment = .leading
+        }
         navController.view.backgroundColor = .systemBackground
-        navController.navigationBar.prefersLargeTitles = true
+        navController.navigationBar.prefersLargeTitles = false
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
