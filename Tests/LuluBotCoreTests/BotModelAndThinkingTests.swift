@@ -44,4 +44,70 @@ struct BotModelAndThinkingTests {
         #expect(legacyBot.model == nil)
         #expect(legacyBot.effort == nil)
     }
+
+    @Test("模型精简可读名解析：剥离路径前缀、方括号后缀与日期尾巴，正确合并版本号")
+    func modelSummaryPrettify() {
+        #expect(BotModelSummary.prettify("tw/google/models/gemini-4-neon[1m]") == "Gemini 4 Neon")
+        #expect(BotModelSummary.prettify("magpie/deepseek/deepseek-flash") == "DeepSeek Flash")
+        #expect(BotModelSummary.prettify("deepseek/deepseek-flash[1m]") == "DeepSeek Flash")
+        #expect(BotModelSummary.prettify("tw/codex/gpt-6.3-astra") == "GPT-6.3 Astra")
+        #expect(BotModelSummary.prettify("claude-sonnet-5-5-20260514") == "Claude Sonnet 5.5")
+        #expect(BotModelSummary.prettify("google-ai-ultra/gemini-4-neon:thinking") == "Gemini 4 Neon")
+        #expect(BotModelSummary.prettify("Claude Opus 5.5") == "Claude Opus 5.5")
+        #expect(BotModelSummary.prettify("deepseek-flash · magpie") == "DeepSeek Flash")
+        #expect(BotModelSummary.prettify("Gemini 4 Neon · Google Gemini") == "Gemini 4 Neon")
+        #expect(BotModelSummary.prettify("GPT-6.3 Astra · ChatGPT · Max") == "GPT-6.3 Astra")
+    }
+
+    @Test("BotModelSummary 优先级：显式模型优先、回退运行时上报、思考等级受 Agent 支持约束")
+    func modelSummaryResolutionAndEffortTiers() {
+        let catalog = [
+            AgentModelOption(id: "tw/google/models/gemini-4-neon[1m]", label: "Gemini 4 Neon (1M)"),
+        ]
+
+        // 显式配置模型优先于运行时上报，且命中目录 label
+        let explicit = BotModelSummary.resolve(
+            configuredModel: "tw/google/models/gemini-4-neon[1m]",
+            reportedModel: "claude-sonnet-5-5",
+            catalog: catalog,
+            configuredEffort: "high",
+            supportsEffort: true
+        )
+        #expect(explicit?.displayName == "Gemini 4 Neon (1M)")
+        #expect(explicit?.rawModelId == "tw/google/models/gemini-4-neon[1m]")
+        #expect(explicit?.effort == .high)
+
+        // 未配置时回退到运行时上报模型
+        let fallback = BotModelSummary.resolve(
+            configuredModel: nil,
+            reportedModel: "claude-sonnet-5-5",
+            catalog: [],
+            configuredEffort: "medium",
+            supportsEffort: true
+        )
+        #expect(fallback?.displayName == "Claude Sonnet 5.5")
+        #expect(fallback?.effort == .medium)
+
+        // Agent 不支持 effort（如 AGY）时不输出思考等级图标
+        let noEffortSupport = BotModelSummary.resolve(
+            configuredModel: "gemini-4-neon",
+            reportedModel: nil,
+            catalog: [],
+            configuredEffort: "high",
+            supportsEffort: false
+        )
+        #expect(noEffortSupport?.effort == nil)
+
+        // 均为空时返回 nil
+        #expect(BotModelSummary.resolve(configuredModel: "  ", reportedModel: nil) == nil)
+
+        // 思考等级仪表盘进度单调递增
+        let orderedEfforts: [AgentEffort] = [.off, .minimal, .low, .medium, .high, .xhigh, .max]
+        for index in 1..<orderedEfforts.count {
+            #expect(orderedEfforts[index].gaugeProgress > orderedEfforts[index - 1].gaugeProgress)
+        }
+        #expect(AgentEffort.off.gaugeProgress == 0.0)
+        #expect(AgentEffort.none.gaugeProgress == 0.0)
+        #expect(AgentEffort.max.gaugeProgress == 1.0)
+    }
 }

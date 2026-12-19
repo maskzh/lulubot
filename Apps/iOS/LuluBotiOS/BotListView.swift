@@ -274,6 +274,7 @@ struct BotListView: View {
     private func row(_ bot: Bot, mirror: EngineMirror) -> some View {
         let status = mirror.status(of: bot)
         let agent = mirror.agent(for: bot)
+        let modelSummary = mirror.modelSummary(for: bot)
         return ConversationRow(
             title: bot.name,
             subtitle: subtitle(for: bot, status: status, mirror: mirror),
@@ -286,6 +287,9 @@ struct BotListView: View {
             if let agent {
                 AgentBrandIcon(agent: agent, size: BotListRowMetrics.agentIconSize)
                     .accessibilityLabel(agent.name)
+            }
+            if let modelSummary {
+                BotModelTag(summary: modelSummary)
             }
             BotScheduleBadge(
                 enabledCount: mirror.enabledScheduleCount(for: bot),
@@ -398,6 +402,7 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
                             .font(.headline)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
+                            .layoutPriority(1)
                         titleAccessory
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

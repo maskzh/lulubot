@@ -321,6 +321,7 @@ struct ChatTopBarPane: View {
                             bot: bot,
                             status: mirror.status(of: bot),
                             agent: mirror.agent(for: bot),
+                            modelSummary: mirror.modelSummary(for: bot),
                             enabledScheduleCount: state.enabledScheduleCount(for: bot, on: connection),
                             scheduleAlertLevel: state.scheduleAlertLevel(for: bot, on: connection),
                             scheduleAlertSummary: state.scheduleAlertSummary(for: bot, on: connection)

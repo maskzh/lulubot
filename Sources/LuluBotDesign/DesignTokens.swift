@@ -403,6 +403,20 @@ public enum DS {
         public static let sessionHeaderTrailingPadding: CGFloat = Spacing.lg
         /// 顶栏会话胶囊里名称的最大宽度：超长 Bot 名 / 群名截断，胶囊不压到两侧按钮（iOS 约 172pt，留出返回与菜单按钮）
         public static let sessionHeaderTitleMaxWidth: CGFloat = pt(140)
+        /// 顶栏会话胶囊双行副标题（Agent + 模型名 + 思考仪表盘）的最大宽度
+        public static let sessionHeaderSubtitleMaxWidth: CGFloat = pt(186)
+        /// 顶栏双行副标题与列表模型微标签的紧凑字号（Mac 8pt，iOS 10pt，明显小于列表标题 17pt）
+        public static let modelTagFontSize: CGFloat = pt(8)
+        /// 列表模型微标签的水平内边距
+        public static let modelTagHorizontalPadding: CGFloat = pt(4)
+        /// 列表模型微标签的垂直内边距
+        public static let modelTagVerticalPadding: CGFloat = pt(1.5)
+        /// 列表模型微标签内图标与文字间距
+        public static let modelTagIconSpacing: CGFloat = pt(2.5)
+        /// 思考等级仪表盘图标外框边长（Mac 5.5pt，iOS 7pt，明显小于旁边 10pt 的模型文字）
+        public static let effortGaugeSize: CGFloat = pt(5.5)
+        /// 思考等级仪表盘弧线与指针线宽（Mac 0.8pt，iOS 1pt）
+        public static let effortGaugeStrokeWidth: CGFloat = pt(0.8)
         /// 输入区左侧「+」按钮与输入框本体之间的水平间距（双端共用，保证用户消息左留白与输入框精确对齐）
         public static let composerAddButtonSpacing: CGFloat = Spacing.md
         /// 行内小图标按钮（Bot 详情浮层、子 Agent 行、文件行等）的统一圆形热区直径

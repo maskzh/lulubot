@@ -273,6 +273,18 @@ public final class EngineMirror {
         bots.map(\.id) + groups.map(\.id)
     }
 
+    /// Bot 当前生效模型的精简展示摘要（优先用户配置 `bot.model`，未配置时回退运行时上报 `botModels[bot.id]`）
+    public func modelSummary(for bot: Bot) -> BotModelSummary? {
+        let supportsEffort = agent(for: bot)?.integration.supportsEffort ?? true
+        return BotModelSummary.resolve(
+            configuredModel: bot.model,
+            reportedModel: botModels[bot.id],
+            catalog: agentModels[bot.agentId] ?? [],
+            configuredEffort: bot.effort,
+            supportsEffort: supportsEffort
+        )
+    }
+
     /// Bot 的展示状态：有进行中任务时立即显示为工作中，并补上钩子上报的实时动作
     public func status(of bot: Bot) -> BotRuntimeStatus {
         let reported = botStatuses[bot.id] ?? .offline

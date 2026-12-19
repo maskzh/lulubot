@@ -81,7 +81,19 @@ final class MobileState {
     }
 
     init() {
+        #if DEBUG
+        let debugServers = ProcessInfo.processInfo.environment["LULUBOT_DEBUG_SERVERS"]?
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty } ?? []
+        let stored: [ServerProfile] = if !debugServers.isEmpty {
+            debugServers.map { ServerProfile(id: $0, address: $0, icon: .laptop) }
+        } else {
+            SharedStore.serverProfiles
+        }
+        #else
         let stored = SharedStore.serverProfiles
+        #endif
         let cleaned = Self.normalizedProfiles(stored)
         profiles = cleaned
         if cleaned != stored {

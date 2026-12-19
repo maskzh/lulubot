@@ -60,11 +60,12 @@ public struct BotScheduleBadge: View {
     }
 }
 
-/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 名称 + Agent 品牌图标 + 已启用定时任务计数
+/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 上行（名称 + Agent 品牌图标 + 定时任务徽标）+ 下行（可选精简模型名 + 思考等级图标）
 public struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
     let agent: ExternalAgent?
+    var modelSummary: BotModelSummary? = nil
     var enabledScheduleCount: Int = 0
     var scheduleAlertLevel: ScheduleAlertLevel? = nil
     var scheduleAlertSummary: String? = nil
@@ -73,6 +74,7 @@ public struct BotSessionHeader: View {
         bot: Bot,
         status: BotRuntimeStatus,
         agent: ExternalAgent? = nil,
+        modelSummary: BotModelSummary? = nil,
         enabledScheduleCount: Int = 0,
         scheduleAlertLevel: ScheduleAlertLevel? = nil,
         scheduleAlertSummary: String? = nil
@@ -80,6 +82,7 @@ public struct BotSessionHeader: View {
         self.bot = bot
         self.status = status
         self.agent = agent
+        self.modelSummary = modelSummary
         self.enabledScheduleCount = enabledScheduleCount
         self.scheduleAlertLevel = scheduleAlertLevel
         self.scheduleAlertSummary = scheduleAlertSummary
@@ -88,25 +91,44 @@ public struct BotSessionHeader: View {
     private static let avatarSize: CGFloat = DS.Avatar.md
     /// 名称右侧 Agent 品牌图标边长（略小于正文字高，视觉克制不抢名称焦点）
     private static let agentIconSize: CGFloat = DS.FontSize.sm
+    /// 双行态名称与模型副标题之间的紧凑垂直间距（保证 36pt/44pt 胶囊内上下呼吸均衡）
+    private static let twoLineSpacing: CGFloat = 1
 
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
-            HStack(spacing: DS.Spacing.sm) {
-                Text(bot.name)
-                    .font(.body.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth)
-                    .fixedSize()
-                if let agent {
-                    AgentBrandIcon(agent: agent, size: Self.agentIconSize)
-                        .accessibilityLabel(agent.name)
+            VStack(alignment: .leading, spacing: Self.twoLineSpacing) {
+                HStack(spacing: DS.Spacing.sm) {
+                    Text(bot.name)
+                        .font(modelSummary == nil ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                    // Agent 图标始终紧贴标题右侧；模型副标题行只保留模型名与思考仪表盘
+                    if let agent {
+                        AgentBrandIcon(agent: agent, size: Self.agentIconSize)
+                            .accessibilityLabel(agent.name)
+                    }
+                    BotScheduleBadge(
+                        enabledCount: enabledScheduleCount,
+                        alertLevel: scheduleAlertLevel
+                    )
                 }
-                BotScheduleBadge(
-                    enabledCount: enabledScheduleCount,
-                    alertLevel: scheduleAlertLevel
-                )
+                if let modelSummary {
+                    HStack(spacing: DS.Control.modelTagIconSpacing) {
+                        Text(modelSummary.displayName)
+                            .font(.system(size: DS.Control.modelTagFontSize, weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if let effort = modelSummary.effort {
+                            BotEffortIcon(effort: effort)
+                        }
+                    }
+                    .frame(maxWidth: DS.Control.sessionHeaderSubtitleMaxWidth, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
             }
         }
         .padding(.trailing, DS.Spacing.xs)
@@ -114,7 +136,7 @@ public struct BotSessionHeader: View {
     }
 
     private var helpText: String {
-        var parts = [agent?.name, statusText].compactMap { $0 }
+        var parts = [agent?.name, modelSummary?.detailLabel, statusText].compactMap { $0 }
         if enabledScheduleCount > 0 {
             parts.append(L("\(enabledScheduleCount) 个定时任务已启用", "\(enabledScheduleCount) scheduled tasks enabled"))
         }

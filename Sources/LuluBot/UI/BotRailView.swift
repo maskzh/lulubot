@@ -145,13 +145,19 @@ struct BotRail: View {
     }
 
     private func shortcutHelp(for item: ServerConversationItem<ConversationModels>) -> String {
-        let name = state.isMultiServer && item.connection.id != ServerIdentifier.local
-            ? "\(item.target.name) · \(state.serverTitle(for: item.connection.id))"
-            : item.target.name
-        if let index = state.sortedConversationItems.firstIndex(where: { $0.ref == item.ref }), index < 9 {
-            return "\(name)（⌘\(index + 1)）"
+        var parts: [String] = [item.target.name]
+        if case .bot(let bot) = item.target,
+           let summary = item.connection.session.mirror.modelSummary(for: bot) {
+            parts.append(summary.detailLabel)
         }
-        return name
+        if state.isMultiServer && item.connection.id != ServerIdentifier.local {
+            parts.append(state.serverTitle(for: item.connection.id))
+        }
+        let label = parts.joined(separator: " · ")
+        if let index = state.sortedConversationItems.firstIndex(where: { $0.ref == item.ref }), index < 9 {
+            return "\(label)（⌘\(index + 1)）"
+        }
+        return label
     }
 }
 
