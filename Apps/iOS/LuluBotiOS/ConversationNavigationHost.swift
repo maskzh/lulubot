@@ -5,8 +5,8 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// iOS 端原生标签与导航容器：用原生 `UITabBarController` 承载「Bots / Artifacts / Settings」三标签（纯图标），
-/// 并在 TabBar 左侧悬浮独立「新建 Bot」玻璃按钮；
+/// iOS 端原生标签与导航容器：用官方 `UITabBarController.tabs` + `prominentTabIdentifier`（iOS 27+）承载
+/// 「新建 Bot」独立突出按钮与「Bots / Artifacts / Settings」纯图标标签；
 /// Bots 标签直接挂载 `UINavigationController` 承接原生推入、侧滑返回、`hidesBottomBarWhenPushed` 与 `keyboardLayoutGuide` 联动，
 /// 并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
 struct ConversationNavigationHost: UIViewControllerRepresentable {
@@ -43,18 +43,13 @@ final class ConversationStackContainerController: UITabBarController {
     private static let stagingLayoutSettleDelay: Duration = .milliseconds(60)
     /// 预挂载阶段临时占位容器的微弱不透明度（避免被 UIKit 当作完全隐藏而跳过布局）
     private static let stagingAlpha: CGFloat = 0.001
-    /// 设置标签索引
-    private static let settingsTabIndex = 2
-    /// TabBar 左侧独立新建按钮的直径（正圆玻璃）
-    private static let createButtonSize: CGFloat = 52
-    /// TabBar 左侧独立新建按钮距屏幕左边缘的间距
-    private static let createButtonLeading: CGFloat = 20
-    /// TabBar 左侧独立新建按钮的 `+` 图标字号
-    private static let createButtonSymbolPointSize: CGFloat = 20
-    /// 判断 `tabBar.frame` 是否包含底部安全区的高度余量阈值
-    private static let tabBarSafeAreaThreshold: CGFloat = 56
-    /// 独立新建按钮显隐过渡时长
-    private static let createButtonFadeDuration: TimeInterval = 0.2
+    /// 官方 UITab 标识符常量
+    private static let createTabID = "lulubot.tab.create"
+    private static let botsTabID = "lulubot.tab.bots"
+    private static let artifactsTabID = "lulubot.tab.artifacts"
+    private static let settingsTabID = "lulubot.tab.settings"
+    /// 新建 Bot / 群聊半屏面板默认高度
+    private static let createSheetHeight: CGFloat = 340
 
     private var state: MobileState
     private var dynamicTypeSize: DynamicTypeSize
@@ -75,8 +70,10 @@ final class ConversationStackContainerController: UITabBarController {
     private var rootHostingController: UIHostingController<AnyView>!
     private var artifactsHostingController: UIHostingController<AnyView>!
     private var settingsHostingController: UIHostingController<AnyView>!
-    /// 位于 TabBar 左侧的独立新建 Bot/群聊按钮
-    private var createButton: UIButton?
+    private var createTab: UITab!
+    private var botsTab: UITab!
+    private var artifactsTab: UITab!
+    private var settingsTab: UITab!
 
     init(
         state: MobileState,
@@ -110,13 +107,6 @@ final class ConversationStackContainerController: UITabBarController {
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
-        let botsTabItem = UITabBarItem(
-            title: nil,
-            image: UIImage(systemName: "bubble.left.and.bubble.right"),
-            selectedImage: UIImage(systemName: "bubble.left.and.bubble.right.fill")
-        )
-        botsTabItem.accessibilityLabel = L("Bots", "Bots")
-        navController.tabBarItem = botsTabItem
 
         artifactsHostingController = UIHostingController(rootView: makeArtifactsRootView())
         artifactsHostingController.navigationItem.title = L("Artifacts", "Artifacts")
@@ -125,13 +115,6 @@ final class ConversationStackContainerController: UITabBarController {
         artifactsNavController.navigationBar.prefersLargeTitles = false
         artifactsNavController.navigationBar.tintColor = .label
         artifactsNavController.viewControllers = [artifactsHostingController]
-        let artifactsTabItem = UITabBarItem(
-            title: nil,
-            image: UIImage(systemName: "square.grid.2x2"),
-            selectedImage: UIImage(systemName: "square.grid.2x2.fill")
-        )
-        artifactsTabItem.accessibilityLabel = L("Artifacts", "Artifacts")
-        artifactsNavController.tabBarItem = artifactsTabItem
 
         settingsHostingController = UIHostingController(rootView: makeSettingsRootView())
         settingsHostingController.navigationItem.title = L("设置", "Settings")
@@ -140,26 +123,50 @@ final class ConversationStackContainerController: UITabBarController {
         settingsNavController.navigationBar.prefersLargeTitles = false
         settingsNavController.navigationBar.tintColor = .label
         settingsNavController.viewControllers = [settingsHostingController]
-        let settingsTabItem = UITabBarItem(
-            title: nil,
-            image: UIImage(systemName: ServerSettingsView.symbolName),
-            selectedImage: UIImage(systemName: "gearshape.fill")
-        )
-        settingsTabItem.accessibilityLabel = L("设置", "Settings")
-        settingsNavController.tabBarItem = settingsTabItem
 
-        viewControllers = [navController, artifactsNavController, settingsNavController]
-        if state.connections.isEmpty {
-            selectedIndex = Self.settingsTabIndex
+        let createTab = UITab(
+            title: "",
+            image: UIImage(systemName: "plus"),
+            identifier: Self.createTabID
+        ) { _ in UIViewController() }
+        createTab.isEnabled = canCreate
+
+        let botsTab = UITab(
+            title: "",
+            image: UIImage(systemName: "bubble.left.and.bubble.right"),
+            identifier: Self.botsTabID
+        ) { [unowned self] _ in self.navController }
+        let artifactsTab = UITab(
+            title: "",
+            image: UIImage(systemName: "square.grid.2x2"),
+            identifier: Self.artifactsTabID
+        ) { [unowned self] _ in self.artifactsNavController }
+        let settingsTab = UITab(
+            title: "",
+            image: UIImage(systemName: ServerSettingsView.symbolName),
+            identifier: Self.settingsTabID
+        ) { [unowned self] _ in self.settingsNavController }
+
+        if #available(iOS 26.1, *) {
+            botsTab.selectedImage = UIImage(systemName: "bubble.left.and.bubble.right.fill")
+            artifactsTab.selectedImage = UIImage(systemName: "square.grid.2x2.fill")
+            settingsTab.selectedImage = UIImage(systemName: "gearshape.fill")
         }
-        setupCreateButton()
+
+        self.createTab = createTab
+        self.botsTab = botsTab
+        self.artifactsTab = artifactsTab
+        self.settingsTab = settingsTab
+
+        delegate = self
+        tabs = [createTab, botsTab, artifactsTab, settingsTab]
+        if #available(iOS 27.0, *) {
+            prominentTabIdentifier = Self.createTabID
+        }
+        selectedTab = state.connections.isEmpty ? settingsTab : botsTab
+
         updateUnreadBadge(state.totalUnreadCount)
         startObservingNavigationRequest()
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        layoutCreateButton()
     }
 
     override func didReceiveMemoryWarning() {
@@ -176,7 +183,7 @@ final class ConversationStackContainerController: UITabBarController {
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         updateUnreadBadge(totalUnreadCount)
-        createButton?.isEnabled = canCreate
+        createTab?.isEnabled = canCreate
 
         if typeSizeChanged {
             rootHostingController?.rootView = makeRootView()
@@ -205,7 +212,7 @@ final class ConversationStackContainerController: UITabBarController {
     }
 
     private func updateUnreadBadge(_ count: Int) {
-        navController.tabBarItem.badgeValue = count > 0 ? "\(count)" : nil
+        botsTab?.badgeValue = count > 0 ? "\(count)" : nil
     }
 
     /// 清理已删除会话或已移除服务器的栈外缓存控制器（sync 与返回列表时均调用，防止曾压栈的已删会话泄漏）
@@ -239,8 +246,8 @@ final class ConversationStackContainerController: UITabBarController {
             }
         }
 
-        if selectedIndex != 0 {
-            selectedIndex = 0
+        if selectedTab?.identifier != Self.botsTabID {
+            selectedTab = botsTab
         }
         if resetToRoot {
             if navController.presentedViewController != nil {
@@ -306,7 +313,7 @@ final class ConversationStackContainerController: UITabBarController {
     }
 
     private func openSettingsTab() {
-        selectedIndex = Self.settingsTabIndex
+        selectedTab = settingsTab
     }
 
     private func makeRootView() -> AnyView {
@@ -346,115 +353,35 @@ final class ConversationStackContainerController: UITabBarController {
         )
     }
 
-    // MARK: - TabBar 左侧独立新建 Bot 按钮
+    // MARK: - 官方独立突出按钮触发的新建 Bot / 群聊面板
 
     private var canCreate: Bool {
         state.connections.contains { $0.session.remoteConnected == true && !$0.session.mirror.creatableAgents.isEmpty }
     }
 
-    private func setupCreateButton() {
-        var config = UIButton.Configuration.glass()
-        config.cornerStyle = .capsule
-        config.baseForegroundColor = .label
-        config.image = UIImage(
-            systemName: "plus",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: Self.createButtonSymbolPointSize, weight: .medium)
-        )
-        let button = UIButton(configuration: config)
-        button.accessibilityLabel = L("新建 Bot", "New Bot")
-        button.showsMenuAsPrimaryAction = true
-        button.menu = UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] completion in
-                let build: @MainActor () -> [UIMenuElement] = {
-                    guard let self else { return [] }
-                    return NativeMenuBuilder.uiMenu(self.makeCreateMenu()).children
-                }
-                if Thread.isMainThread {
-                    MainActor.assumeIsolated { completion(build()) }
-                } else {
-                    DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }
-                }
-            }
-        ])
-        button.isEnabled = canCreate
-        view.addSubview(button)
-        createButton = button
-    }
-
-    private func layoutCreateButton() {
-        guard let button = createButton else { return }
-        view.bringSubviewToFront(button)
-        let barFrame = tabBar.frame
-        let safeBottom = view.safeAreaInsets.bottom
-        let visualHeight = barFrame.height > safeBottom + Self.tabBarSafeAreaThreshold
-            ? barFrame.height - safeBottom
-            : barFrame.height
-        let centerY = barFrame.minY + visualHeight / 2
-        let size = Self.createButtonSize
-        button.frame = CGRect(
-            x: view.safeAreaInsets.left + Self.createButtonLeading,
-            y: round(centerY - size / 2),
-            width: size,
-            height: size
-        )
-        updateCreateButtonVisibility(animated: false)
-    }
-
-    private func updateCreateButtonVisibility(animated: Bool) {
-        guard let button = createButton else { return }
-        let shouldShow = !tabBar.isHidden && navController.viewControllers.count <= 1
-        let targetAlpha: CGFloat = shouldShow ? 1 : 0
-        guard button.alpha != targetAlpha || button.isUserInteractionEnabled != shouldShow else { return }
-        button.isUserInteractionEnabled = shouldShow
-        if animated {
-            UIView.animate(withDuration: Self.createButtonFadeDuration) {
-                button.alpha = targetAlpha
-            }
-        } else {
-            button.alpha = targetAlpha
-        }
-    }
-
-    /// 独立新建按钮菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示
-    private func makeCreateMenu() -> MenuModel {
-        let connections = state.connections
-        if connections.count == 1, let connection = connections.first {
-            return createMenuModel(for: connection)
-        }
-        var groups: [MenuElement] = []
-        for connection in connections {
-            let mirror = connection.session.mirror
-            guard connection.session.remoteConnected == true, !mirror.creatableAgents.isEmpty else { continue }
-            var items: [MenuElement] = mirror.creatableAgents.map { agent in
-                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) { [weak self] in
+    private func presentCreateSheet() {
+        guard canCreate else { return }
+        let sheetView = NavigationStack {
+            NewConversationSheet(
+                connections: state.connections,
+                onSelectAgent: { [weak self] agent, connection in
+                    self?.dismiss(animated: true)
                     self?.createBot(agent: agent, connection: connection)
+                },
+                onSelectNewGroup: { [weak self] connection in
+                    self?.dismiss(animated: true) {
+                        self?.presentNewGroupSheet(for: connection)
+                    }
                 }
-            }
-            if mirror.bots.count >= BotGroup.minMembers {
-                items.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) { [weak self] in
-                    self?.presentNewGroupSheet(for: connection)
-                })
-            }
-            groups.append(.group(title: connection.displayName, items))
+            )
         }
-        return MenuModel(elements: groups)
-    }
-
-    private func createMenuModel(for connection: ServerConnection<ConversationModels>) -> MenuModel {
-        let mirror = connection.session.mirror
-        var elements: [MenuElement] = [
-            .group(title: L("新建 Bot", "New Bot"), mirror.creatableAgents.map { agent in
-                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) { [weak self] in
-                    self?.createBot(agent: agent, connection: connection)
-                }
-            })
-        ]
-        if mirror.bots.count >= BotGroup.minMembers {
-            elements.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) { [weak self] in
-                self?.presentNewGroupSheet(for: connection)
-            })
+        .dynamicTypeSize(dynamicTypeSize)
+        let host = UIHostingController(rootView: sheetView)
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.custom { _ in Self.createSheetHeight }, .medium()]
+            sheet.prefersGrabberVisible = true
         }
-        return MenuModel(elements: elements)
+        present(host, animated: true)
     }
 
     private func createBot(agent: ExternalAgent, connection: ServerConnection<ConversationModels>) {
@@ -601,27 +528,72 @@ final class ConversationStackContainerController: UITabBarController {
     }
 }
 
-extension ConversationStackContainerController: UINavigationControllerDelegate {
-    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
-        let hiding = viewController.hidesBottomBarWhenPushed || navigationController.viewControllers.count > 1
-        if let button = createButton {
-            let targetAlpha: CGFloat = hiding ? 0 : 1
-            button.isUserInteractionEnabled = !hiding
-            if animated {
-                UIView.animate(withDuration: Self.createButtonFadeDuration) {
-                    button.alpha = targetAlpha
-                }
-            } else {
-                button.alpha = targetAlpha
-            }
+extension ConversationStackContainerController: UITabBarControllerDelegate {
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+        if tab.identifier == Self.createTabID {
+            presentCreateSheet()
+            return false
         }
+        return true
     }
+}
 
+extension ConversationStackContainerController: UINavigationControllerDelegate {
     /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话，并清理已退出导航栈的失效缓存控制器
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         let visible = navigationController.viewControllers.compactMap { $0 as? ChatViewController }.last?.ref
         if state.visibleConversation != visible { state.visibleConversation = visible }
-        updateCreateButtonVisibility(animated: false)
         pruneStaleCachedControllers()
+    }
+}
+
+/// 点击 TabBar 独立「+」按钮后弹出的新建 Bot / 新建群聊面板
+private struct NewConversationSheet: View {
+    /// 列表内 Agent 品牌图标边长
+    private static let agentIconSize: CGFloat = 22
+
+    let connections: [ServerConnection<ConversationModels>]
+    let onSelectAgent: (ExternalAgent, ServerConnection<ConversationModels>) -> Void
+    let onSelectNewGroup: (ServerConnection<ConversationModels>) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var readyConnections: [ServerConnection<ConversationModels>] {
+        connections.filter { $0.session.remoteConnected == true && !$0.session.mirror.creatableAgents.isEmpty }
+    }
+
+    var body: some View {
+        List {
+            ForEach(readyConnections, id: \.id) { connection in
+                let mirror = connection.session.mirror
+                Section(readyConnections.count > 1 ? connection.displayName : L("新建 Bot", "New Bot")) {
+                    ForEach(mirror.creatableAgents, id: \.id) { agent in
+                        Button {
+                            onSelectAgent(agent, connection)
+                        } label: {
+                            HStack(spacing: DS.Spacing.md) {
+                                AgentBrandIcon(agent: agent, size: Self.agentIconSize)
+                                Text(agent.name)
+                                    .foregroundStyle(.primary)
+                            }
+                        }
+                    }
+                    if mirror.bots.count >= BotGroup.minMembers {
+                        Button {
+                            onSelectNewGroup(connection)
+                        } label: {
+                            Label(L("新建群聊", "New Group"), systemImage: "person.2")
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(L("新建", "New"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .close) { dismiss() }
+            }
+        }
     }
 }
