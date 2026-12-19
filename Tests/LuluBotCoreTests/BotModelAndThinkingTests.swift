@@ -47,18 +47,18 @@ struct BotModelAndThinkingTests {
 
     @Test("模型精简可读名解析：剥离路径前缀、方括号后缀与日期尾巴，精简代号尾巴并合并版本号")
     func modelSummaryPrettify() {
-        #expect(BotModelSummary.prettify("tw/google/models/gemini-4-neon[1m]") == "4 Neon")
-        #expect(BotModelSummary.prettify("deepseek/deepseek-v4-1-flash") == "4.1 Flash")
+        #expect(BotModelSummary.prettify("tw/google/models/gemini-4-neon[1m]") == "Neon")
+        #expect(BotModelSummary.prettify("deepseek/deepseek-v4-1-flash") == "Flash")
         #expect(BotModelSummary.prettify("magpie/deepseek/deepseek-flash") == "Flash")
         #expect(BotModelSummary.prettify("deepseek/deepseek-flash[1m]") == "Flash")
-        #expect(BotModelSummary.prettify("tw/codex/gpt-6.3-astra") == "6.3 Astra")
-        #expect(BotModelSummary.prettify("claude-sonnet-5-5-20260514") == "5.5 Sonnet")
-        #expect(BotModelSummary.prettify("google-ai-ultra/gemini-4-neon:thinking") == "4 Neon")
-        #expect(BotModelSummary.prettify("Claude Opus 5.5") == "5.5 Opus")
+        #expect(BotModelSummary.prettify("tw/codex/gpt-6.3-astra") == "Astra")
+        #expect(BotModelSummary.prettify("claude-sonnet-5-5-20260514") == "Sonnet")
+        #expect(BotModelSummary.prettify("google-ai-ultra/gemini-4-neon:thinking") == "Neon")
+        #expect(BotModelSummary.prettify("Claude Opus 5.5") == "Opus")
         #expect(BotModelSummary.prettify("deepseek-flash · magpie") == "Flash")
-        #expect(BotModelSummary.prettify("DeepSeek V4.1 Flash") == "4.1 Flash")
-        #expect(BotModelSummary.prettify("Gemini 4 Neon · Google Gemini") == "4 Neon")
-        #expect(BotModelSummary.prettify("GPT-6.3 Astra · ChatGPT · Max") == "6.3 Astra")
+        #expect(BotModelSummary.prettify("DeepSeek V4.1 Flash") == "Flash")
+        #expect(BotModelSummary.prettify("Gemini 4 Neon · Google Gemini") == "Neon")
+        #expect(BotModelSummary.prettify("GPT-6.3 Astra · ChatGPT · Max") == "Astra")
 
         // 厂商识别（驱动模型标签前的厂商图标）
         #expect(ModelProvider.detect(from: "tw/google/models/gemini-4-neon[1m]") == .google)
@@ -82,8 +82,8 @@ struct BotModelAndThinkingTests {
             configuredEffort: "high",
             supportsEffort: true
         )
-        #expect(explicit?.displayName == "4 Neon")
-        #expect(explicit?.detailLabel.hasPrefix("Gemini 4 Neon · ") == true)
+        #expect(explicit?.displayName == "Neon")
+        #expect(explicit?.detailLabel.hasPrefix("Gemini Neon · ") == true)
         #expect(explicit?.provider == .google)
         #expect(explicit?.rawModelId == "tw/google/models/gemini-4-neon[1m]")
         #expect(explicit?.effort == .high)
@@ -96,7 +96,7 @@ struct BotModelAndThinkingTests {
             configuredEffort: "medium",
             supportsEffort: true
         )
-        #expect(fallback?.displayName == "5.5 Sonnet")
+        #expect(fallback?.displayName == "Sonnet")
         #expect(fallback?.provider == .anthropic)
         #expect(fallback?.effort == .medium)
 

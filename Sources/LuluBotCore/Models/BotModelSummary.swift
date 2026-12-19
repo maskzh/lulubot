@@ -203,7 +203,7 @@ public struct BotModelSummary: Equatable, Hashable, Sendable {
         return compact(merged).joined(separator: " ")
     }
 
-    /// 进一步精简词元：去掉上下文标注并省去厂商名（由前置厂商图标表达），保留版本与代号（如 "4 Neon"、"4.1 Flash"、"6.3 Astra"、"Sonnet 5.5"）
+    /// 进一步精简词元：去掉上下文标注、厂商名与版本号，只留模型代号（如 "Neon"、"Astra"、"Flash"、"Sonnet"）；无代号时退回保留版本号
     private static func compact(_ tokens: [String]) -> [String] {
         // 已有厂商图标时可直接去掉的模型名前缀词
         let vendorPrefixTokens: Set<String> = ["claude", "gemini", "ds", "deepseek", "openai"]
@@ -231,6 +231,11 @@ public struct BotModelSummary: Equatable, Hashable, Sendable {
            versionIndex > 0 {
             let version = result.remove(at: versionIndex)
             result.insert(version, at: 0)
+        }
+        // 版本号由前置厂商图标与代号区分，去掉中间的版本号只留模型名（如 4 Neon -> Neon、6.3 Astra -> Astra）；无模型名时保留版本号
+        if result.count > 1 {
+            let named = result.filter { !$0.contains(where: \.isNumber) }
+            if !named.isEmpty { result = named }
         }
         return result.isEmpty ? tokens : result
     }
