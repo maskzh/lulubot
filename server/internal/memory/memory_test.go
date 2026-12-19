@@ -275,3 +275,98 @@ func TestLocateBinary(t *testing.T) {
 		t.Fatalf("期望命中同目录 %q，实际 %q", sibMem, got)
 	}
 }
+
+type fakeMemoryBackend struct {
+	records map[string]Record
+	deleted []string
+}
+
+func (f *fakeMemoryBackend) List(_ context.Context, namespace string, limit int) ([]Record, error) {
+	out := make([]Record, 0, len(f.records))
+	for _, r := range f.records {
+		if namespace == "" || r.Namespace == namespace {
+			out = append(out, r)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeMemoryBackend) Get(_ context.Context, id string) (*Record, error) {
+	r, ok := f.records[id]
+	if !ok {
+		return nil, nil
+	}
+	return &r, nil
+}
+
+func (f *fakeMemoryBackend) Save(_ context.Context, namespace, title, content string, tags []string, _ string) (Record, error) {
+	rec := Record{ID: "new", Namespace: namespace, Title: title, Content: content, Tags: tags}
+	f.records[rec.ID] = rec
+	return rec, nil
+}
+
+func (f *fakeMemoryBackend) Update(_ context.Context, id string, title, content *string, tags *[]string) (Record, error) {
+	r := f.records[id]
+	if title != nil {
+		r.Title = *title
+	}
+	if content != nil {
+		r.Content = *content
+	}
+	if tags != nil {
+		r.Tags = *tags
+	}
+	f.records[id] = r
+	return r, nil
+}
+
+func (f *fakeMemoryBackend) Delete(_ context.Context, id string) error {
+	delete(f.records, id)
+	f.deleted = append(f.deleted, id)
+	return nil
+}
+
+func TestClearNamespaceOnlyDeletesTargetBotNamespace(t *testing.T) {
+	backend := &fakeMemoryBackend{
+		records: map[string]Record{
+			"m-1": {ID: "m-1", Namespace: "bot-alpha", Title: "A1"},
+			"m-2": {ID: "m-2", Namespace: "bot-alpha", Title: "A2"},
+			"m-3": {ID: "m-3", Namespace: "bot-beta", Title: "B1"},
+			"m-s": {ID: "m-s", Namespace: SharedNamespace, Title: "S1"},
+		},
+	}
+	client := NewClientWithBackend(backend, Location{})
+	ctx := context.Background()
+
+	// shared 与 all 必须被拒绝清空
+	if n, err := client.ClearNamespace(ctx, SharedNamespace); err != nil || n != 0 {
+		t.Fatalf("ClearNamespace(shared) 应为空操作，got n=%d err=%v", n, err)
+	}
+	if n, err := client.ClearNamespace(ctx, AllNamespaces); err != nil || n != 0 {
+		t.Fatalf("ClearNamespace(all) 应为空操作，got n=%d err=%v", n, err)
+	}
+	if len(backend.records) != 4 {
+		t.Fatalf("保护命名空间不应删除任何记忆，剩余=%d", len(backend.records))
+	}
+
+	// 只清空 bot-alpha，保留 bot-beta 与 shared
+	n, err := client.ClearNamespace(ctx, "bot-alpha")
+	if err != nil || n != 2 {
+		t.Fatalf("ClearNamespace(bot-alpha) 期望删除 2 条，got n=%d err=%v", n, err)
+	}
+	if _, exists := backend.records["m-1"]; exists {
+		t.Fatal("m-1 应已删除")
+	}
+	if _, exists := backend.records["m-2"]; exists {
+		t.Fatal("m-2 应已删除")
+	}
+	if _, exists := backend.records["m-3"]; !exists {
+		t.Fatal("bot-beta 的记忆不应被删除")
+	}
+	if _, exists := backend.records["m-s"]; !exists {
+		t.Fatal("shared 的记忆不应被删除")
+	}
+}

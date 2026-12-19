@@ -150,6 +150,7 @@ extension EngineRequest: Codable {
         case focusedConversationId
         case url
         case encryptionKey
+        case purgeData
     }
 
     public init(from decoder: Decoder) throws {
@@ -200,9 +201,12 @@ extension EngineRequest: Codable {
         case .updateBot(let bot):
             var p = try begin(.updateBot)
             try p.encode(bot, forKey: .bot)
-        case .deleteBot(let bot):
+        case .deleteBot(let bot, let purgeData):
             var p = try begin(.deleteBot)
             try p.encode(bot, forKey: .bot)
+            if purgeData {
+                try p.encode(true, forKey: .purgeData)
+            }
         case .resetBotContext(let bot):
             var p = try begin(.resetBotContext)
             try p.encode(bot, forKey: .bot)
@@ -438,7 +442,10 @@ extension EngineRequest: Codable {
         case .updateBot:
             return .updateBot(try p.decode(Bot.self, forKey: .bot))
         case .deleteBot:
-            return .deleteBot(try p.decode(Bot.self, forKey: .bot))
+            return .deleteBot(
+                try p.decode(Bot.self, forKey: .bot),
+                purgeData: try p.decodeIfPresent(Bool.self, forKey: .purgeData) ?? false
+            )
         case .resetBotContext:
             return .resetBotContext(try p.decode(Bot.self, forKey: .bot))
         case .switchBotAgent:

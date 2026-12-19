@@ -245,7 +245,7 @@ func (b *engineMCPBackend) UpdateBot(_ context.Context, caller protocol.Bot, par
 }
 
 // DeleteBot Lead 专属删除指定 Bot（不可删除自己）。
-func (b *engineMCPBackend) DeleteBot(_ context.Context, caller protocol.Bot, botName string) (string, error) {
+func (b *engineMCPBackend) DeleteBot(_ context.Context, caller protocol.Bot, botName string, purgeData bool) (string, error) {
 	if err := b.requireLead(caller); err != nil {
 		return "", err
 	}
@@ -256,8 +256,11 @@ func (b *engineMCPBackend) DeleteBot(_ context.Context, caller protocol.Bot, bot
 	if bot.ID == caller.ID {
 		return "", mcp.ToolError{Message: "lead 不能删除自己"}
 	}
-	b.eng.deleteBot(bot)
-	return fmt.Sprintf("已删除「%s」（工作目录保留在磁盘上）", bot.Name), nil
+	b.eng.deleteBot(bot, purgeData)
+	if purgeData {
+		return fmt.Sprintf("已彻底删除「%s」（已一并清理工作目录与专属长期记忆）", bot.Name), nil
+	}
+	return fmt.Sprintf("已删除「%s」（工作目录与长期记忆保留）", bot.Name), nil
 }
 
 func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, body string) error {

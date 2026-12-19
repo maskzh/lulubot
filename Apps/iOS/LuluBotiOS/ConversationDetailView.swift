@@ -237,13 +237,17 @@ struct ConversationDetailView: View {
         }
         // 居中标准确认弹框（confirmationDialog 在 iOS 26 会呈现底部/气泡样式）
         .alert(L("删除「\(bot.name)」？", "Delete \"\(bot.name)\"?"), isPresented: $isConfirmingDelete) {
-            Button(L("删除", "Delete"), role: .destructive) {
-                session.perform(.deleteBot(bot))
+            Button(L("仅删除记录", "Remove Bot Only"), role: .destructive) {
+                session.perform(.deleteBot(bot, purgeData: false))
+                dismiss()
+            }
+            Button(L("删除并清理目录和记忆", "Delete with Workspace & Memory"), role: .destructive) {
+                session.perform(.deleteBot(bot, purgeData: true))
                 dismiss()
             }
             Button(L("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text(L("只会移除 \(L10n.appName) 中的记录，工作目录仍保留在磁盘上。", "Only removes the Bot from \(L10n.appName); its workspace stays on disk."))
+            Text(L("可仅移除记录（保留工作目录与长期记忆），或连同托管工作目录和专属长期记忆一并永久清理。", "Remove only the Bot entry (keeping its workspace and memory), or permanently delete its managed workspace and dedicated long-term memory as well."))
         }
     }
 

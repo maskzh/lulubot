@@ -290,9 +290,11 @@ func effectiveScheduleAgentID(bot protocol.Bot) string {
 	return bot.AgentID
 }
 
-func (e *Engine) deleteBot(bot protocol.Bot) {
+func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) {
 	var target protocol.Bot
 	var proceed bool
+	var sharedWorkspaceWithOther bool
+	var sharedMemoryWithOther bool
 	e.doSync(func() {
 		existing, ok := e.findBotLocked(bot.ID)
 		if !ok {
@@ -309,6 +311,7 @@ func (e *Engine) deleteBot(bot protocol.Bot) {
 		e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool { return sf.BotID == target.ID })
 		delete(e.activeMainScheduleIDs, target.ID)
 		delete(e.turnState.finishedWorkingTurns, target.ID)
+		delete(e.topicArchives, target.ID)
 		if _, ok := e.botStatuses[target.ID]; ok {
 			delete(e.botStatuses, target.ID)
 			e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
@@ -340,16 +343,69 @@ func (e *Engine) deleteBot(bot protocol.Bot) {
 		_ = e.groupSvc.RemoveBotFromAllGroups(target.ID)
 		_ = e.store.DeleteBot(target.ID)
 		e.reloadLocked(true)
+
+		// 在已重载的最新存活 Bot 列表中校验是否与其他 Bot 共享目录或记忆命名空间
+		targetWorkspace := filepath.Clean(target.WorkspacePath)
+		targetNamespace := strings.TrimSpace(target.MemoryNamespace)
+		for _, other := range e.bots {
+			if other.ID == target.ID {
+				continue
+			}
+			if targetWorkspace != "" && filepath.Clean(other.WorkspacePath) == targetWorkspace {
+				sharedWorkspaceWithOther = true
+			}
+			if targetNamespace != "" && strings.TrimSpace(other.MemoryNamespace) == targetNamespace {
+				sharedMemoryWithOther = true
+			}
+		}
 	})
 	if proceed {
 		e.syncCurrentIMChannels()
-		if e.runtime != nil && e.runtime.IsAvailable() {
+		stopTerm := e.runtime != nil && e.runtime.IsAvailable()
+		if stopTerm || purgeData {
 			termName := target.HerdrSessionName
+			workspacePath := target.WorkspacePath
+			memoryNamespace := target.MemoryNamespace
 			e.spawn(func(ctx context.Context) {
-				e.runtime.StopTerminal(ctx, termName)
+				if stopTerm {
+					e.runtime.StopTerminal(ctx, termName)
+				}
+				if purgeData {
+					if !sharedWorkspaceWithOther {
+						e.removeManagedBotWorkspace(workspacePath)
+					}
+					if !sharedMemoryWithOther && e.memoryClient != nil {
+						_, _ = e.memoryClient.ClearNamespace(ctx, memoryNamespace)
+					}
+				}
 			})
 		}
 	}
+}
+
+// removeManagedBotWorkspace 仅删除位于 <root>/bots/ 下的直接托管子目录，严禁触碰共享目录、符号链接目标或外部路径。
+func (e *Engine) removeManagedBotWorkspace(workspacePath string) {
+	trimmed := strings.TrimSpace(workspacePath)
+	if trimmed == "" {
+		return
+	}
+	botsRoot := filepath.Clean(filepath.Join(e.store.RootDir(), "bots"))
+	cleanTarget := filepath.Clean(trimmed)
+	if filepath.Dir(cleanTarget) != botsRoot {
+		return
+	}
+	base := filepath.Base(cleanTarget)
+	if base == "" || base == "." || base == ".." || base == store.BotsSharedDirName {
+		return
+	}
+	info, err := os.Lstat(cleanTarget)
+	if err != nil {
+		return
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return
+	}
+	_ = os.RemoveAll(cleanTarget)
 }
 
 func (e *Engine) updateServerSettingsLocked(settings protocol.ServerSettings) {

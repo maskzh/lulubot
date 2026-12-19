@@ -16,16 +16,18 @@ import (
 )
 
 type stubBackend struct {
-	lastReplyTaskID   string
-	lastReplyText     string
-	lastPostTaskID    string
-	lastPostLabel     string
-	lastRender        RenderCardParams
+	lastReplyTaskID    string
+	lastReplyText      string
+	lastPostTaskID     string
+	lastPostLabel      string
+	lastRender         RenderCardParams
 	lastSubagentStart  SubagentStartParams
 	lastSubagentModels string
 	lastMacReq         protocol.SystemActionRequest
-	lastCreatedBot    CreateBotParams
-	lastSchedule      ScheduleCreateParams
+	lastCreatedBot     CreateBotParams
+	lastSchedule       ScheduleCreateParams
+	lastDeletedBot     string
+	lastDeletedPurge   bool
 }
 
 func (b *stubBackend) Reply(_ context.Context, _ protocol.Bot, taskID, text string) (string, error) {
@@ -61,7 +63,9 @@ func (b *stubBackend) CreateBot(_ context.Context, _ protocol.Bot, p CreateBotPa
 func (b *stubBackend) UpdateBot(_ context.Context, _ protocol.Bot, p UpdateBotParams) (string, error) {
 	return "bot-updated:" + p.BotName, nil
 }
-func (b *stubBackend) DeleteBot(_ context.Context, _ protocol.Bot, name string) (string, error) {
+func (b *stubBackend) DeleteBot(_ context.Context, _ protocol.Bot, name string, purgeData bool) (string, error) {
+	b.lastDeletedBot = name
+	b.lastDeletedPurge = purgeData
 	return "bot-deleted:" + name, nil
 }
 func (b *stubBackend) ScheduleCreate(_ context.Context, _ protocol.Bot, p ScheduleCreateParams) (string, error) {
@@ -364,6 +368,20 @@ func TestToolbox_Execution_SubagentModel_RenderValidation_Mac_Memory(t *testing.
 	listed, err := tb.Call(ctx, "bot_memory_list", `{}`)
 	if err != nil || !strings.Contains(listed, "规范、Go") || !strings.Contains(listed, "使用中文注释") {
 		t.Fatalf("bot_memory_list 格式化异常：%q, err=%v", listed, err)
+	}
+
+	// 5. bot_delete 默认不清理数据，显式传 purge_data=true 时透传
+	if _, err := tb.Call(ctx, "bot_delete", `{"bot":"Ops"}`); err != nil {
+		t.Fatalf("bot_delete 默认调用失败：%v", err)
+	}
+	if backend.lastDeletedBot != "Ops" || backend.lastDeletedPurge {
+		t.Fatalf("bot_delete 默认不应开启 purgeData：name=%q purge=%v", backend.lastDeletedBot, backend.lastDeletedPurge)
+	}
+	if _, err := tb.Call(ctx, "bot_delete", `{"bot":"Ops","purge_data":true}`); err != nil {
+		t.Fatalf("bot_delete purge_data=true 调用失败：%v", err)
+	}
+	if backend.lastDeletedBot != "Ops" || !backend.lastDeletedPurge {
+		t.Fatalf("bot_delete 未透传 purge_data=true：name=%q purge=%v", backend.lastDeletedBot, backend.lastDeletedPurge)
 	}
 }
 

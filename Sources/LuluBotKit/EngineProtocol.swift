@@ -89,7 +89,7 @@ public enum EngineRequest: Sendable {
 
     case updateServerSettings(ServerSettings)
     case updateBot(Bot)
-    case deleteBot(Bot)
+    case deleteBot(Bot, purgeData: Bool = false)
     case resetBotContext(Bot)
     case switchBotAgent(Bot, agent: ExternalAgent)
     case createLead(agent: ExternalAgent)

@@ -451,6 +451,14 @@ func NewClient(executable string, loc Location) *Client {
 	}
 }
 
+// NewClientWithBackend 使用自定义后端构造记忆客户端（便于单测注入内存后端）。
+func NewClientWithBackend(backend Backend, loc Location) *Client {
+	return &Client{
+		backend:  backend,
+		location: loc,
+	}
+}
+
 // Available 返回当前是否具备可用的记忆后端（对 CLI 后端要求已定位到可执行文件）。
 func (c *Client) Available() bool {
 	if c == nil || c.backend == nil {
@@ -595,6 +603,45 @@ func (c *Client) Delete(ctx context.Context, caller protocol.Bot, id string) err
 		return err
 	}
 	return c.backend.Delete(ctx, id)
+}
+
+// ClearNamespace 清空指定 Bot 专属命名空间的全部记忆（永不触碰共享命名空间与通配命名空间）。
+func (c *Client) ClearNamespace(ctx context.Context, namespace string) (int, error) {
+	if !c.Available() {
+		return 0, nil
+	}
+	scope := strings.TrimSpace(namespace)
+	if scope == "" || scope == SharedNamespace || scope == AllNamespaces {
+		return 0, nil
+	}
+	deleted := 0
+	// 防御性记录已尝试删除的 ID，避免底层删除失败或模拟后端未移除记录时陷入死循环
+	attempted := make(map[string]struct{})
+	for {
+		items, err := c.backend.List(ctx, scope, scanLimit)
+		if err != nil {
+			return deleted, err
+		}
+		batchDeleted := 0
+		for _, item := range items {
+			if item.Namespace != "" && item.Namespace != scope {
+				continue
+			}
+			if _, seen := attempted[item.ID]; seen {
+				continue
+			}
+			attempted[item.ID] = struct{}{}
+			if err := c.backend.Delete(ctx, item.ID); err != nil {
+				return deleted, err
+			}
+			deleted++
+			batchDeleted++
+		}
+		if batchDeleted == 0 || len(items) < scanLimit {
+			break
+		}
+	}
+	return deleted, nil
 }
 
 func (c *Client) requireExisting(ctx context.Context, id string) (*Record, error) {

@@ -131,13 +131,19 @@ struct ChatRailPane: View {
             isPresented: Binding(get: { pendingDeleteBot != nil }, set: { if !$0 { pendingDeleteBot = nil } }),
             presenting: pendingDeleteBot
         ) { pending in
-            Button(L("删除", "Delete"), role: .destructive) {
-                state.deleteBot(pending.bot, on: pending.connection)
+            Button(L("仅删除记录", "Remove Bot Only"), role: .destructive) {
+                state.deleteBot(pending.bot, purgeData: false, on: pending.connection)
                 actions.onBotDeleted(pending.ref)
                 pendingDeleteBot = nil
             }
+            Button(L("删除并清理目录和记忆", "Delete with Workspace & Memory"), role: .destructive) {
+                state.deleteBot(pending.bot, purgeData: true, on: pending.connection)
+                actions.onBotDeleted(pending.ref)
+                pendingDeleteBot = nil
+            }
+            Button(L("取消", "Cancel"), role: .cancel) { pendingDeleteBot = nil }
         } message: { _ in
-            Text(L("仅移除 Bot 记录，本地工作目录会保留。", "Only removes the Bot entry; its local workspace directory is preserved."))
+            Text(L("可仅移除记录（保留工作目录与长期记忆），或连同托管工作目录和专属长期记忆一并永久清理。", "Remove only the Bot entry (keeping its workspace and memory), or permanently delete its managed workspace and dedicated long-term memory as well."))
         }
         .confirmationDialog(
             L("删除群聊「\(pendingDeleteGroup?.group.name ?? "")」？", "Delete group \"\(pendingDeleteGroup?.group.name ?? "")\"?"),
@@ -558,13 +564,19 @@ private struct TopBarDialogsModifier: ViewModifier {
                 isPresented: Binding(get: { pendingDeleteBot != nil }, set: { if !$0 { pendingDeleteBot = nil } }),
                 presenting: pendingDeleteBot
             ) { target in
-                Button(L("删除", "Delete"), role: .destructive) {
-                    state.deleteBot(target, on: connection)
+                Button(L("仅删除记录", "Remove Bot Only"), role: .destructive) {
+                    state.deleteBot(target, purgeData: false, on: connection)
                     if let ref { onDeleted(ref) }
                     pendingDeleteBot = nil
                 }
+                Button(L("删除并清理目录和记忆", "Delete with Workspace & Memory"), role: .destructive) {
+                    state.deleteBot(target, purgeData: true, on: connection)
+                    if let ref { onDeleted(ref) }
+                    pendingDeleteBot = nil
+                }
+                Button(L("取消", "Cancel"), role: .cancel) { pendingDeleteBot = nil }
             } message: { _ in
-                Text(L("只会移除 \(L10n.appName) 中的记录，工作目录仍保留在磁盘上。", "Only removes the Bot from \(L10n.appName); its workspace stays on disk."))
+                Text(L("可仅移除记录（保留工作目录与长期记忆），或连同托管工作目录和专属长期记忆一并永久清理。", "Remove only the Bot entry (keeping its workspace and memory), or permanently delete its managed workspace and dedicated long-term memory as well."))
             }
             .confirmationDialog(
                 L("删除群聊「\(pendingDeleteGroup?.name ?? "")」？", "Delete group \"\(pendingDeleteGroup?.name ?? "")\"?"),

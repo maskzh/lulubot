@@ -213,11 +213,11 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodDeleteBot:
-		var params botOnlyParams
+		var params deleteBotParams
 		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteBot 缺少有效 bot")), transport.StopReasonNone
 		}
-		e.deleteBot(params.Bot)
+		e.deleteBot(params.Bot, params.PurgeData)
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodResetBotContext:

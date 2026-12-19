@@ -141,5 +141,28 @@ struct ReplyToastPolicyTests {
         } else {
             Issue.record("testBarkPush 解码失败")
         }
+
+        // deleteBot 兼容默认省略 purgeData 与显式 purgeData=true 两种编码
+        let sampleBot = Bot(id: "b-del", name: "测试Bot", agentId: "claude-code", workspacePath: "/tmp/b-del")
+        let defaultDeleteData = try EngineProtocol.encode(ClientFrame(id: 9, request: .deleteBot(sampleBot)))
+        let defaultDeleteJSON = try #require(try JSONSerialization.jsonObject(with: defaultDeleteData) as? [String: Any])
+        let defaultParams = try #require(defaultDeleteJSON["params"] as? [String: Any])
+        #expect(defaultParams["purgeData"] == nil)
+        let defaultDeleteFrame = try EngineProtocol.decode(ClientFrame.self, from: defaultDeleteData)
+        if case .deleteBot(let decodedBot, let purgeData) = defaultDeleteFrame.request {
+            #expect(decodedBot.id == sampleBot.id)
+            #expect(purgeData == false)
+        } else {
+            Issue.record("deleteBot 默认解码失败")
+        }
+
+        let purgeDeleteData = try EngineProtocol.encode(ClientFrame(id: 10, request: .deleteBot(sampleBot, purgeData: true)))
+        let purgeDeleteFrame = try EngineProtocol.decode(ClientFrame.self, from: purgeDeleteData)
+        if case .deleteBot(let decodedBot, let purgeData) = purgeDeleteFrame.request {
+            #expect(decodedBot.id == sampleBot.id)
+            #expect(purgeData == true)
+        } else {
+            Issue.record("deleteBot purgeData=true 解码失败")
+        }
     }
 }

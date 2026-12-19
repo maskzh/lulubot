@@ -541,7 +541,9 @@ final class AppState {
     // MARK: - Bot 与外部 Agent 生命周期（默认本机服务器）
 
     func updateBot(_ bot: Bot, on connection: MacConnection? = nil) { send(.updateBot(bot), on: connection) }
-    func deleteBot(_ bot: Bot, on connection: MacConnection? = nil) { send(.deleteBot(bot), on: connection) }
+    func deleteBot(_ bot: Bot, purgeData: Bool = false, on connection: MacConnection? = nil) {
+        send(.deleteBot(bot, purgeData: purgeData), on: connection)
+    }
     func resetBotContext(_ bot: Bot, on connection: MacConnection? = nil) { send(.resetBotContext(bot), on: connection) }
     func switchBotAgent(_ bot: Bot, to agent: ExternalAgent, on connection: MacConnection? = nil) {
         send(.switchBotAgent(bot, agent: agent), on: connection)

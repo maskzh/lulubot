@@ -686,9 +686,10 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			Tool{
 				Name:        "bot_delete",
 				Group:       protocol.ToolGroupCore,
-				Description: "删除一个 Bot 并结束它的会话（工作目录保留）。删除前先向用户确认。",
+				Description: "删除一个 Bot 并结束它的会话。默认保留工作目录与长期记忆；传入 purge_data=true 时一并删除它的托管工作目录与专属长期记忆。删除前先向用户确认。",
 				Properties: map[string]map[string]any{
-					"bot": {"type": "string"},
+					"bot":        {"type": "string"},
+					"purge_data": {"type": "boolean", "description": "是否一并清理该 Bot 的工作目录与专属长期记忆，默认 false"},
 				},
 				Required: []string{"bot"},
 				Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -699,7 +700,8 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					if err != nil {
 						return "", err
 					}
-					return backend.DeleteBot(ctx, caller, botName)
+					purgeData, _ := boolArg(args, "purge_data")
+					return backend.DeleteBot(ctx, caller, botName, purgeData)
 				},
 			},
 		)

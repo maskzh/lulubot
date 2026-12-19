@@ -155,7 +155,7 @@ type Backend interface {
 
 	CreateBot(ctx context.Context, caller protocol.Bot, params CreateBotParams) (string, error)
 	UpdateBot(ctx context.Context, caller protocol.Bot, params UpdateBotParams) (string, error)
-	DeleteBot(ctx context.Context, caller protocol.Bot, botName string) (string, error)
+	DeleteBot(ctx context.Context, caller protocol.Bot, botName string, purgeData bool) (string, error)
 
 	ScheduleCreate(ctx context.Context, caller protocol.Bot, params ScheduleCreateParams) (string, error)
 	ScheduleList(ctx context.Context, caller protocol.Bot, params ScheduleListParams) (string, error)
@@ -185,10 +185,10 @@ type MemoryBackend interface {
 
 // ToolboxConfig 构造 MCPToolbox 所需的全部依赖配置。
 type ToolboxConfig struct {
-	Caller          protocol.Bot
-	SessionKey      string
-	Agents          []AgentOption
-	Backend         Backend
+	Caller             protocol.Bot
+	SessionKey         string
+	Agents             []AgentOption
+	Backend            Backend
 	Artifacts          *store.ArtifactStore
 	ArtifactBaseURL    string
 	OnArtifactsChanged func()

@@ -14,6 +14,11 @@ type botOnlyParams struct {
 	Bot protocol.Bot `json:"bot"`
 }
 
+type deleteBotParams struct {
+	Bot       protocol.Bot `json:"bot"`
+	PurgeData bool         `json:"purgeData,omitempty"`
+}
+
 type switchBotAgentParams struct {
 	Bot   protocol.Bot           `json:"bot"`
 	Agent protocol.ExternalAgent `json:"agent"`

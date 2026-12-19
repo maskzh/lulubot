@@ -151,7 +151,7 @@
 | `refreshBotStates` | `{}` | `{}` | M2 |
 | `updateServerSettings` | `settings: ServerSettings` | `{}` | M2 |
 | `updateBot` | `bot: Bot` | `{}` | M2 |
-| `deleteBot` | `bot: Bot` | `{}` | M2 |
+| `deleteBot` | `bot: Bot`, `purgeData?: bool` | `{}` | M2 |
 | `resetBotContext` | `bot: Bot` | `{}` | M2 |
 | `switchBotAgent` | `bot: Bot`, `agent: ExternalAgent` | `{}` | M2 |
 | `createLead` | `agent: ExternalAgent` | `{"bot": Bot}` | M2 |
