@@ -83,15 +83,16 @@ struct RootView: View {
                         systemImage: ServerSettingsView.symbolName,
                         description: Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
                     )
-                    .navigationTitle("")
-                    .toolbarTitleDisplayMode(.inline)
+                    .navigationTitle(L10n.appName)
+                    .toolbarTitleDisplayMode(.large)
                     .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            BotListNavTitleView(
-                                title: L10n.appName,
-                                status: .disconnected,
-                                onOpenSettings: { isShowingServer = true }
-                            )
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { isShowingServer = true } label: {
+                                Image(systemName: ServerSettingsView.symbolName)
+                                    .symbolRenderingMode(.monochrome)
+                            }
+                            .tint(.primary)
+                            .accessibilityLabel(L("设置", "Settings"))
                         }
                     }
                 }

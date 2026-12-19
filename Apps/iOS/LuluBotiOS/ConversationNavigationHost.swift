@@ -83,10 +83,12 @@ final class ConversationStackContainerController: UIViewController {
         stagingHost.didMove(toParent: self)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
-        rootHostingController.navigationItem.backButtonTitle = L10n.appName
-        rootHostingController.navigationItem.largeTitleDisplayMode = .never
+        rootHostingController.navigationItem.title = L10n.appName
+        rootHostingController.navigationItem.largeTitleDisplayMode = .always
+        // 聊天页返回按钮只显示图标，不带文字
+        rootHostingController.navigationItem.backButtonDisplayMode = .minimal
         navController.view.backgroundColor = .systemBackground
-        navController.navigationBar.prefersLargeTitles = false
+        navController.navigationBar.prefersLargeTitles = true
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
@@ -95,6 +97,7 @@ final class ConversationStackContainerController: UIViewController {
         navController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(navController.view)
         navController.didMove(toParent: self)
+
         startObservingNavigationRequest()
     }
 
