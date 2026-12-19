@@ -62,10 +62,9 @@ struct BotListView: View {
         .overlay {
             listOverlay(isEmpty: allEntries.isEmpty)
         }
-        .navigationTitle(L("对话", "Bots"))
-        .toolbarTitleDisplayMode(.inline)
         .background(
             BotListToolbarBridge(
+                title: L10n.appName,
                 status: toolbarStatus,
                 showsCreate: true,
                 canCreate: canCreate,

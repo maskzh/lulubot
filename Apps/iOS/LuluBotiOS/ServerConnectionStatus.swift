@@ -1,5 +1,6 @@
 import LuluBotClient
 import LuluBotCore
+import LuluBotDesign
 import SwiftUI
 
 /// 远程 server 连接状态（会话列表的设置按钮、聊天页的更多按钮共用同一套判断与文案）
@@ -60,8 +61,48 @@ enum ServerConnectionStatus: Equatable {
         case .rejected(let reason): L("无法连接：\(reason)", "Can't connect: \(reason)")
         }
     }
+
 }
 
+/// 连接状态徽标（与设置页服务器行一致）：已连接绿点、连接中转圈、已断开橙点、被拒绝红点 + 文案
+struct ServerConnectionStatusBadge: View {
+    let status: ServerConnectionStatus
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            switch status {
+            case .connected:
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                Text(L("已连接", "Connected"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .connecting:
+                ProgressView()
+                    .controlSize(.mini)
+                Text(L("连接中", "Connecting"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .disconnected:
+                Circle()
+                    .fill(Color.orange)
+                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                Text(L("已断开", "Disconnected"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .rejected:
+                Circle()
+                    .fill(Color.red)
+                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                Text(L("被拒绝", "Refused"))
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .fixedSize()
+    }
+}
 
 /// 连接状态图标：已连接为绿色实心勾，连接中为转圈，断开重连为橙色空心感叹号，被拒绝为红色空心感叹号
 struct ServerStatusIcon: View {

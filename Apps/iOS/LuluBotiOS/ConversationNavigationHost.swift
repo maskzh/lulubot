@@ -5,15 +5,12 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// iOS 端原生标签与导航容器：用原生 `UITabBarController` 承载「Bots / Artifacts」双标签，
-/// Bots 标签直接挂载 `UINavigationController` 承接原生推入、侧滑返回、`hidesBottomBarWhenPushed` 与 `keyboardLayoutGuide` 联动，
-/// 并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
+/// iOS 端原生导航容器：用 `UINavigationController` 承接原生推入动画与侧滑返回，
+/// 列表页使用系统大标题导航栏，并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
 struct ConversationNavigationHost: UIViewControllerRepresentable {
     let state: MobileState
     /// 各连接会话列表与快照状态签名（驱动增删改排序会话时同步预热与缓存清理）
     let railSignature: String
-    /// 所有连接未读总数（驱动 Bots Tab 角标同步）
-    let totalUnreadCount: Int
     let dynamicTypeSize: DynamicTypeSize
     let onOpenSettings: () -> Void
 
@@ -29,7 +26,6 @@ struct ConversationNavigationHost: UIViewControllerRepresentable {
         _ = railSignature
         controller.sync(
             state: state,
-            totalUnreadCount: totalUnreadCount,
             dynamicTypeSize: dynamicTypeSize,
             onOpenSettings: onOpenSettings
         )
@@ -37,7 +33,7 @@ struct ConversationNavigationHost: UIViewControllerRepresentable {
 }
 
 @MainActor
-final class ConversationStackContainerController: UITabBarController {
+final class ConversationStackContainerController: UIViewController {
     /// 后台预挂载时等待 SwiftUI List / 图表完成首轮排版的停留时长
     private static let stagingLayoutSettleDelay: Duration = .milliseconds(60)
     /// 预挂载阶段临时占位容器的微弱不透明度（避免被 UIKit 当作完全隐藏而跳过布局）
@@ -58,9 +54,7 @@ final class ConversationStackContainerController: UITabBarController {
     private let stagingHost = UIViewController()
     private var stagingView: UIView { stagingHost.view }
     private let navController = UINavigationController()
-    private let artifactsNavController = UINavigationController()
     private var rootHostingController: UIHostingController<AnyView>!
-    private var artifactsHostingController: UIHostingController<AnyView>!
 
     init(
         state: MobileState,
@@ -89,38 +83,18 @@ final class ConversationStackContainerController: UITabBarController {
         stagingHost.didMove(toParent: self)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
-        rootHostingController.navigationItem.title = L("对话", "Bots")
+        rootHostingController.navigationItem.backButtonTitle = L10n.appName
         rootHostingController.navigationItem.largeTitleDisplayMode = .never
         navController.view.backgroundColor = .systemBackground
         navController.navigationBar.prefersLargeTitles = false
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
-        let botsTabItem = UITabBarItem(
-            title: nil,
-            image: UIImage(systemName: "bubble.left.and.bubble.right"),
-            selectedImage: UIImage(systemName: "bubble.left.and.bubble.right.fill")
-        )
-        botsTabItem.accessibilityLabel = L("对话", "Bots")
-        navController.tabBarItem = botsTabItem
-
-        artifactsHostingController = UIHostingController(rootView: makeArtifactsRootView())
-        artifactsHostingController.navigationItem.title = L("应用", "Artifacts")
-        artifactsHostingController.navigationItem.largeTitleDisplayMode = .never
-        artifactsNavController.view.backgroundColor = .systemBackground
-        artifactsNavController.navigationBar.prefersLargeTitles = false
-        artifactsNavController.navigationBar.tintColor = .label
-        artifactsNavController.viewControllers = [artifactsHostingController]
-        let artifactsTabItem = UITabBarItem(
-            title: nil,
-            image: UIImage(systemName: "square.grid.2x2"),
-            selectedImage: UIImage(systemName: "square.grid.2x2.fill")
-        )
-        artifactsTabItem.accessibilityLabel = L("应用", "Artifacts")
-        artifactsNavController.tabBarItem = artifactsTabItem
-
-        viewControllers = [navController, artifactsNavController]
-        updateUnreadBadge(state.totalUnreadCount)
+        addChild(navController)
+        navController.view.frame = view.bounds
+        navController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(navController.view)
+        navController.didMove(toParent: self)
         startObservingNavigationRequest()
     }
 
@@ -155,7 +129,6 @@ final class ConversationStackContainerController: UITabBarController {
 
     func sync(
         state: MobileState,
-        totalUnreadCount: Int,
         dynamicTypeSize: DynamicTypeSize,
         onOpenSettings: @escaping () -> Void
     ) {
@@ -163,11 +136,9 @@ final class ConversationStackContainerController: UITabBarController {
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
-        updateUnreadBadge(totalUnreadCount)
 
         if typeSizeChanged {
             rootHostingController?.rootView = makeRootView()
-            artifactsHostingController?.rootView = makeArtifactsRootView()
             for vc in cachedControllers.values where isInNavigationStack(vc) {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
             }
@@ -188,10 +159,6 @@ final class ConversationStackContainerController: UITabBarController {
         if state.connections.contains(where: { $0.session.mirror.hasLoadedSnapshot }) {
             scheduleIdlePrewarmIfNeeded()
         }
-    }
-
-    private func updateUnreadBadge(_ count: Int) {
-        navController.tabBarItem.badgeValue = count > 0 ? "\(count)" : nil
     }
 
     /// 清理已删除会话或已移除服务器的栈外缓存控制器（sync 与返回列表时均调用，防止曾压栈的已删会话泄漏）
@@ -225,9 +192,6 @@ final class ConversationStackContainerController: UITabBarController {
             }
         }
 
-        if selectedIndex != 0 {
-            selectedIndex = 0
-        }
         if resetToRoot {
             if navController.presentedViewController != nil {
                 navController.dismiss(animated: false)
@@ -286,7 +250,23 @@ final class ConversationStackContainerController: UITabBarController {
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, connection.session.remoteFiles)
         let vc = UIHostingController(rootView: AnyView(detail))
-        vc.hidesBottomBarWhenPushed = true
+        vc.navigationItem.largeTitleDisplayMode = .never
+        navController.pushViewController(vc, animated: true)
+    }
+
+    /// 推入当前会话所属 Bot 的 Artifacts 列表页（聊天页「更多」菜单入口）
+    private func pushArtifacts(for ref: ConversationRef) {
+        guard let connection = state.pool.connection(for: ref),
+              let bot = connection.session.mirror.target(for: ref.conversationId)?.bot else { return }
+        let filter = ArtifactBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
+        let view = ArtifactsListView(
+            state: state,
+            filter: filter,
+            onOpenSettings: { [weak self] in self?.onOpenSettings() }
+        )
+            .dynamicTypeSize(dynamicTypeSize)
+            .environment(\.remoteFiles, connection.session.remoteFiles)
+        let vc = UIHostingController(rootView: view)
         vc.navigationItem.largeTitleDisplayMode = .never
         navController.pushViewController(vc, animated: true)
     }
@@ -301,18 +281,6 @@ final class ConversationStackContainerController: UITabBarController {
                 onOpenConversationFromRoot: { [weak self] ref in
                     self?.pushConversation(ref, resetToRoot: true)
                 },
-                onOpenSettings: { [weak self] in
-                    self?.onOpenSettings()
-                }
-            )
-            .dynamicTypeSize(dynamicTypeSize)
-        )
-    }
-
-    private func makeArtifactsRootView() -> AnyView {
-        AnyView(
-            ArtifactsListView(
-                state: state,
                 onOpenSettings: { [weak self] in
                     self?.onOpenSettings()
                 }
@@ -345,9 +313,9 @@ final class ConversationStackContainerController: UITabBarController {
             serverId: connection.id,
             conversationId: ref.conversationId,
             dynamicTypeSize: dynamicTypeSize,
-            onOpenDetail: { [weak self] in self?.pushDetail(for: ref) }
+            onOpenDetail: { [weak self] in self?.pushDetail(for: ref) },
+            onOpenArtifacts: { [weak self] in self?.pushArtifacts(for: ref) }
         )
-        vc.hidesBottomBarWhenPushed = true
         cachedControllers[ref] = vc
         return vc
     }

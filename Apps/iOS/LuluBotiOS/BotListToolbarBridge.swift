@@ -3,9 +3,32 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// iOS 首页导航栏原生按钮桥接：左右统一用系统原生 `UIBarButtonItem(image:)`，
-/// 确保左侧设置图标与右侧 `+` 在尺寸、字重、玻璃透亮度和正圆外形上完全一致；右侧菜单用 deferred 构建避免被 SwiftUI 刷新打断
+/// 首页导航栏左侧标题 + 连接状态（标题与右侧新建按钮同一行）：点击状态徽标进入设置页
+struct BotListNavTitleView: View {
+    let title: String
+    let status: ServerConnectionStatus
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.sm) {
+            Text(title)
+                .font(.title.weight(.bold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Button(action: onOpenSettings) {
+                ServerConnectionStatusBadge(status: status)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(status.title)
+            .accessibilityHint(L("打开设置", "Open Settings"))
+        }
+        .fixedSize()
+    }
+}
+
+/// iOS 首页导航栏原生按钮桥接：左侧为自定义标题 + 连接状态，右侧为自带 deferred 菜单的「+ 新建 Bot」原生按钮，保证刷新时菜单不被打断
 struct BotListToolbarBridge: UIViewControllerRepresentable {
+    let title: String
     let status: ServerConnectionStatus
     let showsCreate: Bool
     let canCreate: Bool
@@ -18,6 +41,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.sync(
+            title: title,
             status: status,
             showsCreate: showsCreate,
             canCreate: canCreate,
@@ -28,44 +52,77 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
 
     @MainActor
     final class Controller: UIViewController {
-        /// 连接中转圈按钮的固定边长（与系统栏位图标同高，保持圆形玻璃）
-        private static let connectingSpinnerSide: CGFloat = 24
-
-        private var lastStatus: ServerConnectionStatus?
-        private var currentStatus: ServerConnectionStatus = .connecting
+        private var headerTitle = L10n.appName
+        private var status: ServerConnectionStatus = .connecting
         private var showsCreate = true
         private var canCreate = false
         private var onOpenSettings: () -> Void = {}
         private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
+        private var leftHost: UIHostingController<AnyView>?
+        private var leftItem: UIBarButtonItem?
+        private var lastLeftState: (title: String, status: ServerConnectionStatus)?
         private var rightItem: UIBarButtonItem?
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
-            applyIfAttached(forceLeft: true)
+            applyLeftIfAttached()
+            applyRightIfAttached()
         }
 
         func sync(
+            title: String,
             status: ServerConnectionStatus,
             showsCreate: Bool,
             canCreate: Bool,
             onOpenSettings: @escaping () -> Void,
             createMenu: @escaping @MainActor () -> MenuModel
         ) {
-            self.currentStatus = status
+            self.headerTitle = title
+            self.status = status
             self.showsCreate = showsCreate
             self.canCreate = canCreate
             self.onOpenSettings = onOpenSettings
             self.createMenu = createMenu
-            applyIfAttached(forceLeft: false)
+            applyLeftIfAttached()
+            applyRightIfAttached()
         }
 
-        private func applyIfAttached(forceLeft: Bool) {
+        /// 左侧标题与连接状态组合视图（仅在标题或状态变化时更新，避免无谓重建）
+        private func applyLeftIfAttached() {
             guard let navItem = parent?.navigationItem else { return }
-
-            if forceLeft || lastStatus != currentStatus || navItem.leftBarButtonItem == nil {
-                lastStatus = currentStatus
-                navItem.leftBarButtonItem = makeLeftItem(for: currentStatus)
+            if leftHost == nil {
+                let host = UIHostingController(rootView: makeLeftView())
+                host.sizingOptions = [.intrinsicContentSize]
+                host.view.backgroundColor = .clear
+                leftHost = host
+                let item = UIBarButtonItem(customView: host.view)
+                // 标题与状态直接放在导航栏上，不要外层玻璃胶囊底
+                item.hidesSharedBackground = true
+                leftItem = item
+                navItem.leftBarButtonItem = item
+                lastLeftState = (headerTitle, status)
+                return
             }
+            if lastLeftState?.title != headerTitle || lastLeftState?.status != status {
+                lastLeftState = (headerTitle, status)
+                leftHost?.rootView = makeLeftView()
+            } else if navItem.leftBarButtonItem !== leftItem {
+                navItem.leftBarButtonItem = leftItem
+            }
+        }
+
+        private func makeLeftView() -> AnyView {
+            AnyView(
+                BotListNavTitleView(
+                    title: headerTitle,
+                    status: status,
+                    onOpenSettings: { [weak self] in self?.onOpenSettings() }
+                )
+            )
+        }
+
+        private func applyRightIfAttached() {
+            guard let navItem = parent?.navigationItem else { return }
 
             if !showsCreate {
                 rightItem = nil
@@ -99,38 +156,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             if navItem.rightBarButtonItem !== rightItem {
                 navItem.rightBarButtonItem = rightItem
             }
-        }
-
-        private func makeLeftItem(for status: ServerConnectionStatus) -> UIBarButtonItem {
-            let item: UIBarButtonItem
-            switch status {
-            case .connecting:
-                let button = UIButton(type: .system)
-                button.frame = CGRect(x: 0, y: 0, width: Self.connectingSpinnerSide, height: Self.connectingSpinnerSide)
-                let spinner = UIActivityIndicatorView(style: .medium)
-                spinner.isUserInteractionEnabled = false
-                spinner.translatesAutoresizingMaskIntoConstraints = false
-                spinner.startAnimating()
-                button.addSubview(spinner)
-                // 系统导航栏会把 customView 拉伸到玻璃圆尺寸，用约束让转圈始终居中
-                NSLayoutConstraint.activate([
-                    spinner.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-                    spinner.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-                ])
-                button.addAction(UIAction { [weak self] _ in self?.onOpenSettings() }, for: .touchUpInside)
-                item = UIBarButtonItem(customView: button)
-            case .connected:
-                let image = UIImage(
-                    systemName: ServerSettingsView.symbolName,
-                    withConfiguration: UIImage.SymbolConfiguration.preferringMonochrome()
-                )
-                item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() })
-            case .disconnected, .rejected:
-                let image = UIImage(systemName: ServerConnectionStatus.warningSymbol)
-                item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() })
-            }
-            item.accessibilityLabel = status == .connected ? L("设置", "Settings") : status.title
-            return item
         }
     }
 }

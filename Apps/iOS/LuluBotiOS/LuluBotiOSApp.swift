@@ -60,7 +60,7 @@ private struct OneStepSmallerType: ViewModifier {
     }
 }
 
-/// 底部原生双标签导航（Bots / Artifacts）；未配置服务器时停在空列表并弹出「服务器」设置
+/// 原生导航容器（对话列表 + 推入聊天页，无底部 TabBar）；未配置服务器时停在空列表并弹出「设置」
 struct RootView: View {
     @Bindable var state: MobileState
     @State private var isShowingServer = false
@@ -72,7 +72,6 @@ struct RootView: View {
                 ConversationNavigationHost(
                     state: state,
                     railSignature: state.railSignature,
-                    totalUnreadCount: state.totalUnreadCount,
                     dynamicTypeSize: dynamicTypeSize,
                     onOpenSettings: { isShowingServer = true }
                 )
@@ -84,15 +83,15 @@ struct RootView: View {
                         systemImage: ServerSettingsView.symbolName,
                         description: Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
                     )
-                    .navigationTitle(L("对话", "Bots"))
+                    .navigationTitle("")
                     .toolbarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
-                            Button { isShowingServer = true } label: {
-                                Label(L("设置", "Settings"), systemImage: ServerSettingsView.symbolName)
-                                    .symbolRenderingMode(.monochrome)
-                            }
-                            .tint(.primary)
+                            BotListNavTitleView(
+                                title: L10n.appName,
+                                status: .disconnected,
+                                onOpenSettings: { isShowingServer = true }
+                            )
                         }
                     }
                 }

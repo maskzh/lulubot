@@ -177,42 +177,9 @@ struct ServerSettingsView: View {
         }
     }
 
-    /// 右侧连接状态：小圆点 + 文字（与左侧勾选框明确区分语义）
-    @ViewBuilder
+    /// 右侧连接状态：复用与首页大标题旁一致的连接状态徽标
     private func statusBadge(_ session: EngineSession) -> some View {
-        let status = ServerConnectionStatus(session: session)
-        HStack(spacing: DS.Spacing.xs) {
-            switch status {
-            case .connected:
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-                Text(L("已连接", "Connected"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            case .connecting:
-                ProgressView()
-                    .controlSize(.mini)
-                Text(L("连接中", "Connecting"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            case .disconnected:
-                Circle()
-                    .fill(Color.orange)
-                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-                Text(L("已断开", "Disconnected"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            case .rejected:
-                Circle()
-                    .fill(Color.red)
-                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-                Text(L("被拒绝", "Refused"))
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-        }
-        .fixedSize()
+        ServerConnectionStatusBadge(status: ServerConnectionStatus(session: session))
     }
 
     private var footerText: String {

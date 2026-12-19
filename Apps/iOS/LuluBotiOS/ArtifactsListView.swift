@@ -4,7 +4,17 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// Artifacts 汇总列表：跨服务器汇总所有网页作品，按更新时间倒序展示，支持搜索、预览、切历史版本、复制链接与删除
+/// 按 Bot 过滤 Artifacts 列表的限定条件（从聊天页「更多」进入时只展示该 Bot 的作品）
+struct ArtifactBotFilter: Equatable {
+    /// 所属服务器连接标识
+    let serverId: String
+    /// Bot 标识
+    let botId: String
+    /// Bot 名称（列表标题与空态文案展示）
+    let botName: String
+}
+
+/// Artifacts 汇总列表：跨服务器汇总所有网页作品（或按 Bot 过滤），按更新时间倒序展示，支持搜索、预览、切历史版本、复制链接与删除
 struct ArtifactsListView: View {
     /// 图标徽章边长
     private static let iconBadgeSize: CGFloat = 40
@@ -14,6 +24,7 @@ struct ArtifactsListView: View {
     private static let rowInsets = EdgeInsets(top: DS.Spacing.lg, leading: DS.Spacing.xxl, bottom: DS.Spacing.lg, trailing: DS.Spacing.xxl)
 
     @Bindable var state: MobileState
+    let filter: ArtifactBotFilter?
     let onOpenSettings: () -> Void
 
     @State private var searchText = ""
@@ -21,7 +32,8 @@ struct ArtifactsListView: View {
     @State private var pendingDelete: ArtifactEntry?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var isMultiServer: Bool { state.connections.count >= 2 }
+    /// 是否在行副标题里展示服务器名（按 Bot 限定时只来自单台服务器，不展示）
+    private var showsServerName: Bool { filter == nil && state.connections.count >= 2 }
 
     /// 跨服务器汇总条目
     private struct ArtifactEntry: Identifiable {
@@ -42,9 +54,15 @@ struct ArtifactsListView: View {
     /// 跨服务器汇总后的全量作品（按最近更新时间倒序）
     private var allEntries: [ArtifactEntry] {
         state.connections.flatMap { connection in
+            if let filter, connection.id != filter.serverId { return [ArtifactEntry]() }
             let serverName = connection.displayName
-            return connection.session.mirror.artifacts.map { meta in
-                ArtifactEntry(
+            return connection.session.mirror.artifacts.compactMap { meta in
+                if let filter {
+                    // 优先按 botId 精确匹配；历史数据缺 botId 时退回按 botName 匹配
+                    let matches = meta.botId.map { $0 == filter.botId } ?? (meta.botName == filter.botName)
+                    guard matches else { return nil }
+                }
+                return ArtifactEntry(
                     id: "\(connection.id)::\(meta.id)",
                     serverId: connection.id,
                     serverName: serverName,
@@ -65,7 +83,7 @@ struct ArtifactsListView: View {
                 || entry.meta.id.lowercased().contains(query)
                 || (entry.meta.description?.lowercased().contains(query) ?? false)
                 || (entry.meta.botName?.lowercased().contains(query) ?? false)
-                || (isMultiServer && entry.serverName.lowercased().contains(query))
+                || (showsServerName && entry.serverName.lowercased().contains(query))
         }
     }
 
@@ -80,7 +98,7 @@ struct ArtifactsListView: View {
         .overlay {
             emptyOverlay(isEmpty: entries.isEmpty)
         }
-        .navigationTitle(L("应用", "Artifacts"))
+        .navigationTitle(filter.map { L("\($0.botName) 的应用", "\($0.botName) Artifacts") } ?? L("应用", "Artifacts"))
         .toolbarTitleDisplayMode(.inline)
         .searchable(
             text: $searchText,
@@ -120,7 +138,7 @@ struct ArtifactsListView: View {
         let meta = entry.meta
         let subtitleParts: [String] = [
             meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines),
-            isMultiServer ? entry.serverName : nil,
+            showsServerName ? entry.serverName : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
         return Button {
             openPreview(entry, version: nil)
@@ -234,6 +252,12 @@ struct ArtifactsListView: View {
         } else if isEmpty {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ContentUnavailableView.search(text: searchText)
+            } else if let filter {
+                ContentUnavailableView(
+                    L("暂无 Artifacts", "No Artifacts"),
+                    systemImage: "square.grid.2x2",
+                    description: Text(L("\(filter.botName) 还没有生成过可交互网页或报告。", "\(filter.botName) hasn't created any artifacts yet."))
+                )
             } else {
                 ContentUnavailableView(
                     L("暂无 Artifacts", "No Artifacts"),

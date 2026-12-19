@@ -28,6 +28,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     let serverId: String
     let conversationId: String
     private let onOpenDetail: () -> Void
+    private let onOpenArtifacts: () -> Void
 
     /// 当前会话的跨服引用
     var ref: ConversationRef { ConversationRef(serverId: serverId, conversationId: conversationId) }
@@ -71,7 +72,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         serverId: String,
         conversationId: String,
         dynamicTypeSize: DynamicTypeSize,
-        onOpenDetail: @escaping () -> Void
+        onOpenDetail: @escaping () -> Void,
+        onOpenArtifacts: @escaping () -> Void
     ) {
         self.session = session
         self.models = models
@@ -79,6 +81,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         self.conversationId = conversationId
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenDetail = onOpenDetail
+        self.onOpenArtifacts = onOpenArtifacts
         self.transcriptController = ChatTranscriptCollectionController(
             session: session,
             serverId: serverId,
@@ -521,6 +524,12 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         ) { [weak self] in
             guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
             self.session.perform(.resetBotContext(current))
+        })
+        elements.append(.action(
+            title: L("查看应用", "View Artifacts"),
+            icon: .systemImage("square.grid.2x2")
+        ) { [weak self] in
+            self?.onOpenArtifacts()
         })
         // 更多按钮兼作连接状态指示：连接中图标呼吸闪动，异常时换成空心感叹号
         let item = UIBarButtonItem(
