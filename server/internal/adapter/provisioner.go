@@ -470,15 +470,22 @@ func DerivedSessionID(botID, scope string) string {
 		bytes[0:4], bytes[4:6], bytes[6:8], bytes[8:10], bytes[10:16])
 }
 
+func codexTrustProjectsArg(paths []string) string {
+	entries := make([]string, len(paths))
+	for i, p := range paths {
+		entries[i] = fmt.Sprintf(`%s={trust_level="trusted"}`, tomlQuoted(p))
+	}
+	return "projects={" + strings.Join(entries, ",") + "}"
+}
+
 func subagentTrustArguments(integration protocol.AgentIntegration, workspace string) []string {
 	paths := trustPaths(workspace)
 	switch integration {
 	case protocol.IntegrationCodex:
-		args := make([]string, 0, len(paths)*2)
-		for _, p := range paths {
-			args = append(args, "-c", fmt.Sprintf(`projects."%s".trust_level="trusted"`, p))
+		if len(paths) == 0 {
+			return nil
 		}
-		return args
+		return []string{"-c", codexTrustProjectsArg(paths)}
 	case protocol.IntegrationAgy:
 		return []string{"--settings", mustCompactJSON(map[string]any{"trustedWorkspaces": paths})}
 	case protocol.IntegrationPi:
@@ -496,9 +503,9 @@ func trustArguments(integration protocol.AgentIntegration, workspace, sharedWork
 	}
 	switch integration {
 	case protocol.IntegrationCodex:
-		args := make([]string, 0, len(paths)*2+2)
-		for _, p := range paths {
-			args = append(args, "-c", fmt.Sprintf(`projects."%s".trust_level="trusted"`, p))
+		args := make([]string, 0, 4)
+		if len(paths) > 0 {
+			args = append(args, "-c", codexTrustProjectsArg(paths))
 		}
 		if len(sharedPaths) > 0 {
 			quoted := make([]string, len(sharedPaths))

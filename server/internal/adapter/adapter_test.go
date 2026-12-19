@@ -477,3 +477,45 @@ func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
 		t.Fatalf("StripSessionBindingArguments=%v want=%v", stripped, want)
 	}
 }
+
+func TestCodexTrustArgumentsUseInlineProjectsTable(t *testing.T) {
+	// 路径中含点号（如 ~/.lulubot/bots/...）时，新版 codex-cli（0.178+）按点号拆分 -c 键路径会拒绝 projects."...".trust_level，
+	// 必须使用 projects={"<path>"={trust_level="trusted"}} 内联表格式。
+	ws := filepath.Join(t.TempDir(), ".lulubot", "bots", "bot-demo")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(t.TempDir(), ".lulubot", "bots", "shared")
+	if err := os.MkdirAll(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(label string, args []string) {
+		t.Helper()
+		var projectsArg string
+		for i := 0; i < len(args)-1; i++ {
+			if args[i] != "-c" {
+				continue
+			}
+			val := args[i+1]
+			if strings.HasPrefix(val, "projects.") {
+				t.Fatalf("%s 不应使用点分键路径 projects.\"...\": %s", label, val)
+			}
+			if strings.HasPrefix(val, "projects={") {
+				projectsArg = val
+			}
+		}
+		if projectsArg == "" {
+			t.Fatalf("%s 缺少 projects={...} 内联表参数: %v", label, args)
+		}
+		for _, p := range trustPaths(ws) {
+			wantEntry := tomlQuoted(p) + `={trust_level="trusted"}`
+			if !strings.Contains(projectsArg, wantEntry) {
+				t.Fatalf("%s 缺少路径信任项 %s: %s", label, wantEntry, projectsArg)
+			}
+		}
+	}
+
+	check("Bot 启动", trustArguments(protocol.IntegrationCodex, ws, shared))
+	check("子代理启动", subagentTrustArguments(protocol.IntegrationCodex, ws))
+}
