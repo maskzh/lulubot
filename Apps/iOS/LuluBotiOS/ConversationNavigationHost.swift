@@ -5,33 +5,34 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// iOS 端原生标签与导航容器：用原生 `UITabBarController` 承载「Bots / Artifacts」双标签，
+/// iOS 端原生标签与导航容器：用原生 `UITabBarController` 承载「Bots / Artifacts / Settings」三标签（纯图标），
+/// 并在 TabBar 左侧悬浮独立「新建 Bot」玻璃按钮；
 /// Bots 标签直接挂载 `UINavigationController` 承接原生推入、侧滑返回、`hidesBottomBarWhenPushed` 与 `keyboardLayoutGuide` 联动，
 /// 并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
 struct ConversationNavigationHost: UIViewControllerRepresentable {
     let state: MobileState
     /// 各连接会话列表与快照状态签名（驱动增删改排序会话时同步预热与缓存清理）
     let railSignature: String
+    /// 各连接就绪状态签名（驱动左下角新建按钮可用态同步）
+    let connectionReadinessSignature: String
     /// 所有连接未读总数（驱动 Bots Tab 角标同步）
     let totalUnreadCount: Int
     let dynamicTypeSize: DynamicTypeSize
-    let onOpenSettings: () -> Void
 
     func makeUIViewController(context: Context) -> ConversationStackContainerController {
         ConversationStackContainerController(
             state: state,
-            dynamicTypeSize: dynamicTypeSize,
-            onOpenSettings: onOpenSettings
+            dynamicTypeSize: dynamicTypeSize
         )
     }
 
     func updateUIViewController(_ controller: ConversationStackContainerController, context: Context) {
         _ = railSignature
+        _ = connectionReadinessSignature
         controller.sync(
             state: state,
             totalUnreadCount: totalUnreadCount,
-            dynamicTypeSize: dynamicTypeSize,
-            onOpenSettings: onOpenSettings
+            dynamicTypeSize: dynamicTypeSize
         )
     }
 }
@@ -42,10 +43,21 @@ final class ConversationStackContainerController: UITabBarController {
     private static let stagingLayoutSettleDelay: Duration = .milliseconds(60)
     /// 预挂载阶段临时占位容器的微弱不透明度（避免被 UIKit 当作完全隐藏而跳过布局）
     private static let stagingAlpha: CGFloat = 0.001
+    /// 设置标签索引
+    private static let settingsTabIndex = 2
+    /// TabBar 左侧独立新建按钮的直径（正圆玻璃）
+    private static let createButtonSize: CGFloat = 52
+    /// TabBar 左侧独立新建按钮距屏幕左边缘的间距
+    private static let createButtonLeading: CGFloat = 20
+    /// TabBar 左侧独立新建按钮的 `+` 图标字号
+    private static let createButtonSymbolPointSize: CGFloat = 20
+    /// 判断 `tabBar.frame` 是否包含底部安全区的高度余量阈值
+    private static let tabBarSafeAreaThreshold: CGFloat = 56
+    /// 独立新建按钮显隐过渡时长
+    private static let createButtonFadeDuration: TimeInterval = 0.2
 
     private var state: MobileState
     private var dynamicTypeSize: DynamicTypeSize
-    private var onOpenSettings: () -> Void
 
     /// 与 Mac 主窗口共用的 LRU 会话保活池（键为 ConversationRef 复合 key）
     private var mountPool = ConversationMountPool()
@@ -59,17 +71,19 @@ final class ConversationStackContainerController: UITabBarController {
     private var stagingView: UIView { stagingHost.view }
     private let navController = UINavigationController()
     private let artifactsNavController = UINavigationController()
+    private let settingsNavController = UINavigationController()
     private var rootHostingController: UIHostingController<AnyView>!
     private var artifactsHostingController: UIHostingController<AnyView>!
+    private var settingsHostingController: UIHostingController<AnyView>!
+    /// 位于 TabBar 左侧的独立新建 Bot/群聊按钮
+    private var createButton: UIButton?
 
     init(
         state: MobileState,
-        dynamicTypeSize: DynamicTypeSize,
-        onOpenSettings: @escaping () -> Void
+        dynamicTypeSize: DynamicTypeSize
     ) {
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
-        self.onOpenSettings = onOpenSettings
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -119,9 +133,33 @@ final class ConversationStackContainerController: UITabBarController {
         artifactsTabItem.accessibilityLabel = L("Artifacts", "Artifacts")
         artifactsNavController.tabBarItem = artifactsTabItem
 
-        viewControllers = [navController, artifactsNavController]
+        settingsHostingController = UIHostingController(rootView: makeSettingsRootView())
+        settingsHostingController.navigationItem.title = L("设置", "Settings")
+        settingsHostingController.navigationItem.largeTitleDisplayMode = .never
+        settingsNavController.view.backgroundColor = .systemBackground
+        settingsNavController.navigationBar.prefersLargeTitles = false
+        settingsNavController.navigationBar.tintColor = .label
+        settingsNavController.viewControllers = [settingsHostingController]
+        let settingsTabItem = UITabBarItem(
+            title: nil,
+            image: UIImage(systemName: ServerSettingsView.symbolName),
+            selectedImage: UIImage(systemName: "gearshape.fill")
+        )
+        settingsTabItem.accessibilityLabel = L("设置", "Settings")
+        settingsNavController.tabBarItem = settingsTabItem
+
+        viewControllers = [navController, artifactsNavController, settingsNavController]
+        if state.connections.isEmpty {
+            selectedIndex = Self.settingsTabIndex
+        }
+        setupCreateButton()
         updateUnreadBadge(state.totalUnreadCount)
         startObservingNavigationRequest()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutCreateButton()
     }
 
     override func didReceiveMemoryWarning() {
@@ -132,18 +170,18 @@ final class ConversationStackContainerController: UITabBarController {
     func sync(
         state: MobileState,
         totalUnreadCount: Int,
-        dynamicTypeSize: DynamicTypeSize,
-        onOpenSettings: @escaping () -> Void
+        dynamicTypeSize: DynamicTypeSize
     ) {
         let typeSizeChanged = self.dynamicTypeSize != dynamicTypeSize
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
-        self.onOpenSettings = onOpenSettings
         updateUnreadBadge(totalUnreadCount)
+        createButton?.isEnabled = canCreate
 
         if typeSizeChanged {
             rootHostingController?.rootView = makeRootView()
             artifactsHostingController?.rootView = makeArtifactsRootView()
+            settingsHostingController?.rootView = makeSettingsRootView()
             for vc in cachedControllers.values where isInNavigationStack(vc) {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
             }
@@ -267,6 +305,10 @@ final class ConversationStackContainerController: UITabBarController {
         navController.pushViewController(vc, animated: true)
     }
 
+    private func openSettingsTab() {
+        selectedIndex = Self.settingsTabIndex
+    }
+
     private func makeRootView() -> AnyView {
         AnyView(
             BotListView(
@@ -278,7 +320,7 @@ final class ConversationStackContainerController: UITabBarController {
                     self?.pushConversation(ref, resetToRoot: true)
                 },
                 onOpenSettings: { [weak self] in
-                    self?.onOpenSettings()
+                    self?.openSettingsTab()
                 }
             )
             .dynamicTypeSize(dynamicTypeSize)
@@ -290,11 +332,152 @@ final class ConversationStackContainerController: UITabBarController {
             ArtifactsListView(
                 state: state,
                 onOpenSettings: { [weak self] in
-                    self?.onOpenSettings()
+                    self?.openSettingsTab()
                 }
             )
             .dynamicTypeSize(dynamicTypeSize)
         )
+    }
+
+    private func makeSettingsRootView() -> AnyView {
+        AnyView(
+            ServerSettingsView(state: state, showsCloseButton: false)
+                .dynamicTypeSize(dynamicTypeSize)
+        )
+    }
+
+    // MARK: - TabBar 左侧独立新建 Bot 按钮
+
+    private var canCreate: Bool {
+        state.connections.contains { $0.session.remoteConnected == true && !$0.session.mirror.creatableAgents.isEmpty }
+    }
+
+    private func setupCreateButton() {
+        var config = UIButton.Configuration.glass()
+        config.cornerStyle = .capsule
+        config.baseForegroundColor = .label
+        config.image = UIImage(
+            systemName: "plus",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: Self.createButtonSymbolPointSize, weight: .medium)
+        )
+        let button = UIButton(configuration: config)
+        button.accessibilityLabel = L("新建 Bot", "New Bot")
+        button.showsMenuAsPrimaryAction = true
+        button.menu = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                let build: @MainActor () -> [UIMenuElement] = {
+                    guard let self else { return [] }
+                    return NativeMenuBuilder.uiMenu(self.makeCreateMenu()).children
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { completion(build()) }
+                } else {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }
+                }
+            }
+        ])
+        button.isEnabled = canCreate
+        view.addSubview(button)
+        createButton = button
+    }
+
+    private func layoutCreateButton() {
+        guard let button = createButton else { return }
+        view.bringSubviewToFront(button)
+        let barFrame = tabBar.frame
+        let safeBottom = view.safeAreaInsets.bottom
+        let visualHeight = barFrame.height > safeBottom + Self.tabBarSafeAreaThreshold
+            ? barFrame.height - safeBottom
+            : barFrame.height
+        let centerY = barFrame.minY + visualHeight / 2
+        let size = Self.createButtonSize
+        button.frame = CGRect(
+            x: view.safeAreaInsets.left + Self.createButtonLeading,
+            y: round(centerY - size / 2),
+            width: size,
+            height: size
+        )
+        updateCreateButtonVisibility(animated: false)
+    }
+
+    private func updateCreateButtonVisibility(animated: Bool) {
+        guard let button = createButton else { return }
+        let shouldShow = !tabBar.isHidden && navController.viewControllers.count <= 1
+        let targetAlpha: CGFloat = shouldShow ? 1 : 0
+        guard button.alpha != targetAlpha || button.isUserInteractionEnabled != shouldShow else { return }
+        button.isUserInteractionEnabled = shouldShow
+        if animated {
+            UIView.animate(withDuration: Self.createButtonFadeDuration) {
+                button.alpha = targetAlpha
+            }
+        } else {
+            button.alpha = targetAlpha
+        }
+    }
+
+    /// 独立新建按钮菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示
+    private func makeCreateMenu() -> MenuModel {
+        let connections = state.connections
+        if connections.count == 1, let connection = connections.first {
+            return createMenuModel(for: connection)
+        }
+        var groups: [MenuElement] = []
+        for connection in connections {
+            let mirror = connection.session.mirror
+            guard connection.session.remoteConnected == true, !mirror.creatableAgents.isEmpty else { continue }
+            var items: [MenuElement] = mirror.creatableAgents.map { agent in
+                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) { [weak self] in
+                    self?.createBot(agent: agent, connection: connection)
+                }
+            }
+            if mirror.bots.count >= BotGroup.minMembers {
+                items.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) { [weak self] in
+                    self?.presentNewGroupSheet(for: connection)
+                })
+            }
+            groups.append(.group(title: connection.displayName, items))
+        }
+        return MenuModel(elements: groups)
+    }
+
+    private func createMenuModel(for connection: ServerConnection<ConversationModels>) -> MenuModel {
+        let mirror = connection.session.mirror
+        var elements: [MenuElement] = [
+            .group(title: L("新建 Bot", "New Bot"), mirror.creatableAgents.map { agent in
+                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) { [weak self] in
+                    self?.createBot(agent: agent, connection: connection)
+                }
+            })
+        ]
+        if mirror.bots.count >= BotGroup.minMembers {
+            elements.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) { [weak self] in
+                self?.presentNewGroupSheet(for: connection)
+            })
+        }
+        return MenuModel(elements: elements)
+    }
+
+    private func createBot(agent: ExternalAgent, connection: ServerConnection<ConversationModels>) {
+        Task {
+            if let bot = await connection.session.createBot(.createBot(agent: agent)) {
+                pushConversation(ConversationRef(serverId: connection.id, conversationId: bot.id))
+            }
+        }
+    }
+
+    private func presentNewGroupSheet(for connection: ServerConnection<ConversationModels>) {
+        let form = NavigationStack {
+            NewGroupForm(bots: connection.session.mirror.bots) { [weak self] draft in
+                self?.dismiss(animated: true)
+                Task { [weak self] in
+                    if let group = await connection.session.createGroup(draft) {
+                        self?.pushConversation(ConversationRef(serverId: connection.id, conversationId: group.id))
+                    }
+                }
+            }
+        }
+        .dynamicTypeSize(dynamicTypeSize)
+        present(UIHostingController(rootView: form), animated: true)
     }
 
     /// 当前全部连接按顺序展开的会话引用（用于预挂载与缓存清理）
@@ -419,10 +602,26 @@ final class ConversationStackContainerController: UITabBarController {
 }
 
 extension ConversationStackContainerController: UINavigationControllerDelegate {
+    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+        let hiding = viewController.hidesBottomBarWhenPushed || navigationController.viewControllers.count > 1
+        if let button = createButton {
+            let targetAlpha: CGFloat = hiding ? 0 : 1
+            button.isUserInteractionEnabled = !hiding
+            if animated {
+                UIView.animate(withDuration: Self.createButtonFadeDuration) {
+                    button.alpha = targetAlpha
+                }
+            } else {
+                button.alpha = targetAlpha
+            }
+        }
+    }
+
     /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话，并清理已退出导航栈的失效缓存控制器
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         let visible = navigationController.viewControllers.compactMap { $0 as? ChatViewController }.last?.ref
         if state.visibleConversation != visible { state.visibleConversation = visible }
+        updateCreateButtonVisibility(animated: false)
         pruneStaleCachedControllers()
     }
 }
