@@ -3,8 +3,8 @@
 
 # 自签证书通用名称
 SIGN_IDENTITY="${LULUBOT_SIGN_IDENTITY:-LuluBot Local Signing}"
-# Apple Development 证书的团队 ID（证书 OU）；免费开发者账号同样适用，Mac 不需要描述文件
-SIGN_TEAM_ID="${LULUBOT_TEAM_ID:-YOUR_TEAM_ID}"
+# Apple Development 证书的团队 ID（证书 OU），由使用者通过 LULUBOT_TEAM_ID 指定；留空时匹配任意有效的 Apple Development 身份
+SIGN_TEAM_ID="${LULUBOT_TEAM_ID:-}"
 # 专用签名钥匙串：与登录钥匙串隔离，命令行即可解锁，不弹系统窗口
 SIGN_KEYCHAIN="${HOME}/Library/Keychains/lulubot-signing.keychain-db"
 # 本机签名机密目录（仅本账户可读）
@@ -37,9 +37,10 @@ find_apple_development_identity() {
       printing { print }
       printing && /^-----END CERTIFICATE-----/ { exit }
     ' | openssl x509 -noout -subject -nameopt RFC2253 2>/dev/null)"
-    case "${subject}" in
-      *"OU=${SIGN_TEAM_ID}"*) printf '%s\n' "${hash}"; return 0 ;;
-    esac
+    if [ -z "${SIGN_TEAM_ID}" ] || case "${subject}" in *"OU=${SIGN_TEAM_ID}"*) true ;; *) false ;; esac; then
+      printf '%s\n' "${hash}"
+      return 0
+    fi
   done <<< "${hashes}"
   return 1
 }

@@ -29,7 +29,7 @@ struct TextEntityDetectorTests {
     @Test("识别 file://、~/... 与 /绝对路径并规范化为 file:// URL")
     func localFilePaths() {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let text = "文件：file:///tmp/demo.txt，配置 ~/notes/todo.md，代码 /Users/test/Workspaces/app.swift"
+        let text = "文件：file:///tmp/demo.txt，配置 ~/notes/todo.md，代码 /Users/demo/Workspaces/app.swift"
         let entities = TextEntityDetector.detect(in: text)
         #expect(entities.count == 3)
 
@@ -39,18 +39,18 @@ struct TextEntityDetectorTests {
         #expect(substring(text, entities[1].range) == "~/notes/todo.md")
         #expect(entities[1].kind == .localFile(URL(fileURLWithPath: "\(home)/notes/todo.md").standardizedFileURL))
 
-        #expect(substring(text, entities[2].range) == "/Users/test/Workspaces/app.swift")
-        #expect(entities[2].kind == .localFile(URL(fileURLWithPath: "/Users/test/Workspaces/app.swift").standardizedFileURL))
+        #expect(substring(text, entities[2].range) == "/Users/demo/Workspaces/app.swift")
+        #expect(entities[2].kind == .localFile(URL(fileURLWithPath: "/Users/demo/Workspaces/app.swift").standardizedFileURL))
     }
 
     @Test("剥离 :行号、:行:列、#L行号 与中英文标点")
     func stripLineSuffixAndPunctuation() {
-        let text = "见（/Users/test/a.swift:12:5），以及 [~/docs/readme.md#L10-L20] 和 file:///tmp/log.txt:42。"
+        let text = "见（/Users/demo/a.swift:12:5），以及 [~/docs/readme.md#L10-L20] 和 file:///tmp/log.txt:42。"
         let entities = TextEntityDetector.detect(in: text)
         #expect(entities.count == 3)
 
-        #expect(substring(text, entities[0].range) == "/Users/test/a.swift:12:5")
-        #expect(entities[0].url == URL(fileURLWithPath: "/Users/test/a.swift").standardizedFileURL)
+        #expect(substring(text, entities[0].range) == "/Users/demo/a.swift:12:5")
+        #expect(entities[0].url == URL(fileURLWithPath: "/Users/demo/a.swift").standardizedFileURL)
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         #expect(substring(text, entities[1].range) == "~/docs/readme.md#L10-L20")
@@ -62,22 +62,22 @@ struct TextEntityDetectorTests {
 
     @Test("保留路径内平衡括号，剥离外层包裹括号")
     func balancedBrackets() {
-        let text = "(/Users/test/dir(1)/file(2).txt) 与 (https://en.wikipedia.org/wiki/Swift_(language))"
+        let text = "(/Users/demo/dir(1)/file(2).txt) 与 (https://en.wikipedia.org/wiki/Swift_(language))"
         let entities = TextEntityDetector.detect(in: text)
         #expect(entities.count == 2)
 
-        #expect(substring(text, entities[0].range) == "/Users/test/dir(1)/file(2).txt")
+        #expect(substring(text, entities[0].range) == "/Users/demo/dir(1)/file(2).txt")
         #expect(substring(text, entities[1].range) == "https://en.wikipedia.org/wiki/Swift_(language)")
     }
 
     @Test("支持中文文件名与中文标点紧邻")
     func chineseFilenameAndPunctuation() {
-        let text = "请打开「/Users/test/文档/设计稿.md」，或者看 ~/桌面/会议纪要.pdf！"
+        let text = "请打开「/Users/demo/文档/设计稿.md」，或者看 ~/桌面/会议纪要.pdf！"
         let entities = TextEntityDetector.detect(in: text)
         #expect(entities.count == 2)
 
-        #expect(substring(text, entities[0].range) == "/Users/test/文档/设计稿.md")
-        #expect(entities[0].url == URL(fileURLWithPath: "/Users/test/文档/设计稿.md").standardizedFileURL)
+        #expect(substring(text, entities[0].range) == "/Users/demo/文档/设计稿.md")
+        #expect(entities[0].url == URL(fileURLWithPath: "/Users/demo/文档/设计稿.md").standardizedFileURL)
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         #expect(substring(text, entities[1].range) == "~/桌面/会议纪要.pdf")
@@ -106,27 +106,27 @@ struct TextEntityDetectorTests {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         #expect(TextEntityDetector.detectStandaloneURL(in: "https://example.com/a") == URL(string: "https://example.com/a"))
         #expect(TextEntityDetector.detectStandaloneURL(in: "~/notes/a.md:18") == URL(fileURLWithPath: "\(home)/notes/a.md").standardizedFileURL)
-        #expect(TextEntityDetector.detectStandaloneURL(in: "/Users/test/app.swift#L12-L20") == URL(fileURLWithPath: "/Users/test/app.swift").standardizedFileURL)
+        #expect(TextEntityDetector.detectStandaloneURL(in: "/Users/demo/app.swift#L12-L20") == URL(fileURLWithPath: "/Users/demo/app.swift").standardizedFileURL)
         #expect(TextEntityDetector.detectStandaloneURL(in: "file:///tmp/a.txt") == URL(fileURLWithPath: "/tmp/a.txt").standardizedFileURL)
 
         // 非整段路径或单段命令不应命中
-        #expect(TextEntityDetector.detectStandaloneURL(in: "cat /Users/test/app.swift") == nil)
+        #expect(TextEntityDetector.detectStandaloneURL(in: "cat /Users/demo/app.swift") == nil)
         #expect(TextEntityDetector.detectStandaloneURL(in: "/btw") == nil)
         #expect(TextEntityDetector.detectStandaloneURL(in: "Sources/LuluBotCore/App.swift") == nil)
     }
 
     @Test("Markdown 解析：行内代码路径保留 .code 样式并挂 .link，显式本地路径链接规范化为 file://")
     func markdownIntegration() {
-        let md = "查看 `/Users/test/app.swift:12`、`/btw`、[配置](~/notes/a.md#L5) 与 [代码](/etc/hosts)。"
+        let md = "查看 `/Users/demo/app.swift:12`、`/btw`、[配置](~/notes/a.md#L5) 与 [代码](/etc/hosts)。"
         guard case .paragraph(let text) = MarkdownDocument.parse(md).first else {
             Issue.record("应解析为段落")
             return
         }
 
         let runs = Array(text.runs)
-        let codePathRun = runs.first { String(text[$0.range].characters) == "/Users/test/app.swift:12" }
+        let codePathRun = runs.first { String(text[$0.range].characters) == "/Users/demo/app.swift:12" }
         #expect(codePathRun?.inlinePresentationIntent?.contains(.code) == true)
-        #expect(codePathRun?.link == URL(fileURLWithPath: "/Users/test/app.swift").standardizedFileURL)
+        #expect(codePathRun?.link == URL(fileURLWithPath: "/Users/demo/app.swift").standardizedFileURL)
 
         let commandRun = runs.first { String(text[$0.range].characters) == "/btw" }
         #expect(commandRun?.inlinePresentationIntent?.contains(.code) == true)
@@ -143,7 +143,7 @@ struct TextEntityDetectorTests {
     @Test("annotate 保留基础样式并允许自定义实体样式")
     func annotateStyles() {
         let attributed = TextEntityDetector.annotate(
-            "见 /Users/test/a.swift。",
+            "见 /Users/demo/a.swift。",
             applyBase: { piece in
                 piece.inlinePresentationIntent = .stronglyEmphasized
             },
@@ -151,10 +151,10 @@ struct TextEntityDetectorTests {
                 piece.inlinePresentationIntent = [.stronglyEmphasized, .emphasized]
             }
         )
-        #expect(String(attributed.characters) == "见 /Users/test/a.swift。")
+        #expect(String(attributed.characters) == "见 /Users/demo/a.swift。")
         let linkRun = attributed.runs.first { $0.link != nil }
         #expect(linkRun != nil)
-        #expect(linkRun?.link == URL(fileURLWithPath: "/Users/test/a.swift").standardizedFileURL)
+        #expect(linkRun?.link == URL(fileURLWithPath: "/Users/demo/a.swift").standardizedFileURL)
         #expect(linkRun?.inlinePresentationIntent?.contains(.stronglyEmphasized) == true)
         #expect(linkRun?.inlinePresentationIntent?.contains(.emphasized) == true)
     }

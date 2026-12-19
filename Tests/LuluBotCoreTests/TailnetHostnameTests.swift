@@ -9,7 +9,7 @@ struct TailnetHostnameTests {
         #expect(TailnetHostname.make(deviceName: "MacBook Pro") == "macbook-pro-lulubot")
         #expect(TailnetHostname.make(deviceName: "iPhone") == "iphone-lulubot")
         #expect(TailnetHostname.make(deviceName: "Alice’s iPhone Air") == "alices-iphone-air-lulubot")
-        #expect(TailnetHostname.make(deviceName: "郑的 MacBook  Pro (2)") == "macbook-pro-2-lulubot")
+        #expect(TailnetHostname.make(deviceName: "小明的 MacBook  Pro (2)") == "macbook-pro-2-lulubot")
         #expect(TailnetHostname.make(deviceName: "鹿鹿") == "lulubot")
         #expect(TailnetHostname.make(deviceName: "") == "lulubot")
         // 设备名里已有 lulubot 时不重复

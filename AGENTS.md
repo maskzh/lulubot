@@ -2,7 +2,7 @@
 
 > 品牌名统一为 **Lulu Bot**（各语言相同，不做本地化，代码里用 `L10n.appName`），不再使用中文名「鹿鹿」；代码标识符、文件与 bundle 名仍是 `LuluBot`。
 
-本文档供在本仓库（`/Users/test/Workspaces/maskzh/lulubot`）中进行研发、重构与自迭代的开发者及编码 Agent（Claude Code / Codex / AGY 等）共同遵守。
+本文档供在本仓库中进行研发、重构与自迭代的开发者及编码 Agent（Claude Code / Codex / AGY 等）共同遵守。
 
 ---
 
