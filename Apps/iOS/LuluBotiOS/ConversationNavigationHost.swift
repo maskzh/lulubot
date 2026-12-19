@@ -89,31 +89,35 @@ final class ConversationStackContainerController: UITabBarController {
         stagingHost.didMove(toParent: self)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
-        rootHostingController.title = L("对话", "Bots")
+        rootHostingController.navigationItem.title = L("对话", "Bots")
         rootHostingController.navigationItem.largeTitleDisplayMode = .never
         navController.view.backgroundColor = .systemBackground
         navController.navigationBar.prefersLargeTitles = false
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
-        navController.tabBarItem = UITabBarItem(
-            title: L("对话", "Bots"),
+        let botsTabItem = UITabBarItem(
+            title: nil,
             image: UIImage(systemName: "bubble.left.and.bubble.right"),
             selectedImage: UIImage(systemName: "bubble.left.and.bubble.right.fill")
         )
+        botsTabItem.accessibilityLabel = L("对话", "Bots")
+        navController.tabBarItem = botsTabItem
 
         artifactsHostingController = UIHostingController(rootView: makeArtifactsRootView())
-        artifactsHostingController.title = L("应用", "Artifacts")
+        artifactsHostingController.navigationItem.title = L("应用", "Artifacts")
         artifactsHostingController.navigationItem.largeTitleDisplayMode = .never
         artifactsNavController.view.backgroundColor = .systemBackground
         artifactsNavController.navigationBar.prefersLargeTitles = false
         artifactsNavController.navigationBar.tintColor = .label
         artifactsNavController.viewControllers = [artifactsHostingController]
-        artifactsNavController.tabBarItem = UITabBarItem(
-            title: L("应用", "Artifacts"),
+        let artifactsTabItem = UITabBarItem(
+            title: nil,
             image: UIImage(systemName: "square.grid.2x2"),
             selectedImage: UIImage(systemName: "square.grid.2x2.fill")
         )
+        artifactsTabItem.accessibilityLabel = L("应用", "Artifacts")
+        artifactsNavController.tabBarItem = artifactsTabItem
 
         viewControllers = [navController, artifactsNavController]
         updateUnreadBadge(state.totalUnreadCount)
