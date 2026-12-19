@@ -92,6 +92,12 @@ Linux 部署与交叉编译见 [docs/deploy-linux.md](docs/deploy-linux.md)。
 
 工程内部约定、设计系统红线与提交规范见 [AGENTS.md](./AGENTS.md)（Claude Code 入口见 [CLAUDE.md](./CLAUDE.md)）。
 
+## 参与贡献与安全
+
+- 贡献指南：[CONTRIBUTING.md](./CONTRIBUTING.md)
+- 行为准则：[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)
+- 安全问题请按 [SECURITY.md](./SECURITY.md) 私下报告，不要在公开 Issue 中披露漏洞。
+
 ## License
 
 本项目基于 [MIT License](./LICENSE) 开源。第三方组件声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。

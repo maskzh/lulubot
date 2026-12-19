@@ -10,3 +10,5 @@ xcuserdata/
 DerivedData/
 /.build-linux
 Apps/iOS/Frameworks/
+.vscode/
+.env
