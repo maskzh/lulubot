@@ -267,9 +267,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     }
 
     func markPrewarming(_ prewarming: Bool) {
-        if !prewarming, isViewLoaded {
-            scrollDriver.handlePrewarmFinished()
-        }
+        scrollDriver.isPrewarming = prewarming
     }
 
     func updateDynamicTypeSize(_ next: DynamicTypeSize) {

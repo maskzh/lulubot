@@ -55,15 +55,15 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
         collectionView.delegate = self
     }
 
+    var isPrewarming = false
     var hasAppeared: Bool { engine.hasAppeared }
     /// 当前是否处于底部阅读态（未翻看历史且未远离底部）
     var isPinnedToBottom: Bool { shouldFollowOnViewportShrink() }
 
     func handleDidAppear() {
-        guard let collectionView else { return }
+        guard collectionView != nil, !isPrewarming else { return }
         if !engine.hasAppeared {
-            collectionView.layoutIfNeeded()
-            scrollToBottomImmediate()
+            handleLayoutSubviews()
             engine.markAppeared()
         }
         syncScrollGeometryToEngine()
@@ -74,20 +74,31 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
         engine.updateContainerHeight(collectionView.bounds.height)
         if !hasSettledInitialBottom, !collectionView.isTracking, !collectionView.isDragging, collectionView.bounds.height > 0 {
             // 列表自身的布局在外层之后才跑，首次进入时内容高度还是 0：先排好再贴底，保证第一帧就在底部
-            collectionView.layoutIfNeeded()
-            scrollToBottomImmediate()
+            performLayout {
+                collectionView.layoutIfNeeded()
+                self.scrollToBottomImmediate()
+            }
         }
     }
 
-    func handlePrewarmFinished() {
-        guard let collectionView, !hasSettledInitialBottom else { return }
-        collectionView.layoutIfNeeded()
-        scrollToBottomImmediate()
+    /// 首次贴底和底栏修正不能继承导航转场动画。正式显示后保留键盘等布局动画。
+    private func performLayout(_ changes: () -> Void) {
+        if engine.hasAppeared {
+            changes()
+        } else {
+            UIView.performWithoutAnimation(changes)
+        }
     }
 
     /// 底部停靠栏（含键盘）占据高度变化时，在当前 UIKit 动画/布局事务内单一路径同步 `contentInset.bottom` 与贴底偏移
     func updateBottomOverlayHeight(_ overlayHeightFromBottom: CGFloat) {
         guard let collectionView else { return }
+        performLayout {
+            self.applyBottomOverlayHeight(overlayHeightFromBottom, to: collectionView)
+        }
+    }
+
+    private func applyBottomOverlayHeight(_ overlayHeightFromBottom: CGFloat, to collectionView: UICollectionView) {
         let safeBottom = collectionView.safeAreaInsets.bottom
         let desiredContentInsetBottom = max(0, overlayHeightFromBottom - safeBottom)
         let newTotalBottomInset = safeBottom + desiredContentInsetBottom
