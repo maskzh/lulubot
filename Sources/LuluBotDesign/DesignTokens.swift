@@ -407,6 +407,8 @@ public enum DS {
         public static let sessionHeaderSubtitleMaxWidth: CGFloat = pt(186)
         /// 顶栏双行副标题与列表模型微标签的紧凑字号（Mac 8pt，iOS 10pt，明显小于列表标题 17pt）
         public static let modelTagFontSize: CGFloat = pt(8)
+        /// 模型微标签内厂商品牌图标边长（Mac 7pt，iOS 9pt，与模型文字齐平）
+        public static let modelProviderIconSize: CGFloat = pt(7)
         /// 列表模型微标签的水平内边距
         public static let modelTagHorizontalPadding: CGFloat = pt(4)
         /// 列表模型微标签的垂直内边距

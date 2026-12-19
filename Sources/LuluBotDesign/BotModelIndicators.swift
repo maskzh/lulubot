@@ -98,7 +98,44 @@ public struct BotEffortIcon: View {
     }
 }
 
-/// 展示精简模型名 + 思考仪表盘的紧凑胶囊标签（供对话列表标题行使用；Agent 图标独立放在标题旁）
+// 模型厂商图标来自 LobeHub Icons（MIT License）：https://github.com/lobehub/lobe-icons
+// 取 gemini-color / deepseek-color / openai / claude-color 矢量 SVG 转出的矢量 PDF；OpenAI 为单色标识，按模板渲染跟随外观着色
+
+/// 模型厂商品牌图标（未知厂商不展示）
+public struct ModelProviderIcon: View {
+    public let provider: ModelProvider
+    var size: CGFloat = DS.Control.modelProviderIconSize
+
+    public init(provider: ModelProvider, size: CGFloat = DS.Control.modelProviderIconSize) {
+        self.provider = provider
+        self.size = size
+    }
+
+    /// 厂商图标在资源目录里的图片名
+    public static func imageName(for provider: ModelProvider) -> String? {
+        switch provider {
+        case .google: return "ModelProviderGemini"
+        case .deepseek: return "ModelProviderDeepSeek"
+        case .openai: return "ModelProviderOpenAI"
+        case .anthropic: return "ModelProviderClaude"
+        case .unknown: return nil
+        }
+    }
+
+    public var body: some View {
+        if let name = Self.imageName(for: provider) {
+            Image(name)
+                .renderingMode(provider == .openai ? .template : .original)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .foregroundStyle(.primary)
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+/// 展示厂商图标 + 精简模型名 + 思考仪表盘的紧凑胶囊标签（供对话列表标题行使用；Agent 图标独立放在标题旁）
 public struct BotModelTag: View {
     public let summary: BotModelSummary
 
@@ -108,6 +145,7 @@ public struct BotModelTag: View {
 
     public var body: some View {
         HStack(spacing: DS.Control.modelTagIconSpacing) {
+            ModelProviderIcon(provider: summary.provider)
             Text(summary.displayName)
                 .font(.system(size: DS.Control.modelTagFontSize, weight: .medium))
                 .foregroundStyle(.secondary)

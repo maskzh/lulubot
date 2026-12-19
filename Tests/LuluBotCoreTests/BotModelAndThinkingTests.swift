@@ -45,18 +45,27 @@ struct BotModelAndThinkingTests {
         #expect(legacyBot.effort == nil)
     }
 
-    @Test("模型精简可读名解析：剥离路径前缀、方括号后缀与日期尾巴，正确合并版本号")
+    @Test("模型精简可读名解析：剥离路径前缀、方括号后缀与日期尾巴，精简代号尾巴并合并版本号")
     func modelSummaryPrettify() {
-        #expect(BotModelSummary.prettify("tw/google/models/gemini-4-neon[1m]") == "Gemini 4 Neon")
-        #expect(BotModelSummary.prettify("magpie/deepseek/deepseek-flash") == "DeepSeek Flash")
-        #expect(BotModelSummary.prettify("deepseek/deepseek-flash[1m]") == "DeepSeek Flash")
-        #expect(BotModelSummary.prettify("tw/codex/gpt-6.3-astra") == "GPT-6.3 Astra")
-        #expect(BotModelSummary.prettify("claude-sonnet-5-5-20260514") == "Claude Sonnet 5.5")
-        #expect(BotModelSummary.prettify("google-ai-ultra/gemini-4-neon:thinking") == "Gemini 4 Neon")
-        #expect(BotModelSummary.prettify("Claude Opus 5.5") == "Claude Opus 5.5")
-        #expect(BotModelSummary.prettify("deepseek-flash · magpie") == "DeepSeek Flash")
-        #expect(BotModelSummary.prettify("Gemini 4 Neon · Google Gemini") == "Gemini 4 Neon")
-        #expect(BotModelSummary.prettify("GPT-6.3 Astra · ChatGPT · Max") == "GPT-6.3 Astra")
+        #expect(BotModelSummary.prettify("tw/google/models/gemini-4-neon[1m]") == "4 Neon")
+        #expect(BotModelSummary.prettify("deepseek/deepseek-v4-1-flash") == "4.1 Flash")
+        #expect(BotModelSummary.prettify("magpie/deepseek/deepseek-flash") == "Flash")
+        #expect(BotModelSummary.prettify("deepseek/deepseek-flash[1m]") == "Flash")
+        #expect(BotModelSummary.prettify("tw/codex/gpt-6.3-astra") == "6.3 Astra")
+        #expect(BotModelSummary.prettify("claude-sonnet-5-5-20260514") == "5.5 Sonnet")
+        #expect(BotModelSummary.prettify("google-ai-ultra/gemini-4-neon:thinking") == "4 Neon")
+        #expect(BotModelSummary.prettify("Claude Opus 5.5") == "5.5 Opus")
+        #expect(BotModelSummary.prettify("deepseek-flash · magpie") == "Flash")
+        #expect(BotModelSummary.prettify("DeepSeek V4.1 Flash") == "4.1 Flash")
+        #expect(BotModelSummary.prettify("Gemini 4 Neon · Google Gemini") == "4 Neon")
+        #expect(BotModelSummary.prettify("GPT-6.3 Astra · ChatGPT · Max") == "6.3 Astra")
+
+        // 厂商识别（驱动模型标签前的厂商图标）
+        #expect(ModelProvider.detect(from: "tw/google/models/gemini-4-neon[1m]") == .google)
+        #expect(ModelProvider.detect(from: "magpie/deepseek/deepseek-flash") == .deepseek)
+        #expect(ModelProvider.detect(from: "tw/codex/gpt-6.3-astra") == .openai)
+        #expect(ModelProvider.detect(from: "claude-sonnet-5-5") == .anthropic)
+        #expect(ModelProvider.detect(from: "unknown-custom-model") == .unknown)
     }
 
     @Test("BotModelSummary 优先级：显式模型优先、回退运行时上报、思考等级受 Agent 支持约束")
@@ -73,7 +82,9 @@ struct BotModelAndThinkingTests {
             configuredEffort: "high",
             supportsEffort: true
         )
-        #expect(explicit?.displayName == "Gemini 4 Neon (1M)")
+        #expect(explicit?.displayName == "4 Neon")
+        #expect(explicit?.detailLabel.hasPrefix("Gemini 4 Neon · ") == true)
+        #expect(explicit?.provider == .google)
         #expect(explicit?.rawModelId == "tw/google/models/gemini-4-neon[1m]")
         #expect(explicit?.effort == .high)
 
@@ -85,7 +96,8 @@ struct BotModelAndThinkingTests {
             configuredEffort: "medium",
             supportsEffort: true
         )
-        #expect(fallback?.displayName == "Claude Sonnet 5.5")
+        #expect(fallback?.displayName == "5.5 Sonnet")
+        #expect(fallback?.provider == .anthropic)
         #expect(fallback?.effort == .medium)
 
         // Agent 不支持 effort（如 AGY）时不输出思考等级图标

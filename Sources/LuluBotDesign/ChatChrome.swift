@@ -117,6 +117,7 @@ public struct BotSessionHeader: View {
                 }
                 if let modelSummary {
                     HStack(spacing: DS.Control.modelTagIconSpacing) {
+                        ModelProviderIcon(provider: modelSummary.provider)
                         Text(modelSummary.displayName)
                             .font(.system(size: DS.Control.modelTagFontSize, weight: .regular))
                             .foregroundStyle(.secondary)

@@ -1,8 +1,45 @@
 import Foundation
 
+/// 模型厂商（用于在模型标签前展示厂商品牌图标，未知厂商不展示图标）
+public enum ModelProvider: String, Equatable, Hashable, Sendable {
+    case google
+    case deepseek
+    case openai
+    case anthropic
+    case unknown
+
+    /// 从原始模型 ID（含网关路径前缀）推断模型厂商
+    public static func detect(from rawModelId: String) -> ModelProvider {
+        let lower = rawModelId.lowercased()
+        if lower.contains("deepseek") { return .deepseek }
+        if lower.contains("gemini") || lower.contains("google") { return .google }
+        if lower.contains("claude") || lower.contains("sonnet") || lower.contains("opus")
+            || lower.contains("haiku") || lower.contains("anthropic") {
+            return .anthropic
+        }
+        if lower.contains("gpt") || lower.contains("openai") || lower.contains("codex")
+            || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4")
+            || lower.contains("/o1") || lower.contains("/o3") || lower.contains("/o4") {
+            return .openai
+        }
+        return .unknown
+    }
+
+    /// 厂商展示名（用于悬停提示与无障碍朗读，补全模型微标签里省去的厂商前缀）
+    public var displayTitle: String? {
+        switch self {
+        case .google: return "Gemini"
+        case .deepseek: return "DeepSeek"
+        case .openai: return "OpenAI"
+        case .anthropic: return "Claude"
+        case .unknown: return nil
+        }
+    }
+}
+
 /// Bot 当前生效模型与思考等级的展示摘要（供对话列表、聊天页顶栏与悬停提示共用）
 public struct BotModelSummary: Equatable, Hashable, Sendable {
-    /// 精简可读模型名（已剥离网关路径前缀与方括号上下文后缀）
+    /// 精简可读模型名（已剥离网关路径前缀、方括号上下文后缀与厂商词，由前置厂商图标表达）
     public let displayName: String
     /// 原始有效模型 ID（保留完整路径与后缀，用于悬停提示与无障碍说明）
     public let rawModelId: String
@@ -15,10 +52,16 @@ public struct BotModelSummary: Equatable, Hashable, Sendable {
         self.effort = effort
     }
 
-    /// 完整辅助说明文案（用于 Mac 悬停提示与无障碍朗读）
+    /// 模型所属厂商（驱动模型标签前的厂商图标）
+    public var provider: ModelProvider {
+        ModelProvider.detect(from: rawModelId)
+    }
+
+    /// 完整辅助说明文案（用于 Mac 悬停提示与无障碍朗读；微标签已靠厂商图标省去厂商前缀，这里补回）
     public var detailLabel: String {
-        guard let effort else { return displayName }
-        return "\(displayName) · \(effort.displayTitle)"
+        let fullName = provider.displayTitle.map { "\($0) \(displayName)" } ?? displayName
+        guard let effort else { return fullName }
+        return "\(fullName) · \(effort.displayTitle)"
     }
 
     /// 常见模型词元规范化大小写映射表
@@ -103,12 +146,13 @@ public struct BotModelSummary: Equatable, Hashable, Sendable {
         segment = segment.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !segment.isEmpty else { return trimmed }
 
-        // 已经是带空格的自然可读标题（如 "Gemini 4 Neon" / "Claude Sonnet 5.5"）时，仅做首尾清理返回
+        // 带空格的自然可读标题（如 "Gemini 4 Neon" / "Claude Sonnet 5.5"）直接按空格切词，其余按连字符/下划线切词
+        let parts: [String]
         if segment.contains(" ") {
-            return segment.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            parts = segment.split(whereSeparator: \.isWhitespace).map(String.init)
+        } else {
+            parts = segment.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init).filter { !$0.isEmpty }
         }
-
-        let parts = segment.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init).filter { !$0.isEmpty }
         guard !parts.isEmpty else { return segment }
 
         var normalized: [String] = []
@@ -144,10 +188,51 @@ public struct BotModelSummary: Equatable, Hashable, Sendable {
                 index += 2
                 continue
             }
+            // 带 V 前缀的版本号相邻段（如 V4 + 1）合并为 V4.1
+            if let letter = current.first, letter == "V" || letter == "v",
+               current.dropFirst().allSatisfy(\.isNumber), !current.dropFirst().isEmpty,
+               index + 1 < normalized.count,
+               normalized[index + 1].allSatisfy(\.isNumber) {
+                merged.append("V\(current.dropFirst()).\(normalized[index + 1])")
+                index += 2
+                continue
+            }
             merged.append(current)
             index += 1
         }
-        return merged.joined(separator: " ")
+        return compact(merged).joined(separator: " ")
+    }
+
+    /// 进一步精简词元：去掉上下文标注并省去厂商名（由前置厂商图标表达），保留版本与代号（如 "4 Neon"、"4.1 Flash"、"6.3 Astra"、"Sonnet 5.5"）
+    private static func compact(_ tokens: [String]) -> [String] {
+        // 已有厂商图标时可直接去掉的模型名前缀词
+        let vendorPrefixTokens: Set<String> = ["claude", "gemini", "ds", "deepseek", "openai"]
+        var result = tokens.filter { token in
+            // 去掉 "(1M)" 这类上下文窗口标注
+            if token.wholeMatch(of: /\(\d+[kmKM]\)/) != nil { return false }
+            return true
+        }
+        guard !result.isEmpty else { return tokens }
+        // GPT-6.3 -> 6.3（保留独立 "GPT" 本身）
+        if let first = result.first, first.hasPrefix("GPT-"), first.count > 4 {
+            result[0] = String(first.dropFirst(4))
+        }
+        // 多词模型名去掉开头的厂商关键词；单词模型名保持原样避免变成空名
+        if result.count > 1, let first = result.first, vendorPrefixTokens.contains(first.lowercased()) {
+            result.removeFirst()
+        }
+        // 版本号前的 V 前缀（如 V4.1 -> 4.1）
+        if let first = result.first, first.count > 1, first.first == "V", first.dropFirst().first?.isNumber == true {
+            result[0] = String(first.dropFirst())
+        }
+        // 统一为「版本 + 模型名」顺序（如 Opus 5.5 -> 5.5 Opus）
+        if result.count > 1,
+           let versionIndex = result.firstIndex(where: { $0.contains(where: \.isNumber) }),
+           versionIndex > 0 {
+            let version = result.remove(at: versionIndex)
+            result.insert(version, at: 0)
+        }
+        return result.isEmpty ? tokens : result
     }
 }
 
