@@ -36,7 +36,7 @@ public enum ServerIdentifier {
         while host.hasSuffix(".") { host.removeLast() }
         host = host.lowercased()
         let segments = host.split(separator: ".")
-        // IPv4 地址保留完整数字段，不截断成首段（如 100.117.36.47 不显示为 100）
+        // IPv4 地址保留完整数字段，不截断成首段（如 100.64.0.2 不显示为 100）
         if segments.count == 4, segments.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }) {
             return host
         }

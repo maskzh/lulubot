@@ -39,17 +39,17 @@ struct TailnetAutoSelectTests {
 struct TailnetPeerDetailTests {
     @Test("系统、地址与连接路径用 · 连起来，缺的项跳过")
     func joinsKnownFields() {
-        let direct = TailnetPeer(name: "mac", dnsName: "mac.x.ts.net", address: "100.96.107.116", online: true, os: "macOS", direct: true, relay: "aliyun-hz")
-        #expect(direct.detail == L("macOS · 100.96.107.116 · 直连", "macOS · 100.96.107.116 · Direct"))
-        let relayed = TailnetPeer(name: "mac", dnsName: "mac.x.ts.net", online: true, os: "macOS", direct: false, relay: "aliyun-hz")
-        #expect(relayed.detail == L("macOS · 经 aliyun-hz 中继", "macOS · Relayed via aliyun-hz"))
+        let direct = TailnetPeer(name: "mac", dnsName: "mac.x.ts.net", address: "100.64.0.3", online: true, os: "macOS", direct: true, relay: "relay-a")
+        #expect(direct.detail == L("macOS · 100.64.0.3 · 直连", "macOS · 100.64.0.3 · Direct"))
+        let relayed = TailnetPeer(name: "mac", dnsName: "mac.x.ts.net", online: true, os: "macOS", direct: false, relay: "relay-a")
+        #expect(relayed.detail == L("macOS · 经 relay-a 中继", "macOS · Relayed via relay-a"))
         #expect(TailnetPeer(name: "mac", dnsName: "mac.x.ts.net", online: true).detail == nil)
     }
 
     @Test("解析节点库返回的设备 JSON")
     func decodesPeerJSON() throws {
-        let json = #"{"name":"mac","dnsName":"mac.x.ts.net","address":"100.96.107.116","online":true,"os":"macOS","direct":true,"relay":"aliyun-hz"}"#
+        let json = #"{"name":"mac","dnsName":"mac.x.ts.net","address":"100.64.0.3","online":true,"os":"macOS","direct":true,"relay":"relay-a"}"#
         let peer = try JSONDecoder().decode(TailnetPeer.self, from: Data(json.utf8))
-        #expect(peer.os == "macOS" && peer.direct == true && peer.relay == "aliyun-hz")
+        #expect(peer.os == "macOS" && peer.direct == true && peer.relay == "relay-a")
     }
 }

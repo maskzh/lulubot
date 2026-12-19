@@ -44,7 +44,7 @@ struct ServerIdentifierAndConversationRefTests {
         #expect(ServerIdentifier.displayName(for: "mac-lulubot.tail1234.ts.net") == "mac-lulubot")
         #expect(ServerIdentifier.displayName(for: "https://my-mac.tail1234.ts.net:8443/v1") == "my-mac")
         #expect(ServerIdentifier.displayName(for: "studio:7788") == "studio")
-        #expect(ServerIdentifier.displayName(for: "100.117.36.47:7788") == "100.117.36.47")
+        #expect(ServerIdentifier.displayName(for: "100.64.0.2:7788") == "100.64.0.2")
         #expect(ServerIdentifier.displayName(for: "127.0.0.1") == "127.0.0.1")
         #expect(ServerIdentifier.displayName(for: "host-only") == "host-only")
         #expect(ServerIdentifier.displayName(for: "") == "")
@@ -56,7 +56,7 @@ struct ServerIdentifierAndConversationRefTests {
         #expect(ServerIcon.defaultIcon(for: "macOS", address: "my-mac-mini.tail.ts.net") == .macMini)
         #expect(ServerIcon.defaultIcon(for: "macOS", address: "office-studio.tail.ts.net") == .macStudio)
         #expect(ServerIcon.defaultIcon(for: "macOS", address: "imac-home.tail.ts.net") == .desktop)
-        #expect(ServerIcon.defaultIcon(for: "linux", address: "tencent-relay.tail.ts.net") == .server)
+        #expect(ServerIcon.defaultIcon(for: "linux", address: "relay-1.tail.ts.net") == .server)
         #expect(ServerIcon.defaultIcon(for: nil, address: ServerIdentifier.local) == .laptop)
     }
 
