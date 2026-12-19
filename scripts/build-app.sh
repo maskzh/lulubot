@@ -87,11 +87,14 @@ if [[ "${CONFIG}" == "release" ]]; then
 fi
 
 # 签名身份优先用带团队 ID 的 Apple Development 证书（登录钥匙串），找不到时回退专用钥匙串里的自签证书，
-# 都没有才 ad-hoc 签名。ad-hoc 签名每次构建 cdhash 都会变化，系统会让辅助功能/屏幕录制授权失效。
+# 都没有才 ad-hoc 签名；LULUBOT_SIGN_IDENTITY="-" 强制 ad-hoc（公开发布不携带个人证书）。
+# ad-hoc 签名每次构建 cdhash 都会变化，系统会让辅助功能/屏幕录制授权失效。
 # 不使用 --deep，避免覆盖内置 Herdr Core.app 的官方签名。
 source "${ROOT_DIR}/scripts/signing-env.sh"
 resolve_signing_identity
-if [ -n "${SIGN_CODESIGN_KEYCHAIN}" ]; then
+if [ "${SIGN_CODESIGN_IDENTITY}" = "-" ]; then
+  SIGN=(codesign --force --sign -)
+elif [ -n "${SIGN_CODESIGN_KEYCHAIN}" ]; then
   if ! unlock_signing_keychain; then
     echo "未找到固定签名证书，正在创建..."
     "${ROOT_DIR}/scripts/create-signing-cert.sh" || true

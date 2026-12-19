@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 发布 LuluBot 到 Homebrew tap：固定证书签名打包 → zip → 上传到 tap 仓库的 Release → 更新 cask。
+# 发布 LuluBot 到 Homebrew tap：ad-hoc 签名打包（不使用个人证书）→ zip → 上传到 tap 仓库的 Release → 更新 cask。
 # 版本号取自 AppBundle/Info.plist 的 CFBundleShortVersionString；同一版本只能发布一次（发新版先改 Info.plist）。
 set -euo pipefail
 
@@ -10,20 +10,13 @@ TAP_REPO="maskzh/homebrew-tap"
 CASK_TOKEN="lulubot"
 # 打包产物名，需与 build-app.sh 的 APP_NAME 一致
 APP_NAME="LuluBot"
-# shellcheck source=signing-env.sh
-source "${ROOT_DIR}/scripts/signing-env.sh"
-resolve_signing_identity
+# 公开发布一律 ad-hoc 签名，不携带个人证书与 Team ID（自用本地构建仍可用 scripts/build-app.sh）
+export LULUBOT_SIGN_IDENTITY="-"
 
 VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${ROOT_DIR}/AppBundle/Info.plist")"
 TAG="${CASK_TOKEN}-v${VERSION}"
 ZIP_PATH="${ROOT_DIR}/dist/${APP_NAME}.zip"
 
-# 发布必须使用固定签名身份：Apple Development 或自签证书均可；ad-hoc 签名每版都会变，
-# 用户升级后辅助功能 / 屏幕录制授权会失效
-if [ -n "${SIGN_CODESIGN_KEYCHAIN}" ] && ! unlock_signing_keychain; then
-  echo "缺少固定签名证书「${SIGN_IDENTITY}」，也未找到 Apple Development 证书；先运行 scripts/create-signing-cert.sh" >&2
-  exit 1
-fi
 if gh release view "${TAG}" -R "${TAP_REPO}" >/dev/null 2>&1; then
   echo "${TAG} 已发布过；发新版请先修改 AppBundle/Info.plist 的版本号" >&2
   exit 1

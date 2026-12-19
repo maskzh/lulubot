@@ -47,10 +47,14 @@ find_apple_development_identity() {
 
 # 选择签名身份：优先本团队有效的 Apple Development 证书，找不到时回退自签证书与专用钥匙串
 resolve_signing_identity() {
-  # 显式设置时保持原有专用钥匙串流程
+  # 显式设置时保持原有专用钥匙串流程；"-" 表示 ad-hoc 签名（公开发布不携带个人证书）
   if [ -n "${LULUBOT_SIGN_IDENTITY:-}" ]; then
     SIGN_CODESIGN_IDENTITY="${LULUBOT_SIGN_IDENTITY}"
-    SIGN_CODESIGN_KEYCHAIN="${SIGN_KEYCHAIN}"
+    if [ "${LULUBOT_SIGN_IDENTITY}" = "-" ]; then
+      SIGN_CODESIGN_KEYCHAIN=""
+    else
+      SIGN_CODESIGN_KEYCHAIN="${SIGN_KEYCHAIN}"
+    fi
     SIGN_USES_APPLE_DEVELOPMENT=0
     return 0
   fi
