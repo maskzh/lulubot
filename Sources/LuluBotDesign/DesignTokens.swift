@@ -405,18 +405,12 @@ public enum DS {
         public static let sessionHeaderTitleMaxWidth: CGFloat = pt(140)
         /// 顶栏会话胶囊双行副标题（Agent + 模型名 + 思考仪表盘）的最大宽度
         public static let sessionHeaderSubtitleMaxWidth: CGFloat = pt(186)
-        /// 顶栏双行副标题与列表模型微标签的紧凑字号（Mac 8pt，iOS 10pt，明显小于列表标题 17pt）
-        public static let modelTagFontSize: CGFloat = pt(8)
-        /// 模型微标签内厂商品牌图标边长（Mac 7pt，iOS 9pt，与模型文字齐平）
-        public static let modelProviderIconSize: CGFloat = pt(7)
         /// 列表模型微标签的水平内边距
         public static let modelTagHorizontalPadding: CGFloat = pt(4)
         /// 列表模型微标签的垂直内边距
         public static let modelTagVerticalPadding: CGFloat = pt(1.5)
         /// 列表模型微标签内图标与文字间距
         public static let modelTagIconSpacing: CGFloat = pt(2.5)
-        /// 思考等级仪表盘图标外框边长（Mac 5.5pt，iOS 7pt，明显小于旁边 10pt 的模型文字）
-        public static let effortGaugeSize: CGFloat = pt(5.5)
         /// 思考等级仪表盘弧线与指针线宽（Mac 0.8pt，iOS 1pt）
         public static let effortGaugeStrokeWidth: CGFloat = pt(0.8)
         /// 输入区左侧「+」按钮与输入框本体之间的水平间距（双端共用，保证用户消息左留白与输入框精确对齐）

@@ -119,7 +119,7 @@ public struct BotSessionHeader: View {
                     HStack(spacing: DS.Control.modelTagIconSpacing) {
                         ModelProviderIcon(provider: modelSummary.provider)
                         Text(modelSummary.displayName)
-                            .font(.system(size: DS.Control.modelTagFontSize, weight: .regular))
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)

@@ -1,5 +1,23 @@
 import LuluBotCore
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+/// 模型标签排版度量（列表模型标签与顶栏模型副标题共用）：图标高度统一对齐 `.caption2` 大写字母高度
+private enum ModelTagTypography {
+    /// 当前动态字号下 `.caption2` 大写字母的高度（与模型标签文字同字号）
+    static func capHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        #if canImport(UIKit)
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        return UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits).capHeight
+        #else
+        return NSFont.preferredFont(forTextStyle: .caption2).capHeight
+        #endif
+    }
+}
 
 /// Bot 思考等级（effort）仪表盘图标：
 /// 类似汽车仪表盘的 240° 圆弧刻度 + 进度弧 + 动态指针，按 `AgentEffort.gaugeProgress`（0…1）指示不同思考强度
@@ -10,6 +28,10 @@ public struct BotEffortIcon: View {
     private static let startAngleDegrees: Double = 150
     /// 仪表盘弧线总扫过角度（240°）
     private static let sweepAngleDegrees: Double = 240
+    /// 仪表盘可视垂直总高度与半径的比例（顶部弧顶到底部两端点：r + 0.5r = 1.5r）
+    private static let visibleHeightRadiusRatio: CGFloat = 1.5
+    /// 仪表盘可视水平总宽度与半径的比例（240° 圆弧经过左右极值点 180° 与 360°，总宽为直径 2r）
+    private static let visibleWidthRadiusRatio: CGFloat = 2
     /// 指针长度相对半径的比例
     private static let needleLengthRatio: CGFloat = 0.72
     /// 中心轴点半径相对仪表盘半径的比例
@@ -21,20 +43,24 @@ public struct BotEffortIcon: View {
     /// 关闭态（off/none）指针不透明度
     private static let offNeedleOpacity: Double = 0.55
 
+    /// 跟踪系统动态字号，图标高度与大写字母高度同步变化
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     public init(effort: AgentEffort) {
         self.effort = effort
     }
 
     public var body: some View {
-        let size = DS.Control.effortGaugeSize
+        let size = ModelTagTypography.capHeight(for: dynamicTypeSize)
         let lineWidth = DS.Control.effortGaugeStrokeWidth
+        // 按可见弧线外沿（含描边）反推半径：让仪表盘实际可视高度严格等于大写字母高度
+        let radius = max(0, (size - lineWidth) / Self.visibleHeightRadiusRatio)
+        let gaugeWidth = radius * Self.visibleWidthRadiusRatio + lineWidth
         let progress = effort.gaugeProgress
         // 保持纯色单色系（与模型文字同为次要色），仅靠进度弧长度与指针角度区分档位
         let activeColor = Color.secondary
 
         Canvas { context, canvasSize in
-            let side = min(canvasSize.width, canvasSize.height)
-            let radius = (side - lineWidth) / 2
             let center = CGPoint(
                 x: canvasSize.width / 2,
                 y: canvasSize.height / 2 + radius * Self.visualCenterOffsetRatio
@@ -92,7 +118,7 @@ public struct BotEffortIcon: View {
             )
             context.fill(Path(ellipseIn: pivotRect), with: .color(needleColor))
         }
-        .frame(width: size, height: size)
+        .frame(width: gaugeWidth, height: size)
         .fixedSize()
         .accessibilityLabel(L("思考等级：\(effort.displayTitle)", "Effort: \(effort.displayTitle)"))
     }
@@ -101,14 +127,20 @@ public struct BotEffortIcon: View {
 // 模型厂商图标来自 LobeHub Icons（MIT License）：https://github.com/lobehub/lobe-icons
 // 取 gemini-color / deepseek-color / openai / claude-color 矢量 SVG 转出的矢量 PDF；OpenAI 为单色标识，按模板渲染跟随外观着色
 
-/// 模型厂商品牌图标（未知厂商不展示）
+/// 模型厂商品牌图标（未知厂商不展示）；未显式指定尺寸时与 `.caption2` 大写字高等高
 public struct ModelProviderIcon: View {
     public let provider: ModelProvider
-    var size: CGFloat = DS.Control.modelProviderIconSize
+    var sizeOverride: CGFloat?
 
-    public init(provider: ModelProvider, size: CGFloat = DS.Control.modelProviderIconSize) {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    public init(provider: ModelProvider, size: CGFloat? = nil) {
         self.provider = provider
-        self.size = size
+        self.sizeOverride = size
+    }
+
+    private var size: CGFloat {
+        sizeOverride ?? ModelTagTypography.capHeight(for: dynamicTypeSize)
     }
 
     /// 厂商图标在资源目录里的图片名
@@ -147,7 +179,7 @@ public struct BotModelTag: View {
         HStack(spacing: DS.Control.modelTagIconSpacing) {
             ModelProviderIcon(provider: summary.provider)
             Text(summary.displayName)
-                .font(.system(size: DS.Control.modelTagFontSize, weight: .medium))
+                .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
