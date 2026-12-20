@@ -75,6 +75,13 @@ public enum MediaReferenceExtractor {
         ("*", "*"), ("_", "_")
     ]
 
+    /// 应用包 / 文档包等目录类扩展名：远程模式下无法同步判断目录，按扩展名直接跳过，避免误提取成附件卡片
+    private static let packageDirectoryExtensions: Set<String> = [
+        "app", "appex", "bundle", "framework", "xcarchive", "xcodeproj", "xcworkspace",
+        "xcassets", "playground", "photoslibrary", "rtfd", "scnassets", "lproj",
+        "kext", "plugin", "prefpane", "qlgenerator", "saver", "service", "workflow",
+    ]
+
     /// 清理 Markdown 链接标题外层的反引号、引号与强调符，为空时返回 nil 以便回退到文件名
     private static func cleanedTitle(_ raw: String?) -> String? {
         guard var text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
@@ -115,6 +122,7 @@ public enum MediaReferenceExtractor {
             guard expanded.hasPrefix("/") else { return }
             let cleaned = expanded.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?\"'"))
             guard !cleaned.isEmpty, fileExists(cleaned) else { return }
+            if packageDirectoryExtensions.contains(URL(fileURLWithPath: cleaned).pathExtension.lowercased()) { return }
             var isDir: ObjCBool = false
             FileManager.default.fileExists(atPath: cleaned, isDirectory: &isDir)
             // 目录不做媒体预览，避免把工作区路径误渲染成文件卡片

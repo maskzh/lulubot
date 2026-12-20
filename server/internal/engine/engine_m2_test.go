@@ -262,6 +262,16 @@ func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() boo
 	t.Fatalf("等待条件超时：%s", desc)
 }
 
+// enableAllToolGroups 测试辅助：将 Bot 的全部可选内置能力设为开启（新 Bot 默认全部关闭）。
+func enableAllToolGroups(c *unixRPCClient, bot protocol.Bot) protocol.Bot {
+	c.t.Helper()
+	bot.DisabledToolGroups = []string{}
+	if r := c.call(protocol.MethodUpdateBot, map[string]any{"bot": bot}); r.Kind != protocol.ReplyKindOK {
+		c.t.Fatalf("开启全部内置能力失败: %+v", r)
+	}
+	return bot
+}
+
 func TestM2SingleChat(t *testing.T) {
 	h := newTestHarness(t, true)
 	c := h.dialUnix(protocol.ClientKindTool)
@@ -272,7 +282,7 @@ func TestM2SingleChat(t *testing.T) {
 	if leadReply.Kind != protocol.ReplyKindBot || leadReply.Bot == nil || !leadReply.Bot.IsLead {
 		t.Fatalf("createLead 失败: %+v", leadReply)
 	}
-	lead := *leadReply.Bot
+	lead := enableAllToolGroups(c, *leadReply.Bot)
 
 	// 新建 Bot 尚未发过消息时，resetBotContext 应拦截并不写入分割线
 	if r := c.call(protocol.MethodResetBotContext, map[string]any{"bot": lead}); r.Kind != protocol.ReplyKindOK {
@@ -477,6 +487,7 @@ func TestM2GroupRouting(t *testing.T) {
 		}
 		b := *r.Bot
 		b.Name = name
+		b.DisabledToolGroups = []string{}
 		if ur := c.call(protocol.MethodUpdateBot, map[string]any{"bot": b}); ur.Kind != protocol.ReplyKindOK {
 			t.Fatalf("updateBot 失败: %+v", ur)
 		}
@@ -559,7 +570,7 @@ func TestM2ScheduleAndMacInvoke(t *testing.T) {
 	c := h.dialUnix(protocol.ClientKindTool)
 
 	claude := protocol.BuiltinAgents()[0]
-	bot := *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot
+	bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
 
 	// 1. 通过 MCP schedule_create 创建独立后台周期定时任务
 	createArgs, _ := json.Marshal(map[string]any{

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/asr"
+	"github.com/maskzh/lulubot/server/internal/magpie"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/secrets"
 )
@@ -110,9 +111,9 @@ func (e *Engine) speechConfigLocked() asr.Config {
 	cfg := asr.Config{Provider: asr.Provider(e.serverSettings.SpeechToTextProvider)}
 	switch cfg.Provider {
 	case asr.ProviderMagpie:
-		cfg.BaseURL = e.serverSettings.SpeechToTextMagpieBaseURL
+		cfg.BaseURL = magpie.APIBaseURL(e.serverSettings.MagpieBaseURL)
 	case asr.ProviderDeepSeek, "":
-		cfg.BaseURL = e.serverSettings.SpeechToTextDeepSeekBaseURL
+		cfg.BaseURL = strings.TrimSpace(e.serverSettings.DeepSeekBaseURL)
 	}
 	return cfg
 }
@@ -136,9 +137,9 @@ func (e *Engine) speechRecognitionReadyLocked() bool {
 	}
 	switch provider {
 	case asr.ProviderDeepSeek:
-		return e.secretConfiguredLocked(secrets.DeepSeekAPIKey)
+		return e.serverSettings.DeepSeekEnabled && e.secretConfiguredLocked(secrets.DeepSeekAPIKey)
 	case asr.ProviderMagpie:
-		return true
+		return e.serverSettings.MagpieEnabled
 	default:
 		return false
 	}

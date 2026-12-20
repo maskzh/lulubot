@@ -16,10 +16,24 @@ import (
 type Tool struct {
 	Name        string
 	Group       string
+	AltGroups   []string
 	Description string
 	Properties  map[string]map[string]any
 	Required    []string
 	Handler     func(ctx context.Context, args map[string]any) (string, error)
+}
+
+// enabledFor 判断工具是否对调用方启用（主分组或任一备用分组开启即可）。
+func (t Tool) enabledFor(caller protocol.Bot) bool {
+	if IsToolGroupEnabled(caller, t.Group) {
+		return true
+	}
+	for _, group := range t.AltGroups {
+		if IsToolGroupEnabled(caller, group) {
+			return true
+		}
+	}
+	return false
 }
 
 // Listing 返回符合 MCP tools/list 规范的单个工具描述对象。
@@ -707,11 +721,15 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		)
 	}
 
+	if cfg.Magpie != nil {
+		allTools = append(allTools, magpieTools(cfg.Magpie, caller)...)
+	}
+
 	enabled := make([]Tool, 0, len(allTools))
 	byName := make(map[string]Tool, len(allTools))
 	for _, t := range allTools {
 		byName[t.Name] = t
-		if IsToolGroupEnabled(caller, t.Group) {
+		if t.enabledFor(caller) {
 			enabled = append(enabled, t)
 		}
 	}
@@ -728,6 +746,18 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	}
 	if IsToolGroupEnabled(caller, protocol.ToolGroupSubagents) {
 		parts = append(parts, "需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子代理")
+	}
+	if cfg.Magpie != nil {
+		var magpieParts []string
+		if IsToolGroupEnabled(caller, protocol.ToolGroupMagpieImage) || IsToolGroupEnabled(caller, protocol.ToolGroupMagpieVideo) {
+			magpieParts = append(magpieParts, "用 magpie_generate_image / magpie_generate_video 生成图片与视频，未就绪时用 magpie_generation_result 取结果")
+		}
+		if IsToolGroupEnabled(caller, protocol.ToolGroupMagpieSearch) {
+			magpieParts = append(magpieParts, "用 magpie_web_search / magpie_web_fetch 联网搜索与抓取网页")
+		}
+		if len(magpieParts) > 0 {
+			parts = append(parts, strings.Join(magpieParts, "，"))
+		}
 	}
 
 	return &Toolbox{
@@ -773,7 +803,7 @@ func (tb *Toolbox) Call(ctx context.Context, name, argumentsJSON string) (string
 	if !ok {
 		return "", ToolError{Message: fmt.Sprintf("未知工具：%s", name)}
 	}
-	if !IsToolGroupEnabled(tb.caller, tool.Group) {
+	if !tool.enabledFor(tb.caller) {
 		return "", ToolError{Message: fmt.Sprintf("能力「%s」未对当前 Bot 开启", ToolGroupTitle(tool.Group))}
 	}
 	args := parseArguments(argumentsJSON)

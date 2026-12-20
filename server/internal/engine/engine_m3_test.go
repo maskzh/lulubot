@@ -342,7 +342,7 @@ func TestM3IMRoundtrip(t *testing.T) {
 	_, _ = wsSub.readUntilReply(1)
 
 	claude := protocol.BuiltinAgents()[0]
-	bot := *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot
+	bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
 
 	feishuCfg := protocol.IMChannelConfig{
 		ID:      "ch-feishu-1",
@@ -721,11 +721,12 @@ func TestM3SpeechProviderSettings(t *testing.T) {
 	const magpieKey = "sk-magpie-speech-123"
 	const deepseekKey = "sk-deepseek-speech-456"
 
-	// 切到 Magpie 提供商并覆盖 Base URL：无需 API Key 即可用并广播。
+	// 启用 Magpie 扩展并切到 Magpie 提供商：无需 API Key 即可用并广播。
 	settings := protocol.DefaultServerSettings()
 	settings.SpeechToTextProvider = protocol.SpeechProviderMagpie
-	settings.SpeechToTextMagpieBaseURL = h.asrServer.URL + "/magpie/v1"
-	settings.SpeechToTextDeepSeekBaseURL = h.asrServer.URL + "/deepseek/v1"
+	settings.MagpieEnabled = true
+	settings.MagpieBaseURL = h.asrServer.URL + "/magpie"
+	settings.DeepSeekBaseURL = h.asrServer.URL + "/deepseek/v1"
 	if r := c.call(protocol.MethodUpdateServerSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("updateServerSettings 失败: %+v", r)
 	}
@@ -744,7 +745,7 @@ func TestM3SpeechProviderSettings(t *testing.T) {
 		t.Fatalf("Magpie 未配置 Key 时不应带 Authorization: %q", got)
 	}
 	if got := h.getLastPath(); got != "/magpie/v1/audio/transcriptions" {
-		t.Fatalf("Magpie 应使用自己的 Base URL 覆盖，实际路径=%q", got)
+		t.Fatalf("Magpie 应使用扩展的 Base URL，实际路径=%q", got)
 	}
 
 	// 配置 Magpie 可选 API Key 后按 Bearer 发送。
@@ -758,7 +759,7 @@ func TestM3SpeechProviderSettings(t *testing.T) {
 		t.Fatalf("Magpie 应携带自己的 Key: %q", got)
 	}
 
-	// 切回 DeepSeek：未配置 Key 时不可用；配置后可用且使用 DeepSeek 的 Base URL 覆盖。
+	// 切回 DeepSeek：未配置 Key 时不可用；配置后可用且使用 DeepSeek 扩展的 Base URL。
 	settings.SpeechToTextProvider = protocol.SpeechProviderDeepSeek
 	if r := c.call(protocol.MethodUpdateServerSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("切回 DeepSeek 失败: %+v", r)
@@ -783,10 +784,10 @@ func TestM3SpeechProviderSettings(t *testing.T) {
 		t.Fatalf("DeepSeek 应携带 DeepSeek Key: %q", got)
 	}
 	if got := h.getLastPath(); got != "/deepseek/v1/tools/asr" {
-		t.Fatalf("DeepSeek 应使用自己的 Base URL 覆盖，实际路径=%q", got)
+		t.Fatalf("DeepSeek 应使用扩展的 Base URL，实际路径=%q", got)
 	}
 
-	// 再切回 Magpie：Base URL 与 Magpie Key 都还在，无需重填即可继续转写。
+	// 再切回 Magpie：扩展配置与 Magpie Key 都还在，无需重填即可继续转写。
 	settings.SpeechToTextProvider = protocol.SpeechProviderMagpie
 	if r := c.call(protocol.MethodUpdateServerSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("切回 Magpie 失败: %+v", r)
@@ -798,7 +799,18 @@ func TestM3SpeechProviderSettings(t *testing.T) {
 		t.Fatalf("切回 Magpie 后应携带 Magpie Key: %q", got)
 	}
 	if got := h.getLastPath(); got != "/magpie/v1/audio/transcriptions" {
-		t.Fatalf("切回 Magpie 后应使用 Magpie 的 Base URL 覆盖，实际路径=%q", got)
+		t.Fatalf("切回 Magpie 后应使用 Magpie 扩展 Base URL，实际路径=%q", got)
+	}
+
+	// 关闭 Magpie 扩展后回落为不可用并广播。
+	settings.MagpieEnabled = false
+	if r := c.call(protocol.MethodUpdateServerSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("关闭 Magpie 扩展失败: %+v", r)
+	}
+	srData = protocol.SpeechRecognitionAvailableEventData{}
+	readSpeechAvailableEvent(t, wsSub, &srData)
+	if srData.SpeechRecognitionAvailable {
+		t.Fatalf("关闭 Magpie 扩展后应不可用")
 	}
 }
 

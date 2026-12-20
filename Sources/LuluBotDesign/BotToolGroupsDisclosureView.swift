@@ -4,21 +4,24 @@ import SwiftUI
 /// Bot 详情弹框中的「内置能力」折叠区块纯视图组件（与 AppState 解耦，便于离屏布局测试与在 NSPopover 内保持零抖动）
 public struct BotToolGroupsDisclosureView: View {
     public let bot: Bot
+    public let availableGroups: [BotToolGroup]
     @Binding public var isExpanded: Bool
     public let onToggleGroup: (BotToolGroup, Bool) -> Void
 
     public init(
         bot: Bot,
         isExpanded: Binding<Bool>,
+        availableGroups: [BotToolGroup] = BotToolGroup.optionalGroups,
         onToggleGroup: @escaping (BotToolGroup, Bool) -> Void
     ) {
         self.bot = bot
         self._isExpanded = isExpanded
+        self.availableGroups = availableGroups
         self.onToggleGroup = onToggleGroup
     }
 
     private var enabledCount: Int {
-        BotToolGroup.optionalGroups.filter { bot.isToolGroupEnabled($0) }.count
+        availableGroups.filter { bot.isToolGroupEnabled($0) }.count
     }
 
     public var body: some View {
@@ -34,7 +37,7 @@ public struct BotToolGroupsDisclosureView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    Text("\(enabledCount)/\(BotToolGroup.optionalGroups.count)")
+                    Text("\(enabledCount)/\(availableGroups.count)")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                         .monospacedDigit()
@@ -52,7 +55,7 @@ public struct BotToolGroupsDisclosureView: View {
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-                    ForEach(BotToolGroup.optionalGroups) { group in
+                    ForEach(availableGroups) { group in
                         HStack(spacing: DS.Spacing.sm) {
                             Image(systemName: group.systemImage)
                                 .font(.caption)

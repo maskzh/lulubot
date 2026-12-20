@@ -54,17 +54,61 @@ const (
 	ToolGroupMemory = "memory"
 	// ToolGroupAppleServices Apple 系统服务工具组。
 	ToolGroupAppleServices = "appleServices"
+	// ToolGroupMagpieImage Magpie 生图工具组。
+	ToolGroupMagpieImage = "magpieImage"
+	// ToolGroupMagpieVideo Magpie 生视频工具组。
+	ToolGroupMagpieVideo = "magpieVideo"
+	// ToolGroupMagpieSearch Magpie 联网搜索工具组。
+	ToolGroupMagpieSearch = "magpieSearch"
 )
 
 // IsOptionalToolGroup 判断名称是否为允许在 Bot 级别关闭的已知可选工具组。
 func IsOptionalToolGroup(name string) bool {
 	switch name {
 	case ToolGroupCards, ToolGroupArtifacts, ToolGroupCollaboration,
-		ToolGroupSchedules, ToolGroupSubagents, ToolGroupMemory, ToolGroupAppleServices:
+		ToolGroupSchedules, ToolGroupSubagents, ToolGroupMemory, ToolGroupAppleServices,
+		ToolGroupMagpieImage, ToolGroupMagpieVideo, ToolGroupMagpieSearch:
 		return true
 	default:
 		return false
 	}
+}
+
+// AllOptionalToolGroups 返回全部允许在 Bot 级别开关的可选工具组（按展示顺序）。
+func AllOptionalToolGroups() []string {
+	return []string{
+		ToolGroupMemory,
+		ToolGroupCollaboration,
+		ToolGroupCards,
+		ToolGroupArtifacts,
+		ToolGroupSchedules,
+		ToolGroupSubagents,
+		ToolGroupAppleServices,
+		ToolGroupMagpieImage,
+		ToolGroupMagpieVideo,
+		ToolGroupMagpieSearch,
+	}
+}
+
+// DefaultEnabledToolGroups 返回新建 Bot 默认启用的可选工具组白名单。
+func DefaultEnabledToolGroups() []string {
+	return []string{ToolGroupMemory, ToolGroupCollaboration, ToolGroupCards}
+}
+
+// DefaultDisabledToolGroups 返回新建 Bot 默认关闭的可选工具组（全部可选组扣除默认启用白名单）。
+func DefaultDisabledToolGroups() []string {
+	enabled := make(map[string]struct{}, len(DefaultEnabledToolGroups()))
+	for _, group := range DefaultEnabledToolGroups() {
+		enabled[group] = struct{}{}
+	}
+	all := AllOptionalToolGroups()
+	disabled := make([]string, 0, len(all))
+	for _, group := range all {
+		if _, ok := enabled[group]; !ok {
+			disabled = append(disabled, group)
+		}
+	}
+	return disabled
 }
 
 // sanitizeDisabledToolGroups 过滤未知工具组与不可关闭的 core，去重并排序。
@@ -714,15 +758,19 @@ type ServerSettings struct {
 	BarkPushEnabled bool `json:"barkPushEnabled"`
 	// SpeechToTextProvider 语音转文字提供商（deepseek / magpie；空值按 deepseek 处理）。
 	SpeechToTextProvider string `json:"speechToTextProvider"`
-	// SpeechToTextDeepSeekBaseURL DeepSeek 提供商的 Base URL 覆盖（留空使用默认地址）。
-	SpeechToTextDeepSeekBaseURL string `json:"speechToTextDeepSeekBaseURL"`
-	// SpeechToTextMagpieBaseURL Magpie 提供商的 Base URL 覆盖（留空使用默认地址）。
-	SpeechToTextMagpieBaseURL string `json:"speechToTextMagpieBaseURL"`
+	// DeepSeekEnabled 是否启用 DeepSeek 扩展。
+	DeepSeekEnabled bool `json:"deepseekEnabled"`
+	// DeepSeekBaseURL DeepSeek 扩展的 API Base URL 覆盖（留空使用默认地址）。
+	DeepSeekBaseURL string `json:"deepseekBaseURL"`
+	// MagpieEnabled 是否启用 Magpie 扩展。
+	MagpieEnabled bool `json:"magpieEnabled"`
+	// MagpieBaseURL Magpie 扩展的网关根地址（留空使用默认地址）。
+	MagpieBaseURL string `json:"magpieBaseURL"`
 }
 
-// DefaultServerSettings 返回默认的服务端配置（全部关闭，语音转文字默认 DeepSeek）。
+// DefaultServerSettings 返回默认的服务端配置（语音转文字默认 DeepSeek，DeepSeek 扩展默认启用）。
 func DefaultServerSettings() ServerSettings {
-	return ServerSettings{SpeechToTextProvider: SpeechProviderDeepSeek}
+	return ServerSettings{SpeechToTextProvider: SpeechProviderDeepSeek, DeepSeekEnabled: true}
 }
 
 // ArtifactVersion 单个版本快照的元信息。

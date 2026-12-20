@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/maskzh/lulubot/server/internal/magpie"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/secrets"
 )
 
 // MCP 回复提示常量。
@@ -84,15 +86,30 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, sessionKey string) *mcp
 	if e.memoryClient != nil && e.memoryClient.Available() {
 		memBackend = &memoryBackendAdapter{client: e.memoryClient}
 	}
+	var magpieCfg *mcp.MagpieConfig
+	if e.serverSettings.MagpieEnabled {
+		eng := e
+		magpieCfg = &mcp.MagpieConfig{
+			BaseURL: magpie.GatewayBaseURL(e.serverSettings.MagpieBaseURL),
+			APIKey: func() string {
+				if eng.secrets == nil {
+					return ""
+				}
+				value, _ := eng.secrets.Value(secrets.MagpieAPIKey)
+				return value
+			},
+		}
+	}
 	return mcp.NewToolbox(mcp.ToolboxConfig{
-		Caller:          caller,
-		SessionKey:      sessionKey,
-		Agents:          agentOpts,
-		Backend:         &engineMCPBackend{eng: e},
+		Caller:             caller,
+		SessionKey:         sessionKey,
+		Agents:             agentOpts,
+		Backend:            &engineMCPBackend{eng: e},
 		Artifacts:          e.store.ArtifactStore(),
 		ArtifactBaseURL:    e.currentArtifactBaseURL(),
 		OnArtifactsChanged: func() { e.broadcastArtifacts() },
 		Memory:             memBackend,
+		Magpie:             magpieCfg,
 	})
 }
 

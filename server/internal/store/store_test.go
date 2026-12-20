@@ -444,3 +444,21 @@ func TestFileStoreDirectoryLayeringAndActivityCleanup(t *testing.T) {
 		t.Fatalf("mcps.json 应位于 config/")
 	}
 }
+
+func TestLoadServerSettingsLegacyMigration(t *testing.T) {
+	st := NewFileStore(t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(st.serverSettingsFile), 0o755); err != nil {
+		t.Fatalf("创建配置目录失败: %v", err)
+	}
+	legacy := `{"enableRemoteAccess":true,"barkPushEnabled":true,"speechToTextProvider":"magpie","speechToTextDeepSeekBaseURL":"https://ds.example/v1","speechToTextMagpieBaseURL":"http://127.0.0.1:9999/v1"}`
+	if err := os.WriteFile(st.serverSettingsFile, []byte(legacy), 0o600); err != nil {
+		t.Fatalf("写入旧配置失败: %v", err)
+	}
+	got := st.LoadServerSettings()
+	if !got.DeepSeekEnabled || !got.MagpieEnabled {
+		t.Fatalf("旧配置应默认启用 DeepSeek 并按 magpie 提供商自动启用 Magpie 扩展: %+v", got)
+	}
+	if got.DeepSeekBaseURL != "https://ds.example/v1" || got.MagpieBaseURL != "http://127.0.0.1:9999/v1" {
+		t.Fatalf("旧 Base URL 字段应迁移到扩展配置: %+v", got)
+	}
+}

@@ -97,8 +97,10 @@ struct ReplyToastPolicyTests {
         #expect(decoded.enableRemoteAccess == false)
         #expect(decoded.barkPushEnabled == false)
         #expect(decoded.speechToTextProvider == .deepseek)
-        #expect(decoded.speechToTextDeepSeekBaseURL == "")
-        #expect(decoded.speechToTextMagpieBaseURL == "")
+        #expect(decoded.deepseekEnabled == true)
+        #expect(decoded.deepseekBaseURL == "")
+        #expect(decoded.magpieEnabled == false)
+        #expect(decoded.magpieBaseURL == "")
 
         let unknown = try EngineProtocol.decode(ServerSettings.self, from: Data("{\"speechToTextProvider\":\"future\"}".utf8))
         #expect(unknown.speechToTextProvider == .deepseek)
@@ -107,12 +109,13 @@ struct ReplyToastPolicyTests {
         updated.enableRemoteAccess = true
         updated.barkPushEnabled = true
         updated.speechToTextProvider = .magpie
-        updated.speechToTextDeepSeekBaseURL = "https://proxy.example.com/v1"
-        updated.speechToTextMagpieBaseURL = "http://127.0.0.1:3425/v1"
+        updated.deepseekBaseURL = "https://proxy.example.com/v1"
+        updated.magpieEnabled = true
+        updated.magpieBaseURL = "http://127.0.0.1:3425"
         let roundTripped = try EngineProtocol.decode(ServerSettings.self, from: try EngineProtocol.encode(updated))
         #expect(roundTripped == updated)
         let object = try #require(try JSONSerialization.jsonObject(with: EngineProtocol.encode(updated)) as? [String: Any])
-        #expect(Set(object.keys) == ["enableRemoteAccess", "barkPushEnabled", "speechToTextProvider", "speechToTextDeepSeekBaseURL", "speechToTextMagpieBaseURL"])
+        #expect(Set(object.keys) == ["enableRemoteAccess", "barkPushEnabled", "speechToTextProvider", "deepseekEnabled", "deepseekBaseURL", "magpieEnabled", "magpieBaseURL"])
     }
 
     @Test("BotNotificationKind.proactivePost 与新 RPC 帧往返编解码")

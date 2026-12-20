@@ -227,7 +227,7 @@ public enum MentionParser {
     }
 
     /// 构造 `@` 候选（支持为 Bot 标记禁用原因）：Bot → 能力 → 技能。
-    /// 能力项用不了就不列：设置里关掉，或当前 Bot 关了对应工具组（Apple 服务、记忆）
+    /// 能力项用不了就不列：设置里关掉，或当前 Bot 关了对应工具组（苹果服务、记忆）
     /// - Parameter disabledToolGroups: 当前 Bot 关掉的工具组（群聊传空）
     public static func buildCatalog(
         preferences: ClientPreferences = ClientPreferences(),

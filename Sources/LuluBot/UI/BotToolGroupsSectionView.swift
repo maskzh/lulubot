@@ -12,7 +12,11 @@ struct BotToolGroupsSectionView: View {
     @State private var isExpanded = false
 
     var body: some View {
-        BotToolGroupsDisclosureView(bot: bot, isExpanded: $isExpanded) { group, enabled in
+        BotToolGroupsDisclosureView(
+            bot: bot,
+            isExpanded: $isExpanded,
+            availableGroups: BotToolGroup.availableGroups(magpieEnabled: state.serverSettings.magpieEnabled)
+        ) { group, enabled in
             state.updateBot(bot.togglingToolGroup(group, enabled: enabled), on: connection)
         }
         .onChange(of: bot.id) { _, _ in

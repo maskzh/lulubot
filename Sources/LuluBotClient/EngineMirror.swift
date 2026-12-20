@@ -520,7 +520,7 @@ extension EngineMirror {
     /// 输入框 @ 菜单目录（Mac 与 iOS 共用）：
     /// - 群聊：保留全部 Bot，未开启协作的 Bot 标记为禁用态；
     /// - 单聊：列其他全部 Bot、能力与技能；当前 Bot 未开启协作时其余 Bot 均标记为禁用态，否则未开启协作的目标 Bot 标记为禁用态；
-    ///   能力项在设置里关掉或当前 Bot 关了对应工具组（Apple 服务、记忆）时不列出
+    ///   能力项在设置里关掉或当前 Bot 关了对应工具组（苹果服务、记忆）时不列出
     /// - Parameter botSkills: 该 Bot 专属技能（Mac 本机扫描），缺省用共享技能
     public func mentionCatalog(for target: ChatTarget?, botSkills: [String]? = nil, preferences: ClientPreferences = ClientPreferences()) -> [MentionItem] {
         let isGroup: Bool

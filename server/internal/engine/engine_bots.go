@@ -133,18 +133,19 @@ func (e *Engine) createBotRecord(name string, summary *string, agentID string, i
 	}
 
 	bot := protocol.Bot{
-		ID:                 id,
-		Name:               name,
-		AgentID:            agentID,
-		WorkspacePath:      filepath.Join(botsDir, dir),
-		HerdrSessionName:   session,
-		MemoryNamespace:    session,
-		EnabledMCPs:        []string{},
-		EnabledSkills:      []string{},
-		CreatedAt:          protocol.NewTimestamp(e.clock().UTC()),
-		Summary:            summary,
-		IMChannels:         []protocol.IMChannelConfig{},
-		DisabledToolGroups: []string{},
+		ID:               id,
+		Name:             name,
+		AgentID:          agentID,
+		WorkspacePath:    filepath.Join(botsDir, dir),
+		HerdrSessionName: session,
+		MemoryNamespace:  session,
+		EnabledMCPs:      []string{},
+		EnabledSkills:    []string{},
+		CreatedAt:        protocol.NewTimestamp(e.clock().UTC()),
+		Summary:          summary,
+		IMChannels:       []protocol.IMChannelConfig{},
+		// 新建 Bot 默认只开启记忆、Bot 协作与交互卡片（启用白名单），其余能力由用户在 Bot 详情中手动开启
+		DisabledToolGroups: protocol.DefaultDisabledToolGroups(),
 	}
 	if err := e.store.UpsertBot(bot); err != nil {
 		return protocol.Bot{}, err

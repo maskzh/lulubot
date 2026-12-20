@@ -385,7 +385,7 @@ final class ChatTranscriptCollectionController: UIViewController {
                     self?.reportRenderedHeight(height, for: item)
                 }
             cell.contentConfiguration = UIHostingConfiguration {
-                reported.environment(\.remoteFiles, session.remoteFiles)
+                reported
             }
                 .margins(.top, topMargin(for: item))
                 .margins(.leading, DS.Spacing.xxl)
@@ -450,10 +450,12 @@ final class ChatTranscriptCollectionController: UIViewController {
         )
     }
 
-    /// SwiftUI 托管行的内容（单元格显示与离屏测高共用同一份视图），末项带列表底部留白
+    /// SwiftUI 托管行的内容（单元格显示与离屏测高共用同一份视图，含所属连接的 remoteFiles 环境），末项带列表底部留白
     private func hostedContent(for item: ListItem) -> AnyView? {
         let inset = bottomInset(for: item)
-        return rowContent(for: item).map { AnyView($0.padding(.bottom, inset)) }
+        return rowContent(for: item).map {
+            AnyView($0.padding(.bottom, inset).environment(\.remoteFiles, session.remoteFiles))
+        }
     }
 
     private func rowContent(for item: ListItem) -> AnyView? {
@@ -958,6 +960,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         let wasPinned = scrollDriver.isPinnedToBottom
         let anchor = wasPinned ? nil : visibleAnchor()
         collectionView.collectionViewLayout.invalidateLayout()
+        collectionView.setNeedsLayout()
         collectionView.layoutIfNeeded()
         if let anchor { restore(anchor) }
         if wasPinned, scrollDriver.hasAppeared { scrollDriver.followBottomAfterContentGrowth(animated: false) }

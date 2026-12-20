@@ -4,20 +4,26 @@ import Foundation
 public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     /// 核心通信（reply / post / bot_profile_update，及 Lead 的 Bot 管理），始终开启不可关闭
     case core
+    /// 长期记忆（bot_memory_*）与会话开始时的记忆召回
+    case memory
+    /// Bot 间协作（bot_list / bot_message_send）
+    case collaboration
     /// A2UI 交互卡片与表格/图表（render）
     case cards
     /// 沙箱网页作品（artifact_publish / artifact_list / artifact_read / artifact_delete）
     case artifacts
-    /// Bot 间协作（bot_list / bot_message_send）
-    case collaboration
     /// 原生持久化定时任务（schedule_*）
     case schedules
     /// 编码子代理编排（subagent_*）
     case subagents
-    /// 长期记忆（bot_memory_*）与会话开始时的记忆召回
-    case memory
-    /// Apple 服务（提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接）
+    /// 苹果服务（提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接）
     case appleServices
+    /// Magpie 生图
+    case magpieImage
+    /// Magpie 生视频
+    case magpieVideo
+    /// Magpie 联网搜索
+    case magpieSearch
 
     public var id: String { rawValue }
 
@@ -31,6 +37,25 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         allCases.filter { !$0.isRequired }
     }
 
+    /// 新建 Bot 默认启用的可选能力白名单
+    public static let defaultEnabledGroups: Set<BotToolGroup> = [.memory, .collaboration, .cards]
+
+    /// 新建 Bot 默认关闭的可选能力组（全部可选组扣除默认启用白名单）
+    public static let defaultDisabledGroups: Set<BotToolGroup> = Set(optionalGroups).subtracting(defaultEnabledGroups)
+
+    /// 是否需要启用 Magpie 扩展才显示的能力组
+    public var requiresMagpie: Bool {
+        switch self {
+        case .magpieImage, .magpieVideo, .magpieSearch: return true
+        default: return false
+        }
+    }
+
+    /// 当前设置下可按 Bot 开关的能力组（未启用 Magpie 扩展时隐藏 Magpie 能力）
+    public static func availableGroups(magpieEnabled: Bool) -> [BotToolGroup] {
+        optionalGroups.filter { magpieEnabled || !$0.requiresMagpie }
+    }
+
     public var title: String {
         switch self {
         case .core: return L("核心通信", "Core Messaging")
@@ -40,7 +65,10 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .schedules: return L("定时任务", "Scheduled Tasks")
         case .subagents: return L("编码子代理", "Coding Subagents")
         case .memory: return L("记忆", "Memory")
-        case .appleServices: return L("Apple 服务", "Apple Services")
+        case .appleServices: return L("苹果服务", "Apple Services")
+        case .magpieImage: return L("生图", "Image Generation")
+        case .magpieVideo: return L("生视频", "Video Generation")
+        case .magpieSearch: return L("搜索", "Web Search")
         }
     }
 
@@ -54,6 +82,9 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .subagents: return L("在代码仓库启动并编排独立子代理", "Launch and orchestrate coding subagents")
         case .memory: return L("记住长期有用的事实，会话开始时自动召回", "Remember lasting facts and recall them when a session starts")
         case .appleServices: return L("提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接", "Reminders, Calendar, Notes, Shortcuts, clipboard, and opening apps or links")
+        case .magpieImage: return L("使用 Magpie 根据文字描述生成或编辑图片", "Generate or edit images with Magpie")
+        case .magpieVideo: return L("使用 Magpie 根据文字描述生成短视频", "Generate short videos with Magpie")
+        case .magpieSearch: return L("使用 Magpie 联网搜索并抓取网页内容", "Search the web and fetch pages with Magpie")
         }
     }
 
@@ -67,6 +98,9 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .subagents: return "terminal"
         case .memory: return "brain"
         case .appleServices: return "apple.logo"
+        case .magpieImage: return "photo.on.rectangle"
+        case .magpieVideo: return "video"
+        case .magpieSearch: return "magnifyingglass"
         }
     }
 }

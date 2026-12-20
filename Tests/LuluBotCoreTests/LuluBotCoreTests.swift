@@ -137,7 +137,7 @@ struct LuluBotCoreTests {
         #expect(splitOff.systemControl.isAvailable && !splitOff.systemControl.isActive)
     }
 
-    @Test("@ 菜单能力项：当前 Bot 关了 Apple 服务或记忆时不列出对应能力")
+    @Test("@ 菜单能力项：当前 Bot 关了苹果服务或记忆时不列出对应能力")
     func mentionCatalogHidesToolsOfDisabledGroups() {
         func refs(_ groups: Set<BotToolGroup>) -> Set<String> {
             Set(MentionParser.buildCatalog(preferences: ClientPreferences(), skills: [], botCandidates: [], disabledToolGroups: groups).map(\.referenceName))
@@ -403,6 +403,16 @@ struct LuluBotCoreTests {
         #expect(extracted.first?.title == "演示视频")
         #expect(extracted.last?.kind == .file)
         #expect(extracted.last?.title == "report.pdf")
+    }
+
+    @Test("MediaReferenceExtractor：跳过 .app 等应用包目录路径，远程 fileExists 恒真时也不会生成附件卡片")
+    func mediaReferenceExtractorSkipsPackageDirectories() {
+        let markdown = "替换 `/Applications/LuluBot.app` 并重启，见 [应用](/Applications/LuluBot.app)。"
+        let extracted = MediaReferenceExtractor.extract(
+            from: markdown,
+            fileExists: { _ in true }
+        )
+        #expect(extracted.isEmpty)
     }
 
     @Test("MediaReferenceExtractor：剥离链接标题外层反引号、引号与 Markdown 强调符")

@@ -641,9 +641,34 @@ func (s *FileStore) writeReadCursorsUnlocked(cursors map[string]time.Time) error
 	return util.WriteFileAtomic(s.readCursorsFile, data, filePerm)
 }
 
-// LoadServerSettings 读取 config/server.json，缺失文件或缺失字段回退默认值。
+// LoadServerSettings 读取 config/server.json，缺失文件回退默认值，并兼容旧版字段迁移到扩展配置。
 func (s *FileStore) LoadServerSettings() protocol.ServerSettings {
-	return readJSON[protocol.ServerSettings](s.serverSettingsFile, protocol.DefaultServerSettings())
+	settings := readJSON[protocol.ServerSettings](s.serverSettingsFile, protocol.DefaultServerSettings())
+	data, err := os.ReadFile(s.serverSettingsFile)
+	if err != nil {
+		return settings
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(data, &raw) != nil {
+		return settings
+	}
+	if _, ok := raw["deepseekEnabled"]; !ok {
+		settings.DeepSeekEnabled = true
+	}
+	if _, ok := raw["magpieEnabled"]; !ok && settings.SpeechToTextProvider == protocol.SpeechProviderMagpie {
+		settings.MagpieEnabled = true
+	}
+	if _, ok := raw["deepseekBaseURL"]; !ok {
+		if legacy, ok := raw["speechToTextDeepSeekBaseURL"]; ok {
+			_ = json.Unmarshal(legacy, &settings.DeepSeekBaseURL)
+		}
+	}
+	if _, ok := raw["magpieBaseURL"]; !ok {
+		if legacy, ok := raw["speechToTextMagpieBaseURL"]; ok {
+			_ = json.Unmarshal(legacy, &settings.MagpieBaseURL)
+		}
+	}
+	return settings
 }
 
 // SaveServerSettings 原子保存服务端设置。

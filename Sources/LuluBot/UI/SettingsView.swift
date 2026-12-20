@@ -68,7 +68,32 @@ struct SettingsView: View {
                 Form {
                     RemoteAccessSections(state: state)
                     ServerManagementSection(state: state)
-                    SpeechToTextSection(state: state)
+                    ExtensionSettingsSection(
+                        state: state,
+                        title: "DeepSeek",
+                        enabledKeyPath: \.deepseekEnabled,
+                        baseURLKeyPath: \.deepseekBaseURL,
+                        baseURLPrompt: "https://api.deepseek.com/v1",
+                        secretName: SecretName.deepseekAPIKey,
+                        keyOptional: false,
+                        footer: L(
+                            "用于语音转文字；Base URL 留空使用默认地址，密钥保存在 server 上，不会回传到客户端。",
+                            "Used for speech-to-text. Leave Base URL empty for the default address; the key stays on the server and is never sent back to clients."
+                        )
+                    )
+                    ExtensionSettingsSection(
+                        state: state,
+                        title: "Magpie",
+                        enabledKeyPath: \.magpieEnabled,
+                        baseURLKeyPath: \.magpieBaseURL,
+                        baseURLPrompt: "http://127.0.0.1:3425",
+                        secretName: SecretName.magpieAPIKey,
+                        keyOptional: true,
+                        footer: L(
+                            "启用后可提供语音转文字以及 Bot 的生图、生视频、搜索能力；Base URL 填 Magpie 网关根地址，留空使用本机默认地址。密钥保存在 server 上，不会回传到客户端。",
+                            "Enables speech-to-text and the Bot image, video, and web search tools. Base URL is the Magpie gateway root; leave empty for the local default. The key stays on the server and is never sent back to clients."
+                        )
+                    )
                     BarkPushSettingsSection(state: state)
                 }
                 .formStyle(.grouped)
@@ -171,6 +196,8 @@ struct SettingsView: View {
                     Text(L("打开主窗口", "Open Main Window"))
                 }
             }
+
+            SpeechToTextSection(state: state)
 
             Section {
                 ForEach(SystemPermission.allCases) { permission in

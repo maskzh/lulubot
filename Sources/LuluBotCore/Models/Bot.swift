@@ -281,7 +281,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var hotKey: HotKeyCombo?
     /// 该 Bot 绑定的 IM 渠道配置（如飞书机器人）
     public var imChannels: [IMChannelConfig]
-    /// 该 Bot 显式关闭的可选内置 MCP 工具组（默认空集即全部开启；`.core` 不可关闭）
+    /// 该 Bot 显式关闭的可选内置 MCP 工具组（新建 Bot 默认只启用记忆、Bot 协作与交互卡片；`.core` 不可关闭）
     public var disabledToolGroups: Set<BotToolGroup>
     /// 定时任务独立后台会话使用的外部 Agent id，nil 时跟随主会话
     public var scheduleAgentId: String?
@@ -313,7 +313,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         sessionId: String? = nil,
         hotKey: HotKeyCombo? = nil,
         imChannels: [IMChannelConfig] = [],
-        disabledToolGroups: Set<BotToolGroup> = [],
+        disabledToolGroups: Set<BotToolGroup> = BotToolGroup.defaultDisabledGroups,
         scheduleAgentId: String? = nil,
         model: String? = nil,
         effort: String? = nil
@@ -374,7 +374,8 @@ extension Bot {
         sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         hotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .hotKey)
         imChannels = try c.decodeIfPresent([IMChannelConfig].self, forKey: .imChannels) ?? []
-        let rawDisabled = try c.decodeIfPresent([String].self, forKey: .disabledToolGroups) ?? []
+        let rawDisabled = try c.decodeIfPresent([String].self, forKey: .disabledToolGroups)
+            ?? BotToolGroup.defaultDisabledGroups.map(\.rawValue)
         disabledToolGroups = Set(rawDisabled.compactMap(BotToolGroup.init(rawValue:)).filter { !$0.isRequired })
         scheduleAgentId = try c.decodeIfPresent(String.self, forKey: .scheduleAgentId)
         model = try c.decodeIfPresent(String.self, forKey: .model)

@@ -3,14 +3,40 @@ import LuluBotKit
 
 /// 本地缓存：镜像数据与事件位置一起按 server 地址存盘，冷启动先显示上次的数据，再按位置补发（Mac 与 iOS 共用）
 public struct SnapshotCache: Sendable {
+    /// 缓存格式版本；版本不一致的旧缓存只用于秒开，不按游标续传，连上后拉全量快照补齐新增字段
+    public static let currentSchemaVersion = 1
+
     public struct Entry: Codable, Sendable {
         public var snapshot: EngineSnapshot
         /// 与 snapshot 同一时刻的事件位置，连上后从这里补发
         public var cursor: EventCursor
+        /// 写入缓存时的格式版本（旧版缓存没有该字段，解码为 0）
+        public var schemaVersion: Int
 
-        public init(snapshot: EngineSnapshot, cursor: EventCursor) {
+        public init(snapshot: EngineSnapshot, cursor: EventCursor, schemaVersion: Int = SnapshotCache.currentSchemaVersion) {
             self.snapshot = snapshot
             self.cursor = cursor
+            self.schemaVersion = schemaVersion
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case snapshot
+            case cursor
+            case schemaVersion
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            snapshot = try c.decode(EngineSnapshot.self, forKey: .snapshot)
+            cursor = try c.decode(EventCursor.self, forKey: .cursor)
+            schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 0
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(snapshot, forKey: .snapshot)
+            try c.encode(cursor, forKey: .cursor)
+            try c.encode(schemaVersion, forKey: .schemaVersion)
         }
     }
 

@@ -41,10 +41,10 @@ final class ChatTranscriptRowHeights<Item: Hashable> {
         return result
     }
 
-    /// 实际渲染高度与缓存不一致时更新，返回是否有变化
+    /// 实际渲染高度与缓存不一致时更新，返回是否有变化（缓存尚未建立时也直接采用实测高度）
     func update(_ item: Item, height: CGFloat) -> Bool {
         let value = max(1, ceil(height))
-        guard let cached = heights[item], abs(cached - value) > 0.5 else { return false }
+        if let cached = heights[item], abs(cached - value) <= 0.5 { return false }
         heights[item] = value
         return true
     }

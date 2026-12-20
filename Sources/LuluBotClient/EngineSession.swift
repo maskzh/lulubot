@@ -259,8 +259,8 @@ public final class EngineSession {
         }
     }
 
-    /// 连接前先载入这台 server 的缓存：列表立即可见；仅当缓存包含完整能力字段时才按事件位置增量补发，
-    /// 否则不设 resume 游标，连接后自动拉一次全量快照补齐新增字段（避免升级后漏同步 isRexInstalled 等字段）
+    /// 连接前先载入这台 server 的缓存：列表立即可见；仅当缓存格式版本一致且包含完整能力字段时才按事件位置增量补发，
+    /// 否则不设 resume 游标，连接后自动拉一次全量快照补齐新增字段（避免升级后漏同步 isRexInstalled、serverSettings 等字段）
     private func restoreCache(for client: EngineClient) {
         guard let entry = cache?.load(for: client.endpoint) else { return }
         // 先恢复主目录：补发不带快照，回复附件要按它展开 ~
@@ -268,7 +268,7 @@ public final class EngineSession {
         for event in entry.snapshot.events { handle(event) }
         mirror.hasLoadedSnapshot = true
         onSnapshotLoaded?()
-        if entry.snapshot.hasCompleteCapabilityFields {
+        if entry.schemaVersion == SnapshotCache.currentSchemaVersion, entry.snapshot.hasCompleteCapabilityFields {
             client.resume(from: entry.cursor)
         }
     }

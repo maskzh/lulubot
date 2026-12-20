@@ -50,7 +50,7 @@ struct BotToolGroupsDisclosureLayoutTests {
 
     @Test("切换不同已启用能力数量（0/N、半数、全开）时，折叠与展开态宽高均保持恒定")
     func varyingEnabledCountsKeepStableSize() {
-        let allEnabled = Bot(id: "bot-all", name: "全开", agentId: "codex", workspacePath: "/tmp/bot-all")
+        let allEnabled = Bot(id: "bot-all", name: "全开", agentId: "codex", workspacePath: "/tmp/bot-all", disabledToolGroups: [])
         var halfEnabled = allEnabled
         for group in BotToolGroup.optionalGroups.prefix(3) {
             halfEnabled = halfEnabled.togglingToolGroup(group, enabled: false)

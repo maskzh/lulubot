@@ -37,6 +37,7 @@ struct ConversationDetailView: View {
     private func botForm(_ bot: Bot) -> some View {
         let status = mirror.status(of: bot)
         let schedules = mirror.schedules(for: bot)
+        let toolGroups = BotToolGroup.availableGroups(magpieEnabled: mirror.serverSettings.magpieEnabled)
         return Form {
             Section {
                 VStack(spacing: DS.Spacing.md) {
@@ -159,7 +160,7 @@ struct ConversationDetailView: View {
             }
             Section {
                 DisclosureGroup {
-                    ForEach(BotToolGroup.optionalGroups) { group in
+                    ForEach(toolGroups) { group in
                         Toggle(isOn: Binding(
                             get: { bot.isToolGroupEnabled(group) },
                             set: { session.perform(.updateBot(bot.togglingToolGroup(group, enabled: $0))) }
@@ -173,8 +174,8 @@ struct ConversationDetailView: View {
                         }
                     }
                 } label: {
-                    let enabledCount = BotToolGroup.optionalGroups.filter { bot.isToolGroupEnabled($0) }.count
-                    LabeledContent(L("内置能力", "Built-in Tools"), value: "\(enabledCount)/\(BotToolGroup.optionalGroups.count)")
+                    let enabledCount = toolGroups.filter { bot.isToolGroupEnabled($0) }.count
+                    LabeledContent(L("内置能力", "Built-in Tools"), value: "\(enabledCount)/\(toolGroups.count)")
                 }
             } footer: {
                 Text(L("核心通信（回复、过程汇报）始终开启；调整后下次开启新话题时更新工具列表。", "Core messaging (reply & progress) is always enabled; tool list refreshes on a new topic."))

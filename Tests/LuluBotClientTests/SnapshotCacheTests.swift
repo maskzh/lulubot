@@ -81,6 +81,21 @@ struct SnapshotCacheTests {
         #expect(cache.load(for: endpoint)?.snapshot.homeDirectory == "/Users/server")
     }
 
+    @Test("旧版缓存没有 schemaVersion 时不走补发，连上后拉一次全量快照补齐新增字段")
+    func legacyCacheWithoutSchemaVersionPullsFullSnapshot() {
+        let cache = makeCache()
+        let snapshot = sampleMirror().snapshot()
+        cache.save(
+            SnapshotCache.Entry(snapshot: snapshot, cursor: EventCursor(epoch: "e", seq: 7), schemaVersion: 0),
+            for: endpoint
+        )
+        let session = EngineSession(client: EngineClient(endpoint: endpoint, serverURL: nil, kind: .mobile), cache: cache)
+        session.start()
+        defer { session.client.stop() }
+        #expect(session.mirror.bots.map(\.id) == ["a"])
+        #expect(session.client.eventCursor == nil)
+    }
+
     @Test("旧缓存没有 server 主目录时不走补发，连上后拉一次全量快照补齐")
     func cacheWithoutHomeDirectoryPullsFullSnapshot() {
         let cache = makeCache()
