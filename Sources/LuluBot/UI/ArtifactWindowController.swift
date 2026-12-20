@@ -55,7 +55,7 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
             onTitleChange: { [weak self] title in
                 guard let self, let window = self.window else { return }
                 let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                window.title = trimmed.isEmpty ? (self.viewerState.reference?.id ?? "Artifact") : trimmed
+                window.title = trimmed.isEmpty ? (self.viewerState.reference?.id ?? L("网页", "Web Page")) : trimmed
             },
             onThemeChange: { [weak self] theme in
                 self?.applyPageTheme(theme)

@@ -60,14 +60,14 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         switch self {
         case .core: return L("核心通信", "Core Messaging")
         case .cards: return L("交互卡片", "Interactive Cards")
-        case .artifacts: return "Artifacts"
+        case .artifacts: return L("生成网页", "Generate Web Pages")
         case .collaboration: return L("Bot 协作", "Bot Collaboration")
         case .schedules: return L("定时任务", "Scheduled Tasks")
         case .subagents: return L("编码子代理", "Coding Subagents")
         case .memory: return L("记忆", "Memory")
         case .appleServices: return L("苹果服务", "Apple Services")
-        case .magpieImage: return L("生图", "Image Generation")
-        case .magpieVideo: return L("生视频", "Video Generation")
+        case .magpieImage: return L("生成图片", "Generate Images")
+        case .magpieVideo: return L("生成视频", "Generate Videos")
         case .magpieSearch: return L("搜索", "Web Search")
         }
     }
@@ -82,9 +82,9 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .subagents: return L("在代码仓库启动并编排独立子代理", "Launch and orchestrate coding subagents")
         case .memory: return L("记住长期有用的事实，会话开始时自动召回", "Remember lasting facts and recall them when a session starts")
         case .appleServices: return L("提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接", "Reminders, Calendar, Notes, Shortcuts, clipboard, and opening apps or links")
-        case .magpieImage: return L("使用 Magpie 根据文字描述生成或编辑图片", "Generate or edit images with Magpie")
-        case .magpieVideo: return L("使用 Magpie 根据文字描述生成短视频", "Generate short videos with Magpie")
-        case .magpieSearch: return L("使用 Magpie 联网搜索并抓取网页内容", "Search the web and fetch pages with Magpie")
+        case .magpieImage: return L("根据文字描述生成或编辑图片", "Generate or edit images from text prompts")
+        case .magpieVideo: return L("根据文字描述生成短视频", "Generate short videos from text prompts")
+        case .magpieSearch: return L("联网搜索并抓取网页内容", "Search the web and fetch pages")
         }
     }
 

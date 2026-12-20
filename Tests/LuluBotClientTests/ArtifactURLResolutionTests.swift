@@ -18,7 +18,7 @@ struct ArtifactURLResolutionTests {
             reference: ref,
             tunnel: nil
         )
-        #expect(local?.absoluteString == "http://127.0.0.1:\(EngineProtocol.defaultPort)/a/calc-1/v2/")
+        #expect(local?.absoluteString == "http://127.0.0.1:\(EngineProtocol.defaultPort)/g/calc-1/v2/")
 
         // 远程明文 WS -> http://host:port
         let ws = EngineSession.resolveArtifactURL(
@@ -26,17 +26,17 @@ struct ArtifactURLResolutionTests {
             reference: ref,
             tunnel: nil
         )
-        #expect(ws?.absoluteString == "http://10.0.0.2:8899/a/calc-1/v2/")
+        #expect(ws?.absoluteString == "http://10.0.0.2:8899/g/calc-1/v2/")
 
-        // 远程 Tailnet WSS + 无内置隧道 -> https://host/a/...
+        // 远程 Tailnet WSS + 无内置隧道 -> https://host/g/...
         let wss = EngineSession.resolveArtifactURL(
             endpoint: .secureWebSocket(host: "macbook.ts.net", port: 443),
             reference: ref,
             tunnel: nil
         )
-        #expect(wss?.absoluteString == "https://macbook.ts.net/a/calc-1/v2/")
+        #expect(wss?.absoluteString == "https://macbook.ts.net/g/calc-1/v2/")
 
-        // iOS 内置 Tailscale 隧道开启 -> 走本机回环转发口 http://127.0.0.1:<localPort>/a/...
+        // iOS 内置 Tailscale 隧道开启 -> 走本机回环转发口 http://127.0.0.1:<localPort>/g/...
         let tunneled = EngineSession.resolveArtifactURL(
             endpoint: .secureWebSocket(host: "macbook.ts.net", port: 443),
             reference: ref,
@@ -44,7 +44,7 @@ struct ArtifactURLResolutionTests {
                 host == "macbook.ts.net" && port == 443 && secure ? 54321 : nil
             }
         )
-        #expect(tunneled?.absoluteString == "http://127.0.0.1:54321/a/calc-1/v2/")
+        #expect(tunneled?.absoluteString == "http://127.0.0.1:54321/g/calc-1/v2/")
     }
 
     @Test("解析网页背景 CSS 颜色判定明暗主题，并忽略完全透明背景")

@@ -1,79 +1,13 @@
 import Foundation
 
-/// 单个版本快照的元信息
-public struct ArtifactVersion: Codable, Equatable, Hashable, Sendable {
-    public let version: Int
-    public let createdAt: Date
-    public let entryFile: String
-    public let fileCount: Int
-    public let totalBytes: Int
-
-    public init(
-        version: Int,
-        createdAt: Date = Date(),
-        entryFile: String = "index.html",
-        fileCount: Int,
-        totalBytes: Int
-    ) {
-        self.version = version
-        self.createdAt = createdAt
-        self.entryFile = entryFile
-        self.fileCount = fileCount
-        self.totalBytes = totalBytes
-    }
-}
-
-/// 持久化在 `~/.lulubot/artifacts/<id>/meta.json` 的作品元数据
-public struct ArtifactMeta: Codable, Equatable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public var title: String
-    public var description: String?
-    public var botId: String?
-    public var botName: String?
-    public var currentVersion: Int
-    public var versions: [ArtifactVersion]
-    public let createdAt: Date
-    public var updatedAt: Date
-
-    public init(
-        id: String,
-        title: String,
-        description: String? = nil,
-        botId: String? = nil,
-        botName: String? = nil,
-        currentVersion: Int,
-        versions: [ArtifactVersion],
-        createdAt: Date = Date(),
-        updatedAt: Date = Date()
-    ) {
-        self.id = id
-        self.title = title
-        self.description = description
-        self.botId = botId
-        self.botName = botName
-        self.currentVersion = currentVersion
-        self.versions = versions
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
-    }
-
-    /// 跨端通用链接（Mac 与 iOS 均通过内置查看器打开）
-    public var canonicalURLString: String {
-        ArtifactReference(id: id).canonicalURLString
-    }
-
-    /// HTTP 服务根路径（`/a/<id>/`）
-    public var httpPath: String {
-        ArtifactReference(id: id).httpPath
-    }
-}
-
-/// 指向某个 Artifact（可选指定版本号与子资源路径）的结构化引用，统一解析 `artifact://` 与 `/a/...`
+/// 指向某个网页内容（可选指定版本号与子资源路径）的结构化引用，统一解析 `artifact://` 与 `/g/...`（兼容旧 `/a/...`）
 public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
     /// 跨端自定义 URL Scheme
     public static let scheme = "artifact"
-    /// 服务端 HTTP 挂载前缀
-    public static let httpPrefix = "/a/"
+    /// 服务端 HTTP 统一挂载前缀
+    public static let httpPrefix = "/g/"
+    /// 旧版网页作品 HTTP 前缀（仅兼容解析）
+    public static let legacyHTTPPrefix = "/a/"
 
     public let id: String
     public let version: Int?
@@ -97,7 +31,7 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
         return result
     }
 
-    /// 对应 `EngineServer` 的 HTTP 路径（如 `/a/compound-calc/` 或 `/a/compound-calc/v2/`）
+    /// 对应 `EngineServer` 的 HTTP 路径（如 `/g/compound-calc/` 或 `/g/compound-calc/v2/`）
     public var httpPath: String {
         var path = "\(Self.httpPrefix)\(id)/"
         if let version {
@@ -109,7 +43,7 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
         return path
     }
 
-    /// 解析 `artifact://<id>[/v<N>][/<asset>]` 或 `http(s)://<host>/a/<id>[/v<N>][/<asset>]`
+    /// 解析 `artifact://<id>[/v<N>][/<asset>]` 或 `http(s)://<host>/g|a/<id>[/v<N>][/<asset>]`
     public static func parse(_ url: URL) -> ArtifactReference? {
         let lowerScheme = url.scheme?.lowercased()
         if lowerScheme == Self.scheme {
@@ -121,8 +55,10 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
         }
         if lowerScheme == "http" || lowerScheme == "https" {
             let path = url.path
-            guard path.hasPrefix(Self.httpPrefix) else { return nil }
-            let rest = String(path.dropFirst(Self.httpPrefix.count))
+            guard let prefix = [Self.httpPrefix, Self.legacyHTTPPrefix].first(where: { path.hasPrefix($0) }) else {
+                return nil
+            }
+            let rest = String(path.dropFirst(prefix.count))
             let components = rest
                 .split(separator: "/", omittingEmptySubsequences: true)
                 .map(String.init)
@@ -212,7 +148,7 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// 从 Bot 回复中提取出的 Artifact 卡片展示项（Mac 与 iOS 共用）
+/// 从 Bot 回复中提取出的网页卡片展示项（Mac 与 iOS 共用）
 public struct ArtifactLink: Equatable, Hashable, Sendable, Identifiable {
     public let title: String
     public let reference: ArtifactReference

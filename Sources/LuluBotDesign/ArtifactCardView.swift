@@ -28,9 +28,9 @@ private struct ArtifactLinkCard: View {
 
     private var subtitle: String {
         if let version = item.reference.version {
-            return "Artifact · \(item.reference.id) · v\(version)"
+            return L("网页 · \(item.reference.id) · v\(version)", "Web · \(item.reference.id) · v\(version)")
         }
-        return "Artifact · \(item.reference.id)"
+        return L("网页 · \(item.reference.id)", "Web · \(item.reference.id)")
     }
 
     var body: some View {
@@ -81,7 +81,7 @@ private struct ArtifactLinkCard: View {
         .onHover { hovering in
             withAnimation(DS.Motion.hover) { isHovering = hovering }
         }
-        .accessibilityLabel(L("打开作品 \(item.title)", "Open Artifact \(item.title)"))
+        .accessibilityLabel(L("打开网页 \(item.title)", "Open Web Page \(item.title)"))
         .help(L("打开 \(item.title)", "Open \(item.title)"))
     }
 }

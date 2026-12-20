@@ -3,7 +3,7 @@ import Testing
 import LuluBotCore
 @testable import LuluBotKit
 
-@Suite("Protocol v10 跨语言线协议黄金 JSON 校验")
+@Suite("Protocol v11 跨语言线协议黄金 JSON 校验")
 struct ProtocolV9Tests {
     /// 固定基准时间（2026-12-15T09:40:01.000Z）
     private static let fixedDate = Date(timeIntervalSince1970: 1_797_327_601)
@@ -14,9 +14,9 @@ struct ProtocolV9Tests {
         String(decoding: try EngineProtocol.encode(value), as: UTF8.self)
     }
 
-    @Test("协议版本号为 10")
-    func protocolVersionIsTen() {
-        #expect(EngineProtocol.version == 10)
+    @Test("协议版本号为 11")
+    func protocolVersionIsEleven() {
+        #expect(EngineProtocol.version == 11)
     }
 
     @Test("RFC3339 编解码保留毫秒精度并兼容整秒、微秒、纳秒与时区偏移")
@@ -51,24 +51,24 @@ struct ProtocolV9Tests {
         // 1. hello 带 token
         let helloWithToken = ClientFrame(
             id: 0,
-            request: .hello(protocolVersion: 10, build: "1234-1700000000", client: .mobile, token: "sec-tok")
+            request: .hello(protocolVersion: 11, build: "1234-1700000000", client: .mobile, token: "sec-tok")
         )
         #expect(
             try jsonString(helloWithToken)
-                == #"{"id":0,"method":"hello","params":{"build":"1234-1700000000","client":"mobile","protocolVersion":10,"token":"sec-tok"}}"#
+                == #"{"id":0,"method":"hello","params":{"build":"1234-1700000000","client":"mobile","protocolVersion":11,"token":"sec-tok"}}"#
         )
         let decodedHello = try EngineProtocol.decode(ClientFrame.self, from: EngineProtocol.encode(helloWithToken))
         guard case .hello(let v, let b, let c, let t) = decodedHello.request else {
             Issue.record("应解码为 hello")
             return
         }
-        #expect(decodedHello.id == 0 && v == 10 && b == "1234-1700000000" && c == .mobile && t == "sec-tok")
+        #expect(decodedHello.id == 0 && v == 11 && b == "1234-1700000000" && c == .mobile && t == "sec-tok")
 
         // 2. hello 不带 token（省略键）
-        let helloPlain = ClientFrame(id: 0, request: .hello(protocolVersion: 10, build: "dev", client: .app))
+        let helloPlain = ClientFrame(id: 0, request: .hello(protocolVersion: 11, build: "dev", client: .app))
         #expect(
             try jsonString(helloPlain)
-                == #"{"id":0,"method":"hello","params":{"build":"dev","client":"app","protocolVersion":10}}"#
+                == #"{"id":0,"method":"hello","params":{"build":"dev","client":"app","protocolVersion":11}}"#
         )
 
         // 3. 无参方法编码为 params: {}，解码兼容省略或 null

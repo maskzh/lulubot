@@ -298,7 +298,7 @@ public struct ArtifactViewerContent: View {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.title2)
                         .foregroundStyle(.secondary)
-                    Text(L("无法加载该 Artifact", "Unable to load Artifact"))
+                    Text(L("无法加载该网页", "Unable to load page"))
                         .font(.headline)
                     Text(errorMessage)
                         .font(.subheadline)

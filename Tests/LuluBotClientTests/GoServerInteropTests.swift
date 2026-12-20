@@ -126,7 +126,7 @@ struct GoServerInteropTests {
             return
         }
 
-        // 1. 直接写入全套 Go Server 兼容的持久化状态夹具（state/*.json + history.jsonl + artifacts/）
+        // 1. 直接写入全套 Go Server 兼容的持久化状态夹具（state/*.json + history.jsonl + generated/）
         let store = BotStore(rootURL: homeURL)
         let configDir = homeURL.appendingPathComponent("config", isDirectory: true)
         let stateDir = homeURL.appendingPathComponent("state", isDirectory: true)
@@ -255,26 +255,27 @@ struct GoServerInteropTests {
         let initialCursorDate = replyTime.addingTimeInterval(5)
         try writeFixture([botAlpha.id: initialCursorDate.timeIntervalSince1970], to: "read-cursors.json")
 
-        // 写入 1 个网页 Artifact（meta.json + v1/index.html）
-        let artifactDir = homeURL.appendingPathComponent("artifacts/demo-page", isDirectory: true)
-        let artifactV1Dir = artifactDir.appendingPathComponent("v1", isDirectory: true)
-        try FileManager.default.createDirectory(at: artifactV1Dir, withIntermediateDirectories: true)
-        let artifactHTML = "<!doctype html><html><body><h1>Hello Go Artifact</h1></body></html>"
-        try artifactHTML.write(to: artifactV1Dir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        let publishedArtifact = ArtifactMeta(
+        // 写入 1 个网页生成内容（generated/<id>/meta.json + v1/index.html）
+        let contentDir = homeURL.appendingPathComponent("generated/demo-page", isDirectory: true)
+        let contentV1Dir = contentDir.appendingPathComponent("v1", isDirectory: true)
+        try FileManager.default.createDirectory(at: contentV1Dir, withIntermediateDirectories: true)
+        let artifactHTML = "<!doctype html><html><body><h1>Hello Go Content</h1></body></html>"
+        try artifactHTML.write(to: contentV1Dir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let publishedContent = ContentMeta(
             id: "demo-page",
-            title: "Demo Artifact",
+            kind: ContentKind.web,
+            title: "Demo Page",
             botId: botAlpha.id,
             botName: botAlpha.name,
             currentVersion: 1,
             versions: [
-                ArtifactVersion(version: 1, createdAt: createdAt, fileCount: 1, totalBytes: artifactHTML.utf8.count)
+                ContentVersion(version: 1, createdAt: createdAt, entryFile: "index.html", fileCount: 1, totalBytes: artifactHTML.utf8.count)
             ],
             createdAt: createdAt,
             updatedAt: createdAt
         )
-        try fixtureEncoder.encode(publishedArtifact).write(to: artifactDir.appendingPathComponent("meta.json"), options: .atomic)
-        #expect(publishedArtifact.id == "demo-page")
+        try fixtureEncoder.encode(publishedContent).write(to: contentDir.appendingPathComponent("meta.json"), options: .atomic)
+        #expect(publishedContent.id == "demo-page")
 
         // 2. 启动真实 Go `lulubot server --listen 127.0.0.1:0 --secrets-store memory`（内存密钥隔离，绝不触碰真实钥匙串）
         let serverProcess = Process()
@@ -445,17 +446,19 @@ struct GoServerInteropTests {
         let downloadedPayload = try await wsClient.readFile(path: uploadedPath, chunkSize: 1 << 20)
         #expect(downloadedPayload == binaryPayload)
 
-        // 9. Artifact HTTP 沙箱托管校验：/a/<id>/ 返回 200 + 严格 CSP，非 /a/ 返回 426
+        // 9. 生成内容 HTTP 沙箱托管校验：/g/<id>/ 返回 200 + 严格 CSP，旧 /a/<id>/ 别名仍可用，未知路径返回 426
         let httpSession = Self.makeDirectHTTPSession()
-        let artifactURL = URL(string: "http://127.0.0.1:\(wsPort)/a/demo-page/")!
-        let (artifactBody, artifactResp) = try await httpSession.data(from: artifactURL)
-        let artifactHTTP = try #require(artifactResp as? HTTPURLResponse)
-        #expect(artifactHTTP.statusCode == 200)
-        let csp = artifactHTTP.value(forHTTPHeaderField: "Content-Security-Policy") ?? ""
-        #expect(csp.contains("sandbox"))
-        #expect(csp.contains("connect-src 'none'"))
-        #expect(artifactHTTP.value(forHTTPHeaderField: "X-Content-Type-Options") == "nosniff")
-        #expect(String(decoding: artifactBody, as: UTF8.self).contains("Hello Go Artifact"))
+        for path in ["/g/demo-page/", "/a/demo-page/"] {
+            let contentURL = URL(string: "http://127.0.0.1:\(wsPort)\(path)")!
+            let (contentBody, contentResp) = try await httpSession.data(from: contentURL)
+            let contentHTTP = try #require(contentResp as? HTTPURLResponse)
+            #expect(contentHTTP.statusCode == 200)
+            let csp = contentHTTP.value(forHTTPHeaderField: "Content-Security-Policy") ?? ""
+            #expect(csp.contains("sandbox"))
+            #expect(csp.contains("connect-src 'none'"))
+            #expect(contentHTTP.value(forHTTPHeaderField: "X-Content-Type-Options") == "nosniff")
+            #expect(String(decoding: contentBody, as: UTF8.self).contains("Hello Go Content"))
+        }
 
         let nonArtifactURL = URL(string: "http://127.0.0.1:\(wsPort)/not-a-valid-http-route")!
         let (_, nonArtifactResp) = try await httpSession.data(from: nonArtifactURL)
