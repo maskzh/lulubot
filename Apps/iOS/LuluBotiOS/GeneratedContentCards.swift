@@ -9,7 +9,7 @@ struct GeneratedContentEntry: Identifiable {
     let serverId: String
     let serverName: String
     let connection: ServerConnection<ConversationModels>
-    let meta: ContentMeta
+    let meta: GeneratedContentMeta
 }
 
 /// 生成内容在界面上的呈现方式：按 kind 分派，已知三类各有封面样式，未知类型走通用文件卡，便于后续扩展
@@ -21,9 +21,9 @@ enum GeneratedContentPresentation: Equatable {
 
     init(kind: String) {
         switch kind {
-        case ContentKind.web: self = .web
-        case ContentKind.image: self = .image
-        case ContentKind.video: self = .video
+        case GeneratedContentKind.web: self = .web
+        case GeneratedContentKind.image: self = .image
+        case GeneratedContentKind.video: self = .video
         default: self = .file(kind: kind)
         }
     }
@@ -55,7 +55,7 @@ struct GeneratedContentCard: View {
     let showsServerName: Bool
     let showsBotName: Bool
 
-    private var meta: ContentMeta { entry.meta }
+    private var meta: GeneratedContentMeta { entry.meta }
     private var presentation: GeneratedContentPresentation { GeneratedContentPresentation(kind: meta.kind) }
 
     var body: some View {
@@ -85,7 +85,7 @@ struct GeneratedContentCard: View {
 
     private var subtitle: String {
         let parts: [String] = [
-            ContentTimeFormat.shortStamp(meta.updatedAt),
+            GeneratedContentTimeFormat.shortStamp(meta.updatedAt),
             showsBotName ? meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
             showsServerName ? entry.serverName : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
@@ -211,7 +211,7 @@ struct GeneratedContentCard: View {
 
     private var imageURL: URL? {
         guard let ref = meta.fileReference() else { return nil }
-        return entry.connection.session.resolveArtifactHTTPURL(for: ref)
+        return entry.connection.session.resolveGeneratedContentHTTPURL(for: ref)
     }
 
     private static func durationText(_ durationMs: Int) -> String {

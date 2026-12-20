@@ -624,7 +624,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	allTools = append(allTools, buildAppleServiceTools(caller, backend)...)
 
 	// 生成内容（网页）工具组
-	allTools = append(allTools, buildContentTools(caller, cfg.Contents, cfg.ContentBaseURL, cfg.OnContentsChanged)...)
+	allTools = append(allTools, buildGeneratedContentTools(caller, cfg.GeneratedContents, cfg.GeneratedContentBaseURL, cfg.OnGeneratedContentsChanged)...)
 
 	// 长期记忆工具组（仅在提供 MemoryBackend 时暴露）
 	if cfg.Memory != nil {
@@ -723,7 +723,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 
 	if cfg.Providers != nil {
 		if generation := cfg.Providers.Generation(); generation != nil {
-			allTools = append(allTools, buildGenerationTools(caller, cfg.Contents, cfg.OnContentsChanged, generation)...)
+			allTools = append(allTools, buildGenerationTools(caller, cfg.GeneratedContents, cfg.OnGeneratedContentsChanged, generation)...)
 		}
 		if search := cfg.Providers.Search(); search != nil {
 			allTools = append(allTools, buildSearchTools(search)...)

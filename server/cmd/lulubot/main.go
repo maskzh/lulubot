@@ -174,14 +174,14 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	socketPath := filepath.Join(st.RunDir(), socketFileName)
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:     socketPath,
-		ListenAddr:     listenAddr,
-		Token:          *token,
-		Build:          build,
-		ContentStore:   st.ContentStore(),
-		ArchiveHandler: eng,
-		Handler:        eng,
-		Logf:           logOut,
+		SocketPath:            socketPath,
+		ListenAddr:            listenAddr,
+		Token:                 *token,
+		Build:                 build,
+		GeneratedContentStore: st.GeneratedContentStore(),
+		ArchiveHandler:        eng,
+		Handler:               eng,
+		Logf:                  logOut,
 		OnStop: func(reason transport.StopReason) {
 			if reason == transport.StopReasonShutdown {
 				eng.Shutdown()
@@ -197,15 +197,15 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	eng.SetMacInvoker(srv.InvokeMac)
 	if wsAddr := srv.WebSocketAddr(); wsAddr != "" {
-		if baseURL := contentBaseURLForListenAddr(wsAddr); baseURL != "" {
-			eng.SetContentBaseURL(baseURL)
+		if baseURL := generatedContentBaseURLForListenAddr(wsAddr); baseURL != "" {
+			eng.SetGeneratedContentBaseURL(baseURL)
 		}
 	} else {
 		// 未指定 --listen 时默认仅在本机回环 127.0.0.1:7788 托管生成内容预览（不开放 WebSocket RPC，端口冲突时仅告警）
 		loopbackAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(protocol.DefaultPort))
-		if boundAddr, err := srv.StartContentHTTPListener(loopbackAddr); err == nil {
-			if baseURL := contentBaseURLForListenAddr(boundAddr); baseURL != "" {
-				eng.SetContentBaseURL(baseURL)
+		if boundAddr, err := srv.StartGeneratedContentHTTPListener(loopbackAddr); err == nil {
+			if baseURL := generatedContentBaseURLForListenAddr(boundAddr); baseURL != "" {
+				eng.SetGeneratedContentBaseURL(baseURL)
 			}
 		} else {
 			logErr("本机生成内容 HTTP 回环监听（%s）启动失败：%v", loopbackAddr, err)
@@ -486,7 +486,7 @@ func currentBuildID() string {
 	return fmt.Sprintf("%d-%d", info.Size(), info.ModTime().Unix())
 }
 
-func contentBaseURLForListenAddr(addr string) string {
+func generatedContentBaseURLForListenAddr(addr string) string {
 	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil || port == "" {
 		return ""

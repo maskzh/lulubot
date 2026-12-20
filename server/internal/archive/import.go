@@ -208,7 +208,7 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	}
 
 	// 11. 恢复生成内容（统一按 meta.botId 过滤，覆盖所有 kind）
-	contentCount, contentMapping, err := restoreContents(stageDir, deps.ContentStore, newBot, mode)
+	generatedContentCount, generatedContentMapping, err := restoreGeneratedContents(stageDir, deps.GeneratedContentStore, newBot, mode)
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -228,15 +228,15 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		},
 		Mode: mode,
 		Counts: ManifestCounts{
-			Memories:       memCount,
-			Tasks:          taskCount,
-			Surfaces:       surfaceCount,
-			Schedules:      scheduleCount,
-			Contents:       contentCount,
-			WorkspaceFiles: wsCount,
+			Memories:          memCount,
+			Tasks:             taskCount,
+			Surfaces:          surfaceCount,
+			Schedules:         scheduleCount,
+			GeneratedContents: generatedContentCount,
+			WorkspaceFiles:    wsCount,
 		},
-		ContentIDMapping: contentMapping,
-		Warnings:         warnings,
+		GeneratedContentIDMapping: generatedContentMapping,
+		Warnings:                  warnings,
 	}, nil
 }
 
@@ -711,9 +711,9 @@ func restoreMemories(ctx context.Context, stageDir string, mem memory.Backend, b
 	return imported, "", nil
 }
 
-func restoreContents(stageDir string, contentStore *store.ContentStore, bot protocol.Bot, mode ImportMode) (int, map[string]string, error) {
-	// 新归档使用 contents/，旧归档兼容读取 artifacts/
-	srcRoot := filepath.Join(stageDir, "contents")
+func restoreGeneratedContents(stageDir string, generatedContentStore *store.GeneratedContentStore, bot protocol.Bot, mode ImportMode) (int, map[string]string, error) {
+	// 新归档使用 generatedContents/，旧归档兼容读取 artifacts/
+	srcRoot := filepath.Join(stageDir, "generatedContents")
 	if _, err := os.Stat(srcRoot); os.IsNotExist(err) {
 		srcRoot = filepath.Join(stageDir, "artifacts")
 	}
@@ -724,10 +724,10 @@ func restoreContents(stageDir string, contentStore *store.ContentStore, bot prot
 		}
 		return 0, nil, err
 	}
-	if contentStore == nil {
+	if generatedContentStore == nil {
 		return 0, nil, nil
 	}
-	if err := os.MkdirAll(contentStore.Dir(), dirPerm); err != nil {
+	if err := os.MkdirAll(generatedContentStore.Dir(), dirPerm); err != nil {
 		return 0, nil, fmt.Errorf("创建生成内容目录失败：%w", err)
 	}
 
@@ -741,13 +741,13 @@ func restoreContents(stageDir string, contentStore *store.ContentStore, bot prot
 		}
 		origID := ent.Name()
 		srcDir := filepath.Join(srcRoot, origID)
-		var meta protocol.ContentMeta
-		if err := readJSONFile(filepath.Join(srcDir, store.ContentMetaFileName), &meta); err != nil {
+		var meta protocol.GeneratedContentMeta
+		if err := readJSONFile(filepath.Join(srcDir, store.GeneratedContentMetaFileName), &meta); err != nil {
 			return restored, mapping, fmt.Errorf("%w：读取生成内容 %s 元数据失败：%v", ErrInvalidArchive, origID, err)
 		}
 
-		targetID := resolveTargetContentID(contentStore, origID, bot.ID, mode)
-		dstDir := filepath.Join(contentStore.Dir(), targetID)
+		targetID := resolveTargetGeneratedContentID(generatedContentStore, origID, bot.ID, mode)
+		dstDir := filepath.Join(generatedContentStore.Dir(), targetID)
 		if mode == ImportModeOverwrite && targetID == origID {
 			_ = os.RemoveAll(dstDir)
 		}
@@ -765,7 +765,7 @@ func restoreContents(stageDir string, contentStore *store.ContentStore, bot prot
 			return restored, mapping, err
 		}
 		metaBytes = append(metaBytes, '\n')
-		if err := os.WriteFile(filepath.Join(dstDir, store.ContentMetaFileName), metaBytes, filePerm); err != nil {
+		if err := os.WriteFile(filepath.Join(dstDir, store.GeneratedContentMetaFileName), metaBytes, filePerm); err != nil {
 			return restored, mapping, err
 		}
 		if targetID != origID {
@@ -779,9 +779,9 @@ func restoreContents(stageDir string, contentStore *store.ContentStore, bot prot
 	return restored, mapping, nil
 }
 
-func resolveTargetContentID(contentStore *store.ContentStore, origID, botID string, mode ImportMode) string {
+func resolveTargetGeneratedContentID(generatedContentStore *store.GeneratedContentStore, origID, botID string, mode ImportMode) string {
 	canReuse := func(id string) bool {
-		existing, err := contentStore.LoadMeta(id)
+		existing, err := generatedContentStore.LoadMeta(id)
 		if err != nil {
 			return true
 		}
@@ -793,11 +793,11 @@ func resolveTargetContentID(contentStore *store.ContentStore, origID, botID stri
 	for suffix := 2; ; suffix++ {
 		tail := "-" + strconv.Itoa(suffix)
 		base := origID
-		if len(base)+len(tail) > store.ContentMaxIDLength {
-			base = strings.TrimRight(base[:store.ContentMaxIDLength-len(tail)], "-")
+		if len(base)+len(tail) > store.GeneratedContentMaxIDLength {
+			base = strings.TrimRight(base[:store.GeneratedContentMaxIDLength-len(tail)], "-")
 		}
 		candidate := base + tail
-		if _, err := contentStore.LoadMeta(candidate); err != nil {
+		if _, err := generatedContentStore.LoadMeta(candidate); err != nil {
 			return candidate
 		}
 	}

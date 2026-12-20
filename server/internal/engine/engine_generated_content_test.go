@@ -16,10 +16,10 @@ import (
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
-// newContentsTestHarness 使用短路径 /tmp 搭建最小引擎与 WebSocket 测试环境。
-func newContentsTestHarness(t *testing.T) *testHarness {
+// newGeneratedContentsTestHarness 使用短路径 /tmp 搭建最小引擎与 WebSocket 测试环境。
+func newGeneratedContentsTestHarness(t *testing.T) *testHarness {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "lb-content-")
+	root, err := os.MkdirTemp("/tmp", "lb-generated-content-")
 	if err != nil {
 		t.Fatalf("创建临时目录失败: %v", err)
 	}
@@ -32,7 +32,7 @@ func newContentsTestHarness(t *testing.T) *testHarness {
 	herdr := rt.NewHerdrRuntime(rt.HerdrOptions{
 		Runner:        runner,
 		BundledHCPath: fakeHC,
-		SessionName:   "test-content",
+		SessionName:   "test-generated-content",
 		Timings: &rt.Timings{
 			SessionReadyWait:       20 * time.Millisecond,
 			SessionReadyPoll:       5 * time.Millisecond,
@@ -45,7 +45,7 @@ func newContentsTestHarness(t *testing.T) *testHarness {
 	})
 	st := store.NewFileStore(root)
 	eng := engine.New(st, engine.Options{
-		Build:                "content-test",
+		Build:                "generated-content-test",
 		HomeDirectory:        root,
 		Runtime:              herdr,
 		DisableEventFollower: true,
@@ -59,11 +59,11 @@ func newContentsTestHarness(t *testing.T) *testHarness {
 	}
 	sock := filepath.Join(root, "s.sock")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:   sock,
-		ListenAddr:   "127.0.0.1:0",
-		Build:        "content-test",
-		ContentStore: st.ContentStore(),
-		Handler:      eng,
+		SocketPath:            sock,
+		ListenAddr:            "127.0.0.1:0",
+		Build:                 "generated-content-test",
+		GeneratedContentStore: st.GeneratedContentStore(),
+		Handler:               eng,
 	})
 	if err := srv.Start(); err != nil {
 		eng.Stop()
@@ -77,16 +77,16 @@ func newContentsTestHarness(t *testing.T) *testHarness {
 	return &testHarness{t: t, root: root, sock: sock, store: st, runner: runner, eng: eng, srv: srv}
 }
 
-func storePublishParams(id, title string, html, botID, botName *string) store.ContentPublishParams {
-	return store.ContentPublishParams{ID: id, Title: title, HTML: html, BotID: botID, BotName: botName}
+func generatedContentPublishParams(id, title string, html, botID, botName *string) store.GeneratedContentPublishParams {
+	return store.GeneratedContentPublishParams{ID: id, Title: title, HTML: html, BotID: botID, BotName: botName}
 }
 
-func storeMediaParams(title, ext, mimeType string, botID, botName *string) store.ContentMediaParams {
-	return store.ContentMediaParams{Data: []byte(title), Extension: ext, MimeType: mimeType, Title: title, BotID: botID, BotName: botName}
+func generatedContentMediaParams(title, ext, mimeType string, botID, botName *string) store.GeneratedContentMediaParams {
+	return store.GeneratedContentMediaParams{Data: []byte(title), Extension: ext, MimeType: mimeType, Title: title, BotID: botID, BotName: botName}
 }
 
-func TestEngineContentsSnapshotEventDeleteAndPurge(t *testing.T) {
-	h := newContentsTestHarness(t)
+func TestEngineGeneratedContentsSnapshotEventDeleteAndPurge(t *testing.T) {
+	h := newGeneratedContentsTestHarness(t)
 	c := h.dialUnix(protocol.ClientKindTool)
 
 	claude := protocol.BuiltinAgents()[0]
@@ -95,27 +95,27 @@ func TestEngineContentsSnapshotEventDeleteAndPurge(t *testing.T) {
 	botID := bot.ID
 	botName := bot.Name
 
-	contents := h.store.ContentStore()
+	generatedContents := h.store.GeneratedContentStore()
 	html := "<h1>web</h1>"
-	webMeta, err := contents.PublishContent(storePublishParams("web-page", "网页", &html, &botID, &botName))
+	webMeta, err := generatedContents.PublishGeneratedContent(generatedContentPublishParams("web-page", "网页", &html, &botID, &botName))
 	if err != nil {
 		t.Fatalf("发布网页失败: %v", err)
 	}
-	imgMeta, err := contents.CreateSingleFile(protocol.ContentKindImage, storeMediaParams("图片", "png", "image/png", &botID, &botName))
+	imgMeta, err := generatedContents.CreateSingleFile(protocol.GeneratedContentKindImage, generatedContentMediaParams("图片", "png", "image/png", &botID, &botName))
 	if err != nil {
 		t.Fatalf("创建图片失败: %v", err)
 	}
-	vidMeta, err := contents.CreateSingleFile(protocol.ContentKindVideo, storeMediaParams("视频", "mp4", "video/mp4", &botID, &botName))
+	vidMeta, err := generatedContents.CreateSingleFile(protocol.GeneratedContentKindVideo, generatedContentMediaParams("视频", "mp4", "video/mp4", &botID, &botName))
 	if err != nil {
 		t.Fatalf("创建视频失败: %v", err)
 	}
-	extMeta, err := contents.CreateSingleFile("custom-doc", storeMediaParams("扩展", "bin", "application/octet-stream", &botID, &botName))
+	extMeta, err := generatedContents.CreateSingleFile("custom-doc", generatedContentMediaParams("扩展", "bin", "application/octet-stream", &botID, &botName))
 	if err != nil {
 		t.Fatalf("创建扩展内容失败: %v", err)
 	}
 	_ = lead
 
-	// 1. 快照使用 contents 字段且覆盖全部 kind
+	// 1. 快照使用 generatedContents 字段且覆盖全部 kind
 	wsURL := "ws://" + h.srv.WebSocketAddr() + protocol.WebSocketPath
 	sub := dialWS(t, wsURL)
 	defer sub.close()
@@ -129,54 +129,54 @@ func TestEngineContentsSnapshotEventDeleteAndPurge(t *testing.T) {
 		t.Fatalf("snapshot 失败: %+v", snapReply)
 	}
 	snap := snapReply.Snapshot.Snapshot
-	if len(snap.Contents) != 4 {
-		t.Fatalf("快照 contents 应有 4 条（含扩展 kind），实际 %d: %+v", len(snap.Contents), snap.Contents)
+	if len(snap.GeneratedContents) != 4 {
+		t.Fatalf("快照 generatedContents 应有 4 条（含扩展 kind），实际 %d: %+v", len(snap.GeneratedContents), snap.GeneratedContents)
 	}
 	kindSet := map[string]bool{}
-	for _, item := range snap.Contents {
+	for _, item := range snap.GeneratedContents {
 		kindSet[item.Kind] = true
 	}
-	for _, kind := range []string{protocol.ContentKindWeb, protocol.ContentKindImage, protocol.ContentKindVideo, "custom-doc"} {
+	for _, kind := range []string{protocol.GeneratedContentKindWeb, protocol.GeneratedContentKindImage, protocol.GeneratedContentKindVideo, "custom-doc"} {
 		if !kindSet[kind] {
-			t.Fatalf("快照缺少 kind=%s：%+v", kind, snap.Contents)
+			t.Fatalf("快照缺少 kind=%s：%+v", kind, snap.GeneratedContents)
 		}
 	}
-	// 快照 JSON 使用 contents 字段，不输出旧 artifacts 字段
+	// 快照 JSON 使用 generatedContents 字段，不输出旧 artifacts 字段
 	snapJSON, _ := json.Marshal(snap)
-	if !strings.Contains(string(snapJSON), `"contents":`) || strings.Contains(string(snapJSON), `"artifacts":`) {
-		t.Fatalf("快照应只输出 contents 字段: %s", snapJSON)
+	if !strings.Contains(string(snapJSON), `"generatedContents":`) || strings.Contains(string(snapJSON), `"artifacts":`) {
+		t.Fatalf("快照应只输出 generatedContents 字段: %s", snapJSON)
 	}
 
-	// 2. deleteContent 删除内容并广播 contents 事件
-	sub.send(2, protocol.MethodDeleteContent, map[string]any{"id": imgMeta.ID})
+	// 2. deleteGeneratedContent 删除内容并广播 generatedContents 事件
+	sub.send(2, protocol.MethodDeleteGeneratedContent, map[string]any{"id": imgMeta.ID})
 	delReply, events := sub.readUntilReply(2)
 	if delReply.Kind != protocol.ReplyKindOK || delReply.Error != nil {
-		t.Fatalf("deleteContent 失败: %+v", delReply)
+		t.Fatalf("deleteGeneratedContent 失败: %+v", delReply)
 	}
 	var sawContentsEvent bool
 	for _, ev := range events {
-		if ev.Event == nil || ev.Event.Event != protocol.EventContents {
+		if ev.Event == nil || ev.Event.Event != protocol.EventGeneratedContents {
 			continue
 		}
-		var payload protocol.ContentsEventData
+		var payload protocol.GeneratedContentsEventData
 		if err := json.Unmarshal(ev.Event.Data, &payload); err != nil {
-			t.Fatalf("解码 contents 事件失败: %v", err)
+			t.Fatalf("解码 generatedContents 事件失败: %v", err)
 		}
 		sawContentsEvent = true
-		if len(payload.Contents) != 3 {
-			t.Fatalf("contents 事件应包含剩余 3 条，实际 %d", len(payload.Contents))
+		if len(payload.GeneratedContents) != 3 {
+			t.Fatalf("generatedContents 事件应包含剩余 3 条，实际 %d", len(payload.GeneratedContents))
 		}
-		for _, item := range payload.Contents {
+		for _, item := range payload.GeneratedContents {
 			if item.ID == imgMeta.ID {
-				t.Fatal("contents 事件不应再包含已删除内容")
+				t.Fatal("generatedContents 事件不应再包含已删除内容")
 			}
 		}
 	}
 	if !sawContentsEvent {
-		t.Fatalf("deleteContent 应广播 contents 事件，实际收到 events=%d", len(events))
+		t.Fatalf("deleteGeneratedContent 应广播 generatedContents 事件，实际收到 events=%d", len(events))
 	}
-	if _, err := contents.LoadMeta(imgMeta.ID); err == nil {
-		t.Fatal("deleteContent 后内容应从存储删除")
+	if _, err := generatedContents.LoadMeta(imgMeta.ID); err == nil {
+		t.Fatal("deleteGeneratedContent 后内容应从存储删除")
 	}
 
 	// 3. 旧 deleteArtifact 方法名作为薄兼容别名转发到同一实现
@@ -185,7 +185,7 @@ func TestEngineContentsSnapshotEventDeleteAndPurge(t *testing.T) {
 	if legacyReply.Kind != protocol.ReplyKindOK || legacyReply.Error != nil {
 		t.Fatalf("deleteArtifact 兼容别名失败: %+v", legacyReply)
 	}
-	if _, err := contents.LoadMeta(vidMeta.ID); err == nil {
+	if _, err := generatedContents.LoadMeta(vidMeta.ID); err == nil {
 		t.Fatal("deleteArtifact 别名也应删除内容")
 	}
 
@@ -194,12 +194,12 @@ func TestEngineContentsSnapshotEventDeleteAndPurge(t *testing.T) {
 		t.Fatalf("deleteBot purgeData 失败: %+v", r)
 	}
 	waitUntil(t, 3*time.Second, "删除 Bot 后按 meta.botId 清理全部生成内容", func() bool {
-		return len(contents.List(botID)) == 0
+		return len(generatedContents.List(botID)) == 0
 	})
-	if _, err := contents.LoadMeta(webMeta.ID); err == nil {
+	if _, err := generatedContents.LoadMeta(webMeta.ID); err == nil {
 		t.Fatal("网页内容应随 Bot purgeData 删除")
 	}
-	if _, err := contents.LoadMeta(extMeta.ID); err == nil {
+	if _, err := generatedContents.LoadMeta(extMeta.ID); err == nil {
 		t.Fatal("扩展 kind 内容应随 Bot purgeData 删除")
 	}
 }

@@ -51,34 +51,34 @@ type MacInvoker func(ctx context.Context, req protocol.SystemActionRequest) (pro
 
 // Options 创建 Engine 时的可选配置与测试注入项。
 type Options struct {
-	Build                 string
-	EventByteBudget       int
-	HomeDirectory         string
-	LulubotPath           string
-	Runtime               *rt.HerdrRuntime
-	DisableEventFollower  bool
-	DisableScheduleLoop   bool
-	Memory                *memory.Client
-	MacInvoker            MacInvoker
-	ContentBaseURL        string
-	MCPPort               *int
-	MCPHandlerOptions     []mcp.HTTPHandlerOption
-	RenderCardTimeout     time.Duration
-	TurnSettleDuration    time.Duration
-	ScheduleCheckInterval time.Duration
-	IdleReclaimDuration   time.Duration
-	IdleReclaimCheckEvery time.Duration
-	Clock                 func() time.Time
-	RexInstalledDetector  func() bool
-	AgentInstalledLookup  func(executable string) bool
-	LoginShell            *adapter.LoginShell
-	IMManager             *im.Manager
-	Secrets               *secrets.Secrets
-	Transcriber           *asr.Transcriber
-	Tailnet               tailnet.Controller
-	ForceEnableTailnet    bool
-	TailnetHostname       string
-	BarkSender            *notify.BarkSender
+	Build                   string
+	EventByteBudget         int
+	HomeDirectory           string
+	LulubotPath             string
+	Runtime                 *rt.HerdrRuntime
+	DisableEventFollower    bool
+	DisableScheduleLoop     bool
+	Memory                  *memory.Client
+	MacInvoker              MacInvoker
+	GeneratedContentBaseURL string
+	MCPPort                 *int
+	MCPHandlerOptions       []mcp.HTTPHandlerOption
+	RenderCardTimeout       time.Duration
+	TurnSettleDuration      time.Duration
+	ScheduleCheckInterval   time.Duration
+	IdleReclaimDuration     time.Duration
+	IdleReclaimCheckEvery   time.Duration
+	Clock                   func() time.Time
+	RexInstalledDetector    func() bool
+	AgentInstalledLookup    func(executable string) bool
+	LoginShell              *adapter.LoginShell
+	IMManager               *im.Manager
+	Secrets                 *secrets.Secrets
+	Transcriber             *asr.Transcriber
+	Tailnet                 tailnet.Controller
+	ForceEnableTailnet      bool
+	TailnetHostname         string
+	BarkSender              *notify.BarkSender
 }
 
 // clientPresence 单个在线客户端上报的前后台活跃状态与当前聚焦会话（由 runLoop 单协程独占访问）。
@@ -127,12 +127,12 @@ type Engine struct {
 	tailnetHostname       string
 	barkSender            *notify.BarkSender
 
-	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / ContentBaseURL / Helpers）
-	metaMu         sync.RWMutex
-	macInvoker     MacInvoker
-	contentBaseURL string
-	helpers        adapter.Helpers
-	mcpHTTPServer  *mcp.HTTPServer
+	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / GeneratedContentBaseURL / Helpers）
+	metaMu                  sync.RWMutex
+	macInvoker              MacInvoker
+	generatedContentBaseURL string
+	helpers                 adapter.Helpers
+	mcpHTTPServer           *mcp.HTTPServer
 
 	// 串行化对 tasks.json 与 surfaces.json 的读改写，防止后台并发写入丢更新
 	taskStoreMu    sync.Mutex
@@ -340,7 +340,7 @@ func New(st store.Store, opts Options) *Engine {
 		tailnetHostname:            strings.TrimSpace(opts.TailnetHostname),
 		barkSender:                 barkSender,
 		macInvoker:                 opts.MacInvoker,
-		contentBaseURL:             opts.ContentBaseURL,
+		generatedContentBaseURL:    opts.GeneratedContentBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
 		surfaceWaiters:             newBlockingSurfaceWaiter(),
 		bots:                       []protocol.Bot{},
@@ -471,10 +471,10 @@ func (e *Engine) SetMacInvoker(fn MacInvoker) {
 	e.metaMu.Unlock()
 }
 
-// SetContentBaseURL 更新本机生成内容 HTTP 基址（用于发布链接）。
-func (e *Engine) SetContentBaseURL(baseURL string) {
+// SetGeneratedContentBaseURL 更新本机生成内容 HTTP 基址（用于发布链接）。
+func (e *Engine) SetGeneratedContentBaseURL(baseURL string) {
 	e.metaMu.Lock()
-	e.contentBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	e.generatedContentBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	e.metaMu.Unlock()
 }
 
@@ -549,10 +549,10 @@ func (e *Engine) currentHelpers() adapter.Helpers {
 	return h
 }
 
-func (e *Engine) currentContentBaseURL() string {
+func (e *Engine) currentGeneratedContentBaseURL() string {
 	e.metaMu.RLock()
 	defer e.metaMu.RUnlock()
-	return e.contentBaseURL
+	return e.generatedContentBaseURL
 }
 
 func (e *Engine) invokeMac(ctx context.Context, req protocol.SystemActionRequest) (protocol.SystemActionResponse, error) {
@@ -629,8 +629,8 @@ func (e *Engine) bootstrapLocked() error {
 
 	e.reloadLocked(false)
 	// 幂等迁移旧版 artifacts/ 与 Bot 工作区 magpie/ 历史媒体到统一生成内容库
-	if contentStore := e.store.ContentStore(); contentStore != nil {
-		_ = contentStore.MigrateContents(e.bots)
+	if generatedContentStore := e.store.GeneratedContentStore(); generatedContentStore != nil {
+		_ = generatedContentStore.MigrateGeneratedContents(e.bots)
 	}
 	e.normalizeStaleBlockingSurfacesLocked()
 	e.botActivities = make(map[string]protocol.BotActivity)

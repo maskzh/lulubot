@@ -18,10 +18,10 @@ const (
 	FileChunkSize = 4 << 20
 	// WebSocketPath 远程 WebSocket 握手路径。
 	WebSocketPath = "/v1"
-	// ContentHTTPPrefix 同端口生成内容的统一 HTTP 挂载路径前缀。
-	ContentHTTPPrefix = "/g/"
-	// LegacyContentHTTPPrefix 旧版网页作品 HTTP 路径前缀（仅作为兼容别名保留）。
-	LegacyContentHTTPPrefix = "/a/"
+	// GeneratedContentHTTPPrefix 同端口生成内容的统一 HTTP 挂载路径前缀。
+	GeneratedContentHTTPPrefix = "/generated-content/"
+	// LegacyArtifactsHTTPPrefix 旧版网页作品 HTTP 路径前缀（仅作为兼容别名保留）。
+	LegacyArtifactsHTTPPrefix = "/a/"
 )
 
 // 标准 RPC 错误码常量。
@@ -199,9 +199,9 @@ const (
 	MethodUpdateClientPresence = "updateClientPresence"
 	// MethodTestBarkPush 发送 Bark 测试推送方法。
 	MethodTestBarkPush = "testBarkPush"
-	// MethodDeleteContent 删除指定生成内容方法。
-	MethodDeleteContent = "deleteContent"
-	// LegacyMethodDeleteArtifact 旧版删除方法名（仅作为兼容别名转发到 deleteContent 实现）。
+	// MethodDeleteGeneratedContent 删除指定生成内容方法。
+	MethodDeleteGeneratedContent = "deleteGeneratedContent"
+	// LegacyMethodDeleteArtifact 旧版删除方法名（仅作为兼容别名转发到 deleteGeneratedContent 实现）。
 	LegacyMethodDeleteArtifact = "deleteArtifact"
 )
 
@@ -267,6 +267,6 @@ const (
 	EventClearNotifications = "clearNotifications"
 	// EventToast 轻量提示事件。
 	EventToast = "toast"
-	// EventContents 全量生成内容列表替换事件。
-	EventContents = "contents"
+	// EventGeneratedContents 全量生成内容列表替换事件。
+	EventGeneratedContents = "generatedContents"
 )

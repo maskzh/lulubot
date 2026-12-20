@@ -77,7 +77,7 @@ var taskIDPatterns = []*regexp.Regexp{
 var durationMsPattern = regexp.MustCompile(`(?i)"?duration_?ms"?\s*[:：=]\s*(\d+)`)
 
 // buildGenerationTools 构造 LuluBot 自身的生成工具（generate_image / generate_video / generation_result）。
-func buildGenerationTools(caller protocol.Bot, contents *store.ContentStore, onChanged func(), provider GenerationProvider) []Tool {
+func buildGenerationTools(caller protocol.Bot, generatedContents *store.GeneratedContentStore, onChanged func(), provider GenerationProvider) []Tool {
 	if provider == nil {
 		return nil
 	}
@@ -90,7 +90,7 @@ func buildGenerationTools(caller protocol.Bot, contents *store.ContentStore, onC
 				return "", err
 			}
 			pending := pendingGeneration{Kind: kind, Tool: toolName, Prompt: prompt, Model: model, Provider: provider.Name()}
-			return finishGeneration(caller, contents, onChanged, provider, pending, outcome, true, "")
+			return finishGeneration(caller, generatedContents, onChanged, provider, pending, outcome, true, "")
 		}
 	}
 	return []Tool{
@@ -110,7 +110,7 @@ func buildGenerationTools(caller protocol.Bot, contents *store.ContentStore, onC
 				"complexity":       strProp("可选 low / medium / high"),
 			},
 			Required: []string{"prompt"},
-			Handler:  generate("generate_image", protocol.ContentKindImage, provider.GenerateImage),
+			Handler:  generate("generate_image", protocol.GeneratedContentKindImage, provider.GenerateImage),
 		},
 		{
 			Name:        "generate_video",
@@ -125,7 +125,7 @@ func buildGenerationTools(caller protocol.Bot, contents *store.ContentStore, onC
 				"reference_images": {"type": "array", "items": map[string]any{"type": "string"}, "description": "参考图列表"},
 			},
 			Required: []string{"prompt"},
-			Handler:  generate("generate_video", protocol.ContentKindVideo, provider.GenerateVideo),
+			Handler:  generate("generate_video", protocol.GeneratedContentKindVideo, provider.GenerateVideo),
 		},
 		{
 			Name:        "generation_result",
@@ -149,7 +149,7 @@ func buildGenerationTools(caller protocol.Bot, contents *store.ContentStore, onC
 				if err != nil {
 					return "", err
 				}
-				return finishGeneration(caller, contents, onChanged, provider, pending, outcome, false, id)
+				return finishGeneration(caller, generatedContents, onChanged, provider, pending, outcome, false, id)
 			},
 		},
 	}
@@ -158,7 +158,7 @@ func buildGenerationTools(caller protocol.Bot, contents *store.ContentStore, onC
 // finishGeneration 统一保存生成媒体到内容库、维护异步任务映射并拼接输出文本。
 func finishGeneration(
 	caller protocol.Bot,
-	contents *store.ContentStore,
+	generatedContents *store.GeneratedContentStore,
 	onChanged func(),
 	provider GenerationProvider,
 	pending pendingGeneration,
@@ -177,7 +177,7 @@ func finishGeneration(
 	}
 	var savedPaths []string
 	for _, media := range outcome.Media {
-		if contents == nil {
+		if generatedContents == nil {
 			return "", ToolError{Message: "生成内容存储未初始化"}
 		}
 		kind := media.Kind
@@ -197,7 +197,7 @@ func finishGeneration(
 			descCopy := pending.Prompt
 			desc = &descCopy
 		}
-		source := &protocol.ContentSource{
+		source := &protocol.GeneratedContentSource{
 			Type:   provider.Name(),
 			Tool:   pending.Tool,
 			Prompt: pending.Prompt,
@@ -212,7 +212,7 @@ func finishGeneration(
 			botName := caller.Name
 			botNamePtr = &botName
 		}
-		meta, err := contents.CreateSingleFile(kind, store.ContentMediaParams{
+		meta, err := generatedContents.CreateSingleFile(kind, store.GeneratedContentMediaParams{
 			Data:        media.Data,
 			MimeType:    media.MIMEType,
 			Title:       title,
@@ -232,9 +232,9 @@ func finishGeneration(
 			entryFile = meta.Versions[len(meta.Versions)-1].EntryFile
 		}
 		if entryFile == "" {
-			entryFile = store.ContentEntryFileName
+			entryFile = store.GeneratedContentEntryFileName
 		}
-		savedPaths = append(savedPaths, filepath.Join(contents.Dir(), meta.ID, fmt.Sprintf("v%d", meta.CurrentVersion), entryFile))
+		savedPaths = append(savedPaths, filepath.Join(generatedContents.Dir(), meta.ID, fmt.Sprintf("v%d", meta.CurrentVersion), entryFile))
 	}
 
 	if len(savedPaths) > 0 {
@@ -305,11 +305,11 @@ func generationTitle(prompt, kind string, now time.Time) string {
 // contentKindLabel 返回内容类型的中文展示名（未知类型原样展示标识）。
 func contentKindLabel(kind string) string {
 	switch kind {
-	case protocol.ContentKindWeb:
+	case protocol.GeneratedContentKindWeb:
 		return "网页"
-	case protocol.ContentKindImage:
+	case protocol.GeneratedContentKindImage:
 		return "图片"
-	case protocol.ContentKindVideo:
+	case protocol.GeneratedContentKindVideo:
 		return "视频"
 	default:
 		if strings.TrimSpace(kind) == "" {
@@ -324,9 +324,9 @@ func mediaKindFromMIME(mimeType string) string {
 	normalized := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
 	switch {
 	case strings.HasPrefix(normalized, "image/"):
-		return protocol.ContentKindImage
+		return protocol.GeneratedContentKindImage
 	case strings.HasPrefix(normalized, "video/"):
-		return protocol.ContentKindVideo
+		return protocol.GeneratedContentKindVideo
 	default:
 		return ""
 	}

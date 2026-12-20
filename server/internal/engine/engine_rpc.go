@@ -612,21 +612,21 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
-	case protocol.MethodDeleteContent, protocol.LegacyMethodDeleteArtifact:
+	case protocol.MethodDeleteGeneratedContent, protocol.LegacyMethodDeleteArtifact:
 		var params struct {
 			ID string `json:"id"`
 		}
 		if err := frame.DecodeParams(&params); err != nil || params.ID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteContent 缺少有效 id")), transport.StopReasonNone
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteGeneratedContent 缺少有效 id")), transport.StopReasonNone
 		}
-		contentStore := e.store.ContentStore()
-		if contentStore == nil {
+		generatedContentStore := e.store.GeneratedContentStore()
+		if generatedContentStore == nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, "生成内容存储未初始化")), transport.StopReasonNone
 		}
-		if err := contentStore.Delete(params.ID); err != nil {
+		if err := generatedContentStore.Delete(params.ID); err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
-		e.broadcastContents()
+		e.broadcastGeneratedContents()
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 	}
 

@@ -122,7 +122,7 @@ func (p *magpieGenerationProvider) formatOutcome(ctx context.Context, result *sd
 	duration := extractDurationMs(joined)
 	if duration != nil {
 		for i := range media {
-			if media[i].Kind == protocol.ContentKindVideo && media[i].DurationMs == nil {
+			if media[i].Kind == protocol.GeneratedContentKindVideo && media[i].DurationMs == nil {
 				media[i].DurationMs = duration
 			}
 		}
@@ -187,10 +187,10 @@ func (p *magpieGenerationProvider) downloadMedia(ctx context.Context, text strin
 		mediaType, _, _ := mime.ParseMediaType(contentType)
 		item := GeneratedMedia{Data: data, MIMEType: mediaType}
 		if strings.HasPrefix(mediaType, "image/") {
-			item.Kind = protocol.ContentKindImage
+			item.Kind = protocol.GeneratedContentKindImage
 			item.Width, item.Height = imageDimensions(data)
 		} else if strings.HasPrefix(mediaType, "video/") {
-			item.Kind = protocol.ContentKindVideo
+			item.Kind = protocol.GeneratedContentKindVideo
 		} else {
 			continue
 		}
@@ -338,7 +338,7 @@ func decodeMagpieImage(img *sdkmcp.ImageContent) (GeneratedMedia, bool) {
 	}
 	width, height := imageDimensions(data)
 	return GeneratedMedia{
-		Kind:     protocol.ContentKindImage,
+		Kind:     protocol.GeneratedContentKindImage,
 		Data:     data,
 		MIMEType: mimeType,
 		Width:    width,

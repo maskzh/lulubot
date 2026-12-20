@@ -775,19 +775,19 @@ func DefaultServerSettings() ServerSettings {
 
 // 生成内容类型常量：kind 按开放字符串处理，新增类型只需约定新的标识即可复用统一存储与协议。
 const (
-	// ContentKindWeb 网页（沙箱托管的可交互网页）。
-	ContentKindWeb = "web"
-	// ContentKindImage 图片。
-	ContentKindImage = "image"
-	// ContentKindVideo 视频。
-	ContentKindVideo = "video"
-	// contentKindMaxLength kind 标识最大长度。
-	contentKindMaxLength = 32
+	// GeneratedContentKindWeb 网页（沙箱托管的可交互网页）。
+	GeneratedContentKindWeb = "web"
+	// GeneratedContentKindImage 图片。
+	GeneratedContentKindImage = "image"
+	// GeneratedContentKindVideo 视频。
+	GeneratedContentKindVideo = "video"
+	// generatedContentKindMaxLength kind 标识最大长度。
+	generatedContentKindMaxLength = 32
 )
 
-// IsValidContentKind 校验 kind 标识：非空、长度不超过上限，仅含小写字母、数字与连字符，以字母或数字开头。
-func IsValidContentKind(kind string) bool {
-	if len(kind) == 0 || len(kind) > contentKindMaxLength {
+// IsValidGeneratedContentKind 校验 kind 标识：非空、长度不超过上限，仅含小写字母、数字与连字符，以字母或数字开头。
+func IsValidGeneratedContentKind(kind string) bool {
+	if len(kind) == 0 || len(kind) > generatedContentKindMaxLength {
 		return false
 	}
 	first := kind[0]
@@ -803,16 +803,16 @@ func IsValidContentKind(kind string) bool {
 	return true
 }
 
-// ContentSource 生成内容的来源信息（如生成工具、完整提示词与模型）。
-type ContentSource struct {
+// GeneratedContentSource 生成内容的来源信息（如生成工具、完整提示词与模型）。
+type GeneratedContentSource struct {
 	Type   string `json:"type"`
 	Tool   string `json:"tool,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
 	Model  string `json:"model,omitempty"`
 }
 
-// ContentVersion 单个版本快照的元信息（所有内容类型通用的基础字段 + 媒体可选信息）。
-type ContentVersion struct {
+// GeneratedContentVersion 单个版本快照的元信息（所有内容类型通用的基础字段 + 媒体可选信息）。
+type GeneratedContentVersion struct {
 	Version    int       `json:"version"`
 	CreatedAt  Timestamp `json:"createdAt"`
 	EntryFile  string    `json:"entryFile"`
@@ -824,48 +824,48 @@ type ContentVersion struct {
 	DurationMs *int      `json:"durationMs,omitempty"`
 }
 
-// ContentMeta 持久化在 generated/<id>/meta.json 的生成内容元数据。
-type ContentMeta struct {
-	ID             string           `json:"id"`
-	Kind           string           `json:"kind"`
-	Title          string           `json:"title"`
-	Description    *string          `json:"description,omitempty"`
-	BotID          *string          `json:"botId,omitempty"`
-	BotName        *string          `json:"botName,omitempty"`
-	Source         *ContentSource   `json:"source,omitempty"`
-	CurrentVersion int              `json:"currentVersion"`
-	Versions       []ContentVersion `json:"versions"`
-	CreatedAt      Timestamp        `json:"createdAt"`
-	UpdatedAt      Timestamp        `json:"updatedAt"`
+// GeneratedContentMeta 持久化在 generated-content/<id>/meta.json 的生成内容元数据。
+type GeneratedContentMeta struct {
+	ID             string                    `json:"id"`
+	Kind           string                    `json:"kind"`
+	Title          string                    `json:"title"`
+	Description    *string                   `json:"description,omitempty"`
+	BotID          *string                   `json:"botId,omitempty"`
+	BotName        *string                   `json:"botName,omitempty"`
+	Source         *GeneratedContentSource   `json:"source,omitempty"`
+	CurrentVersion int                       `json:"currentVersion"`
+	Versions       []GeneratedContentVersion `json:"versions"`
+	CreatedAt      Timestamp                 `json:"createdAt"`
+	UpdatedAt      Timestamp                 `json:"updatedAt"`
 }
 
 // MarshalJSON 保证 kind 非空且 versions 编码为 [] 而非 null。
-func (m ContentMeta) MarshalJSON() ([]byte, error) {
-	type alias ContentMeta
+func (m GeneratedContentMeta) MarshalJSON() ([]byte, error) {
+	type alias GeneratedContentMeta
 	a := alias(m)
 	if a.Kind == "" {
-		a.Kind = ContentKindWeb
+		a.Kind = GeneratedContentKindWeb
 	}
 	if a.Versions == nil {
-		a.Versions = []ContentVersion{}
+		a.Versions = []GeneratedContentVersion{}
 	}
 	return json.Marshal(a)
 }
 
-// UnmarshalJSON 容错解码 ContentMeta：旧 meta 缺少 kind 时按网页处理，保证 versions 非 nil。
-func (m *ContentMeta) UnmarshalJSON(data []byte) error {
-	type alias ContentMeta
+// UnmarshalJSON 容错解码 GeneratedContentMeta：旧 meta 缺少 kind 时按网页处理，保证 versions 非 nil。
+func (m *GeneratedContentMeta) UnmarshalJSON(data []byte) error {
+	type alias GeneratedContentMeta
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
 	if a.Kind == "" {
-		a.Kind = ContentKindWeb
+		a.Kind = GeneratedContentKindWeb
 	}
 	if a.Versions == nil {
-		a.Versions = []ContentVersion{}
+		a.Versions = []GeneratedContentVersion{}
 	}
-	*m = ContentMeta(a)
+	*m = GeneratedContentMeta(a)
 	return nil
 }
 

@@ -168,8 +168,8 @@ public enum EngineRequest: Sendable {
     /// 发送一条 Bark 测试推送（url / encryptionKey 为 nil 时分别回退已保存配置）
     case testBarkPush(url: String? = nil, encryptionKey: String? = nil)
     /// 删除指定生成内容
-    case deleteContent(id: String)
-    /// 旧版删除方法（保留兼容别名，服务端转发到 deleteContent 同一实现）
+    case deleteGeneratedContent(id: String)
+    /// 旧版删除方法（保留兼容别名，服务端转发到 deleteGeneratedContent 同一实现）
     case deleteArtifact(id: String)
 }
 

@@ -214,7 +214,7 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 	ctx := context.Background()
 	backend := &stubBackend{}
 	mem := &stubMemory{}
-	artStore := store.NewContentStore(t.TempDir())
+	artStore := store.NewGeneratedContentStore(t.TempDir())
 	agents := []AgentOption{
 		{ID: "claude-code", Name: "Claude Code", IsInstalled: true},
 		{ID: "codex", Name: "Codex", IsInstalled: true},
@@ -223,11 +223,11 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 
 	// Lead 开启全量工具（含记忆、subagent_models 与 3 个 Lead 专属 Bot 管理工具，共 42 个）
 	leadTB := NewToolbox(ToolboxConfig{
-		Caller:   sampleBot(true),
-		Agents:   agents,
-		Backend:  backend,
-		Contents: artStore,
-		Memory:   mem,
+		Caller:            sampleBot(true),
+		Agents:            agents,
+		Backend:           backend,
+		GeneratedContents: artStore,
+		Memory:            mem,
 	})
 	if len(leadTB.Tools()) != 42 {
 		t.Fatalf("Lead 全量工具数量预期 42，实际 %d", len(leadTB.Tools()))
@@ -261,11 +261,11 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 
 	// 普通 Bot 不包含 bot_create/update/delete，且 bot_memory_save 不包含 namespace 参数
 	workerTB := NewToolbox(ToolboxConfig{
-		Caller:   sampleBot(false, protocol.ToolGroupCards, protocol.ToolGroupAppleServices),
-		Agents:   agents,
-		Backend:  backend,
-		Contents: artStore,
-		Memory:   mem,
+		Caller:            sampleBot(false, protocol.ToolGroupCards, protocol.ToolGroupAppleServices),
+		Agents:            agents,
+		Backend:           backend,
+		GeneratedContents: artStore,
+		Memory:            mem,
 	})
 	for _, tool := range workerTB.Tools() {
 		if tool.Name == "bot_create" || tool.Name == "render" || tool.Name == "reminders_list" {
@@ -284,12 +284,12 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 
 	// 定时任务后台会话按白名单裁剪：只允许 core + artifacts + memory + appleServices（且与自身禁用项取交集）
 	schedTB := NewToolbox(ToolboxConfig{
-		Caller:     sampleBot(false, protocol.ToolGroupMemory),
-		SessionKey: "bot-lulu-sched-a1b2c3d4",
-		Agents:     agents,
-		Backend:    backend,
-		Contents:   artStore,
-		Memory:     mem,
+		Caller:            sampleBot(false, protocol.ToolGroupMemory),
+		SessionKey:        "bot-lulu-sched-a1b2c3d4",
+		Agents:            agents,
+		Backend:           backend,
+		GeneratedContents: artStore,
+		Memory:            mem,
 	})
 	names := make(map[string]bool)
 	for _, tool := range schedTB.Tools() {
@@ -388,11 +388,11 @@ func TestToolbox_Execution_SubagentModel_RenderValidation_Mac_Memory(t *testing.
 func TestToolbox_ArtifactCRUD(t *testing.T) {
 	ctx := context.Background()
 	tmpDir := t.TempDir()
-	artStore := store.NewContentStore(tmpDir)
+	artStore := store.NewGeneratedContentStore(tmpDir)
 	tb := NewToolbox(ToolboxConfig{
-		Caller:         sampleBot(false),
-		Contents:       artStore,
-		ContentBaseURL: "http://127.0.0.1:7788",
+		Caller:                  sampleBot(false),
+		GeneratedContents:       artStore,
+		GeneratedContentBaseURL: "http://127.0.0.1:7788",
 	})
 
 	// 初始为空
@@ -406,7 +406,7 @@ func TestToolbox_ArtifactCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("artifact_publish v1 失败：%v", err)
 	}
-	if !strings.Contains(pub1, "[演示页](artifact://demo-app)") || !strings.Contains(pub1, "version: v1") || !strings.Contains(pub1, "http://127.0.0.1:7788/g/demo-app/") {
+	if !strings.Contains(pub1, "[演示页](artifact://demo-app)") || !strings.Contains(pub1, "version: v1") || !strings.Contains(pub1, "http://127.0.0.1:7788/generated-content/demo-app/") {
 		t.Fatalf("artifact_publish v1 返回不符合预期：\n%s", pub1)
 	}
 

@@ -331,7 +331,7 @@ func TestServerHTTPHandlerReuse(t *testing.T) {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
 	html := "<html><body>via-tsnet-handler</body></html>"
-	if _, err := st.ContentStore().PublishContent(store.ContentPublishParams{
+	if _, err := st.GeneratedContentStore().PublishGeneratedContent(store.GeneratedContentPublishParams{
 		ID:    "card",
 		Title: "Card",
 		HTML:  &html,
@@ -341,9 +341,9 @@ func TestServerHTTPHandlerReuse(t *testing.T) {
 
 	// 不配置 ListenAddr，仅将 HTTPHandler() 挂载到外部 HTTP 服务器（模拟内嵌 tsnet :443）
 	srv := NewServer(ServerConfig{
-		SocketPath:   filepath.Join(root, "s.sock"),
-		Build:        "reuse-test",
-		ContentStore: st.ContentStore(),
+		SocketPath:            filepath.Join(root, "s.sock"),
+		Build:                 "reuse-test",
+		GeneratedContentStore: st.GeneratedContentStore(),
 	})
 	if err := srv.Start(); err != nil {
 		t.Fatalf("Server Start 失败: %v", err)
@@ -353,15 +353,17 @@ func TestServerHTTPHandlerReuse(t *testing.T) {
 	ts := httptest.NewServer(srv.HTTPHandler())
 	defer ts.Close()
 
-	// 1. 生成内容 /g/ 与旧 /a/ 路由均正常提供服务
-	resp, err := http.Get(ts.URL + "/a/card/")
-	if err != nil {
-		t.Fatalf("请求 Artifact 失败: %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || string(body) != html {
-		t.Fatalf("Artifact 响应异常: code=%d body=%q", resp.StatusCode, body)
+	// 1. 生成内容 /generated-content/ 与旧 /a/ 路由均正常提供服务
+	for _, path := range []string{"/generated-content/card/", "/a/card/"} {
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatalf("请求生成内容 %s 失败: %v", path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || string(body) != html {
+			t.Fatalf("生成内容响应异常: path=%s code=%d body=%q", path, resp.StatusCode, body)
+		}
 	}
 
 	// 2. WebSocket /v1 升级与 hello 握手正常
@@ -619,35 +621,35 @@ func TestRemoteClientLifecycleLogs(t *testing.T) {
 	waitLog("远程客户端断开：mobile")
 }
 
-func TestArtifactOnlyListenerRejectsWebSocketAndOriginCheck(t *testing.T) {
+func TestGeneratedContentOnlyListenerRejectsWebSocketAndOriginCheck(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "lb-tr-sec-*")
 	if err != nil {
 		t.Fatalf("创建临时目录失败: %v", err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 
-	// 1. 仅 Artifact 回环监听不得暴露 /v1 WebSocket RPC
+	// 1. 仅生成内容回环监听不得暴露 /v1 WebSocket RPC
 	artSrv := NewServer(ServerConfig{
-		SocketPath:   filepath.Join(dir, "art.sock"),
-		Build:        "test-build",
-		ContentStore: store.NewContentStore(filepath.Join(dir, "artifacts")),
-		Handler:      &stubHandler{build: "test-build"},
+		SocketPath:            filepath.Join(dir, "art.sock"),
+		Build:                 "test-build",
+		GeneratedContentStore: store.NewGeneratedContentStore(filepath.Join(dir, "generated-content")),
+		Handler:               &stubHandler{build: "test-build"},
 	})
 	if err := artSrv.Start(); err != nil {
 		t.Fatalf("启动 Server 失败: %v", err)
 	}
 	defer artSrv.Close()
 
-	addr, err := artSrv.StartContentHTTPListener("127.0.0.1:0")
+	addr, err := artSrv.StartGeneratedContentHTTPListener("127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("启动 Artifact 回环监听失败: %v", err)
+		t.Fatalf("启动生成内容回环监听失败: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, resp, err := websocket.Dial(ctx, "ws://"+addr+protocol.WebSocketPath, nil); err == nil {
-		t.Fatalf("仅 Artifact 监听不应接受 WebSocket /v1 升级")
+		t.Fatalf("仅生成内容监听不应接受 WebSocket /v1 升级")
 	} else if resp != nil && resp.StatusCode == http.StatusSwitchingProtocols {
-		t.Fatalf("仅 Artifact 监听不应返回 101")
+		t.Fatalf("仅生成内容监听不应返回 101")
 	}
 
 	// 2. 开启 --listen 时拒绝带浏览器 Origin 头的跨来源 WebSocket 连接

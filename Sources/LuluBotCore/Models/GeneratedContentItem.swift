@@ -1,7 +1,7 @@
 import Foundation
 
 /// 生成内容类型常量：kind 按开放字符串处理，新增类型只需约定新的标识即可复用统一模型与页面。
-public enum ContentKind {
+public enum GeneratedContentKind {
     /// 网页（沙箱托管的可交互网页）
     public static let web = "web"
     /// 图片
@@ -11,7 +11,7 @@ public enum ContentKind {
 }
 
 /// 生成内容来源信息（生成工具、完整提示词与可选模型）
-public struct ContentSource: Codable, Equatable, Hashable, Sendable {
+public struct GeneratedContentSource: Codable, Equatable, Hashable, Sendable {
     public var type: String
     public var tool: String?
     public var prompt: String?
@@ -26,7 +26,7 @@ public struct ContentSource: Codable, Equatable, Hashable, Sendable {
 }
 
 /// 单个版本快照的元信息（所有内容类型通用的基础字段 + 媒体可选信息）
-public struct ContentVersion: Codable, Equatable, Hashable, Sendable {
+public struct GeneratedContentVersion: Codable, Equatable, Hashable, Sendable {
     public let version: Int
     public let createdAt: Date
     public let entryFile: String
@@ -60,17 +60,17 @@ public struct ContentVersion: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// 持久化在 `<LULUBOT_HOME>/generated/<id>/meta.json` 的统一生成内容元数据
-public struct ContentMeta: Codable, Equatable, Hashable, Sendable, Identifiable {
+/// 持久化在 `<LULUBOT_HOME>/generated-content/<id>/meta.json` 的统一生成内容元数据
+public struct GeneratedContentMeta: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let id: String
     public var kind: String
     public var title: String
     public var description: String?
     public var botId: String?
     public var botName: String?
-    public var source: ContentSource?
+    public var source: GeneratedContentSource?
     public var currentVersion: Int
-    public var versions: [ContentVersion]
+    public var versions: [GeneratedContentVersion]
     public let createdAt: Date
     public var updatedAt: Date
 
@@ -80,14 +80,14 @@ public struct ContentMeta: Codable, Equatable, Hashable, Sendable, Identifiable 
 
     public init(
         id: String,
-        kind: String = ContentKind.web,
+        kind: String = GeneratedContentKind.web,
         title: String,
         description: String? = nil,
         botId: String? = nil,
         botName: String? = nil,
-        source: ContentSource? = nil,
+        source: GeneratedContentSource? = nil,
         currentVersion: Int,
-        versions: [ContentVersion],
+        versions: [GeneratedContentVersion],
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -108,14 +108,14 @@ public struct ContentMeta: Codable, Equatable, Hashable, Sendable, Identifiable 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ContentKind.web
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? GeneratedContentKind.web
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         description = try c.decodeIfPresent(String.self, forKey: .description)
         botId = try c.decodeIfPresent(String.self, forKey: .botId)
         botName = try c.decodeIfPresent(String.self, forKey: .botName)
-        source = try c.decodeIfPresent(ContentSource.self, forKey: .source)
+        source = try c.decodeIfPresent(GeneratedContentSource.self, forKey: .source)
         currentVersion = try c.decodeIfPresent(Int.self, forKey: .currentVersion) ?? 0
-        versions = try c.decodeIfPresent([ContentVersion].self, forKey: .versions) ?? []
+        versions = try c.decodeIfPresent([GeneratedContentVersion].self, forKey: .versions) ?? []
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
     }
@@ -125,13 +125,13 @@ public struct ContentMeta: Codable, Equatable, Hashable, Sendable, Identifiable 
         ArtifactReference(id: id).canonicalURLString
     }
 
-    /// HTTP 服务根路径（`/g/<id>/`）
+    /// HTTP 服务根路径（`/generated-content/<id>/`）
     public var httpPath: String {
         ArtifactReference(id: id).httpPath
     }
 
     /// 返回指定版本的元信息（nil 表示当前版本）
-    public func versionInfo(_ version: Int? = nil) -> ContentVersion? {
+    public func versionInfo(_ version: Int? = nil) -> GeneratedContentVersion? {
         let target = version ?? currentVersion
         if let exact = versions.first(where: { $0.version == target }) {
             return exact
@@ -140,7 +140,7 @@ public struct ContentMeta: Codable, Equatable, Hashable, Sendable, Identifiable 
     }
 
     /// 当前版本元信息
-    public var currentVersionInfo: ContentVersion? {
+    public var currentVersionInfo: GeneratedContentVersion? {
         versionInfo(nil)
     }
 
@@ -149,7 +149,7 @@ public struct ContentMeta: Codable, Equatable, Hashable, Sendable, Identifiable 
         ArtifactReference(id: id, version: version)
     }
 
-    /// 指定版本入口文件的 HTTP 引用（如 `/g/<id>/v1/content.png`）
+    /// 指定版本入口文件的 HTTP 引用（如 `/generated-content/<id>/v1/content.png`）
     public func fileReference(version: Int? = nil) -> ArtifactReference? {
         let target = version ?? currentVersion
         guard let info = versionInfo(target), !info.entryFile.isEmpty else { return nil }
@@ -158,7 +158,7 @@ public struct ContentMeta: Codable, Equatable, Hashable, Sendable, Identifiable 
 }
 
 /// 生成内容卡片的时间副标题格式（今天 HH:mm / 昨天 HH:mm / 同年 MM-dd HH:mm / 跨年 yyyy-MM-dd）
-public enum ContentTimeFormat {
+public enum GeneratedContentTimeFormat {
     /// 今天与昨天的时间格式
     private static let clockFormat = "HH:mm"
     /// 同年非今昨的时间格式

@@ -1,4 +1,4 @@
-package content
+package generatedcontent
 
 import (
 	"errors"
@@ -29,15 +29,15 @@ const (
 	contentTypeTextPlain = "text/plain; charset=utf-8"
 )
 
-// Handler 同端口托管 /g/<id>[/v<N>][/<path>] 生成内容（/a/ 为旧版网页链接兼容别名）：
+// Handler 同端口托管 /generated-content/<id>[/v<N>][/<path>] 生成内容（/a/ 为旧版网页链接兼容别名）：
 // 网页返回严格沙箱头；图片 / 视频等媒体按文件 MIME 流式返回并支持 HTTP Range。
 type Handler struct {
-	store *store.ContentStore
+	store *store.GeneratedContentStore
 }
 
 // NewHandler 创建生成内容 HTTP 处理器。
-func NewHandler(contentStore *store.ContentStore) *Handler {
-	return &Handler{store: contentStore}
+func NewHandler(generatedContentStore *store.GeneratedContentStore) *Handler {
+	return &Handler{store: generatedContentStore}
 }
 
 // ServeHTTP 处理 HTTP 请求。
@@ -49,10 +49,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := ""
 	switch {
-	case strings.HasPrefix(rawPath, protocol.ContentHTTPPrefix):
-		prefix = protocol.ContentHTTPPrefix
-	case strings.HasPrefix(rawPath, protocol.LegacyContentHTTPPrefix):
-		prefix = protocol.LegacyContentHTTPPrefix
+	case strings.HasPrefix(rawPath, protocol.GeneratedContentHTTPPrefix):
+		prefix = protocol.GeneratedContentHTTPPrefix
+	case strings.HasPrefix(rawPath, protocol.LegacyArtifactsHTTPPrefix):
+		prefix = protocol.LegacyArtifactsHTTPPrefix
 	default:
 		writeEmpty(w, http.StatusUpgradeRequired)
 		return
@@ -72,13 +72,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hasTrailingSlash := strings.HasSuffix(decodedPath, "/")
 	segments := splitNonEmptySegments(tail)
 
-	if len(segments) == 0 || !store.IsValidContentID(segments[0]) {
+	if len(segments) == 0 || !store.IsValidGeneratedContentID(segments[0]) {
 		writeText(w, "Invalid content ID", http.StatusBadRequest, isHead)
 		return
 	}
 	id := segments[0]
 
-	// /g/<id> 规范化 301 重定向到 /g/<id>/，确保相对路径资源正确解析
+	// /generated-content/<id> 规范化 301 重定向到 /generated-content/<id>/，确保相对路径资源正确解析
 	if len(segments) == 1 && !hasTrailingSlash {
 		writeRedirect(w, prefix+id+"/")
 		return
@@ -108,7 +108,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	meta, metaErr := h.store.LoadMeta(id)
 	if metaErr != nil {
-		if errors.Is(metaErr, store.ErrInvalidContentID) {
+		if errors.Is(metaErr, store.ErrInvalidGeneratedContentID) {
 			writeText(w, metaErr.Error(), http.StatusBadRequest, isHead)
 			return
 		}
@@ -117,7 +117,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	filePath, mimeType, err := h.store.ResolveFile(id, version, assetPath)
 	if err != nil {
-		if errors.Is(err, store.ErrInvalidContentID) || errors.Is(err, store.ErrInvalidContentPath) {
+		if errors.Is(err, store.ErrInvalidGeneratedContentID) || errors.Is(err, store.ErrInvalidGeneratedContentPath) {
 			writeText(w, err.Error(), http.StatusBadRequest, isHead)
 			return
 		}
@@ -145,7 +145,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func setFileHeaders(w http.ResponseWriter, kind, mimeType string) {
 	h := w.Header()
 	h.Set("Content-Type", mimeType)
-	if kind == protocol.ContentKindWeb {
+	if kind == protocol.GeneratedContentKindWeb {
 		h.Set("Content-Security-Policy", SandboxCSP)
 	}
 	h.Set("X-Content-Type-Options", headerNoSniff)

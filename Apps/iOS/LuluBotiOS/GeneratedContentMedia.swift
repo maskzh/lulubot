@@ -10,7 +10,7 @@ enum GeneratedContentMediaCache {
     /// 内容缓存根目录（按 URL 路径稳定复用，隧道回环端口变化不影响缓存命中）
     private static var cacheRoot: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("LuluBot/content", isDirectory: true)
+            .appendingPathComponent("LuluBot/generated-content", isDirectory: true)
     }
 
     /// 把远程 HTTP 内容地址下载到本地缓存；本地文件 URL 直接返回；失败或取消返回 nil

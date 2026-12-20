@@ -257,12 +257,12 @@ func TestHistoryPaginationAndLossyDecode(t *testing.T) {
 	}
 }
 
-func TestContentStorePublishResolveAndSecurity(t *testing.T) {
+func TestGeneratedContentStorePublishResolveAndSecurity(t *testing.T) {
 	root := t.TempDir()
-	as := NewContentStore(root)
+	as := NewGeneratedContentStore(root)
 
 	htmlV1 := "<h1>v1</h1>"
-	meta1, err := as.PublishContent(ContentPublishParams{
+	meta1, err := as.PublishGeneratedContent(GeneratedContentPublishParams{
 		ID:    "demo-app",
 		Title: "Demo",
 		BotID: strPtr("bot-1"),
@@ -277,7 +277,7 @@ func TestContentStorePublishResolveAndSecurity(t *testing.T) {
 	}
 
 	htmlV2 := "<h1>v2</h1>"
-	meta2, err := as.PublishContent(ContentPublishParams{
+	meta2, err := as.PublishGeneratedContent(GeneratedContentPublishParams{
 		ID:    "demo-app",
 		Title: "Demo v2",
 		HTML:  &htmlV2,
@@ -298,7 +298,7 @@ func TestContentStorePublishResolveAndSecurity(t *testing.T) {
 	}
 
 	// 安全校验：禁止非法 ID、路径穿越、软链逃逸
-	if IsValidContentID("../bad") || IsValidContentID("Upper") || IsValidContentID("-dash") {
+	if IsValidGeneratedContentID("../bad") || IsValidGeneratedContentID("Upper") || IsValidGeneratedContentID("-dash") {
 		t.Fatalf("非法生成内容 ID 应被拦截")
 	}
 	if IsSafeRelativePath("../etc/passwd") || IsSafeRelativePath("/abs") || IsSafeRelativePath("a\\b") || IsSafeRelativePath("a//b") {
@@ -310,8 +310,8 @@ func TestContentStorePublishResolveAndSecurity(t *testing.T) {
 	if err := os.Symlink(outside, symlinkPath); err != nil {
 		t.Fatalf("创建逃逸软链失败: %v", err)
 	}
-	if _, _, err := as.ResolveFile("demo-app", nil, "escape.txt"); !errors.Is(err, ErrInvalidContentPath) {
-		t.Fatalf("软链逃逸应返回 ErrInvalidContentPath, got: %v", err)
+	if _, _, err := as.ResolveFile("demo-app", nil, "escape.txt"); !errors.Is(err, ErrInvalidGeneratedContentPath) {
+		t.Fatalf("软链逃逸应返回 ErrInvalidGeneratedContentPath, got: %v", err)
 	}
 }
 

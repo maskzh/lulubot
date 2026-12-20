@@ -158,7 +158,7 @@ extension EngineSnapshot: Codable {
         case botUsages
         case homeDirectory
         case speechRecognitionAvailable
-        case contents
+        case generatedContents
         case artifacts
     }
 
@@ -188,8 +188,8 @@ extension EngineSnapshot: Codable {
             botUsages: try c.decodeIfPresent([String: BotUsage].self, forKey: .botUsages),
             homeDirectory: try c.decodeIfPresent(String.self, forKey: .homeDirectory),
             speechRecognitionAvailable: try c.decodeIfPresent(Bool.self, forKey: .speechRecognitionAvailable),
-            contents: try c.decodeIfPresent([ContentMeta].self, forKey: .contents)
-                ?? c.decodeIfPresent([ContentMeta].self, forKey: .artifacts)
+            generatedContents: try c.decodeIfPresent([GeneratedContentMeta].self, forKey: .generatedContents)
+                ?? c.decodeIfPresent([GeneratedContentMeta].self, forKey: .artifacts)
         )
     }
 
@@ -217,7 +217,7 @@ extension EngineSnapshot: Codable {
         try c.encodeIfPresent(botUsages, forKey: .botUsages)
         try c.encodeIfPresent(homeDirectory, forKey: .homeDirectory)
         try c.encodeIfPresent(speechRecognitionAvailable, forKey: .speechRecognitionAvailable)
-        try c.encodeIfPresent(contents, forKey: .contents)
+        try c.encodeIfPresent(generatedContents, forKey: .generatedContents)
     }
 }
 
@@ -251,7 +251,7 @@ extension EngineEvent: Codable {
         case readCursors
         case rexInstalled
         case speechRecognitionAvailable
-        case contents
+        case generatedContents
         case botModels
         case agentModels
         case botUsages
@@ -285,7 +285,7 @@ extension EngineEvent: Codable {
         case readCursors
         case isRexInstalled
         case speechRecognitionAvailable
-        case contents
+        case generatedContents
         case artifacts
         case botModels
         case agentModels
@@ -398,10 +398,10 @@ extension EngineEvent: Codable {
             try container.encode(EventName.speechRecognitionAvailable.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(available, forKey: .speechRecognitionAvailable)
-        case .contents(let list):
-            try container.encode(EventName.contents.rawValue, forKey: eventKey)
+        case .generatedContents(let list):
+            try container.encode(EventName.generatedContents.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(list, forKey: .contents)
+            try d.encode(list, forKey: .generatedContents)
         case .botModels(let models):
             try container.encode(EventName.botModels.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -440,7 +440,7 @@ extension EngineEvent: Codable {
     ) throws -> EngineEvent? {
         if rawName == Self.legacyArtifactsEventName {
             let d = try container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            return .contents(try d.decode([ContentMeta].self, forKey: .artifacts))
+            return .generatedContents(try d.decode([GeneratedContentMeta].self, forKey: .artifacts))
         }
         guard let name = EventName(rawValue: rawName) else { return nil }
         let d = try container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -489,8 +489,8 @@ extension EngineEvent: Codable {
             return .rexInstalled(try d.decode(Bool.self, forKey: .isRexInstalled))
         case .speechRecognitionAvailable:
             return .speechRecognitionAvailable(try d.decode(Bool.self, forKey: .speechRecognitionAvailable))
-        case .contents:
-            return .contents(try d.decode([ContentMeta].self, forKey: .contents))
+        case .generatedContents:
+            return .generatedContents(try d.decode([GeneratedContentMeta].self, forKey: .generatedContents))
         case .botModels:
             return .botModels(try d.decode([String: String].self, forKey: .botModels))
         case .agentModels:

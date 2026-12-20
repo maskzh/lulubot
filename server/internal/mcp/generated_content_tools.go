@@ -20,10 +20,10 @@ const (
 	ArtifactURLScheme = "artifact"
 )
 
-func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseURL string, onChanged func()) []Tool {
+func buildGeneratedContentTools(caller protocol.Bot, generatedContents *store.GeneratedContentStore, baseURL string, onChanged func()) []Tool {
 	formatURLs := func(id string, version *int) (canonical string, httpURL string) {
 		canonical = ArtifactURLScheme + "://" + id
-		httpPath := protocol.ContentHTTPPrefix + id + "/"
+		httpPath := protocol.GeneratedContentHTTPPrefix + id + "/"
 		if version != nil {
 			vSeg := "v" + strconv.Itoa(*version)
 			canonical += "/" + vSeg
@@ -36,7 +36,7 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 	}
 
 	requireStore := func() error {
-		if contents == nil {
+		if generatedContents == nil {
 			return ToolError{Message: "生成内容存储未初始化"}
 		}
 		return nil
@@ -87,7 +87,7 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 							return "", ToolError{Message: fmt.Sprintf("files[%q] 必须为 UTF-8 字符串", rel)}
 						}
 						if !store.IsSafeRelativePath(rel) {
-							return "", fmt.Errorf("%w：%s", store.ErrInvalidContentPath, rel)
+							return "", fmt.Errorf("%w：%s", store.ErrInvalidGeneratedContentPath, rel)
 						}
 						payload[rel] = []byte(content)
 					}
@@ -104,7 +104,7 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 				}
 				botID := caller.ID
 				botName := caller.Name
-				meta, err := contents.PublishContent(store.ContentPublishParams{
+				meta, err := generatedContents.PublishGeneratedContent(store.GeneratedContentPublishParams{
 					ID:          id,
 					Title:       title,
 					Description: optionalTextArg(args, "description"),
@@ -153,7 +153,7 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 				if botOnly {
 					filterBotID = caller.ID
 				}
-				items := contents.List(filterBotID)
+				items := generatedContents.List(filterBotID)
 				if len(items) == 0 {
 					return "暂无已发布的生成内容。", nil
 				}
@@ -193,7 +193,7 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 				if err != nil {
 					return "", err
 				}
-				meta, err := contents.LoadMeta(id)
+				meta, err := generatedContents.LoadMeta(id)
 				if err != nil {
 					return "", err
 				}
@@ -201,7 +201,7 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 				if v, ok := intArg(args, "version"); ok {
 					version = v
 				}
-				file := store.ContentEntryFileName
+				file := store.GeneratedContentEntryFileName
 				for _, v := range meta.Versions {
 					if v.Version == version && v.EntryFile != "" {
 						file = v.EntryFile
@@ -211,11 +211,11 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 				if f := optionalTextArg(args, "file"); f != nil {
 					file = *f
 				}
-				files, err := contents.ListFiles(id, &version)
+				files, err := generatedContents.ListFiles(id, &version)
 				if err != nil {
 					return "", err
 				}
-				content, truncated, err := contents.ReadFileText(id, &version, file, store.ContentMaxReadTextBytes)
+				content, truncated, err := generatedContents.ReadFileText(id, &version, file, store.GeneratedContentMaxReadTextBytes)
 				if err != nil {
 					return "", err
 				}
@@ -226,7 +226,7 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 				canonical, _ := formatURLs(id, refVersion)
 				truncSuffix := ""
 				if truncated {
-					truncSuffix = fmt.Sprintf("（已截断前 %d KB）", store.ContentMaxReadTextBytes/1024)
+					truncSuffix = fmt.Sprintf("（已截断前 %d KB）", store.GeneratedContentMaxReadTextBytes/1024)
 				}
 				lines := []string{
 					fmt.Sprintf("# %s (`%s` · v%d/v%d)", meta.Title, meta.ID, version, meta.CurrentVersion),
@@ -262,7 +262,7 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 				if err != nil {
 					return "", err
 				}
-				if err := contents.Delete(id); err != nil {
+				if err := generatedContents.Delete(id); err != nil {
 					return "", err
 				}
 				if onChanged != nil {
@@ -279,11 +279,11 @@ func collectSourceDirFiles(rawDir string, payload map[string][]byte) error {
 	expanded := expandTilde(rawDir)
 	realRoot, err := filepath.EvalSymlinks(expanded)
 	if err != nil {
-		return fmt.Errorf("%w：%s", store.ErrInvalidContentPath, rawDir)
+		return fmt.Errorf("%w：%s", store.ErrInvalidGeneratedContentPath, rawDir)
 	}
 	info, err := os.Stat(realRoot)
 	if err != nil || !info.IsDir() {
-		return fmt.Errorf("%w：%s", store.ErrInvalidContentPath, rawDir)
+		return fmt.Errorf("%w：%s", store.ErrInvalidGeneratedContentPath, rawDir)
 	}
 
 	prefix := realRoot
@@ -322,15 +322,15 @@ func collectSourceDirFiles(rawDir string, payload map[string][]byte) error {
 		if !store.IsSafeRelativePath(rel) {
 			return nil
 		}
-		if len(payload) >= store.ContentMaxFileCount {
-			return fmt.Errorf("%w：文件数量超过上限（最多 %d 个）", store.ErrContentLimitExceeded, store.ContentMaxFileCount)
+		if len(payload) >= store.GeneratedContentMaxFileCount {
+			return fmt.Errorf("%w：文件数量超过上限（最多 %d 个）", store.ErrGeneratedContentLimitExceeded, store.GeneratedContentMaxFileCount)
 		}
 		fi, err := d.Info()
 		if err != nil {
 			return err
 		}
-		if runningBytes+int(fi.Size()) > store.ContentMaxPublishBytes {
-			return fmt.Errorf("%w：总体积超过上限（最大 %d MB）", store.ErrContentLimitExceeded, store.ContentMaxPublishBytes/1024/1024)
+		if runningBytes+int(fi.Size()) > store.GeneratedContentMaxPublishBytes {
+			return fmt.Errorf("%w：总体积超过上限（最大 %d MB）", store.ErrGeneratedContentLimitExceeded, store.GeneratedContentMaxPublishBytes/1024/1024)
 		}
 		data, err := os.ReadFile(realPath)
 		if err != nil {

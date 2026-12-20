@@ -27,7 +27,7 @@
 ## 3. 架构
 
 ```
-iPhone / Mac ──tailnet / wss──▶ lulubot server（进程内 tsnet 节点，:443 TLS）──▶ 同进程 HTTP / WebSocket Handler（/v1 与 /a/<id>/）
+iPhone / Mac ──tailnet / wss──▶ lulubot server（进程内 tsnet 节点，:443 TLS）──▶ 同进程 HTTP / WebSocket Handler（/v1 与 /generated-content/<id>/）
 ```
 
 - **进程内直嵌 `tsnet`（macOS / Linux 共用）**：服务端迁至 Go 单二进制 `lulubot`（`server/internal/tailnet/`）后，不再拉起独立的 `lulubot-tailnet` 子进程或额外回环 TCP 转发：

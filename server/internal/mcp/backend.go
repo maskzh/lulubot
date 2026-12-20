@@ -185,15 +185,15 @@ type MemoryBackend interface {
 
 // ToolboxConfig 构造 MCPToolbox 所需的全部依赖配置。
 type ToolboxConfig struct {
-	Caller            protocol.Bot
-	SessionKey        string
-	Agents            []AgentOption
-	Backend           Backend
-	Contents          *store.ContentStore
-	ContentBaseURL    string
-	OnContentsChanged func()
-	Memory            MemoryBackend
-	Providers         *ProviderRegistry
+	Caller                     protocol.Bot
+	SessionKey                 string
+	Agents                     []AgentOption
+	Backend                    Backend
+	GeneratedContents          *store.GeneratedContentStore
+	GeneratedContentBaseURL    string
+	OnGeneratedContentsChanged func()
+	Memory                     MemoryBackend
+	Providers                  *ProviderRegistry
 }
 
 // AllOptionalToolGroups 返回全部允许在 Bot 级别开关的可选工具组（按展示顺序）。

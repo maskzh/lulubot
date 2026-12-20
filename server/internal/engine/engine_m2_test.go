@@ -177,11 +177,11 @@ func newTestHarness(t *testing.T, withMCPHTTP bool) *testHarness {
 	}
 	sock := filepath.Join(root, "s.sock")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:       sock,
-		Build:            "m2-test",
-		ContentStore:     st.ContentStore(),
-		Handler:          eng,
-		MacInvokeTimeout: 1 * time.Second,
+		SocketPath:            sock,
+		Build:                 "m2-test",
+		GeneratedContentStore: st.GeneratedContentStore(),
+		Handler:               eng,
+		MacInvokeTimeout:      1 * time.Second,
 	})
 	if err := srv.Start(); err != nil {
 		eng.Stop()

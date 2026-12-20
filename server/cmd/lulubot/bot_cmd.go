@@ -27,7 +27,7 @@ const (
 	botHTTPTimeout = 5 * time.Minute
 	// botCmdUsage bot 子命令帮助说明。
 	botCmdUsage = `用法：
-  lulubot bot export <Bot ID或名称> [-o <文件>] [--contents=true] [--include-secrets=false] [--home <dir>] [--server <url>] [--token <token>]
+  lulubot bot export <Bot ID或名称> [-o <文件>] [--generated-contents=true] [--include-secrets=false] [--home <dir>] [--server <url>] [--token <token>]
   lulubot bot import <归档文件> [--mode restore|overwrite|clone] [--agent <id>] [--name <名>] [--enable-schedules=false] [--enable-im=false] [--home <dir>] [--server <url>] [--token <token>]
 `
 )
@@ -54,8 +54,8 @@ func runBotExport(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("bot export", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	outPath := fs.String("o", "", "输出归档文件路径（默认 <BotID>.lulubot-bot.tar.gz）")
-	includeContentsFlag := fs.Bool("contents", true, "是否包含该 Bot 名下的生成内容（网页、图片、视频等）")
-	legacyArtifactsFlag := fs.Bool("artifacts", true, "已弃用：兼容旧参数，等同 --contents")
+	includeGeneratedContentsFlag := fs.Bool("generated-contents", true, "是否包含该 Bot 名下的生成内容（网页、图片、视频等）")
+	legacyArtifactsFlag := fs.Bool("artifacts", true, "已弃用：兼容旧参数，等同 --generated-contents")
 	includeSecrets := fs.Bool("include-secrets", false, "是否包含 IM 渠道敏感密钥（默认剥离）")
 	homeDir := fs.String("home", "", "本地数据目录（默认读取 LULUBOT_HOME 或 ~/.lulubot）")
 	serverURL := fs.String("server", "", "远程服务端地址（如 http://127.0.0.1:7788 或 https://host.ts.net）")
@@ -63,7 +63,7 @@ func runBotExport(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return exitCodeErr
 	}
-	includeContents := *includeContentsFlag && *legacyArtifactsFlag
+	includeGeneratedContents := *includeGeneratedContentsFlag && *legacyArtifactsFlag
 	if fs.NArg() != 1 {
 		_, _ = fmt.Fprintf(stderr, "请指定要导出的 Bot ID 或名称\n%s", botCmdUsage)
 		return exitCodeErr
@@ -75,7 +75,7 @@ func runBotExport(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if strings.TrimSpace(*serverURL) != "" {
-		return runRemoteBotExport(strings.TrimSpace(*serverURL), *token, target, *outPath, includeContents, *includeSecrets, stdout, stderr)
+		return runRemoteBotExport(strings.TrimSpace(*serverURL), *token, target, *outPath, includeGeneratedContents, *includeSecrets, stdout, stderr)
 	}
 
 	st, err := openCLIStore(*homeDir)
@@ -105,8 +105,8 @@ func runBotExport(args []string, stdout, stderr io.Writer) int {
 	}
 	deps := localArchiveDeps(st, true)
 	manifest, exportErr := archive.Export(context.Background(), deps, bot.ID, f, archive.ExportOptions{
-		IncludeContents: includeContents,
-		IncludeSecrets:  *includeSecrets,
+		IncludeGeneratedContents: includeGeneratedContents,
+		IncludeSecrets:           *includeSecrets,
 	})
 	closeErr := f.Close()
 	if exportErr != nil {
@@ -131,7 +131,7 @@ func runBotExport(args []string, stdout, stderr io.Writer) int {
 		manifest.Counts.Tasks,
 		manifest.Counts.Surfaces,
 		manifest.Counts.Schedules,
-		manifest.Counts.Contents,
+		manifest.Counts.GeneratedContents,
 	)
 	return exitCodeOK
 }
@@ -211,10 +211,10 @@ func runBotImport(args []string, stdout, stderr io.Writer) int {
 	return exitCodeOK
 }
 
-func runRemoteBotExport(baseURL, token, botID, outPath string, includeContents, includeSecrets bool, stdout, stderr io.Writer) int {
+func runRemoteBotExport(baseURL, token, botID, outPath string, includeGeneratedContents, includeSecrets bool, stdout, stderr io.Writer) int {
 	u := strings.TrimRight(baseURL, "/") + "/api/v1/bots/" + url.PathEscape(botID) + "/export"
 	q := url.Values{}
-	q.Set("contents", strconv.FormatBool(includeContents))
+	q.Set("generatedContents", strconv.FormatBool(includeGeneratedContents))
 	q.Set("includeSecrets", strconv.FormatBool(includeSecrets))
 	reqURL := u + "?" + q.Encode()
 
@@ -352,9 +352,9 @@ func localArchiveDeps(st *store.FileStore, isExport bool) archive.Dependencies {
 		}
 	}
 	return archive.Dependencies{
-		Store:        st,
-		ContentStore: st.ContentStore(),
-		Memory:       mem,
+		Store:                 st,
+		GeneratedContentStore: st.GeneratedContentStore(),
+		Memory:                mem,
 	}
 }
 
@@ -386,9 +386,9 @@ func printImportResult(stdout io.Writer, result archive.ImportResult) {
 		result.Counts.Tasks,
 		result.Counts.Surfaces,
 		result.Counts.Schedules,
-		result.Counts.Contents,
+		result.Counts.GeneratedContents,
 	)
-	for origID, newID := range result.ContentIDMapping {
+	for origID, newID := range result.GeneratedContentIDMapping {
 		_, _ = fmt.Fprintf(stdout, "  生成内容 ID 重映射：%s → %s\n", origID, newID)
 	}
 	for _, w := range result.Warnings {

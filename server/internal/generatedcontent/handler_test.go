@@ -1,4 +1,4 @@
-package content
+package generatedcontent
 
 import (
 	"encoding/json"
@@ -12,11 +12,11 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-func TestContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
-	cs := store.NewContentStore(t.TempDir())
+func TestGeneratedContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
+	cs := store.NewGeneratedContentStore(t.TempDir())
 	htmlV1 := "<h1>v1</h1>"
 	htmlV2 := "<h1>v2</h1>"
-	if _, err := cs.PublishContent(store.ContentPublishParams{
+	if _, err := cs.PublishGeneratedContent(store.GeneratedContentPublishParams{
 		ID:    "calc",
 		Title: "Calc",
 		HTML:  &htmlV1,
@@ -24,7 +24,7 @@ func TestContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("发布 v1 失败: %v", err)
 	}
-	if _, err := cs.PublishContent(store.ContentPublishParams{
+	if _, err := cs.PublishGeneratedContent(store.GeneratedContentPublishParams{
 		ID:    "calc",
 		Title: "Calc v2",
 		HTML:  &htmlV2,
@@ -34,7 +34,7 @@ func TestContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 
 	h := NewHandler(cs)
 
-	// 非 /g/、/a/ 路径返回 426 Upgrade Required
+	// 非 /generated-content/、/a/ 路径返回 426 Upgrade Required
 	for _, uri := range []string{"/health", "/other/calc/"} {
 		req := httptest.NewRequest(http.MethodGet, uri, nil)
 		rec := httptest.NewRecorder()
@@ -45,20 +45,20 @@ func TestContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 	}
 
 	// POST 返回 405
-	req := httptest.NewRequest(http.MethodPost, "/g/calc/", nil)
+	req := httptest.NewRequest(http.MethodPost, "/generated-content/calc/", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST /g/ 应返回 405, got %d", rec.Code)
+		t.Fatalf("POST /generated-content/ 应返回 405, got %d", rec.Code)
 	}
 
-	// 缺尾斜杠 301 重定向（/g 与兼容 /a）
+	// 缺尾斜杠 301 重定向（/generated-content 与兼容 /a）
 	for _, tc := range []struct {
 		uri  string
 		want string
 	}{
-		{"/g/calc", "/g/calc/"},
-		{"/g/calc/v1", "/g/calc/v1/"},
+		{"/generated-content/calc", "/generated-content/calc/"},
+		{"/generated-content/calc/v1", "/generated-content/calc/v1/"},
 		{"/a/calc", "/a/calc/"},
 		{"/a/calc/v1", "/a/calc/v1/"},
 	} {
@@ -70,12 +70,12 @@ func TestContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 		}
 	}
 
-	// GET /g/ 最新版本入口与安全头校验
-	req = httptest.NewRequest(http.MethodGet, "/g/calc/", nil)
+	// GET /generated-content/ 最新版本入口与安全头校验
+	req = httptest.NewRequest(http.MethodGet, "/generated-content/calc/", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Body.String() != htmlV2 {
-		t.Fatalf("GET /g/calc/ 结果异常: code=%d body=%q", rec.Code, rec.Body.String())
+		t.Fatalf("GET /generated-content/calc/ 结果异常: code=%d body=%q", rec.Code, rec.Body.String())
 	}
 	assertSandboxHeaders(t, rec)
 
@@ -89,17 +89,17 @@ func TestContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 	assertSandboxHeaders(t, rec)
 
 	// HEAD 不返回主体但带 Content-Length 与安全头
-	req = httptest.NewRequest(http.MethodHead, "/g/calc/v1/app.js", nil)
+	req = httptest.NewRequest(http.MethodHead, "/generated-content/calc/v1/app.js", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Body.Len() != 0 || rec.Header().Get("Content-Type") != "application/javascript; charset=utf-8" {
-		t.Fatalf("HEAD /g/calc/v1/app.js 异常: code=%d body=%d ct=%s", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Type"))
+		t.Fatalf("HEAD /generated-content/calc/v1/app.js 异常: code=%d body=%d ct=%s", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Type"))
 	}
 	assertSandboxHeaders(t, rec)
 
 	// 路径穿越返回 400 且携带沙箱头
-	req = httptest.NewRequest(http.MethodGet, "/g/calc/%2e%2e/meta.json", nil)
-	req.RequestURI = "/g/calc/%2e%2e/meta.json"
+	req = httptest.NewRequest(http.MethodGet, "/generated-content/calc/%2e%2e/meta.json", nil)
+	req.RequestURI = "/generated-content/calc/%2e%2e/meta.json"
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -108,7 +108,7 @@ func TestContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 	assertSandboxHeaders(t, rec)
 
 	// 不存在的内容返回 404 且携带安全头
-	req = httptest.NewRequest(http.MethodGet, "/g/missing/", nil)
+	req = httptest.NewRequest(http.MethodGet, "/generated-content/missing/", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -117,17 +117,17 @@ func TestContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 	assertSandboxHeaders(t, rec)
 }
 
-func TestContentHandlerMediaMIMEAndRangeStreaming(t *testing.T) {
-	cs := store.NewContentStore(t.TempDir())
+func TestGeneratedContentHandlerMediaMIMEAndRangeStreaming(t *testing.T) {
+	cs := store.NewGeneratedContentStore(t.TempDir())
 	h := NewHandler(cs)
 
-	video, err := cs.CreateSingleFile("video", store.ContentMediaParams{
+	video, err := cs.CreateSingleFile("video", store.GeneratedContentMediaParams{
 		Data: []byte("0123456789"), Extension: ".mp4", MimeType: "video/mp4", Title: "视频",
 	})
 	if err != nil {
 		t.Fatalf("创建视频失败: %v", err)
 	}
-	videoPath := "/g/" + video.ID + "/v1/content.mp4"
+	videoPath := "/generated-content/" + video.ID + "/v1/content.mp4"
 	req := httptest.NewRequest(http.MethodGet, videoPath, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -172,21 +172,21 @@ func TestContentHandlerMediaMIMEAndRangeStreaming(t *testing.T) {
 	}
 
 	// 图片按 MIME 返回；未知 kind 也走同一路由并可读取
-	image, err := cs.CreateSingleFile("image", store.ContentMediaParams{Data: []byte("png"), Extension: ".png", MimeType: "image/png", Title: "图片"})
+	image, err := cs.CreateSingleFile("image", store.GeneratedContentMediaParams{Data: []byte("png"), Extension: ".png", MimeType: "image/png", Title: "图片"})
 	if err != nil {
 		t.Fatalf("创建图片失败: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodGet, "/g/"+image.ID+"/v1/content.png", nil)
+	req = httptest.NewRequest(http.MethodGet, "/generated-content/"+image.ID+"/v1/content.png", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Body.String() != "png" {
 		t.Fatalf("图片响应异常: code=%d ct=%q body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 	}
-	custom, err := cs.CreateSingleFile("model-3d", store.ContentMediaParams{Data: []byte("glb"), Extension: ".glb", Title: "模型"})
+	custom, err := cs.CreateSingleFile("model-3d", store.GeneratedContentMediaParams{Data: []byte("glb"), Extension: ".glb", Title: "模型"})
 	if err != nil {
 		t.Fatalf("创建扩展类型失败: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodGet, "/g/"+custom.ID+"/v1/content.glb", nil)
+	req = httptest.NewRequest(http.MethodGet, "/generated-content/"+custom.ID+"/v1/content.glb", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/octet-stream" || rec.Body.String() != "glb" {
@@ -194,7 +194,7 @@ func TestContentHandlerMediaMIMEAndRangeStreaming(t *testing.T) {
 	}
 }
 
-func TestContentHandlerLazyMigratesLegacyArtifactOnFirstAccess(t *testing.T) {
+func TestGeneratedContentHandlerLazyMigratesLegacyArtifactOnFirstAccess(t *testing.T) {
 	root := t.TempDir()
 	legacyDir := filepath.Join(root, "artifacts", "legacy-page", "v1")
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
@@ -213,7 +213,7 @@ func TestContentHandlerLazyMigratesLegacyArtifactOnFirstAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cs := store.NewContentStore(root)
+	cs := store.NewGeneratedContentStore(root)
 	h := NewHandler(cs)
 	req := httptest.NewRequest(http.MethodGet, "/a/legacy-page/", nil)
 	rec := httptest.NewRecorder()
@@ -221,8 +221,8 @@ func TestContentHandlerLazyMigratesLegacyArtifactOnFirstAccess(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>legacy</h1>" {
 		t.Fatalf("旧链接首次访问应懒迁移并正常返回: code=%d body=%q", rec.Code, rec.Body.String())
 	}
-	if _, err := os.Stat(filepath.Join(root, "generated", "legacy-page", "meta.json")); err != nil {
-		t.Fatalf("首次访问应迁移到 generated/: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "generated-content", "legacy-page", "meta.json")); err != nil {
+		t.Fatalf("首次访问应迁移到 generated-content/: %v", err)
 	}
 	migrated, err := cs.LoadMeta("legacy-page")
 	if err != nil || migrated.Kind != "web" {

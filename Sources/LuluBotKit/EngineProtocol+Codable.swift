@@ -92,7 +92,7 @@ extension EngineRequest: Codable {
         case setSecret
         case updateClientPresence
         case testBarkPush
-        case deleteContent
+        case deleteGeneratedContent
         case deleteArtifact
     }
 
@@ -394,8 +394,8 @@ extension EngineRequest: Codable {
             var p = try begin(.testBarkPush)
             try p.encodeIfPresent(url, forKey: .url)
             try p.encodeIfPresent(encryptionKey, forKey: .encryptionKey)
-        case .deleteContent(let id):
-            var p = try begin(.deleteContent)
+        case .deleteGeneratedContent(let id):
+            var p = try begin(.deleteGeneratedContent)
             try p.encode(id, forKey: .id)
         case .deleteArtifact(let id):
             var p = try begin(.deleteArtifact)
@@ -611,8 +611,8 @@ extension EngineRequest: Codable {
                 url: try p.decodeIfPresent(String.self, forKey: .url),
                 encryptionKey: try p.decodeIfPresent(String.self, forKey: .encryptionKey)
             )
-        case .deleteContent:
-            return .deleteContent(id: try p.decode(String.self, forKey: .id))
+        case .deleteGeneratedContent:
+            return .deleteGeneratedContent(id: try p.decode(String.self, forKey: .id))
         case .deleteArtifact:
             return .deleteArtifact(id: try p.decode(String.self, forKey: .id))
         case .snapshot, .refreshBotStates, .reload, .stopServer, .shutdown, .tailnetStatus, .tailnetPeers, .tailnetLogout:

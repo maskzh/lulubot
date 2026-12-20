@@ -60,7 +60,7 @@ public struct EngineSnapshot: Sendable {
     /// 语音识别是否可用（DeepSeek API Key 已配置；旧版 server 没有）
     public var speechRecognitionAvailable: Bool?
     /// 服务端持久化的生成内容列表（旧版 server 没有）
-    public var contents: [ContentMeta]?
+    public var generatedContents: [GeneratedContentMeta]?
 
     public init(
         bots: [Bot], agents: [ExternalAgent], groups: [BotGroup], tasks: [DispatchTask],
@@ -76,7 +76,7 @@ public struct EngineSnapshot: Sendable {
         botUsages: [String: BotUsage]? = nil,
         homeDirectory: String? = nil,
         speechRecognitionAvailable: Bool? = nil,
-        contents: [ContentMeta]? = nil
+        generatedContents: [GeneratedContentMeta]? = nil
     ) {
         self.bots = bots
         self.agents = agents
@@ -100,12 +100,12 @@ public struct EngineSnapshot: Sendable {
         self.homeDirectory = homeDirectory
         self.botUsages = botUsages
         self.speechRecognitionAvailable = speechRecognitionAvailable
-        self.contents = contents
+        self.generatedContents = generatedContents
     }
 
     /// 快照是否包含当前版本客户端所需的全部可选能力字段；旧版缓存缺少任一字段时应放弃 delta resume 改拉全量快照
     public var hasCompleteCapabilityFields: Bool {
-        installedAgentIds != nil && readCursors != nil && isRexInstalled != nil && botModels != nil && botUsages != nil && homeDirectory != nil && speechRecognitionAvailable != nil && contents != nil
+        installedAgentIds != nil && readCursors != nil && isRexInstalled != nil && botModels != nil && botUsages != nil && homeDirectory != nil && speechRecognitionAvailable != nil && generatedContents != nil
     }
 }
 
@@ -138,7 +138,7 @@ public enum EngineEvent: Sendable {
     /// 语音识别是否可用（DeepSeek API Key 已配置，客户端据此决定长按说话是否可用）
     case speechRecognitionAvailable(Bool)
     /// 服务端生成内容列表替换
-    case contents([ContentMeta])
+    case generatedContents([GeneratedContentMeta])
     /// 各 Bot 主会话最近一次通过 Hook 上报的模型名
     case botModels([String: String])
     /// 各外部 Agent 可选模型目录（由服务端异步探测）

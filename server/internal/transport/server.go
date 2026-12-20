@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/maskzh/lulubot/server/internal/content"
+	"github.com/maskzh/lulubot/server/internal/generatedcontent"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -73,23 +73,23 @@ type RequestHandler interface {
 
 // ServerConfig 启动传输层服务端所需参数。
 type ServerConfig struct {
-	SocketPath        string
-	ListenAddr        string
-	Token             string
-	Build             string
-	ContentStore      *store.ContentStore
-	ArchiveHandler    ArchiveHandler
-	Handler           RequestHandler
-	OnStop            func(reason StopReason)
-	MCPPort           *int
-	MCPRunDir         string
-	MCPHandler        mcp.SessionResolver
-	MCPHandlerOptions []mcp.HTTPHandlerOption
-	MacInvokeTimeout  time.Duration
-	Logf              func(format string, args ...any)
+	SocketPath            string
+	ListenAddr            string
+	Token                 string
+	Build                 string
+	GeneratedContentStore *store.GeneratedContentStore
+	ArchiveHandler        ArchiveHandler
+	Handler               RequestHandler
+	OnStop                func(reason StopReason)
+	MCPPort               *int
+	MCPRunDir             string
+	MCPHandler            mcp.SessionResolver
+	MCPHandlerOptions     []mcp.HTTPHandlerOption
+	MacInvokeTimeout      time.Duration
+	Logf                  func(format string, args ...any)
 }
 
-// Server 同时托管本机 Unix Domain Socket、可选远程 WebSocket + Artifact HTTP 与本机 MCP HTTP 服务。
+// Server 同时托管本机 Unix Domain Socket、可选远程 WebSocket + 生成内容 HTTP 与本机 MCP HTTP 服务。
 type Server struct {
 	cfg             ServerConfig
 	lockFile        *os.File
@@ -223,9 +223,9 @@ func (s *Server) StartHTTPListener(addr string) (string, error) {
 	return s.startTCPListener(addr, s.HTTPHandler())
 }
 
-// StartContentHTTPListener 启动仅挂载生成内容 /g/（及兼容 /a/）服务的本机回环 HTTP 监听（不暴露 /v1 WebSocket RPC）。
-func (s *Server) StartContentHTTPListener(addr string) (string, error) {
-	return s.startTCPListener(addr, content.NewHandler(s.cfg.ContentStore))
+// StartGeneratedContentHTTPListener 启动仅挂载生成内容 /generated-content/（及兼容 /a/）服务的本机回环 HTTP 监听（不暴露 /v1 WebSocket RPC）。
+func (s *Server) StartGeneratedContentHTTPListener(addr string) (string, error) {
+	return s.startTCPListener(addr, generatedcontent.NewHandler(s.cfg.GeneratedContentStore))
 }
 
 func (s *Server) startTCPListener(addr string, handler http.Handler) (string, error) {
@@ -359,7 +359,7 @@ func (s *Server) serveUnixConn(nc net.Conn) {
 	}
 }
 
-// HTTPHandler 返回复用的主 HTTP 处理器，同时支持 WebSocket /v1 升级与生成内容 /g/ 服务
+// HTTPHandler 返回复用的主 HTTP 处理器，同时支持 WebSocket /v1 升级与生成内容 /generated-content/ 服务
 // （供 --listen TCP 监听与内嵌 tsnet :443 TLS 监听直接复用）。
 func (s *Server) HTTPHandler() http.Handler {
 	s.httpHandlerOnce.Do(func() {
@@ -369,7 +369,7 @@ func (s *Server) HTTPHandler() http.Handler {
 }
 
 func (s *Server) buildHTTPHandler() http.Handler {
-	contentHandler := content.NewHandler(s.cfg.ContentStore)
+	generatedContentHandler := generatedcontent.NewHandler(s.cfg.GeneratedContentStore)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rawPath := r.URL.Path
 		if rawPath == protocol.WebSocketPath && strings.EqualFold(r.Header.Get("Upgrade"), headerUpgradeWebSocket) {
@@ -393,7 +393,7 @@ func (s *Server) buildHTTPHandler() http.Handler {
 			s.serveArchiveHTTP(w, r)
 			return
 		}
-		contentHandler.ServeHTTP(w, r)
+		generatedContentHandler.ServeHTTP(w, r)
 	})
 }
 

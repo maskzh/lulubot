@@ -1,11 +1,11 @@
 import Foundation
 
-/// 指向某个网页内容（可选指定版本号与子资源路径）的结构化引用，统一解析 `artifact://` 与 `/g/...`（兼容旧 `/a/...`）
+/// 指向某个网页内容（可选指定版本号与子资源路径）的结构化引用，统一解析 `artifact://` 与 `/generated-content/...`（兼容旧 `/a/...`）
 public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
     /// 跨端自定义 URL Scheme
     public static let scheme = "artifact"
-    /// 服务端 HTTP 统一挂载前缀
-    public static let httpPrefix = "/g/"
+    /// 服务端生成内容 HTTP 统一挂载前缀
+    public static let generatedContentHTTPPrefix = "/generated-content/"
     /// 旧版网页作品 HTTP 前缀（仅兼容解析）
     public static let legacyHTTPPrefix = "/a/"
 
@@ -31,9 +31,9 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
         return result
     }
 
-    /// 对应 `EngineServer` 的 HTTP 路径（如 `/g/compound-calc/` 或 `/g/compound-calc/v2/`）
+    /// 对应 `EngineServer` 的 HTTP 路径（如 `/generated-content/compound-calc/` 或 `/generated-content/compound-calc/v2/`）
     public var httpPath: String {
-        var path = "\(Self.httpPrefix)\(id)/"
+        var path = "\(Self.generatedContentHTTPPrefix)\(id)/"
         if let version {
             path += "v\(version)/"
         }
@@ -43,7 +43,7 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
         return path
     }
 
-    /// 解析 `artifact://<id>[/v<N>][/<asset>]` 或 `http(s)://<host>/g|a/<id>[/v<N>][/<asset>]`
+    /// 解析 `artifact://<id>[/v<N>][/<asset>]` 或 `http(s)://<host>/generated-content|a/<id>[/v<N>][/<asset>]`
     public static func parse(_ url: URL) -> ArtifactReference? {
         let lowerScheme = url.scheme?.lowercased()
         if lowerScheme == Self.scheme {
@@ -55,7 +55,7 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
         }
         if lowerScheme == "http" || lowerScheme == "https" {
             let path = url.path
-            guard let prefix = [Self.httpPrefix, Self.legacyHTTPPrefix].first(where: { path.hasPrefix($0) }) else {
+            guard let prefix = [Self.generatedContentHTTPPrefix, Self.legacyHTTPPrefix].first(where: { path.hasPrefix($0) }) else {
                 return nil
             }
             let rest = String(path.dropFirst(prefix.count))

@@ -577,7 +577,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     private func presentArtifact(_ artifact: ArtifactReference) {
         mentionOverlayController.dismissForModalPresentation()
-        guard let httpURL = session.resolveArtifactHTTPURL(for: artifact) else { return }
+        guard let httpURL = session.resolveGeneratedContentHTTPURL(for: artifact) else { return }
         let viewer = ArtifactViewerContent(
             reference: artifact,
             url: httpURL,

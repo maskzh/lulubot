@@ -711,17 +711,17 @@ type SpeechRecognitionAvailableEventData struct {
 	SpeechRecognitionAvailable bool `json:"speechRecognitionAvailable"`
 }
 
-// ContentsEventData contents 事件载荷（全量生成内容列表替换）。
-type ContentsEventData struct {
-	Contents []ContentMeta `json:"contents"`
+// GeneratedContentsEventData generatedContents 事件载荷（全量生成内容列表替换）。
+type GeneratedContentsEventData struct {
+	GeneratedContents []GeneratedContentMeta `json:"generatedContents"`
 }
 
-// MarshalJSON 保证 contents 编码为 []。
-func (d ContentsEventData) MarshalJSON() ([]byte, error) {
-	if d.Contents == nil {
-		d.Contents = []ContentMeta{}
+// MarshalJSON 保证 generatedContents 编码为 []。
+func (d GeneratedContentsEventData) MarshalJSON() ([]byte, error) {
+	if d.GeneratedContents == nil {
+		d.GeneratedContents = []GeneratedContentMeta{}
 	}
-	type alias ContentsEventData
+	type alias GeneratedContentsEventData
 	return json.Marshal(alias(d))
 }
 
@@ -799,7 +799,7 @@ func IsKnownEventName(name string) bool {
 		EventScheduleSessionStatuses, EventIMStatuses, EventServerSettings, EventSharedSkills,
 		EventReadCursors, EventRexInstalled, EventSpeechRecognitionAvailable, EventBotModels,
 		EventAgentModels, EventBotUsages, EventNotify, EventClearNotifications, EventToast,
-		EventContents:
+		EventGeneratedContents:
 		return true
 	default:
 		return false

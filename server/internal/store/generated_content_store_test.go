@@ -13,16 +13,16 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-func TestContentStoreMediaCreationAndOpenKind(t *testing.T) {
-	cs := NewContentStore(t.TempDir())
+func TestGeneratedContentStoreMediaCreationAndOpenKind(t *testing.T) {
+	cs := NewGeneratedContentStore(t.TempDir())
 	botID := "bot-media"
 	botName := "Media Bot"
 	botIDPtr, botNamePtr := botID, botName
 	desc := "完整提示词"
 	width, height, duration := 640, 480, 3200
-	source := &protocol.ContentSource{Type: "magpie", Tool: "generate_image", Prompt: desc, Model: "img-model"}
+	source := &protocol.GeneratedContentSource{Type: "magpie", Tool: "generate_image", Prompt: desc, Model: "img-model"}
 
-	img1, err := cs.CreateSingleFile(protocol.ContentKindImage, ContentMediaParams{
+	img1, err := cs.CreateSingleFile(protocol.GeneratedContentKindImage, GeneratedContentMediaParams{
 		Data:        []byte("pngbytes"),
 		Extension:   ".png",
 		MimeType:    "image/png",
@@ -38,7 +38,7 @@ func TestContentStoreMediaCreationAndOpenKind(t *testing.T) {
 		t.Fatalf("创建图片失败: %v", err)
 	}
 	imgIDPattern := regexp.MustCompile(`^img-\d{8}-\d{6}-[0-9a-f]{6}$`)
-	if !imgIDPattern.MatchString(img1.ID) || img1.Kind != protocol.ContentKindImage || img1.CurrentVersion != 1 {
+	if !imgIDPattern.MatchString(img1.ID) || img1.Kind != protocol.GeneratedContentKindImage || img1.CurrentVersion != 1 {
 		t.Fatalf("图片内容元数据不符: %+v", img1)
 	}
 	v := img1.Versions[0]
@@ -52,31 +52,31 @@ func TestContentStoreMediaCreationAndOpenKind(t *testing.T) {
 	}
 
 	// 图片每次生成都是新内容（固定 v1，不复用已有 ID）
-	img2, err := cs.CreateSingleFile(protocol.ContentKindImage, ContentMediaParams{Data: []byte("pngbytes2"), Extension: "png", Title: "猫2"})
+	img2, err := cs.CreateSingleFile(protocol.GeneratedContentKindImage, GeneratedContentMediaParams{Data: []byte("pngbytes2"), Extension: "png", Title: "猫2"})
 	if err != nil || img2.ID == img1.ID || img2.CurrentVersion != 1 {
 		t.Fatalf("第二次生图应为新内容: img1=%s img2=%+v err=%v", img1.ID, img2, err)
 	}
 
-	vid, err := cs.CreateSingleFile(protocol.ContentKindVideo, ContentMediaParams{
+	vid, err := cs.CreateSingleFile(protocol.GeneratedContentKindVideo, GeneratedContentMediaParams{
 		Data: []byte("mp4bytes"), Extension: ".mp4", MimeType: "video/mp4", Title: "视频", DurationMs: &duration,
 	})
 	if err != nil {
 		t.Fatalf("创建视频失败: %v", err)
 	}
-	if !strings.HasPrefix(vid.ID, "vid-") || vid.Kind != protocol.ContentKindVideo || vid.Versions[0].DurationMs == nil || *vid.Versions[0].DurationMs != duration {
+	if !strings.HasPrefix(vid.ID, "vid-") || vid.Kind != protocol.GeneratedContentKindVideo || vid.Versions[0].DurationMs == nil || *vid.Versions[0].DurationMs != duration {
 		t.Fatalf("视频内容元数据不符: %+v", vid)
 	}
 
 	// 扩展类型：kind 为开放字符串，未知非空安全标识可直接创建并保留
-	ext, err := cs.CreateSingleFile("model-3d", ContentMediaParams{Data: []byte("glb"), Extension: "glb", Title: "模型"})
+	ext, err := cs.CreateSingleFile("model-3d", GeneratedContentMediaParams{Data: []byte("glb"), Extension: "glb", Title: "模型"})
 	if err != nil {
 		t.Fatalf("创建扩展类型内容失败: %v", err)
 	}
 	if ext.Kind != "model-3d" || ext.CurrentVersion != 1 || ext.Versions[0].EntryFile != "content.glb" {
 		t.Fatalf("扩展类型内容元数据不符: %+v", ext)
 	}
-	if _, err := cs.CreateSingleFile("Bad Kind", ContentMediaParams{Data: []byte("x")}); !errors.Is(err, ErrInvalidContentKind) {
-		t.Fatalf("非法 kind 应返回 ErrInvalidContentKind, got %v", err)
+	if _, err := cs.CreateSingleFile("Bad Kind", GeneratedContentMediaParams{Data: []byte("x")}); !errors.Is(err, ErrInvalidGeneratedContentKind) {
+		t.Fatalf("非法 kind 应返回 ErrInvalidGeneratedContentKind, got %v", err)
 	}
 
 	// 列表按 updatedAt 倒序且覆盖所有 kind
@@ -104,9 +104,9 @@ func TestContentStoreMediaCreationAndOpenKind(t *testing.T) {
 	}
 }
 
-func TestContentStoreMigrateLegacyArtifactsAndMagpie(t *testing.T) {
+func TestGeneratedContentStoreMigrateLegacyArtifactsAndMagpie(t *testing.T) {
 	root := t.TempDir()
-	cs := NewContentStore(root)
+	cs := NewGeneratedContentStore(root)
 
 	// 1. 旧 artifacts/<id>/ 与缺 kind 的 meta
 	legacyDir := filepath.Join(root, "artifacts", "old-page")
@@ -130,7 +130,7 @@ func TestContentStoreMigrateLegacyArtifactsAndMagpie(t *testing.T) {
 		"createdAt": now.Format(time.RFC3339), "updatedAt": now.Add(time.Minute).Format(time.RFC3339),
 	}
 	rawMeta, _ := json.Marshal(legacyMeta)
-	if err := os.WriteFile(filepath.Join(legacyDir, ContentMetaFileName), rawMeta, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(legacyDir, GeneratedContentMetaFileName), rawMeta, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -158,11 +158,11 @@ func TestContentStoreMigrateLegacyArtifactsAndMagpie(t *testing.T) {
 	}
 
 	bot := protocol.Bot{ID: "bot-1", Name: "Lumi", WorkspacePath: ws}
-	if err := cs.MigrateContents([]protocol.Bot{bot}); err != nil {
+	if err := cs.MigrateGeneratedContents([]protocol.Bot{bot}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 
-	// 旧网页已迁到 generated/，补齐 kind:"web"，保留其他字段与 v1/v2
+	// 旧网页已迁到 generated-content/，补齐 kind:"web"，保留其他字段与 v1/v2
 	if fileExists(legacyDir) {
 		t.Fatal("迁移后旧 artifacts/<id>/ 目录不应保留")
 	}
@@ -170,7 +170,7 @@ func TestContentStoreMigrateLegacyArtifactsAndMagpie(t *testing.T) {
 	if err != nil {
 		t.Fatalf("迁移后读取网页失败: %v", err)
 	}
-	if migrated.Kind != protocol.ContentKindWeb || migrated.Title != "旧网页" || migrated.Description == nil || *migrated.Description != "保留说明" ||
+	if migrated.Kind != protocol.GeneratedContentKindWeb || migrated.Title != "旧网页" || migrated.Description == nil || *migrated.Description != "保留说明" ||
 		migrated.CurrentVersion != 2 || len(migrated.Versions) != 2 {
 		t.Fatalf("迁移后网页元数据不符: %+v", migrated)
 	}
@@ -180,12 +180,12 @@ func TestContentStoreMigrateLegacyArtifactsAndMagpie(t *testing.T) {
 
 	// magpie 媒体导入为 image/video 内容，反查 Bot，原文件保留且为硬链接
 	items := cs.List("")
-	var importedImg, importedVid *protocol.ContentMeta
+	var importedImg, importedVid *protocol.GeneratedContentMeta
 	for i := range items {
 		switch items[i].Kind {
-		case protocol.ContentKindImage:
+		case protocol.GeneratedContentKindImage:
 			importedImg = &items[i]
-		case protocol.ContentKindVideo:
+		case protocol.GeneratedContentKindVideo:
 			importedVid = &items[i]
 		}
 	}
@@ -221,7 +221,7 @@ func TestContentStoreMigrateLegacyArtifactsAndMagpie(t *testing.T) {
 	}
 
 	// 幂等：再次迁移不重复导入
-	if err := cs.MigrateContents([]protocol.Bot{bot}); err != nil {
+	if err := cs.MigrateGeneratedContents([]protocol.Bot{bot}); err != nil {
 		t.Fatalf("二次迁移失败: %v", err)
 	}
 	if got := len(cs.List("")); got != 3 {
@@ -229,16 +229,16 @@ func TestContentStoreMigrateLegacyArtifactsAndMagpie(t *testing.T) {
 	}
 }
 
-func TestContentStoreDeleteByBotCoversAllKinds(t *testing.T) {
-	cs := NewContentStore(t.TempDir())
-	for _, kind := range []string{protocol.ContentKindImage, protocol.ContentKindVideo, "custom"} {
+func TestGeneratedContentStoreDeleteByBotCoversAllKinds(t *testing.T) {
+	cs := NewGeneratedContentStore(t.TempDir())
+	for _, kind := range []string{protocol.GeneratedContentKindImage, protocol.GeneratedContentKindVideo, "custom"} {
 		botID := "bot-a"
-		if _, err := cs.CreateSingleFile(kind, ContentMediaParams{Data: []byte("x"), Extension: ".bin", Title: kind, BotID: &botID}); err != nil {
+		if _, err := cs.CreateSingleFile(kind, GeneratedContentMediaParams{Data: []byte("x"), Extension: ".bin", Title: kind, BotID: &botID}); err != nil {
 			t.Fatalf("创建 %s 失败: %v", kind, err)
 		}
 	}
 	otherBot := "bot-b"
-	if _, err := cs.CreateSingleFile(protocol.ContentKindImage, ContentMediaParams{Data: []byte("y"), Extension: ".png", Title: "other", BotID: &otherBot}); err != nil {
+	if _, err := cs.CreateSingleFile(protocol.GeneratedContentKindImage, GeneratedContentMediaParams{Data: []byte("y"), Extension: ".png", Title: "other", BotID: &otherBot}); err != nil {
 		t.Fatalf("创建其他 Bot 内容失败: %v", err)
 	}
 	if deleted := cs.DeleteByBot("bot-a"); deleted != 3 {

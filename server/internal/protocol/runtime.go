@@ -387,7 +387,7 @@ type EngineSnapshot struct {
 	BotUsages                  map[string]BotUsage               `json:"botUsages"`
 	HomeDirectory              string                            `json:"homeDirectory"`
 	SpeechRecognitionAvailable bool                              `json:"speechRecognitionAvailable"`
-	Contents                   []ContentMeta                     `json:"contents"`
+	GeneratedContents          []GeneratedContentMeta            `json:"generatedContents"`
 }
 
 // MarshalJSON 保证快照中所有非可选集合编码为 [] 或 {}，永不输出 null。
@@ -455,8 +455,8 @@ func (s EngineSnapshot) MarshalJSON() ([]byte, error) {
 	if a.BotUsages == nil {
 		a.BotUsages = map[string]BotUsage{}
 	}
-	if a.Contents == nil {
-		a.Contents = []ContentMeta{}
+	if a.GeneratedContents == nil {
+		a.GeneratedContents = []GeneratedContentMeta{}
 	}
 	return json.Marshal(a)
 }
@@ -466,14 +466,14 @@ func (s *EngineSnapshot) UnmarshalJSON(data []byte) error {
 	type alias EngineSnapshot
 	var aux struct {
 		alias
-		LegacyArtifacts []ContentMeta `json:"artifacts"`
+		LegacyArtifacts []GeneratedContentMeta `json:"artifacts"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 	a := aux.alias
-	if len(a.Contents) == 0 && len(aux.LegacyArtifacts) > 0 {
-		a.Contents = aux.LegacyArtifacts
+	if len(a.GeneratedContents) == 0 && len(aux.LegacyArtifacts) > 0 {
+		a.GeneratedContents = aux.LegacyArtifacts
 	}
 	if a.Bots == nil {
 		a.Bots = []Bot{}
@@ -526,8 +526,8 @@ func (s *EngineSnapshot) UnmarshalJSON(data []byte) error {
 	if a.BotUsages == nil {
 		a.BotUsages = map[string]BotUsage{}
 	}
-	if a.Contents == nil {
-		a.Contents = []ContentMeta{}
+	if a.GeneratedContents == nil {
+		a.GeneratedContents = []GeneratedContentMeta{}
 	}
 	*s = EngineSnapshot(a)
 	return nil

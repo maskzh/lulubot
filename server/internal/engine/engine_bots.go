@@ -379,9 +379,9 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) {
 						_, _ = e.memoryClient.ClearNamespace(ctx, memoryNamespace)
 					}
 					// 按 meta.botId 清理该 Bot 名下的全部生成内容（覆盖所有 kind）
-					if contentStore := e.store.ContentStore(); contentStore != nil {
-						if deleted := contentStore.DeleteByBot(target.ID); deleted > 0 {
-							e.broadcastContents()
+					if generatedContentStore := e.store.GeneratedContentStore(); generatedContentStore != nil {
+						if deleted := generatedContentStore.DeleteByBot(target.ID); deleted > 0 {
+							e.broadcastGeneratedContents()
 						}
 					}
 				}

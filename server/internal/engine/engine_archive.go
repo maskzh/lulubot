@@ -60,9 +60,9 @@ func (e *Engine) archiveDeps(isExport bool) archive.Dependencies {
 		mem = backend
 	}
 	return archive.Dependencies{
-		Store:        e.store,
-		ContentStore: e.store.ContentStore(),
-		Memory:       mem,
+		Store:                 e.store,
+		GeneratedContentStore: e.store.GeneratedContentStore(),
+		Memory:                mem,
 	}
 }
 

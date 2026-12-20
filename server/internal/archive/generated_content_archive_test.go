@@ -15,7 +15,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-func TestExportImportCoversAllContentKinds(t *testing.T) {
+func TestExportImportCoversAllGeneratedContentKinds(t *testing.T) {
 	srcRoot := filepath.Join(t.TempDir(), "src")
 	srcStore := store.NewFileStore(srcRoot)
 	if err := srcStore.Bootstrap(); err != nil {
@@ -33,17 +33,17 @@ func TestExportImportCoversAllContentKinds(t *testing.T) {
 	if err := srcStore.SaveBots([]protocol.Bot{bot}); err != nil {
 		t.Fatal(err)
 	}
-	cs := srcStore.ContentStore()
+	cs := srcStore.GeneratedContentStore()
 	html := "<h1>web</h1>"
-	if _, err := cs.PublishContent(store.ContentPublishParams{ID: "web-1", Title: "网页", HTML: &html, BotID: &bot.ID, BotName: &bot.Name}); err != nil {
+	if _, err := cs.PublishGeneratedContent(store.GeneratedContentPublishParams{ID: "web-1", Title: "网页", HTML: &html, BotID: &bot.ID, BotName: &bot.Name}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ kind, ext, mime string }{
-		{protocol.ContentKindImage, ".png", "image/png"},
-		{protocol.ContentKindVideo, ".mp4", "video/mp4"},
+		{protocol.GeneratedContentKindImage, ".png", "image/png"},
+		{protocol.GeneratedContentKindVideo, ".mp4", "video/mp4"},
 		{"custom-doc", ".bin", "application/octet-stream"},
 	} {
-		if _, err := cs.CreateSingleFile(tc.kind, store.ContentMediaParams{
+		if _, err := cs.CreateSingleFile(tc.kind, store.GeneratedContentMediaParams{
 			Data: []byte(tc.kind + "-data"), Extension: tc.ext, MimeType: tc.mime, Title: tc.kind,
 			BotID: &bot.ID, BotName: &bot.Name,
 		}); err != nil {
@@ -51,16 +51,16 @@ func TestExportImportCoversAllContentKinds(t *testing.T) {
 		}
 	}
 	otherID := "bot-other"
-	if _, err := cs.CreateSingleFile(protocol.ContentKindImage, store.ContentMediaParams{Data: []byte("other"), Extension: ".png", Title: "other", BotID: &otherID}); err != nil {
+	if _, err := cs.CreateSingleFile(protocol.GeneratedContentKindImage, store.GeneratedContentMediaParams{Data: []byte("other"), Extension: ".png", Title: "other", BotID: &otherID}); err != nil {
 		t.Fatal(err)
 	}
 
 	var buf bytes.Buffer
-	manifest, err := Export(context.Background(), Dependencies{Store: srcStore, ContentStore: cs}, bot.ID, &buf, ExportOptions{IncludeContents: true})
+	manifest, err := Export(context.Background(), Dependencies{Store: srcStore, GeneratedContentStore: cs}, bot.ID, &buf, ExportOptions{IncludeGeneratedContents: true})
 	if err != nil {
 		t.Fatalf("导出失败: %v", err)
 	}
-	if manifest.Counts.Contents != 4 {
+	if manifest.Counts.GeneratedContents != 4 {
 		t.Fatalf("导出应统计该 Bot 全部类型生成内容 4 条，实际 %+v", manifest.Counts)
 	}
 
@@ -72,14 +72,14 @@ func TestExportImportCoversAllContentKinds(t *testing.T) {
 	if err := dstStore.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := Import(context.Background(), Dependencies{Store: dstStore, ContentStore: dstStore.ContentStore()}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}})
+	res, err := Import(context.Background(), Dependencies{Store: dstStore, GeneratedContentStore: dstStore.GeneratedContentStore()}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}})
 	if err != nil {
 		t.Fatalf("导入失败: %v", err)
 	}
-	if res.Counts.Contents != 4 {
+	if res.Counts.GeneratedContents != 4 {
 		t.Fatalf("导入应恢复 4 条生成内容，实际 %+v", res.Counts)
 	}
-	items := dstStore.ContentStore().List(res.Bot.ID)
+	items := dstStore.GeneratedContentStore().List(res.Bot.ID)
 	if len(items) != 4 {
 		t.Fatalf("目标库应有 4 条生成内容: %+v", items)
 	}
@@ -87,13 +87,13 @@ func TestExportImportCoversAllContentKinds(t *testing.T) {
 	for _, item := range items {
 		kinds[item.Kind] = true
 	}
-	for _, kind := range []string{protocol.ContentKindWeb, protocol.ContentKindImage, protocol.ContentKindVideo, "custom-doc"} {
+	for _, kind := range []string{protocol.GeneratedContentKindWeb, protocol.GeneratedContentKindImage, protocol.GeneratedContentKindVideo, "custom-doc"} {
 		if !kinds[kind] {
 			t.Fatalf("导入后缺少 kind=%s: %+v", kind, items)
 		}
 	}
 	// 原其他 Bot 内容不应被带入
-	if items := dstStore.ContentStore().List(otherID); len(items) != 0 {
+	if items := dstStore.GeneratedContentStore().List(otherID); len(items) != 0 {
 		t.Fatalf("不应导出其他 Bot 的生成内容: %+v", items)
 	}
 }
@@ -150,18 +150,18 @@ func TestImportLegacyArchiveArtifactsDir(t *testing.T) {
 	if err := dstStore.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := Import(context.Background(), Dependencies{Store: dstStore, ContentStore: dstStore.ContentStore()}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}})
+	res, err := Import(context.Background(), Dependencies{Store: dstStore, GeneratedContentStore: dstStore.GeneratedContentStore()}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}})
 	if err != nil {
 		t.Fatalf("旧归档导入失败: %v", err)
 	}
-	if res.Counts.Contents != 1 {
+	if res.Counts.GeneratedContents != 1 {
 		t.Fatalf("旧归档导入应兼容计数 1: %+v", res.Counts)
 	}
-	meta, err := dstStore.ContentStore().LoadMeta("legacy-web")
-	if err != nil || meta.Kind != protocol.ContentKindWeb {
+	meta, err := dstStore.GeneratedContentStore().LoadMeta("legacy-web")
+	if err != nil || meta.Kind != protocol.GeneratedContentKindWeb {
 		t.Fatalf("旧归档网页应迁移为 kind=web: meta=%+v err=%v", meta, err)
 	}
-	if data, err := os.ReadFile(filepath.Join(dstStore.ContentStore().Dir(), "legacy-web", "v1", "index.html")); err != nil || string(data) != "<h1>legacy</h1>" {
+	if data, err := os.ReadFile(filepath.Join(dstStore.GeneratedContentStore().Dir(), "legacy-web", "v1", "index.html")); err != nil || string(data) != "<h1>legacy</h1>" {
 		t.Fatalf("旧归档网页文件未恢复: err=%v data=%q", err, string(data))
 	}
 }

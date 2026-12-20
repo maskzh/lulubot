@@ -109,7 +109,7 @@ struct GoServerInteropTests {
         }
     }
 
-    @Test("真实 Go lulubot server 与 Swift EngineClient 全链路互通（Unix Socket + WebSocket + Artifact HTTP）")
+    @Test("真实 Go lulubot server 与 Swift EngineClient 全链路互通（Unix Socket + WebSocket + 生成内容 HTTP）")
     func endToEndSwiftClientWithGoServer() async throws {
         let serverDir = Self.serverSourceDirectory()
         guard FileManager.default.fileExists(atPath: serverDir.appendingPathComponent("go.mod").path) else {
@@ -126,7 +126,7 @@ struct GoServerInteropTests {
             return
         }
 
-        // 1. 直接写入全套 Go Server 兼容的持久化状态夹具（state/*.json + history.jsonl + generated/）
+        // 1. 直接写入全套 Go Server 兼容的持久化状态夹具（state/*.json + history.jsonl + generated-content/）
         let store = BotStore(rootURL: homeURL)
         let configDir = homeURL.appendingPathComponent("config", isDirectory: true)
         let stateDir = homeURL.appendingPathComponent("state", isDirectory: true)
@@ -255,21 +255,21 @@ struct GoServerInteropTests {
         let initialCursorDate = replyTime.addingTimeInterval(5)
         try writeFixture([botAlpha.id: initialCursorDate.timeIntervalSince1970], to: "read-cursors.json")
 
-        // 写入 1 个网页生成内容（generated/<id>/meta.json + v1/index.html）
-        let contentDir = homeURL.appendingPathComponent("generated/demo-page", isDirectory: true)
+        // 写入 1 个网页生成内容（generated-content/<id>/meta.json + v1/index.html）
+        let contentDir = homeURL.appendingPathComponent("generated-content/demo-page", isDirectory: true)
         let contentV1Dir = contentDir.appendingPathComponent("v1", isDirectory: true)
         try FileManager.default.createDirectory(at: contentV1Dir, withIntermediateDirectories: true)
         let artifactHTML = "<!doctype html><html><body><h1>Hello Go Content</h1></body></html>"
         try artifactHTML.write(to: contentV1Dir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        let publishedContent = ContentMeta(
+        let publishedContent = GeneratedContentMeta(
             id: "demo-page",
-            kind: ContentKind.web,
+            kind: GeneratedContentKind.web,
             title: "Demo Page",
             botId: botAlpha.id,
             botName: botAlpha.name,
             currentVersion: 1,
             versions: [
-                ContentVersion(version: 1, createdAt: createdAt, entryFile: "index.html", fileCount: 1, totalBytes: artifactHTML.utf8.count)
+                GeneratedContentVersion(version: 1, createdAt: createdAt, entryFile: "index.html", fileCount: 1, totalBytes: artifactHTML.utf8.count)
             ],
             createdAt: createdAt,
             updatedAt: createdAt
@@ -338,6 +338,7 @@ struct GoServerInteropTests {
         #expect(await unixClient.waitUntilReady(timeout: .seconds(5)))
 
         let snap = try #require(unixSnapshot)
+        #expect(snap.generatedContents?.map(\.id) == ["demo-page"])
         // 服务端按 bots.json 持久化顺序返回，botBeta 在前、botAlpha 在后
         #expect(snap.bots.map(\.id) == [botBeta.id, botAlpha.id])
         let alphaInSnap = try #require(snap.bots.first { $0.id == botAlpha.id })
@@ -446,9 +447,9 @@ struct GoServerInteropTests {
         let downloadedPayload = try await wsClient.readFile(path: uploadedPath, chunkSize: 1 << 20)
         #expect(downloadedPayload == binaryPayload)
 
-        // 9. 生成内容 HTTP 沙箱托管校验：/g/<id>/ 返回 200 + 严格 CSP，旧 /a/<id>/ 别名仍可用，未知路径返回 426
+        // 9. 生成内容 HTTP 沙箱托管校验：/generated-content/<id>/ 返回 200 + 严格 CSP，旧 /a/<id>/ 别名仍可用，未知路径返回 426
         let httpSession = Self.makeDirectHTTPSession()
-        for path in ["/g/demo-page/", "/a/demo-page/"] {
+        for path in ["/generated-content/demo-page/", "/a/demo-page/"] {
             let contentURL = URL(string: "http://127.0.0.1:\(wsPort)\(path)")!
             let (contentBody, contentResp) = try await httpSession.data(from: contentURL)
             let contentHTTP = try #require(contentResp as? HTTPURLResponse)

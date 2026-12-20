@@ -130,11 +130,11 @@ func newDeleteBotTestHarness(t *testing.T, memBackend *inMemoryMemoryBackend) *t
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
 	sock := filepath.Join(sockDir, "s.sock")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:       sock,
-		Build:            "delete-test",
-		ContentStore:     st.ContentStore(),
-		Handler:          eng,
-		MacInvokeTimeout: time.Second,
+		SocketPath:            sock,
+		Build:                 "delete-test",
+		GeneratedContentStore: st.GeneratedContentStore(),
+		Handler:               eng,
+		MacInvokeTimeout:      time.Second,
 	})
 	if err := srv.Start(); err != nil {
 		eng.Stop()

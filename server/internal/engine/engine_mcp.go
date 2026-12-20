@@ -104,15 +104,15 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, sessionKey string) *mcp
 		providers.RegisterSearch(mcp.NewMagpieSearchProvider(magpieCfg))
 	}
 	return mcp.NewToolbox(mcp.ToolboxConfig{
-		Caller:            caller,
-		SessionKey:        sessionKey,
-		Agents:            agentOpts,
-		Backend:           &engineMCPBackend{eng: e},
-		Contents:          e.store.ContentStore(),
-		ContentBaseURL:    e.currentContentBaseURL(),
-		OnContentsChanged: func() { e.broadcastContents() },
-		Memory:            memBackend,
-		Providers:         providers,
+		Caller:                     caller,
+		SessionKey:                 sessionKey,
+		Agents:                     agentOpts,
+		Backend:                    &engineMCPBackend{eng: e},
+		GeneratedContents:          e.store.GeneratedContentStore(),
+		GeneratedContentBaseURL:    e.currentGeneratedContentBaseURL(),
+		OnGeneratedContentsChanged: func() { e.broadcastGeneratedContents() },
+		Memory:                     memBackend,
+		Providers:                  providers,
 	})
 }
 

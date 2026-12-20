@@ -6,45 +6,45 @@ import LuluBotKit
 import Testing
 
 @MainActor
-@Suite("Artifacts 跨端 HTTP 地址解析与主题色/卡片行")
+@Suite("生成内容跨端 HTTP 地址解析与 Artifact 链接/主题色/卡片行")
 struct ArtifactURLResolutionTests {
     @Test("本地 Mac、远程直连与 iOS 内置 Tailscale 隧道均解析出正确可访问地址")
     func resolvesLocalRemoteAndTunnelURLs() {
         let ref = ArtifactReference(id: "calc-1", version: 2)
 
         // 本机 unix socket -> 127.0.0.1:7788
-        let local = EngineSession.resolveArtifactURL(
+        let local = EngineSession.resolveGeneratedContentURL(
             endpoint: .unix(path: "/tmp/server.sock"),
             reference: ref,
             tunnel: nil
         )
-        #expect(local?.absoluteString == "http://127.0.0.1:\(EngineProtocol.defaultPort)/g/calc-1/v2/")
+        #expect(local?.absoluteString == "http://127.0.0.1:\(EngineProtocol.defaultPort)/generated-content/calc-1/v2/")
 
         // 远程明文 WS -> http://host:port
-        let ws = EngineSession.resolveArtifactURL(
+        let ws = EngineSession.resolveGeneratedContentURL(
             endpoint: .webSocket(host: "10.0.0.2", port: 8899),
             reference: ref,
             tunnel: nil
         )
-        #expect(ws?.absoluteString == "http://10.0.0.2:8899/g/calc-1/v2/")
+        #expect(ws?.absoluteString == "http://10.0.0.2:8899/generated-content/calc-1/v2/")
 
-        // 远程 Tailnet WSS + 无内置隧道 -> https://host/g/...
-        let wss = EngineSession.resolveArtifactURL(
+        // 远程 Tailnet WSS + 无内置隧道 -> https://host/generated-content/...
+        let wss = EngineSession.resolveGeneratedContentURL(
             endpoint: .secureWebSocket(host: "macbook.ts.net", port: 443),
             reference: ref,
             tunnel: nil
         )
-        #expect(wss?.absoluteString == "https://macbook.ts.net/g/calc-1/v2/")
+        #expect(wss?.absoluteString == "https://macbook.ts.net/generated-content/calc-1/v2/")
 
-        // iOS 内置 Tailscale 隧道开启 -> 走本机回环转发口 http://127.0.0.1:<localPort>/g/...
-        let tunneled = EngineSession.resolveArtifactURL(
+        // iOS 内置 Tailscale 隧道开启 -> 走本机回环转发口 http://127.0.0.1:<localPort>/generated-content/...
+        let tunneled = EngineSession.resolveGeneratedContentURL(
             endpoint: .secureWebSocket(host: "macbook.ts.net", port: 443),
             reference: ref,
             tunnel: { host, port, secure in
                 host == "macbook.ts.net" && port == 443 && secure ? 54321 : nil
             }
         )
-        #expect(tunneled?.absoluteString == "http://127.0.0.1:54321/g/calc-1/v2/")
+        #expect(tunneled?.absoluteString == "http://127.0.0.1:54321/generated-content/calc-1/v2/")
     }
 
     @Test("解析网页背景 CSS 颜色判定明暗主题，并忽略完全透明背景")

@@ -47,9 +47,9 @@ struct GeneratedContentView: View {
         var kind: String? {
             switch self {
             case .all: return nil
-            case .web: return ContentKind.web
-            case .image: return ContentKind.image
-            case .video: return ContentKind.video
+            case .web: return GeneratedContentKind.web
+            case .image: return GeneratedContentKind.image
+            case .video: return GeneratedContentKind.video
             }
         }
 
@@ -98,7 +98,7 @@ struct GeneratedContentView: View {
         state.connections.flatMap { connection in
             if let filter, connection.id != filter.serverId { return [GeneratedContentEntry]() }
             let serverName = connection.displayName
-            return connection.session.mirror.contents.compactMap { meta in
+            return connection.session.mirror.generatedContents.compactMap { meta in
                 if let filter {
                     // 优先按 botId 精确匹配；历史数据缺 botId 时退回按 botName 匹配
                     let matches = meta.botId.map { $0 == filter.botId } ?? (meta.botName == filter.botName)
@@ -190,7 +190,7 @@ struct GeneratedContentView: View {
             presenting: pendingDelete
         ) { entry in
             Button(L("删除", "Delete"), role: .destructive) {
-                entry.connection.session.perform(.deleteContent(id: entry.meta.id))
+                entry.connection.session.perform(.deleteGeneratedContent(id: entry.meta.id))
                 pendingDelete = nil
             }
             Button(L("取消", "Cancel"), role: .cancel) {
@@ -320,7 +320,7 @@ struct GeneratedContentView: View {
 
     private func openWeb(_ entry: GeneratedContentEntry, version: Int?) {
         let ref = entry.meta.webReference(version: version)
-        guard let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
+        guard let url = entry.connection.session.resolveGeneratedContentHTTPURL(for: ref) else {
             entry.connection.session.toast = L("无法打开预览：服务端地址未就绪", "Can't open preview: server address unavailable")
             return
         }
@@ -336,7 +336,7 @@ struct GeneratedContentView: View {
         var startIndex: Int?
         for candidate in imageEntries {
             guard let ref = candidate.meta.fileReference(),
-                  let url = candidate.connection.session.resolveArtifactHTTPURL(for: ref) else { continue }
+                  let url = candidate.connection.session.resolveGeneratedContentHTTPURL(for: ref) else { continue }
             if candidate.id == entry.id {
                 startIndex = items.count
             }
@@ -356,7 +356,7 @@ struct GeneratedContentView: View {
     /// 视频卡：应用内 AVPlayer 直接播放内容 HTTP 地址（服务端支持 Range 拖动）
     private func openVideo(_ entry: GeneratedContentEntry) {
         guard let ref = entry.meta.fileReference(),
-              let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
+              let url = entry.connection.session.resolveGeneratedContentHTTPURL(for: ref) else {
             entry.connection.session.toast = L("无法播放视频：服务端地址未就绪", "Can't play video: server address unavailable")
             return
         }
@@ -366,7 +366,7 @@ struct GeneratedContentView: View {
     /// 未知类型兜底：下载到本地缓存后用现有系统预览 / 分享打开
     private func openFileFallback(_ entry: GeneratedContentEntry) {
         guard let ref = entry.meta.fileReference(),
-              let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
+              let url = entry.connection.session.resolveGeneratedContentHTTPURL(for: ref) else {
             entry.connection.session.toast = L("无法打开内容：服务端地址未就绪", "Can't open content: server address unavailable")
             return
         }

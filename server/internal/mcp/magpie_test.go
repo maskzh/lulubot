@@ -78,7 +78,7 @@ func TestGenerationAndSearchToolsGating(t *testing.T) {
 	}
 }
 
-func TestMagpieProviderProxyAndSaveToContentStore(t *testing.T) {
+func TestMagpieProviderProxyAndSaveToGeneratedContentStore(t *testing.T) {
 	pngData := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 1, 2, 3, 4}
 	var gotAuth string
 	mcpSrv := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "fake-magpie", Version: "1"}, nil)
@@ -102,10 +102,10 @@ func TestMagpieProviderProxyAndSaveToContentStore(t *testing.T) {
 	}))
 	defer httpSrv.Close()
 
-	contents := store.NewContentStore(t.TempDir())
+	generatedContents := store.NewGeneratedContentStore(t.TempDir())
 	bot := protocol.Bot{ID: "bot-magpie-proxy", Name: "M", WorkspacePath: t.TempDir()}
 	providers := newMagpieProviders(httpSrv.URL, func() string { return "sk-magpie-test" })
-	tb := NewToolbox(ToolboxConfig{Caller: bot, Contents: contents, Providers: providers})
+	tb := NewToolbox(ToolboxConfig{Caller: bot, GeneratedContents: generatedContents, Providers: providers})
 	out, err := tb.Call(context.Background(), "generate_image", `{"prompt":"一只橘猫坐在窗台上看日落，光线温暖柔和","model":"test/image-model"}`)
 	if err != nil {
 		t.Fatalf("代理生图失败: %v", err)
@@ -121,19 +121,19 @@ func TestMagpieProviderProxyAndSaveToContentStore(t *testing.T) {
 		t.Fatalf("未返回保存路径: %s", out)
 	}
 	path := strings.TrimSuffix(strings.SplitN(matches[1], "`", 2)[0], "`")
-	if !strings.HasPrefix(path, contents.Dir()+string(os.PathSeparator)) {
+	if !strings.HasPrefix(path, generatedContents.Dir()+string(os.PathSeparator)) {
 		t.Fatalf("保存路径应位于统一生成内容库: %s", path)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != string(pngData) {
 		t.Fatalf("保存的图片内容不符: path=%s err=%v len=%d", path, err, len(data))
 	}
-	items := contents.List(bot.ID)
+	items := generatedContents.List(bot.ID)
 	if len(items) != 1 {
 		t.Fatalf("应写入 1 条生成内容: %+v", items)
 	}
 	meta := items[0]
-	if meta.Kind != protocol.ContentKindImage || meta.CurrentVersion != 1 || len(meta.Versions) != 1 {
+	if meta.Kind != protocol.GeneratedContentKindImage || meta.CurrentVersion != 1 || len(meta.Versions) != 1 {
 		t.Fatalf("图片内容元数据不符: %+v", meta)
 	}
 	if meta.Title != "一只橘猫坐在窗台上看日落，光线温暖柔和" && len([]rune(meta.Title)) > generationTitleMaxRunes+1 {
@@ -176,22 +176,22 @@ func TestGenerationResultUsesPendingPromptByTaskID(t *testing.T) {
 	httpSrv := httptest.NewServer(handler)
 	defer httpSrv.Close()
 
-	contents := store.NewContentStore(t.TempDir())
+	generatedContents := store.NewGeneratedContentStore(t.TempDir())
 	bot := protocol.Bot{ID: "bot-async", Name: "Async"}
-	tb := NewToolbox(ToolboxConfig{Caller: bot, Contents: contents, Providers: newMagpieProviders(httpSrv.URL, nil)})
+	tb := NewToolbox(ToolboxConfig{Caller: bot, GeneratedContents: generatedContents, Providers: newMagpieProviders(httpSrv.URL, nil)})
 	prompt := "一只在月亮上跳舞的兔子"
 	out, err := tb.Call(context.Background(), "generate_image", `{"prompt":"`+prompt+`"}`)
 	if err != nil || !strings.Contains(out, "job-123") {
 		t.Fatalf("首次生成应返回任务 id: out=%q err=%v", out, err)
 	}
-	if len(contents.List(bot.ID)) != 0 {
+	if len(generatedContents.List(bot.ID)) != 0 {
 		t.Fatal("未就绪时不应提前写入内容")
 	}
 	out, err = tb.Call(context.Background(), "generation_result", `{"id":"job-123"}`)
 	if err != nil || !strings.Contains(out, "已保存到本地") {
 		t.Fatalf("异步取结果并保存失败: out=%q err=%v", out, err)
 	}
-	items := contents.List(bot.ID)
+	items := generatedContents.List(bot.ID)
 	if len(items) != 1 {
 		t.Fatalf("应写入 1 条图片内容: %+v", items)
 	}
@@ -209,7 +209,7 @@ func TestGenerationResultUsesPendingPromptByTaskID(t *testing.T) {
 	if err != nil || !strings.Contains(out, "已保存到本地") {
 		t.Fatalf("缺失映射的异步结果仍应保存: out=%q err=%v", out, err)
 	}
-	items = contents.List(bot.ID)
+	items = generatedContents.List(bot.ID)
 	if len(items) != 2 {
 		t.Fatalf("应写入第 2 条内容: %d", len(items))
 	}
@@ -240,7 +240,7 @@ func (f *fakeGenerationProvider) GenerateImage(_ context.Context, args map[strin
 
 func (f *fakeGenerationProvider) GenerateVideo(_ context.Context, args map[string]any) (*GenerationOutcome, error) {
 	f.videoPrompt, _ = args["prompt"].(string)
-	return &GenerationOutcome{Text: "视频排队中", Media: []GeneratedMedia{{Kind: protocol.ContentKindVideo, Data: []byte("video"), MIMEType: "video/mp4"}}}, nil
+	return &GenerationOutcome{Text: "视频排队中", Media: []GeneratedMedia{{Kind: protocol.GeneratedContentKindVideo, Data: []byte("video"), MIMEType: "video/mp4"}}}, nil
 }
 
 func (f *fakeGenerationProvider) GenerationResult(_ context.Context, id string) (*GenerationOutcome, error) {
@@ -272,9 +272,9 @@ func TestProviderRouting(t *testing.T) {
 	registry := NewProviderRegistry()
 	registry.RegisterGeneration(gen)
 	registry.RegisterSearch(search)
-	contents := store.NewContentStore(t.TempDir())
+	generatedContents := store.NewGeneratedContentStore(t.TempDir())
 	bot := protocol.Bot{ID: "bot-route", Name: "Route"}
-	tb := NewToolbox(ToolboxConfig{Caller: bot, Contents: contents, Providers: registry})
+	tb := NewToolbox(ToolboxConfig{Caller: bot, GeneratedContents: generatedContents, Providers: registry})
 
 	if out, err := tb.Call(context.Background(), "generate_image", `{"prompt":"cat"}`); err != nil || !strings.Contains(out, "图片完成") {
 		t.Fatalf("generate_image 路由失败: out=%q err=%v", out, err)
@@ -288,8 +288,8 @@ func TestProviderRouting(t *testing.T) {
 	if gen.videoPrompt != "dog" {
 		t.Fatalf("generate_video 未路由到 provider: %q", gen.videoPrompt)
 	}
-	items := contents.List(bot.ID)
-	if len(items) != 1 || items[0].Kind != protocol.ContentKindVideo || items[0].Source == nil || items[0].Source.Type != "fake-gen" {
+	items := generatedContents.List(bot.ID)
+	if len(items) != 1 || items[0].Kind != protocol.GeneratedContentKindVideo || items[0].Source == nil || items[0].Source.Type != "fake-gen" {
 		t.Fatalf("generate_video 结果未写入统一内容库: %+v", items)
 	}
 	if _, err := tb.Call(context.Background(), "generation_result", `{"id":"task-9"}`); err != nil {

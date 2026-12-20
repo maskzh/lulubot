@@ -48,7 +48,7 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	artBotID := "bot-demo-1"
 	artBotName := "DemoBot"
 	artHTML := "<html>ok</html>"
-	if _, err := srcStore.ContentStore().PublishContent(store.ContentPublishParams{
+	if _, err := srcStore.GeneratedContentStore().PublishGeneratedContent(store.GeneratedContentPublishParams{
 		ID:      "cli-art",
 		Title:   "CLI 作品",
 		BotID:   &artBotID,
@@ -86,7 +86,7 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	if code != exitCodeOK {
 		t.Fatalf("bot import 失败（code=%d）：%s", code, errOut.String())
 	}
-	if _, err := dstStore.ContentStore().LoadMeta("cli-art"); err != nil {
+	if _, err := dstStore.GeneratedContentStore().LoadMeta("cli-art"); err != nil {
 		t.Fatalf("本地导入后未恢复生成内容：%v", err)
 	}
 
@@ -97,10 +97,10 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	defer eng.Stop()
 
 	srv := transport.NewServer(transport.ServerConfig{
-		Token:          "tok-xyz",
-		ContentStore:   dstStore.ContentStore(),
-		ArchiveHandler: eng,
-		Handler:        eng,
+		Token:                 "tok-xyz",
+		GeneratedContentStore: dstStore.GeneratedContentStore(),
+		ArchiveHandler:        eng,
+		Handler:               eng,
 	})
 	httpSrv := httptest.NewServer(srv.HTTPHandler())
 	defer httpSrv.Close()
@@ -122,7 +122,7 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	if !strings.Contains(out.String(), "DemoClone") || !strings.Contains(out.String(), "cli-art → cli-art-2") {
 		t.Fatalf("远程克隆导入输出不符合预期：%s", out.String())
 	}
-	if _, err := dstStore.ContentStore().LoadMeta("cli-art-2"); err != nil {
+	if _, err := dstStore.GeneratedContentStore().LoadMeta("cli-art-2"); err != nil {
 		t.Fatalf("远程克隆导入后未重映射生成内容 为 cli-art-2：%v", err)
 	}
 }
