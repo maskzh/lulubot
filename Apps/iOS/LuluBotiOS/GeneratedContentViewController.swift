@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// 生成内容页原生控制器：与聊天页一致的全屏滚动框架（内容延伸到导航栏下方，由系统 scroll edge effect 虚化），
-/// 顶栏不显示标题，右侧承载搜索与类型筛选两个原生玻璃按钮，搜索框在顶栏原地展开，筛选按钮展开下拉菜单
+/// 顶栏不显示标题，右侧承载类型筛选原生玻璃按钮并展开下拉菜单，搜索集成在底部工具栏并原地展开
 @MainActor
 final class GeneratedContentViewController: UIViewController {
     /// 顶栏筛选按钮图标（与系统「照片」App 筛选按钮同款）
@@ -79,17 +79,28 @@ final class GeneratedContentViewController: UIViewController {
         searchController.searchBar.autocorrectionType = .no
         self.searchController = searchController
 
-        // iOS 26 原生集成搜索：平时展示搜索按钮，点击后在顶栏原地展开搜索框
+        // iOS 26 原生集成搜索：集成到底部工具栏，点击后在底部原地展开搜索框
         navigationItem.searchController = searchController
-        navigationItem.preferredSearchBarPlacement = .integratedButton
-        navigationItem.hidesSearchBarWhenScrolling = false
-        navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+        navigationItem.preferredSearchBarPlacement = .integrated
         let searchItem = navigationItem.searchBarPlacementBarButtonItem
         searchItem.accessibilityLabel = L("搜索", "Search")
+        toolbarItems = [searchItem]
 
-        // 不设置标题：顶栏中部留空，仅保留左侧返回按钮与右侧搜索、筛选两个按钮
+        // 不设置标题：顶栏中部留空，仅保留左侧返回按钮与右侧筛选按钮
         navigationItem.title = nil
-        navigationItem.rightBarButtonItems = [makeFilterItem(), searchItem]
+        navigationItem.rightBarButtonItems = [makeFilterItem()]
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 底部工具栏承载集成搜索，进入本页时显示
+        navigationController?.setToolbarHidden(false, animated: animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // 离开本页时隐藏工具栏，避免其他页面底部留出空栏
+        navigationController?.setToolbarHidden(true, animated: animated)
     }
 
     /// 顶栏筛选按钮：使用系统 UIMenu，菜单延迟构建以拿到最新的选中项与数量
