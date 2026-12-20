@@ -39,7 +39,7 @@ struct MediaPreviewSupportTests {
         return url
     }
 
-    @Test("预览路由：Markdown 走应用内渲染，文本类文件不超过 1 MiB 走 Quick Look、超过走系统分享，其余走系统 Quick Look，网页链接交给系统打开")
+    @Test("预览路由：Markdown 与图片走应用内渲染，文本类文件不超过 1 MiB 走 Quick Look、超过走系统分享，其余走系统 Quick Look，网页链接交给系统打开")
     func previewRouteClassification() throws {
         for ext in ["md", "MD", "markdown", "mdown", "mkd"] {
             #expect(MediaPreviewRouter.route(for: URL(fileURLWithPath: "/tmp/sample.\(ext)")) == .markdownPreview)
@@ -50,7 +50,12 @@ struct MediaPreviewSupportTests {
             #expect(MediaPreviewRouter.route(for: url, fileSize: MediaPreviewRouter.maxTextQuickLookBytes) == .systemQuickLook)
             #expect(MediaPreviewRouter.route(for: url, fileSize: MediaPreviewRouter.maxTextQuickLookBytes + 1) == .systemShare)
         }
-        for ext in ["png", "jpg", "heic", "gif", "svg", "pdf", "mp4", "mp3", "zip"] {
+        for ext in ["png", "JPG", "jpeg", "heic", "gif", "webp", "tiff"] {
+            let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
+            #expect(MediaPreviewRouter.route(for: url) == .imagePreview)
+            #expect(MediaPreviewRouter.route(for: url, fileSize: 64 * 1024 * 1024) == .imagePreview)
+        }
+        for ext in ["svg", "pdf", "mp4", "mp3", "zip"] {
             let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
             #expect(MediaPreviewRouter.route(for: url) == .systemQuickLook)
             #expect(MediaPreviewRouter.route(for: url, fileSize: 64 * 1024 * 1024) == .systemQuickLook)

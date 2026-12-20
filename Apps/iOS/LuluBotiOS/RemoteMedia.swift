@@ -94,6 +94,12 @@ enum RemoteMedia {
                 return
             }
             Task { await presentMarkdownOrFallback(localURL: url, title: name) }
+        case .imagePreview:
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                onToast?(nil, missingFileMessage(displayName: name, isRemote: false))
+                return
+            }
+            presentImagePreview(items: [ImagePreviewItem(url: url, title: name)], startIndex: 0)
         case .systemShare:
             guard FileManager.default.fileExists(atPath: url.path) else {
                 onToast?(nil, missingFileMessage(displayName: name, isRemote: false))
@@ -124,6 +130,8 @@ enum RemoteMedia {
             case .failed:
                 onToast?(remoteFiles, missingFileMessage(displayName: name, isRemote: true, remoteFiles: remoteFiles))
             }
+        case .imagePreview:
+            presentImagePreview(items: [ImagePreviewItem(url: url, title: name)], startIndex: 0, remoteFiles: remoteFiles)
         case .systemShare, .systemQuickLook:
             switch await remoteFiles.fetchForPresentation(url, displayName: name) {
             case .ready(let local):
@@ -139,6 +147,38 @@ enum RemoteMedia {
                 onToast?(remoteFiles, missingFileMessage(displayName: name, isRemote: true, remoteFiles: remoteFiles))
             }
         }
+    }
+
+    /// 打开图片预览（支持多张左右翻页与下滑关闭）；远程图片由预览页按需下载到本地缓存并后台解码
+    static func presentImagePreview(items: [ImagePreviewItem], startIndex: Int = 0, remoteFiles: RemoteFiles = fallbackRemoteFiles) {
+        guard !items.isEmpty, let presenter = topViewController() else { return }
+        dismissActiveKeyboard()
+        let clampedIndex = min(max(startIndex, 0), items.count - 1)
+        let zoomTracker = ImagePreviewZoomTracker()
+        let sheet = ImageFilePreviewSheet(
+            items: items,
+            initialIndex: clampedIndex,
+            remoteFiles: remoteFiles,
+            zoomTracker: zoomTracker,
+            onClose: { [weak presenter] in
+                presenter?.dismiss(animated: true)
+            }
+        )
+        let host = ImagePreviewHostingController(rootView: sheet, zoomTracker: zoomTracker)
+        host.modalPresentationStyle = .pageSheet
+        host.sheetPresentationController?.prefersGrabberVisible = true
+        presenter.present(host, animated: true)
+    }
+
+    /// 后台解码预览用的大图：先把远程文件取到本地缓存，再按全屏预览规格降采样解码
+    static func loadFullImage(url: URL, remoteFiles: RemoteFiles) async -> (image: UIImage, localURL: URL)? {
+        guard url.isFileURL, let localURL = await remoteFiles.fetch(url) else { return nil }
+        guard let cgImage = await PreviewImageCache.shared.loadImage(
+            for: localURL,
+            maxPixelSize: PreviewImageCache.defaultPreviewMaxPixelSize,
+            priority: .userInitiated
+        ) else { return nil }
+        return (UIImage(cgImage: cgImage), localURL)
     }
 
     /// 缺失或断连时的统一提示文案
@@ -335,7 +375,9 @@ struct RemoteAttachmentList: View {
             let files = items.filter { $0.kind != .image && $0.url.isFileURL }
             let links = items.filter { !$0.url.isFileURL }
             if !images.isEmpty {
-                ImageAttachmentGrid(items: images) { preview($0) }
+                ImageAttachmentGrid(items: images) { item in
+                    previewImages(images, selected: item)
+                }
             }
             if !files.isEmpty {
                 FileAttachmentList(items: files, subtitles: fileSubtitles, edgeBleed: DS.Spacing.xxl) { preview($0) }
@@ -364,5 +406,11 @@ struct RemoteAttachmentList: View {
 
     private func preview(_ item: MediaReference) {
         Task { await RemoteMedia.previewRemote(item.url, displayName: item.title, remoteFiles: remoteFiles) }
+    }
+
+    private func previewImages(_ images: [MediaReference], selected: MediaReference) {
+        let previewItems = images.map { ImagePreviewItem(id: $0.id, url: $0.url, title: $0.title) }
+        let startIndex = images.firstIndex(where: { $0.id == selected.id }) ?? 0
+        RemoteMedia.presentImagePreview(items: previewItems, startIndex: startIndex, remoteFiles: remoteFiles)
     }
 }
