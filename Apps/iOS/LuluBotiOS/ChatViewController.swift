@@ -28,7 +28,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     let serverId: String
     let conversationId: String
     private let onOpenDetail: () -> Void
-    private let onOpenArtifacts: () -> Void
+    private let onOpenGeneratedContent: () -> Void
 
     /// 当前会话的跨服引用
     var ref: ConversationRef { ConversationRef(serverId: serverId, conversationId: conversationId) }
@@ -73,7 +73,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         conversationId: String,
         dynamicTypeSize: DynamicTypeSize,
         onOpenDetail: @escaping () -> Void,
-        onOpenArtifacts: @escaping () -> Void
+        onOpenGeneratedContent: @escaping () -> Void
     ) {
         self.session = session
         self.models = models
@@ -81,7 +81,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         self.conversationId = conversationId
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenDetail = onOpenDetail
-        self.onOpenArtifacts = onOpenArtifacts
+        self.onOpenGeneratedContent = onOpenGeneratedContent
         self.transcriptController = ChatTranscriptCollectionController(
             session: session,
             serverId: serverId,
@@ -526,10 +526,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             self.session.perform(.resetBotContext(current))
         })
         elements.append(.action(
-            title: L("查看应用", "View Artifacts"),
+            title: L("查看生成内容", "View Generated Content"),
             icon: .systemImage("square.grid.2x2")
         ) { [weak self] in
-            self?.onOpenArtifacts()
+            self?.onOpenGeneratedContent()
         })
         // 更多按钮兼作连接状态指示：连接中图标呼吸闪动，异常时换成空心感叹号
         let item = UIBarButtonItem(
@@ -544,7 +544,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         navigationItem.rightBarButtonItem = item
     }
 
-    // MARK: - 附件选择与 Artifact 预览
+    // MARK: - 附件选择与网页预览
 
     /// 本机暂存待上传附件的目录
     private nonisolated static var stagingDirectory: URL {

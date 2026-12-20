@@ -261,12 +261,12 @@ final class ConversationStackContainerController: UIViewController {
         navController.pushViewController(vc, animated: true)
     }
 
-    /// 推入当前会话所属 Bot 的 Artifacts 列表页（聊天页「更多」菜单入口）
-    private func pushArtifacts(for ref: ConversationRef) {
+    /// 推入当前会话所属 Bot 的生成内容页（聊天页「更多」菜单入口）
+    private func pushGeneratedContent(for ref: ConversationRef) {
         guard let connection = state.pool.connection(for: ref),
               let bot = connection.session.mirror.target(for: ref.conversationId)?.bot else { return }
-        let filter = ArtifactBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
-        let view = ArtifactsListView(
+        let filter = GeneratedContentBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
+        let view = GeneratedContentView(
             state: state,
             filter: filter,
             onOpenSettings: { [weak self] in self?.onOpenSettings() }
@@ -321,7 +321,7 @@ final class ConversationStackContainerController: UIViewController {
             conversationId: ref.conversationId,
             dynamicTypeSize: dynamicTypeSize,
             onOpenDetail: { [weak self] in self?.pushDetail(for: ref) },
-            onOpenArtifacts: { [weak self] in self?.pushArtifacts(for: ref) }
+            onOpenGeneratedContent: { [weak self] in self?.pushGeneratedContent(for: ref) }
         )
         cachedControllers[ref] = vc
         return vc

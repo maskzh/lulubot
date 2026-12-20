@@ -170,9 +170,17 @@ enum RemoteMedia {
         presenter.present(host, animated: true)
     }
 
-    /// 后台解码预览用的大图：先把远程文件取到本地缓存，再按全屏预览规格降采样解码
+    /// 后台解码预览用的大图：先把本地 / HTTP 内容文件取到本地缓存，再按全屏预览规格降采样解码
     static func loadFullImage(url: URL, remoteFiles: RemoteFiles) async -> (image: UIImage, localURL: URL)? {
-        guard url.isFileURL, let localURL = await remoteFiles.fetch(url) else { return nil }
+        let localURL: URL
+        if url.isFileURL {
+            guard let fetched = await remoteFiles.fetch(url) else { return nil }
+            localURL = fetched
+        } else {
+            guard let fetched = await GeneratedContentMediaCache.localURL(for: url) else { return nil }
+            localURL = fetched
+        }
+        guard !Task.isCancelled else { return nil }
         guard let cgImage = await PreviewImageCache.shared.loadImage(
             for: localURL,
             maxPixelSize: PreviewImageCache.defaultPreviewMaxPixelSize,
