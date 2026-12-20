@@ -32,6 +32,8 @@ public struct BotEffortIcon: View {
     private static let visibleHeightRadiusRatio: CGFloat = 1.5
     /// 仪表盘可视水平总宽度与半径的比例（240° 圆弧经过左右极值点 180° 与 360°，总宽为直径 2r）
     private static let visibleWidthRadiusRatio: CGFloat = 2
+    /// 仪表盘描边在基础线宽上额外加粗的增量（pt）：取原线宽与 +1pt 之间折中值；高度由半径反推保持不变
+    private static let strokeWidthBoost: CGFloat = 0.5
     /// 指针长度相对半径的比例
     private static let needleLengthRatio: CGFloat = 0.72
     /// 中心轴点半径相对仪表盘半径的比例
@@ -52,7 +54,7 @@ public struct BotEffortIcon: View {
 
     public var body: some View {
         let size = ModelTagTypography.capHeight(for: dynamicTypeSize)
-        let lineWidth = DS.Control.effortGaugeStrokeWidth
+        let lineWidth = DS.Control.effortGaugeStrokeWidth + Self.strokeWidthBoost
         // 按可见弧线外沿（含描边）反推半径：让仪表盘实际可视高度严格等于大写字母高度
         let radius = max(0, (size - lineWidth) / Self.visibleHeightRadiusRatio)
         let gaugeWidth = radius * Self.visibleWidthRadiusRatio + lineWidth
@@ -127,10 +129,16 @@ public struct BotEffortIcon: View {
 // 模型厂商图标来自 LobeHub Icons（MIT License）：https://github.com/lobehub/lobe-icons
 // 取 gemini-color / deepseek-color / openai / claude-color 矢量 SVG 转出的矢量 PDF；OpenAI 为单色标识，按模板渲染跟随外观着色
 
-/// 模型厂商品牌图标（未知厂商不展示）；未显式指定尺寸时与 `.caption2` 大写字高等高
+/// 模型厂商品牌图标（未知厂商不展示）；未显式指定尺寸时以 `.caption2` 大写字高为基准，并按各图标自带留白做视觉补偿
 public struct ModelProviderIcon: View {
     public let provider: ModelProvider
     var sizeOverride: CGFloat?
+
+    /// 各厂商图标 PDF 可视范围不同，按其内部留白做光学尺寸补偿（OpenAI / Claude 满幅按 1 倍；DeepSeek 鲸鱼较扁、Gemini 宝石留白较大）
+    private static let opticalScaleByProvider: [ModelProvider: CGFloat] = [
+        .deepseek: 1.25,
+        .google: 1.08,
+    ]
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -140,7 +148,9 @@ public struct ModelProviderIcon: View {
     }
 
     private var size: CGFloat {
-        sizeOverride ?? ModelTagTypography.capHeight(for: dynamicTypeSize)
+        let capHeight = ModelTagTypography.capHeight(for: dynamicTypeSize)
+        if let sizeOverride { return sizeOverride }
+        return capHeight * (Self.opticalScaleByProvider[provider] ?? 1)
     }
 
     /// 厂商图标在资源目录里的图片名
