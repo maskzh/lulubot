@@ -17,7 +17,8 @@ struct OpenConversationControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         AppIntentControlConfiguration(kind: Self.kind, intent: OpenConversationIntent.self) { configuration in
             ControlWidgetButton(action: configuration) {
-                Label(configuration.conversation?.name ?? "Lulu Bot", systemImage: "bubble.left.fill")
+                // 控制中心只接受符号图标：用鹿鹿剪影的自定义 SF Symbol 代替通用气泡
+                Label(configuration.conversation?.name ?? "Lulu Bot", image: "FawnGlyph")
             }
         }
         .displayName("打开 Bot")
