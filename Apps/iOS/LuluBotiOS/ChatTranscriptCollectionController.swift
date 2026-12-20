@@ -117,6 +117,8 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var lastTailLayouts: [ListItem: TailLayout] = [:]
     private let rowHeights = ChatTranscriptRowHeights<ListItem>()
     private var pendingRenderedHeights: [ListItem: CGFloat] = [:]
+    /// 最近一次长按菜单命中的行（预览与菜单定位以该行为准）
+    private var activeMenuIndexPath: IndexPath?
     private var lastLoadEarlierCount: Int = 0
     /// 上一次「加载更早」的忙碌状态，变化时需要重配按钮
     private var lastLoadEarlierLoading: Bool = false
@@ -589,6 +591,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     ) -> UIContextMenuConfiguration? {
         guard let indexPath = indexPaths.first,
               let source = replyMenuSource(at: indexPath) else { return nil }
+        activeMenuIndexPath = indexPath
         let tappedItem = dataSource.itemIdentifier(for: indexPath)
         return UIContextMenuConfiguration(identifier: source.replyId as NSString, previewProvider: nil) { [weak self] _ in
             self?.replyMenu(for: source, preferredItem: tappedItem, locationInCollectionView: point)
@@ -638,27 +641,32 @@ final class ChatTranscriptCollectionController: UIViewController {
         return NativeMenuBuilder.uiMenu(MenuModel(elements: elements))
     }
 
-    /// 长按回复的预览：返回极小的透明占位视图，按住与弹出后都不露出底色块（与暗色主题表现一致）；
-    /// 菜单位置仍锚定整条回复的可见范围中心（同一条回复拆成多行时按整体范围定位）
+    /// 长按预览：亮色下返回极小透明占位（不露出底色块），暗色下沿用系统 cell 预览（深色底板与黑底一致，内容保持抬起清晰）
     private func targetedPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
         guard let replyId = configuration.identifier as? String else { return nil }
-        let indexPaths = collectionView.indexPathsForVisibleItems
+        let fallback = collectionView.indexPathsForVisibleItems
             .filter { replyMenuSource(at: $0)?.replyId == replyId }
             .sorted()
-        let cells = indexPaths.compactMap { collectionView.cellForItem(at: $0) }
-        guard !cells.isEmpty else { return nil }
-        let union = cells.reduce(CGRect.null) { $0.union($1.frame) }
-        // 透明预览占位边长：视图需非零尺寸才能正常弹出菜单，取极小值避免系统绘制预览阴影
+            .first
+        guard let indexPath = activeMenuIndexPath ?? fallback,
+              let cell = collectionView.cellForItem(at: indexPath) else { return nil }
+        if collectionView.traitCollection.userInterfaceStyle == .dark {
+            // 暗色下垫实系统底色：与黑色页面一致，同时挡住底层内容避免透字
+            let parameters = UIPreviewParameters()
+            parameters.backgroundColor = .systemBackground
+            return UITargetedPreview(view: cell, parameters: parameters)
+        }
+        // 透明预览占位边长：视图需非零尺寸才能正常弹出菜单，取极小值避免系统绘制预览底色与阴影
         let placeholderSize: CGFloat = 4
-        let container = UIView(frame: CGRect(x: 0, y: 0, width: placeholderSize, height: placeholderSize))
-        container.backgroundColor = .clear
+        let placeholder = UIView(frame: CGRect(x: 0, y: 0, width: placeholderSize, height: placeholderSize))
+        placeholder.backgroundColor = .clear
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
         let target = UIPreviewTarget(
             container: collectionView,
-            center: CGPoint(x: union.midX, y: union.midY)
+            center: CGPoint(x: cell.frame.midX, y: cell.frame.midY)
         )
-        return UITargetedPreview(view: container, parameters: parameters, target: target)
+        return UITargetedPreview(view: placeholder, parameters: parameters, target: target)
     }
 
     /// 菜单「选择文本」：优先定位到长按所在正文行，仅选中手指附近的单个词并交由系统拖动手柄接管（不自动全选）

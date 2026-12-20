@@ -8,18 +8,20 @@ import AppKit
 
 extension View {
     /// 右键（Mac）/ 长按（iOS）原生菜单：菜单在打开前按当前状态构建，展开期间不会被 SwiftUI 更新刷新
-    public func nativeContextActions(_ model: @escaping @MainActor () -> MenuModel) -> some View {
-        modifier(NativeContextMenuModifier(model: model))
+    /// - Parameter cornerRadius: iOS 长按预览按该圆角裁到元素自身范围；传 nil 时按胶囊（短边一半）处理
+    public func nativeContextActions(cornerRadius: CGFloat? = nil, _ model: @escaping @MainActor () -> MenuModel) -> some View {
+        modifier(NativeContextMenuModifier(model: model, cornerRadius: cornerRadius))
     }
 }
 
 private struct NativeContextMenuModifier: ViewModifier {
     let model: @MainActor () -> MenuModel
+    let cornerRadius: CGFloat?
 
     func body(content: Content) -> some View {
         #if canImport(UIKit)
         // iOS 只在元素下方放一个不参与命中测试的锚点，菜单交互挂在元素所在的 cell 上
-        content.background(NativeContextMenuAnchor(provider: model))
+        content.background(NativeContextMenuAnchor(provider: model, cornerRadius: cornerRadius))
         #elseif canImport(AppKit)
         // Mac 覆盖层只在右键 / ⌃ 点击时参与命中测试，左键、悬停、滚动照常穿透
         content.overlay(NativeContextMenuOverlay(provider: model))
@@ -30,9 +32,10 @@ private struct NativeContextMenuModifier: ViewModifier {
 #if canImport(UIKit)
 private struct NativeContextMenuAnchor: UIViewRepresentable {
     let provider: @MainActor () -> MenuModel
+    let cornerRadius: CGFloat?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(provider: provider)
+        Coordinator(provider: provider, cornerRadius: cornerRadius)
     }
 
     func makeUIView(context: Context) -> ContextMenuAnchorView {
@@ -48,6 +51,7 @@ private struct NativeContextMenuAnchor: UIViewRepresentable {
 
     func updateUIView(_ view: ContextMenuAnchorView, context: Context) {
         context.coordinator.provider = provider
+        context.coordinator.cornerRadius = cornerRadius
         context.coordinator.update(for: view)
     }
 
@@ -59,12 +63,14 @@ private struct NativeContextMenuAnchor: UIViewRepresentable {
     @MainActor
     final class Coordinator {
         var provider: @MainActor () -> MenuModel
+        var cornerRadius: CGFloat?
         private weak var registry: NativeContextMenuRegistry?
         private weak var registeredHost: UIView?
         private weak var anchor: UIView?
 
-        init(provider: @escaping @MainActor () -> MenuModel) {
+        init(provider: @escaping @MainActor () -> MenuModel, cornerRadius: CGFloat?) {
             self.provider = provider
+            self.cornerRadius = cornerRadius
         }
 
         /// 锚点换窗口或换 host（cell 复用）时重新注册
@@ -78,7 +84,8 @@ private struct NativeContextMenuAnchor: UIViewRepresentable {
             let registry = NativeContextMenuRegistry.registry(for: host)
             registry.register(
                 anchor: view,
-                depth: NativeContextMenuRegistry.depth(of: view, in: host)
+                depth: NativeContextMenuRegistry.depth(of: view, in: host),
+                cornerRadius: cornerRadius
             ) { [weak self] in
                 self?.provider() ?? MenuModel(elements: [])
             }
@@ -112,12 +119,16 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
     private struct Entry {
         weak var anchor: UIView?
         let depth: Int
+        let cornerRadius: CGFloat?
         let provider: @MainActor () -> MenuModel
     }
 
     private weak var host: UIView?
     private var entries: [Entry] = []
     private var interaction: UIContextMenuInteraction?
+    /// 当前菜单命中的元素，用于把长按预览裁到元素自身而不是整行
+    private weak var activeAnchor: UIView?
+    private var activeCornerRadius: CGFloat?
 
     static func registry(for host: UIView) -> NativeContextMenuRegistry {
         if let existing = objc_getAssociatedObject(host, &nativeContextActionsRegistryKey) as? NativeContextMenuRegistry {
@@ -136,9 +147,9 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
         self.interaction = interaction
     }
 
-    func register(anchor: UIView, depth: Int, provider: @escaping @MainActor () -> MenuModel) {
-        entries.removeAll { $0.anchor == nil }
-        entries.append(Entry(anchor: anchor, depth: depth, provider: provider))
+    func register(anchor: UIView, depth: Int, cornerRadius: CGFloat?, provider: @escaping @MainActor () -> MenuModel) {
+        entries.removeAll { $0.anchor == nil || $0.anchor === anchor }
+        entries.append(Entry(anchor: anchor, depth: depth, cornerRadius: cornerRadius, provider: provider))
     }
 
     func unregister(anchor: UIView?) {
@@ -153,9 +164,39 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
         guard let host, let entry = entry(at: location, in: host) else { return nil }
         let model = entry.provider()
         guard !model.isEmpty else { return nil }
+        activeAnchor = entry.anchor
+        activeCornerRadius = entry.cornerRadius
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             NativeMenuBuilder.uiMenu(model)
         }
+    }
+
+    func contextMenuInteraction(
+        _: UIContextMenuInteraction,
+        configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemWithIdentifier _: any NSCopying
+    ) -> UITargetedPreview? {
+        targetedPreview()
+    }
+
+    func contextMenuInteraction(
+        _: UIContextMenuInteraction,
+        configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemWithIdentifier _: any NSCopying
+    ) -> UITargetedPreview? {
+        targetedPreview()
+    }
+
+    /// 只把命中的元素（如用户气泡）作为预览与高亮区域，避免整行 cell 被激活
+    private func targetedPreview() -> UITargetedPreview? {
+        guard let host, let anchor = activeAnchor, anchor.window != nil else { return nil }
+        let rect = anchor.convert(anchor.bounds, to: host)
+        guard !rect.isEmpty else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        let radius = activeCornerRadius ?? min(rect.width, rect.height) / 2
+        parameters.visiblePath = UIBezierPath(roundedRect: rect, cornerRadius: radius)
+        return UITargetedPreview(view: host, parameters: parameters)
     }
 
     /// 触点所在的最内层元素（层级最深优先，其次面积更小者）

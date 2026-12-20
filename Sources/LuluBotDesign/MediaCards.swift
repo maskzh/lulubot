@@ -161,7 +161,7 @@ private struct ImageThumbnailCard: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .help(item.title)
-        .nativeContextActions {
+        .nativeContextActions(cornerRadius: cornerRadius) {
             guard let fileLocationActions, item.url.isFileURL else { return MenuModel(elements: []) }
             return MenuModel(elements: [
                 .action(title: L("在默认应用中打开", "Open in Default App"), icon: .systemImage("arrow.up.forward.square")) {
@@ -463,7 +463,7 @@ public struct FileAttachmentCard: View {
         .onHover { isHovering = $0 }
         .task(id: item.url) { remoteFiles.checkDownloaded(item.url.path) }
         .help(item.url.path)
-        .nativeContextActions {
+        .nativeContextActions(cornerRadius: DS.Radius.lg) {
             model.menuModel(fileLocationActions: fileLocationActions, remoteFiles: remoteFiles) {
                 onPreview()
             }

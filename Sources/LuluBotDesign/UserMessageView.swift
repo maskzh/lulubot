@@ -310,7 +310,7 @@ extension View {
     func userBubbleContextMenu(text: String, onQuote: ((String) -> Void)?, onSelectText: (() -> Void)? = nil) -> some View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            nativeContextActions {
+            nativeContextActions(cornerRadius: DS.Radius.bubble) {
                 var elements: [MenuElement] = [
                     .action(title: L("拷贝", "Copy"), icon: .systemImage("doc.on.doc")) { copyToPasteboard(text) }
                 ]
