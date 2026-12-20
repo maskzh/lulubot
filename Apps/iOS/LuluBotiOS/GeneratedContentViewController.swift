@@ -134,12 +134,16 @@ final class GeneratedContentViewController: UIViewController {
 
 extension GeneratedContentViewController: UISearchResultsUpdating {
     func updateSearchResults(for searchController: UISearchController) {
-        model.searchText = searchController.searchBar.text ?? ""
+        let text = searchController.searchBar.text ?? ""
+        // 仅在文本实际变化时写入，避免搜索框刚展开时触发一次多余的整页重算
+        guard model.searchText != text else { return }
+        model.searchText = text
     }
 }
 
 extension GeneratedContentViewController: UISearchControllerDelegate {
     func didDismissSearchController(_ searchController: UISearchController) {
+        guard !model.searchText.isEmpty else { return }
         model.searchText = ""
     }
 }
