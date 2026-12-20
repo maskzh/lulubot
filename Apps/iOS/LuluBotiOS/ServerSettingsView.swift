@@ -18,6 +18,8 @@ struct ServerSettingsView: View {
     private static let logoBoxSize: CGFloat = 34
     /// 图标选择半屏面板高度
     private static let iconPickerSheetHeight: CGFloat = 280
+    /// 服务器行第二行描述保持单行时允许缩小到的最小比例（过长先缩小字号，不省略）
+    private static let detailMinimumScale: CGFloat = 0.7
 
     private var tailnet: BuiltInTailnet { state.tailnet }
     private var isTailnetRunning: Bool {
@@ -152,11 +154,13 @@ struct ServerSettingsView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(Color.secondary)
                                 .lineLimit(1)
+                                .minimumScaleFactor(Self.detailMinimumScale)
                         } else if isOfflineSaved, tailnet.hasDiscovered, session?.remoteConnected != true {
                             Text(L("本次未发现", "Not found this time"))
                                 .font(.subheadline)
                                 .foregroundStyle(Color.secondary)
                                 .lineLimit(1)
+                                .minimumScaleFactor(Self.detailMinimumScale)
                         }
                     }
                     Spacer()
