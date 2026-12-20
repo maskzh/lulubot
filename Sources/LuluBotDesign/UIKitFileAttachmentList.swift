@@ -320,9 +320,8 @@ final class FileAttachmentCardUIView: UIView, UIContextMenuInteractionDelegate {
     private func targetedPreview() -> UITargetedPreview? {
         guard window != nil, !bounds.isEmpty else { return nil }
         let parameters = UIPreviewParameters()
-        // 卡片自身是半透明四级填充，抬起预览时垫实色页面底色，既不透出底层文字又与落回时零色差
-        parameters.backgroundColor = .systemBackground
-        parameters.visiblePath = UIBezierPath(roundedRect: bounds, cornerRadius: DS.Radius.lg)
+        // 不垫系统底色，只保留卡片自身的半透明填充，避免亮色主题长按时露出背景色块
+        parameters.backgroundColor = .clear
         return UITargetedPreview(view: self, parameters: parameters)
     }
 }

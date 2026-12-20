@@ -18,7 +18,7 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
     var onCellDidEndDisplaying: ((UICollectionViewCell) -> Void)?
     /// 长按回复的上下文菜单配置（列表代理只有一个，由列表控制器提供）
     var cellMenuConfiguration: ((UICollectionView, [IndexPath], CGPoint) -> UIContextMenuConfiguration?)?
-    /// 上下文菜单高亮 / 收起时的预览（同一条回复拆成多行时整体预览）
+    /// 上下文菜单高亮 / 收起时的预览（由列表控制器返回透明占位预览）
     var cellMenuPreview: ((UIContextMenuConfiguration) -> UITargetedPreview?)?
     /// 每行的精确尺寸（列表代理只有一个，由滚动控制器转交给列表控制器）
     var itemSize: (IndexPath) -> CGSize = { _ in .zero }
@@ -303,14 +303,16 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
 
     func collectionView(
         _: UICollectionView,
-        previewForHighlightingContextMenuWithConfiguration configuration: UIContextMenuConfiguration
+        contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemAt _: IndexPath
     ) -> UITargetedPreview? {
         cellMenuPreview?(configuration)
     }
 
     func collectionView(
         _: UICollectionView,
-        previewForDismissingContextMenuWithConfiguration configuration: UIContextMenuConfiguration
+        contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemAt _: IndexPath
     ) -> UITargetedPreview? {
         cellMenuPreview?(configuration)
     }

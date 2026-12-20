@@ -5,6 +5,17 @@ import Observation
 import SwiftUI
 import UIKit
 
+/// 对话行 cell：始终保持透明背景，避免长按高亮 / 预览时露出列表单元格默认底色
+@MainActor
+final class TranscriptListCell: UICollectionViewListCell {
+    override func updateConfiguration(using state: UICellConfigurationState) {
+        super.updateConfiguration(using: state)
+        var background = UIBackgroundConfiguration.clear()
+        background.backgroundColor = .clear
+        backgroundConfiguration = background
+    }
+}
+
 /// 原生 UICollectionView 对话流列表控制器：
 /// - 用 `UIHostingConfiguration` 100% 复用 `LuluBotDesign` 行渲染与 `Equatable` 隔离，回复正文用原生 `TranscriptMarkdownView`
 /// - 行高显示前精确算出（`ChatTranscriptRowHeights`，与 Mac 同一思路），不做自适应估高
@@ -347,7 +358,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     }
 
     private func setupDataSource() {
-        let cellRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, ListItem> { [weak self] cell, _, item in
+        let cellRegistration = UICollectionView.CellRegistration<TranscriptListCell, ListItem> { [weak self] cell, _, item in
             self?.configure(cell: cell, for: item)
         }
         dataSource = UICollectionViewDiffableDataSource<Section, ListItem>(collectionView: collectionView) { collectionView, indexPath, item in
@@ -366,7 +377,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         return true
     }
 
-    private func configure(cell: UICollectionViewListCell, for item: ListItem) {
+    private func configure(cell: TranscriptListCell, for item: ListItem) {
         if let markdown = markdownConfiguration(for: item) {
             // 回复正文走原生 Markdown 视图（与 Mac 同一份实现）
             cell.contentConfiguration = ReplyMarkdownContentConfiguration(
@@ -627,24 +638,20 @@ final class ChatTranscriptCollectionController: UIViewController {
         return NativeMenuBuilder.uiMenu(MenuModel(elements: elements))
     }
 
-    /// 一条回复拆成多行时，把可见的同组行拼成整体预览，避免只高亮其中一段
+    /// 长按回复的预览：返回极小的透明占位视图，按住与弹出后都不露出底色块（与暗色主题表现一致）；
+    /// 菜单位置仍锚定整条回复的可见范围中心（同一条回复拆成多行时按整体范围定位）
     private func targetedPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
         guard let replyId = configuration.identifier as? String else { return nil }
         let indexPaths = collectionView.indexPathsForVisibleItems
             .filter { replyMenuSource(at: $0)?.replyId == replyId }
             .sorted()
         let cells = indexPaths.compactMap { collectionView.cellForItem(at: $0) }
-        guard let firstCell = cells.first else { return nil }
-        guard cells.count > 1 else { return UITargetedPreview(view: firstCell) }
-
+        guard !cells.isEmpty else { return nil }
         let union = cells.reduce(CGRect.null) { $0.union($1.frame) }
-        let container = UIView(frame: CGRect(origin: .zero, size: union.size))
+        // 透明预览占位边长：视图需非零尺寸才能正常弹出菜单，取极小值避免系统绘制预览阴影
+        let placeholderSize: CGFloat = 4
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: placeholderSize, height: placeholderSize))
         container.backgroundColor = .clear
-        for cell in cells {
-            guard let snapshot = cell.snapshotView(afterScreenUpdates: true) else { continue }
-            snapshot.frame = cell.frame.offsetBy(dx: -union.minX, dy: -union.minY)
-            container.addSubview(snapshot)
-        }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
         let target = UIPreviewTarget(
