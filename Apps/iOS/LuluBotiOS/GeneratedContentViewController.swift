@@ -1,0 +1,146 @@
+import LuluBotClient
+import LuluBotCore
+import LuluBotDesign
+import SwiftUI
+import UIKit
+
+/// 生成内容页原生控制器：与聊天页一致的全屏滚动框架（内容延伸到导航栏下方，由系统 scroll edge effect 虚化），
+/// 顶栏不显示标题，右侧承载搜索与类型筛选两个原生玻璃按钮，搜索框在顶栏原地展开，筛选按钮展开下拉菜单
+@MainActor
+final class GeneratedContentViewController: UIViewController {
+    /// 顶栏筛选按钮图标（与系统「照片」App 筛选按钮同款）
+    private static let filterSymbolName = "line.3.horizontal.decrease"
+
+    private let model: GeneratedContentModel
+    private let onOpenSettings: () -> Void
+    private var dynamicTypeSize: DynamicTypeSize
+    private let remoteFiles: RemoteFiles
+    private var contentHost: UIHostingController<AnyView>!
+    private var searchController: UISearchController!
+
+    init(
+        state: MobileState,
+        filter: GeneratedContentBotFilter?,
+        dynamicTypeSize: DynamicTypeSize,
+        remoteFiles: RemoteFiles,
+        onOpenSettings: @escaping () -> Void
+    ) {
+        self.model = GeneratedContentModel(state: state, filter: filter)
+        self.onOpenSettings = onOpenSettings
+        self.dynamicTypeSize = dynamicTypeSize
+        self.remoteFiles = remoteFiles
+        super.init(nibName: nil, bundle: nil)
+        navigationItem.largeTitleDisplayMode = .never
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        setupContent()
+        setupNavigationBar()
+    }
+
+    /// 系统动态字号变化：重建内容宿主
+    func updateDynamicTypeSize(_ next: DynamicTypeSize) {
+        guard dynamicTypeSize != next else { return }
+        dynamicTypeSize = next
+        guard isViewLoaded else { return }
+        contentHost.rootView = makeContentRootView()
+    }
+
+    // MARK: - 子视图搭建
+
+    private func setupContent() {
+        contentHost = UIHostingController(rootView: makeContentRootView())
+        contentHost.view.backgroundColor = .clear
+        contentHost.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(contentHost)
+        view.addSubview(contentHost.view)
+        // 与聊天页一致：内容视图铺满整页（含导航栏下方），滚动内容由系统导航栏提供顶部虚化
+        NSLayoutConstraint.activate([
+            contentHost.view.topAnchor.constraint(equalTo: view.topAnchor),
+            contentHost.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            contentHost.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            contentHost.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        contentHost.didMove(toParent: self)
+    }
+
+    private func setupNavigationBar() {
+        let searchController = UISearchController(searchResultsController: nil)
+        searchController.searchResultsUpdater = self
+        searchController.delegate = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchBar.placeholder = L("搜索标题、描述或 Bot", "Search title, description, or Bot")
+        searchController.searchBar.autocapitalizationType = .none
+        searchController.searchBar.autocorrectionType = .no
+        self.searchController = searchController
+
+        // iOS 26 原生集成搜索：平时展示搜索按钮，点击后在顶栏原地展开搜索框
+        navigationItem.searchController = searchController
+        navigationItem.preferredSearchBarPlacement = .integratedButton
+        navigationItem.hidesSearchBarWhenScrolling = false
+        navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+        let searchItem = navigationItem.searchBarPlacementBarButtonItem
+        searchItem.accessibilityLabel = L("搜索", "Search")
+
+        // 不设置标题：顶栏中部留空，仅保留左侧返回按钮与右侧搜索、筛选两个按钮
+        navigationItem.title = nil
+        navigationItem.rightBarButtonItems = [makeFilterItem(), searchItem]
+    }
+
+    /// 顶栏筛选按钮：使用系统 UIMenu，菜单延迟构建以拿到最新的选中项与数量
+    private func makeFilterItem() -> UIBarButtonItem {
+        let item = UIBarButtonItem(
+            image: UIImage(systemName: Self.filterSymbolName),
+            menu: UIMenu(children: [
+                UIDeferredMenuElement.uncached { [weak self] completion in
+                    let build: @MainActor () -> [UIMenuElement] = {
+                        guard let self else { return [] }
+                        return GeneratedContentKindFilter.allCases.map { option in
+                            UIAction(
+                                title: "\(option.title) \(self.model.count(for: option))",
+                                image: UIImage(systemName: option.symbolName),
+                                state: self.model.selectedKind == option ? .on : .off
+                            ) { [weak self] _ in
+                                self?.model.selectedKind = option
+                            }
+                        }
+                    }
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated { completion(build()) }
+                    } else {
+                        DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }
+                    }
+                }
+            ])
+        )
+        item.accessibilityLabel = L("筛选", "Filter")
+        return item
+    }
+
+    private func makeContentRootView() -> AnyView {
+        AnyView(
+            GeneratedContentView(model: model, onOpenSettings: onOpenSettings)
+                .dynamicTypeSize(dynamicTypeSize)
+                .environment(\.remoteFiles, remoteFiles)
+        )
+    }
+
+}
+
+extension GeneratedContentViewController: UISearchResultsUpdating {
+    func updateSearchResults(for searchController: UISearchController) {
+        model.searchText = searchController.searchBar.text ?? ""
+    }
+}
+
+extension GeneratedContentViewController: UISearchControllerDelegate {
+    func didDismissSearchController(_ searchController: UISearchController) {
+        model.searchText = ""
+    }
+}
+

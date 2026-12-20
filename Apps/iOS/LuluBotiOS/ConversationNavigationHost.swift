@@ -149,6 +149,9 @@ final class ConversationStackContainerController: UIViewController {
             for vc in cachedControllers.values where isInNavigationStack(vc) {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
             }
+            for vc in navController.viewControllers.compactMap({ $0 as? GeneratedContentViewController }) {
+                vc.updateDynamicTypeSize(dynamicTypeSize)
+            }
             evictInactiveControllers()
         }
 
@@ -266,15 +269,15 @@ final class ConversationStackContainerController: UIViewController {
         guard let connection = state.pool.connection(for: ref),
               let bot = connection.session.mirror.target(for: ref.conversationId)?.bot else { return }
         let filter = GeneratedContentBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
-        let view = GeneratedContentView(
+        // 生成内容页顶栏无标题，返回按钮只显示图标（返回按钮样式由栈中上一页的导航项决定）
+        navController.topViewController?.navigationItem.backButtonDisplayMode = .minimal
+        let vc = GeneratedContentViewController(
             state: state,
             filter: filter,
+            dynamicTypeSize: dynamicTypeSize,
+            remoteFiles: connection.session.remoteFiles,
             onOpenSettings: { [weak self] in self?.onOpenSettings() }
         )
-            .dynamicTypeSize(dynamicTypeSize)
-            .environment(\.remoteFiles, connection.session.remoteFiles)
-        let vc = UIHostingController(rootView: view)
-        vc.navigationItem.largeTitleDisplayMode = .never
         navController.pushViewController(vc, animated: true)
     }
 

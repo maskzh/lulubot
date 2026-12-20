@@ -1,6 +1,7 @@
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
+import Observation
 import SwiftUI
 import UIKit
 
@@ -14,77 +15,70 @@ struct GeneratedContentBotFilter: Equatable {
     let botName: String
 }
 
-/// 生成内容页：双列卡片网格展示网页 / 图片 / 视频及扩展类型，支持搜索、类型筛选、预览与删除
-struct GeneratedContentView: View {
-    /// 双列卡片网格列定义
-    private static let columns = [
-        GridItem(.flexible(), spacing: DS.Spacing.lg),
-        GridItem(.flexible(), spacing: DS.Spacing.lg),
-    ]
-    /// 加载中骨架卡片数量
-    private static let skeletonCount = 6
+/// 类型筛选档位：固定三类已知内容，未知类型在「全部」中展示
+enum GeneratedContentKindFilter: String, CaseIterable, Identifiable {
+    case all
+    case web
+    case image
+    case video
 
-    @Bindable var state: MobileState
+    var id: String { rawValue }
+
+    var kind: String? {
+        switch self {
+        case .all: return nil
+        case .web: return GeneratedContentKind.web
+        case .image: return GeneratedContentKind.image
+        case .video: return GeneratedContentKind.video
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .all: return L("全部", "All")
+        case .web: return L("网页", "Web")
+        case .image: return L("图片", "Images")
+        case .video: return L("视频", "Videos")
+        }
+    }
+
+    /// 筛选菜单选项图标（SF Symbol 名称）
+    var symbolName: String {
+        switch self {
+        case .all: return "square.grid.2x2"
+        case .web: return "globe"
+        case .image: return "photo"
+        case .video: return "video"
+        }
+    }
+}
+
+/// 生成内容页状态模型：搜索词、类型筛选与跨服汇总过滤，由原生页面持有，顶栏筛选菜单、搜索框与内容网格共用
+@MainActor
+@Observable
+final class GeneratedContentModel {
+    /// 所属状态层（提供多服务器连接与快照）
+    let state: MobileState
+    /// 按 Bot 限定的条件（nil 表示汇总全部）
     let filter: GeneratedContentBotFilter?
-    let onOpenSettings: () -> Void
+    /// 搜索框实时输入
+    var searchText = ""
+    /// 当前选中的类型筛选
+    var selectedKind: GeneratedContentKindFilter = .all
 
-    @State private var searchText = ""
-    @State private var selectedKind: KindFilter = .all
-    @State private var webPreviewTarget: WebPreviewTarget?
-    @State private var videoTarget: VideoPreviewTarget?
-    @State private var pendingDelete: GeneratedContentEntry?
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    /// 顶部筛选 chip：固定三类已知内容，未知类型在「全部」中展示
-    private enum KindFilter: String, CaseIterable, Identifiable {
-        case all
-        case web
-        case image
-        case video
-
-        var id: String { rawValue }
-
-        var kind: String? {
-            switch self {
-            case .all: return nil
-            case .web: return GeneratedContentKind.web
-            case .image: return GeneratedContentKind.image
-            case .video: return GeneratedContentKind.video
-            }
-        }
-
-        var title: String {
-            switch self {
-            case .all: return L("全部", "All")
-            case .web: return L("网页", "Web")
-            case .image: return L("图片", "Images")
-            case .video: return L("视频", "Videos")
-            }
-        }
-    }
-
-    /// 网页预览弹窗目标（支持指定历史版本）
-    private struct WebPreviewTarget: Identifiable {
-        let id: String
-        let reference: ArtifactReference
-        let url: URL
-    }
-
-    /// 视频播放弹窗目标
-    private struct VideoPreviewTarget: Identifiable {
-        let id: String
-        let url: URL
-        let title: String
+    init(state: MobileState, filter: GeneratedContentBotFilter?) {
+        self.state = state
+        self.filter = filter
     }
 
     /// 是否展示服务器名（按 Bot 限定时只来自单台服务器，不展示）
-    private var showsServerName: Bool { filter == nil && state.connections.count >= 2 }
+    var showsServerName: Bool { filter == nil && state.connections.count >= 2 }
 
     /// 是否展示 Bot 名（跨 Bot 汇总时才需要）
-    private var showsBotName: Bool { filter == nil }
+    var showsBotName: Bool { filter == nil }
 
     /// 是否仍在等待首份快照（展示骨架卡片）
-    private var isWaitingForSnapshot: Bool {
+    var isWaitingForSnapshot: Bool {
         if state.connections.isEmpty { return false }
         if let filter {
             guard let connection = state.connections.first(where: { $0.id == filter.serverId }) else { return false }
@@ -94,7 +88,7 @@ struct GeneratedContentView: View {
     }
 
     /// 跨服务器汇总后的全量生成内容（按最近更新时间倒序）
-    private var allEntries: [GeneratedContentEntry] {
+    var allEntries: [GeneratedContentEntry] {
         state.connections.flatMap { connection in
             if let filter, connection.id != filter.serverId { return [GeneratedContentEntry]() }
             let serverName = connection.displayName
@@ -116,9 +110,14 @@ struct GeneratedContentView: View {
         .sorted { $0.meta.updatedAt > $1.meta.updatedAt }
     }
 
+    /// 去除首尾空白后的搜索词（空态判定用）
+    var trimmedSearchText: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// 搜索过滤后的内容（未按类型 chip 筛选）
-    private var searchMatchedEntries: [GeneratedContentEntry] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    var searchMatchedEntries: [GeneratedContentEntry] {
+        let query = trimmedSearchText.lowercased()
         guard !query.isEmpty else { return allEntries }
         return allEntries.filter { entry in
             entry.meta.title.lowercased().contains(query)
@@ -130,38 +129,67 @@ struct GeneratedContentView: View {
     }
 
     /// 再按类型 chip 过滤后的待展示内容
-    private var visibleEntries: [GeneratedContentEntry] {
+    var visibleEntries: [GeneratedContentEntry] {
         guard let kind = selectedKind.kind else { return searchMatchedEntries }
         return searchMatchedEntries.filter { $0.meta.kind == kind }
     }
 
+    /// 指定类型在当前搜索条件下的数量（「全部」为搜索命中总数）
+    func count(for option: GeneratedContentKindFilter) -> Int {
+        guard let kind = option.kind else { return searchMatchedEntries.count }
+        return searchMatchedEntries.filter { $0.meta.kind == kind }.count
+    }
+
+}
+
+/// 生成内容页内容：双列卡片网格展示网页 / 图片 / 视频及扩展类型，支持预览、长按菜单与删除；
+/// 滚动视图从页面顶部全屏延伸（内容可滚到导航栏下方，由系统 scroll edge effect 虚化），搜索框按需展开在顶栏下方
+struct GeneratedContentView: View {
+    /// 双列卡片网格列定义
+    private static let columns = [
+        GridItem(.flexible(), spacing: DS.Spacing.lg),
+        GridItem(.flexible(), spacing: DS.Spacing.lg),
+    ]
+    /// 加载中骨架卡片数量
+    private static let skeletonCount = 6
+
+    let model: GeneratedContentModel
+    let onOpenSettings: () -> Void
+
+    @State private var webPreviewTarget: WebPreviewTarget?
+    @State private var videoTarget: VideoPreviewTarget?
+    @State private var pendingDelete: GeneratedContentEntry?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// 网页预览弹窗目标（支持指定历史版本）
+    private struct WebPreviewTarget: Identifiable {
+        let id: String
+        let reference: ArtifactReference
+        let url: URL
+    }
+
+    /// 视频播放弹窗目标
+    private struct VideoPreviewTarget: Identifiable {
+        let id: String
+        let url: URL
+        let title: String
+    }
+
     var body: some View {
-        let entries = visibleEntries
-        VStack(spacing: 0) {
-            filterChips
-            ZStack {
-                ScrollView {
-                    if isWaitingForSnapshot && allEntries.isEmpty {
-                        skeletonGrid
-                    } else if !entries.isEmpty {
-                        contentGrid(entries)
-                    }
-                }
-                .background(Color(.systemBackground))
-                if !isWaitingForSnapshot && entries.isEmpty {
-                    emptyOverlay
+        let entries = model.visibleEntries
+        ZStack {
+            ScrollView {
+                if model.isWaitingForSnapshot && model.allEntries.isEmpty {
+                    skeletonGrid
+                } else if !entries.isEmpty {
+                    contentGrid(entries)
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
+            if !model.isWaitingForSnapshot && entries.isEmpty {
+                emptyOverlay
+            }
         }
-        .navigationTitle(filter.map {
-            L("\($0.botName) 的生成内容", "\($0.botName)'s Generated Content")
-        } ?? L("生成内容", "Generated Content"))
-        .toolbarTitleDisplayMode(.inline)
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .automatic),
-            prompt: L("搜索标题、描述或 Bot", "Search title, description, or Bot")
-        )
         .sheet(item: $webPreviewTarget) { target in
             ArtifactViewerContent(
                 reference: target.reference,
@@ -201,41 +229,6 @@ struct GeneratedContentView: View {
         }
     }
 
-    // MARK: - 筛选 chips
-
-    private var filterChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: DS.Spacing.sm) {
-                ForEach(KindFilter.allCases) { option in
-                    let selected = selectedKind == option
-                    Button {
-                        selectedKind = option
-                    } label: {
-                        HStack(spacing: DS.Spacing.xs) {
-                            Text(option.title)
-                            Text("\(count(for: option))")
-                                .font(.caption.monospacedDigit())
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(selected ? BrandTheme.onAccent : Color.primary)
-                        .padding(.horizontal, DS.Spacing.md)
-                        .padding(.vertical, DS.Spacing.sm)
-                        .background(selected ? BrandTheme.accent : Color(.secondarySystemBackground), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .padding(.horizontal, DS.Spacing.xxl)
-            .padding(.vertical, DS.Spacing.md)
-        }
-    }
-
-    private func count(for option: KindFilter) -> Int {
-        guard let kind = option.kind else { return searchMatchedEntries.count }
-        return searchMatchedEntries.filter { $0.meta.kind == kind }.count
-    }
-
     // MARK: - 网格与骨架
 
     private func contentGrid(_ entries: [GeneratedContentEntry]) -> some View {
@@ -246,8 +239,8 @@ struct GeneratedContentView: View {
                 } label: {
                     GeneratedContentCard(
                         entry: entry,
-                        showsServerName: showsServerName,
-                        showsBotName: showsBotName
+                        showsServerName: model.showsServerName,
+                        showsBotName: model.showsBotName
                     )
                 }
                 .buttonStyle(.plain)
@@ -257,7 +250,7 @@ struct GeneratedContentView: View {
             }
         }
         .padding(.horizontal, DS.Spacing.xxl)
-        .padding(.top, DS.Spacing.xs)
+        .padding(.top, DS.Spacing.xl)
         .padding(.bottom, DS.Spacing.xxxl)
     }
 
@@ -268,7 +261,8 @@ struct GeneratedContentView: View {
             }
         }
         .padding(.horizontal, DS.Spacing.xxl)
-        .padding(.top, DS.Spacing.xs)
+        .padding(.top, DS.Spacing.xl)
+        .padding(.bottom, DS.Spacing.xxxl)
         .redacted(reason: .placeholder)
         .allowsHitTesting(false)
     }
@@ -277,7 +271,7 @@ struct GeneratedContentView: View {
 
     @ViewBuilder
     private var emptyOverlay: some View {
-        if state.connections.isEmpty {
+        if model.state.connections.isEmpty {
             ContentUnavailableView {
                 Label(L("未连接服务器", "Not Connected"), systemImage: ServerSettingsView.symbolName)
             } description: {
@@ -286,9 +280,9 @@ struct GeneratedContentView: View {
                 Button(L("去设置", "Open Settings"), action: onOpenSettings)
                     .buttonStyle(.borderedProminent)
             }
-        } else if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ContentUnavailableView.search(text: searchText)
-        } else if let filter {
+        } else if !model.trimmedSearchText.isEmpty {
+            ContentUnavailableView.search(text: model.searchText)
+        } else if let filter = model.filter {
             ContentUnavailableView(
                 L("暂无生成内容", "No Generated Content"),
                 systemImage: "square.grid.2x2",
@@ -329,7 +323,7 @@ struct GeneratedContentView: View {
 
     /// 图片卡：复用原生多图预览，传当前列表中同一批图片支持左右翻页
     private func openImage(_ entry: GeneratedContentEntry) {
-        let imageEntries = visibleEntries.filter {
+        let imageEntries = model.visibleEntries.filter {
             GeneratedContentPresentation(kind: $0.meta.kind) == .image
         }
         var items: [ImagePreviewItem] = []
