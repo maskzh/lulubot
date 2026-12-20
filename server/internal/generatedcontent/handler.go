@@ -29,7 +29,7 @@ const (
 	contentTypeTextPlain = "text/plain; charset=utf-8"
 )
 
-// Handler 同端口托管 /generated-content/<id>[/v<N>][/<path>] 生成内容（/a/ 为旧版网页链接兼容别名）：
+// Handler 同端口托管 /generated-content/<id>[/v<N>][/<path>] 生成内容：
 // 网页返回严格沙箱头；图片 / 视频等媒体按文件 MIME 流式返回并支持 HTTP Range。
 type Handler struct {
 	store *store.GeneratedContentStore
@@ -47,13 +47,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeEmpty(w, http.StatusUpgradeRequired)
 		return
 	}
-	prefix := ""
-	switch {
-	case strings.HasPrefix(rawPath, protocol.GeneratedContentHTTPPrefix):
-		prefix = protocol.GeneratedContentHTTPPrefix
-	case strings.HasPrefix(rawPath, protocol.LegacyArtifactsHTTPPrefix):
-		prefix = protocol.LegacyArtifactsHTTPPrefix
-	default:
+	prefix := protocol.GeneratedContentHTTPPrefix
+	if !strings.HasPrefix(rawPath, prefix) {
 		writeEmpty(w, http.StatusUpgradeRequired)
 		return
 	}

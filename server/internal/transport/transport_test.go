@@ -104,7 +104,7 @@ func TestServerAuth(t *testing.T) {
 		t.Fatalf("重复启动应返回 ErrAlreadyRunning, got %v", err)
 	}
 
-	// 普通 HTTP 请求非 /a/ 返回 426
+	// 普通 HTTP 请求非 /generated-content/ 返回 426
 	httpResp, err := http.Get("http://" + srv.WebSocketAddr() + "/v1")
 	if err != nil {
 		t.Fatalf("GET /v1 失败: %v", err)
@@ -353,17 +353,23 @@ func TestServerHTTPHandlerReuse(t *testing.T) {
 	ts := httptest.NewServer(srv.HTTPHandler())
 	defer ts.Close()
 
-	// 1. 生成内容 /generated-content/ 与旧 /a/ 路由均正常提供服务
-	for _, path := range []string{"/generated-content/card/", "/a/card/"} {
-		resp, err := http.Get(ts.URL + path)
-		if err != nil {
-			t.Fatalf("请求生成内容 %s 失败: %v", path, err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || string(body) != html {
-			t.Fatalf("生成内容响应异常: path=%s code=%d body=%q", path, resp.StatusCode, body)
-		}
+	// 1. 生成内容 /generated-content/ 路由正常提供服务，旧 /a/ 前缀返回 426
+	resp, err := http.Get(ts.URL + "/generated-content/card/")
+	if err != nil {
+		t.Fatalf("请求生成内容失败: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != html {
+		t.Fatalf("生成内容响应异常: code=%d body=%q", resp.StatusCode, body)
+	}
+	respLegacy, err := http.Get(ts.URL + "/a/card/")
+	if err != nil {
+		t.Fatalf("请求旧 /a/ 前缀失败: %v", err)
+	}
+	_ = respLegacy.Body.Close()
+	if respLegacy.StatusCode != http.StatusUpgradeRequired {
+		t.Fatalf("旧 /a/ 前缀应返回 426, got %d", respLegacy.StatusCode)
 	}
 
 	// 2. WebSocket /v1 升级与 hello 握手正常

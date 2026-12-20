@@ -104,11 +104,11 @@ public struct GeneratedContentMeta: Codable, Equatable, Hashable, Sendable, Iden
         self.updatedAt = updatedAt
     }
 
-    /// 容错解码：旧 meta 缺少 kind 时按网页处理，未知 kind 原样保留
+    /// 解码元数据：kind 必填，未知 kind 原样保留
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? GeneratedContentKind.web
+        kind = try c.decode(String.self, forKey: .kind)
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         description = try c.decodeIfPresent(String.self, forKey: .description)
         botId = try c.decodeIfPresent(String.self, forKey: .botId)

@@ -105,8 +105,7 @@ func TestEngineGeneratedContentsSnapshotEventDeleteAndPurge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建图片失败: %v", err)
 	}
-	vidMeta, err := generatedContents.CreateSingleFile(protocol.GeneratedContentKindVideo, generatedContentMediaParams("视频", "mp4", "video/mp4", &botID, &botName))
-	if err != nil {
+	if _, err := generatedContents.CreateSingleFile(protocol.GeneratedContentKindVideo, generatedContentMediaParams("视频", "mp4", "video/mp4", &botID, &botName)); err != nil {
 		t.Fatalf("创建视频失败: %v", err)
 	}
 	extMeta, err := generatedContents.CreateSingleFile("custom-doc", generatedContentMediaParams("扩展", "bin", "application/octet-stream", &botID, &botName))
@@ -179,17 +178,7 @@ func TestEngineGeneratedContentsSnapshotEventDeleteAndPurge(t *testing.T) {
 		t.Fatal("deleteGeneratedContent 后内容应从存储删除")
 	}
 
-	// 3. 旧 deleteArtifact 方法名作为薄兼容别名转发到同一实现
-	sub.send(3, protocol.LegacyMethodDeleteArtifact, map[string]any{"id": vidMeta.ID})
-	legacyReply, _ := sub.readUntilReply(3)
-	if legacyReply.Kind != protocol.ReplyKindOK || legacyReply.Error != nil {
-		t.Fatalf("deleteArtifact 兼容别名失败: %+v", legacyReply)
-	}
-	if _, err := generatedContents.LoadMeta(vidMeta.ID); err == nil {
-		t.Fatal("deleteArtifact 别名也应删除内容")
-	}
-
-	// 4. 删除 Bot purgeData=true 按 meta.botId 清理剩余全部类型内容（网页 + 扩展 kind）
+	// 3. 删除 Bot purgeData=true 按 meta.botId 清理剩余全部类型内容（网页 + 扩展 kind）
 	if r := c.call(protocol.MethodDeleteBot, map[string]any{"bot": bot, "purgeData": true}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("deleteBot purgeData 失败: %+v", r)
 	}

@@ -712,11 +712,7 @@ func restoreMemories(ctx context.Context, stageDir string, mem memory.Backend, b
 }
 
 func restoreGeneratedContents(stageDir string, generatedContentStore *store.GeneratedContentStore, bot protocol.Bot, mode ImportMode) (int, map[string]string, error) {
-	// 新归档使用 generatedContents/，旧归档兼容读取 artifacts/
 	srcRoot := filepath.Join(stageDir, "generatedContents")
-	if _, err := os.Stat(srcRoot); os.IsNotExist(err) {
-		srcRoot = filepath.Join(stageDir, "artifacts")
-	}
 	entries, err := os.ReadDir(srcRoot)
 	if err != nil {
 		if os.IsNotExist(err) {

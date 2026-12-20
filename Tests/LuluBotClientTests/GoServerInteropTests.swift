@@ -447,19 +447,22 @@ struct GoServerInteropTests {
         let downloadedPayload = try await wsClient.readFile(path: uploadedPath, chunkSize: 1 << 20)
         #expect(downloadedPayload == binaryPayload)
 
-        // 9. 生成内容 HTTP 沙箱托管校验：/generated-content/<id>/ 返回 200 + 严格 CSP，旧 /a/<id>/ 别名仍可用，未知路径返回 426
+        // 9. 生成内容 HTTP 沙箱托管校验：/generated-content/<id>/ 返回 200 + 严格 CSP，旧 /a/<id>/ 与未知路径返回 426
         let httpSession = Self.makeDirectHTTPSession()
-        for path in ["/generated-content/demo-page/", "/a/demo-page/"] {
-            let contentURL = URL(string: "http://127.0.0.1:\(wsPort)\(path)")!
-            let (contentBody, contentResp) = try await httpSession.data(from: contentURL)
-            let contentHTTP = try #require(contentResp as? HTTPURLResponse)
-            #expect(contentHTTP.statusCode == 200)
-            let csp = contentHTTP.value(forHTTPHeaderField: "Content-Security-Policy") ?? ""
-            #expect(csp.contains("sandbox"))
-            #expect(csp.contains("connect-src 'none'"))
-            #expect(contentHTTP.value(forHTTPHeaderField: "X-Content-Type-Options") == "nosniff")
-            #expect(String(decoding: contentBody, as: UTF8.self).contains("Hello Go Content"))
-        }
+        let contentURL = URL(string: "http://127.0.0.1:\(wsPort)/generated-content/demo-page/")!
+        let (contentBody, contentResp) = try await httpSession.data(from: contentURL)
+        let contentHTTP = try #require(contentResp as? HTTPURLResponse)
+        #expect(contentHTTP.statusCode == 200)
+        let csp = contentHTTP.value(forHTTPHeaderField: "Content-Security-Policy") ?? ""
+        #expect(csp.contains("sandbox"))
+        #expect(csp.contains("connect-src 'none'"))
+        #expect(contentHTTP.value(forHTTPHeaderField: "X-Content-Type-Options") == "nosniff")
+        #expect(String(decoding: contentBody, as: UTF8.self).contains("Hello Go Content"))
+
+        let legacyURL = URL(string: "http://127.0.0.1:\(wsPort)/a/demo-page/")!
+        let (_, legacyResp) = try await httpSession.data(from: legacyURL)
+        let legacyHTTP = try #require(legacyResp as? HTTPURLResponse)
+        #expect(legacyHTTP.statusCode == 426)
 
         let nonArtifactURL = URL(string: "http://127.0.0.1:\(wsPort)/not-a-valid-http-route")!
         let (_, nonArtifactResp) = try await httpSession.data(from: nonArtifactURL)

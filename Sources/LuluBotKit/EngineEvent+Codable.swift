@@ -159,7 +159,6 @@ extension EngineSnapshot: Codable {
         case homeDirectory
         case speechRecognitionAvailable
         case generatedContents
-        case artifacts
     }
 
     public init(from decoder: Decoder) throws {
@@ -189,7 +188,6 @@ extension EngineSnapshot: Codable {
             homeDirectory: try c.decodeIfPresent(String.self, forKey: .homeDirectory),
             speechRecognitionAvailable: try c.decodeIfPresent(Bool.self, forKey: .speechRecognitionAvailable),
             generatedContents: try c.decodeIfPresent([GeneratedContentMeta].self, forKey: .generatedContents)
-                ?? c.decodeIfPresent([GeneratedContentMeta].self, forKey: .artifacts)
         )
     }
 
@@ -260,9 +258,6 @@ extension EngineEvent: Codable {
         case toast
     }
 
-    /// 旧版 server 事件名（边界兼容读取）
-    private static let legacyArtifactsEventName = "artifacts"
-
     private enum DataKey: String, CodingKey {
         case bots
         case agents
@@ -286,7 +281,6 @@ extension EngineEvent: Codable {
         case isRexInstalled
         case speechRecognitionAvailable
         case generatedContents
-        case artifacts
         case botModels
         case agentModels
         case botUsages
@@ -438,10 +432,6 @@ extension EngineEvent: Codable {
         from container: KeyedDecodingContainer<K>,
         dataKey: K
     ) throws -> EngineEvent? {
-        if rawName == Self.legacyArtifactsEventName {
-            let d = try container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            return .generatedContents(try d.decode([GeneratedContentMeta].self, forKey: .artifacts))
-        }
         guard let name = EventName(rawValue: rawName) else { return nil }
         let d = try container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
         switch name {

@@ -1,7 +1,6 @@
 package archive
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"time"
@@ -34,8 +33,6 @@ const (
 	workspaceDirPrefix = "workspace/"
 	// generatedContentsDirPrefix 归档内生成内容子目录前缀。
 	generatedContentsDirPrefix = "generatedContents/"
-	// legacyArtifactsDirPrefix 旧版归档内网页作品子目录前缀（仅导入时兼容读取）。
-	legacyArtifactsDirPrefix = "artifacts/"
 	// avatarPlaceholderPrefix bot.json 中标识归档内头像文件的占位符前缀。
 	avatarPlaceholderPrefix = "$LULUBOT_AVATAR/"
 
@@ -99,23 +96,6 @@ type Manifest struct {
 	Counts                   ManifestCounts `json:"counts"`
 }
 
-// UnmarshalJSON 兼容旧版归档 manifest 的 includeArtifacts 字段。
-func (m *Manifest) UnmarshalJSON(data []byte) error {
-	type alias Manifest
-	var aux struct {
-		alias
-		LegacyIncludeArtifacts *bool `json:"includeArtifacts"`
-	}
-	if err := json.Unmarshal(data, &aux); err != nil {
-		return err
-	}
-	*m = Manifest(aux.alias)
-	if aux.LegacyIncludeArtifacts != nil {
-		m.IncludeGeneratedContents = *aux.LegacyIncludeArtifacts
-	}
-	return nil
-}
-
 // ManifestCounts 记录归档包内各类资产的数量。
 type ManifestCounts struct {
 	Memories          int `json:"memories"`
@@ -124,23 +104,6 @@ type ManifestCounts struct {
 	Schedules         int `json:"schedules"`
 	GeneratedContents int `json:"generatedContents"`
 	WorkspaceFiles    int `json:"workspaceFiles"`
-}
-
-// UnmarshalJSON 兼容旧版归档 counts.artifacts 字段。
-func (c *ManifestCounts) UnmarshalJSON(data []byte) error {
-	type alias ManifestCounts
-	var aux struct {
-		alias
-		LegacyArtifacts *int `json:"artifacts"`
-	}
-	if err := json.Unmarshal(data, &aux); err != nil {
-		return err
-	}
-	*c = ManifestCounts(aux.alias)
-	if aux.LegacyArtifacts != nil && c.GeneratedContents == 0 {
-		c.GeneratedContents = *aux.LegacyArtifacts
-	}
-	return nil
 }
 
 // ExportOptions 控制单次 Bot 导出行为。

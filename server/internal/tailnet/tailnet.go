@@ -84,7 +84,7 @@ type Node interface {
 type TSNetOptions struct {
 	// StateDir 节点状态持久化目录（默认 ~/.lulubot/tailnet）。
 	StateDir string
-	// Handler 直接挂载到 tsnet :443 TLS 监听上的主 HTTP 处理器（服务 /v1 WebSocket 与 /a/ Artifacts）。
+	// Handler 直接挂载到 tsnet :443 TLS 监听上的主 HTTP 处理器（服务 /v1 WebSocket 与 /generated-content/ 生成内容）。
 	Handler http.Handler
 	// AuthKey 可选预授权密钥（为空时自动读取 TS_AUTHKEY 环境变量）。
 	AuthKey string

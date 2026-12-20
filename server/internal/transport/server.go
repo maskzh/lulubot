@@ -223,7 +223,7 @@ func (s *Server) StartHTTPListener(addr string) (string, error) {
 	return s.startTCPListener(addr, s.HTTPHandler())
 }
 
-// StartGeneratedContentHTTPListener 启动仅挂载生成内容 /generated-content/（及兼容 /a/）服务的本机回环 HTTP 监听（不暴露 /v1 WebSocket RPC）。
+// StartGeneratedContentHTTPListener 启动仅挂载生成内容 /generated-content/ 服务的本机回环 HTTP 监听（不暴露 /v1 WebSocket RPC）。
 func (s *Server) StartGeneratedContentHTTPListener(addr string) (string, error) {
 	return s.startTCPListener(addr, generatedcontent.NewHandler(s.cfg.GeneratedContentStore))
 }

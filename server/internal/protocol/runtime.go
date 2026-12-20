@@ -461,19 +461,12 @@ func (s EngineSnapshot) MarshalJSON() ([]byte, error) {
 	return json.Marshal(a)
 }
 
-// UnmarshalJSON 解码 EngineSnapshot 并补全空集合，兼容旧版 `artifacts` 快照字段。
+// UnmarshalJSON 解码 EngineSnapshot 并补全空集合。
 func (s *EngineSnapshot) UnmarshalJSON(data []byte) error {
 	type alias EngineSnapshot
-	var aux struct {
-		alias
-		LegacyArtifacts []GeneratedContentMeta `json:"artifacts"`
-	}
-	if err := json.Unmarshal(data, &aux); err != nil {
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
 		return err
-	}
-	a := aux.alias
-	if len(a.GeneratedContents) == 0 && len(aux.LegacyArtifacts) > 0 {
-		a.GeneratedContents = aux.LegacyArtifacts
 	}
 	if a.Bots == nil {
 		a.Bots = []Bot{}

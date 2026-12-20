@@ -198,7 +198,7 @@ func TestE2E(t *testing.T) {
 	}
 	defer srv.Close()
 
-	// 1. 验证同端口生成内容 HTTP（301 / 200+CSP / 405 / 426）与旧 /a/ 兼容别名
+	// 1. 验证同端口生成内容 HTTP（301 / 200+CSP / 405 / 426）
 	httpBase := "http://" + srv.WebSocketAddr()
 	noRedirectClient := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

@@ -98,8 +98,8 @@ func TestExportImportCoversAllGeneratedContentKinds(t *testing.T) {
 	}
 }
 
-func TestImportLegacyArchiveArtifactsDir(t *testing.T) {
-	// 旧版归档：manifest 使用 includeArtifacts/counts.artifacts，内容目录为 artifacts/，meta 缺少 kind
+func TestImportIgnoresLegacyArtifactsDir(t *testing.T) {
+	// 旧版归档 manifest 的 includeArtifacts/counts.artifacts 与 artifacts/ 目录不再被识别
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gzw)
@@ -154,14 +154,10 @@ func TestImportLegacyArchiveArtifactsDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("旧归档导入失败: %v", err)
 	}
-	if res.Counts.GeneratedContents != 1 {
-		t.Fatalf("旧归档导入应兼容计数 1: %+v", res.Counts)
+	if res.Counts.GeneratedContents != 0 {
+		t.Fatalf("旧版 artifacts 目录不应被导入: %+v", res.Counts)
 	}
-	meta, err := dstStore.GeneratedContentStore().LoadMeta("legacy-web")
-	if err != nil || meta.Kind != protocol.GeneratedContentKindWeb {
-		t.Fatalf("旧归档网页应迁移为 kind=web: meta=%+v err=%v", meta, err)
-	}
-	if data, err := os.ReadFile(filepath.Join(dstStore.GeneratedContentStore().Dir(), "legacy-web", "v1", "index.html")); err != nil || string(data) != "<h1>legacy</h1>" {
-		t.Fatalf("旧归档网页文件未恢复: err=%v data=%q", err, string(data))
+	if _, err := dstStore.GeneratedContentStore().LoadMeta("legacy-web"); err == nil {
+		t.Fatal("旧版 artifacts 目录内容不应恢复到 generated-content/")
 	}
 }

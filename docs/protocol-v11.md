@@ -25,7 +25,6 @@
     - `X-Content-Type-Options: nosniff`
     - `Referrer-Policy: no-referrer`
     - `Cache-Control: no-store`
-  - `/a/<id>[/v<N>][/<path>]`：旧版网页链接兼容别名，语义同 `/generated-content/`，从统一生成内容库读取（首次访问自动迁移旧 `<root>/artifacts/<id>/` 并补 `kind:"web"`）。
   - 其余非 `/v1` WebSocket 升级请求一律返回 `426 Upgrade Required`（`Content-Length: 0`, `Connection: close`）。
 - 远程鉴权约束：远程连接在完成 `hello` 握手前发送任何其它方法请求，服务端立即返回 `error`（`code = "unauthenticated"`, `message = "未握手"`）并关闭连接。
 
@@ -192,7 +191,7 @@
 | `transcribeAudio` | `audio: "<base64>"` | `{"text": string}` | M3 |
 | `secretStatus` | `name: string` | `{"secretStatus": SecretStatus}` | M3 |
 | `setSecret` | `name: string`, `value?: string` | `{"secretStatus": SecretStatus}` | M3 |
-| `deleteGeneratedContent` | `id: string` | `{}`（删除 `generated-content/<id>/` 并广播 `generatedContents` 事件；旧方法名 `deleteArtifact` 保留为转发到同一实现的兼容别名） | M2 |
+| `deleteGeneratedContent` | `id: string` | `{}`（删除 `generated-content/<id>/` 并广播 `generatedContents` 事件） | M2 |
 
 ---
 
@@ -246,7 +245,7 @@
 | `speechRecognitionAvailable` | `speechRecognitionAvailable: bool` | 语音识别可用性变化 |
 | `botModels` | `botModels: {string: string}` | 各 Bot 主会话当前模型名替换 |
 | `botUsages` | `botUsages: {string: BotUsage}` | 各 Bot 上下文与配额用量替换 |
-| `generatedContents` | `generatedContents: [GeneratedContentMeta]` | 全量生成内容列表替换（网页 / 图片 / 视频及扩展类型；旧事件名 `artifacts` 仅保留在客户端边界兼容解码） |
+| `generatedContents` | `generatedContents: [GeneratedContentMeta]` | 全量生成内容列表替换（网页 / 图片 / 视频及扩展类型） |
 | `notify` | `botId: string`, `conversationId?: string`, `notification: BotNotificationKind` | 触发客户端通知提醒 |
 | `clearNotifications` | `botId: string` | 清除指定会话系统通知 |
 | `toast` | `message: string`, `conversationId?: string` | 轻量提示（`conversationId` 缺省或 `null` 表示全局提示） |
@@ -330,4 +329,4 @@
 - **`BotSurface`**（`state/surfaces.json`）：`id`, `botId`, `taskId?`, `imSource?`, `imMessageId?`, `mode: "blocking"|"interactive"`, `status: "active"|"resolved"|"dismissed"`, `title?`, `components: [{string: A2UIValue}]`, `data?: {string: A2UIValue}`, `lastAction?: {name, context?, data?, timestamp: RFC3339}`, `imReplyText?`, `createdAt: RFC3339`, `updatedAt: RFC3339`。
 - **`BotSchedule`**（`state/schedules.json`）：`id`, `botId`, `name`, `kind: ScheduleKind`, `prompt`, `sessionMode: "isolated"|"main"`, `enabled: bool`, `createdAt: RFC3339`, `lastFiredAt?: RFC3339`, `nextFireAt?: RFC3339`, `lastStatus?: ScheduleRunStatus`, `fireCount: int`, `maxRuns?: int`, `sessionRotateRuns?: int`, `sessionEpoch: int`, `sessionRuns: int`。
 - **`ServerSettings`**（`config/server.json`）：`enableRemoteAccess: bool`, `barkPushEnabled: bool`, `speechToTextProvider: "deepseek" | "magpie"`, `deepseekEnabled: bool`, `deepseekBaseURL: string`, `magpieEnabled: bool`, `magpieBaseURL: string`（两个扩展单元的 Base URL 留空用默认地址；DeepSeek 拼 `/tools/asr`，Magpie 网关根地址拼 `/v1/audio/transcriptions`；Bot 可选工具组新增 `magpieImage` / `magpieVideo` / `magpieSearch`，仅在 Magpie 扩展启用时由 MCP 工具清单提供）。语言、字号、快捷键与能力开关等属于客户端本地偏好（各端 `UserDefaults` 的 `LuluBotClientPreferences`），不在协议内传输；DeepSeek API Key、Magpie 语音转文字 API Key 与 Bark 推送地址 / 加密密钥经 `secretStatus` / `setSecret` 按密钥名 `DEEPSEEK_API_KEY` / `MAGPIE_API_KEY` / `BARK_PUSH_URL` / `BARK_ENCRYPTION_KEY` 管理，永不回传明文。
-- **`GeneratedContentMeta`**（`generated-content/<id>/meta.json`）：`id`, `kind`（开放字符串，已知 `web` / `image` / `video`，未知类型原样保留；旧 meta 缺省按 `web` 处理）, `title`, `description?`, `botId?`, `botName?`, `source?: {type: string, tool?: string, prompt?: string, model?: string}`, `currentVersion: int`, `versions: [{version: int, createdAt: RFC3339, entryFile: string, fileCount: int, totalBytes: int, mimeType?: string, width?: int, height?: int, durationMs?: int}]`, `createdAt: RFC3339`, `updatedAt: RFC3339`。列表按 `updatedAt` 倒序；网页保留多版本，图片 / 视频等固定 v1 每次生成新内容。旧 `<root>/artifacts/<id>/` 与各 Bot 工作区 `magpie/{image,video}-*` 历史媒体在服务端启动或首次访问时幂等迁移导入统一内容库（保留原文件与旧链接可用）。
+- **`GeneratedContentMeta`**（`generated-content/<id>/meta.json`）：`id`, `kind`（开放字符串，必填，已知 `web` / `image` / `video`，未知类型原样保留）, `title`, `description?`, `botId?`, `botName?`, `source?: {type: string, tool?: string, prompt?: string, model?: string}`, `currentVersion: int`, `versions: [{version: int, createdAt: RFC3339, entryFile: string, fileCount: int, totalBytes: int, mimeType?: string, width?: int, height?: int, durationMs?: int}]`, `createdAt: RFC3339`, `updatedAt: RFC3339`。列表按 `updatedAt` 倒序；网页保留多版本，图片 / 视频等固定 v1 每次生成新内容。

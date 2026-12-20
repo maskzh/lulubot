@@ -169,8 +169,6 @@ public enum EngineRequest: Sendable {
     case testBarkPush(url: String? = nil, encryptionKey: String? = nil)
     /// 删除指定生成内容
     case deleteGeneratedContent(id: String)
-    /// 旧版删除方法（保留兼容别名，服务端转发到 deleteGeneratedContent 同一实现）
-    case deleteArtifact(id: String)
 }
 
 /// lulubot-server 对请求的应答

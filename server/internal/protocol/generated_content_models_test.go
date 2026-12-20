@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-func TestGeneratedContentMetaDecodeCompatAndOpenKind(t *testing.T) {
-	// 旧 meta 缺少 kind 按 web 处理
-	var legacy GeneratedContentMeta
-	if err := json.Unmarshal([]byte(`{"id":"old","title":"旧网页","currentVersion":1,"versions":[{"version":1,"createdAt":"2026-12-01T08:00:00Z","entryFile":"index.html","fileCount":1,"totalBytes":10,"width":12,"durationMs":3000}]}`), &legacy); err != nil {
-		t.Fatalf("解析旧 meta 失败: %v", err)
+func TestGeneratedContentMetaOpenKind(t *testing.T) {
+	// 缺少 kind 不再默认补 web，按空值保留
+	var missingKind GeneratedContentMeta
+	if err := json.Unmarshal([]byte(`{"id":"old","title":"旧网页","currentVersion":1,"versions":[{"version":1,"createdAt":"2026-12-01T08:00:00Z","entryFile":"index.html","fileCount":1,"totalBytes":10,"width":12,"durationMs":3000}]}`), &missingKind); err != nil {
+		t.Fatalf("解析 meta 失败: %v", err)
 	}
-	if legacy.Kind != GeneratedContentKindWeb || len(legacy.Versions) != 1 || legacy.Versions[0].DurationMs == nil || *legacy.Versions[0].DurationMs != 3000 {
-		t.Fatalf("旧 meta 兼容字段不符: %+v", legacy)
+	if missingKind.Kind != "" || len(missingKind.Versions) != 1 || missingKind.Versions[0].DurationMs == nil || *missingKind.Versions[0].DurationMs != 3000 {
+		t.Fatalf("缺 kind meta 字段不符: %+v", missingKind)
 	}
 
 	// 未知 kind 原样保留，解码不报错
@@ -38,7 +38,7 @@ func TestGeneratedContentMetaDecodeCompatAndOpenKind(t *testing.T) {
 	}
 }
 
-func TestEngineSnapshotGeneratedContentsUnifiedWithLegacyDecode(t *testing.T) {
+func TestEngineSnapshotGeneratedContentsUnified(t *testing.T) {
 	snap := EngineSnapshot{
 		GeneratedContents: []GeneratedContentMeta{{
 			ID: "c1", Kind: GeneratedContentKindImage, Title: "图片", CurrentVersion: 1,
@@ -53,14 +53,14 @@ func TestEngineSnapshotGeneratedContentsUnifiedWithLegacyDecode(t *testing.T) {
 		t.Fatalf("新快照只应输出 generatedContents 字段: %s", raw)
 	}
 
-	// 旧快照字段 artifacts 在边界解码到 GeneratedContents（旧 meta 缺 kind 回退 web）
+	// 旧快照字段 artifacts 不再被识别为生成内容
 	var decoded EngineSnapshot
 	legacy := `{"generatedContents":[],"artifacts":[{"id":"old","title":"旧","currentVersion":1,"versions":[],"createdAt":"2026-12-01T08:00:00Z","updatedAt":"2026-12-01T08:00:00Z"}]}`
 	if err := json.Unmarshal([]byte(legacy), &decoded); err != nil {
-		t.Fatalf("旧快照兼容解码失败: %v", err)
+		t.Fatalf("解码快照失败: %v", err)
 	}
-	if len(decoded.GeneratedContents) != 1 || decoded.GeneratedContents[0].ID != "old" || decoded.GeneratedContents[0].Kind != GeneratedContentKindWeb {
-		t.Fatalf("旧快照 artifacts 应解码到 generatedContents: %+v", decoded.GeneratedContents)
+	if len(decoded.GeneratedContents) != 0 {
+		t.Fatalf("旧快照 artifacts 字段不应再被解码: %+v", decoded.GeneratedContents)
 	}
 	if !IsKnownEventName(EventGeneratedContents) {
 		t.Fatal("generatedContents 应为已知事件")

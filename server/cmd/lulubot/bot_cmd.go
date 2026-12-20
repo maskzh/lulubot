@@ -55,7 +55,6 @@ func runBotExport(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	outPath := fs.String("o", "", "输出归档文件路径（默认 <BotID>.lulubot-bot.tar.gz）")
 	includeGeneratedContentsFlag := fs.Bool("generated-contents", true, "是否包含该 Bot 名下的生成内容（网页、图片、视频等）")
-	legacyArtifactsFlag := fs.Bool("artifacts", true, "已弃用：兼容旧参数，等同 --generated-contents")
 	includeSecrets := fs.Bool("include-secrets", false, "是否包含 IM 渠道敏感密钥（默认剥离）")
 	homeDir := fs.String("home", "", "本地数据目录（默认读取 LULUBOT_HOME 或 ~/.lulubot）")
 	serverURL := fs.String("server", "", "远程服务端地址（如 http://127.0.0.1:7788 或 https://host.ts.net）")
@@ -63,7 +62,7 @@ func runBotExport(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return exitCodeErr
 	}
-	includeGeneratedContents := *includeGeneratedContentsFlag && *legacyArtifactsFlag
+	includeGeneratedContents := *includeGeneratedContentsFlag
 	if fs.NArg() != 1 {
 		_, _ = fmt.Fprintf(stderr, "请指定要导出的 Bot ID 或名称\n%s", botCmdUsage)
 		return exitCodeErr

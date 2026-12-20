@@ -6,12 +6,12 @@ import LuluBotCore
 
 @Suite("生成内容统一协议模型（generatedContents / deleteGeneratedContent）")
 struct GeneratedContentProtocolTests {
-    @Test("GeneratedContentMeta 兼容旧 meta 缺省 kind=web，未知 kind 原样解码不失败")
-    func generatedContentMetaDecodeCompat() throws {
-        let legacy = Data(#"{"id":"old","title":"旧网页","currentVersion":1,"versions":[{"version":1,"createdAt":"2026-12-01T08:00:00Z","entryFile":"index.html","fileCount":1,"totalBytes":10}],"createdAt":"2026-12-01T08:00:00Z","updatedAt":"2026-12-01T08:00:00Z"}"#.utf8)
-        let meta = try EngineProtocol.decode(GeneratedContentMeta.self, from: legacy)
-        #expect(meta.kind == GeneratedContentKind.web)
-        #expect(meta.currentVersion == 1)
+    @Test("GeneratedContentMeta 要求 kind 必填，未知 kind 原样解码不失败")
+    func generatedContentMetaDecode() throws {
+        let missingKind = Data(#"{"id":"old","title":"旧网页","currentVersion":1,"versions":[{"version":1,"createdAt":"2026-12-01T08:00:00Z","entryFile":"index.html","fileCount":1,"totalBytes":10}],"createdAt":"2026-12-01T08:00:00Z","updatedAt":"2026-12-01T08:00:00Z"}"#.utf8)
+        #expect(throws: (any Error).self) {
+            _ = try EngineProtocol.decode(GeneratedContentMeta.self, from: missingKind)
+        }
 
         let unknown = Data(#"{"id":"model","kind":"model-3d","title":"模型","currentVersion":1,"versions":[{"version":1,"createdAt":"2026-12-01T08:00:00Z","entryFile":"content.glb","fileCount":1,"totalBytes":3,"mimeType":"model/gltf-binary"}],"createdAt":"2026-12-01T08:00:00Z","updatedAt":"2026-12-01T08:00:00Z"}"#.utf8)
         let unknownMeta = try EngineProtocol.decode(GeneratedContentMeta.self, from: unknown)
@@ -21,8 +21,8 @@ struct GeneratedContentProtocolTests {
         #expect(ref.httpPath == "/generated-content/model/v1/content.glb")
     }
 
-    @Test("快照与事件以 generatedContents 为唯一正式字段，旧 artifacts 字段/事件在边界兼容解码")
-    func snapshotAndEventPreferGeneratedContents() throws {
+    @Test("快照与事件以 generatedContents 为唯一正式字段，旧 artifacts 字段/事件不再接受")
+    func snapshotAndEventUseGeneratedContents() throws {
         let meta = GeneratedContentMeta(
             id: "img-1", kind: GeneratedContentKind.image, title: "猫", currentVersion: 1,
             versions: [GeneratedContentVersion(version: 1, entryFile: "content.png", fileCount: 1, totalBytes: 3)],
@@ -42,27 +42,26 @@ struct GeneratedContentProtocolTests {
         let decoded = try EngineProtocol.decode(EngineSnapshot.self, from: encoded)
         #expect(decoded.generatedContents?.map(\.id) == ["img-1"])
 
-        // 旧快照 artifacts 字段在边界解码到 generatedContents
-        let legacySnap = Data(#"{"artifacts":[{"id":"old","title":"旧","currentVersion":1,"versions":[],"createdAt":"2026-12-01T08:00:00Z","updatedAt":"2026-12-01T08:00:00Z"}]}"#.utf8)
+        // 旧快照 artifacts 字段不再被识别
+        let legacySnap = Data(#"{"artifacts":[{"id":"old","kind":"web","title":"旧","currentVersion":1,"versions":[],"createdAt":"2026-12-01T08:00:00Z","updatedAt":"2026-12-01T08:00:00Z"}]}"#.utf8)
         let legacyDecoded = try EngineProtocol.decode(EngineSnapshot.self, from: legacySnap)
-        #expect(legacyDecoded.generatedContents?.first?.id == "old")
-        #expect(legacyDecoded.generatedContents?.first?.kind == GeneratedContentKind.web)
+        #expect(legacyDecoded.generatedContents == nil)
 
-        // generatedContents 事件编码为 generatedContents；旧 artifacts 事件名在边界解码到 .generatedContents
+        // generatedContents 事件编码为 generatedContents；旧 artifacts 事件名不再接受
         let event = EngineEvent.generatedContents([meta])
         let eventJSON = String(decoding: try EngineProtocol.encode(event), as: UTF8.self)
         #expect(eventJSON.contains(#""event":"generatedContents""#))
         #expect(eventJSON.contains(#""generatedContents":["#))
-        let legacyEvent = Data(#"{"event":"artifacts","seq":1,"data":{"artifacts":[{"id":"old","title":"旧","currentVersion":1,"versions":[],"createdAt":"2026-12-01T08:00:00Z","updatedAt":"2026-12-01T08:00:00Z"}]}}"#.utf8)
-        let inbound = try EngineProtocol.decodeServerFrame(from: legacyEvent)
-        guard case .frame(.event(.generatedContents(let list), seq: 1)) = inbound else {
-            Issue.record("旧 artifacts 事件应解码为 generatedContents")
+        let legacyEvent = Data(#"{"event":"artifacts","seq":1,"data":{"artifacts":[{"id":"old","kind":"web","title":"旧","currentVersion":1,"versions":[],"createdAt":"2026-12-01T08:00:00Z","updatedAt":"2026-12-01T08:00:00Z"}]}}"#.utf8)
+        let legacyInbound = try EngineProtocol.decodeServerFrame(from: legacyEvent)
+        guard case .unknownEvent(let name, _) = legacyInbound else {
+            Issue.record("旧 artifacts 事件不应再解码为 generatedContents：\(legacyInbound)")
             return
         }
-        #expect(list.first?.kind == GeneratedContentKind.web)
+        #expect(name == "artifacts")
     }
 
-    @Test("deleteGeneratedContent 请求编码为唯一正式方法名，旧 deleteArtifact 仅保留解码/编码兼容")
+    @Test("deleteGeneratedContent 请求编码为唯一正式方法名，旧 deleteArtifact 不再接受")
     func deleteGeneratedContentRequestGolden() throws {
         let request = ClientFrame(id: 9, request: .deleteGeneratedContent(id: "img-abc"))
         let json = String(decoding: try EngineProtocol.encode(request), as: UTF8.self)
@@ -74,20 +73,18 @@ struct GeneratedContentProtocolTests {
         }
         #expect(id == "img-abc")
 
-        let legacyRequest = try EngineProtocol.decode(ClientFrame.self, from: Data(#"{"id":10,"method":"deleteArtifact","params":{"id":"old"}}"#.utf8))
-        guard case .deleteArtifact(let legacyID) = legacyRequest.request else {
-            Issue.record("旧 deleteArtifact 方法应兼容解码")
-            return
+        let legacyRequest = Data(#"{"id":10,"method":"deleteArtifact","params":{"id":"old"}}"#.utf8)
+        #expect(throws: (any Error).self) {
+            _ = try EngineProtocol.decode(ClientFrame.self, from: legacyRequest)
         }
-        #expect(legacyID == "old")
     }
 
-    @Test("网页引用使用 /generated-content/ 前缀并兼容旧 /a/ 链接解析")
+    @Test("网页引用使用 /generated-content/ 前缀，旧 /a/ 链接不再解析")
     func generatedContentReferencePrefixes() throws {
         let ref = ArtifactReference(id: "calc", version: 2)
         #expect(ref.httpPath == "/generated-content/calc/v2/")
         #expect(ArtifactReference.parse(URL(string: "http://host/generated-content/calc/v2/")!) == ref)
-        #expect(ArtifactReference.parse(URL(string: "http://host/a/calc/v2/")!) == ref)
+        #expect(ArtifactReference.parse(URL(string: "http://host/a/calc/v2/")!) == nil)
         #expect(ArtifactReference.parse(URL(string: "artifact://calc/v2")!) == ref)
     }
 

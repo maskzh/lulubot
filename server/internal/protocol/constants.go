@@ -20,8 +20,6 @@ const (
 	WebSocketPath = "/v1"
 	// GeneratedContentHTTPPrefix 同端口生成内容的统一 HTTP 挂载路径前缀。
 	GeneratedContentHTTPPrefix = "/generated-content/"
-	// LegacyArtifactsHTTPPrefix 旧版网页作品 HTTP 路径前缀（仅作为兼容别名保留）。
-	LegacyArtifactsHTTPPrefix = "/a/"
 )
 
 // 标准 RPC 错误码常量。
@@ -201,8 +199,6 @@ const (
 	MethodTestBarkPush = "testBarkPush"
 	// MethodDeleteGeneratedContent 删除指定生成内容方法。
 	MethodDeleteGeneratedContent = "deleteGeneratedContent"
-	// LegacyMethodDeleteArtifact 旧版删除方法名（仅作为兼容别名转发到 deleteGeneratedContent 实现）。
-	LegacyMethodDeleteArtifact = "deleteArtifact"
 )
 
 // 客户端平台标识常量（用于 updateClientPresence 上报与 Bark 智能抑制）。

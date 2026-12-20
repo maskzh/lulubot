@@ -2,18 +2,15 @@ package store
 
 import (
 	"crypto/rand"
-	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -38,18 +35,12 @@ const (
 	GeneratedContentMaxReadTextBytes = 64 * 1024
 	// GeneratedContentDirName 统一生成内容库子目录名。
 	GeneratedContentDirName = "generated-content"
-	// LegacyArtifactsDirName 旧版网页作品目录名（启动时迁移到 GeneratedContentDirName）。
-	LegacyArtifactsDirName = "artifacts"
-	// MagpieLegacyOutputDirName 旧版 Magpie 输出子目录名（迁移导入后保留原文件）。
-	MagpieLegacyOutputDirName = "magpie"
 	// generatedContentRandomSuffixBytes 自动生成 ID 时附带的随机字节数（3 字节 = 6 位十六进制）。
 	generatedContentRandomSuffixBytes = 3
 	// mediaIDTimeFormat 媒体内容 ID 使用的时间段格式。
 	mediaIDTimeFormat = "20060102-150405"
 	// mediaIDPrefixMaxLength 扩展类型 ID 前缀的最大长度。
 	mediaIDPrefixMaxLength = 12
-	// legacyImportIDHashBytes 迁移导入内容 ID 截取的哈希字节数（6 字节 = 12 位十六进制）。
-	legacyImportIDHashBytes = 6
 )
 
 // 生成内容存储错误哨兵定义。
@@ -74,33 +65,21 @@ var (
 	ErrGeneratedContentExists = errors.New("生成内容已存在")
 )
 
-// legacyMigrateMu 串行化旧版 artifacts/ 目录到 generated-content/ 的幂等迁移，避免并发读写重命名冲突。
-var legacyMigrateMu sync.Mutex
-
 // GeneratedContentStore 管理 <root>/generated-content/<id>/meta.json 与 v<N>/ 生成内容目录（网页 / 图片 / 视频及扩展类型）。
 type GeneratedContentStore struct {
-	rootDir             string
 	generatedContentDir string
-	legacyArtifactsDir  string
 }
 
 // NewGeneratedContentStore 创建指向 <rootDir>/generated-content 的统一生成内容存储。
 func NewGeneratedContentStore(rootDir string) *GeneratedContentStore {
 	return &GeneratedContentStore{
-		rootDir:             rootDir,
 		generatedContentDir: filepath.Join(rootDir, GeneratedContentDirName),
-		legacyArtifactsDir:  filepath.Join(rootDir, LegacyArtifactsDirName),
 	}
 }
 
 // Dir 返回生成内容库根目录路径（<root>/generated-content）。
 func (c *GeneratedContentStore) Dir() string {
 	return c.generatedContentDir
-}
-
-// LegacyDir 返回旧版网页作品目录路径（<root>/artifacts）。
-func (c *GeneratedContentStore) LegacyDir() string {
-	return c.legacyArtifactsDir
 }
 
 // IsValidGeneratedContentID 校验内容 ID：长度 1..64，仅含 ASCII 小写字母、数字与连字符，以字母或数字开头。
@@ -208,10 +187,6 @@ func GeneratedContentMIMEType(path string) string {
 
 func (c *GeneratedContentStore) contentPath(id string) string {
 	return filepath.Join(c.generatedContentDir, id)
-}
-
-func (c *GeneratedContentStore) legacyPath(id string) string {
-	return filepath.Join(c.legacyArtifactsDir, id)
 }
 
 func (c *GeneratedContentStore) metaPath(id string) string {
@@ -485,12 +460,11 @@ func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCr
 	return meta, nil
 }
 
-// LoadMeta 读取指定内容的 meta.json（旧版缺少 kind 按网页处理；首次访问时按需迁移旧版目录）。
+// LoadMeta 读取指定内容的 meta.json，缺少有效 kind 时按无效内容处理。
 func (c *GeneratedContentStore) LoadMeta(id string) (protocol.GeneratedContentMeta, error) {
 	if !IsValidGeneratedContentID(id) {
 		return protocol.GeneratedContentMeta{}, fmt.Errorf("%w：%s", ErrInvalidGeneratedContentID, id)
 	}
-	c.ensureLegacyMigrated(id)
 	data, err := os.ReadFile(c.metaPath(id))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -502,12 +476,14 @@ func (c *GeneratedContentStore) LoadMeta(id string) (protocol.GeneratedContentMe
 	if err := json.Unmarshal(data, &meta); err != nil {
 		return protocol.GeneratedContentMeta{}, err
 	}
+	if !protocol.IsValidGeneratedContentKind(meta.Kind) {
+		return protocol.GeneratedContentMeta{}, fmt.Errorf("%w：%s", ErrInvalidGeneratedContentKind, id)
+	}
 	return meta, nil
 }
 
 // List 列出全部或指定 Bot 的生成内容元数据（按更新时间倒序，覆盖所有 kind）。
 func (c *GeneratedContentStore) List(botID string) []protocol.GeneratedContentMeta {
-	c.migrateAllLegacyDirs()
 	entries, err := os.ReadDir(c.generatedContentDir)
 	if err != nil {
 		return []protocol.GeneratedContentMeta{}
@@ -684,7 +660,6 @@ func (c *GeneratedContentStore) Delete(id string) error {
 	if !IsValidGeneratedContentID(id) {
 		return fmt.Errorf("%w：%s", ErrInvalidGeneratedContentID, id)
 	}
-	c.ensureLegacyMigrated(id)
 	dir := c.contentPath(id)
 	if !fileExists(dir) {
 		return fmt.Errorf("%w：%s", ErrGeneratedContentNotFound, id)
@@ -707,214 +682,6 @@ func (c *GeneratedContentStore) DeleteByBot(botID string) int {
 		}
 	}
 	return deleted
-}
-
-// MigrateGeneratedContents 幂等执行生成内容迁移：旧 artifacts/ 迁移到 generated-content/，并把各 Bot 工作区 magpie/ 下历史媒体导入内容库。
-func (c *GeneratedContentStore) MigrateGeneratedContents(bots []protocol.Bot) error {
-	if err := os.MkdirAll(c.generatedContentDir, dirPerm); err != nil {
-		return err
-	}
-	c.migrateAllLegacyDirs()
-	return c.importLegacyMagpieMedia(bots)
-}
-
-// migrateAllLegacyDirs 把旧版 artifacts/ 下的内容目录迁移到 generated-content/ 并补 kind:"web"。
-func (c *GeneratedContentStore) migrateAllLegacyDirs() {
-	entries, err := os.ReadDir(c.legacyArtifactsDir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		id := entry.Name()
-		if !entry.IsDir() || strings.HasPrefix(id, ".") || !IsValidGeneratedContentID(id) {
-			continue
-		}
-		c.ensureLegacyMigrated(id)
-	}
-}
-
-// ensureLegacyMigrated 幂等迁移单个旧版内容目录（保留 meta 其他字段与全部 vN 目录）。
-func (c *GeneratedContentStore) ensureLegacyMigrated(id string) {
-	if !IsValidGeneratedContentID(id) {
-		return
-	}
-	if fileExists(c.metaPath(id)) {
-		return
-	}
-	srcDir := c.legacyPath(id)
-	if !fileExists(srcDir) {
-		return
-	}
-	legacyMigrateMu.Lock()
-	defer legacyMigrateMu.Unlock()
-	if fileExists(c.metaPath(id)) {
-		return
-	}
-	if !fileExists(srcDir) {
-		return
-	}
-	if err := os.MkdirAll(c.generatedContentDir, dirPerm); err != nil {
-		return
-	}
-	dstDir := c.contentPath(id)
-	if !fileExists(dstDir) {
-		if err := os.Rename(srcDir, dstDir); err != nil {
-			if copyErr := copyTree(srcDir, dstDir); copyErr != nil {
-				return
-			}
-			_ = os.RemoveAll(srcDir)
-		}
-	}
-	metaPath := filepath.Join(dstDir, GeneratedContentMetaFileName)
-	data, err := os.ReadFile(metaPath)
-	if err != nil {
-		return
-	}
-	var meta protocol.GeneratedContentMeta
-	if err := json.Unmarshal(data, &meta); err != nil {
-		return
-	}
-	meta.Kind = protocol.GeneratedContentKindWeb
-	_ = writeJSONAtomic(metaPath, meta, false)
-}
-
-// importLegacyMagpieMedia 扫描各 Bot 工作区 magpie/{image,video}-* 历史媒体并导入统一内容库（硬链接优先，保留原文件）。
-func (c *GeneratedContentStore) importLegacyMagpieMedia(bots []protocol.Bot) error {
-	botByWorkspace := make(map[string]protocol.Bot, len(bots))
-	for _, bot := range bots {
-		if ws := strings.TrimSpace(bot.WorkspacePath); ws != "" {
-			botByWorkspace[filepath.Clean(ws)] = bot
-		}
-	}
-	type candidate struct {
-		workspace string
-		bot       *protocol.Bot
-	}
-	seen := make(map[string]struct{})
-	candidates := make([]candidate, 0, len(bots))
-	for _, bot := range bots {
-		ws := strings.TrimSpace(bot.WorkspacePath)
-		if ws == "" {
-			continue
-		}
-		clean := filepath.Clean(ws)
-		if _, ok := seen[clean]; ok {
-			continue
-		}
-		seen[clean] = struct{}{}
-		botCopy := bot
-		candidates = append(candidates, candidate{workspace: clean, bot: &botCopy})
-	}
-	if entries, err := os.ReadDir(filepath.Join(c.rootDir, "bots")); err == nil {
-		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || entry.Name() == BotsSharedDirName {
-				continue
-			}
-			clean := filepath.Clean(filepath.Join(c.rootDir, "bots", entry.Name()))
-			if _, ok := seen[clean]; ok {
-				continue
-			}
-			seen[clean] = struct{}{}
-			var matched *protocol.Bot
-			if bot, ok := botByWorkspace[clean]; ok {
-				botCopy := bot
-				matched = &botCopy
-			}
-			candidates = append(candidates, candidate{workspace: clean, bot: matched})
-		}
-	}
-	sort.Slice(candidates, func(i, j int) bool { return candidates[i].workspace < candidates[j].workspace })
-
-	for _, cand := range candidates {
-		magpieDir := filepath.Join(cand.workspace, MagpieLegacyOutputDirName)
-		entries, err := os.ReadDir(magpieDir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			kind := ""
-			switch {
-			case strings.HasPrefix(entry.Name(), "image-"):
-				kind = protocol.GeneratedContentKindImage
-			case strings.HasPrefix(entry.Name(), "video-"):
-				kind = protocol.GeneratedContentKindVideo
-			default:
-				continue
-			}
-			info, err := entry.Info()
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			srcPath := filepath.Join(magpieDir, entry.Name())
-			id := legacyMediaGeneratedContentID(kind, srcPath)
-			dstDir := c.contentPath(id)
-			if fileExists(c.metaPath(id)) || fileExists(dstDir) {
-				continue
-			}
-			entryFile := entry.Name()
-			if !IsSafeRelativePath(entryFile) {
-				entryFile = "content" + normalizeExtension(filepath.Ext(entry.Name()))
-			}
-			v1Dir := c.versionDir(id, 1)
-			if err := os.MkdirAll(v1Dir, dirPerm); err != nil {
-				continue
-			}
-			dstFile := filepath.Join(v1Dir, entryFile)
-			if err := os.Link(srcPath, dstFile); err != nil {
-				if copyErr := copyFile(srcPath, dstFile); copyErr != nil {
-					_ = os.RemoveAll(dstDir)
-					continue
-				}
-			}
-			mtime := info.ModTime()
-			ts := protocol.NewTimestamp(mtime)
-			label := "图片"
-			if kind == protocol.GeneratedContentKindVideo {
-				label = "视频"
-			}
-			mimeType := GeneratedContentMIMEType(entryFile)
-			meta := protocol.GeneratedContentMeta{
-				ID:             id,
-				Kind:           kind,
-				Title:          fmt.Sprintf("%s · %s", label, mtime.Local().Format("01-02 15:04")),
-				CurrentVersion: 1,
-				Versions: []protocol.GeneratedContentVersion{{
-					Version:    1,
-					CreatedAt:  ts,
-					EntryFile:  entryFile,
-					FileCount:  1,
-					TotalBytes: int(info.Size()),
-					MimeType:   &mimeType,
-				}},
-				CreatedAt: ts,
-				UpdatedAt: ts,
-			}
-			if cand.bot != nil {
-				botID := cand.bot.ID
-				botName := cand.bot.Name
-				meta.BotID = &botID
-				meta.BotName = &botName
-			}
-			if err := writeJSONAtomic(c.metaPath(id), meta, false); err != nil {
-				_ = os.RemoveAll(dstDir)
-				continue
-			}
-		}
-	}
-	return nil
-}
-
-// legacyMediaGeneratedContentID 由源文件路径生成稳定可重复的导入内容 ID，保证迁移幂等。
-func legacyMediaGeneratedContentID(kind, srcPath string) string {
-	sum := sha1.Sum([]byte(filepath.Clean(srcPath)))
-	prefix := "img"
-	if kind == protocol.GeneratedContentKindVideo {
-		prefix = "vid"
-	}
-	return prefix + "-" + hex.EncodeToString(sum[:legacyImportIDHashBytes])
 }
 
 func normalizeExtension(ext string) string {
@@ -951,44 +718,6 @@ func extensionForMIME(mimeType string) string {
 	default:
 		return ""
 	}
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, filePerm)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(out, in)
-	closeErr := out.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	return closeErr
-}
-
-func copyTree(srcDir, dstDir string) error {
-	return filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(srcDir, p)
-		if err != nil {
-			return err
-		}
-		dstPath := filepath.Join(dstDir, rel)
-		if d.IsDir() {
-			return os.MkdirAll(dstPath, dirPerm)
-		}
-		if err := os.MkdirAll(filepath.Dir(dstPath), dirPerm); err != nil {
-			return err
-		}
-		return copyFile(p, dstPath)
-	})
 }
 
 func generateGeneratedContentID(kind, title string) string {

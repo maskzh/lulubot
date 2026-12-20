@@ -1,13 +1,11 @@
 import Foundation
 
-/// 指向某个网页内容（可选指定版本号与子资源路径）的结构化引用，统一解析 `artifact://` 与 `/generated-content/...`（兼容旧 `/a/...`）
+/// 指向某个网页内容（可选指定版本号与子资源路径）的结构化引用，统一解析 `artifact://` 与 `/generated-content/...`
 public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
     /// 跨端自定义 URL Scheme
     public static let scheme = "artifact"
     /// 服务端生成内容 HTTP 统一挂载前缀
     public static let generatedContentHTTPPrefix = "/generated-content/"
-    /// 旧版网页作品 HTTP 前缀（仅兼容解析）
-    public static let legacyHTTPPrefix = "/a/"
 
     public let id: String
     public let version: Int?
@@ -43,7 +41,7 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
         return path
     }
 
-    /// 解析 `artifact://<id>[/v<N>][/<asset>]` 或 `http(s)://<host>/generated-content|a/<id>[/v<N>][/<asset>]`
+    /// 解析 `artifact://<id>[/v<N>][/<asset>]` 或 `http(s)://<host>/generated-content/<id>[/v<N>][/<asset>]`
     public static func parse(_ url: URL) -> ArtifactReference? {
         let lowerScheme = url.scheme?.lowercased()
         if lowerScheme == Self.scheme {
@@ -55,10 +53,10 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
         }
         if lowerScheme == "http" || lowerScheme == "https" {
             let path = url.path
-            guard let prefix = [Self.generatedContentHTTPPrefix, Self.legacyHTTPPrefix].first(where: { path.hasPrefix($0) }) else {
+            guard path.hasPrefix(Self.generatedContentHTTPPrefix) else {
                 return nil
             }
-            let rest = String(path.dropFirst(prefix.count))
+            let rest = String(path.dropFirst(Self.generatedContentHTTPPrefix.count))
             let components = rest
                 .split(separator: "/", omittingEmptySubsequences: true)
                 .map(String.init)

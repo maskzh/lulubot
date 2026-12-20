@@ -93,12 +93,7 @@ func (s *Server) authorizeArchiveRequest(r *http.Request) bool {
 
 func (s *Server) handleBotExportHTTP(w http.ResponseWriter, r *http.Request, botID string) {
 	q := r.URL.Query()
-	includeGeneratedContentsRaw := q.Get("generatedContents")
-	if includeGeneratedContentsRaw == "" {
-		// 兼容旧客户端 artifacts 查询参数
-		includeGeneratedContentsRaw = q.Get("artifacts")
-	}
-	includeGeneratedContents := parseBoolQueryDefault(includeGeneratedContentsRaw, true)
+	includeGeneratedContents := parseBoolQueryDefault(q.Get("generatedContents"), true)
 	includeSecrets := parseBoolQueryDefault(q.Get("includeSecrets"), false)
 
 	tmp, err := os.CreateTemp("", "lulubot-export-*.tar.gz")

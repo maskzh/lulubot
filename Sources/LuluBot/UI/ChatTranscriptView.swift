@@ -25,7 +25,7 @@ enum ChatTranscriptView {
         }
     }
 
-    /// 统一处理对话流中的链接点击：artifact:// 或 /a/... 走内置沙箱预览窗口，file:// 走 Quick Look / Finder，其余交系统默认打开
+    /// 统一处理对话流中的链接点击：artifact:// 或 /generated-content/... 走内置沙箱预览窗口，file:// 走 Quick Look / Finder，其余交系统默认打开
     @MainActor
     private static func handleOpenURL(_ url: URL, state: AppState, connection: MacConnection) -> OpenURLAction.Result {
         let remoteFiles = connection.session.remoteFiles

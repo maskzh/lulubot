@@ -1,18 +1,15 @@
 package generatedcontent
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-func TestGeneratedContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
+func TestGeneratedContentHandlerRoutesWebSandbox(t *testing.T) {
 	cs := store.NewGeneratedContentStore(t.TempDir())
 	htmlV1 := "<h1>v1</h1>"
 	htmlV2 := "<h1>v2</h1>"
@@ -34,8 +31,8 @@ func TestGeneratedContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 
 	h := NewHandler(cs)
 
-	// 非 /generated-content/、/a/ 路径返回 426 Upgrade Required
-	for _, uri := range []string{"/health", "/other/calc/"} {
+	// 非 /generated-content/ 路径（含旧 /a/ 前缀）返回 426 Upgrade Required
+	for _, uri := range []string{"/health", "/other/calc/", "/a/calc/"} {
 		req := httptest.NewRequest(http.MethodGet, uri, nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -52,15 +49,13 @@ func TestGeneratedContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 		t.Fatalf("POST /generated-content/ 应返回 405, got %d", rec.Code)
 	}
 
-	// 缺尾斜杠 301 重定向（/generated-content 与兼容 /a）
+	// 缺尾斜杠 301 重定向
 	for _, tc := range []struct {
 		uri  string
 		want string
 	}{
 		{"/generated-content/calc", "/generated-content/calc/"},
 		{"/generated-content/calc/v1", "/generated-content/calc/v1/"},
-		{"/a/calc", "/a/calc/"},
-		{"/a/calc/v1", "/a/calc/v1/"},
 	} {
 		req = httptest.NewRequest(http.MethodGet, tc.uri, nil)
 		rec = httptest.NewRecorder()
@@ -76,15 +71,6 @@ func TestGeneratedContentHandlerRoutesWebSandboxAndLegacyAlias(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Body.String() != htmlV2 {
 		t.Fatalf("GET /generated-content/calc/ 结果异常: code=%d body=%q", rec.Code, rec.Body.String())
-	}
-	assertSandboxHeaders(t, rec)
-
-	// 旧 /a/ 链接为兼容别名，继续从统一内容库读取
-	req = httptest.NewRequest(http.MethodGet, "/a/calc/", nil)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || rec.Body.String() != htmlV2 {
-		t.Fatalf("GET /a/calc/ 别名异常: code=%d body=%q", rec.Code, rec.Body.String())
 	}
 	assertSandboxHeaders(t, rec)
 
@@ -191,42 +177,6 @@ func TestGeneratedContentHandlerMediaMIMEAndRangeStreaming(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/octet-stream" || rec.Body.String() != "glb" {
 		t.Fatalf("扩展类型响应异常: code=%d ct=%q body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
-	}
-}
-
-func TestGeneratedContentHandlerLazyMigratesLegacyArtifactOnFirstAccess(t *testing.T) {
-	root := t.TempDir()
-	legacyDir := filepath.Join(root, "artifacts", "legacy-page", "v1")
-	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "index.html"), []byte("<h1>legacy</h1>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	meta := map[string]any{
-		"id": "legacy-page", "title": "旧网页", "currentVersion": 1,
-		"versions":  []map[string]any{{"version": 1, "createdAt": "2026-12-01T08:00:00Z", "entryFile": "index.html", "fileCount": 1, "totalBytes": 18}},
-		"createdAt": "2026-12-01T08:00:00Z", "updatedAt": "2026-12-01T08:00:00Z",
-	}
-	data, _ := json.Marshal(meta)
-	if err := os.WriteFile(filepath.Join(root, "artifacts", "legacy-page", "meta.json"), data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cs := store.NewGeneratedContentStore(root)
-	h := NewHandler(cs)
-	req := httptest.NewRequest(http.MethodGet, "/a/legacy-page/", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>legacy</h1>" {
-		t.Fatalf("旧链接首次访问应懒迁移并正常返回: code=%d body=%q", rec.Code, rec.Body.String())
-	}
-	if _, err := os.Stat(filepath.Join(root, "generated-content", "legacy-page", "meta.json")); err != nil {
-		t.Fatalf("首次访问应迁移到 generated-content/: %v", err)
-	}
-	migrated, err := cs.LoadMeta("legacy-page")
-	if err != nil || migrated.Kind != "web" {
-		t.Fatalf("懒迁移后应补齐 kind=web: meta=%+v err=%v", migrated, err)
 	}
 }
 

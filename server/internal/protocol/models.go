@@ -839,28 +839,22 @@ type GeneratedContentMeta struct {
 	UpdatedAt      Timestamp                 `json:"updatedAt"`
 }
 
-// MarshalJSON 保证 kind 非空且 versions 编码为 [] 而非 null。
+// MarshalJSON 保证 versions 编码为 [] 而非 null。
 func (m GeneratedContentMeta) MarshalJSON() ([]byte, error) {
 	type alias GeneratedContentMeta
 	a := alias(m)
-	if a.Kind == "" {
-		a.Kind = GeneratedContentKindWeb
-	}
 	if a.Versions == nil {
 		a.Versions = []GeneratedContentVersion{}
 	}
 	return json.Marshal(a)
 }
 
-// UnmarshalJSON 容错解码 GeneratedContentMeta：旧 meta 缺少 kind 时按网页处理，保证 versions 非 nil。
+// UnmarshalJSON 解码 GeneratedContentMeta 并保证 versions 非 nil。
 func (m *GeneratedContentMeta) UnmarshalJSON(data []byte) error {
 	type alias GeneratedContentMeta
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
-	}
-	if a.Kind == "" {
-		a.Kind = GeneratedContentKindWeb
 	}
 	if a.Versions == nil {
 		a.Versions = []GeneratedContentVersion{}

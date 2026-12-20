@@ -628,10 +628,6 @@ func (e *Engine) bootstrapLocked() error {
 	_ = e.store.PruneOrphanedState()
 
 	e.reloadLocked(false)
-	// 幂等迁移旧版 artifacts/ 与 Bot 工作区 magpie/ 历史媒体到统一生成内容库
-	if generatedContentStore := e.store.GeneratedContentStore(); generatedContentStore != nil {
-		_ = generatedContentStore.MigrateGeneratedContents(e.bots)
-	}
 	e.normalizeStaleBlockingSurfacesLocked()
 	e.botActivities = make(map[string]protocol.BotActivity)
 	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())

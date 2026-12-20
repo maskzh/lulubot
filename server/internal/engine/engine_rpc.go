@@ -612,7 +612,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
-	case protocol.MethodDeleteGeneratedContent, protocol.LegacyMethodDeleteArtifact:
+	case protocol.MethodDeleteGeneratedContent:
 		var params struct {
 			ID string `json:"id"`
 		}
