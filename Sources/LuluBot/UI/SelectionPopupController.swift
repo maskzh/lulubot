@@ -221,7 +221,7 @@ final class SelectionPopupController {
         guard let frontApp = NSWorkspace.shared.frontmostApplication,
               frontApp.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               !SelectionCapturePolicy.shouldIgnoreBundle(frontApp.bundleIdentifier),
-              !state.sortedConversationItems.isEmpty else {
+              !state.selectionPopupItems.isEmpty else {
             return
         }
         let targetPID = frontApp.processIdentifier
@@ -247,7 +247,7 @@ final class SelectionPopupController {
     }
 
     private func present(envelope: MessageAttachments, anchor: CGPoint) {
-        let targets = Array(state.sortedConversationItems.prefix(Self.maxVisibleTargets))
+        let targets = Array(state.selectionPopupItems.prefix(Self.maxVisibleTargets))
         guard !targets.isEmpty else { return }
 
         panelState.envelope = envelope

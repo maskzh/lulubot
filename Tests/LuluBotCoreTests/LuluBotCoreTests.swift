@@ -83,8 +83,14 @@ struct LuluBotCoreTests {
         #expect(decoded.enableShortcuts == true)
         #expect(decoded.enableSystemControl == true)
         #expect(decoded.quickEntryHotKey == nil)
+        #expect(decoded.selectionPopupTargets.isEmpty)
 
         var settings = ClientPreferences()
+        settings.selectionPopupTargets = [
+            SelectionPopupTargetPreference(serverId: "local", conversationId: "bot-1", isEnabled: false)
+        ]
+        let persistedTargets = try JSONDecoder().decode(ClientPreferences.self, from: JSONEncoder().encode(settings))
+        #expect(persistedTargets.selectionPopupTargets == settings.selectionPopupTargets)
         let missingAll = FeaturePrerequisites(
             hasAccessibilityPermission: false,
             hasScreenRecordingPermission: false,

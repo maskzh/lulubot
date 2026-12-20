@@ -106,11 +106,26 @@ public enum NotificationOpenTarget: String, Codable, CaseIterable, Identifiable,
     }
 }
 
+/// 划词浮条单个目标（Bot / 群聊）的显示偏好，数组顺序即浮条展示顺序
+public struct SelectionPopupTargetPreference: Codable, Equatable, Sendable {
+    public var serverId: String
+    public var conversationId: String
+    public var isEnabled: Bool
+
+    public init(serverId: String, conversationId: String, isEnabled: Bool = true) {
+        self.serverId = serverId
+        self.conversationId = conversationId
+        self.isEnabled = isEnabled
+    }
+}
+
 /// 客户端本地偏好（仅存本机 UserDefaults，不走服务端协议；缺失的字段取默认值）
 public struct ClientPreferences: Codable, Equatable, Sendable {
     public var enableSelectionCapture: Bool
     /// 划选文字后在鼠标旁浮现 Bot 快捷发送浮条（Mac 专属，依赖辅助功能权限）
     public var enableSelectionPopup: Bool
+    /// 划词浮条中显示的目标及顺序（未配置的新目标默认启用并追加在末尾）
+    public var selectionPopupTargets: [SelectionPopupTargetPreference]
     public var enableClipboardFallback: Bool
     public var enableScreenshot: Bool
     public var enableAttachments: Bool
@@ -138,6 +153,7 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
     public init(
         enableSelectionCapture: Bool = true,
         enableSelectionPopup: Bool = true,
+        selectionPopupTargets: [SelectionPopupTargetPreference] = [],
         enableClipboardFallback: Bool = true,
         enableScreenshot: Bool = true,
         enableAttachments: Bool = true,
@@ -154,6 +170,7 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableSelectionPopup = enableSelectionPopup
+        self.selectionPopupTargets = selectionPopupTargets
         self.enableClipboardFallback = enableClipboardFallback
         self.enableScreenshot = enableScreenshot
         self.enableAttachments = enableAttachments
@@ -173,6 +190,7 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enableSelectionCapture = try c.decodeIfPresent(Bool.self, forKey: .enableSelectionCapture) ?? true
         enableSelectionPopup = try c.decodeIfPresent(Bool.self, forKey: .enableSelectionPopup) ?? true
+        selectionPopupTargets = try c.decodeIfPresent([SelectionPopupTargetPreference].self, forKey: .selectionPopupTargets) ?? []
         enableClipboardFallback = try c.decodeIfPresent(Bool.self, forKey: .enableClipboardFallback) ?? true
         enableScreenshot = try c.decodeIfPresent(Bool.self, forKey: .enableScreenshot) ?? true
         enableAttachments = try c.decodeIfPresent(Bool.self, forKey: .enableAttachments) ?? true

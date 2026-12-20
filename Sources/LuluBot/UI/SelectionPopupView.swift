@@ -35,12 +35,12 @@ struct SelectionPopupView: View {
     private static let capsuleHeight: CGFloat = avatarButtonSize + capsulePadding * 2
 
     private var visibleItems: [ServerConversationItem<ConversationModels>] {
-        let items = state.sortedConversationItems
+        let items = state.selectionPopupItems
         return popupState.isExpanded ? items : Array(items.prefix(maxVisibleTargets))
     }
 
     private var hasMore: Bool {
-        !popupState.isExpanded && state.sortedConversationItems.count > maxVisibleTargets
+        !popupState.isExpanded && state.selectionPopupItems.count > maxVisibleTargets
     }
 
     var body: some View {

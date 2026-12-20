@@ -18,6 +18,36 @@ extension AppState {
     /// 是否存在多台服务器（侧栏多服标识与新建菜单分组用）
     var isMultiServer: Bool { pool.connections.count > 1 }
 
+    /// 划词浮条目标配置（按配置顺序，包含全部可用 Bot / 群聊的开关状态）
+    var selectionPopupTargets: [ResolvedSelectionPopupTarget] {
+        clientPreferences.resolvedSelectionPopupTargets(available: sortedConversationItems.map(\.ref))
+    }
+
+    /// 划词浮条实际显示的会话（按配置顺序且仅保留启用项）
+    var selectionPopupItems: [ServerConversationItem<ConversationModels>] {
+        let itemsByRef = Dictionary(uniqueKeysWithValues: sortedConversationItems.map { ($0.ref, $0) })
+        return selectionPopupTargets.compactMap { target in
+            guard target.isEnabled else { return nil }
+            return itemsByRef[target.ref]
+        }
+    }
+
+    /// 切换划词浮条中某个 Bot / 群聊的显示开关
+    func setSelectionPopupTarget(_ ref: ConversationRef, enabled: Bool) {
+        let available = sortedConversationItems.map(\.ref)
+        var updated = clientPreferences
+        updated.setSelectionPopupTarget(ref, enabled: enabled, available: available)
+        updateClientPreferences(updated)
+    }
+
+    /// 拖动调整划词浮条中目标的显示顺序
+    func moveSelectionPopupTarget(_ source: ConversationRef, to destination: ConversationRef) {
+        let available = sortedConversationItems.map(\.ref)
+        var updated = clientPreferences
+        updated.moveSelectionPopupTarget(source, to: destination, available: available)
+        updateClientPreferences(updated)
+    }
+
     /// 当前有效的选中会话引用（存盘值失效时回退到排序后的第一项）
     var selectedConversationRef: ConversationRef? {
         if let selected = selectedConversation, isConversationAvailable(selected) { return selected }
