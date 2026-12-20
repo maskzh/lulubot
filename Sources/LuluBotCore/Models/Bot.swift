@@ -188,27 +188,36 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
         if state == .offline {
             let name = agentName ?? "Agent"
             resolved.message = L("启动 \(name)", "Starting \(name)")
-        } else if let activity {
-            let shown = activity.displayed(at: now)
-            if shown.kind != .thinking {
-                // 优先级 1：钩子正在执行工具或处于最短展示保留期内
-                resolved.message = shown.localizedMessage
-            } else {
-                // 优先级 2：回落到 herdr 主动上报的状态（status.msg / foregroundCommand）；
-                // 刚结束工具后仅接受晚于工具结束时间的 status.msg，避免陈旧轮询文案顶回旧步骤
-                let hasFreshMessage: Bool
-                if let msg = resolved.message?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
-                    hasFreshMessage = activity.previousKind == nil || (statusSince.map { $0 > activity.updatedAt } ?? false)
-                } else {
-                    hasFreshMessage = false
-                }
-                if !hasFreshMessage {
-                    let hasForeground = !(resolved.foregroundCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                    resolved.message = hasForeground ? nil : shown.localizedMessage
-                }
-            }
+            return resolved
+        }
+        let reportedMessage = resolved.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reported = (reportedMessage?.isEmpty == false) ? reportedMessage : nil
+        guard let activity else {
+            resolved.message = reported
+            return resolved
+        }
+        let shown = activity.displayed(at: now)
+        let toolMessage = shown.kind != .thinking ? shown.localizedMessage : nil
+        if let reported {
+            // 优先级 1：herdr 自报状态作为主文案，钩子工具动作（含最短展示保留期）整合在同一行
+            resolved.message = toolMessage.map { Self.mergedStatusMessage(reported: reported, tool: $0) } ?? reported
+        } else if let toolMessage {
+            // 优先级 2：无自报状态时展示钩子工具动作
+            resolved.message = toolMessage
+        } else {
+            // 优先级 3：无自报状态与工具动作时，有前台命令则置空 message 回落到前台命令，否则展示思考中
+            let hasForeground = !(resolved.foregroundCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            resolved.message = hasForeground ? nil : shown.localizedMessage
         }
         return resolved
+    }
+
+    /// 单行整合自报状态与工具动作；两者相同或互相包含时只保留自报状态，避免重复
+    private static func mergedStatusMessage(reported: String, tool: String) -> String {
+        if reported == tool || reported.contains(tool) || tool.contains(reported) {
+            return reported
+        }
+        return "\(reported) · \(tool)"
     }
 }
 

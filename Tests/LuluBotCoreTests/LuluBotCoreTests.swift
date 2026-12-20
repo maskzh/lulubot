@@ -687,18 +687,24 @@ struct LuluBotCoreTests {
         }
     }
 
-    @Test("状态优先级：Hook 工具动作 > 新鲜 herdr 上报状态 / 前台命令 > 思考中，并防止陈旧轮询文案顶回")
-    func runtimeStatusPrefersFreshActivityOverStaleReportedMessage() {
+    @Test("状态优先级：herdr 自报状态为主并与 Hook 工具动作单行整合 > 工具动作 / 前台命令 > 思考中")
+    func runtimeStatusMergesReportedMessageAndToolActivity() {
         let now = Date()
-        // herdr 轮询仍停在上一条慢命令上（无 statusSince 或 statusSince <= activity.updatedAt）
-        let staleReportedNoTimestamp = BotRuntimeStatus(state: .working, message: "运行 rtk git status")
-        let staleReportedOldTimestamp = BotRuntimeStatus(
+        // Claude Code 自报状态：status_ms 停留在 working 切换时刻（早于钩子活动），msg 却是最新的
+        let reported = BotRuntimeStatus(
             state: .working,
-            message: "运行 rtk git status",
-            statusSince: now.addingTimeInterval(-2)
+            message: "检查测试失败原因",
+            statusSince: now.addingTimeInterval(-30),
+            foregroundCommand: "swift test"
         )
-        // 钩子已上报「运行 rtk git diff」结束，处于最短展示时长内
-        let thinking = BotActivity(
+        let running = BotActivity(
+            botId: "bot-claude",
+            kind: .runningCommand,
+            detail: "rtk git diff",
+            updatedAt: now
+        )
+        // 钩子已上报工具结束，处于最短展示时长内
+        let thinkingWithPrevious = BotActivity(
             botId: "bot-claude",
             kind: .thinking,
             step: 3,
@@ -706,47 +712,89 @@ struct LuluBotCoreTests {
             previousDetail: "rtk git diff",
             updatedAt: now
         )
+        let thinking = BotActivity(botId: "bot-claude", kind: .thinking, step: 3, updatedAt: now)
         let afterHoldTime = now.addingTimeInterval(BotActivityBridge.minimumToolDisplaySeconds + 0.1)
+        let toolText = BotActivity(botId: "bot-claude", kind: .runningCommand, detail: "rtk git diff", updatedAt: now).localizedMessage
 
-        // 优先级 1：1.2s 保留期内展示 Hook 上一步工具文案，即使 herdr 有新文案也不覆盖
-        let freshReported = BotRuntimeStatus(
-            state: .working,
-            message: "Synthesizing answer",
-            statusSince: now.addingTimeInterval(0.5),
-            foregroundCommand: "swift test"
+        // 优先级 1：自报状态为主文案，工具动作整合在同一行
+        let runningResolved = reported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: running,
+            now: now
         )
-        let duringHold = freshReported.resolving(
+        #expect(runningResolved.message == "检查测试失败原因 · \(toolText)")
+
+        // 最短展示保留期内继续整合上一步工具文案
+        let duringHold = reported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: thinkingWithPrevious,
+            now: now
+        )
+        #expect(duringHold.message == "检查测试失败原因 · \(toolText)")
+
+        // 保留期结束后只显示自报状态（不再因 statusSince 陈旧而丢弃）
+        let afterHold = reported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: thinkingWithPrevious,
+            now: afterHoldTime
+        )
+        #expect(afterHold.message == "检查测试失败原因")
+
+        // 自报状态与工具动作重复时不重复拼接
+        let duplicateReported = BotRuntimeStatus(state: .working, message: toolText)
+        let deduped = duplicateReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: running,
+            now: now
+        )
+        #expect(deduped.message == toolText)
+        let containingReported = BotRuntimeStatus(state: .working, message: "准备\(toolText)并检查结果")
+        let contained = containingReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: running,
+            now: now
+        )
+        #expect(contained.message == "准备\(toolText)并检查结果")
+
+        // 优先级 2：无自报状态时展示工具动作，思考态有前台命令时回落到前台命令，否则「思考中」
+        let noReported = BotRuntimeStatus(state: .working, foregroundCommand: "swift test")
+        let toolOnly = noReported.resolving(
+            hasPendingTasks: true,
+            agentIntegration: .claudeCode,
+            agentName: ExternalAgent.claudeCode.name,
+            activity: running,
+            now: now
+        )
+        #expect(toolOnly.message == toolText)
+        let foregroundFallback = noReported.resolving(
             hasPendingTasks: true,
             agentIntegration: .claudeCode,
             agentName: ExternalAgent.claudeCode.name,
             activity: thinking,
             now: now
         )
-        #expect(duringHold.message == BotActivity(botId: "bot-claude", kind: .runningCommand, detail: "rtk git diff", updatedAt: now).localizedMessage)
-
-        // 最短展示时长结束后：陈旧的 herdr 文案（无时间戳或早于工具结束时间）不顶回旧命令，落回「思考中」
-        for stale in [staleReportedNoTimestamp, staleReportedOldTimestamp] {
-            let afterHoldStale = stale.resolving(
-                hasPendingTasks: true,
-                agentIntegration: .claudeCode,
-                agentName: ExternalAgent.claudeCode.name,
-                activity: thinking,
-                now: afterHoldTime
-            )
-            #expect(afterHoldStale.message == BotActivity(botId: "bot-claude", kind: .thinking, updatedAt: now).localizedMessage)
-        }
-
-        // 最短展示时长结束后：晚于工具结束时间的 herdr 新上报状态（优先级 2）正常生效
-        let afterHoldFresh = freshReported.resolving(
+        #expect(foregroundFallback.message == nil)
+        #expect(foregroundFallback.foregroundCommand == "swift test")
+        let thinkingOnly = BotRuntimeStatus(state: .working).resolving(
             hasPendingTasks: true,
-            agentIntegration: .claudeCode,
-            agentName: ExternalAgent.claudeCode.name,
+            agentIntegration: .codex,
+            agentName: ExternalAgent.codex.name,
             activity: thinking,
-            now: afterHoldTime
+            now: now
         )
-        #expect(afterHoldFresh.message == "Synthesizing answer")
+        #expect(thinkingOnly.message == thinking.localizedMessage)
 
-        // 最短展示时长结束后：无有效 status.msg（如 agy 被过滤或陈旧被忽略）但有实时 foregroundCommand 时，置空 message 以回落到前台命令
+        // 无有效 status.msg（agy 会话标题被过滤）但有实时 foregroundCommand 时，置空 message 以回落到前台命令
         let agyWithForeground = BotRuntimeStatus(
             state: .working,
             message: "Simple Greeting",
@@ -757,21 +805,21 @@ struct LuluBotCoreTests {
             hasPendingTasks: true,
             agentIntegration: .agy,
             agentName: ExternalAgent.agy.name,
-            activity: thinking,
+            activity: thinkingWithPrevious,
             now: afterHoldTime
         )
         #expect(agyAfterHold.message == nil)
         #expect(agyAfterHold.foregroundCommand == "swift build")
 
-        // 没有钩子活动时仍以 herdr 文案兜底
-        let noActivity = staleReportedNoTimestamp.resolving(
+        // 没有钩子活动时仍显示 herdr 文案
+        let noActivity = reported.resolving(
             hasPendingTasks: true,
             agentIntegration: .claudeCode,
             agentName: ExternalAgent.claudeCode.name,
             activity: nil,
             now: now
         )
-        #expect(noActivity.message == "运行 rtk git status")
+        #expect(noActivity.message == "检查测试失败原因")
 
         // 阻塞等待确认与离线启动中保持最高优先级不变
         let blocked = BotRuntimeStatus(state: .blocked, blocked: BotBlockedPrompt(kind: .permission, message: "Allow?"))
