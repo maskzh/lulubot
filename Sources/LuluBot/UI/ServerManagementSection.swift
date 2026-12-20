@@ -18,6 +18,8 @@ struct ServerManagementSection: View {
     private static let iconOptionCellSize: CGFloat = 36
     /// 图标选择 popover 每行列数
     private static let iconPickerColumns = 4
+    /// 服务器第二行描述保持单行时允许缩小到的最小比例（过长先缩小字号，不省略）
+    private static let detailMinimumScale: CGFloat = 0.7
 
     var body: some View {
         Section {
@@ -139,7 +141,8 @@ struct ServerManagementSection: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .minimumScaleFactor(Self.detailMinimumScale)
+                    .help(peer?.detail ?? profile.address)
             }
 
             Spacer(minLength: DS.Spacing.xs)
@@ -204,6 +207,8 @@ struct ServerManagementSection: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(Self.detailMinimumScale)
+                        .help(detail)
                 }
             }
             Spacer(minLength: DS.Spacing.xs)
