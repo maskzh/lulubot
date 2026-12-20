@@ -224,6 +224,7 @@ type m3Harness struct {
 	tailnetCtrl *mockTailnetController
 	asrServer   *httptest.Server
 	getLastAuth func() string
+	getLastPath func() string
 }
 
 func newM3Harness(t *testing.T, forceTailnet bool, tailnetHost string) *m3Harness {
@@ -255,9 +256,11 @@ func newM3Harness(t *testing.T, forceTailnet bool, tailnetHost string) *m3Harnes
 
 	var authMu sync.Mutex
 	var lastAuth string
+	var lastPath string
 	asrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authMu.Lock()
 		lastAuth = r.Header.Get("Authorization")
+		lastPath = r.URL.Path
 		authMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"text":"  你好，这是语音转写结果  "}`))
@@ -315,6 +318,11 @@ func newM3Harness(t *testing.T, forceTailnet bool, tailnetHost string) *m3Harnes
 			authMu.Lock()
 			defer authMu.Unlock()
 			return lastAuth
+		},
+		getLastPath: func() string {
+			authMu.Lock()
+			defer authMu.Unlock()
+			return lastPath
 		},
 	}
 }
@@ -695,4 +703,120 @@ func TestM3All55Methods(t *testing.T) {
 	if startedCnt == 0 || stoppedCnt == 0 {
 		t.Fatalf("ForceEnableTailnet 启动与 Stop 生命周期未触发: start=%d stop=%d", startedCnt, stoppedCnt)
 	}
+}
+
+func TestM3SpeechProviderSettings(t *testing.T) {
+	h := newM3Harness(t, false, "")
+	c := h.dialUnix(protocol.ClientKindTool)
+
+	wsSub := dialWS(t, "ws://"+h.srv.WebSocketAddr()+protocol.WebSocketPath)
+	defer wsSub.close()
+	wsSub.send(0, protocol.MethodHello, protocol.HelloParams{
+		ProtocolVersion: protocol.Version, Build: "ios-1", Client: protocol.ClientKindMobile,
+	})
+	_, _ = wsSub.readUntilReply(0)
+	wsSub.send(1, protocol.MethodSnapshot, nil)
+	_, _ = wsSub.readUntilReply(1)
+
+	const magpieKey = "sk-magpie-speech-123"
+	const deepseekKey = "sk-deepseek-speech-456"
+
+	// 切到 Magpie 提供商并覆盖 Base URL：无需 API Key 即可用并广播。
+	settings := protocol.DefaultServerSettings()
+	settings.SpeechToTextProvider = protocol.SpeechProviderMagpie
+	settings.SpeechToTextMagpieBaseURL = h.asrServer.URL + "/magpie/v1"
+	settings.SpeechToTextDeepSeekBaseURL = h.asrServer.URL + "/deepseek/v1"
+	if r := c.call(protocol.MethodUpdateServerSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("updateServerSettings 失败: %+v", r)
+	}
+	var srData protocol.SpeechRecognitionAvailableEventData
+	readSpeechAvailableEvent(t, wsSub, &srData)
+	if !srData.SpeechRecognitionAvailable {
+		t.Fatalf("事件载荷应为 speechRecognitionAvailable=true: %+v", srData)
+	}
+
+	wav := buildValidPCMWAV(16000, 3200)
+	asrReply := c.call(protocol.MethodTranscribeAudio, map[string]any{"audio": wav})
+	if asrReply.Kind != protocol.ReplyKindText || asrReply.Text == nil || *asrReply.Text != "你好，这是语音转写结果" {
+		t.Fatalf("Magpie 提供商转写结果异常: %+v", asrReply)
+	}
+	if got := h.getLastAuth(); got != "" {
+		t.Fatalf("Magpie 未配置 Key 时不应带 Authorization: %q", got)
+	}
+	if got := h.getLastPath(); got != "/magpie/v1/audio/transcriptions" {
+		t.Fatalf("Magpie 应使用自己的 Base URL 覆盖，实际路径=%q", got)
+	}
+
+	// 配置 Magpie 可选 API Key 后按 Bearer 发送。
+	if st := c.call(protocol.MethodSetSecret, map[string]any{"name": secrets.MagpieAPIKey, "value": magpieKey}); st.Kind != protocol.ReplyKindSecretStatus || st.SecretStatus == nil || !st.SecretStatus.IsConfigured {
+		t.Fatalf("setSecret 写入 Magpie Key 失败: %+v", st)
+	}
+	if reply := c.call(protocol.MethodTranscribeAudio, map[string]any{"audio": wav}); reply.Kind != protocol.ReplyKindText || reply.Text == nil {
+		t.Fatalf("Magpie 带可选 Key 转写失败: %+v", reply)
+	}
+	if got := h.getLastAuth(); got != "Bearer "+magpieKey {
+		t.Fatalf("Magpie 应携带自己的 Key: %q", got)
+	}
+
+	// 切回 DeepSeek：未配置 Key 时不可用；配置后可用且使用 DeepSeek 的 Base URL 覆盖。
+	settings.SpeechToTextProvider = protocol.SpeechProviderDeepSeek
+	if r := c.call(protocol.MethodUpdateServerSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("切回 DeepSeek 失败: %+v", r)
+	}
+	srData = protocol.SpeechRecognitionAvailableEventData{}
+	readSpeechAvailableEvent(t, wsSub, &srData)
+	if srData.SpeechRecognitionAvailable {
+		t.Fatalf("切回 DeepSeek 未配置 Key 时应不可用")
+	}
+	if st := c.call(protocol.MethodSetSecret, map[string]any{"name": secrets.DeepSeekAPIKey, "value": deepseekKey}); st.Kind != protocol.ReplyKindSecretStatus || st.SecretStatus == nil || !st.SecretStatus.IsConfigured {
+		t.Fatalf("setSecret 写入 DeepSeek Key 失败: %+v", st)
+	}
+	srData = protocol.SpeechRecognitionAvailableEventData{}
+	readSpeechAvailableEvent(t, wsSub, &srData)
+	if !srData.SpeechRecognitionAvailable {
+		t.Fatalf("配置 DeepSeek Key 后应可用")
+	}
+	if reply := c.call(protocol.MethodTranscribeAudio, map[string]any{"audio": wav}); reply.Kind != protocol.ReplyKindText || reply.Text == nil {
+		t.Fatalf("DeepSeek 提供商转写失败: %+v", reply)
+	}
+	if got := h.getLastAuth(); got != "Bearer "+deepseekKey {
+		t.Fatalf("DeepSeek 应携带 DeepSeek Key: %q", got)
+	}
+	if got := h.getLastPath(); got != "/deepseek/v1/tools/asr" {
+		t.Fatalf("DeepSeek 应使用自己的 Base URL 覆盖，实际路径=%q", got)
+	}
+
+	// 再切回 Magpie：Base URL 与 Magpie Key 都还在，无需重填即可继续转写。
+	settings.SpeechToTextProvider = protocol.SpeechProviderMagpie
+	if r := c.call(protocol.MethodUpdateServerSettings, map[string]any{"settings": settings}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("切回 Magpie 失败: %+v", r)
+	}
+	if reply := c.call(protocol.MethodTranscribeAudio, map[string]any{"audio": wav}); reply.Kind != protocol.ReplyKindText || reply.Text == nil {
+		t.Fatalf("切回 Magpie 后转写失败: %+v", reply)
+	}
+	if got := h.getLastAuth(); got != "Bearer "+magpieKey {
+		t.Fatalf("切回 Magpie 后应携带 Magpie Key: %q", got)
+	}
+	if got := h.getLastPath(); got != "/magpie/v1/audio/transcriptions" {
+		t.Fatalf("切回 Magpie 后应使用 Magpie 的 Base URL 覆盖，实际路径=%q", got)
+	}
+}
+
+// readSpeechAvailableEvent 跳过其它广播事件，读取下一条 speechRecognitionAvailable 并解析载荷。
+func readSpeechAvailableEvent(t *testing.T, ws *wsTestClient, out *protocol.SpeechRecognitionAvailableEventData) {
+	t.Helper()
+	for i := 0; i < 8; i++ {
+		ev := ws.read()
+		if ev.Frame == nil || ev.Frame.Event == nil {
+			t.Fatalf("读取事件失败: %+v", ev)
+		}
+		if ev.Frame.Event.Event != protocol.EventSpeechRecognitionAvailable {
+			continue
+		}
+		if err := json.Unmarshal(ev.Frame.Event.Data, out); err != nil {
+			t.Fatalf("解析 speechRecognitionAvailable 载荷失败: %v", err)
+		}
+		return
+	}
+	t.Fatal("未收到 speechRecognitionAvailable 事件")
 }

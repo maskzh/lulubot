@@ -37,7 +37,7 @@
 - Xcode（含 iOS SDK，用于构建 Mac / iOS 目标）
 - Swift 6（随 Xcode 提供）
 - Go 1.27+（构建 `server/` 与 `Tools/tailnet/`）
-- 可选：Apple 开发者账号（真机安装 iOS）、Tailscale、DeepSeek API Key、飞书/Lark 应用凭据
+- 可选：Apple 开发者账号（真机安装 iOS）、Tailscale、语音转文字 API Key（DeepSeek 或 Magpie）、飞书/Lark 应用凭据
 
 ## 快速开始
 

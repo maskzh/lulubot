@@ -48,7 +48,7 @@ journalctl -u lulubot-server -f
 - **方式 B（内嵌独立 Tailscale 节点）**：`ExecStart=/opt/lulubot/bin/lulubot server --tailnet --tailnet-hostname lulubot-linux`。server 在进程内以 `tsnet` 监听 443 并自动签发 HTTPS 证书（`wss://…/v1`），首次登录链接会输出到日志（也可通过 `TS_AUTHKEY` 免交互加入 tailnet，详见 `docs/tailnet.md`）。
 - `KillMode=process`：重启 server 不影响 `herdr-core` 中运行的 Bot。
 - 数据目录为该用户的 `~/.lulubot`（可用 `LULUBOT_HOME` 改到别处）。
-- 语音识别由 server 调 DeepSeek：密钥优先读环境变量 `DEEPSEEK_API_KEY`，未设环境变量时 Linux 上会落盘在 `$LULUBOT_HOME/secrets.json`（`0600` 权限，可在客户端设置页配置）；Mac 上默认写入登录钥匙串。
+- 语音识别由 server 调当前语音转文字提供商（DeepSeek 或 Magpie）：DeepSeek 密钥读 `DEEPSEEK_API_KEY`，Magpie 密钥读 `MAGPIE_API_KEY`；未设环境变量时 Linux 上会落盘在 `$LULUBOT_HOME/secrets.json`（`0600` 权限，可在客户端设置页配置）；Mac 上默认写入登录钥匙串。
 
 ## 5. 连接
 

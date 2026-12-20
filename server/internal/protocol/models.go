@@ -712,11 +712,17 @@ type ServerSettings struct {
 	EnableRemoteAccess bool `json:"enableRemoteAccess"`
 	// BarkPushEnabled 是否启用 Bark iOS 推送。
 	BarkPushEnabled bool `json:"barkPushEnabled"`
+	// SpeechToTextProvider 语音转文字提供商（deepseek / magpie；空值按 deepseek 处理）。
+	SpeechToTextProvider string `json:"speechToTextProvider"`
+	// SpeechToTextDeepSeekBaseURL DeepSeek 提供商的 Base URL 覆盖（留空使用默认地址）。
+	SpeechToTextDeepSeekBaseURL string `json:"speechToTextDeepSeekBaseURL"`
+	// SpeechToTextMagpieBaseURL Magpie 提供商的 Base URL 覆盖（留空使用默认地址）。
+	SpeechToTextMagpieBaseURL string `json:"speechToTextMagpieBaseURL"`
 }
 
-// DefaultServerSettings 返回默认的服务端配置（全部关闭）。
+// DefaultServerSettings 返回默认的服务端配置（全部关闭，语音转文字默认 DeepSeek）。
 func DefaultServerSettings() ServerSettings {
-	return ServerSettings{}
+	return ServerSettings{SpeechToTextProvider: SpeechProviderDeepSeek}
 }
 
 // ArtifactVersion 单个版本快照的元信息。

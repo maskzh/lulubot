@@ -49,7 +49,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 
 | 模块 / 产物 | 语言与平台 | 职责 |
 | --- | --- | --- |
-| `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、Artifact HTTP 托管、DeepSeek 语音识别、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
+| `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、Artifact HTTP 托管、语音转文字提供商（DeepSeek / Magpie）、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
 | `LuluBotCore` | Swift（macOS / iOS） | 客户端共享模型（含纯客户端 IM 模型 `IMChannelKey` / `IMConnectionState` / `IMTestResult` / `IMChannelConfig`）、只读 `BotStore`、音频 / 排版等纯逻辑 |
 | `LuluBotKit` | Swift（macOS / iOS） | 跨语言 Protocol v10 JSON-RPC 编解码、SwiftNIO 传输（Unix Socket NDJSON + WebSocket `/v1`）与 `EngineClient`（拉起 / 替换 `Contents/Helpers/lulubot server`、断线重连与游标补发） |
 | `LuluBotClient` | Swift（macOS / iOS） | 两端共用的状态镜像 `EngineMirror`、连接会话 `EngineSession`、草稿与远程文件缓存 |
@@ -224,14 +224,14 @@ JSON-RPC 2.0 风格：
 ### 8.3 Go 单二进制服务端重构（Protocol v9，已完成）
 
 - **跨语言显式协议（Protocol v9）**：线协议升级为显式 JSON-RPC 风格（`{"id", "method", "params"}` / `{"id", "result" | "error"}` / `{"event", "seq", "data"}` / `{"invoke": ...}`，RFC3339 时间 + Base64 二进制），支持 55/55 RPC 方法与未知事件静默降级。
-- **单二进制 `lulubot`**：`server/`（Go 1.27）完整实现 `BotEngine`、Unix Socket / WebSocket / Artifact HTTP（严格 CSP 沙箱）、Streamable HTTP MCP 与 stdio 兜底、工作区注入（注入当前 `os.Executable()` 的 `mcp serve` / `hook` / `statusline`）、飞书长连接与卡片回调、DeepSeek 语音识别、macOS 钥匙串 / Linux `0600` 文件密钥存储与进程内直嵌 Tailscale `tsnet` 节点。
+- **单二进制 `lulubot`**：`server/`（Go 1.27）完整实现 `BotEngine`、Unix Socket / WebSocket / Artifact HTTP（严格 CSP 沙箱）、Streamable HTTP MCP 与 stdio 兜底、工作区注入（注入当前 `os.Executable()` 的 `mcp serve` / `hook` / `statusline`）、飞书长连接与卡片回调、语音转文字提供商、macOS 钥匙串 / Linux `0600` 文件密钥存储与进程内直嵌 Tailscale `tsnet` 节点。
 - **Swift 侧瘦身**：移除 `LuluBotServer` / `LuluBotServerMain` / `LuluBotIM` / `LuluBotMCP` / `LuluBotCLI` 及其测试 target；纯客户端仍需的 `IMChannelKey` / `IMConnectionState` / `IMTestResult` 迁入 `LuluBotCore/Models/IMModels.swift`。
 - **App 升级替换**：`EngineProtocol.bundledServerURL` 优先定位 `Contents/Helpers/lulubot`（开发态兼容 `LULUBOT_SERVER_BIN` 与同级目录），`EngineClient` 以 `lulubot server` 拉起，并通过精确文件 `size-mtime` 的 `buildId` 与 Go 端 `currentBuildID()` 对齐升级替换。
 
 ### 8.4 配置与状态分层及 Protocol v10（已完成）
 
 - **目录分层**：`~/.lulubot/config/` 放低频配置（`server.json`、`agents.json`、`mcps.json`，非 macOS 或 `--secrets-store=file` 时还有权限 `0600` 的 `secrets.json`）；`state/` 只保留业务实体与持久状态（`bots.json`、`groups.json`、`schedules.json`、`tasks.json`、`surfaces.json`、`read-cursors.json`、`agent-sessions.json`）；`run/` 仅放 socket、进程锁与 MCP 令牌（Bot 实时活动仅存引擎内存，不再建 `activity/` 目录也不落盘）；`shared/` 只保留 `shared/skills/`。`state/features.json` 已彻底移除。
-- **Protocol v10**：服务端线协议中的 `FeatureSettings` 精简为 `ServerSettings`（仅 `enableRemoteAccess`、`barkPushEnabled`），RPC 方法 `updateServerSettings`、事件 `serverSettings`、快照字段 `serverSettings`；不向后兼容 v9。
+- **Protocol v10**：服务端线协议中的 `FeatureSettings` 精简为 `ServerSettings`（`enableRemoteAccess`、`barkPushEnabled` 与语音转文字提供商 `speechToTextProvider` / `speechToTextDeepSeekBaseURL` / `speechToTextMagpieBaseURL`），RPC 方法 `updateServerSettings`、事件 `serverSettings`、快照字段 `serverSettings`；不向后兼容 v9。
 - **客户端本地偏好**：语言、字号、主窗口快捷键、通知跳转目标、划词/截图/附件开关与 Mac 能力提供者开关迁入 `ClientPreferences`，由 `ClientPreferencesStore` 以单 key JSON 写入各端 `UserDefaults`（key `LuluBotClientPreferences`），经 `mentionCatalog(preferences:)` 参与 @ 能力目录；界面语言在客户端本地生效，不再从 server 同步。`BarkPushSettingsSection` 的开关走 `ServerSettings`，推送地址与加密密钥走 `secretStatus` / `setSecret` 且不回显明文。
 - **密钥收口**：白名单新增 `BARK_PUSH_URL`、`BARK_ENCRYPTION_KEY`，与 `DEEPSEEK_API_KEY` 一致采用环境变量优先、其次钥匙串 / `0600` 文件存储；Bark 推送与 `testBarkPush` 未传 override 时从已保存密钥回退。
 - **多服状态对齐**：`ServerIdentifier.local` 作为本机默认标识；Mac 的选中会话、置顶会话与独立窗口 frame 键改为 `ConversationRef.compositeKey`；新增 `ServerProfile` 与 `ServerProfileStore` 下沉到 `LuluBotClient`，Mac 远程服务器配置持久化在 `UserDefaults` 的 `LuluBotServerProfiles`，iOS 共享存储改存 `[ServerProfile]`；移除菜单栏 Helper 磁盘直读（语言与快捷键随 `MenuBarIPC.StatePayload` 同步）；`SnapshotCache.remove(for:)` 与 `RemoteFiles.clearCache(for:)` 在移除服务器时级联清理缓存。

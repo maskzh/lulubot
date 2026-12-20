@@ -44,6 +44,14 @@ const (
 	ErrCodeFailed = "failed"
 )
 
+// 语音转文字提供商常量（ServerSettings.SpeechToTextProvider）。
+const (
+	// SpeechProviderDeepSeek DeepSeek 语音识别（默认提供商）。
+	SpeechProviderDeepSeek = "deepseek"
+	// SpeechProviderMagpie Magpie 网关语音转文字接口。
+	SpeechProviderMagpie = "magpie"
+)
+
 // ClientKind 客户端类型。
 type ClientKind string
 

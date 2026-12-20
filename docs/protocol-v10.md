@@ -237,7 +237,7 @@
 | `subagents` | `subagentsByBot: {string: [SubagentTerminalInfo]}` | 各 Bot 子代理终端列表替换 |
 | `scheduleSessionStatuses` | `scheduleSessionStatuses: {string: BotRuntimeStatus}` | 各独立定时会话运行态替换 |
 | `imStatuses` | `imStatuses: [IMChannelStatusEntry]` | 各 Bot IM 渠道连接状态列表替换 |
-| `serverSettings` | `serverSettings: ServerSettings` | 服务端设置替换（仅远程访问与 Bark 开关） |
+| `serverSettings` | `serverSettings: ServerSettings` | 服务端设置替换（远程访问、Bark 开关与语音转文字提供商） |
 | `sharedSkills` | `sharedSkills: [string]` | 共享技能目录名列表替换 |
 | `readCursors` | `readCursors: {string: "<RFC3339>"}` | 各会话已读游标替换 |
 | `rexInstalled` | `isRexInstalled: bool` | 宿主机 Rex 可用性变化 |
@@ -325,5 +325,5 @@
 - **`DispatchTask`**（`state/tasks.json` 及 `history.jsonl`）：`id`, `botId`, `botName`, `prompt`, `displayPrompt?`, `segments?: [MessageSegment]`, `fromBotId?`, `senderBotId?`, `imSource?: IMMessageSource`, `groupId?`, `attachments?: MessageAttachments`, `createdAt: RFC3339`, `completedAt?: RFC3339`, `status: "queued"|"running"|"completed"|"failed"|"cancelled"|"contextReset"`, `followUps: [TaskFollowUp]`, `reply?: TaskReply`, `postReplies: [TaskReply]`, `label?`, `isSystemEvent: bool`, `steps: [TaskStep]`, `awaitTurnAfter?: int`, `replyReminded: bool`, `errorMessage?`, `agentId?`, `agentName?`, `integration?`, `agentSessionId?`, `cwd?`。
 - **`BotSurface`**（`state/surfaces.json`）：`id`, `botId`, `taskId?`, `imSource?`, `imMessageId?`, `mode: "blocking"|"interactive"`, `status: "active"|"resolved"|"dismissed"`, `title?`, `components: [{string: A2UIValue}]`, `data?: {string: A2UIValue}`, `lastAction?: {name, context?, data?, timestamp: RFC3339}`, `imReplyText?`, `createdAt: RFC3339`, `updatedAt: RFC3339`。
 - **`BotSchedule`**（`state/schedules.json`）：`id`, `botId`, `name`, `kind: ScheduleKind`, `prompt`, `sessionMode: "isolated"|"main"`, `enabled: bool`, `createdAt: RFC3339`, `lastFiredAt?: RFC3339`, `nextFireAt?: RFC3339`, `lastStatus?: ScheduleRunStatus`, `fireCount: int`, `maxRuns?: int`, `sessionRotateRuns?: int`, `sessionEpoch: int`, `sessionRuns: int`。
-- **`ServerSettings`**（`config/server.json`）：`enableRemoteAccess: bool`, `barkPushEnabled: bool`。语言、字号、快捷键与能力开关等属于客户端本地偏好（各端 `UserDefaults` 的 `LuluBotClientPreferences`），不在协议内传输；Bark 推送地址与加密密钥经 `secretStatus` / `setSecret` 按密钥名 `BARK_PUSH_URL` / `BARK_ENCRYPTION_KEY` 管理，永不回传明文。
+- **`ServerSettings`**（`config/server.json`）：`enableRemoteAccess: bool`, `barkPushEnabled: bool`, `speechToTextProvider: "deepseek" | "magpie"`, `speechToTextDeepSeekBaseURL: string`, `speechToTextMagpieBaseURL: string`（两者均可覆盖 Base URL，留空用默认地址；DeepSeek 拼 `/tools/asr`，Magpie 拼 `/audio/transcriptions`）。语言、字号、快捷键与能力开关等属于客户端本地偏好（各端 `UserDefaults` 的 `LuluBotClientPreferences`），不在协议内传输；DeepSeek API Key、Magpie 语音转文字 API Key 与 Bark 推送地址 / 加密密钥经 `secretStatus` / `setSecret` 按密钥名 `DEEPSEEK_API_KEY` / `MAGPIE_API_KEY` / `BARK_PUSH_URL` / `BARK_ENCRYPTION_KEY` 管理，永不回传明文。
 - **`ArtifactMeta`**（`artifacts/<id>/meta.json`）：`id`, `title`, `description?`, `botId?`, `botName?`, `currentVersion: int`, `versions: [{version: int, createdAt: RFC3339, entryFile: string, fileCount: int, totalBytes: int}]`, `createdAt: RFC3339`, `updatedAt: RFC3339`。

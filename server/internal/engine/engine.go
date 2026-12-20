@@ -296,6 +296,7 @@ func New(st store.Store, opts Options) *Engine {
 	} else {
 		st0 := sec.Status(secrets.DeepSeekAPIKey)
 		secretStatuses[secrets.DeepSeekAPIKey] = st0
+		secretStatuses[secrets.MagpieAPIKey] = sec.Status(secrets.MagpieAPIKey)
 		speechAvailable = st0.IsConfigured
 	}
 	transcriber := opts.Transcriber

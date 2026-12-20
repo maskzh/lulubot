@@ -223,3 +223,97 @@ func TestTranscriber_NoSecretLeakInErrorsAndBadResponse(t *testing.T) {
 		t.Fatalf("期望 ErrBadResponse，实际=%v", err)
 	}
 }
+
+func TestTranscriber_ProviderEndpoints(t *testing.T) {
+	const apiKey = "sk-custom-provider-123"
+	var auth, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		mr, err := r.MultipartReader()
+		if err != nil {
+			t.Errorf("解析 multipart 失败：%v", err)
+		} else {
+			part, err := mr.NextPart()
+			if err == nil {
+				if part.FormName() != UploadFieldName || part.FileName() != UploadFileName {
+					t.Errorf("multipart 字段/文件名不匹配：name=%q file=%q", part.FormName(), part.FileName())
+				}
+				_, _ = io.ReadAll(part)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"  你好 Magpie  "}`))
+	}))
+	defer srv.Close()
+
+	// Magpie 提供商：Base URL 覆盖后拼接 /audio/transcriptions，API Key 可选（不配时不发 Authorization）。
+	sec := secrets.New(secrets.NewMemoryStore(nil), nil)
+	tr := NewTranscriber(sec,
+		WithConfig(Config{Provider: ProviderMagpie, BaseURL: srv.URL + "/v1"}),
+		WithHTTPClient(srv.Client()),
+	)
+	text, err := tr.Transcribe(context.Background(), makeTestWAV(1, DefaultSampleRate, DefaultChannels))
+	if err != nil {
+		t.Fatalf("Magpie 提供商应成功：%v", err)
+	}
+	if text != "你好 Magpie" || gotPath != "/v1/audio/transcriptions" {
+		t.Fatalf("结果不符：text=%q path=%q", text, gotPath)
+	}
+	if auth != "" {
+		t.Fatalf("未配置密钥时不应发送 Authorization，实际=%q", auth)
+	}
+
+	// 已填写完整转写地址时原样使用。
+	tr.SetConfig(Config{Provider: ProviderMagpie, BaseURL: srv.URL + "/v1/audio/transcriptions/"})
+	if _, err := tr.Transcribe(context.Background(), makeTestWAV(1, DefaultSampleRate, DefaultChannels)); err != nil {
+		t.Fatalf("完整转写地址应成功：%v", err)
+	}
+	if gotPath != "/v1/audio/transcriptions" {
+		t.Fatalf("完整转写地址不应重复拼接，实际=%q", gotPath)
+	}
+
+	// 配置 Magpie 的可选 API Key 后按 Bearer 发送。
+	secMagpie := secrets.New(secrets.NewMemoryStore(map[string]string{secrets.MagpieAPIKey: apiKey}), nil)
+	trMagpie := NewTranscriber(secMagpie,
+		WithConfig(Config{Provider: ProviderMagpie, BaseURL: srv.URL + "/v1"}),
+		WithHTTPClient(srv.Client()),
+	)
+	if _, err := trMagpie.Transcribe(context.Background(), makeTestWAV(1, DefaultSampleRate, DefaultChannels)); err != nil {
+		t.Fatalf("Magpie 携带可选密钥应成功：%v", err)
+	}
+	if auth != "Bearer "+apiKey {
+		t.Fatalf("应携带 Bearer 密钥，实际=%q", auth)
+	}
+
+	// DeepSeek 提供商同样允许覆盖 Base URL：在其后拼接 /tools/asr。
+	secDeepSeek := secrets.New(secrets.NewMemoryStore(map[string]string{secrets.DeepSeekAPIKey: apiKey}), nil)
+	trDeepSeek := NewTranscriber(secDeepSeek,
+		WithConfig(Config{Provider: ProviderDeepSeek, BaseURL: srv.URL + "/deepseek/v1"}),
+		WithHTTPClient(srv.Client()),
+	)
+	if _, err := trDeepSeek.Transcribe(context.Background(), makeTestWAV(1, DefaultSampleRate, DefaultChannels)); err != nil {
+		t.Fatalf("DeepSeek 覆盖 Base URL 应成功：%v", err)
+	}
+	if gotPath != "/deepseek/v1/tools/asr" || auth != "Bearer "+apiKey {
+		t.Fatalf("DeepSeek 请求参数不符：path=%q auth=%q", gotPath, auth)
+	}
+}
+
+func TestTranscriber_ProviderValidation(t *testing.T) {
+	ctx := context.Background()
+	wav := makeTestWAV(1, DefaultSampleRate, DefaultChannels)
+
+	// DeepSeek 缺少 API Key。
+	tr := NewTranscriber(secrets.New(secrets.NewMemoryStore(nil), nil))
+	if _, err := tr.Transcribe(ctx, wav); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("缺少 API Key 应返回 ErrNotConfigured，实际=%v", err)
+	}
+
+	// 不支持的提供商。
+	sec := secrets.New(secrets.NewMemoryStore(nil), nil)
+	tr = NewTranscriber(sec, WithConfig(Config{Provider: "unknown", BaseURL: "http://127.0.0.1:1"}))
+	if _, err := tr.Transcribe(ctx, wav); !errors.Is(err, ErrUnsupportedProvider) {
+		t.Fatalf("未知提供商应返回 ErrUnsupportedProvider，实际=%v", err)
+	}
+}

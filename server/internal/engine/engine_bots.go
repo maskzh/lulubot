@@ -414,6 +414,7 @@ func (e *Engine) updateServerSettingsLocked(settings protocol.ServerSettings) {
 		e.broadcastLocked(protocol.EventServerSettings, protocol.ServerSettingsEventData{ServerSettings: e.serverSettings})
 	}
 	_ = e.store.SaveServerSettings(settings)
+	e.applySpeechSettingsLocked(true)
 }
 
 func (e *Engine) updateAgentLocked(agent protocol.ExternalAgent) {

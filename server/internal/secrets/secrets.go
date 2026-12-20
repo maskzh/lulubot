@@ -12,8 +12,10 @@ import (
 
 // 密钥管理相关常量。
 const (
-	// DeepSeekAPIKey 语音识别（DeepSeek）API Key 的密钥名与环境变量名。
+	// DeepSeekAPIKey 语音识别（DeepSeek 提供商）API Key 的密钥名与环境变量名。
 	DeepSeekAPIKey = "DEEPSEEK_API_KEY"
+	// MagpieAPIKey Magpie 语音转文字提供商的可选 API Key 密钥名与环境变量名。
+	MagpieAPIKey = "MAGPIE_API_KEY"
 	// BarkPushURL Bark 推送地址的密钥名与环境变量名。
 	BarkPushURL = "BARK_PUSH_URL"
 	// BarkEncryptionKey Bark AES-CBC 加密密钥的密钥名与环境变量名。
@@ -55,7 +57,7 @@ func (e *UnsupportedNameError) Unwrap() error {
 
 // IsAllowed 判断密钥名是否位于允许读写的白名单内。
 func IsAllowed(name string) bool {
-	return name == DeepSeekAPIKey || name == BarkPushURL || name == BarkEncryptionKey
+	return name == DeepSeekAPIKey || name == MagpieAPIKey || name == BarkPushURL || name == BarkEncryptionKey
 }
 
 // Store 按名称存取敏感值的持久化存储接口（环境变量覆盖由 Secrets 统一处理）。

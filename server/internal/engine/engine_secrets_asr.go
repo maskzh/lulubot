@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"os"
+	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/asr"
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -14,22 +16,23 @@ func (e *Engine) refreshInitialSecretStatus() {
 		return
 	}
 	e.spawn(func(_ context.Context) {
-		e.secretMu.Lock()
-		_, cached := e.secretStatuses[secrets.DeepSeekAPIKey]
-		e.secretMu.Unlock()
-		if cached {
-			return
+		for _, name := range []string{secrets.DeepSeekAPIKey, secrets.MagpieAPIKey} {
+			e.secretMu.Lock()
+			_, cached := e.secretStatuses[name]
+			e.secretMu.Unlock()
+			if cached {
+				continue
+			}
+			status := e.secrets.Status(name)
+			e.secretMu.Lock()
+			if existing, exists := e.secretStatuses[name]; exists {
+				status = existing
+			} else {
+				e.secretStatuses[name] = status
+			}
+			e.secretMu.Unlock()
 		}
-		status := e.secrets.Status(secrets.DeepSeekAPIKey)
-		e.secretMu.Lock()
-		if existing, exists := e.secretStatuses[secrets.DeepSeekAPIKey]; exists {
-			status = existing
-		} else {
-			e.secretStatuses[secrets.DeepSeekAPIKey] = status
-		}
-		e.secretMu.Unlock()
-
-		e.updateSpeechRecognitionAvailable(status.IsConfigured)
+		e.updateSpeechRecognitionAvailable()
 	})
 }
 
@@ -56,7 +59,7 @@ func (e *Engine) secretStatus(name string) protocol.SecretStatus {
 	return status
 }
 
-// setSecret 写入或清除指定密钥，刷新缓存并在 DeepSeek 密钥变化时广播 speechRecognitionAvailable。
+// setSecret 写入或清除指定密钥，刷新缓存并在语音转文字相关密钥变化时广播 speechRecognitionAvailable。
 func (e *Engine) setSecret(name string, value *string) (protocol.SecretStatus, error) {
 	if e.secrets == nil {
 		return protocol.SecretStatus{}, secrets.ErrStorageUnavailable
@@ -69,25 +72,76 @@ func (e *Engine) setSecret(name string, value *string) (protocol.SecretStatus, e
 	e.secretStatuses[name] = status
 	e.secretMu.Unlock()
 
-	if name == secrets.DeepSeekAPIKey {
-		e.updateSpeechRecognitionAvailable(status.IsConfigured)
+	if name == secrets.DeepSeekAPIKey || name == secrets.MagpieAPIKey {
+		e.updateSpeechRecognitionAvailable()
 	}
 	return status, nil
 }
 
-func (e *Engine) updateSpeechRecognitionAvailable(available bool) {
+// updateSpeechRecognitionAvailable 在单写者循环内按最新提供商配置与密钥缓存重新计算并广播语音识别可用性。
+func (e *Engine) updateSpeechRecognitionAvailable() {
 	e.doSync(func() {
-		if e.speechRecognitionAvailable == available {
-			return
-		}
-		e.speechRecognitionAvailable = available
+		e.applySpeechSettingsLocked(true)
+	})
+}
+
+// applySpeechSettingsLocked 在持有单写者锁时同步语音转文字提供商配置与可用状态。
+func (e *Engine) applySpeechSettingsLocked(broadcast bool) {
+	if e.transcriber != nil {
+		e.transcriber.SetConfig(e.speechConfigLocked())
+	}
+	available := e.speechRecognitionReadyLocked()
+	if e.speechRecognitionAvailable == available {
+		return
+	}
+	e.speechRecognitionAvailable = available
+	if broadcast {
 		e.broadcastLocked(
 			protocol.EventSpeechRecognitionAvailable,
 			protocol.SpeechRecognitionAvailableEventData{
 				SpeechRecognitionAvailable: e.speechRecognitionAvailable,
 			},
 		)
-	})
+	}
+}
+
+// speechConfigLocked 读取服务端设置中的语音转文字提供商配置（调用方持有单写者锁）。
+func (e *Engine) speechConfigLocked() asr.Config {
+	cfg := asr.Config{Provider: asr.Provider(e.serverSettings.SpeechToTextProvider)}
+	switch cfg.Provider {
+	case asr.ProviderMagpie:
+		cfg.BaseURL = e.serverSettings.SpeechToTextMagpieBaseURL
+	case asr.ProviderDeepSeek, "":
+		cfg.BaseURL = e.serverSettings.SpeechToTextDeepSeekBaseURL
+	}
+	return cfg
+}
+
+// secretConfiguredLocked 读取密钥缓存中的配置状态，未加载时退回环境变量判断（调用方持有单写者锁）。
+func (e *Engine) secretConfiguredLocked(name string) bool {
+	e.secretMu.Lock()
+	status, cached := e.secretStatuses[name]
+	e.secretMu.Unlock()
+	if !cached {
+		return strings.TrimSpace(os.Getenv(name)) != ""
+	}
+	return status.IsConfigured
+}
+
+// speechRecognitionReadyLocked 判断当前语音转文字配置是否可用：DeepSeek 看 API Key，Magpie 有默认地址即可用（调用方持有单写者锁）。
+func (e *Engine) speechRecognitionReadyLocked() bool {
+	provider := asr.Provider(strings.TrimSpace(string(e.speechConfigLocked().Provider)))
+	if provider == "" {
+		provider = asr.ProviderDeepSeek
+	}
+	switch provider {
+	case asr.ProviderDeepSeek:
+		return e.secretConfiguredLocked(secrets.DeepSeekAPIKey)
+	case asr.ProviderMagpie:
+		return true
+	default:
+		return false
+	}
 }
 
 // transcribeAudio 调用语音识别器将 16-bit PCM WAV 音频转为文本。

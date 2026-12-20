@@ -11,15 +11,14 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/secrets"
 )
 
-// DeepSeek 语音识别接口及重试参数常量。
+// 语音识别请求及重试参数常量。
 const (
-	// DefaultEndpoint DeepSeek 语音识别默认接口地址。
-	DefaultEndpoint = "https://api.deepseek.com/v1/tools/asr"
 	// MaxBytes 接口允许上传的最大音频体积（8 MiB）。
 	MaxBytes = 8 << 20
 	// MaxDuration 接口允许的最长音频时长（秒）。
@@ -42,8 +41,8 @@ const (
 
 // 语音识别失败哨兵错误（文案可直接提示客户端，绝不包含密钥）。
 var (
-	// ErrNotConfigured 未配置 DeepSeek API Key。
-	ErrNotConfigured = errors.New("未配置 DeepSeek API Key：请在 设置 → DeepSeek API Key 中配置")
+	// ErrNotConfigured 语音转文字提供商未配置完整。
+	ErrNotConfigured = errors.New("未配置语音转文字服务")
 	// ErrUnsupportedAudio 音频格式不是合法的 16-bit PCM WAV。
 	ErrUnsupportedAudio = errors.New("语音识别只支持 16-bit PCM WAV")
 	// ErrTooLarge 音频体积超过 8 MiB 上限。
@@ -77,12 +76,19 @@ func WithHTTPClient(client *http.Client) Option {
 	}
 }
 
-// WithEndpoint 注入自定义 ASR 接口地址。
+// WithEndpoint 注入默认接口地址（提供商配置未填写接口地址时使用，便于测试注入）。
 func WithEndpoint(endpoint string) Option {
 	return func(t *Transcriber) {
 		if strings.TrimSpace(endpoint) != "" {
-			t.endpoint = strings.TrimSpace(endpoint)
+			t.endpointOverride = strings.TrimSpace(endpoint)
 		}
+	}
+}
+
+// WithConfig 注入初始的语音转文字提供商配置。
+func WithConfig(cfg Config) Option {
+	return func(t *Transcriber) {
+		t.config = cfg
 	}
 }
 
@@ -95,21 +101,22 @@ func WithSleep(fn func(context.Context, time.Duration) error) Option {
 	}
 }
 
-// Transcriber 语音转文字执行器：将 WAV 音频发往 DeepSeek ASR，密钥实时从 Secrets 读取且不进日志或错误文案。
+// Transcriber 语音转文字执行器：按当前提供商配置把 WAV 音频发往对应 ASR 接口，密钥实时从 Secrets 读取且不进日志或错误文案。
 type Transcriber struct {
-	secrets  *secrets.Secrets
-	endpoint string
-	client   *http.Client
-	sleep    func(context.Context, time.Duration) error
+	secrets          *secrets.Secrets
+	client           *http.Client
+	sleep            func(context.Context, time.Duration) error
+	mu               sync.RWMutex
+	config           Config
+	endpointOverride string
 }
 
-// NewTranscriber 构造语音转文字执行器。
+// NewTranscriber 构造语音转文字执行器（默认 DeepSeek 提供商）。
 func NewTranscriber(sec *secrets.Secrets, opts ...Option) *Transcriber {
 	t := &Transcriber{
-		secrets:  sec,
-		endpoint: DefaultEndpoint,
-		client:   &http.Client{Timeout: DefaultTimeout},
-		sleep:    defaultSleep,
+		secrets: sec,
+		client:  &http.Client{Timeout: DefaultTimeout},
+		sleep:   defaultSleep,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -117,6 +124,13 @@ func NewTranscriber(sec *secrets.Secrets, opts ...Option) *Transcriber {
 		}
 	}
 	return t
+}
+
+// SetConfig 更新语音转文字提供商配置（并发安全）。
+func (t *Transcriber) SetConfig(cfg Config) {
+	t.mu.Lock()
+	t.config = cfg
+	t.mu.Unlock()
 }
 
 // RetryDelay 返回第 attempt 次重试（从 0 开始）前的等待时长：0.5s、1s……
@@ -127,15 +141,16 @@ func RetryDelay(attempt int) time.Duration {
 	return RetryBaseDelay * (1 << attempt)
 }
 
-// Transcribe 校验并将 WAV 音频上传至 DeepSeek ASR，返回裁剪空白后的识别文本。
+// Transcribe 校验并将 WAV 音频上传至当前提供商，返回裁剪空白后的识别文本。
 func (t *Transcriber) Transcribe(ctx context.Context, wav []byte) (string, error) {
-	if t == nil || t.secrets == nil {
+	if t == nil {
 		return "", ErrNotConfigured
 	}
-	apiKey, ok := t.secrets.Value(secrets.DeepSeekAPIKey)
-	if !ok || apiKey == "" {
-		return "", ErrNotConfigured
+	resolved, err := t.resolve()
+	if err != nil {
+		return "", err
 	}
+	apiKey := resolved.apiKey
 
 	info, err := ParseWAVInfo(wav)
 	if err != nil {
@@ -154,11 +169,13 @@ func (t *Transcriber) Transcribe(ctx context.Context, wav []byte) (string, error
 	}
 
 	for attempt := 0; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, resolved.endpoint, bytes.NewReader(body))
 		if err != nil {
 			return "", errors.New(redactSecret("构造语音识别请求失败："+err.Error(), apiKey))
 		}
-		req.Header.Set("Authorization", "Bearer "+apiKey)
+		if apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+apiKey)
+		}
 		req.Header.Set("Content-Type", contentType)
 
 		resp, err := t.client.Do(req)

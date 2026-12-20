@@ -304,6 +304,7 @@ func (e *Engine) reloadLocked(broadcast bool) {
 			e.broadcastLocked(protocol.EventServerSettings, protocol.ServerSettingsEventData{ServerSettings: e.serverSettings})
 		}
 	}
+	e.applySpeechSettingsLocked(broadcast)
 
 	e.refreshRexInstalledLocked(broadcast)
 }
