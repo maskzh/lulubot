@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// 生成内容页原生控制器：与聊天页一致的全屏滚动框架（内容延伸到导航栏下方，由系统 scroll edge effect 虚化），
-/// 顶栏不显示标题，右侧承载类型筛选原生玻璃按钮并展开下拉菜单，搜索集成在底部工具栏并原地展开
+/// 顶栏展示导航标题与右侧类型筛选原生玻璃按钮（展开下拉菜单），搜索集成在底部工具栏并原地展开
 @MainActor
 final class GeneratedContentViewController: UIViewController {
     /// 顶栏筛选按钮图标（与系统「照片」App 筛选按钮同款）
@@ -74,7 +74,7 @@ final class GeneratedContentViewController: UIViewController {
         searchController.searchResultsUpdater = self
         searchController.delegate = self
         searchController.obscuresBackgroundDuringPresentation = false
-        searchController.searchBar.placeholder = L("搜索标题、描述或 Bot", "Search title, description, or Bot")
+        searchController.searchBar.placeholder = L("搜索标题、描述", "Search title, description")
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.autocorrectionType = .no
         self.searchController = searchController
@@ -86,8 +86,12 @@ final class GeneratedContentViewController: UIViewController {
         searchItem.accessibilityLabel = L("搜索", "Search")
         toolbarItems = [searchItem]
 
-        // 不设置标题：顶栏中部留空，仅保留左侧返回按钮与右侧筛选按钮
-        navigationItem.title = nil
+        // 导航标题：Bot 内页显示「{Bot 名} 的生成内容」，跨 Bot 汇总页显示「生成内容」
+        if let botName = model.filter?.botName {
+            navigationItem.title = L("\(botName) 的生成内容", "\(botName)'s Generated Content")
+        } else {
+            navigationItem.title = L("生成内容", "Generated Content")
+        }
         navigationItem.rightBarButtonItems = [makeFilterItem()]
     }
 
