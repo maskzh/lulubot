@@ -91,8 +91,8 @@ public struct BotSessionHeader: View {
     private static let avatarSize: CGFloat = DS.Avatar.md
     /// 名称右侧 Agent 品牌图标边长（略小于正文字高，视觉克制不抢名称焦点）
     private static let agentIconSize: CGFloat = DS.FontSize.sm
-    /// 双行态名称与模型副标题之间的紧凑垂直间距（保证 36pt/44pt 胶囊内上下呼吸均衡）
-    private static let twoLineSpacing: CGFloat = 1
+    /// 双行态名称与模型副标题之间的紧凑垂直间距（贴紧排版，保证 17pt 标题仍能放进 36pt/44pt 胶囊）
+    private static let twoLineSpacing: CGFloat = 0
 
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
@@ -100,7 +100,7 @@ public struct BotSessionHeader: View {
             VStack(alignment: .leading, spacing: Self.twoLineSpacing) {
                 HStack(spacing: DS.Spacing.sm) {
                     Text(bot.name)
-                        .font(modelSummary == nil ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                        .font(.body.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
