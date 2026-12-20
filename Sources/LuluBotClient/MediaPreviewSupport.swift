@@ -8,6 +8,8 @@ import ImageIO
 public enum MediaPreviewRoute: Equatable, Sendable {
     /// Markdown 本地文件：应用内用原生 MarkdownView 渲染预览
     case markdownPreview
+    /// 纯文本 / JSON / 源码等文本文件：交由系统分享面板（可存储到文件或用其他应用打开）
+    case systemShare
     /// 其余本地文件（含图片）：Mac 与 iOS 都走系统 Quick Look
     case systemQuickLook
     /// 非本地文件 URL（网页或外部链接）：交由系统默认方式打开
@@ -20,14 +22,43 @@ public enum MediaPreviewRouter {
     public static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
     /// 应用内 Markdown 预览允许读取的最大字节数（1 MiB，超大文件回退系统 Quick Look 避免卡顿）
     public static let maxMarkdownPreviewBytes = 1024 * 1024
+    /// 文本类文件走系统 Quick Look 预览的大小上限（超过 1 MiB 改走系统分享 / 用其他应用打开，避免大文件空白卡顿）
+    public static let maxTextQuickLookBytes: Int64 = 1024 * 1024
+    /// 文本类文件扩展名（全小写）：小文件走系统 Quick Look，大文件走系统分享
+    public static let textFileExtensions: Set<String> = [
+        "json", "jsonc", "json5", "txt", "text", "log", "csv", "tsv", "xml", "plist",
+        "yaml", "yml", "toml", "ini", "conf", "cfg", "env", "properties", "lock",
+        "sh", "zsh", "bash", "fish", "py", "rb", "php", "js", "jsx", "ts", "tsx", "mjs", "cjs",
+        "swift", "go", "rs", "java", "kt", "kts", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs",
+        "sql", "css", "scss", "less", "gradle", "dockerfile", "gitignore", "editorconfig",
+    ]
 
-    /// 按 URL 类型决定预览链路
-    public static func route(for url: URL) -> MediaPreviewRoute {
+    /// 按 URL 类型与文件大小决定预览链路：文本类文件不超过 1 MiB 走系统 Quick Look，超过则走系统分享
+    /// - Parameter fileSize: 文件字节数；nil 时若本地文件存在则读取实际大小，远程文件未下载时无法判断则按 Quick Look 处理
+    public static func route(for url: URL, fileSize: Int64? = nil) -> MediaPreviewRoute {
         guard url.isFileURL else { return .externalURL }
-        if markdownExtensions.contains(url.pathExtension.lowercased()) {
+        let ext = url.pathExtension.lowercased()
+        if markdownExtensions.contains(ext) {
             return .markdownPreview
         }
+        if textFileExtensions.contains(ext) {
+            let resolvedSize = fileSize ?? localFileSize(at: url)
+            if let resolvedSize, resolvedSize > maxTextQuickLookBytes {
+                return .systemShare
+            }
+            return .systemQuickLook
+        }
         return .systemQuickLook
+    }
+
+    /// 读取本地常规文件字节数；不存在或读取失败返回 nil
+    private static func localFileSize(at url: URL) -> Int64? {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize else {
+            return nil
+        }
+        return Int64(size)
     }
 
     /// 读取本地 Markdown 文件正文供应用内渲染；不存在、超限或非 UTF-8 时返回 nil 以便调用方回退 Quick Look

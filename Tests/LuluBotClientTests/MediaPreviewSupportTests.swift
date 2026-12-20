@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import LuluBotClient
 import LuluBotCore
+@testable import LuluBotDesign
 import Testing
 import UniformTypeIdentifiers
 
@@ -38,16 +39,44 @@ struct MediaPreviewSupportTests {
         return url
     }
 
-    @Test("预览路由：Markdown 本地文件走应用内渲染，其余本地文件走系统 QuickLook，网页链接交给系统打开")
-    func previewRouteClassification() {
+    @Test("预览路由：Markdown 走应用内渲染，文本类文件不超过 1 MiB 走 Quick Look、超过走系统分享，其余走系统 Quick Look，网页链接交给系统打开")
+    func previewRouteClassification() throws {
         for ext in ["md", "MD", "markdown", "mdown", "mkd"] {
             #expect(MediaPreviewRouter.route(for: URL(fileURLWithPath: "/tmp/sample.\(ext)")) == .markdownPreview)
         }
-        for ext in ["png", "jpg", "heic", "gif", "svg", "pdf", "mp4", "mp3", "txt", "zip"] {
-            #expect(MediaPreviewRouter.route(for: URL(fileURLWithPath: "/tmp/sample.\(ext)")) == .systemQuickLook)
+        for ext in ["json", "JSON", "txt", "log", "csv", "yaml", "toml", "xml", "sh", "py", "swift", "go"] {
+            let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
+            #expect(MediaPreviewRouter.route(for: url, fileSize: 1024) == .systemQuickLook)
+            #expect(MediaPreviewRouter.route(for: url, fileSize: MediaPreviewRouter.maxTextQuickLookBytes) == .systemQuickLook)
+            #expect(MediaPreviewRouter.route(for: url, fileSize: MediaPreviewRouter.maxTextQuickLookBytes + 1) == .systemShare)
+        }
+        for ext in ["png", "jpg", "heic", "gif", "svg", "pdf", "mp4", "mp3", "zip"] {
+            let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
+            #expect(MediaPreviewRouter.route(for: url) == .systemQuickLook)
+            #expect(MediaPreviewRouter.route(for: url, fileSize: 64 * 1024 * 1024) == .systemQuickLook)
         }
         #expect(MediaPreviewRouter.route(for: URL(string: "https://example.com/readme.md")!) == .externalURL)
         #expect(MediaPreviewRouter.route(for: URL(string: "https://example.com/photo.png")!) == .externalURL)
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LuluBotRouteSizeTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let small = dir.appendingPathComponent("small.json")
+        try Data(repeating: 0x7B, count: 1024).write(to: small)
+        #expect(MediaPreviewRouter.route(for: small) == .systemQuickLook)
+        let large = dir.appendingPathComponent("models.json")
+        try Data(repeating: 0x7B, count: Int(MediaPreviewRouter.maxTextQuickLookBytes) + 1).write(to: large)
+        #expect(MediaPreviewRouter.route(for: large) == .systemShare)
+    }
+
+    @Test("文件卡片副标题统一格式：类型 · 大小，无扩展名回退文件，大小未知只显示类型")
+    func fileAttachmentSubtitleFormat() {
+        let withSize = FileAttachmentCardModel.formattedSubtitle(ext: "json", sizeBytes: 7_150_070, language: .zhHans)
+        #expect(withSize.hasPrefix("JSON · "))
+        #expect(withSize == FileAttachmentCardModel.formattedSubtitle(ext: "JSON", sizeBytes: 7_150_070, language: .en))
+        #expect(FileAttachmentCardModel.formattedSubtitle(ext: "", sizeBytes: nil, language: .zhHans) == "文件")
+        #expect(FileAttachmentCardModel.formattedSubtitle(ext: "", sizeBytes: nil, language: .en) == "File")
+        #expect(FileAttachmentCardModel.formattedSubtitle(ext: "pdf", sizeBytes: nil, language: .en) == "PDF")
     }
 
     @Test("Markdown 预览文本加载：正常 UTF-8 读取并剥离 BOM，超限或非 UTF-8 返回 nil 以便回退 QuickLook")

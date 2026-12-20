@@ -703,15 +703,8 @@ public final class BotConversationModel {
     }
 
     nonisolated static func computeFileSubtitle(for url: URL, language: ResolvedLanguage) -> String {
-        let ext = url.pathExtension.uppercased()
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let bytes = attrs?[.size] as? Int64
-        let sizeText = bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        switch (ext.isEmpty ? nil : ext, sizeText) {
-        case let (e?, s?): return "\(e) · \(s)"
-        case let (e?, nil): return e
-        case let (nil, s?): return s
-        case (nil, nil): return language == .zhHans ? "文件" : "File"
-        }
+        let bytes = (attrs?[.size] as? NSNumber)?.int64Value
+        return FileAttachmentCardModel.formattedSubtitle(ext: url.pathExtension, sizeBytes: bytes, language: language)
     }
 }

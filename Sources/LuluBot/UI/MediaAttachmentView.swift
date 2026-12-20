@@ -14,6 +14,8 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
 
     private var previewURL: URL?
     private var anchorScreenRect: CGRect?
+    /// 持有当前系统分享菜单（NSSharingServicePicker 需外部强引用直至菜单结束）
+    private var sharingPicker: NSSharingServicePicker?
 
     private override init() {
         super.init()
@@ -32,8 +34,66 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
             NSWorkspace.shared.open(url)
         case .markdownPreview:
             previewMarkdownFile(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles, onMissing: onMissing)
+        case .systemShare:
+            presentSystemShare(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles, onMissing: onMissing)
         case .systemQuickLook:
             previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles, onMissing: onMissing)
+        }
+    }
+
+    /// 文本类大文件（超过 1 MiB）走系统分享 / 用其他应用打开，与 iOS 文件预览路由对齐
+    private func presentSystemShare(
+        url: URL,
+        isLocal: Bool,
+        sourceScreenRect: CGRect?,
+        remoteFiles: RemoteFiles,
+        onMissing: (() -> Void)? = nil
+    ) {
+        if url.isFileURL, remoteFiles.isRemote, !isLocal {
+            Task { @MainActor [weak self] in
+                switch await remoteFiles.fetchForPresentation(url) {
+                case .ready(let local):
+                    self?.presentSharePicker(url: local, sourceScreenRect: sourceScreenRect)
+                case .cancelled:
+                    break
+                case .failed:
+                    onMissing?()
+                }
+            }
+            return
+        }
+        guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        presentSharePicker(url: url, sourceScreenRect: sourceScreenRect)
+    }
+
+    /// 在锚点所在窗口弹出系统分享菜单；找不到可用窗口时回退用默认应用打开
+    private func presentSharePicker(url: URL, sourceScreenRect: CGRect?) {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }),
+              let contentView = window.contentView else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        let rectInContent: CGRect
+        if let sourceScreenRect {
+            let inWindow = window.convertFromScreen(sourceScreenRect)
+            rectInContent = contentView.convert(inWindow, from: nil)
+        } else {
+            rectInContent = CGRect(x: contentView.bounds.midX, y: contentView.bounds.midY, width: 1, height: 1)
+        }
+        let picker = NSSharingServicePicker(items: [url])
+        sharingPicker = picker
+        picker.show(relativeTo: rectInContent, of: contentView, preferredEdge: .minY)
+    }
+
+    /// 远程文件下载完成后按本地文件真实大小重新路由：超过 1 MiB 的文本类文件走系统分享，其余继续 Quick Look
+    private func previewLoadedFile(url: URL, sourceScreenRect: CGRect?, remoteFiles: RemoteFiles) {
+        if MediaPreviewRouter.route(for: url) == .systemShare {
+            presentSharePicker(url: url, sourceScreenRect: sourceScreenRect)
+        } else {
+            previewWithSystemQuickLook(url: url, isLocal: true, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles)
         }
     }
 
@@ -94,7 +154,7 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
             Task { @MainActor [weak self] in
                 switch await remoteFiles.fetchForPresentation(url) {
                 case .ready(let local):
-                    self?.previewWithSystemQuickLook(url: local, isLocal: true, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles)
+                    self?.previewLoadedFile(url: local, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles)
                 case .cancelled:
                     break
                 case .failed:

@@ -245,11 +245,16 @@ struct FileAttachmentCardModel: Equatable {
     ) -> FileAttachmentCardModel {
         let path = item.url.path
         let progress = remoteFiles.downloadProgress[path]
-        let ext = item.url.pathExtension.uppercased()
-        let fallback = ext.isEmpty ? L("文件", "File") : ext
-        let resolvedSubtitle = subtitle
-            ?? MediaMetadataCache.shared.cachedFileSubtitle(for: item.url)
-            ?? fallback
+        let ext = item.url.pathExtension
+        let resolvedSubtitle: String
+        if let bytes = remoteFiles.cachedFileSize(for: path) {
+            // 远程文件拿到真实大小后统一显示「类型 · 大小」，覆盖只有扩展名的旧副标题
+            resolvedSubtitle = Self.formattedSubtitle(ext: ext, sizeBytes: bytes, language: L10n.resolved)
+        } else {
+            resolvedSubtitle = subtitle
+                ?? MediaMetadataCache.shared.cachedFileSubtitle(for: item.url)
+                ?? Self.formattedSubtitle(ext: ext, sizeBytes: nil, language: L10n.resolved)
+        }
         let showsDownloaded = !hasFileLocationActions
             && item.url.isFileURL
             && progress == nil
@@ -262,6 +267,15 @@ struct FileAttachmentCardModel: Equatable {
             downloadProgress: progress,
             showsDownloadedIcon: showsDownloaded
         )
+    }
+
+    /// 文件卡片副标题统一格式：`扩展名 · 大小`（无扩展名回退「文件」，大小未知只显示类型），Mac 与 iOS 共用
+    nonisolated static func formattedSubtitle(ext: String, sizeBytes: Int64?, language: ResolvedLanguage) -> String {
+        let normalizedExt = ext.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let label = normalizedExt.isEmpty ? (language == .zhHans ? "文件" : "File") : normalizedExt
+        guard let sizeBytes else { return label }
+        let sizeText = ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
+        return "\(label) · \(sizeText)"
     }
 
     @MainActor
@@ -338,6 +352,7 @@ public struct FileAttachmentList: View {
         .task(id: items.map(\.url)) {
             for item in items {
                 remoteFiles.checkDownloaded(item.url.path)
+                await remoteFiles.probeSize(item.url.path)
             }
         }
         #else

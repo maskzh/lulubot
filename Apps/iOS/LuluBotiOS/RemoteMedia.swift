@@ -94,6 +94,12 @@ enum RemoteMedia {
                 return
             }
             Task { await presentMarkdownOrFallback(localURL: url, title: name) }
+        case .systemShare:
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                onToast?(nil, missingFileMessage(displayName: name, isRemote: false))
+                return
+            }
+            presentShareSheet(localURL: url)
         case .systemQuickLook:
             guard FileManager.default.fileExists(atPath: url.path) else {
                 onToast?(nil, missingFileMessage(displayName: name, isRemote: false))
@@ -118,10 +124,15 @@ enum RemoteMedia {
             case .failed:
                 onToast?(remoteFiles, missingFileMessage(displayName: name, isRemote: true, remoteFiles: remoteFiles))
             }
-        case .systemQuickLook:
+        case .systemShare, .systemQuickLook:
             switch await remoteFiles.fetchForPresentation(url, displayName: name) {
             case .ready(let local):
-                presentQuickLook(localURL: local)
+                // 下载到本地后才能拿到真实大小：文本类文件超过 1 MiB 改走系统分享，其余走系统 Quick Look
+                if MediaPreviewRouter.route(for: local) == .systemShare {
+                    presentShareSheet(localURL: local)
+                } else {
+                    presentQuickLook(localURL: local)
+                }
             case .cancelled:
                 break
             case .failed:
@@ -196,6 +207,19 @@ enum RemoteMedia {
         host.modalPresentationStyle = .pageSheet
         host.sheetPresentationController?.prefersGrabberVisible = true
         presenter.present(host, animated: true)
+    }
+
+    /// 以系统分享面板打开文本类文件（可存储到文件或用其他应用打开，不在应用内自建预览）
+    private static func presentShareSheet(localURL: URL) {
+        guard let presenter = topViewController() else { return }
+        dismissActiveKeyboard()
+        let controller = UIActivityViewController(activityItems: [localURL], applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(controller, animated: true)
     }
 
     /// 以 `.pageSheet` 弹出原生 `QLPreviewController`，避免默认 `.fullScreen` 卸载底层聊天页引起关闭闪屏
@@ -294,6 +318,7 @@ struct RemoteImageView: View {
 /// 回复附件：图片直接显示，其余文件单行横向滚动展示，网页链接交给系统打开
 struct RemoteAttachmentList: View {
     let allItems: [MediaReference]
+    var fileSubtitles: [String: String] = [:]
 
     @Environment(\.openURL) private var openURL
     @Environment(\.remoteFiles) private var remoteFiles
@@ -313,7 +338,7 @@ struct RemoteAttachmentList: View {
                 ImageAttachmentGrid(items: images) { preview($0) }
             }
             if !files.isEmpty {
-                FileAttachmentList(items: files, edgeBleed: DS.Spacing.xxl) { preview($0) }
+                FileAttachmentList(items: files, subtitles: fileSubtitles, edgeBleed: DS.Spacing.xxl) { preview($0) }
             }
             ForEach(links) { item in
                 // 网页链接交给系统打开

@@ -257,6 +257,18 @@ public final class EngineClient {
         }
     }
 
+    /// 只读 0 字节取 server 上文件的总字节数（不传输文件内容）；不存在、目录或连接失败返回 nil
+    public func fileSize(path: String) async -> Int64? {
+        do {
+            guard case .fileChunk(_, let totalSize) = try await request(.readFile(path: path, offset: 0, length: 0)) else {
+                return nil
+            }
+            return Int64(totalSize)
+        } catch {
+            return nil
+        }
+    }
+
     /// 上传文件，返回 server 上的路径
     public func upload(fileURL: URL) async throws -> String {
         let data = try Data(contentsOf: fileURL)

@@ -58,8 +58,8 @@ struct ChatRowCell: View {
             if let senderBot {
                 GroupSpeakerHeader(bot: senderBot) { EmptyView() }
             }
-        case .replyAttachments(_, let items, _, _):
-            RemoteAttachmentList(allItems: items)
+        case .replyAttachments(_, let items, _, let fileSubtitles):
+            RemoteAttachmentList(allItems: items, fileSubtitles: fileSubtitles)
         case .a2uiSurface:
             if let surface {
                 InlineA2UISurfaceCard(surface: surface, isReadOnly: isSurfaceReadOnly) { name, context, data in

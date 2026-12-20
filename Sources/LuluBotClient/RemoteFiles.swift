@@ -59,6 +59,8 @@ public final class RemoteFiles {
     public private(set) var downloadProgress: [String: Double] = [:]
     /// 远程模式下已下载到本机缓存的 server 路径（卡片据此显示「已下载」角标）
     public private(set) var downloadedPaths: Set<String> = []
+    /// 远程文件大小缓存（server 路径 → 字节数，供文件卡片展示文件大小；下载完成或零字节探测时写入）
+    public private(set) var fileSizes: [String: Int64] = [:]
     /// 当前用户主动打开且正在下载的远程文件（用于两端统一的顶部加载交互）
     public private(set) var activeDownload: ActiveDownload?
     /// 下载分块大小：比协议上限小，进度更细（旧 server 按请求的长度返回，兼容）
@@ -73,6 +75,8 @@ public final class RemoteFiles {
     public static let screenshotAttachmentKey = "screenshot"
 
     @ObservationIgnored private var downloading: [String: Task<URL?, Never>] = [:]
+    /// 正在探测大小的服务器路径集合（避免同一路径并发重复请求）
+    @ObservationIgnored private var sizeProbingPaths: Set<String> = []
     @ObservationIgnored private var pendingUploads: [PendingUpload] = []
     @ObservationIgnored private var activePresentation: ActivePresentation?
     @ObservationIgnored private let cacheRootOverride: URL?
@@ -174,6 +178,7 @@ public final class RemoteFiles {
             try? FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard (try? data.write(to: local, options: .atomic)) != nil else { return nil }
             self.downloadedPaths.insert(remotePath)
+            self.fileSizes[remotePath] = Int64(data.count)
             self.missingPaths.remove(remotePath)
             self.revision += 1
             return local
@@ -372,6 +377,25 @@ public final class RemoteFiles {
         }
     }
 
+    /// 读取已缓存的远程文件大小（只读内存，渲染时可直接调用；未知返回 nil）
+    public func cachedFileSize(for path: String) -> Int64? {
+        fileSizes[path]
+    }
+
+    /// 探测远程文件大小：只向 server 读 0 字节取 totalSize，不下载文件内容；已有缓存或本机模式直接跳过
+    public func probeSize(_ path: String) async {
+        guard isRemote, fileSizes[path] == nil, sizeProbingPaths.insert(path).inserted else { return }
+        defer { sizeProbingPaths.remove(path) }
+        if let local = cached(path),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: local),
+           let size = attrs[.size] as? NSNumber {
+            fileSizes[path] = size.int64Value
+            return
+        }
+        guard let client, let size = await client.fileSize(path: path) else { return }
+        fileSizes[path] = size
+    }
+
     /// 文件卡片是否显示「已下载」角标（只读内存，渲染时可直接调用）
     public func isDownloaded(_ path: String) -> Bool { downloadedPaths.contains(path) }
 
@@ -418,6 +442,8 @@ public final class RemoteFiles {
         missingPaths.removeAll()
         probedPaths.removeAll()
         downloadedPaths.removeAll()
+        fileSizes.removeAll()
+        sizeProbingPaths.removeAll()
         revision += 1
     }
 }
