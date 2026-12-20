@@ -1,7 +1,7 @@
 # LuluBot
 
 **Lulu Bot** 是一个跨 macOS / iOS / Linux 的本地优先多 Bot 协作与编码 Agent 调度平台：
-常驻管理 Claude Code、Codex、Antigravity、Pi 等外部 Agent，提供原生桌面端与移动端对话体验、系统级上下文采集、编码子 Agent 编排、定时任务、长期记忆、Artifacts 网页作品托管与 Tailscale 远程接入。
+常驻管理 Claude Code、Codex、Antigravity、Pi 等外部 Agent，提供原生桌面端与移动端对话体验、系统级上下文采集、编码子 Agent 编排、定时任务、长期记忆、生成内容（网页 / 图片 / 视频）统一存储与 HTTP 托管与 Tailscale 远程接入。
 
 > 完整开源，MIT License（[LICENSE](./LICENSE)）。
 
@@ -10,15 +10,15 @@
 | 目录 | 说明 |
 | --- | --- |
 | `Sources/LuluBotCore/` | 零 UI 依赖的纯 Swift 业务层：模型、持久化、调度、协作、子 Agent 编排、本地化、Tailnet 主机名等 |
-| `Sources/LuluBotKit/` | 客户端与 Go server 共用的 Protocol v10 JSON-RPC 协议与 SwiftNIO 传输（Unix Socket / WebSocket） |
+| `Sources/LuluBotKit/` | 客户端与 Go server 共用的 Protocol v11 JSON-RPC 协议与 SwiftNIO 传输（Unix Socket / WebSocket） |
 | `Sources/LuluBotClient/` | Mac / iOS 共用的多服务器客户端状态层：连接池、事件镜像、草稿、远程文件缓存 |
 | `Sources/LuluBotDesign/` | Mac / iOS 共用的 SwiftUI 设计系统（DS 令牌、头像、Markdown、聊天行模型与渲染、A2UI 卡片等） |
 | `Sources/LuluBot/` | macOS 26/27 原生桌面端（菜单栏常驻、多 Bot 窗口、系统能力桥接、设置） |
-| `Apps/iOS/` | iOS 26+ 原生 App（Xcode 工程）：对话列表、聊天页、Artifacts、语音输入、内置 Tailscale |
-| `server/` | Go 1.27 单二进制 `lulubot` server：常驻事件引擎、MCP 工具、IM（飞书/Lark）、定时任务、记忆、Artifacts HTTP 托管、内嵌 `tsnet` 节点 |
+| `Apps/iOS/` | iOS 26+ 原生 App（Xcode 工程）：对话列表、聊天页、生成内容页、语音输入、内置 Tailscale |
+| `server/` | Go 1.27 单二进制 `lulubot` server：常驻事件引擎、MCP 工具、IM（飞书/Lark）、定时任务、记忆、生成内容 HTTP 托管与严格沙箱、内嵌 `tsnet` 节点 |
 | `Tools/tailnet/` | iOS 内置 Tailscale 静态库源码（独立 Go module，构建产物不入库） |
 | `Tests/` | Swift Testing 单元测试与跨语言联调测试 |
-| `docs/` | 架构与协议文档：[protocol-v10.md](docs/protocol-v10.md)、[server-client.md](docs/server-client.md)、[tailnet.md](docs/tailnet.md)、[deploy-linux.md](docs/deploy-linux.md)、[PRD.md](docs/PRD.md) |
+| `docs/` | 架构与协议文档：[protocol-v11.md](docs/protocol-v11.md)、[server-client.md](docs/server-client.md)、[tailnet.md](docs/tailnet.md)、[deploy-linux.md](docs/deploy-linux.md)、[PRD.md](docs/PRD.md) |
 | `scripts/` | 构建、签名、iOS Tailnet 框架构建与 Linux 发布脚本 |
 
 ## 主要能力
@@ -26,7 +26,7 @@
 - **多 Bot 常驻会话**：每个 Bot 拥有独立工作目录、草稿、上下文与外部 Agent 会话；崩溃恢复后状态自动同步。
 - **编码子 Agent 编排**：通过 MCP 工具在任意代码仓库启动、等待、追问、打断与停止 Claude Code / Codex / AGY 子 Agent，不污染目标仓库配置。
 - **多端体验**：macOS 原生桌面端、iOS 原生 App（共享聊天行模型与设计系统），支持多服务器连接与远程文件按需预览。
-- **Artifacts**：Bot 生成的交互网页、原型与可视化报告由 server 托管，Mac / iOS 内直接预览，可按 Bot 查看列表。
+- **生成内容**：Bot 生成的网页（沙箱托管）、图片、视频及扩展类型统一保存在服务端生成内容库，Mac / iOS 内直接预览，可按 Bot 查看列表。
 - **IM 与通知**：飞书/Lark 私聊与群聊驱动 Bot，Bark 推送，macOS 系统能力（日历、提醒事项、备忘录、快捷指令、剪贴板等）桥接。
 - **模型与思考等级**：支持外部 Agent 模型切换、思考等级（effort）配置，并在对话列表与聊天页展示厂商图标、精简模型名与思考仪表盘。
 - **长期记忆**：内置 `ai-memory`，支持按 Bot 命名空间与共享记忆。
@@ -100,7 +100,7 @@ asset_pattern = 'lulubot-{{ version }}-{{ os(macos="darwin") }}-{{ arch(x64="amd
 
 ### 5. 数据与配置
 
-- 运行时数据目录默认 `~/.lulubot`（配置、会话、Artifacts、记忆、日志等），可通过 `LULUBOT_HOME` 覆盖。
+- 运行时数据目录默认 `~/.lulubot`（配置、会话、生成内容、记忆、日志等），可通过 `LULUBOT_HOME` 覆盖。
 - 密钥（如 `DEEPSEEK_API_KEY`、`BARK_PUSH_URL`、`BARK_ENCRYPTION_KEY`）支持环境变量、macOS 钥匙串或本地 `config/secrets.json`（0600 权限），不会写入日志或下发到客户端。
 - Tailscale 接入与内置节点说明见 [docs/tailnet.md](docs/tailnet.md)。
 

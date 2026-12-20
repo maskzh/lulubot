@@ -1,6 +1,6 @@
 # 在 Linux 上部署 lulubot server
 
-Bot、herdr-core 与 Agent 跑在 Linux 服务器上，Mac 与 iOS 上的 Lulu Bot 以远程方式连接（对话、IM、定时任务、语音识别与 Artifact 托管都在服务器上执行；日历、提醒事项等 Mac 系统能力仍由连接中的 Mac App 反向承接）。
+Bot、herdr-core 与 Agent 跑在 Linux 服务器上，Mac 与 iOS 上的 Lulu Bot 以远程方式连接（对话、IM、定时任务、语音识别与 生成内容（网页 / 图片 / 视频等）托管都在服务器上执行；日历、提醒事项等 Mac 系统能力仍由连接中的 Mac App 反向承接）。
 
 ## 1. 构建
 

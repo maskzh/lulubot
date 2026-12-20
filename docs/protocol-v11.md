@@ -1,15 +1,15 @@
-# Lulu Bot Protocol v10 规范（语言中立线协议）
+# Lulu Bot Protocol v11 规范（语言中立线协议）
 
-本文档定义 Lulu Bot 客户端（macOS App、iOS App、CLI、MCP/Hook 工具）与服务端（`lulubot server`）之间的 **Protocol v10** 线协议规范。Protocol v10 彻底移除 Swift `Codable` 默认枚举合成格式与 Apple 2001 参考时间浮点数，采用显式 JSON-RPC 2.0 风格帧结构，确保 Swift 与 Go 跨语言 100% 互通。
+本文档定义 Lulu Bot 客户端（macOS App、iOS App、CLI、MCP/Hook 工具）与服务端（`lulubot server`）之间的 **Protocol v11** 线协议规范。Protocol v11 在 v10 显式 JSON-RPC 2.0 风格帧结构基础上，将网页 / 图片 / 视频及扩展类型的生成内容统一为 `contents` 快照与事件、`deleteContent` 方法与开放 `kind` 的 `ContentMeta` 模型，确保 Swift 与 Go 跨语言 100% 互通。
 
 ---
 
 ## 1. 传输层与帧边界
 
 ### 1.1 协议版本
-- 当前协议版本号：`10`（`EngineProtocol.version = 10`）。
+- 当前协议版本号：`11`（`EngineProtocol.version = 11`）。
 - 客户端建连后发送的首帧（远程连接强制首帧）应为 `id = 0` 的 `hello` 请求。
-- 服务端校验 `params.protocolVersion == 10`；若版本不一致，返回 `error`（`code = "protocol_mismatch"`），远程连接随即由服务端主动关闭。
+- 服务端校验 `params.protocolVersion == 11`；若版本不一致，返回 `error`（`code = "protocol_mismatch"`），远程连接随即由服务端主动关闭。
 
 ### 1.2 本机传输（Unix Domain Socket）
 - 默认路径：`$LULUBOT_HOME/run/server.sock`（未设置 `LULUBOT_HOME` 时为 `~/.lulubot/run/server.sock`），文件权限 `0600`。
@@ -20,11 +20,12 @@
 - 默认端口：`7788`（`EngineProtocol.defaultPort`），单帧上限 `64 MiB`（`64 << 20`）。
 - WebSocket 握手路径：`GET /v1`。升级成功后，每条 WebSocket Text Frame（入站同时兼容 Binary Frame）承载一帧完整 UTF-8 JSON。
 - 同端口 HTTP 请求分流：
-  - `/a/<id>[/v<N>][/<path>]`（仅 `GET` / `HEAD`，其它方法回 `405 Method Not Allowed`）：托管版本化静态网页 Artifacts，缺少目录尾斜杠（`/a/<id>` 或 `/a/<id>/v<N>`）时返回 `301 Moved Permanently` 重定向补齐尾斜杠；正常与错误文本响应均附带严格沙箱头：
+  - `/g/<id>[/v<N>][/<path>]`（仅 `GET` / `HEAD`，其它方法回 `405 Method Not Allowed`）：统一托管 `<LULUBOT_HOME>/generated/<id>/` 生成内容（`meta.json` + `v<N>/`），按文件 MIME 流式返回并支持 HTTP Range（`Accept-Ranges: bytes`、`206 Partial Content`、`Content-Range`），视频播放拖动无需整文件读入内存；缺少目录尾斜杠（`/g/<id>` 或 `/g/<id>/v<N>`）时返回 `301 Moved Permanently` 重定向补齐尾斜杠。`kind=web` 的网页响应额外附带严格沙箱头，错误文本响应同样携带：
     - `Content-Security-Policy: sandbox allow-scripts allow-downloads allow-popups allow-forms; default-src 'unsafe-inline' 'unsafe-eval' data: blob: http: https:; connect-src 'none'; form-action 'none';`
     - `X-Content-Type-Options: nosniff`
     - `Referrer-Policy: no-referrer`
     - `Cache-Control: no-store`
+  - `/a/<id>[/v<N>][/<path>]`：旧版网页链接兼容别名，语义同 `/g/`，从统一生成内容库读取（首次访问自动迁移旧 `<root>/artifacts/<id>/` 并补 `kind:"web"`）。
   - 其余非 `/v1` WebSocket 升级请求一律返回 `426 Upgrade Required`（`Content-Length: 0`, `Connection: close`）。
 - 远程鉴权约束：远程连接在完成 `hello` 握手前发送任何其它方法请求，服务端立即返回 `error`（`code = "unauthenticated"`, `message = "未握手"`）并关闭连接。
 
@@ -191,6 +192,7 @@
 | `transcribeAudio` | `audio: "<base64>"` | `{"text": string}` | M3 |
 | `secretStatus` | `name: string` | `{"secretStatus": SecretStatus}` | M3 |
 | `setSecret` | `name: string`, `value?: string` | `{"secretStatus": SecretStatus}` | M3 |
+| `deleteContent` | `id: string` | `{}`（删除 `generated/<id>/` 并广播 `contents` 事件；旧方法名 `deleteArtifact` 保留为转发到同一实现的兼容别名） | M2 |
 
 ---
 
@@ -201,7 +203,7 @@
 | `EngineReply` 分支 | `result` / `error` JSON 结构 |
 | --- | --- |
 | `.ok` | `"result": {}` |
-| `.hello(protocolVersion, build)` | `"result": {"protocolVersion": 10, "build": "1234-1700000000"}` |
+| `.hello(protocolVersion, build)` | `"result": {"protocolVersion": 11, "build": "1234-1700000000"}` |
 | `.snapshot(snapshot, cursor)` | `"result": {"snapshot": { ... }, "cursor": {"epoch": "...", "seq": 0}}` |
 | `.fileChunk(data, totalSize)` | `"result": {"data": "<base64>", "totalSize": 1024}` |
 | `.bot(bot)` | `"result": {"bot": { ... }}` |
@@ -244,6 +246,7 @@
 | `speechRecognitionAvailable` | `speechRecognitionAvailable: bool` | 语音识别可用性变化 |
 | `botModels` | `botModels: {string: string}` | 各 Bot 主会话当前模型名替换 |
 | `botUsages` | `botUsages: {string: BotUsage}` | 各 Bot 上下文与配额用量替换 |
+| `contents` | `contents: [ContentMeta]` | 全量生成内容列表替换（网页 / 图片 / 视频及扩展类型；旧事件名 `artifacts` 仅保留在客户端边界兼容解码） |
 | `notify` | `botId: string`, `conversationId?: string`, `notification: BotNotificationKind` | 触发客户端通知提醒 |
 | `clearNotifications` | `botId: string` | 清除指定会话系统通知 |
 | `toast` | `message: string`, `conversationId?: string` | 轻量提示（`conversationId` 缺省或 `null` 表示全局提示） |
@@ -275,7 +278,8 @@
   "botModels": {"bot-1": "gpt-5.4"},
   "botUsages": {},
   "homeDirectory": "/Users/alice",
-  "speechRecognitionAvailable": false
+  "speechRecognitionAvailable": false,
+  "contents": []
 }
 ```
 - `imStatuses` 统一编码为结构体数组 `IMChannelStatusEntry`（避免非字符串键字典被编成键值交替数组）：
@@ -326,4 +330,4 @@
 - **`BotSurface`**（`state/surfaces.json`）：`id`, `botId`, `taskId?`, `imSource?`, `imMessageId?`, `mode: "blocking"|"interactive"`, `status: "active"|"resolved"|"dismissed"`, `title?`, `components: [{string: A2UIValue}]`, `data?: {string: A2UIValue}`, `lastAction?: {name, context?, data?, timestamp: RFC3339}`, `imReplyText?`, `createdAt: RFC3339`, `updatedAt: RFC3339`。
 - **`BotSchedule`**（`state/schedules.json`）：`id`, `botId`, `name`, `kind: ScheduleKind`, `prompt`, `sessionMode: "isolated"|"main"`, `enabled: bool`, `createdAt: RFC3339`, `lastFiredAt?: RFC3339`, `nextFireAt?: RFC3339`, `lastStatus?: ScheduleRunStatus`, `fireCount: int`, `maxRuns?: int`, `sessionRotateRuns?: int`, `sessionEpoch: int`, `sessionRuns: int`。
 - **`ServerSettings`**（`config/server.json`）：`enableRemoteAccess: bool`, `barkPushEnabled: bool`, `speechToTextProvider: "deepseek" | "magpie"`, `deepseekEnabled: bool`, `deepseekBaseURL: string`, `magpieEnabled: bool`, `magpieBaseURL: string`（两个扩展单元的 Base URL 留空用默认地址；DeepSeek 拼 `/tools/asr`，Magpie 网关根地址拼 `/v1/audio/transcriptions`；Bot 可选工具组新增 `magpieImage` / `magpieVideo` / `magpieSearch`，仅在 Magpie 扩展启用时由 MCP 工具清单提供）。语言、字号、快捷键与能力开关等属于客户端本地偏好（各端 `UserDefaults` 的 `LuluBotClientPreferences`），不在协议内传输；DeepSeek API Key、Magpie 语音转文字 API Key 与 Bark 推送地址 / 加密密钥经 `secretStatus` / `setSecret` 按密钥名 `DEEPSEEK_API_KEY` / `MAGPIE_API_KEY` / `BARK_PUSH_URL` / `BARK_ENCRYPTION_KEY` 管理，永不回传明文。
-- **`ArtifactMeta`**（`artifacts/<id>/meta.json`）：`id`, `title`, `description?`, `botId?`, `botName?`, `currentVersion: int`, `versions: [{version: int, createdAt: RFC3339, entryFile: string, fileCount: int, totalBytes: int}]`, `createdAt: RFC3339`, `updatedAt: RFC3339`。
+- **`ContentMeta`**（`generated/<id>/meta.json`）：`id`, `kind`（开放字符串，已知 `web` / `image` / `video`，未知类型原样保留；旧 meta 缺省按 `web` 处理）, `title`, `description?`, `botId?`, `botName?`, `source?: {type: string, tool?: string, prompt?: string, model?: string}`, `currentVersion: int`, `versions: [{version: int, createdAt: RFC3339, entryFile: string, fileCount: int, totalBytes: int, mimeType?: string, width?: int, height?: int, durationMs?: int}]`, `createdAt: RFC3339`, `updatedAt: RFC3339`。列表按 `updatedAt` 倒序；网页保留多版本，图片 / 视频等固定 v1 每次生成新内容。旧 `<root>/artifacts/<id>/` 与各 Bot 工作区 `magpie/{image,video}-*` 历史媒体在服务端启动或首次访问时幂等迁移导入统一内容库（保留原文件与旧链接可用）。
