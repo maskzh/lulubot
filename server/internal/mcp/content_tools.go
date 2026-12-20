@@ -48,9 +48,9 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 			Group:       protocol.ToolGroupArtifacts,
 			Description: "发布一个沙箱托管的可交互网页（生成内容 · 网页）或为已有网页发布新版本（v1 → v2 → …）。至少通过 html、files[\"index.html\"] 或 source_dir 提供入口 index.html。页面在严格 CSP 沙箱中运行（connect-src 'none'，建议内联 CSS/JS 自包含）。发布后请在 reply 中附上返回的跨端链接 [标题](artifact://<id>)，Mac 与 iPhone 均可直接在应用内打开。",
 			Properties: map[string]map[string]any{
-				"title":       strProp("作品标题"),
+				"title":       strProp("网页标题"),
 				"id":          strProp("可选。小写字母/数字/连字符标识；传入已有 id 会发布新版本（v2/v3…），留空自动生成"),
-				"description": strProp("可选。一句话说明作品内容"),
+				"description": strProp("可选。一句话说明网页内容"),
 				"html":        strProp("可选。入口页面 index.html 的完整 HTML 源码"),
 				"files": {
 					"type":                 "object",
@@ -138,7 +138,7 @@ func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseUR
 			Group:       protocol.ToolGroupArtifacts,
 			Description: "列出已发布的生成内容（id、类型、标题、最新版本、更新时间与跨端链接），覆盖网页、图片、视频等所有类型。",
 			Properties: map[string]map[string]any{
-				"bot_only": boolProp("是否仅列出当前 Bot 创建的作品，默认 false"),
+				"bot_only": boolProp("是否仅列出当前 Bot 创建的网页，默认 false"),
 			},
 			Required: []string{},
 			Handler: func(_ context.Context, args map[string]any) (string, error) {

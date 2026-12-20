@@ -168,7 +168,7 @@ public enum ContentTimeFormat {
 
     public static func shortStamp(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) {
-            return format(date, pattern: clockFormat)
+            return L("今天 ", "Today ") + format(date, pattern: clockFormat)
         }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
             return L("昨天 ", "Yesterday ") + format(date, pattern: clockFormat)

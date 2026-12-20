@@ -100,7 +100,7 @@ struct ContentProtocolTests {
         let yesterday = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 19, hour: 21, minute: 8)))
         let sameYear = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 2, hour: 7, minute: 4)))
         let lastYear = try #require(calendar.date(from: DateComponents(year: 2025, month: 3, day: 2, hour: 7, minute: 4)))
-        #expect(ContentTimeFormat.shortStamp(today, now: now, calendar: calendar) == "09:05")
+        #expect(ContentTimeFormat.shortStamp(today, now: now, calendar: calendar).hasSuffix("09:05"))
         #expect(ContentTimeFormat.shortStamp(yesterday, now: now, calendar: calendar).hasSuffix("21:08"))
         #expect(ContentTimeFormat.shortStamp(sameYear, now: now, calendar: calendar) == "03-02 07:04")
         #expect(ContentTimeFormat.shortStamp(lastYear, now: now, calendar: calendar) == "2025-03-02")
