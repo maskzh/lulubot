@@ -641,7 +641,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         return NativeMenuBuilder.uiMenu(MenuModel(elements: elements))
     }
 
-    /// 长按预览：亮色下返回极小透明占位（不露出底色块），暗色下沿用系统 cell 预览（深色底板与黑底一致，内容保持抬起清晰）
+    /// 长按预览：亮暗都沿用系统 cell 预览并垫实系统底色（与页面底色一致，内容正常抬起且不透字）
     private func targetedPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
         guard let replyId = configuration.identifier as? String else { return nil }
         let fallback = collectionView.indexPathsForVisibleItems
@@ -650,23 +650,9 @@ final class ChatTranscriptCollectionController: UIViewController {
             .first
         guard let indexPath = activeMenuIndexPath ?? fallback,
               let cell = collectionView.cellForItem(at: indexPath) else { return nil }
-        if collectionView.traitCollection.userInterfaceStyle == .dark {
-            // 暗色下垫实系统底色：与黑色页面一致，同时挡住底层内容避免透字
-            let parameters = UIPreviewParameters()
-            parameters.backgroundColor = .systemBackground
-            return UITargetedPreview(view: cell, parameters: parameters)
-        }
-        // 透明预览占位边长：视图需非零尺寸才能正常弹出菜单，取极小值避免系统绘制预览底色与阴影
-        let placeholderSize: CGFloat = 4
-        let placeholder = UIView(frame: CGRect(x: 0, y: 0, width: placeholderSize, height: placeholderSize))
-        placeholder.backgroundColor = .clear
         let parameters = UIPreviewParameters()
-        parameters.backgroundColor = .clear
-        let target = UIPreviewTarget(
-            container: collectionView,
-            center: CGPoint(x: cell.frame.midX, y: cell.frame.midY)
-        )
-        return UITargetedPreview(view: placeholder, parameters: parameters, target: target)
+        parameters.backgroundColor = .systemBackground
+        return UITargetedPreview(view: cell, parameters: parameters)
     }
 
     /// 菜单「选择文本」：优先定位到长按所在正文行，仅选中手指附近的单个词并交由系统拖动手柄接管（不自动全选）
