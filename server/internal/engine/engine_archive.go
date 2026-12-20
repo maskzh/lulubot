@@ -10,7 +10,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// ExportBotArchive 将指定 Bot 及其工作区、记忆、任务、卡片、定时任务与网页作品导出为 tar.gz 流。
+// ExportBotArchive 将指定 Bot 及其工作区、记忆、任务、卡片、定时任务与生成内容导出为 tar.gz 流。
 func (e *Engine) ExportBotArchive(ctx context.Context, botID string, w io.Writer, opts archive.ExportOptions) (archive.Manifest, error) {
 	return archive.Export(ctx, e.archiveDeps(true), botID, w, opts)
 }
@@ -60,9 +60,9 @@ func (e *Engine) archiveDeps(isExport bool) archive.Dependencies {
 		mem = backend
 	}
 	return archive.Dependencies{
-		Store:         e.store,
-		ArtifactStore: e.store.ArtifactStore(),
-		Memory:        mem,
+		Store:        e.store,
+		ContentStore: e.store.ContentStore(),
+		Memory:       mem,
 	}
 }
 

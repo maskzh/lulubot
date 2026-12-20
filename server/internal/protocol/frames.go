@@ -711,17 +711,17 @@ type SpeechRecognitionAvailableEventData struct {
 	SpeechRecognitionAvailable bool `json:"speechRecognitionAvailable"`
 }
 
-// ArtifactsEventData artifacts 事件载荷。
-type ArtifactsEventData struct {
-	Artifacts []ArtifactMeta `json:"artifacts"`
+// ContentsEventData contents 事件载荷（全量生成内容列表替换）。
+type ContentsEventData struct {
+	Contents []ContentMeta `json:"contents"`
 }
 
-// MarshalJSON 保证 artifacts 编码为 []。
-func (d ArtifactsEventData) MarshalJSON() ([]byte, error) {
-	if d.Artifacts == nil {
-		d.Artifacts = []ArtifactMeta{}
+// MarshalJSON 保证 contents 编码为 []。
+func (d ContentsEventData) MarshalJSON() ([]byte, error) {
+	if d.Contents == nil {
+		d.Contents = []ContentMeta{}
 	}
-	type alias ArtifactsEventData
+	type alias ContentsEventData
 	return json.Marshal(alias(d))
 }
 
@@ -799,7 +799,7 @@ func IsKnownEventName(name string) bool {
 		EventScheduleSessionStatuses, EventIMStatuses, EventServerSettings, EventSharedSkills,
 		EventReadCursors, EventRexInstalled, EventSpeechRecognitionAvailable, EventBotModels,
 		EventAgentModels, EventBotUsages, EventNotify, EventClearNotifications, EventToast,
-		EventArtifacts:
+		EventContents:
 		return true
 	default:
 		return false

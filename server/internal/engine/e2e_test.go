@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/maskzh/lulubot/server/internal/artifact"
+	"github.com/maskzh/lulubot/server/internal/content"
 	"github.com/maskzh/lulubot/server/internal/engine"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/secrets"
@@ -163,7 +163,7 @@ func TestE2E(t *testing.T) {
 
 	// 发布一个 Artifact
 	html := "<html><body>hello artifact</body></html>"
-	if _, err := st.ArtifactStore().Publish(store.PublishParams{
+	if _, err := st.ContentStore().PublishContent(store.ContentPublishParams{
 		ID:    "demo",
 		Title: "Demo",
 		HTML:  &html,
@@ -187,11 +187,11 @@ func TestE2E(t *testing.T) {
 
 	sockPath := filepath.Join(st.RunDir(), "server.sock")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:    sockPath,
-		ListenAddr:    "127.0.0.1:0",
-		Build:         "e2e-build",
-		ArtifactStore: st.ArtifactStore(),
-		Handler:       eng,
+		SocketPath:   sockPath,
+		ListenAddr:   "127.0.0.1:0",
+		Build:        "e2e-build",
+		ContentStore: st.ContentStore(),
+		Handler:      eng,
 	})
 	if err := srv.Start(); err != nil {
 		t.Fatalf("启动 Server 失败: %v", err)
@@ -221,7 +221,7 @@ func TestE2E(t *testing.T) {
 	if resp200.StatusCode != http.StatusOK || string(body200) != html {
 		t.Fatalf("GET /a/demo/ 内容异常: code=%d body=%q", resp200.StatusCode, body200)
 	}
-	if resp200.Header.Get("Content-Security-Policy") != artifact.SandboxCSP {
+	if resp200.Header.Get("Content-Security-Policy") != content.SandboxCSP {
 		t.Fatalf("CSP 头不匹配: %q", resp200.Header.Get("Content-Security-Policy"))
 	}
 

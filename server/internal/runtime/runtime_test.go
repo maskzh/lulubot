@@ -534,4 +534,3 @@ func TestSubscribeEventsKillsProcessOnOversizedLine(t *testing.T) {
 		t.Fatalf("超长行触发扫描退出后事件通道卡住未关闭")
 	}
 }
-

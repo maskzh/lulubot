@@ -612,21 +612,21 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
-	case protocol.MethodDeleteArtifact:
+	case protocol.MethodDeleteContent, protocol.LegacyMethodDeleteArtifact:
 		var params struct {
 			ID string `json:"id"`
 		}
 		if err := frame.DecodeParams(&params); err != nil || params.ID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteArtifact 缺少有效 id")), transport.StopReasonNone
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteContent 缺少有效 id")), transport.StopReasonNone
 		}
-		artStore := e.store.ArtifactStore()
-		if artStore == nil {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, "Artifact 存储未初始化")), transport.StopReasonNone
+		contentStore := e.store.ContentStore()
+		if contentStore == nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, "生成内容存储未初始化")), transport.StopReasonNone
 		}
-		if err := artStore.Delete(params.ID); err != nil {
+		if err := contentStore.Delete(params.ID); err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
-		e.broadcastArtifacts()
+		e.broadcastContents()
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 	}
 

@@ -2,8 +2,8 @@ package protocol
 
 // 线协议核心参数常量。
 const (
-	// Version 当前线协议版本号（Protocol v10）。
-	Version = 10
+	// Version 当前线协议版本号（Protocol v11）。
+	Version = 11
 	// DefaultPort 远程 WebSocket 与同端口 HTTP 服务的默认监听端口。
 	DefaultPort = 7788
 	// HistoryLimitPerConversation 单会话推给客户端的最近任务窗口条数上限。
@@ -18,8 +18,10 @@ const (
 	FileChunkSize = 4 << 20
 	// WebSocketPath 远程 WebSocket 握手路径。
 	WebSocketPath = "/v1"
-	// ArtifactHTTPPrefix 同端口静态网页作品的 HTTP 挂载路径前缀。
-	ArtifactHTTPPrefix = "/a/"
+	// ContentHTTPPrefix 同端口生成内容的统一 HTTP 挂载路径前缀。
+	ContentHTTPPrefix = "/g/"
+	// LegacyContentHTTPPrefix 旧版网页作品 HTTP 路径前缀（仅作为兼容别名保留）。
+	LegacyContentHTTPPrefix = "/a/"
 )
 
 // 标准 RPC 错误码常量。
@@ -197,8 +199,10 @@ const (
 	MethodUpdateClientPresence = "updateClientPresence"
 	// MethodTestBarkPush 发送 Bark 测试推送方法。
 	MethodTestBarkPush = "testBarkPush"
-	// MethodDeleteArtifact 删除指定网页作品方法。
-	MethodDeleteArtifact = "deleteArtifact"
+	// MethodDeleteContent 删除指定生成内容方法。
+	MethodDeleteContent = "deleteContent"
+	// LegacyMethodDeleteArtifact 旧版删除方法名（仅作为兼容别名转发到 deleteContent 实现）。
+	LegacyMethodDeleteArtifact = "deleteArtifact"
 )
 
 // 客户端平台标识常量（用于 updateClientPresence 上报与 Bark 智能抑制）。
@@ -263,6 +267,6 @@ const (
 	EventClearNotifications = "clearNotifications"
 	// EventToast 轻量提示事件。
 	EventToast = "toast"
-	// EventArtifacts 全量网页作品列表替换事件。
-	EventArtifacts = "artifacts"
+	// EventContents 全量生成内容列表替换事件。
+	EventContents = "contents"
 )

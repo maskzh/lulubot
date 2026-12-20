@@ -14,16 +14,16 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-// Artifact 跨端链接协议与路径前缀常量。
+// 网页内容跨端链接协议常量（artifact:// 链接保留为独立功能）。
 const (
 	// ArtifactURLScheme 跨端通用 Artifact URL Scheme。
 	ArtifactURLScheme = "artifact"
 )
 
-func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, baseURL string, onChanged func()) []Tool {
+func buildContentTools(caller protocol.Bot, contents *store.ContentStore, baseURL string, onChanged func()) []Tool {
 	formatURLs := func(id string, version *int) (canonical string, httpURL string) {
 		canonical = ArtifactURLScheme + "://" + id
-		httpPath := protocol.ArtifactHTTPPrefix + id + "/"
+		httpPath := protocol.ContentHTTPPrefix + id + "/"
 		if version != nil {
 			vSeg := "v" + strconv.Itoa(*version)
 			canonical += "/" + vSeg
@@ -36,8 +36,8 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 	}
 
 	requireStore := func() error {
-		if artStore == nil {
-			return ToolError{Message: "Artifact 存储未初始化"}
+		if contents == nil {
+			return ToolError{Message: "生成内容存储未初始化"}
 		}
 		return nil
 	}
@@ -46,7 +46,7 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 		{
 			Name:        "artifact_publish",
 			Group:       protocol.ToolGroupArtifacts,
-			Description: "发布一个沙箱托管的可交互网页作品（Artifact）或为已有作品发布新版本（v1 → v2 → …）。至少通过 html、files[\"index.html\"] 或 source_dir 提供入口 index.html。页面在严格 CSP 沙箱中运行（connect-src 'none'，建议内联 CSS/JS 自包含）。发布后请在 reply 中附上返回的跨端链接 [标题](artifact://<id>)，Mac 与 iPhone 均可直接在应用内打开。",
+			Description: "发布一个沙箱托管的可交互网页（生成内容 · 网页）或为已有网页发布新版本（v1 → v2 → …）。至少通过 html、files[\"index.html\"] 或 source_dir 提供入口 index.html。页面在严格 CSP 沙箱中运行（connect-src 'none'，建议内联 CSS/JS 自包含）。发布后请在 reply 中附上返回的跨端链接 [标题](artifact://<id>)，Mac 与 iPhone 均可直接在应用内打开。",
 			Properties: map[string]map[string]any{
 				"title":       strProp("作品标题"),
 				"id":          strProp("可选。小写字母/数字/连字符标识；传入已有 id 会发布新版本（v2/v3…），留空自动生成"),
@@ -87,7 +87,7 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 							return "", ToolError{Message: fmt.Sprintf("files[%q] 必须为 UTF-8 字符串", rel)}
 						}
 						if !store.IsSafeRelativePath(rel) {
-							return "", fmt.Errorf("%w：%s", store.ErrInvalidArtifactPath, rel)
+							return "", fmt.Errorf("%w：%s", store.ErrInvalidContentPath, rel)
 						}
 						payload[rel] = []byte(content)
 					}
@@ -104,7 +104,7 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 				}
 				botID := caller.ID
 				botName := caller.Name
-				meta, err := artStore.Publish(store.PublishParams{
+				meta, err := contents.PublishContent(store.ContentPublishParams{
 					ID:          id,
 					Title:       title,
 					Description: optionalTextArg(args, "description"),
@@ -122,7 +122,7 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 
 				canonical, httpURL := formatURLs(meta.ID, nil)
 				lines := []string{
-					fmt.Sprintf("已发布 Artifact「%s」", meta.Title),
+					fmt.Sprintf("已发布生成网页「%s」", meta.Title),
 					fmt.Sprintf("- id: %s", meta.ID),
 					fmt.Sprintf("- version: v%d", meta.CurrentVersion),
 					fmt.Sprintf("- 跨端链接（请放到 reply 中）: [%s](%s)", meta.Title, canonical),
@@ -136,7 +136,7 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 		{
 			Name:        "artifact_list",
 			Group:       protocol.ToolGroupArtifacts,
-			Description: "列出已发布的 Artifacts 作品（id、标题、最新版本、更新时间与跨端链接）。",
+			Description: "列出已发布的生成内容（id、类型、标题、最新版本、更新时间与跨端链接），覆盖网页、图片、视频等所有类型。",
 			Properties: map[string]map[string]any{
 				"bot_only": boolProp("是否仅列出当前 Bot 创建的作品，默认 false"),
 			},
@@ -153,9 +153,9 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 				if botOnly {
 					filterBotID = caller.ID
 				}
-				items := artStore.List(filterBotID)
+				items := contents.List(filterBotID)
 				if len(items) == 0 {
-					return "暂无已发布的 Artifact。", nil
+					return "暂无已发布的生成内容。", nil
 				}
 				lines := make([]string, 0, len(items))
 				for _, meta := range items {
@@ -178,11 +178,11 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 		{
 			Name:        "artifact_read",
 			Group:       protocol.ToolGroupArtifacts,
-			Description: "读取指定 Artifact 的元信息、文件列表及指定文件源码（默认 index.html），便于在已有版本基础上继续迭代。",
+			Description: "读取指定生成的网页内容元信息、文件列表及指定文件源码（默认入口 index.html），便于在已有版本基础上继续迭代。",
 			Properties: map[string]map[string]any{
-				"id":      strProp("Artifact ID"),
+				"id":      strProp("生成内容 ID"),
 				"version": intProp("可选，版本号（如 1、2）；留空读最新版本"),
-				"file":    strProp("可选，相对文件路径；默认 index.html"),
+				"file":    strProp("可选，相对文件路径；默认使用入口文件"),
 			},
 			Required: []string{"id"},
 			Handler: func(_ context.Context, args map[string]any) (string, error) {
@@ -193,7 +193,7 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 				if err != nil {
 					return "", err
 				}
-				meta, err := artStore.LoadMeta(id)
+				meta, err := contents.LoadMeta(id)
 				if err != nil {
 					return "", err
 				}
@@ -201,15 +201,21 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 				if v, ok := intArg(args, "version"); ok {
 					version = v
 				}
-				file := store.ArtifactEntryFileName
+				file := store.ContentEntryFileName
+				for _, v := range meta.Versions {
+					if v.Version == version && v.EntryFile != "" {
+						file = v.EntryFile
+						break
+					}
+				}
 				if f := optionalTextArg(args, "file"); f != nil {
 					file = *f
 				}
-				files, err := artStore.ListFiles(id, &version)
+				files, err := contents.ListFiles(id, &version)
 				if err != nil {
 					return "", err
 				}
-				content, truncated, err := artStore.ReadFileText(id, &version, file, store.ArtifactMaxReadTextBytes)
+				content, truncated, err := contents.ReadFileText(id, &version, file, store.ContentMaxReadTextBytes)
 				if err != nil {
 					return "", err
 				}
@@ -220,7 +226,7 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 				canonical, _ := formatURLs(id, refVersion)
 				truncSuffix := ""
 				if truncated {
-					truncSuffix = fmt.Sprintf("（已截断前 %d KB）", store.ArtifactMaxReadTextBytes/1024)
+					truncSuffix = fmt.Sprintf("（已截断前 %d KB）", store.ContentMaxReadTextBytes/1024)
 				}
 				lines := []string{
 					fmt.Sprintf("# %s (`%s` · v%d/v%d)", meta.Title, meta.ID, version, meta.CurrentVersion),
@@ -243,9 +249,9 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 		{
 			Name:        "artifact_delete",
 			Group:       protocol.ToolGroupArtifacts,
-			Description: "永久删除指定 ID 的 Artifact 及其所有历史版本。",
+			Description: "永久删除指定 ID 的生成内容及其所有历史版本。",
 			Properties: map[string]map[string]any{
-				"id": strProp("要删除的 Artifact ID"),
+				"id": strProp("要删除的生成内容 ID"),
 			},
 			Required: []string{"id"},
 			Handler: func(_ context.Context, args map[string]any) (string, error) {
@@ -256,13 +262,13 @@ func buildArtifactTools(caller protocol.Bot, artStore *store.ArtifactStore, base
 				if err != nil {
 					return "", err
 				}
-				if err := artStore.Delete(id); err != nil {
+				if err := contents.Delete(id); err != nil {
 					return "", err
 				}
 				if onChanged != nil {
 					onChanged()
 				}
-				return fmt.Sprintf("已删除 Artifact：%s", id), nil
+				return fmt.Sprintf("已删除生成内容：%s", id), nil
 			},
 		},
 	}
@@ -273,11 +279,11 @@ func collectSourceDirFiles(rawDir string, payload map[string][]byte) error {
 	expanded := expandTilde(rawDir)
 	realRoot, err := filepath.EvalSymlinks(expanded)
 	if err != nil {
-		return fmt.Errorf("%w：%s", store.ErrInvalidArtifactPath, rawDir)
+		return fmt.Errorf("%w：%s", store.ErrInvalidContentPath, rawDir)
 	}
 	info, err := os.Stat(realRoot)
 	if err != nil || !info.IsDir() {
-		return fmt.Errorf("%w：%s", store.ErrInvalidArtifactPath, rawDir)
+		return fmt.Errorf("%w：%s", store.ErrInvalidContentPath, rawDir)
 	}
 
 	prefix := realRoot
@@ -316,15 +322,15 @@ func collectSourceDirFiles(rawDir string, payload map[string][]byte) error {
 		if !store.IsSafeRelativePath(rel) {
 			return nil
 		}
-		if len(payload) >= store.ArtifactMaxFileCount {
-			return fmt.Errorf("%w：文件数量超过上限（最多 %d 个）", store.ErrArtifactLimitExceeded, store.ArtifactMaxFileCount)
+		if len(payload) >= store.ContentMaxFileCount {
+			return fmt.Errorf("%w：文件数量超过上限（最多 %d 个）", store.ErrContentLimitExceeded, store.ContentMaxFileCount)
 		}
 		fi, err := d.Info()
 		if err != nil {
 			return err
 		}
-		if runningBytes+int(fi.Size()) > store.ArtifactMaxPublishBytes {
-			return fmt.Errorf("%w：总体积超过上限（最大 %d MB）", store.ErrArtifactLimitExceeded, store.ArtifactMaxPublishBytes/1024/1024)
+		if runningBytes+int(fi.Size()) > store.ContentMaxPublishBytes {
+			return fmt.Errorf("%w：总体积超过上限（最大 %d MB）", store.ErrContentLimitExceeded, store.ContentMaxPublishBytes/1024/1024)
 		}
 		data, err := os.ReadFile(realPath)
 		if err != nil {

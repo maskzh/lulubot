@@ -86,10 +86,10 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, sessionKey string) *mcp
 	if e.memoryClient != nil && e.memoryClient.Available() {
 		memBackend = &memoryBackendAdapter{client: e.memoryClient}
 	}
-	var magpieCfg *mcp.MagpieConfig
+	var providers *mcp.ProviderRegistry
 	if e.serverSettings.MagpieEnabled {
 		eng := e
-		magpieCfg = &mcp.MagpieConfig{
+		magpieCfg := &mcp.MagpieProviderConfig{
 			BaseURL: magpie.GatewayBaseURL(e.serverSettings.MagpieBaseURL),
 			APIKey: func() string {
 				if eng.secrets == nil {
@@ -99,17 +99,20 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, sessionKey string) *mcp
 				return value
 			},
 		}
+		providers = mcp.NewProviderRegistry()
+		providers.RegisterGeneration(mcp.NewMagpieGenerationProvider(magpieCfg))
+		providers.RegisterSearch(mcp.NewMagpieSearchProvider(magpieCfg))
 	}
 	return mcp.NewToolbox(mcp.ToolboxConfig{
-		Caller:             caller,
-		SessionKey:         sessionKey,
-		Agents:             agentOpts,
-		Backend:            &engineMCPBackend{eng: e},
-		Artifacts:          e.store.ArtifactStore(),
-		ArtifactBaseURL:    e.currentArtifactBaseURL(),
-		OnArtifactsChanged: func() { e.broadcastArtifacts() },
-		Memory:             memBackend,
-		Magpie:             magpieCfg,
+		Caller:            caller,
+		SessionKey:        sessionKey,
+		Agents:            agentOpts,
+		Backend:           &engineMCPBackend{eng: e},
+		Contents:          e.store.ContentStore(),
+		ContentBaseURL:    e.currentContentBaseURL(),
+		OnContentsChanged: func() { e.broadcastContents() },
+		Memory:            memBackend,
+		Providers:         providers,
 	})
 }
 

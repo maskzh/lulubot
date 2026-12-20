@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/maskzh/lulubot/server/internal/artifact"
+	"github.com/maskzh/lulubot/server/internal/content"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -77,7 +77,7 @@ type ServerConfig struct {
 	ListenAddr        string
 	Token             string
 	Build             string
-	ArtifactStore     *store.ArtifactStore
+	ContentStore      *store.ContentStore
 	ArchiveHandler    ArchiveHandler
 	Handler           RequestHandler
 	OnStop            func(reason StopReason)
@@ -223,9 +223,9 @@ func (s *Server) StartHTTPListener(addr string) (string, error) {
 	return s.startTCPListener(addr, s.HTTPHandler())
 }
 
-// StartArtifactHTTPListener 启动仅挂载 Artifact /a/ 沙箱服务的本机回环 HTTP 监听（不暴露 /v1 WebSocket RPC）。
-func (s *Server) StartArtifactHTTPListener(addr string) (string, error) {
-	return s.startTCPListener(addr, artifact.NewHandler(s.cfg.ArtifactStore))
+// StartContentHTTPListener 启动仅挂载生成内容 /g/（及兼容 /a/）服务的本机回环 HTTP 监听（不暴露 /v1 WebSocket RPC）。
+func (s *Server) StartContentHTTPListener(addr string) (string, error) {
+	return s.startTCPListener(addr, content.NewHandler(s.cfg.ContentStore))
 }
 
 func (s *Server) startTCPListener(addr string, handler http.Handler) (string, error) {
@@ -359,7 +359,7 @@ func (s *Server) serveUnixConn(nc net.Conn) {
 	}
 }
 
-// HTTPHandler 返回复用的主 HTTP 处理器，同时支持 WebSocket /v1 升级与 Artifact /a/ 沙箱服务
+// HTTPHandler 返回复用的主 HTTP 处理器，同时支持 WebSocket /v1 升级与生成内容 /g/ 服务
 // （供 --listen TCP 监听与内嵌 tsnet :443 TLS 监听直接复用）。
 func (s *Server) HTTPHandler() http.Handler {
 	s.httpHandlerOnce.Do(func() {
@@ -369,7 +369,7 @@ func (s *Server) HTTPHandler() http.Handler {
 }
 
 func (s *Server) buildHTTPHandler() http.Handler {
-	artifactHandler := artifact.NewHandler(s.cfg.ArtifactStore)
+	contentHandler := content.NewHandler(s.cfg.ContentStore)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rawPath := r.URL.Path
 		if rawPath == protocol.WebSocketPath && strings.EqualFold(r.Header.Get("Upgrade"), headerUpgradeWebSocket) {
@@ -393,7 +393,7 @@ func (s *Server) buildHTTPHandler() http.Handler {
 			s.serveArchiveHTTP(w, r)
 			return
 		}
-		artifactHandler.ServeHTTP(w, r)
+		contentHandler.ServeHTTP(w, r)
 	})
 }
 

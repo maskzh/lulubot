@@ -259,15 +259,15 @@ func (c *SocketClient) request(ctx context.Context, method string, params any) (
 
 // StdioBridgeConfig 配置 StdioBridge（供 lulubot mcp serve 使用，全部依赖可测试注入）。
 type StdioBridgeConfig struct {
-	Client       ServerClient
-	BotID        string
-	SessionKey   string
-	CWDs         []string
-	CWDResolver  func() []string
-	In           io.Reader
-	Out          io.Writer
-	Err          io.Writer
-	LookupEnv    func(string) string
+	Client      ServerClient
+	BotID       string
+	SessionKey  string
+	CWDs        []string
+	CWDResolver func() []string
+	In          io.Reader
+	Out         io.Writer
+	Err         io.Writer
+	LookupEnv   func(string) string
 }
 
 // StdioBridge 最小 stdio MCP 代理：通过 ServerClient 识别调用方与工具清单，

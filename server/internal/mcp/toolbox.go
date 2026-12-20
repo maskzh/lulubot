@@ -623,8 +623,8 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	// Apple / macOS 系统能力工具组
 	allTools = append(allTools, buildAppleServiceTools(caller, backend)...)
 
-	// Artifacts 沙箱网页作品工具组
-	allTools = append(allTools, buildArtifactTools(caller, cfg.Artifacts, cfg.ArtifactBaseURL, cfg.OnArtifactsChanged)...)
+	// 生成内容（网页）工具组
+	allTools = append(allTools, buildContentTools(caller, cfg.Contents, cfg.ContentBaseURL, cfg.OnContentsChanged)...)
 
 	// 长期记忆工具组（仅在提供 MemoryBackend 时暴露）
 	if cfg.Memory != nil {
@@ -721,8 +721,13 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		)
 	}
 
-	if cfg.Magpie != nil {
-		allTools = append(allTools, magpieTools(cfg.Magpie, caller)...)
+	if cfg.Providers != nil {
+		if generation := cfg.Providers.Generation(); generation != nil {
+			allTools = append(allTools, buildGenerationTools(caller, cfg.Contents, cfg.OnContentsChanged, generation)...)
+		}
+		if search := cfg.Providers.Search(); search != nil {
+			allTools = append(allTools, buildSearchTools(search)...)
+		}
 	}
 
 	enabled := make([]Tool, 0, len(allTools))
@@ -739,7 +744,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		parts = append(parts, "用 bot_list / bot_message_send 与其他 Bot 协作")
 	}
 	if IsToolGroupEnabled(caller, protocol.ToolGroupArtifacts) {
-		parts = append(parts, "用 artifact_publish / artifact_list / artifact_read / artifact_delete 发布与管理沙箱网页作品")
+		parts = append(parts, "用 artifact_publish / artifact_list / artifact_read / artifact_delete 发布与管理生成网页")
 	}
 	if IsToolGroupEnabled(caller, protocol.ToolGroupSchedules) {
 		parts = append(parts, "用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务")
@@ -747,16 +752,16 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	if IsToolGroupEnabled(caller, protocol.ToolGroupSubagents) {
 		parts = append(parts, "需要到目标仓库编码或评审时，用 subagent_start / subagent_wait / subagent_send / subagent_read / subagent_interrupt / subagent_stop 编排子代理")
 	}
-	if cfg.Magpie != nil {
-		var magpieParts []string
-		if IsToolGroupEnabled(caller, protocol.ToolGroupMagpieImage) || IsToolGroupEnabled(caller, protocol.ToolGroupMagpieVideo) {
-			magpieParts = append(magpieParts, "用 magpie_generate_image / magpie_generate_video 生成图片与视频，未就绪时用 magpie_generation_result 取结果")
+	if cfg.Providers != nil {
+		var capabilityParts []string
+		if cfg.Providers.Generation() != nil && (IsToolGroupEnabled(caller, protocol.ToolGroupMagpieImage) || IsToolGroupEnabled(caller, protocol.ToolGroupMagpieVideo)) {
+			capabilityParts = append(capabilityParts, "用 generate_image / generate_video 生成图片与视频，未就绪时用 generation_result 取结果")
 		}
-		if IsToolGroupEnabled(caller, protocol.ToolGroupMagpieSearch) {
-			magpieParts = append(magpieParts, "用 magpie_web_search / magpie_web_fetch 联网搜索与抓取网页")
+		if cfg.Providers.Search() != nil && IsToolGroupEnabled(caller, protocol.ToolGroupMagpieSearch) {
+			capabilityParts = append(capabilityParts, "用 web_search / web_fetch 联网搜索与抓取网页")
 		}
-		if len(magpieParts) > 0 {
-			parts = append(parts, strings.Join(magpieParts, "，"))
+		if len(capabilityParts) > 0 {
+			parts = append(parts, strings.Join(capabilityParts, "，"))
 		}
 	}
 

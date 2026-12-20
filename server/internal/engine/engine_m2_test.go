@@ -179,7 +179,7 @@ func newTestHarness(t *testing.T, withMCPHTTP bool) *testHarness {
 	srv := transport.NewServer(transport.ServerConfig{
 		SocketPath:       sock,
 		Build:            "m2-test",
-		ArtifactStore:    st.ArtifactStore(),
+		ContentStore:     st.ContentStore(),
 		Handler:          eng,
 		MacInvokeTimeout: 1 * time.Second,
 	})

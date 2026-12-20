@@ -132,7 +132,7 @@ func newDeleteBotTestHarness(t *testing.T, memBackend *inMemoryMemoryBackend) *t
 	srv := transport.NewServer(transport.ServerConfig{
 		SocketPath:       sock,
 		Build:            "delete-test",
-		ArtifactStore:    st.ArtifactStore(),
+		ContentStore:     st.ContentStore(),
 		Handler:          eng,
 		MacInvokeTimeout: time.Second,
 	})

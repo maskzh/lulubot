@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"time"
@@ -31,8 +32,10 @@ const (
 	avatarDirPrefix = "avatar/"
 	// workspaceDirPrefix 归档内工作区子目录前缀。
 	workspaceDirPrefix = "workspace/"
-	// artifactsDirPrefix 归档内网页作品子目录前缀。
-	artifactsDirPrefix = "artifacts/"
+	// contentsDirPrefix 归档内生成内容子目录前缀。
+	contentsDirPrefix = "contents/"
+	// legacyArtifactsDirPrefix 旧版归档内网页作品子目录前缀（仅导入时兼容读取）。
+	legacyArtifactsDirPrefix = "artifacts/"
 	// avatarPlaceholderPrefix bot.json 中标识归档内头像文件的占位符前缀。
 	avatarPlaceholderPrefix = "$LULUBOT_AVATAR/"
 
@@ -85,15 +88,32 @@ var (
 
 // Manifest 描述归档包顶层元数据与资产计数。
 type Manifest struct {
-	FormatVersion    int            `json:"formatVersion"`
-	ExportedAt       string         `json:"exportedAt"`
-	SourceHost       string         `json:"sourceHost,omitempty"`
-	SourceOS         string         `json:"sourceOS,omitempty"`
-	BotID            string         `json:"botId"`
-	BotName          string         `json:"botName"`
-	IncludeArtifacts bool           `json:"includeArtifacts"`
-	IncludeSecrets   bool           `json:"includeSecrets"`
-	Counts           ManifestCounts `json:"counts"`
+	FormatVersion   int            `json:"formatVersion"`
+	ExportedAt      string         `json:"exportedAt"`
+	SourceHost      string         `json:"sourceHost,omitempty"`
+	SourceOS        string         `json:"sourceOS,omitempty"`
+	BotID           string         `json:"botId"`
+	BotName         string         `json:"botName"`
+	IncludeContents bool           `json:"includeContents"`
+	IncludeSecrets  bool           `json:"includeSecrets"`
+	Counts          ManifestCounts `json:"counts"`
+}
+
+// UnmarshalJSON 兼容旧版归档 manifest 的 includeArtifacts 字段。
+func (m *Manifest) UnmarshalJSON(data []byte) error {
+	type alias Manifest
+	var aux struct {
+		alias
+		LegacyIncludeArtifacts *bool `json:"includeArtifacts"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*m = Manifest(aux.alias)
+	if aux.LegacyIncludeArtifacts != nil {
+		m.IncludeContents = *aux.LegacyIncludeArtifacts
+	}
+	return nil
 }
 
 // ManifestCounts 记录归档包内各类资产的数量。
@@ -102,14 +122,31 @@ type ManifestCounts struct {
 	Tasks          int `json:"tasks"`
 	Surfaces       int `json:"surfaces"`
 	Schedules      int `json:"schedules"`
-	Artifacts      int `json:"artifacts"`
+	Contents       int `json:"contents"`
 	WorkspaceFiles int `json:"workspaceFiles"`
+}
+
+// UnmarshalJSON 兼容旧版归档 counts.artifacts 字段。
+func (c *ManifestCounts) UnmarshalJSON(data []byte) error {
+	type alias ManifestCounts
+	var aux struct {
+		alias
+		LegacyArtifacts *int `json:"artifacts"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*c = ManifestCounts(aux.alias)
+	if aux.LegacyArtifacts != nil && c.Contents == 0 {
+		c.Contents = *aux.LegacyArtifacts
+	}
+	return nil
 }
 
 // ExportOptions 控制单次 Bot 导出行为。
 type ExportOptions struct {
-	// IncludeArtifacts 是否打包该 Bot 名下的网页作品（默认建议 true）。
-	IncludeArtifacts bool
+	// IncludeContents 是否打包该 Bot 名下的生成内容（网页、图片、视频等，默认建议 true）。
+	IncludeContents bool
 	// IncludeSecrets 是否保留 IM 渠道敏感密钥（默认 false，导出时剥离 AppSecret）。
 	IncludeSecrets bool
 	// Now 可选注入时钟，留空使用 time.Now().UTC()。
@@ -134,11 +171,11 @@ type ImportOptions struct {
 
 // ImportResult 描述单次导入完成后的汇总信息与降级/重映射明细。
 type ImportResult struct {
-	Bot               BotSummary        `json:"bot"`
-	Mode              ImportMode        `json:"mode"`
-	Counts            ManifestCounts    `json:"counts"`
-	ArtifactIDMapping map[string]string `json:"artifactIdMapping,omitempty"`
-	Warnings          []string          `json:"warnings,omitempty"`
+	Bot              BotSummary        `json:"bot"`
+	Mode             ImportMode        `json:"mode"`
+	Counts           ManifestCounts    `json:"counts"`
+	ContentIDMapping map[string]string `json:"contentIdMapping,omitempty"`
+	Warnings         []string          `json:"warnings,omitempty"`
 }
 
 // BotSummary 返回导入后的关键 Bot 字段摘要。

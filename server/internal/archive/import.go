@@ -22,7 +22,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// Import 从 tar.gz 归档流恢复或克隆一个 Bot 及其工作区、记忆、任务、卡片、定时任务与网页作品。
+// Import 从 tar.gz 归档流恢复或克隆一个 Bot 及其工作区、记忆、任务、卡片、定时任务与生成内容。
 func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOptions) (ImportResult, error) {
 	if deps.Store == nil {
 		return ImportResult{}, fmt.Errorf("store 不能为空")
@@ -207,8 +207,8 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		warnings = append(warnings, memWarn)
 	}
 
-	// 11. 恢复网页作品（Artifacts）
-	artCount, artMapping, err := restoreArtifacts(stageDir, deps.ArtifactStore, newBot, mode)
+	// 11. 恢复生成内容（统一按 meta.botId 过滤，覆盖所有 kind）
+	contentCount, contentMapping, err := restoreContents(stageDir, deps.ContentStore, newBot, mode)
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -232,11 +232,11 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 			Tasks:          taskCount,
 			Surfaces:       surfaceCount,
 			Schedules:      scheduleCount,
-			Artifacts:      artCount,
+			Contents:       contentCount,
 			WorkspaceFiles: wsCount,
 		},
-		ArtifactIDMapping: artMapping,
-		Warnings:          warnings,
+		ContentIDMapping: contentMapping,
+		Warnings:         warnings,
 	}, nil
 }
 
@@ -711,20 +711,24 @@ func restoreMemories(ctx context.Context, stageDir string, mem memory.Backend, b
 	return imported, "", nil
 }
 
-func restoreArtifacts(stageDir string, artStore *store.ArtifactStore, bot protocol.Bot, mode ImportMode) (int, map[string]string, error) {
-	srcArtifactsRoot := filepath.Join(stageDir, "artifacts")
-	entries, err := os.ReadDir(srcArtifactsRoot)
+func restoreContents(stageDir string, contentStore *store.ContentStore, bot protocol.Bot, mode ImportMode) (int, map[string]string, error) {
+	// 新归档使用 contents/，旧归档兼容读取 artifacts/
+	srcRoot := filepath.Join(stageDir, "contents")
+	if _, err := os.Stat(srcRoot); os.IsNotExist(err) {
+		srcRoot = filepath.Join(stageDir, "artifacts")
+	}
+	entries, err := os.ReadDir(srcRoot)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, nil, nil
 		}
 		return 0, nil, err
 	}
-	if artStore == nil {
+	if contentStore == nil {
 		return 0, nil, nil
 	}
-	if err := os.MkdirAll(artStore.Dir(), dirPerm); err != nil {
-		return 0, nil, fmt.Errorf("创建 artifacts 目录失败：%w", err)
+	if err := os.MkdirAll(contentStore.Dir(), dirPerm); err != nil {
+		return 0, nil, fmt.Errorf("创建生成内容目录失败：%w", err)
 	}
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
@@ -736,19 +740,19 @@ func restoreArtifacts(stageDir string, artStore *store.ArtifactStore, bot protoc
 			continue
 		}
 		origID := ent.Name()
-		srcDir := filepath.Join(srcArtifactsRoot, origID)
-		var meta protocol.ArtifactMeta
-		if err := readJSONFile(filepath.Join(srcDir, store.ArtifactMetaFileName), &meta); err != nil {
-			return restored, mapping, fmt.Errorf("%w：读取网页作品 %s 元数据失败：%v", ErrInvalidArchive, origID, err)
+		srcDir := filepath.Join(srcRoot, origID)
+		var meta protocol.ContentMeta
+		if err := readJSONFile(filepath.Join(srcDir, store.ContentMetaFileName), &meta); err != nil {
+			return restored, mapping, fmt.Errorf("%w：读取生成内容 %s 元数据失败：%v", ErrInvalidArchive, origID, err)
 		}
 
-		targetID := resolveTargetArtifactID(artStore, origID, bot.ID, mode)
-		dstDir := filepath.Join(artStore.Dir(), targetID)
+		targetID := resolveTargetContentID(contentStore, origID, bot.ID, mode)
+		dstDir := filepath.Join(contentStore.Dir(), targetID)
 		if mode == ImportModeOverwrite && targetID == origID {
 			_ = os.RemoveAll(dstDir)
 		}
 		if err := copyDirectory(srcDir, dstDir); err != nil {
-			return restored, mapping, fmt.Errorf("恢复网页作品 %s 失败：%w", origID, err)
+			return restored, mapping, fmt.Errorf("恢复生成内容 %s 失败：%w", origID, err)
 		}
 
 		meta.ID = targetID
@@ -761,7 +765,7 @@ func restoreArtifacts(stageDir string, artStore *store.ArtifactStore, bot protoc
 			return restored, mapping, err
 		}
 		metaBytes = append(metaBytes, '\n')
-		if err := os.WriteFile(filepath.Join(dstDir, store.ArtifactMetaFileName), metaBytes, filePerm); err != nil {
+		if err := os.WriteFile(filepath.Join(dstDir, store.ContentMetaFileName), metaBytes, filePerm); err != nil {
 			return restored, mapping, err
 		}
 		if targetID != origID {
@@ -775,9 +779,9 @@ func restoreArtifacts(stageDir string, artStore *store.ArtifactStore, bot protoc
 	return restored, mapping, nil
 }
 
-func resolveTargetArtifactID(artStore *store.ArtifactStore, origID, botID string, mode ImportMode) string {
+func resolveTargetContentID(contentStore *store.ContentStore, origID, botID string, mode ImportMode) string {
 	canReuse := func(id string) bool {
-		existing, err := artStore.LoadMeta(id)
+		existing, err := contentStore.LoadMeta(id)
 		if err != nil {
 			return true
 		}
@@ -789,11 +793,11 @@ func resolveTargetArtifactID(artStore *store.ArtifactStore, origID, botID string
 	for suffix := 2; ; suffix++ {
 		tail := "-" + strconv.Itoa(suffix)
 		base := origID
-		if len(base)+len(tail) > store.ArtifactMaxIDLength {
-			base = strings.TrimRight(base[:store.ArtifactMaxIDLength-len(tail)], "-")
+		if len(base)+len(tail) > store.ContentMaxIDLength {
+			base = strings.TrimRight(base[:store.ContentMaxIDLength-len(tail)], "-")
 		}
 		candidate := base + tail
-		if _, err := artStore.LoadMeta(candidate); err != nil {
+		if _, err := contentStore.LoadMeta(candidate); err != nil {
 			return candidate
 		}
 	}

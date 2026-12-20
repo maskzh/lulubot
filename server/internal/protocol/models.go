@@ -773,49 +773,99 @@ func DefaultServerSettings() ServerSettings {
 	return ServerSettings{SpeechToTextProvider: SpeechProviderDeepSeek, DeepSeekEnabled: true}
 }
 
-// ArtifactVersion 单个版本快照的元信息。
-type ArtifactVersion struct {
+// 生成内容类型常量：kind 按开放字符串处理，新增类型只需约定新的标识即可复用统一存储与协议。
+const (
+	// ContentKindWeb 网页（沙箱托管的可交互网页）。
+	ContentKindWeb = "web"
+	// ContentKindImage 图片。
+	ContentKindImage = "image"
+	// ContentKindVideo 视频。
+	ContentKindVideo = "video"
+	// contentKindMaxLength kind 标识最大长度。
+	contentKindMaxLength = 32
+)
+
+// IsValidContentKind 校验 kind 标识：非空、长度不超过上限，仅含小写字母、数字与连字符，以字母或数字开头。
+func IsValidContentKind(kind string) bool {
+	if len(kind) == 0 || len(kind) > contentKindMaxLength {
+		return false
+	}
+	first := kind[0]
+	if !((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')) {
+		return false
+	}
+	for i := 0; i < len(kind); i++ {
+		ch := kind[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// ContentSource 生成内容的来源信息（如生成工具、完整提示词与模型）。
+type ContentSource struct {
+	Type   string `json:"type"`
+	Tool   string `json:"tool,omitempty"`
+	Prompt string `json:"prompt,omitempty"`
+	Model  string `json:"model,omitempty"`
+}
+
+// ContentVersion 单个版本快照的元信息（所有内容类型通用的基础字段 + 媒体可选信息）。
+type ContentVersion struct {
 	Version    int       `json:"version"`
 	CreatedAt  Timestamp `json:"createdAt"`
 	EntryFile  string    `json:"entryFile"`
 	FileCount  int       `json:"fileCount"`
 	TotalBytes int       `json:"totalBytes"`
+	MimeType   *string   `json:"mimeType,omitempty"`
+	Width      *int      `json:"width,omitempty"`
+	Height     *int      `json:"height,omitempty"`
+	DurationMs *int      `json:"durationMs,omitempty"`
 }
 
-// ArtifactMeta 持久化在 artifacts/<id>/meta.json 的作品元数据。
-type ArtifactMeta struct {
-	ID             string            `json:"id"`
-	Title          string            `json:"title"`
-	Description    *string           `json:"description,omitempty"`
-	BotID          *string           `json:"botId,omitempty"`
-	BotName        *string           `json:"botName,omitempty"`
-	CurrentVersion int               `json:"currentVersion"`
-	Versions       []ArtifactVersion `json:"versions"`
-	CreatedAt      Timestamp         `json:"createdAt"`
-	UpdatedAt      Timestamp         `json:"updatedAt"`
+// ContentMeta 持久化在 generated/<id>/meta.json 的生成内容元数据。
+type ContentMeta struct {
+	ID             string           `json:"id"`
+	Kind           string           `json:"kind"`
+	Title          string           `json:"title"`
+	Description    *string          `json:"description,omitempty"`
+	BotID          *string          `json:"botId,omitempty"`
+	BotName        *string          `json:"botName,omitempty"`
+	Source         *ContentSource   `json:"source,omitempty"`
+	CurrentVersion int              `json:"currentVersion"`
+	Versions       []ContentVersion `json:"versions"`
+	CreatedAt      Timestamp        `json:"createdAt"`
+	UpdatedAt      Timestamp        `json:"updatedAt"`
 }
 
-// MarshalJSON 保证 versions 编码为 [] 而非 null。
-func (m ArtifactMeta) MarshalJSON() ([]byte, error) {
-	type alias ArtifactMeta
+// MarshalJSON 保证 kind 非空且 versions 编码为 [] 而非 null。
+func (m ContentMeta) MarshalJSON() ([]byte, error) {
+	type alias ContentMeta
 	a := alias(m)
+	if a.Kind == "" {
+		a.Kind = ContentKindWeb
+	}
 	if a.Versions == nil {
-		a.Versions = []ArtifactVersion{}
+		a.Versions = []ContentVersion{}
 	}
 	return json.Marshal(a)
 }
 
-// UnmarshalJSON 容错解码 ArtifactMeta，保证 versions 非 nil。
-func (m *ArtifactMeta) UnmarshalJSON(data []byte) error {
-	type alias ArtifactMeta
+// UnmarshalJSON 容错解码 ContentMeta：旧 meta 缺少 kind 时按网页处理，保证 versions 非 nil。
+func (m *ContentMeta) UnmarshalJSON(data []byte) error {
+	type alias ContentMeta
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
-	if a.Versions == nil {
-		a.Versions = []ArtifactVersion{}
+	if a.Kind == "" {
+		a.Kind = ContentKindWeb
 	}
-	*m = ArtifactMeta(a)
+	if a.Versions == nil {
+		a.Versions = []ContentVersion{}
+	}
+	*m = ContentMeta(a)
 	return nil
 }
 

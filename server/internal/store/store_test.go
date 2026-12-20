@@ -257,12 +257,12 @@ func TestHistoryPaginationAndLossyDecode(t *testing.T) {
 	}
 }
 
-func TestArtifactStorePublishResolveAndSecurity(t *testing.T) {
+func TestContentStorePublishResolveAndSecurity(t *testing.T) {
 	root := t.TempDir()
-	as := NewArtifactStore(root)
+	as := NewContentStore(root)
 
 	htmlV1 := "<h1>v1</h1>"
-	meta1, err := as.Publish(PublishParams{
+	meta1, err := as.PublishContent(ContentPublishParams{
 		ID:    "demo-app",
 		Title: "Demo",
 		BotID: strPtr("bot-1"),
@@ -277,7 +277,7 @@ func TestArtifactStorePublishResolveAndSecurity(t *testing.T) {
 	}
 
 	htmlV2 := "<h1>v2</h1>"
-	meta2, err := as.Publish(PublishParams{
+	meta2, err := as.PublishContent(ContentPublishParams{
 		ID:    "demo-app",
 		Title: "Demo v2",
 		HTML:  &htmlV2,
@@ -298,8 +298,8 @@ func TestArtifactStorePublishResolveAndSecurity(t *testing.T) {
 	}
 
 	// 安全校验：禁止非法 ID、路径穿越、软链逃逸
-	if IsValidArtifactID("../bad") || IsValidArtifactID("Upper") || IsValidArtifactID("-dash") {
-		t.Fatalf("非法 Artifact ID 应被拦截")
+	if IsValidContentID("../bad") || IsValidContentID("Upper") || IsValidContentID("-dash") {
+		t.Fatalf("非法生成内容 ID 应被拦截")
 	}
 	if IsSafeRelativePath("../etc/passwd") || IsSafeRelativePath("/abs") || IsSafeRelativePath("a\\b") || IsSafeRelativePath("a//b") {
 		t.Fatalf("非法相对路径应被拦截")
@@ -310,8 +310,8 @@ func TestArtifactStorePublishResolveAndSecurity(t *testing.T) {
 	if err := os.Symlink(outside, symlinkPath); err != nil {
 		t.Fatalf("创建逃逸软链失败: %v", err)
 	}
-	if _, _, err := as.ResolveFile("demo-app", nil, "escape.txt"); !errors.Is(err, ErrInvalidArtifactPath) {
-		t.Fatalf("软链逃逸应返回 ErrInvalidArtifactPath, got: %v", err)
+	if _, _, err := as.ResolveFile("demo-app", nil, "escape.txt"); !errors.Is(err, ErrInvalidContentPath) {
+		t.Fatalf("软链逃逸应返回 ErrInvalidContentPath, got: %v", err)
 	}
 }
 

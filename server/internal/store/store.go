@@ -99,7 +99,7 @@ type Store interface {
 	RecordAgentSession(terminal, conversationID string) error
 	RemoveAgentSessions(shouldRemove func(string) bool) error
 
-	ArtifactStore() *ArtifactStore
+	ContentStore() *ContentStore
 }
 
 // historyCacheEntry 单个 history.jsonl 文件的按大小缓存条目。
@@ -195,9 +195,9 @@ func (s *FileStore) LogsDir() string    { return s.logsDir }
 func (s *FileStore) UploadsDir() string { return s.uploadsDir }
 func (s *FileStore) AvatarsDir() string { return s.avatarsDir }
 
-// ArtifactStore 返回同根目录下的版本化网页产物存储。
-func (s *FileStore) ArtifactStore() *ArtifactStore {
-	return NewArtifactStore(s.rootDir)
+// ContentStore 返回同根目录下的统一生成内容存储。
+func (s *FileStore) ContentStore() *ContentStore {
+	return NewContentStore(s.rootDir)
 }
 
 // Bootstrap 初始化基础目录结构并清理已停用的旧内置技能目录。

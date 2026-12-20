@@ -60,7 +60,7 @@ type Options struct {
 	DisableScheduleLoop   bool
 	Memory                *memory.Client
 	MacInvoker            MacInvoker
-	ArtifactBaseURL       string
+	ContentBaseURL        string
 	MCPPort               *int
 	MCPHandlerOptions     []mcp.HTTPHandlerOption
 	RenderCardTimeout     time.Duration
@@ -127,12 +127,12 @@ type Engine struct {
 	tailnetHostname       string
 	barkSender            *notify.BarkSender
 
-	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / ArtifactBaseURL / Helpers）
-	metaMu          sync.RWMutex
-	macInvoker      MacInvoker
-	artifactBaseURL string
-	helpers         adapter.Helpers
-	mcpHTTPServer   *mcp.HTTPServer
+	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / ContentBaseURL / Helpers）
+	metaMu         sync.RWMutex
+	macInvoker     MacInvoker
+	contentBaseURL string
+	helpers        adapter.Helpers
+	mcpHTTPServer  *mcp.HTTPServer
 
 	// 串行化对 tasks.json 与 surfaces.json 的读改写，防止后台并发写入丢更新
 	taskStoreMu    sync.Mutex
@@ -340,7 +340,7 @@ func New(st store.Store, opts Options) *Engine {
 		tailnetHostname:            strings.TrimSpace(opts.TailnetHostname),
 		barkSender:                 barkSender,
 		macInvoker:                 opts.MacInvoker,
-		artifactBaseURL:            opts.ArtifactBaseURL,
+		contentBaseURL:             opts.ContentBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
 		surfaceWaiters:             newBlockingSurfaceWaiter(),
 		bots:                       []protocol.Bot{},
@@ -471,10 +471,10 @@ func (e *Engine) SetMacInvoker(fn MacInvoker) {
 	e.metaMu.Unlock()
 }
 
-// SetArtifactBaseURL 更新本机 Artifact HTTP 基址（用于 artifact_publish 返回链接）。
-func (e *Engine) SetArtifactBaseURL(baseURL string) {
+// SetContentBaseURL 更新本机生成内容 HTTP 基址（用于发布链接）。
+func (e *Engine) SetContentBaseURL(baseURL string) {
 	e.metaMu.Lock()
-	e.artifactBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	e.contentBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	e.metaMu.Unlock()
 }
 
@@ -549,10 +549,10 @@ func (e *Engine) currentHelpers() adapter.Helpers {
 	return h
 }
 
-func (e *Engine) currentArtifactBaseURL() string {
+func (e *Engine) currentContentBaseURL() string {
 	e.metaMu.RLock()
 	defer e.metaMu.RUnlock()
-	return e.artifactBaseURL
+	return e.contentBaseURL
 }
 
 func (e *Engine) invokeMac(ctx context.Context, req protocol.SystemActionRequest) (protocol.SystemActionResponse, error) {
@@ -628,6 +628,10 @@ func (e *Engine) bootstrapLocked() error {
 	_ = e.store.PruneOrphanedState()
 
 	e.reloadLocked(false)
+	// 幂等迁移旧版 artifacts/ 与 Bot 工作区 magpie/ 历史媒体到统一生成内容库
+	if contentStore := e.store.ContentStore(); contentStore != nil {
+		_ = contentStore.MigrateContents(e.bots)
+	}
 	e.normalizeStaleBlockingSurfacesLocked()
 	e.botActivities = make(map[string]protocol.BotActivity)
 	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())

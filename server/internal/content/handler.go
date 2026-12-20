@@ -1,4 +1,4 @@
-package artifact
+package content
 
 import (
 	"errors"
@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -14,34 +15,45 @@ import (
 
 // HTTP 沙箱安全响应头常量。
 const (
-	// SandboxCSP 与 Swift ArtifactHTTPHandler 完全一致的严格沙箱 CSP 策略。
+	// SandboxCSP 与 Swift 客户端完全一致的严格沙箱 CSP 策略（仅用于网页内容）。
 	SandboxCSP = "sandbox allow-scripts allow-downloads allow-popups allow-forms; default-src 'unsafe-inline' 'unsafe-eval' data: blob: http: https:; connect-src 'none'; form-action 'none';"
 	// headerNoSniff 禁止浏览器嗅探响应 MIME 类型。
 	headerNoSniff = "nosniff"
 	// headerNoReferrer 禁止携带来源 Referer 头。
 	headerNoReferrer = "no-referrer"
-	// headerNoStore 禁止缓存沙箱网页内容。
+	// headerNoStore 禁止缓存响应内容。
 	headerNoStore = "no-store"
 	// headerConnectionClose 短连接响应后关闭连接。
 	headerConnectionClose = "close"
-	// contentTypeTextPlain 沙箱文本错误响应的内容类型。
+	// contentTypeTextPlain 文本错误响应的内容类型。
 	contentTypeTextPlain = "text/plain; charset=utf-8"
 )
 
-// Handler 同端口托管 /a/<id>[/v<N>][/<path>] 静态网页作品，非 /a/ 返回 426 Upgrade Required。
+// Handler 同端口托管 /g/<id>[/v<N>][/<path>] 生成内容（/a/ 为旧版网页链接兼容别名）：
+// 网页返回严格沙箱头；图片 / 视频等媒体按文件 MIME 流式返回并支持 HTTP Range。
 type Handler struct {
-	store *store.ArtifactStore
+	store *store.ContentStore
 }
 
-// NewHandler 创建 Artifact HTTP 处理器。
-func NewHandler(artifactStore *store.ArtifactStore) *Handler {
-	return &Handler{store: artifactStore}
+// NewHandler 创建生成内容 HTTP 处理器。
+func NewHandler(contentStore *store.ContentStore) *Handler {
+	return &Handler{store: contentStore}
 }
 
 // ServeHTTP 处理 HTTP 请求。
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rawPath := extractRawPath(r)
-	if h.store == nil || !strings.HasPrefix(rawPath, protocol.ArtifactHTTPPrefix) {
+	if h.store == nil {
+		writeEmpty(w, http.StatusUpgradeRequired)
+		return
+	}
+	prefix := ""
+	switch {
+	case strings.HasPrefix(rawPath, protocol.ContentHTTPPrefix):
+		prefix = protocol.ContentHTTPPrefix
+	case strings.HasPrefix(rawPath, protocol.LegacyContentHTTPPrefix):
+		prefix = protocol.LegacyContentHTTPPrefix
+	default:
 		writeEmpty(w, http.StatusUpgradeRequired)
 		return
 	}
@@ -56,19 +68,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeText(w, "Invalid path encoding", http.StatusBadRequest, isHead)
 		return
 	}
-	tail := strings.TrimPrefix(decodedPath, protocol.ArtifactHTTPPrefix)
+	tail := strings.TrimPrefix(decodedPath, prefix)
 	hasTrailingSlash := strings.HasSuffix(decodedPath, "/")
 	segments := splitNonEmptySegments(tail)
 
-	if len(segments) == 0 || !store.IsValidArtifactID(segments[0]) {
-		writeText(w, "Invalid artifact ID", http.StatusBadRequest, isHead)
+	if len(segments) == 0 || !store.IsValidContentID(segments[0]) {
+		writeText(w, "Invalid content ID", http.StatusBadRequest, isHead)
 		return
 	}
 	id := segments[0]
 
-	// /a/<id> 规范化 301 重定向到 /a/<id>/，确保相对路径资源正确解析
+	// /g/<id> 规范化 301 重定向到 /g/<id>/，确保相对路径资源正确解析
 	if len(segments) == 1 && !hasTrailingSlash {
-		writeRedirect(w, protocol.ArtifactHTTPPrefix+id+"/")
+		writeRedirect(w, prefix+id+"/")
 		return
 	}
 
@@ -79,7 +91,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			version = &parsed
 			remaining = remaining[1:]
 			if len(remaining) == 0 && !hasTrailingSlash {
-				writeRedirect(w, protocol.ArtifactHTTPPrefix+id+"/v"+strconv.Itoa(parsed)+"/")
+				writeRedirect(w, prefix+id+"/v"+strconv.Itoa(parsed)+"/")
 				return
 			}
 		}
@@ -94,9 +106,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	meta, metaErr := h.store.LoadMeta(id)
+	if metaErr != nil {
+		if errors.Is(metaErr, store.ErrInvalidContentID) {
+			writeText(w, metaErr.Error(), http.StatusBadRequest, isHead)
+			return
+		}
+		writeText(w, metaErr.Error(), http.StatusNotFound, isHead)
+		return
+	}
 	filePath, mimeType, err := h.store.ResolveFile(id, version, assetPath)
 	if err != nil {
-		if errors.Is(err, store.ErrInvalidArtifactID) || errors.Is(err, store.ErrInvalidArtifactPath) {
+		if errors.Is(err, store.ErrInvalidContentID) || errors.Is(err, store.ErrInvalidContentPath) {
 			writeText(w, err.Error(), http.StatusBadRequest, isHead)
 			return
 		}
@@ -104,12 +125,33 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := os.ReadFile(filePath)
+	file, err := os.Open(filePath)
 	if err != nil {
 		writeText(w, "Not Found", http.StatusNotFound, isHead)
 		return
 	}
-	writePayload(w, data, mimeType, http.StatusOK, isHead)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.IsDir() {
+		writeText(w, "Not Found", http.StatusNotFound, isHead)
+		return
+	}
+
+	setFileHeaders(w, meta.Kind, mimeType)
+	// ServeContent 负责 Range / 206 / 416 / HEAD 与流式输出，避免整文件读入内存
+	http.ServeContent(w, r, info.Name(), time.Time{}, file)
+}
+
+func setFileHeaders(w http.ResponseWriter, kind, mimeType string) {
+	h := w.Header()
+	h.Set("Content-Type", mimeType)
+	if kind == protocol.ContentKindWeb {
+		h.Set("Content-Security-Policy", SandboxCSP)
+	}
+	h.Set("X-Content-Type-Options", headerNoSniff)
+	h.Set("Referrer-Policy", headerNoReferrer)
+	h.Set("Cache-Control", headerNoStore)
+	h.Set("Connection", headerConnectionClose)
 }
 
 func extractRawPath(r *http.Request) string {

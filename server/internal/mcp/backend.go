@@ -183,25 +183,17 @@ type MemoryBackend interface {
 	Delete(ctx context.Context, caller protocol.Bot, id string) error
 }
 
-// MagpieConfig Magpie 扩展连接配置（仅在 Magpie 扩展启用时由引擎传入）。
-type MagpieConfig struct {
-	// BaseURL Magpie 网关根地址。
-	BaseURL string
-	// APIKey 返回可选的 Magpie API Key（调用工具时再读取，避免在引擎锁内访问钥匙串）。
-	APIKey func() string
-}
-
 // ToolboxConfig 构造 MCPToolbox 所需的全部依赖配置。
 type ToolboxConfig struct {
-	Caller             protocol.Bot
-	SessionKey         string
-	Agents             []AgentOption
-	Backend            Backend
-	Artifacts          *store.ArtifactStore
-	ArtifactBaseURL    string
-	OnArtifactsChanged func()
-	Memory             MemoryBackend
-	Magpie             *MagpieConfig
+	Caller            protocol.Bot
+	SessionKey        string
+	Agents            []AgentOption
+	Backend           Backend
+	Contents          *store.ContentStore
+	ContentBaseURL    string
+	OnContentsChanged func()
+	Memory            MemoryBackend
+	Providers         *ProviderRegistry
 }
 
 // AllOptionalToolGroups 返回全部允许在 Bot 级别开关的可选工具组（按展示顺序）。
@@ -227,7 +219,7 @@ func ToolGroupTitle(group string) string {
 	case protocol.ToolGroupCards:
 		return "交互卡片"
 	case protocol.ToolGroupArtifacts:
-		return "Artifacts"
+		return "生成网页"
 	case protocol.ToolGroupCollaboration:
 		return "Bot 协作"
 	case protocol.ToolGroupSchedules:
@@ -239,9 +231,9 @@ func ToolGroupTitle(group string) string {
 	case protocol.ToolGroupAppleServices:
 		return "苹果服务"
 	case protocol.ToolGroupMagpieImage:
-		return "生图"
+		return "生成图片"
 	case protocol.ToolGroupMagpieVideo:
-		return "生视频"
+		return "生成视频"
 	case protocol.ToolGroupMagpieSearch:
 		return "搜索"
 	default:

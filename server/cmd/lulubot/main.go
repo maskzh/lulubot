@@ -115,7 +115,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func runServer(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("server", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	listenRaw := fs.String("listen", "", "远程 WebSocket 与 Artifact HTTP 监听地址（如 127.0.0.1:7788）")
+	listenRaw := fs.String("listen", "", "远程 WebSocket 与 生成内容 HTTP 监听地址（如 127.0.0.1:7788）")
 	token := fs.String("token", "", "可选远程访问鉴权令牌")
 	mcpPort := fs.Int("mcp-port", transport.DefaultMCPPort, "本机 Streamable HTTP MCP 监听端口（0 取随机端口，负数禁用并退回 stdio）")
 	enableTailnet := fs.Bool("tailnet", false, "启用内嵌 Tailscale（tsnet）远程访问节点")
@@ -178,7 +178,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		ListenAddr:     listenAddr,
 		Token:          *token,
 		Build:          build,
-		ArtifactStore:  st.ArtifactStore(),
+		ContentStore:   st.ContentStore(),
 		ArchiveHandler: eng,
 		Handler:        eng,
 		Logf:           logOut,
@@ -197,18 +197,18 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	eng.SetMacInvoker(srv.InvokeMac)
 	if wsAddr := srv.WebSocketAddr(); wsAddr != "" {
-		if baseURL := artifactBaseURLForListenAddr(wsAddr); baseURL != "" {
-			eng.SetArtifactBaseURL(baseURL)
+		if baseURL := contentBaseURLForListenAddr(wsAddr); baseURL != "" {
+			eng.SetContentBaseURL(baseURL)
 		}
 	} else {
-		// 未指定 --listen 时默认仅在本机回环 127.0.0.1:7788 托管 Artifact 预览（不开放 WebSocket RPC，端口冲突时仅告警）
+		// 未指定 --listen 时默认仅在本机回环 127.0.0.1:7788 托管生成内容预览（不开放 WebSocket RPC，端口冲突时仅告警）
 		loopbackAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(protocol.DefaultPort))
-		if boundAddr, err := srv.StartArtifactHTTPListener(loopbackAddr); err == nil {
-			if baseURL := artifactBaseURLForListenAddr(boundAddr); baseURL != "" {
-				eng.SetArtifactBaseURL(baseURL)
+		if boundAddr, err := srv.StartContentHTTPListener(loopbackAddr); err == nil {
+			if baseURL := contentBaseURLForListenAddr(boundAddr); baseURL != "" {
+				eng.SetContentBaseURL(baseURL)
 			}
 		} else {
-			logErr("本机 Artifact HTTP 回环监听（%s）启动失败：%v", loopbackAddr, err)
+			logErr("本机生成内容 HTTP 回环监听（%s）启动失败：%v", loopbackAddr, err)
 		}
 	}
 	if *mcpPort >= 0 {
@@ -486,7 +486,7 @@ func currentBuildID() string {
 	return fmt.Sprintf("%d-%d", info.Size(), info.ModTime().Unix())
 }
 
-func artifactBaseURLForListenAddr(addr string) string {
+func contentBaseURLForListenAddr(addr string) string {
 	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil || port == "" {
 		return ""

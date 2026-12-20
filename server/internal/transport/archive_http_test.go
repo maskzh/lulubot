@@ -74,14 +74,14 @@ func TestArchiveHTTP_AuthAndRoutes(t *testing.T) {
 	}
 
 	// 3. 导出成功
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/bots/bot-1/export?artifacts=true&includeSecrets=false", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/bots/bot-1/export?contents=true&includeSecrets=false", nil)
 	req.Header.Set("Authorization", "Bearer secret-123")
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Body.String() != "GZIPBYTES" {
 		t.Fatalf("导出失败：code=%d body=%q", rec.Code, rec.Body.String())
 	}
-	if stub.lastBotID != "bot-1" || !stub.lastExport.IncludeArtifacts || stub.lastExport.IncludeSecrets {
+	if stub.lastBotID != "bot-1" || !stub.lastExport.IncludeContents || stub.lastExport.IncludeSecrets {
 		t.Fatalf("导出参数解析错误：bot=%s opts=%+v", stub.lastBotID, stub.lastExport)
 	}
 
