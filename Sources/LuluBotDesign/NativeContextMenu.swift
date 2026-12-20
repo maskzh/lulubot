@@ -8,7 +8,7 @@ import AppKit
 
 extension View {
     /// 右键（Mac）/ 长按（iOS）原生菜单：菜单在打开前按当前状态构建，展开期间不会被 SwiftUI 更新刷新
-    /// - Parameter cornerRadius: iOS 长按预览按该圆角裁到元素自身范围；传 nil 时按胶囊（短边一半）处理
+    /// - Parameter cornerRadius: iOS 长按预览按该圆角裁到元素自身范围；传 nil 时不覆盖系统默认高亮（整行由系统处理）
     public func nativeContextActions(cornerRadius: CGFloat? = nil, _ model: @escaping @MainActor () -> MenuModel) -> some View {
         modifier(NativeContextMenuModifier(model: model, cornerRadius: cornerRadius))
     }
@@ -187,14 +187,14 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
         targetedPreview()
     }
 
-    /// 只把命中的元素（如用户气泡）作为预览与高亮区域，避免整行 cell 被激活
+    /// 只把命中的元素（如用户气泡、卡片）作为预览与高亮区域，避免整行 cell 被激活；
+    /// 未指定圆角的元素（如首页列表行）返回 nil，交回系统默认高亮
     private func targetedPreview() -> UITargetedPreview? {
-        guard let host, let anchor = activeAnchor, anchor.window != nil else { return nil }
+        guard let host, let anchor = activeAnchor, let radius = activeCornerRadius, anchor.window != nil else { return nil }
         let rect = anchor.convert(anchor.bounds, to: host)
         guard !rect.isEmpty else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
-        let radius = activeCornerRadius ?? min(rect.width, rect.height) / 2
         parameters.visiblePath = UIBezierPath(roundedRect: rect, cornerRadius: radius)
         return UITargetedPreview(view: host, parameters: parameters)
     }
