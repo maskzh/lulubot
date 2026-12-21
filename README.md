@@ -24,12 +24,12 @@
 ## 📸 截图
 
 <p align="center">
-  <img src="docs/screenshots/mac.png" width="620" alt="macOS 桌面端" />
+  <img src="docs/screenshots/mac.png" width="600" style="vertical-align: middle" alt="macOS 桌面端" />
   &nbsp;&nbsp;
-  <img src="docs/screenshots/ios.png" width="220" alt="iOS 端" />
+  <img src="docs/screenshots/ios.png" width="264" style="vertical-align: middle" alt="iOS 端" />
 </p>
 <p align="center">
-  <sub>macOS 桌面端</sub>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<sub>iOS 端</sub>
+  <sub>macOS 桌面端</sub>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<sub>iOS 端</sub>
 </p>
 
 ## ✨ 为什么是 LuluBot
