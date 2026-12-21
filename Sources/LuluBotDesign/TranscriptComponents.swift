@@ -235,17 +235,20 @@ public struct TaskStatusFooter: View {
 
     public var body: some View {
         let failed = task.status == .failed
-        HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
-            Image(systemName: failed ? "exclamationmark.circle" : "stop.circle")
-                .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
-            let message = failed ? (task.errorMessage ?? L("投递失败", "Delivery failed")) : L("已停止", "Stopped")
-            // 状态行固定一行：过长时先缩小字号，仍放不下再截断，悬停可看全文
-            Text(message)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(Self.minimumTextScale)
-                .help(message)
-                .textSelection(.enabled)
+        HStack(spacing: DS.Spacing.sm) {
+            // 图标与文案按基线对齐；重试按钮独立居中，避免其固定热区参与基线计算把整行撑高
+            HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
+                Image(systemName: failed ? "exclamationmark.circle" : "stop.circle")
+                    .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
+                let message = failed ? (task.errorMessage ?? L("投递失败", "Delivery failed")) : L("已停止", "Stopped")
+                // 状态行固定一行：过长时先缩小字号，仍放不下再截断，悬停可看全文
+                Text(message)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(Self.minimumTextScale)
+                    .help(message)
+                    .textSelection(.enabled)
+            }
             Button(action: onRetry) {
                 Image(systemName: "arrow.clockwise")
                     .fontWeight(.medium)

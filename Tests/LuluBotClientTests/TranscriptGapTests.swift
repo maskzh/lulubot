@@ -250,13 +250,17 @@ struct TranscriptGapTests {
 
     // MARK: - notice 与主动推送
 
-    @Test("用户→notice T2，notice→下一轮 T3")
+    @Test("用户→notice T1（紧贴用户消息），notice→本轮回复 T2，notice→下一轮 T3")
     func noticeGaps() throws {
         var failed = Self.task("f1", at: 0, reply: nil, status: .failed)
         failed.errorMessage = "额度用尽"
         let rows = Self.rows([failed, Self.task("t2", at: 10)], mac: false)
-        #expect(try Self.pad(rows, "u-f1") == Gap.speakerChange)
+        #expect(try Self.pad(rows, "u-f1") == Gap.sameSpeaker)
         #expect(try Self.pad(rows, "n-f1") == Gap.turn)
+        let cancelled = Self.task("c1", at: 20, status: .cancelled)
+        let withReply = Self.rows([cancelled], mac: false)
+        #expect(try Self.pad(withReply, "u-c1") == Gap.sameSpeaker)
+        #expect(try Self.pad(withReply, "n-c1") == Gap.speakerChange)
     }
 
     @Test("主动推送：竖条覆盖块内行且连续，末行间距在竖条外；推送→下一轮 T3")

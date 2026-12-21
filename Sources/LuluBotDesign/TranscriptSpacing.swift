@@ -83,6 +83,9 @@ public enum TranscriptSpacing {
         switch (a.role, b.role) {
         case (.user, .user):
             return a.speaker == b.speaker ? Gap.sameSpeaker : Gap.turn
+        case (.user, .notice):
+            // 失败 / 停止状态行紧贴所属任务的最后一条用户消息
+            return sameTask ? Gap.sameSpeaker : Gap.speakerChange
         case (_, .user):
             return sameTask ? Gap.speakerChange : Gap.turn
         case (.user, _), (.card, _), (_, .card), (.working, _):
