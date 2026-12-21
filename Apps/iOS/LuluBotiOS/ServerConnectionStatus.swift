@@ -125,15 +125,15 @@ struct ServerIconStatusButton: View {
     /// 角标圆点外描边宽度（与背景同色，形成挖空感）
     private static let dotRingWidth: CGFloat = 1.5
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: onOpenSettings) {
             Image(systemName: icon.symbolName)
                 .font(.system(size: Self.iconPointSize, weight: .medium))
                 .foregroundStyle(.primary)
                 .overlay(alignment: .bottomTrailing) {
-                    Circle()
-                        .fill(status.badgeColor)
-                        .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                    badge
                         .overlay(Circle().stroke(Color(.systemBackground), lineWidth: Self.dotRingWidth))
                         .offset(x: 4, y: 3)
                 }
@@ -144,6 +144,20 @@ struct ServerIconStatusButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(icon.label)，\(status.title)")
         .accessibilityHint(L("打开设置", "Open Settings"))
+    }
+
+    /// 角标圆点：连接中按头像工作中状态同样呼吸（明暗与大小起伏），减弱动态效果时静态显示
+    @ViewBuilder
+    private var badge: some View {
+        let size = DS.Bubble.typingDotSize
+        if status == .connecting, !reduceMotion {
+            BreathingDot.standard(color: status.badgeColor)
+                .frame(width: size, height: size)
+        } else {
+            Circle()
+                .fill(status.badgeColor)
+                .frame(width: size, height: size)
+        }
     }
 }
 

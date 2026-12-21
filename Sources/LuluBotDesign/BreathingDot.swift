@@ -27,6 +27,20 @@ public struct BreathingDot {
     }
 }
 
+public extension BreathingDot {
+    /// 状态圆点通用呼吸节奏：一个周期的时长（秒）
+    static let standardPeriod: TimeInterval = 1.6
+    /// 状态圆点通用呼吸节奏：最暗的不透明度
+    static let standardMinOpacity: Float = 0.35
+    /// 状态圆点通用呼吸节奏：最小缩放
+    static let standardMinScale: CGFloat = 0.8
+
+    /// 通用状态圆点呼吸（头像工作中、服务器连接中等状态指示共用同一节奏）
+    static func standard(color: Color, phaseOffset: TimeInterval = 0) -> BreathingDot {
+        BreathingDot(color: color, period: standardPeriod, minOpacity: standardMinOpacity, minScale: standardMinScale, phaseOffset: phaseOffset)
+    }
+}
+
 #if canImport(AppKit)
 extension BreathingDot: NSViewRepresentable {
     public func makeNSView(context: Context) -> BreathingDotView {

@@ -143,13 +143,6 @@ struct BotStatusBadge: View {
         startPoint: .top,
         endPoint: .bottom
     )
-    /// 工作中呼吸一个周期的时长（秒）
-    private static let breathPeriod: TimeInterval = 1.6
-    /// 呼吸时圆点最暗的不透明度
-    private static let breathMinOpacity: Double = 0.35
-    /// 呼吸时圆点最小的缩放
-    private static let breathMinScale: CGFloat = 0.8
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var dotSize: CGFloat { max(Self.minDotSize, avatarSize * Self.dotRatio) }
@@ -251,7 +244,7 @@ struct BotStatusBadge: View {
     private func dot(color: Color, breathes: Bool) -> some View {
         Group {
             if breathes, !reduceMotion {
-                BreathingDot(color: color, period: Self.breathPeriod, minOpacity: Float(Self.breathMinOpacity), minScale: Self.breathMinScale)
+                BreathingDot.standard(color: color)
             } else {
                 Circle().fill(color)
             }
