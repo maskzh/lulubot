@@ -134,6 +134,8 @@ public struct ModelProviderIcon: View {
     public let provider: ModelProvider
     var sizeOverride: CGFloat?
 
+    /// 厂商图标整体在基线上等比放大的系数（相对 `.caption2` 大写字高）
+    private static let baseScale: CGFloat = 1.15
     /// 各厂商图标 PDF 可视范围不同，按其内部留白做光学尺寸补偿（OpenAI / Claude 满幅按 1 倍；DeepSeek 鲸鱼较扁、Gemini 宝石留白较大）
     private static let opticalScaleByProvider: [ModelProvider: CGFloat] = [
         .deepseek: 1.25,
@@ -150,7 +152,7 @@ public struct ModelProviderIcon: View {
     private var size: CGFloat {
         let capHeight = ModelTagTypography.capHeight(for: dynamicTypeSize)
         if let sizeOverride { return sizeOverride }
-        return capHeight * (Self.opticalScaleByProvider[provider] ?? 1)
+        return capHeight * Self.baseScale * (Self.opticalScaleByProvider[provider] ?? 1)
     }
 
     /// 厂商图标在资源目录里的图片名
