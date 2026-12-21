@@ -127,10 +127,10 @@
      - 一次性的操作结果用顶部 toast；
      - 需要用户处理的问题，放在对应设置页里说明。
    - **确认框**：二次确认（删除、设为 Lead、切换 Agent 等）一律用居中的 `.alert`（标题提问 + `message` 一句话说明后果 + 确认按钮 + `role: .cancel` 的「取消」，删除类确认按钮用 `role: .destructive`），禁止用 `confirmationDialog`（iOS 26 会变成贴着触发控件的气泡，遮挡内容）。
-   - **标题**：`toolbarTitleDisplayMode(.inlineLarge)`，大标题和右侧按钮在同一行。
+   - **标题**：首页不使用系统导航栏、不显示标题（列表滚入状态栏区域时用顶部虚化柔化边缘），底部工具栏承载服务器 / 新建 / 系统集成搜索；二级页面使用系统内联导航栏。
    - **导航与预挂载边界（`ConversationNavigationHost`）**：
      - `BotListView` / `ChatViewController` 托管在原生 `UINavigationController` 中，二级 push 经回调交由 `ConversationNavigationHost` 执行 `pushViewController`（不要写 `.navigationDestination`；`.sheet` 不受影响）；
-     - 导航栏默认配置（`prefersLargeTitles = true`、`largeTitleDisplayMode`、`tintColor = .label`）及 `RootView` 新增的自定义 `Environment` 需在 `ConversationNavigationHost` 显式透传（不要在子 `UIHostingController` 重复套 `OneStepSmallerType`）；
+     - 导航栏默认配置（`largeTitleDisplayMode`、`tintColor = .label`）及 `RootView` 新增的自定义 `Environment` 需在 `ConversationNavigationHost` 显式透传（不要在子 `UIHostingController` 重复套 `OneStepSmallerType`）；首页隐藏导航栏时预热宿主的顶部安全区按状态栏高度 + 导航栏标准高度计算；
      - 空闲预热会把 `ChatViewController` 短暂挂进窗口底层 `stagingView` 排版后卸下并隐藏（避免 Liquid Glass 后台合成），`ChatViewController` 生命周期钩子可能在预热期触发——仅用户进入页面才该执行的副作用（如标记已读、自动弹键盘）应挂在 `pushConversation` 而非预热加载路径。
    - **服务器设置**（对照「设置 › 蓝牙」，Mac「服务」页同结构）：
      - Tailscale 一个分组：节点卡片（状态标题 + 第二行域名，`lineLimit(1)` + `minimumScaleFactor` 保证显示全），登录 / 退出登录放卡片右侧，连接详情行跟在同一分组；内置 Tailscale 一直开启，不给开关，不放复制按钮；

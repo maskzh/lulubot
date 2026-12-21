@@ -83,19 +83,15 @@ final class ConversationStackContainerController: UIViewController {
         stagingHost.didMove(toParent: self)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
-        rootHostingController.navigationItem.title = L10n.appName
-        // 首页顶栏只保留大标题，服务器与新建按钮移到底部工具栏
-        rootHostingController.navigationItem.largeTitleDisplayMode = .always
         // 聊天页返回按钮只显示图标，不带文字
         rootHostingController.navigationItem.backButtonDisplayMode = .minimal
         navController.view.backgroundColor = .systemBackground
-        navController.navigationBar.prefersLargeTitles = true
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
-        // 会话列表底部工具栏承载服务器、系统集成搜索与新建 Bot 按钮；上滑时系统标准隐藏顶栏与底栏
+        // 首页不使用系统导航栏与顶部标题；底部工具栏承载服务器、系统集成搜索与新建 Bot 按钮
+        navController.setNavigationBarHidden(true, animated: false)
         navController.setToolbarHidden(false, animated: false)
-        navController.hidesBarsOnSwipe = true
         addChild(navController)
         navController.view.frame = view.bounds
         navController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -115,9 +111,20 @@ final class ConversationStackContainerController: UIViewController {
         syncStagingSafeAreaInsets()
     }
 
+    /// 推入页面后导航栏底部位置：首页隐藏导航栏时导航栏 frame 不在屏幕内，按状态栏高度 + 导航栏标准高度估算
+    private var pushedNavigationBarBottom: CGFloat {
+        let bar = navController.navigationBar
+        let statusTop = view.safeAreaInsets.top
+        if !bar.isHidden, bar.frame.maxY >= statusTop {
+            return bar.frame.maxY
+        }
+        let barHeight = bar.sizeThatFits(CGSize(width: view.bounds.width, height: 0)).height
+        return statusTop + barHeight
+    }
+
     /// 同步预热宿主的安全区（顶部对齐导航栏底部、底部与左右对齐窗口安全区），避免后台预热在零安全区下算出失真的内边距与偏移
     private func syncStagingSafeAreaInsets() {
-        let navBottom = navController.navigationBar.frame.maxY
+        let navBottom = pushedNavigationBarBottom
         let target = UIEdgeInsets(
             top: max(0, navBottom - stagingHost.view.safeAreaInsets.top + stagingHost.additionalSafeAreaInsets.top),
             left: 0,
@@ -421,14 +428,12 @@ final class ConversationStackContainerController: UIViewController {
 }
 
 extension ConversationStackContainerController: UINavigationControllerDelegate {
-    /// 会话列表显示底部工具栏并支持上滑隐藏顶栏/底栏，进入聊天页时恢复顶栏并隐藏底栏（生成内容页自行控制工具栏显隐）
+    /// 首页隐藏系统导航栏并显示底部工具栏；进入聊天页等推入页面时恢复导航栏，聊天页隐藏底栏（生成内容页自行控制工具栏显隐）
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         if viewController === rootHostingController {
-            navigationController.hidesBarsOnSwipe = true
-            navigationController.setNavigationBarHidden(false, animated: animated)
+            navigationController.setNavigationBarHidden(true, animated: animated)
             navigationController.setToolbarHidden(false, animated: animated)
         } else {
-            navigationController.hidesBarsOnSwipe = false
             navigationController.setNavigationBarHidden(false, animated: animated)
             if viewController is ChatViewController {
                 navigationController.setToolbarHidden(true, animated: animated)
