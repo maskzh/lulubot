@@ -449,7 +449,7 @@ struct ChatTopBarPane: View {
         NativeMenuPresenter.present(moreMenuModel(for: target, ref: ref), from: moreMenuAnchor, placement: .belowTrailing)
     }
 
-    /// 更多菜单：窗口入口、终端 / Rex、新话题；群聊另有删除
+    /// 更多菜单：窗口入口、终端 / Rex、新话题、生成内容；群聊另有删除
     private func moreMenuModel(for target: ChatTarget, ref: ConversationRef) -> MenuModel {
         let openModifiers: MenuKeyModifiers = [.command, .option]
         let connection = context.connection
@@ -506,6 +506,17 @@ struct ChatTopBarPane: View {
             ) {
                 state.resetBotContext(bot, on: connection)
             })
+            if let connection {
+                elements.append(.action(
+                    title: L("查看生成内容", "View Generated Content"),
+                    icon: .systemImage("square.grid.2x2")
+                ) {
+                    GeneratedContentWindowController.shared.open(
+                        state: state,
+                        filter: GeneratedContentBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
+                    )
+                })
+            }
         case .group(let group):
             elements.append(.separator)
             elements.append(.action(

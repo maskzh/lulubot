@@ -1,64 +1,23 @@
 import LuluBotClient
 import LuluBotCore
-import LuluBotDesign
 import SwiftUI
 
-/// 生成内容卡片条目（跨服务器汇总后的单条内容）
-struct GeneratedContentEntry: Identifiable {
-    let id: String
-    let serverId: String
-    let serverName: String
-    let connection: ServerConnection<ConversationModels>
-    let meta: GeneratedContentMeta
-}
+/// 生成内容卡片（Mac 与 iOS 共用）：正方形圆角封面 + 标题（最多 2 行）+ 时间副标题
+public struct GeneratedContentCard: View {
+    public let entry: GeneratedContentEntry
+    public let showsServerName: Bool
+    public let showsBotName: Bool
 
-/// 生成内容在界面上的呈现方式：按 kind 分派，已知三类各有封面样式，未知类型走通用文件卡，便于后续扩展
-enum GeneratedContentPresentation: Equatable {
-    case web
-    case image
-    case video
-    case file(kind: String)
-
-    init(kind: String) {
-        switch kind {
-        case GeneratedContentKind.web: self = .web
-        case GeneratedContentKind.image: self = .image
-        case GeneratedContentKind.video: self = .video
-        default: self = .file(kind: kind)
-        }
+    public init(entry: GeneratedContentEntry, showsServerName: Bool, showsBotName: Bool) {
+        self.entry = entry
+        self.showsServerName = showsServerName
+        self.showsBotName = showsBotName
     }
-
-    var kindLabel: String {
-        switch self {
-        case .web: return L("网页", "Web")
-        case .image: return L("图片", "Image")
-        case .video: return L("视频", "Video")
-        case .file(let kind):
-            let trimmed = kind.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? L("生成内容", "Content") : trimmed
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .web: return "safari"
-        case .image: return "photo"
-        case .video: return "video"
-        case .file: return "doc"
-        }
-    }
-}
-
-/// 生成内容卡片：正方形圆角封面 + 标题（最多 2 行）+ 时间副标题
-struct GeneratedContentCard: View {
-    let entry: GeneratedContentEntry
-    let showsServerName: Bool
-    let showsBotName: Bool
 
     private var meta: GeneratedContentMeta { entry.meta }
     private var presentation: GeneratedContentPresentation { GeneratedContentPresentation(kind: meta.kind) }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             cover
                 .frame(maxWidth: .infinity)
@@ -127,7 +86,7 @@ struct GeneratedContentCard: View {
         }
         .overlay(alignment: .topTrailing) {
             if meta.versions.count > 1 {
-                badge("v\(meta.currentVersion)", background: Color(.systemBackground).opacity(0.88), foreground: .primary)
+                badge("v\(meta.currentVersion)", background: DS.Surface.contentBadgeFill, foreground: .primary)
             }
         }
     }
@@ -184,13 +143,13 @@ struct GeneratedContentCard: View {
 
     private func placeholderCover(symbol: String, label: String) -> some View {
         ZStack {
-            Color(.secondarySystemBackground)
+            DS.Surface.contentCoverFill
             Image(systemName: symbol)
                 .font(.largeTitle)
                 .foregroundStyle(.tertiary)
         }
         .overlay(alignment: .topLeading) {
-            badge(label, background: Color(.systemBackground).opacity(0.88), foreground: .secondary)
+            badge(label, background: DS.Surface.contentBadgeFill, foreground: .secondary)
         }
     }
 
@@ -226,9 +185,11 @@ struct GeneratedContentCard: View {
     }
 }
 
-/// 加载中的 2 列骨架卡片
-struct GeneratedContentSkeletonCard: View {
-    var body: some View {
+/// 加载中的骨架卡片
+public struct GeneratedContentSkeletonCard: View {
+    public init() {}
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
                 .fill(.fill.tertiary)
@@ -240,6 +201,66 @@ struct GeneratedContentSkeletonCard: View {
             RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
                 .fill(.fill.quaternary)
                 .frame(width: DS.Layout.tableCellMinWidth / 2, height: DS.FontSize.xs)
+        }
+    }
+}
+
+/// 生成内容图片封面：按需下载可见卡片图片并后台降采样解码，加载中/失败显示占位而非坏图
+public struct GeneratedContentImageCover: View {
+    /// 封面降采样最大长边像素
+    private static let maxPixelSize = 600
+
+    public let remoteURL: URL
+
+    public init(remoteURL: URL) {
+        self.remoteURL = remoteURL
+    }
+
+    @State private var image: CGImage?
+    @State private var didFail = false
+
+    public var body: some View {
+        ZStack {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+            } else if didFail {
+                Image(systemName: "photo")
+                    .font(.title2)
+                    .foregroundStyle(.tertiary)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DS.Surface.contentCoverFill)
+        .clipped()
+        .task(id: remoteURL) {
+            await load()
+        }
+    }
+
+    private func load() async {
+        didFail = false
+        image = nil
+        guard let localURL = await GeneratedContentMediaCache.localURL(for: remoteURL) else {
+            didFail = true
+            return
+        }
+        guard !Task.isCancelled else { return }
+        let decoded = await PreviewImageCache.shared.loadImage(
+            for: localURL,
+            maxPixelSize: Self.maxPixelSize,
+            priority: .utility
+        )
+        if Task.isCancelled { return }
+        if let decoded {
+            image = decoded
+        } else {
+            didFail = true
         }
     }
 }

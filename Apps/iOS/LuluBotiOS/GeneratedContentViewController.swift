@@ -25,7 +25,7 @@ final class GeneratedContentViewController: UIViewController {
         remoteFiles: RemoteFiles,
         onOpenSettings: @escaping () -> Void
     ) {
-        self.model = GeneratedContentModel(state: state, filter: filter)
+        self.model = GeneratedContentModel(pool: state.pool, filter: filter)
         self.onOpenSettings = onOpenSettings
         self.dynamicTypeSize = dynamicTypeSize
         self.remoteFiles = remoteFiles

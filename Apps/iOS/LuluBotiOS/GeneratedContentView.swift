@@ -1,146 +1,8 @@
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
-import Observation
 import SwiftUI
 import UIKit
-
-/// 按 Bot 过滤生成内容列表的限定条件（从聊天页「更多」进入时只展示该 Bot 的生成内容）
-struct GeneratedContentBotFilter: Equatable {
-    /// 所属服务器连接标识
-    let serverId: String
-    /// Bot 标识
-    let botId: String
-    /// Bot 名称（列表标题与空态文案展示）
-    let botName: String
-}
-
-/// 类型筛选档位：固定三类已知内容，未知类型在「全部」中展示
-enum GeneratedContentKindFilter: String, CaseIterable, Identifiable {
-    case all
-    case web
-    case image
-    case video
-
-    var id: String { rawValue }
-
-    var kind: String? {
-        switch self {
-        case .all: return nil
-        case .web: return GeneratedContentKind.web
-        case .image: return GeneratedContentKind.image
-        case .video: return GeneratedContentKind.video
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .all: return L("全部", "All")
-        case .web: return L("网页", "Web")
-        case .image: return L("图片", "Images")
-        case .video: return L("视频", "Videos")
-        }
-    }
-
-    /// 筛选菜单选项图标（SF Symbol 名称）
-    var symbolName: String {
-        switch self {
-        case .all: return "square.grid.2x2"
-        case .web: return "globe"
-        case .image: return "photo"
-        case .video: return "video"
-        }
-    }
-}
-
-/// 生成内容页状态模型：搜索词、类型筛选与跨服汇总过滤，由原生页面持有，顶栏筛选菜单、搜索框与内容网格共用
-@MainActor
-@Observable
-final class GeneratedContentModel {
-    /// 所属状态层（提供多服务器连接与快照）
-    let state: MobileState
-    /// 按 Bot 限定的条件（nil 表示汇总全部）
-    let filter: GeneratedContentBotFilter?
-    /// 搜索框实时输入
-    var searchText = ""
-    /// 当前选中的类型筛选
-    var selectedKind: GeneratedContentKindFilter = .all
-
-    init(state: MobileState, filter: GeneratedContentBotFilter?) {
-        self.state = state
-        self.filter = filter
-    }
-
-    /// 是否展示服务器名（按 Bot 限定时只来自单台服务器，不展示）
-    var showsServerName: Bool { filter == nil && state.connections.count >= 2 }
-
-    /// 是否展示 Bot 名（跨 Bot 汇总时才需要）
-    var showsBotName: Bool { filter == nil }
-
-    /// 是否仍在等待首份快照（展示骨架卡片）
-    var isWaitingForSnapshot: Bool {
-        if state.connections.isEmpty { return false }
-        if let filter {
-            guard let connection = state.connections.first(where: { $0.id == filter.serverId }) else { return false }
-            return !connection.session.mirror.hasLoadedSnapshot
-        }
-        return state.connections.contains { !$0.session.mirror.hasLoadedSnapshot }
-    }
-
-    /// 跨服务器汇总后的全量生成内容（按最近更新时间倒序）
-    var allEntries: [GeneratedContentEntry] {
-        state.connections.flatMap { connection in
-            if let filter, connection.id != filter.serverId { return [GeneratedContentEntry]() }
-            let serverName = connection.displayName
-            return connection.session.mirror.generatedContents.compactMap { meta in
-                if let filter {
-                    // 优先按 botId 精确匹配；历史数据缺 botId 时退回按 botName 匹配
-                    let matches = meta.botId.map { $0 == filter.botId } ?? (meta.botName == filter.botName)
-                    guard matches else { return nil }
-                }
-                return GeneratedContentEntry(
-                    id: "\(connection.id)::\(meta.id)",
-                    serverId: connection.id,
-                    serverName: serverName,
-                    connection: connection,
-                    meta: meta
-                )
-            }
-        }
-        .sorted { $0.meta.updatedAt > $1.meta.updatedAt }
-    }
-
-    /// 去除首尾空白后的搜索词（空态判定用）
-    var trimmedSearchText: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// 搜索过滤后的内容（未按类型 chip 筛选）
-    var searchMatchedEntries: [GeneratedContentEntry] {
-        let query = trimmedSearchText.lowercased()
-        guard !query.isEmpty else { return allEntries }
-        return allEntries.filter { entry in
-            entry.meta.title.lowercased().contains(query)
-                || entry.meta.id.lowercased().contains(query)
-                || (entry.meta.description?.lowercased().contains(query) ?? false)
-                || (entry.meta.botName?.lowercased().contains(query) ?? false)
-                || (showsServerName && entry.serverName.lowercased().contains(query))
-        }
-    }
-
-    /// 再按类型 chip 过滤后的待展示内容
-    var visibleEntries: [GeneratedContentEntry] {
-        guard let kind = selectedKind.kind else { return searchMatchedEntries }
-        return searchMatchedEntries.filter { $0.meta.kind == kind }
-    }
-
-    /// 指定类型在当前搜索条件下的数量（「全部」为搜索命中总数）
-    func count(for option: GeneratedContentKindFilter) -> Int {
-        guard let kind = option.kind else { return searchMatchedEntries.count }
-        return searchMatchedEntries.filter { $0.meta.kind == kind }.count
-    }
-
-}
 
 /// 生成内容页内容：双列卡片网格展示网页 / 图片 / 视频及扩展类型，支持预览、长按菜单与删除；
 /// 滚动视图从页面顶部全屏延伸（内容可滚到导航栏下方，由系统 scroll edge effect 虚化），搜索框按需展开在顶栏下方
@@ -271,7 +133,7 @@ struct GeneratedContentView: View {
 
     @ViewBuilder
     private var emptyOverlay: some View {
-        if model.state.connections.isEmpty {
+        if model.pool.connections.isEmpty {
             ContentUnavailableView {
                 Label(L("未连接服务器", "Not Connected"), systemImage: ServerSettingsView.symbolName)
             } description: {
