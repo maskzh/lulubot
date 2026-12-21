@@ -96,9 +96,20 @@
 - Go 1.27+（构建 `server/` 与 `Tools/tailnet/`）
 - 可选：Apple 开发者账号（真机安装 iOS）、Tailscale、语音转文字 API Key（DeepSeek 或 Magpie）、飞书 / Lark 应用凭据
 
+### 安装 macOS 桌面端
+
+适合 macOS 26+（Apple Silicon）的预编译 App，内置 Go server、herdr-core 与 ai-memory，首次打开会自动拉起本机服务，无需另外安装 Server：
+
+```bash
+brew install --cask maskzh/tap/lulubot
+```
+
+- 公开发布包为 ad-hoc 签名、未经 Apple 公证，Homebrew 安装时会自动移除隔离标记；若手动下载 `LuluBot.zip` 解压，首次打开需右键选择「打开」，或到「系统设置 → 隐私与安全性」中点「仍要打开」。
+- 使用前请先装好至少一个编码 Agent（Claude Code、Codex 或 Antigravity），并在 App 里创建你的第一个 Bot。
+
 ### 安装预编译 Server
 
-macOS arm64、Linux amd64 / arm64 均有预编译二进制：
+只部署 Server 或用于 Linux 时，macOS arm64、Linux amd64 / arm64 均有预编译二进制：
 
 ```bash
 # Homebrew
