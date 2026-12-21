@@ -13,6 +13,7 @@ struct BotListView: View {
     let onOpenSettings: () -> Void
     @State private var newGroupRequest: NewGroupRequest?
     @State private var didOpenDebugInitialBot = false
+    @State private var searchText = ""
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
@@ -53,17 +54,26 @@ struct BotListView: View {
 
     var body: some View {
         let allEntries = entries
+        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visibleEntries = trimmedQuery.isEmpty
+            ? allEntries
+            : allEntries.filter { ConversationSearch.matches(query: trimmedQuery, fields: searchFields(for: $0)) }
         List {
-            ForEach(allEntries) { entry in
-                entryButton(entry, isFirst: entry.id == allEntries.first?.id)
+            ForEach(visibleEntries) { entry in
+                entryButton(entry, isFirst: entry.id == visibleEntries.first?.id)
             }
         }
         .listStyle(.plain)
+        .scrollDismissesKeyboard(.interactively)
         .overlay {
-            listOverlay(isEmpty: allEntries.isEmpty)
+            if allEntries.isEmpty {
+                listOverlay(isEmpty: true)
+            } else if visibleEntries.isEmpty {
+                ContentUnavailableView.search(text: trimmedQuery)
+            }
         }
         .navigationTitle(L10n.appName)
-        .toolbarTitleDisplayMode(.inline)
+        .toolbarTitleDisplayMode(.large)
         .background(
             BotListToolbarBridge(
                 serverIcon: homeServerIcon,
@@ -71,7 +81,8 @@ struct BotListView: View {
                 showsCreate: true,
                 canCreate: canCreate,
                 onOpenSettings: onOpenSettings,
-                createMenu: toolbarCreateMenu
+                createMenu: toolbarCreateMenu,
+                query: $searchText
             )
             .allowsHitTesting(false)
         )
@@ -167,6 +178,24 @@ struct BotListView: View {
             } else if let connection = connections.first {
                 connectionPlaceholder(for: connection)
             }
+        }
+    }
+
+    /// 会话搜索字段：标题、成员/Agent、简介与列表里可见的状态/最近消息预览
+    private func searchFields(for entry: ListEntry) -> [String] {
+        let mirror = entry.connection.session.mirror
+        switch entry.target {
+        case .bot(let bot):
+            let status = mirror.status(of: bot)
+            var fields = [bot.name, bot.summary ?? "", subtitle(for: bot, status: status, mirror: mirror)]
+            if let agent = mirror.agent(for: bot) {
+                fields.append(agent.name)
+            }
+            return fields
+        case .group(let group):
+            let members = mirror.members(of: group)
+            let busy = mirror.busyMembers(of: group)
+            return [group.name, groupSubtitle(group, members: members, busy: busy.map(\.bot), mirror: mirror)] + members.map(\.name)
         }
     }
 

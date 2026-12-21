@@ -84,18 +84,18 @@ final class ConversationStackContainerController: UIViewController {
 
         rootHostingController = UIHostingController(rootView: makeRootView())
         rootHostingController.navigationItem.title = L10n.appName
-        rootHostingController.navigationItem.largeTitleDisplayMode = .never
+        // 首页顶栏只保留大标题，服务器与新建按钮移到底部工具栏
+        rootHostingController.navigationItem.largeTitleDisplayMode = .always
         // 聊天页返回按钮只显示图标，不带文字
         rootHostingController.navigationItem.backButtonDisplayMode = .minimal
-        if #available(iOS 27.2, *) {
-            // iOS 27.2+ 标准 API：紧凑导航栏标题靠左，与右侧按钮同一行
-            rootHostingController.navigationItem.titleAlignment = .leading
-        }
         navController.view.backgroundColor = .systemBackground
-        navController.navigationBar.prefersLargeTitles = false
+        navController.navigationBar.prefersLargeTitles = true
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
+        // 会话列表底部工具栏承载服务器、系统集成搜索与新建 Bot 按钮；上滑时系统标准隐藏顶栏与底栏
+        navController.setToolbarHidden(false, animated: false)
+        navController.hidesBarsOnSwipe = true
         addChild(navController)
         navController.view.frame = view.bounds
         navController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -421,6 +421,21 @@ final class ConversationStackContainerController: UIViewController {
 }
 
 extension ConversationStackContainerController: UINavigationControllerDelegate {
+    /// 会话列表显示底部工具栏并支持上滑隐藏顶栏/底栏，进入聊天页时恢复顶栏并隐藏底栏（生成内容页自行控制工具栏显隐）
+    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+        if viewController === rootHostingController {
+            navigationController.hidesBarsOnSwipe = true
+            navigationController.setNavigationBarHidden(false, animated: animated)
+            navigationController.setToolbarHidden(false, animated: animated)
+        } else {
+            navigationController.hidesBarsOnSwipe = false
+            navigationController.setNavigationBarHidden(false, animated: animated)
+            if viewController is ChatViewController {
+                navigationController.setToolbarHidden(true, animated: animated)
+            }
+        }
+    }
+
     /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话，并清理已退出导航栈的失效缓存控制器
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         let visible = navigationController.viewControllers.compactMap { $0 as? ChatViewController }.last?.ref
