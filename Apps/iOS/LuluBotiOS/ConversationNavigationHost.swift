@@ -6,7 +6,7 @@ import SwiftUI
 import UIKit
 
 /// iOS 端原生导航容器：用 `UINavigationController` 承接原生推入动画与侧滑返回，
-/// 列表页使用系统大标题导航栏，并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
+/// 列表页隐藏导航栏外观（保留导航栏显示以免推入页面时做显隐动画），并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
 struct ConversationNavigationHost: UIViewControllerRepresentable {
     let state: MobileState
     /// 各连接会话列表与快照状态签名（驱动增删改排序会话时同步预热与缓存清理）
@@ -83,15 +83,23 @@ final class ConversationStackContainerController: UIViewController {
         stagingHost.didMove(toParent: self)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
+        // 首页不显示系统导航栏外观与顶部标题：导航栏保持显示状态，仅把首页的导航栏外观设为透明、内容上移抵消导航栏占位，避免推入页面时做导航栏显隐动画
+        rootHostingController.navigationItem.largeTitleDisplayMode = .never
+        let transparentAppearance = UINavigationBarAppearance()
+        transparentAppearance.configureWithTransparentBackground()
+        transparentAppearance.shadowColor = .clear
+        rootHostingController.navigationItem.standardAppearance = transparentAppearance
+        rootHostingController.navigationItem.scrollEdgeAppearance = transparentAppearance
+        rootHostingController.navigationItem.compactAppearance = transparentAppearance
         // 聊天页返回按钮只显示图标，不带文字
         rootHostingController.navigationItem.backButtonDisplayMode = .minimal
         navController.view.backgroundColor = .systemBackground
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
-        // 首页不使用系统导航栏与顶部标题；底部工具栏承载服务器、系统集成搜索与新建 Bot 按钮
-        navController.setNavigationBarHidden(true, animated: false)
+        // 底部工具栏承载服务器、系统集成搜索与新建 Bot 按钮
         navController.setToolbarHidden(false, animated: false)
+        navController.navigationBar.isUserInteractionEnabled = false
         addChild(navController)
         navController.view.frame = view.bounds
         navController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -108,10 +116,20 @@ final class ConversationStackContainerController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        syncRootAdditionalSafeArea()
         syncStagingSafeAreaInsets()
     }
 
-    /// 推入页面后导航栏底部位置：首页隐藏导航栏时导航栏 frame 不在屏幕内，按状态栏高度 + 导航栏标准高度估算
+    /// 抵消首页导航栏占用的顶部安全区，让会话列表仍从状态栏下方开始排版（导航栏保持显示但不占位）
+    private func syncRootAdditionalSafeArea() {
+        let barHeight = navController.navigationBar.sizeThatFits(CGSize(width: view.bounds.width, height: 0)).height
+        let target = UIEdgeInsets(top: -barHeight, left: 0, bottom: 0, right: 0)
+        if rootHostingController.additionalSafeAreaInsets != target {
+            rootHostingController.additionalSafeAreaInsets = target
+        }
+    }
+
+    /// 推入页面后导航栏底部位置：导航栏尚未完成布局时按状态栏高度 + 导航栏标准高度估算
     private var pushedNavigationBarBottom: CGFloat {
         let bar = navController.navigationBar
         let statusTop = view.safeAreaInsets.top
@@ -428,13 +446,13 @@ final class ConversationStackContainerController: UIViewController {
 }
 
 extension ConversationStackContainerController: UINavigationControllerDelegate {
-    /// 首页隐藏系统导航栏并显示底部工具栏；进入聊天页等推入页面时恢复导航栏，聊天页隐藏底栏（生成内容页自行控制工具栏显隐）
+    /// 首页使用透明导航栏外观并显示底部工具栏（禁用导航栏交互以免拦截列表触摸）；进入聊天页等推入页面时恢复导航栏交互，聊天页隐藏底栏（生成内容页自行控制工具栏显隐）
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         if viewController === rootHostingController {
-            navigationController.setNavigationBarHidden(true, animated: animated)
+            navigationController.navigationBar.isUserInteractionEnabled = false
             navigationController.setToolbarHidden(false, animated: animated)
         } else {
-            navigationController.setNavigationBarHidden(false, animated: animated)
+            navigationController.navigationBar.isUserInteractionEnabled = true
             if viewController is ChatViewController {
                 navigationController.setToolbarHidden(true, animated: animated)
             }
