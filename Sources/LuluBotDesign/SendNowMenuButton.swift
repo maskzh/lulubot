@@ -69,14 +69,19 @@ private final class SendNowMenuButton: UIButton {
         _ interaction: UIContextMenuInteraction,
         previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
     ) -> UITargetedPreview? {
-        // 预览用脱离层级空容器：不隐藏按钮所在的玻璃胶囊
+        // 预览用脱离层级空容器：不隐藏按钮所在的玻璃胶囊；
+        // 系统把菜单放在预览锚点上方并受自身右边距限制，把锚点设到输入胶囊右上角上方一个菜单间距处，
+        // 让菜单悬在输入框正上方、与输入框留出间距并尽量右对齐
         guard let view = interaction.view else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
+        let capsuleRight = view.frame.maxX + DS.Control.composerButtonInset
+        let capsuleTop = view.center.y - DS.Control.capsuleHeight / 2
+        let anchor = CGPoint(x: capsuleRight, y: capsuleTop - DS.Popover.anchorSpacing)
         return UITargetedPreview(
             view: UIView(),
             parameters: parameters,
-            target: UIPreviewTarget(container: view.superview ?? view, center: view.center)
+            target: UIPreviewTarget(container: view.superview ?? view, center: anchor)
         )
     }
 }
