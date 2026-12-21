@@ -153,10 +153,13 @@ public struct SubagentActivityPanel<Actions: View>: View {
             Divider()
 
             ForEach(Array(subagents.enumerated()), id: \.element.id) { index, subagent in
-                SubagentActivityRow(subagent: subagent, agent: agent(subagent.agentId), onStop: { onStop(subagent) }, actions: actions(subagent))
-                if index < subagents.count - 1 {
-                    Divider()
-                        .padding(.leading, SubagentPanelMetrics.horizontalPadding)
+                // 行与条件分隔线包进固定容器，避免列表刷新时第一处条件分隔线被吞
+                VStack(spacing: 0) {
+                    SubagentActivityRow(subagent: subagent, agent: agent(subagent.agentId), onStop: { onStop(subagent) }, actions: actions(subagent))
+                    if index < subagents.count - 1 {
+                        Divider()
+                            .padding(.leading, SubagentPanelMetrics.horizontalPadding)
+                    }
                 }
             }
         }
