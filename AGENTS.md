@@ -127,7 +127,7 @@
      - 一次性的操作结果用顶部 toast；
      - 需要用户处理的问题，放在对应设置页里说明。
    - **确认框**：二次确认（删除、设为 Lead、切换 Agent 等）一律用居中的 `.alert`（标题提问 + `message` 一句话说明后果 + 确认按钮 + `role: .cancel` 的「取消」，删除类确认按钮用 `role: .destructive`），禁止用 `confirmationDialog`（iOS 26 会变成贴着触发控件的气泡，遮挡内容）。
-   - **标题**：首页不显示系统导航栏外观与标题（导航栏保持显示、外观透明并在首页抵消其占位，避免推入页面时做导航栏显隐动画；列表滚入状态栏区域时用顶部虚化柔化边缘），底部工具栏承载服务器 / 新建 / 系统集成搜索；二级页面使用系统内联导航栏。
+   - **标题**：首页不显示系统导航栏外观与标题（导航栏保持显示、外观透明并在首页抵消其占位，避免推入页面时做导航栏显隐动画；列表滚入状态栏区域时由系统滚动边缘柔化），底部工具栏承载服务器 / 新建 / 系统集成搜索；二级页面使用系统内联导航栏。
    - **导航与预挂载边界（`ConversationNavigationHost`）**：
      - `BotListView` / `ChatViewController` 托管在原生 `UINavigationController` 中，二级 push 经回调交由 `ConversationNavigationHost` 执行 `pushViewController`（不要写 `.navigationDestination`；`.sheet` 不受影响）；
      - 导航栏默认配置（`largeTitleDisplayMode`、`tintColor = .label`）及 `RootView` 新增的自定义 `Environment` 需在 `ConversationNavigationHost` 显式透传（不要在子 `UIHostingController` 重复套 `OneStepSmallerType`）；导航栏尚未完成布局时预热宿主的顶部安全区按状态栏高度 + 导航栏标准高度计算；

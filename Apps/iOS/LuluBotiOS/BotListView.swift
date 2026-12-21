@@ -14,11 +14,6 @@ struct BotListView: View {
     @State private var newGroupRequest: NewGroupRequest?
     @State private var didOpenDebugInitialBot = false
     @State private var searchText = ""
-    /// 列表是否已滚离顶部（滚离后内容进入状态栏下方，显示顶部虚化）
-    @State private var isTopBlurred = false
-
-    /// 判定内容滚入状态栏区域的最小上滚距离（点）
-    private static let topBlurThreshold = DS.Spacing.xxs
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
@@ -69,27 +64,14 @@ struct BotListView: View {
             }
         }
         .listStyle(.plain)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollDismissesKeyboard(.interactively)
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top
-        } action: { _, offset in
-            let blurred = offset > Self.topBlurThreshold
-            if blurred != isTopBlurred {
-                isTopBlurred = blurred
-            }
-        }
         .overlay {
             if allEntries.isEmpty {
                 listOverlay(isEmpty: true)
             } else if visibleEntries.isEmpty {
                 ContentUnavailableView.search(text: trimmedQuery)
             }
-        }
-        // 首页不使用系统导航栏，列表滚入状态栏区域时用顶部虚化柔化边缘
-        .overlay(alignment: .top) {
-            TopEdgeBlur()
-                .opacity(isTopBlurred ? 1 : 0)
-                .animation(DS.Motion.standard, value: isTopBlurred)
         }
         .background(
             BotListToolbarBridge(
@@ -401,35 +383,6 @@ struct BotListView: View {
             return latest?.userFacingPrompt ?? bot.summary ?? ""
         }
         return MarkdownDocument.plainPreview(text)
-    }
-}
-
-/// 首页顶部虚化：覆盖顶部安全区（状态栏高度），用系统超薄材质叠加向下渐隐遮罩，内容滚到下面时自然虚化
-private struct TopEdgeBlur: View {
-    /// 完整虚化保持到的位置（占顶部安全区高度的比例），其后向下渐隐到透明
-    private static let solidStop: CGFloat = 0.55
-
-    var body: some View {
-        GeometryReader { proxy in
-            let height = proxy.safeAreaInsets.top
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .black, location: Self.solidStop),
-                            .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-                .frame(height: height)
-                .frame(maxWidth: .infinity, alignment: .top)
-                .ignoresSafeArea(edges: .top)
-        }
-        .allowsHitTesting(false)
     }
 }
 
