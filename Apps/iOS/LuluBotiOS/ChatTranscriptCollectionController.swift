@@ -41,6 +41,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         let isFirst: Bool
         /// 列表最后一项（其后没有尾行）：底部加列表留白
         var isLast = false
+        /// 本行后紧跟的尾行块（仅末行可能有）：末行下外补与尾行上留白平分间距
+        var followingWorkingBlock: TranscriptBlock?
         let senderBot: Bot?
         let surface: BotSurface?
         /// 历史归档卡片只读渲染
@@ -358,9 +360,10 @@ final class ChatTranscriptCollectionController: UIViewController {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.jumpFlashDelay)
             guard let self, let cell = self.collectionView.cellForItem(at: indexPath) else { return }
-            let overlay = UIView(frame: cell.contentView.bounds)
+            // 正文行只高亮正文块容器（含行上下外补），不把列表首尾留白包进高亮
+            let targetView = Self.markdownBlockView(in: cell) ?? cell.contentView
+            let overlay = UIView(frame: targetView.convert(targetView.bounds, to: cell.contentView))
             overlay.isUserInteractionEnabled = false
-            overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             overlay.backgroundColor = UIColor(BrandTheme.accent).withAlphaComponent(Self.jumpFlashOpacity)
             overlay.layer.cornerRadius = DS.Radius.lg
             cell.contentView.addSubview(overlay)
@@ -439,9 +442,13 @@ final class ChatTranscriptCollectionController: UIViewController {
     private func configure(cell: TranscriptListCell, for item: ListItem) {
         if let markdown = markdownConfiguration(for: item) {
             // 回复正文走原生 Markdown 视图（与 Mac 同一份实现）
+            let row = effectiveRow(for: item)
             cell.contentConfiguration = ReplyMarkdownContentConfiguration(
                 markdown: markdown,
-                topPadding: topMargin(for: item),
+                topMargin: topMargin(for: item),
+                bottomMargin: bottomInset(for: item),
+                blockTopPadding: row?.topPadding ?? 0,
+                blockBottomPadding: row?.bottomPadding ?? 0,
                 horizontalMargin: DS.Spacing.xxl,
                 onOpenURL: { [weak self] url in
                     if self?.handleOpenURL(url) != true { UIApplication.shared.open(url) }
@@ -485,36 +492,49 @@ final class ChatTranscriptCollectionController: UIViewController {
         }
     }
 
-    /// 顶部留白：首项为列表顶部留白，尾行按与上一块的块间距（测量与显示共用，与 Mac `topPadding` 同一函数）
+    /// 行的实际外补：末行下外补按尾部留白取一半；末行后紧跟尾行时与尾行上留白平分间距
+    private func effectiveRow(for item: ListItem) -> TranscriptDisplayRow? {
+        guard case .row(let rowId) = item, let snap = rowSnapshots[rowId] else { return nil }
+        return snap.row.resolvingTrailing(isLast: snap.isLast, followingWorkingBlock: snap.followingWorkingBlock)
+    }
+
+    /// 顶部留白：首项取列表顶部留白的另一半（另一半已写进行上外补），尾行按与上一块的间距外补（测量与显示共用，与 Mac `topPadding` 同一函数）
     private func topMargin(for item: ListItem) -> CGFloat {
         switch item {
         case .loadEarlier:
             return DS.TranscriptGap.listTop
         case .row(let rowId):
-            return rowSnapshots[rowId]?.isFirst == true ? DS.TranscriptGap.listTop : 0
+            return rowSnapshots[rowId]?.isFirst == true ? TranscriptSpacing.splitBottom(DS.TranscriptGap.listTop) : 0
         case .tailThinking, .tailSubagents, .tailGroupTyping:
             guard let block = block(for: item, in: rowSnapshots), let index = items.firstIndex(of: item) else { return 0 }
-            return TranscriptSpacing.topPadding(after: index > 0 ? self.block(for: items[index - 1], in: rowSnapshots) : nil, for: block)
+            let previous = index > 0 ? self.block(for: items[index - 1], in: rowSnapshots) : nil
+            return TranscriptSpacing.topPadding(after: previous, for: block)
         }
     }
 
-    /// 底部留白：只有列表最后一项加列表底部留白
+    /// 底部留白：末行尾部留白一半已写进行下外补，这里只补另一半；尾行保留整段列表底部留白
     private func bottomInset(for item: ListItem) -> CGFloat {
-        let isLast: Bool = switch item {
-        case .row(let rowId): rowSnapshots[rowId]?.isLast == true
-        case .tailThinking, .tailSubagents, .tailGroupTyping: items.last == item
-        case .loadEarlier: false
+        switch item {
+        case .row(let rowId):
+            guard rowSnapshots[rowId]?.isLast == true else { return 0 }
+            let trailing = TranscriptSpacing.listBottomInset(after: block(for: item, in: rowSnapshots))
+            return TranscriptSpacing.splitTop(trailing)
+        case .tailThinking, .tailSubagents, .tailGroupTyping:
+            return items.last == item ? TranscriptSpacing.listBottomInset(after: block(for: item, in: rowSnapshots)) : 0
+        case .loadEarlier:
+            return 0
         }
-        return isLast ? TranscriptSpacing.listBottomInset(after: block(for: item, in: rowSnapshots)) : 0
     }
 
     private func markdownConfiguration(for item: ListItem) -> TranscriptMarkdownView.Configuration? {
-        guard case .row(let rowId) = item, let snap = rowSnapshots[rowId], case .replyMarkdown(_, let markdown) = snap.row.kind else { return nil }
+        guard case .row(let rowId) = item, let snap = rowSnapshots[rowId],
+              let row = effectiveRow(for: item), case .replyMarkdown(_, let markdown) = row.kind else { return nil }
         return .init(
             markdown: markdown,
             chatFontSize: Self.chatFontSize,
-            proactiveBar: snap.row.proactiveBar,
-            bottomPadding: snap.row.bottomPadding + bottomInset(for: item),
+            proactiveBar: row.proactiveBar,
+            outerTopPadding: row.topPadding,
+            outerBottomPadding: row.bottomPadding,
             mentionNames: snap.mentionNames,
             homeDirectory: session.remoteFiles.homeDirectory
         )
@@ -543,10 +563,10 @@ final class ChatTranscriptCollectionController: UIViewController {
             )
 
         case .row(let rowId):
-            guard let snap = rowSnapshots[rowId] else { return nil }
+            guard let snap = rowSnapshots[rowId], let row = effectiveRow(for: item) else { return nil }
             return AnyView(
                 ChatRowCell(
-                    row: snap.row,
+                    row: row,
                     senderBot: snap.senderBot,
                     surface: snap.surface,
                     isSurfaceReadOnly: snap.isSurfaceReadOnly,
@@ -709,6 +729,10 @@ final class ChatTranscriptCollectionController: UIViewController {
               let cell = collectionView.cellForItem(at: indexPath) else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .systemBackground
+        // 正文行抬起正文块容器（含行上下外补），不把列表首尾留白带进预览卡片
+        if let blockView = Self.markdownBlockView(in: cell) {
+            return UITargetedPreview(view: blockView, parameters: parameters)
+        }
         return UITargetedPreview(view: cell, parameters: parameters)
     }
 
@@ -748,6 +772,11 @@ final class ChatTranscriptCollectionController: UIViewController {
     private func isReplyMarkdown(_ kind: TranscriptDisplayRow.Kind) -> Bool {
         if case .replyMarkdown = kind { return true }
         return false
+    }
+
+    /// 正文块容器（正文视图的父视图，含行上下外补、不含列表首尾留白）：长按预览与定位高亮共用
+    private static func markdownBlockView(in view: UIView) -> UIView? {
+        firstTranscriptMarkdownView(in: view)?.superview
     }
 
     private static func firstTranscriptMarkdownView(in view: UIView) -> TranscriptMarkdownView? {
@@ -904,8 +933,15 @@ final class ChatTranscriptCollectionController: UIViewController {
             lastGroupBusyIds = []
         }
 
-        // 末项与尾行相邻关系定下来后再比对：末行要加列表底部留白，尾行的顶部留白取决于上一块
-        if case .row(let lastId) = nextItems.last { nextSnapshots[lastId]?.isLast = true }
+        // 末项与尾行相邻关系定下来后再比对：末行要加列表底部留白或与尾行平分间距，尾行的顶部留白取决于上一块
+        if let lastRowIndex = nextItems.lastIndex(where: { if case .row = $0 { true } else { false } }),
+           case .row(let lastId) = nextItems[lastRowIndex] {
+            if lastRowIndex == nextItems.count - 1 {
+                nextSnapshots[lastId]?.isLast = true
+            } else if let next = block(for: nextItems[lastRowIndex + 1], in: nextSnapshots), next.role == .working {
+                nextSnapshots[lastId]?.followingWorkingBlock = next
+            }
+        }
         for row in rows where forceReconfigureAll || rowSnapshots[row.id] != nextSnapshots[row.id] {
             itemsToReconfigure.append(.row(row.id))
         }
@@ -995,7 +1031,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         let contentWidth = max(1, width - 2 * DS.Spacing.xxl)
         let height = rowHeights.height(for: item, width: width, contentWidth: contentWidth) { [self] item in
             if let markdown = markdownConfiguration(for: item) {
-                return .height(topMargin(for: item) + TranscriptMarkdownView.height(for: markdown, width: contentWidth))
+                let row = effectiveRow(for: item)
+                return .height(
+                    topMargin(for: item) + (row?.topPadding ?? 0) + TranscriptMarkdownView.height(for: markdown, width: contentWidth)
+                        + (row?.bottomPadding ?? 0) + bottomInset(for: item)
+                )
             }
             return hostedContent(for: item).map { .hosted($0, topMargin: topMargin(for: item)) }
         }

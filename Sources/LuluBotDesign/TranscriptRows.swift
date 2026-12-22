@@ -104,7 +104,9 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
     public let kind: Kind
     /// 参与块间距计算的描述（发言人、所属条目与任务）
     public let block: TranscriptBlock
-    /// 到下一行的距离，由 `TranscriptSpacing.gap` 统一写入，末行为 0
+    /// 到上一行的外留白（相邻块间距分半后的上半），由 `TranscriptSpacing` 统一写入；首行按列表顶部留白取一半
+    public internal(set) var topPadding: CGFloat
+    /// 到下一行的外留白（相邻块间距分半后的下半），由 `TranscriptSpacing` 统一写入，末行为 0（尾部留白由列表补）
     public internal(set) var bottomPadding: CGFloat
     /// 群聊成员发言的行：正文高亮 @ 的成员名
     public var isGroupMember = false
@@ -126,12 +128,32 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
     /// 可长按出回复菜单的回复 ID
     public var replyMenuId: String? { kind.replyId }
 
-    public init(id: String, kind: Kind, block: TranscriptBlock, bottomPadding: CGFloat = 0, proactiveBar: ProactiveBarPosition? = nil) {
+    public init(id: String, kind: Kind, block: TranscriptBlock, topPadding: CGFloat = 0, bottomPadding: CGFloat = 0, proactiveBar: ProactiveBarPosition? = nil) {
         self.id = id
         self.kind = kind
         self.block = block
+        self.topPadding = topPadding
         self.bottomPadding = bottomPadding
         self.proactiveBar = proactiveBar
+    }
+
+    /// 复制一份并替换下外补（列表在末行、尾行前按实际上下文补足）
+    public func with(bottomPadding: CGFloat) -> TranscriptDisplayRow {
+        var copy = self
+        copy.bottomPadding = bottomPadding
+        return copy
+    }
+
+    /// 按列表尾部上下文补全下行外补：紧跟尾行时与尾行上留白平分间距，列表末行取列表底部留白的一半
+    public func resolvingTrailing(isLast: Bool, followingWorkingBlock: TranscriptBlock?) -> TranscriptDisplayRow {
+        if let next = followingWorkingBlock {
+            return with(bottomPadding: TranscriptSpacing.splitBottom(TranscriptSpacing.gap(block, next)))
+        }
+        if isLast {
+            let trailing = TranscriptSpacing.listBottomInset(after: block)
+            return with(bottomPadding: TranscriptSpacing.splitBottom(trailing))
+        }
+        return self
     }
 }
 
@@ -377,10 +399,17 @@ public enum TranscriptRowBuilder {
             }
         }
 
-        // 块间距只在这里写入：每行到下一行的距离，末行为 0（首尾留白由列表给出）
+        // 块间距只在这里写入：相邻块间距对半分给上行下外补与下行上外补，首行取列表顶部留白一半；末行下外补由列表按尾部上下文补齐
         for index in rows.indices {
+            if index == 0 {
+                rows[index].topPadding = hasHiddenHistory ? 0 : TranscriptSpacing.splitTop(DS.TranscriptGap.listTop)
+            } else {
+                rows[index].topPadding = TranscriptSpacing.splitTop(
+                    TranscriptSpacing.gap(rows[index - 1].block, rows[index].block)
+                )
+            }
             rows[index].bottomPadding = index + 1 < rows.count
-                ? TranscriptSpacing.gap(rows[index].block, rows[index + 1].block)
+                ? TranscriptSpacing.splitBottom(TranscriptSpacing.gap(rows[index].block, rows[index + 1].block))
                 : 0
         }
         return rows
@@ -448,12 +477,15 @@ public struct GroupReplySender: View {
 }
 
 extension View {
-    /// 行底部间距与主动消息左侧竖条：非末行把间距包进竖条，使多行竖条连续无断缝；末行间距在竖条外，避免拖出空隙
+    /// 行上下外留白与主动消息左侧竖条：竖条连续跨越块内间距，首尾端之外的行外留白留在竖条外
     public func transcriptRowSpacing(_ row: TranscriptDisplayRow) -> some View {
-        let extendsBar = row.proactiveBar == .first || row.proactiveBar == .middle
-        return padding(.bottom, extendsBar ? row.bottomPadding : 0)
+        let extendsTop = row.proactiveBar == .middle || row.proactiveBar == .last
+        let extendsBottom = row.proactiveBar == .first || row.proactiveBar == .middle
+        return padding(.top, extendsTop ? row.topPadding : 0)
+            .padding(.bottom, extendsBottom ? row.bottomPadding : 0)
             .modifier(ProactiveCalloutModifier(position: row.proactiveBar))
-            .padding(.bottom, extendsBar ? 0 : row.bottomPadding)
+            .padding(.top, extendsTop ? 0 : row.topPadding)
+            .padding(.bottom, extendsBottom ? 0 : row.bottomPadding)
     }
 }
 

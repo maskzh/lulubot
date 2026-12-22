@@ -49,8 +49,11 @@ struct TranscriptGapTests {
         return TranscriptRowBuilder.rows(items, surfaces: surfaces, showsReplyActions: mac)
     }
 
+    /// 某行到下一行的总间距：上行下外补 + 下行上外补（内容块本身零内边距）
     private static func pad(_ rows: [TranscriptDisplayRow], _ id: String) throws -> CGFloat {
-        try #require(rows.first { $0.id == id }, "缺少行 \(id)：\(rows.map(\.id))").bottomPadding
+        let index = try #require(rows.firstIndex { $0.id == id }, "缺少行 \(id)：\(rows.map(\.id))")
+        guard index + 1 < rows.count else { return 0 }
+        return rows[index].bottomPadding + rows[index + 1].topPadding
     }
 
     // MARK: - 问答与操作栏
@@ -70,9 +73,11 @@ struct TranscriptGapTests {
         let rows = Self.rows([Self.task("t1", at: 0), Self.task("t2", at: 10)], mac: true)
         #expect(rows.map(\.id) == ["sep-u-t1", "u-t1", "r-t1-b0", "r-t1-act", "u-t2", "r-t2-b0", "r-t2-act"])
         #expect(try Self.pad(rows, "u-t1") == Gap.speakerChange)
-        #expect(try Self.pad(rows, "r-t1-b0") == 0)
-        #expect(try Self.pad(rows, "r-t1-act") == Gap.turn - Self.barHeight)
-        #expect(try Self.pad(rows, "r-t1-act") + Self.barHeight == Gap.turn)
+        let bodyToBar = try Self.pad(rows, "r-t1-b0")
+        let barToNext = try Self.pad(rows, "r-t1-act")
+        #expect(bodyToBar == 0)
+        #expect(barToNext == Gap.turn - Self.barHeight)
+        #expect(bodyToBar + Self.barHeight + barToNext == Gap.turn)
     }
 
     @Test("末行底部写 0，首尾留白由列表 inset 统一给出（Mac 末行是操作栏时计入栏高）")
@@ -87,6 +92,9 @@ struct TranscriptGapTests {
         #expect(TranscriptSpacing.listBottomInset(after: iosLast) == Gap.listBottom)
         #expect(TranscriptSpacing.listBottomInset(after: macLast) + Self.barHeight == Gap.listBottom)
         #expect(TranscriptSpacing.topPadding(after: nil, for: .thinking) == Gap.listTop)
+        // 首行上外补取列表顶部留白一半，末行下外补留 0 由列表按尾部留白补另一半
+        #expect(ios.first?.topPadding == TranscriptSpacing.splitTop(Gap.listTop))
+        #expect(ios.last?.bottomPadding == 0)
     }
 
     // MARK: - 同一发言人连续
@@ -119,18 +127,20 @@ struct TranscriptGapTests {
         let before = Self.rows([running], mac: true)
         let userBlock = try #require(before.last?.block)
         #expect(before.last?.id == "u-t1")
-        #expect(TranscriptSpacing.topPadding(after: userBlock, for: .thinking) == Gap.speakerChange)
+        // 行→尾行与相邻行一样平分间距
+        #expect(TranscriptSpacing.topPadding(after: userBlock, for: .thinking) == TranscriptSpacing.splitTop(Gap.speakerChange))
+        #expect(TranscriptSpacing.splitBottom(Gap.speakerChange) + TranscriptSpacing.topPadding(after: userBlock, for: .thinking) == Gap.speakerChange)
         let after = Self.rows([Self.task("t1", at: 0)], mac: true)
         #expect(try Self.pad(after, "u-t1") == Gap.speakerChange)
         // post 之后仍在思考：同一发言人连续
         var posted = running
         posted.postReplies = [TaskReply(text: "进展", createdAt: Date(timeIntervalSince1970: 2))]
         let postBlock = try #require(Self.rows([posted], mac: false).last?.block)
-        #expect(TranscriptSpacing.topPadding(after: postBlock, for: .thinking) == Gap.sameSpeaker)
+        #expect(TranscriptSpacing.topPadding(after: postBlock, for: .thinking) == TranscriptSpacing.splitTop(Gap.sameSpeaker))
         // 思考中→子代理是块内
         #expect(TranscriptSpacing.topPadding(after: .thinking, for: .subagents) == Gap.block)
         // 群聊：用户→输入中为同轮换人
-        #expect(TranscriptSpacing.topPadding(after: userBlock, for: .groupTyping) == Gap.speakerChange)
+        #expect(TranscriptSpacing.topPadding(after: userBlock, for: .groupTyping) == TranscriptSpacing.splitTop(Gap.speakerChange))
     }
 
     // MARK: - 块内
@@ -210,9 +220,9 @@ struct TranscriptGapTests {
             let cardIndex = try #require(rows.firstIndex { $0.id == "surface-k1" })
             #expect(rows[cardIndex - 1].kind.replyId == "r-t1")
             #expect(rows[cardIndex + 1].id == "u-t2")
-            let expectedBefore = mac ? Gap.speakerChange - Self.barHeight : Gap.speakerChange
-            #expect(rows[cardIndex - 1].bottomPadding == max(0, expectedBefore))
-            #expect(rows[cardIndex].bottomPadding == Gap.turn)
+            let expectedBefore = mac ? max(0, Gap.speakerChange - Self.barHeight) : Gap.speakerChange
+            #expect(try Self.pad(rows, rows[cardIndex - 1].id) == expectedBefore)
+            #expect(try Self.pad(rows, "surface-k1") == Gap.turn)
         }
         // 未回复任务挂的卡片：用户→卡片 T2
         let pending = Self.task("p1", at: 0, reply: nil, status: .running)
@@ -272,7 +282,48 @@ struct TranscriptGapTests {
         let rows = Self.rows([proactive, Self.task("t2", at: 10)], attachments: ["r-\(proactive.id)": [file]], mac: false)
         let barRows = rows.filter { $0.proactiveBar != nil }
         #expect(barRows.map(\.proactiveBar) == [.first, .middle, .last])
-        #expect(barRows.dropLast().allSatisfy { $0.bottomPadding == Gap.block })
-        #expect(barRows.last?.bottomPadding == Gap.turn)
+        // 块内与轮次间距对半分给上下两行的外补
+        #expect(barRows[0].bottomPadding == TranscriptSpacing.splitBottom(Gap.block))
+        #expect(barRows[1].bottomPadding == TranscriptSpacing.splitBottom(Gap.block))
+        #expect(barRows[1].topPadding == TranscriptSpacing.splitTop(Gap.block))
+        #expect(barRows[2].topPadding == TranscriptSpacing.splitTop(Gap.block))
+        #expect(barRows[2].bottomPadding == TranscriptSpacing.splitBottom(Gap.turn))
+    }
+
+    @Test("统一外补模型：内容块零内边距，相邻块间距上下平分给两行外补，总间距不变")
+    func outerPaddingSplitsEveryGapEvenly() throws {
+        var postTask = Self.task("t1", at: 0, reply: nil, status: .running)
+        postTask.postReplies = [TaskReply(text: "进展", createdAt: Date(timeIntervalSince1970: 2))]
+        var pending = Self.task("p0", at: 20, reply: nil, status: .running)
+        pending.followUps = [TaskFollowUp(id: "fu1", prompt: "补充", createdAt: Date(timeIntervalSince1970: 21))]
+        let rows = Self.rows([postTask, Self.task("t2", at: 10), pending], mac: false)
+        #expect(rows.first?.topPadding == TranscriptSpacing.splitTop(Gap.listTop))
+        #expect(rows.last?.bottomPadding == 0)
+        for index in rows.indices {
+            if index > 0 {
+                let gap = TranscriptSpacing.gap(rows[index - 1].block, rows[index].block)
+                #expect(rows[index].topPadding == TranscriptSpacing.splitTop(gap))
+                #expect(rows[index - 1].bottomPadding == TranscriptSpacing.splitBottom(gap))
+            }
+            if index + 1 < rows.count {
+                let gap = TranscriptSpacing.gap(rows[index].block, rows[index + 1].block)
+                #expect(rows[index].bottomPadding == TranscriptSpacing.splitBottom(gap))
+                #expect(rows[index + 1].topPadding == TranscriptSpacing.splitTop(gap))
+                #expect(try Self.pad(rows, rows[index].id) == gap)
+            }
+        }
+    }
+
+    @Test("列表尾部上下文：末行取底部留白一半，紧跟尾行时与尾行上留白平分间距")
+    func resolvingTrailingSplitsOuterPadding() {
+        let block = TranscriptBlock(role: .reply, taskId: "t")
+        let row = TranscriptDisplayRow(id: "r1", kind: .replyMarkdown(replyId: "x", markdown: "hi"), block: block)
+        let last = row.resolvingTrailing(isLast: true, followingWorkingBlock: nil)
+        #expect(last.bottomPadding == TranscriptSpacing.splitBottom(Gap.listBottom))
+        let withTail = row.resolvingTrailing(isLast: false, followingWorkingBlock: .thinking)
+        let gap = TranscriptSpacing.gap(block, .thinking)
+        #expect(withTail.bottomPadding == TranscriptSpacing.splitBottom(gap))
+        #expect(withTail.bottomPadding + TranscriptSpacing.topPadding(after: block, for: .thinking) == gap)
+        #expect(row.resolvingTrailing(isLast: false, followingWorkingBlock: nil).bottomPadding == 0)
     }
 }

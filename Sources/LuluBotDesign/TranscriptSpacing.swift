@@ -52,9 +52,15 @@ public struct TranscriptBlock: Equatable, Sendable {
     }
 }
 
-/// 对话流块间距的唯一来源（Mac 与 iOS 共用）：行模型写进 bottomPadding，尾行与首尾留白由各端列表调用同一组函数
+/// 对话流块间距的唯一来源（Mac 与 iOS 共用）：内容块零内边距，相邻块间距对半分给上行下外补与下行上外补，尾行与列表首尾由同一组函数给出外补
 public enum TranscriptSpacing {
     private typealias Gap = DS.TranscriptGap
+
+    /// 相邻两块间距分半：上块下外补取上半
+    public static func splitTop(_ gap: CGFloat) -> CGFloat { gap / 2 }
+
+    /// 相邻两块间距分半：下块上外补取下半（奇数时余数给下半，总和恒等于原间距）
+    public static func splitBottom(_ gap: CGFloat) -> CGFloat { gap - gap / 2 }
 
     /// 两块之间的距离。Mac 操作栏计入后一段间距：正文→栏为 0，栏→下一块为原间距减去栏高
     public static func gap(_ previous: TranscriptBlock, _ next: TranscriptBlock) -> CGFloat {
@@ -65,9 +71,11 @@ public enum TranscriptSpacing {
         return tier(previous, next)
     }
 
-    /// 尾行顶部留白：前面没有块时是列表顶部留白
+    /// 尾行顶部留白：前面没有块时是列表顶部留白；紧跟在对话行后时取间距上半，跟在尾行后时取整段间距
     public static func topPadding(after previous: TranscriptBlock?, for block: TranscriptBlock) -> CGFloat {
-        previous.map { gap($0, block) } ?? Gap.listTop
+        guard let previous else { return Gap.listTop }
+        let distance = gap(previous, block)
+        return previous.role == .working ? distance : splitTop(distance)
     }
 
     /// 列表底部留白：最后一块是 Mac 操作栏时同样计入栏高

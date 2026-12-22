@@ -53,7 +53,14 @@ final class HostedRowCell: NSTableCellView {
 final class MarkdownRowCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("transcript-markdown")
     let markdownView = TranscriptMarkdownView()
+    /// 列表顶部留白（行外）
     var topPadding: CGFloat = 0 { didSet { needsLayout = true } }
+    /// 行上外补
+    var blockTopPadding: CGFloat = 0 { didSet { needsLayout = true } }
+    /// 行下外补
+    var blockBottomPadding: CGFloat = 0 { didSet { needsLayout = true } }
+    /// 列表尾部留白（行外）
+    var bottomMargin: CGFloat = 0 { didSet { needsLayout = true } }
     var onHover: (Bool) -> Void = { _ in }
 
     init() {
@@ -68,7 +75,10 @@ final class MarkdownRowCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        markdownView.frame = TranscriptColumn.frame(in: bounds, topPadding: topPadding)
+        let width = TranscriptColumn.width(in: bounds.width)
+        let x = (bounds.width - width) / 2
+        let height = max(0, bounds.height - topPadding - blockTopPadding - blockBottomPadding - bottomMargin)
+        markdownView.frame = CGRect(x: x, y: topPadding + blockTopPadding, width: width, height: height)
     }
 
     override func updateTrackingAreas() {

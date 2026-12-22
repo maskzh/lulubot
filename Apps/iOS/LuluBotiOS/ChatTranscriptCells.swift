@@ -91,8 +91,14 @@ struct ChatThinkingTailView: View {
 /// 回复正文单元格内容：原生 Markdown 视图（与 Mac 共用 `TranscriptMarkdownView`），行高由列表控制器按宽度预先算出
 struct ReplyMarkdownContentConfiguration: UIContentConfiguration, Equatable {
     let markdown: TranscriptMarkdownView.Configuration
-    /// 首行的顶部留白
-    let topPadding: CGFloat
+    /// 列表顶部留白（行外）
+    let topMargin: CGFloat
+    /// 列表尾部留白（行外）
+    let bottomMargin: CGFloat
+    /// 行上外补（含在正文块预览 / 高亮区域内）
+    let blockTopPadding: CGFloat
+    /// 行下外补（含在正文块预览 / 高亮区域内）
+    let blockBottomPadding: CGFloat
     /// 左右边距（与其他行的 `UIHostingConfiguration.margins` 一致）
     let horizontalMargin: CGFloat
     var onOpenURL: (URL) -> Void = { _ in }
@@ -101,11 +107,15 @@ struct ReplyMarkdownContentConfiguration: UIContentConfiguration, Equatable {
     func updated(for _: UIConfigurationState) -> Self { self }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.markdown == rhs.markdown && lhs.topPadding == rhs.topPadding && lhs.horizontalMargin == rhs.horizontalMargin
+        lhs.markdown == rhs.markdown && lhs.topMargin == rhs.topMargin && lhs.bottomMargin == rhs.bottomMargin
+            && lhs.blockTopPadding == rhs.blockTopPadding && lhs.blockBottomPadding == rhs.blockBottomPadding
+            && lhs.horizontalMargin == rhs.horizontalMargin
     }
 }
 
 private final class ReplyMarkdownContentView: UIView, UIContentView {
+    /// 正文块容器（含行上下外补）：长按预览与定位高亮只框它，不含列表首尾留白
+    private let blockView = UIView()
     private let markdownView = TranscriptMarkdownView()
     private var current: ReplyMarkdownContentConfiguration
 
@@ -123,7 +133,9 @@ private final class ReplyMarkdownContentView: UIView, UIContentView {
         super.init(frame: .zero)
         // 长按交给列表弹整条回复的菜单，正文划词由菜单「选择文本」进入
         markdownView.allowsLongPressSelection = false
-        addSubview(markdownView)
+        blockView.clipsToBounds = false
+        blockView.addSubview(markdownView)
+        addSubview(blockView)
         apply()
     }
 
@@ -138,11 +150,17 @@ private final class ReplyMarkdownContentView: UIView, UIContentView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        blockView.frame = CGRect(
+            x: 0,
+            y: current.topMargin,
+            width: bounds.width,
+            height: max(0, bounds.height - current.topMargin - current.bottomMargin)
+        )
         markdownView.frame = CGRect(
             x: current.horizontalMargin,
-            y: current.topPadding,
-            width: max(0, bounds.width - 2 * current.horizontalMargin),
-            height: max(0, bounds.height - current.topPadding)
+            y: current.blockTopPadding,
+            width: max(0, blockView.bounds.width - 2 * current.horizontalMargin),
+            height: max(0, blockView.bounds.height - current.blockTopPadding - current.blockBottomPadding)
         )
     }
 }

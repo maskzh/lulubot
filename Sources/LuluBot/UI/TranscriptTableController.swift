@@ -27,6 +27,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let isFirst: Bool
         /// 列表最后一项（其后没有尾行）：底部加列表留白
         var isLast = false
+        /// 本行后紧跟的尾行块（仅末行可能有）：末行下外补与尾行上留白平分间距
+        var followingWorkingBlock: TranscriptBlock?
         let senderBot: Bot?
         let surface: BotSurface?
         /// 历史归档卡片只读渲染
@@ -278,7 +280,15 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         if rows.isEmpty, hiddenCount == 0, model.pendingStartDate == nil, !hasPendingBlocking {
             nextItems = [.empty]
         }
-        if case .row(let lastId) = nextItems.last { nextSnapshots[lastId]?.isLast = true }
+        // 末项与尾行相邻关系定下来后再比对：末行要加列表底部留白或与尾行平分间距
+        if let lastRowIndex = nextItems.lastIndex(where: { if case .row = $0 { true } else { false } }),
+           case .row(let lastId) = nextItems[lastRowIndex] {
+            if lastRowIndex == nextItems.count - 1 {
+                nextSnapshots[lastId]?.isLast = true
+            } else if let next = block(for: nextItems[lastRowIndex + 1], in: nextSnapshots), next.role == .working {
+                nextSnapshots[lastId]?.followingWorkingBlock = next
+            }
+        }
 
         let wasPinned = scrollDriver.isPinnedToBottom
         let tailChanged = nextTailSignature != tailSignature
@@ -408,6 +418,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
 
     /// 列表项参与块间距的描述（「加载更早」与空状态不参与）
     private func block(for item: ListItem) -> TranscriptBlock? {
+        block(for: item, in: snapshots)
+    }
+
+    private func block(for item: ListItem, in snapshots: [String: RowSnapshot]) -> TranscriptBlock? {
         switch item {
         case .row(let id): snapshots[id]?.row.block
         case .tailThinking: .thinking
@@ -417,29 +431,40 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         }
     }
 
-    /// 顶部留白：首项为列表顶部留白，尾行按与上一块的块间距（测量与显示共用，与 iOS `topMargin` 同一函数）
+    /// 行的实际外补：末行下外补按尾部留白取一半；末行后紧跟尾行时与尾行上留白平分间距
+    private func effectiveRow(for item: ListItem) -> TranscriptDisplayRow? {
+        guard case .row(let id) = item, let snap = snapshots[id] else { return nil }
+        return snap.row.resolvingTrailing(isLast: snap.isLast, followingWorkingBlock: snap.followingWorkingBlock)
+    }
+
+    /// 顶部留白：首项取列表顶部留白的另一半（另一半已写进行上外补），尾行按与上一块的间距外补（测量与显示共用，与 iOS `topMargin` 同一函数）
     private func topPadding(for item: ListItem) -> CGFloat {
         switch item {
         case .loadEarlier:
             return DS.TranscriptGap.listTop
         case .row(let id):
-            return snapshots[id]?.isFirst == true ? DS.TranscriptGap.listTop : 0
+            return snapshots[id]?.isFirst == true ? TranscriptSpacing.splitBottom(DS.TranscriptGap.listTop) : 0
         case .tailThinking, .tailSubagents, .tailGroupTyping:
             guard let block = block(for: item), let index = items.firstIndex(of: item) else { return 0 }
-            return TranscriptSpacing.topPadding(after: index > 0 ? self.block(for: items[index - 1]) : nil, for: block)
+            let previous = index > 0 ? self.block(for: items[index - 1]) : nil
+            return TranscriptSpacing.topPadding(after: previous, for: block)
         case .empty:
             return 0
         }
     }
 
-    /// 底部留白：只有列表最后一项加列表底部留白
+    /// 底部留白：末行尾部留白一半已写进行下外补，这里只补另一半；尾行保留整段列表底部留白
     private func bottomInset(for item: ListItem) -> CGFloat {
-        let isLast: Bool = switch item {
-        case .row(let id): snapshots[id]?.isLast == true
-        case .tailThinking, .tailSubagents, .tailGroupTyping: items.last == item
-        case .loadEarlier, .empty: false
+        switch item {
+        case .row(let id):
+            guard snapshots[id]?.isLast == true else { return 0 }
+            let trailing = TranscriptSpacing.listBottomInset(after: block(for: item))
+            return TranscriptSpacing.splitTop(trailing)
+        case .tailThinking, .tailSubagents, .tailGroupTyping:
+            return items.last == item ? TranscriptSpacing.listBottomInset(after: block(for: item)) : 0
+        case .loadEarlier, .empty:
+            return 0
         }
-        return isLast ? TranscriptSpacing.listBottomInset(after: block(for: item)) : 0
     }
 
     private func measure(_ item: ListItem) -> CGFloat {
@@ -449,8 +474,9 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             let clip = scrollView.contentView
             return max(1, clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom)
         }
-        if case .row(let id) = item, let config = markdownConfiguration(for: id) {
-            return topPadding(for: item) + TranscriptMarkdownView.height(for: config, width: width)
+        if case .row = item, let config = markdownConfiguration(for: item), let row = effectiveRow(for: item) {
+            return topPadding(for: item) + row.topPadding + TranscriptMarkdownView.height(for: config, width: width)
+                + row.bottomPadding + bottomInset(for: item)
         }
         guard let content = hostedContent(for: item, reportsHeight: false) else { return 1 }
         sizingHost.rootView = AnyView(content.frame(width: width))
@@ -475,13 +501,15 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
 
     // MARK: - 行内容
 
-    private func markdownConfiguration(for rowId: String) -> TranscriptMarkdownView.Configuration? {
-        guard let snap = snapshots[rowId], case .replyMarkdown(_, let markdown) = snap.row.kind else { return nil }
+    private func markdownConfiguration(for item: ListItem) -> TranscriptMarkdownView.Configuration? {
+        guard case .row(let rowId) = item, let snap = snapshots[rowId],
+              let row = effectiveRow(for: item), case .replyMarkdown(_, let markdown) = row.kind else { return nil }
         return .init(
             markdown: markdown,
             chatFontSize: snap.chatFontSize,
-            proactiveBar: snap.row.proactiveBar,
-            bottomPadding: snap.row.bottomPadding + bottomInset(for: .row(rowId)),
+            proactiveBar: row.proactiveBar,
+            outerTopPadding: row.topPadding,
+            outerBottomPadding: row.bottomPadding,
             mentionNames: snap.mentionNames,
             homeDirectory: connection.session.remoteFiles.homeDirectory
         )
@@ -493,8 +521,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         case .loadEarlier:
             view = AnyView(LoadEarlierButton(hiddenCount: model.hiddenCount, isLoading: model.isLoadingEarlier) { [weak self] in self?.model.loadMore() })
         case .row(let id):
-            guard let snap = snapshots[id] else { return nil }
-            view = AnyView(rowView(snap))
+            guard let snap = snapshots[id], let row = effectiveRow(for: item) else { return nil }
+            view = AnyView(rowView(snap, row: row))
         case .tailThinking:
             guard let bot = mirror.target(for: conversationId)?.bot, let startedAt = model.pendingStartDate else { return nil }
             view = AnyView(AssistantThinkingView(state: state, connection: connection, bot: bot, startedAt: startedAt))
@@ -527,9 +555,9 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         })
     }
 
-    private func rowView(_ snap: RowSnapshot) -> some View {
+    private func rowView(_ snap: RowSnapshot, row: TranscriptDisplayRow) -> some View {
         FlatTranscriptRowView(
-            row: snap.row,
+            row: row,
             senderBot: snap.senderBot,
             surface: snap.surface,
             isSurfaceReadOnly: snap.isSurfaceReadOnly,
@@ -614,17 +642,20 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     }
 
     private func usesMarkdownCell(_ item: ListItem) -> Bool {
-        if case .row(let id) = item { markdownConfiguration(for: id) != nil } else { false }
+        markdownConfiguration(for: item) != nil
     }
 
     /// 把行内容配置到单元格上；单元格类型与行不匹配时返回 false
     @discardableResult
     private func configure(_ cell: NSView, for item: ListItem) -> Bool {
-        if case .row(let id) = item, let config = markdownConfiguration(for: id), let snap = snapshots[id] {
+        if case .row(let id) = item, let config = markdownConfiguration(for: item), let snap = snapshots[id], let row = effectiveRow(for: item) {
             guard let cell = cell as? MarkdownRowCell else { return false }
             cell.markdownView.configure(config)
             cell.markdownView.onOpenURL = { [weak self] url in self?.openURLAction(url) }
             cell.topPadding = topPadding(for: item)
+            cell.blockTopPadding = row.topPadding
+            cell.blockBottomPadding = row.bottomPadding
+            cell.bottomMargin = bottomInset(for: item)
             let replyId = snap.row.kind.replyId
             cell.onHover = { [weak self] hovering in
                 guard let replyId else { return }

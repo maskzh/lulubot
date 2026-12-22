@@ -24,7 +24,7 @@ private typealias TranscriptPlatformFont = NSFont
 #endif
 
 /// 对话里一段回复正文的原生 Markdown 视图（Mac 表格单元格与 iOS 列表单元格共用）：
-/// 正文由 MarkdownView 整段排版；主动推送消息在左侧画品牌色竖条；行底留白与 `transcriptRowSpacing` 一致
+/// 正文由 MarkdownView 整段排版；主动推送消息在左侧画品牌色竖条；上下留白与 `transcriptRowSpacing` 一致
 @MainActor
 public final class TranscriptMarkdownView: TranscriptPlatformView {
     /// 解析结果缓存上限（按原文与字号）
@@ -134,7 +134,10 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         public let markdown: String
         let fonts: FontMetrics
         public let proactiveBar: TranscriptDisplayRow.ProactiveBarPosition?
-        public let bottomPadding: CGFloat
+        /// 正文块上方的外留白（仅用于让主动推送竖条跨过块间距延伸到上一行，块本体零内边距）
+        public let outerTopPadding: CGFloat
+        /// 正文块下方的外留白（仅用于让主动推送竖条跨过块间距延伸到下一行，块本体零内边距）
+        public let outerBottomPadding: CGFloat
         /// 要高亮的「@成员名」（群聊发言）
         public let mentionNames: [String]
         /// 所属 server 的主目录（展开正文里的 `~/` 链接，按连接隔离）
@@ -144,14 +147,16 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
             markdown: String,
             chatFontSize: ChatFontSize,
             proactiveBar: TranscriptDisplayRow.ProactiveBarPosition? = nil,
-            bottomPadding: CGFloat = 0,
+            outerTopPadding: CGFloat = 0,
+            outerBottomPadding: CGFloat = 0,
             mentionNames: [String] = [],
             homeDirectory: String? = nil
         ) {
             self.markdown = markdown
             self.fonts = FontMetrics(chatFontSize)
             self.proactiveBar = proactiveBar
-            self.bottomPadding = bottomPadding
+            self.outerTopPadding = outerTopPadding
+            self.outerBottomPadding = outerBottomPadding
             self.mentionNames = mentionNames
             self.homeDirectory = homeDirectory
         }
@@ -159,7 +164,10 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         /// 正文相对左缘的缩进（主动推送让出竖条）
         var leadingIndent: CGFloat { proactiveBar == nil ? 0 : DS.Proactive.contentIndent }
 
-        /// 竖条是否延伸覆盖行底留白（非末行，使多行竖条连续无断缝）
+        /// 竖条是否向上延伸到块外留白（非首行，使多行竖条连续无断缝）
+        var barCoversTopPadding: Bool { proactiveBar == .middle || proactiveBar == .last }
+
+        /// 竖条是否向下延伸到块外留白（非末行，使多行竖条连续无断缝）
         var barCoversBottomPadding: Bool { proactiveBar == .first || proactiveBar == .middle }
     }
 
@@ -229,7 +237,7 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         let text = sizingView.boundingSize(for: textWidth)
         return CGSize(
             width: min(width, ceil(text.width) + configuration.leadingIndent),
-            height: ceil(text.height) + configuration.bottomPadding
+            height: ceil(text.height)
         )
     }
 
@@ -261,10 +269,10 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         guard let configuration else { return }
         let indent = configuration.leadingIndent
         let textWidth = max(1, bounds.width - indent)
-        let textHeight = max(0, bounds.height - configuration.bottomPadding)
-        textView.frame = CGRect(x: indent, y: 0, width: textWidth, height: textHeight)
-        let barHeight = configuration.barCoversBottomPadding ? bounds.height : textHeight
-        bar.frame = CGRect(x: 0, y: 0, width: DS.Proactive.barWidth, height: barHeight)
+        textView.frame = CGRect(x: indent, y: 0, width: textWidth, height: bounds.height)
+        let extendTop = configuration.barCoversTopPadding ? configuration.outerTopPadding : 0
+        let extendBottom = configuration.barCoversBottomPadding ? configuration.outerBottomPadding : 0
+        bar.frame = CGRect(x: 0, y: -extendTop, width: DS.Proactive.barWidth, height: bounds.height + extendTop + extendBottom)
         #if canImport(UIKit)
         // 内嵌代码块 / 表格的文本视图在排版时才建出来，关掉长按后每次排版都要补一次
         if !allowsLongPressSelection {

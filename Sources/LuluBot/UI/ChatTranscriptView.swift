@@ -141,7 +141,7 @@ struct FlatTranscriptRowView: View, Equatable {
     }
 
     var body: some View {
-        // 属于某条回复的扁平行携带统一 replyId，把悬停热区覆盖到含 bottomPadding 的整行，跨块移动零缝隙
+        // 属于某条回复的扁平行携带统一 replyId，把悬停热区覆盖到含上下留白的整行，跨块移动零缝隙
         if let replyId = row.kind.replyId {
             rowBody
                 .modifier(
