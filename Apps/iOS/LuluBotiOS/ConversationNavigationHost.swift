@@ -97,7 +97,7 @@ final class ConversationStackContainerController: UIViewController {
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
-        // 底部工具栏承载服务器、系统集成搜索与新建 Bot 按钮
+        // 底部工具栏承载系统集成搜索按钮（服务器与新建 Bot 按钮在首页自定义头部）
         navController.setToolbarHidden(false, animated: false)
         navController.navigationBar.isUserInteractionEnabled = false
         addChild(navController)

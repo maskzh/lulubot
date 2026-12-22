@@ -14,6 +14,7 @@ struct BotListView: View {
     @State private var newGroupRequest: NewGroupRequest?
     @State private var didOpenDebugInitialBot = false
     @State private var searchText = ""
+    @State private var headerFade = HomeHeaderFadeState()
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
@@ -73,17 +74,24 @@ struct BotListView: View {
                 ContentUnavailableView.search(text: trimmedQuery)
             }
         }
-        .background(
-            BotListToolbarBridge(
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top
+        } action: { _, offset in
+            HomeHeader.updateTitleOpacity(for: offset, in: headerFade)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HomeHeader(
+                fadeState: headerFade,
                 serverIcon: homeServerIcon,
                 status: toolbarStatus,
-                showsCreate: true,
                 canCreate: canCreate,
                 onOpenSettings: onOpenSettings,
-                createMenu: toolbarCreateMenu,
-                query: $searchText
+                createMenu: toolbarCreateMenu
             )
-            .allowsHitTesting(false)
+        }
+        .background(
+            BotListToolbarBridge(query: $searchText)
+                .allowsHitTesting(false)
         )
         // 调试构建：拿到快照后直接打开指定 Bot
         .onChange(of: state.snapshotLoadedServerIds, initial: true) { _, _ in

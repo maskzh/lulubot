@@ -114,7 +114,7 @@ struct ServerConnectionStatusBadge: View {
     }
 }
 
-/// 首页导航栏服务器图标 + 连接状态角标按钮：点击进入设置页
+/// 首页头部服务器图标 + 连接状态角标按钮（工具栏合并按钮组内，玻璃背景由系统工具栏提供）：点击进入设置页
 struct ServerIconStatusButton: View {
     let icon: ServerIcon
     let status: ServerConnectionStatus
