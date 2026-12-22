@@ -65,27 +65,16 @@ final class BotListSearchModel {
             return
         }
         guard !Task.isCancelled, current == generation else { return }
-        var collected: [MessageSearchGroup] = []
-        for connection in connections where connection.isConnected {
-            guard !Task.isCancelled, current == generation else { return }
-            guard let page = await connection.searchMessages(query: trimmed) else { continue }
-            for group in page.conversations {
-                let mirror = connection.session.mirror
-                let avatar: MessageSearchAvatar
-                switch mirror.target(for: group.conversationId) {
-                case .bot(let bot): avatar = .bot(bot)
-                case .group(let target): avatar = .group(mirror.members(of: target))
-                case nil: avatar = .none
-                }
-                collected.append(MessageSearchGroup(
-                    ref: ConversationRef(serverId: connection.id, conversationId: group.conversationId),
-                    name: group.name,
-                    avatar: avatar,
-                    remoteFiles: connection.session.remoteFiles,
-                    totalHits: group.totalHits,
-                    hits: group.hits
-                ))
+        // 并发请求所有已连接服务器，避免服务器数量增加时耗时线性叠加
+        let activeConnections = connections.filter(\.isConnected)
+        let tasks = activeConnections.map { connection in
+            Task { @MainActor in
+                await self.searchGroups(on: connection, query: trimmed)
             }
+        }
+        var collected: [MessageSearchGroup] = []
+        for task in tasks {
+            collected.append(contentsOf: await task.value)
         }
         guard !Task.isCancelled, current == generation else { return }
         collected.sort { lhs, rhs in
@@ -96,6 +85,28 @@ final class BotListSearchModel {
         groups = collected
         resultsQuery = trimmed
         isSearching = false
+    }
+
+    /// 请求单个服务器的搜索命中并转换为带头像信息的结果分组
+    private func searchGroups(on connection: ServerConnection<ConversationModels>, query: String) async -> [MessageSearchGroup] {
+        guard let page = await connection.searchMessages(query: query) else { return [] }
+        let mirror = connection.session.mirror
+        return page.conversations.map { group in
+            let avatar: MessageSearchAvatar
+            switch mirror.target(for: group.conversationId) {
+            case .bot(let bot): avatar = .bot(bot)
+            case .group(let target): avatar = .group(mirror.members(of: target))
+            case nil: avatar = .none
+            }
+            return MessageSearchGroup(
+                ref: ConversationRef(serverId: connection.id, conversationId: group.conversationId),
+                name: group.name,
+                avatar: avatar,
+                remoteFiles: connection.session.remoteFiles,
+                totalHits: group.totalHits,
+                hits: group.hits
+            )
+        }
     }
 }
 
