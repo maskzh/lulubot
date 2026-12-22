@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// 会话列表：Bot 与群聊跨服务器扁平混排，按最近更新时间倒序展示，显示运行状态与最近一条回复；
-/// 多台服务器时列表保持不分组，在右上角「+」创建菜单中按服务器分组
+/// 多台服务器时列表保持不分组，在顶栏「+」创建菜单中按服务器分组
 struct BotListView: View {
     @Bindable var state: MobileState
     let onSelectConversation: (ConversationRef) -> Void
@@ -16,12 +16,26 @@ struct BotListView: View {
     @State private var didOpenDebugInitialBot = false
     @State private var searchText = ""
     @State private var messageSearch = BotListSearchModel()
+    /// 顶栏服务器筛选：nil 表示全部
+    @State private var selectedServerId: String?
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
 
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
     private var isMultiServer: Bool { connections.count >= 2 }
+
+    /// 实际生效的服务器筛选：所选服务器已不在连接中时回退到全部
+    private var activeServerFilterId: String? {
+        guard let selectedServerId, connections.contains(where: { $0.id == selectedServerId }) else { return nil }
+        return selectedServerId
+    }
+
+    /// 筛选后的连接：未筛选时为全部服务器
+    private var filteredConnections: [ServerConnection<ConversationModels>] {
+        guard let serverId = activeServerFilterId else { return connections }
+        return connections.filter { $0.id == serverId }
+    }
 
     /// 扁平会话行（绑定所属服务器连接与会话目标）
     private struct ListEntry: Identifiable {
@@ -32,8 +46,9 @@ struct BotListView: View {
     }
 
     private var entries: [ListEntry] {
-        // 置顶优先 + 按最近更新时间倒序跨服混排（与 Mac 共用连接池内的统一排序实现）
-        state.pool.sortedConversations().map { item in
+        // 置顶优先 + 按最近更新时间倒序跨服混排（与 Mac 共用连接池内的统一排序实现），再按服务器筛选
+        let visibleIds = Set(filteredConnections.map(\.id))
+        return state.pool.sortedConversations().filter { visibleIds.contains($0.connection.id) }.map { item in
             ListEntry(id: item.ref.compositeKey, ref: item.ref, connection: item.connection, target: item.target)
         }
     }
@@ -99,7 +114,12 @@ struct BotListView: View {
             }
         }
         .task(id: searchTaskKey(query: trimmedQuery)) {
-            await messageSearch.update(query: searchText, connections: connections)
+            await messageSearch.update(query: searchText, connections: filteredConnections)
+        }
+        .onChange(of: connections.map(\.id), initial: true) { _, ids in
+            if let selectedServerId, !ids.contains(selectedServerId) {
+                self.selectedServerId = nil
+            }
         }
         .background(
             BotListToolbarBridge(
@@ -107,8 +127,11 @@ struct BotListView: View {
                 status: toolbarStatus,
                 showsCreate: true,
                 canCreate: canCreate,
+                showsFilter: isMultiServer,
+                isFilterActive: activeServerFilterId != nil,
                 onOpenSettings: onOpenSettings,
                 createMenu: toolbarCreateMenu,
+                filterMenu: toolbarFilterMenu,
                 query: $searchText
             )
             .allowsHitTesting(false)
@@ -222,21 +245,26 @@ struct BotListView: View {
         }
     }
 
-    /// 搜索任务标识：查询词或连接变化时重新发起搜索
+    /// 搜索任务标识：查询词、服务器筛选或连接变化时重新发起搜索
     private func searchTaskKey(query: String) -> String {
-        "\(query)|\(connections.map(\.id).joined(separator: ","))"
+        "\(query)|\(activeServerFilterId ?? "all")|\(filteredConnections.map(\.id).joined(separator: ","))"
     }
 
     /// 列表空状态占位
     @ViewBuilder
     private func listOverlay(isEmpty: Bool) -> some View {
         if isEmpty {
-            let allLoaded = !connections.isEmpty && connections.allSatisfy { $0.session.mirror.hasLoadedSnapshot }
-            if allLoaded {
+            if activeServerFilterId != nil {
+                ContentUnavailableView(
+                    L("暂无会话", "No Conversations"),
+                    systemImage: "line.3.horizontal.decrease.circle",
+                    description: Text(L("切换筛选查看其他服务器", "Switch filter to view other servers"))
+                )
+            } else if !connections.isEmpty && connections.allSatisfy({ $0.session.mirror.hasLoadedSnapshot }) {
                 ContentUnavailableView(
                     L("还没有 Bot", "No Bots Yet"),
                     systemImage: "person.crop.circle.badge.plus",
-                    description: Text(L("点右上角 + 新建一个 Bot", "Tap + to create a Bot"))
+                    description: Text(L("点右上角 + 新建一个 Bot", "Tap + at the top to create a Bot"))
                 )
             } else if let connection = connections.first {
                 connectionPlaceholder(for: connection)
@@ -252,7 +280,27 @@ struct BotListView: View {
         }
     }
 
-    /// 右上角「+」创建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示
+    /// 顶栏筛选菜单：「全部」加每台服务器（当前选中项带勾选态）
+    private func toolbarFilterMenu() -> MenuModel {
+        let selected = activeServerFilterId
+        var elements: [MenuElement] = [
+            .action(title: L("全部", "All"), icon: .systemImage("square.grid.2x2"), isChecked: selected == nil) {
+                selectedServerId = nil
+            }
+        ]
+        for connection in connections {
+            elements.append(.action(
+                title: connection.displayName,
+                icon: .systemImage(state.icon(for: connection.address).symbolName),
+                isChecked: selected == connection.id
+            ) {
+                selectedServerId = connection.id
+            })
+        }
+        return MenuModel(elements: elements)
+    }
+
+    /// 顶栏「+」创建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示
     private func toolbarCreateMenu() -> MenuModel {
         if !isMultiServer, let connection = connections.first {
             return createMenuModel(for: connection)

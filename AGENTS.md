@@ -122,12 +122,12 @@
      - 行内依次是头像（`DS.Avatar.xl`，垂直居中）、加粗的名称，右上角放最近时间（`ChatTimeFormat.listStamp`）和小箭头（隐藏系统的 `NavigationLink` 箭头）；
      - 下方是**一行**灰色预览，超出截断。
    - **状态与异常**：
-     - 连接状态画在首页左上角的服务器按钮上（服务器图标用固定 24pt 画布，右下角按状态显示圆点角标：已连接绿色、连接中灰色、断开橙色、被拒绝红色，切换时不抖动），不用 `navigationSubtitle`；还没拿到首份快照时在中间显示 `ContentUnavailableView` 空状态（连接中只写「正在连接」与地址，不放图标和转圈；断开 / 被拒绝时给「服务器设置」入口）；同一台 server 重连走 `EngineClient.reconnect()` 按事件位置补发，列表不清空、不闪加载；
+     - 连接状态画在首页顶栏右侧的服务器按钮上（服务器图标用固定 24pt 画布，右下角按状态显示圆点角标：已连接绿色、连接中灰色、断开橙色、被拒绝红色，切换时不抖动），不用 `navigationSubtitle`；还没拿到首份快照时在中间显示 `ContentUnavailableView` 空状态（连接中只写「正在连接」与地址，不放图标和转圈；断开 / 被拒绝时给「服务器设置」入口）；同一台 server 重连走 `EngineClient.reconnect()` 按事件位置补发，列表不清空、不闪加载；
      - **禁止**把状态、错误伪装成列表行塞进内容区，也不额外加横幅；
      - 一次性的操作结果用顶部 toast；
      - 需要用户处理的问题，放在对应设置页里说明。
    - **确认框**：二次确认（删除、设为 Lead、切换 Agent 等）一律用居中的 `.alert`（标题提问 + `message` 一句话说明后果 + 确认按钮 + `role: .cancel` 的「取消」，删除类确认按钮用 `role: .destructive`），禁止用 `confirmationDialog`（iOS 26 会变成贴着触发控件的气泡，遮挡内容）。
-   - **标题**：首页使用系统标准导航栏：左侧服务器按钮、中间标题（App 名）、右侧「+」新建按钮，底部工具栏只承载系统集成搜索；二级页面使用系统内联导航栏。
+   - **标题**：首页使用系统标准导航栏：左侧标题（App 名，左对齐、28pt 加粗，系统 Title 1 档）、右侧从左到右为独立「+」新建按钮与「服务器 + 筛选」按钮组（服务器在左、筛选在右，共享同一玻璃背景；筛选仅多服务器时显示，菜单含「全部」与每台服务器，筛选后会话列表与搜索只作用于所选服务器）；底部工具栏右侧为搜索按钮（点击原地展开搜索框）；二级页面使用系统内联导航栏。
    - **导航与预挂载边界（`ConversationNavigationHost`）**：
      - `BotListView` / `ChatViewController` 托管在原生 `UINavigationController` 中，二级 push 经回调交由 `ConversationNavigationHost` 执行 `pushViewController`（不要写 `.navigationDestination`；`.sheet` 不受影响）；
      - 导航栏默认配置（`largeTitleDisplayMode`、`tintColor = .label`）及 `RootView` 新增的自定义 `Environment` 需在 `ConversationNavigationHost` 显式透传（不要在子 `UIHostingController` 重复套 `OneStepSmallerType`）；导航栏尚未完成布局时预热宿主的顶部安全区按状态栏高度 + 导航栏标准高度计算；

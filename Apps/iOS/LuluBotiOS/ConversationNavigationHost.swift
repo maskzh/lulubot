@@ -83,16 +83,19 @@ final class ConversationStackContainerController: UIViewController {
         stagingHost.didMove(toParent: self)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
-        // 首页使用标准导航栏：左侧服务器按钮、中间标题、右侧新建按钮
+        // 首页使用标准导航栏：标题左对齐且字号加大，右侧为独立「+」按钮与「服务器 + 筛选」按钮组
         rootHostingController.navigationItem.title = L10n.appName
         rootHostingController.navigationItem.largeTitleDisplayMode = .never
+        // 浏览器样式：系统原生标题左对齐
+        rootHostingController.navigationItem.style = .browser
+        applyHomeTitleFont(to: rootHostingController.navigationItem)
         // 聊天页返回按钮只显示图标，不带文字
         rootHostingController.navigationItem.backButtonDisplayMode = .minimal
         navController.view.backgroundColor = .systemBackground
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
-        // 底部工具栏承载系统集成搜索框
+        // 底部工具栏右侧为搜索按钮（点击原地展开搜索框）
         navController.setToolbarHidden(false, animated: false)
         addChild(navController)
         navController.view.frame = view.bounds
@@ -101,6 +104,26 @@ final class ConversationStackContainerController: UIViewController {
         navController.didMove(toParent: self)
 
         startObservingNavigationRequest()
+    }
+
+    /// 首页标题字号（对齐系统 Large Title 下一档 Title 1：28pt 加粗）
+    private static let homeTitleFontSize: CGFloat = 28
+
+    /// 仅给首页导航项设置更大的标题字体（复制当前导航栏外观，避免影响二级页面）
+    private func applyHomeTitleFont(to item: UINavigationItem) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: Self.homeTitleFontSize, weight: .bold),
+        ]
+        /// 复制外观并替换标题字体，原外观为空时返回 nil 沿用默认
+        func adjusted(_ base: UINavigationBarAppearance?) -> UINavigationBarAppearance? {
+            guard let copied = base?.copy() as? UINavigationBarAppearance else { return nil }
+            copied.titleTextAttributes = attributes
+            return copied
+        }
+        let navigationBar = navController.navigationBar
+        item.standardAppearance = adjusted(navigationBar.standardAppearance)
+        item.compactAppearance = adjusted(navigationBar.compactAppearance)
+        item.scrollEdgeAppearance = adjusted(navigationBar.scrollEdgeAppearance)
     }
 
     override func viewSafeAreaInsetsDidChange() {

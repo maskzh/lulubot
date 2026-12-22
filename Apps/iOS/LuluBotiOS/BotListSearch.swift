@@ -36,6 +36,8 @@ final class BotListSearchModel {
 
     /// 结果对应的查询词（与输入不同时视为仍在搜索，避免展示旧结果）
     private(set) var resultsQuery = ""
+    /// 结果对应的搜索范围（查询词 + 服务器连接），范围变化时即使查询词不变也要重新搜索
+    private var resultsKey = ""
     private(set) var groups: [MessageSearchGroup] = []
     private(set) var isSearching = false
     /// 请求代次：查询变化后旧请求的结果直接丢弃
@@ -44,11 +46,13 @@ final class BotListSearchModel {
     /// 按最新输入更新搜索；任务被取消（下一次输入或离开页面）时静默退出
     func update(query rawQuery: String, connections: [ServerConnection<ConversationModels>]) async {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 同一查询已有结果时无需重搜；上次被取消而没拿到结果时允许重新搜索
-        guard !(trimmed == resultsQuery && !isSearching) else { return }
+        let key = trimmed.isEmpty ? "" : "\(trimmed)|\(connections.map(\.id).joined(separator: ","))"
+        // 同一查询与范围已有结果时无需重搜；上次被取消而没拿到结果时允许重新搜索
+        guard !(key == resultsKey && !isSearching) else { return }
         generation &+= 1
         let current = generation
         guard !trimmed.isEmpty else {
+            resultsKey = ""
             resultsQuery = ""
             groups = []
             isSearching = false
@@ -84,6 +88,7 @@ final class BotListSearchModel {
         }
         groups = collected
         resultsQuery = trimmed
+        resultsKey = key
         isSearching = false
     }
 
