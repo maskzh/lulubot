@@ -10,10 +10,12 @@ struct BotListView: View {
     @Bindable var state: MobileState
     let onSelectConversation: (ConversationRef) -> Void
     let onOpenConversationFromRoot: (ConversationRef) -> Void
+    let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
     let onOpenSettings: () -> Void
     @State private var newGroupRequest: NewGroupRequest?
     @State private var didOpenDebugInitialBot = false
     @State private var searchText = ""
+    @State private var messageSearch = BotListSearchModel()
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
@@ -55,12 +57,31 @@ struct BotListView: View {
     var body: some View {
         let allEntries = entries
         let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visibleEntries = trimmedQuery.isEmpty
-            ? allEntries
-            : allEntries.filter { ConversationSearch.matches(query: trimmedQuery, fields: searchFields(for: $0)) }
+        let isSearchActive = !trimmedQuery.isEmpty
+        let resultGroups = messageSearch.resultsQuery == trimmedQuery ? messageSearch.groups : []
+        let isAwaitingResults = isSearchActive
+            && (messageSearch.isSearching || messageSearch.resultsQuery != trimmedQuery)
         List {
-            ForEach(visibleEntries) { entry in
-                entryButton(entry, isFirst: entry.id == visibleEntries.first?.id)
+            if !isSearchActive {
+                ForEach(allEntries) { entry in
+                    entryButton(entry, isFirst: entry.id == allEntries.first?.id)
+                }
+            } else {
+                ForEach(resultGroups) { group in
+                    Section {
+                        ForEach(group.hits) { hit in
+                            Button {
+                                onLocateMessage(group.ref, hit.jumpTarget)
+                            } label: {
+                                MessageSearchHitRow(hit: hit, conversationName: group.name, query: trimmedQuery)
+                            }
+                            .buttonStyle(.plain)
+                            .tint(.primary)
+                        }
+                    } header: {
+                        searchSectionHeader(group: group)
+                    }
+                }
             }
         }
         .listStyle(.plain)
@@ -69,9 +90,16 @@ struct BotListView: View {
         .overlay {
             if allEntries.isEmpty {
                 listOverlay(isEmpty: true)
-            } else if visibleEntries.isEmpty {
-                ContentUnavailableView.search(text: trimmedQuery)
+            } else if isSearchActive, resultGroups.isEmpty {
+                if isAwaitingResults {
+                    ProgressView()
+                } else {
+                    ContentUnavailableView.search(text: trimmedQuery)
+                }
             }
+        }
+        .task(id: searchTaskKey(query: trimmedQuery)) {
+            await messageSearch.update(query: searchText, connections: connections)
         }
         .background(
             BotListToolbarBridge(
@@ -163,6 +191,42 @@ struct BotListView: View {
         }
     }
 
+    /// 搜索结果分组标题：左侧头像与会话名、右侧命中数量
+    private func searchSectionHeader(group: MessageSearchGroup) -> some View {
+        HStack(spacing: DS.Spacing.sm) {
+            searchAvatar(group.avatar)
+            Text(group.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: DS.Spacing.xs)
+            Text(L("匹配 \(group.totalHits) 条", "\(group.totalHits) matches"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .environment(\.remoteFiles, group.remoteFiles)
+        .textCase(nil)
+    }
+
+    /// 搜索结果分组头像：单聊显示 Bot 头像、群聊显示成员拼图头像
+    @ViewBuilder
+    private func searchAvatar(_ avatar: MessageSearchAvatar) -> some View {
+        switch avatar {
+        case .bot(let bot):
+            BotAvatar(bot: bot, size: DS.Avatar.sm, emojiScale: BotListRowMetrics.searchAvatarEmojiScale)
+        case .group(let members):
+            GroupAvatar(members: members, size: DS.Avatar.sm)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    /// 搜索任务标识：查询词或连接变化时重新发起搜索
+    private func searchTaskKey(query: String) -> String {
+        "\(query)|\(connections.map(\.id).joined(separator: ","))"
+    }
+
     /// 列表空状态占位
     @ViewBuilder
     private func listOverlay(isEmpty: Bool) -> some View {
@@ -177,24 +241,6 @@ struct BotListView: View {
             } else if let connection = connections.first {
                 connectionPlaceholder(for: connection)
             }
-        }
-    }
-
-    /// 会话搜索字段：标题、成员/Agent、简介与列表里可见的状态/最近消息预览
-    private func searchFields(for entry: ListEntry) -> [String] {
-        let mirror = entry.connection.session.mirror
-        switch entry.target {
-        case .bot(let bot):
-            let status = mirror.status(of: bot)
-            var fields = [bot.name, bot.summary ?? "", subtitle(for: bot, status: status, mirror: mirror)]
-            if let agent = mirror.agent(for: bot) {
-                fields.append(agent.name)
-            }
-            return fields
-        case .group(let group):
-            let members = mirror.members(of: group)
-            let busy = mirror.busyMembers(of: group)
-            return [group.name, groupSubtitle(group, members: members, busy: busy.map(\.bot), mirror: mirror)] + members.map(\.name)
         }
     }
 
@@ -417,6 +463,8 @@ private enum BotListRowMetrics {
     static let headerMetaSpacing: CGFloat = 4
     /// 标题右侧 Agent 品牌图标尺寸（略小于标题字高，与定时任务胶囊协调）
     static let agentIconSize: CGFloat = DS.FontSize.sm
+    /// 搜索结果分组小头像里 emoji 字号占直径的比例（比列表大头像更收敛，避免 emoji 显得撑满圆圈）
+    static let searchAvatarEmojiScale: CGFloat = 0.44
 }
 
 /// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行（含名称、附带图标与右侧置顶/时间），下方固定两行摘要与右侧未读胶囊

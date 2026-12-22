@@ -63,15 +63,20 @@ public struct LuluAvatar: View {
 
 /// Bot 头像：鹿鹿角色、自定义图片（由各端加载后传入）、emoji，或名字首字
 public struct BotAvatarView: View {
+    /// emoji 字号占头像直径的默认比例
+    public static let defaultEmojiScale: CGFloat = 0.56
     let bot: Bot
     let size: CGFloat
     /// 自定义头像图片（头像为图片路径时由调用方加载）
     let image: Image?
+    /// emoji 字号占头像直径的比例（小头像可调小，避免 emoji 视觉上撑满圆圈）
+    let emojiScale: CGFloat
 
-    public init(bot: Bot, size: CGFloat, image: Image? = nil) {
+    public init(bot: Bot, size: CGFloat, image: Image? = nil, emojiScale: CGFloat = Self.defaultEmojiScale) {
         self.bot = bot
         self.size = size
         self.image = image
+        self.emojiScale = emojiScale
     }
 
     public var body: some View {
@@ -91,7 +96,7 @@ public struct BotAvatarView: View {
             } else if let emoji = bot.avatar, !emoji.hasPrefix("/") {
                 Circle()
                     .fill(DS.Surface.avatarNeutralFill)
-                    .overlay { Text(emoji).font(.system(size: size * 0.56)) }
+                    .overlay { Text(emoji).font(.system(size: size * emojiScale)) }
             } else {
                 Circle()
                     .fill(BrandTheme.accent.gradient)
@@ -124,13 +129,21 @@ public struct BotAvatar: View {
     var size: CGFloat = 28
     var status: BotRuntimeState?
     var unreadCount: Int = 0
+    var emojiScale: CGFloat = BotAvatarView.defaultEmojiScale
     @Environment(\.remoteFiles) private var remoteFiles
 
-    public init(bot: Bot, size: CGFloat = 28, status: BotRuntimeState? = nil, unreadCount: Int = 0) {
+    public init(
+        bot: Bot,
+        size: CGFloat = 28,
+        status: BotRuntimeState? = nil,
+        unreadCount: Int = 0,
+        emojiScale: CGFloat = BotAvatarView.defaultEmojiScale
+    ) {
         self.bot = bot
         self.size = size
         self.status = status
         self.unreadCount = unreadCount
+        self.emojiScale = emojiScale
     }
 
     public var body: some View {
@@ -139,13 +152,13 @@ public struct BotAvatar: View {
             return BotAvatarImages.loadForFiles?(path, remoteFiles) ?? BotAvatarImages.load?(path)
         }
         if let status {
-            BotAvatarView(bot: bot, size: size, image: image)
+            BotAvatarView(bot: bot, size: size, image: image, emojiScale: emojiScale)
                 .botStatusBadge(state: status, avatarSize: size, isLead: bot.isLead, unreadCount: unreadCount)
         } else if unreadCount > 0 {
-            BotAvatarView(bot: bot, size: size, image: image)
+            BotAvatarView(bot: bot, size: size, image: image, emojiScale: emojiScale)
                 .botStatusBadge(state: .idle, avatarSize: size, isLead: bot.isLead, unreadCount: unreadCount)
         } else {
-            BotAvatarView(bot: bot, size: size, image: image)
+            BotAvatarView(bot: bot, size: size, image: image, emojiScale: emojiScale)
         }
     }
 }

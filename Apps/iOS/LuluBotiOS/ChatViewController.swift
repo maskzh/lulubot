@@ -173,6 +173,11 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         transcriptController.markPrewarming(prewarming)
     }
 
+    /// 搜索定位：滚动到目标消息并短暂闪烁（目标在更早历史里时自动回拉）
+    func jump(to target: TranscriptJumpTarget) {
+        transcriptController.jump(to: target)
+    }
+
     /// 系统动态字号变化：更新预编译字号缓存与全部子视图字号环境
     func updateDynamicTypeSize(_ next: DynamicTypeSize) {
         guard dynamicTypeSize != next else { return }

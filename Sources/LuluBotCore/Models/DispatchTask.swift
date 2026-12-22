@@ -410,3 +410,114 @@ public struct TaskHistoryPage: Codable, Sendable, Equatable {
     }
 }
 
+/// 会话消息搜索命中的单条消息
+public struct SearchMessageHit: Codable, Sendable, Equatable, Identifiable {
+    /// 所属任务 ID
+    public var taskId: String
+    /// 追发消息 ID（仅追问命中时有值）
+    public var followUpId: String?
+    /// 过程消息在任务中的序号（仅 kind == "post" 时有值）
+    public var postIndex: Int?
+    /// 消息角色：user / bot
+    public var role: String
+    /// 消息类型：prompt / followup / post / reply
+    public var kind: String
+    /// 发送者名称（Bot 回复时由 server 给出）
+    public var sender: String?
+    /// 消息全文
+    public var text: String
+    /// 消息时间
+    public var createdAt: Date
+
+    /// 列表唯一标识
+    public var id: String {
+        "\(taskId)|\(followUpId ?? "")|\(postIndex.map(String.init) ?? "")|\(kind)|\(Int(createdAt.timeIntervalSince1970 * 1000))|\(role)"
+    }
+
+    /// 是否为用户发送的消息
+    public var isFromUser: Bool { role == "user" }
+
+    /// 命中的消息在会话里的定位目标
+    public var jumpTarget: TranscriptJumpTarget {
+        switch kind {
+        case "followup":
+            if let followUpId { return .followUp(taskId: taskId, followUpId: followUpId) }
+            return .userMessage(taskId: taskId)
+        case "post":
+            if let postIndex { return .post(taskId: taskId, postIndex: postIndex) }
+            return .reply(taskId: taskId)
+        case "reply":
+            return .reply(taskId: taskId)
+        default:
+            return .userMessage(taskId: taskId)
+        }
+    }
+
+    public init(
+        taskId: String,
+        followUpId: String? = nil,
+        postIndex: Int? = nil,
+        role: String,
+        kind: String,
+        sender: String? = nil,
+        text: String,
+        createdAt: Date
+    ) {
+        self.taskId = taskId
+        self.followUpId = followUpId
+        self.postIndex = postIndex
+        self.role = role
+        self.kind = kind
+        self.sender = sender
+        self.text = text
+        self.createdAt = createdAt
+    }
+}
+
+/// 按会话聚合的搜索结果
+public struct SearchConversationGroup: Codable, Sendable, Equatable, Identifiable {
+    /// 会话 ID（单聊为 Bot ID，群聊为群 ID）
+    public var conversationId: String
+    /// 会话名称
+    public var name: String
+    /// 是否为群聊
+    public var isGroup: Bool
+    /// 该会话全部命中数（可能大于 hits.count，超出全局上限时被截断）
+    public var totalHits: Int
+    /// 命中消息（时间倒序）
+    public var hits: [SearchMessageHit]
+
+    /// 列表唯一标识
+    public var id: String { conversationId }
+
+    public init(
+        conversationId: String,
+        name: String,
+        isGroup: Bool,
+        totalHits: Int,
+        hits: [SearchMessageHit]
+    ) {
+        self.conversationId = conversationId
+        self.name = name
+        self.isGroup = isGroup
+        self.totalHits = totalHits
+        self.hits = hits
+    }
+}
+
+/// 会话消息搜索结果
+public struct SearchMessagesPage: Codable, Sendable, Equatable {
+    /// 按最近命中时间倒序的会话分组
+    public var conversations: [SearchConversationGroup]
+    /// 全部命中条数（截断前）
+    public var totalHits: Int
+    /// 是否还有更多命中未返回
+    public var hasMore: Bool
+
+    public init(conversations: [SearchConversationGroup], totalHits: Int, hasMore: Bool) {
+        self.conversations = conversations
+        self.totalHits = totalHits
+        self.hasMore = hasMore
+    }
+}
+

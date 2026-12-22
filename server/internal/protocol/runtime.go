@@ -363,6 +363,73 @@ func (p *TaskHistoryPage) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// SearchMessageHit 会话消息搜索命中的单条消息。
+type SearchMessageHit struct {
+	TaskID     string    `json:"taskId"`
+	FollowUpID *string   `json:"followUpId,omitempty"`
+	PostIndex  *int      `json:"postIndex,omitempty"`
+	Role       string    `json:"role"`
+	Kind       string    `json:"kind"`
+	Sender     string    `json:"sender,omitempty"`
+	Text       string    `json:"text"`
+	CreatedAt  Timestamp `json:"createdAt"`
+}
+
+// SearchConversationGroup 按会话聚合的命中消息。
+type SearchConversationGroup struct {
+	ConversationID string             `json:"conversationId"`
+	Name           string             `json:"name"`
+	IsGroup        bool               `json:"isGroup"`
+	TotalHits      int                `json:"totalHits"`
+	Hits           []SearchMessageHit `json:"hits"`
+}
+
+// SearchMessagesPage 会话消息搜索结果：会话按最近命中时间倒序，组内命中按时间倒序。
+type SearchMessagesPage struct {
+	Conversations []SearchConversationGroup `json:"conversations"`
+	TotalHits     int                       `json:"totalHits"`
+	HasMore       bool                      `json:"hasMore"`
+}
+
+// MarshalJSON 保证 conversations 与各会话 hits 编码为 [] 而非 null。
+func (p SearchMessagesPage) MarshalJSON() ([]byte, error) {
+	type alias SearchMessagesPage
+	a := alias(p)
+	if a.Conversations == nil {
+		a.Conversations = []SearchConversationGroup{}
+	} else {
+		conversations := make([]SearchConversationGroup, len(a.Conversations))
+		for i, group := range a.Conversations {
+			if group.Hits == nil {
+				group.Hits = []SearchMessageHit{}
+			}
+			conversations[i] = group
+		}
+		a.Conversations = conversations
+	}
+	return json.Marshal(a)
+}
+
+// UnmarshalJSON 解码 SearchMessagesPage 并保证数组非 nil。
+func (p *SearchMessagesPage) UnmarshalJSON(data []byte) error {
+	type alias SearchMessagesPage
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	if a.Conversations == nil {
+		a.Conversations = []SearchConversationGroup{}
+	} else {
+		for i := range a.Conversations {
+			if a.Conversations[i].Hits == nil {
+				a.Conversations[i].Hits = []SearchMessageHit{}
+			}
+		}
+	}
+	*p = SearchMessagesPage(a)
+	return nil
+}
+
 // EngineSnapshot 引擎全量状态快照。
 type EngineSnapshot struct {
 	Bots                       []Bot                             `json:"bots"`

@@ -131,6 +131,16 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var lastArrivedReplyId: String?
     private var isObserving = false
     private var hasScheduledSync = false
+    /// 等待视图出现后再执行的跳转定位目标（搜索命中进入会话时视图尚未完成首次贴底）
+    private var pendingJumpTarget: TranscriptJumpTarget?
+    /// 跨页回拉历史后定位的任务
+    private var jumpTask: Task<Void, Never>?
+    /// 定位闪烁遮罩淡出时长（秒）
+    private static let jumpFlashDuration: TimeInterval = 0.9
+    /// 定位闪烁遮罩初始不透明度
+    private static let jumpFlashOpacity: CGFloat = 0.22
+    /// 等待跳转滚动动画结束后再叠加闪烁遮罩的时长
+    private static let jumpFlashDelay: Duration = .milliseconds(320)
 
     private var mirror: EngineMirror { session.mirror }
     private var drafts: ComposerDrafts { session.drafts }
@@ -168,6 +178,10 @@ final class ChatTranscriptCollectionController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         scrollDriver.handleDidAppear()
+        if let target = pendingJumpTarget {
+            pendingJumpTarget = nil
+            jump(to: target)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -307,12 +321,55 @@ final class ChatTranscriptCollectionController: UIViewController {
     }
 
     func jump(to target: TranscriptJumpTarget) {
-        guard let resolution = model.revealAndResolveRowId(for: target) else { return }
+        guard scrollDriver.hasAppeared else {
+            pendingJumpTarget = target
+            return
+        }
+        if let resolution = model.revealAndResolveRowId(for: target) {
+            finishJump(to: target, resolution: resolution)
+            return
+        }
+        jumpTask?.cancel()
+        jumpTask = Task { [weak self] in
+            guard let self else { return }
+            guard let resolution = await self.model.resolveRowIdIncludingHistory(for: target) else {
+                guard !Task.isCancelled else { return }
+                self.session.toast = L("未找到该消息", "Message not found")
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self.finishJump(to: target, resolution: resolution)
+        }
+    }
+
+    /// 应用展开后的历史行并居中定位，再叠加一次短暂闪烁帮助感知
+    private func finishJump(to target: TranscriptJumpTarget, resolution: (rowId: String, didExpandHistory: Bool)) {
         if resolution.didExpandHistory {
             applyDataAndScrollTriggers(isInitialLoad: false)
         }
         let resolvedId = model.resolveRowId(for: target) ?? resolution.rowId
         scrollDriver.jumpToRow(resolvedId)
+        flashRow(resolvedId)
+    }
+
+    /// 在定位目标行上叠加短暂的品牌色高亮并淡出
+    private func flashRow(_ rowId: String) {
+        guard let indexPath = dataSource.indexPath(for: .row(rowId)) else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.jumpFlashDelay)
+            guard let self, let cell = self.collectionView.cellForItem(at: indexPath) else { return }
+            let overlay = UIView(frame: cell.contentView.bounds)
+            overlay.isUserInteractionEnabled = false
+            overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            overlay.backgroundColor = UIColor(BrandTheme.accent).withAlphaComponent(Self.jumpFlashOpacity)
+            overlay.layer.cornerRadius = DS.Radius.lg
+            cell.contentView.addSubview(overlay)
+            UIView.animate(withDuration: Self.jumpFlashDuration, delay: 0, options: [.curveEaseOut]) {
+                overlay.alpha = 0
+            } completion: { _ in
+                overlay.removeFromSuperview()
+            }
+        }
     }
 
     // MARK: - UICollectionView 搭建

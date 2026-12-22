@@ -77,6 +77,13 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		page := e.store.LoadTaskHistory(params.ConversationID, params.BeforeTaskID, limit)
 		return replyPtr(protocol.TaskHistoryReply(page)), transport.StopReasonNone
 
+	case protocol.MethodSearchMessages:
+		var params protocol.SearchMessagesParams
+		if err := frame.DecodeParams(&params); err != nil {
+			return invalidParamsReply(frame.Method, err), transport.StopReasonNone
+		}
+		return replyPtr(e.handleSearchMessages(params)), transport.StopReasonNone
+
 	case protocol.MethodReadFile:
 		var params protocol.ReadFileParams
 		if err := frame.DecodeParams(&params); err != nil || params.Path == "" {

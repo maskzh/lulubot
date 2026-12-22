@@ -151,10 +151,12 @@ public enum TranscriptJumpTarget: Equatable, Hashable, Sendable {
     case followUp(taskId: String, followUpId: String)
     /// 定位到指定任务正式回复的首行（replyId 为 `r-<taskId>` 的首个扁平行）
     case reply(taskId: String)
+    /// 定位到指定任务第 postIndex 条过程消息的首行（replyId 为 `p-<taskId>-<postIndex>`）
+    case post(taskId: String, postIndex: Int)
 
     public var taskId: String {
         switch self {
-        case .userMessage(let taskId), .followUp(let taskId, _), .reply(let taskId):
+        case .userMessage(let taskId), .followUp(let taskId, _), .reply(let taskId), .post(let taskId, _):
             return taskId
         }
     }
@@ -165,6 +167,7 @@ public enum TranscriptJumpTarget: Equatable, Hashable, Sendable {
         case .userMessage(let taskId): return "u-\(taskId)"
         case .followUp(_, let followUpId): return "f-\(followUpId)"
         case .reply(let taskId): return "r-\(taskId)"
+        case .post(let taskId, let postIndex): return "p-\(taskId)-\(postIndex)"
         }
     }
 
@@ -173,7 +176,7 @@ public enum TranscriptJumpTarget: Equatable, Hashable, Sendable {
         switch self {
         case .userMessage, .followUp:
             return rowId == entryId
-        case .reply:
+        case .reply, .post:
             return replyId == entryId
         }
     }
@@ -243,7 +246,7 @@ public enum TranscriptJumpResolver {
         case .userMessage, .followUp:
             let expected = target.entryId
             return rows.first { rowId($0) == expected }.map(rowId)
-        case .reply:
+        case .reply, .post:
             let expectedReplyId = target.entryId
             return rows.first { replyId($0) == expectedReplyId }.map(rowId)
         }
@@ -262,6 +265,8 @@ public enum TranscriptJumpResolver {
             return !task.isProactive && !task.isGroupMemberTask && task.followUps.contains { $0.id == followUpId }
         case .reply:
             return task.reply != nil && task.fromBotId == nil
+        case .post(_, let postIndex):
+            return task.postReplies.indices.contains(postIndex)
         }
     }
 }

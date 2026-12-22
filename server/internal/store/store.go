@@ -72,6 +72,7 @@ type Store interface {
 	UpdateTask(id string, mutate func(*protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error)
 	DeleteTask(id string) error
 	LoadTaskHistory(conversationID string, beforeTaskID *string, limit int) protocol.TaskHistoryPage
+	LoadSearchableMessages() []SearchableMessage
 
 	LoadSurfaces() []protocol.BotSurface
 	SaveSurfaces(surfaces []protocol.BotSurface) error

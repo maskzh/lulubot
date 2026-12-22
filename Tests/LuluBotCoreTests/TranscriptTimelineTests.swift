@@ -235,6 +235,9 @@ struct TranscriptTimelineTests {
         #expect(TranscriptJumpResolver.resolveRowId(for: .reply(taskId: "t1"), in: rows, rowId: \.id, replyId: \.replyId) == "r-t1-hdr")
         // 无 header 的正式回复定位到首个正文块 r-<taskId>-b0
         #expect(TranscriptJumpResolver.resolveRowId(for: .reply(taskId: "t2"), in: rows, rowId: \.id, replyId: \.replyId) == "r-t2-b0")
+        // 过程消息定位到对应序号的 p-<taskId>-<postIndex> 首行，不误跳到正式回复
+        #expect(TranscriptJumpResolver.resolveRowId(for: .post(taskId: "t1", postIndex: 0), in: rows, rowId: \.id, replyId: \.replyId) == "p-t1-0-b0")
+        #expect(TranscriptJumpResolver.resolveRowId(for: .post(taskId: "t1", postIndex: 1), in: rows, rowId: \.id, replyId: \.replyId) == nil)
         // 不存在的目标返回 nil
         #expect(TranscriptJumpResolver.resolveRowId(for: .reply(taskId: "t99"), in: rows, rowId: \.id, replyId: \.replyId) == nil)
 
@@ -246,6 +249,8 @@ struct TranscriptTimelineTests {
         #expect(TranscriptJumpTarget.reply(taskId: "t1").matches(rowId: "r-t1-hdr", replyId: "r-t1"))
         #expect(TranscriptJumpTarget.reply(taskId: "t1").matches(rowId: "r-t1-b0", replyId: "r-t1"))
         #expect(!TranscriptJumpTarget.reply(taskId: "t1").matches(rowId: "p-t1-0-b0", replyId: "p-t1-0"))
+        #expect(TranscriptJumpTarget.post(taskId: "t1", postIndex: 0).matches(rowId: "p-t1-0-b0", replyId: "p-t1-0"))
+        #expect(!TranscriptJumpTarget.post(taskId: "t1", postIndex: 0).matches(rowId: "r-t1-b0", replyId: "r-t1"))
     }
 
     @Test("单聊追发消息跳转目标可解析行 ID 并触发历史分页展开")
@@ -330,6 +335,21 @@ struct TranscriptTimelineTests {
         #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .userMessage(taskId: "t-pending"), in: tasks, currentLimit: 20, pageSize: 20) == 20)
         // 不存在的任务返回 nil
         #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .userMessage(taskId: "missing"), in: tasks, currentLimit: 20, pageSize: 20) == nil)
+
+        // 只有过程消息、没有正式回复的任务可按 postIndex 定位；越界序号返回 nil
+        var postOnly = DispatchTask(
+            id: "t-post",
+            botId: "b",
+            botName: "Bot",
+            prompt: "执行中",
+            createdAt: base.addingTimeInterval(600),
+            status: .completed
+        )
+        postOnly.postReplies = [TaskReply(text: "步骤一", createdAt: base.addingTimeInterval(601))]
+        tasks.append(postOnly)
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .reply(taskId: "t-post"), in: tasks, currentLimit: 20, pageSize: 20) == nil)
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .post(taskId: "t-post", postIndex: 0), in: tasks, currentLimit: 20, pageSize: 20) == 20)
+        #expect(TranscriptJumpResolver.requiredVisibleLimit(for: .post(taskId: "t-post", postIndex: 1), in: tasks, currentLimit: 20, pageSize: 20) == nil)
     }
 
     @Test("A2UI 卡片回调任务识别为系统消息，且兼容未写入 isSystemEvent 的历史持久化记录")

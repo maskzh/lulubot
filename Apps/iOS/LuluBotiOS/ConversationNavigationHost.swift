@@ -190,8 +190,9 @@ final class ConversationStackContainerController: UIViewController {
         }
     }
 
-    /// 推入指定跨服会话：命中预热池时直接复用已排版好的控制器，零重建开销
-    func pushConversation(_ ref: ConversationRef, resetToRoot: Bool = false, animated: Bool = true) {
+    /// 推入指定跨服会话：命中预热池时直接复用已排版好的控制器，零重建开销；
+    /// 传入 `jumpTarget` 时在会话打开后定位并闪烁该消息（搜索结果跳转）
+    func pushConversation(_ ref: ConversationRef, jumpTarget: TranscriptJumpTarget? = nil, resetToRoot: Bool = false, animated: Bool = true) {
         guard let connection = state.pool.connection(for: ref) else { return }
         let normalized = ConversationRef(serverId: connection.id, conversationId: ref.conversationId)
         guard let vc = controller(for: normalized) else { return }
@@ -211,26 +212,35 @@ final class ConversationStackContainerController: UIViewController {
             }
         }
 
+        let finishJump = { if let jumpTarget { vc.jump(to: jumpTarget) } }
         if resetToRoot {
             if navController.presentedViewController != nil {
                 navController.dismiss(animated: false)
             }
             if navController.viewControllers.count == 2, navController.topViewController === vc {
+                finishJump()
                 return
             }
             if navController.viewControllers.contains(vc) {
                 navController.popToViewController(vc, animated: animated)
+                finishJump()
                 return
             }
             navController.setViewControllers([rootHostingController, vc], animated: animated)
+            finishJump()
             return
         }
-        if navController.topViewController === vc { return }
+        if navController.topViewController === vc {
+            finishJump()
+            return
+        }
         if navController.viewControllers.contains(vc) {
             navController.popToViewController(vc, animated: animated)
+            finishJump()
             return
         }
         navController.pushViewController(vc, animated: animated)
+        finishJump()
     }
 
     /// 监听分享与控制中心的深链跳转请求：由容器控制器常驻监听，避免栈底根视图离屏后暂停 `.onChange`
@@ -299,6 +309,9 @@ final class ConversationStackContainerController: UIViewController {
                 },
                 onOpenConversationFromRoot: { [weak self] ref in
                     self?.pushConversation(ref, resetToRoot: true)
+                },
+                onLocateMessage: { [weak self] ref, target in
+                    self?.pushConversation(ref, jumpTarget: target)
                 },
                 onOpenSettings: { [weak self] in
                     self?.onOpenSettings()

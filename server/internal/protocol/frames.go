@@ -94,6 +94,13 @@ type TaskHistoryParams struct {
 	Limit          int     `json:"limit"`
 }
 
+// SearchMessagesParams searchMessages 消息搜索请求参数。
+type SearchMessagesParams struct {
+	Query          string `json:"query"`
+	ConversationID string `json:"conversationId,omitempty"`
+	Limit          int    `json:"limit,omitempty"`
+}
+
 // ReadFileParams readFile 分块读文件请求参数。
 type ReadFileParams struct {
 	Path   string `json:"path"`
@@ -248,6 +255,8 @@ const (
 	ReplyKindTailnetPeers ReplyKind = "tailnetPeers"
 	// ReplyKindTaskHistory 历史任务分页应答。
 	ReplyKindTaskHistory ReplyKind = "taskHistory"
+	// ReplyKindSearchMessages 会话消息搜索应答。
+	ReplyKindSearchMessages ReplyKind = "searchMessages"
 	// ReplyKindSecretStatus 密钥状态应答。
 	ReplyKindSecretStatus ReplyKind = "secretStatus"
 	// ReplyKindFailure 失败错误应答。
@@ -256,20 +265,21 @@ const (
 
 // EngineReply 服务端对单个请求的完整应答。
 type EngineReply struct {
-	Kind          ReplyKind
-	Hello         *HelloResult
-	Snapshot      *SnapshotResult
-	FileChunk     *FileChunkResult
-	Bot           *Bot
-	Group         *BotGroup
-	IMTest        *IMTestResult
-	MCPSession    *MCPSession
-	Text          *string
-	TailnetStatus *TailnetStatus
-	TailnetPeers  *TailnetPeersResult
-	TaskHistory   *TaskHistoryPage
-	SecretStatus  *SecretStatus
-	Error         *RPCError
+	Kind           ReplyKind
+	Hello          *HelloResult
+	Snapshot       *SnapshotResult
+	FileChunk      *FileChunkResult
+	Bot            *Bot
+	Group          *BotGroup
+	IMTest         *IMTestResult
+	MCPSession     *MCPSession
+	Text           *string
+	TailnetStatus  *TailnetStatus
+	TailnetPeers   *TailnetPeersResult
+	TaskHistory    *TaskHistoryPage
+	SearchMessages *SearchMessagesPage
+	SecretStatus   *SecretStatus
+	Error          *RPCError
 }
 
 // OKReply 构造空成功应答。
@@ -306,6 +316,11 @@ func TextReply(text string) EngineReply {
 // TaskHistoryReply 构造历史任务分页成功应答。
 func TaskHistoryReply(page TaskHistoryPage) EngineReply {
 	return EngineReply{Kind: ReplyKindTaskHistory, TaskHistory: &page}
+}
+
+// SearchMessagesReply 构造会话消息搜索成功应答。
+func SearchMessagesReply(page SearchMessagesPage) EngineReply {
+	return EngineReply{Kind: ReplyKindSearchMessages, SearchMessages: &page}
 }
 
 // TailnetPeersReply 构造 tailnet 设备列表成功应答（nil 编码为 []）。
@@ -357,6 +372,8 @@ func (r EngineReply) marshalResultPayload() (json.RawMessage, error) {
 		}
 	case ReplyKindTaskHistory:
 		payload = r.TaskHistory
+	case ReplyKindSearchMessages:
+		payload = r.SearchMessages
 	case ReplyKindSecretStatus:
 		payload = SecretStatusResult{SecretStatus: *r.SecretStatus}
 	default:
@@ -442,6 +459,12 @@ func decodeReplyResult(raw json.RawMessage) (EngineReply, error) {
 			return EngineReply{}, err
 		}
 		return EngineReply{Kind: ReplyKindTaskHistory, TaskHistory: &v}, nil
+	case hasKey(fields, "conversations"):
+		var v SearchMessagesPage
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindSearchMessages, SearchMessages: &v}, nil
 	case hasKey(fields, "secretStatus"):
 		var v SecretStatusResult
 		if err := json.Unmarshal(raw, &v); err != nil {

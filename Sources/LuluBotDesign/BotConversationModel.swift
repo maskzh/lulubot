@@ -244,6 +244,38 @@ public final class BotConversationModel {
         return (resolved, true)
     }
 
+    /// 定位跳转目标的行 ID；目标不在已加载历史里时向后端逐页回拉更早历史，直到找到或没有更多
+    public func resolveRowIdIncludingHistory(for target: TranscriptJumpTarget) async -> (rowId: String, didExpandHistory: Bool)? {
+        if let existing = revealAndResolveRowId(for: target) {
+            return existing
+        }
+        guard let loader = earlierHistoryLoader,
+              !combinedTasks.contains(where: { $0.id == target.taskId }) else {
+            return revealAndResolveRowId(for: target)
+        }
+        var beforeTaskId = combinedTasks.first?.id
+        var pages: [TaskHistoryPage] = []
+        var found = false
+        while !found {
+            if Task.isCancelled { return nil }
+            guard let page = await loader(botId, beforeTaskId, EngineProtocol.historyPageSize) else { return nil }
+            pages.append(page)
+            if page.tasks.contains(where: { $0.id == target.taskId }) {
+                found = true
+                break
+            }
+            guard let firstId = page.tasks.first?.id, firstId != beforeTaskId, page.hasMore else { break }
+            beforeTaskId = firstId
+        }
+        guard !pages.isEmpty else { return nil }
+        // 后端按“更早一页”倒序返回，反过来合并保持 earlierTasks 时间正序
+        for page in pages.reversed() {
+            mergeEarlierPage(page)
+        }
+        rebuildPreparedItems()
+        return revealAndResolveRowId(for: target)
+    }
+
     /// 语言或字号切换时重建展示项
     public func invalidateLocalizedCache(chatFontSize nextFontSize: ChatFontSize? = nil) {
         if let nextFontSize { chatFontSize = nextFontSize }

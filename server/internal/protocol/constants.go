@@ -12,6 +12,10 @@ const (
 	HistoryPageSize = 50
 	// MaxHistoryPageMultiplier 单次 taskHistory 请求允许的最大页数倍数。
 	MaxHistoryPageMultiplier = 4
+	// SearchMessagesDefaultLimit 会话消息搜索默认返回的命中条数上限。
+	SearchMessagesDefaultLimit = 50
+	// SearchMessagesMaxLimit 会话消息搜索单次返回的命中条数上限。
+	SearchMessagesMaxLimit = 200
 	// MaxFrameSize 单帧最大字节数（64 MiB）。
 	MaxFrameSize = 64 << 20
 	// FileChunkSize 远程分块读写文件的单块字节上限（4 MiB）。
@@ -42,6 +46,22 @@ const (
 	ErrCodeUnknownMethod = "unknown_method"
 	// ErrCodeFailed 通用执行失败错误码。
 	ErrCodeFailed = "failed"
+)
+
+// 会话消息搜索命中的消息角色与类型常量。
+const (
+	// MessageRoleUser 用户发送的消息。
+	MessageRoleUser = "user"
+	// MessageRoleBot Bot 回复的消息。
+	MessageRoleBot = "bot"
+	// MessageKindPrompt 用户发起任务的原始消息。
+	MessageKindPrompt = "prompt"
+	// MessageKindFollowUp 任务进行中用户的追发消息。
+	MessageKindFollowUp = "followup"
+	// MessageKindPost Bot 带 task_id 的过程说明消息。
+	MessageKindPost = "post"
+	// MessageKindReply Bot 的正式回复。
+	MessageKindReply = "reply"
 )
 
 // 语音转文字提供商常量（ServerSettings.SpeechToTextProvider）。
@@ -85,6 +105,8 @@ const (
 	MethodResume = "resume"
 	// MethodTaskHistory 分页读取会话更早历史任务方法。
 	MethodTaskHistory = "taskHistory"
+	// MethodSearchMessages 按关键词搜索会话消息（含历史话题归档）方法。
+	MethodSearchMessages = "searchMessages"
 	// MethodReadFile 分块读取服务端文件方法。
 	MethodReadFile = "readFile"
 	// MethodUploadFile 分块上传文件到服务端方法。

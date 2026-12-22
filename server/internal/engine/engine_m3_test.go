@@ -600,12 +600,13 @@ func TestM3All55Methods(t *testing.T) {
 	h := newM3Harness(t, true, "audit-lulubot")
 	c := h.dialUnix(protocol.ClientKindTool)
 
-	// Protocol v10 全部 56 个 RPC 方法清单（不含 stopServer / shutdown 在循环内触发退出，单独校验）
+	// Protocol v10 全部 57 个 RPC 方法清单（不含 stopServer / shutdown 在循环内触发退出，单独校验）
 	all56 := []string{
 		protocol.MethodHello,
 		protocol.MethodSnapshot,
 		protocol.MethodResume,
 		protocol.MethodTaskHistory,
+		protocol.MethodSearchMessages,
 		protocol.MethodReadFile,
 		protocol.MethodUploadFile,
 		protocol.MethodReload,
@@ -659,8 +660,8 @@ func TestM3All55Methods(t *testing.T) {
 		protocol.MethodSecretStatus,
 		protocol.MethodSetSecret,
 	}
-	if len(all56) != 56 {
-		t.Fatalf("Protocol v10 应精确包含 56 个方法, got %d", len(all56))
+	if len(all56) != 57 {
+		t.Fatalf("Protocol v10 应精确包含 57 个方法, got %d", len(all56))
 	}
 
 	for _, method := range all56 {

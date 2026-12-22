@@ -133,4 +133,12 @@ public final class ServerConnection<Models: ServerConversationModels> {
     }
 
     public var totalUnreadCount: Int { session.mirror.totalUnreadCount }
+
+    /// 搜索本服务器的会话消息（含历史话题归档），失败返回 nil
+    public func searchMessages(query: String, conversationId: String? = nil, limit: Int? = nil) async -> SearchMessagesPage? {
+        guard case .searchMessages(let page) = try? await session.request(.searchMessages(
+            query: query, conversationId: conversationId, limit: limit
+        )) else { return nil }
+        return page
+    }
 }

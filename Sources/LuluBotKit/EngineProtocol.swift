@@ -157,6 +157,8 @@ public enum EngineRequest: Sendable {
     case uploadFile(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool)
     /// 读取更早的会话历史：beforeTaskId 为当前最早已加载任务（nil 表示从最新一页开始）
     case taskHistory(conversationId: String, beforeTaskId: String?, limit: Int)
+    /// 按关键词搜索会话消息（含历史话题归档），按会话聚合返回命中消息
+    case searchMessages(query: String, conversationId: String? = nil, limit: Int? = nil)
     /// 语音转文字：16kHz 单声道 16-bit PCM WAV（`WAVAudio`），应答 `.text`
     case transcribeAudio(Data)
     /// 查询密钥状态（按名字，只返回是否已配置与来源，永不返回明文）
@@ -188,6 +190,8 @@ public enum EngineReply: Sendable {
     case tailnetPeers([TailnetPeer])
     /// 更早的历史任务分页（含随任务归档的卡片）
     case taskHistory(TaskHistoryPage)
+    /// 会话消息搜索结果（按会话聚合）
+    case searchMessages(SearchMessagesPage)
     /// 密钥状态（按名字，不含明文）
     case secretStatus(SecretStatus)
     case failure(String)

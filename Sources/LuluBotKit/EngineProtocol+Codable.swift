@@ -87,6 +87,7 @@ extension EngineRequest: Codable {
         case readFile
         case uploadFile
         case taskHistory
+        case searchMessages
         case transcribeAudio
         case secretStatus
         case setSecret
@@ -143,6 +144,7 @@ extension EngineRequest: Codable {
         case isLast
         case beforeTaskId
         case limit
+        case query
         case audio
         case value
         case platform
@@ -374,6 +376,11 @@ extension EngineRequest: Codable {
             try p.encode(conversationId, forKey: .conversationId)
             try p.encodeIfPresent(beforeTaskId, forKey: .beforeTaskId)
             try p.encode(limit, forKey: .limit)
+        case .searchMessages(let query, let conversationId, let limit):
+            var p = try begin(.searchMessages)
+            try p.encode(query, forKey: .query)
+            try p.encodeIfPresent(conversationId, forKey: .conversationId)
+            try p.encodeIfPresent(limit, forKey: .limit)
         case .transcribeAudio(let audio):
             var p = try begin(.transcribeAudio)
             try p.encode(audio, forKey: .audio)
@@ -587,6 +594,12 @@ extension EngineRequest: Codable {
                 beforeTaskId: try p.decodeIfPresent(String.self, forKey: .beforeTaskId),
                 limit: try p.decode(Int.self, forKey: .limit)
             )
+        case .searchMessages:
+            return .searchMessages(
+                query: try p.decode(String.self, forKey: .query),
+                conversationId: try p.decodeIfPresent(String.self, forKey: .conversationId),
+                limit: try p.decodeIfPresent(Int.self, forKey: .limit)
+            )
         case .transcribeAudio:
             return .transcribeAudio(try p.decode(Data.self, forKey: .audio))
         case .secretStatus:
@@ -640,6 +653,8 @@ extension EngineReply: Codable {
         case tasks
         case surfaces
         case hasMore
+        case conversations
+        case totalHits
         case secretStatus
     }
 
@@ -698,6 +713,10 @@ extension EngineReply: Codable {
         case .taskHistory(let page):
             try r.encode(page.tasks, forKey: .tasks)
             try r.encode(page.surfaces, forKey: .surfaces)
+            try r.encode(page.hasMore, forKey: .hasMore)
+        case .searchMessages(let page):
+            try r.encode(page.conversations, forKey: .conversations)
+            try r.encode(page.totalHits, forKey: .totalHits)
             try r.encode(page.hasMore, forKey: .hasMore)
         case .secretStatus(let status):
             try r.encode(status, forKey: .secretStatus)
@@ -759,7 +778,14 @@ extension EngineReply: Codable {
         if r.contains(.peers) {
             return .tailnetPeers(try r.decode([TailnetPeer].self, forKey: .peers))
         }
-        if r.contains(.tasks) || r.contains(.hasMore) {
+        if r.contains(.conversations) {
+            return .searchMessages(SearchMessagesPage(
+                conversations: try r.decodeIfPresent([SearchConversationGroup].self, forKey: .conversations) ?? [],
+                totalHits: try r.decodeIfPresent(Int.self, forKey: .totalHits) ?? 0,
+                hasMore: try r.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
+            ))
+        }
+        if r.contains(.tasks) {
             return .taskHistory(TaskHistoryPage(
                 tasks: try r.decodeIfPresent([DispatchTask].self, forKey: .tasks) ?? [],
                 surfaces: try r.decodeIfPresent([BotSurface].self, forKey: .surfaces) ?? [],

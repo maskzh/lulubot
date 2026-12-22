@@ -140,6 +140,7 @@
 | `snapshot` | `{}` | `{"snapshot": EngineSnapshot, "cursor": EventCursor}` | **M1** |
 | `resume` | `epoch: string`, `seq: int` | `{}`（补发缓冲事件 + `rexInstalled` 事件后返回；过期返回 `cursor_expired` 错误） | **M1** |
 | `taskHistory` | `conversationId: string`, `beforeTaskId?: string`, `limit: int` | `{"tasks": [DispatchTask], "surfaces": [BotSurface], "hasMore": bool}` | **M1** |
+| `searchMessages` | `query: string`, `conversationId?: string`, `limit?: int`（默认 50，上限 200） | `{"conversations": [{"conversationId": string, "name": string, "isGroup": bool, "totalHits": int, "hits": [{"taskId": string, "followUpId?: string, "postIndex?: int, "role": "user"\|"bot", "kind": "prompt"\|"followup"\|"post"\|"reply", "sender"?: string, "text": string, "createdAt": Timestamp}]}], "totalHits": int, "hasMore": bool}`（文本子串匹配，覆盖活跃任务、history.jsonl 与 topics/*.jsonl 归档；`sender` 为发言 Bot 名称，仅 Bot 消息携带，用户消息省略；`postIndex` 为过程消息在任务中的序号，仅 `kind = "post"` 携带） | **M1** |
 | `readFile` | `path: string`, `offset: int`, `length: int` | `{"data": "<base64>", "totalSize": int}` | **M1** |
 | `uploadFile` | `uploadId: string`, `name: string`, `offset: int`, `data: "<base64>"`, `isLast: bool` | 非末块 `{}`；末块 `{"text": "<serverPath>"}` | **M1** |
 | `reload` | `{}` | `{}` | **M1** |
@@ -212,6 +213,7 @@
 | `.text(value)` | `"result": {"text": "..."}` |
 | `.tailnetStatus(status)` | `"result": {"tailnetStatus": {"state": "disabled"}}` |
 | `.taskHistory(page)` | `"result": {"tasks": [...], "surfaces": [...], "hasMore": false}` |
+| `.searchMessages(page)` | `"result": {"conversations": [...], "totalHits": 0, "hasMore": false}` |
 | `.secretStatus(status)` | `"result": {"secretStatus": {"isConfigured": true, "source": "env"}}` |
 | `.failure(message)` | `"error": {"code": "failed", "message": "..."}`（客户端映射为 `.failure(error.message)`） |
 
