@@ -6,7 +6,7 @@ import SwiftUI
 import UIKit
 
 /// iOS 端原生导航容器：用 `UINavigationController` 承接原生推入动画与侧滑返回，
-/// 列表页使用系统大标题导航栏，并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
+/// 列表页使用系统标准导航栏，并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
 struct ConversationNavigationHost: UIViewControllerRepresentable {
     let state: MobileState
     /// 各连接会话列表与快照状态签名（驱动增删改排序会话时同步预热与缓存清理）
@@ -89,7 +89,6 @@ final class ConversationStackContainerController: UIViewController {
         // 聊天页返回按钮只显示图标，不带文字
         rootHostingController.navigationItem.backButtonDisplayMode = .minimal
         navController.view.backgroundColor = .systemBackground
-        navController.navigationBar.prefersLargeTitles = false
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self

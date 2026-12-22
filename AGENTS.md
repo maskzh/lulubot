@@ -116,18 +116,18 @@
      - 工具栏按钮、输入框「+」等中性玻璃按钮一律用主前景色。`Menu` 的标签会被 App 强调色染成品牌色，要显式加 `.tint(.primary)`；
      - 品牌色只用在发送按钮、用户气泡、卡片主按钮这类主操作上。
      - `Button` 里的 `.primary` / `.secondary` 是相对按钮前景（即品牌色）的分级，要中性色必须显式写 `Color.primary` / `Color.secondary`；中性的带框按钮用系统 `.bordered` + `.tint(.gray)`，文字 `Color.primary`，深浅色自动适配。
-   - **图标**：按含义选 SF Symbol，不借用其他 App 的语义。新建用 `plus`，不用 `square.and.pencil`（那是「写新消息」）。工具栏里多个按钮默认用 `ToolbarSpacer` 分开，各自是独立的圆形玻璃按钮；首页导航栏左侧服务器按钮与右侧「+」各自独立。
+   - **图标**：按含义选 SF Symbol，不借用其他 App 的语义。新建用 `plus`，不用 `square.and.pencil`（那是「写新消息」）。工具栏里几个按钮用 `ToolbarSpacer` 分开，各自是独立的圆形玻璃按钮。
    - **会话列表**（同「信息」）：
      - `.listStyle(.plain)` 通栏白底，第一行上方不画分隔线；
      - 行内依次是头像（`DS.Avatar.xl`，垂直居中）、加粗的名称，右上角放最近时间（`ChatTimeFormat.listStamp`）和小箭头（隐藏系统的 `NavigationLink` 箭头）；
      - 下方是**一行**灰色预览，超出截断。
    - **状态与异常**：
-     - 连接状态画在首页右上角的服务器按钮上（正常为服务器图标、连接中转圈、断开或被拒绝为警示图标，工具栏统一单色、不另加状态色；各状态图标放进同一固定外框，切换时不抖动），不用 `navigationSubtitle`；还没拿到首份快照时在中间显示 `ContentUnavailableView` 空状态（连接中只写「正在连接」与地址，不放图标和转圈；断开 / 被拒绝时给「服务器设置」入口）；同一台 server 重连走 `EngineClient.reconnect()` 按事件位置补发，列表不清空、不闪加载；
+     - 连接状态画在首页左上角的服务器按钮上（服务器图标用固定 24pt 画布，右下角按状态显示圆点角标：已连接绿色、连接中灰色、断开橙色、被拒绝红色，切换时不抖动），不用 `navigationSubtitle`；还没拿到首份快照时在中间显示 `ContentUnavailableView` 空状态（连接中只写「正在连接」与地址，不放图标和转圈；断开 / 被拒绝时给「服务器设置」入口）；同一台 server 重连走 `EngineClient.reconnect()` 按事件位置补发，列表不清空、不闪加载；
      - **禁止**把状态、错误伪装成列表行塞进内容区，也不额外加横幅；
      - 一次性的操作结果用顶部 toast；
      - 需要用户处理的问题，放在对应设置页里说明。
    - **确认框**：二次确认（删除、设为 Lead、切换 Agent 等）一律用居中的 `.alert`（标题提问 + `message` 一句话说明后果 + 确认按钮 + `role: .cancel` 的「取消」，删除类确认按钮用 `role: .destructive`），禁止用 `confirmationDialog`（iOS 26 会变成贴着触发控件的气泡，遮挡内容）。
-   - **标题**：首页使用标准导航栏：左侧服务器按钮、中间标题（App 名）、右侧「+」新建按钮，各自是独立的圆形玻璃按钮；底部工具栏只承载系统集成搜索。二级页面同样使用系统内联导航栏。
+   - **标题**：首页使用系统标准导航栏：左侧服务器按钮、中间标题（App 名）、右侧「+」新建按钮，底部工具栏只承载系统集成搜索；二级页面使用系统内联导航栏。
    - **导航与预挂载边界（`ConversationNavigationHost`）**：
      - `BotListView` / `ChatViewController` 托管在原生 `UINavigationController` 中，二级 push 经回调交由 `ConversationNavigationHost` 执行 `pushViewController`（不要写 `.navigationDestination`；`.sheet` 不受影响）；
      - 导航栏默认配置（`largeTitleDisplayMode`、`tintColor = .label`）及 `RootView` 新增的自定义 `Environment` 需在 `ConversationNavigationHost` 显式透传（不要在子 `UIHostingController` 重复套 `OneStepSmallerType`）；导航栏尚未完成布局时预热宿主的顶部安全区按状态栏高度 + 导航栏标准高度计算；

@@ -59,14 +59,15 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             }
         }
 
+        /// 按当前外观渲染服务器按钮图标
+        private func statusImage() -> UIImage {
+            ServerStatusBarIcon.image(icon: serverIcon, status: status, style: traitCollection.userInterfaceStyle)
+        }
+
         /// 深浅色切换后按当前外观重绘服务器图标
         private func refreshStatusIcon() {
-            guard lastShownIcon != nil, lastShownStatus != nil else { return }
-            statusItem?.image = ServerStatusBarIcon.image(
-                icon: serverIcon,
-                status: status,
-                style: traitCollection.userInterfaceStyle
-            )
+            guard statusItem != nil else { return }
+            statusItem?.image = statusImage()
         }
 
         override func viewWillAppear(_ animated: Bool) {
@@ -118,7 +119,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private func makeStatusItem() -> UIBarButtonItem {
             if statusItem == nil {
                 let item = UIBarButtonItem(
-                    image: ServerStatusBarIcon.image(icon: serverIcon, status: status, style: traitCollection.userInterfaceStyle),
+                    image: statusImage(),
                     primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() }
                 )
                 statusItem = item
@@ -127,11 +128,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             } else if lastShownStatus != status || lastShownIcon != serverIcon {
                 lastShownStatus = status
                 lastShownIcon = serverIcon
-                statusItem?.image = ServerStatusBarIcon.image(
-                    icon: serverIcon,
-                    status: status,
-                    style: traitCollection.userInterfaceStyle
-                )
+                statusItem?.image = statusImage()
             }
             statusItem?.accessibilityLabel = "\(serverIcon.label)，\(status.title)"
             statusItem?.accessibilityHint = L("打开设置", "Open Settings")
