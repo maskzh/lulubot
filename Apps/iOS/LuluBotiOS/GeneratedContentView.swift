@@ -48,6 +48,7 @@ struct GeneratedContentView: View {
                 }
             }
             .scrollDismissesKeyboard(.immediately)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             if !model.isWaitingForSnapshot && entries.isEmpty {
                 emptyOverlay
             }
