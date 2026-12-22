@@ -103,24 +103,29 @@ struct RootView: View {
         .sheet(isPresented: $isShowingServer) {
             NavigationStack { ServerSettingsView(state: state) }
         }
+        // 应用内通知贴顶显示并盖住顶栏，只避开状态栏 / 灵动岛
+        .overlay(alignment: .top) {
+            if let notice = state.visibleNotice {
+                NoticeBanner(title: notice.title, message: notice.message) {
+                    if let bot = state.noticeBot(notice) {
+                        BotAvatar(bot: bot, size: DS.Avatar.xl)
+                            .environment(\.remoteFiles, state.noticeRemoteFiles(notice))
+                    }
+                }
+                .id(notice.id)
+                .contentShape(.rect)
+                .onTapGesture { state.openNoticeConversation() }
+                // 上滑收起
+                .gesture(DragGesture(minimumDistance: DS.Spacing.lg).onEnded { value in
+                    if value.translation.height < 0 { state.dismissVisibleNotice() }
+                })
+                .padding(.horizontal, DS.Spacing.xxl)
+                .padding(.top, DS.Spacing.sm)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
         .overlay(alignment: .top) {
             VStack(spacing: DS.Spacing.md) {
-                if let notice = state.visibleNotice {
-                    NoticeBanner(title: notice.title, message: notice.message) {
-                        if let bot = state.noticeBot(notice) {
-                            BotAvatar(bot: bot, size: DS.Avatar.xl)
-                                .environment(\.remoteFiles, state.noticeRemoteFiles(notice))
-                        }
-                    }
-                    .id(notice.id)
-                    .contentShape(.rect)
-                    .onTapGesture { state.openNoticeConversation() }
-                    // 上滑收起
-                    .gesture(DragGesture(minimumDistance: DS.Spacing.lg).onEnded { value in
-                        if value.translation.height < 0 { state.dismissVisibleNotice() }
-                    })
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
                 if let active = state.pool.activeDownload {
                     RemoteDownloadToast(active.download) {
                         state.pool.cancelActiveDownload(serverId: active.serverId)
