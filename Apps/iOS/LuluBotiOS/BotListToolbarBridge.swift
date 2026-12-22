@@ -4,7 +4,7 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// iOS 首页导航栏与底部工具栏桥接：导航栏左侧为连接状态按钮（点击进设置）、右侧为「新建 Bot」按钮，底部工具栏为系统集成搜索按钮；
+/// iOS 首页导航栏与底部工具栏桥接：导航栏左侧为连接状态按钮（点击进设置）、右侧为「新建 Bot」按钮，底部工具栏为系统集成搜索框；
 /// 新建菜单用 deferred 构建避免被 SwiftUI 刷新打断，搜索框输入实时回写到 SwiftUI 查询状态
 struct BotListToolbarBridge: UIViewControllerRepresentable {
     let serverIcon: ServerIcon
@@ -94,7 +94,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             applyToolbarIfAttached()
         }
 
-        /// 组装首页按钮：服务器按钮放导航栏左侧，「+」放右侧，搜索按钮放底部工具栏
+        /// 组装首页按钮：服务器按钮放导航栏左侧，「+」放右侧，搜索框放底部工具栏
         private func applyToolbarIfAttached() {
             guard let parent else { return }
             let navItem = parent.navigationItem
@@ -108,7 +108,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             }
 
             let search = makeSearchItem(in: parent)
-            let items: [UIBarButtonItem] = search.map { [UIBarButtonItem(systemItem: .flexibleSpace), $0] } ?? []
+            let items: [UIBarButtonItem] = search.map { [$0] } ?? []
             let current = parent.toolbarItems ?? []
             if current.count != items.count || zip(current, items).contains(where: { $0 !== $1 }) {
                 parent.toolbarItems = items
@@ -135,7 +135,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             return statusItem ?? UIBarButtonItem()
         }
 
-        /// 系统集成搜索按钮（iOS 26 底部工具栏集成搜索，未激活时为搜索按钮）
+        /// 系统集成搜索（与生成内容页一致：底部工具栏直接展示搜索框）
         private func makeSearchItem(in parent: UIViewController) -> UIBarButtonItem? {
             if searchController == nil {
                 let controller = UISearchController(searchResultsController: nil)
@@ -151,7 +151,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             let navItem = parent.navigationItem
             if navItem.searchController !== searchController {
                 navItem.searchController = searchController
-                navItem.preferredSearchBarPlacement = .integratedButton
+                navItem.preferredSearchBarPlacement = .integrated
             }
             if searchItem == nil {
                 let item = navItem.searchBarPlacementBarButtonItem

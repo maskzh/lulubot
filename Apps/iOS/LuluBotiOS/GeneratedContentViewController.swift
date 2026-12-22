@@ -92,6 +92,10 @@ final class GeneratedContentViewController: UIViewController {
         } else {
             navigationItem.title = L("生成内容", "Generated Content")
         }
+        // 与首页一致：标题居中（iOS 27 二级页面默认可能左对齐）
+        if #available(iOS 27.2, *) {
+            navigationItem.titleAlignment = .center
+        }
         navigationItem.rightBarButtonItems = [makeFilterItem()]
     }
 

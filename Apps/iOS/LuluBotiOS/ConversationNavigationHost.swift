@@ -92,7 +92,7 @@ final class ConversationStackContainerController: UIViewController {
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self
-        // 底部工具栏承载系统集成搜索按钮
+        // 底部工具栏承载系统集成搜索框
         navController.setToolbarHidden(false, animated: false)
         addChild(navController)
         navController.view.frame = view.bounds
