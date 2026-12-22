@@ -120,7 +120,6 @@ struct RootView: View {
                     if value.translation.height < 0 { state.dismissVisibleNotice() }
                 })
                 .padding(.horizontal, DS.Spacing.xxl)
-                .padding(.top, DS.Spacing.sm)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
