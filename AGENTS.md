@@ -116,7 +116,7 @@
      - 工具栏按钮、输入框「+」等中性玻璃按钮一律用主前景色。`Menu` 的标签会被 App 强调色染成品牌色，要显式加 `.tint(.primary)`；
      - 品牌色只用在发送按钮、用户气泡、卡片主按钮这类主操作上。
      - `Button` 里的 `.primary` / `.secondary` 是相对按钮前景（即品牌色）的分级，要中性色必须显式写 `Color.primary` / `Color.secondary`；中性的带框按钮用系统 `.bordered` + `.tint(.gray)`，文字 `Color.primary`，深浅色自动适配。
-   - **图标**：按含义选 SF Symbol，不借用其他 App 的语义。新建用 `plus`，不用 `square.and.pencil`（那是「写新消息」）。工具栏里多个按钮默认用 `ToolbarSpacer` 分开，各自是独立的圆形玻璃按钮；首页右上角「+」与服务器按钮例外，作为相邻 bar button items 由系统合并为一个玻璃按钮组。
+   - **图标**：按含义选 SF Symbol，不借用其他 App 的语义。新建用 `plus`，不用 `square.and.pencil`（那是「写新消息」）。工具栏里多个按钮默认用 `ToolbarSpacer` 分开，各自是独立的圆形玻璃按钮；首页导航栏左侧服务器按钮与右侧「+」各自独立。
    - **会话列表**（同「信息」）：
      - `.listStyle(.plain)` 通栏白底，第一行上方不画分隔线；
      - 行内依次是头像（`DS.Avatar.xl`，垂直居中）、加粗的名称，右上角放最近时间（`ChatTimeFormat.listStamp`）和小箭头（隐藏系统的 `NavigationLink` 箭头）；
@@ -127,7 +127,7 @@
      - 一次性的操作结果用顶部 toast；
      - 需要用户处理的问题，放在对应设置页里说明。
    - **确认框**：二次确认（删除、设为 Lead、切换 Agent 等）一律用居中的 `.alert`（标题提问 + `message` 一句话说明后果 + 确认按钮 + `role: .cancel` 的「取消」，删除类确认按钮用 `role: .destructive`），禁止用 `confirmationDialog`（iOS 26 会变成贴着触发控件的气泡，遮挡内容）。
-   - **标题**：首页使用系统大标题导航栏（`prefersLargeTitles`，标题为 App 名，滚动收起由系统处理）；右上角放服务器按钮（右）与「+」新建按钮（左），作为相邻 bar button items 由系统渲染成一个合并玻璃按钮组；底部工具栏只承载系统集成搜索。二级页面使用系统内联导航栏。
+   - **标题**：首页使用标准导航栏：左侧服务器按钮、中间标题（App 名）、右侧「+」新建按钮，各自是独立的圆形玻璃按钮；底部工具栏只承载系统集成搜索。二级页面同样使用系统内联导航栏。
    - **导航与预挂载边界（`ConversationNavigationHost`）**：
      - `BotListView` / `ChatViewController` 托管在原生 `UINavigationController` 中，二级 push 经回调交由 `ConversationNavigationHost` 执行 `pushViewController`（不要写 `.navigationDestination`；`.sheet` 不受影响）；
      - 导航栏默认配置（`largeTitleDisplayMode`、`tintColor = .label`）及 `RootView` 新增的自定义 `Environment` 需在 `ConversationNavigationHost` 显式透传（不要在子 `UIHostingController` 重复套 `OneStepSmallerType`）；导航栏尚未完成布局时预热宿主的顶部安全区按状态栏高度 + 导航栏标准高度计算；

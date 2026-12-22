@@ -83,13 +83,13 @@ final class ConversationStackContainerController: UIViewController {
         stagingHost.didMove(toParent: self)
 
         rootHostingController = UIHostingController(rootView: makeRootView())
-        // 首页使用系统大标题导航栏：标题、右上角合并按钮组与滚动收起都由系统原生处理
+        // 首页使用标准导航栏：左侧服务器按钮、中间标题、右侧新建按钮
         rootHostingController.navigationItem.title = L10n.appName
-        rootHostingController.navigationItem.largeTitleDisplayMode = .always
+        rootHostingController.navigationItem.largeTitleDisplayMode = .never
         // 聊天页返回按钮只显示图标，不带文字
         rootHostingController.navigationItem.backButtonDisplayMode = .minimal
         navController.view.backgroundColor = .systemBackground
-        navController.navigationBar.prefersLargeTitles = true
+        navController.navigationBar.prefersLargeTitles = false
         navController.navigationBar.tintColor = .label
         navController.viewControllers = [rootHostingController]
         navController.delegate = self

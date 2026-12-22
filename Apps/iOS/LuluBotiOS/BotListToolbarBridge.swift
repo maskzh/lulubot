@@ -4,7 +4,7 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// iOS 首页导航栏与底部工具栏桥接：右上角为连接状态按钮（点击进设置）与「新建 Bot」按钮，底部工具栏为系统集成搜索按钮；
+/// iOS 首页导航栏与底部工具栏桥接：导航栏左侧为连接状态按钮（点击进设置）、右侧为「新建 Bot」按钮，底部工具栏为系统集成搜索按钮；
 /// 新建菜单用 deferred 构建避免被 SwiftUI 刷新打断，搜索框输入实时回写到 SwiftUI 查询状态
 struct BotListToolbarBridge: UIViewControllerRepresentable {
     let serverIcon: ServerIcon
@@ -77,19 +77,17 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             applyToolbarIfAttached()
         }
 
-        /// 组装首页按钮：「+」与服务器按钮作为导航栏右上角系统合并按钮组（数组首项在最右、依次向左），搜索按钮放底部工具栏
+        /// 组装首页按钮：服务器按钮放导航栏左侧，「+」放右侧，搜索按钮放底部工具栏
         private func applyToolbarIfAttached() {
             guard let parent else { return }
+            let navItem = parent.navigationItem
             let statusItem = makeStatusItem()
-            let create = makeCreateItem()
-
-            var rightItems: [UIBarButtonItem] = [statusItem]
-            if let create {
-                rightItems.append(create)
+            if navItem.leftBarButtonItem !== statusItem {
+                navItem.leftBarButtonItem = statusItem
             }
-            let currentRight = parent.navigationItem.rightBarButtonItems ?? []
-            if currentRight.count != rightItems.count || zip(currentRight, rightItems).contains(where: { $0 !== $1 }) {
-                parent.navigationItem.rightBarButtonItems = rightItems
+            let create = makeCreateItem()
+            if navItem.rightBarButtonItem !== create {
+                navItem.rightBarButtonItem = create
             }
 
             let search = makeSearchItem(in: parent)
@@ -100,7 +98,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             }
         }
 
-        /// 连接状态按钮（右上角，右起第一项）
+        /// 连接状态按钮（导航栏左侧）
         private func makeStatusItem() -> UIBarButtonItem {
             if statusHost == nil {
                 let host = UIHostingController(rootView: makeStatusView())
@@ -154,7 +152,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             return searchItem
         }
 
-        /// 「新建 Bot」按钮（右上角，位于服务器按钮左侧，菜单延迟构建）
+        /// 「新建 Bot」按钮（导航栏右侧，菜单延迟构建）
         private func makeCreateItem() -> UIBarButtonItem? {
             guard showsCreate else {
                 createItem = nil
