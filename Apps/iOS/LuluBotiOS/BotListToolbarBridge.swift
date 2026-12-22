@@ -40,7 +40,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var onOpenSettings: () -> Void = {}
         private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var query: Binding<String>?
-        private var statusHost: UIHostingController<AnyView>?
         private var statusItem: UIBarButtonItem?
         private var lastShownStatus: ServerConnectionStatus?
         private var lastShownIcon: ServerIcon?
@@ -51,6 +50,23 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             applyToolbarIfAttached()
+        }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Controller, _) in
+                self.refreshStatusIcon()
+            }
+        }
+
+        /// 深浅色切换后按当前外观重绘服务器图标
+        private func refreshStatusIcon() {
+            guard lastShownIcon != nil, lastShownStatus != nil else { return }
+            statusItem?.image = ServerStatusBarIcon.image(
+                icon: serverIcon,
+                status: status,
+                style: traitCollection.userInterfaceStyle
+            )
         }
 
         override func viewWillAppear(_ animated: Bool) {
@@ -98,32 +114,28 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             }
         }
 
-        /// 连接状态按钮（导航栏左侧）
+        /// 连接状态按钮（导航栏左侧）：标准 UIBarButtonItem，图标与角标渲染成图片
         private func makeStatusItem() -> UIBarButtonItem {
-            if statusHost == nil {
-                let host = UIHostingController(rootView: makeStatusView())
-                host.sizingOptions = [.intrinsicContentSize]
-                host.view.backgroundColor = .clear
-                statusHost = host
-                statusItem = UIBarButtonItem(customView: host.view)
+            if statusItem == nil {
+                let item = UIBarButtonItem(
+                    image: ServerStatusBarIcon.image(icon: serverIcon, status: status, style: traitCollection.userInterfaceStyle),
+                    primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() }
+                )
+                statusItem = item
                 lastShownStatus = status
                 lastShownIcon = serverIcon
             } else if lastShownStatus != status || lastShownIcon != serverIcon {
                 lastShownStatus = status
                 lastShownIcon = serverIcon
-                statusHost?.rootView = makeStatusView()
-            }
-            return statusItem ?? UIBarButtonItem()
-        }
-
-        private func makeStatusView() -> AnyView {
-            AnyView(
-                ServerIconStatusButton(
+                statusItem?.image = ServerStatusBarIcon.image(
                     icon: serverIcon,
                     status: status,
-                    onOpenSettings: { [weak self] in self?.onOpenSettings() }
+                    style: traitCollection.userInterfaceStyle
                 )
-            )
+            }
+            statusItem?.accessibilityLabel = "\(serverIcon.label)，\(status.title)"
+            statusItem?.accessibilityHint = L("打开设置", "Open Settings")
+            return statusItem ?? UIBarButtonItem()
         }
 
         /// 系统集成搜索按钮（iOS 26 底部工具栏集成搜索，未激活时为搜索按钮）
