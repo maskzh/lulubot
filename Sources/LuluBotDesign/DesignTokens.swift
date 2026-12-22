@@ -171,8 +171,12 @@ public enum DS {
         public static let cardMaxWidth: CGFloat = pt(460)
         /// 交互卡片详情浮层的最大高度（完整卡片常带图表，比文本浮层高；超出滚动）
         public static let cardDetailMaxHeight: CGFloat = pt(520)
-        /// 对话内原生 Artifact 作品卡片最大宽度（Mac 收敛至紧凑卡片宽度，iOS 按倍率换算后仍自然贴合屏宽）
+        /// 对话内原生 Artifact 作品卡片最大宽度（Mac 收敛至紧凑卡片；iOS 不设上限，铺满对话流可用宽度）
+        #if os(iOS)
+        public static let artifactCardMaxWidth: CGFloat = .infinity
+        #else
         public static let artifactCardMaxWidth: CGFloat = pt(300)
+        #endif
         /// 交互卡片里图表的绘图区高度
         public static let chartHeight: CGFloat = pt(180)
         /// Markdown 与 A2UI 表格单元格最小宽度
