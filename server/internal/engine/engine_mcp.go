@@ -363,8 +363,9 @@ func (b *engineMCPBackend) Post(_ context.Context, caller protocol.Bot, taskID, 
 
 	nowTS := protocol.NewTimestamp(now)
 	_, appended, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
-		canLateFollowUp := tk.GroupID == nil && tk.FromBotID == nil && tk.Reply != nil && len(tk.FollowUps) > 0
-		if !protocol.IsPendingTaskStatus(tk.Status) || (tk.Reply != nil && !canLateFollowUp) {
+		canLateFollowUp := tk.GroupID == nil && tk.FromBotID == nil && tk.Reply != nil && len(tk.FollowUps) > 0 &&
+			tk.Status != protocol.TaskStatusCancelled && tk.Status != protocol.TaskStatusFailed
+		if !canLateFollowUp && (!protocol.IsPendingTaskStatus(tk.Status) || tk.Reply != nil) {
 			return false
 		}
 		tk.PostReplies = append(tk.PostReplies, protocol.TaskReply{Text: body, CreatedAt: nowTS})

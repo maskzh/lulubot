@@ -18,7 +18,7 @@ const (
 // --- 任务结束判定与回合结算 ---
 
 func canCompleteImmediatelyOnReply(task protocol.DispatchTask) bool {
-	return task.Reply != nil && (task.GroupID != nil || task.FromBotID != nil || len(task.FollowUps) == 0)
+	return task.Reply != nil
 }
 
 func (e *Engine) completeRepliedTasksLocked() {

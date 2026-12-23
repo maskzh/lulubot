@@ -978,6 +978,74 @@ func TestReplyGraceNewTool(t *testing.T) {
 	}
 }
 
+func TestReplyFollowUpNewTask(t *testing.T) {
+	// 验证含追发的任务在 reply 后立即结单并进入静默窗口，用户紧接着发消息会生成新 task_id 且立刻显示 working
+	h, c, runner, _ := newPostReplyGraceTestEnv(t, 10*time.Second)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
+		"bot": lead, "prompt": "第一轮问题", "displayPrompt": "第一轮问题",
+	})
+	waitUntil(t, 2*time.Second, "第一轮送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+
+	// 回复前追发一条消息，使任务带有 FollowUps
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
+		"bot": lead, "prompt": "补充要求", "displayPrompt": "补充要求",
+	})
+	waitUntil(t, 2*time.Second, "追发送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
+
+	var firstTask protocol.DispatchTask
+	for _, item := range h.store.LoadTasks() {
+		if item.BotID == lead.ID {
+			firstTask = item
+			break
+		}
+	}
+	if len(firstTask.FollowUps) != 1 {
+		t.Fatalf("预期第一轮带 1 条追发，实际: %d", len(firstTask.FollowUps))
+	}
+
+	// Bot 调用 reply：即使含 FollowUps 也应立即结单并进入 10s 静默隐藏
+	rArgs, _ := json.Marshal(map[string]any{"task_id": firstTask.ID, "text": "已一起处理完毕"})
+	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(rArgs)}); r.Kind != protocol.ReplyKindText {
+		t.Fatalf("reply 失败: %+v", r)
+	}
+	snap := c.call(protocol.MethodSnapshot, nil)
+	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateIdle {
+		t.Fatalf("含追发的任务 reply 后也应进入静默窗口隐藏为 idle，实际: %s", got)
+	}
+	for _, item := range h.store.LoadTasks() {
+		if item.ID == firstTask.ID && item.Status != protocol.TaskStatusCompleted {
+			t.Fatalf("含追发的任务 reply 后应立刻结单，实际: %s", item.Status)
+		}
+	}
+
+	// 收到 reply 后用户紧接着发新消息：必须新建 task_id（不并入旧任务 FollowUps）且立刻恢复 working
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
+		"bot": lead, "prompt": "下一轮新问题", "displayPrompt": "下一轮新问题",
+	})
+	waitUntil(t, 2*time.Second, "新一轮送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 3 })
+
+	var secondTask *protocol.DispatchTask
+	for _, item := range h.store.LoadTasks() {
+		if item.BotID == lead.ID && item.ID != firstTask.ID {
+			cp := item
+			secondTask = &cp
+			break
+		}
+	}
+	if secondTask == nil {
+		t.Fatalf("reply 后发消息应生成新的 task_id，但未找到新任务（旧任务 FollowUps=%d）", len(h.store.LoadTasks()[0].FollowUps))
+	}
+	if secondTask.Status != protocol.TaskStatusRunning {
+		t.Fatalf("新任务应处于 running，实际: %s", secondTask.Status)
+	}
+	snap = c.call(protocol.MethodSnapshot, nil)
+	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateWorking {
+		t.Fatalf("reply 后发新消息应立刻恢复 working 显示 loading，实际: %s", got)
+	}
+}
+
 type alwaysWorkingRunner struct {
 	base   *subagentMockRunner
 	mu     sync.Mutex

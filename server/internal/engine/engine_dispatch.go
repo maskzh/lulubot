@@ -73,7 +73,7 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			tk := e.tasks[i]
 			if tk.BotID != targetBot.ID || tk.Status != protocol.TaskStatusRunning ||
 				tk.FromBotID != nil || tk.GroupID != nil ||
-				(tk.Reply != nil && len(tk.FollowUps) == 0) {
+				tk.Reply != nil {
 				continue
 			}
 			if imSource == nil {
@@ -124,8 +124,7 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			SendNow:       sendNow,
 		}
 		updated, merged, _ := e.mutateTaskCond(runningTask.ID, func(tk *protocol.DispatchTask) bool {
-			canMerge := tk.Status == protocol.TaskStatusRunning &&
-				(tk.Reply == nil || (tk.GroupID == nil && tk.FromBotID == nil && len(tk.FollowUps) > 0))
+			canMerge := tk.Status == protocol.TaskStatusRunning && tk.Reply == nil
 			if !canMerge {
 				return false
 			}
