@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/maskzh/lulubot/server/internal/group"
@@ -21,6 +22,8 @@ const (
 	defaultMaxBoardWakes = 12
 	// maxBoardEnvelopeEntries 单次 envelope 最多注入的共享板增量条目数。
 	maxBoardEnvelopeEntries = 10
+	// maxQuotedBoardRecallEntries 用户引用历史协作板且无新增未读时，回溯展示的最近条目数上限。
+	maxQuotedBoardRecallEntries = 5
 	// maxBoardEntryRunes 单条板消息注入到 envelope 时的最大字符（rune）数。
 	maxBoardEntryRunes = 600
 	// maxBoardEnvelopeRunes 单次 envelope 注入共享板正文的总字符（rune）预算上限。
@@ -280,6 +283,96 @@ func (e *Engine) isBotBusySingleChatLocked(botID string) bool {
 	return false
 }
 
+func (e *Engine) isBotRunningSingleChatLocked(botID string) bool {
+	for _, tk := range e.tasks {
+		if tk.BotID == botID && tk.GroupID == nil && tk.Status == protocol.TaskStatusRunning {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveQuotedBoardRoute 根据用户消息附带的引用（QuotedMessages 或内联胶囊 SourceTaskID）解析目标协作板。
+// 仅当引用的历史任务已归属某块真实存在的协作板且所有命中均指向同一 rootTaskId 时才返回；普通单聊引用或跨板歧义返回空。
+func (e *Engine) resolveQuotedBoardRoute(
+	conversationID string,
+	attachments *protocol.MessageAttachments,
+	segments []protocol.MessageSegment,
+) (rootTaskID, parentTaskID string) {
+	refIDs := make([]string, 0)
+	if attachments != nil {
+		for _, q := range attachments.QuotedMessages {
+			if tid := strings.TrimSpace(q.TaskID); tid != "" {
+				refIDs = append(refIDs, tid)
+			}
+		}
+	}
+	if len(refIDs) == 0 {
+		for _, seg := range segments {
+			if seg.Token != nil && seg.Token.SourceTaskID != nil {
+				if tid := strings.TrimSpace(*seg.Token.SourceTaskID); tid != "" {
+					refIDs = append(refIDs, tid)
+				}
+			}
+		}
+	}
+	if len(refIDs) == 0 {
+		return "", ""
+	}
+
+	resolvedRoot := ""
+	resolvedParent := ""
+	for _, tid := range refIDs {
+		tk, ok := e.store.FindTaskByID(conversationID, tid)
+		if !ok || tk.GroupID != nil {
+			continue
+		}
+		if tk.RootTaskID == nil || strings.TrimSpace(*tk.RootTaskID) == "" {
+			continue
+		}
+		candRoot := strings.TrimSpace(*tk.RootTaskID)
+		if !e.store.BoardExists(candRoot) {
+			continue
+		}
+		if resolvedRoot != "" && resolvedRoot != candRoot {
+			// 同时引用多块不同协作板存在歧义，不强行归入任一板
+			return "", ""
+		}
+		resolvedRoot = candRoot
+		resolvedParent = tk.ID
+	}
+	return resolvedRoot, resolvedParent
+}
+
+// recordUserBoardFeedback 记录用户通过引用切回原协作板的新反馈，并重置该板上一轮的熔断状态与唤醒计数。
+func (e *Engine) recordUserBoardFeedback(rootID, entryTaskID, parentTaskID, text string, ts time.Time) {
+	if strings.TrimSpace(rootID) == "" {
+		return
+	}
+	_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
+		if !state.CircuitBroken && state.WakeCount == 0 {
+			return false
+		}
+		state.CircuitBroken = false
+		state.WakeCount = 0
+		return true
+	})
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return
+	}
+	_, _, _ = e.store.AppendBoardEntry(rootID, store.BoardEntry{
+		Timestamp:    protocol.NewTimestamp(ts),
+		Kind:         store.BoardEntryKindFeedback,
+		TaskID:       entryTaskID,
+		ParentTaskID: parentTaskID,
+		FromName:     boardUserSenderName,
+		Text:         trimmed,
+		Depth:        0,
+		DedupKey:     "feedback:" + entryTaskID,
+	})
+}
+
 // routeCompletedTaskLocked 协作任务完成后的单一板路由：
 // - 非协作任务沿用原 forwardReplyIfNeededLocked；
 // - 协作任务回复若显式 @ 了其他开启协作的 Bot，则直接交棒唤醒这些 Bot（不再重复回传前驱）；
@@ -515,15 +608,33 @@ func (e *Engine) triggerBoardCircuitBreakLocked(rootID, senderID, parentTaskID s
 	)
 }
 
-// flushPendingBoardWakesLocked 在指定 Bot 单聊回到空闲时，拉取其名下最早一块挂起协作板的未读增量并合并为一次投递。
+// flushPendingBoardWakesLocked 在指定 Bot 单聊回到空闲时，优先拉起最早排队的单聊任务，再拉取挂起协作板的未读增量。
 func (e *Engine) flushPendingBoardWakesLocked(botID string) {
-	if strings.TrimSpace(botID) == "" || e.isBotBusySingleChatLocked(botID) {
+	if strings.TrimSpace(botID) == "" || e.isBotRunningSingleChatLocked(botID) {
 		return
 	}
 	bot, ok := e.findBotLocked(botID)
 	if !ok {
 		return
 	}
+
+	// 优先按创建时间正序出队最早一条排队中的单聊任务（例如跨协作板引用反馈时排队的用户任务）
+	var oldestQueued *protocol.DispatchTask
+	for i := range e.tasks {
+		tk := e.tasks[i]
+		if tk.BotID != botID || tk.GroupID != nil || tk.Status != protocol.TaskStatusQueued {
+			continue
+		}
+		if oldestQueued == nil || tk.CreatedAt.Before(oldestQueued.CreatedAt.Time) {
+			cp := tk
+			oldestQueued = &cp
+		}
+	}
+	if oldestQueued != nil {
+		e.deliverTaskLocked(*oldestQueued, bot)
+		return
+	}
+
 	pendingRoots, err := e.store.ListPendingBoardsForBot(botID)
 	if err != nil || len(pendingRoots) == 0 {
 		return
@@ -637,6 +748,20 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 			continue
 		}
 		unread = append(unread, entry)
+	}
+	// 用户通过引用历史消息切回已读过的协作板时，若无新增未读则回溯附带最近若干条记录帮助召回上下文
+	if len(unread) == 0 && task.FromBotID == nil && task.SenderBotID == nil && task.ParentTaskID != nil && strings.TrimSpace(*task.ParentTaskID) != "" {
+		recall := make([]store.BoardEntry, 0, len(entries))
+		for _, entry := range entries {
+			if isSelfPromptBoardEntry(entry, task) {
+				continue
+			}
+			recall = append(recall, entry)
+		}
+		if len(recall) > maxQuotedBoardRecallEntries {
+			recall = recall[len(recall)-maxQuotedBoardRecallEntries:]
+		}
+		unread = recall
 	}
 	if len(unread) == 0 {
 		return "", maxSeq

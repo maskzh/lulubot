@@ -19,6 +19,27 @@ func (s *FileStore) LoadTasks() []protocol.DispatchTask {
 	return tasks
 }
 
+// FindTaskByID 按任务 ID 查找单条任务：优先检索活跃 tasks.json，未命中时再检索指定会话的 history.jsonl 归档。
+func (s *FileStore) FindTaskByID(conversationID, taskID string) (protocol.DispatchTask, bool) {
+	if taskID == "" {
+		return protocol.DispatchTask{}, false
+	}
+	for _, tk := range s.LoadTasks() {
+		if tk.ID == taskID {
+			return tk, true
+		}
+	}
+	if conversationID != "" {
+		records := s.loadHistoryRecords(conversationID)
+		for i := len(records) - 1; i >= 0; i-- {
+			if records[i].Task.ID == taskID {
+				return records[i].Task, true
+			}
+		}
+	}
+	return protocol.DispatchTask{}, false
+}
+
 // UpsertTask 新增或更新任务，并在单会话终态任务超出上限时归档到 history.jsonl。
 func (s *FileStore) UpsertTask(task protocol.DispatchTask) error {
 	return s.withLock(func() error {

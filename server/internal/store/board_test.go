@@ -194,4 +194,7 @@ func TestBoardStateUpdateAndListPendingIgnoresNonBoardDirs(t *testing.T) {
 	if err != nil || len(pendingY) != 1 || pendingY[0] != root2 {
 		t.Fatalf("bot-y 待唤醒板列表不符: got=%v err=%v", pendingY, err)
 	}
+	if !st.BoardExists(root1) || st.BoardExists("not-exist-root") || st.BoardExists("../bad") {
+		t.Fatalf("BoardExists 判定不符合预期")
+	}
 }

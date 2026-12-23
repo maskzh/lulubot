@@ -68,6 +68,7 @@ type Store interface {
 	SaveAgents(agents []protocol.ExternalAgent) error
 
 	LoadTasks() []protocol.DispatchTask
+	FindTaskByID(conversationID, taskID string) (protocol.DispatchTask, bool)
 	UpsertTask(task protocol.DispatchTask) error
 	UpdateTask(id string, mutate func(*protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error)
 	DeleteTask(id string) error
@@ -101,6 +102,7 @@ type Store interface {
 	RemoveAgentSessions(shouldRemove func(string) bool) error
 
 	BoardFilePath(rootTaskID string) string
+	BoardExists(rootTaskID string) bool
 	AppendBoardEntry(rootTaskID string, entry BoardEntry) (BoardEntry, bool, error)
 	LoadBoardEntries(rootTaskID string) ([]BoardEntry, error)
 	LoadBoardState(rootTaskID string) (BoardState, error)

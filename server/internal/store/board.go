@@ -24,6 +24,8 @@ const (
 	BoardEntryKindDispatch = "dispatch"
 	// BoardEntryKindReply Bot 任务回复或补充回复条目类型。
 	BoardEntryKindReply = "reply"
+	// BoardEntryKindFeedback 用户通过引用历史消息追加的反馈条目类型。
+	BoardEntryKindFeedback = "feedback"
 	// BoardEntryKindSystem 引擎写入的系统状态/熔断条目类型。
 	BoardEntryKindSystem = "system"
 )
@@ -84,6 +86,15 @@ func (s *FileStore) BoardFilePath(rootTaskID string) string {
 		return ""
 	}
 	return filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName)
+}
+
+// BoardExists 判断指定 rootTaskID 对应的共享协作板文件是否已存在（不创建目录）。
+func (s *FileStore) BoardExists(rootTaskID string) bool {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return false
+	}
+	return fileExists(filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName)) ||
+		fileExists(s.boardStatePath(rootTaskID))
 }
 
 func (s *FileStore) boardStatePath(rootTaskID string) string {

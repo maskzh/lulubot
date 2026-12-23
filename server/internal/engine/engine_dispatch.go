@@ -97,7 +97,17 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	}
 	now := e.clock().UTC()
 
-	if runningTask != nil {
+	// 若用户引用了归属某块已有协作板的历史消息，自动路由回该协作板；
+	// 当目标 Bot 当前正在跑其他无关任务时，绝不把本次反馈合并进无关任务的 FollowUps，改为独立排队出队。
+	quotedRootID, quotedParentID := e.resolveQuotedBoardRoute(targetBot.ID, attachments, segments)
+	canMergeRunning := runningTask != nil
+	if canMergeRunning && quotedRootID != "" {
+		if runningTask.RootTaskID == nil || *runningTask.RootTaskID != quotedRootID {
+			canMergeRunning = false
+		}
+	}
+
+	if canMergeRunning {
 		fuID := makeTaskID(now)
 		archived, persistedSegs, err := group.ArchiveAttachments(attachments, fuID, targetBot.WorkspacePath, segments)
 		if err != nil {
@@ -125,6 +135,9 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			return true
 		})
 		if merged {
+			if quotedRootID != "" {
+				e.recordUserBoardFeedback(quotedRootID, fuID, quotedParentID, displayPrompt, now)
+			}
 			e.doSync(func() {
 				e.turnState.cancelSettle(runningTask.ID)
 				e.reloadTasksLocked(true)
@@ -142,6 +155,16 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		return err
 	}
 	dp := displayPrompt
+	var rootPtr *string
+	var parentPtr *string
+	if quotedRootID != "" {
+		r := quotedRootID
+		rootPtr = &r
+		if quotedParentID != "" {
+			p := quotedParentID
+			parentPtr = &p
+		}
+	}
 	task := protocol.DispatchTask{
 		ID:            taskID,
 		BotID:         targetBot.ID,
@@ -149,6 +172,8 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		Prompt:        prompt,
 		DisplayPrompt: &dp,
 		Segments:      persistedSegs,
+		RootTaskID:    rootPtr,
+		ParentTaskID:  parentPtr,
 		IMSource:      imSource,
 		Attachments:   archived,
 		CreatedAt:     protocol.NewTimestamp(now),
@@ -160,7 +185,14 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	if err := e.store.UpsertTask(task); err != nil {
 		return err
 	}
+	if quotedRootID != "" {
+		e.recordUserBoardFeedback(quotedRootID, task.ID, quotedParentID, displayPrompt, now)
+	}
 	e.doSync(func() {
+		e.reloadTasksLocked(true)
+		if quotedRootID != "" && e.isBotRunningSingleChatLocked(targetBot.ID) {
+			return
+		}
 		e.deliverTaskLocked(task, targetBot)
 	})
 	return nil
