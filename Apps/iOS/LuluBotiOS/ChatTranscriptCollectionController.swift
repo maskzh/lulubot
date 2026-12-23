@@ -589,7 +589,7 @@ final class ChatTranscriptCollectionController: UIViewController {
 
         case .tailThinking:
             guard let bot = mirror.target(for: conversationId)?.bot,
-                  let startedAt = model.pendingStartDate else { return nil }
+                  let startedAt = mirror.thinkingStartDate(for: bot, pendingStartDate: model.pendingStartDate) else { return nil }
             return AnyView(
                 ChatThinkingTailView(mirror: mirror, bot: bot, startedAt: startedAt)
                     .dynamicTypeSize(dynamicTypeSize)
@@ -895,10 +895,10 @@ final class ChatTranscriptCollectionController: UIViewController {
         case .bot(let bot):
             let subagents = mirror.subagents(for: bot)
             let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
-            let pendingStart = model.pendingStartDate
-            if pendingStart != nil {
+            let thinkingStart = mirror.thinkingStartDate(for: bot, pendingStartDate: model.pendingStartDate)
+            if thinkingStart != nil {
                 nextItems.append(.tailThinking)
-                if forceReconfigureAll || lastTailThinkingStart != pendingStart {
+                if forceReconfigureAll || lastTailThinkingStart != thinkingStart {
                     itemsToReconfigure.append(.tailThinking)
                 }
             }
@@ -908,8 +908,8 @@ final class ChatTranscriptCollectionController: UIViewController {
                     itemsToReconfigure.append(.tailSubagents)
                 }
             }
-            tailItemsChanged = (lastTailThinkingStart != pendingStart) || (lastSubagentSignature != subagents)
-            lastTailThinkingStart = pendingStart
+            tailItemsChanged = (lastTailThinkingStart != thinkingStart) || (lastSubagentSignature != subagents)
+            lastTailThinkingStart = thinkingStart
             lastSubagentSignature = subagents
             lastTailShowsRex = showsRex
             lastGroupBusyIds = []

@@ -355,15 +355,6 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 					st.ActiveScheduleID = &s
 				}
 
-				if suppressedTurn, ok := e.turnState.finishedWorkingTurns[botID]; ok {
-					if !hasPendingSingle && e.activeMainScheduleIDs[botID] == "" &&
-						st.State == protocol.BotStateWorking && st.Turn != nil && *st.Turn == suppressedTurn {
-						st.State = protocol.BotStateIdle
-					} else {
-						delete(e.turnState.finishedWorkingTurns, botID)
-					}
-				}
-
 				if prev, exists := e.botStatuses[botID]; !exists || !reflect.DeepEqual(prev, st) {
 					e.botStatuses[botID] = st
 					statusesChanged = true

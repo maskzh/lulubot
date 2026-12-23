@@ -259,9 +259,9 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         switch target {
         case .bot(let bot):
             let subagents = mirror.subagents(for: bot)
-            if let pendingStart = model.pendingStartDate {
+            if let thinkingStart = mirror.thinkingStartDate(for: bot, pendingStartDate: model.pendingStartDate) {
                 nextItems.append(.tailThinking)
-                nextTailSignature.append(pendingStart)
+                nextTailSignature.append(thinkingStart)
             }
             if !subagents.isEmpty {
                 nextItems.append(.tailSubagents)
@@ -277,7 +277,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             break
         }
         let hasPendingBlocking = target?.bot.map { !mirror.pendingBlockingSurfaces(for: $0).isEmpty } ?? false
-        if rows.isEmpty, hiddenCount == 0, model.pendingStartDate == nil, !hasPendingBlocking {
+        let isThinking = target?.bot.flatMap { mirror.thinkingStartDate(for: $0, pendingStartDate: model.pendingStartDate) } != nil
+        if rows.isEmpty, hiddenCount == 0, !isThinking, !hasPendingBlocking {
             nextItems = [.empty]
         }
         // 末项与尾行相邻关系定下来后再比对：末行要加列表底部留白或与尾行平分间距
@@ -524,7 +525,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             guard let snap = snapshots[id], let row = effectiveRow(for: item) else { return nil }
             view = AnyView(rowView(snap, row: row))
         case .tailThinking:
-            guard let bot = mirror.target(for: conversationId)?.bot, let startedAt = model.pendingStartDate else { return nil }
+            guard let bot = mirror.target(for: conversationId)?.bot,
+                  let startedAt = mirror.thinkingStartDate(for: bot, pendingStartDate: model.pendingStartDate) else { return nil }
             view = AnyView(AssistantThinkingView(state: state, connection: connection, bot: bot, startedAt: startedAt))
         case .tailSubagents:
             guard let bot = mirror.target(for: conversationId)?.bot else { return nil }

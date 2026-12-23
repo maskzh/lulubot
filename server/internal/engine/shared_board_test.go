@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -806,4 +807,112 @@ func TestBoardBreakWakes(t *testing.T) {
 	if !strings.Contains(h.runner.messagesFor(lead.HerdrSessionName)[1], "协作自动唤醒次数已达上限") {
 		t.Fatalf("Lead 应收到唤醒次数熔断提示:\n%s", h.runner.messagesFor(lead.HerdrSessionName)[1])
 	}
+}
+
+func TestReplyKeepsWorkingWhileRunning(t *testing.T) {
+	// 验证任务 reply 完成后若 herdr 仍上报 working，服务端不再将其强行压制为 idle
+	root := t.TempDir()
+	fakeHC := filepath.Join(root, "hc")
+	if err := os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("创建假 hc 失败: %v", err)
+	}
+	runner := newSubagentMockRunner()
+	// 让 Lead 终端在 get 查询时持续返回 working 状态（模拟 Agent 调用 reply 后仍在收尾运行）
+	herdr := rt.NewHerdrRuntime(rt.HerdrOptions{
+		Runner:        &alwaysWorkingRunner{base: runner},
+		BundledHCPath: fakeHC,
+		SessionName:   "test-wk",
+		Timings: &rt.Timings{
+			SessionReadyWait:       20 * time.Millisecond,
+			SessionReadyPoll:       5 * time.Millisecond,
+			UnreportedStartupWait:  5 * time.Millisecond,
+			DeliverySampleInterval: 5 * time.Millisecond,
+			StableSamplesRequired:  2,
+			DeliverySamples:        5,
+			InitialDeliveryAttempt: 1,
+		},
+	})
+	st := store.NewFileStore(root)
+	eng := engine.New(st, engine.Options{
+		Build:                 "wk-test",
+		HomeDirectory:         root,
+		Runtime:               herdr,
+		DisableEventFollower:  true,
+		DisableScheduleLoop:   true,
+		Secrets:               secrets.New(secrets.NewMemoryStore(nil), nil),
+		RenderCardTimeout:     5 * time.Second,
+		TurnSettleDuration:    50 * time.Millisecond,
+		ScheduleCheckInterval: 50 * time.Millisecond,
+		AgentInstalledLookup:  func(string) bool { return true },
+		RexInstalledDetector:  func() bool { return true },
+	})
+	if err := eng.Start(); err != nil {
+		t.Fatalf("Engine Start 失败: %v", err)
+	}
+	sock := filepath.Join(root, "s.sock")
+	srv := transport.NewServer(transport.ServerConfig{
+		SocketPath:            sock,
+		Build:                 "wk-test",
+		GeneratedContentStore: st.GeneratedContentStore(),
+		Handler:               eng,
+		MacInvokeTimeout:      1 * time.Second,
+	})
+	if err := srv.Start(); err != nil {
+		eng.Stop()
+		t.Fatalf("Server Start 失败: %v", err)
+	}
+	t.Cleanup(func() {
+		srv.Close()
+		eng.Stop()
+	})
+	h := &testHarness{t: t, root: root, sock: sock, store: st, eng: eng, srv: srv}
+	c := h.dialUnix(protocol.ClientKindTool)
+
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
+		"bot": lead, "prompt": "测试 reply 后仍在跑", "displayPrompt": "测试 reply 后仍在跑",
+	})
+	waitUntil(t, 2*time.Second, "Lead 任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	var tk protocol.DispatchTask
+	for _, item := range h.store.LoadTasks() {
+		if item.BotID == lead.ID {
+			tk = item
+			break
+		}
+	}
+	rArgs, _ := json.Marshal(map[string]any{"task_id": tk.ID, "text": "已回复但仍在继续收尾"})
+	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(rArgs)}); r.Kind != protocol.ReplyKindText {
+		t.Fatalf("reply 失败: %+v", r)
+	}
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	snap := c.call(protocol.MethodSnapshot, nil)
+	if snap.Kind != protocol.ReplyKindSnapshot || snap.Snapshot == nil {
+		t.Fatalf("snapshot 失败: %+v", snap)
+	}
+	gotStatus := snap.Snapshot.Snapshot.BotStatuses[lead.ID]
+	if gotStatus.State != protocol.BotStateWorking {
+		t.Fatalf("reply 后 Agent 仍在运行时应保留 working 状态，实际: %+v", gotStatus)
+	}
+}
+
+type alwaysWorkingRunner struct {
+	base *subagentMockRunner
+}
+
+func (a *alwaysWorkingRunner) Run(ctx context.Context, spec rt.CommandSpec) (string, error) {
+	if len(spec.Args) >= 2 && spec.Args[0] == "get" {
+		term := spec.Args[1]
+		a.base.mu.Lock()
+		live := a.base.liveTerms[term]
+		turn := a.base.turns[term]
+		a.base.mu.Unlock()
+		if live && turn > 0 {
+			return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"working"},"turn":%d}`, term, turn), nil
+		}
+	}
+	return a.base.Run(ctx, spec)
+}
+
+func (a *alwaysWorkingRunner) StartStream(ctx context.Context, spec rt.CommandSpec) (rt.StreamProcess, error) {
+	return a.base.StartStream(ctx, spec)
 }

@@ -241,35 +241,16 @@ func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.Dispat
 
 func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
 	botID := task.BotID
-	hasPendingSingle := false
-	hasPendingAny := false
 	for _, tk := range e.tasks {
 		if tk.BotID == botID && protocol.IsPendingTaskStatus(tk.Status) {
-			hasPendingAny = true
-			if tk.GroupID == nil {
-				hasPendingSingle = true
-			}
+			return
 		}
-	}
-	if task.GroupID == nil && e.activeMainScheduleIDs[botID] == "" && !hasPendingSingle {
-		if st, ok := e.botStatuses[botID]; ok && st.Turn != nil {
-			e.turnState.finishedWorkingTurns[botID] = *st.Turn
-		} else if task.AwaitTurnAfter != nil {
-			e.turnState.finishedWorkingTurns[botID] = *task.AwaitTurnAfter
-		}
-	}
-	if hasPendingAny {
-		return
 	}
 	if _, ok := e.botActivities[botID]; ok {
 		delete(e.botActivities, botID)
 		e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
 	}
-	if st, ok := e.botStatuses[botID]; ok && st.State == protocol.BotStateWorking {
-		st.State = protocol.BotStateIdle
-		e.botStatuses[botID] = st
-		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
-	}
+	// 不强制把 working 覆盖为 idle：由 refreshBotStates 如实同步 herdr 实际运行态，Agent 仍在跑时继续展示运行中
 	if bot, ok := e.findBotLocked(botID); ok {
 		termName := bot.HerdrSessionName
 		e.spawn(func(ctx context.Context) {

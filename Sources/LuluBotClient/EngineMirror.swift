@@ -305,6 +305,14 @@ public final class EngineMirror {
         )
     }
 
+    /// 聊天区底部思考态的起始时间：有进行中任务时取任务时间；若任务已 reply 结单但 Agent 仍在运行（working），继续展示思考态直至真正空闲
+    public func thinkingStartDate(for bot: Bot, pendingStartDate: Date?) -> Date? {
+        if let pendingStartDate { return pendingStartDate }
+        let current = status(of: bot)
+        guard current.state == .working else { return nil }
+        return current.statusSince ?? Date.distantPast
+    }
+
     /// 按 Bot ID 重算最早进行中任务时间；结果未变时不写入，避免无关任务变动触发侧栏与顶栏重绘
     private func updateEarliestPendingByBot(from list: [DispatchTask]) {
         var next: [String: Date] = [:]

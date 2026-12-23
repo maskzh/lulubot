@@ -81,14 +81,12 @@ func newSurfaceSyncState() *surfaceSyncState {
 type turnLifecycleState struct {
 	settleChecks         map[string]*time.Timer
 	blockedRecheckTimers map[string]*time.Timer
-	finishedWorkingTurns map[string]int
 }
 
 func newTurnLifecycleState() *turnLifecycleState {
 	return &turnLifecycleState{
 		settleChecks:         make(map[string]*time.Timer),
 		blockedRecheckTimers: make(map[string]*time.Timer),
-		finishedWorkingTurns: make(map[string]int),
 	}
 }
 

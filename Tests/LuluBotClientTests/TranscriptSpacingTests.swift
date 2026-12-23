@@ -3,6 +3,7 @@ import Testing
 @testable import LuluBotCore
 @testable import LuluBotDesign
 import LuluBotClient
+import LuluBotKit
 
 @MainActor
 @Suite("对话行模型：引用原文、系统消息、思考态与卡片滚动归属")
@@ -79,14 +80,30 @@ struct TranscriptSpacingTests {
         #expect(model.displayRows.contains { $0.kind.replyId == "r-cb" })
     }
 
-    @Test("已写入回复、只等本轮收尾的任务不再显示思考态")
-    func repliedRunningTaskIsNotThinking() {
+    @Test("已写入回复但仍处于运行中的任务保持思考态，不提前隐藏 loading")
+    func repliedRunningTaskRemainsThinking() {
         var task = completedTask("t1", at: 0)
         task.status = .running
         let model = BotConversationModel(botId: "a", fileExists: { _ in true })
         model.update(tasks: [task])
-        #expect(model.pendingStartDate == nil)
-        #expect(model.pendingCount == 0)
+        #expect(model.pendingStartDate == task.createdAt)
+        #expect(model.pendingCount == 1)
+    }
+
+    @Test("任务已 reply 结单但 Agent 运行态仍为 working 时，思考态起始时间保持非空直至回到 idle")
+    func workingStatusKeepsThinkingVisibleAfterReply() {
+        let mirror = EngineMirror()
+        let bot = Bot(
+            id: "b1", name: "Lumi", agentId: "codex",
+            workspacePath: "/tmp/b1", herdrSessionName: "bot-b1", memoryNamespace: "bot-b1"
+        )
+        let since = Date(timeIntervalSince1970: 100)
+        mirror.apply(.bots([bot]))
+        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .working, statusSince: since)]))
+        #expect(mirror.thinkingStartDate(for: bot, pendingStartDate: nil) == since)
+
+        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .idle)]))
+        #expect(mirror.thinkingStartDate(for: bot, pendingStartDate: nil) == nil)
     }
 
     @Test("挂在回复下的卡片算作该回复的一部分，收到回复时一起参与滚动定位")

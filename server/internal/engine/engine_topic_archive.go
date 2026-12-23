@@ -330,7 +330,6 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 			e.stopScheduleSessionsLocked(updated)
 		}
 		delete(e.activeMainScheduleIDs, existing.ID)
-		delete(e.turnState.finishedWorkingTurns, existing.ID)
 
 		marker := newContextResetTask(updated, now)
 		_ = e.store.UpsertTask(marker)

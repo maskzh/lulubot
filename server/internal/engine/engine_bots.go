@@ -311,7 +311,6 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) {
 		e.stopScheduleSessionsLocked(target)
 		e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool { return sf.BotID == target.ID })
 		delete(e.activeMainScheduleIDs, target.ID)
-		delete(e.turnState.finishedWorkingTurns, target.ID)
 		delete(e.topicArchives, target.ID)
 		if _, ok := e.botStatuses[target.ID]; ok {
 			delete(e.botStatuses, target.ID)

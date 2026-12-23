@@ -267,7 +267,6 @@ func (e *Engine) stopConversation(conversationID string) {
 func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot) {
 	if task.GroupID == nil {
 		delete(e.activeMainScheduleIDs, bot.ID)
-		delete(e.turnState.finishedWorkingTurns, bot.ID)
 	}
 	e.turnState.cancelSettle(task.ID)
 	_, updated, err := e.mutateTaskCond(task.ID, func(tk *protocol.DispatchTask) bool {
@@ -293,9 +292,6 @@ func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot)
 
 func (e *Engine) deliverFollowUpLocked(fu protocol.TaskFollowUp, task protocol.DispatchTask, bot protocol.Bot) {
 	e.turnState.cancelSettle(task.ID)
-	if task.GroupID == nil {
-		delete(e.turnState.finishedWorkingTurns, bot.ID)
-	}
 	e.markWorkingLocked(bot)
 	sess := e.sessionForTask(bot, task.GroupID)
 	e.sendInBackground(task.ID, sess.HerdrSessionName, func(ctx context.Context) error {

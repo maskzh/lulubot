@@ -214,7 +214,6 @@ func (e *Engine) markScheduleActiveLocked(sched protocol.BotSchedule, bot protoc
 		return
 	}
 	e.activeMainScheduleIDs[bot.ID] = sched.ID
-	delete(e.turnState.finishedWorkingTurns, bot.ID)
 	st := e.botStatuses[bot.ID]
 	st.State = protocol.BotStateWorking
 	st.ActiveScheduleID = &sid
