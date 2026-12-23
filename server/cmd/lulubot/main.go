@@ -56,10 +56,23 @@ const cliUsage = `用法：
   lulubot status                                                                                                       查看各 Bot 运行状态
   lulubot tasks [Bot 名] [-n 条数]                                                                                      查看最近任务与回复
   lulubot send <Bot 名> <消息>                                                                                          给 Bot 发消息
-  lulubot bot export|import ...                                                                                        归档导出或恢复/迁移 Bot
-  lulubot mcp [serve] [--home <dir>]                                                                                   stdio MCP 代理入口
+  lulubot settings [show|set|secret|test-bark] ...                                                                     查看或修改服务端设置与密钥
+  lulubot bot <list|show|create|update|delete|...>                                                                     Bot 管理（含 export/import 归档）
+  lulubot agent <list|update|remove>                                                                                   外部 Agent 管理
+  lulubot task <retry|cancel> <任务ID>                                                                                 重试或取消任务
+  lulubot chat <history|search|stop|read|unread|pin|unpin> ...                                                         会话历史、搜索与状态操作
+  lulubot surface <list|submit|dismiss> ...                                                                            交互卡片查看与操作
+  lulubot subagent <list|stop> ...                                                                                     编码子代理查看与停止
+  lulubot group <list|create|rename|delete|remove-member|send> ...                                                     群聊管理
+  lulubot schedule <list|create|update|run|enable|disable|delete> ...                                                  定时任务管理
+  lulubot tailnet <status|peers|logout>                                                                                内嵌 Tailscale 节点管理
+  lulubot content <list|delete> ...                                                                                    生成内容管理
+  lulubot reload | refresh | stop [--shutdown]                                                                         重载状态、刷新运行状态或停止服务
+  lulubot transcribe <音频文件>                                                                                        语音转文字
+  lulubot mcp [serve] [--home <dir>] | mcp call <Bot> <工具名> [--args <JSON>]                                          stdio MCP 代理入口或调用内置 MCP 工具
   lulubot hook [--bot-id <id>] [--home <dir>]                                                                          Agent 生命周期钩子上报
   lulubot statusline [--bot-id <id>] [--home <dir>]                                                                    Claude Code 状态栏用量上报
+  lulubot --skill                                                                                                      输出面向 Agent 的完整命令说明（含写操作全量提交约定）
 `
 
 type dispatchSendParams struct {
@@ -82,6 +95,10 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = io.WriteString(stdout, cliUsage)
 		return exitCodeOK
 	}
+	if len(args) == 1 && isSkillFlag(args[0]) {
+		_, _ = io.WriteString(stdout, cliSkillManifest)
+		return exitCodeOK
+	}
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "-version" || args[0] == "version") {
 		_, _ = fmt.Fprintf(stdout, "lulubot %s\n", version)
 		return exitCodeOK
@@ -89,6 +106,9 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	cmd := args[0]
 	rest := args[1:]
+	if printCommandHelp(cmd, rest, stdout) {
+		return exitCodeOK
+	}
 	switch cmd {
 	case "server":
 		return runServer(rest, stdout, stderr)
@@ -98,9 +118,40 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runTasks(rest, stdout, stderr)
 	case "send":
 		return runSend(rest, stdout, stderr)
+	case "settings":
+		return runSettings(rest, stdout, stderr)
 	case "bot":
 		return runBot(rest, stdout, stderr)
+	case "agent":
+		return runAgent(rest, stdout, stderr)
+	case "task":
+		return runTask(rest, stdout, stderr)
+	case "chat":
+		return runChat(rest, stdout, stderr)
+	case "surface":
+		return runSurface(rest, stdout, stderr)
+	case "subagent":
+		return runSubagent(rest, stdout, stderr)
+	case "group":
+		return runGroup(rest, stdout, stderr)
+	case "schedule":
+		return runSchedule(rest, stdout, stderr)
+	case "tailnet":
+		return runTailnet(rest, stdout, stderr)
+	case "content":
+		return runContent(rest, stdout, stderr)
+	case "reload":
+		return runReload(stdout, stderr)
+	case "refresh":
+		return runRefresh(stdout, stderr)
+	case "stop":
+		return runStop(rest, stdout, stderr)
+	case "transcribe":
+		return runTranscribe(rest, stdout, stderr)
 	case "mcp":
+		if len(rest) > 0 && rest[0] == "call" {
+			return runMCPCall(rest[1:], stdout, stderr)
+		}
 		return runMCP(rest, stdin, stdout, stderr)
 	case "hook":
 		return runHook(rest, stdin)

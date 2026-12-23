@@ -4,7 +4,7 @@ Bot、herdr-core 与 Agent 跑在 Linux 服务器上，Mac 与 iOS 上的 Lulu B
 
 ## 1. 构建
 
-服务端为纯 Go（`server/`，Go 1.27，`CGO_ENABLED=0`），**不再依赖 Swift Static Linux SDK**。可在 macOS 或任意 Linux 机器上直接交叉编译出完全静态的单二进制 `lulubot`（集成 `server` / `status` / `tasks` / `send` / `mcp serve` / `hook` / `statusline` 与内嵌 Tailscale `tsnet` 节点），不依赖目标机的系统库：
+服务端为纯 Go（`server/`，Go 1.27，`CGO_ENABLED=0`），**不再依赖 Swift Static Linux SDK**。可在 macOS 或任意 Linux 机器上直接交叉编译出完全静态的单二进制 `lulubot`（集成 `server` / `status` / `tasks` / `send` / `settings` / `bot` / `agent` / `chat` / `group` / `schedule` / `tailnet` / `content` / `transcribe` / `mcp serve` / `hook` / `statusline` 与内嵌 Tailscale `tsnet` 节点），不依赖目标机的系统库：
 
 ```sh
 ./scripts/linux/build.sh amd64        # 输出 dist/linux-amd64/lulubot

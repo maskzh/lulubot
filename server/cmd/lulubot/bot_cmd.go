@@ -29,7 +29,7 @@ const (
 	botCmdUsage = `用法：
   lulubot bot export <Bot ID或名称> [-o <文件>] [--generated-contents=true] [--include-secrets=false] [--home <dir>] [--server <url>] [--token <token>]
   lulubot bot import <归档文件> [--mode restore|overwrite|clone] [--agent <id>] [--name <名>] [--enable-schedules=false] [--enable-im=false] [--home <dir>] [--server <url>] [--token <token>]
-`
+` + botAdminUsage
 )
 
 func runBot(args []string, stdout, stderr io.Writer) int {
@@ -40,6 +40,26 @@ func runBot(args []string, stdout, stderr io.Writer) int {
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
+	case "list":
+		return runBotList(stdout, stderr)
+	case "show":
+		return runBotShow(rest, stdout, stderr)
+	case "create":
+		return runBotCreate(rest, stdout, stderr)
+	case "update":
+		return runBotUpdate(rest, stdout, stderr)
+	case "delete":
+		return runBotDelete(rest, stdout, stderr)
+	case "make-lead":
+		return runBotMakeLead(rest, stdout, stderr)
+	case "switch-agent":
+		return runBotSwitchAgent(rest, stdout, stderr)
+	case "reset-context":
+		return runBotResetContext(rest, stdout, stderr)
+	case "answer":
+		return runBotAnswer(rest, stdout, stderr)
+	case "permission":
+		return runBotPermission(rest, stdout, stderr)
 	case "export":
 		return runBotExport(rest, stdout, stderr)
 	case "import":
@@ -59,7 +79,7 @@ func runBotExport(args []string, stdout, stderr io.Writer) int {
 	homeDir := fs.String("home", "", "本地数据目录（默认读取 LULUBOT_HOME 或 ~/.lulubot）")
 	serverURL := fs.String("server", "", "远程服务端地址（如 http://127.0.0.1:7788 或 https://host.ts.net）")
 	token := fs.String("token", "", "远程服务端鉴权令牌（可选）")
-	if err := fs.Parse(args); err != nil {
+	if err := parseInterspersedFlags(fs, args); err != nil {
 		return exitCodeErr
 	}
 	includeGeneratedContents := *includeGeneratedContentsFlag
@@ -146,7 +166,7 @@ func runBotImport(args []string, stdout, stderr io.Writer) int {
 	homeDir := fs.String("home", "", "本地数据目录（默认读取 LULUBOT_HOME 或 ~/.lulubot）")
 	serverURL := fs.String("server", "", "远程服务端地址（如 http://127.0.0.1:7788 或 https://host.ts.net）")
 	token := fs.String("token", "", "远程服务端鉴权令牌（可选）")
-	if err := fs.Parse(args); err != nil {
+	if err := parseInterspersedFlags(fs, args); err != nil {
 		return exitCodeErr
 	}
 	if fs.NArg() != 1 {

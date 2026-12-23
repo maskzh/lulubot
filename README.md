@@ -164,9 +164,20 @@ Linux 部署、交叉编译与 systemd 配置见 [docs/deploy-linux.md](docs/dep
 | `lulubot status` | 查看各 Bot 运行状态 |
 | `lulubot tasks [Bot 名] [-n 条数]` | 查看最近任务与回复 |
 | `lulubot send <Bot 名> <消息>` | 给指定 Bot 发送用户消息 |
-| `lulubot bot export\|import` | 归档导出或恢复 / 迁移 Bot |
-| `lulubot mcp [serve]` | stdio MCP 代理入口（供外部 Agent 调用） |
+| `lulubot settings [show\|set\|secret\|test-bark]` | 查看或修改服务端设置（远程访问、Bark 推送、语音转文字与扩展），管理密钥与测试 Bark 推送 |
+| `lulubot bot <list\|show\|create\|update\|delete\|make-lead\|switch-agent\|reset-context\|answer\|permission\|export\|import>` | Bot 管理与归档导出 / 恢复 / 迁移 |
+| `lulubot agent <list\|update\|remove>` | 外部 Agent 管理 |
+| `lulubot task <retry\|cancel>` / `chat <history\|search\|stop\|read\|unread\|pin\|unpin>` | 任务重试取消、会话历史搜索与已读/置顶状态 |
+| `lulubot surface <list\|submit\|dismiss>` / `subagent <list\|stop>` | 交互卡片操作与编码子代理管理 |
+| `lulubot group <list\|create\|rename\|delete\|remove-member\|send>` | 群聊管理 |
+| `lulubot schedule <list\|create\|update\|run\|enable\|disable\|delete>` | 定时任务管理 |
+| `lulubot tailnet <status\|peers\|logout>` | 内嵌 Tailscale 节点状态、设备与登录管理 |
+| `lulubot content <list\|delete>` | 生成内容列表与删除 |
+| `lulubot reload` / `refresh` / `stop [--shutdown]` | 重载磁盘状态、刷新 Bot 状态、停止服务 |
+| `lulubot transcribe <音频文件>` | 调用服务端语音转文字 |
+| `lulubot mcp [serve]` / `mcp call <Bot> <工具名> [--args JSON]` | stdio MCP 代理入口或调用内置 MCP 工具 |
 | `lulubot hook` / `lulubot statusline` | Agent 生命周期钩子上报与状态栏用量上报 |
+| `lulubot --help` / `lulubot --skill` | 命令帮助；`--skill` 输出面向 Agent 的完整命令说明（含写操作整份对象提交约定） |
 
 ## 🧰 内置 MCP 工具
 

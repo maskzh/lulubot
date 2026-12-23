@@ -49,7 +49,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 
 | 模块 / 产物 | 语言与平台 | 职责 |
 | --- | --- | --- |
-| `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、生成内容 HTTP 托管、语音转文字提供商（DeepSeek / Magpie）、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
+| `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、生成内容 HTTP 托管、语音转文字提供商（DeepSeek / Magpie）、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send` / `settings` / `bot` / `agent` / `chat` / `surface` / `subagent` / `group` / `schedule` / `tailnet` / `content` / `transcribe` / `reload` / `refresh` / `stop`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
 | `LuluBotCore` | Swift（macOS / iOS） | 客户端共享模型（含纯客户端 IM 模型 `IMChannelKey` / `IMConnectionState` / `IMTestResult` / `IMChannelConfig`）、只读 `BotStore`、音频 / 排版等纯逻辑 |
 | `LuluBotKit` | Swift（macOS / iOS） | 跨语言 Protocol v11 JSON-RPC 编解码、SwiftNIO 传输（Unix Socket NDJSON + WebSocket `/v1`）与 `EngineClient`（拉起 / 替换 `Contents/Helpers/lulubot server`、断线重连与游标补发） |
 | `LuluBotClient` | Swift（macOS / iOS） | 两端共用的状态镜像 `EngineMirror`、连接会话 `EngineSession`、草稿与远程文件缓存 |
