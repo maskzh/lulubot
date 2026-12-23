@@ -423,14 +423,16 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "subagent_start",
 			Group:       protocol.ToolGroupSubagents,
-			Description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子代理（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。启动后用 subagent_wait 等待其完成。",
+			Description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子代理（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。短任务可用 subagent_wait 等待；耗时任务建议传 async=true 与 task_id，启动后即可 reply 释放主会话，子代理完成、阻塞或退出时会自动写入共享板并唤醒你。",
 			Properties: map[string]map[string]any{
-				"cwd":    strProp("目标代码仓库或工作目录路径（支持 ~）"),
-				"task":   strProp("派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"),
-				"agent":  subagentAgentProp,
-				"name":   strProp("可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子代理 ID"),
-				"model":  subagentModelProp,
-				"effort": subagentEffortProp,
+				"cwd":     strProp("目标代码仓库或工作目录路径（支持 ~）"),
+				"task":    strProp("派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"),
+				"agent":   subagentAgentProp,
+				"name":    strProp("可选，简短任务标识（如 fix-scroll、review-ui），用于生成可读的子代理 ID"),
+				"model":   subagentModelProp,
+				"effort":  subagentEffortProp,
+				"task_id": strProp("可选，当前正在处理的任务 ID，用于将异步子代理挂接到对应共享协作板"),
+				"async":   boolProp("可选，设为 true 开启异步托管：启动后无需阻塞等待，子代理完成本轮、进入阻塞或退出时会自动上板并唤醒你（默认 false）"),
 			},
 			Required: []string{"cwd", "task"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -445,6 +447,10 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
+				asyncMode := false
+				if b, ok := boolArg(args, "async"); ok {
+					asyncMode = b
+				}
 				return backend.SubagentStart(ctx, caller, SubagentStartParams{
 					CWD:     cwd,
 					Task:    task,
@@ -452,6 +458,8 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					Name:    optionalTextArg(args, "name"),
 					Model:   optionalTextArg(args, "model"),
 					Effort:  optionalTextArg(args, "effort"),
+					TaskID:  optionalTextArg(args, "task_id"),
+					Async:   asyncMode,
 				})
 			},
 		},

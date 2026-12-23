@@ -197,4 +197,17 @@ func TestBoardStateUpdateAndListPendingIgnoresNonBoardDirs(t *testing.T) {
 	if !st.BoardExists(root1) || st.BoardExists("not-exist-root") || st.BoardExists("../bad") {
 		t.Fatalf("BoardExists 判定不符合预期")
 	}
+
+	// 验证 ListWatchedSubagents 仅返回未完成的异步子代理
+	_, _, _ = st.UpdateBoardState(root1, func(s *BoardState) bool {
+		s.Subagents = map[string]SubagentWatch{
+			"sub-active": {SubagentID: "sub-active", OwnerBotID: "lead-1", AwaitTurnAfter: 1},
+			"sub-done":   {SubagentID: "sub-done", OwnerBotID: "lead-1", Completed: true},
+		}
+		return true
+	})
+	watched, err := st.ListWatchedSubagents()
+	if err != nil || len(watched) != 1 || watched["sub-active"].RootTaskID != root1 {
+		t.Fatalf("ListWatchedSubagents 结果异常: watched=%+v err=%v", watched, err)
+	}
 }

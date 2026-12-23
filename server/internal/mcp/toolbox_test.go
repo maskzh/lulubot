@@ -477,3 +477,17 @@ func TestBotMessageSendOptionalTaskID(t *testing.T) {
 		t.Fatalf("传入 task_id 应透传给后端: out=%q err=%v", out2, err)
 	}
 }
+
+func TestSubagentStartAsyncAndTaskIDParams(t *testing.T) {
+	ctx := context.Background()
+	caller := protocol.Bot{ID: "b1", Name: "Lulu", DisabledToolGroups: []string{}}
+	stub := &stubBackend{}
+	tb := NewToolbox(ToolboxConfig{Caller: caller, Backend: stub})
+
+	if _, err := tb.Call(ctx, "subagent_start", `{"cwd":"/tmp","task":"run tests","task_id":"t-root-9","async":true}`); err != nil {
+		t.Fatalf("subagent_start 调用失败: %v", err)
+	}
+	if !stub.lastSubagentStart.Async || stub.lastSubagentStart.TaskID == nil || *stub.lastSubagentStart.TaskID != "t-root-9" {
+		t.Fatalf("subagent_start 未透传 async / task_id: %+v", stub.lastSubagentStart)
+	}
+}

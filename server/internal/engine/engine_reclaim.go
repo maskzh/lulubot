@@ -149,6 +149,8 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 		}
 		e.hasLoadedInitialSubagents = true
 	})
+
+	e.reconcileWatchedSubagents(ctx, nextMap)
 }
 
 func computeSubagentElapsed(cur protocol.SubagentTerminalInfo, prev *protocol.SubagentTerminalInfo, observedAt time.Time) *protocol.SubagentElapsed {

@@ -26,6 +26,8 @@ const (
 	BoardEntryKindReply = "reply"
 	// BoardEntryKindFeedback 用户通过引用历史消息追加的反馈条目类型。
 	BoardEntryKindFeedback = "feedback"
+	// BoardEntryKindSubagent 异步编码子代理汇报（完成/阻塞/退出）条目类型。
+	BoardEntryKindSubagent = "subagent"
 	// BoardEntryKindSystem 引擎写入的系统状态/熔断条目类型。
 	BoardEntryKindSystem = "system"
 )
@@ -50,15 +52,35 @@ type BoardEntry struct {
 	DedupKey     string             `json:"dedupKey,omitempty"`
 }
 
+// SubagentWatch 绑定到共享协作板的异步编码子代理追踪记录。
+type SubagentWatch struct {
+	SubagentID          string `json:"subagentId"`
+	OwnerBotID          string `json:"ownerBotId"`
+	AgentID             string `json:"agentId"`
+	CWD                 string `json:"cwd"`
+	ParentTaskID        string `json:"parentTaskId,omitempty"`
+	AwaitTurnAfter      int    `json:"awaitTurnAfter"`
+	LastReportedTurn    int    `json:"lastReportedTurn,omitempty"`
+	LastBlockedNotified bool   `json:"lastBlockedNotified,omitempty"`
+	Completed           bool   `json:"completed,omitempty"`
+}
+
+// WatchedSubagentRef 聚合扫描得到的活跃异步子代理及其所属协作板 ID。
+type WatchedSubagentRef struct {
+	RootTaskID string
+	Watch      SubagentWatch
+}
+
 // BoardState 共享协作板的持久化元数据（board-state.json）。
 type BoardState struct {
-	RootTaskID       string          `json:"rootTaskId"`
-	CoordinatorBotID string          `json:"coordinatorBotId,omitempty"`
-	LastSeq          int             `json:"lastSeq"`
-	WakeCount        int             `json:"wakeCount"`
-	CircuitBroken    bool            `json:"circuitBroken,omitempty"`
-	ReadSeqByBot     map[string]int  `json:"readSeqByBot"`
-	PendingWakeByBot map[string]bool `json:"pendingWakeByBot,omitempty"`
+	RootTaskID       string                   `json:"rootTaskId"`
+	CoordinatorBotID string                   `json:"coordinatorBotId,omitempty"`
+	LastSeq          int                      `json:"lastSeq"`
+	WakeCount        int                      `json:"wakeCount"`
+	CircuitBroken    bool                     `json:"circuitBroken,omitempty"`
+	ReadSeqByBot     map[string]int           `json:"readSeqByBot"`
+	PendingWakeByBot map[string]bool          `json:"pendingWakeByBot,omitempty"`
+	Subagents        map[string]SubagentWatch `json:"subagents,omitempty"`
 }
 
 // ValidateBoardRootTaskID 校验共享板根任务 ID 仅包含安全字符（字母、数字、-、_），防止路径穿越。
@@ -261,6 +283,41 @@ func (s *FileStore) ListPendingBoardsForBot(botID string) ([]string, error) {
 		}
 	}
 	return pending, nil
+}
+
+// ListWatchedSubagents 扫描 bots/shared 下所有尚未完成清理的异步编码子代理追踪记录。
+func (s *FileStore) ListWatchedSubagents() (map[string]WatchedSubagentRef, error) {
+	dirEntries, err := os.ReadDir(s.botsSharedDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string]WatchedSubagentRef{}, nil
+		}
+		return nil, err
+	}
+	result := make(map[string]WatchedSubagentRef)
+	for _, de := range dirEntries {
+		if !de.IsDir() {
+			continue
+		}
+		rootID := de.Name()
+		if ValidateBoardRootTaskID(rootID) != nil {
+			continue
+		}
+		state := readBoardStateUnlocked(s.boardStatePath(rootID), rootID)
+		for id, watch := range state.Subagents {
+			if watch.Completed {
+				continue
+			}
+			if watch.SubagentID == "" {
+				watch.SubagentID = id
+			}
+			result[watch.SubagentID] = WatchedSubagentRef{
+				RootTaskID: rootID,
+				Watch:      watch,
+			}
+		}
+	}
+	return result, nil
 }
 
 func readBoardEntriesUnlocked(path string) ([]BoardEntry, int) {

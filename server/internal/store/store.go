@@ -109,6 +109,7 @@ type Store interface {
 	MarkBoardRead(rootTaskID, botID string, seq int) error
 	UpdateBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error)
 	ListPendingBoardsForBot(botID string) ([]string, error)
+	ListWatchedSubagents() (map[string]WatchedSubagentRef, error)
 
 	GeneratedContentStore() *GeneratedContentStore
 }

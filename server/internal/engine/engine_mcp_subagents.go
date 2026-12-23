@@ -62,13 +62,22 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	if err := b.eng.runtime.StartSubagent(ctx, termName, resolvedCWD, caller.HerdrSessionName, agent.ID, launchCmd, adapter.StartupTrustPromptFor(agent.Integration)); err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
 	}
-	if _, err := b.eng.runtime.DispatchInitialTask(ctx, termName, trimmedTask, resolvedCWD, termName); err != nil {
+	initialTurn, err := b.eng.runtime.DispatchInitialTask(ctx, termName, trimmedTask, resolvedCWD, termName)
+	if err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
+	}
+	var asyncBoardRoot string
+	if params.Async {
+		asyncBoardRoot = b.eng.registerAsyncSubagentWatch(caller, termName, agent.ID, resolvedCWD, trimmedTask, params.TaskID, initialTurn)
 	}
 	b.eng.spawn(func(ctx context.Context) {
 		b.eng.refreshSubagents(ctx)
 	})
-	return formatSubagentStartReply(termName, agent, model, effort, resolvedCWD), nil
+	baseReply := formatSubagentStartReply(termName, agent, model, effort, resolvedCWD)
+	if asyncBoardRoot != "" {
+		return baseReply + fmt.Sprintf("\n\n已开启异步托管（关联共享板 `%s`）：现在可先调用 `reply` 释放主会话继续接待新需求，子代理完成本轮、进入阻塞或退出时会自动写入共享板并唤醒你。", asyncBoardRoot), nil
+	}
+	return baseReply, nil
 }
 
 // resolveSubagentModelAndEffort 解析子代理最终使用的 model 与 effort：
@@ -299,6 +308,11 @@ func (b *engineMCPBackend) SubagentSend(ctx context.Context, caller protocol.Bot
 	if err := b.eng.runtime.DispatchToTerminal(ctx, trimmedID, trimmedMsg, owned.CWD, force); err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
 	}
+	curTurn := subagentEffectiveTurn(owned)
+	if latest := b.eng.runtime.GetSubagentInfo(ctx, trimmedID); latest != nil {
+		curTurn = max(curTurn, subagentEffectiveTurn(*latest))
+	}
+	b.eng.resetAsyncSubagentWatchOnSend(trimmedID, curTurn)
 	return fmt.Sprintf("已发送给子代理「%s」。可用 `subagent_wait` 等待它完成本轮。", trimmedID), nil
 }
 
@@ -328,6 +342,7 @@ func (b *engineMCPBackend) SubagentStop(ctx context.Context, caller protocol.Bot
 	if _, err := b.verifySubagentOwnership(ctx, caller, trimmedID); err != nil {
 		return "", err
 	}
+	b.eng.unregisterAsyncSubagentWatch(trimmedID)
 	b.eng.runtime.StopTerminal(ctx, trimmedID)
 	b.eng.spawn(func(ctx context.Context) {
 		b.eng.refreshSubagents(ctx)

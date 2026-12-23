@@ -828,7 +828,7 @@ func isSelfPromptBoardEntry(entry store.BoardEntry, task protocol.DispatchTask) 
 	}
 	if task.ParentTaskID != nil && *task.ParentTaskID != "" &&
 		entry.TaskID == *task.ParentTaskID &&
-		(entry.Kind == store.BoardEntryKindReply || entry.Kind == store.BoardEntryKindDispatch || entry.Kind == store.BoardEntryKindSystem) &&
+		(entry.Kind == store.BoardEntryKindReply || entry.Kind == store.BoardEntryKindDispatch || entry.Kind == store.BoardEntryKindSubagent || entry.Kind == store.BoardEntryKindSystem) &&
 		strings.TrimSpace(entry.Text) == strings.TrimSpace(task.Prompt) {
 		return true
 	}
