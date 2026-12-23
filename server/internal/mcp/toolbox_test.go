@@ -53,7 +53,10 @@ func (b *stubBackend) RenderCard(_ context.Context, _ protocol.Bot, p RenderCard
 func (b *stubBackend) ListBots(_ context.Context, _ protocol.Bot) (string, error) {
 	return "- Ops（codex · 空闲）", nil
 }
-func (b *stubBackend) SendBotMessage(_ context.Context, _ protocol.Bot, targetBot, message string) (string, error) {
+func (b *stubBackend) SendBotMessage(_ context.Context, _ protocol.Bot, targetBot, message, parentTaskID string) (string, error) {
+	if parentTaskID != "" {
+		return "sent:" + targetBot + ":" + message + ":" + parentTaskID, nil
+	}
 	return "sent:" + targetBot + ":" + message, nil
 }
 func (b *stubBackend) CreateBot(_ context.Context, _ protocol.Bot, p CreateBotParams) (string, error) {
@@ -457,5 +460,20 @@ func TestToolbox_ArtifactCRUD(t *testing.T) {
 	}
 	if _, err := tb.Call(ctx, "artifact_read", `{"id":"demo-app"}`); err == nil {
 		t.Fatalf("删除后 artifact_read 应报错")
+	}
+}
+
+func TestBotMessageSendOptionalTaskID(t *testing.T) {
+	ctx := context.Background()
+	caller := protocol.Bot{ID: "b1", Name: "Lulu", DisabledToolGroups: []string{}}
+	tb := NewToolbox(ToolboxConfig{Caller: caller, Backend: &stubBackend{}})
+
+	out1, err := tb.Call(ctx, "bot_message_send", `{"bot":"Ops","message":"check"}`)
+	if err != nil || out1 != "sent:Ops:check" {
+		t.Fatalf("不传 task_id 应兼容: out=%q err=%v", out1, err)
+	}
+	out2, err := tb.Call(ctx, "bot_message_send", `{"bot":"Ops","message":"check","task_id":"t-root-1"}`)
+	if err != nil || out2 != "sent:Ops:check:t-root-1" {
+		t.Fatalf("传入 task_id 应透传给后端: out=%q err=%v", out2, err)
 	}
 }

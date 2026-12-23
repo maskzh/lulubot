@@ -270,6 +270,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			Properties: map[string]map[string]any{
 				"bot":     strProp("对方 Bot 的名字"),
 				"message": {"type": "string"},
+				"task_id": strProp("可选，当前正在处理的任务 ID，用于关联协作任务链与共享板"),
 			},
 			Required: []string{"bot", "message"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -284,7 +285,11 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
-				return backend.SendBotMessage(ctx, caller, target, msg)
+				parentTaskID := ""
+				if tid := optionalTextArg(args, "task_id"); tid != nil {
+					parentTaskID = *tid
+				}
+				return backend.SendBotMessage(ctx, caller, target, msg, parentTaskID)
 			},
 		},
 		// 原生托管定时任务

@@ -100,6 +100,12 @@ type Store interface {
 	RecordAgentSession(terminal, conversationID string) error
 	RemoveAgentSessions(shouldRemove func(string) bool) error
 
+	BoardFilePath(rootTaskID string) string
+	AppendBoardEntry(rootTaskID string, entry BoardEntry) (BoardEntry, bool, error)
+	LoadBoardEntries(rootTaskID string) ([]BoardEntry, error)
+	LoadBoardState(rootTaskID string) (BoardState, error)
+	MarkBoardRead(rootTaskID, botID string, seq int) error
+
 	GeneratedContentStore() *GeneratedContentStore
 }
 

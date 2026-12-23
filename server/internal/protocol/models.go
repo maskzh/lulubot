@@ -486,6 +486,9 @@ type DispatchTask struct {
 	Segments       []MessageSegment    `json:"segments,omitempty"`
 	FromBotID      *string             `json:"fromBotId,omitempty"`
 	SenderBotID    *string             `json:"senderBotId,omitempty"`
+	RootTaskID     *string             `json:"rootTaskId,omitempty"`
+	ParentTaskID   *string             `json:"parentTaskId,omitempty"`
+	RelayDepth     int                 `json:"relayDepth,omitempty"`
 	IMSource       *IMMessageSource    `json:"imSource,omitempty"`
 	GroupID        *string             `json:"groupId,omitempty"`
 	Attachments    *MessageAttachments `json:"attachments,omitempty"`

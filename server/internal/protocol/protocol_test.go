@@ -367,3 +367,63 @@ func TestTailnetPeersReplyJSONRoundTrip(t *testing.T) {
 		t.Fatalf("空列表应编码为 []: got %s", emptyRaw)
 	}
 }
+
+func TestDispatchTaskBoardChainJSONCompat(t *testing.T) {
+	// 1. 不设协作链字段时应省略，不污染普通任务 JSON
+	plain := DispatchTask{
+		ID:        "t-plain",
+		BotID:     "b1",
+		BotName:   "Lulu",
+		Prompt:    "hi",
+		CreatedAt: NowTimestamp(),
+		Status:    TaskStatusRunning,
+	}
+	plainRaw, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatalf("普通 DispatchTask 编码失败: %v", err)
+	}
+	plainJSON := string(plainRaw)
+	for _, key := range []string{"rootTaskId", "parentTaskId", "relayDepth"} {
+		if strings.Contains(plainJSON, key) {
+			t.Fatalf("未设置协作链字段时不应输出 %s: %s", key, plainJSON)
+		}
+	}
+
+	// 2. 设置协作链字段后往返保持一致
+	root := "t-root"
+	parent := "t-parent"
+	chained := DispatchTask{
+		ID:           "t-child",
+		BotID:        "b2",
+		BotName:      "Worker",
+		Prompt:       "do work",
+		RootTaskID:   &root,
+		ParentTaskID: &parent,
+		RelayDepth:   2,
+		CreatedAt:    NowTimestamp(),
+		Status:       TaskStatusRunning,
+	}
+	raw, err := json.Marshal(chained)
+	if err != nil {
+		t.Fatalf("协作 DispatchTask 编码失败: %v", err)
+	}
+	var back DispatchTask
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("协作 DispatchTask 解码失败: %v", err)
+	}
+	if back.RootTaskID == nil || *back.RootTaskID != root ||
+		back.ParentTaskID == nil || *back.ParentTaskID != parent ||
+		back.RelayDepth != 2 {
+		t.Fatalf("协作链字段往返不一致: %+v", back)
+	}
+
+	// 3. 旧版 JSON 缺省这些字段可正常解码
+	legacy := `{"id":"t-old","botId":"b1","botName":"Lulu","prompt":"old","createdAt":"2026-12-15T09:40:01Z","status":"completed"}`
+	var legacyTask DispatchTask
+	if err := json.Unmarshal([]byte(legacy), &legacyTask); err != nil {
+		t.Fatalf("旧版 DispatchTask JSON 解码失败: %v", err)
+	}
+	if legacyTask.RootTaskID != nil || legacyTask.ParentTaskID != nil || legacyTask.RelayDepth != 0 {
+		t.Fatalf("旧版任务协作链字段应为零值: %+v", legacyTask)
+	}
+}

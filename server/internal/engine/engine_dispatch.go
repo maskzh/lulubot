@@ -341,8 +341,12 @@ func (e *Engine) originAttrsForTask(task protocol.DispatchTask) []group.Attr {
 }
 
 func (e *Engine) deliverTaskToRuntime(ctx context.Context, task protocol.DispatchTask, bot protocol.Bot) error {
-	msg := formatDispatchEnvelope(task, e.originAttrsForTask(task))
+	boardSection, maxBoardSeq := e.formatBoardContextForTask(task, bot)
+	msg := formatDispatchEnvelopeWithBoard(task, e.originAttrsForTask(task), boardSection)
 	_, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID))
+	if err == nil && maxBoardSeq > 0 && task.GroupID == nil && task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
+		_ = e.store.MarkBoardRead(*task.RootTaskID, bot.ID, maxBoardSeq)
+	}
 	return err
 }
 

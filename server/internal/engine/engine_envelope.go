@@ -124,13 +124,21 @@ func taskOriginAttrs(task protocol.DispatchTask, botName func(string) string, gr
 }
 
 func formatDispatchEnvelope(task protocol.DispatchTask, origin []group.Attr) string {
+	return formatDispatchEnvelopeWithBoard(task, origin, "")
+}
+
+func formatDispatchEnvelopeWithBoard(task protocol.DispatchTask, origin []group.Attr, boardSection string) string {
 	attrs := make([]group.Attr, 0, len(origin)+2)
 	attrs = append(attrs, group.AttrString("task", task.ID))
 	attrs = append(attrs, origin...)
 	if isForwardedBotReply(task) {
 		attrs = append(attrs, group.AttrString("kind", "reply"))
 	}
-	return group.WrapEnvelope(attrs, combineAttachmentBody(task.Prompt, task.Attachments))
+	body := combineAttachmentBody(task.Prompt, task.Attachments)
+	if strings.TrimSpace(boardSection) != "" {
+		body = boardSection + "\n" + body
+	}
+	return group.WrapEnvelope(attrs, body)
 }
 
 func formatFollowUpEnvelope(fu protocol.TaskFollowUp, task protocol.DispatchTask, origin []group.Attr) string {

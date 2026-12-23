@@ -151,7 +151,7 @@ type Backend interface {
 	RenderCard(ctx context.Context, caller protocol.Bot, params RenderCardParams) (string, error)
 
 	ListBots(ctx context.Context, caller protocol.Bot) (string, error)
-	SendBotMessage(ctx context.Context, caller protocol.Bot, targetBot, message string) (string, error)
+	SendBotMessage(ctx context.Context, caller protocol.Bot, targetBot, message, parentTaskID string) (string, error)
 
 	CreateBot(ctx context.Context, caller protocol.Bot, params CreateBotParams) (string, error)
 	UpdateBot(ctx context.Context, caller protocol.Bot, params UpdateBotParams) (string, error)

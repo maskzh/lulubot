@@ -1,0 +1,264 @@
+package store
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+// 共享协作板文件名与条目类型常量。
+const (
+	// BoardEntriesFileName 共享协作板 append-only 消息日志文件名。
+	BoardEntriesFileName = "board.jsonl"
+	// BoardStateFileName 共享协作板状态文件名（记录最新 seq、唤醒计数与各 Bot 已读水位）。
+	BoardStateFileName = "board-state.json"
+	// BoardEntryKindRoot 根任务原始请求条目类型。
+	BoardEntryKindRoot = "root"
+	// BoardEntryKindDispatch Bot 间派单消息条目类型。
+	BoardEntryKindDispatch = "dispatch"
+	// BoardEntryKindReply Bot 任务回复或补充回复条目类型。
+	BoardEntryKindReply = "reply"
+	// BoardEntryKindSystem 引擎写入的系统状态/熔断条目类型。
+	BoardEntryKindSystem = "system"
+)
+
+// ErrInvalidBoardRootTaskID 表示共享协作板的根任务 ID 不合法（存在路径穿越或非法字符风险）。
+var ErrInvalidBoardRootTaskID = errors.New("非法的协作板根任务 ID")
+
+// BoardEntry 共享协作板中的单条不可变消息记录（board.jsonl 一行一条）。
+type BoardEntry struct {
+	Seq          int                `json:"seq"`
+	Timestamp    protocol.Timestamp `json:"ts"`
+	Kind         string             `json:"kind"`
+	TaskID       string             `json:"taskId"`
+	ParentTaskID string             `json:"parentTaskId,omitempty"`
+	FromBotID    string             `json:"fromBotId,omitempty"`
+	FromName     string             `json:"fromName"`
+	TargetBotID  string             `json:"targetBotId,omitempty"`
+	TargetName   string             `json:"targetName,omitempty"`
+	Mentions     []string           `json:"mentions,omitempty"`
+	Text         string             `json:"text"`
+	Depth        int                `json:"depth,omitempty"`
+	DedupKey     string             `json:"dedupKey,omitempty"`
+}
+
+// BoardState 共享协作板的持久化元数据（board-state.json）。
+type BoardState struct {
+	RootTaskID       string          `json:"rootTaskId"`
+	LastSeq          int             `json:"lastSeq"`
+	WakeCount        int             `json:"wakeCount"`
+	ReadSeqByBot     map[string]int  `json:"readSeqByBot"`
+	PendingWakeByBot map[string]bool `json:"pendingWakeByBot,omitempty"`
+}
+
+// ValidateBoardRootTaskID 校验共享板根任务 ID 仅包含安全字符（字母、数字、-、_），防止路径穿越。
+func ValidateBoardRootTaskID(rootTaskID string) error {
+	if rootTaskID == "" || rootTaskID == "." || rootTaskID == ".." {
+		return ErrInvalidBoardRootTaskID
+	}
+	for i := 0; i < len(rootTaskID); i++ {
+		c := rootTaskID[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '-' && c != '_' {
+			return fmt.Errorf("%w: %q", ErrInvalidBoardRootTaskID, rootTaskID)
+		}
+	}
+	return nil
+}
+
+func (s *FileStore) boardDir(rootTaskID string) string {
+	return filepath.Join(s.botsSharedDir, rootTaskID)
+}
+
+// BoardFilePath 返回指定协作板 board.jsonl 的绝对路径（不创建目录）。
+func (s *FileStore) BoardFilePath(rootTaskID string) string {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return ""
+	}
+	return filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName)
+}
+
+func (s *FileStore) boardStatePath(rootTaskID string) string {
+	return filepath.Join(s.boardDir(rootTaskID), BoardStateFileName)
+}
+
+// AppendBoardEntry 在 store 锁内向共享板追加一条记录：
+// 首次写入时懒创建目录；若 DedupKey 非空且已存在则幂等返回原条目；否则单调分配 seq 并同步更新状态文件。
+func (s *FileStore) AppendBoardEntry(rootTaskID string, entry BoardEntry) (BoardEntry, bool, error) {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return BoardEntry{}, false, err
+	}
+	var result BoardEntry
+	var inserted bool
+	err := s.withLock(func() error {
+		entries, maxSeq := readBoardEntriesUnlocked(filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName))
+		if entry.DedupKey != "" {
+			for _, existing := range entries {
+				if existing.DedupKey == entry.DedupKey {
+					result = existing
+					inserted = false
+					return nil
+				}
+			}
+		}
+
+		state := readBoardStateUnlocked(s.boardStatePath(rootTaskID), rootTaskID)
+		baseSeq := state.LastSeq
+		if maxSeq > baseSeq {
+			baseSeq = maxSeq
+		}
+		entry.Seq = baseSeq + 1
+		if entry.Timestamp.IsZero() {
+			entry.Timestamp = protocol.NowTimestamp()
+		}
+
+		dir := s.boardDir(rootTaskID)
+		if err := os.MkdirAll(dir, dirPerm); err != nil {
+			return err
+		}
+		line, err := protocol.MarshalDisk(entry, false)
+		if err != nil {
+			return err
+		}
+		entriesPath := filepath.Join(dir, BoardEntriesFileName)
+		if err := appendJSONLLine(entriesPath, line); err != nil {
+			return err
+		}
+
+		state.RootTaskID = rootTaskID
+		state.LastSeq = entry.Seq
+		if state.ReadSeqByBot == nil {
+			state.ReadSeqByBot = map[string]int{}
+		}
+		if err := writeJSONAtomic(s.boardStatePath(rootTaskID), state, true); err != nil {
+			return err
+		}
+		result = entry
+		inserted = true
+		return nil
+	})
+	return result, inserted, err
+}
+
+// LoadBoardEntries 读取指定协作板的全部合法条目；文件不存在时返回空切片且不创建目录。
+func (s *FileStore) LoadBoardEntries(rootTaskID string) ([]BoardEntry, error) {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return nil, err
+	}
+	entries, _ := readBoardEntriesUnlocked(filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName))
+	return entries, nil
+}
+
+// LoadBoardState 读取指定协作板的状态；文件不存在时返回初始化好的空状态且不创建目录。
+func (s *FileStore) LoadBoardState(rootTaskID string) (BoardState, error) {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return BoardState{}, err
+	}
+	return readBoardStateUnlocked(s.boardStatePath(rootTaskID), rootTaskID), nil
+}
+
+// MarkBoardRead 在 store 锁内单调推进指定 Bot 在该协作板上的已读水位（只增不减；若板目录尚不存在则静默跳过）。
+func (s *FileStore) MarkBoardRead(rootTaskID, botID string, seq int) error {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return err
+	}
+	trimmedBotID := strings.TrimSpace(botID)
+	if trimmedBotID == "" || seq <= 0 {
+		return nil
+	}
+	return s.withLock(func() error {
+		entriesPath := filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName)
+		statePath := s.boardStatePath(rootTaskID)
+		if !fileExists(entriesPath) && !fileExists(statePath) {
+			return nil
+		}
+		state := readBoardStateUnlocked(statePath, rootTaskID)
+		if state.ReadSeqByBot == nil {
+			state.ReadSeqByBot = map[string]int{}
+		}
+		if seq <= state.ReadSeqByBot[trimmedBotID] {
+			return nil
+		}
+		state.ReadSeqByBot[trimmedBotID] = seq
+		if seq > state.LastSeq {
+			state.LastSeq = seq
+		}
+		return writeJSONAtomic(statePath, state, true)
+	})
+}
+
+func readBoardEntriesUnlocked(path string) ([]BoardEntry, int) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return []BoardEntry{}, 0
+	}
+	lines := bytes.Split(data, []byte{'\n'})
+	entries := make([]BoardEntry, 0, len(lines))
+	maxSeq := 0
+	for _, raw := range lines {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
+			continue
+		}
+		var entry BoardEntry
+		// 容忍尾部半行损坏或单行畸形 JSON，跳过损坏行继续恢复
+		if err := json.Unmarshal(trimmed, &entry); err != nil || entry.Seq <= 0 {
+			continue
+		}
+		entries = append(entries, entry)
+		if entry.Seq > maxSeq {
+			maxSeq = entry.Seq
+		}
+	}
+	return entries, maxSeq
+}
+
+func readBoardStateUnlocked(path, rootTaskID string) BoardState {
+	empty := BoardState{
+		RootTaskID:   rootTaskID,
+		ReadSeqByBot: map[string]int{},
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return empty
+	}
+	var state BoardState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return empty
+	}
+	if state.RootTaskID == "" {
+		state.RootTaskID = rootTaskID
+	}
+	if state.ReadSeqByBot == nil {
+		state.ReadSeqByBot = map[string]int{}
+	}
+	return state
+}
+
+func appendJSONLLine(path string, line []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, filePerm)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	// 若现有文件末尾存在未换行残片（如崩溃写入半行），先补一个换行再写新条目，避免破坏新行 JSON
+	if info, statErr := f.Stat(); statErr == nil && info.Size() > 0 {
+		if existing, readErr := os.ReadFile(path); readErr == nil && len(existing) > 0 && existing[len(existing)-1] != '\n' {
+			if _, err := f.Write([]byte{'\n'}); err != nil {
+				return err
+			}
+		}
+	}
+	buf := make([]byte, 0, len(line)+1)
+	buf = append(buf, line...)
+	buf = append(buf, '\n')
+	_, err = f.Write(buf)
+	return err
+}

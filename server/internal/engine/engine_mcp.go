@@ -244,13 +244,14 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 			if !replaced {
 				return alreadyRepliedMessage, nil
 			}
+			b.eng.appendBoardReply(*task, caller, body, fmt.Sprintf("reply-followup:%s:%d", task.ID, now.UnixNano()))
 			b.notifyStoreChanged()
 			return "补充回复已送达用户。", nil
 		}
 		if requester == nil || body == "" {
 			return alreadyRepliedMessage, nil
 		}
-		if err := b.forwardBotSupplement(caller, *requester, body); err != nil {
+		if err := b.forwardBotSupplement(caller, *requester, *task, body); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("补充已转交给「%s」，原任务已完成。", requester.Name), nil
@@ -291,6 +292,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 	if !setOK {
 		return alreadyRepliedMessage, nil
 	}
+	b.eng.appendBoardReply(*task, caller, body, "reply:"+task.ID)
 	b.notifyStoreChanged()
 
 	if task.GroupID != nil && *task.GroupID != "" {

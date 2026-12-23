@@ -11,6 +11,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/store"
 )
 
 // MCP 头像相关常量。
@@ -126,8 +127,8 @@ func (b *engineMCPBackend) ListBots(ctx context.Context, caller protocol.Bot) (s
 	return strings.Join(lines, "\n"), nil
 }
 
-// SendBotMessage 异步向另一个 Bot 派发协作任务。
-func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.Bot, targetBot, message string) (string, error) {
+// SendBotMessage 异步向另一个 Bot 派发协作任务，并按需懒建共享协作板与继承任务链。
+func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.Bot, targetBot, message, parentTaskID string) (string, error) {
 	if !mcp.IsToolGroupEnabled(caller, protocol.ToolGroupCollaboration) {
 		return "", mcp.ToolError{Message: "当前 Bot 未开启协作能力"}
 	}
@@ -147,17 +148,45 @@ func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.B
 	}
 
 	now := b.eng.clock().UTC()
+	taskID := makeTaskID(now)
+	parent := b.eng.resolveParentTaskForBotSend(caller.ID, parentTaskID)
+	rootID := taskID
+	var parentPtr *string
+	parentIDStr := ""
+	relayDepth := 0
+	if parent != nil {
+		parentIDStr = parent.ID
+		p := parent.ID
+		parentPtr = &p
+		relayDepth = parent.RelayDepth + 1
+		if parent.RootTaskID != nil && strings.TrimSpace(*parent.RootTaskID) != "" {
+			rootID = *parent.RootTaskID
+		} else {
+			rootID = parent.ID
+			b.eng.mutateTask(parent.ID, func(tk *protocol.DispatchTask) {
+				if tk.RootTaskID == nil || strings.TrimSpace(*tk.RootTaskID) == "" {
+					r := rootID
+					tk.RootTaskID = &r
+				}
+			})
+		}
+	}
+
 	fromID := caller.ID
 	senderID := caller.ID
 	dp := body
+	rootCopy := rootID
 	task := protocol.DispatchTask{
-		ID:            makeTaskID(now),
+		ID:            taskID,
 		BotID:         target.ID,
 		BotName:       target.Name,
 		Prompt:        body,
 		DisplayPrompt: &dp,
 		FromBotID:     &fromID,
 		SenderBotID:   &senderID,
+		RootTaskID:    &rootCopy,
+		ParentTaskID:  parentPtr,
+		RelayDepth:    relayDepth,
 		CreatedAt:     protocol.NewTimestamp(now),
 		Status:        protocol.TaskStatusRunning,
 		FollowUps:     []protocol.TaskFollowUp{},
@@ -166,6 +195,25 @@ func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.B
 	}
 	if err := b.eng.store.UpsertTask(task); err != nil {
 		return "", err
+	}
+
+	if parent != nil {
+		b.eng.ensureRootBoardSeeded(*parent, rootID)
+	}
+	if entry, _, appendErr := b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
+		Timestamp:    protocol.NewTimestamp(now),
+		Kind:         store.BoardEntryKindDispatch,
+		TaskID:       task.ID,
+		ParentTaskID: parentIDStr,
+		FromBotID:    caller.ID,
+		FromName:     caller.Name,
+		TargetBotID:  target.ID,
+		TargetName:   target.Name,
+		Text:         body,
+		Depth:        relayDepth,
+		DedupKey:     "dispatch:" + task.ID,
+	}); appendErr == nil && entry.Seq > 0 {
+		_ = b.eng.store.MarkBoardRead(rootID, caller.ID, entry.Seq)
 	}
 	b.notifyStoreChanged()
 
@@ -263,10 +311,16 @@ func (b *engineMCPBackend) DeleteBot(_ context.Context, caller protocol.Bot, bot
 	return fmt.Sprintf("已删除「%s」（工作目录与长期记忆保留）", bot.Name), nil
 }
 
-func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, body string) error {
+func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, origTask protocol.DispatchTask, body string) error {
 	now := b.eng.clock().UTC()
 	senderID := caller.ID
 	dp := body
+	var rootTaskID *string
+	if origTask.RootTaskID != nil && strings.TrimSpace(*origTask.RootTaskID) != "" {
+		r := *origTask.RootTaskID
+		rootTaskID = &r
+	}
+	parentID := origTask.ID
 	task := protocol.DispatchTask{
 		ID:            makeTaskID(now),
 		BotID:         requester.ID,
@@ -274,6 +328,9 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 		Prompt:        body,
 		DisplayPrompt: &dp,
 		SenderBotID:   &senderID,
+		RootTaskID:    rootTaskID,
+		ParentTaskID:  &parentID,
+		RelayDepth:    origTask.RelayDepth + 1,
 		CreatedAt:     protocol.NewTimestamp(now),
 		Status:        protocol.TaskStatusRunning,
 		FollowUps:     []protocol.TaskFollowUp{},
@@ -282,6 +339,23 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 	}
 	if err := b.eng.store.UpsertTask(task); err != nil {
 		return err
+	}
+	if rootTaskID != nil {
+		if entry, _, appendErr := b.eng.store.AppendBoardEntry(*rootTaskID, store.BoardEntry{
+			Timestamp:    protocol.NewTimestamp(now),
+			Kind:         store.BoardEntryKindReply,
+			TaskID:       task.ID,
+			ParentTaskID: origTask.ID,
+			FromBotID:    caller.ID,
+			FromName:     caller.Name,
+			TargetBotID:  requester.ID,
+			TargetName:   requester.Name,
+			Text:         body,
+			Depth:        origTask.RelayDepth,
+			DedupKey:     "supplement:" + task.ID,
+		}); appendErr == nil && entry.Seq > 0 {
+			_ = b.eng.store.MarkBoardRead(*rootTaskID, caller.ID, entry.Seq)
+		}
 	}
 	b.notifyStoreChanged()
 	if err := b.eng.deliverTaskToRuntime(b.eng.ctx, task, requester); err != nil {

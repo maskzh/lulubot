@@ -157,6 +157,12 @@ func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
 	now := e.clock().UTC()
 	summary := task.Reply.Text
 	senderID := task.BotID
+	var rootTaskID *string
+	if task.RootTaskID != nil && *task.RootTaskID != "" {
+		r := *task.RootTaskID
+		rootTaskID = &r
+	}
+	parentTaskID := task.ID
 	forwarded := protocol.DispatchTask{
 		ID:            makeTaskID(now),
 		BotID:         requester.ID,
@@ -164,6 +170,9 @@ func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
 		Prompt:        summary,
 		DisplayPrompt: &summary,
 		SenderBotID:   &senderID,
+		RootTaskID:    rootTaskID,
+		ParentTaskID:  &parentTaskID,
+		RelayDepth:    task.RelayDepth + 1,
 		CreatedAt:     protocol.NewTimestamp(now),
 		Status:        protocol.TaskStatusQueued,
 		FollowUps:     []protocol.TaskFollowUp{},
