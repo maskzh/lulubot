@@ -659,6 +659,17 @@ struct LuluBotCoreTests {
             )
             #expect(workingWithoutPending.state == .working)
             #expect(workingWithoutPending.message == nil)
+
+            // reply 后静默期被新工具调用打断恢复 working 时：即使无进行中任务也展示具体工具动作
+            let postReplyTool = agyReported.resolving(
+                hasPendingTasks: false,
+                agentIntegration: integration,
+                agentName: name,
+                activity: toolActivity,
+                now: now
+            )
+            #expect(postReplyTool.state == .working)
+            #expect(postReplyTool.message == toolActivity.localizedMessage)
         }
 
         // claude-code 与 codex 在无钩子活动或初始思考态时保留 herdr 主动上报的 status.msg（优先级 2）

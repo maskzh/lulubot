@@ -60,6 +60,10 @@ func (e *Engine) handleMCPCall(ctx context.Context, botID, sessionKey, toolName,
 		if !ok {
 			return
 		}
+		// 主会话在 reply 静默窗口内触发任意非 reply 的 MCP 工具调用时，提前恢复显示 loading
+		if toolName != "reply" && (strings.TrimSpace(sessionKey) == "" || sessionKey == bot.HerdrSessionName) {
+			e.breakPostReplyGraceLocked(botID)
+		}
 		tb = e.buildToolboxLocked(bot, sessionKey)
 	})
 	if tb == nil {

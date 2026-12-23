@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -809,17 +810,17 @@ func TestBoardBreakWakes(t *testing.T) {
 	}
 }
 
-func TestReplyKeepsWorkingWhileRunning(t *testing.T) {
-	// 验证任务 reply 完成后若 herdr 仍上报 working，服务端不再将其强行压制为 idle
+func newPostReplyGraceTestEnv(t *testing.T, grace time.Duration) (*testHarness, *unixRPCClient, *subagentMockRunner, *alwaysWorkingRunner) {
+	t.Helper()
 	root := t.TempDir()
 	fakeHC := filepath.Join(root, "hc")
 	if err := os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatalf("创建假 hc 失败: %v", err)
 	}
 	runner := newSubagentMockRunner()
-	// 让 Lead 终端在 get 查询时持续返回 working 状态（模拟 Agent 调用 reply 后仍在收尾运行）
+	aw := &alwaysWorkingRunner{base: runner}
 	herdr := rt.NewHerdrRuntime(rt.HerdrOptions{
-		Runner:        &alwaysWorkingRunner{base: runner},
+		Runner:        aw,
 		BundledHCPath: fakeHC,
 		SessionName:   "test-wk",
 		Timings: &rt.Timings{
@@ -834,17 +835,18 @@ func TestReplyKeepsWorkingWhileRunning(t *testing.T) {
 	})
 	st := store.NewFileStore(root)
 	eng := engine.New(st, engine.Options{
-		Build:                 "wk-test",
-		HomeDirectory:         root,
-		Runtime:               herdr,
-		DisableEventFollower:  true,
-		DisableScheduleLoop:   true,
-		Secrets:               secrets.New(secrets.NewMemoryStore(nil), nil),
-		RenderCardTimeout:     5 * time.Second,
-		TurnSettleDuration:    50 * time.Millisecond,
-		ScheduleCheckInterval: 50 * time.Millisecond,
-		AgentInstalledLookup:  func(string) bool { return true },
-		RexInstalledDetector:  func() bool { return true },
+		Build:                  "wk-test",
+		HomeDirectory:          root,
+		Runtime:                herdr,
+		DisableEventFollower:   true,
+		DisableScheduleLoop:    true,
+		Secrets:                secrets.New(secrets.NewMemoryStore(nil), nil),
+		RenderCardTimeout:      5 * time.Second,
+		TurnSettleDuration:     50 * time.Millisecond,
+		PostReplyGraceDuration: grace,
+		ScheduleCheckInterval:  50 * time.Millisecond,
+		AgentInstalledLookup:   func(string) bool { return true },
+		RexInstalledDetector:   func() bool { return true },
 	})
 	if err := eng.Start(); err != nil {
 		t.Fatalf("Engine Start 失败: %v", err)
@@ -867,10 +869,16 @@ func TestReplyKeepsWorkingWhileRunning(t *testing.T) {
 	})
 	h := &testHarness{t: t, root: root, sock: sock, store: st, eng: eng, srv: srv}
 	c := h.dialUnix(protocol.ClientKindTool)
+	return h, c, runner, aw
+}
 
+func TestReplyGraceTimeout(t *testing.T) {
+	// 验证 reply 结单后立即隐藏 loading，静默窗口内忽略 reply 的 PostToolUse，满窗口仍在工作时重新显示
+	h, c, runner, _ := newPostReplyGraceTestEnv(t, 150*time.Millisecond)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "测试 reply 后仍在跑", "displayPrompt": "测试 reply 后仍在跑",
+		"bot": lead, "prompt": "测试 reply 静默超时", "displayPrompt": "测试 reply 静默超时",
 	})
 	waitUntil(t, 2*time.Second, "Lead 任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
 	var tk protocol.DispatchTask
@@ -884,19 +892,104 @@ func TestReplyKeepsWorkingWhileRunning(t *testing.T) {
 	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(rArgs)}); r.Kind != protocol.ReplyKindText {
 		t.Fatalf("reply 失败: %+v", r)
 	}
+
+	// 1. 收到 reply 后立刻隐藏为 idle（即使手动 refreshBotStates 也不提前露出）
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	snap := c.call(protocol.MethodSnapshot, nil)
-	if snap.Kind != protocol.ReplyKindSnapshot || snap.Snapshot == nil {
-		t.Fatalf("snapshot 失败: %+v", snap)
+	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateIdle {
+		t.Fatalf("reply 后静默窗口内应隐藏为 idle，实际: %s", got)
 	}
-	gotStatus := snap.Snapshot.Snapshot.BotStatuses[lead.ID]
-	if gotStatus.State != protocol.BotStateWorking {
-		t.Fatalf("reply 后 Agent 仍在运行时应保留 working 状态，实际: %+v", gotStatus)
+
+	// 2. reply 自身的 PostToolUse 回调晚到时，不得打断静默窗口
+	postReplyHook := []byte(`{"hook_event_name":"PostToolUse","tool_name":"mcp__lulubot__reply","tool_input":{}}`)
+	if r := c.call(protocol.MethodHook, map[string]any{"botId": lead.ID, "payload": postReplyHook}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("PostToolUse hook 失败: %+v", r)
+	}
+	snap = c.call(protocol.MethodSnapshot, nil)
+	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateIdle {
+		t.Fatalf("reply 自身的 PostToolUse 不应打断静默窗口，实际: %s", got)
+	}
+
+	// 3. 超过静默窗口且 Agent 仍在工作时，自动恢复显示 working
+	waitUntil(t, 2*time.Second, "静默窗口到期后恢复 working", func() bool {
+		s := c.call(protocol.MethodSnapshot, nil)
+		return s.Snapshot != nil && s.Snapshot.Snapshot.BotStatuses[lead.ID].State == protocol.BotStateWorking
+	})
+}
+
+func TestReplyGraceNewTool(t *testing.T) {
+	// 验证静默窗口内触发新工具调用（PreToolUse 钩子 / 非 reply MCP 调用 / 新前台命令）时立刻重新显示 loading
+	h, c, runner, aw := newPostReplyGraceTestEnv(t, 10*time.Second)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+
+	dispatchAndReply := func(prompt string, expectedCount int) {
+		_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
+			"bot": lead, "prompt": prompt, "displayPrompt": prompt,
+		})
+		waitUntil(t, 2*time.Second, "任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == expectedCount })
+		var latest protocol.DispatchTask
+		for _, item := range h.store.LoadTasks() {
+			if item.BotID == lead.ID && item.Status == protocol.TaskStatusRunning {
+				latest = item
+				break
+			}
+		}
+		rArgs, _ := json.Marshal(map[string]any{"task_id": latest.ID, "text": "已回复"})
+		if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(rArgs)}); r.Kind != protocol.ReplyKindText {
+			t.Fatalf("reply 失败: %+v", r)
+		}
+		snap := c.call(protocol.MethodSnapshot, nil)
+		if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateIdle {
+			t.Fatalf("reply 后应先隐藏为 idle，实际: %s", got)
+		}
+	}
+
+	// 场景 A：PreToolUse 新工具调用钩子立刻恢复 working 并写入活动
+	dispatchAndReply("任务 1", 1)
+	newToolHook := []byte(`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}`)
+	if r := c.call(protocol.MethodHook, map[string]any{"botId": lead.ID, "payload": newToolHook}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("PreToolUse hook 失败: %+v", r)
+	}
+	snap := c.call(protocol.MethodSnapshot, nil)
+	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateWorking {
+		t.Fatalf("PreToolUse 新工具调用应立刻恢复 working，实际: %s", got)
+	}
+	if act, ok := snap.Snapshot.Snapshot.BotActivities[lead.ID]; !ok || act.Kind != "runningCommand" {
+		t.Fatalf("PreToolUse 应记录新工具活动，实际: %+v (ok=%v)", act, ok)
+	}
+
+	// 场景 B：无 hook 的 Agent 调用非 reply MCP 工具立刻恢复 working
+	dispatchAndReply("任务 2", 2)
+	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_list", "arguments": "{}"}); r.Kind != protocol.ReplyKindText {
+		t.Fatalf("bot_list 失败: %+v", r)
+	}
+	snap = c.call(protocol.MethodSnapshot, nil)
+	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateWorking {
+		t.Fatalf("非 reply 的 MCP 工具调用应立刻恢复 working，实际: %s", got)
+	}
+
+	// 场景 C：herdr 上报新前台子命令（如 codex 执行 shell）立刻恢复 working
+	dispatchAndReply("任务 3", 3)
+	aw.setForeground("git", []string{"git", "diff"})
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	snap = c.call(protocol.MethodSnapshot, nil)
+	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateWorking {
+		t.Fatalf("新前台命令应立刻恢复 working，实际: %s", got)
 	}
 }
 
 type alwaysWorkingRunner struct {
-	base *subagentMockRunner
+	base   *subagentMockRunner
+	mu     sync.Mutex
+	fgName string
+	fgArgv []string
+}
+
+func (a *alwaysWorkingRunner) setForeground(name string, argv []string) {
+	a.mu.Lock()
+	a.fgName = name
+	a.fgArgv = argv
+	a.mu.Unlock()
 }
 
 func (a *alwaysWorkingRunner) Run(ctx context.Context, spec rt.CommandSpec) (string, error) {
@@ -907,6 +1000,14 @@ func (a *alwaysWorkingRunner) Run(ctx context.Context, spec rt.CommandSpec) (str
 		turn := a.base.turns[term]
 		a.base.mu.Unlock()
 		if live && turn > 0 {
+			a.mu.Lock()
+			fgName := a.fgName
+			fgArgv := a.fgArgv
+			a.mu.Unlock()
+			if fgName != "" {
+				argvJSON, _ := json.Marshal(fgArgv)
+				return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"working"},"foreground":{"name":%q,"argv":%s},"turn":%d}`, term, fgName, string(argvJSON), turn), nil
+			}
 			return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"working"},"turn":%d}`, term, turn), nil
 		}
 	}

@@ -355,6 +355,32 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 					st.ActiveScheduleID = &s
 				}
 
+				now := e.clock().UTC()
+				if grace, ok := e.turnState.postReplyGraces[botID]; ok {
+					fgCmd := ""
+					if st.ForegroundCommand != nil {
+						fgCmd = strings.TrimSpace(*st.ForegroundCommand)
+					}
+					sameTurn := grace.turn == nil || st.Turn == nil || *st.Turn == *grace.turn
+					newForegroundCmd := fgCmd != "" && fgCmd != grace.lastFgCmd
+					if !hasPendingSingle &&
+						e.activeMainScheduleIDs[botID] == "" &&
+						st.State == protocol.BotStateWorking &&
+						sameTurn &&
+						!newForegroundCmd &&
+						now.Before(grace.until) {
+						st.State = protocol.BotStateIdle
+					} else {
+						e.turnState.cancelPostReplyGrace(botID)
+					}
+				}
+				if !hasPendingSingle && st.State != protocol.BotStateWorking {
+					if _, ok := e.botActivities[botID]; ok {
+						delete(e.botActivities, botID)
+						e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
+					}
+				}
+
 				if prev, exists := e.botStatuses[botID]; !exists || !reflect.DeepEqual(prev, st) {
 					e.botStatuses[botID] = st
 					statusesChanged = true
@@ -362,7 +388,6 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 				e.recordProcessStepLocked(botID)
 				e.settlePendingTasksLocked(botID, nil, st)
 
-				now := e.clock().UTC()
 				e.scheduleBlockedRecheckLocked(r.bot.HerdrSessionName, st, now)
 				if e.blockedAlerts.shouldAlert(r.bot.HerdrSessionName, st, e.runtime.IsAutoConfirming(r.bot.HerdrSessionName), now) && shouldNotifyTransition {
 					e.notifyLocked(r.bot, protocol.BotNotificationKind{

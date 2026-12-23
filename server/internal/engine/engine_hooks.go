@@ -56,6 +56,7 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 			e.botModels[botID] = model
 			e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
 		}
+		evName, _ := normalizeHookEvent(raw)
 		var prev *protocol.BotActivity
 		if cur, ok := e.botActivities[botID]; ok {
 			cp := cur
@@ -68,6 +69,13 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 				e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
 			}
 			return
+		}
+		if _, inGrace := e.turnState.postReplyGraces[botID]; inGrace {
+			// reply 自身的 PostToolUse 往往在结单之后才到达，不得打断静默窗口；只有新一轮 PreToolUse 才重新显示 loading
+			if evName != "PreToolUse" || nextAct == nil {
+				return
+			}
+			e.breakPostReplyGraceLocked(botID)
 		}
 		if nextAct != nil {
 			if existing, ok := e.botActivities[botID]; !ok || !reflect.DeepEqual(existing, *nextAct) {

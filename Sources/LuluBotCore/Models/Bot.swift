@@ -183,11 +183,14 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
         if agentIntegration == .agy || agentIntegration == .pi {
             resolved.message = nil
         }
-        guard hasPendingTasks else { return resolved }
-        resolved.state = .working
-        if state == .offline {
-            let name = agentName ?? "Agent"
-            resolved.message = L("启动 \(name)", "Starting \(name)")
+        if hasPendingTasks {
+            resolved.state = .working
+            if state == .offline {
+                let name = agentName ?? "Agent"
+                resolved.message = L("启动 \(name)", "Starting \(name)")
+                return resolved
+            }
+        } else if resolved.state != .working {
             return resolved
         }
         let reportedMessage = resolved.message?.trimmingCharacters(in: .whitespacesAndNewlines)

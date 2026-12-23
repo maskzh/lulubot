@@ -36,6 +36,8 @@ const (
 	uploadDirPerm os.FileMode = 0o755
 	// defaultTurnSettleDuration 回到空闲后确认本轮真正结束的默认等待时长。
 	defaultTurnSettleDuration = 2 * time.Second
+	// defaultPostReplyGraceDuration 收到 reply 结单后暂时隐藏 loading 的默认静默窗口时长。
+	defaultPostReplyGraceDuration = 10 * time.Second
 	// defaultRenderCardTimeout blocking 交互卡片等待用户作答的默认超时（30 分钟）。
 	defaultRenderCardTimeout = 30 * time.Minute
 	// defaultIdleReclaimDuration 主会话与独立定时任务会话的默认空闲回收时限（1 小时）。
@@ -65,6 +67,8 @@ type Options struct {
 	MCPHandlerOptions       []mcp.HTTPHandlerOption
 	RenderCardTimeout       time.Duration
 	TurnSettleDuration      time.Duration
+	// PostReplyGraceDuration 收到 reply 后隐藏 loading 的静默窗口时长（<=0 时默认 10s）。
+	PostReplyGraceDuration  time.Duration
 	ScheduleCheckInterval   time.Duration
 	IdleReclaimDuration     time.Duration
 	IdleReclaimCheckEvery   time.Duration
@@ -103,8 +107,9 @@ type Engine struct {
 	memoryClient          *memory.Client
 	groupSvc              *group.Service
 	scheduler             *schedule.Scheduler
-	renderCardTimeout     time.Duration
-	turnSettleDuration    time.Duration
+	renderCardTimeout      time.Duration
+	turnSettleDuration     time.Duration
+	postReplyGraceDuration time.Duration
 	scheduleCheckInterval time.Duration
 	idleReclaimDuration   time.Duration
 	idleReclaimCheckEvery time.Duration
@@ -271,6 +276,10 @@ func New(st store.Store, opts Options) *Engine {
 	if settleDur <= 0 {
 		settleDur = defaultTurnSettleDuration
 	}
+	postReplyGraceDur := opts.PostReplyGraceDuration
+	if postReplyGraceDur <= 0 {
+		postReplyGraceDur = defaultPostReplyGraceDuration
+	}
 	schedInterval := opts.ScheduleCheckInterval
 	if schedInterval <= 0 {
 		schedInterval = schedule.DefaultCheckInterval
@@ -334,6 +343,7 @@ func New(st store.Store, opts Options) *Engine {
 		groupSvc:                   group.NewService(st),
 		renderCardTimeout:          renderTimeout,
 		turnSettleDuration:         settleDur,
+		postReplyGraceDuration:     postReplyGraceDur,
 		scheduleCheckInterval:      schedInterval,
 		idleReclaimDuration:        idleDur,
 		idleReclaimCheckEvery:      idleCheckEvery,

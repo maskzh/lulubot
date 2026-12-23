@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -250,7 +251,84 @@ func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
 		delete(e.botActivities, botID)
 		e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
 	}
-	// 不强制把 working 覆盖为 idle：由 refreshBotStates 如实同步 herdr 实际运行态，Agent 仍在跑时继续展示运行中
+	// 收到 reply 结单后先隐藏 loading 一段静默窗口（默认 10s）；
+	// 期间若触发新工具调用或满窗仍在工作，再恢复显示 working。
+	if task.Reply != nil && task.GroupID == nil && e.activeMainScheduleIDs[botID] == "" {
+		e.startPostReplyGraceLocked(botID, task)
+	}
+	if bot, ok := e.findBotLocked(botID); ok {
+		termName := bot.HerdrSessionName
+		e.spawn(func(ctx context.Context) {
+			e.refreshBotStates(ctx, termName)
+		})
+	}
+}
+
+// startPostReplyGraceLocked 在 reply 结单时启动静默窗口并立即将 working 暂隐为 idle。
+func (e *Engine) startPostReplyGraceLocked(botID string, task protocol.DispatchTask) {
+	e.turnState.cancelPostReplyGrace(botID)
+	now := e.clock().UTC()
+	var turnCopy *int
+	lastFgCmd := ""
+	if st, ok := e.botStatuses[botID]; ok {
+		if st.Turn != nil {
+			v := *st.Turn
+			turnCopy = &v
+		}
+		if st.ForegroundCommand != nil {
+			lastFgCmd = strings.TrimSpace(*st.ForegroundCommand)
+		}
+		if st.State == protocol.BotStateWorking {
+			st.State = protocol.BotStateIdle
+			e.botStatuses[botID] = st
+			e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+		}
+	}
+	if turnCopy == nil && task.AwaitTurnAfter != nil {
+		v := *task.AwaitTurnAfter
+		turnCopy = &v
+	}
+
+	termName := ""
+	if bot, ok := e.findBotLocked(botID); ok {
+		termName = bot.HerdrSessionName
+	}
+	grace := &postReplyGrace{
+		turn:      turnCopy,
+		until:     now.Add(e.postReplyGraceDuration),
+		lastFgCmd: lastFgCmd,
+	}
+	grace.timer = time.AfterFunc(e.postReplyGraceDuration, func() {
+		expired := false
+		if !e.doSync(func() {
+			if e.turnState.postReplyGraces[botID] == grace {
+				delete(e.turnState.postReplyGraces, botID)
+				expired = true
+			}
+		}) {
+			return
+		}
+		if !expired || e.ctx.Err() != nil {
+			return
+		}
+		e.refreshBotStates(e.ctx, termName)
+	})
+	e.turnState.postReplyGraces[botID] = grace
+}
+
+// breakPostReplyGraceLocked 在静默窗口内检测到新工具调用时提前结束隐藏，立即恢复 working 并同步真实运行态。
+func (e *Engine) breakPostReplyGraceLocked(botID string) {
+	if _, ok := e.turnState.postReplyGraces[botID]; !ok {
+		return
+	}
+	e.turnState.cancelPostReplyGrace(botID)
+	if st, ok := e.botStatuses[botID]; ok && st.State == protocol.BotStateIdle {
+		nowTS := protocol.NewTimestamp(e.clock().UTC())
+		st.State = protocol.BotStateWorking
+		st.StatusSince = &nowTS
+		e.botStatuses[botID] = st
+		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+	}
 	if bot, ok := e.findBotLocked(botID); ok {
 		termName := bot.HerdrSessionName
 		e.spawn(func(ctx context.Context) {

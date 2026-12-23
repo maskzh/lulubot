@@ -77,16 +77,26 @@ func newSurfaceSyncState() *surfaceSyncState {
 	}
 }
 
+// postReplyGrace 记录某 Bot 在 reply 结单后暂时隐藏 loading 的静默窗口。
+type postReplyGrace struct {
+	turn      *int
+	until     time.Time
+	lastFgCmd string
+	timer     *time.Timer
+}
+
 // turnLifecycleState 仅由 runLoop 单写者访问的回合结算定时器与抑制态追踪器。
 type turnLifecycleState struct {
 	settleChecks         map[string]*time.Timer
 	blockedRecheckTimers map[string]*time.Timer
+	postReplyGraces      map[string]*postReplyGrace
 }
 
 func newTurnLifecycleState() *turnLifecycleState {
 	return &turnLifecycleState{
 		settleChecks:         make(map[string]*time.Timer),
 		blockedRecheckTimers: make(map[string]*time.Timer),
+		postReplyGraces:      make(map[string]*postReplyGrace),
 	}
 }
 
@@ -104,6 +114,15 @@ func (t *turnLifecycleState) cancelBlockedRecheck(terminal string) {
 	}
 }
 
+func (t *turnLifecycleState) cancelPostReplyGrace(botID string) {
+	if grace, ok := t.postReplyGraces[botID]; ok {
+		if grace.timer != nil {
+			grace.timer.Stop()
+		}
+		delete(t.postReplyGraces, botID)
+	}
+}
+
 func (t *turnLifecycleState) stopAllTimers() {
 	for id, timer := range t.settleChecks {
 		timer.Stop()
@@ -112,5 +131,11 @@ func (t *turnLifecycleState) stopAllTimers() {
 	for term, timer := range t.blockedRecheckTimers {
 		timer.Stop()
 		delete(t.blockedRecheckTimers, term)
+	}
+	for botID, grace := range t.postReplyGraces {
+		if grace.timer != nil {
+			grace.timer.Stop()
+		}
+		delete(t.postReplyGraces, botID)
 	}
 }

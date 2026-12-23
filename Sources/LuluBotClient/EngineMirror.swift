@@ -292,7 +292,7 @@ public final class EngineMirror {
         let hasPendingTasks = earliestPendingAt != nil
         let agent = agent(for: bot)
         var activity: BotActivity?
-        if hasPendingTasks, reported.state != .offline, reported.state != .blocked,
+        if (hasPendingTasks || reported.state == .working), reported.state != .offline, reported.state != .blocked,
            let fresh = freshActivity(for: bot.id, earliestPendingAt: earliestPendingAt) {
             _ = activityDisplayTick
             activity = fresh
