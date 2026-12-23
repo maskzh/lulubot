@@ -113,7 +113,7 @@ func TestMagpieProviderProxyAndSaveToGeneratedContentStore(t *testing.T) {
 	if gotAuth != "Bearer sk-magpie-test" {
 		t.Fatalf("应携带 Magpie API Key，实际=%q", gotAuth)
 	}
-	if !strings.Contains(out, "图片已生成") || !strings.Contains(out, "已保存到本地") {
+	if !strings.Contains(out, "图片已生成") || !strings.Contains(out, "已保存到本地") || !strings.Contains(out, "如需展示图片，请使用本地绝对路径") {
 		t.Fatalf("返回文本不完整: %s", out)
 	}
 	matches := strings.SplitAfter(out, "- `")

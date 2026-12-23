@@ -28,6 +28,20 @@ private extension Image {
     }
 }
 
+private extension MediaPlatformImage {
+    /// 图片的像素尺寸：缺失预测量文件头信息（如 iOS 远程图）时用于计算精确自适应边框尺寸
+    var pixelSize: CGSize {
+        #if canImport(UIKit)
+        CGSize(width: size.width * scale, height: size.height * scale)
+        #else
+        if let cgImage = cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return CGSize(width: cgImage.width, height: cgImage.height)
+        }
+        return size
+        #endif
+    }
+}
+
 // MARK: - 图片附件（单图按比例显示，多图方形缩略图换行排列，点按预览）
 
 /// 附件图片缩略图的读取，由各端注入（Mac 读本机或远程缓存，iOS 下载后后台降采样）
@@ -54,6 +68,19 @@ public struct ImageAttachmentGrid: View {
         self.alignment = alignment
         self.pixelSizes = pixelSizes
         self.onPreview = onPreview
+    }
+
+    /// 单图附件卡片的精确渲染尺寸：优先预测量/元数据缓存，缺失时按已加载图片自身像素尺寸等比收敛，避免外框撑满 4:3 留白
+    public static func resolvedSingleDisplaySize(
+        premeasuredPixelSize: CGSize?,
+        cachedPixelSize: CGSize?,
+        loadedImagePixelSize: CGSize?,
+        maxWidth: CGFloat = DS.Layout.attachmentImageMaxWidth,
+        maxHeight: CGFloat = DS.Layout.attachmentImageMaxHeight
+    ) -> CGSize? {
+        guard let raw = premeasuredPixelSize ?? cachedPixelSize ?? loadedImagePixelSize,
+              raw.width > 0, raw.height > 0 else { return nil }
+        return ImagePixelSize.fitSize(pixelSize: raw, maxWidth: maxWidth, maxHeight: maxHeight)
     }
 
     public var body: some View {
@@ -108,16 +135,19 @@ private struct ImageThumbnailCard: View {
         return AttachmentThumbnails.cached(item.url)
     }
 
-    private var singleSize: CGSize? {
+    private func singleSize(loadedImage: MediaPlatformImage?) -> CGSize? {
         guard !compact else { return nil }
-        let raw = pixelSize ?? MediaMetadataCache.shared.cachedImageSize(for: item.url)
-        return raw.map { ImagePixelSize.fitSize(pixelSize: $0, maxWidth: DS.Layout.attachmentImageMaxWidth, maxHeight: DS.Layout.attachmentImageMaxHeight) }
+        return ImageAttachmentGrid.resolvedSingleDisplaySize(
+            premeasuredPixelSize: pixelSize,
+            cachedPixelSize: MediaMetadataCache.shared.cachedImageSize(for: item.url),
+            loadedImagePixelSize: loadedImage?.pixelSize
+        )
     }
 
     var body: some View {
-        let singleSize = singleSize
         let thumb = DS.Layout.attachmentThumbSize
         let displayedImage = image ?? cachedThumbnail
+        let singleSize = singleSize(loadedImage: displayedImage)
         Button(action: onTap) {
             Group {
                 if let displayedImage {
@@ -130,7 +160,6 @@ private struct ImageThumbnailCard: View {
                             .frame(width: singleSize.width, height: singleSize.height)
                     } else {
                         Image(mediaImage: displayedImage).resizable().scaledToFit()
-                            .frame(maxWidth: DS.Layout.attachmentImageMaxWidth, maxHeight: DS.Layout.attachmentImageMaxHeight)
                     }
                 } else {
                     ZStack {

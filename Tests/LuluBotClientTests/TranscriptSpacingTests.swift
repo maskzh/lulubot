@@ -167,6 +167,29 @@ struct TranscriptSpacingTests {
         #expect(cardRow?.scrollReplyId == "r-t1")
         #expect(cardRow?.kind.replyId == nil)
     }
+
+    @Test("单图附件缺失预测量头信息时按已解码图片像素尺寸自适应收敛，竖图边框紧贴原图比例不撑满 4:3")
+    func singleAttachmentFallsBackToLoadedImagePixelSize() {
+        // 模拟 2:3 竖图降采样至 640px 后的像素尺寸（如 iOS 远程图或未命中文件头缓存时）
+        let portrait = ImageAttachmentGrid.resolvedSingleDisplaySize(
+            premeasuredPixelSize: nil,
+            cachedPixelSize: nil,
+            loadedImagePixelSize: CGSize(width: 427, height: 640),
+            maxWidth: 280,
+            maxHeight: 210
+        )
+        #expect(portrait == CGSize(width: 140, height: 210))
+
+        // 3:2 横图按最大宽度等比收敛
+        let landscape = ImageAttachmentGrid.resolvedSingleDisplaySize(
+            premeasuredPixelSize: nil,
+            cachedPixelSize: nil,
+            loadedImagePixelSize: CGSize(width: 640, height: 427),
+            maxWidth: 280,
+            maxHeight: 210
+        )
+        #expect(landscape == CGSize(width: 280, height: 187))
+    }
 }
 
 @MainActor

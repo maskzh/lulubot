@@ -331,15 +331,26 @@ struct InlineMarkdownImageView: View {
         _localImage = State(initialValue: nil)
     }
 
-    private var resolvedDisplaySize: CGSize? {
+    private func resolvedDisplaySize(loadedImage: NSImage?) -> CGSize? {
         guard url.isFileURL else { return nil }
-        let raw = pixelSize ?? MediaMetadataCache.shared.cachedImageSize(for: url)
-        return raw.map { ImagePixelSize.fitSize(pixelSize: $0, maxWidth: Self.maxWidth, maxHeight: Self.maxHeight) }
+        let loadedPixelSize = loadedImage.map { image -> CGSize in
+            if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                return CGSize(width: cg.width, height: cg.height)
+            }
+            return image.size
+        }
+        return ImageAttachmentGrid.resolvedSingleDisplaySize(
+            premeasuredPixelSize: pixelSize,
+            cachedPixelSize: MediaMetadataCache.shared.cachedImageSize(for: url),
+            loadedImagePixelSize: loadedPixelSize,
+            maxWidth: Self.maxWidth,
+            maxHeight: Self.maxHeight
+        )
     }
 
     var body: some View {
-        let displaySize = resolvedDisplaySize
         let displayedImage = localImage ?? (url.isFileURL ? MediaAssetCache.shared.cachedImage(for: url, remoteFiles: remoteFiles) : nil)
+        let displaySize = resolvedDisplaySize(loadedImage: displayedImage)
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             Button { QuickLookPresenter.shared.preview(url: url, remoteFiles: remoteFiles) } label: {
                 Group {
@@ -351,16 +362,30 @@ struct InlineMarkdownImageView: View {
                                     .resizable()
                                     .scaledToFit()
                                     .frame(width: displaySize.width, height: displaySize.height)
+                                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                                    .hairlineBorder(
+                                        cornerRadius: DS.Radius.lg,
+                                        color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
+                                    )
                             } else {
                                 Image(nsImage: displayedImage)
                                     .resizable()
                                     .scaledToFit()
-                                    .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
+                                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                                    .hairlineBorder(
+                                        cornerRadius: DS.Radius.lg,
+                                        color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
+                                    )
                             }
                         } else if let displaySize {
                             Rectangle()
                                 .fill(.fill.tertiary)
                                 .frame(width: displaySize.width, height: displaySize.height)
+                                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                                .hairlineBorder(
+                                    cornerRadius: DS.Radius.lg,
+                                    color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
+                                )
                         } else {
                             placeholder
                         }
@@ -370,7 +395,12 @@ struct InlineMarkdownImageView: View {
                             case .success(let img):
                                 img.resizable()
                                     .scaledToFit()
-                                    .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
+                                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                                    .hairlineBorder(
+                                        cornerRadius: DS.Radius.lg,
+                                        color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
+                                    )
+                                    .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight, alignment: .leading)
                             case .failure:
                                 placeholder
                             default:
@@ -380,11 +410,6 @@ struct InlineMarkdownImageView: View {
                         }
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
-                .hairlineBorder(
-                    cornerRadius: DS.Radius.lg,
-                    color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder
-                )
             }
             .buttonStyle(.plain)
             .onHover { isHovering = $0 }

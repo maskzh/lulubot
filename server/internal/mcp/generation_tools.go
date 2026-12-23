@@ -176,6 +176,7 @@ func finishGeneration(
 		}
 	}
 	var savedPaths []string
+	hasSavedImage := false
 	for _, media := range outcome.Media {
 		if generatedContents == nil {
 			return "", ToolError{Message: "生成内容存储未初始化"}
@@ -234,6 +235,9 @@ func finishGeneration(
 		if entryFile == "" {
 			entryFile = store.GeneratedContentEntryFileName
 		}
+		if kind == protocol.GeneratedContentKindImage {
+			hasSavedImage = true
+		}
 		savedPaths = append(savedPaths, filepath.Join(generatedContents.Dir(), meta.ID, fmt.Sprintf("v%d", meta.CurrentVersion), entryFile))
 	}
 
@@ -258,7 +262,11 @@ func finishGeneration(
 		for _, path := range savedPaths {
 			lines = append(lines, "- `"+path+"`")
 		}
-		parts = append(parts, "已保存到本地：\n"+strings.Join(lines, "\n"))
+		header := "已保存到本地："
+		if hasSavedImage {
+			header = "已保存到本地（如需展示图片，请使用本地绝对路径）："
+		}
+		parts = append(parts, header+"\n"+strings.Join(lines, "\n"))
 	}
 	if len(parts) == 0 {
 		return "完成", nil
