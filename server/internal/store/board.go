@@ -51,8 +51,10 @@ type BoardEntry struct {
 // BoardState 共享协作板的持久化元数据（board-state.json）。
 type BoardState struct {
 	RootTaskID       string          `json:"rootTaskId"`
+	CoordinatorBotID string          `json:"coordinatorBotId,omitempty"`
 	LastSeq          int             `json:"lastSeq"`
 	WakeCount        int             `json:"wakeCount"`
+	CircuitBroken    bool            `json:"circuitBroken,omitempty"`
 	ReadSeqByBot     map[string]int  `json:"readSeqByBot"`
 	PendingWakeByBot map[string]bool `json:"pendingWakeByBot,omitempty"`
 }
@@ -172,7 +174,27 @@ func (s *FileStore) MarkBoardRead(rootTaskID, botID string, seq int) error {
 	if trimmedBotID == "" || seq <= 0 {
 		return nil
 	}
-	return s.withLock(func() error {
+	_, _, err := s.UpdateBoardState(rootTaskID, func(state *BoardState) bool {
+		if seq <= state.ReadSeqByBot[trimmedBotID] {
+			return false
+		}
+		state.ReadSeqByBot[trimmedBotID] = seq
+		if seq > state.LastSeq {
+			state.LastSeq = seq
+		}
+		return true
+	})
+	return err
+}
+
+// UpdateBoardState 在 store 锁内原子修改已存在协作板的元数据；板不存在或 mutate 返回 false 时放弃写入。
+func (s *FileStore) UpdateBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error) {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return BoardState{}, false, err
+	}
+	var result BoardState
+	var updated bool
+	err := s.withLock(func() error {
 		entriesPath := filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName)
 		statePath := s.boardStatePath(rootTaskID)
 		if !fileExists(entriesPath) && !fileExists(statePath) {
@@ -182,15 +204,52 @@ func (s *FileStore) MarkBoardRead(rootTaskID, botID string, seq int) error {
 		if state.ReadSeqByBot == nil {
 			state.ReadSeqByBot = map[string]int{}
 		}
-		if seq <= state.ReadSeqByBot[trimmedBotID] {
+		if !mutate(&state) {
+			result = state
 			return nil
 		}
-		state.ReadSeqByBot[trimmedBotID] = seq
-		if seq > state.LastSeq {
-			state.LastSeq = seq
+		state.RootTaskID = rootTaskID
+		if state.ReadSeqByBot == nil {
+			state.ReadSeqByBot = map[string]int{}
 		}
-		return writeJSONAtomic(statePath, state, true)
+		if err := writeJSONAtomic(statePath, state, true); err != nil {
+			return err
+		}
+		result = state
+		updated = true
+		return nil
 	})
+	return result, updated, err
+}
+
+// ListPendingBoardsForBot 按目录名有序扫描 bots/shared 下待唤醒指定 Bot 的协作板 rootTaskID 列表。
+func (s *FileStore) ListPendingBoardsForBot(botID string) ([]string, error) {
+	trimmedBotID := strings.TrimSpace(botID)
+	if trimmedBotID == "" {
+		return nil, nil
+	}
+	dirEntries, err := os.ReadDir(s.botsSharedDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	pending := make([]string, 0)
+	for _, de := range dirEntries {
+		if !de.IsDir() {
+			continue
+		}
+		rootID := de.Name()
+		if ValidateBoardRootTaskID(rootID) != nil {
+			continue
+		}
+		state := readBoardStateUnlocked(s.boardStatePath(rootID), rootID)
+		if state.PendingWakeByBot[trimmedBotID] {
+			pending = append(pending, rootID)
+		}
+	}
+	return pending, nil
 }
 
 func readBoardEntriesUnlocked(path string) ([]BoardEntry, int) {

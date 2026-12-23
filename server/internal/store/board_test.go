@@ -143,3 +143,55 @@ func TestBoardAppendConcurrentDedupAndRecovery(t *testing.T) {
 		t.Fatalf("ReadSeqByBot 不应回退: state=%+v err=%v", state, err)
 	}
 }
+
+func TestBoardStateUpdateAndListPendingIgnoresNonBoardDirs(t *testing.T) {
+	st := NewFileStore(t.TempDir())
+	if err := st.Bootstrap(); err != nil {
+		t.Fatalf("Bootstrap 失败: %v", err)
+	}
+
+	// 模拟单 Bot 曾直接在 bots/shared/<id>/ 下放截图（无 board-state.json），不应干扰扫描
+	plainAssetDir := filepath.Join(st.RootDir(), "bots", BotsSharedDirName, "20261219-214219-ecadfe")
+	if err := os.MkdirAll(plainAssetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plainAssetDir, "ios-list.png"), []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	root1 := "20261223-130001-aaa111"
+	root2 := "20261223-130002-bbb222"
+	for _, r := range []string{root1, root2} {
+		if _, _, err := st.AppendBoardEntry(r, BoardEntry{
+			Kind:     BoardEntryKindDispatch,
+			TaskID:   "t-" + r,
+			FromName: "Lead",
+			Text:     "hello",
+		}); err != nil {
+			t.Fatalf("AppendBoardEntry 失败: %v", err)
+		}
+	}
+
+	updated, ok, err := st.UpdateBoardState(root1, func(s *BoardState) bool {
+		s.CoordinatorBotID = "lead-1"
+		s.WakeCount = 2
+		s.PendingWakeByBot = map[string]bool{"bot-x": true}
+		return true
+	})
+	if err != nil || !ok || updated.CoordinatorBotID != "lead-1" || updated.WakeCount != 2 {
+		t.Fatalf("UpdateBoardState 失败: updated=%+v ok=%v err=%v", updated, ok, err)
+	}
+	_, _, _ = st.UpdateBoardState(root2, func(s *BoardState) bool {
+		s.PendingWakeByBot = map[string]bool{"bot-x": true, "bot-y": true}
+		return true
+	})
+
+	pendingX, err := st.ListPendingBoardsForBot("bot-x")
+	if err != nil || len(pendingX) != 2 || pendingX[0] != root1 || pendingX[1] != root2 {
+		t.Fatalf("bot-x 待唤醒板列表不符: got=%v err=%v", pendingX, err)
+	}
+	pendingY, err := st.ListPendingBoardsForBot("bot-y")
+	if err != nil || len(pendingY) != 1 || pendingY[0] != root2 {
+		t.Fatalf("bot-y 待唤醒板列表不符: got=%v err=%v", pendingY, err)
+	}
+}

@@ -79,6 +79,10 @@ type Options struct {
 	ForceEnableTailnet      bool
 	TailnetHostname         string
 	BarkSender              *notify.BarkSender
+	// MaxBoardRelayDepth 协作板单树允许的最大接力深度（<=0 时采用默认值）。
+	MaxBoardRelayDepth int
+	// MaxBoardWakes 协作板单树允许的最大自动唤醒总次数（<=0 时采用默认值）。
+	MaxBoardWakes int
 }
 
 // clientPresence 单个在线客户端上报的前后台活跃状态与当前聚焦会话（由 runLoop 单协程独占访问）。
@@ -126,6 +130,8 @@ type Engine struct {
 	forceEnableTailnet    bool
 	tailnetHostname       string
 	barkSender            *notify.BarkSender
+	maxBoardRelayDepth    int
+	maxBoardWakes         int
 
 	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / GeneratedContentBaseURL / Helpers）
 	metaMu                  sync.RWMutex
@@ -307,6 +313,14 @@ func New(st store.Store, opts Options) *Engine {
 	if barkSender == nil {
 		barkSender = notify.NewBarkSender(nil)
 	}
+	maxBoardRelayDepth := opts.MaxBoardRelayDepth
+	if maxBoardRelayDepth <= 0 {
+		maxBoardRelayDepth = defaultMaxBoardRelayDepth
+	}
+	maxBoardWakes := opts.MaxBoardWakes
+	if maxBoardWakes <= 0 {
+		maxBoardWakes = defaultMaxBoardWakes
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
@@ -339,6 +353,8 @@ func New(st store.Store, opts Options) *Engine {
 		forceEnableTailnet:         opts.ForceEnableTailnet,
 		tailnetHostname:            strings.TrimSpace(opts.TailnetHostname),
 		barkSender:                 barkSender,
+		maxBoardRelayDepth:         maxBoardRelayDepth,
+		maxBoardWakes:              maxBoardWakes,
 		macInvoker:                 opts.MacInvoker,
 		generatedContentBaseURL:    opts.GeneratedContentBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},

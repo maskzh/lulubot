@@ -85,6 +85,11 @@ func TestInstructionsRenderAndIdempotentUpsert(t *testing.T) {
 	if !strings.Contains(leadRendered, "/shared/<task_id>/") {
 		t.Fatalf("共享目录变量未替换")
 	}
+	if !strings.Contains(leadRendered, "单 Bot 独立任务不要在共享目录建子目录") ||
+		!strings.Contains(leadRendered, "board.jsonl") ||
+		!strings.Contains(leadRendered, "@对方Bot名") {
+		t.Fatalf("协作指令模板缺少共享板与交棒约定:\n%s", leadRendered)
+	}
 
 	workerRendered := RenderInstructions(DefaultInstructionsTemplate, worker, "")
 	if strings.Contains(workerRendered, "你是 lead") || !strings.Contains(workerRendered, "只有 lead 能写") {

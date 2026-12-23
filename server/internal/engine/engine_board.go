@@ -2,17 +2,23 @@ package engine
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-// 共享协作板上下文注入与标签常量。
+// 共享协作板上下文注入、路由保护与标签常量。
 const (
+	// defaultMaxBoardRelayDepth 协作板单棵任务树允许的最大接力深度。
+	defaultMaxBoardRelayDepth = 4
+	// defaultMaxBoardWakes 协作板单棵任务树允许的最大自动唤醒总次数。
+	defaultMaxBoardWakes = 12
 	// maxBoardEnvelopeEntries 单次 envelope 最多注入的共享板增量条目数。
 	maxBoardEnvelopeEntries = 10
 	// maxBoardEntryRunes 单条板消息注入到 envelope 时的最大字符（rune）数。
@@ -27,8 +33,12 @@ const (
 	boardOmittedTag = "omitted"
 	// boardUserSenderName 根任务来自用户时在共享板上显示的默认发送者名称。
 	boardUserSenderName = "用户"
+	// boardSystemSenderName 引擎写入系统熔断条目时显示的发送者名称。
+	boardSystemSenderName = "系统"
 	// boardTruncateSuffix 板消息超长截断时追加的省略后缀。
 	boardTruncateSuffix = "…"
+	// boardMergedWakePromptFmt 忙时合并拉取多条板消息时的默认提示正文格式。
+	boardMergedWakePromptFmt = "协作板有 %d 条新进展，请结合上方 <board> 记录继续处理。"
 )
 
 // resolveParentTaskForBotSend 解析 bot_message_send 对应的父任务：
@@ -104,6 +114,21 @@ func (e *Engine) ensureRootBoardSeeded(parent protocol.DispatchTask, rootTaskID 
 		Depth:     0,
 		DedupKey:  "root:" + rootTaskID,
 	})
+	e.ensureBoardCoordinator(rootTaskID, rootTask.BotID)
+}
+
+// ensureBoardCoordinator 记录协作树的根协调者 Bot ID（仅首次设置，不覆盖已有值）。
+func (e *Engine) ensureBoardCoordinator(rootTaskID, coordinatorBotID string) {
+	if strings.TrimSpace(rootTaskID) == "" || strings.TrimSpace(coordinatorBotID) == "" {
+		return
+	}
+	_, _, _ = e.store.UpdateBoardState(rootTaskID, func(state *store.BoardState) bool {
+		if state.CoordinatorBotID != "" {
+			return false
+		}
+		state.CoordinatorBotID = coordinatorBotID
+		return true
+	})
 }
 
 // appendBoardReply 将协作树内单聊任务的回复写入共享板并推进发言方自身的已读水位。
@@ -129,7 +154,13 @@ func (e *Engine) appendBoardReply(task protocol.DispatchTask, caller protocol.Bo
 		targetBotID = *task.FromBotID
 		targetName = e.botNameByID(targetBotID)
 	}
-	entry, _, err := e.store.AppendBoardEntry(rootID, store.BoardEntry{
+	var mentionNames []string
+	if task.FromBotID != nil && *task.FromBotID != "" {
+		for _, m := range parseBoardMentions(trimmed, caller, e.store.LoadBots()) {
+			mentionNames = append(mentionNames, m.Name)
+		}
+	}
+	_, _, _ = e.store.AppendBoardEntry(rootID, store.BoardEntry{
 		Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
 		Kind:         store.BoardEntryKindReply,
 		TaskID:       task.ID,
@@ -138,12 +169,438 @@ func (e *Engine) appendBoardReply(task protocol.DispatchTask, caller protocol.Bo
 		FromName:     caller.Name,
 		TargetBotID:  targetBotID,
 		TargetName:   targetName,
+		Mentions:     mentionNames,
 		Text:         trimmed,
 		Depth:        task.RelayDepth,
 		DedupKey:     dedupKey,
 	})
-	if err == nil && entry.Seq > 0 {
-		_ = e.store.MarkBoardRead(rootID, caller.ID, entry.Seq)
+}
+
+// parseBoardMentions 从正文中精确解析 @Bot名（跳过 Markdown 代码块与行内代码、按名称长度降序、校验前后词边界、排除自己并尊重协作开关）。
+func parseBoardMentions(text string, caller protocol.Bot, bots []protocol.Bot) []protocol.Bot {
+	if !mcp.IsToolGroupEnabled(caller, protocol.ToolGroupCollaboration) {
+		return nil
+	}
+	candidates := make([]protocol.Bot, 0, len(bots))
+	for _, b := range bots {
+		if b.ID == caller.ID || strings.TrimSpace(b.Name) == "" {
+			continue
+		}
+		if !mcp.IsToolGroupEnabled(b, protocol.ToolGroupCollaboration) {
+			continue
+		}
+		candidates = append(candidates, b)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	// 按名称字节长度降序排列，防止短名抢占长名前缀（如 Code 误中 CodeReview）
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return len(candidates[i].Name) > len(candidates[j].Name)
+	})
+
+	cleaned := stripMarkdownCode(text)
+	seen := make(map[string]struct{})
+	matched := make([]protocol.Bot, 0)
+	for i := 0; i < len(cleaned); i++ {
+		if cleaned[i] != '@' {
+			continue
+		}
+		// 前置边界：禁止紧接 ASCII 字母、数字、下划线或点号（避免邮箱 foo@Bot.com / 标识符）
+		if i > 0 && isMentionPrevDisallowed(cleaned[i-1]) {
+			continue
+		}
+		rest := cleaned[i+1:]
+		for _, cand := range candidates {
+			if !strings.HasPrefix(rest, cand.Name) {
+				continue
+			}
+			afterIdx := len(cand.Name)
+			if afterIdx < len(rest) && isMentionNextDisallowed(rest[afterIdx]) {
+				continue
+			}
+			if _, dup := seen[cand.ID]; !dup {
+				seen[cand.ID] = struct{}{}
+				matched = append(matched, cand)
+			}
+			i += len(cand.Name)
+			break
+		}
+	}
+	return matched
+}
+
+func isMentionPrevDisallowed(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.'
+}
+
+func isMentionNextDisallowed(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+// stripMarkdownCode 移除 fenced code block（```）与 inline code（`）内容，防止示例代码中的 @ 误唤醒。
+func stripMarkdownCode(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	i := 0
+	n := len(text)
+	for i < n {
+		if strings.HasPrefix(text[i:], "```") {
+			end := strings.Index(text[i+3:], "```")
+			if end < 0 {
+				break
+			}
+			b.WriteByte(' ')
+			i += 3 + end + 3
+			continue
+		}
+		if text[i] == '`' {
+			end := strings.IndexByte(text[i+1:], '`')
+			if end < 0 {
+				b.WriteByte(text[i])
+				i++
+				continue
+			}
+			b.WriteByte(' ')
+			i += 1 + end + 1
+			continue
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+func (e *Engine) isBotBusySingleChatLocked(botID string) bool {
+	for _, tk := range e.tasks {
+		if tk.BotID == botID && tk.GroupID == nil && protocol.IsPendingTaskStatus(tk.Status) {
+			return true
+		}
+	}
+	return false
+}
+
+// routeCompletedTaskLocked 协作任务完成后的单一板路由：
+// - 非协作任务沿用原 forwardReplyIfNeededLocked；
+// - 协作任务回复若显式 @ 了其他开启协作的 Bot，则直接交棒唤醒这些 Bot（不再重复回传前驱）；
+// - 若未 @ 任何人，则默认回传给 FromBotID；
+// - Coordinator 收到汇总后的最终 reply（FromBotID == nil）只给用户，不触发 @ 唤醒。
+func (e *Engine) routeCompletedTaskLocked(task protocol.DispatchTask) {
+	if task.RootTaskID == nil || strings.TrimSpace(*task.RootTaskID) == "" {
+		e.forwardReplyIfNeededLocked(task)
+		return
+	}
+	if task.FromBotID == nil || strings.TrimSpace(*task.FromBotID) == "" || task.Reply == nil {
+		return
+	}
+
+	rootID := *task.RootTaskID
+	caller, ok := e.findBotLocked(task.BotID)
+	if !ok {
+		return
+	}
+	state, _ := e.store.LoadBoardState(rootID)
+	coordinatorID := state.CoordinatorBotID
+	if coordinatorID == "" {
+		coordinatorID = *task.FromBotID
+		e.ensureBoardCoordinator(rootID, coordinatorID)
+	}
+
+	nextDepth := task.RelayDepth + 1
+	mentions := parseBoardMentions(task.Reply.Text, caller, e.bots)
+	if len(mentions) > 0 {
+		for _, target := range mentions {
+			var fromPtr *string
+			countWake := true
+			if target.ID == coordinatorID {
+				// 显式交回协调者收口：按 kind="reply" 语义，不因深度卡住收口
+				fromPtr = nil
+				countWake = false
+			} else {
+				c := coordinatorID
+				fromPtr = &c
+			}
+			_, broken := e.enqueueOrDeliverBoardWakeLocked(
+				rootID,
+				target,
+				caller.ID,
+				fromPtr,
+				task.ID,
+				nextDepth,
+				task.Reply.Text,
+				countWake,
+			)
+			if broken {
+				return
+			}
+		}
+		return
+	}
+
+	// 未显式 @ 任何人：默认回传给前驱 FromBotID
+	requester, ok := e.findBotLocked(*task.FromBotID)
+	if !ok {
+		return
+	}
+	var fromPtr *string
+	countWake := false
+	if requester.ID != coordinatorID {
+		c := coordinatorID
+		fromPtr = &c
+		countWake = true
+	}
+	_, _ = e.enqueueOrDeliverBoardWakeLocked(
+		rootID,
+		requester,
+		caller.ID,
+		fromPtr,
+		task.ID,
+		nextDepth,
+		task.Reply.Text,
+		countWake,
+	)
+}
+
+// enqueueOrDeliverBoardWakeLocked 在深度/次数保护下向目标 Bot 投递或挂起协作唤醒。
+func (e *Engine) enqueueOrDeliverBoardWakeLocked(
+	rootID string,
+	target protocol.Bot,
+	senderID string,
+	fromBotID *string,
+	parentTaskID string,
+	relayDepth int,
+	prompt string,
+	countWake bool,
+) (delivered bool, circuitBroken bool) {
+	if countWake {
+		state, _ := e.store.LoadBoardState(rootID)
+		if state.CircuitBroken {
+			return false, true
+		}
+		if relayDepth > e.maxBoardRelayDepth {
+			reason := fmt.Sprintf("协作接力深度已达上限（%d），已停止继续唤醒「%s」，请协调者收口处理。", e.maxBoardRelayDepth, target.Name)
+			e.triggerBoardCircuitBreakLocked(rootID, senderID, parentTaskID, relayDepth, reason)
+			return false, true
+		}
+		exceeded := false
+		alreadyBroken := false
+		_, _, _ = e.store.UpdateBoardState(rootID, func(st *store.BoardState) bool {
+			if st.CircuitBroken {
+				alreadyBroken = true
+				return false
+			}
+			if st.WakeCount >= e.maxBoardWakes {
+				exceeded = true
+				return false
+			}
+			st.WakeCount++
+			return true
+		})
+		if alreadyBroken {
+			return false, true
+		}
+		if exceeded {
+			reason := fmt.Sprintf("协作自动唤醒次数已达上限（%d），已停止继续唤醒「%s」，请协调者收口处理。", e.maxBoardWakes, target.Name)
+			e.triggerBoardCircuitBreakLocked(rootID, senderID, parentTaskID, relayDepth, reason)
+			return false, true
+		}
+	}
+
+	if e.isBotBusySingleChatLocked(target.ID) {
+		e.markBoardPendingWakeLocked(rootID, target.ID)
+		return false, false
+	}
+
+	now := e.clock().UTC()
+	rootCopy := rootID
+	var parentPtr *string
+	if strings.TrimSpace(parentTaskID) != "" {
+		p := parentTaskID
+		parentPtr = &p
+	}
+	var senderPtr *string
+	if strings.TrimSpace(senderID) != "" {
+		s := senderID
+		senderPtr = &s
+	}
+	summary := prompt
+	task := protocol.DispatchTask{
+		ID:            makeTaskID(now),
+		BotID:         target.ID,
+		BotName:       target.Name,
+		Prompt:        summary,
+		DisplayPrompt: &summary,
+		FromBotID:     fromBotID,
+		SenderBotID:   senderPtr,
+		RootTaskID:    &rootCopy,
+		ParentTaskID:  parentPtr,
+		RelayDepth:    relayDepth,
+		CreatedAt:     protocol.NewTimestamp(now),
+		Status:        protocol.TaskStatusQueued,
+		FollowUps:     []protocol.TaskFollowUp{},
+		PostReplies:   []protocol.TaskReply{},
+		Steps:         []protocol.TaskStep{},
+	}
+	if err := e.store.UpsertTask(task); err != nil {
+		e.toastLocked(fmt.Sprintf("投递协作消息给「%s」失败：%v", target.Name, err), target.ID)
+		return false, false
+	}
+	e.deliverTaskLocked(task, target)
+	return true, false
+}
+
+func (e *Engine) markBoardPendingWakeLocked(rootID, botID string) {
+	_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
+		if state.PendingWakeByBot == nil {
+			state.PendingWakeByBot = map[string]bool{}
+		}
+		if state.PendingWakeByBot[botID] {
+			return false
+		}
+		state.PendingWakeByBot[botID] = true
+		return true
+	})
+}
+
+func (e *Engine) triggerBoardCircuitBreakLocked(rootID, senderID, parentTaskID string, depth int, reason string) {
+	triggered := false
+	var coordinatorID string
+	_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
+		coordinatorID = state.CoordinatorBotID
+		if state.CircuitBroken {
+			return false
+		}
+		state.CircuitBroken = true
+		// 熔断后清除除协调者外的所有待唤醒标记，防止残余挂起继续接力
+		for bid := range state.PendingWakeByBot {
+			if bid != coordinatorID {
+				delete(state.PendingWakeByBot, bid)
+			}
+		}
+		triggered = true
+		return true
+	})
+	if !triggered {
+		return
+	}
+
+	_, _, _ = e.store.AppendBoardEntry(rootID, store.BoardEntry{
+		Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
+		Kind:         store.BoardEntryKindSystem,
+		TaskID:       parentTaskID,
+		ParentTaskID: parentTaskID,
+		FromName:     boardSystemSenderName,
+		Text:         reason,
+		Depth:        depth,
+		DedupKey:     "circuit-break:" + rootID,
+	})
+
+	if coordinatorID == "" {
+		return
+	}
+	coordinator, ok := e.findBotLocked(coordinatorID)
+	if !ok {
+		return
+	}
+	// 向协调者投递收口通知（若协调者正忙，则自动走 pendingWake 等其空闲合并拉取）
+	_, _ = e.enqueueOrDeliverBoardWakeLocked(
+		rootID,
+		coordinator,
+		senderID,
+		nil,
+		parentTaskID,
+		depth,
+		reason,
+		false,
+	)
+}
+
+// flushPendingBoardWakesLocked 在指定 Bot 单聊回到空闲时，拉取其名下最早一块挂起协作板的未读增量并合并为一次投递。
+func (e *Engine) flushPendingBoardWakesLocked(botID string) {
+	if strings.TrimSpace(botID) == "" || e.isBotBusySingleChatLocked(botID) {
+		return
+	}
+	bot, ok := e.findBotLocked(botID)
+	if !ok {
+		return
+	}
+	pendingRoots, err := e.store.ListPendingBoardsForBot(botID)
+	if err != nil || len(pendingRoots) == 0 {
+		return
+	}
+
+	for _, rootID := range pendingRoots {
+		state, err := e.store.LoadBoardState(rootID)
+		if err != nil {
+			continue
+		}
+		// 清除本次待唤醒标记
+		_, _, _ = e.store.UpdateBoardState(rootID, func(st *store.BoardState) bool {
+			if !st.PendingWakeByBot[botID] {
+				return false
+			}
+			delete(st.PendingWakeByBot, botID)
+			return true
+		})
+
+		// 若已熔断且当前 Bot 不是协调者，直接跳过
+		if state.CircuitBroken && botID != state.CoordinatorBotID {
+			continue
+		}
+
+		entries, err := e.store.LoadBoardEntries(rootID)
+		if err != nil || len(entries) == 0 {
+			continue
+		}
+		lastRead := state.ReadSeqByBot[botID]
+		unread := make([]store.BoardEntry, 0)
+		for _, entry := range entries {
+			if entry.Seq <= lastRead {
+				continue
+			}
+			if entry.FromBotID == botID {
+				continue
+			}
+			unread = append(unread, entry)
+		}
+		if len(unread) == 0 {
+			continue
+		}
+
+		latest := unread[len(unread)-1]
+		var prompt string
+		parentTaskID := latest.TaskID
+		if len(unread) == 1 {
+			prompt = latest.Text
+		} else {
+			prompt = fmt.Sprintf(boardMergedWakePromptFmt, len(unread))
+			parentTaskID = ""
+		}
+
+		var fromPtr *string
+		if state.CoordinatorBotID != "" && botID != state.CoordinatorBotID {
+			c := state.CoordinatorBotID
+			fromPtr = &c
+		}
+		senderID := latest.FromBotID
+		if senderID == "" {
+			senderID = state.CoordinatorBotID
+		}
+
+		delivered, _ := e.enqueueOrDeliverBoardWakeLocked(
+			rootID,
+			bot,
+			senderID,
+			fromPtr,
+			parentTaskID,
+			latest.Depth+1,
+			prompt,
+			false,
+		)
+		if delivered {
+			// 单 Bot 同一时间只启动 1 个单聊任务，其余挂起板待本轮结束后继续出队
+			return
+		}
 	}
 }
 
@@ -171,6 +628,9 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 	unread := make([]store.BoardEntry, 0, len(entries))
 	for _, entry := range entries {
 		if entry.Seq <= lastRead {
+			continue
+		}
+		if entry.FromBotID == recipient.ID {
 			continue
 		}
 		if isSelfPromptBoardEntry(entry, task) {
@@ -243,7 +703,7 @@ func isSelfPromptBoardEntry(entry store.BoardEntry, task protocol.DispatchTask) 
 	}
 	if task.ParentTaskID != nil && *task.ParentTaskID != "" &&
 		entry.TaskID == *task.ParentTaskID &&
-		entry.Kind == store.BoardEntryKindReply &&
+		(entry.Kind == store.BoardEntryKindReply || entry.Kind == store.BoardEntryKindDispatch || entry.Kind == store.BoardEntryKindSystem) &&
 		strings.TrimSpace(entry.Text) == strings.TrimSpace(task.Prompt) {
 		return true
 	}

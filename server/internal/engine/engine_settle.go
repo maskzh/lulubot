@@ -132,7 +132,7 @@ func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
 	if updated.GroupID != nil && *updated.GroupID != "" {
 		e.finishGroupTaskLocked(updated)
 	} else {
-		e.forwardReplyIfNeededLocked(updated)
+		e.routeCompletedTaskLocked(updated)
 		e.forwardReplyToIMIfNeededLocked(updated)
 	}
 	if updated.FromBotID == nil && updated.IMSource == nil && updated.Reply != nil && updated.Label == nil {
@@ -143,6 +143,9 @@ func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
 				Summary: &summary,
 			}, updated.GroupID)
 		}
+	}
+	if updated.GroupID == nil {
+		e.flushPendingBoardWakesLocked(updated.BotID)
 	}
 }
 
@@ -208,6 +211,9 @@ func (e *Engine) failTaskLocked(taskID, reason string) {
 			Kind:   protocol.NotifyKindTaskFailed,
 			Reason: &r,
 		}, updated.GroupID)
+	}
+	if updated.GroupID == nil {
+		e.flushPendingBoardWakesLocked(updated.BotID)
 	}
 }
 

@@ -193,14 +193,10 @@ func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.B
 		PostReplies:   []protocol.TaskReply{},
 		Steps:         []protocol.TaskStep{},
 	}
-	if err := b.eng.store.UpsertTask(task); err != nil {
-		return "", err
-	}
-
 	if parent != nil {
 		b.eng.ensureRootBoardSeeded(*parent, rootID)
 	}
-	if entry, _, appendErr := b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
+	_, _, _ = b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
 		Timestamp:    protocol.NewTimestamp(now),
 		Kind:         store.BoardEntryKindDispatch,
 		TaskID:       task.ID,
@@ -209,13 +205,35 @@ func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.B
 		FromName:     caller.Name,
 		TargetBotID:  target.ID,
 		TargetName:   target.Name,
+		Mentions:     []string{target.Name},
 		Text:         body,
 		Depth:        relayDepth,
 		DedupKey:     "dispatch:" + task.ID,
-	}); appendErr == nil && entry.Seq > 0 {
-		_ = b.eng.store.MarkBoardRead(rootID, caller.ID, entry.Seq)
+	})
+	b.eng.ensureBoardCoordinator(rootID, caller.ID)
+
+	// 在单写者循环内原子检查目标 Bot 是否忙碌：忙时只登记 pendingWake，待空闲后合并拉取，不并发打断
+	var queuedForBusy bool
+	var upsertErr error
+	b.eng.doSync(func() {
+		b.eng.reloadTasksLocked(false)
+		if b.eng.isBotBusySingleChatLocked(target.ID) {
+			b.eng.markBoardPendingWakeLocked(rootID, target.ID)
+			queuedForBusy = true
+			return
+		}
+		if err := b.eng.store.UpsertTask(task); err != nil {
+			upsertErr = err
+			return
+		}
+		b.eng.reloadTasksLocked(true)
+	})
+	if upsertErr != nil {
+		return "", upsertErr
 	}
-	b.notifyStoreChanged()
+	if queuedForBusy {
+		return fmt.Sprintf("「%s」正在处理其他任务，已加入协作队列，待它当前任务结束后会自动处理并同步结果。", target.Name), nil
+	}
 
 	if err := b.eng.deliverTaskToRuntime(ctx, task, target); err != nil {
 		nowTS := protocol.NewTimestamp(b.eng.clock().UTC())
@@ -337,11 +355,8 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 		PostReplies:   []protocol.TaskReply{},
 		Steps:         []protocol.TaskStep{},
 	}
-	if err := b.eng.store.UpsertTask(task); err != nil {
-		return err
-	}
 	if rootTaskID != nil {
-		if entry, _, appendErr := b.eng.store.AppendBoardEntry(*rootTaskID, store.BoardEntry{
+		_, _, _ = b.eng.store.AppendBoardEntry(*rootTaskID, store.BoardEntry{
 			Timestamp:    protocol.NewTimestamp(now),
 			Kind:         store.BoardEntryKindReply,
 			TaskID:       task.ID,
@@ -353,11 +368,34 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 			Text:         body,
 			Depth:        origTask.RelayDepth,
 			DedupKey:     "supplement:" + task.ID,
-		}); appendErr == nil && entry.Seq > 0 {
-			_ = b.eng.store.MarkBoardRead(*rootTaskID, caller.ID, entry.Seq)
+		})
+		var queuedForBusy bool
+		var upsertErr error
+		b.eng.doSync(func() {
+			b.eng.reloadTasksLocked(false)
+			if b.eng.isBotBusySingleChatLocked(requester.ID) {
+				b.eng.markBoardPendingWakeLocked(*rootTaskID, requester.ID)
+				queuedForBusy = true
+				return
+			}
+			if err := b.eng.store.UpsertTask(task); err != nil {
+				upsertErr = err
+				return
+			}
+			b.eng.reloadTasksLocked(true)
+		})
+		if upsertErr != nil {
+			return upsertErr
 		}
+		if queuedForBusy {
+			return nil
+		}
+	} else {
+		if err := b.eng.store.UpsertTask(task); err != nil {
+			return err
+		}
+		b.notifyStoreChanged()
 	}
-	b.notifyStoreChanged()
 	if err := b.eng.deliverTaskToRuntime(b.eng.ctx, task, requester); err != nil {
 		return err
 	}
