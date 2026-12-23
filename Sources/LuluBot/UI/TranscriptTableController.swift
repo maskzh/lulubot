@@ -175,7 +175,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             _ = model.hasEarlierMessages
             _ = model.isLoadingEarlier
             _ = model.displayRows
-            _ = model.pendingStartDate
+            _ = model.thinkingStartDate
             _ = model.latestUserKey
             _ = model.pendingCount
             _ = model.arrivedReplyId
@@ -259,7 +259,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         switch target {
         case .bot(let bot):
             let subagents = mirror.subagents(for: bot)
-            if let thinkingStart = mirror.thinkingStartDate(for: bot, pendingStartDate: model.pendingStartDate) {
+            if let thinkingStart = model.thinkingStartDate {
                 nextItems.append(.tailThinking)
                 nextTailSignature.append(thinkingStart)
             }
@@ -277,7 +277,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             break
         }
         let hasPendingBlocking = target?.bot.map { !mirror.pendingBlockingSurfaces(for: $0).isEmpty } ?? false
-        let isThinking = target?.bot.flatMap { mirror.thinkingStartDate(for: $0, pendingStartDate: model.pendingStartDate) } != nil
+        let isThinking = target?.bot != nil && model.thinkingStartDate != nil
         if rows.isEmpty, hiddenCount == 0, !isThinking, !hasPendingBlocking {
             nextItems = [.empty]
         }
@@ -526,7 +526,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             view = AnyView(rowView(snap, row: row))
         case .tailThinking:
             guard let bot = mirror.target(for: conversationId)?.bot,
-                  let startedAt = mirror.thinkingStartDate(for: bot, pendingStartDate: model.pendingStartDate) else { return nil }
+                  let startedAt = model.thinkingStartDate else { return nil }
             view = AnyView(AssistantThinkingView(state: state, connection: connection, bot: bot, startedAt: startedAt))
         case .tailSubagents:
             guard let bot = mirror.target(for: conversationId)?.bot else { return nil }

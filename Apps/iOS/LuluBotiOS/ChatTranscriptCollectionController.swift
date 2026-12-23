@@ -589,7 +589,7 @@ final class ChatTranscriptCollectionController: UIViewController {
 
         case .tailThinking:
             guard let bot = mirror.target(for: conversationId)?.bot,
-                  let startedAt = mirror.thinkingStartDate(for: bot, pendingStartDate: model.pendingStartDate) else { return nil }
+                  let startedAt = model.thinkingStartDate else { return nil }
             return AnyView(
                 ChatThinkingTailView(mirror: mirror, bot: bot, startedAt: startedAt)
                     .dynamicTypeSize(dynamicTypeSize)
@@ -814,7 +814,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             _ = model.hasEarlierMessages
             _ = model.isLoadingEarlier
             _ = model.displayRows
-            _ = model.pendingStartDate
+            _ = model.thinkingStartDate
             _ = model.latestUserKey
             _ = model.pendingCount
             _ = model.arrivedReplyId
@@ -895,7 +895,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         case .bot(let bot):
             let subagents = mirror.subagents(for: bot)
             let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
-            let thinkingStart = mirror.thinkingStartDate(for: bot, pendingStartDate: model.pendingStartDate)
+            let thinkingStart = model.thinkingStartDate
             if thinkingStart != nil {
                 nextItems.append(.tailThinking)
                 if forceReconfigureAll || lastTailThinkingStart != thinkingStart {

@@ -92,6 +92,10 @@ public final class BotConversationModel {
     public private(set) var latestUserKey: String?
     /// 最早的进行中任务创建时间（nil 表示当前无思考中任务）
     public private(set) var pendingStartDate: Date?
+    /// Agent 运行态处于 working 时的起始时间（按会话细粒度隔离，仅在本会话状态变化时写入）
+    private var runtimeWorkingStartDate: Date?
+    /// 底部思考态起始时间：有进行中任务时取最早任务时间；任务已结单但 Agent 仍在运行时继续展示直至回到 idle
+    public var thinkingStartDate: Date? { pendingStartDate ?? runtimeWorkingStartDate }
     /// 当前进行中任务数（仅用于区分「点击重试进入 pending」与「收到回复完成」）
     public private(set) var pendingCount: Int = 0
     /// 新收到且已完成预编译的回复 ID（首次载入、加载更早消息不更新），用于驱动收到回复时的智能滚动
@@ -157,6 +161,15 @@ public final class BotConversationModel {
         guard tasks != nextTasks else { return }
         tasks = nextTasks
         rebuildPreparedItems(detectsArrival: detectsArrival)
+    }
+
+    /// 同步该 Bot 的运行态（仅在 working 起止时间实际变化时写入，保持细粒度 Observation 隔离）
+    public func update(runtimeStatus: BotRuntimeStatus?) {
+        let next: Date? = runtimeStatus?.state == .working
+            ? (runtimeStatus?.statusSince ?? runtimeWorkingStartDate ?? Date())
+            : nil
+        guard runtimeWorkingStartDate != next else { return }
+        runtimeWorkingStartDate = next
     }
 
     /// 当该 Bot 的交互卡片列表发生变化时更新展示行

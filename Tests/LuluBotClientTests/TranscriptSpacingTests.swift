@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import LuluBotCore
 @testable import LuluBotDesign
@@ -90,20 +91,68 @@ struct TranscriptSpacingTests {
         #expect(model.pendingCount == 1)
     }
 
-    @Test("任务已 reply 结单但 Agent 运行态仍为 working 时，思考态起始时间保持非空直至回到 idle")
-    func workingStatusKeepsThinkingVisibleAfterReply() {
-        let mirror = EngineMirror()
-        let bot = Bot(
-            id: "b1", name: "Lumi", agentId: "codex",
-            workspacePath: "/tmp/b1", herdrSessionName: "bot-b1", memoryNamespace: "bot-b1"
-        )
-        let since = Date(timeIntervalSince1970: 100)
-        mirror.apply(.bots([bot]))
-        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .working, statusSince: since)]))
-        #expect(mirror.thinkingStartDate(for: bot, pendingStartDate: nil) == since)
+    @Test("任务已 reply 结单但 Agent 运行态仍为 working 时，思考态保持非空，回到 idle 时触发观测并清零，且不受其他 Bot 状态变更干扰")
+    func workingStatusKeepsThinkingVisibleAfterReplyAndNotifiesOnIdle() {
+        final class FlagBox: @unchecked Sendable {
+            var triggered = false
+        }
 
-        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .idle)]))
-        #expect(mirror.thinkingStartDate(for: bot, pendingStartDate: nil) == nil)
+        let mirror = EngineMirror()
+        let botA = Bot(
+            id: "a", name: "Lumi", agentId: "agy",
+            workspacePath: "/tmp/a", herdrSessionName: "bot-a", memoryNamespace: "bot-a"
+        )
+        let botB = Bot(
+            id: "b", name: "Coder", agentId: "codex",
+            workspacePath: "/tmp/b", herdrSessionName: "bot-b", memoryNamespace: "bot-b"
+        )
+        let models = ConversationModels(
+            mirror: mirror,
+            remoteFiles: RemoteFiles(),
+            chatFontSize: .medium,
+            showsReplyActions: true
+        )
+        func dispatch(_ event: EngineEvent) {
+            if mirror.apply(event) { models.apply(event) }
+        }
+
+        let since = Date(timeIntervalSince1970: 100)
+        dispatch(.bots([botA, botB]))
+        let modelA = models.model(for: botA.id)
+
+        // 任务已 reply 结单，但 Agent 仍在收尾（working）
+        let replied = completedTask("t1", at: 90)
+        dispatch(.tasks([replied]))
+        dispatch(.botStatuses([botA.id: BotRuntimeStatus(state: .working, statusSince: since)]))
+        #expect(modelA.pendingStartDate == nil)
+        #expect(modelA.thinkingStartDate == since)
+
+        // 其他 Bot 状态变化不触发当前 Bot 的 thinkingStartDate 观测
+        let unrelated = FlagBox()
+        withObservationTracking {
+            _ = modelA.thinkingStartDate
+        } onChange: {
+            unrelated.triggered = true
+        }
+        dispatch(.botStatuses([
+            botA.id: BotRuntimeStatus(state: .working, statusSince: since),
+            botB.id: BotRuntimeStatus(state: .working, statusSince: since)
+        ]))
+        #expect(!unrelated.triggered)
+
+        // 当前 Bot 从 working 回到 idle，必须触发观测并清零 thinkingStartDate
+        let idle = FlagBox()
+        withObservationTracking {
+            _ = modelA.thinkingStartDate
+        } onChange: {
+            idle.triggered = true
+        }
+        dispatch(.botStatuses([
+            botA.id: BotRuntimeStatus(state: .idle),
+            botB.id: BotRuntimeStatus(state: .working, statusSince: since)
+        ]))
+        #expect(idle.triggered)
+        #expect(modelA.thinkingStartDate == nil)
     }
 
     @Test("挂在回复下的卡片算作该回复的一部分，收到回复时一起参与滚动定位")

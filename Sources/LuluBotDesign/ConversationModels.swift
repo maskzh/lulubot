@@ -43,6 +43,7 @@ public final class ConversationModels {
         model.invalidateLocalizedCache(chatFontSize: chatFontSize)
         model.update(tasks: mirror.tasks(for: conversationId))
         model.update(surfaces: mirror.surfaces(for: conversationId))
+        model.update(runtimeStatus: mirror.botStatuses[conversationId])
         model.earlierHistoryLoader = earlierHistoryLoader
         models[conversationId] = model
         return model
@@ -76,6 +77,8 @@ public final class ConversationModels {
         case .surfaces:
             for (id, model) in models { model.update(surfaces: mirror.surfaces(for: id)) }
             A2UISurfaceControllerCache.prewarm(mirror.railIds.flatMap { mirror.surfaces(for: $0) }, scope: prewarmScope)
+        case .botStatuses:
+            for (id, model) in models { model.update(runtimeStatus: mirror.botStatuses[id]) }
         default:
             break
         }
