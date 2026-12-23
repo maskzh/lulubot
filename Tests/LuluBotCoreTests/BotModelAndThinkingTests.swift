@@ -100,7 +100,7 @@ struct BotModelAndThinkingTests {
         #expect(fallback?.provider == .anthropic)
         #expect(fallback?.effort == .medium)
 
-        // Agent 不支持 effort（如 AGY）时不输出思考等级图标
+        // Agent 不支持独立 effort（如 AGY）且模型本身无内嵌等级时不输出思考等级图标
         let noEffortSupport = BotModelSummary.resolve(
             configuredModel: "gemini-4-neon",
             reportedModel: nil,
@@ -109,6 +109,60 @@ struct BotModelAndThinkingTests {
             supportsEffort: false
         )
         #expect(noEffortSupport?.effort == nil)
+
+        // AGY 模型名/ID 末尾内嵌思考等级时，自动剥离展示名后缀并映射为统一思考等级图标
+        let agyHigh = BotModelSummary.resolve(
+            configuredModel: "Gemini Neon (High)",
+            reportedModel: nil,
+            catalog: [],
+            configuredEffort: nil,
+            supportsEffort: false
+        )
+        #expect(agyHigh?.displayName == "Neon")
+        #expect(agyHigh?.provider == .google)
+        #expect(agyHigh?.effort == .high)
+        #expect(agyHigh?.detailLabel.hasPrefix("Gemini Neon · ") == true)
+
+        let agyXHighById = BotModelSummary.resolve(
+            configuredModel: "gemini-4-neon-xhigh",
+            reportedModel: nil,
+            catalog: [],
+            configuredEffort: nil,
+            supportsEffort: false
+        )
+        #expect(agyXHighById?.displayName == "Neon")
+        #expect(agyXHighById?.effort == .xhigh)
+
+        let agyFromReported = BotModelSummary.resolve(
+            configuredModel: nil,
+            reportedModel: "Gemini Carbon (Medium)",
+            catalog: [],
+            configuredEffort: nil,
+            supportsEffort: false
+        )
+        #expect(agyFromReported?.displayName == "Carbon")
+        #expect(agyFromReported?.effort == .medium)
+
+        // 括号内为非思考等级词元（如 Orchestrator (Neon)）或模型系列名 Qwen-Max 不应误剥离
+        let orchestrator = BotModelSummary.resolve(
+            configuredModel: "Orchestrator (Neon)",
+            reportedModel: nil,
+            catalog: [],
+            configuredEffort: nil,
+            supportsEffort: false
+        )
+        #expect(orchestrator?.displayName == "Orchestrator (Neon)")
+        #expect(orchestrator?.effort == nil)
+
+        let qwenMax = BotModelSummary.resolve(
+            configuredModel: "qwen-max",
+            reportedModel: nil,
+            catalog: [],
+            configuredEffort: nil,
+            supportsEffort: false
+        )
+        #expect(qwenMax?.displayName == "Qwen Max")
+        #expect(qwenMax?.effort == nil)
 
         // 均为空时返回 nil
         #expect(BotModelSummary.resolve(configuredModel: "  ", reportedModel: nil) == nil)

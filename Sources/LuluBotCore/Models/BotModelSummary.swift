@@ -107,25 +107,75 @@ public struct BotModelSummary: Equatable, Hashable, Sendable {
         let raw = !configured.isEmpty ? configured : reported
         guard !raw.isEmpty else { return nil }
 
-        let effort: AgentEffort? = if supportsEffort,
-            let rawEffort = configuredEffort?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-            !rawEffort.isEmpty {
-            AgentEffort(rawValue: rawEffort)
-        } else {
-            nil
-        }
-
         // 若服务端探测目录提供了明确且可读的 label（且与原始 ID 不同），优先精简该 label；否则直接精简原始 ID
         let catalogLabel = catalog.first { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) == raw }?
             .label?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let preferredSource: String
+        let rawDisplaySource: String
         if let catalogLabel, !catalogLabel.isEmpty, catalogLabel != raw {
-            preferredSource = prettify(catalogLabel)
+            rawDisplaySource = catalogLabel
         } else {
-            preferredSource = prettify(raw)
+            rawDisplaySource = raw
         }
+
+        // AGY 等 Agent 会将思考等级直接嵌在模型名/ID 末尾（如 "Gemini Neon (High)" / "gemini-4-neon-xhigh"），
+        // 在未显式配置独立 effort（或 Agent 本身不支持独立 effort 开关）时提取为统一思考等级图标展示
+        let extractedFromSource = extractEmbeddedEffort(from: rawDisplaySource)
+        let embeddedEffort = extractedFromSource.effort ?? extractEmbeddedEffort(from: raw).effort
+
+        let effort: AgentEffort? = if supportsEffort,
+            let rawEffort = configuredEffort?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            !rawEffort.isEmpty,
+            let parsed = AgentEffort(rawValue: rawEffort) {
+            parsed
+        } else {
+            embeddedEffort
+        }
+
+        let preferredSource = prettify(extractedFromSource.cleaned)
         let display = preferredSource.isEmpty ? raw : preferredSource
         return BotModelSummary(displayName: display, rawModelId: raw, effort: effort)
+    }
+
+    /// 从模型标题或 ID 末尾提取内嵌思考等级（如 "(High)" / "(XHigh)" / "-high"），并返回剥离后缀后的纯净模型名
+    public static func extractEmbeddedEffort(from raw: String) -> (cleaned: String, effort: AgentEffort?) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ("", nil) }
+
+        let modelOnly = trimmed.split(separator: "·", maxSplits: 1).first.map(String.init)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let source = modelOnly.isEmpty ? trimmed : modelOnly
+
+        // 1. 优先识别末尾括号形式的思考等级：如 "Gemini Neon (High)" / "Gemini Helium (XHigh)"
+        if let match = source.firstMatch(of: /\s*\(([A-Za-z]+)\)\s*$/) {
+            let token = String(match.1).lowercased()
+            if let parsed = AgentEffort(rawValue: token) {
+                let prefix = String(source[..<match.range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !prefix.isEmpty {
+                    return (prefix, parsed)
+                }
+            }
+        }
+
+        // 2. 兼容无空格模型 ID 末尾的连字符/下划线等级后缀：如 "gemini-4-neon-high" / "gemini-4-neon-xhigh"
+        // 避开 max/none/off 以免误伤模型系列名（如 Qwen-Max）
+        let suffixEfforts: Set<AgentEffort> = [.minimal, .low, .medium, .high, .xhigh]
+        let lastSegment = source.split(separator: "/").last.map(String.init) ?? source
+        let strippedSegment = lastSegment
+            .replacing(/\[[^\]]+\]/, with: "")
+            .replacing(/:[^\/]+$/, with: "")
+            .replacing(/-(?:20\d{6})$/, with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !strippedSegment.contains(" "),
+           let match = strippedSegment.firstMatch(of: /[-_]([A-Za-z]+)$/),
+           let parsed = AgentEffort(rawValue: String(match.1).lowercased()),
+           suffixEfforts.contains(parsed) {
+            let prefix = String(strippedSegment[..<match.range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefix.isEmpty, prefix.contains(where: \.isLetter) {
+                return (prefix, parsed)
+            }
+        }
+
+        return (source, nil)
     }
 
     /// 将模型 ID 或目录标题提炼为精简可读名（剥离路径前缀、方括号后缀与 8 位日期尾巴）
@@ -133,10 +183,9 @@ public struct BotModelSummary: Equatable, Hashable, Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
 
-        // 目录 label 常带「· 厂商」后缀（如 "deepseek-flash · magpie"、"GPT-6.3 Astra · ChatGPT · Max"），只取首个分隔符前的模型名
-        let modelOnly = trimmed.split(separator: "·", maxSplits: 1).first.map(String.init)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let source = modelOnly.isEmpty ? trimmed : modelOnly
+        // 目录 label 常带「· 厂商」后缀（如 "deepseek-flash · magpie"、"GPT-6.3 Astra · ChatGPT · Max"），并剥离内嵌思考等级后缀
+        let source = extractEmbeddedEffort(from: trimmed).cleaned
+        guard !source.isEmpty else { return "" }
 
         // 仅取最后一段路径（如 tw/google/models/gemini-4-neon[1m] -> gemini-4-neon[1m]）
         var segment = source.split(separator: "/").last.map(String.init) ?? source
