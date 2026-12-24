@@ -10,9 +10,9 @@ import UIKit
 
 /// 内联微胶囊配色：几何与排版两处共用，只有配色随所在底色不同
 public enum InlinePillStyle: Equatable, Sendable {
-    /// 输入框（中性底）：按 `InlineTokenTone` 着色，区分浅色 / 深色
+    /// 输入框（中性玻璃底）：统一使用中性贴玻璃色板，靠各标签 SF Symbol 图标区分类型，区分浅色 / 深色
     case composer
-    /// 已发送气泡（实心品牌色底）：统一用 `BrandTheme.onAccent` 单色，不分 tone 与明暗
+    /// 已发送气泡（实心品牌色底）：统一用 `BrandTheme.onAccent` 单色，不分类型与明暗
     case onAccent
 
     /// 品牌色底上的前景色，与 `BrandTheme.onAccent`（白色）同值
@@ -28,7 +28,7 @@ public enum InlinePillStyle: Equatable, Sendable {
     public func colors(for kind: InlineToken.Kind, isDark: Bool, isHovering: Bool = false) -> InlinePillColors {
         switch self {
         case .composer:
-            let s = DS.SemanticColor.spec(for: kind)
+            let s = DS.SemanticColor.composerPillSpec
             return InlinePillColors(
                 text: isDark ? s.darkText : s.lightText,
                 icon: isDark ? s.darkIcon : s.lightIcon,
