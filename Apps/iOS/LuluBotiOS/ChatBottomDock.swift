@@ -259,8 +259,8 @@ private struct ComposerAddMenu: UIViewRepresentable {
         button.showsMenuAsPrimaryAction = true
         button.menu = NativeMenuBuilder.uiMenu(MenuModel(elements: [
             .action(title: L("照片", "Photos"), icon: .systemImage("photo.on.rectangle")) { [onPickPhotos] in onPickPhotos() },
-            .action(title: L("拍照", "Camera"), icon: .systemImage("camera")) { [onTakePhoto] in onTakePhoto() },
-            .action(title: L("文件", "Files"), icon: .systemImage("folder")) { [onPickFiles] in onPickFiles() }
+            .action(title: L("文件", "Files"), icon: .systemImage("folder")) { [onPickFiles] in onPickFiles() },
+            .action(title: L("拍照", "Camera"), icon: .systemImage("camera")) { [onTakePhoto] in onTakePhoto() }
         ]))
         button.accessibilityLabel = L("添加内容", "Add Content")
         return button

@@ -269,13 +269,7 @@ private struct HoldVoiceWaveView: View {
     }
 }
 
-/// 滑选圆钮尺寸与配色常量（泛型类型内不支持静态存储属性，单独定义）
-private enum HoldActionCircleMetrics {
-    /// 选中态衬底不透明度：叠在毛玻璃上保留通透质感，同时保证白色图标高对比
-    static let activeTintOpacity: Double = 0.80
-}
-
-/// 微信式滑选大圆钮（传统毛玻璃圆形按钮，选中态带色彩衬底与放大）
+/// 微信式滑选大圆钮（Liquid Glass 圆形按钮，未选中用可读增强玻璃着色，选中态带色彩 tint 与放大）
 private struct HoldActionCircle<Content: View>: View {
     let isActive: Bool
     let activeTint: Color
@@ -287,12 +281,10 @@ private struct HoldActionCircle<Content: View>: View {
         content()
             .foregroundStyle(isActive ? .white : .primary)
             .frame(width: size, height: size)
-            .background {
-                if isActive {
-                    Circle().fill(activeTint.opacity(HoldActionCircleMetrics.activeTintOpacity))
-                }
-            }
-            .floatingNoticeGlass(in: Circle())
+            .glassEffect(
+                isActive ? .regular.tint(activeTint) : .regular.tint(DS.Surface.floatingGlassTint),
+                in: .circle
+            )
             .scaleEffect(isActive ? activeScale : 1)
     }
 }

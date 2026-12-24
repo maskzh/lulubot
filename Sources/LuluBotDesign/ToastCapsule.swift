@@ -61,11 +61,12 @@ public struct ToastCapsule: View {
     }
 }
 
-/// 漂浮轻提示、应用内通知与录音浮层统一的高可读传统毛玻璃表面：
-/// `.thickMaterial` 强模糊压住下方正文（不透字、明暗主题自适应），叠加细描边与克制阴影
+/// 漂浮轻提示、应用内通知与录音浮层统一的可读增强版 Liquid Glass 表面：
+/// 下方垫柔化内衬压低底层锐利文字穿透，上层保留 Liquid Glass 边缘折射与立体高光，再叠细描边与克制阴影
 extension View {
     public func floatingNoticeGlass<S: InsettableShape>(in shape: S) -> some View {
-        background(.thickMaterial, in: shape)
+        background(DS.Surface.floatingGlassScrim, in: shape)
+            .glassEffect(.regular.tint(DS.Surface.floatingGlassTint), in: shape)
             .overlay(shape.strokeBorder(DS.Surface.floatingGlassRim, lineWidth: DS.Stroke.thin))
             .shadow(
                 color: DS.Surface.floatingGlassShadow,
