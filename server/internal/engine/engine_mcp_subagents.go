@@ -62,22 +62,38 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	if err := b.eng.runtime.StartSubagent(ctx, termName, resolvedCWD, caller.HerdrSessionName, agent.ID, launchCmd, adapter.StartupTrustPromptFor(agent.Integration)); err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
 	}
-	initialTurn, err := b.eng.runtime.DispatchInitialTask(ctx, termName, trimmedTask, resolvedCWD, termName)
+	var asyncBoardRoot, asyncParentID, deliverablePath string
+	if params.Async {
+		asyncBoardRoot, asyncParentID = b.eng.resolveAsyncSubagentBoardRoot(caller, termName, params.TaskID)
+		deliverablePath = b.eng.store.SubagentDeliverablePath(asyncBoardRoot, termName)
+		if deliverablePath != "" {
+			_ = b.eng.store.EnsureBoardDir(asyncBoardRoot)
+		}
+	}
+	initialTask := appendSubagentDeliverableHint(trimmedTask, deliverablePath)
+	initialTurn, err := b.eng.runtime.DispatchInitialTask(ctx, termName, initialTask, resolvedCWD, termName)
 	if err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
 	}
-	var asyncBoardRoot string
 	if params.Async {
-		asyncBoardRoot = b.eng.registerAsyncSubagentWatch(caller, termName, agent.ID, resolvedCWD, trimmedTask, params.TaskID, initialTurn)
+		b.eng.registerAsyncSubagentWatch(caller, termName, agent.ID, resolvedCWD, trimmedTask, asyncBoardRoot, asyncParentID, deliverablePath, initialTurn)
 	}
 	b.eng.spawn(func(ctx context.Context) {
 		b.eng.refreshSubagents(ctx)
 	})
 	baseReply := formatSubagentStartReply(termName, agent, model, effort, resolvedCWD)
 	if asyncBoardRoot != "" {
-		return baseReply + fmt.Sprintf("\n\n已开启异步托管（关联共享板 `%s`）：现在可先调用 `reply` 释放主会话继续接待新需求，子代理完成本轮、进入阻塞或退出时会自动写入共享板并唤醒你。", asyncBoardRoot), nil
+		return baseReply + fmt.Sprintf("\n\n已开启异步托管（关联共享板 `%s`）：若无需先向用户回复，可直接结束本轮静默等待；子代理完成本轮、进入阻塞或退出时会自动写入共享板并唤醒你。", asyncBoardRoot), nil
 	}
 	return baseReply, nil
+}
+
+// appendSubagentDeliverableHint 在异步子代理初始任务末尾附加可选交付文件提示。
+func appendSubagentDeliverableHint(task, deliverablePath string) string {
+	if deliverablePath == "" {
+		return task
+	}
+	return task + "\n\n" + fmt.Sprintf(subagentDeliverableHintFormat, deliverablePath)
 }
 
 // resolveSubagentModelAndEffort 解析子代理最终使用的 model 与 effort：

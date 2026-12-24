@@ -493,3 +493,175 @@ func TestAsyncSubagentBusyMergeAndExit(t *testing.T) {
 		t.Fatalf("Lead 合并拉取内容不完整:\n%s", merged)
 	}
 }
+
+// startAsyncSub 创建 Lead、派发根任务并启动一个挂板异步子代理，返回 Lead、根任务 ID 与子代理 ID。
+func startAsyncSub(t *testing.T, h *testHarness, c *unixRPCClient, runner *subagentMockRunner, prompt, task, name string) (protocol.Bot, string, string) {
+	t.Helper()
+	claude := protocol.BuiltinAgents()[0]
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
+	repoDir := t.TempDir()
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": lead, "prompt": prompt, "displayPrompt": prompt})
+	waitUntil(t, 2*time.Second, "Lead 收到根任务", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	rootID := ""
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == lead.ID {
+			rootID = tk.ID
+			break
+		}
+	}
+	args, _ := json.Marshal(map[string]any{"cwd": repoDir, "task": task, "name": name, "task_id": rootID, "async": true})
+	r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_start", "arguments": string(args)})
+	if r.Kind != protocol.ReplyKindText || r.Text == nil {
+		t.Fatalf("异步 subagent_start 失败: %+v", r)
+	}
+	return lead, rootID, extractSubagentID(t, *r.Text)
+}
+
+// finishLeadTasks 结束 Lead 当前运行中的任务，模拟父 Bot 完成本轮回复。
+func finishLeadTasks(t *testing.T, h *testHarness, c *unixRPCClient, leadID, text string) {
+	t.Helper()
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == leadID && tk.Status == protocol.TaskStatusRunning {
+			r, _ := json.Marshal(map[string]any{"task_id": tk.ID, "text": text})
+			_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": leadID, "tool": "reply", "arguments": string(r)})
+		}
+	}
+}
+
+// deliverablePath 返回测试中异步子代理可选交付文件的预期路径。
+func deliverablePath(h *testHarness, rootID, subID string) string {
+	return filepath.Join(h.root, "bots", store.BotsSharedDirName, rootID, "subagent-"+subID+".md")
+}
+
+func TestAsyncTailTrim(t *testing.T) {
+	h, runner := newSubagentHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead, _, subID := startAsyncSub(t, h, c, runner, "跑全量测试", "运行测试", "tail")
+	finishLeadTasks(t, h, c, lead.ID, "已启动")
+
+	top := "TOP_WELCOME_BANNER" + strings.Repeat("旧日志内容。", 600)
+	runner.mu.Lock()
+	runner.subagents[subID].State = protocol.BotStateIdle
+	runner.subagents[subID].Turn = 2
+	runner.subagents[subID].Output = top + "\n最终结论：42 项测试全部通过\n──────────\n❯\n  ? for shortcuts\n"
+	runner.mu.Unlock()
+
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	waitUntil(t, 2*time.Second, "Lead 收到汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
+	env := runner.messagesFor(lead.HerdrSessionName)[1]
+	if !strings.Contains(env, "最终结论：42 项测试全部通过") {
+		t.Fatalf("截尾摘要应保留底部最终结论:\n%s", env)
+	}
+	if strings.Contains(env, "TOP_WELCOME_BANNER") {
+		t.Fatalf("截尾摘要不应保留顶部旧内容:\n%s", env)
+	}
+	if strings.Contains(env, "? for shortcuts") || strings.Contains(env, "──────────") {
+		t.Fatalf("截尾摘要应剥离尾部 TUI 状态栏与横线:\n%s", env)
+	}
+	if !strings.Contains(env, "最近输出摘要") {
+		t.Fatalf("未写交付文件时应标注为最近输出摘要:\n%s", env)
+	}
+}
+
+func TestAsyncDeliverable(t *testing.T) {
+	h, runner := newSubagentHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead, rootID, subID := startAsyncSub(t, h, c, runner, "修个 bug", "修复问题", "deliver")
+	finishLeadTasks(t, h, c, lead.ID, "已启动")
+
+	wantPath := deliverablePath(h, rootID, subID)
+	msgs := runner.messagesFor(subID)
+	if len(msgs) == 0 || !strings.Contains(msgs[0], wantPath) {
+		t.Fatalf("初始任务提示应包含交付文件路径 %s: %v", wantPath, msgs)
+	}
+	if err := os.WriteFile(wantPath, []byte("交付文件结论：修复完成，测试通过\n"), 0o644); err != nil {
+		t.Fatalf("写入交付文件失败: %v", err)
+	}
+
+	runner.mu.Lock()
+	runner.subagents[subID].State = protocol.BotStateIdle
+	runner.subagents[subID].Turn = 2
+	runner.subagents[subID].Output = "TERMINAL_ONLY_OUTPUT"
+	runner.mu.Unlock()
+
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	waitUntil(t, 2*time.Second, "Lead 收到交付文件汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
+	env := runner.messagesFor(lead.HerdrSessionName)[1]
+	if !strings.Contains(env, "交付文件结论：修复完成，测试通过") || !strings.Contains(env, "交付文件") {
+		t.Fatalf("应优先使用交付文件内容并标明来源:\n%s", env)
+	}
+	if strings.Contains(env, "TERMINAL_ONLY_OUTPUT") {
+		t.Fatalf("交付文件存在时不应使用终端输出:\n%s", env)
+	}
+	state, err := h.store.LoadBoardState(rootID)
+	if err != nil {
+		t.Fatalf("读取板状态失败: %v", err)
+	}
+	watch := state.Subagents[subID]
+	if watch.DeliverablePath != wantPath || watch.LastReportedFileModNano == 0 {
+		t.Fatalf("应持久化交付文件路径与已汇报修改时间: %+v", watch)
+	}
+}
+
+func TestAsyncDeliverableMulti(t *testing.T) {
+	h, runner := newSubagentHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead, rootID, subID := startAsyncSub(t, h, c, runner, "多轮迭代", "第一轮", "multi")
+	finishLeadTasks(t, h, c, lead.ID, "已启动")
+
+	path := deliverablePath(h, rootID, subID)
+	if err := os.WriteFile(path, []byte("第一轮交付结论"), 0o644); err != nil {
+		t.Fatalf("写入交付文件失败: %v", err)
+	}
+	runner.mu.Lock()
+	runner.subagents[subID].State = protocol.BotStateIdle
+	runner.subagents[subID].Turn = 2
+	runner.subagents[subID].Output = "第一轮终端输出"
+	runner.mu.Unlock()
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	waitUntil(t, 2*time.Second, "Lead 收到第一轮汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
+	if !strings.Contains(runner.messagesFor(lead.HerdrSessionName)[1], "第一轮交付结论") {
+		t.Fatalf("第一轮应读取交付文件")
+	}
+	finishLeadTasks(t, h, c, lead.ID, "第一轮收到")
+
+	// 第二轮未改写交付文件：不应复读第一轮旧内容，应回退终端截尾
+	sendArgs, _ := json.Marshal(map[string]any{"id": subID, "message": "继续第二轮"})
+	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_send", "arguments": string(sendArgs)}); r.Kind != protocol.ReplyKindText {
+		t.Fatalf("subagent_send 失败: %+v", r)
+	}
+	runner.mu.Lock()
+	runner.subagents[subID].State = protocol.BotStateIdle
+	runner.subagents[subID].Turn = 3
+	runner.subagents[subID].Output = "第二轮终端结论"
+	runner.mu.Unlock()
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	waitUntil(t, 2*time.Second, "Lead 收到第二轮汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 3 })
+	second := runner.messagesFor(lead.HerdrSessionName)[2]
+	if strings.Contains(second, "第一轮交付结论") {
+		t.Fatalf("第二轮未更新交付文件时不应复读旧内容:\n%s", second)
+	}
+	if !strings.Contains(second, "第二轮终端结论") || !strings.Contains(second, "最近输出摘要") {
+		t.Fatalf("第二轮应回退终端截尾输出:\n%s", second)
+	}
+	finishLeadTasks(t, h, c, lead.ID, "第二轮收到")
+
+	// 第三轮改写交付文件：应优先读取新内容
+	time.Sleep(10 * time.Millisecond)
+	if err := os.WriteFile(path, []byte("第三轮新交付结论"), 0o644); err != nil {
+		t.Fatalf("改写交付文件失败: %v", err)
+	}
+	sendArgs2, _ := json.Marshal(map[string]any{"id": subID, "message": "继续第三轮"})
+	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_send", "arguments": string(sendArgs2)})
+	runner.mu.Lock()
+	runner.subagents[subID].State = protocol.BotStateIdle
+	runner.subagents[subID].Turn = 4
+	runner.subagents[subID].Output = "第三轮终端结论"
+	runner.mu.Unlock()
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	waitUntil(t, 2*time.Second, "Lead 收到第三轮汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 4 })
+	third := runner.messagesFor(lead.HerdrSessionName)[3]
+	if !strings.Contains(third, "第三轮新交付结论") || strings.Contains(third, "第三轮终端结论") {
+		t.Fatalf("第三轮更新交付文件后应优先读取新内容:\n%s", third)
+	}
+}
