@@ -19,6 +19,27 @@ struct NativeMenuBuilderTests {
         #expect(Self.hasRedPixel(destructive))
     }
 
+    @Test("非 cell 整屏宿主必须走脱离宿主的局部快照预览，并按容器边界裁切外扩留白")
+    func detachedSnapshotPreviewGeometryForNonCellHost() {
+        #expect(!NativeContextMenuPreviewGeometry.usesDetachedSnapshot(isCellHost: true))
+        #expect(NativeContextMenuPreviewGeometry.usesDetachedSnapshot(isCellHost: false))
+
+        let container = CGRect(x: 0, y: 0, width: 400, height: 800)
+        // 常规位置卡片：四周均匀外扩 8pt，避免圆角裁切底部文字
+        let middle = NativeContextMenuPreviewGeometry.snapshotRect(
+            anchorRect: CGRect(x: 24, y: 120, width: 168, height: 220),
+            containerBounds: container
+        )
+        #expect(middle == CGRect(x: 16, y: 112, width: 184, height: 236))
+
+        // 贴边卡片：外扩部分自动裁切在容器内，不越界
+        let edge = NativeContextMenuPreviewGeometry.snapshotRect(
+            anchorRect: CGRect(x: 4, y: 2, width: 168, height: 220),
+            containerBounds: container
+        )
+        #expect(edge == CGRect(x: 0, y: 0, width: 180, height: 230))
+    }
+
     /// 把图标画到位图里，判断是否有明显偏红的像素
     private static func hasRedPixel(_ image: NSImage) -> Bool {
         let side = Int(ceil(max(image.size.width, image.size.height)))

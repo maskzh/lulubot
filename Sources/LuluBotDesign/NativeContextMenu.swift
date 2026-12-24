@@ -29,6 +29,30 @@ private struct NativeContextMenuModifier: ViewModifier {
     }
 }
 
+/// iOS 长按菜单预览的纯几何与模式判定（抽离为跨平台纯逻辑，便于双端单测覆盖）
+public enum NativeContextMenuPreviewGeometry {
+    /// 非 cell 宿主（如整屏 ScrollView）长按抬起快照时的外扩留白，避免圆角裁切卡片下方文字
+    public static let detachedPreviewPadding: CGFloat = 8
+
+    /// 是否必须改用脱离宿主的局部快照预览：
+    /// 仅 cell 宿主可直接抬起 cell 自身；非 cell 整屏 `_UIHostingView` 若直接抬起会导致整页被隐藏变黑
+    public static func usesDetachedSnapshot(isCellHost: Bool) -> Bool {
+        !isCellHost
+    }
+
+    /// 计算局部快照在容器坐标系下的截取矩形（外扩留白并裁切到容器可视范围内）
+    public static func snapshotRect(
+        anchorRect: CGRect,
+        containerBounds: CGRect,
+        padding: CGFloat = detachedPreviewPadding
+    ) -> CGRect {
+        guard !anchorRect.isEmpty, !containerBounds.isEmpty else { return .zero }
+        let expanded = anchorRect.insetBy(dx: -padding, dy: -padding)
+        let clipped = expanded.intersection(containerBounds)
+        return clipped.isNull ? .zero : clipped
+    }
+}
+
 #if canImport(UIKit)
 private struct NativeContextMenuAnchor: UIViewRepresentable {
     let provider: @MainActor () -> MenuModel
@@ -129,6 +153,8 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
     /// 当前菜单命中的元素，用于把长按预览裁到元素自身而不是整行
     private weak var activeAnchor: UIView?
     private var activeCornerRadius: CGFloat?
+    /// 非 cell 宿主（如整屏 ScrollView）长按期间复用的局部卡片快照，保证抬起与回落画面一致
+    private var activeSnapshotImage: UIImage?
 
     static func registry(for host: UIView) -> NativeContextMenuRegistry {
         if let existing = objc_getAssociatedObject(host, &nativeContextActionsRegistryKey) as? NativeContextMenuRegistry {
@@ -166,9 +192,20 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
         guard !model.isEmpty else { return nil }
         activeAnchor = entry.anchor
         activeCornerRadius = entry.cornerRadius
+        activeSnapshotImage = nil
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             NativeMenuBuilder.uiMenu(model)
         }
+    }
+
+    func contextMenuInteraction(
+        _: UIContextMenuInteraction,
+        willEndFor _: UIContextMenuConfiguration,
+        animator _: (any UIContextMenuInteractionAnimating)?
+    ) {
+        activeSnapshotImage = nil
+        activeAnchor = nil
+        activeCornerRadius = nil
     }
 
     func contextMenuInteraction(
@@ -187,16 +224,63 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
         targetedPreview()
     }
 
-    /// 只把命中的元素（如用户气泡、卡片）作为预览与高亮区域，避免整行 cell 被激活；
-    /// 未指定圆角的元素（如首页列表行）返回 nil，交回系统默认高亮
+    /// 只把命中的元素（如用户气泡、卡片）作为预览与高亮区域，避免整行 cell 或整屏宿主被抬起；
+    /// - cell 宿主：未指定圆角时返回 nil 交给系统默认整行高亮，指定圆角时裁到元素自身
+    /// - 非 cell 宿主（如 SwiftUI ScrollView 的整屏 `_UIHostingView`）：绝不能直接把 `host` 传给 `UITargetedPreview`（否则 UIKit 会隐藏整页导致全黑），改为截取命中卡片的局部快照并挂接 `UIPreviewTarget`
     private func targetedPreview() -> UITargetedPreview? {
-        guard let host, let anchor = activeAnchor, let radius = activeCornerRadius, anchor.window != nil else { return nil }
+        guard let host, let anchor = activeAnchor, host.window != nil, anchor.window != nil else { return nil }
+        let isCellHost = host is UICollectionViewCell || host is UITableViewCell
+        if NativeContextMenuPreviewGeometry.usesDetachedSnapshot(isCellHost: isCellHost) {
+            return detachedSnapshotPreview(for: anchor, in: host, cornerRadius: activeCornerRadius)
+        }
+        guard let radius = activeCornerRadius else { return nil }
         let rect = anchor.convert(anchor.bounds, to: host)
         guard !rect.isEmpty else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
         parameters.visiblePath = UIBezierPath(roundedRect: rect, cornerRadius: radius)
         return UITargetedPreview(view: host, parameters: parameters)
+    }
+
+    /// 针对整屏非 cell 宿主：截取命中卡片及其外扩背景的局部静态图，用独立 `UIImageView` + `UIPreviewTarget` 抬起
+    private func detachedSnapshotPreview(for anchor: UIView, in host: UIView, cornerRadius: CGFloat?) -> UITargetedPreview? {
+        let container = host.superview ?? host
+        let anchorRect = anchor.convert(anchor.bounds, to: container)
+        let snapshotRect = NativeContextMenuPreviewGeometry.snapshotRect(
+            anchorRect: anchorRect,
+            containerBounds: container.bounds
+        )
+        guard !snapshotRect.isEmpty else { return nil }
+
+        let image: UIImage
+        if let cached = activeSnapshotImage {
+            image = cached
+        } else {
+            let renderer = UIGraphicsImageRenderer(size: snapshotRect.size)
+            let rendered = renderer.image { _ in
+                container.drawHierarchy(
+                    in: CGRect(
+                        x: -snapshotRect.minX,
+                        y: -snapshotRect.minY,
+                        width: container.bounds.width,
+                        height: container.bounds.height
+                    ),
+                    afterScreenUpdates: false
+                )
+            }
+            activeSnapshotImage = rendered
+            image = rendered
+        }
+
+        let previewView = UIImageView(image: image)
+        previewView.frame = CGRect(origin: .zero, size: snapshotRect.size)
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        let radius = cornerRadius ?? DS.Radius.xl
+        parameters.visiblePath = UIBezierPath(roundedRect: previewView.bounds, cornerRadius: radius)
+        let centerInHost = container.convert(CGPoint(x: snapshotRect.midX, y: snapshotRect.midY), to: host)
+        let target = UIPreviewTarget(container: host, center: centerInHost)
+        return UITargetedPreview(view: previewView, parameters: parameters, target: target)
     }
 
     /// 触点所在的最内层元素（层级最深优先，其次面积更小者）
