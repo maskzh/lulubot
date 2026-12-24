@@ -39,8 +39,6 @@ public struct TranscriptBlock: Equatable, Sendable {
 
     /// 用户发言人标识
     static let userSpeaker = "user"
-    /// 异步子代理汇报胶囊的发言人标识
-    static let subagentSpeaker = "subagent"
     /// 单聊尾行（思考中与子代理）共用的条目标识，两者之间为块内间距
     private static let botTailEntryId = "tail-bot"
 

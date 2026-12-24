@@ -1,10 +1,11 @@
 import Foundation
 import Testing
+@testable import LuluBotClient
 @testable import LuluBotCore
 @testable import LuluBotDesign
 
 @MainActor
-@Suite("异步子代理唤醒胶囊：独立识别、展示文案与跨 Bot 协作隔离")
+@Suite("异步子代理内部唤醒：聊天流隐藏、保留正式回复与跨 Bot 协作隔离")
 struct SubagentWakePillTests {
     private static func makePreparedItems(_ tasks: [DispatchTask]) -> [PreparedTranscriptItem] {
         TranscriptTimelineItem.build(for: tasks).map { item in
@@ -21,7 +22,14 @@ struct SubagentWakePillTests {
         }
     }
 
-    @Test("DispatchTask.isSubagentWake 仅匹配单聊中 senderBotId == botId 且 fromBotId == nil 的唤醒任务")
+    private static func rows(
+        _ tasks: [DispatchTask],
+        surfaces: [BotSurface] = []
+    ) -> [TranscriptDisplayRow] {
+        TranscriptRowBuilder.rows(makePreparedItems(tasks), surfaces: surfaces, showsReplyActions: false)
+    }
+
+    @Test("DispatchTask.isSubagentWake 仅匹配单聊中 senderBotId == 自身 botId 且非空的内部唤醒任务")
     func subagentWakeIdentification() {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -79,6 +87,15 @@ struct SubagentWakePillTests {
             createdAt: base,
             status: .completed
         )
+        let emptyBotId = DispatchTask(
+            id: "t-empty",
+            botId: "",
+            botName: "",
+            prompt: "空标识",
+            senderBotId: "",
+            createdAt: base,
+            status: .completed
+        )
         let normalUser = DispatchTask(
             id: "t-user",
             botId: "lumi",
@@ -92,72 +109,12 @@ struct SubagentWakePillTests {
         #expect(crossBotRequest.isSubagentWake == false)
         #expect(withFromBot.isSubagentWake == false)
         #expect(inGroup.isSubagentWake == false)
+        #expect(emptyBotId.isSubagentWake == false)
         #expect(normalUser.isSubagentWake == false)
     }
 
-    @Test("SubagentWakePresentation 解析标准汇报首行、终端图标、中英文案与异常括号 cwd")
-    func subagentWakePresentationParsing() {
-        // 图标与项目现有子代理工具组、终端入口完全一致
-        #expect(SubagentWakePresentation.symbolName == BotToolGroup.subagents.systemImage)
-        #expect(SubagentWakePresentation.symbolName == SessionTerminalEntry.symbolName)
-        #expect(SubagentWakePresentation.symbolName == "terminal")
-
-        // 1. 标准完成汇报（含多行输出摘要与操作提示）
-        let completedText = """
-        异步编码子代理 `fix-pill-01`（codex · cwd: /Users/zyc/repo）已完成本轮工作。
-
-        最近输出摘要：
-        ```
-        all tests passed
-        ```
-
-        如需继续追问请调用 `subagent_send`。
-        """
-        let zh = SubagentWakePresentation.parse(completedText, language: .zhHans)
-        #expect(zh.subagentName == "fix-pill-01")
-        #expect(zh.pillLabel == "子代理")
-        #expect(zh.pillSummary == "fix-pill-01 · 已完成本轮工作")
-        #expect(zh.detailTitle == "子代理汇报")
-        #expect(zh.detailSubtitle == "fix-pill-01")
-        #expect(zh.inlinePreview == "子代理：fix-pill-01 · 已完成本轮工作")
-
-        let en = SubagentWakePresentation.parse(completedText, language: .en)
-        #expect(en.pillLabel == "Subagent")
-        #expect(en.detailTitle == "Subagent Report")
-        #expect(en.detailSubtitle == "fix-pill-01")
-        #expect(en.inlinePreview == "Subagent: fix-pill-01 · 已完成本轮工作")
-
-        // 2. 异常退出 + cwd 中包含半角括号，不误截断括号
-        let exitText = "异步编码子代理 `sub-worker`（claude-code · cwd: /Users/zyc/My (Project)）异常退出（exit=1）。"
-        let exited = SubagentWakePresentation.parse(exitText, language: .zhHans)
-        #expect(exited.subagentName == "sub-worker")
-        #expect(exited.pillSummary == "sub-worker · 异常退出（exit=1）")
-
-        // 3. 阻塞等待汇报
-        let blockedText = """
-        异步编码子代理 `sub-blk`（claude-code · cwd: /tmp/w）进入阻塞等待处理。
-        阻塞原因（approval）：需要确认执行命令
-        """
-        let blocked = SubagentWakePresentation.parse(blockedText, language: .zhHans)
-        #expect(blocked.subagentName == "sub-blk")
-        #expect(blocked.pillSummary == "sub-blk · 进入阻塞等待处理")
-
-        // 4. 忙时合并唤醒或非标准多行文案回退：取首个非空行并清理反引号
-        let mergedText = "协作板有 2 条新进展，请结合上方 <board> 记录继续处理。\n第二行忽略"
-        let merged = SubagentWakePresentation.parse(mergedText, language: .zhHans)
-        #expect(merged.subagentName == nil)
-        #expect(merged.detailTitle == "子代理汇报")
-        #expect(merged.detailSubtitle == nil)
-        #expect(merged.pillSummary == "协作板有 2 条新进展，请结合上方 <board> 记录继续处理。")
-
-        // 5. 空文案回退到标题，不出现悬空冒号
-        let empty = SubagentWakePresentation.parse("   \n  ", language: .zhHans)
-        #expect(empty.pillSummary.isEmpty)
-        #expect(empty.inlinePreview == "子代理汇报")
-    }
-
-    @Test("聊天流对自发子代理唤醒生成 subagentPill，保留父 Bot 回复，且跨 Bot 协作保持 botPill 不变")
-    func transcriptRowsSeparateSubagentPillFromBotCollaborationPill() throws {
+    @Test("聊天流隐藏自发子代理唤醒提示行，保留父 Bot 的 post/reply/surfaces，跨 Bot 协作胶囊不受影响")
+    func transcriptHidesSubagentWakeButKeepsReplyPostSurfacesAndBotPill() throws {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         let wakePrompt = "异步编码子代理 `sub-1`（codex · cwd: /tmp/repo）已完成本轮工作。"
         var wakeTask = DispatchTask(
@@ -170,7 +127,29 @@ struct SubagentWakePillTests {
             createdAt: base,
             status: .completed
         )
+        wakeTask.postReplies = [TaskReply(text: "正在整理结论", createdAt: base.addingTimeInterval(2))]
         wakeTask.reply = TaskReply(text: "子代理已改好，测试全部通过。", createdAt: base.addingTimeInterval(5))
+
+        // 仍在处理中的唤醒任务绑定了交互卡片：没有 user 行时卡片也必须保留
+        let cardWakeTask = DispatchTask(
+            id: "t-wake-card",
+            botId: "lumi",
+            botName: "Lumi",
+            prompt: "异步编码子代理 `sub-2`（claude-code · cwd: /tmp/repo）进入阻塞等待处理。",
+            fromBotId: nil,
+            senderBotId: "lumi",
+            createdAt: base.addingTimeInterval(10),
+            status: .running
+        )
+        let card = BotSurface(
+            id: "sf-wake-card",
+            botId: "lumi",
+            taskId: cardWakeTask.id,
+            mode: .interactive,
+            title: "确认卡片",
+            components: [],
+            createdAt: base.addingTimeInterval(11)
+        )
 
         var collabReplyTask = DispatchTask(
             id: "t-collab",
@@ -195,42 +174,92 @@ struct SubagentWakePillTests {
             status: .completed
         )
 
-        let items = Self.makePreparedItems([wakeTask, collabReplyTask, collabReqTask])
-        let rows = TranscriptRowBuilder.rows(items, surfaces: [], showsReplyActions: false)
+        let tasks = [wakeTask, cardWakeTask, collabReplyTask, collabReqTask]
+        let items = Self.makePreparedItems(tasks)
+        let rows = Self.rows(tasks, surfaces: [card])
 
-        // 1. 子代理唤醒生成独立 .subagentPill，而非 .botPill，且父 Bot 回复照常渲染
-        let wakeRow = try #require(rows.first { $0.id == "u-t-wake" })
-        #expect(wakeRow.kind == .subagentPill(text: wakePrompt))
+        // 1. 子代理内部唤醒不再生成任何胶囊行
+        #expect(rows.first { $0.id == "u-t-wake" } == nil)
+        #expect(rows.first { $0.id == "u-t-wake-card" } == nil)
+
+        // 2. 父 Bot 的 post、正式 reply 与绑定的卡片照常渲染
+        #expect(rows.contains { $0.id == "p-t-wake-0-b0" })
         let wakeReplyRow = try #require(rows.first { $0.id == "r-t-wake-b0" })
         if case .replyMarkdown(_, let md) = wakeReplyRow.kind {
             #expect(md == "子代理已改好，测试全部通过。")
         } else {
             Issue.record("子代理唤醒后的父 Bot 回复应正常渲染")
         }
+        #expect(rows.contains { $0.id == "surface-sf-wake-card" })
 
-        // 2. 跨 Bot 协作回复与请求 100% 保持原 .botPill 行为
+        // 3. 跨 Bot 协作回复与请求 100% 保持原 .botPill 行为
         let collabReplyRow = try #require(rows.first { $0.id == "u-t-collab" })
         #expect(collabReplyRow.kind == .botPill(senderBotId: "architect", isReply: true, text: "架构评审完成"))
-
         let collabReqRow = try #require(rows.first { $0.id == "u-t-collab-req" })
         #expect(collabReqRow.kind == .botPill(senderBotId: "architect", isReply: false, text: "请帮忙检查构建脚本"))
 
-        // 3. 子代理胶囊与跨 Bot 胶囊均不进入可引用用户消息集合
+        // 4. 隐藏提示词不进入可引用用户消息集合
         let quotes = TranscriptRowBuilder.quoteSources(items)
         #expect(quotes["u-t-wake"] == nil)
+        #expect(quotes["u-t-wake-card"] == nil)
         #expect(quotes["u-t-collab"] == nil)
         #expect(quotes["r-t-wake"] != nil)
     }
 
-    @Test("子代理唤醒任务被其他任务插队时，回复引用标签使用清爽的子代理摘要而非原始提示词")
-    func crossTaskQuoteUsesCleanSubagentSummary() {
+    @Test("隐藏唤醒行后时间分隔线只按可见行计算，不产生孤立或多余的分隔线")
+    func hiddenWakeDoesNotCreateOrphanTimeSeparator() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var normalTask = DispatchTask(
+            id: "t-normal",
+            botId: "lumi",
+            botName: "Lumi",
+            prompt: "帮我查下日志",
+            createdAt: base,
+            status: .completed
+        )
+        normalTask.reply = TaskReply(text: "查到了", createdAt: base.addingTimeInterval(5))
+
+        // 1. 与上一条可见消息只隔 1 分钟：隐藏唤醒行后不应在回复前多出分隔线
+        var nearWake = DispatchTask(
+            id: "t-wake-near",
+            botId: "lumi",
+            botName: "Lumi",
+            prompt: "协作板有 2 条新进展，请结合上方 <board> 记录继续处理。",
+            senderBotId: "lumi",
+            createdAt: base.addingTimeInterval(60),
+            status: .completed
+        )
+        nearWake.reply = TaskReply(text: "近处父 Bot 回复", createdAt: base.addingTimeInterval(65))
+
+        // 2. 与上一条可见消息隔超过 30 分钟：分隔线应落在这条可见回复上
+        var farWake = DispatchTask(
+            id: "t-wake-far",
+            botId: "lumi",
+            botName: "Lumi",
+            prompt: "异步编码子代理 `sub-far`（codex · cwd: /tmp/repo）已退出（exit=1）。",
+            senderBotId: "lumi",
+            createdAt: base.addingTimeInterval(4000),
+            status: .completed
+        )
+        farWake.reply = TaskReply(text: "远处父 Bot 回复", createdAt: base.addingTimeInterval(4010))
+
+        let rows = Self.rows([normalTask, nearWake, farWake])
+        let separatorIds = rows.compactMap { row -> String? in
+            if case .timeSeparator = row.kind { return row.id }
+            return nil
+        }
+        #expect(separatorIds == ["sep-u-t-normal", "sep-r-t-wake-far"])
+        #expect(!rows.contains { $0.id.hasPrefix("sep-u-t-wake") })
+    }
+
+    @Test("子代理唤醒回复被其他任务插队时，隐藏提示行不再生成引用标签")
+    func interleavedWakeReplyHasNoQuoteLabel() throws {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         var wakeTask = DispatchTask(
             id: "t-wake",
             botId: "lumi",
             botName: "Lumi",
-            prompt: "异步编码子代理 `sub-9`（codex · cwd: /Users/zyc/very/long/path）已完成本轮工作。",
-            fromBotId: nil,
+            prompt: "异步编码子代理 `sub-9`（codex · cwd: /tmp/repo）已完成本轮工作。",
             senderBotId: "lumi",
             createdAt: base,
             status: .completed
@@ -248,11 +277,92 @@ struct SubagentWakePillTests {
         inserted.reply = TaskReply(text: "马上就好", createdAt: base.addingTimeInterval(15))
 
         let items = TranscriptTimelineItem.build(for: [wakeTask, inserted])
-        let expected = SubagentWakePresentation.parse(wakeTask.userFacingPrompt).inlinePreview
-        if case .reply(_, _, let quote, _) = items.last?.entry {
-            #expect(quote == expected)
+        if case .reply(let task, _, let quote, _) = items.last?.entry {
+            #expect(task.id == wakeTask.id)
+            #expect(quote == nil)
         } else {
-            Issue.record("预期最后一条为带引用的父 Bot 回复")
+            Issue.record("预期最后一条为父 Bot 回复")
         }
+        let rows = Self.rows([wakeTask, inserted])
+        #expect(rows.first { $0.id == "r-t-wake-hdr" } == nil)
+        #expect(rows.contains { $0.id == "r-t-wake-b0" })
+    }
+
+    @Test("会话列表预览跳过内部唤醒提示词，优先展示父 Bot 正式回复")
+    func conversationPreviewSkipsSubagentWakePrompt() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var normalTask = DispatchTask(
+            id: "t-normal",
+            botId: "lumi",
+            botName: "Lumi",
+            prompt: "帮我修个 bug",
+            createdAt: base,
+            status: .completed
+        )
+        normalTask.reply = TaskReply(text: "已经修好了", createdAt: base.addingTimeInterval(5))
+
+        // 唤醒任务没有回复时跳过内部提示词，回退到上一条可见消息的回复
+        let pendingWake = DispatchTask(
+            id: "t-wake-pending",
+            botId: "lumi",
+            botName: "Lumi",
+            prompt: "协作板有 2 条新进展，请结合上方 <board> 记录继续处理。",
+            senderBotId: "lumi",
+            createdAt: base.addingTimeInterval(60),
+            status: .running
+        )
+        #expect(ConversationPreview.text(for: [normalTask, pendingWake], fallback: "简介") == "已经修好了")
+
+        // 唤醒任务已有父 Bot 正式回复时正常展示回复
+        var repliedWake = pendingWake
+        repliedWake.status = .completed
+        repliedWake.reply = TaskReply(text: "子代理汇报已处理完成", createdAt: base.addingTimeInterval(70))
+        #expect(ConversationPreview.text(for: [normalTask, repliedWake], fallback: "简介") == "子代理汇报已处理完成")
+
+        // 只有 post 过程说明时沿用原逻辑展示最后一条 post
+        var postedWake = pendingWake
+        postedWake.postReplies = [TaskReply(text: "正在继续处理中", createdAt: base.addingTimeInterval(65))]
+        #expect(ConversationPreview.text(for: [normalTask, postedWake], fallback: "简介") == "正在继续处理中")
+
+        // 仅有一条尚未回复的唤醒任务时回退到 Bot 简介，不暴露内部提示词
+        #expect(ConversationPreview.text(for: [pendingWake], fallback: "简介") == "简介")
+
+        // 普通用户任务仍展示用户提问，跨 Bot 协作胶囊文本仍正常展示
+        let plainUser = DispatchTask(
+            id: "t-user",
+            botId: "lumi",
+            botName: "Lumi",
+            prompt: "请帮忙看下发布单",
+            createdAt: base.addingTimeInterval(80),
+            status: .running
+        )
+        let crossBot = DispatchTask(
+            id: "t-collab",
+            botId: "lumi",
+            botName: "Lumi",
+            prompt: "架构评审完成",
+            senderBotId: "architect",
+            createdAt: base.addingTimeInterval(90),
+            status: .running
+        )
+        #expect(ConversationPreview.text(for: [plainUser], fallback: "简介") == "请帮忙看下发布单")
+        #expect(ConversationPreview.text(for: [crossBot], fallback: "简介") == "架构评审完成")
+    }
+
+    @Test("子代理内部唤醒任务不产生未读事件")
+    func subagentWakeDoesNotProduceUnread() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let wakeTask = DispatchTask(
+            id: "t-wake",
+            botId: "lumi",
+            botName: "Lumi",
+            prompt: "异步编码子代理 `sub-1`（codex · cwd: /tmp/repo）已完成本轮工作。",
+            senderBotId: "lumi",
+            createdAt: base,
+            status: .completed,
+            reply: TaskReply(text: "父 Bot 回复", createdAt: base.addingTimeInterval(5))
+        )
+        let events = UnreadCalculator.events(for: "lumi", tasks: [wakeTask], surfaces: [])
+        #expect(events.isEmpty)
     }
 }

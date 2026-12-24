@@ -64,6 +64,11 @@ public enum TranscriptEntry: Identifiable, Equatable, Sendable {
         if case .notice = self { return true } else { return false }
     }
 
+    /// 是否为不渲染的内部子代理唤醒提示行（保留任务下的回复、卡片与通知）
+    public var isHiddenSubagentWake: Bool {
+        if case .user(let task) = self { return task.isSubagentWake } else { return false }
+    }
+
     public static func timeline(for tasks: [DispatchTask]) -> [TranscriptEntry] {
         var raw: [TranscriptEntry] = []
         raw.reserveCapacity(tasks.count * 2)
@@ -99,10 +104,9 @@ public enum TranscriptEntry: Identifiable, Equatable, Sendable {
             let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
             guard previousTaskId != entry.task.id, !entry.task.isProactive, !entry.task.isGroupMemberTask,
                   case .reply(let task, let reply, _, let postIndex) = entry else { return entry }
-            let promptText = task.isSubagentWake
-                ? SubagentWakePresentation.parse(task.userFacingPrompt).inlinePreview
-                : task.userFacingPrompt
-            return .reply(task, reply, quote: quoteSnippet(promptText), postIndex: postIndex)
+            // 内部子代理唤醒提示行已隐藏，回复不再生成指向不可见提示词的引用标签
+            guard !task.isSubagentWake else { return entry }
+            return .reply(task, reply, quote: quoteSnippet(task.userFacingPrompt), postIndex: postIndex)
         }
     }
 
@@ -136,11 +140,16 @@ public struct TranscriptTimelineItem: Identifiable, Equatable, Sendable {
         separatorGap: TimeInterval = defaultSeparatorGap
     ) -> [TranscriptTimelineItem] {
         let entries = TranscriptEntry.timeline(for: tasks)
-        return entries.enumerated().map { index, entry in
-            let previous = index > 0 ? entries[index - 1] : nil
+        var lastVisibleEntry: TranscriptEntry?
+        return entries.map { entry in
+            // 隐藏行不参与时间分隔线计算，也不在自身挂分隔线，避免留下孤立的分隔线
+            if entry.isHiddenSubagentWake {
+                return TranscriptTimelineItem(entry: entry, timeSeparatorDate: nil)
+            }
             let needsSeparator = !entry.isReset && (
-                previous.map { entry.date.timeIntervalSince($0.date) > separatorGap } ?? true
+                lastVisibleEntry.map { entry.date.timeIntervalSince($0.date) > separatorGap } ?? true
             )
+            lastVisibleEntry = entry
             return TranscriptTimelineItem(entry: entry, timeSeparatorDate: needsSeparator ? entry.date : nil)
         }
     }

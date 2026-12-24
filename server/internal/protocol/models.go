@@ -532,6 +532,17 @@ func (t DispatchTask) IsSystemMessage() bool {
 	return t.IsSystemEvent || strings.HasPrefix(t.Prompt, SurfaceCallbackPromptPrefix)
 }
 
+// IsSubagentWake 是否为异步子代理汇报触发的内部唤醒任务（单聊 senderBotId 为自身 botId 且非空；跨 Bot 协作与群聊不受影响）。
+func (t DispatchTask) IsSubagentWake() bool {
+	if t.BotID == "" || t.SenderBotID == nil || *t.SenderBotID == "" || *t.SenderBotID != t.BotID {
+		return false
+	}
+	if t.FromBotID != nil && strings.TrimSpace(*t.FromBotID) != "" {
+		return false
+	}
+	return t.GroupID == nil || strings.TrimSpace(*t.GroupID) == ""
+}
+
 // MarshalJSON 保证 followUps、postReplies、steps 编码为 [] 而非 null。
 func (t DispatchTask) MarshalJSON() ([]byte, error) {
 	type alias DispatchTask
