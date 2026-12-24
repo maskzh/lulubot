@@ -46,6 +46,8 @@ const (
 	boardAttrFromSeq = "from_seq"
 	// boardAttrToSeq 共享板 XML 中标识结束 seq 的属性名。
 	boardAttrToSeq = "to_seq"
+	// boardAttrPending 共享板 XML 中标识尚未完成的下游成员名单的属性名。
+	boardAttrPending = "pending"
 	// boardMergedWakePromptFmt 忙时合并拉取多条板消息时的默认提示正文格式。
 	boardMergedWakePromptFmt = "协作板有 %d 条新进展，请结合上方 <board> 记录继续处理。"
 	// boardTaskFailedNoticeFmt 协作任务带原因失败时写入共享板并回流上游的提示格式。
@@ -855,6 +857,9 @@ func (e *Engine) flushPendingBoardWakesLocked(botID string) {
 			if entry.FromBotID == botID {
 				continue
 			}
+			if isIrrelevantBoardDispatch(entry, botID, state.CoordinatorBotID) {
+				continue
+			}
 			unread = append(unread, entry)
 		}
 		if len(unread) == 0 {
@@ -939,6 +944,9 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 		if isSelfPromptBoardEntry(entry, task) {
 			continue
 		}
+		if isIrrelevantBoardDispatch(entry, recipient.ID, state.CoordinatorBotID) {
+			continue
+		}
 		unread = append(unread, entry)
 	}
 	// 用户通过引用历史消息切回已读过的协作板时，若无新增未读则回溯附带最近若干条记录帮助召回上下文
@@ -948,6 +956,9 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 			if isSelfPromptBoardEntry(entry, task) {
 				continue
 			}
+			if isIrrelevantBoardDispatch(entry, recipient.ID, state.CoordinatorBotID) {
+				continue
+			}
 			recall = append(recall, entry)
 		}
 		if len(recall) > maxQuotedBoardRecallEntries {
@@ -955,7 +966,20 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 		}
 		unread = recall
 	}
+
+	var pendingNames []string
+	if task.FromBotID == nil {
+		pendingNames = e.pendingBoardDownstreamNames(rootID, task.ID, recipient.ID)
+	}
 	if len(unread) == 0 {
+		if len(pendingNames) > 0 {
+			boardAttrs := []group.Attr{
+				group.AttrString("root", rootID),
+				group.AttrString("path", e.store.BoardFilePath(rootID)),
+				group.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")),
+			}
+			return group.FormatElement(boardEnvelopeTag, boardAttrs, ""), maxSeq
+		}
 		return "", maxSeq
 	}
 
@@ -1023,7 +1047,102 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 	if anyTruncated {
 		boardAttrs = append(boardAttrs, group.AttrString(boardAttrTruncated, "true"))
 	}
+	if len(pendingNames) > 0 {
+		boardAttrs = append(boardAttrs, group.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")))
+	}
 	return group.FormatElement(boardEnvelopeTag, boardAttrs, strings.Join(lines, "\n")), maxSeq
+}
+
+// isIrrelevantBoardDispatch 判断一条板记录是否为发给其他 Bot 的无关派单（协调者视角保留全部派单以便全局统筹）。
+func isIrrelevantBoardDispatch(entry store.BoardEntry, recipientID, coordinatorID string) bool {
+	if entry.Kind != store.BoardEntryKindDispatch {
+		return false
+	}
+	if entry.TargetBotID == "" || entry.TargetBotID == recipientID {
+		return false
+	}
+	if coordinatorID != "" && recipientID == coordinatorID {
+		return false
+	}
+	return true
+}
+
+// pendingBoardDownstreamNames 汇总同一协作板上除自身外仍在运行/排队/待唤醒的下游成员名称（线程安全）。
+func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID string) []string {
+	seen := make(map[string]struct{})
+	names := make([]string, 0)
+	addName := func(name string) {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			return
+		}
+		if _, dup := seen[trimmed]; dup {
+			return
+		}
+		seen[trimmed] = struct{}{}
+		names = append(names, trimmed)
+	}
+
+	for _, tk := range e.store.LoadTasks() {
+		if tk.ID == excludeTaskID || tk.GroupID != nil || tk.BotID == selfBotID {
+			continue
+		}
+		if tk.RootTaskID == nil || strings.TrimSpace(*tk.RootTaskID) != rootID {
+			continue
+		}
+		if !protocol.IsPendingTaskStatus(tk.Status) {
+			continue
+		}
+		name := tk.BotName
+		if strings.TrimSpace(name) == "" {
+			name = e.botNameByID(tk.BotID)
+		}
+		addName(name)
+	}
+
+	if state, err := e.store.LoadBoardState(rootID); err == nil {
+		for bid, pending := range state.PendingWakeByBot {
+			if !pending || bid == selfBotID {
+				continue
+			}
+			addName(e.botNameByID(bid))
+		}
+		for id, watch := range state.Subagents {
+			if watch.Completed {
+				continue
+			}
+			subID := watch.SubagentID
+			if subID == "" {
+				subID = id
+			}
+			addName(subagentBoardSenderPrefix + subID)
+		}
+	}
+
+	sort.Strings(names)
+	return names
+}
+
+// canSilentlyCompleteOnTurnEndLocked 判断协调者单聊任务在回合结束且未调用 reply 时是否允许静默收口：
+// 仅当协作板上仍有未完成的下游成员，或本板已有待合并回流给自己的挂起唤醒时放行；全部收口后仍保留 reminder 兜底。
+func (e *Engine) canSilentlyCompleteOnTurnEndLocked(task protocol.DispatchTask) bool {
+	if task.GroupID != nil && *task.GroupID != "" {
+		return false
+	}
+	if task.FromBotID != nil && strings.TrimSpace(*task.FromBotID) != "" {
+		return false
+	}
+	if task.RootTaskID == nil || strings.TrimSpace(*task.RootTaskID) == "" {
+		return false
+	}
+	rootID := strings.TrimSpace(*task.RootTaskID)
+	if len(e.pendingBoardDownstreamNames(rootID, task.ID, task.BotID)) > 0 {
+		return true
+	}
+	if state, err := e.store.LoadBoardState(rootID); err == nil && state.PendingWakeByBot[task.BotID] {
+		return true
+	}
+	return false
 }
 
 func isSelfPromptBoardEntry(entry store.BoardEntry, task protocol.DispatchTask) bool {

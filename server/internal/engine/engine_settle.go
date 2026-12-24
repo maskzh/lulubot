@@ -92,6 +92,8 @@ func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status 
 			}
 			if latest.Reply != nil {
 				e.completeTaskLocked(*latest)
+			} else if e.canSilentlyCompleteOnTurnEndLocked(*latest) {
+				e.completeTaskLocked(*latest)
 			} else if !latest.ReplyReminded {
 				if bot, ok := e.findBotLocked(botID); ok {
 					e.remindReplyLocked(*latest, bot)
