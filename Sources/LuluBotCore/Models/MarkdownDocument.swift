@@ -42,6 +42,9 @@ public enum MarkdownSegment: Equatable, Sendable {
 /// 基于 swift-markdown（cmark-gfm：表格、删除线、任务列表、自动链接）的块级解析；
 /// 行内样式转成 Foundation 的 inlinePresentationIntent / link 属性，供 SwiftUI Text 直接渲染
 public enum MarkdownDocument {
+    /// Markdown 文件分片预览时的单块 UTF-8 字节预算上限（控制单次 CoreText 排版耗时在毫秒级，避免长文档卡死主线程）
+    public static let defaultPreviewChunkUTF8Bytes = 4 * 1024
+
     public static func parse(_ markdown: String, homeDirectory: String? = nil) -> [MarkdownBlock] {
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         // 关闭智能标点：正文里的 --flag、直引号要原样保留
@@ -87,6 +90,123 @@ public enum MarkdownDocument {
             segments.append(.markdown(tail))
         }
         return segments
+    }
+
+    /// 文件预览专用分段：除拆分独占一段的图片外，还按块级边界（及超长列表的列表项边界）将长文档切成有界分片，
+    /// 配合 LazyVStack 按需排版，避免数百 KB 长 Markdown 在单次 CoreText 布局中阻塞主线程。
+    public static func previewSegments(
+        _ markdown: String,
+        homeDirectory: String? = nil,
+        maxChunkUTF8Bytes: Int = defaultPreviewChunkUTF8Bytes
+    ) -> [MarkdownSegment] {
+        guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let budget = max(1, maxChunkUTF8Bytes)
+        let document = Document(parsing: markdown, options: .disableSmartOpts)
+        let utf8 = Array(markdown.utf8)
+        var lineStarts = [0]
+        for (index, byte) in utf8.enumerated() where byte == UInt8(ascii: "\n") {
+            lineStarts.append(index + 1)
+        }
+        func offset(_ location: SourceLocation) -> Int {
+            let line = min(max(location.line - 1, 0), lineStarts.count - 1)
+            return min(lineStarts[line] + location.column - 1, utf8.count)
+        }
+        func sliceText(from start: Int, to end: Int) -> String? {
+            guard start < end else { return nil }
+            let slice = String(decoding: utf8[start..<end], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return slice.isEmpty ? nil : slice
+        }
+
+        enum Unit {
+            case text(start: Int, end: Int)
+            case image(alt: String, url: URL)
+        }
+
+        let topBlocks = Array(document.blockChildren)
+        let blockStarts: [Int?] = topBlocks.map { $0.range.map { offset($0.lowerBound) } }
+        var units: [Unit] = []
+
+        for (index, child) in topBlocks.enumerated() {
+            if let paragraph = child as? Paragraph,
+               case .image(let alt, let url) = standaloneImage(paragraph, homeDirectory: homeDirectory) {
+                units.append(.image(alt: alt, url: url))
+                continue
+            }
+            guard let blockStart = blockStarts[index] else { continue }
+            var blockEnd = utf8.count
+            for nextIdx in (index + 1)..<topBlocks.count {
+                if let nextStart = blockStarts[nextIdx] {
+                    blockEnd = nextStart
+                    break
+                }
+            }
+            guard blockStart < blockEnd else { continue }
+
+            // 超长连续列表按顶层 ListItem 边界展开，保留原始前缀（- / 1. / 2.），防止单块几十上百 KB 拖慢 CoreText
+            if (blockEnd - blockStart) > budget {
+                let listItems: [ListItem]?
+                if let unordered = child as? UnorderedList {
+                    listItems = Array(unordered.listItems)
+                } else if let ordered = child as? OrderedList {
+                    listItems = Array(ordered.listItems)
+                } else {
+                    listItems = nil
+                }
+                if let listItems, listItems.count > 1 {
+                    let itemStarts = listItems.enumerated().map { idx, item -> Int in
+                        if idx == 0 { return blockStart }
+                        return item.range.map { max(blockStart, min(offset($0.lowerBound), blockEnd)) } ?? blockStart
+                    }
+                    for itemIdx in 0..<itemStarts.count {
+                        let s = itemStarts[itemIdx]
+                        let e = itemIdx + 1 < itemStarts.count ? itemStarts[itemIdx + 1] : blockEnd
+                        if s < e {
+                            units.append(.text(start: s, end: e))
+                        }
+                    }
+                    continue
+                }
+            }
+
+            units.append(.text(start: blockStart, end: blockEnd))
+        }
+
+        var result: [MarkdownSegment] = []
+        var chunkStart: Int?
+        var chunkEnd = 0
+
+        func flushChunk() {
+            guard let start = chunkStart else { return }
+            if let text = sliceText(from: start, to: chunkEnd) {
+                result.append(.markdown(text))
+            }
+            chunkStart = nil
+            chunkEnd = 0
+        }
+
+        for unit in units {
+            switch unit {
+            case .image(let alt, let url):
+                flushChunk()
+                result.append(.image(alt: alt, url: url))
+            case .text(let start, let end):
+                if let currentStart = chunkStart {
+                    // 若前后文本不连续（中间有跳过块）或合并后超过预算，先落盘当前分片
+                    if start != chunkEnd || (end - currentStart) > budget {
+                        flushChunk()
+                        chunkStart = start
+                        chunkEnd = end
+                    } else {
+                        chunkEnd = end
+                    }
+                } else {
+                    chunkStart = start
+                    chunkEnd = end
+                }
+            }
+        }
+        flushChunk()
+        return result
     }
 
     /// 纯文本预览（列表副标题等单行摘要）：去掉 Markdown 标记，各块按空格连成一行

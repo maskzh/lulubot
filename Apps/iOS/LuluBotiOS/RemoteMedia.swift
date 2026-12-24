@@ -224,12 +224,15 @@ enum RemoteMedia {
 
     // MARK: - 预览控制器呈现（零卸载底层页面、零闪屏）
 
-    /// 后台读取 Markdown 正文并以 `.pageSheet` 弹出原生 MarkdownView 预览；超大或非 UTF-8 自动回退 QuickLook
+    /// 后台读取并按块预分片 Markdown 正文，以 `.pageSheet` 弹出原生 MarkdownView 预览；超大或非 UTF-8 自动回退 QuickLook
     private static func presentMarkdownOrFallback(localURL: URL, title: String, remoteFiles: RemoteFiles = fallbackRemoteFiles) async {
-        let text = await Task.detached(priority: .userInitiated) {
-            MediaPreviewRouter.loadMarkdownPreviewText(at: localURL)
+        let homeDirectory = remoteFiles.homeDirectory
+        let prepared: (text: String, segments: [MarkdownSegment])? = await Task.detached(priority: .userInitiated) {
+            guard let text = MediaPreviewRouter.loadMarkdownPreviewText(at: localURL) else { return nil }
+            let segments = MarkdownDocument.previewSegments(text, homeDirectory: homeDirectory)
+            return (text, segments)
         }.value
-        guard let text else {
+        guard let prepared else {
             presentQuickLook(localURL: localURL)
             return
         }
@@ -237,7 +240,8 @@ enum RemoteMedia {
         dismissActiveKeyboard()
         let sheet = MarkdownFilePreviewSheet(
             title: title,
-            markdown: text,
+            markdown: prepared.text,
+            segments: prepared.segments,
             fileURL: localURL,
             onOpenURL: { targetURL in
                 if targetURL.isFileURL {
