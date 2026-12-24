@@ -31,7 +31,7 @@ extension AppState {
     func ensureLocalSession(for connection: MacConnection? = nil) -> Bool {
         let target = connection ?? localConnection
         guard target.session.isRemote else { return true }
-        target.session.toast = L("已连接远程 server，请 ssh 到服务器后用 hc attach 查看会话", "Connected to a remote server; ssh to it and use hc attach to view the session")
+        target.session.toast = L("已连接远程服务端，请 ssh 到对应主机后用 hc attach 查看会话", "Connected to a remote server; ssh to it and use hc attach to view the session")
         return false
     }
 

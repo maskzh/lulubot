@@ -69,7 +69,7 @@ struct ConversationDetailView: View {
             }
             Section {
                 if !serverName.isEmpty {
-                    LabeledContent(L("服务器", "Server")) {
+                    LabeledContent(L("服务端", "Server")) {
                         Text(serverName)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -441,7 +441,7 @@ struct ConversationDetailView: View {
                 TextField(L("群名称", "Group Name"), text: $nameInput)
                     .onSubmit { renameGroup(group) }
                 if !serverName.isEmpty {
-                    LabeledContent(L("服务器", "Server")) {
+                    LabeledContent(L("服务端", "Server")) {
                         Text(serverName)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

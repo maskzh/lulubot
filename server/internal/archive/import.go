@@ -119,7 +119,7 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	// 防止目标服出现多个 Lead Bot
 	if newBot.IsLead && hasOtherLead(existingBots, newBot.ID) {
 		newBot.IsLead = false
-		warnings = append(warnings, "目标服务器已存在主助手，已将导入 Bot 调整为普通 Bot")
+		warnings = append(warnings, "目标服务端已存在主助手，已将导入 Bot 调整为普通 Bot")
 	}
 
 	// 4. 校验并降级映射 Agent / Model / ScheduleAgent
@@ -142,7 +142,7 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	}
 	if newBot.ScheduleAgentID != nil && *newBot.ScheduleAgentID != "" {
 		if !agentExists(deps.Store.LoadAgents(), *newBot.ScheduleAgentID) {
-			warnings = append(warnings, fmt.Sprintf("定时任务指定的 Agent「%s」在目标服务器不存在，已清空并跟随主 Agent", *newBot.ScheduleAgentID))
+			warnings = append(warnings, fmt.Sprintf("定时任务指定的 Agent「%s」在目标服务端不存在，已清空并跟随主 Agent", *newBot.ScheduleAgentID))
 			newBot.ScheduleAgentID = nil
 		}
 	}
@@ -160,7 +160,7 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		}
 	}
 	if imDisabledCount > 0 {
-		warnings = append(warnings, fmt.Sprintf("已暂停 %d 个 IM 渠道连接，请在确认凭证且源服务器停用后手动开启", imDisabledCount))
+		warnings = append(warnings, fmt.Sprintf("已暂停 %d 个 IM 渠道连接，请在确认凭证且源服务端停用后手动开启", imDisabledCount))
 	}
 
 	// 6. 恢复自定义头像
@@ -436,7 +436,7 @@ func resolveTargetAgent(agents []protocol.ExternalAgent, srcAgentID, explicitTar
 	}
 	if explicit := strings.TrimSpace(explicitTarget); explicit != "" {
 		if !agentExists(agents, explicit) {
-			return "", "", fmt.Errorf("目标服务器未配置指定 Agent「%s」", explicit)
+			return "", "", fmt.Errorf("目标服务端未配置指定 Agent「%s」", explicit)
 		}
 		if explicit != srcAgentID {
 			return explicit, fmt.Sprintf("已按指定切换 Agent：「%s」→「%s」（原模型与思考等级已重置）", srcAgentID, explicit), nil
@@ -456,11 +456,11 @@ func resolveTargetAgent(agents []protocol.ExternalAgent, srcAgentID, explicitTar
 	// 优先回退到目标服已安装的第一个 Agent
 	for _, a := range agents {
 		if isInstalled(a.ID) {
-			return a.ID, fmt.Sprintf("原 Agent「%s」在目标服务器不可用，已自动回退为「%s」（原模型与思考等级已重置）", srcAgentID, a.ID), nil
+			return a.ID, fmt.Sprintf("原 Agent「%s」在目标服务端不可用，已自动回退为「%s」（原模型与思考等级已重置）", srcAgentID, a.ID), nil
 		}
 	}
 	fallback := agents[0].ID
-	return fallback, fmt.Sprintf("原 Agent「%s」在目标服务器不可用，已自动回退为「%s」（原模型与思考等级已重置）", srcAgentID, fallback), nil
+	return fallback, fmt.Sprintf("原 Agent「%s」在目标服务端不可用，已自动回退为「%s」（原模型与思考等级已重置）", srcAgentID, fallback), nil
 }
 
 func restoreAvatar(stageDir, avatarsDir string, bot *protocol.Bot) error {
@@ -686,7 +686,7 @@ func restoreMemories(ctx context.Context, stageDir string, mem memory.Backend, b
 		return 0, "", nil
 	}
 	if mem == nil {
-		return 0, fmt.Sprintf("目标服务器未启用记忆后端，已跳过 %d 条长期记忆", len(records)), nil
+		return 0, fmt.Sprintf("目标服务端未启用记忆后端，已跳过 %d 条长期记忆", len(records)), nil
 	}
 	existing, err := mem.List(ctx, bot.MemoryNamespace, maxExportMemories)
 	if err != nil {

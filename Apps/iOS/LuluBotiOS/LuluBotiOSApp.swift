@@ -79,7 +79,7 @@ struct RootView: View {
             } else {
                 NavigationStack {
                     ContentUnavailableView(
-                        L("未连接服务器", "Not Connected"),
+                        L("未连接服务端", "Not Connected"),
                         systemImage: ServerSettingsView.symbolName,
                         description: Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
                     )

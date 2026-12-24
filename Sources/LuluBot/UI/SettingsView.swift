@@ -453,7 +453,7 @@ private struct ExternalAgentsForm: View {
     var body: some View {
         Form {
             Section {
-                Text(L("Agent 配置作用于本机服务器。", "Agent settings apply to the local server."))
+                Text(L("Agent 配置作用于本机服务端。", "Agent settings apply to the local server."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

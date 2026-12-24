@@ -135,7 +135,7 @@ struct ServerSettingsView: View {
                     )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(L("更换服务器图标", "Change Server Icon"))
+            .accessibilityLabel(L("更换服务端图标", "Change Server Icon"))
 
             Button {
                 state.toggleAddress(dnsName)

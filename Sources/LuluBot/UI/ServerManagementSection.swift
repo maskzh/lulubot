@@ -38,7 +38,7 @@ struct ServerManagementSection: View {
             }
         } header: {
             HStack {
-                Text(L("服务器", "Servers"))
+                Text(L("服务端", "Servers"))
                 Spacer()
                 if state.isDiscoveringTailnetServers {
                     ProgressView().controlSize(.mini)
@@ -49,12 +49,12 @@ struct ServerManagementSection: View {
                         Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel(L("查找服务器", "Find Servers"))
+                    .accessibilityLabel(L("查找服务端", "Find Servers"))
                 }
             }
         } footer: {
             Text(L(
-                "本机服务器始终连接；填写远程地址（主机:端口 或 ws(s)://地址）即可同时连接多台服务器。",
+                "本机服务端始终连接；填写远程地址（主机:端口 或 ws(s)://地址）即可同时连接多台服务端。",
                 "The local server is always connected; enter a remote address (host:port or ws(s)://address) to connect multiple servers."
             ))
         }
@@ -74,7 +74,7 @@ struct ServerManagementSection: View {
 
     private var addServerRow: some View {
         HStack(spacing: DS.Spacing.sm) {
-            TextField(L("添加远程服务器", "Add Remote Server"), text: $newAddress, prompt: Text("mac-mini.tail.ts.net:7788"))
+            TextField(L("添加远程服务端", "Add Remote Server"), text: $newAddress, prompt: Text("mac-mini.tail.ts.net:7788"))
                 .labelsHidden()
                 .onSubmit(addServer)
             Button(L("添加", "Add"), action: addServer)
@@ -112,8 +112,8 @@ struct ServerManagementSection: View {
                 serverIconBox(selectedIcon)
             }
             .buttonStyle(.plain)
-            .help(L("更换服务器图标", "Change Server Icon"))
-            .accessibilityLabel(L("更换服务器图标", "Change Server Icon"))
+            .help(L("更换服务端图标", "Change Server Icon"))
+            .accessibilityLabel(L("更换服务端图标", "Change Server Icon"))
             .popover(isPresented: Binding(
                 get: { editingIconServerId == profile.id },
                 set: { if !$0 && editingIconServerId == profile.id { editingIconServerId = nil } }

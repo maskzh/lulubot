@@ -74,13 +74,13 @@ var (
 	// ErrBotNotFound 未找到待导出的目标 Bot。
 	ErrBotNotFound = errors.New("未找到目标 Bot")
 	// ErrBotAlreadyExists 还原模式下目标服已存在同 ID 的 Bot。
-	ErrBotAlreadyExists = errors.New("目标服务器已存在相同 ID 的 Bot")
+	ErrBotAlreadyExists = errors.New("目标服务端已存在相同 ID 的 Bot")
 	// ErrInvalidArchive 归档包损坏、格式不支持或缺少必需清单。
 	ErrInvalidArchive = errors.New("无效的 Bot 归档包")
 	// ErrInvalidImportMode 导入模式参数不合法。
 	ErrInvalidImportMode = errors.New("不支持的导入模式")
-	// ErrNoAvailableAgent 目标服务器没有任何可用外部 Agent。
-	ErrNoAvailableAgent = errors.New("目标服务器没有可用的外部 Agent")
+	// ErrNoAvailableAgent 目标服务端没有任何可用外部 Agent。
+	ErrNoAvailableAgent = errors.New("目标服务端没有可用的外部 Agent")
 )
 
 // Manifest 描述归档包顶层元数据与资产计数。
