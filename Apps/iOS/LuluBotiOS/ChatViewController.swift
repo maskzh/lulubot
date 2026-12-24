@@ -1,3 +1,4 @@
+import AVFoundation
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
@@ -7,13 +8,19 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+/// 相机拍照图片的编码参数
+private enum CameraPhotoEncoding {
+    /// 相机照片编码为 JPEG 时的压缩质量（0...1）
+    static let jpegCompressionQuality: CGFloat = 0.85
+}
+
 /// 原生 iOS 对话页控制器（直接压入 `ConversationNavigationHost` 的 `UINavigationController`）：
 /// - 消息流：`ChatTranscriptCollectionController`（原生 `UICollectionView` + `TranscriptScrollEngine`）
 /// - 底部栏：独立 `UIHostingController<ChatBottomDock>`，原生锚定 `view.keyboardLayoutGuide.topAnchor`，
 ///   配 `UIScrollEdgeElementContainerInteraction` 驱动底部柔边虚化，键盘与多行变化单路径同步 `contentInset.bottom`
 /// - 顶栏：原生 `navigationItem.titleView` 胶囊 + `rightBarButtonItem` 菜单
 @MainActor
-final class ChatViewController: UIViewController, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+final class ChatViewController: UIViewController, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_DETAIL 让打开的会话直接进入详细信息（截图验收用）
     private static var debugShowsDetail: Bool {
         #if DEBUG
@@ -339,6 +346,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 focusBridge: focusBridge,
                 voice: voice,
                 onPickPhotos: { [weak self] in self?.presentPhotoPicker() },
+                onTakePhoto: { [weak self] in self?.presentCamera() },
                 onPickFiles: { [weak self] in self?.presentFilePicker() },
                 onHeightChange: { [weak self] height in self?.updateDockHeight(height) }
             )
@@ -579,6 +587,121 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         picker.allowsMultipleSelection = true
         picker.delegate = self
         present(picker, animated: true)
+    }
+
+    private func presentCamera() {
+        mentionOverlayController.dismissForModalPresentation()
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            session.toast = L("当前设备不可用相机", "Camera is not available on this device")
+            return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            presentCameraPicker()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if granted {
+                        self.presentCameraPicker()
+                    } else {
+                        self.presentCameraPermissionAlert()
+                    }
+                }
+            }
+        case .denied, .restricted:
+            presentCameraPermissionAlert()
+        @unknown default:
+            presentCameraPermissionAlert()
+        }
+    }
+
+    private func presentCameraPicker() {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.mediaTypes = [UTType.image.identifier]
+        picker.cameraCaptureMode = .photo
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func presentCameraPermissionAlert() {
+        let alert = UIAlertController(
+            title: L("无法使用相机", "Camera Access Needed"),
+            message: L("请在系统设置中允许 \(L10n.appName) 访问相机", "Allow \(L10n.appName) to access the camera in Settings"),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: L("取消", "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: L("去设置", "Open Settings"), style: .default) { _ in
+            Task { @MainActor in
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    nonisolated func imagePickerController(
+        _ picker: UIImagePickerController,
+        didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+    ) {
+        let image = info[.originalImage] as? UIImage
+        MainActor.assumeIsolated {
+            picker.dismiss(animated: true)
+        }
+        guard let image else { return }
+        Task { @MainActor [weak self] in
+            self?.stageCameraPhoto(image)
+        }
+    }
+
+    nonisolated func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        MainActor.assumeIsolated {
+            picker.dismiss(animated: true)
+        }
+    }
+
+    /// 相机拍好的图片按与相册选图一致的管线暂存并加入草稿附件
+    private func stageCameraPhoto(_ image: UIImage) {
+        let conversationId = self.conversationId
+        let fileName = CameraPhoto.fileName(at: Date())
+        let jpegQuality = CameraPhotoEncoding.jpegCompressionQuality
+        Task.detached(priority: .userInitiated) {
+            let normalized = Self.uprightImage(image)
+            guard let rawData = normalized.jpegData(compressionQuality: jpegQuality) else { return }
+            let optimized = ImageUploadOptimizer.optimize(
+                data: rawData,
+                originalExtension: CameraPhoto.fileExtension,
+                policy: .photoPickerPolicy
+            )
+            let dataToWrite = optimized?.data ?? rawData
+            let directory = Self.stagingDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let destination = directory.appendingPathComponent(fileName)
+            guard (try? dataToWrite.write(to: destination, options: .atomic)) != nil else { return }
+            let attachment = AttachmentItem(
+                kind: .image,
+                displayName: destination.lastPathComponent,
+                pathOrURL: destination.path,
+                isTemporary: true
+            )
+            await MainActor.run { [weak self] in
+                self?.drafts.addAttachment(attachment, for: conversationId)
+            }
+        }
+    }
+
+    /// 将相机返回的图片按方向重绘为正方向，确保编码成 JPEG 后不会旋转
+    private nonisolated static func uprightImage(_ image: UIImage) -> UIImage {
+        guard image.imageOrientation != .up else { return image }
+        let pixelSize = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: pixelSize, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: pixelSize))
+        }
     }
 
     private func presentArtifact(_ artifact: ArtifactReference) {

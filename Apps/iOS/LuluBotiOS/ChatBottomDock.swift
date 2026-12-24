@@ -97,6 +97,7 @@ struct ChatBottomDock: View {
     let focusBridge: ChatComposerFocusBridge
     let voice: VoiceInputController
     let onPickPhotos: () -> Void
+    let onTakePhoto: () -> Void
     let onPickFiles: () -> Void
     let onHeightChange: (CGFloat) -> Void
 
@@ -111,6 +112,7 @@ struct ChatBottomDock: View {
                 focusBridge: focusBridge,
                 voice: voice,
                 onPickPhotos: onPickPhotos,
+                onTakePhoto: onTakePhoto,
                 onPickFiles: onPickFiles
             )
             .padding(.horizontal, DS.Spacing.xxl)
@@ -147,6 +149,7 @@ private struct ChatDockOverlayContainer: View {
     let focusBridge: ChatComposerFocusBridge
     let voice: VoiceInputController
     let onPickPhotos: () -> Void
+    let onTakePhoto: () -> Void
     let onPickFiles: () -> Void
 
     private var mirror: EngineMirror { session.mirror }
@@ -164,6 +167,7 @@ private struct ChatDockOverlayContainer: View {
                 focusBridge: focusBridge,
                 voice: voice,
                 onPickPhotos: onPickPhotos,
+                onTakePhoto: onTakePhoto,
                 onPickFiles: onPickFiles
             )
             .opacity(isCovered ? 0 : 1)
@@ -202,13 +206,14 @@ private struct ChatComposerContainer: View {
     let focusBridge: ChatComposerFocusBridge
     let voice: VoiceInputController
     let onPickPhotos: () -> Void
+    let onTakePhoto: () -> Void
     let onPickFiles: () -> Void
 
     var body: some View {
         // 融合距离等于两者间距：静止时分开，按压放大时才粘连
         GlassEffectContainer(spacing: DS.Control.composerAddButtonSpacing) {
             HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
-                ComposerAddMenu(onPickPhotos: onPickPhotos, onPickFiles: onPickFiles)
+                ComposerAddMenu(onPickPhotos: onPickPhotos, onTakePhoto: onTakePhoto, onPickFiles: onPickFiles)
                     .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .zIndex(1)
@@ -241,6 +246,7 @@ private struct ChatComposerContainer: View {
 /// 会话运行中（输入栏频繁更新）点选项松手时就会失效；UIKit 菜单只在创建时设置一次
 private struct ComposerAddMenu: UIViewRepresentable {
     let onPickPhotos: () -> Void
+    let onTakePhoto: () -> Void
     let onPickFiles: () -> Void
 
     func makeUIView(context: Context) -> UIButton {
@@ -251,6 +257,7 @@ private struct ComposerAddMenu: UIViewRepresentable {
         button.showsMenuAsPrimaryAction = true
         button.menu = NativeMenuBuilder.uiMenu(MenuModel(elements: [
             .action(title: L("照片", "Photos"), icon: .systemImage("photo.on.rectangle")) { [onPickPhotos] in onPickPhotos() },
+            .action(title: L("拍照", "Camera"), icon: .systemImage("camera")) { [onTakePhoto] in onTakePhoto() },
             .action(title: L("文件", "Files"), icon: .systemImage("folder")) { [onPickFiles] in onPickFiles() }
         ]))
         button.accessibilityLabel = L("添加内容", "Add Content")
