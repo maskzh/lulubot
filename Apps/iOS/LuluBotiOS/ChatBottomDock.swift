@@ -257,10 +257,11 @@ private struct ComposerAddMenu: UIViewRepresentable {
         button.setImage(UIImage(systemName: "plus", withConfiguration: symbol), for: .normal)
         button.tintColor = .label
         button.showsMenuAsPrimaryAction = true
+        // 底部按钮向上展开的 UIMenu 会按倒序展示，数组首项落在最底部（视觉最后一项）
         button.menu = NativeMenuBuilder.uiMenu(MenuModel(elements: [
+            .action(title: L("拍照", "Camera"), icon: .systemImage("camera")) { [onTakePhoto] in onTakePhoto() },
             .action(title: L("照片", "Photos"), icon: .systemImage("photo.on.rectangle")) { [onPickPhotos] in onPickPhotos() },
-            .action(title: L("文件", "Files"), icon: .systemImage("folder")) { [onPickFiles] in onPickFiles() },
-            .action(title: L("拍照", "Camera"), icon: .systemImage("camera")) { [onTakePhoto] in onTakePhoto() }
+            .action(title: L("文件", "Files"), icon: .systemImage("folder")) { [onPickFiles] in onPickFiles() }
         ]))
         button.accessibilityLabel = L("添加内容", "Add Content")
         return button
