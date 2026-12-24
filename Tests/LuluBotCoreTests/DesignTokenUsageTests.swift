@@ -16,6 +16,16 @@ struct DesignTokenUsageTests {
     private static let iosViewportWideLimit: Double = 340
     /// iOS 表格单元格最大宽度安全上限（小于 375pt iPhone 整屏宽）
     private static let iosTableCellWidthLimit: Double = 300
+    /// iOS 375pt 窄屏下输入框文本可用宽度：屏宽扣掉底部区左右留白（2×20）、+ 按钮（44）、
+    /// 与胶囊间距（10）、胶囊内输入框与发送按钮间距（7）、发送按钮（32）及其右内边距（6）、
+    /// 输入框左缩进（17）与行内碎片边距（2×2）
+    private static let iosNarrowComposerTextWidth: Double = 375 - 20 * 2 - 44 - 10 - 7 - 32 - 6 - 17 - 2 * 2
+    /// iOS 微胶囊除标题外的固定占位：左右外留白（2×2）、左右内边距（9×2）、图标最大宽度（16）、图标与标题间距（5）
+    private static let iosComposerPillFixedChrome: Double = 2 * 2 + 9 * 2 + 16 + 5
+    /// 微胶囊右侧为输入光标与视觉呼吸预留的最小余量
+    private static let iosComposerPillCursorReserve: Double = 16
+    /// 常规 10 个 14pt 汉字加 2pt 测宽余量的标题宽度（保证 8~10 字文件名不被过早截断）
+    private static let iosComposerPillTenCJKTitleWidth: Double = 10 * 14 + 2
     /// 禁止挂载 `.tint(BrandTheme.accent)` 的聊天根容器文件
     private static let chatRootContainerFiles: Set<String> = [
         "QuickEntryView.swift",
@@ -113,6 +123,30 @@ struct DesignTokenUsageTests {
         #expect(
             source.contains("public static let rowCornerRadius: CGFloat = cornerRadius - containerPadding"),
             "DS.Popover.rowCornerRadius 必须由 cornerRadius - containerPadding 派生，保证双端数学同心"
+        )
+    }
+
+    @Test("iOS 输入框微胶囊标题上限在 375pt 窄屏下不挤压发送按钮，且不截断常规 8~10 字文件名")
+    func iosComposerPillTitleWidthFitsNarrowScreen() throws {
+        let tokenURL = Self.repoRoot.appendingPathComponent(Self.tokenFile)
+        let source = try String(contentsOf: tokenURL, encoding: .utf8)
+
+        let base = try #require(
+            Self.iosTokenBasePoints(named: "composerInlinePillMaxTitleWidth", in: source),
+            "composerInlinePillMaxTitleWidth 应提供 #if os(iOS) 封顶定义"
+        )
+        let iosMaxTitleWidth = (base * Self.iosPlatformScale).rounded()
+        let maxSafeTitleWidth = Self.iosNarrowComposerTextWidth
+            - Self.iosComposerPillFixedChrome
+            - Self.iosComposerPillCursorReserve
+
+        #expect(
+            iosMaxTitleWidth <= maxSafeTitleWidth,
+            "iOS 微胶囊标题上限 (\(iosMaxTitleWidth)pt) 超出 375pt 窄屏安全宽度 \(maxSafeTitleWidth)pt，长文件名会挤压发送按钮"
+        )
+        #expect(
+            iosMaxTitleWidth >= Self.iosComposerPillTenCJKTitleWidth,
+            "iOS 微胶囊标题上限 (\(iosMaxTitleWidth)pt) 过窄，常规 8~10 字文件名会过早截断"
         )
     }
 
