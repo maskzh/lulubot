@@ -258,7 +258,7 @@ struct BotListView: View {
                 ContentUnavailableView(
                     L("暂无会话", "No Conversations"),
                     systemImage: "line.3.horizontal.decrease.circle",
-                    description: Text(L("切换筛选查看其他服务器", "Switch filter to view other servers"))
+                    description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
                 )
             } else if !connections.isEmpty && connections.allSatisfy({ $0.session.mirror.hasLoadedSnapshot }) {
                 ContentUnavailableView(

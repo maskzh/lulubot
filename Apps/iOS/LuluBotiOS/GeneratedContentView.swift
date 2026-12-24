@@ -136,7 +136,7 @@ struct GeneratedContentView: View {
     private var emptyOverlay: some View {
         if model.pool.connections.isEmpty {
             ContentUnavailableView {
-                Label(L("未连接服务器", "Not Connected"), systemImage: ServerSettingsView.symbolName)
+                Label(L("未连接服务端", "Not Connected"), systemImage: ServerSettingsView.symbolName)
             } description: {
                 Text(L("前往设置连接一台电脑后，这里会汇总生成的网页、图片和视频。", "Connect a computer in Settings to see generated web pages, images, and videos here."))
             } actions: {

@@ -361,7 +361,7 @@ final class AppState {
     /// 处理 server 转来的 Mac 系统能力调用
     private func handleSystemInvoke(serverId: String, request: SystemActionRequest) async -> SystemActionResponse {
         guard serverId == ServerIdentifier.local else {
-            return SystemActionResponse(id: request.id, ok: false, output: L("仅本机服务器提供 Mac 系统能力", "Only the local server provides Mac capabilities"))
+            return SystemActionResponse(id: request.id, ok: false, output: L("仅本机服务端提供 Mac 系统能力", "Only the local server provides Mac capabilities"))
         }
         // 手机端请求在本机用 Rex 打开会话
         if request.action == SystemActionRequest.openInRexAction {

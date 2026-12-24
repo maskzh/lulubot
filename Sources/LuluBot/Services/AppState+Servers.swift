@@ -149,9 +149,9 @@ extension AppState {
     /// 校验待添加的远程服务器地址，返回错误提示（合法时为 nil）
     func validationError(forNewServer address: String) -> String? {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return L("请输入服务器地址", "Enter a server address") }
+        if trimmed.isEmpty { return L("请输入服务端地址", "Enter a server address") }
         let id = ServerIdentifier.normalize(trimmed)
-        if id == ServerIdentifier.local { return L("本机服务器已默认连接", "The local server is always connected") }
+        if id == ServerIdentifier.local { return L("本机服务端已默认连接", "The local server is always connected") }
         if ServerConnection<ConversationModels>.endpoint(for: trimmed) == nil {
             return L(
                 "地址格式不正确，请填写 主机:端口 或 ws(s)://地址",
@@ -159,7 +159,7 @@ extension AppState {
             )
         }
         if remoteProfiles.contains(where: { $0.id == id }) {
-            return L("该服务器已添加", "This server has already been added")
+            return L("该服务端已添加", "This server has already been added")
         }
         return nil
     }
