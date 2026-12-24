@@ -173,6 +173,51 @@ func TestLoadSearchableMessagesCoversLiveHistoryAndTopics(t *testing.T) {
 	}
 }
 
+func TestLoadSearchableMessagesSkipsSubagentWakePrompt(t *testing.T) {
+	root := t.TempDir()
+	st := NewFileStore(root)
+	if err := st.Bootstrap(); err != nil {
+		t.Fatalf("Bootstrap 失败: %v", err)
+	}
+	base := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	botWorkspace := filepath.Join(root, "bots", "bot-1")
+	if err := st.SaveBots([]protocol.Bot{{ID: "bot-1", Name: "Lumi", WorkspacePath: botWorkspace}}); err != nil {
+		t.Fatalf("SaveBots 失败: %v", err)
+	}
+	sender := "bot-1"
+	wakeTask := protocol.DispatchTask{
+		ID:          "t-wake-live",
+		BotID:       "bot-1",
+		BotName:     "Lumi",
+		Prompt:      "异步编码子代理 `sub-1`（codex · cwd: /tmp/repo）已完成本轮工作。",
+		SenderBotID: &sender,
+		CreatedAt:   protocol.NewTimestamp(base),
+		Status:      protocol.TaskStatusCompleted,
+		Reply:       &protocol.TaskReply{Text: "父 Bot 正式回复", CreatedAt: protocol.NewTimestamp(base.Add(time.Minute))},
+	}
+	if err := st.UpsertTask(wakeTask); err != nil {
+		t.Fatalf("UpsertTask 失败: %v", err)
+	}
+	// history.jsonl 中同样过滤内部唤醒提示，但保留父 Bot 正式回复
+	histWake := wakeTask
+	histWake.ID = "t-wake-hist"
+	histWake.Prompt = "协作板有 2 条新进展，请结合上方 <board> 记录继续处理。"
+	histWake.Reply = &protocol.TaskReply{Text: "历史里父 Bot 正式回复", CreatedAt: protocol.NewTimestamp(base.Add(2 * time.Minute))}
+	writeHistoryLine(t, filepath.Join(botWorkspace, HistoryFileName), histWake)
+
+	messages := st.LoadSearchableMessages()
+	texts := make(map[string]int)
+	for _, msg := range messages {
+		texts[msg.Text]++
+	}
+	if texts[wakeTask.Prompt] != 0 || texts[histWake.Prompt] != 0 {
+		t.Errorf("内部子代理唤醒提示词不应进入搜索语料: %+v", texts)
+	}
+	if texts["父 Bot 正式回复"] != 1 || texts["历史里父 Bot 正式回复"] != 1 {
+		t.Errorf("父 Bot 正式回复应保留在搜索语料: %+v", texts)
+	}
+}
+
 func writeHistoryLine(t *testing.T, path string, task protocol.DispatchTask) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

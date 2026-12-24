@@ -180,7 +180,8 @@ func appendTaskMessages(task protocol.DispatchTask, appendMessage func(Searchabl
 		return
 	}
 	if task.Label == nil {
-		if prompt := task.UserFacingPrompt(); strings.TrimSpace(prompt) != "" {
+		// 异步子代理内部唤醒提示不在聊天流展示，也不作为用户发言进入搜索语料
+		if prompt := task.UserFacingPrompt(); !task.IsSubagentWake() && strings.TrimSpace(prompt) != "" {
 			appendMessage(SearchableMessage{
 				ConversationID: conversationID,
 				TaskID:         task.ID,

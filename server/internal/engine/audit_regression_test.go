@@ -237,6 +237,28 @@ func TestAuditRegression_TopicArchiveWholeSecondTimestamps(t *testing.T) {
 	}
 }
 
+func TestAuditRegression_TopicArchiveSkipsSubagentWakePrompt(t *testing.T) {
+	ts := protocol.NewTimestamp(time.Date(2026, 12, 15, 11, 22, 33, 0, time.UTC))
+	sender := "bot-1"
+	tk := protocol.DispatchTask{
+		ID:          "tk-wake-topic",
+		BotID:       "bot-1",
+		BotName:     "Lulu",
+		Prompt:      "异步编码子代理 `sub-1`（codex · cwd: /tmp/repo）已退出（exit=1）。",
+		SenderBotID: &sender,
+		CreatedAt:   ts,
+		Status:      protocol.TaskStatusCompleted,
+		Reply:       &protocol.TaskReply{Text: "父 Bot 正式回复", CreatedAt: ts},
+	}
+	jsonl := renderTopicJSONL(tk, "Lulu")
+	if strings.Contains(jsonl, "异步编码子代理") {
+		t.Fatalf("话题归档不应包含子代理内部唤醒提示词:\n%s", jsonl)
+	}
+	if !strings.Contains(jsonl, "父 Bot 正式回复") {
+		t.Fatalf("话题归档应保留父 Bot 正式回复:\n%s", jsonl)
+	}
+}
+
 func TestAuditRegression_LateFollowUpPostAndSecondReplyLinksSurfaces(t *testing.T) {
 	eng, st := newAuditEngine(t)
 	bot, err := eng.createLead(protocol.ExternalAgent{ID: "claude-code", Name: "Claude Code"})

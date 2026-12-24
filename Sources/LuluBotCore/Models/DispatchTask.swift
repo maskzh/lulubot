@@ -264,6 +264,11 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         isSystemEvent || prompt.hasPrefix(Self.surfaceCallbackPromptPrefix)
     }
 
+    /// 是否为异步子代理汇报触发的内部唤醒任务（单聊中 senderBotId 为自身 botId 且非空；跨 Bot 协作与群聊不受影响）
+    public var isSubagentWake: Bool {
+        (groupId ?? "").isEmpty && (fromBotId ?? "").isEmpty && !botId.isEmpty && senderBotId == botId
+    }
+
     public static func makeTaskId() -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss"

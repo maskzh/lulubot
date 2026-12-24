@@ -179,8 +179,9 @@ func renderTopicJSONL(task protocol.DispatchTask, botName string) string {
 	}
 
 	if task.Label == nil {
+		// 异步子代理内部唤醒提示不写入话题归档，避免污染搜索与后续上下文
 		prompt := task.UserFacingPrompt()
-		if strings.TrimSpace(prompt) != "" {
+		if !task.IsSubagentWake() && strings.TrimSpace(prompt) != "" {
 			items = append(items, indexedEntry{nextIdx, makeEntry("user", "prompt", prompt, task.CreatedAt, task.Attachments)})
 			nextIdx++
 		}
@@ -212,7 +213,8 @@ func renderTopicJSONL(task protocol.DispatchTask, botName string) string {
 			break
 		}
 	}
-	if !hasUser {
+	// 子代理唤醒任务没有用户消息，但父 Bot 的正式回复仍需归档
+	if !hasUser && (!task.IsSubagentWake() || len(items) == 0) {
 		return ""
 	}
 

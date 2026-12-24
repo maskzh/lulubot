@@ -472,14 +472,7 @@ struct BotListView: View {
         if status.state == .working && mirror.earliestPendingByBot[bot.id] != nil {
             return status.thinkingLabel(agentName: mirror.agent(for: bot)?.name)
         }
-        let latest = mirror.tasks(for: bot.id).last
-        guard let text = latest?.reply?.text ?? latest?.postReplies.last?.text else {
-            if let latest, latest.isSubagentWake {
-                return SubagentWakePresentation.parse(latest.userFacingPrompt).inlinePreview
-            }
-            return latest?.userFacingPrompt ?? bot.summary ?? ""
-        }
-        return MarkdownDocument.plainPreview(text)
+        return ConversationPreview.text(for: mirror.tasks(for: bot.id), fallback: bot.summary ?? "")
     }
 }
 
