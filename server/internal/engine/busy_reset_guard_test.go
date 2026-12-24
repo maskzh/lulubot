@@ -91,6 +91,64 @@ func TestBusyBotBlocksResetTopicAndSwitchAgentWithToast(t *testing.T) {
 	}
 }
 
+func TestActiveSubagentBlocksResetTopicWithToast(t *testing.T) {
+	eng, st := newAuditEngine(t)
+
+	initialSID := "session-with-subagent"
+	bot := protocol.Bot{
+		ID:               "bot-subagent",
+		Name:             "Lumi",
+		AgentID:          "claude-code",
+		WorkspacePath:    t.TempDir(),
+		HerdrSessionName: "bot-subagent",
+		SessionID:        &initialSID,
+		HasConversation:  true,
+	}
+	if err := st.UpsertBot(bot); err != nil {
+		t.Fatalf("UpsertBot 失败: %v", err)
+	}
+	eng.doSync(func() {
+		eng.reloadLocked(false)
+		eng.botStatuses[bot.ID] = protocol.BotRuntimeStatus{State: protocol.BotStateIdle}
+		eng.subagentsByBot[bot.ID] = []protocol.SubagentTerminalInfo{{
+			Name:    "sub-running",
+			AgentID: "claude-code",
+			IsLive:  true,
+			Status:  protocol.BotRuntimeStatus{State: protocol.BotStateWorking},
+		}}
+	})
+
+	// 1. 存在活跃子代理时开启新话题：应拦截并发 toast，不轮换 sessionId、不写分割线、不清空子代理
+	beforeCursor := eng.eventLog.Cursor()
+	eng.resetBotContext(bot)
+
+	if tasks := st.LoadTasks(); len(tasks) != 0 {
+		t.Fatalf("存在子代理时开启新话题不应写入 contextReset 分割线: %+v", tasks)
+	}
+	gotBot, ok := findStoredBot(st.LoadBots(), bot.ID)
+	if !ok || gotBot.SessionID == nil || *gotBot.SessionID != initialSID || !gotBot.HasConversation {
+		t.Fatalf("存在子代理时开启新话题不应重置会话状态: %+v", gotBot)
+	}
+	if len(eng.subagentsByBot[bot.ID]) != 1 {
+		t.Fatalf("存在子代理时开启新话题不应清空子代理状态: %+v", eng.subagentsByBot[bot.ID])
+	}
+	assertToastEventSince(t, eng, beforeCursor, bot.ID, "子代理运行中，暂无法开启新话题")
+
+	// 2. 子代理结束后再次开启新话题：应正常生效
+	eng.doSync(func() {
+		delete(eng.subagentsByBot, bot.ID)
+	})
+	eng.resetBotContext(bot)
+
+	afterBot, ok := findStoredBot(st.LoadBots(), bot.ID)
+	if !ok || afterBot.HasConversation || afterBot.SessionID == nil || *afterBot.SessionID == initialSID {
+		t.Fatalf("子代理结束后开启新话题应正常重置: %+v", afterBot)
+	}
+	if len(st.LoadTasks()) != 1 {
+		t.Fatalf("子代理结束后开启新话题应写入 1 条分割线，got=%d", len(st.LoadTasks()))
+	}
+}
+
 func TestEmptyTopicBlocksRepeatedResetWithToast(t *testing.T) {
 	eng, st := newAuditEngine(t)
 

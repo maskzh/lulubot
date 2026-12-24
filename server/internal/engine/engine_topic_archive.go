@@ -263,6 +263,11 @@ func (e *Engine) isBotBusyLocked(botID string) bool {
 	return false
 }
 
+// hasActiveSubagentsLocked 判断 Bot 名下是否存在运行中的子代理（与客户端聊天区底部子代理条口径一致）。
+func (e *Engine) hasActiveSubagentsLocked(botID string) bool {
+	return len(e.subagentsByBot[botID]) > 0
+}
+
 func (e *Engine) hasActiveTopicLocked(bot protocol.Bot) bool {
 	if bot.HasConversation {
 		return true
@@ -288,6 +293,11 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 			} else {
 				e.toastLocked("任务进行中，暂无法开启新话题", existing.ID)
 			}
+			return
+		}
+		if newAgent == nil && e.hasActiveSubagentsLocked(existing.ID) {
+			blocked = true
+			e.toastLocked("子代理运行中，暂无法开启新话题", existing.ID)
 			return
 		}
 		if newAgent == nil && !e.hasActiveTopicLocked(existing) {

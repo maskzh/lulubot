@@ -227,6 +227,21 @@ struct EngineMirrorTests {
         talked.hasConversation = true
         mirror.apply(.bots([talked]))
         #expect(mirror.canStartNewTopic(talked))
+
+        // 存在子代理时禁止开启新话题；子代理结束后恢复
+        let running = SubagentTerminalInfo(
+            name: "sub-1",
+            agentId: "claude-code",
+            cwd: "/tmp/a",
+            isLive: true,
+            status: BotRuntimeStatus(state: .working)
+        )
+        mirror.apply(.subagents(["a": [running]]))
+        #expect(mirror.hasSubagents(talked))
+        #expect(!mirror.canStartNewTopic(talked))
+        mirror.apply(.subagents([:]))
+        #expect(!mirror.hasSubagents(talked))
+        #expect(mirror.canStartNewTopic(talked))
     }
 }
 

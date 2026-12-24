@@ -544,7 +544,17 @@ final class AppState {
     func deleteBot(_ bot: Bot, purgeData: Bool = false, on connection: MacConnection? = nil) {
         send(.deleteBot(bot, purgeData: purgeData), on: connection)
     }
-    func resetBotContext(_ bot: Bot, on connection: MacConnection? = nil) { send(.resetBotContext(bot), on: connection) }
+    func resetBotContext(_ bot: Bot, on connection: MacConnection? = nil) {
+        let target = connection ?? localConnection
+        if target.session.mirror.hasSubagents(bot) {
+            target.session.showToast(
+                L("子代理运行中，暂无法开启新话题", "A subagent is running. Cannot start a new topic now"),
+                conversationId: bot.id
+            )
+            return
+        }
+        send(.resetBotContext(bot), on: target)
+    }
     func switchBotAgent(_ bot: Bot, to agent: ExternalAgent, on connection: MacConnection? = nil) {
         send(.switchBotAgent(bot, agent: agent), on: connection)
     }

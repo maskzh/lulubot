@@ -692,9 +692,14 @@ extension EngineMirror {
         bot.hasConversation || status(of: bot).state != .offline
     }
 
-    /// 当前话题已有对话或会话在线时才允许开启新话题，避免空话题重复重置
+    /// Bot 名下是否存在运行中的子代理（与聊天区底部子代理条展示口径一致）
+    public func hasSubagents(_ bot: Bot) -> Bool {
+        !subagents(for: bot).isEmpty
+    }
+
+    /// 当前话题已有对话或会话在线、且不存在运行中子代理时才允许开启新话题，避免空话题重复重置
     public func canStartNewTopic(_ bot: Bot) -> Bool {
-        bot.hasConversation || status(of: bot).state != .offline
+        !hasSubagents(bot) && (bot.hasConversation || status(of: bot).state != .offline)
     }
 }
 
