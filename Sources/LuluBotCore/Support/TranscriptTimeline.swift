@@ -99,7 +99,10 @@ public enum TranscriptEntry: Identifiable, Equatable, Sendable {
             let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
             guard previousTaskId != entry.task.id, !entry.task.isProactive, !entry.task.isGroupMemberTask,
                   case .reply(let task, let reply, _, let postIndex) = entry else { return entry }
-            return .reply(task, reply, quote: quoteSnippet(task.userFacingPrompt), postIndex: postIndex)
+            let promptText = task.isSubagentWake
+                ? SubagentWakePresentation.parse(task.userFacingPrompt).inlinePreview
+                : task.userFacingPrompt
+            return .reply(task, reply, quote: quoteSnippet(promptText), postIndex: postIndex)
         }
     }
 

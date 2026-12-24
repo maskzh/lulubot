@@ -119,6 +119,66 @@ public struct BotMessagePill: View {
     }
 }
 
+/// 异步子代理汇报触发的居中单行胶囊（终端图标 + 清爽状态文案，与跨 Bot 协作胶囊区分），点按在浮层中查看完整 Markdown 汇报
+public struct SubagentMessagePill: View {
+    let text: String
+
+    @State private var isDetailPresented = false
+
+    public init(text: String) {
+        self.text = text
+    }
+
+    public var body: some View {
+        let presentation = SubagentWakePresentation.parse(text)
+        Button { isDetailPresented.toggle() } label: {
+            HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
+                Image(systemName: SubagentWakePresentation.symbolName)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                if presentation.pillSummary.isEmpty {
+                    Text(presentation.detailTitle)
+                        .fontWeight(.medium)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                } else {
+                    Text("\(Text(presentation.pillLabel).fontWeight(.medium).foregroundStyle(.primary))\(Text(presentation.separator).foregroundStyle(.secondary))\(Text(presentation.pillSummary).foregroundStyle(.secondary))")
+                        .lineLimit(1)
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, DS.Spacing.lg)
+            .padding(.vertical, DS.Spacing.xs)
+            .background(.fill.tertiary, in: Capsule())
+            .hoverRow(in: Capsule())
+            .frame(maxWidth: DS.Layout.capsuleMaxWidth)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .help(L("查看全文", "Show full message"))
+        .textDetailPopover(isPresented: $isDetailPresented, text: text, rendersMarkdown: true) {
+            Image(systemName: SubagentWakePresentation.symbolName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(presentation.detailTitle)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            if let subtitle = presentation.detailSubtitle {
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .nativeContextActions {
+            MenuModel(elements: [
+                .action(title: L("拷贝", "Copy"), icon: .systemImage("doc.on.doc")) { copyToPasteboard(text) }
+            ])
+        }
+    }
+}
+
 /// 主动推送 / 定时任务回复的顶部来源标签行
 public struct ProactiveMessageHeader: View {
     let label: String?

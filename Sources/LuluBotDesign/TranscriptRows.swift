@@ -62,6 +62,8 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         case timeSeparator(date: Date)
         case reset(date: Date)
         case botPill(senderBotId: String, isReply: Bool, text: String)
+        /// 异步子代理汇报触发的居中胶囊（与跨 Bot 协作 `botPill` 区分）
+        case subagentPill(text: String)
         case userMessage(taskId: String, followUpId: String?, prompt: String, segments: [MessageSegment]?, date: Date, imSource: IMMessageSource?, reachableFilePaths: Set<String>, attributedTexts: [String: AttributedString])
         /// 主动推送 / 定时任务回复的顶部来源标签行
         case proactiveHeader(replyId: String, label: String?)
@@ -210,7 +212,13 @@ public enum TranscriptRowBuilder {
                 rows.append(TranscriptDisplayRow(id: item.id, kind: .reset(date: task.createdAt), block: .divider))
 
             case .user(let task):
-                if let senderId = task.senderBotId {
+                if task.isSubagentWake {
+                    rows.append(TranscriptDisplayRow(
+                        id: item.id,
+                        kind: .subagentPill(text: task.userFacingPrompt),
+                        block: TranscriptBlock(role: .user, entryId: item.id, taskId: task.id, speaker: TranscriptBlock.subagentSpeaker)
+                    ))
+                } else if let senderId = task.senderBotId {
                     rows.append(TranscriptDisplayRow(
                         id: item.id,
                         kind: .botPill(senderBotId: senderId, isReply: task.fromBotId == nil, text: task.userFacingPrompt),
@@ -524,6 +532,9 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
 
         case .botPill(_, let isReply, let text):
             BotMessagePill(sender: senderBot, isReply: isReply, text: text)
+
+        case .subagentPill(let text):
+            SubagentMessagePill(text: text)
 
         case .proactiveHeader(_, let label):
             ProactiveMessageHeader(label: label)
