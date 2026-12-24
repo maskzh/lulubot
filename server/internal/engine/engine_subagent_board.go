@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -17,26 +18,39 @@ const (
 	maxSubagentBoardOutputRunes = 1500
 	// subagentBoardSenderPrefix 异步子代理在共享板条目中的发送方前缀。
 	subagentBoardSenderPrefix = "Subagent/"
+	// maxSubagentDeliverableRunes 交付文件摘要写入共享板时的最大字符（rune）数。
+	maxSubagentDeliverableRunes = 4000
+	// subagentDeliverableHintFormat 附加在异步子代理初始任务末尾的交付文件提示模板。
+	subagentDeliverableHintFormat = "---\n（异步汇报提示：本轮完成后，请将精简的最终结论写入交付文件 `%s`，可直接覆盖写入；若未写入或未更新，将自动截取终端末尾输出作为汇报。）"
+	// subagentDeliverableSummaryLabel 采用交付文件内容时的摘要标签。
+	subagentDeliverableSummaryLabel = "交付文件摘要"
+	// subagentTailSummaryLabel 兜底采用终端截尾输出时的摘要标签。
+	subagentTailSummaryLabel = "最近输出摘要"
 )
 
-// registerAsyncSubagentWatch 将异步启动的编码子代理挂载到协作板（按需懒建板并记录追踪状态）。
-func (e *Engine) registerAsyncSubagentWatch(
-	caller protocol.Bot,
-	termName string,
-	agentID string,
-	cwd string,
-	taskPrompt string,
-	explicitTaskID *string,
-	initialTurn *int,
-) string {
+// subagentTailNoiseMarkers 终端 TUI 底部状态栏常见杂音关键词（小写匹配），命中则从尾部剥离。
+var subagentTailNoiseMarkers = []string{
+	"esc to interrupt",
+	"? for shortcuts",
+	"shift+tab to cycle",
+	"accept edits",
+	"bypass permissions",
+	"auto-compact",
+	"ctrl+o to expand",
+	"ctrl+r to",
+	"context left",
+	"newline ·",
+}
+
+// resolveAsyncSubagentBoardRoot 解析异步子代理所属共享板根任务 ID，并补齐根任务 RootTaskID 与初始看板条目。
+func (e *Engine) resolveAsyncSubagentBoardRoot(caller protocol.Bot, termName string, explicitTaskID *string) (rootID string, parentIDStr string) {
 	parentTaskID := ""
 	if explicitTaskID != nil {
 		parentTaskID = strings.TrimSpace(*explicitTaskID)
 	}
 	parent := e.resolveParentTaskForBotSend(caller.ID, parentTaskID)
 
-	rootID := termName
-	parentIDStr := ""
+	rootID = termName
 	if parent != nil {
 		parentIDStr = parent.ID
 		if parent.RootTaskID != nil && strings.TrimSpace(*parent.RootTaskID) != "" {
@@ -52,7 +66,21 @@ func (e *Engine) registerAsyncSubagentWatch(
 		}
 		e.ensureRootBoardSeeded(*parent, rootID)
 	}
+	return rootID, parentIDStr
+}
 
+// registerAsyncSubagentWatch 将异步启动的编码子代理挂载到协作板（记录追踪状态与可选交付文件路径）。
+func (e *Engine) registerAsyncSubagentWatch(
+	caller protocol.Bot,
+	termName string,
+	agentID string,
+	cwd string,
+	taskPrompt string,
+	rootID string,
+	parentIDStr string,
+	deliverablePath string,
+	initialTurn *int,
+) {
 	awaitTurn := 0
 	if initialTurn != nil && *initialTurn > 0 {
 		awaitTurn = *initialTurn
@@ -77,16 +105,16 @@ func (e *Engine) registerAsyncSubagentWatch(
 			state.Subagents = map[string]store.SubagentWatch{}
 		}
 		state.Subagents[termName] = store.SubagentWatch{
-			SubagentID:     termName,
-			OwnerBotID:     caller.ID,
-			AgentID:        agentID,
-			CWD:            cwd,
-			ParentTaskID:   parentIDStr,
-			AwaitTurnAfter: awaitTurn,
+			SubagentID:      termName,
+			OwnerBotID:      caller.ID,
+			AgentID:         agentID,
+			CWD:             cwd,
+			ParentTaskID:    parentIDStr,
+			AwaitTurnAfter:  awaitTurn,
+			DeliverablePath: deliverablePath,
 		}
 		return true
 	})
-	return rootID
 }
 
 // resetAsyncSubagentWatchOnSend 在对已挂板的异步子代理再次发送指令后推进基线 turn，以便下一轮完成后继续自动唤醒。
@@ -174,8 +202,8 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 				if watch.LastBlockedNotified {
 					continue
 				}
-				tail := e.readSubagentTailSummary(ctx, subagentID)
-				text := formatSubagentBoardReport(info, "进入阻塞等待处理", tail)
+				label, summary, modNano := e.subagentReportSummary(ctx, rootID, watch)
+				text := formatSubagentBoardReport(info, "进入阻塞等待处理", label, summary)
 				dedupKey := fmt.Sprintf("subagent-blocked:%s:%d", subagentID, curTurn)
 				_, inserted, appendErr := e.store.AppendBoardEntry(rootID, store.BoardEntry{
 					Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
@@ -194,6 +222,9 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						return false
 					}
 					w.LastBlockedNotified = true
+					if modNano > w.LastReportedFileModNano {
+						w.LastReportedFileModNano = modNano
+					}
 					state.Subagents[subagentID] = w
 					return true
 				})
@@ -223,12 +254,12 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 
 			// 2. 本轮已完成（回到 idle 且 turn 超过投递基线与上次已汇报轮次）
 			if info.Status.State == protocol.BotStateIdle && curTurn > watch.AwaitTurnAfter && curTurn > watch.LastReportedTurn {
-				tail := e.readSubagentTailSummary(ctx, subagentID)
+				label, summary, modNano := e.subagentReportSummary(ctx, rootID, watch)
 				headline := "已完成本轮工作"
 				if info.Status.ErrorMessage != nil && strings.TrimSpace(*info.Status.ErrorMessage) != "" {
 					headline = "本轮执行出错：" + strings.TrimSpace(*info.Status.ErrorMessage)
 				}
-				text := formatSubagentBoardReport(info, headline, tail)
+				text := formatSubagentBoardReport(info, headline, label, summary)
 				dedupKey := fmt.Sprintf("subagent-turn:%s:%d", subagentID, curTurn)
 				_, inserted, appendErr := e.store.AppendBoardEntry(rootID, store.BoardEntry{
 					Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
@@ -250,6 +281,9 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						w.LastReportedTurn = curTurn
 					}
 					w.LastBlockedNotified = false
+					if modNano > w.LastReportedFileModNano {
+						w.LastReportedFileModNano = modNano
+					}
 					state.Subagents[subagentID] = w
 					return true
 				})
@@ -279,12 +313,16 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			(finalInfo.Status.ExitCode == nil || *finalInfo.Status.ExitCode == 0) &&
 			(finalInfo.Status.ErrorMessage == nil || strings.TrimSpace(*finalInfo.Status.ErrorMessage) == "")
 
+		label, summary, modNano := e.subagentReportSummary(ctx, rootID, watch)
 		_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
 			w, exists := state.Subagents[subagentID]
 			if !exists || w.Completed {
 				return false
 			}
 			w.Completed = true
+			if modNano > w.LastReportedFileModNano {
+				w.LastReportedFileModNano = modNano
+			}
 			state.Subagents[subagentID] = w
 			return true
 		})
@@ -292,14 +330,13 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			continue
 		}
 
-		tail := e.readSubagentTailSummary(ctx, subagentID)
 		headline := "已退出"
 		if finalInfo.Status.ExitCode != nil && *finalInfo.Status.ExitCode != 0 {
 			headline = fmt.Sprintf("异常退出（exit=%d）", *finalInfo.Status.ExitCode)
 		} else if finalInfo.Reason != nil && strings.TrimSpace(*finalInfo.Reason) != "" {
 			headline = fmt.Sprintf("已退出（%s）", strings.TrimSpace(*finalInfo.Reason))
 		}
-		text := formatSubagentBoardReport(finalInfo, headline, tail)
+		text := formatSubagentBoardReport(finalInfo, headline, label, summary)
 		_, inserted, appendErr := e.store.AppendBoardEntry(rootID, store.BoardEntry{
 			Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
 			Kind:         store.BoardEntryKindSubagent,
@@ -355,15 +392,92 @@ func subagentEffectiveTurn(info protocol.SubagentTerminalInfo) int {
 	return 0
 }
 
+// subagentReportSummary 汇总异步子代理本次汇报的摘要：优先采用有更新的交付文件，否则兜底截尾终端输出。
+func (e *Engine) subagentReportSummary(ctx context.Context, rootID string, watch store.SubagentWatch) (label, summary string, reportedModNano int64) {
+	reportedModNano = watch.LastReportedFileModNano
+	path := e.store.SubagentDeliverablePath(rootID, watch.SubagentID)
+	if path != "" {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			modNano := info.ModTime().UnixNano()
+			if modNano > watch.LastReportedFileModNano {
+				if data, readErr := os.ReadFile(path); readErr == nil {
+					if content := strings.TrimSpace(string(data)); content != "" {
+						return subagentDeliverableSummaryLabel, truncateRunes(content, maxSubagentDeliverableRunes), modNano
+					}
+				}
+			}
+		}
+	}
+	return subagentTailSummaryLabel, e.readSubagentTailSummary(ctx, watch.SubagentID), reportedModNano
+}
+
+// readSubagentTailSummary 读取异步子代理终端尾部输出，剥离底部 TUI 杂音后保留末尾摘要。
 func (e *Engine) readSubagentTailSummary(ctx context.Context, subagentID string) string {
-	out := strings.TrimSpace(e.runtime.ReadTerminalOutput(ctx, subagentID, subagentBoardTailLines))
+	out := stripSubagentTailNoise(e.runtime.ReadTerminalOutput(ctx, subagentID, subagentBoardTailLines))
 	if out == "" {
 		return ""
 	}
-	return truncateRunes(out, maxSubagentBoardOutputRunes)
+	return truncateRunesTail(out, maxSubagentBoardOutputRunes)
 }
 
-func formatSubagentBoardReport(info protocol.SubagentTerminalInfo, headline, tail string) string {
+// stripSubagentTailNoise 温和剥离终端最底部的空行、横线分隔符、空提示符与 TUI 状态栏杂音。
+func stripSubagentTailNoise(raw string) string {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	end := len(lines)
+	for end > 0 && isSubagentTailNoiseLine(lines[end-1]) {
+		end--
+	}
+	return strings.TrimSpace(strings.Join(lines[:end], "\n"))
+}
+
+func isSubagentTailNoiseLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed == ">" || trimmed == "❯" || trimmed == "›" {
+		return true
+	}
+	if isHorizontalRuleLine(trimmed) {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	for _, marker := range subagentTailNoiseMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHorizontalRuleLine(line string) bool {
+	count := 0
+	for _, r := range line {
+		switch r {
+		case '─', '━', '═', '—', '–', '-', '=', '_', '~':
+			count++
+		default:
+			return false
+		}
+	}
+	return count >= 2
+}
+
+// truncateRunesTail 保留文本末尾 limit 个 rune，超长时头部加省略号（省略号计入上限）。
+func truncateRunesTail(text string, limit int) string {
+	trimmed := strings.TrimSpace(text)
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(trimmed)
+	if len(runes) <= limit {
+		return trimmed
+	}
+	keep := limit - len([]rune(boardTruncateSuffix))
+	if keep < 0 {
+		keep = 0
+	}
+	return boardTruncateSuffix + string(runes[len(runes)-keep:])
+}
+
+func formatSubagentBoardReport(info protocol.SubagentTerminalInfo, headline, summaryLabel, summary string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "异步编码子代理 `%s`（%s · cwd: %s）%s。", info.Name, info.AgentID, info.CWD, headline)
 	if info.Status.Blocked != nil {
@@ -373,8 +487,8 @@ func formatSubagentBoardReport(info protocol.SubagentTerminalInfo, headline, tai
 		}
 		fmt.Fprintf(&b, "\n阻塞原因（%s）：%s", info.Status.Blocked.Kind, msg)
 	}
-	if tail != "" {
-		fmt.Fprintf(&b, "\n\n最近输出摘要：\n```\n%s\n```", tail)
+	if summary != "" {
+		fmt.Fprintf(&b, "\n\n%s：\n```\n%s\n```", summaryLabel, summary)
 	}
 	if info.IsLive {
 		b.WriteString("\n\n如需继续追问请调用 `subagent_send`，查看更多输出请调用 `subagent_read`，验收完成后请调用 `subagent_stop` 清理。")

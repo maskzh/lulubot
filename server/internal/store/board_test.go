@@ -212,3 +212,21 @@ func TestBoardStateUpdateAndListPendingIgnoresNonBoardDirs(t *testing.T) {
 		t.Fatalf("ListWatchedSubagents 结果异常: watched=%+v err=%v", watched, err)
 	}
 }
+
+func TestSubagentDeliverablePath(t *testing.T) {
+	st := NewFileStore(t.TempDir())
+	rootID := "task_01"
+	subID := "sub-abc123"
+	want := filepath.Join(st.RootDir(), "bots", BotsSharedDirName, rootID, "subagent-"+subID+".md")
+	if got := st.SubagentDeliverablePath(rootID, subID); got != want {
+		t.Fatalf("交付文件路径不符: got=%q want=%q", got, want)
+	}
+	for _, bad := range []string{"../escape", "a/b", "", "..", "with space"} {
+		if got := st.SubagentDeliverablePath(rootID, bad); got != "" {
+			t.Fatalf("非法子代理 ID %q 应返回空路径，实际 %q", bad, got)
+		}
+		if got := st.SubagentDeliverablePath(bad, subID); got != "" {
+			t.Fatalf("非法根任务 ID %q 应返回空路径，实际 %q", bad, got)
+		}
+	}
+}

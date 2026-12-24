@@ -30,6 +30,10 @@ const (
 	BoardEntryKindSubagent = "subagent"
 	// BoardEntryKindSystem 引擎写入的系统状态/熔断条目类型。
 	BoardEntryKindSystem = "system"
+	// subagentDeliverableFilePrefix 异步子代理可选交付文件名前缀。
+	subagentDeliverableFilePrefix = "subagent-"
+	// subagentDeliverableFileSuffix 异步子代理可选交付文件名后缀。
+	subagentDeliverableFileSuffix = ".md"
 )
 
 // ErrInvalidBoardRootTaskID 表示共享协作板的根任务 ID 不合法（存在路径穿越或非法字符风险）。
@@ -63,6 +67,10 @@ type SubagentWatch struct {
 	LastReportedTurn    int    `json:"lastReportedTurn,omitempty"`
 	LastBlockedNotified bool   `json:"lastBlockedNotified,omitempty"`
 	Completed           bool   `json:"completed,omitempty"`
+	// DeliverablePath 可选交付文件绝对路径（子代理可将精简最终结论写入共享板目录）。
+	DeliverablePath string `json:"deliverablePath,omitempty"`
+	// LastReportedFileModNano 上次汇报采用的交付文件修改时间（UnixNano，防止多轮重复读取旧内容）。
+	LastReportedFileModNano int64 `json:"lastReportedFileModNano,omitempty"`
 }
 
 // WatchedSubagentRef 聚合扫描得到的活跃异步子代理及其所属协作板 ID。
@@ -73,15 +81,30 @@ type WatchedSubagentRef struct {
 
 // BoardState 共享协作板的持久化元数据（board-state.json）。
 type BoardState struct {
-	RootTaskID       string                   `json:"rootTaskId"`
-	CoordinatorBotID string                   `json:"coordinatorBotId,omitempty"`
-	LastSeq          int                      `json:"lastSeq"`
-	WakeCount        int                      `json:"wakeCount"`
-	CircuitBroken    bool                     `json:"circuitBroken,omitempty"`
+	RootTaskID                string                   `json:"rootTaskId"`
+	CoordinatorBotID          string                   `json:"coordinatorBotId,omitempty"`
+	LastSeq                   int                      `json:"lastSeq"`
+	WakeCount                 int                      `json:"wakeCount"`
+	CircuitBroken             bool                     `json:"circuitBroken,omitempty"`
 	ReadSeqByBot              map[string]int           `json:"readSeqByBot"`
 	PendingWakeByBot          map[string]bool          `json:"pendingWakeByBot,omitempty"`
 	PendingWakeRequesterByBot map[string]string        `json:"pendingWakeRequesterByBot,omitempty"`
 	Subagents                 map[string]SubagentWatch `json:"subagents,omitempty"`
+}
+
+// isSafeBoardName 判断名称是否仅包含字母、数字、-、_，用于防止路径穿越。
+func isSafeBoardName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateBoardRootTaskID 校验共享板根任务 ID 仅包含安全字符（字母、数字、-、_），防止路径穿越。
@@ -89,12 +112,8 @@ func ValidateBoardRootTaskID(rootTaskID string) error {
 	if rootTaskID == "" || rootTaskID == "." || rootTaskID == ".." {
 		return ErrInvalidBoardRootTaskID
 	}
-	for i := 0; i < len(rootTaskID); i++ {
-		c := rootTaskID[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if !isAlphaNum && c != '-' && c != '_' {
-			return fmt.Errorf("%w: %q", ErrInvalidBoardRootTaskID, rootTaskID)
-		}
+	if !isSafeBoardName(rootTaskID) {
+		return fmt.Errorf("%w: %q", ErrInvalidBoardRootTaskID, rootTaskID)
 	}
 	return nil
 }
@@ -118,6 +137,22 @@ func (s *FileStore) BoardExists(rootTaskID string) bool {
 	}
 	return fileExists(filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName)) ||
 		fileExists(s.boardStatePath(rootTaskID))
+}
+
+// SubagentDeliverablePath 返回指定异步子代理可选交付文件的绝对路径（位于共享板目录内），参数非法时返回空串。
+func (s *FileStore) SubagentDeliverablePath(rootTaskID, subagentID string) string {
+	if ValidateBoardRootTaskID(rootTaskID) != nil || !isSafeBoardName(subagentID) {
+		return ""
+	}
+	return filepath.Join(s.boardDir(rootTaskID), subagentDeliverableFilePrefix+subagentID+subagentDeliverableFileSuffix)
+}
+
+// EnsureBoardDir 确保指定协作板目录存在，便于子代理在汇报前写入交付文件。
+func (s *FileStore) EnsureBoardDir(rootTaskID string) error {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return err
+	}
+	return os.MkdirAll(s.boardDir(rootTaskID), dirPerm)
 }
 
 func (s *FileStore) boardStatePath(rootTaskID string) string {

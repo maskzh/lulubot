@@ -103,6 +103,8 @@ type Store interface {
 
 	BoardFilePath(rootTaskID string) string
 	BoardExists(rootTaskID string) bool
+	EnsureBoardDir(rootTaskID string) error
+	SubagentDeliverablePath(rootTaskID, subagentID string) string
 	AppendBoardEntry(rootTaskID string, entry BoardEntry) (BoardEntry, bool, error)
 	LoadBoardEntries(rootTaskID string) ([]BoardEntry, error)
 	LoadBoardState(rootTaskID string) (BoardState, error)
