@@ -56,7 +56,10 @@ struct ServerIdentifierAndConversationRefTests {
         #expect(ServerIcon.defaultIcon(for: "macOS", address: "my-mac-mini.tail.ts.net") == .macMini)
         #expect(ServerIcon.defaultIcon(for: "macOS", address: "office-studio.tail.ts.net") == .macStudio)
         #expect(ServerIcon.defaultIcon(for: "macOS", address: "imac-home.tail.ts.net") == .desktop)
-        #expect(ServerIcon.defaultIcon(for: "linux", address: "relay-1.tail.ts.net") == .server)
+        // Linux 与未匹配地址统一回退为云端图标
+        #expect(ServerIcon.defaultIcon(for: "linux", address: "relay-1.tail.ts.net") == .cloud)
+        #expect(ServerIcon.defaultIcon(for: "linux", address: "vps-1.tail.ts.net") == .cloud)
+        #expect(ServerIcon.defaultIcon(for: nil, address: "unknown-host.tail.ts.net") == .cloud)
         #expect(ServerIcon.defaultIcon(for: nil, address: ServerIdentifier.local) == .laptop)
     }
 

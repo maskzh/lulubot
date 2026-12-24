@@ -50,7 +50,7 @@ public enum ServerIcon: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 按系统类型与地址推断默认图标：未手动设置时自动匹配 Mac 机型或 Linux 服务器
+    /// 按系统类型与地址推断默认图标：未手动设置时优先匹配 Mac 机型，其余（Linux 及未匹配地址）统一回退为云端图标
     public static func defaultIcon(for os: String?, address: String) -> ServerIcon {
         let lowerOS = os?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let lowerAddr = ServerIdentifier.normalize(address)
@@ -69,12 +69,6 @@ public enum ServerIcon: String, Codable, CaseIterable, Identifiable, Sendable {
             || lowerAddr.contains("macbook") {
             return .laptop
         }
-        if lowerOS.contains("linux")
-            || lowerAddr.contains("relay")
-            || lowerAddr.contains("server")
-            || lowerAddr.contains("vps") {
-            return .server
-        }
-        return .server
+        return .cloud
     }
 }
