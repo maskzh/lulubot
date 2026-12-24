@@ -229,6 +229,8 @@ private struct ChatComposerContainer: View {
                     ChatComposerActionButton(session: session, serverId: serverId, target: target, voice: voice)
                         .frame(height: DS.Control.capsuleHeight)
                         .padding(.trailing, DS.Control.composerButtonInset)
+                        // 发送按钮优先占用固定宽度，防止超长内联胶囊撑宽输入框时被挤压
+                        .layoutPriority(1)
                 }
                 .frame(minHeight: DS.Control.capsuleHeight)
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: DS.Control.capsuleHeight / 2))

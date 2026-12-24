@@ -69,6 +69,28 @@ struct InlinePillRendererTests {
         #expect(long.size.height == short.size.height)
     }
 
+    @Test("标题上限收窄后仍容纳常规 8~10 字文件名，并能封顶极长标题")
+    func maxTitleWidthBudget() {
+        let pill = font(11)
+        let body = font(13)
+        // 常规 8~10 字中文文件名（含扩展名）应完整显示，不提前截断
+        let normal = InlinePillRenderer.metrics(
+            title: "设计规范说明文档.pdf",
+            iconSize: Self.iconSize,
+            bodyFont: body,
+            pillFont: pill
+        )
+        #expect(!normal.isTruncated)
+        // 上限收窄后，极长文件名仍被截断到上限宽度
+        let long = InlinePillRenderer.metrics(title: Self.longTitle, iconSize: Self.iconSize, bodyFont: body, pillFont: pill)
+        #expect(InlinePillRenderer.maxTitleWidth <= 168)
+        #expect(long.isTruncated)
+        #expect(long.titleWidth == InlinePillRenderer.maxTitleWidth)
+        let expectedWidth = InlinePillRenderer.outerGap * 2 + InlinePillRenderer.horizontalPadding * 2
+            + Self.iconSize.width + InlinePillRenderer.iconTitleGap + InlinePillRenderer.maxTitleWidth
+        #expect(long.size.width == expectedWidth)
+    }
+
     @Test("胶囊端头是正圆弧：斜 45° 方向上距圆心半径以内在路径内、以外在路径外")
     func capsuleEndsAreCircular() {
         let rect = CGRect(x: 2, y: 0.5, width: 80, height: 18)

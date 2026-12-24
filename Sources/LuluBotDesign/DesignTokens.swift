@@ -471,8 +471,13 @@ public enum DS {
         public static let composerInlinePillHorizontalPadding: CGFloat = pt(7)
         /// 输入框内联微胶囊图标与标题间距
         public static let composerInlinePillIconGap: CGFloat = Spacing.xs
-        /// 输入框内联微胶囊标题最大绘制宽度
-        public static let composerInlinePillMaxTitleWidth: CGFloat = pt(184)
+        /// 输入框内联微胶囊标题最大绘制宽度（Mac 略收窄至 168pt；iOS 按 375pt 窄屏输入区可用宽度封顶约 153pt，
+        /// 扣除胶囊装饰与光标余量后长文件名不会顶到右侧发送按钮，同时仍容纳常规 8~10 字文件名）
+        #if os(iOS)
+        public static let composerInlinePillMaxTitleWidth: CGFloat = pt(124)
+        #else
+        public static let composerInlinePillMaxTitleWidth: CGFloat = pt(168)
+        #endif
         /// 未读数字徽标高度（用于 iOS 列表右侧、Mac 头像角标外扩与回到底部浮层）
         public static let unreadBadgeHeight: CGFloat = pt(16)
         /// 未读数字徽标多位数时的水平内边距
