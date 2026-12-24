@@ -450,6 +450,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         withObservationTracking {
             _ = mirror.bots
             _ = mirror.botStatuses
+            _ = mirror.subagentsByBot
             _ = mirror.tasks(for: conversationId)
             _ = mirror.groups
             _ = mirror.isRexInstalled
