@@ -9,6 +9,6 @@ dist/
 xcuserdata/
 DerivedData/
 /.build-linux
-Apps/iOS/Frameworks/
+Apps/iOS/Frameworks
 .vscode/
 .env

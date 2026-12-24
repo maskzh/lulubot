@@ -207,7 +207,13 @@
 
 ## 5. 构建、测试、签名与验收命令
 
-**worktree 复用依赖**：新建 worktree 的 `.build` 为空，`swift build` / `swift test` 会重新克隆全部依赖，其中最慢的是 `swift-json-schema` 的子模块 `JSONTestSuite`（约 85M，从 GitHub 拉取，国内网络常常十几分钟甚至卡住；表现为 `swift-test` 长时间 0% CPU、没有编译子进程、`.build` 里只有依赖 checkout 而没有编译产物）。`Package.resolved` 与主仓库一致时先复用主仓库依赖：
+### Worktree 与子代理研发环境
+
+- 并行改动或派编码子代理时用 `wt switch --create <branch> --no-cd` 新建独立 worktree，不要用 Agent 自带的 worktree isolation。项目钩子 `.config/wt.toml` 的 `pre-start` 会自动执行 `scripts/worktree-setup.sh`：软链主仓 `Apps/iOS/Frameworks`，用 APFS CoW 隔离复用主仓 SwiftPM 缓存、`herdr-core`/`ai-memory` 与 Xcode `SourcePackages`；目录已存在则跳过，不共享锁文件（SwiftPM 仅在 `Package.resolved` 一致时复用）。
+- 项目钩子首次需由用户执行一次 `wt config approvals add` 审批，子代理不得代跑 `--yes`；未审批或手动新建的 worktree 可直接执行 `bash scripts/worktree-setup.sh <主仓路径>`（幂等，主仓内直接退出）。
+- 验证统一走 `./scripts/wt-verify.sh`：`swift [filter]`、`go [pkg...]`、`ios`、`all`；首次运行会自动补做初始化，`swift`/`ios` 复用缓存并离线解析依赖（`ios` 默认编译 `generic/platform=iOS`，可用 `IOS_DESTINATION`、`IOS_DERIVED_DATA`、`IOS_PACKAGES_DIR`、`IOS_CODE_SIGNING_ALLOWED`、`IOS_DEVELOPMENT_TEAM` 覆盖）。完整签名与发布验收命令见下方。
+
+**未初始化或依赖变更时的兜底**：未运行上述初始化脚本时，新 worktree 的 `.build` 为空，`swift build` / `swift test` 会重新克隆全部依赖，其中最慢的是 `swift-json-schema` 的子模块 `JSONTestSuite`（约 85M，从 GitHub 拉取，国内网络常常十几分钟甚至卡住；表现为 `swift-test` 长时间 0% CPU、没有编译子进程、`.build` 里只有依赖 checkout 而没有编译产物）。`Package.resolved` 与主仓库一致时先复用主仓库依赖：
 
 - 复制依赖再构建：`cp -a <主仓库>/.build/checkouts .build/`（含隐藏文件，不要用软链）；版本不一致或有依赖变更时照常让 SwiftPM 自行解析。
 - SwiftPM 仍要更新子模块时，把子模块的 Git URL 临时指向主仓库里已完整的副本（只对本次命令生效，不改全局配置）；缺少 `protocol.file.allow=always` 会报 `transport 'file' not allowed`：

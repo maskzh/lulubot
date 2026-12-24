@@ -1,0 +1,7 @@
+# 新建 worktree 时幂等准备热研发环境（复用主仓依赖缓存与编译产物）
+[pre-start]
+setup = "bash scripts/worktree-setup.sh {{ primary_worktree_path }}"
+
+# 删除 worktree 前仅清理指向主仓的软链，避免误删目标
+[pre-remove]
+cleanup = "bash scripts/worktree-setup.sh --cleanup {{ primary_worktree_path }}"
