@@ -176,9 +176,10 @@ func TestBoardStateUpdateAndListPendingIgnoresNonBoardDirs(t *testing.T) {
 		s.CoordinatorBotID = "lead-1"
 		s.WakeCount = 2
 		s.PendingWakeByBot = map[string]bool{"bot-x": true}
+		s.PendingWakeRequesterByBot = map[string]string{"bot-x": "bot-caller"}
 		return true
 	})
-	if err != nil || !ok || updated.CoordinatorBotID != "lead-1" || updated.WakeCount != 2 {
+	if err != nil || !ok || updated.CoordinatorBotID != "lead-1" || updated.WakeCount != 2 || updated.PendingWakeRequesterByBot["bot-x"] != "bot-caller" {
 		t.Fatalf("UpdateBoardState 失败: updated=%+v ok=%v err=%v", updated, ok, err)
 	}
 	_, _, _ = st.UpdateBoardState(root2, func(s *BoardState) bool {

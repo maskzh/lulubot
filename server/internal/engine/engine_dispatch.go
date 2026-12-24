@@ -226,6 +226,10 @@ func (e *Engine) cancelTask(task protocol.DispatchTask) {
 }
 
 func (e *Engine) cancelTaskLocked(task protocol.DispatchTask) {
+	e.cancelTaskInternalLocked(task, true)
+}
+
+func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes bool) {
 	now := protocol.NewTimestamp(e.clock().UTC())
 	updated, ok := e.finishTaskLocked(task.ID, func(tk *protocol.DispatchTask) {
 		tk.Status = protocol.TaskStatusCancelled
@@ -236,16 +240,30 @@ func (e *Engine) cancelTaskLocked(task protocol.DispatchTask) {
 		ended = updated
 	}
 	e.dismissActiveBlockingSurfacesForEndedTaskLocked(ended)
+	if ok && ended.GroupID == nil {
+		e.routeFailedOrCancelledTaskLocked(ended, true, "")
+	}
 
+	shouldFlush := flushWakes && ended.GroupID == nil
 	if bot, found := e.findBotLocked(task.BotID); found {
 		sess := e.sessionForTask(bot, task.GroupID)
 		if e.runtime != nil && e.runtime.IsAvailable() {
 			termName := sess.HerdrSessionName
+			botID := ended.BotID
 			e.spawn(func(ctx context.Context) {
 				_ = e.runtime.InterruptTerminal(ctx, termName, 3)
 				e.refreshBotStates(ctx, termName)
+				if shouldFlush {
+					e.doSync(func() {
+						e.flushPendingBoardWakesLocked(botID)
+					})
+				}
 			})
+			return
 		}
+	}
+	if shouldFlush {
+		e.flushPendingBoardWakesLocked(ended.BotID)
 	}
 }
 
@@ -257,8 +275,8 @@ func (e *Engine) stopConversation(conversationID string) {
 				pending = append(pending, tk)
 			}
 		}
-		for _, tk := range pending {
-			e.cancelTaskLocked(tk)
+		for i, tk := range pending {
+			e.cancelTaskInternalLocked(tk, i == len(pending)-1)
 		}
 	})
 }

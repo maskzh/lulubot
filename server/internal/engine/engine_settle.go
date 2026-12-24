@@ -205,6 +205,7 @@ func (e *Engine) failTaskLocked(taskID, reason string) {
 	if updated.GroupID != nil && *updated.GroupID != "" {
 		e.finishGroupTaskLocked(updated)
 	} else {
+		e.routeFailedOrCancelledTaskLocked(updated, false, reason)
 		e.forwardFailureToIMIfNeededLocked(updated, reason)
 	}
 	if bot, found := e.findBotLocked(updated.BotID); found {

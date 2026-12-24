@@ -218,7 +218,7 @@ func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.B
 	b.eng.doSync(func() {
 		b.eng.reloadTasksLocked(false)
 		if b.eng.isBotBusySingleChatLocked(target.ID) {
-			b.eng.markBoardPendingWakeLocked(rootID, target.ID)
+			b.eng.markBoardPendingWakeLocked(rootID, target.ID, caller.ID)
 			queuedForBusy = true
 			return
 		}
@@ -242,6 +242,18 @@ func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.B
 			tk.Status = protocol.TaskStatusFailed
 			tk.CompletedAt = &nowTS
 			tk.ErrorMessage = &errMsg
+		})
+		_, _, _ = b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
+			Timestamp:    nowTS,
+			Kind:         store.BoardEntryKindSystem,
+			TaskID:       task.ID,
+			ParentTaskID: parentIDStr,
+			FromName:     boardSystemSenderName,
+			TargetBotID:  caller.ID,
+			TargetName:   caller.Name,
+			Text:         formatBoardFailureNotice(target.Name, false, errMsg),
+			Depth:        relayDepth,
+			DedupKey:     "task-failed:" + task.ID,
 		})
 		b.notifyStoreChanged()
 		return "", err
@@ -374,7 +386,12 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 		b.eng.doSync(func() {
 			b.eng.reloadTasksLocked(false)
 			if b.eng.isBotBusySingleChatLocked(requester.ID) {
-				b.eng.markBoardPendingWakeLocked(*rootTaskID, requester.ID)
+				state, _ := b.eng.store.LoadBoardState(*rootTaskID)
+				reqID := ""
+				if ptr := b.eng.resolveUpstreamRequesterLocked(origTask, requester.ID, state.CoordinatorBotID); ptr != nil {
+					reqID = *ptr
+				}
+				b.eng.markBoardPendingWakeLocked(*rootTaskID, requester.ID, reqID)
 				queuedForBusy = true
 				return
 			}

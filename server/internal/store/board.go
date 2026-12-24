@@ -78,9 +78,10 @@ type BoardState struct {
 	LastSeq          int                      `json:"lastSeq"`
 	WakeCount        int                      `json:"wakeCount"`
 	CircuitBroken    bool                     `json:"circuitBroken,omitempty"`
-	ReadSeqByBot     map[string]int           `json:"readSeqByBot"`
-	PendingWakeByBot map[string]bool          `json:"pendingWakeByBot,omitempty"`
-	Subagents        map[string]SubagentWatch `json:"subagents,omitempty"`
+	ReadSeqByBot              map[string]int           `json:"readSeqByBot"`
+	PendingWakeByBot          map[string]bool          `json:"pendingWakeByBot,omitempty"`
+	PendingWakeRequesterByBot map[string]string        `json:"pendingWakeRequesterByBot,omitempty"`
+	Subagents                 map[string]SubagentWatch `json:"subagents,omitempty"`
 }
 
 // ValidateBoardRootTaskID 校验共享板根任务 ID 仅包含安全字符（字母、数字、-、_），防止路径穿越。
