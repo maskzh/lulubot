@@ -2,6 +2,7 @@ import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
+import UIKit
 
 /// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 为资料、Agent、Lead、定时任务与删除；
 /// 群为名称、成员与删除。数据与判断全部来自共享的 `EngineMirror`，操作即 server 请求，与 Mac 一致
@@ -10,10 +11,18 @@ struct ConversationDetailView: View {
     let serverName: String
     let conversationId: String
 
+    /// Bot 详情页可编辑文本字段（用于统一焦点追踪、键盘工具栏与失焦保存）
+    private enum EditableField: Hashable {
+        case name
+        case summary
+        case model
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var nameInput = ""
     @State private var summaryInput = ""
     @State private var modelInput = ""
+    @FocusState private var focusedField: EditableField?
     @State private var pendingAgent: ExternalAgent?
     @State private var isConfirmingMakeLead = false
     @State private var isConfirmingDelete = false
@@ -51,9 +60,12 @@ struct ConversationDetailView: View {
             }
             Section(L("资料", "Profile")) {
                 TextField(L("名称", "Name"), text: $nameInput)
-                    .onSubmit { saveProfile(bot) }
+                    .focused($focusedField, equals: .name)
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard(for: bot) }
                 TextField(L("简介", "Summary"), text: $summaryInput, axis: .vertical)
-                    .onSubmit { saveProfile(bot) }
+                    .focused($focusedField, equals: .summary)
+                    .onSubmit { dismissKeyboard(for: bot) }
             }
             Section {
                 if !serverName.isEmpty {
@@ -112,11 +124,12 @@ struct ConversationDetailView: View {
                             L("默认", "Default")
                         }
                         TextField(placeholder, text: $modelInput)
+                            .focused($focusedField, equals: .model)
                             .multilineTextAlignment(.trailing)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .submitLabel(.done)
-                            .onSubmit { saveModel(bot) }
+                            .onSubmit { dismissKeyboard(for: bot) }
                     }
                 }
                 let effortIntegration = mirror.agent(for: bot)?.integration ?? .codex
@@ -184,13 +197,23 @@ struct ConversationDetailView: View {
                 scheduleSection(for: bot, schedules: schedules)
             }
             Section {
-                Button(L("删除 Bot", "Delete Bot"), role: .destructive) { isConfirmingDelete = true }
+                Button(L("删除 Bot", "Delete Bot"), role: .destructive) {
+                    dismissKeyboard(for: bot)
+                    isConfirmingDelete = true
+                }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .background(
+            KeyboardDismissTapBridge(isActive: focusedField != nil) {
+                dismissKeyboard(for: bot)
+            }
+        )
         .toolbar {
             if !bot.isLead {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        dismissKeyboard(for: bot)
                         isConfirmingMakeLead = true
                     } label: {
                         Image(systemName: "star")
@@ -200,6 +223,14 @@ struct ConversationDetailView: View {
                     .accessibilityLabel(L("设为 Lead", "Set as Lead"))
                     .help(L("设为 Lead", "Set as Lead"))
                 }
+            }
+            // 多行「简介」回车用于换行，提供键盘上方原生「完成」按钮主动失焦收起键盘
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button(L("完成", "Done")) {
+                    dismissKeyboard(for: bot)
+                }
+                .fontWeight(.semibold)
             }
         }
         .task(id: bot.id) {
@@ -211,6 +242,10 @@ struct ConversationDetailView: View {
             nameInput = bot.name
             summaryInput = bot.summary ?? ""
             modelInput = bot.model ?? ""
+        }
+        .onChange(of: focusedField) { previous, _ in
+            guard let previous else { return }
+            commitField(previous, for: bot)
         }
         .onChange(of: bot.agentId) { _, _ in modelInput = bot.model ?? "" }
         .onChange(of: bot.model) { _, next in modelInput = next ?? "" }
@@ -332,6 +367,26 @@ struct ConversationDetailView: View {
         }
     }
 
+    /// 主动结束文本输入并收起键盘（由焦点离开回调触发提交；焦点未同步时兜底保存）
+    private func dismissKeyboard(for bot: Bot) {
+        let hadFocus = focusedField != nil
+        focusedField = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        if !hadFocus {
+            saveAllEditableFields(bot)
+        }
+    }
+
+    /// 焦点离开某个输入框时按字段提交保存
+    private func commitField(_ field: EditableField, for bot: Bot) {
+        switch field {
+        case .name, .summary:
+            saveProfile(bot)
+        case .model:
+            saveModel(bot)
+        }
+    }
+
     private func saveAllEditableFields(_ bot: Bot) {
         guard let current = mirror.bots.first(where: { $0.id == bot.id }) else { return }
         var updated = current
@@ -439,6 +494,121 @@ struct ConversationDetailView: View {
             nameInput = current.name
         } else if name != current.name {
             session.perform(.renameGroup(current, name: name))
+        }
+    }
+}
+
+/// 表单空白区轻点收起键盘桥接：在当前页宿主视图上挂载不吞触摸的点击手势，
+/// 仅在输入框已聚焦且触摸未落在文本输入或原生控件内时主动失焦
+private struct KeyboardDismissTapBridge: UIViewRepresentable {
+    let isActive: Bool
+    let onDismiss: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(isActive: isActive, onDismiss: onDismiss)
+    }
+
+    func makeUIView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.onWindowChange = { [weak coordinator = context.coordinator] anchor in
+            coordinator?.attachIfNeeded(from: anchor)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: AnchorView, context: Context) {
+        context.coordinator.isActive = isActive
+        context.coordinator.onDismiss = onDismiss
+        context.coordinator.attachIfNeeded(from: uiView)
+    }
+
+    static func dismantleUIView(_ uiView: AnchorView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class AnchorView: UIView {
+        var onWindowChange: ((AnchorView) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onWindowChange?(self)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var isActive: Bool
+        var onDismiss: () -> Void
+        private weak var attachedView: UIView?
+        private var tapRecognizer: UITapGestureRecognizer?
+
+        init(isActive: Bool, onDismiss: @escaping () -> Void) {
+            self.isActive = isActive
+            self.onDismiss = onDismiss
+        }
+
+        func attachIfNeeded(from anchor: UIView) {
+            guard anchor.window != nil,
+                  let hostView = Self.hostingRootView(from: anchor),
+                  attachedView !== hostView else { return }
+            detach()
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            hostView.addGestureRecognizer(tap)
+            attachedView = hostView
+            tapRecognizer = tap
+        }
+
+        func detach() {
+            if let tapRecognizer {
+                attachedView?.removeGestureRecognizer(tapRecognizer)
+            }
+            attachedView = nil
+            tapRecognizer = nil
+        }
+
+        @objc private func handleTap() {
+            guard isActive else { return }
+            onDismiss()
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard isActive else { return false }
+            return !Self.isInteractiveOrTextInput(touch.view)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        /// 查找所属 UIViewController 的根视图，使手势仅覆盖当前详情页内容区
+        private static func hostingRootView(from view: UIView) -> UIView? {
+            var responder: UIResponder? = view
+            while let current = responder {
+                if let controller = current as? UIViewController {
+                    return controller.view
+                }
+                responder = current.next
+            }
+            return nil
+        }
+
+        /// 判断触摸是否落在文本输入或原生控件内，避免打断光标定位、输入框切换与菜单弹出
+        private static func isInteractiveOrTextInput(_ view: UIView?) -> Bool {
+            var current = view
+            while let candidate = current {
+                if candidate is UITextInput || candidate is UIControl {
+                    return true
+                }
+                current = candidate.superview
+            }
+            return false
         }
     }
 }
