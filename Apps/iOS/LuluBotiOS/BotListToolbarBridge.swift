@@ -43,7 +43,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         /// 顶栏筛选按钮图标（与生成内容页筛选按钮一致）
         private static let filterSymbolName = "line.3.horizontal.decrease"
 
-        private var serverIcon: ServerIcon = .server
+        private var serverIcon: ServerIcon = .cloud
         private var status: ServerConnectionStatus = .connecting
         private var showsCreate = true
         private var canCreate = false

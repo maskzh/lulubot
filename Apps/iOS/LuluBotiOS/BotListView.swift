@@ -284,7 +284,7 @@ struct BotListView: View {
     private func toolbarFilterMenu() -> MenuModel {
         let selected = activeServerFilterId
         var elements: [MenuElement] = [
-            .action(title: L("全部", "All"), icon: .systemImage("square.grid.2x2"), isChecked: selected == nil) {
+            .action(title: L("全部", "All"), icon: .systemImage(ServerIcon.cloud.symbolName), isChecked: selected == nil) {
                 selectedServerId = nil
             }
         ]
@@ -371,12 +371,12 @@ struct BotListView: View {
         }
     }
 
-    /// 首页连接状态按钮展示的服务器图标：单服沿用该服务器图标，多服使用通用服务器图标
+    /// 首页连接状态按钮展示的服务器图标：单服沿用该服务器图标，多服或未连接时使用云端图标
     private var homeServerIcon: ServerIcon {
         if connections.count == 1, let connection = connections.first {
             return state.icon(for: connection.address)
         }
-        return .server
+        return .cloud
     }
 
     /// 顶部栏连接状态：单服沿用单连接状态，多服按汇总状态展示

@@ -220,7 +220,7 @@ struct GeneratedContentMacView: View {
         if model.connections.isEmpty {
             ContentUnavailableView(
                 L("未连接服务器", "Not Connected"),
-                systemImage: ServerIcon.server.symbolName,
+                systemImage: ServerIcon.cloud.symbolName,
                 description: Text(L("连接服务器后，这里会汇总生成的网页、图片和视频。", "Connect a server to see generated web pages, images, and videos here."))
             )
         } else if !model.trimmedSearchText.isEmpty {
