@@ -11,7 +11,7 @@ struct ConversationDetailView: View {
     let serverName: String
     let conversationId: String
 
-    /// Bot 详情页可编辑文本字段（用于统一焦点追踪、键盘工具栏与失焦保存）
+    /// Bot 详情页可编辑文本字段（用于统一焦点追踪与失焦保存）
     private enum EditableField: Hashable {
         case name
         case summary
@@ -223,14 +223,6 @@ struct ConversationDetailView: View {
                     .accessibilityLabel(L("设为 Lead", "Set as Lead"))
                     .help(L("设为 Lead", "Set as Lead"))
                 }
-            }
-            // 多行「简介」回车用于换行，提供键盘上方原生「完成」按钮主动失焦收起键盘
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button(L("完成", "Done")) {
-                    dismissKeyboard(for: bot)
-                }
-                .fontWeight(.semibold)
             }
         }
         .task(id: bot.id) {
