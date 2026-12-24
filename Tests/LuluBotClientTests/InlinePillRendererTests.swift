@@ -83,17 +83,77 @@ struct InlinePillRendererTests {
         #expect(!path.contains(point(r * 1.02)))
     }
 
-    @Test("输入框配色按 tone 与明暗取 DS.SemanticColor")
+    /// 全部内联标签类型清单（用于校验输入框中性配色对所有类型一致）
+    private static let allTokenKinds: [InlineToken.Kind] = [
+        .selection, .screenshot, .file, .image, .video, .audio, .url,
+        .reminders, .calendar, .notes, .shortcuts, .memory, .tool, .skill,
+        .bot, .quote
+    ]
+    /// 浅色玻璃输入框典型参考底色亮度（sRGB 0.95 浅灰玻璃）
+    private static let lightGlassBaseLuminance: CGFloat = 0.95
+    /// 深色玻璃输入框典型参考底色亮度（sRGB 0.16 深灰玻璃）
+    private static let darkGlassBaseLuminance: CGFloat = 0.16
+
+    private func isNeutral(_ color: DS.InlineTokenRGBA) -> Bool {
+        color.red == color.green && color.green == color.blue
+    }
+
+    private func srgbLuminance(_ channel: CGFloat) -> CGFloat {
+        channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+    }
+
+    private func contrastRatio(foreground: CGFloat, background: CGFloat) -> CGFloat {
+        let l1 = srgbLuminance(foreground)
+        let l2 = srgbLuminance(background)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    @Test("输入框配色统一为中性贴玻璃色板，不按类型上色且明暗各有对比度")
     func composerColors() {
-        for kind in [InlineToken.Kind.bot, .skill, .file] {
-            let s = DS.SemanticColor.spec(for: kind)
+        let s = DS.SemanticColor.composerPillSpec
+        let expectedLight = InlinePillColors(
+            text: s.lightText, icon: s.lightIcon,
+            background: s.lightBackground, border: s.lightBorder
+        )
+        let expectedDark = InlinePillColors(
+            text: s.darkText, icon: s.darkIcon,
+            background: s.darkBackground, border: s.darkBorder
+        )
+
+        // 所有类型在浅色 / 深色下均返回完全一致的中性配色，且输入框无悬停态
+        for kind in Self.allTokenKinds {
             let light = InlinePillStyle.composer.colors(for: kind, isDark: false)
             let dark = InlinePillStyle.composer.colors(for: kind, isDark: true)
-            #expect(light == InlinePillColors(text: s.lightText, icon: s.lightIcon, background: s.lightBackground, border: s.lightBorder))
-            #expect(dark == InlinePillColors(text: s.darkText, icon: s.darkIcon, background: s.darkBackground, border: s.darkBorder))
-            // 输入框没有悬停态
+            #expect(light == expectedLight)
+            #expect(dark == expectedDark)
             #expect(InlinePillStyle.composer.colors(for: kind, isDark: false, isHovering: true) == light)
+            #expect(InlinePillStyle.composer.colors(for: kind, isDark: true, isHovering: true) == dark)
         }
+
+        // 浅色 / 深色全部色值保持纯中性灰阶（R == G == B），且双主题互异
+        #expect(expectedLight != expectedDark)
+        for color in [
+            s.lightText, s.lightIcon, s.lightBackground, s.lightBorder,
+            s.darkText, s.darkIcon, s.darkBackground, s.darkBorder
+        ] {
+            #expect(isNeutral(color))
+        }
+
+        // 浅色模式：深色主文字清晰、中性图标略柔和、半透浅灰底配极细描边
+        let lightPillSurface = Self.lightGlassBaseLuminance * (1 - s.lightBackground.alpha)
+            + s.lightBackground.red * s.lightBackground.alpha
+        #expect(s.lightBackground.alpha > 0 && s.lightBackground.alpha < s.lightBorder.alpha)
+        #expect(s.lightText.red < s.lightIcon.red)
+        #expect(contrastRatio(foreground: s.lightText.red, background: lightPillSurface) >= 7.0)
+        #expect(contrastRatio(foreground: s.lightIcon.red, background: lightPillSurface) >= 3.0)
+
+        // 深色模式：浅色主文字清晰、中性图标略柔和、半透白底配柔和极细描边
+        let darkPillSurface = Self.darkGlassBaseLuminance * (1 - s.darkBackground.alpha)
+            + s.darkBackground.red * s.darkBackground.alpha
+        #expect(s.darkBackground.alpha > 0 && s.darkBackground.alpha < s.darkBorder.alpha)
+        #expect(s.darkText.red > s.darkIcon.red)
+        #expect(contrastRatio(foreground: s.darkText.red, background: darkPillSurface) >= 7.0)
+        #expect(contrastRatio(foreground: s.darkIcon.red, background: darkPillSurface) >= 4.5)
     }
 
     @Test("品牌色气泡配色：白色前景，底 0.15（悬停 0.22），描边 0.32，不分 tone 与明暗")

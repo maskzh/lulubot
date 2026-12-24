@@ -555,6 +555,18 @@ public enum DS {
 
     /// 跨 SwiftUI、AppKit 与 UIKit 的统一语义色映射（消除输入框、详情浮层、@ 菜单多处重复定义）
     public enum SemanticColor {
+        /// 输入框内联微胶囊统一中性贴玻璃明暗双主题色板（不再按类型着彩色，靠各标签 SF Symbol 图标区分类型）
+        public static let composerPillSpec = InlineTokenToneSpec(
+            lightText: InlineTokenRGBA(0.12, 0.12, 0.12, 1),
+            lightIcon: InlineTokenRGBA(0.45, 0.45, 0.45, 1),
+            lightBackground: InlineTokenRGBA(0, 0, 0, 0.065),
+            lightBorder: InlineTokenRGBA(0, 0, 0, 0.11),
+            darkText: InlineTokenRGBA(0.94, 0.94, 0.94, 1),
+            darkIcon: InlineTokenRGBA(0.75, 0.75, 0.75, 1),
+            darkBackground: InlineTokenRGBA(1, 1, 1, 0.12),
+            darkBorder: InlineTokenRGBA(1, 1, 1, 0.17)
+        )
+
         /// 协作对象（`@Bot`）明暗双主题色板：浅色稳重深焦糖，深色温润暖杏金
         public static let mentionSpec = InlineTokenToneSpec(
             lightText: InlineTokenRGBA(0.55, 0.32, 0.12, 1),
