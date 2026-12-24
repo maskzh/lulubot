@@ -42,7 +42,7 @@ public struct VoiceToggleButton: View {
     }
 }
 
-/// 录音浮层：悬在输入框上方的玻璃胶囊，显示「正在听…」/「松手取消」、音量波形与倒计时；
+/// 录音浮层：悬在输入框上方的毛玻璃胶囊，显示「正在听…」/「松手取消」、音量波形与倒计时；
 /// 传入 onCancel 时右侧带 ✕ 按钮（点按录音时用来丢弃这段录音，Mac 上 Esc 同效）
 public struct VoiceRecordingHUD: View {
     let hold: VoiceHold?
@@ -93,7 +93,7 @@ public struct VoiceRecordingHUD: View {
             .font(.subheadline)
             .padding(.horizontal, DS.Spacing.xxl)
             .frame(height: DS.Control.capsuleHeight)
-            .glassEffect(.regular, in: .capsule)
+            .floatingNoticeGlass(in: Capsule())
             .fixedSize()
             .accessibilityElement(children: .contain)
             .transition(Self.transition)
