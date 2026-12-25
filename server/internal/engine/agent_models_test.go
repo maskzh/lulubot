@@ -221,3 +221,34 @@ func waitForCondition(t *testing.T, timeout time.Duration, check func() bool, ms
 	}
 	t.Fatal(msg)
 }
+
+func TestCodexHookRefreshesStaleModelCatalog(t *testing.T) {
+	eng, st := newAuditEngine(t)
+	bot := protocol.Bot{ID: "luke", Name: "Luke", AgentID: "codex", HerdrSessionName: "luke", WorkspacePath: t.TempDir()}
+	if err := st.UpsertBot(bot); err != nil {
+		t.Fatal(err)
+	}
+	eng.doSync(func() {
+		eng.reloadLocked(false)
+		eng.agentModels["codex"] = []protocol.AgentModelOption{{ID: "tw/codex/gpt-6.3-astra"}}
+	})
+	var calls atomic.Int32
+	eng.modelStdioRunner = func(_ context.Context, _ []string, _ time.Duration, interact func(io.Writer, io.Reader) error) error {
+		calls.Add(1)
+		return serveStubCodexModels(interact, `[{"id":"gpt-6.3-astra","model":"gpt-6.3-astra"}]`)
+	}
+	for range 2 {
+		eng.handleHook(bot.ID, bot.HerdrSessionName, []byte(`{"model":"gpt-6.3-astra"}`))
+	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		var ok bool
+		eng.doSync(func() {
+			models := eng.agentModels["codex"]
+			ok = len(models) == 1 && models[0].ID == "gpt-6.3-astra"
+		})
+		return ok
+	}, "主会话上报的模型不在旧目录中，未刷新")
+	if calls.Load() != 1 {
+		t.Fatalf("探测次数=%d", calls.Load())
+	}
+}

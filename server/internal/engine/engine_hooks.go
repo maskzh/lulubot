@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,11 +49,21 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 		return
 	}
 
+	var refreshAgentID string
 	model := extractHookModelName(raw)
 	now := e.clock().UTC()
 
 	e.doSync(func() {
 		if mainSessionName != "" && model != "" && e.botModels[botID] != model {
+			// Codex 切换提供方后，旧目录可能仍在缓存中。仅在上报模型变化时补查。
+			if bot, ok := e.findBotLocked(botID); ok {
+				if agent, ok := e.findAgentLocked(bot.AgentID); ok && agent.Integration == protocol.IntegrationCodex {
+					catalog := e.agentModels[bot.AgentID]
+					if !slices.ContainsFunc(catalog, func(option protocol.AgentModelOption) bool { return option.ID == model }) {
+						refreshAgentID = bot.AgentID
+					}
+				}
+			}
 			e.botModels[botID] = model
 			e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
 		}
@@ -85,6 +96,9 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 			e.recordProcessStepLocked(botID)
 		}
 	})
+	if refreshAgentID != "" {
+		e.refreshAgentModelsForAgentAsync(refreshAgentID)
+	}
 }
 
 func (e *Engine) recordProcessStepLocked(botID string) {
