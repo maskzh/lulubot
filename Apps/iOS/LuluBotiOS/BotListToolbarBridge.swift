@@ -153,7 +153,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
                 statusItem?.image = statusImage()
             }
             statusItem?.accessibilityLabel = "\(serverIcon.label)，\(status.title)"
-            statusItem?.accessibilityHint = L("打开设置", "Open Settings")
+            statusItem?.accessibilityHint = L("打开服务端", "Open Servers")
             return statusItem ?? UIBarButtonItem()
         }
 

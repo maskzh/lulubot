@@ -53,10 +53,7 @@ struct ServerManagementSection: View {
                 }
             }
         } footer: {
-            Text(L(
-                "本机服务端始终连接；填写远程地址（主机:端口 或 ws(s)://地址）即可同时连接多台服务端。",
-                "The local server is always connected; enter a remote address (host:port or ws(s)://address) to connect multiple servers."
-            ))
+            Text(L("本机始终连接，也可添加远程服务端。", "Local server stays connected; you can also add remote servers."))
         }
         .task(id: state.tailnetStatus) {
             guard case .running = state.tailnetStatus, !state.hasDiscoveredTailnetServers else { return }

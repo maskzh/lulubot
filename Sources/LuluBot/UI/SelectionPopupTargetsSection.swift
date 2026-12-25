@@ -28,10 +28,7 @@ struct SelectionPopupTargetsSection: View {
                     row(item: item, isEnabled: target.isEnabled)
                 }
             }
-            Text(L(
-                "关闭的 Bot 不会出现在划词浮条中；拖动左侧把手调整显示顺序，顺序与浮条中的头像一致。",
-                "Disabled Bots are hidden from the Selection Bar; drag the handle to reorder them."
-            ))
+            Text(L("开关控制显示，拖动调整划词浮条顺序。", "Toggle to show, drag to reorder in the Selection Bar."))
             .font(.caption)
             .foregroundStyle(.secondary)
         } header: {

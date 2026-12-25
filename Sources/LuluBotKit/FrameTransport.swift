@@ -152,7 +152,7 @@ public final class FrameConnection {
 
         public var errorDescription: String? {
             switch self {
-            case .upgradeRejected: return L("对方不是 lulubot-server 或拒绝了连接", "The peer is not a lulubot-server or refused the connection")
+            case .upgradeRejected: return L("无法连接到该服务端", "Could not connect to this server")
             case .secureUnsupported: return L("当前平台不支持加密连接（wss://）", "Secure connections (wss://) are not supported on this platform")
             case .timedOut: return L("连接超时", "Connection timed out")
             }

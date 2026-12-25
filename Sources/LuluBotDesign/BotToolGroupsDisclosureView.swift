@@ -77,7 +77,7 @@ public struct BotToolGroupsDisclosureView: View {
                         .accessibilityLabel(group.title)
                         .help(group.summary)
                     }
-                    Text(L("核心通信（回复、过程汇报）始终开启；调整后下次开启新话题时更新工具列表。", "Core messaging (reply & progress) is always enabled; tool list refreshes on a new topic."))
+                    Text(L("调整后在下次新话题生效。", "Changes take effect in the next new topic."))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)

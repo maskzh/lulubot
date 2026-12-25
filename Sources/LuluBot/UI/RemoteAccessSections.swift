@@ -31,8 +31,7 @@ struct RemoteAccessSections: View {
         } header: {
             Text("Tailscale")
         } footer: {
-            Text(L("手机通过 Tailscale 连接这台 Mac，访问权限由 tailnet ACL 控制。",
-                   "Your phone connects to this Mac over Tailscale. Access is set by your tailnet ACL."))
+            Text(L("手机通过 Tailscale 连接这台 Mac。", "Your phone connects to this Mac via Tailscale."))
         }
         .task(id: usesNode) {
             guard usesNode else {

@@ -28,7 +28,7 @@ public struct ScheduleAgentMenu: View {
             icon: icon,
             iconSize: Self.iconSize,
             accessibilityLabel: L("后台会话 Agent", "Background Agent"),
-            help: L("后台定时任务使用的 Agent（不提供定时任务、交互卡片、Bot 协作与子代理工具）", "Agent for background scheduled tasks (no schedule, card, collaboration, or subagent tools)"),
+            help: L("定时任务在后台运行，仅提供基础对话能力。", "Scheduled tasks run in the background with basic chat tools."),
             menu: menu
         )
         .fixedSize()

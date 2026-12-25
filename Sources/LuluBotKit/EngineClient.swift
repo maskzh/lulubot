@@ -236,7 +236,7 @@ public final class EngineClient {
         var data = Data()
         while true {
             guard case .fileChunk(let chunk, let totalSize) = try await request(.readFile(path: path, offset: data.count, length: chunkSize)) else {
-                throw ClientError.failure(L("server 应答格式不对", "Unexpected server reply"))
+                throw ClientError.failure(L("服务端响应异常", "Unexpected server response"))
             }
             data.append(chunk)
             let isDone = chunk.isEmpty || data.count >= totalSize
@@ -279,7 +279,7 @@ public final class EngineClient {
             let isLast = end == data.count
             let reply = try await request(.uploadFile(uploadId: uploadId, name: fileURL.lastPathComponent, offset: offset, data: data.subdata(in: offset..<end), isLast: isLast))
             if isLast {
-                guard case .text(let path) = reply else { throw ClientError.failure(L("server 应答格式不对", "Unexpected server reply")) }
+                guard case .text(let path) = reply else { throw ClientError.failure(L("服务端响应异常", "Unexpected server response")) }
                 return path
             }
             offset = end
@@ -469,7 +469,7 @@ public final class EngineClient {
             handshakeDrops += 1
             if handshakeDrops >= Self.maxHandshakeDrops {
                 isStopped = true
-                onRejected?(L("server 不认识这个客户端，可能版本过旧，请升级电脑上的 \(L10n.appName)", "The server didn't accept this client; it may be outdated. Update \(L10n.appName) on your computer."))
+                onRejected?(L("请更新电脑上的 \(L10n.appName) 后重试", "Update \(L10n.appName) on your computer and try again"))
             }
         }
         if let deadline = quietReconnectDeadline {

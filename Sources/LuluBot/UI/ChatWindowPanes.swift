@@ -143,7 +143,7 @@ struct ChatRailPane: View {
             }
             Button(L("取消", "Cancel"), role: .cancel) { pendingDeleteBot = nil }
         } message: { _ in
-            Text(L("可仅移除记录（保留工作目录与长期记忆），或连同托管工作目录和专属长期记忆一并永久清理。", "Remove only the Bot entry (keeping its workspace and memory), or permanently delete its managed workspace and dedicated long-term memory as well."))
+            Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
         }
         .confirmationDialog(
             L("删除群聊「\(pendingDeleteGroup?.group.name ?? "")」？", "Delete group \"\(pendingDeleteGroup?.group.name ?? "")\"?"),
@@ -588,7 +588,7 @@ private struct TopBarDialogsModifier: ViewModifier {
                 }
                 Button(L("取消", "Cancel"), role: .cancel) { pendingDeleteBot = nil }
             } message: { _ in
-                Text(L("可仅移除记录（保留工作目录与长期记忆），或连同托管工作目录和专属长期记忆一并永久清理。", "Remove only the Bot entry (keeping its workspace and memory), or permanently delete its managed workspace and dedicated long-term memory as well."))
+                Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
             }
             .confirmationDialog(
                 L("删除群聊「\(pendingDeleteGroup?.name ?? "")」？", "Delete group \"\(pendingDeleteGroup?.name ?? "")\"?"),

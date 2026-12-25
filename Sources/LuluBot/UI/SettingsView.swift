@@ -76,10 +76,7 @@ struct SettingsView: View {
                         baseURLPrompt: "https://api.deepseek.com/v1",
                         secretName: SecretName.deepseekAPIKey,
                         keyOptional: false,
-                        footer: L(
-                            "用于语音转文字；Base URL 留空使用默认地址，密钥保存在 server 上，不会回传到客户端。",
-                            "Used for speech-to-text. Leave Base URL empty for the default address; the key stays on the server and is never sent back to clients."
-                        )
+                        footer: L("用于语音转文字，地址留空用默认。", "For speech-to-text. Leave URL empty for default.")
                     )
                     ExtensionSettingsSection(
                         state: state,
@@ -89,10 +86,7 @@ struct SettingsView: View {
                         baseURLPrompt: "http://127.0.0.1:3425",
                         secretName: SecretName.magpieAPIKey,
                         keyOptional: true,
-                        footer: L(
-                            "启用后可提供语音转文字以及 Bot 的生图、生视频、搜索能力；Base URL 填 Magpie 网关根地址，留空使用本机默认地址。密钥保存在 server 上，不会回传到客户端。",
-                            "Enables speech-to-text and the Bot image, video, and web search tools. Base URL is the Magpie gateway root; leave empty for the local default. The key stays on the server and is never sent back to clients."
-                        )
+                        footer: L("提供语音转文字及生图、生视频、搜索，地址留空用默认。", "For speech-to-text, image, video, and search. Leave URL empty for default.")
                     )
                     BarkPushSettingsSection(state: state)
                 }
@@ -207,7 +201,7 @@ struct SettingsView: View {
             } header: {
                 Text(L("系统权限", "Permissions"))
             } footer: {
-                Text(L("若系统设置中已开启仍显示未授权，点按「重置」后重新开启。", "If already enabled in System Settings but still shown as ungranted, click Reset and re-enable."))
+                Text(L("已开启仍未生效时，点「重置」再重开。", "If enabled but not working, click Reset and turn it back on."))
             }
         }
         .formStyle(.grouped)
@@ -257,7 +251,7 @@ struct SettingsView: View {
             } header: {
                 Text(L("Apple 与系统工具", "Apple & System Tools"))
             } footer: {
-                Text(L("在对话中输入 @ 可直接提及以上能力，也支持通过 lulu:// 或 lulubot:// 链接唤起。", "Type @ in chat to invoke these tools, or launch via lulu:// / lulubot:// URLs."))
+                Text(L("在对话中输入 @ 即可使用以上能力。", "Type @ in chat to use these tools."))
             }
 
             if state.clientPreferences.enableSelectionPopup && !state.selectionPopupTargets.isEmpty {
@@ -466,7 +460,7 @@ private struct ExternalAgentsForm: View {
                     state.updateAgent(ExternalAgent(id: id, name: L("新 Agent", "New Agent"), command: [""], integration: .codex))
                 }
             } footer: {
-                Text(L("Agent 在终端中常驻运行，状态通过 OSC 7501 实时同步。", "Agents stay alive in herdr-core terminals with live OSC 7501 status sync."))
+                Text(L("Agent 在后台终端常驻运行，状态实时同步。", "Agents run in background terminals with live status sync."))
             }
         }
         .formStyle(.grouped)
@@ -553,17 +547,13 @@ private struct ExternalAgentSection: View {
     private var resumeNote: String {
         switch agent.integration {
         case .claudeCode:
-            return L("{session_id} 会替换为会话 ID（单聊与各群聊各一个）：有记录时用记下的 ID，没有时用该会话的初始 ID；启动与恢复都按它定位会话。",
-                     "{session_id} is replaced with the session ID (one for the direct chat and one per group): the recorded ID if known, otherwise the session's initial ID; launch and resume both use it. ")
+            return L("{session_id} 会自动替换为当前会话 ID。", "{session_id} is replaced with the current session ID.")
         case .codex:
-            return L("{session_id} 会替换为该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时替换为 --last。",
-                     "{session_id} is replaced with the recorded session ID, so direct and group chats each resume their own; until one is recorded, it becomes --last. ")
+            return L("{session_id} 会自动替换为当前会话 ID，首次为空时用 --last。", "{session_id} is replaced with the session ID, or --last if none.")
         case .pi:
-            return L("{session_id} 会替换为会话 ID（单聊与各群聊各一个），--session-id 按它恢复，没有就新建，启动与恢复共用一条命令。",
-                     "{session_id} is replaced with the session ID (one for the direct chat and one per group); --session-id resumes it or creates it, so launch and resume share one command. ")
+            return L("{session_id} 会自动替换为当前会话 ID。", "{session_id} is replaced with the current session ID.")
         case .agy:
-            return L("{session_id} 会替换为该会话记下的 ID，单聊与各群聊各恢复各的；还没记下时把 --conversation {session_id} 换成 --continue。",
-                     "{session_id} is replaced with the recorded session ID, so direct and group chats each resume their own; until one is recorded, --conversation {session_id} becomes --continue. ")
+            return L("{session_id} 会自动替换为当前会话 ID，首次为空时用 --continue。", "{session_id} is replaced with the session ID, or --continue if none.")
         }
     }
 
