@@ -18,6 +18,7 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/engine"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/secrets"
 	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/tailnet"
@@ -164,6 +165,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func runServer(args []string, stdout, stderr io.Writer) int {
+	// 清理宿主 CLI / Agent 注入的环境变量，避免传导给下游进程（mcp / hook / statusline 需要会话变量，不能在这里之外清理）
+	runtime.SanitizeServerProcessEnv()
 	fs := flag.NewFlagSet("server", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listenRaw := fs.String("listen", "", "远程 WebSocket 与 生成内容 HTTP 监听地址（如 127.0.0.1:7788）")

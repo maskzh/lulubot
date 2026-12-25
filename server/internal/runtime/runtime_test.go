@@ -534,3 +534,66 @@ func TestSubscribeEventsKillsProcessOnOversizedLine(t *testing.T) {
 		t.Fatalf("超长行触发扫描退出后事件通道卡住未关闭")
 	}
 }
+
+func envMap(entries []string) map[string]string {
+	out := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func TestBuildProcessEnvStripsPollutedKeys(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("ANTIGRAVITY_FOO", "1")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+	t.Setenv("CODEX_HOME", "/tmp/codex")
+	t.Setenv("LULUBOT_BOT_ID", "bot-1")
+	t.Setenv("LULUBOT_SESSION_KEY", "secret")
+	t.Setenv("LULUBOT_HOME", "/tmp/lulubot-dev")
+
+	env := envMap(buildProcessEnv(map[string]string{
+		"HC_SESSION":   "lulubot",
+		"LULUBOT_HOME": "/tmp/lulubot-dev",
+	}))
+	for _, key := range []string{"CLAUDECODE", "ANTIGRAVITY_FOO", "CLAUDE_CODE_ENTRYPOINT", "CODEX_HOME", "LULUBOT_BOT_ID", "LULUBOT_SESSION_KEY"} {
+		if _, ok := env[key]; ok {
+			t.Fatalf("污染变量 %s 应被剥离", key)
+		}
+	}
+	// 显式传入的 ExtraEnv 照常生效
+	if env["HC_SESSION"] != "lulubot" {
+		t.Fatalf("显式 HC_SESSION 未保留: %q", env["HC_SESSION"])
+	}
+	if env["LULUBOT_HOME"] != "/tmp/lulubot-dev" {
+		t.Fatalf("LULUBOT_HOME 未保留: %q", env["LULUBOT_HOME"])
+	}
+}
+
+func TestSanitizeServerProcessEnv(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("HC_SESSION", "lulubot")
+	t.Setenv("ANTIGRAVITY_FOO", "1")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+	t.Setenv("CODEX_SANDBOX", "1")
+	t.Setenv("LULUBOT_BOT_ID", "bot-1")
+	t.Setenv("LULUBOT_SESSION_KEY", "secret")
+	t.Setenv("LULUBOT_HOME", "/tmp/lulubot-dev")
+	t.Setenv("LULUBOT_KEEP_FLAG", "1")
+
+	SanitizeServerProcessEnv()
+
+	for _, key := range []string{"CLAUDECODE", "HC_SESSION", "ANTIGRAVITY_FOO", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "LULUBOT_BOT_ID", "LULUBOT_SESSION_KEY"} {
+		if v, ok := os.LookupEnv(key); ok {
+			t.Fatalf("污染变量 %s 应被清理，但仍为 %q", key, v)
+		}
+	}
+	if v := os.Getenv("LULUBOT_HOME"); v != "/tmp/lulubot-dev" {
+		t.Fatalf("LULUBOT_HOME 应保留，实际 %q", v)
+	}
+	if v := os.Getenv("LULUBOT_KEEP_FLAG"); v != "1" {
+		t.Fatalf("普通变量应保留，实际 %q", v)
+	}
+}
