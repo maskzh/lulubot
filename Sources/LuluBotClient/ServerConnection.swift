@@ -40,12 +40,7 @@ public final class ServerConnection<Models: ServerConversationModels> {
 
     /// 按地址解析连接端点：本机走 unix socket，远程解析 host:port
     public static func endpoint(for address: String) -> EngineEndpoint? {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if ServerIdentifier.normalize(trimmed) == ServerIdentifier.local {
-            return .unix(path: EngineProtocol.socketURL().path)
-        }
-        return EngineEndpoint.webSocket(parsing: trimmed, defaultPort: EngineProtocol.defaultPort)
+        ServerIdentifier.endpoint(for: address)
     }
 
     public init(

@@ -224,6 +224,36 @@ public struct BotRuntimeStatus: Codable, Equatable, Sendable {
     }
 }
 
+extension BotRuntimeStatus {
+    /// 思考态一行的文案：等用户处理时为「等待你确认」，否则为思考中的动作
+    public func thinkingLabel(agentName: String?, isWaitingForUser: Bool) -> String {
+        isWaitingForUser ? L("等待你确认", "Waiting for you") : thinkingLabel(agentName: agentName)
+    }
+
+    /// 思考态文案：Agent 上报的说明 → 前台子命令 → 「思考中」
+    public func thinkingLabel(agentName: String?) -> String {
+        switch state {
+        case .working:
+            if let msg = message?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
+                return msg
+            }
+            if let foregroundCommand {
+                return L("运行 \(foregroundCommand)", "Running \(foregroundCommand)")
+            }
+            return L("思考中", "Thinking")
+        case .offline:
+            return L("启动 \(agentName ?? "Agent")", "Starting \(agentName ?? "Agent")")
+        case .running:
+            if let foregroundCommand {
+                return L("运行 \(foregroundCommand)", "Running \(foregroundCommand)")
+            }
+            return L("思考中", "Thinking")
+        case .idle, .blocked:
+            return L("思考中", "Thinking")
+        }
+    }
+}
+
 /// 共享 MCP 服务配置项
 public struct SharedMCPServer: Codable, Equatable, Sendable, Identifiable {
     public var id: String { name }

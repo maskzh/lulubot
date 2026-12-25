@@ -101,16 +101,11 @@ extension AppState {
 
     /// 某台服务器的展示名称：本机或自定义名称优先，否则按地址推断
     func serverTitle(for serverId: String) -> String {
-        if serverId == ServerIdentifier.local { return L("本机", "Local") }
-        if let profile = remoteProfiles.first(where: { $0.id == serverId }),
-           let custom = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !custom.isEmpty {
-            return custom
-        }
-        if let connection = pool.connection(for: serverId) {
-            return connection.displayName
-        }
-        return ServerIdentifier.displayName(for: serverId)
+        ServerProfile.displayTitle(
+            for: serverId,
+            address: pool.connection(for: serverId)?.address,
+            profiles: remoteProfiles
+        )
     }
 
     /// 某台服务器的展示图标
@@ -170,12 +165,11 @@ extension AppState {
         guard validationError(forNewServer: address) == nil else { return false }
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = ServerIdentifier.normalize(trimmed)
-        let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = ServerProfile(
             id: id,
             address: trimmed,
             icon: icon ?? ServerIcon.defaultIcon(for: nil, address: trimmed),
-            displayName: (name?.isEmpty ?? true) ? nil : name
+            displayName: ServerProfile.normalizedDisplayName(displayName, address: trimmed)
         )
         applyRemoteProfiles(remoteProfiles + [profile])
         return true
@@ -186,7 +180,7 @@ extension AppState {
         guard let index = remoteProfiles.firstIndex(where: { $0.id == profile.id }) else { return }
         var normalized = profile
         normalized.id = ServerIdentifier.normalize(profile.id)
-        normalized.displayName = (profile.displayName?.isEmpty ?? true) ? nil : profile.displayName
+        normalized.displayName = ServerProfile.normalizedDisplayName(profile.displayName, address: profile.address)
         let addressChanged = remoteProfiles[index].address != normalized.address
         var next = remoteProfiles
         next[index] = normalized
@@ -205,28 +199,9 @@ extension AppState {
         applyRemoteProfiles(remoteProfiles.filter { $0.id != id })
     }
 
-    /// 规范化并去重配置列表：过滤本机标识、空白、无效地址与重复项，保持输入顺序
-    static func normalizedProfiles(_ raw: [ServerProfile]) -> [ServerProfile] {
-        var result: [ServerProfile] = []
-        var seen: Set<String> = []
-        for item in raw {
-            let trimmed = item.address.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, ServerConnection<ConversationModels>.endpoint(for: trimmed) != nil else { continue }
-            let id = ServerIdentifier.normalize(trimmed)
-            guard !id.isEmpty, id != ServerIdentifier.local, seen.insert(id).inserted else { continue }
-            var profile = item
-            profile.id = id
-            profile.address = trimmed
-            let name = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            profile.displayName = (name?.isEmpty ?? true) ? nil : name
-            result.append(profile)
-        }
-        return result
-    }
-
     /// 保存配置并增量同步连接池；移除的连接级联清理缓存与远程文件目录
     private func applyRemoteProfiles(_ next: [ServerProfile]) {
-        let cleaned = Self.normalizedProfiles(next)
+        let cleaned = ServerProfile.normalized(next, excludingLocal: true)
         let previousConnections = pool.connections
         remoteProfiles = cleaned
         profileStore.save(cleaned)
@@ -234,9 +209,7 @@ extension AppState {
         pool.sync(addresses: addresses)
         let activeIds = Set(pool.connections.map(\.id))
         for removed in previousConnections where !activeIds.contains(removed.id) {
-            SnapshotCache.standard.remove(for: removed.endpoint)
-            DraftStore.standard.remove(for: removed.endpoint)
-            RemoteFiles.clearCache(for: removed.endpoint)
+            ServerCacheCleanup.purge(for: removed.endpoint)
         }
         for connection in pool.connections {
             configureConnection(connection)

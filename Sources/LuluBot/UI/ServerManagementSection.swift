@@ -123,9 +123,7 @@ struct ServerManagementSection: View {
                     get: { currentProfile(profile.id)?.displayName ?? state.serverTitle(for: profile.id) },
                     set: { name in
                         guard var updated = currentProfile(profile.id) else { return }
-                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let fallback = ServerIdentifier.displayName(for: updated.address)
-                        updated.displayName = (trimmed.isEmpty || trimmed == fallback) ? nil : trimmed
+                        updated.displayName = name
                         state.updateRemoteServer(updated)
                     }
                 ), prompt: Text(ServerIdentifier.displayName(for: profile.address)))

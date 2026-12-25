@@ -27,7 +27,7 @@ struct ConversationEntity: AppEntity {
     var displayRepresentation: DisplayRepresentation {
         let subtitle: LocalizedStringResource? = if SharedStore.serverProfiles.count > 1,
             let serverId, !serverId.isEmpty {
-            "\(ServerIdentifier.displayName(for: serverId))"
+            "\(ServerProfile.displayTitle(for: serverId, profiles: SharedStore.serverProfiles))"
         } else {
             nil
         }
