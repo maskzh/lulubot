@@ -117,8 +117,8 @@ struct ServerConnectionStatusBadge: View {
 /// 首页导航栏左侧服务器按钮图标：服务器图标 + 连接状态角标，渲染成固定尺寸图片供标准系统 UIBarButtonItem 使用
 @MainActor
 enum ServerStatusBarIcon {
-    /// 图标画布边长（点）
-    private static let canvasSize: CGFloat = 24
+    /// 图标画布边长（点）：比 18pt 图标每侧多留 4pt，使角标相对图标向右下多偏移 1pt 且外描边不被裁切
+    private static let canvasSize: CGFloat = 26
     /// 服务器图标字号
     private static let iconPointSize: CGFloat = 18
     /// 角标圆点外描边宽度（与背景同色，形成挖空感）
@@ -128,7 +128,7 @@ enum ServerStatusBarIcon {
     /// 渲染倍率：按 3x 生成避免导航栏图标发虚
     private static let renderScale: CGFloat = 3
 
-    /// 按指定深浅色生成 24pt 按钮图片
+    /// 按指定深浅色生成 26pt 按钮图片
     static func image(icon: ServerIcon, status: ServerConnectionStatus, style: UIUserInterfaceStyle) -> UIImage {
         let content = Image(systemName: icon.symbolName)
             .font(.system(size: Self.iconPointSize, weight: .medium))
