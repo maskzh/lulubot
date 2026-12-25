@@ -241,7 +241,8 @@ pkill -x LuluBot || true
 sleep 0.5
 rm -rf /Applications/LuluBot.app
 cp -R dist/LuluBot.app /Applications/LuluBot.app
-open -a /Applications/LuluBot.app
+# 用干净环境拉起 App，避免透传当前 CLI / Agent 的环境变量
+./scripts/launch-app.sh
 sleep 1
 pgrep -l LuluBot
 

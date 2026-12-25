@@ -558,8 +558,9 @@ public final class EngineClient {
             nil
         ]
         defer { argv.forEach { free($0) } }
-        // 继承当前环境
-        let envp: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        // 继承当前环境，但剥离宿主 CLI / Agent 注入的污染变量
+        let envp: [UnsafeMutablePointer<CChar>?] = ProcessEnvironmentSanitizer.sanitized(ProcessInfo.processInfo.environment)
+            .map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { envp.forEach { free($0) } }
         let status = posix_spawn(&pid, path, &actions, &attributes, argv, envp)
         if status != 0 {

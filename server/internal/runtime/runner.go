@@ -194,6 +194,61 @@ func (p *execStreamProcess) Kill() error {
 	return p.cmd.Process.Kill()
 }
 
+// strippedProcessEnvExactKeys 需要从子进程环境中剥离的宿主 Agent / Herdr / Bot 会话环境变量精确名称。
+var strippedProcessEnvExactKeys = map[string]struct{}{
+	// Claude Code 标记当前进程运行在 Claude Code 内
+	"CLAUDECODE": {},
+	// Herdr 会话名
+	"HC_SESSION": {},
+	// Herdr 作用域
+	"HC_SCOPE": {},
+	// Herdr 终端标识
+	"HC_TERMINAL_ID": {},
+	// Herdr 终端 socket 路径
+	"HC_TERMINAL_SOCKET": {},
+	// Herdr 运行时类型
+	"HC_RUNTIME": {},
+	// Herdr 责任进程 PID
+	"_HC_RESPONSIBLE_PID": {},
+	// LuluBot Bot 会话 ID（只用于 MCP / 钩子）
+	"LULUBOT_BOT_ID": {},
+	// LuluBot Bot 会话密钥（只用于 MCP / 钩子）
+	"LULUBOT_SESSION_KEY": {},
+}
+
+// strippedProcessEnvPrefixes 需要从子进程环境中剥离的宿主 Agent 环境变量前缀。
+var strippedProcessEnvPrefixes = []string{
+	// Antigravity 宿主注入的变量前缀
+	"ANTIGRAVITY_",
+	// Claude Code 宿主注入的变量前缀
+	"CLAUDE_CODE_",
+	// Codex 宿主注入的变量前缀
+	"CODEX_",
+}
+
+// shouldStripProcessEnvKey 判断环境变量名是否属于宿主 CLI / Agent 注入的污染变量。
+func shouldStripProcessEnvKey(key string) bool {
+	if _, ok := strippedProcessEnvExactKeys[key]; ok {
+		return true
+	}
+	for _, prefix := range strippedProcessEnvPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// SanitizeServerProcessEnv 从当前 server 进程环境中移除宿主注入的污染变量。
+func SanitizeServerProcessEnv() {
+	for _, entry := range os.Environ() {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && shouldStripProcessEnvKey(key) {
+			_ = os.Unsetenv(key)
+		}
+	}
+}
+
 func buildProcessEnv(extra map[string]string) []string {
 	merged := map[string]string{
 		"PATH": strings.Join(adapter.SearchPaths(), string(os.PathListSeparator)),
@@ -207,6 +262,9 @@ func buildProcessEnv(extra map[string]string) []string {
 		k, _, ok := strings.Cut(entry, "=")
 		if ok {
 			if _, overridden := merged[k]; overridden {
+				continue
+			}
+			if shouldStripProcessEnvKey(k) {
 				continue
 			}
 		}

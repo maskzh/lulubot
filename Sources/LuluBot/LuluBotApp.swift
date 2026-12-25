@@ -10,6 +10,11 @@ import SwiftUI
 struct LuluBotApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    init() {
+        // 进程启动时立即清理宿主 Agent / Herdr 注入的环境变量，避免传导给下游进程
+        ProcessEnvironmentSanitizer.sanitizeCurrentProcess()
+    }
+
     var body: some Scene {
         // 菜单栏由 AppDelegate 原生 NSStatusItem（StatusBarController）托管，确保在全屏 Space 下稳定显示与展开
         Settings { EmptyView() }
