@@ -303,22 +303,9 @@ func parseClaudeModelEntries(entries []claudeModelEntry) []protocol.AgentModelOp
 	return disambiguateModelLabels(out)
 }
 
-type codexModelEntry struct {
-	ID          string `json:"id"`
-	Model       string `json:"model"`
-	DisplayName string `json:"displayName"`
-	Hidden      bool   `json:"hidden"`
-}
-
-func probeCodexModels(ctx context.Context, agent protocol.ExternalAgent, runners ModelProbeRunners) []protocol.AgentModelOption {
-	exe := agent.ExecutableName()
-	if exe == "" {
-		exe = "codex"
-	}
-	argv := []string{exe, "app-server"}
-	var out []protocol.AgentModelOption
-	seen := make(map[string]struct{})
-	err := runModelProbeStdio(ctx, argv, runners, func(stdin io.Writer, stdout io.Reader) error {
+// withCodexAppServer 完成握手后，在同一进程内查询模型或账户配额。
+func withCodexAppServer(ctx context.Context, exe string, runners ModelProbeRunners, query func(io.Writer, *bufio.Reader) error) error {
+	return runModelProbeStdio(ctx, []string{exe, "app-server"}, runners, func(stdin io.Writer, stdout io.Reader) error {
 		reader := bufio.NewReader(stdout)
 		initReq := map[string]any{
 			"jsonrpc": "2.0",
@@ -346,6 +333,41 @@ func probeCodexModels(ctx context.Context, agent protocol.ExternalAgent, runners
 			return err
 		}
 
+		return query(stdin, reader)
+	})
+}
+
+// ReadCodexRateLimits 从当前登录账户读取限额，沿用模型探测的登录环境。
+func ReadCodexRateLimits(ctx context.Context, exe string, run ModelStdioRunner) (json.RawMessage, error) {
+	// 配额请求紧随初始化请求发送。
+	const requestID = codexInitRequestID + 1
+	var result json.RawMessage
+	err := withCodexAppServer(ctx, exe, ModelProbeRunners{RunStdio: run}, func(stdin io.Writer, reader *bufio.Reader) error {
+		if err := writeJSONLine(stdin, map[string]any{"jsonrpc": "2.0", "id": requestID, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
+			return err
+		}
+		var err error
+		result, err = readJSONRPCResponse(reader, requestID)
+		return err
+	})
+	return result, err
+}
+
+type codexModelEntry struct {
+	ID          string `json:"id"`
+	Model       string `json:"model"`
+	DisplayName string `json:"displayName"`
+	Hidden      bool   `json:"hidden"`
+}
+
+func probeCodexModels(ctx context.Context, agent protocol.ExternalAgent, runners ModelProbeRunners) []protocol.AgentModelOption {
+	exe := agent.ExecutableName()
+	if exe == "" {
+		exe = "codex"
+	}
+	var out []protocol.AgentModelOption
+	seen := make(map[string]struct{})
+	err := withCodexAppServer(ctx, exe, runners, func(stdin io.Writer, reader *bufio.Reader) error {
 		cursor := ""
 		for page := 0; page < codexModelListMaxPages; page++ {
 			reqID := codexModelListFirstRequestID + page

@@ -4,6 +4,14 @@ import Testing
 
 @Suite("BotUsage 解析与 Claude statusLine 注入")
 struct BotUsageTests {
+    @Test("Codex 与 Agy 打开资料时主动查询用量")
+    func supportsUsageRefresh() {
+        #expect(AgentIntegration.codex.supportsUsageRefresh)
+        #expect(AgentIntegration.agy.supportsUsageRefresh)
+        #expect(!AgentIntegration.claudeCode.supportsUsageRefresh)
+        #expect(!AgentIntegration.pi.supportsUsageRefresh)
+    }
+
     private static let sampleAgyJSON = """
     {
       "command": {

@@ -61,6 +61,11 @@ public enum AgentIntegration: String, Codable, CaseIterable, Sendable, Identifia
         }
     }
 
+    /// 打开资料页时需要向服务端主动查询配额的 Agent
+    public var supportsUsageRefresh: Bool {
+        self == .codex || self == .agy
+    }
+
     /// 是否在客户端展示独立的「思考等级」选择器
     public var supportsEffort: Bool {
         !supportedEfforts.isEmpty

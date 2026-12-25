@@ -46,7 +46,9 @@ struct BotInfoPopover: View {
         .task(id: botId) {
             syncFields()
             await state.refreshBotStates(on: connection)
-            if let bot, mirror.agent(for: bot)?.integration == .agy {
+        }
+        .task(id: [botId, bot?.agentId ?? ""]) {
+            if let bot, mirror.agent(for: bot)?.integration.supportsUsageRefresh == true {
                 await state.refreshBotUsage(botId: botId, on: connection)
             }
         }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
@@ -54,38 +55,50 @@ func (e *Engine) handleStatusLine(botID, sessionKey string, payload []byte) {
 	})
 }
 
-// refreshBotUsage 主动拉取 Agy 等 CLI Agent 的配额用量并合并更新 botUsages。
+// refreshBotUsage 主动查询当前 Agent 配额，切换后丢弃旧请求的返回值。
 func (e *Engine) refreshBotUsage(ctx context.Context, botID string) {
-	if e.runtime == nil {
-		return
-	}
-	var executable, modelName string
+	var agent protocol.ExternalAgent
+	var modelName string
 	e.doSync(func() {
-		bot, ok := e.findBotLocked(botID)
-		if !ok {
-			return
+		if bot, ok := e.findBotLocked(botID); ok {
+			agent, _ = e.findAgentLocked(bot.AgentID)
+			modelName = e.botModels[botID]
 		}
-		agent, ok := e.findAgentLocked(bot.AgentID)
-		if !ok || agent.Integration != protocol.IntegrationAgy {
-			return
-		}
-		executable = agent.ExecutableName()
-		modelName = e.botModels[botID]
 	})
+	executable := agent.ExecutableName()
 	if executable == "" {
 		return
 	}
-	parsed := e.runtime.FetchAgyUsage(ctx, executable, modelName)
+	var parsed *protocol.BotUsage
+	switch agent.Integration {
+	case protocol.IntegrationAgy:
+		if e.runtime != nil {
+			parsed = e.runtime.FetchAgyUsage(ctx, executable, modelName)
+		}
+	case protocol.IntegrationCodex:
+		run := e.modelStdioRunner
+		if run == nil && e.loginShell != nil {
+			run = e.loginShell.RunStdio
+		}
+		if run == nil {
+			return
+		}
+		// 限制设置页等待 Codex 的最长时间。
+		const usageTimeout = 10 * time.Second
+		ctx, cancel := context.WithTimeout(ctx, usageTimeout)
+		defer cancel()
+		data, err := adapter.ReadCodexRateLimits(ctx, executable, run)
+		if err != nil {
+			return
+		}
+		parsed = parseCodexUsage(data, e.clock().UTC())
+	}
 	if parsed == nil {
 		return
 	}
 	e.doSync(func() {
 		bot, ok := e.findBotLocked(botID)
-		if !ok {
-			return
-		}
-		agent, ok := e.findAgentLocked(bot.AgentID)
-		if !ok || agent.Integration != protocol.IntegrationAgy {
+		if !ok || bot.AgentID != agent.ID {
 			return
 		}
 		existing, hasExisting := e.botUsages[botID]
@@ -229,4 +242,48 @@ func equalIntPtr(a, b *int) bool {
 		return false
 	}
 	return *a == *b
+}
+
+// parseCodexUsage 按实际窗口时长匹配，避免把单独的周配额显示成 5 小时用量。
+func parseCodexUsage(data []byte, now time.Time) *protocol.BotUsage {
+	type window struct {
+		Used    *float64        `json:"usedPercent"`
+		Minutes int             `json:"windowDurationMins"`
+		Reset   json.RawMessage `json:"resetsAt"`
+	}
+	type limits struct {
+		Primary   *window `json:"primary"`
+		Secondary *window `json:"secondary"`
+	}
+	var response struct {
+		Limits limits            `json:"rateLimits"`
+		ByID   map[string]limits `json:"rateLimitsByLimitId"`
+	}
+	if json.Unmarshal(data, &response) != nil {
+		return nil
+	}
+	quota := response.Limits
+	if codex, ok := response.ByID["codex"]; ok {
+		quota = codex
+	}
+	ts := protocol.NewTimestamp(now)
+	usage := protocol.BotUsage{UpdatedAt: &ts}
+	for _, w := range []*window{quota.Primary, quota.Secondary} {
+		if w == nil || w.Used == nil {
+			continue
+		}
+		percent := clampUsagePercent(*w.Used)
+		switch w.Minutes {
+		case 5 * 60:
+			usage.FiveHourUsedPercent = &percent
+			usage.FiveHourResetsAt = parseFlexibleTimestamp(w.Reset)
+		case 7 * 24 * 60:
+			usage.SevenDayUsedPercent = &percent
+			usage.SevenDayResetsAt = parseFlexibleTimestamp(w.Reset)
+		}
+	}
+	if usage.FiveHourUsedPercent == nil && usage.SevenDayUsedPercent == nil {
+		return nil
+	}
+	return &usage
 }

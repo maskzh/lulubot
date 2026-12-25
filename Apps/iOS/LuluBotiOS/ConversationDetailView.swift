@@ -225,8 +225,8 @@ struct ConversationDetailView: View {
                 }
             }
         }
-        .task(id: bot.id) {
-            if mirror.agent(for: bot)?.integration == .agy {
+        .task(id: [bot.id, bot.agentId]) {
+            if mirror.agent(for: bot)?.integration.supportsUsageRefresh == true {
                 session.perform(.refreshBotUsage(botId: bot.id))
             }
         }
