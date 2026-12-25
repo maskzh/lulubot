@@ -58,7 +58,7 @@ final class A2UISurfaceController: ObservableObject {
             nextProcessor.process(messages: messages)
             viewModel = nextProcessor.surfaceGroupModel[surface.id]
             if viewModel == nil, renderError == nil {
-                renderError = L("卡片渲染失败：未生成视图模型", "Card render failed: missing surface model")
+                renderError = L("卡片加载失败", "Failed to load card")
             }
         } catch {
             viewModel = nil

@@ -144,7 +144,7 @@ struct ExtensionSettingsSection: View {
         defer { isSaving = false }
         do {
             guard case .secretStatus(let latest) = try await state.session.request(.setSecret(name: secretName, value: value)) else {
-                feedback = .failure(L("server 应答格式不对", "Unexpected server reply"))
+                feedback = .failure(L("服务端响应异常", "Unexpected server response"))
                 return
             }
             status = latest

@@ -25,7 +25,7 @@ extension EngineSession {
         defer { transcribingConversationIds.remove(conversationId) }
         do {
             guard case .text(let text) = try await request(.transcribeAudio(wav)) else {
-                toast = L("语音识别失败：server 应答格式不对", "Speech recognition failed: unexpected server reply")
+                toast = L("语音识别失败：服务端响应异常", "Speech recognition failed: unexpected server response")
                 return false
             }
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

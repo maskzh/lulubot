@@ -81,7 +81,7 @@ struct RootView: View {
                     ContentUnavailableView(
                         L("未连接服务端", "Not Connected"),
                         systemImage: ServerSettingsView.symbolName,
-                        description: Text(L("在服务端里选择一台电脑。", "Choose a computer in Servers."))
+                        description: Text(L("选择一台服务端开始使用。", "Choose a server to get started."))
                     )
                     .navigationTitle(L10n.appName)
                     .toolbarTitleDisplayMode(.large)

@@ -134,10 +134,7 @@ struct BarkPushSettingsSection: View {
         } header: {
             Text("Bark")
         } footer: {
-            Text(L(
-                "未在电脑前查看该会话且手机不在前台时，通过 Bark 推送到 iPhone；推送地址与 16 / 24 / 32 位 AES-CBC 加密密钥保存在 server 上，不会回传到客户端。",
-                "Pushes to your iPhone via Bark when you are not viewing the chat on Mac and iOS is not in the foreground. Push URL and 16 / 24 / 32-char AES-CBC encryption key stay on the server and are never sent back to clients."
-            ))
+            Text(L("未看消息时通过 Bark 推送到手机，密钥仅存于本机。", "Pushes to your phone via Bark when unread. Keys stay on this device."))
         }
         .task { await refreshSecrets() }
         .onChange(of: focusedField) { previous, _ in
@@ -186,7 +183,7 @@ struct BarkPushSettingsSection: View {
         defer { savingField = nil }
         do {
             guard case .secretStatus(let latest) = try await state.session.request(.setSecret(name: name, value: value)) else {
-                feedback = .failure(L("server 应答格式不对", "Unexpected server reply"))
+                feedback = .failure(L("服务端响应异常", "Unexpected server response"))
                 return
             }
             switch field {

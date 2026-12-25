@@ -46,8 +46,8 @@ struct OnboardingView: View {
             Text(L("你好，我是\(Bot.defaultLeadName)", "Hi, I'm \(Bot.defaultLeadName)"))
                 .font(.largeTitle.weight(.bold))
             Text(L(
-                "选一个 Agent 来驱动我。我会成为你的主助手，也负责帮你创建和管理其他 Bot。",
-                "Pick an agent to power me. I'll be your primary assistant and help you create and manage other Bots."
+                "选一个 Agent 驱动我，我将作为你的主助手。",
+                "Pick an agent to power me as your primary assistant."
             ))
             .font(.body)
             .foregroundStyle(.secondary)
@@ -94,8 +94,8 @@ struct OnboardingView: View {
             if state.installedAgentIds.isEmpty {
                 HStack(spacing: DS.Spacing.sm) {
                     Text(L(
-                        "没有检测到已安装的 Agent，安装 Claude Code、Codex 或 Antigravity 后重新检测。",
-                        "No agent found. Install Claude Code, Codex, or Antigravity, then check again."
+                        "未检测到 Agent，请安装后重试。",
+                        "No agent found. Install one and try again."
                     ))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

@@ -191,7 +191,7 @@ struct ConversationDetailView: View {
                     LabeledContent(L("内置能力", "Built-in Tools"), value: "\(enabledCount)/\(toolGroups.count)")
                 }
             } footer: {
-                Text(L("核心通信（回复、过程汇报）始终开启；调整后下次开启新话题时更新工具列表。", "Core messaging (reply & progress) is always enabled; tool list refreshes on a new topic."))
+                Text(L("调整后在下次新话题生效。", "Changes take effect in the next new topic."))
             }
             if !schedules.isEmpty {
                 scheduleSection(for: bot, schedules: schedules)
@@ -275,7 +275,7 @@ struct ConversationDetailView: View {
             }
             Button(L("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text(L("可仅移除记录（保留工作目录与长期记忆），或连同托管工作目录和专属长期记忆一并永久清理。", "Remove only the Bot entry (keeping its workspace and memory), or permanently delete its managed workspace and dedicated long-term memory as well."))
+            Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
         }
     }
 

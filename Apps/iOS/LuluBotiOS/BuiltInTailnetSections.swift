@@ -17,7 +17,7 @@ struct BuiltInTailnetSection: View {
         } header: {
             Text("Tailscale")
         } footer: {
-            Text(L("已内置 Tailscale，无需安装 App 或开启 VPN。", "Tailscale is built in. No app or VPN needed."))
+            Text(L("内置 Tailscale，登录后即可连接。", "Tailscale is built in. Sign in to connect."))
         }
     }
 

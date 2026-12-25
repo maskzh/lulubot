@@ -68,7 +68,7 @@ struct BotInfoPopover: View {
                 pendingSwitchAgent = nil
             }
         } message: { _ in
-            Text(L("将结束当前会话并开启新话题，聊天记录、长期记忆与工作目录均会保留。", "This ends the current session and starts a new topic. Chat history, long-term memory, and workspace files are preserved."))
+            Text(L("开启新话题后，聊天记录和记忆都会保留。", "Starting a new topic keeps your chat history and memory."))
         }
     }
 

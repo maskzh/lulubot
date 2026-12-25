@@ -191,8 +191,8 @@ struct ServerSettingsView: View {
             return L("轻点即可连接。", "Tap to connect.")
         }
         return L(
-            "在电脑上打开 \(L10n.appName) 并登录 Tailscale，然后轻点刷新。",
-            "Open \(L10n.appName) on your computer and sign in to Tailscale, then tap Refresh."
+            "在电脑打开 \(L10n.appName) 并登录 Tailscale 后刷新。",
+            "Open \(L10n.appName) on your computer, sign in to Tailscale, then refresh."
         )
     }
 }
