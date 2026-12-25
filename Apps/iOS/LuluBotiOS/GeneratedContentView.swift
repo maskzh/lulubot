@@ -138,9 +138,9 @@ struct GeneratedContentView: View {
             ContentUnavailableView {
                 Label(L("未连接服务端", "Not Connected"), systemImage: ServerSettingsView.symbolName)
             } description: {
-                Text(L("前往设置连接一台电脑后，这里会汇总生成的网页、图片和视频。", "Connect a computer in Settings to see generated web pages, images, and videos here."))
+                Text(L("连接服务端后，这里会汇总生成的网页、图片和视频。", "Connect a server to see generated web pages, images, and videos here."))
             } actions: {
-                Button(L("去设置", "Open Settings"), action: onOpenSettings)
+                Button(L("连接服务端", "Connect Server"), action: onOpenSettings)
                     .buttonStyle(.borderedProminent)
             }
         } else if !model.trimmedSearchText.isEmpty {

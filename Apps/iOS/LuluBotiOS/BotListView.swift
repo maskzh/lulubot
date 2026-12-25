@@ -352,7 +352,7 @@ struct BotListView: View {
             } description: {
                 Text(reason)
             } actions: {
-                Button(L("设置", "Settings")) { onOpenSettings() }
+                Button(L("服务端", "Servers")) { onOpenSettings() }
             }
         } else if session.remoteConnected == false {
             ContentUnavailableView {
@@ -360,7 +360,7 @@ struct BotListView: View {
             } description: {
                 Text(L("正在重新连接 \(connection.address)", "Reconnecting to \(connection.address)"))
             } actions: {
-                Button(L("设置", "Settings")) { onOpenSettings() }
+                Button(L("服务端", "Servers")) { onOpenSettings() }
             }
         } else {
             ContentUnavailableView {

@@ -32,7 +32,7 @@ struct ServerSettingsView: View {
             BuiltInTailnetSection(tailnet: tailnet)
             servers
         }
-        .navigationTitle(L("设置", "Settings"))
+        .navigationTitle(L("服务端", "Servers"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -97,7 +97,7 @@ struct ServerSettingsView: View {
         } header: {
             // 同系统蓝牙设置：分组标题右侧，查找中显示转圈，否则是刷新图标
             HStack {
-                Text(L("服务端", "Server"))
+                Text(L("设备", "Devices"))
                 Spacer()
                 if tailnet.isDiscovering {
                     ProgressView().controlSize(.small)

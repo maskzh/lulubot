@@ -81,7 +81,7 @@ struct RootView: View {
                     ContentUnavailableView(
                         L("未连接服务端", "Not Connected"),
                         systemImage: ServerSettingsView.symbolName,
-                        description: Text(L("在设置里选择一台电脑。", "Choose a computer in Settings."))
+                        description: Text(L("在服务端里选择一台电脑。", "Choose a computer in Servers."))
                     )
                     .navigationTitle(L10n.appName)
                     .toolbarTitleDisplayMode(.large)
@@ -92,7 +92,7 @@ struct RootView: View {
                                     .symbolRenderingMode(.monochrome)
                             }
                             .tint(.primary)
-                            .accessibilityLabel(L("设置", "Settings"))
+                            .accessibilityLabel(L("服务端", "Servers"))
                         }
                     }
                 }
