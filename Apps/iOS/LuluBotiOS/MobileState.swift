@@ -14,6 +14,8 @@ final class MobileState {
     private(set) var profiles: [ServerProfile]
     /// 尚未加入连接列表的已发现服务器的自定义图标（加入连接时写入对应 profile）
     private var pendingServerIcons: [String: ServerIcon] = [:]
+    /// 尚未加入连接列表的已发现服务器的自定义展示名（加入连接时写入对应 profile）
+    private var pendingServerDisplayNames: [String: String] = [:]
     /// 客户端本地偏好（存本机 UserDefaults）
     private(set) var clientPreferences: ClientPreferences
     /// 客户端本地偏好存取
@@ -77,7 +79,7 @@ final class MobileState {
 
     /// 解析 `地址:端口`（端口可省略），无效时返回 nil
     static func endpoint(for address: String) -> EngineEndpoint? {
-        ServerConnection<ConversationModels>.endpoint(for: address)
+        ServerIdentifier.endpoint(for: address)
     }
 
     init() {
@@ -94,7 +96,7 @@ final class MobileState {
         #else
         let stored = SharedStore.serverProfiles
         #endif
-        let cleaned = Self.normalizedProfiles(stored)
+        let cleaned = ServerProfile.normalized(stored)
         profiles = cleaned
         if cleaned != stored {
             SharedStore.serverProfiles = cleaned
@@ -145,23 +147,6 @@ final class MobileState {
         syncPresenceForAll()
     }
 
-    /// 规范化并去重服务器配置列表：过滤空白、无效地址与重复项，保持输入顺序
-    private static func normalizedProfiles(_ raw: [ServerProfile]) -> [ServerProfile] {
-        var result: [ServerProfile] = []
-        var seen: Set<String> = []
-        for item in raw {
-            let trimmed = item.address.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, endpoint(for: trimmed) != nil else { continue }
-            let id = ServerIdentifier.normalize(trimmed)
-            guard !id.isEmpty, seen.insert(id).inserted else { continue }
-            var profile = item
-            profile.id = id
-            profile.address = trimmed
-            result.append(profile)
-        }
-        return result
-    }
-
     /// 规范化并去重地址列表：过滤空白、无效地址与重复项，保持输入顺序
     private static func normalizedAddresses(_ raw: [String]) -> [String] {
         var result: [String] = []
@@ -201,19 +186,19 @@ final class MobileState {
             return ServerProfile(
                 id: id,
                 address: address,
-                icon: pendingServerIcons[id] ?? ServerIcon.defaultIcon(for: nil, address: address)
+                icon: pendingServerIcons[id] ?? ServerIcon.defaultIcon(for: nil, address: address),
+                displayName: pendingServerDisplayNames[id]
             )
         }
         let nextIds = Set(nextProfiles.map(\.id))
         pendingServerIcons = pendingServerIcons.filter { !nextIds.contains($0.key) }
+        pendingServerDisplayNames = pendingServerDisplayNames.filter { !nextIds.contains($0.key) }
         let removedConnections = pool.connections.filter { !nextIds.contains($0.id) }
         SharedStore.serverProfiles = nextProfiles
         profiles = nextProfiles
         pool.sync(addresses: nextProfiles.map(\.address))
         for connection in removedConnections {
-            SnapshotCache.standard.remove(for: connection.endpoint)
-            DraftStore.standard.remove(for: connection.endpoint)
-            RemoteFiles.clearCache(for: connection.endpoint)
+            ServerCacheCleanup.purge(for: connection.endpoint)
         }
         let activeIds = Set(connections.map(\.id))
         resumeCoordinators = resumeCoordinators.filter { activeIds.contains($0.key) }
@@ -244,6 +229,42 @@ final class MobileState {
         if let pending = pendingServerIcons[id] { return pending }
         let peerOS = os ?? tailnet.peers.first { ServerIdentifier.normalize($0.dnsName) == id }?.os
         return ServerIcon.defaultIcon(for: peerOS, address: address)
+    }
+
+    /// 读取某台服务器的展示名称：自定义名优先，否则回退默认名；支持传 serverId 或地址
+    func serverTitle(for idOrAddress: String) -> String {
+        let id = ServerIdentifier.normalize(idOrAddress)
+        let address = profiles.first(where: { $0.id == id })?.address ?? idOrAddress
+        return ServerProfile.displayTitle(
+            for: id,
+            address: address,
+            profiles: profiles,
+            pendingDisplayName: pendingServerDisplayNames[id]
+        )
+    }
+
+    /// 某台服务器是否设置了自定义展示名
+    func hasCustomDisplayName(for idOrAddress: String) -> Bool {
+        let id = ServerIdentifier.normalize(idOrAddress)
+        let address = profiles.first(where: { $0.id == id })?.address ?? idOrAddress
+        let raw = profiles.first(where: { $0.id == id })?.displayName ?? pendingServerDisplayNames[id]
+        return ServerProfile.normalizedDisplayName(raw, address: address) != nil
+    }
+
+    /// 更新并持久化某台服务器的自定义展示名；留空或填回默认名时还原为 nil，未加入连接的服务器暂存待加入时写入
+    func setDisplayName(_ name: String, for idOrAddress: String) {
+        let id = ServerIdentifier.normalize(idOrAddress)
+        guard !id.isEmpty else { return }
+        let address = profiles.first(where: { $0.id == id })?.address ?? idOrAddress
+        let normalized = ServerProfile.normalizedDisplayName(name, address: address)
+        if let index = profiles.firstIndex(where: { $0.id == id }) {
+            profiles[index].displayName = normalized
+            SharedStore.serverProfiles = profiles
+        } else if let normalized {
+            pendingServerDisplayNames[id] = normalized
+        } else {
+            pendingServerDisplayNames.removeValue(forKey: id)
+        }
     }
 
     /// 更新并持久化某台服务器的展示图标
@@ -350,12 +371,6 @@ final class MobileState {
                 break
             }
         }
-    }
-
-    /// 执行回前台重连：重置失效的 tailnet 转发口，遍历重连不健康的连接并增量同步数据
-    private func performForegroundResume() {
-        tailnet.resume()
-        pool.reconnectUnhealthy()
     }
 
     /// 同步全部已连接服务器的客户端存在感状态（自动去重）

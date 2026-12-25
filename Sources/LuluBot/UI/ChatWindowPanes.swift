@@ -176,52 +176,28 @@ struct ChatRailPane: View {
         return connection.session.mirror.creatableAgents
     }
 
-    /// 新建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示
+    /// 新建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示（与 iOS 共用构造逻辑）
     private func newBotMenuModel() -> MenuModel {
-        let connections = state.sortedConnections
-        if connections.count <= 1, let connection = connections.first {
-            return singleServerCreateMenu(for: connection)
-        }
-        var groups: [MenuElement] = []
-        for connection in connections {
-            let mirror = connection.session.mirror
-            let agents = creatableAgents(on: connection)
-            let canCreateGroup = mirror.bots.count >= BotGroup.minMembers
-            guard connection.isConnected, !agents.isEmpty || canCreateGroup else { continue }
-            var items: [MenuElement] = agents.map { agent in
-                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
+        let servers = state.sortedConnections.map { connection in
+            ServerCreateMenuServer(
+                id: connection.id,
+                title: state.serverTitle(for: connection.id),
+                agents: creatableAgents(on: connection),
+                bots: connection.session.mirror.bots,
+                isConnected: connection.isConnected,
+                onSelectAgent: { agent in
                     state.createBot(agent: agent, on: connection)
+                },
+                onSelectNewGroup: {
+                    newGroupRequest = NewGroupRequest(
+                        id: connection.id,
+                        connection: connection,
+                        bots: connection.session.mirror.bots
+                    )
                 }
-            }
-            if canCreateGroup {
-                items.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
-                    newGroupRequest = NewGroupRequest(id: connection.id, connection: connection, bots: mirror.bots)
-                })
-            }
-            groups.append(.group(title: state.serverTitle(for: connection.id), items))
+            )
         }
-        return MenuModel(elements: groups)
-    }
-
-    private func singleServerCreateMenu(for connection: MacConnection) -> MenuModel {
-        var elements: [MenuElement] = []
-        let agents = creatableAgents(on: connection)
-        if agents.isEmpty {
-            elements.append(.action(title: L("未检测到可用 Agent", "No installed Agents found"), isEnabled: false) {})
-        } else {
-            for agent in agents {
-                elements.append(.action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
-                    state.createBot(agent: agent, on: connection)
-                })
-            }
-        }
-        if connection.session.mirror.bots.count >= BotGroup.minMembers {
-            elements.append(.separator)
-            elements.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
-                newGroupRequest = NewGroupRequest(id: connection.id, connection: connection, bots: connection.session.mirror.bots)
-            })
-        }
-        return MenuModel(title: L("新建 Bot", "New Bot"), elements: [.group(title: L("新建 Bot", "New Bot"), elements)])
+        return ServerCreateMenu.model(servers: servers, showsEmptyAgentHintInSingleServer: true)
     }
 }
 

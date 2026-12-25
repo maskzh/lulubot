@@ -305,7 +305,7 @@ final class AppState {
 
         let store = ServerProfileStore()
         profileStore = store
-        let loadedProfiles = Self.normalizedProfiles(store.load())
+        let loadedProfiles = ServerProfile.normalized(store.load(), excludingLocal: true)
         remoteProfiles = loadedProfiles
 
         let createdPool = ServerConnectionPool<ConversationModels>(

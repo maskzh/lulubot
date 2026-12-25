@@ -10,36 +10,6 @@ import SwiftUI
 
 // 思考态指示：扫光状态文字、进度胶囊与耗时（Mac 与 iOS 共用）。扫光由 Core Animation 驱动，避免整窗逐帧更新
 
-extension BotRuntimeStatus {
-    /// 思考态文案：Agent 上报的说明 → 前台子命令 → 「思考中」
-    /// 思考态一行的文案：等用户处理时为「等待你确认」，否则为思考中的动作
-    public func thinkingLabel(agentName: String?, isWaitingForUser: Bool) -> String {
-        isWaitingForUser ? L("等待你确认", "Waiting for you") : thinkingLabel(agentName: agentName)
-    }
-
-    public func thinkingLabel(agentName: String?) -> String {
-        switch state {
-        case .working:
-            if let msg = message?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
-                return msg
-            }
-            if let foregroundCommand {
-                return L("运行 \(foregroundCommand)", "Running \(foregroundCommand)")
-            }
-            return L("思考中", "Thinking")
-        case .offline:
-            return L("启动 \(agentName ?? "Agent")", "Starting \(agentName ?? "Agent")")
-        case .running:
-            if let foregroundCommand {
-                return L("运行 \(foregroundCommand)", "Running \(foregroundCommand)")
-            }
-            return L("思考中", "Thinking")
-        case .idle, .blocked:
-            return L("思考中", "Thinking")
-        }
-    }
-}
-
 /// 思考态一行：扫光状态文字（等待用户时为橙色）+ 可选进度 + 耗时，固定 24pt 高度零抖动
 public struct ThinkingStatusLine: View {
     let label: String

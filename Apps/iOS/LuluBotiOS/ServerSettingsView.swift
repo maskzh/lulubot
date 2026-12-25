@@ -11,13 +11,13 @@ struct ServerSettingsView: View {
 
     @Bindable var state: MobileState
     @Environment(\.dismiss) private var dismiss
-    /// 正在更换图标的服务器地址（弹出图标选择半屏面板）
-    @State private var editingIconAddress: String?
+    /// 正在编辑名称与图标的服务器地址（弹出编辑服务端半屏面板）
+    @State private var editingServerAddress: String?
 
     /// 列表左侧服务器 Logo 徽章边长
     private static let logoBoxSize: CGFloat = 34
-    /// 图标选择半屏面板高度
-    private static let iconPickerSheetHeight: CGFloat = 280
+    /// 编辑服务端半屏面板高度
+    private static let editorSheetHeight: CGFloat = 400
     /// 服务器行第二行描述保持单行时允许缩小到的最小比例（过长先缩小字号，不省略）
     private static let detailMinimumScale: CGFloat = 0.7
 
@@ -42,18 +42,18 @@ struct ServerSettingsView: View {
             }
         }
         .sheet(isPresented: Binding(
-            get: { editingIconAddress != nil },
-            set: { if !$0 { editingIconAddress = nil } }
+            get: { editingServerAddress != nil },
+            set: { if !$0 { editingServerAddress = nil } }
         )) {
-            if let address = editingIconAddress {
-                ServerIconPickerSheet(
-                    title: ServerIdentifier.displayName(for: address),
-                    selected: state.icon(for: address)
-                ) { icon in
-                    state.setIcon(icon, for: address)
-                    editingIconAddress = nil
-                }
-                .presentationDetents([.height(Self.iconPickerSheetHeight)])
+            if let address = editingServerAddress {
+                ServerEditorSheet(
+                    defaultName: ServerIdentifier.displayName(for: address),
+                    initialName: state.hasCustomDisplayName(for: address) ? state.serverTitle(for: address) : "",
+                    selectedIcon: state.icon(for: address),
+                    onNameChange: { name in state.setDisplayName(name, for: address) },
+                    onSelectIcon: { icon in state.setIcon(icon, for: address) }
+                )
+                .presentationDetents([.height(Self.editorSheetHeight)])
                 .presentationDragIndicator(.visible)
             }
         }
@@ -115,15 +115,16 @@ struct ServerSettingsView: View {
         }
     }
 
-    /// 一行一台：左侧为可点击更换的服务器 Logo，中间为地址与设备信息，右侧为小圆点 + 连接状态；轻点行主体切换连接
+    /// 一行一台：左侧为可点击编辑名称与图标的服务器 Logo，中间为展示名与地址/设备信息，右侧为连接状态；轻点行主体切换连接
     private func serverRow(_ dnsName: String, isOfflineSaved: Bool) -> some View {
         let isSelected = state.isSelected(dnsName)
         let session = isSelected ? state.connection(for: dnsName)?.session : nil
         let peer = tailnet.peers.first { ServerIdentifier.normalize($0.dnsName) == ServerIdentifier.normalize(dnsName) }
         let icon = state.icon(for: dnsName, os: peer?.os)
+        let hasCustomName = state.hasCustomDisplayName(for: dnsName)
         return HStack(spacing: DS.Spacing.lg) {
             Button {
-                editingIconAddress = dnsName
+                editingServerAddress = dnsName
             } label: {
                 Image(systemName: icon.symbolName)
                     .font(.system(size: DS.FontSize.base, weight: .medium))
@@ -135,28 +136,29 @@ struct ServerSettingsView: View {
                     )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(L("更换服务端图标", "Change Server Icon"))
+            .accessibilityLabel(L("编辑服务端", "Edit Server"))
 
             Button {
                 state.toggleAddress(dnsName)
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(dnsName)
+                        Text(hasCustomName ? state.serverTitle(for: dnsName) : dnsName)
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                         if let reason = session?.remoteRejection {
-                            Text(L("被拒绝：\(reason)", "Refused: \(reason)"))
+                            let refusal = L("被拒绝：\(reason)", "Refused: \(reason)")
+                            Text(hasCustomName ? "\(dnsName) · \(refusal)" : refusal)
                                 .font(.subheadline)
                                 .foregroundStyle(.red)
-                        } else if let detail = peer?.detail {
+                        } else if let detail = detailText(
+                            for: dnsName,
+                            hasCustomName: hasCustomName,
+                            isOfflineSaved: isOfflineSaved,
+                            peerDetail: peer?.detail,
+                            session: session
+                        ) {
                             Text(detail)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(Self.detailMinimumScale)
-                        } else if isOfflineSaved, tailnet.hasDiscovered, session?.remoteConnected != true {
-                            Text(L("本次未发现", "Not found this time"))
                                 .font(.subheadline)
                                 .foregroundStyle(Color.secondary)
                                 .lineLimit(1)
@@ -181,6 +183,23 @@ struct ServerSettingsView: View {
         }
     }
 
+    /// 行副标题：自定义名时保留原地址方便多设备辨识，否则展示设备信息或未发现提示
+    private func detailText(
+        for dnsName: String,
+        hasCustomName: Bool,
+        isOfflineSaved: Bool,
+        peerDetail: String?,
+        session: EngineSession?
+    ) -> String? {
+        let offlineHint = (isOfflineSaved && tailnet.hasDiscovered && session?.remoteConnected != true)
+            ? L("本次未发现", "Not found this time")
+            : nil
+        if hasCustomName {
+            return [dnsName, peerDetail ?? offlineHint].compactMap { $0 }.joined(separator: " · ")
+        }
+        return peerDetail ?? offlineHint
+    }
+
     /// 右侧连接状态：复用与首页大标题旁一致的连接状态徽标
     private func statusBadge(_ session: EngineSession) -> some View {
         ServerConnectionStatusBadge(status: ServerConnectionStatus(session: session))
@@ -197,11 +216,13 @@ struct ServerSettingsView: View {
     }
 }
 
-/// 服务器图标选择半屏面板：4 列网格展示 Mac 设备与服务器图标，轻点即生效
-private struct ServerIconPickerSheet: View {
-    let title: String
-    let selected: ServerIcon
-    let onSelect: (ServerIcon) -> Void
+/// 编辑服务端半屏面板：上方名称输入框（支持一键清空还原默认名），下方 4 列图标网格，轻点图标即生效
+private struct ServerEditorSheet: View {
+    let defaultName: String
+    let onNameChange: (String) -> Void
+    let onSelectIcon: (ServerIcon) -> Void
+    @State private var name: String
+    @State private var selectedIcon: ServerIcon
     @Environment(\.dismiss) private var dismiss
 
     /// 网格列数
@@ -211,49 +232,105 @@ private struct ServerIconPickerSheet: View {
     /// 图标格子高度
     private static let tileHeight: CGFloat = 64
 
+    init(
+        defaultName: String,
+        initialName: String,
+        selectedIcon: ServerIcon,
+        onNameChange: @escaping (String) -> Void,
+        onSelectIcon: @escaping (ServerIcon) -> Void
+    ) {
+        self.defaultName = defaultName
+        self.onNameChange = onNameChange
+        self.onSelectIcon = onSelectIcon
+        _name = State(initialValue: initialName)
+        _selectedIcon = State(initialValue: selectedIcon)
+    }
+
     private var columns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: DS.Spacing.md), count: Self.columnCount)
     }
 
     var body: some View {
         NavigationStack {
-            LazyVGrid(columns: columns, spacing: DS.Spacing.lg) {
-                ForEach(ServerIcon.allCases) { icon in
-                    let isSelected = icon == selected
-                    Button {
-                        onSelect(icon)
-                    } label: {
-                        VStack(spacing: DS.Spacing.xs) {
-                            Image(systemName: icon.symbolName)
-                                .font(.system(size: Self.iconSize, weight: .medium))
-                                .foregroundStyle(Color.primary)
-                            Text(icon.label)
-                                .font(.caption2)
-                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                                .lineLimit(1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Spacing.lg) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                        Text(L("显示名称", "Display Name"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: DS.Spacing.sm) {
+                            TextField("", text: $name, prompt: Text(defaultName))
+                                .textFieldStyle(.roundedBorder)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .accessibilityLabel(L("显示名称", "Display Name"))
+                            if !name.isEmpty {
+                                Button {
+                                    name = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(Color(.tertiaryLabel))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(L("清空名称", "Clear Name"))
+                            }
                         }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: Self.tileHeight)
-                        .background(
-                            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
-                                .fill(Color.secondary.opacity(isSelected ? 0.16 : 0.08))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
-                                .strokeBorder(isSelected ? Color.primary.opacity(0.35) : Color.clear, lineWidth: 1.5)
-                        )
+                        Text(L(
+                            "留空或填回「\(defaultName)」将使用默认名称。",
+                            "Leave empty or enter \"\(defaultName)\" to use the default name."
+                        ))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+                        Text(L("图标", "Icon"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        LazyVGrid(columns: columns, spacing: DS.Spacing.lg) {
+                            ForEach(ServerIcon.allCases) { icon in
+                                let isSelected = icon == selectedIcon
+                                Button {
+                                    selectedIcon = icon
+                                    onSelectIcon(icon)
+                                } label: {
+                                    VStack(spacing: DS.Spacing.xs) {
+                                        Image(systemName: icon.symbolName)
+                                            .font(.system(size: Self.iconSize, weight: .medium))
+                                            .foregroundStyle(Color.primary)
+                                        Text(icon.label)
+                                            .font(.caption2)
+                                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: Self.tileHeight)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                                            .fill(Color.secondary.opacity(isSelected ? 0.16 : 0.08))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                                            .strokeBorder(isSelected ? Color.primary.opacity(0.35) : Color.clear, lineWidth: 1.5)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
+                .padding(.horizontal, DS.Spacing.xxl)
+                .padding(.vertical, DS.Spacing.md)
             }
-            .padding(.horizontal, DS.Spacing.xxl)
-            .padding(.top, DS.Spacing.md)
-            .navigationTitle(L("选择图标 · \(title)", "Choose Icon · \(title)"))
+            .navigationTitle(L("编辑服务端", "Edit Server"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { dismiss() }
                 }
+            }
+            .onChange(of: name) { _, newName in
+                onNameChange(newName)
             }
         }
     }

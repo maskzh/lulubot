@@ -296,7 +296,7 @@ final class ConversationStackContainerController: UIViewController {
         guard let connection = state.pool.connection(for: ref) else { return }
         let detail = ConversationDetailView(
             session: connection.session,
-            serverName: connection.displayName,
+            serverName: state.serverTitle(for: connection.id),
             conversationId: ref.conversationId
         )
             .dynamicTypeSize(dynamicTypeSize)

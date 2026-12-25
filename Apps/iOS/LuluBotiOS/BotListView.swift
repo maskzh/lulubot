@@ -15,7 +15,7 @@ struct BotListView: View {
     @State private var newGroupRequest: NewGroupRequest?
     @State private var didOpenDebugInitialBot = false
     @State private var searchText = ""
-    @State private var messageSearch = BotListSearchModel()
+    @State private var messageSearch = ConversationSearchModel<ConversationModels>()
     /// 顶栏服务器筛选：nil 表示全部
     @State private var selectedServerId: String?
 
@@ -290,7 +290,7 @@ struct BotListView: View {
         ]
         for connection in connections {
             elements.append(.action(
-                title: connection.displayName,
+                title: state.serverTitle(for: connection.id),
                 icon: .systemImage(state.icon(for: connection.address).symbolName),
                 isChecked: selected == connection.id
             ) {
@@ -300,52 +300,32 @@ struct BotListView: View {
         return MenuModel(elements: elements)
     }
 
-    /// 顶栏「+」创建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示
+    /// 顶栏「+」创建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示（与 Mac 共用构造逻辑）
     private func toolbarCreateMenu() -> MenuModel {
-        if !isMultiServer, let connection = connections.first {
-            return createMenuModel(for: connection)
-        }
-        var groups: [MenuElement] = []
-        for connection in connections {
+        let servers = connections.map { connection in
             let mirror = connection.session.mirror
-            guard connection.session.remoteConnected == true, !mirror.creatableAgents.isEmpty else { continue }
-            var items: [MenuElement] = mirror.creatableAgents.map { agent in
-                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
+            return ServerCreateMenuServer(
+                id: connection.id,
+                title: state.serverTitle(for: connection.id),
+                agents: mirror.creatableAgents,
+                bots: mirror.bots,
+                isConnected: connection.isConnected,
+                onSelectAgent: { agent in
                     create(agent: agent, connection: connection)
-                }
-            }
-            if mirror.bots.count >= BotGroup.minMembers {
-                items.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
+                },
+                onSelectNewGroup: {
                     newGroupRequest = NewGroupRequest(id: connection.id, session: connection.session, bots: mirror.bots)
-                })
-            }
-            groups.append(.group(title: connection.displayName, items))
-        }
-        return MenuModel(elements: groups)
-    }
-
-    /// 新建菜单：各可用 Agent（品牌图标保留原色）；Bot 足够多时提供新建群聊
-    private func createMenuModel(for connection: ServerConnection<ConversationModels>) -> MenuModel {
-        let mirror = connection.session.mirror
-        var elements: [MenuElement] = [
-            .group(title: L("新建 Bot", "New Bot"), mirror.creatableAgents.map { agent in
-                .action(title: agent.name, icon: .assetImage(AgentBrandIcon.imageName(for: agent))) {
-                    create(agent: agent, connection: connection)
                 }
-            })
-        ]
-        if mirror.bots.count >= BotGroup.minMembers {
-            elements.append(.action(title: L("新建群聊", "New Group"), icon: .systemImage("person.2")) {
-                newGroupRequest = NewGroupRequest(id: connection.id, session: connection.session, bots: mirror.bots)
-            })
+            )
         }
-        return MenuModel(elements: elements)
+        return ServerCreateMenu.model(servers: servers)
     }
 
     /// 还没拿到首份快照时的居中空状态：连接中、断开重连或被拒绝，异常时给出去服务器设置的入口
     @ViewBuilder
     private func connectionPlaceholder(for connection: ServerConnection<ConversationModels>) -> some View {
         let session = connection.session
+        let serverTitle = state.serverTitle(for: connection.id)
         if let reason = session.remoteRejection {
             ContentUnavailableView {
                 Label(L("无法连接", "Can't Connect"), systemImage: ServerConnectionStatus.warningSymbol)
@@ -358,7 +338,7 @@ struct BotListView: View {
             ContentUnavailableView {
                 Label(L("连接已断开", "Disconnected"), systemImage: "wifi.exclamationmark")
             } description: {
-                Text(L("正在重新连接 \(connection.address)", "Reconnecting to \(connection.address)"))
+                Text(L("正在重新连接 \(serverTitle)", "Reconnecting to \(serverTitle)"))
             } actions: {
                 Button(L("服务端", "Servers")) { onOpenSettings() }
             }
@@ -366,7 +346,7 @@ struct BotListView: View {
             ContentUnavailableView {
                 Text(L("正在连接", "Connecting"))
             } description: {
-                Text(connection.address)
+                Text(serverTitle)
             }
         }
     }
@@ -388,7 +368,10 @@ struct BotListView: View {
     }
 
     private var canCreate: Bool {
-        connections.contains { $0.session.remoteConnected == true && !$0.session.mirror.creatableAgents.isEmpty }
+        connections.contains {
+            let mirror = $0.session.mirror
+            return ServerCreateMenu.canCreate(isConnected: $0.isConnected, agents: mirror.creatableAgents, bots: mirror.bots)
+        }
     }
 
     private func openDebugInitialBotIfNeeded() {
@@ -408,7 +391,7 @@ struct BotListView: View {
         let modelSummary = mirror.modelSummary(for: bot)
         return ConversationRow(
             title: bot.name,
-            subtitle: subtitle(for: bot, status: status, mirror: mirror),
+            subtitle: ConversationPreview.subtitle(for: bot, status: status, mirror: mirror),
             date: mirror.lastActivity(for: bot.id),
             isPinned: bot.isPinned,
             unreadCount: mirror.unreadCount(for: bot.id)
@@ -434,7 +417,7 @@ struct BotListView: View {
         let busy = mirror.busyMembers(of: group)
         return ConversationRow(
             title: group.name,
-            subtitle: groupSubtitle(group, members: members, busy: busy.map(\.bot), mirror: mirror),
+            subtitle: ConversationPreview.subtitle(for: group, members: members, busy: busy.map(\.bot), mirror: mirror),
             date: mirror.lastActivity(for: group.id),
             isPinned: group.isPinned,
             unreadCount: mirror.unreadCount(for: group.id)
@@ -445,35 +428,6 @@ struct BotListView: View {
         }
     }
 
-    /// 会话最近一次动静：最后一条消息的回复时间，没有回复时取发出时间
-    private func lastActivity(of conversationId: String, mirror: EngineMirror) -> Date? {
-        mirror.tasks(for: conversationId).last.map { $0.reply?.createdAt ?? $0.createdAt }
-    }
-
-    /// 有成员在回应时显示谁在回应，否则显示最近一条发言（带发言人）
-    private func groupSubtitle(_ group: BotGroup, members: [Bot], busy: [Bot], mirror: EngineMirror) -> String {
-        if !busy.isEmpty {
-            return L("\(busy.map(\.name).joined(separator: "、")) 正在回应", "\(busy.map(\.name).joined(separator: ", ")) responding")
-        }
-        guard let latest = mirror.tasks(for: group.id).last else {
-            return members.map(\.name).joined(separator: "、")
-        }
-        if let text = latest.reply?.text, latest.isGroupMemberTask {
-            return "\(latest.botName)：" + MarkdownDocument.plainPreview(text)
-        }
-        return latest.userFacingPrompt
-    }
-
-    /// 工作中（仍有待回复任务）或等待处理时显示状态说明，否则显示最近一条回复
-    private func subtitle(for bot: Bot, status: BotRuntimeStatus, mirror: EngineMirror) -> String {
-        if status.state == .blocked {
-            return status.message ?? status.state.title
-        }
-        if status.state == .working && mirror.earliestPendingByBot[bot.id] != nil {
-            return status.thinkingLabel(agentName: mirror.agent(for: bot)?.name)
-        }
-        return ConversationPreview.text(for: mirror.tasks(for: bot.id), fallback: bot.summary ?? "")
-    }
 }
 
 /// iOS 首页会话列表行排版尺寸（对齐 Apple「信息」列表舒展比例）

@@ -1,5 +1,6 @@
 import Foundation
 import LuluBotCore
+import LuluBotKit
 
 /// 服务器标识工具（Mac 与 iOS 共用）：规范化 serverId 与生成展示名
 public enum ServerIdentifier {
@@ -11,6 +12,16 @@ public enum ServerIdentifier {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         while value.hasSuffix(".") { value.removeLast() }
         return value
+    }
+
+    /// 解析服务器地址为连接端点：本机走 unix socket，远程解析 host:port
+    public static func endpoint(for address: String) -> EngineEndpoint? {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if normalize(trimmed) == local {
+            return .unix(path: EngineProtocol.socketURL().path)
+        }
+        return EngineEndpoint.webSocket(parsing: trimmed, defaultPort: EngineProtocol.defaultPort)
     }
 
     /// 展示名：本机返回本地化的「本机 / Local」；远程取 host 第一段（去掉端口与域名后缀），为空时回退原地址
