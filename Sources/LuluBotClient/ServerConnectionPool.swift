@@ -175,12 +175,14 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
         for connection in connections { connection.pause() }
     }
 
-    /// 跨服活跃项目（按连接顺序；单连接内保持创建时间升序）
+    /// 跨服活跃项目（含归档中；按连接顺序，单连接内保持创建时间升序）
     public func activeProjectItems() -> [ServerProjectItem<Models>] {
         connections.flatMap { connection -> [ServerProjectItem<Models>] in
             let mirror = connection.session.mirror
-            return mirror.activeProjects.map { project in
-                ServerProjectItem(connection: connection, project: project, overview: mirror.projectOverview(for: project))
+            return mirror.activeProjects.compactMap { project in
+                mirror.projectOverview(projectId: project.id).map {
+                    ServerProjectItem(connection: connection, project: project, overview: $0)
+                }
             }
         }
     }
@@ -189,8 +191,10 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
     public func archivedProjectItems() -> [ServerProjectItem<Models>] {
         connections.flatMap { connection -> [ServerProjectItem<Models>] in
             let mirror = connection.session.mirror
-            return mirror.archivedProjects.map { project in
-                ServerProjectItem(connection: connection, project: project, overview: mirror.projectOverview(for: project))
+            return mirror.archivedProjects.compactMap { project in
+                mirror.projectOverview(projectId: project.id).map {
+                    ServerProjectItem(connection: connection, project: project, overview: $0)
+                }
             }
         }
     }

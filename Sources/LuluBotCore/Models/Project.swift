@@ -170,7 +170,7 @@ public struct ProjectBoardSummary: Codable, Equatable, Sendable {
 }
 
 /// 项目管理 RPC 统一应答（对应服务端 `ProjectResult` JSON 结构）
-public struct ProjectArchivePrecheck: Codable, Equatable, Sendable {
+public struct ProjectResult: Codable, Equatable, Sendable {
     public let project: Project
     /// 归档或写操作被阻塞的原因（预检时展示给用户确认）
     public let blockers: [String]

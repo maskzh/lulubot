@@ -595,28 +595,29 @@ struct GoServerInteropTests {
 
         let projectThread = try #require(await projectSession.createProjectThread(
             botId: botAlpha.id,
-            in: createdProject,
+            projectId: createdProject.id,
             title: "项目话题"
         ))
         #expect(projectThread.projectId == createdProject.id)
         #expect(projectThread.botId == botAlpha.id)
         #expect(try await waitUntil { projectSession.mirror.thread(id: projectThread.id)?.projectId == createdProject.id })
-        #expect(await projectSession.openProjectThread(for: createdProject) == projectThread.id)
-        let sections = projectSession.mirror.memberSections(for: createdProject)
-        #expect(sections.first?.bot.id == botAlpha.id)
-        #expect(sections.first?.threads.map(\.thread.id) == [projectThread.id])
+        #expect(await projectSession.openProjectThread(for: createdProject.id) == projectThread.id)
+        let members = projectSession.mirror.members(of: createdProject.id)
+        #expect(members.first?.bot.id == botAlpha.id)
+        #expect(members.first?.threads.map(\.thread.id) == [projectThread.id])
 
         let invitedProject = try #require(await projectSession.inviteProjectMember(projectId: createdProject.id, botId: botBeta.id))
         #expect(invitedProject.memberBotIds == [botBeta.id])
         #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id)?.memberBotIds == [botBeta.id] })
-        let betaThreadId = try #require(await projectSession.openDefaultProjectTopic(for: botBeta, in: invitedProject))
+        let betaThread = try #require(await projectSession.createProjectThread(botId: botBeta.id, projectId: createdProject.id))
+        let betaThreadId = betaThread.id
         #expect(try await waitUntil {
             projectSession.mirror.thread(id: betaThreadId)?.botId == botBeta.id
         })
         #expect(projectSession.mirror.thread(id: betaThreadId)?.projectId == createdProject.id)
-        let invitedSections = projectSession.mirror.memberSections(for: createdProject)
-        #expect(invitedSections.first { $0.bot.id == botBeta.id }?.role == .invited)
-        #expect(invitedSections.first { $0.bot.id == botBeta.id }?.threads.map(\.thread.id) == [betaThreadId])
+        let invitedMembers = projectSession.mirror.members(of: createdProject.id)
+        #expect(invitedMembers.first { $0.bot.id == botBeta.id }?.role == .invited)
+        #expect(invitedMembers.first { $0.bot.id == botBeta.id }?.threads.map(\.thread.id) == [betaThreadId])
         let removedProject = try #require(await projectSession.removeProjectMember(projectId: createdProject.id, botId: botBeta.id))
         #expect(removedProject.memberBotIds.isEmpty)
         #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id)?.memberBotIds == [] })
@@ -634,10 +635,26 @@ struct GoServerInteropTests {
         #expect(archivedProject.project.status == .archived)
         #expect(archivedProject.project.archivedAt != nil)
         #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id)?.status == .archived })
-        #expect(try await waitUntil { projectSession.mirror.thread(id: projectThread.id) == nil })
-        #expect(try await waitUntil { wsThreadEvents.contains { $0.removedIds.contains(projectThread.id) } })
+        // 归档不关闭话题：成员话题保留开放只读可查，写入与新建被拒
+        #expect(projectSession.mirror.thread(id: projectThread.id)?.isOpen == true)
+        #expect(projectSession.mirror.isReadOnlyProjectThread(projectThread.id))
+        #expect(!wsThreadEvents.contains { $0.removedIds.contains(projectThread.id) })
         #expect(projectSession.mirror.archivedProjects.map(\.id).contains(createdProject.id))
-        #expect(projectSession.mirror.isReadOnlyProjectThread(projectThread.id) == false)
+        #expect(await projectSession.openProjectThread(for: createdProject.id) != nil)
+        for request in [
+            EngineRequest.dispatchUserMessage(threadId: projectThread.id, prompt: "归档后应拒绝", displayPrompt: "归档后应拒绝", segments: nil),
+            EngineRequest.createThread(botId: botAlpha.id, title: "归档后新建", projectId: createdProject.id)
+        ] {
+            do {
+                _ = try await projectSession.request(request)
+                Issue.record("归档后项目话题应拒绝写入与新建：\(request)")
+            } catch {}
+        }
+        // 长期 Bot 私聊不受归档影响
+        let privateThread = try #require(await projectSession.createThread(botId: botBeta.id, title: "长期私聊话题"))
+        #expect(privateThread.projectId == nil)
+        #expect(try await waitUntil { projectSession.mirror.thread(id: privateThread.id) != nil })
+        #expect(projectSession.mirror.threads(for: botBeta.id).map(\.id).contains(privateThread.id))
 
         // 重复归档幂等且不改变 archivedAt
         let archivedAgain = try #require(await projectSession.confirmArchiveProject(projectId: createdProject.id))

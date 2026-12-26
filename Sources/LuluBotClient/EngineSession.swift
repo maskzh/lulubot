@@ -158,11 +158,12 @@ public final class EngineSession {
         return nil
     }
 
-    /// 新建话题并返回应选中的话题 ID；当前已是没有消息的非默认话题时停留当前并返回它，不重复新建
+    /// 新建话题并返回应选中的话题 ID；当前已是没有消息的非默认话题时停留当前并返回它，非活跃项目话题不允许新建
     public func startNewTopic(botId: String, fromThreadId: String?, projectId: String? = nil) async -> String? {
-        if let fromThreadId, !mirror.shouldStartNewTopic(from: fromThreadId) {
-            return fromThreadId
+        if let fromThreadId {
+            guard mirror.shouldStartNewTopic(from: fromThreadId) else { return fromThreadId }
         }
+        if let projectId, mirror.project(id: projectId)?.status != .active { return nil }
         return await createThread(botId: botId, projectId: projectId)?.id
     }
 
@@ -209,6 +210,13 @@ public final class EngineSession {
         guard !sendingConversationIds.contains(target.id) else { return false }
         guard drafts.hasContent(for: target.id) else {
             toast = L("请输入指令或附加内容", "Enter a message or attach content")
+            return false
+        }
+        // 上传附件与请求前统一校验目标话题开放且所属项目为 active，只读时保留草稿并跳过上传
+        guard let thread = mirror.thread(id: target.id) ?? (mirror.threads.isEmpty ? target.thread : nil),
+              thread.isOpen,
+              mirror.isThreadWritable(thread) else {
+            toast = L("话题已只读或已关闭，无法发送", "This topic is read-only or closed")
             return false
         }
         sendingConversationIds.insert(target.id)

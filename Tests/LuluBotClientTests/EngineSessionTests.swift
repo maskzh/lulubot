@@ -67,6 +67,24 @@ struct EngineSessionTests {
         #expect(session.toast?.isEmpty == false)
     }
 
+    @Test("只读项目话题发送时保留草稿、跳过上传并提示")
+    func submitDraftOnReadOnlyProjectKeepsDraft() async {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-none.sock"), kind: .mobile))
+        let lead = Bot(id: "lead", name: "Lead", agentId: "codex", workspacePath: "/tmp/lead", isLead: true)
+        let project = Project(id: "prj-1", name: "项目", leadBotId: lead.id, status: .archived)
+        let thread = BotThread(id: "t-1", botId: lead.id, projectId: project.id, title: "话题", kind: .user)
+        session.mirror.apply(.bots([lead]))
+        session.mirror.apply(.projects([project], projectBoards: [:]))
+        session.mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+        session.drafts.setPlainText("保留的草稿", for: thread.id)
+
+        let sent = await session.submitDraft(to: ChatTarget(bot: lead, thread: thread))
+        #expect(!sent)
+        #expect(session.drafts.draft(for: thread.id).segments.plainText == "保留的草稿")
+        #expect(session.sendingConversationIds.isEmpty)
+        #expect(session.toast == L("话题已只读或已关闭，无法发送", "This topic is read-only or closed"))
+    }
+
     @Test("旧缓存缺少 isRexInstalled 等能力字段时，仍用缓存秒开界面，但不设 resume 游标以触发连接后全量快照补齐")
     func legacyCacheSkipsDeltaResumeUntilCapabilitiesAreComplete() {
         let dir = FileManager.default.temporaryDirectory

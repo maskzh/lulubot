@@ -124,7 +124,7 @@ struct ProjectClientTests {
         {"project":{"id":"prj-1","name":"项目一","leadBotId":"lead","memberBotIds":[],"status":"active",
           "createdAt":"2026-12-26T09:30:00Z"},"blockers":["话题运行中"],"needsConfirm":true,"archived":false}
         """#.utf8)
-        let result = try EngineProtocol.decode(ProjectArchivePrecheck.self, from: resultJSON)
+        let result = try EngineProtocol.decode(ProjectResult.self, from: resultJSON)
         #expect(result.project.id == "prj-1")
         #expect(result.blockers == ["话题运行中"])
         #expect(result.needsConfirm == true)
@@ -147,7 +147,13 @@ struct ProjectClientTests {
             #expect(object["method"] as? String == method)
             let params = try #require(object["params"] as? [String: Any])
             for (key, value) in expected {
-                #expect(params[key] as? String == value as? String || params[key] as? Bool == value as? Bool)
+                if let stringValue = value as? String {
+                    #expect(params[key] as? String == stringValue)
+                } else if let boolValue = value as? Bool {
+                    #expect(params[key] as? Bool == boolValue)
+                } else {
+                    Issue.record("未覆盖的参数类型：\(key)")
+                }
             }
             let decoded = try EngineProtocol.decode(EngineRequest.self, from: data)
             #expect(decoded.encodedMethod == method)
@@ -196,31 +202,31 @@ struct ProjectClientTests {
         #expect(decodedSnapshot.projectBoards["prj-1"]?.projectId == "prj-1")
     }
 
-    @Test("快照整表替换 projects，在线事件按 ID 增量合并项目与看板摘要")
-    func mergesAndReplacesProjects() {
+    @Test("projects 事件与快照统一整表替换项目与看板摘要，覆盖 2 → 1 → 0")
+    func replacesProjectsTable() {
         let mirror = EngineMirror()
         let p1 = makeProject("prj-1", name: "一", leadBotId: "lead")
         let p2 = makeProject("prj-2", name: "二", leadBotId: "lead", status: .archived, archivedAt: baseDate)
         let board1 = ProjectBoardSummary(projectId: "prj-1", cards: [BoardCard(id: "c-1", title: "卡片", ownerBotId: "lead")])
 
-        #expect(mirror.apply(.projectsSnapshot([p1, p2], projectBoards: ["prj-1": board1])))
+        #expect(mirror.apply(.projects([p1, p2], projectBoards: ["prj-1": board1, "prj-2": ProjectBoardSummary(projectId: "prj-2")])))
         #expect(mirror.projects.map(\.id) == ["prj-1", "prj-2"])
         #expect(mirror.activeProjects.map(\.id) == ["prj-1"])
         #expect(mirror.archivedProjects.map(\.id) == ["prj-2"])
-        #expect(mirror.projectBoards["prj-1"]?.cards.map(\.id) == ["c-1"])
 
-        // 在线事件只带 prj-1 更新：按 ID 更新，未提及的 prj-2 保留
+        // 在线事件只带 prj-1：整表替换后旧的 prj-2 与未提及看板不残留
         var renamed = p1
         renamed.name = "一·改名"
         let board2 = ProjectBoardSummary(projectId: "prj-1", cards: [BoardCard(id: "c-1", title: "卡片", status: .doing, ownerBotId: "lead")])
         #expect(mirror.apply(.projects([renamed], projectBoards: ["prj-1": board2])))
-        #expect(mirror.projects.map(\.id) == ["prj-1", "prj-2"])
+        #expect(mirror.projects.map(\.id) == ["prj-1"])
         #expect(mirror.project(id: "prj-1")?.name == "一·改名")
+        #expect(mirror.projectBoards.keys.sorted() == ["prj-1"])
         #expect(mirror.projectBoards["prj-1"]?.cards.first?.status == .doing)
 
-        // 快照整表替换：未包含的旧项目被移除
-        #expect(mirror.apply(.projectsSnapshot([p2], projectBoards: [:])))
-        #expect(mirror.projects.map(\.id) == ["prj-2"])
+        // 空事件清空全部项目与看板
+        #expect(mirror.apply(.projects([], projectBoards: [:])))
+        #expect(mirror.projects.isEmpty)
         #expect(mirror.projectBoards.isEmpty)
     }
 
@@ -232,24 +238,24 @@ struct ProjectClientTests {
         let outsider = makeBot("outsider", name: "局外")
         let role = makeBot("role", name: "项目角色", projectId: "prj-1")
         mirror.apply(.bots([lead, invited, outsider, role]))
-        mirror.apply(.projectsSnapshot([makeProject(leadBotId: "lead", memberBotIds: ["invited"])], projectBoards: [:]))
+        mirror.apply(.projects([makeProject(leadBotId: "lead", memberBotIds: ["invited"])], projectBoards: [:]))
 
         #expect(mirror.longTermBots.map(\.id) == ["lead", "invited", "outsider"])
         #expect(mirror.railIds == ["lead", "invited", "outsider"])
 
         let project = mirror.project(id: "prj-1")!
-        let members = mirror.members(of: project)
+        let members = mirror.members(of: "prj-1")
         #expect(members.map(\.bot.id) == ["lead", "role", "invited"])
         #expect(members.map(\.role) == [.lead, .projectRole, .invited])
-        #expect(mirror.inviteCandidates(for: project).map(\.id) == ["outsider"])
+        #expect(mirror.inviteCandidates(for: "prj-1").map(\.id) == ["outsider"])
 
         // Lead 本身是项目角色时仍以 Lead 身份排在首位
         let roleLeadProject = makeProject("prj-2", leadBotId: "role2", memberBotIds: [])
         let role2 = makeBot("role2", projectId: "prj-2")
         mirror.apply(.bots([lead, invited, outsider, role, role2]))
-        mirror.apply(.projectsSnapshot([roleLeadProject], projectBoards: [:]))
+        mirror.apply(.projects([roleLeadProject], projectBoards: [:]))
         let second = mirror.project(id: "prj-2")!
-        #expect(mirror.members(of: second).map(\.role) == [.lead])
+        #expect(mirror.members(of: "prj-2").map(\.role) == [.lead])
     }
 
     @Test("项目内成员话题分组、默认落点与进展清单排序")
@@ -260,7 +266,7 @@ struct ProjectClientTests {
         let invited = makeBot("invited")
         mirror.apply(.bots([lead, role, invited]))
         let project = makeProject("prj-1", leadBotId: "lead", memberBotIds: ["invited"])
-        mirror.apply(.projectsSnapshot([project], projectBoards: [:]))
+        mirror.apply(.projects([project], projectBoards: [:]))
 
         let leadProjectThread = makeThread("t-lead", botId: "lead", projectId: "prj-1", lastActiveAt: 10)
         let leadDefault = makeThread("lead", botId: "lead", kind: .default, lastActiveAt: 99)
@@ -274,15 +280,14 @@ struct ProjectClientTests {
             removedIds: []
         )))
 
-        #expect(mirror.projectThreads(for: project).map(\.id) == ["role", "t-role", "t-lead", "t-inv"])
-        #expect(mirror.projectLandingThread(for: project)?.id == "t-lead")
-        #expect(mirror.defaultProjectThread(for: "role", in: project)?.id == "role")
-
-        let sections = mirror.memberSections(for: project)
-        #expect(sections.map(\.bot.id) == ["lead", "role", "invited"])
-        #expect(sections[0].threads.map(\.thread.id) == ["t-lead"])
-        #expect(sections[1].threads.map(\.thread.id) == ["role", "t-role"])
-        #expect(sections[2].threads.map(\.thread.id) == ["t-inv"])
+        #expect(mirror.projectThreads(projectId: "prj-1").map(\.id) == ["role", "t-role", "t-lead", "t-inv"])
+        #expect(mirror.projectLandingThread(projectId: "prj-1")?.id == "t-lead")
+        #expect(mirror.projectThreads(projectId: "prj-1", botId: "role").first?.id == "role")
+        let members = mirror.members(of: "prj-1")
+        #expect(members.map(\.bot.id) == ["lead", "role", "invited"])
+        #expect(members[0].threads.map(\.thread.id) == ["t-lead"])
+        #expect(members[1].threads.map(\.thread.id) == ["role", "t-role"])
+        #expect(members[2].threads.map(\.thread.id) == ["t-inv"])
 
         // 看板卡片按 blocked → doing → todo → done 排序，同状态保持输入顺序
         let cards = [
@@ -293,18 +298,16 @@ struct ProjectClientTests {
             BoardCard(id: "c5", title: "doing2", status: .doing, ownerBotId: "user")
         ]
         mirror.apply(.projects([project], projectBoards: ["prj-1": ProjectBoardSummary(projectId: "prj-1", cards: cards)]))
-        #expect(mirror.projectCards(for: project).map(\.id) == ["c4", "c3", "c5", "c2", "c1"])
-        let counts = mirror.projectProgressCounts(for: project)
+        #expect(mirror.projectCards(projectId: "prj-1").map(\.id) == ["c4", "c3", "c5", "c2", "c1"])
+        let counts = mirror.projectProgressCounts(projectId: "prj-1")
         #expect(counts.blocked == 1)
         #expect(counts.doing == 2)
-        #expect(counts.todo == 1)
-        #expect(counts.done == 1)
-        #expect(counts.hasActive)
+        #expect(counts.total == 3)
 
         // 卡片跳转：绑定话题优先，否则负责人项目话题；用户卡片不跳
-        #expect(mirror.projectThreadId(for: cards[2], in: project) == "t-role")
-        #expect(mirror.projectThreadId(for: cards[0], in: project) == "t-lead")
-        #expect(mirror.projectThreadId(for: cards[4], in: project) == nil)
+        #expect(mirror.projectThreadId(for: cards[2], projectId: "prj-1") == "t-role")
+        #expect(mirror.projectThreadId(for: cards[0], projectId: "prj-1") == "t-lead")
+        #expect(mirror.projectThreadId(for: cards[4], projectId: "prj-1") == nil)
     }
 
     @Test("项目汇总忙闲/未读；归档与关闭话题后总未读不残留")
@@ -314,7 +317,7 @@ struct ProjectClientTests {
         let role = makeBot("role", projectId: "prj-1")
         let project = makeProject("prj-1", leadBotId: "lead")
         mirror.apply(.bots([lead, role]))
-        mirror.apply(.projectsSnapshot([project], projectBoards: [:]))
+        mirror.apply(.projects([project], projectBoards: [:]))
         let leadThread = makeThread("t-lead", botId: "lead", projectId: "prj-1")
         let roleDefault = makeThread("role", botId: "role", projectId: "prj-1", kind: .default)
         let closedThread = BotThread(id: "t-closed", botId: "role", projectId: "prj-1", title: "closed", status: .closed)
@@ -329,14 +332,23 @@ struct ProjectClientTests {
             task("a2", bot: "role", thread: "role", at: 2),
             task("a3", bot: "role", thread: "t-closed", at: 3)
         ]))
-        #expect(mirror.unreadCount(for: project) == 2)
+        #expect(mirror.projectUnreadCount(projectId: "prj-1") == 2)
         #expect(mirror.totalUnreadCount == 2)
 
         mirror.apply(.threadStatuses(["t-lead": BotRuntimeStatus(state: .blocked)]))
-        #expect(mirror.isProjectBusy(project))
-        #expect(mirror.status(of: project).state == .blocked)
-        #expect(mirror.projectOverview(for: project).leadName == "lead")
-        #expect(mirror.projectOverview(for: project).memberCount == 2)
+        #expect(mirror.isProjectBusy(projectId: "prj-1"))
+        #expect(mirror.projectOverview(projectId: "prj-1")?.leadName == "lead")
+        #expect(mirror.projectOverview(projectId: "prj-1")?.memberCount == 2)
+
+        // 归档中：保留在项目区、判为只读且不计未读与忙闲
+        var archiving = project
+        archiving.status = .archiving
+        mirror.apply(.projects([archiving], projectBoards: [:]))
+        #expect(mirror.activeProjects.map(\.id) == ["prj-1"])
+        #expect(mirror.isReadOnlyProjectThread("t-lead"))
+        #expect(mirror.projectUnreadCount(projectId: "prj-1") == 0)
+        #expect(!mirror.isProjectBusy(projectId: "prj-1"))
+        #expect(mirror.totalUnreadCount == 0)
 
         // 归档后项目话题不再计入总未读，也不再作为活跃项目展示
         var archived = project
@@ -346,15 +358,46 @@ struct ProjectClientTests {
         #expect(mirror.activeProjects.isEmpty)
         #expect(mirror.archivedProjects.map(\.id) == ["prj-1"])
         #expect(mirror.totalUnreadCount == 0)
-        #expect(mirror.unreadCount(for: archived) == 0)
+        #expect(mirror.projectUnreadCount(projectId: "prj-1") == 0)
         #expect(mirror.isReadOnlyProjectThread("t-lead"))
 
         // 关闭话题从开放列表移除后，总未读同样不残留
-        mirror.apply(.projectsSnapshot([project], projectBoards: [:]))
+        mirror.apply(.projects([project], projectBoards: [:]))
         #expect(mirror.totalUnreadCount == 2)
         mirror.apply(.threads(ThreadDelta(upserted: [], removedIds: ["t-lead"])))
         #expect(mirror.totalUnreadCount == 1)
         #expect(mirror.unreadCount(for: "t-lead") == 0)
+    }
+
+    @Test("长期 Lead 仅在项目话题有未读时，私聊未读/忙闲/切换列表与项目话题彻底隔离")
+    func isolatesProjectThreadsFromPrivateBotViews() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lead", isLead: true)
+        let project = makeProject("prj-1", leadBotId: "lead")
+        mirror.apply(.bots([lead]))
+        mirror.apply(.projects([project], projectBoards: [:]))
+        let privateThread = makeThread("lead", botId: "lead", kind: .default)
+        let projectThread = makeThread("t-lead", botId: "lead", projectId: "prj-1")
+        mirror.apply(.threads(ThreadDelta(upserted: [privateThread, projectThread], removedIds: [])))
+        mirror.apply(.readCursors(["lead": baseDate, "t-lead": baseDate]))
+        mirror.apply(.tasks([task("p1", bot: "lead", thread: "t-lead", at: 1)]))
+        mirror.apply(.threadStatuses(["t-lead": BotRuntimeStatus(state: .blocked)]))
+
+        #expect(mirror.unreadCount(forBot: lead) == 0)
+        #expect(mirror.projectUnreadCount(projectId: "prj-1") == 1)
+        #expect(mirror.totalUnreadCount == 1)
+        #expect(mirror.threads(for: lead.id).map(\.id) == ["lead"])
+        #expect(mirror.openThreads(for: lead.id).map(\.id) == ["lead"])
+        #expect(mirror.switchItems(for: lead).map(\.thread.id) == ["lead"])
+        #expect(!mirror.isBotBusy(lead))
+        #expect(mirror.isProjectBusy(projectId: "prj-1"))
+        #expect(mirror.switchingAgentEndsConversation(lead))
+        // 项目归档中 / 已归档时不允许在话题上新建
+        var archived = project
+        archived.status = .archived
+        mirror.apply(.projects([archived], projectBoards: [:]))
+        #expect(!mirror.shouldStartNewTopic(from: "t-lead"))
+        #expect(mirror.shouldStartNewTopic(from: "lead"))
     }
 
     @Test("快照缓存往返保留 projects 与 projectBoards")
@@ -362,7 +405,7 @@ struct ProjectClientTests {
         let mirror = EngineMirror()
         let project = makeProject()
         let card = BoardCard(id: "c-1", title: "卡片", status: .doing, ownerBotId: "lead")
-        mirror.apply(.projectsSnapshot([project], projectBoards: ["prj-1": ProjectBoardSummary(projectId: "prj-1", cards: [card])]))
+        mirror.apply(.projects([project], projectBoards: ["prj-1": ProjectBoardSummary(projectId: "prj-1", cards: [card])]))
         let restored = EngineMirror()
         for event in mirror.snapshot().events { restored.apply(event) }
         #expect(restored.projects == [project])

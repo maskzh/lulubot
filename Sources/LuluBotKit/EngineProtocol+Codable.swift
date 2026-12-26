@@ -821,7 +821,7 @@ extension EngineReply: Codable {
             return .thread(try r.decode(BotThread.self, forKey: .thread))
         }
         if r.contains(.project) {
-            return .project(ProjectArchivePrecheck(
+            return .project(ProjectResult(
                 project: try r.decode(Project.self, forKey: .project),
                 blockers: try r.decodeIfPresent([String].self, forKey: .blockers) ?? [],
                 needsConfirm: try r.decodeIfPresent(Bool.self, forKey: .needsConfirm) ?? false,

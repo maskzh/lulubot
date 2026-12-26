@@ -195,7 +195,7 @@ public enum EngineReply: Sendable {
     case bot(Bot)
     case thread(BotThread)
     /// 项目管理操作应答（含归档预检阻塞项与归档结果）
-    case project(ProjectArchivePrecheck)
+    case project(ProjectResult)
     case imTest(IMTestResult)
     /// 未识别出调用方时为 nil（如用户在 Bot 工作区之外自己运行 Agent）
     case mcpSession(MCPSession?)

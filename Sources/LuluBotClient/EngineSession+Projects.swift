@@ -12,6 +12,16 @@ extension EngineSession {
         )?.project
     }
 
+    /// 新建项目并打开默认落点，返回项目与落点话题 ID
+    public func createProjectAndOpenThread(
+        name: String,
+        dir: String? = nil,
+        leadBotId: String? = nil
+    ) async -> (project: Project, threadId: String?)? {
+        guard let project = await createProject(name: name, dir: dir, leadBotId: leadBotId) else { return nil }
+        return (project, await openProjectThread(for: project.id))
+    }
+
     /// 更新项目元数据，成功时返回更新后的项目，失败时提示
     public func updateProject(
         projectId: String,
@@ -43,7 +53,7 @@ extension EngineSession {
     }
 
     /// 归档预检（不执行归档）：返回阻塞项与是否需要确认
-    public func precheckArchiveProject(projectId: String) async -> ProjectArchivePrecheck? {
+    public func precheckArchiveProject(projectId: String) async -> ProjectResult? {
         await requestProject(
             .archiveProject(projectId: projectId, confirm: false),
             failurePrefix: L("归档预检失败", "Failed to precheck archive")
@@ -51,7 +61,7 @@ extension EngineSession {
     }
 
     /// 确认执行安全归档
-    public func confirmArchiveProject(projectId: String) async -> ProjectArchivePrecheck? {
+    public func confirmArchiveProject(projectId: String) async -> ProjectResult? {
         await requestProject(
             .archiveProject(projectId: projectId, confirm: true),
             failurePrefix: L("归档失败", "Failed to archive project")
@@ -59,28 +69,24 @@ extension EngineSession {
     }
 
     /// 在项目内为指定成员新建话题
-    public func createProjectThread(botId: String, in project: Project, title: String? = nil, targetDir: String? = nil) async -> BotThread? {
-        await createThread(botId: botId, title: title, targetDir: targetDir, projectId: project.id)
+    public func createProjectThread(botId: String, projectId: String, title: String? = nil, targetDir: String? = nil) async -> BotThread? {
+        await createThread(botId: botId, title: title, targetDir: targetDir, projectId: projectId)
     }
 
-    /// 打开项目默认落点：优先 Lead 在本项目内的已有话题，活跃项目缺失时自动为 Lead 开一条；已归档项目回退任一可读话题
-    public func openProjectThread(for project: Project, createIfMissing: Bool = true) async -> String? {
-        if let landing = mirror.projectLandingThread(for: project) { return landing.id }
-        if createIfMissing, project.status == .active {
-            return await createProjectThread(botId: project.leadBotId, in: project)?.id
+    /// 打开项目默认落点：活跃项目优先 Lead 已有话题、缺失时自动新建；只读项目回退任一可读话题
+    public func openProjectThread(for projectId: String) async -> String? {
+        guard let project = mirror.project(id: projectId) else { return nil }
+        if let landing = mirror.projectLandingThread(projectId: projectId) { return landing.id }
+        if project.status == .active {
+            return await createProjectThread(botId: project.leadBotId, projectId: projectId)?.id
         }
-        return mirror.projectThreads(for: project).first?.id
-    }
-
-    /// 打开某成员在项目内的默认话题（项目角色为默认话题，长期角色无项目内话题时新建一条）
-    public func openDefaultProjectTopic(for bot: Bot, in project: Project) async -> String? {
-        if let existing = mirror.defaultProjectThread(for: bot.id, in: project) { return existing.id }
-        guard project.status == .active else { return nil }
-        return await createProjectThread(botId: bot.id, in: project)?.id
+        if let readable = mirror.projectThreads(projectId: projectId).first { return readable.id }
+        toast = L("没有可查看的话题", "No topic to open")
+        return nil
     }
 
     /// 发出项目请求并解包统一应答
-    private func requestProject(_ request: EngineRequest, failurePrefix: String) async -> ProjectArchivePrecheck? {
+    private func requestProject(_ request: EngineRequest, failurePrefix: String) async -> ProjectResult? {
         do {
             if case .project(let result) = try await self.request(request) { return result }
         } catch {
@@ -91,8 +97,7 @@ extension EngineSession {
 
     /// 去掉目录首尾空白，空串视为不绑定目录
     private func normalizedDir(_ dir: String?) -> String? {
-        guard let dir else { return nil }
-        let trimmed = dir.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = dir?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed
     }
 }

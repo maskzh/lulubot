@@ -16,7 +16,7 @@ public final class EngineMirror {
     public private(set) var installedAgentIds: Set<String>?
     /// 全部开放话题（快照按 Bot、默认话题优先、最近活跃排序）
     public private(set) var threads: [BotThread] = []
-    /// 项目列表（快照整表，在线事件按 ID 增量合并）
+    /// 项目列表（快照与在线事件统一整表替换）
     public private(set) var projects: [Project] = []
     /// 各项目看板派生摘要（projectId → 卡片列表）
     public private(set) var projectBoards: [String: ProjectBoardSummary] = [:]
@@ -128,25 +128,7 @@ public final class EngineMirror {
             guard threads != open else { return false }
             threads = open
             recomputeUnreadCounts()
-        case .projects(let incoming, let boards):
-            // 在线事件按项目 ID 增量合并，未提及的项目与看板保持不动
-            var nextProjects = projects
-            for project in incoming {
-                if let index = nextProjects.firstIndex(where: { $0.id == project.id }) {
-                    nextProjects[index] = project
-                } else {
-                    nextProjects.append(project)
-                }
-            }
-            var nextBoards = projectBoards
-            for (id, summary) in boards {
-                nextBoards[id] = summary
-            }
-            guard projects != nextProjects || projectBoards != nextBoards else { return false }
-            projects = nextProjects
-            projectBoards = nextBoards
-            recomputeUnreadCounts()
-        case .projectsSnapshot(let nextProjects, let nextBoards):
+        case .projects(let nextProjects, let nextBoards):
             guard projects != nextProjects || projectBoards != nextBoards else { return false }
             projects = nextProjects
             projectBoards = nextBoards
@@ -285,7 +267,7 @@ public final class EngineMirror {
 
     /// 该 Bot 任一话题下运行中的子 Agent 终端
     public func subagents(for bot: Bot) -> [SubagentTerminalInfo] {
-        threads(for: bot.id).flatMap { subagentsByThread[$0.id] ?? [] }
+        threads.filter { $0.botId == bot.id }.flatMap { subagentsByThread[$0.id] ?? [] }
     }
 
     public func agent(for bot: Bot) -> ExternalAgent? {
@@ -310,13 +292,11 @@ public final class EngineMirror {
         longTermBots.map(\.id)
     }
 
-    /// 未读统计使用的话题 ID：只统计开放且未归档项目的话题；话题列表尚未到达时回退现有长期 Bot 默认话题
+    /// 未读统计使用的话题 ID：只统计私聊与活跃项目话题（排除归档中 / 已归档项目）；话题列表尚未到达时回退长期 Bot 默认话题
     private var unreadThreadIds: [String] {
         var ids = Set(threads.compactMap { thread -> String? in
-            guard let projectId = thread.projectId, let project = project(id: projectId), project.status == .archived else {
-                return thread.id
-            }
-            return nil
+            guard let projectId = thread.projectId else { return thread.id }
+            return project(id: projectId)?.status == .active ? thread.id : nil
         })
         if threads.isEmpty {
             for bot in longTermBots { ids.insert(bot.id) }
@@ -534,7 +514,7 @@ extension EngineSnapshot {
     public var events: [EngineEvent] {
         [
             .serverSettings(serverSettings), .agents(agents), .threadsSnapshot(threads),
-            .projectsSnapshot(projects, projectBoards: projectBoards), .bots(bots),
+            .projects(projects, projectBoards: projectBoards), .bots(bots),
             .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .threadStatuses(threadStatuses),
             .sessionTitles(sessionTitles), .threadActivities(threadActivities), .subagents(subagentsByThread),
             .imStatuses(imStatuses), .sharedSkills(sharedSkills)
@@ -600,9 +580,28 @@ extension EngineMirror {
         threads.first { $0.id == id }
     }
 
-    /// 该 Bot 的全部开放话题
+    /// 该 Bot 的私聊开放话题（项目话题不进入私聊未读、忙闲、排序与切换列表）
     public func threads(for botId: String) -> [BotThread] {
-        threads.filter { $0.botId == botId && $0.isOpen }
+        threads.filter { $0.botId == botId && $0.isOpen && $0.projectId == nil }
+    }
+
+    /// 对话搜索归属：已知项目话题或项目角色默认话题不算私聊，未知历史会话保留
+    public func isPrivateConversation(_ conversationId: String) -> Bool {
+        if let thread = thread(id: conversationId), thread.projectId != nil { return false }
+        if bots.contains(where: { $0.id == conversationId && $0.projectId != nil }) { return false }
+        return true
+    }
+
+    /// 可运行话题：私聊话题与所属项目为 active 的项目话题（归档中 / 已归档项目话题只读，不参与未读、忙闲与预挂载）
+    public var runnableThreads: [BotThread] {
+        threads.filter { isThreadWritable($0) }
+    }
+
+    /// 话题是否可写：开放且为私聊，或所属项目为 active
+    public func isThreadWritable(_ thread: BotThread) -> Bool {
+        guard thread.isOpen else { return false }
+        guard let projectId = thread.projectId else { return true }
+        return project(id: projectId)?.status == .active
     }
 
     /// 该 Bot 的开放话题排序：默认话题置顶，其余按最近活跃倒序
@@ -793,9 +792,9 @@ extension EngineMirror {
         return ids.contains { isThreadBusy($0) }
     }
 
-    /// 切换 Agent 会结束该 Bot 现有全部话题会话，需先让用户确认
+    /// 切换 Agent 会结束该 Bot 现有全部话题会话（含项目话题），需先让用户确认
     public func switchingAgentEndsConversation(_ bot: Bot) -> Bool {
-        threads(for: bot.id).contains { status(of: $0).state != .offline || !tasks(for: $0.id).isEmpty }
+        threads.filter { $0.botId == bot.id }.contains { status(of: $0).state != .offline || !tasks(for: $0.id).isEmpty }
             || !tasks(for: bot.id).isEmpty
     }
 
@@ -809,9 +808,10 @@ extension EngineMirror {
         !subagents(forThread: conversationId).isEmpty
     }
 
-    /// 新话题操作是否应新建：只有当前已是没有消息的非默认话题时返回 false，直接停留不重复新建
+    /// 新话题操作是否应新建：当前话题须开放且可写（所属项目为 active）；已是空非默认话题时停留不重复新建
     public func shouldStartNewTopic(from threadId: String?) -> Bool {
-        guard let threadId, let thread = thread(id: threadId) else { return true }
+        guard let threadId else { return true }
+        guard let thread = thread(id: threadId), isThreadWritable(thread) else { return false }
         return thread.isDefault || !tasks(for: threadId).isEmpty
     }
 }

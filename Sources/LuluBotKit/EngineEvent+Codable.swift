@@ -342,11 +342,6 @@ extension EngineEvent: Codable {
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(projects, forKey: .projects)
             try d.encode(projectBoards, forKey: .projectBoards)
-        case .projectsSnapshot(let projects, let projectBoards):
-            try container.encode(EventName.projects.rawValue, forKey: eventKey)
-            var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(projects, forKey: .projects)
-            try d.encode(projectBoards, forKey: .projectBoards)
         case .tasks(let tasks):
             try container.encode(EventName.tasks.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
