@@ -176,30 +176,22 @@ func (e *Engine) reconcileThreadRuns(ctx context.Context) error {
 	}
 	prefix := protocol.ThreadTerminalPrefix()
 	for name, state := range states {
+		if state != rt.TerminalStateLive {
+			continue
+		}
 		if _, ok := owned[name]; ok {
 			continue
 		}
 		if strings.HasPrefix(name, prefix) {
-			if state == rt.TerminalStateLive {
-				if err := e.runtime.StopTerminal(ctx, name); err != nil {
-					log.Printf("[engine] 回收旧代次或已关闭话题终端 %s 失败：%v", name, err)
-				}
+			if err := e.runtime.StopTerminal(ctx, name); err != nil {
+				log.Printf("[engine] 回收旧代次或已关闭话题终端 %s 失败：%v", name, err)
 			}
 			continue
 		}
 		if strings.HasPrefix(name, subagentTerminalPrefix) {
 			continue
 		}
-		log.Printf("[engine] 启动对账发现无法判定归属的终端，予以保留：%s", name)
-		e.doSync(func() {
-			if lead, ok := e.leadBotLocked(); ok {
-				reason := fmt.Sprintf("发现无法判定归属的终端：%s", name)
-				e.notifyLocked(lead, protocol.BotNotificationKind{
-					Kind:   protocol.NotifyKindTaskFailed,
-					Reason: &reason,
-				}, nil)
-			}
-		})
+		log.Printf("[engine] 启动对账发现无法判定归属的存活终端，予以保留：%s", name)
 	}
 	return nil
 }
