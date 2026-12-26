@@ -12,12 +12,13 @@ struct AssistantThinkingView: View {
     @Bindable var state: AppState
     let connection: MacConnection
     let bot: Bot
+    let threadId: String
     let startedAt: Date
 
     var body: some View {
         let mirror = connection.session.mirror
-        let status = mirror.status(of: bot)
-        let isWaitingForUser = mirror.isWaitingForUser(bot)
+        let status = mirror.status(ofThread: threadId)
+        let isWaitingForUser = mirror.isWaitingForUser(threadId: threadId)
         let label = status.thinkingLabel(agentName: mirror.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
         ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
             .accessibilityElement(children: .combine)
@@ -31,11 +32,12 @@ struct SubagentPanel: View {
     @Bindable var state: AppState
     let connection: MacConnection
     let bot: Bot
+    let threadId: String
 
     var body: some View {
         let mirror = connection.session.mirror
         SubagentActivityPanel(
-            subagents: mirror.subagents(for: bot),
+            subagents: mirror.subagents(forThread: threadId),
             agent: { mirror.agent(for: $0) },
             onStop: { state.stopSubagent($0, on: connection) }
         ) { subagent in

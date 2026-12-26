@@ -125,7 +125,7 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
     }
     #endif
 
-    private let textView = MentionMarkdownTextView()
+    private let textView = MarkdownTextView()
     private let bar = TranscriptPlatformView()
     private var configuration: Configuration?
 
@@ -138,8 +138,6 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         public let outerTopPadding: CGFloat
         /// 正文块下方的外留白（仅用于让主动推送竖条跨过块间距延伸到下一行，块本体零内边距）
         public let outerBottomPadding: CGFloat
-        /// 要高亮的「@成员名」（群聊发言）
-        public let mentionNames: [String]
         /// 所属 server 的主目录（展开正文里的 `~/` 链接，按连接隔离）
         public let homeDirectory: String?
 
@@ -149,7 +147,6 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
             proactiveBar: TranscriptDisplayRow.ProactiveBarPosition? = nil,
             outerTopPadding: CGFloat = 0,
             outerBottomPadding: CGFloat = 0,
-            mentionNames: [String] = [],
             homeDirectory: String? = nil
         ) {
             self.markdown = markdown
@@ -157,7 +154,6 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
             self.proactiveBar = proactiveBar
             self.outerTopPadding = outerTopPadding
             self.outerBottomPadding = outerBottomPadding
-            self.mentionNames = mentionNames
             self.homeDirectory = homeDirectory
         }
 
@@ -213,12 +209,8 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         let previous = configuration
         configuration = next
         let contentChanged = previous?.markdown != next.markdown || previous?.fonts != next.fonts
-        let mentionsChanged = previous?.mentionNames != next.mentionNames
-        textView.mentionNames = next.mentionNames
         if contentChanged {
             textView.setContentImmediately(Self.content(for: next), theme: Self.theme(next.fonts))
-        } else if mentionsChanged {
-            textView.invalidateInlineDecoration()
         }
         bar.isHidden = next.proactiveBar == nil
         applyBarStyle()
@@ -388,17 +380,5 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         #elseif canImport(AppKit)
         return NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(.italic), size: size) ?? base
         #endif
-    }
-}
-
-/// 正文文本视图：给群聊发言里的「@成员名」上色（库专为提及留的正文装饰入口，代码片段不会交给它）
-private final class MentionMarkdownTextView: MarkdownTextView {
-    var mentionNames: [String] = []
-
-    // 装饰只加颜色、与视图无关，按成员名跨视图复用渲染缓存
-    override var inlineDecorationCacheKey: AnyHashable? { mentionNames }
-
-    override func decorate(inlineText text: NSAttributedString, theme _: MarkdownTheme) -> NSAttributedString {
-        MentionHighlight.decorate(text, names: mentionNames)
     }
 }

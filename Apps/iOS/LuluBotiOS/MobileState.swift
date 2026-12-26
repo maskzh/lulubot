@@ -6,6 +6,9 @@ import LuluBotKit
 import Observation
 import UserNotifications
 
+/// 话题模型别名：避免与 Foundation.Thread 在模块内产生类型歧义
+typealias Thread = LuluBotCore.Thread
+
 /// iOS 端状态：多台远程服务器地址与连接池；业务状态、操作、提示与草稿全部在共享的 `EngineSession`
 @MainActor
 @Observable
@@ -407,12 +410,12 @@ final class MobileState {
             isForeground: isSceneActive
         ), let bot = connection.session.mirror.bots.first(where: { $0.id == botId }) else { return }
         let mirror = connection.session.mirror
-        let groupName = targetId == botId ? nil : mirror.groups.first(where: { $0.id == targetId })?.name
+        let topicTitle = targetId == botId ? nil : mirror.thread(id: targetId)?.title
         connection.session.showNotice(ReplyToastPolicy.buildNotice(
             kind: kind,
             botId: botId,
             botName: bot.name,
-            groupName: groupName,
+            topicTitle: topicTitle,
             serverId: serverId,
             conversationId: targetId
         ))
@@ -429,8 +432,7 @@ final class MobileState {
         guard let targetId = pendingDeepLinkConversationId else { return }
         for connection in connections where connection.session.mirror.hasLoadedSnapshot {
             let mirror = connection.session.mirror
-            let matched = mirror.bots.contains(where: { $0.id == targetId })
-                || mirror.groups.contains(where: { $0.id == targetId })
+            let matched = mirror.target(for: targetId) != nil
             if matched {
                 pendingDeepLinkConversationId = nil
                 NavigationRequest.shared.conversationRef = ConversationRef(serverId: connection.id, conversationId: targetId)
@@ -617,7 +619,7 @@ final class MobileState {
     ) -> ChatTarget? {
         if let preferredId, let target = mirror.target(for: preferredId) { return target }
         let candidates = mirror.railIds.compactMap(mirror.target(for:)).map {
-            ShareTargetCandidate(id: $0.id, isGroup: $0.group != nil)
+            ShareTargetCandidate(id: $0.id)
         }
         var lastOpenedId: String?
         if let ref = SharedStore.lastConversationRef {

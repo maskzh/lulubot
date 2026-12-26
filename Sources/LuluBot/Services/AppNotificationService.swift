@@ -82,7 +82,7 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// 按当前窗口焦点决定是否发送系统通知（默认全部事件开启，仅前台聚焦对应对话时抑制）
-    /// conversationId：消息所在会话（群聊为群 id），通知按会话归组、点开直达该会话；为空时即该 Bot 的单聊
+    /// conversationId：消息所属话题 ID，通知按话题归组、点开直达该话题；为空时即该 Bot 的默认话题
     func notify(_ kind: BotNotificationKind, bot: Bot, serverId: String, conversationId: String? = nil) {
         guard isBundledApp else { return }
         let ref = ConversationRef(serverId: serverId, conversationId: conversationId ?? bot.id)

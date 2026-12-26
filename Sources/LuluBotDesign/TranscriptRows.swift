@@ -67,8 +67,6 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
         case proactiveHeader(replyId: String, label: String?)
         /// 回复顶部的原消息引用行（没有引用时不生成该行，不留空白占位）
         case replyHeader(replyId: String, taskId: String, quote: String)
-        /// 群聊成员发言的发言头：小头像 + 名字（同一成员连续发言只在第一条出现）
-        case groupSpeaker(replyId: String, senderBotId: String)
         /// 回复正文的一段 Markdown 原文，由各端原生 Markdown 视图整段排版
         case replyMarkdown(replyId: String, markdown: String)
         /// 回复里独占一段的图片（沿用内联图片视图，保持加载前后行高一致）
@@ -87,7 +85,6 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
             switch self {
             case .proactiveHeader(let id, _),
                  .replyHeader(let id, _, _),
-                 .groupSpeaker(let id, _),
                  .replyMarkdown(let id, _),
                  .replyBlock(let id, _, _),
                  .replyAttachments(let id, _, _, _),
@@ -108,8 +105,6 @@ public struct TranscriptDisplayRow: Identifiable, Equatable {
     public internal(set) var topPadding: CGFloat
     /// 到下一行的外留白（相邻块间距分半后的下半），由 `TranscriptSpacing` 统一写入，末行为 0（尾部留白由列表补）
     public internal(set) var bottomPadding: CGFloat
-    /// 群聊成员发言的行：正文高亮 @ 的成员名
-    public var isGroupMember = false
     /// 主动推送消息的左侧竖条位置（nil 表示普通消息）
     public var proactiveBar: ProactiveBarPosition? = nil
     /// 挂在某条回复下的卡片所属回复 ID：不算回复正文（长按不出复制菜单），但收到回复时与正文一起参与滚动定位
@@ -193,17 +188,12 @@ public enum TranscriptRowBuilder {
 
         appendSurfaces(placement.leading)
 
-        // 上一条是哪位群成员的发言（中间隔了别的内容就清空），用于合并连续发言的发言头
-        var lastGroupSpeaker: String?
         for (index, item) in items.enumerated() {
             let timeline = item.timelineItem
 
             if let sepDate = timeline.timeSeparatorDate {
                 rows.append(TranscriptDisplayRow(id: "sep-\(item.id)", kind: .timeSeparator(date: sepDate), block: .divider))
-                lastGroupSpeaker = nil
             }
-            let groupSpeakerBefore = lastGroupSpeaker
-            lastGroupSpeaker = nil
 
             switch timeline.entry {
             case .reset(let task):
@@ -265,28 +255,18 @@ public enum TranscriptRowBuilder {
                     : ReplyProcessInfo(steps: steps, startedAt: task.createdAt, finishedAt: reply.createdAt)
                 let showsActions = !isPost && showsReplyActions
                 let artifacts = ArtifactReference.extractLinks(from: reply.text)
-                // 群聊成员发言没有轮次归属，按发言人区分
                 let block = TranscriptBlock(
                     role: .reply,
                     entryId: item.id,
-                    taskId: task.isGroupMemberTask ? nil : task.id,
+                    taskId: task.id,
                     speaker: task.botId,
                     isPost: isPost
                 )
                 let barBlock = block.with(role: .actionBar)
 
-                // 群聊成员发言：同一成员连续发言只在第一条放发言头，正文与单聊同样通栏
-                let groupRowStart = rows.count
-                if task.isGroupMemberTask, groupSpeakerBefore != task.botId {
-                    rows.append(TranscriptDisplayRow(
-                        id: "\(item.id)-spk",
-                        kind: .groupSpeaker(replyId: item.id, senderBotId: task.botId),
-                        block: block
-                    ))
-                }
                 do {
                     let replyRowStart = rows.count
-                    let isProactiveReply = task.isProactive && !isPost && !task.isGroupMemberTask
+                    let isProactiveReply = task.isProactive && !isPost
                     if isProactiveReply {
                         rows.append(TranscriptDisplayRow(
                             id: "\(item.id)-proactive",
@@ -368,7 +348,7 @@ public enum TranscriptRowBuilder {
                                 taskId: task.id,
                                 text: reply.text,
                                 date: reply.createdAt,
-                                process: task.isGroupMemberTask ? nil : process
+                                process: process
                             ),
                             block: barBlock
                         ))
@@ -376,10 +356,6 @@ public enum TranscriptRowBuilder {
                     if task.reply == nil, let linked = placement.byTaskId[task.id], !linked.isEmpty {
                         appendSurfaces(linked)
                     }
-                }
-                if task.isGroupMemberTask {
-                    for rowIndex in groupRowStart..<rows.count { rows[rowIndex].isGroupMember = true }
-                    lastGroupSpeaker = task.botId
                 }
 
             case .notice(let task):
@@ -389,7 +365,7 @@ public enum TranscriptRowBuilder {
                     block: TranscriptBlock(
                         role: .notice,
                         entryId: item.id,
-                        taskId: task.isGroupMemberTask ? nil : task.id,
+                        taskId: task.id,
                         speaker: task.botId
                     )
                 ))
@@ -397,7 +373,6 @@ public enum TranscriptRowBuilder {
 
             if let chronologicalSurfaces = placement.afterItemIndex[index], !chronologicalSurfaces.isEmpty {
                 appendSurfaces(chronologicalSurfaces)
-                lastGroupSpeaker = nil
             }
         }
 
@@ -458,26 +433,6 @@ public struct ProactiveCalloutModifier: ViewModifier {
     }
 }
 
-/// 群聊里成员发言上方的发言人：小头像 + 名字
-public struct GroupReplySender: View {
-    let bot: Bot
-
-    public init(bot: Bot) {
-        self.bot = bot
-    }
-
-    private static let avatarSize: CGFloat = DS.Avatar.sm
-
-    public var body: some View {
-        HStack(spacing: DS.Spacing.sm) {
-            BotAvatar(bot: bot, size: Self.avatarSize)
-            Text(bot.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
 extension View {
     /// 行上下外留白与主动消息左侧竖条：竖条连续跨越块内间距，首尾端之外的行外留白留在竖条外
     public func transcriptRowSpacing(_ row: TranscriptDisplayRow) -> some View {
@@ -491,7 +446,7 @@ extension View {
     }
 }
 
-/// 对话行正文：通用行在这里渲染；依赖平台能力的行（用户消息、群聊发言头、附件、交互卡片、回复操作栏）由各端的 platformRow 渲染
+/// 对话行正文：通用行在这里渲染；依赖平台能力的行（用户消息、附件、交互卡片、回复操作栏）由各端的 platformRow 渲染
 public struct TranscriptRowBody<PlatformRow: View>: View {
     let row: TranscriptDisplayRow
     let senderBot: Bot?
@@ -545,23 +500,16 @@ public struct TranscriptRowBody<PlatformRow: View>: View {
             ArtifactCardStack(items: items)
 
         case .notice(let task):
-            // 群聊里标明是哪位成员的状态
-            HStack(spacing: DS.Spacing.sm) {
-                Spacer(minLength: 0)
-                if let senderBot {
-                    GroupReplySender(bot: senderBot)
-                }
-                TaskStatusFooter(task: task) { onRetryTask(task) }
-            }
+            TaskStatusFooter(task: task) { onRetryTask(task) }
 
         // 回复正文由各端列表的原生单元格绘制，不经过这里
-        case .replyMarkdown, .userMessage, .groupSpeaker, .replyAttachments, .replyActions, .a2uiSurface:
+        case .replyMarkdown, .userMessage, .replyAttachments, .replyActions, .a2uiSurface:
             platformRow()
         }
     }
 }
 
-/// 一条可引用历史消息的原文出处（Bot 回复、用户主消息、单聊追发与群聊用户发言共用）
+/// 一条可引用历史消息的原文出处（Bot 回复、用户主消息与追发共用）
 public struct QuoteSource: Equatable {
     public let taskId: String
     public let source: QuotedMessage.Source
@@ -591,7 +539,7 @@ extension TranscriptRowBuilder {
         for item in items {
             guard case .reply(let task, let reply, _, let postIndex) = item.timelineItem.entry else { continue }
             let trimmed = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let process: ReplyProcessInfo? = if !task.isGroupMemberTask, postIndex == nil, !task.steps.isEmpty {
+            let process: ReplyProcessInfo? = if postIndex == nil, !task.steps.isEmpty {
                 ReplyProcessInfo(steps: task.steps, startedAt: task.createdAt, finishedAt: reply.createdAt)
             } else {
                 nil
@@ -607,7 +555,7 @@ extension TranscriptRowBuilder {
         return result
     }
 
-    /// 按引用分组 ID 索引可引用消息原文（Bot 正式回复、用户主消息、单聊追发与群聊发言）；空内容与 post 补发不收录
+    /// 按引用分组 ID 索引可引用消息原文（Bot 正式回复、用户主消息与追发）；空内容与 post 补发不收录
     public static func quoteSources(_ items: [PreparedTranscriptItem]) -> [String: QuoteSource] {
         var result: [String: QuoteSource] = [:]
         for item in items {

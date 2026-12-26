@@ -360,8 +360,8 @@ private final class TranscriptDeckController: NSViewController {
         let liveKeys = withObservationTracking {
             Set(state.sortedConnections.flatMap { connection -> [String] in
                 let mirror = connection.session.mirror
-                return (mirror.bots.map(\.id) + mirror.groups.map(\.id)).map {
-                    ConversationRef(serverId: connection.id, conversationId: $0).compositeKey
+                return mirror.threads.map { thread in
+                    ConversationRef(serverId: connection.id, conversationId: thread.id).compositeKey
                 }
             })
         } onChange: { [weak self] in

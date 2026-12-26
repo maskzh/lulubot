@@ -76,7 +76,7 @@ struct ChatComposerView: View {
         return mirror?.tasks(for: target.id).last(where: { $0.status.isPending })
     }
 
-    /// 立即发送菜单副标题：仅单聊且 Agent 有进行中任务时提供（群聊第一版不支持）
+    /// 立即发送菜单副标题：Agent 有进行中任务时提供
     private var sendNowHint: String? {
         guard pendingTask != nil, let bot, let agent = mirror?.agent(for: bot) else { return nil }
         return agent.integration.sendNowHint
@@ -278,11 +278,7 @@ struct ChatComposerView: View {
                 onSubmitNow: { submit(sendNow: true) }
             ) {
                 guard let pendingTask else { return }
-                if let group = target?.group {
-                    state.stopConversation(group.id, on: connection)
-                } else {
-                    state.cancelTask(pendingTask, on: connection)
-                }
+                state.cancelTask(pendingTask, on: connection)
             }
         }
     }
@@ -312,12 +308,8 @@ struct ChatComposerView: View {
 
     private func submit(sendNow: Bool = false) {
         guard canSubmit else { return }
-        guard let connection else { return }
-        switch target {
-        case .group(let group): state.dispatchGroupDraft(group, on: connection)
-        case .bot(let bot): state.dispatchDraft(for: bot, connection: connection, sendNow: sendNow)
-        case nil: break
-        }
+        guard let target, let connection else { return }
+        state.dispatchDraft(for: target, connection: connection, sendNow: sendNow)
     }
 }
 

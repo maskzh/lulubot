@@ -297,7 +297,13 @@ final class ConversationStackContainerController: UIViewController {
         let detail = ConversationDetailView(
             session: connection.session,
             serverName: state.serverTitle(for: connection.id),
-            conversationId: ref.conversationId
+            conversationId: ref.conversationId,
+            onOpenThread: { [weak self] threadId in
+                self?.pushConversation(
+                    ConversationRef(serverId: connection.id, conversationId: threadId),
+                    resetToRoot: true
+                )
+            }
         )
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, connection.session.remoteFiles)
@@ -369,7 +375,13 @@ final class ConversationStackContainerController: UIViewController {
             conversationId: ref.conversationId,
             dynamicTypeSize: dynamicTypeSize,
             onOpenDetail: { [weak self] in self?.pushDetail(for: ref) },
-            onOpenGeneratedContent: { [weak self] in self?.pushGeneratedContent(for: ref) }
+            onOpenGeneratedContent: { [weak self] in self?.pushGeneratedContent(for: ref) },
+            onSelectThread: { [weak self] threadId in
+                self?.pushConversation(
+                    ConversationRef(serverId: connection.id, conversationId: threadId),
+                    resetToRoot: true
+                )
+            }
         )
         cachedControllers[ref] = vc
         return vc

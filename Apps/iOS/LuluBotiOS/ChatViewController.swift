@@ -36,6 +36,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     let conversationId: String
     private let onOpenDetail: () -> Void
     private let onOpenGeneratedContent: () -> Void
+    /// 切到指定话题（由导航宿主推入新话题的聊天页）
+    private let onSelectThread: (String) -> Void
 
     /// 当前会话的跨服引用
     var ref: ConversationRef { ConversationRef(serverId: serverId, conversationId: conversationId) }
@@ -80,7 +82,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         conversationId: String,
         dynamicTypeSize: DynamicTypeSize,
         onOpenDetail: @escaping () -> Void,
-        onOpenGeneratedContent: @escaping () -> Void
+        onOpenGeneratedContent: @escaping () -> Void,
+        onSelectThread: @escaping (String) -> Void
     ) {
         self.session = session
         self.models = models
@@ -89,6 +92,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenDetail = onOpenDetail
         self.onOpenGeneratedContent = onOpenGeneratedContent
+        self.onSelectThread = onSelectThread
         self.transcriptController = ChatTranscriptCollectionController(
             session: session,
             serverId: serverId,
@@ -210,7 +214,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func setupTranscript() {
-        // 单聊仅在已有对话或会话在线时允许底部上拉开启新话题（群聊与空话题不启用）
+        // 仅在当前话题已有对话或会话在线时允许底部上拉开启新话题（空话题不启用）
         refreshPullToNewTopic()
         transcriptController.onQuoteFocused = { [weak self] in
             self?.focusBridge.requestFocus()
@@ -330,7 +334,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             ChatHeaderCapsuleView(
                 mirror: mirror,
                 conversationId: conversationId,
-                onOpenDetail: onOpenDetail
+                onOpenThreads: { [weak self] in self?.presentThreadSwitcher() }
             )
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, session.remoteFiles)
@@ -457,10 +461,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         guard isObservingTarget else { return }
         withObservationTracking {
             _ = mirror.bots
-            _ = mirror.botStatuses
-            _ = mirror.subagentsByBot
+            _ = mirror.threads
+            _ = mirror.threadStatuses
+            _ = mirror.subagentsByThread
             _ = mirror.tasks(for: conversationId)
-            _ = mirror.groups
             _ = mirror.isRexInstalled
             _ = session.remoteConnected
             _ = session.remoteRejection
@@ -494,28 +498,91 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func refreshPullToNewTopic() {
-        guard let bot = mirror.target(for: conversationId)?.bot,
-              mirror.canStartNewTopic(bot),
-              !mirror.isBotBusy(bot) else {
+        guard mirror.target(for: conversationId) != nil,
+              mirror.canStartNewTopic(forThread: conversationId),
+              !mirror.isThreadBusy(conversationId) else {
             transcriptController.onPullToNewTopic = nil
             return
         }
         guard transcriptController.onPullToNewTopic == nil else { return }
         transcriptController.onPullToNewTopic = { [weak self] in
-            guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
-            self.session.perform(.resetBotContext(current))
+            self?.startNewTopic()
+        }
+    }
+
+    /// 在当前 Bot 下新建话题并切换过去
+    private func startNewTopic() {
+        guard let bot = mirror.target(for: conversationId)?.bot else { return }
+        Task { [weak self] in
+            guard let self, let thread = await self.session.createThread(botId: bot.id) else { return }
+            self.onSelectThread(thread.id)
+        }
+    }
+
+    /// 弹出共享话题切换列表：选择、新建、重命名与关闭话题
+    private func presentThreadSwitcher() {
+        guard let bot = mirror.target(for: conversationId)?.bot else { return }
+        let root = ThreadSwitcherSheet(
+            mirror: mirror,
+            bot: bot,
+            currentThreadId: conversationId,
+            onSelect: { [weak self] thread in
+                self?.selectThreadFromSheet(thread.id)
+            },
+            onNewTopic: { [weak self] in
+                self?.createThreadFromSheet()
+            },
+            onRename: { [weak self] thread, title in
+                let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                self?.session.perform(.renameThread(threadId: thread.id, title: trimmed))
+            },
+            onClose: { [weak self] thread in
+                self?.closeThreadFromSheet(thread)
+            }
+        )
+        .dynamicTypeSize(dynamicTypeSize)
+        .environment(\.remoteFiles, session.remoteFiles)
+        let host = UIHostingController(rootView: AnyView(root))
+        host.modalPresentationStyle = .pageSheet
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+        }
+        present(host, animated: true)
+    }
+
+    private func selectThreadFromSheet(_ threadId: String) {
+        dismiss(animated: true) { [weak self] in
+            self?.onSelectThread(threadId)
+        }
+    }
+
+    private func createThreadFromSheet() {
+        guard let bot = mirror.target(for: conversationId)?.bot else { return }
+        Task { [weak self] in
+            guard let self, let thread = await self.session.createThread(botId: bot.id) else { return }
+            self.selectThreadFromSheet(thread.id)
+        }
+    }
+
+    private func closeThreadFromSheet(_ thread: Thread) {
+        Task { [weak self] in
+            guard let self else { return }
+            let closed = await self.session.closeThread(threadId: thread.id)
+            guard closed != nil, thread.id == self.conversationId else { return }
+            self.selectThreadFromSheet(thread.botId)
         }
     }
 
     private func refreshTrailingMenu() {
-        guard let bot = mirror.target(for: conversationId)?.bot else {
+        guard let target = mirror.target(for: conversationId) else {
             navigationItem.rightBarButtonItem = nil
             lastMenuState = nil
             return
         }
         let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
         let status = ServerConnectionStatus(session: session)
-        let canStartNewTopic = mirror.canStartNewTopic(bot)
+        let canStartNewTopic = mirror.canStartNewTopic(forThread: conversationId)
         if navigationItem.rightBarButtonItem != nil,
            let last = lastMenuState,
            last.showsRex == showsRex,
@@ -527,8 +594,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         var elements: [MenuElement] = []
         if showsRex {
             elements.append(.action(title: L("用 Rex 打开", "Open in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
-                guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
-                self.session.openInRex(current)
+                self?.session.openInRex(target.bot)
             })
         }
         elements.append(.action(
@@ -536,8 +602,13 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             icon: .systemImage("plus.bubble"),
             isEnabled: canStartNewTopic
         ) { [weak self] in
-            guard let self, let current = self.mirror.target(for: self.conversationId)?.bot else { return }
-            self.session.perform(.resetBotContext(current))
+            self?.startNewTopic()
+        })
+        elements.append(.action(
+            title: L("会话详情", "Details"),
+            icon: .systemImage("info.circle")
+        ) { [weak self] in
+            self?.onOpenDetail()
         })
         elements.append(.action(
             title: L("查看生成内容", "View Generated Content"),

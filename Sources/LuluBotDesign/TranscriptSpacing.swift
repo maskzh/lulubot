@@ -1,13 +1,13 @@
 import Foundation
 
-/// 参与块间距计算的一块：对话行与尾行（思考中、子代理、群聊输入中）统一用它描述
+/// 参与块间距计算的一块：对话行与尾行（思考中、子代理）统一用它描述
 public struct TranscriptBlock: Equatable, Sendable {
     public enum Role: Equatable, Sendable {
         /// 时间分隔、新话题分割线
         case divider
         /// 用户消息、其他 Bot 发来的请求胶囊
         case user
-        /// Bot 回复的各块（含 post、群聊发言、挂在回复下的卡片）
+        /// Bot 回复的各块（含 post、挂在回复下的卡片）
         case reply
         /// 失败 / 停止状态行
         case notice
@@ -15,14 +15,14 @@ public struct TranscriptBlock: Equatable, Sendable {
         case card
         /// Mac 悬停操作栏（不可见时也占位）
         case actionBar
-        /// 尾行：思考中、子代理、群聊输入中
+        /// 尾行：思考中、子代理
         case working
     }
 
     public let role: Role
     /// 所属条目：同一条目内相邻的块为块内间距
     public let entryId: String?
-    /// 所属任务（轮次）；群聊成员发言为 nil，改按发言人区分
+    /// 所属任务（轮次）
     public let taskId: String?
     /// 发言人：用户为 `user`，Bot 为其 ID
     public let speaker: String?
@@ -45,7 +45,6 @@ public struct TranscriptBlock: Equatable, Sendable {
     public static let divider = TranscriptBlock(role: .divider)
     public static let thinking = TranscriptBlock(role: .working, entryId: botTailEntryId)
     public static let subagents = TranscriptBlock(role: .working, entryId: botTailEntryId)
-    public static let groupTyping = TranscriptBlock(role: .working)
 
     func with(role: Role) -> TranscriptBlock {
         TranscriptBlock(role: role, entryId: entryId, taskId: taskId, speaker: speaker, isPost: isPost)
@@ -103,10 +102,6 @@ public enum TranscriptSpacing {
             return a.taskId == nil ? Gap.speakerChange : Gap.turn
         case (.reply, .reply), (.reply, .notice), (.notice, .reply), (.notice, .notice):
             if sameTask { return a.role == b.role ? Gap.sameSpeaker : Gap.speakerChange }
-            // 群聊成员发言没有轮次归属：同一成员连续，换人即同轮换人
-            if a.taskId == nil || b.taskId == nil {
-                return a.role == .reply && b.role == .reply && a.speaker == b.speaker ? Gap.sameSpeaker : Gap.speakerChange
-            }
             return Gap.turn
         default:
             return Gap.turn

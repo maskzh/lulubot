@@ -63,16 +63,14 @@ enum PendingShareConfig {
 struct ConversationShortcut: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
-    let isGroup: Bool
     /// 渲染好的头像 PNG（与 App 内头像同一画法）
     let avatar: Data?
     /// 所属服务器的规范化标识；旧版本数据为 nil，由主 App 回退到首台连接
     let serverId: String?
 
-    init(id: String, name: String, isGroup: Bool, avatar: Data?, serverId: String? = nil) {
+    init(id: String, name: String, avatar: Data?, serverId: String? = nil) {
         self.id = id
         self.name = name
-        self.isGroup = isGroup
         self.avatar = avatar
         self.serverId = serverId
     }

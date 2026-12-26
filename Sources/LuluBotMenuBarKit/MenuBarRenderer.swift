@@ -131,15 +131,11 @@ public enum MenuBarMenuBuilder {
     private static let emojiFontRatio: CGFloat = 0.56
     /// 首字母头像字号占头像直径比例
     private static let initialFontRatio: CGFloat = 0.46
-    /// 群成员拼图头像间镂空细缝宽度（pt）
-    private static let groupMemberGap: CGFloat = 0.6
-    /// 无成员群聊兜底符号字号（pt）
-    private static let groupFallbackSymbolSize: CGFloat = 10
 
     private static var symbolCache: [String: NSImage] = [:]
     private static var avatarCache: [String: NSImage] = [:]
 
-    /// 填充下拉菜单：打开主窗口 + 全部单聊 Bot 与群聊（左侧头像 + 名称 + 右侧未读数字）+ 设置 + 退出
+    /// 填充下拉菜单：打开主窗口 + 全部 Bot（左侧头像 + 名称 + 右侧未读数字）+ 设置 + 退出
     public static func populate(
         menu: NSMenu,
         conversations: [MenuBarIPC.ConversationItem],
@@ -210,7 +206,7 @@ public enum MenuBarMenuBuilder {
         menu.addItem(quitItem)
     }
 
-    /// 渲染单个会话（Bot 或群聊）的 16×16pt @2x 圆形头像，带内存缓存
+    /// 渲染单个 Bot 会话的 16×16pt @2x 圆形头像，带内存缓存
     public static func conversationAvatar(for item: MenuBarIPC.ConversationItem) -> NSImage {
         let key = avatarCacheKey(for: item)
         if let cached = avatarCache[key] { return cached }
@@ -219,22 +215,14 @@ public enum MenuBarMenuBuilder {
         }
 
         let image = renderAvatarBitmap(size: itemIconSize) { ctx, bounds in
-            if item.isGroup {
-                drawGroupAvatar(members: item.memberAvatars, in: bounds, ctx: ctx)
-            } else {
-                drawSingleAvatar(item.singleAvatar, in: bounds, ctx: ctx)
-            }
+            drawSingleAvatar(item.singleAvatar, in: bounds, ctx: ctx)
         }
         avatarCache[key] = image
         return image
     }
 
     private static func avatarCacheKey(for item: MenuBarIPC.ConversationItem) -> String {
-        if item.isGroup {
-            let members = item.memberAvatars.map { "\($0.name)|\($0.avatar ?? "")" }.joined(separator: ";")
-            return "g|\(item.id)|\(members)"
-        }
-        return "b|\(item.id)|\(item.name)|\(item.avatar ?? "")"
+        "b|\(item.id)|\(item.name)|\(item.avatar ?? "")"
     }
 
     private static func renderAvatarBitmap(
@@ -269,59 +257,6 @@ public enum MenuBarMenuBuilder {
         image.addRepresentation(rep)
         image.isTemplate = false
         return image
-    }
-
-    private static func drawGroupAvatar(
-        members: [MenuBarIPC.AvatarDescriptor],
-        in bounds: NSRect,
-        ctx: CGContext
-    ) {
-        let shown = Array(members.prefix(MenuBarIPC.ConversationItem.maxGroupAvatarMembers))
-        if shown.count == 1, let only = shown.first {
-            drawSingleAvatar(only, in: bounds, ctx: ctx)
-            return
-        }
-
-        // 浅灰圆形衬底（空群时补充 person.2 图标）
-        ctx.saveGState()
-        NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(ovalIn: bounds).fill()
-        ctx.restoreGState()
-
-        guard let layout = GroupAvatarLayout.layout(memberCount: shown.count) else {
-            if let fallback = symbol("person.2", pointSize: groupFallbackSymbolSize) {
-                let s = fallback.size
-                fallback.draw(in: NSRect(
-                    x: bounds.midX - s.width / 2,
-                    y: bounds.midY - s.height / 2,
-                    width: s.width,
-                    height: s.height
-                ))
-            }
-            return
-        }
-
-        let size = bounds.width
-        let memberSize = size * layout.diameter
-        for (index, member) in shown.enumerated() {
-            // GroupAvatar 偏移以 SwiftUI 坐标系（y 向下）定义，CoreGraphics y 向上，故取 -offset.y
-            let offset = layout.offsets[index]
-            let centerX = bounds.midX + offset.x * size
-            let centerY = bounds.midY - offset.y * size
-            let memberRect = NSRect(
-                x: centerX - memberSize / 2,
-                y: centerY - memberSize / 2,
-                width: memberSize,
-                height: memberSize
-            )
-            // 先镂空成员间细缝，让浅/深色菜单背景自然透出，避免硬白边
-            ctx.saveGState()
-            ctx.setBlendMode(.clear)
-            ctx.fillEllipse(in: memberRect.insetBy(dx: -groupMemberGap, dy: -groupMemberGap))
-            ctx.restoreGState()
-
-            drawSingleAvatar(member, in: memberRect, ctx: ctx)
-        }
     }
 
     private static func drawSingleAvatar(

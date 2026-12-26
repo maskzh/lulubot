@@ -543,7 +543,7 @@ private struct ExternalAgentSection: View {
         .onDisappear(perform: save)
     }
 
-    /// 按接入方式说明会话如何定位与恢复（单聊与各群聊各是一个会话）
+    /// 按接入方式说明会话如何定位与恢复（每个话题各是一个会话）
     private var resumeNote: String {
         switch agent.integration {
         case .claudeCode:

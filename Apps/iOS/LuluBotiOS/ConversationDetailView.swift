@@ -4,12 +4,14 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 为资料、Agent、Lead、定时任务与删除；
-/// 群为名称、成员与删除。数据与判断全部来自共享的 `EngineMirror`，操作即 server 请求，与 Mac 一致
+/// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 资料、Agent、Lead、话题、定时任务与删除。
+/// 数据与判断全部来自共享的 `EngineMirror`，操作即 server 请求，与 Mac 一致
 struct ConversationDetailView: View {
     let session: EngineSession
     let serverName: String
     let conversationId: String
+    /// 新建话题成功后回调，用于把聊天页切换到新话题（nil 时仅创建不导航）
+    var onOpenThread: ((String) -> Void)? = nil
 
     /// Bot 详情页可编辑文本字段（用于统一焦点追踪与失焦保存）
     private enum EditableField: Hashable {
@@ -31,10 +33,10 @@ struct ConversationDetailView: View {
 
     var body: some View {
         Group {
-            switch mirror.target(for: conversationId) {
-            case .bot(let bot)?: botForm(bot)
-            case .group(let group)?: groupForm(group)
-            case nil: ContentUnavailableView(L("会话已删除", "Conversation Deleted"), systemImage: "person.crop.circle.badge.xmark")
+            if let target = mirror.target(for: conversationId) {
+                botForm(target.bot)
+            } else {
+                ContentUnavailableView(L("会话已删除", "Conversation Deleted"), systemImage: "person.crop.circle.badge.xmark")
             }
         }
         .navigationTitle(L("详细信息", "Details"))
@@ -193,6 +195,7 @@ struct ConversationDetailView: View {
             } footer: {
                 Text(L("调整后在下次新话题生效。", "Changes take effect in the next new topic."))
             }
+            topicSection(for: bot)
             if !schedules.isEmpty {
                 scheduleSection(for: bot, schedules: schedules)
             }
@@ -422,72 +425,39 @@ struct ConversationDetailView: View {
         session.perform(.updateBot(updated))
     }
 
-    // MARK: - 群
+    // MARK: - 话题
 
-    private func groupForm(_ group: BotGroup) -> some View {
-        let members = mirror.members(of: group)
-        return Form {
-            Section {
-                VStack(spacing: DS.Spacing.md) {
-                    GroupAvatar(members: members, size: DS.Avatar.detail)
-                    Text(L("\(members.count) 位成员", "\(members.count) members"))
-                        .font(.subheadline)
+    @ViewBuilder
+    private func topicSection(for bot: Bot) -> some View {
+        Section {
+            if let current = mirror.thread(id: conversationId) {
+                LabeledContent(L("当前话题", "Current Topic")) {
+                    Text(current.title)
                         .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
-            }
-            Section(L("名称", "Name")) {
-                TextField(L("群名称", "Group Name"), text: $nameInput)
-                    .onSubmit { renameGroup(group) }
-                if !serverName.isEmpty {
-                    LabeledContent(L("服务端", "Server")) {
-                        Text(serverName)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                        .lineLimit(1)
                 }
             }
-            Section {
-                ForEach(members) { bot in
-                    Label {
-                        Text(bot.name)
-                    } icon: {
-                        BotAvatar(bot: bot, size: DS.Avatar.lg)
-                    }
-                    .swipeActions {
-                        Button(L("移除", "Remove"), role: .destructive) { session.perform(.removeMember(bot, group: group)) }
-                    }
-                }
-            } header: {
-                Text(L("成员", "Members"))
-            } footer: {
-                Text(L("在输入框里 @ 群外的 Bot 即可拉它进群。", "@ a Bot outside the group in the message field to add it."))
+            Button(L("开启新话题", "New Topic")) {
+                startNewTopic(for: bot)
             }
-            Section {
-                Button(L("删除群聊", "Delete Group"), role: .destructive) { isConfirmingDelete = true }
-            }
-        }
-        .onAppear { nameInput = group.name }
-        .onDisappear { renameGroup(group) }
-        .alert(L("删除「\(group.name)」？", "Delete \"\(group.name)\"?"), isPresented: $isConfirmingDelete) {
-            Button(L("删除", "Delete"), role: .destructive) {
-                session.perform(.deleteGroup(group))
-                dismiss()
-            }
-            Button(L("取消", "Cancel"), role: .cancel) {}
+            .disabled(!mirror.canStartNewTopic(forThread: conversationId))
+        } header: {
+            Text(L("话题", "Topics"))
+        } footer: {
+            Text(L("开启新话题会新建一条独立话题，原话题与历史记录保留可随时切回。", "Starting a new topic creates a separate topic; the previous topic and history remain available."))
         }
     }
 
-    private func renameGroup(_ group: BotGroup) {
-        let name = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let current = mirror.groups.first(where: { $0.id == group.id }) else { return }
-        if name.isEmpty {
-            nameInput = current.name
-        } else if name != current.name {
-            session.perform(.renameGroup(current, name: name))
+    private func startNewTopic(for bot: Bot) {
+        Task {
+            guard let thread = await session.createThread(botId: bot.id) else { return }
+            if let onOpenThread {
+                dismiss()
+                onOpenThread(thread.id)
+            }
         }
     }
+
 }
 
 /// 表单空白区轻点收起键盘桥接：在当前页宿主视图上挂载不吞触摸的点击手势，

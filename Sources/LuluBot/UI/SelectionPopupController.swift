@@ -16,7 +16,7 @@ final class SelectionPopupController {
     private static let captureDelay: Duration = .milliseconds(100)
     /// 浮条显示期间 `mouseMoved` 节流间隔（避免高频移动耗 CPU）
     private static let mouseMovedThrottleInterval: TimeInterval = 0.1
-    /// 浮条最多直接展示的 Bot / 群聊头像数量
+    /// 浮条最多直接展示的 Bot 头像数量
     private static let maxVisibleTargets = 6
     /// 模拟复制键虚拟键码（'c'），浮条显示时按 ⌘C 不收起浮条
     private static let keyCodeC: UInt16 = 8

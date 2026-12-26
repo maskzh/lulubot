@@ -61,14 +61,12 @@ struct ChatWindowContext {
 
 // MARK: - 侧栏
 
-/// 主窗口左侧头像栏（挂在 NSSplitViewController 的侧栏项里）：多服会话混排、新建菜单、删除确认与新建群聊
+/// 主窗口左侧头像栏（挂在 NSSplitViewController 的侧栏项里）：多服 Bot 混排、新建菜单与删除确认
 struct ChatRailPane: View {
     @Bindable var state: AppState
     let actions: ChatWindowActions
 
     @State private var pendingDeleteBot: PendingBotDelete?
-    @State private var pendingDeleteGroup: PendingGroupDelete?
-    @State private var newGroupRequest: NewGroupRequest?
     @State private var isNewBotMenuPresented = false
     @State private var newBotMenuAnchor = NativeMenuAnchorBox()
 
@@ -77,19 +75,6 @@ struct ChatRailPane: View {
         let ref: ConversationRef
         let connection: MacConnection
         var id: String { ref.compositeKey }
-    }
-
-    private struct PendingGroupDelete: Identifiable {
-        let group: BotGroup
-        let ref: ConversationRef
-        let connection: MacConnection
-        var id: String { ref.compositeKey }
-    }
-
-    private struct NewGroupRequest: Identifiable {
-        let id: String
-        let connection: MacConnection
-        let bots: [Bot]
     }
 
     private var installedAgents: [ExternalAgent] {
@@ -107,25 +92,12 @@ struct ChatRailPane: View {
             onRequestDelete: { bot, ref, connection in
                 pendingDeleteBot = PendingBotDelete(bot: bot, ref: ref, connection: connection)
             },
-            onRequestDeleteGroup: { group, ref, connection in
-                pendingDeleteGroup = PendingGroupDelete(group: group, ref: ref, connection: connection)
-            },
             onShowShortcuts: { state.shortcutsToggleRevision += 1 },
             onOpenSettings: actions.onOpenSettings
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // 与 macOS 27 系统应用一致：侧栏铺满整高、用系统侧栏材质（浅色 / 深色自动适配），靠底色与内容区区分，不画分隔线
         .background { SidebarMaterial().ignoresSafeArea() }
-        .sheet(item: $newGroupRequest) { request in
-            NewGroupSheet(
-                bots: request.bots,
-                onCreate: { draft in
-                    newGroupRequest = nil
-                    state.createGroup(draft, on: request.connection)
-                },
-                onCancel: { newGroupRequest = nil }
-            )
-        }
         .confirmationDialog(
             L("删除「\(pendingDeleteBot?.bot.name ?? "")」？", "Delete \"\(pendingDeleteBot?.bot.name ?? "")\"?"),
             isPresented: Binding(get: { pendingDeleteBot != nil }, set: { if !$0 { pendingDeleteBot = nil } }),
@@ -145,19 +117,6 @@ struct ChatRailPane: View {
         } message: { _ in
             Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
         }
-        .confirmationDialog(
-            L("删除群聊「\(pendingDeleteGroup?.group.name ?? "")」？", "Delete group \"\(pendingDeleteGroup?.group.name ?? "")\"?"),
-            isPresented: Binding(get: { pendingDeleteGroup != nil }, set: { if !$0 { pendingDeleteGroup = nil } }),
-            presenting: pendingDeleteGroup
-        ) { pending in
-            Button(L("删除", "Delete"), role: .destructive) {
-                state.deleteGroup(pending.group, on: pending.connection)
-                actions.onBotDeleted(pending.ref)
-                pendingDeleteGroup = nil
-            }
-        } message: { _ in
-            Text(L("群聊记录会一并删除，成员 Bot 不受影响。", "The group's messages are deleted too; member Bots are not affected."))
-        }
     }
 
     /// 在「+」按钮处弹出原生新建菜单：先渲染按钮的旋转形态，再进入菜单跟踪
@@ -176,24 +135,16 @@ struct ChatRailPane: View {
         return connection.session.mirror.creatableAgents
     }
 
-    /// 新建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示（与 iOS 共用构造逻辑）
+    /// 新建菜单：单服直接列 Agent；多服按服务器分组展示（与 iOS 共用构造逻辑）
     private func newBotMenuModel() -> MenuModel {
         let servers = state.sortedConnections.map { connection in
             ServerCreateMenuServer(
                 id: connection.id,
                 title: state.serverTitle(for: connection.id),
                 agents: creatableAgents(on: connection),
-                bots: connection.session.mirror.bots,
                 isConnected: connection.isConnected,
                 onSelectAgent: { agent in
                     state.createBot(agent: agent, on: connection)
-                },
-                onSelectNewGroup: {
-                    newGroupRequest = NewGroupRequest(
-                        id: connection.id,
-                        connection: connection,
-                        bots: connection.session.mirror.bots
-                    )
                 }
             )
         }
@@ -212,9 +163,11 @@ struct ChatTopBarPane: View {
     @State private var isBotInfoPresented = false
     @State private var isShortcutsPresented = false
     @State private var moreMenuAnchor = NativeMenuAnchorBox()
+    @State private var threadMenuAnchor = NativeMenuAnchorBox()
     @State private var pendingMakeLeadBot: Bot?
     @State private var pendingDeleteBot: Bot?
-    @State private var pendingDeleteGroup: BotGroup?
+    @State private var pendingRenameThread: Thread?
+    @State private var renameThreadTitle = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 独立窗口顶栏玻璃胶囊里「置顶」「更多」两个按钮的宽度
@@ -239,9 +192,25 @@ struct ChatTopBarPane: View {
                 ref: context.ref,
                 onDeleted: actions.onBotDeleted,
                 pendingMakeLeadBot: $pendingMakeLeadBot,
-                pendingDeleteBot: $pendingDeleteBot,
-                pendingDeleteGroup: $pendingDeleteGroup
+                pendingDeleteBot: $pendingDeleteBot
             ))
+            .alert(
+                L("重命名话题", "Rename Topic"),
+                isPresented: Binding(
+                    get: { pendingRenameThread != nil },
+                    set: { if !$0 { pendingRenameThread = nil } }
+                ),
+                presenting: pendingRenameThread
+            ) { thread in
+                TextField(L("话题名称", "Topic Name"), text: $renameThreadTitle)
+                Button(L("取消", "Cancel"), role: .cancel) { pendingRenameThread = nil }
+                Button(L("确定", "OK")) {
+                    if let connection = context.connection {
+                        state.renameThread(thread, to: renameThreadTitle, on: connection)
+                    }
+                    pendingRenameThread = nil
+                }
+            }
             .task { await state.refreshBotStates(on: context.connection) }
     }
 
@@ -288,58 +257,74 @@ struct ChatTopBarPane: View {
     private func sessionCapsule(_ target: ChatTarget) -> some View {
         let connection = context.connection
         let mirror = connection?.session.mirror
-        return Button { isBotInfoPresented.toggle() } label: {
-            Group {
-                switch target {
-                case .bot(let bot):
-                    if let connection, let mirror {
-                        BotSessionHeader(
-                            bot: bot,
-                            status: mirror.status(of: bot),
-                            agent: mirror.agent(for: bot),
-                            modelSummary: mirror.modelSummary(for: bot),
-                            enabledScheduleCount: state.enabledScheduleCount(for: bot, on: connection),
-                            scheduleAlertLevel: state.scheduleAlertLevel(for: bot, on: connection),
-                            scheduleAlertSummary: state.scheduleAlertSummary(for: bot, on: connection)
-                        )
-                    }
-                case .group(let group):
-                    if let connection, let mirror {
-                        GroupSessionHeader(
-                            group: group,
-                            members: mirror.members(of: group),
-                            busyCount: mirror.busyMembers(of: group).count
-                        )
-                    }
+        return HStack(spacing: 0) {
+            Button { isBotInfoPresented.toggle() } label: {
+                if let connection, let mirror {
+                    BotSessionHeader(
+                        bot: target.bot,
+                        status: mirror.status(of: target.thread, bot: target.bot),
+                        agent: mirror.agent(for: target.bot),
+                        threadTitle: target.thread.isDefault ? nil : target.thread.title,
+                        modelSummary: mirror.modelSummary(for: target.bot),
+                        enabledScheduleCount: state.enabledScheduleCount(for: target.bot, on: connection),
+                        scheduleAlertLevel: state.scheduleAlertLevel(for: target.bot, on: connection),
+                        scheduleAlertSummary: state.scheduleAlertSummary(for: target.bot, on: connection)
+                    )
+                    .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
+                    .frame(height: WindowLayout.controlHeight)
+                    .contentShape(Rectangle())
                 }
             }
-            .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
-            .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
-            .frame(height: WindowLayout.controlHeight)
-            .contentShape(Capsule())
+            .buttonStyle(.plain)
+
+            if let connection, let mirror {
+                Button {
+                    presentThreadMenu(for: target, connection: connection)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: Self.topicButtonWidth, height: WindowLayout.controlHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .nativeMenuAnchor(threadMenuAnchor)
+                .accessibilityLabel(L("切换话题", "Switch Topic"))
+                .help(L("切换话题", "Switch Topic"))
+
+                Button {
+                    state.startNewTopic(for: target.bot, from: target.thread.id, on: connection)
+                } label: {
+                    Image(systemName: "plus.bubble")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: Self.topicButtonWidth, height: WindowLayout.controlHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(mirror.canStartNewTopic(forThread: target.thread.id) == false)
+                .accessibilityLabel(L("新话题", "New Topic"))
+                .help(L("新话题 (⌥⌘N)", "New Topic (⌥⌘N)"))
+                .padding(.trailing, DS.Spacing.xs)
+            }
         }
-        .buttonStyle(.plain)
+        .frame(height: WindowLayout.controlHeight)
         .glassEffect(.regular.interactive(), in: .capsule)
         .popover(isPresented: $isBotInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             if let connection {
-                switch target {
-                case .bot(let bot):
-                    BotInfoPopover(
-                        botId: bot.id,
-                        connection: connection,
-                        state: state,
-                        onRequestMakeLead: { target in
-                            isBotInfoPresented = false
-                            pendingMakeLeadBot = target
-                        },
-                        onRequestDelete: { target in
-                            isBotInfoPresented = false
-                            pendingDeleteBot = target
-                        }
-                    )
-                case .group(let group):
-                    GroupInfoPopover(groupId: group.id, connection: connection, state: state)
-                }
+                BotInfoPopover(
+                    botId: target.bot.id,
+                    connection: connection,
+                    state: state,
+                    onRequestMakeLead: { bot in
+                        isBotInfoPresented = false
+                        pendingMakeLeadBot = bot
+                    },
+                    onRequestDelete: { bot in
+                        isBotInfoPresented = false
+                        pendingDeleteBot = bot
+                    }
+                )
             }
         }
         .nativeContextActions {
@@ -354,20 +339,48 @@ struct ChatTopBarPane: View {
                     onFocusInMainWindow(ref)
                 })
             }
-            if let bot = target.bot, let connection {
+            if let connection {
                 switch state.sessionTerminalEntry(for: connection) {
                 case .rex:
                     elements.append(.action(title: L("在 Rex 中打开会话", "Open Session in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
-                        state.openInRex(for: bot, connection: connection)
+                        state.openInRex(for: target.thread, owner: target.bot, connection: connection)
                     })
                 case .terminal:
                     elements.append(.action(title: L("在终端中打开会话", "Open Session in Terminal"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
-                        state.openAttachInTerminal(for: bot, connection: connection)
+                        state.openAttachInTerminal(for: target.thread, owner: target.bot, connection: connection)
                     })
                 }
             }
             return MenuModel(elements: elements)
         }
+    }
+
+    /// 顶栏会话胶囊里话题切换 / 新话题两个小按钮的宽度
+    private static let topicButtonWidth: CGFloat = 26
+
+    /// 在话题切换按钮处弹出当前 Bot 的开放话题菜单
+    private func presentThreadMenu(for target: ChatTarget, connection: MacConnection) {
+        let mirror = connection.session.mirror
+        let model = ThreadSwitcherMenu.model(
+            items: mirror.switchItems(for: target.bot),
+            currentThreadId: target.thread.id,
+            canStartNewTopic: mirror.canStartNewTopic(forThread: target.thread.id),
+            onSelect: { thread in
+                state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
+            },
+            onNewTopic: {
+                state.startNewTopic(for: target.bot, from: target.thread.id, on: connection)
+            },
+            onRenameCurrent: {
+                renameThreadTitle = target.thread.title
+                pendingRenameThread = target.thread
+            },
+            onCloseCurrent: {
+                if isBotInfoPresented { isBotInfoPresented = false }
+                state.closeThread(target.thread, on: connection)
+            }
+        )
+        NativeMenuPresenter.present(model, from: threadMenuAnchor, placement: .belowTrailing)
     }
 
     @ViewBuilder
@@ -425,7 +438,7 @@ struct ChatTopBarPane: View {
         NativeMenuPresenter.present(moreMenuModel(for: target, ref: ref), from: moreMenuAnchor, placement: .belowTrailing)
     }
 
-    /// 更多菜单：窗口入口、终端 / Rex、新话题、生成内容；群聊另有删除
+    /// 更多菜单：窗口入口、终端 / Rex、新话题与生成内容
     private func moreMenuModel(for target: ChatTarget, ref: ConversationRef) -> MenuModel {
         let openModifiers: MenuKeyModifiers = [.command, .option]
         let connection = context.connection
@@ -451,56 +464,45 @@ struct ChatTopBarPane: View {
             })
         }
 
-        switch target {
-        case .bot(let bot):
-            switch state.sessionTerminalEntry(for: connection) {
-            case .rex:
-                elements.append(.action(
-                    title: L("在 Rex 中打开会话", "Open in Rex"),
-                    icon: .systemImage(SessionTerminalEntry.symbolName),
-                    keyEquivalent: "t",
-                    keyEquivalentModifiers: openModifiers
-                ) {
-                    state.openInRex(for: bot, connection: connection)
-                })
-            case .terminal:
-                elements.append(.action(
-                    title: L("在终端中打开会话", "Open in Terminal"),
-                    icon: .systemImage(SessionTerminalEntry.symbolName),
-                    keyEquivalent: "t",
-                    keyEquivalentModifiers: openModifiers
-                ) {
-                    state.openAttachInTerminal(for: bot, connection: connection)
-                })
-            }
+        let bot = target.bot
+        switch state.sessionTerminalEntry(for: connection) {
+        case .rex:
             elements.append(.action(
-                title: L("开启新话题", "New Topic"),
-                icon: .systemImage("plus.bubble"),
-                isEnabled: mirror?.canStartNewTopic(bot) ?? false,
-                keyEquivalent: "n",
+                title: L("在 Rex 中打开会话", "Open in Rex"),
+                icon: .systemImage(SessionTerminalEntry.symbolName),
+                keyEquivalent: "t",
                 keyEquivalentModifiers: openModifiers
             ) {
-                state.resetBotContext(bot, on: connection)
+                state.openInRex(for: target.thread, owner: bot, connection: connection)
             })
-            if let connection {
-                elements.append(.action(
-                    title: L("查看生成内容", "View Generated Content"),
-                    icon: .systemImage("square.grid.2x2")
-                ) {
-                    GeneratedContentWindowController.shared.open(
-                        state: state,
-                        filter: GeneratedContentBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
-                    )
-                })
-            }
-        case .group(let group):
-            elements.append(.separator)
+        case .terminal:
             elements.append(.action(
-                title: L("删除群聊", "Delete Group"),
-                icon: .systemImage("trash"),
-                role: .destructive
+                title: L("在终端中打开会话", "Open in Terminal"),
+                icon: .systemImage(SessionTerminalEntry.symbolName),
+                keyEquivalent: "t",
+                keyEquivalentModifiers: openModifiers
             ) {
-                pendingDeleteGroup = group
+                state.openAttachInTerminal(for: target.thread, owner: bot, connection: connection)
+            })
+        }
+        elements.append(.action(
+            title: L("开启新话题", "New Topic"),
+            icon: .systemImage("plus.bubble"),
+            isEnabled: mirror?.canStartNewTopic(forThread: target.thread.id) ?? false,
+            keyEquivalent: "n",
+            keyEquivalentModifiers: openModifiers
+        ) {
+            state.resetBotContext(bot, on: connection, from: target.thread.id)
+        })
+        if let connection {
+            elements.append(.action(
+                title: L("查看生成内容", "View Generated Content"),
+                icon: .systemImage("square.grid.2x2")
+            ) {
+                GeneratedContentWindowController.shared.open(
+                    state: state,
+                    filter: GeneratedContentBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
+                )
             })
         }
         return MenuModel(elements: elements)
@@ -521,7 +523,6 @@ private struct SidebarMaterial: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
-
 /// 顶栏的 Lead / 删除确认对话框（拆分出来避免 SwiftUI 超长表达式类型检查超时）
 private struct TopBarDialogsModifier: ViewModifier {
     @Bindable var state: AppState
@@ -530,7 +531,6 @@ private struct TopBarDialogsModifier: ViewModifier {
     let onDeleted: (ConversationRef) -> Void
     @Binding var pendingMakeLeadBot: Bot?
     @Binding var pendingDeleteBot: Bot?
-    @Binding var pendingDeleteGroup: BotGroup?
 
     func body(content: Content) -> some View {
         content
@@ -565,19 +565,6 @@ private struct TopBarDialogsModifier: ViewModifier {
                 Button(L("取消", "Cancel"), role: .cancel) { pendingDeleteBot = nil }
             } message: { _ in
                 Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
-            }
-            .confirmationDialog(
-                L("删除群聊「\(pendingDeleteGroup?.name ?? "")」？", "Delete group \"\(pendingDeleteGroup?.name ?? "")\"?"),
-                isPresented: Binding(get: { pendingDeleteGroup != nil }, set: { if !$0 { pendingDeleteGroup = nil } }),
-                presenting: pendingDeleteGroup
-            ) { group in
-                Button(L("删除", "Delete"), role: .destructive) {
-                    if let connection { state.deleteGroup(group, on: connection) }
-                    if let ref { onDeleted(ref) }
-                    pendingDeleteGroup = nil
-                }
-            } message: { _ in
-                Text(L("群聊记录会一并删除，成员 Bot 不受影响。", "The group's messages are deleted too; member Bots are not affected."))
             }
     }
 }

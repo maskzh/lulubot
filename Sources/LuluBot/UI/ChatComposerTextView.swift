@@ -377,7 +377,7 @@ final class ComposerNSTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if textStorage?.length == 0 && !hasMarkedText() && !placeholderString.isEmpty {
-            // 单行尾部截断，超长群名不画到发送按钮下面
+            // 单行尾部截断，超长名称不画到发送按钮下面
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byTruncatingTail
             let resolvedFont = font ?? ChatComposerTextView.preferredBodyFont

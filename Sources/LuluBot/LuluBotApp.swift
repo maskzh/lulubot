@@ -195,7 +195,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                     case let r where r.hasPrefix("draft-"):
                         self.appState.draftPrompt = String(r.dropFirst(6))
-                    case "send": self.appState.dispatchDraft()
+                    case "send":
+                        if let item = self.appState.selectedConversationItem {
+                            self.appState.dispatchDraft(for: item.target, connection: item.connection)
+                        }
                     case let r where r.hasPrefix("new-"):
                         if let agent = self.appState.agents.first(where: { $0.id == r.dropFirst(4) }) {
                             self.appState.createBot(agent: agent)
@@ -595,13 +598,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         case .openSessionTerminal:
             guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
-                  let targetBot = appState.bot(for: targetRef) else { return false }
-            appState.sessionTerminalAction(for: targetBot, connection: appState.connection(for: targetRef)).action()
+                  let targetBot = appState.bot(for: targetRef),
+                  let connection = appState.connection(for: targetRef) else { return false }
+            appState.sessionTerminalAction(forThreadId: targetRef.conversationId, owner: targetBot, connection: connection).action()
             return true
         case .newTopic:
             guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
                   let targetBot = appState.bot(for: targetRef) else { return false }
-            appState.resetBotContext(targetBot, on: appState.connection(for: targetRef))
+            appState.resetBotContext(targetBot, on: appState.connection(for: targetRef), from: targetRef.conversationId)
             return true
         case .toggleWindowPin:
             guard let standaloneRef else { return false }
@@ -617,11 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   let pending = mirror.tasks(for: targetRef.conversationId).last(where: { $0.status.isPending }) else {
                 return false
             }
-            if pending.groupId != nil {
-                appState.stopConversation(targetRef.conversationId, on: appState.connection(for: targetRef))
-            } else {
-                appState.cancelTask(pending, on: appState.connection(for: targetRef))
-            }
+            appState.cancelTask(pending, on: appState.connection(for: targetRef))
             return true
         case .selectBotIndex(let index):
             let items = appState.sortedConversationItems
@@ -694,8 +694,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             presentChatPanel(captureContext: false, activateKeyboard: true)
             if query["send"] == "1" || query["send"]?.lowercased() == "true" {
-                let item = appState.selectedConversationItem
-                appState.dispatchDraft(for: item?.target.bot, connection: item?.connection)
+                if let target = appState.selectedConversationItem?.target {
+                    appState.dispatchDraft(for: target, connection: appState.selectedConversationItem?.connection)
+                }
             }
         default:
             presentChatPanel(captureContext: false, activateKeyboard: true)
@@ -793,7 +794,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 entries.append(RegisteredHotKeyEntry(targetKey: nil, combo: mainCombo))
             }
             for item in appState.sortedConversationItems {
-                if let bot = item.target.bot, let combo = bot.hotKey {
+                let bot = item.target.bot
+                if let combo = bot.hotKey {
                     entries.append(RegisteredHotKeyEntry(targetKey: item.ref.compositeKey, combo: combo))
                 }
             }
@@ -832,7 +834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openWindow(for: ConversationRef(serverId: serverId, conversationId: bot.id))
     }
 
-    /// 打开或聚焦指定会话（Bot 或群聊）的独立聊天窗口（无左侧栏，独立草稿与上下文）
+    /// 打开或聚焦指定话题的独立聊天窗口（无左侧栏，独立草稿与上下文）
     func openWindow(for ref: ConversationRef) {
         let key = ref.compositeKey
         let panel: FloatingPanel

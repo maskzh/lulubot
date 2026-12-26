@@ -2,7 +2,7 @@ import AppIntents
 import LuluBotClient
 import Observation
 
-/// 可在控制中心等系统入口里选择的会话（Bot 或群聊），列表取自共享存储
+/// 可在控制中心等系统入口里选择的话题，列表取自共享存储
 struct ConversationEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Bot"
     static let defaultQuery = ConversationQuery()

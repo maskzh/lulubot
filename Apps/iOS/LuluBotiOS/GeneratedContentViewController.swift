@@ -129,7 +129,7 @@ final class GeneratedContentViewController: UIViewController {
                             }
                         }
                     }
-                    if Thread.isMainThread {
+                    if Foundation.Thread.isMainThread {
                         MainActor.assumeIsolated { completion(build()) }
                     } else {
                         DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }

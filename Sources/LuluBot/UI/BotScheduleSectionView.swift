@@ -73,9 +73,7 @@ struct BotScheduleSectionView: View {
     }
 
     private func sessionTooltipText(for schedule: BotSchedule, status: BotRuntimeStatus, label: String) -> String {
-        let sessionName = schedule.sessionMode == .isolated
-            ? Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id)
-            : bot.herdrSessionName
+        let sessionName = state.scheduleTerminalName(for: schedule, on: connection) ?? schedule.threadId ?? bot.name
         var lines = [L("后台定时会话（\(sessionName)）：\(label)", "Schedule Session (\(sessionName)): \(label)")]
         if let detail = ScheduleSessionBadge.detailMessage(from: status) {
             lines.append(detail)

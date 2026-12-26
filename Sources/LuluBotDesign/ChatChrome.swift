@@ -60,11 +60,12 @@ public struct BotScheduleBadge: View {
     }
 }
 
-/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 上行（名称 + Agent 品牌图标 + 定时任务徽标）+ 下行（可选精简模型名 + 思考等级图标）
+/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 上行（名称 + Agent 品牌图标 + 定时任务徽标）+ 下行（非默认话题显示话题标题，否则显示可选模型名 + 思考等级图标）
 public struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
     let agent: ExternalAgent?
+    var threadTitle: String? = nil
     var modelSummary: BotModelSummary? = nil
     var enabledScheduleCount: Int = 0
     var scheduleAlertLevel: ScheduleAlertLevel? = nil
@@ -74,6 +75,7 @@ public struct BotSessionHeader: View {
         bot: Bot,
         status: BotRuntimeStatus,
         agent: ExternalAgent? = nil,
+        threadTitle: String? = nil,
         modelSummary: BotModelSummary? = nil,
         enabledScheduleCount: Int = 0,
         scheduleAlertLevel: ScheduleAlertLevel? = nil,
@@ -82,6 +84,7 @@ public struct BotSessionHeader: View {
         self.bot = bot
         self.status = status
         self.agent = agent
+        self.threadTitle = threadTitle
         self.modelSummary = modelSummary
         self.enabledScheduleCount = enabledScheduleCount
         self.scheduleAlertLevel = scheduleAlertLevel
@@ -115,7 +118,20 @@ public struct BotSessionHeader: View {
                         alertLevel: scheduleAlertLevel
                     )
                 }
-                if let modelSummary {
+                if let threadTitle, !threadTitle.isEmpty {
+                    HStack(spacing: DS.Spacing.xs) {
+                        Image(systemName: "bubble.left")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(threadTitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(maxWidth: DS.Control.sessionHeaderSubtitleMaxWidth, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                } else if let modelSummary {
                     HStack(spacing: DS.Control.modelTagIconSpacing) {
                         ModelProviderIcon(provider: modelSummary.provider)
                         Text(modelSummary.displayName)
@@ -137,7 +153,7 @@ public struct BotSessionHeader: View {
     }
 
     private var helpText: String {
-        var parts = [agent?.name, modelSummary?.detailLabel, statusText].compactMap { $0 }
+        var parts = [agent?.name, threadTitle, modelSummary?.detailLabel, statusText].compactMap { $0 }
         if enabledScheduleCount > 0 {
             parts.append(L("\(enabledScheduleCount) 个定时任务已启用", "\(enabledScheduleCount) scheduled tasks enabled"))
         }
@@ -172,7 +188,7 @@ public struct ComposerSendButton: View {
     let canSubmit: Bool
     let canStop: Bool
     let isSending: Bool
-    /// 立即发送菜单的副标题（nil 表示当前不提供立即发送：群聊或 Agent 空闲）
+    /// 立即发送菜单的副标题（nil 表示当前不提供立即发送：Agent 空闲）
     let sendNowHint: String?
     let onSubmit: () -> Void
     let onSubmitNow: () -> Void

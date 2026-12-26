@@ -87,7 +87,7 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
     private func observeAppAppearanceIfNeeded() {
         guard appAppearanceObservation == nil else { return }
         appAppearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            if Thread.isMainThread {
+            if Foundation.Thread.isMainThread {
                 MainActor.assumeIsolated { self?.handleAppAppearanceChange() }
             } else {
                 Task { @MainActor [weak self] in self?.handleAppAppearanceChange() }

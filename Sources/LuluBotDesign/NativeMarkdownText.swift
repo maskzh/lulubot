@@ -2,21 +2,19 @@ import LuluBotCore
 import SwiftUI
 
 /// 在 SwiftUI 里嵌入原生 Markdown 正文（与对话回复同一套渲染与主题，Mac 与 iOS 共用）：
-/// 尺寸按建议宽度直接算出，短文本按实际宽度收缩（群聊气泡贴合内容）；含代码块、表格时撑满可用宽度。
+/// 尺寸按建议宽度直接算出，短文本按实际宽度收缩；含代码块、表格时撑满可用宽度。
 /// 只渲染文字；独占一段的图片由调用方按 `MarkdownDocument.segments` 切出后用图片视图显示。
 public struct NativeMarkdownText: View {
     let markdown: String
     let chatFontSize: ChatFontSize
-    let mentionNames: [String]
     let fillsWidth: Bool
     @Environment(\.openURL) private var openURL
     @Environment(\.remoteFiles) private var remoteFiles
 
     /// - Parameter fillsWidth: 撑满可用宽度（代码块、表格等块级内容不随文字收缩）
-    public init(_ markdown: String, chatFontSize: ChatFontSize, mentionNames: [String] = [], fillsWidth: Bool = false) {
+    public init(_ markdown: String, chatFontSize: ChatFontSize, fillsWidth: Bool = false) {
         self.markdown = markdown
         self.chatFontSize = chatFontSize
-        self.mentionNames = mentionNames
         self.fillsWidth = fillsWidth
     }
 
@@ -24,7 +22,6 @@ public struct NativeMarkdownText: View {
         .init(
             markdown: markdown,
             chatFontSize: chatFontSize,
-            mentionNames: mentionNames,
             homeDirectory: remoteFiles.homeDirectory
         )
     }
